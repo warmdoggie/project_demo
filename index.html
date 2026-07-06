@@ -24,10 +24,16 @@
 
       <nav class="nav-list" aria-label="主导航">
         <button class="nav-item active" data-view="request">
-          <span>＋</span>新建提需
+          <span>＋</span>选择制作方式
         </button>
-        <button class="nav-item" data-view="result">
-          <span>⌁</span>分流结果
+        <button class="nav-item" data-view="suite">
+          <span>✦</span>AI 套图画布
+        </button>
+        <button class="nav-item" data-view="single">
+          <span>◇</span>AI 单张制作
+        </button>
+        <button class="nav-item" data-view="history">
+          <span>◷</span>生成历史
         </button>
         <button class="nav-item" data-view="workspace">
           <span>▦</span>美工工作台
@@ -66,9 +72,9 @@
       <section class="view active" id="requestView">
         <section class="studio-hero">
           <div class="hero-copy">
-            <span class="micro-label">AI CREATIVE OPERATIONS</span>
-            <h2>把模糊需求，变成<br><em>可执行的视觉工作流。</em></h2>
-            <p>先明确商品、平台和创意边界，再让系统选择最合适的制作路径。</p>
+            <span class="micro-label">CHOOSE YOUR WORKFLOW</span>
+            <h2>选择熟悉的方式，<br><em>直接开始创作。</em></h2>
+            <p>不再由模型判断分流。美工根据需求精度直接选择制作方式，进入对应工作台。</p>
           </div>
           <div class="hero-signal" aria-hidden="true">
             <span>01</span>
@@ -76,6 +82,40 @@
             <b>BRIEF<br>TO FLOW</b>
           </div>
         </section>
+
+        <section class="method-picker" aria-label="制作方式">
+          <button type="button" class="method-card primary-method" data-method="suite">
+            <span class="method-number">01</span>
+            <span class="method-status">AVAILABLE</span>
+            <span class="method-icon">✦</span>
+            <strong>AI 生成套图</strong>
+            <p>上传产品与基础需求，在画布中一次生成多张风格统一的电商图片。</p>
+            <span class="method-meta"><b>效率优先</b><b>约 50–90 分钟</b></span>
+            <span class="method-action">进入套图画布 <i>→</i></span>
+          </button>
+
+          <button type="button" class="method-card" data-method="single">
+            <span class="method-number">02</span>
+            <span class="method-status">AVAILABLE</span>
+            <span class="method-icon">◇</span>
+            <strong>手工 AI 单张制作</strong>
+            <p>围绕参考图逐张创作，AI 负责背景、模特与局部素材，美工完成合成。</p>
+            <span class="method-meta"><b>效率与准确度平衡</b><b>约 1–2 小时</b></span>
+            <span class="method-action">进入单张画布 <i>→</i></span>
+          </button>
+
+          <button type="button" class="method-card" data-method="precision">
+            <span class="method-number">03</span>
+            <span class="method-status muted">NEXT</span>
+            <span class="method-icon">⌖</span>
+            <strong>精确需求 + AI 辅助</strong>
+            <p>人工主导精确排版与产品呈现，AI 仅辅助生成背景、模特和局部效果。</p>
+            <span class="method-meta"><b>质量优先</b><b>约 3–8 小时</b></span>
+            <span class="method-action">即将开发</span>
+          </button>
+        </section>
+
+        <div class="method-notice" id="methodNotice" aria-live="polite"></div>
 
         <div class="stepper">
           <div class="step active"><span>1</span><b>填写需求</b><small>商品与制作信息</small></div>
@@ -179,6 +219,452 @@
             <button type="submit" class="primary-button">生成分流方案 <b>→</b></button>
           </div>
         </form>
+      </section>
+
+      <section class="view canvas-view" id="suiteView">
+        <div class="suite-page-head">
+          <button type="button" class="back-link" data-back="request">← 返回制作方式</button>
+          <div>
+            <span class="tag">方式 01</span>
+            <strong>AI 生成套图</strong>
+            <small>前端交互演示 · 暂未调用真实模型</small>
+          </div>
+          <button type="button" class="secondary-button" id="saveSuiteDraft">保存草稿</button>
+        </div>
+
+        <div class="creator-shell">
+          <aside class="brief-inspector">
+            <div class="inspector-title">
+              <span>01</span>
+              <div><strong>项目资料</strong><small>PROJECT BRIEF</small></div>
+            </div>
+
+            <div class="inspector-scroll">
+              <label class="suite-field">
+                <span>产品名称 / SKU</span>
+                <input id="suiteProduct" value="雾感丝绒唇釉 · LIP-024">
+              </label>
+
+              <div class="suite-field-row">
+                <label class="suite-field">
+                  <span>投放平台</span>
+                  <select id="suitePlatform">
+                    <option>Amazon</option>
+                    <option>TikTok Shop</option>
+                    <option>Temu</option>
+                    <option>独立站</option>
+                  </select>
+                </label>
+                <label class="suite-field">
+                  <span>画面比例</span>
+                  <select id="suiteRatio">
+                    <option>1 : 1</option>
+                    <option>4 : 5</option>
+                    <option>3 : 4</option>
+                    <option>16 : 9</option>
+                  </select>
+                </label>
+              </div>
+
+              <fieldset class="suite-field">
+                <legend>套图内容</legend>
+                <div class="suite-type-list">
+                  <label><input type="checkbox" checked><span>主图</span></label>
+                  <label><input type="checkbox" checked><span>卖点图</span></label>
+                  <label><input type="checkbox" checked><span>场景图</span></label>
+                  <label><input type="checkbox"><span>模特图</span></label>
+                </div>
+              </fieldset>
+
+              <label class="mini-upload" id="productUploadZone">
+                <input type="file" id="suiteProductFile" accept="image/*" multiple>
+                <span>＋</span>
+                <div><strong>上传产品图</strong><small id="productFileLabel">白底图、细节图、不同角度</small></div>
+              </label>
+
+              <label class="mini-upload" id="referenceUploadZone">
+                <input type="file" id="suiteReferenceFile" accept="image/*" multiple>
+                <span>＋</span>
+                <div><strong>上传参考资料</strong><small id="referenceFileLabel">参考图、排版或品牌规范</small></div>
+              </label>
+
+            </div>
+          </aside>
+
+          <section class="canvas-workspace">
+            <div class="canvas-toolbar">
+              <div>
+                <span class="canvas-dot"></span>
+                <strong>套图画布</strong>
+                <small id="canvasStatus">等待生成</small>
+              </div>
+              <div class="canvas-tools">
+                <button type="button" title="缩小">−</button>
+                <span>72%</span>
+                <button type="button" title="放大">＋</button>
+                <i></i>
+                <button type="button" title="适应画布">⌗</button>
+              </div>
+            </div>
+
+            <div class="artboard-canvas" id="artboardCanvas">
+              <div class="canvas-empty" id="canvasEmpty">
+                <span class="empty-orbit"><i></i></span>
+                <strong>画布等待你的创意</strong>
+                <p>在下方描述想要的套图，AI 将一次生成 6 张候选图片。</p>
+                <small>产品图与参考资料可在左侧上传</small>
+              </div>
+
+              <div class="canvas-loading" id="canvasLoading" hidden>
+                <span><i></i><i></i><i></i></span>
+                <strong>正在构建套图方向</strong>
+                <p>分析产品、平台与提示词，生成 6 个画面……</p>
+              </div>
+
+              <div class="suite-artboards" id="suiteArtboards" hidden>
+                <button type="button" class="suite-artboard artboard-a" data-image-index="1">
+                  <span class="artboard-order">01 · 主图</span>
+                  <span class="artboard-version">V1</span>
+                  <span class="mock-product"><i></i><b>FRAME</b></span>
+                  <span class="mock-copy">VELVET<br><b>ALL DAY</b></span>
+                  <span class="selection-mark">✓</span>
+                </button>
+                <button type="button" class="suite-artboard artboard-b" data-image-index="2">
+                  <span class="artboard-order">02 · 卖点图</span>
+                  <span class="artboard-version">V1</span>
+                  <span class="mock-product"><i></i><b>FRAME</b></span>
+                  <span class="mock-copy">SOFT<br><b>MATTE</b></span>
+                  <span class="selection-mark">✓</span>
+                </button>
+                <button type="button" class="suite-artboard artboard-c" data-image-index="3">
+                  <span class="artboard-order">03 · 场景图</span>
+                  <span class="artboard-version">V1</span>
+                  <span class="mock-product"><i></i><b>FRAME</b></span>
+                  <span class="mock-copy">DAY TO<br><b>NIGHT</b></span>
+                  <span class="selection-mark">✓</span>
+                </button>
+                <button type="button" class="suite-artboard artboard-d" data-image-index="4">
+                  <span class="artboard-order">04 · 卖点图</span>
+                  <span class="artboard-version">V1</span>
+                  <span class="mock-product"><i></i><b>FRAME</b></span>
+                  <span class="mock-copy">12H<br><b>COLOR</b></span>
+                  <span class="selection-mark">✓</span>
+                </button>
+                <button type="button" class="suite-artboard artboard-e" data-image-index="5">
+                  <span class="artboard-order">05 · 质地图</span>
+                  <span class="artboard-version">V1</span>
+                  <span class="mock-product"><i></i><b>FRAME</b></span>
+                  <span class="mock-copy">LIGHT<br><b>TOUCH</b></span>
+                  <span class="selection-mark">✓</span>
+                </button>
+                <button type="button" class="suite-artboard artboard-f" data-image-index="6">
+                  <span class="artboard-order">06 · 收尾图</span>
+                  <span class="artboard-version">V1</span>
+                  <span class="mock-product"><i></i><b>FRAME</b></span>
+                  <span class="mock-copy">YOUR<br><b>COLOR</b></span>
+                  <span class="selection-mark">✓</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="canvas-prompt">
+              <div class="prompt-context">
+                <span>✦</span>
+                <div><strong>描述你想要的套图</strong><small>支持自然语言，生成后可点选单张继续修改</small></div>
+              </div>
+              <textarea id="suitePrompt" placeholder="例如：为这款唇釉生成一套高级感 Amazon 套图……">为这款雾感丝绒唇釉生成一套高级商业摄影风格的 Amazon 图片，突出持久不脱妆、轻盈不拔干。使用深酒红和柔和裸粉配色，产品必须保持外形、色号、Logo 和包装文字不变，画面留出文案位置。</textarea>
+              <div class="prompt-send-row">
+                <span>⌘ + Enter 快速生成</span>
+                <button type="button" class="primary-button" id="generateSuite">生成 6 张套图 <b>✦</b></button>
+              </div>
+            </div>
+          </section>
+
+          <aside class="ai-assistant">
+            <div class="assistant-head">
+              <span>AI</span>
+              <div><strong>创作助手</strong><small>在线 · 前端模拟</small></div>
+            </div>
+
+            <div class="assistant-thread">
+              <article class="assistant-message">
+                <span>AI</span>
+                <div>
+                  <strong id="assistantTitle">资料准备好后开始生成</strong>
+                  <p id="assistantText">我会根据左侧资料和 Prompt 生成 6 张风格统一的候选图。生成后，你可以点选任意一张单独修改。</p>
+                </div>
+              </article>
+
+              <div class="generation-summary" id="generationSummary" hidden>
+                <span>生成结果</span>
+                <div><strong>6</strong><small>候选图片</small></div>
+                <div><strong id="selectedCount">0</strong><small>当前选中</small></div>
+              </div>
+
+              <div class="revision-panel" id="revisionPanel">
+                <div class="selected-artboard-info">
+                  <span id="selectedPreview">—</span>
+                  <div><strong id="selectedImageLabel">尚未选择图片</strong><small>在中间画布点击需要修改的图片</small></div>
+                </div>
+                <label>
+                  <span>告诉 AI 要修改什么</span>
+                  <textarea id="revisionPrompt" placeholder="例如：背景改成更浅的裸粉色，产品再放大 10%……" disabled></textarea>
+                </label>
+                <button type="button" class="primary-button" id="applyRevision" disabled>修改选中的图片</button>
+              </div>
+
+              <div class="assistant-actions" id="assistantActions" hidden>
+                <span>这套图片需要修改吗？</span>
+                <button type="button" class="secondary-button" id="chooseRevision">选择图片修改</button>
+                <button type="button" class="confirm-button" id="approveSuite">无需修改，确认套图</button>
+              </div>
+
+              <div class="suite-feedback" id="suiteFeedback" aria-live="polite"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view canvas-view" id="singleView">
+        <div class="suite-page-head">
+          <button type="button" class="back-link" data-back="request">← 返回制作方式</button>
+          <div>
+            <span class="tag">方式 02</span>
+            <strong>手工 AI 单张制作</strong>
+            <small>参考图驱动 · AI 辅助素材 · 人工合成</small>
+          </div>
+          <button type="button" class="secondary-button" id="saveSingleDraft">保存草稿</button>
+        </div>
+
+        <div class="single-process-strip">
+          <span><b>01</b>准备白底图<small>约 20 分钟</small></span>
+          <i>→</i>
+          <span><b>02</b>AI 修产品图<small>约 30 分钟</small></span>
+          <i>→</i>
+          <span class="active"><b>03</b>参考排版制作<small>当前工作台</small></span>
+          <i>→</i>
+          <span><b>04</b>人工检查<small>细节调整</small></span>
+        </div>
+
+        <div class="creator-shell single-creator-shell">
+          <aside class="brief-inspector">
+            <div class="inspector-title">
+              <span>02</span>
+              <div><strong>单张需求</strong><small>SINGLE BRIEF</small></div>
+            </div>
+
+            <div class="inspector-scroll">
+              <label class="suite-field">
+                <span>产品名称 / SKU</span>
+                <input id="singleProduct" value="雾感丝绒唇釉 · LIP-024">
+              </label>
+
+              <div class="suite-field-row">
+                <label class="suite-field">
+                  <span>投放平台</span>
+                  <select id="singlePlatform">
+                    <option>Amazon</option>
+                    <option>TikTok Shop</option>
+                    <option>Temu</option>
+                    <option>独立站</option>
+                  </select>
+                </label>
+                <label class="suite-field">
+                  <span>图片类型</span>
+                  <select id="singleImageType">
+                    <option>卖点图</option>
+                    <option>主图</option>
+                    <option>场景图</option>
+                    <option>模特图</option>
+                    <option>详情页图</option>
+                  </select>
+                </label>
+              </div>
+
+              <label class="suite-field">
+                <span>基础卖点</span>
+                <textarea id="singleSellingPoint">持久不脱妆、轻盈丝绒雾感、日常通勤。</textarea>
+              </label>
+
+              <label class="suite-field">
+                <span>目标人群</span>
+                <input id="singleAudience" value="欧美 20–35 岁年轻女性">
+              </label>
+
+              <label class="mini-upload">
+                <input type="file" id="singleProductFile" accept="image/*" multiple>
+                <span>＋</span>
+                <div><strong>上传白底产品图</strong><small id="singleProductFileLabel">建议使用已完成 AI 修图的产品图</small></div>
+              </label>
+
+              <label class="mini-upload reference-required">
+                <input type="file" id="singleReferenceFile" accept="image/*" multiple>
+                <span>＋</span>
+                <div><strong>上传参考排版 / 参考图</strong><small id="singleReferenceFileLabel">方式二的主要制作依据</small></div>
+              </label>
+
+              <fieldset class="suite-field">
+                <legend>需要 AI 辅助的部分</legend>
+                <div class="constraint-stack" id="singleAssistScopes">
+                  <label><input type="checkbox" checked value="背景"><span>背景</span></label>
+                  <label><input type="checkbox" value="模特"><span>模特 / 妆效</span></label>
+                  <label><input type="checkbox" checked value="局部效果"><span>局部效果</span></label>
+                  <label><input type="checkbox" value="装饰素材"><span>装饰素材</span></label>
+                </div>
+              </fieldset>
+
+              <div class="process-note">
+                <span>预计制作</span>
+                <strong>50–110 分钟</strong>
+                <p>通常只做细节调整，不建议整体重做。</p>
+              </div>
+            </div>
+          </aside>
+
+          <section class="canvas-workspace single-workspace">
+            <div class="canvas-toolbar">
+              <div>
+                <span class="canvas-dot"></span>
+                <strong>参考驱动单张画布</strong>
+                <small id="singleCanvasStatus">等待生成</small>
+              </div>
+              <div class="canvas-tools">
+                <button type="button">−</button>
+                <span>68%</span>
+                <button type="button">＋</button>
+                <i></i>
+                <button type="button">⌗</button>
+              </div>
+            </div>
+
+            <div class="single-canvas-area">
+              <section class="reference-frame">
+                <div class="frame-label"><span>REFERENCE</span><b>参考方向</b></div>
+                <div class="reference-visual" id="singleReferencePreview">
+                  <span>↥</span>
+                  <strong>参考图</strong>
+                  <small>上传后显示排版方向</small>
+                </div>
+                <div class="reference-tags">
+                  <span>左文右产品</span>
+                  <span>柔和棚拍光</span>
+                  <span>低饱和配色</span>
+                </div>
+              </section>
+
+              <section class="output-frame">
+                <div class="frame-label"><span>OUTPUT</span><b id="singleVersion">等待生成</b></div>
+
+                <div class="single-output-empty" id="singleOutputEmpty">
+                  <span>◇</span>
+                  <strong>单张画布</strong>
+                  <p>AI 将参考左侧版式生成背景或局部素材，美工保留真实产品完成合成。</p>
+                </div>
+
+                <div class="canvas-loading" id="singleOutputLoading" hidden>
+                  <span><i></i><i></i><i></i></span>
+                  <strong>正在生成单张方案</strong>
+                  <p>提取参考构图、配色与光影方向……</p>
+                </div>
+
+                <div class="single-generated-art" id="singleGeneratedArt" hidden>
+                  <span class="single-art-label">VELVET<br><b>WITHOUT LIMITS</b></span>
+                  <span class="single-art-product"><i></i><b>FRAME</b></span>
+                  <span class="single-art-points"><i></i><i></i><i></i></span>
+                  <span class="single-art-caption">SOFT MATTE · 12H COLOR</span>
+                  <span class="single-revision-badge">V2 · 已修改</span>
+                </div>
+              </section>
+            </div>
+
+            <div class="canvas-prompt">
+              <div class="prompt-context">
+                <span>◇</span>
+                <div><strong>描述这张图要怎么制作</strong><small>AI 只辅助生成选定素材，真实产品由美工保留和合成</small></div>
+              </div>
+              <textarea id="singlePrompt">参考上传图片的左文右产品布局，为唇釉生成柔和裸粉背景和高级棚拍光影，突出持久不脱妆。保留右侧产品位置和左侧文案留白，只生成背景与局部光影素材。</textarea>
+              <div class="prompt-send-row">
+                <span>⌘ + Enter 快速生成</span>
+                <button type="button" class="primary-button" id="generateSingle">生成当前单张 <b>◇</b></button>
+              </div>
+            </div>
+          </section>
+
+          <aside class="ai-assistant">
+            <div class="assistant-head">
+              <span>AI</span>
+              <div><strong>单张助手</strong><small>参考分析 · 局部修改</small></div>
+            </div>
+
+            <div class="assistant-thread single-assistant-thread">
+              <article class="assistant-message">
+                <span>AI</span>
+                <div>
+                  <strong id="singleAssistantTitle">先上传参考方向</strong>
+                  <p id="singleAssistantText">我会参考版式生成背景、模特、妆效或局部素材。真实产品图始终由美工保留并合成。</p>
+                </div>
+              </article>
+
+              <div class="single-result-meta" id="singleResultMeta" hidden>
+                <span><b>V1</b><small>当前版本</small></span>
+                <span><b>1</b><small>单张方案</small></span>
+                <span><b>人工</b><small>最终合成</small></span>
+              </div>
+
+              <div class="single-revision-box">
+                <span>哪里不合适？选择修改范围</span>
+                <div class="revision-targets">
+                  <button type="button" data-revision-target="背景">背景</button>
+                  <button type="button" data-revision-target="排版">排版</button>
+                  <button type="button" data-revision-target="模特/妆效">模特/妆效</button>
+                  <button type="button" data-revision-target="局部效果">局部效果</button>
+                </div>
+                <textarea id="singleRevisionPrompt" placeholder="例如：背景再浅一点，右侧产品区域扩大，减少装饰元素……" disabled></textarea>
+                <button type="button" class="primary-button" id="applySingleRevision" disabled>修改当前图片</button>
+              </div>
+
+              <div class="assistant-actions" id="singleAssistantActions" hidden>
+                <span>这张图片需要修改吗？</span>
+                <button type="button" class="secondary-button" id="focusSingleRevision">指出不合适的位置</button>
+                <button type="button" class="confirm-button" id="approveSingle">无需修改，完成单张</button>
+              </div>
+
+              <div class="suite-feedback" id="singleFeedback" aria-live="polite"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view history-view" id="historyView">
+        <div class="history-hero">
+          <div>
+            <span class="micro-label">GENERATION ARCHIVE</span>
+            <h2>每一次生成，<br><em>都可以回来查看。</em></h2>
+            <p>套图、单张和修改版本会保存在当前浏览器中，便于美工追踪 Prompt 与版本。</p>
+          </div>
+          <div class="history-counter">
+            <strong id="historyTotal">0</strong>
+            <span>GENERATED<br>ASSETS</span>
+          </div>
+        </div>
+
+        <div class="history-toolbar">
+          <div class="history-filters">
+            <button type="button" class="active" data-history-filter="all">全部</button>
+            <button type="button" data-history-filter="suite">AI 套图</button>
+            <button type="button" data-history-filter="single">单张制作</button>
+            <button type="button" data-history-filter="revision">修改版本</button>
+          </div>
+          <span>仅保存在当前浏览器 · Demo</span>
+        </div>
+
+        <div class="history-grid" id="historyGrid"></div>
+        <div class="history-empty" id="historyEmpty">
+          <span>◷</span>
+          <strong>还没有生成记录</strong>
+          <p>进入 AI 套图或单张制作画布，生成后的所有结果都会出现在这里。</p>
+          <button type="button" class="primary-button" data-view-target="request">选择制作方式</button>
+        </div>
       </section>
 
       <section class="view" id="resultView">

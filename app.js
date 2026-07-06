@@ -1,8 +1,23 @@
 const views = {
   request: {
     el: document.querySelector("#requestView"),
-    eyebrow: "CREATE REQUEST",
-    title: "创建图片需求"
+    eyebrow: "CHOOSE WORKFLOW",
+    title: "选择制作方式"
+  },
+  suite: {
+    el: document.querySelector("#suiteView"),
+    eyebrow: "AI SUITE CANVAS",
+    title: "AI 生成套图"
+  },
+  single: {
+    el: document.querySelector("#singleView"),
+    eyebrow: "REFERENCE CANVAS",
+    title: "手工 AI 单张制作"
+  },
+  history: {
+    el: document.querySelector("#historyView"),
+    eyebrow: "GENERATION ARCHIVE",
+    title: "生成历史"
   },
   result: {
     el: document.querySelector("#resultView"),
@@ -26,6 +41,13 @@ let hasReferenceFile = false;
 let currentResult = null;
 let currentData = null;
 let currentPromptTab = "model";
+let selectedSuiteImage = null;
+let suiteGenerated = false;
+let singleGenerated = false;
+let selectedSingleTargets = new Set();
+let currentHistoryFilter = "all";
+
+const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 
 const workflowDefinitions = {
   method1: {
@@ -90,6 +112,8 @@ function showView(name) {
   });
   document.querySelector("#pageEyebrow").textContent = views[name].eyebrow;
   document.querySelector("#pageTitle").textContent = views[name].title;
+  document.querySelector(".main").classList.toggle("canvas-mode", name === "suite" || name === "single");
+  if (name === "history") renderHistory();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -103,6 +127,20 @@ document.querySelectorAll("[data-back]").forEach((button) => {
 
 document.querySelectorAll("[data-view-target]").forEach((button) => {
   button.addEventListener("click", () => showView(button.dataset.viewTarget));
+});
+
+document.querySelectorAll("[data-method]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const method = button.dataset.method;
+    const notice = document.querySelector("#methodNotice");
+    if (method === "suite" || method === "single") {
+      notice.classList.remove("show");
+      showView(method);
+      return;
+    }
+    notice.textContent = "方式三“精确需求 + AI 辅助”将在下一阶段开发。";
+    notice.classList.add("show");
+  });
 });
 
 document.querySelectorAll(".choice").forEach((button) => {
@@ -125,6 +163,440 @@ document.querySelector("#referenceFile").addEventListener("change", (event) => {
     document.querySelector("#uploadHint").textContent = "参考资料已选择，本演示不会上传文件";
     document.querySelector("#uploadBox").style.borderColor = "#7bb6a6";
   }
+});
+
+function updateSuiteUpload(inputId, labelId, emptyText) {
+  const input = document.querySelector(inputId);
+  const label = document.querySelector(labelId);
+  input.addEventListener("change", () => {
+    const files = [...input.files];
+    label.textContent = files.length
+      ? `${files.length} 个文件 · ${files.map((file) => file.name).join("、")}`
+      : emptyText;
+  });
+}
+
+updateSuiteUpload("#suiteProductFile", "#productFileLabel", "白底图、细节图、不同角度");
+updateSuiteUpload("#suiteReferenceFile", "#referenceFileLabel", "参考图、排版或品牌规范");
+updateSuiteUpload("#singleProductFile", "#singleProductFileLabel", "建议使用已完成 AI 修图的产品图");
+updateSuiteUpload("#singleReferenceFile", "#singleReferenceFileLabel", "方式二的主要制作依据");
+
+document.querySelector("#singleReferenceFile").addEventListener("change", (event) => {
+  const preview = document.querySelector("#singleReferencePreview");
+  const files = [...event.target.files];
+  preview.classList.toggle("has-file", files.length > 0);
+  if (files.length) {
+    preview.querySelector("strong").textContent = "参考图已载入";
+    preview.querySelector("small").textContent = files[0].name;
+  } else {
+    preview.querySelector("strong").textContent = "参考图";
+    preview.querySelector("small").textContent = "上传后显示排版方向";
+  }
+});
+
+let fallbackHistory = [];
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function loadHistoryRecords() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return fallbackHistory;
+  }
+}
+
+function persistHistoryRecords(records) {
+  fallbackHistory = records;
+  try {
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(records));
+  } catch {
+    // File previews or privacy settings may block localStorage; session memory remains available.
+  }
+}
+
+function addHistoryRecords(entries) {
+  const existing = loadHistoryRecords();
+  const normalized = entries.map((entry, index) => ({
+    id: `${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
+    createdAt: new Date().toISOString(),
+    ...entry
+  }));
+  persistHistoryRecords([...normalized, ...existing].slice(0, 120));
+  if (views.history.el.classList.contains("active")) renderHistory();
+}
+
+function historyLabel(mode) {
+  if (mode === "suite") return "AI 套图";
+  if (mode === "single") return "单张制作";
+  return "修改版本";
+}
+
+function renderHistory() {
+  const allRecords = loadHistoryRecords();
+  const records = currentHistoryFilter === "all"
+    ? allRecords
+    : allRecords.filter((record) => record.mode === currentHistoryFilter);
+  const grid = document.querySelector("#historyGrid");
+  const empty = document.querySelector("#historyEmpty");
+  const allowedArtClasses = new Set([
+    "artboard-a", "artboard-b", "artboard-c",
+    "artboard-d", "artboard-e", "artboard-f"
+  ]);
+
+  document.querySelector("#historyTotal").textContent = allRecords.length;
+  empty.style.display = records.length ? "none" : "flex";
+  grid.style.display = records.length ? "grid" : "none";
+  grid.innerHTML = records.map((record) => {
+    const artClass = allowedArtClasses.has(record.artClass) ? record.artClass : "artboard-a";
+    const previewClass = record.previewType === "single" ? "single" : artClass;
+    const openMode = record.sourceMode === "suite" || record.sourceMode === "single"
+      ? record.sourceMode
+      : record.mode === "suite" ? "suite" : "single";
+    const date = new Date(record.createdAt).toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+    return `
+      <article class="history-card">
+        <div class="history-thumb ${previewClass}">
+          <span class="history-version">${escapeHtml(record.version || "V1")}</span>
+        </div>
+        <div class="history-card-body">
+          <div class="history-card-meta">
+            <span>${historyLabel(record.mode)}</span>
+            <time>${date}</time>
+          </div>
+          <h3>${escapeHtml(record.title || "未命名生成")}</h3>
+          <p>${escapeHtml(record.prompt || "未记录 Prompt")}</p>
+          <button type="button" data-open-history="${openMode}">回到对应画布 →</button>
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+document.querySelectorAll("[data-history-filter]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll("[data-history-filter]").forEach((item) => item.classList.remove("active"));
+    button.classList.add("active");
+    currentHistoryFilter = button.dataset.historyFilter;
+    renderHistory();
+  });
+});
+
+document.querySelector("#historyGrid").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-open-history]");
+  if (button) showView(button.dataset.openHistory);
+});
+
+function setSuiteFeedback(message) {
+  const feedback = document.querySelector("#suiteFeedback");
+  feedback.textContent = message;
+  feedback.classList.add("show");
+}
+
+function resetSuiteSelection() {
+  selectedSuiteImage = null;
+  document.querySelectorAll(".suite-artboard").forEach((artboard) => {
+    artboard.classList.remove("selected");
+  });
+  document.querySelector("#selectedPreview").textContent = "—";
+  document.querySelector("#selectedImageLabel").textContent = "尚未选择图片";
+  document.querySelector("#selectedCount").textContent = "0";
+  document.querySelector("#revisionPrompt").value = "";
+  document.querySelector("#revisionPrompt").disabled = true;
+  document.querySelector("#applyRevision").disabled = true;
+}
+
+function generateSuite() {
+  const prompt = document.querySelector("#suitePrompt").value.trim();
+  const generateButton = document.querySelector("#generateSuite");
+  if (!prompt) {
+    setSuiteFeedback("请先输入套图创意描述，再开始生成。");
+    document.querySelector("#suitePrompt").focus();
+    return;
+  }
+
+  generateButton.disabled = true;
+  generateButton.innerHTML = "正在生成 <b>•••</b>";
+  document.querySelector("#canvasEmpty").hidden = true;
+  document.querySelector("#suiteArtboards").hidden = true;
+  document.querySelector("#canvasLoading").hidden = false;
+  document.querySelector("#canvasStatus").textContent = "AI 生成中";
+  document.querySelector("#assistantTitle").textContent = "正在生成 6 张候选图";
+  document.querySelector("#assistantText").textContent = "我正在组合产品信息、平台规则与 Prompt。生成完成后可以逐张选择和修改。";
+  document.querySelector("#generationSummary").hidden = true;
+  document.querySelector("#assistantActions").hidden = true;
+  document.querySelector("#suiteFeedback").classList.remove("show");
+  resetSuiteSelection();
+
+  window.setTimeout(() => {
+    suiteGenerated = true;
+    document.querySelector("#canvasLoading").hidden = true;
+    document.querySelector("#suiteArtboards").hidden = false;
+    document.querySelector("#canvasStatus").textContent = "已生成 6 张 · 点击图片可选择";
+    document.querySelector("#assistantTitle").textContent = "套图已经生成，是否需要修改？";
+    document.querySelector("#assistantText").textContent = "你可以直接确认整套图片，或在画布中点击某一张，再告诉我具体要修改什么。";
+    document.querySelector("#generationSummary").hidden = false;
+    document.querySelector("#assistantActions").hidden = false;
+    generateButton.disabled = false;
+    generateButton.innerHTML = "重新生成 6 张 <b>✦</b>";
+
+    const product = document.querySelector("#suiteProduct").value.trim() || "未命名产品";
+    const historyEntries = [...document.querySelectorAll(".suite-artboard")].map((artboard) => {
+      const artClass = [...artboard.classList].find((className) => className.startsWith("artboard-"));
+      return {
+        mode: "suite",
+        sourceMode: "suite",
+        previewType: "suite",
+        artClass,
+        version: "V1",
+        title: `${product} · ${artboard.querySelector(".artboard-order").textContent}`,
+        prompt
+      };
+    });
+    addHistoryRecords(historyEntries);
+  }, 1050);
+}
+
+document.querySelector("#generateSuite").addEventListener("click", generateSuite);
+
+document.querySelector("#suitePrompt").addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    event.preventDefault();
+    generateSuite();
+  }
+});
+
+document.querySelectorAll(".suite-artboard").forEach((artboard) => {
+  artboard.addEventListener("click", () => {
+    if (!suiteGenerated) return;
+    document.querySelectorAll(".suite-artboard").forEach((item) => item.classList.remove("selected"));
+    artboard.classList.add("selected");
+    selectedSuiteImage = artboard;
+
+    const index = artboard.dataset.imageIndex;
+    const title = artboard.querySelector(".artboard-order").textContent;
+    document.querySelector("#selectedPreview").textContent = index.padStart(2, "0");
+    document.querySelector("#selectedImageLabel").textContent = `已选择 ${title}`;
+    document.querySelector("#selectedCount").textContent = "1";
+    document.querySelector("#revisionPrompt").disabled = false;
+    document.querySelector("#applyRevision").disabled = false;
+    document.querySelector("#assistantTitle").textContent = `准备修改第 ${index} 张图片`;
+    document.querySelector("#assistantText").textContent = "请在下方说明背景、构图、产品大小、光影或文案位置需要如何调整。";
+    document.querySelector("#suiteFeedback").classList.remove("show");
+  });
+});
+
+document.querySelector("#chooseRevision").addEventListener("click", () => {
+  if (!selectedSuiteImage) {
+    document.querySelector("#assistantTitle").textContent = "请先在画布中选择图片";
+    document.querySelector("#assistantText").textContent = "点击任意一张候选图，选中后即可输入针对该图的修改要求。";
+    document.querySelector("#artboardCanvas").scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  document.querySelector("#revisionPrompt").focus();
+});
+
+document.querySelector("#applyRevision").addEventListener("click", () => {
+  const revision = document.querySelector("#revisionPrompt").value.trim();
+  const button = document.querySelector("#applyRevision");
+  if (!selectedSuiteImage || !revision) {
+    setSuiteFeedback("请先选择一张图片，并输入具体修改要求。");
+    return;
+  }
+
+  const index = selectedSuiteImage.dataset.imageIndex;
+  button.disabled = true;
+  button.textContent = "正在修改选中的图片…";
+  document.querySelector("#canvasStatus").textContent = `正在修改第 ${index} 张`;
+
+  window.setTimeout(() => {
+    selectedSuiteImage.classList.add("revised");
+    selectedSuiteImage.querySelector(".artboard-version").textContent = "V2";
+    document.querySelector("#assistantTitle").textContent = `第 ${index} 张已生成 V2`;
+    document.querySelector("#assistantText").textContent = `已根据“${revision}”完成单图修改。你可以继续修改这张，或选择其他图片。`;
+    document.querySelector("#canvasStatus").textContent = `第 ${index} 张已更新为 V2`;
+    setSuiteFeedback(`修改完成：仅更新了第 ${index} 张，其余 5 张保持不变。`);
+    const artClass = [...selectedSuiteImage.classList].find((className) => className.startsWith("artboard-"));
+    addHistoryRecords([{
+      mode: "revision",
+      sourceMode: "suite",
+      previewType: "suite",
+      artClass,
+      version: "V2",
+      title: `${document.querySelector("#suiteProduct").value.trim() || "未命名产品"} · 第 ${index} 张修改`,
+      prompt: revision
+    }]);
+    button.disabled = false;
+    button.textContent = "继续修改选中的图片";
+  }, 720);
+});
+
+document.querySelector("#approveSuite").addEventListener("click", () => {
+  document.querySelector("#canvasStatus").textContent = "套图已确认 · 待审核";
+  document.querySelector("#assistantTitle").textContent = "套图已确认";
+  document.querySelector("#assistantText").textContent = "6 张图片已加入待审核队列。正式系统中，此处会保存版本并通知运营审核。";
+  setSuiteFeedback("已确认当前套图。前端演示不会上传或保存图片。");
+});
+
+document.querySelector("#saveSuiteDraft").addEventListener("click", () => {
+  setSuiteFeedback("草稿已保存在当前页面状态中；刷新页面后会重置。");
+});
+
+function setSingleFeedback(message) {
+  const feedback = document.querySelector("#singleFeedback");
+  feedback.textContent = message;
+  feedback.classList.add("show");
+}
+
+function generateSingle() {
+  const prompt = document.querySelector("#singlePrompt").value.trim();
+  const generateButton = document.querySelector("#generateSingle");
+  if (!prompt) {
+    setSingleFeedback("请先描述这张图的参考方向和需要 AI 辅助的部分。");
+    document.querySelector("#singlePrompt").focus();
+    return;
+  }
+
+  singleGenerated = false;
+  selectedSingleTargets.clear();
+  document.querySelectorAll("[data-revision-target]").forEach((button) => button.classList.remove("active"));
+  generateButton.disabled = true;
+  generateButton.innerHTML = "正在生成 <b>•••</b>";
+  document.querySelector("#singleOutputEmpty").hidden = true;
+  document.querySelector("#singleGeneratedArt").hidden = true;
+  document.querySelector("#singleOutputLoading").hidden = false;
+  document.querySelector("#singleGeneratedArt").classList.remove("revised");
+  document.querySelector("#singleVersion").textContent = "AI 生成中";
+  document.querySelector("#singleCanvasStatus").textContent = "正在提取参考方向";
+  document.querySelector("#singleAssistantTitle").textContent = "正在生成背景与局部素材";
+  document.querySelector("#singleAssistantText").textContent = "根据参考排版、基础卖点和 AI 辅助范围构建当前单张方案。";
+  document.querySelector("#singleResultMeta").hidden = true;
+  document.querySelector("#singleAssistantActions").hidden = true;
+  document.querySelector("#singleRevisionPrompt").value = "";
+  document.querySelector("#singleRevisionPrompt").disabled = true;
+  document.querySelector("#applySingleRevision").disabled = true;
+  document.querySelector("#singleFeedback").classList.remove("show");
+
+  window.setTimeout(() => {
+    singleGenerated = true;
+    document.querySelector("#singleOutputLoading").hidden = true;
+    document.querySelector("#singleGeneratedArt").hidden = false;
+    document.querySelector("#singleVersion").textContent = "V1 · 单张方案";
+    document.querySelector("#singleCanvasStatus").textContent = "V1 已生成 · 等待人工检查";
+    document.querySelector("#singleAssistantTitle").textContent = "单张方案已生成，哪里不合适？";
+    document.querySelector("#singleAssistantText").textContent = "请检查产品真实度、排版、美观度和平台适配。若需要调整，先选择背景、排版、模特或局部效果。";
+    document.querySelector("#singleResultMeta").hidden = false;
+    document.querySelector("#singleAssistantActions").hidden = false;
+    document.querySelector("#singleRevisionPrompt").disabled = false;
+    document.querySelector("#applySingleRevision").disabled = false;
+    generateButton.disabled = false;
+    generateButton.innerHTML = "重新生成当前单张 <b>◇</b>";
+
+    addHistoryRecords([{
+      mode: "single",
+      sourceMode: "single",
+      previewType: "single",
+      version: "V1",
+      title: `${document.querySelector("#singleProduct").value.trim() || "未命名产品"} · ${document.querySelector("#singleImageType").value}`,
+      prompt
+    }]);
+  }, 900);
+}
+
+document.querySelector("#generateSingle").addEventListener("click", generateSingle);
+
+document.querySelector("#singlePrompt").addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    event.preventDefault();
+    generateSingle();
+  }
+});
+
+document.querySelectorAll("[data-revision-target]").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!singleGenerated) {
+      setSingleFeedback("请先生成当前单张，再选择需要修改的位置。");
+      return;
+    }
+    const target = button.dataset.revisionTarget;
+    if (selectedSingleTargets.has(target)) {
+      selectedSingleTargets.delete(target);
+      button.classList.remove("active");
+    } else {
+      selectedSingleTargets.add(target);
+      button.classList.add("active");
+    }
+  });
+});
+
+document.querySelector("#focusSingleRevision").addEventListener("click", () => {
+  document.querySelector("#singleAssistantTitle").textContent = "请选择不合适的部分";
+  document.querySelector("#singleAssistantText").textContent = "先选择修改范围，再描述具体问题。修改只作用于当前图片，不影响历史版本。";
+  document.querySelector("#singleRevisionPrompt").focus();
+});
+
+document.querySelector("#applySingleRevision").addEventListener("click", () => {
+  const revision = document.querySelector("#singleRevisionPrompt").value.trim();
+  const button = document.querySelector("#applySingleRevision");
+  if (!singleGenerated) return;
+  if (!selectedSingleTargets.size) {
+    setSingleFeedback("请先选择修改范围：背景、排版、模特/妆效或局部效果。");
+    return;
+  }
+  if (!revision) {
+    setSingleFeedback("请说明具体哪里不合适，以及希望怎样修改。");
+    document.querySelector("#singleRevisionPrompt").focus();
+    return;
+  }
+
+  const targets = [...selectedSingleTargets].join("、");
+  button.disabled = true;
+  button.textContent = "正在修改当前图片…";
+  document.querySelector("#singleCanvasStatus").textContent = `正在修改：${targets}`;
+
+  window.setTimeout(() => {
+    document.querySelector("#singleGeneratedArt").classList.add("revised");
+    document.querySelector("#singleVersion").textContent = "V2 · 已定向修改";
+    document.querySelector("#singleResultMeta").querySelector("b").textContent = "V2";
+    document.querySelector("#singleCanvasStatus").textContent = "V2 已生成 · 保留 V1 历史";
+    document.querySelector("#singleAssistantTitle").textContent = "定向修改已完成";
+    document.querySelector("#singleAssistantText").textContent = `已修改${targets}：${revision}。V1 已保留，可在生成历史中查看。`;
+    setSingleFeedback(`V2 已生成，仅调整${targets}，原始 V1 未被覆盖。`);
+    addHistoryRecords([{
+      mode: "revision",
+      sourceMode: "single",
+      previewType: "single",
+      version: "V2",
+      title: `${document.querySelector("#singleProduct").value.trim() || "未命名产品"} · ${targets}修改`,
+      prompt: revision
+    }]);
+    button.disabled = false;
+    button.textContent = "继续修改当前图片";
+  }, 700);
+});
+
+document.querySelector("#approveSingle").addEventListener("click", () => {
+  document.querySelector("#singleCanvasStatus").textContent = "单张已确认 · 待人工合成";
+  document.querySelector("#singleAssistantTitle").textContent = "当前单张已确认";
+  document.querySelector("#singleAssistantText").textContent = "正式系统中，此结果会进入人工合成与产品真实性检查，并保留完整版本记录。";
+  setSingleFeedback("已确认当前单张，下一步由美工完成真实产品合成和最终检查。");
+});
+
+document.querySelector("#saveSingleDraft").addEventListener("click", () => {
+  setSingleFeedback("单张草稿已保存在当前页面状态中；生成结果会进入本地历史。");
 });
 
 function collectFormData() {
@@ -343,3 +815,8 @@ document.querySelectorAll("[data-decision]").forEach((button) => {
 });
 
 renderResult(collectFormData(), workflowDefinitions.method2);
+
+const requestedView = new URLSearchParams(window.location.search).get("view");
+if (requestedView && views[requestedView]) {
+  showView(requestedView);
+}
