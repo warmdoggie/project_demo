@@ -4757,6 +4757,98 @@ textarea {
   background: var(--surface);
 }
 
+.reference-add-hint {
+  width: 100%;
+  min-height: 72px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--control-radius);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 34px;
+  font-weight: 500;
+}
+
+.upload-box.has-upload-preview,
+.mini-upload.has-upload-preview {
+  align-items: stretch;
+  flex-wrap: wrap;
+  padding: 14px;
+}
+
+.upload-box.has-upload-preview {
+  min-height: 180px;
+}
+
+.mini-upload.has-upload-preview > span {
+  flex: 0 0 auto;
+}
+
+.mini-upload.has-upload-preview > div {
+  flex: 1 1 150px;
+}
+
+.upload-preview-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.mini-upload .upload-preview-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.upload-preview-thumb,
+.upload-add-thumb {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+}
+
+.upload-preview-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+}
+
+.upload-preview-thumb img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.upload-preview-thumb em {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  overflow: hidden;
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: #fff;
+  background: rgba(8, 8, 10, .72);
+  font-size: 11px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-add-thumb {
+  min-height: 76px;
+  display: grid;
+  place-items: center;
+  border-style: dashed;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 30px;
+  font-weight: 500;
+}
+
 /* Sidebar collapse handle and creator form cleanup */
 
 .brief-inspector .inspector-title {
@@ -4822,6 +4914,22 @@ textarea {
   border-color: var(--danger);
   color: #fff;
   background: var(--danger);
+}
+
+#historyView .micro-label,
+#historyView .history-hero p {
+  display: none;
+}
+
+#historyView .history-hero {
+  min-height: clamp(320px, 34vh, 430px);
+  padding: 34px 0 48px;
+}
+
+#historyView .history-hero h2 {
+  max-width: 980px;
+  font-size: clamp(60px, 5.8vw, 96px);
+  line-height: .98;
 }
 
 /* Non-home readability and single-page fit */

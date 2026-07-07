@@ -49,6 +49,7 @@ let selectedSingleTargets = new Set();
 let currentHistoryFilter = "all";
 let singleReferenceObjectUrl = null;
 let singleReferenceThumbUrls = [];
+const uploadPreviewUrls = new Map();
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 const THEME_STORAGE_KEY = "frame-color-theme-v1";
@@ -228,7 +229,50 @@ document.querySelector("#referenceFile").addEventListener("change", (event) => {
     document.querySelector("#uploadHint").textContent = "参考资料已选择，本演示不会上传文件";
     document.querySelector("#uploadBox").style.borderColor = "#7bb6a6";
   }
+  renderUploadPreview(event.target, document.querySelector("#uploadBox"), file ? [file] : [], { single: true });
 });
+
+function clearUploadPreview(input) {
+  const previousUrls = uploadPreviewUrls.get(input) || [];
+  previousUrls.forEach((url) => URL.revokeObjectURL(url));
+  uploadPreviewUrls.set(input, []);
+}
+
+function renderUploadPreview(input, zone, files, options = {}) {
+  if (!zone) return;
+  clearUploadPreview(input);
+  let preview = zone.querySelector(".upload-preview-grid");
+  if (!preview) {
+    preview = document.createElement("div");
+    preview.className = "upload-preview-grid";
+    zone.append(preview);
+  }
+
+  const visibleFiles = options.single ? files.slice(0, 1) : files.slice(0, 8);
+  zone.classList.toggle("has-upload-preview", visibleFiles.length > 0);
+  preview.innerHTML = "";
+
+  visibleFiles.forEach((file) => {
+    const url = URL.createObjectURL(file);
+    uploadPreviewUrls.get(input).push(url);
+    const item = document.createElement("span");
+    item.className = "upload-preview-thumb";
+    const image = document.createElement("img");
+    image.src = url;
+    image.alt = file.name || "upload preview";
+    const name = document.createElement("em");
+    name.textContent = file.name || "image";
+    item.append(image, name);
+    preview.append(item);
+  });
+
+  if (visibleFiles.length) {
+    const add = document.createElement("span");
+    add.className = "upload-add-thumb";
+    add.textContent = "+";
+    preview.append(add);
+  }
+}
 
 function updateSuiteUpload(inputId, labelId, emptyText) {
   const input = document.querySelector(inputId);
@@ -238,6 +282,7 @@ function updateSuiteUpload(inputId, labelId, emptyText) {
     label.textContent = files.length
       ? `${files.length} 个文件 · ${files.map((file) => file.name).join("、")}`
       : emptyText;
+    renderUploadPreview(input, input.closest(".mini-upload"), files);
   });
 }
 
@@ -264,19 +309,22 @@ document.querySelector("#singleReferenceFile").addEventListener("change", (event
     singleReferenceObjectUrl = URL.createObjectURL(files[0]);
     image.src = singleReferenceObjectUrl;
     image.hidden = false;
-    files.slice(0, 8).forEach((file, index) => {
-      const thumbUrl = URL.createObjectURL(file);
-      singleReferenceThumbUrls.push(thumbUrl);
-      const thumb = document.createElement("img");
-      thumb.src = thumbUrl;
-      thumb.alt = `Reference ${index + 1}`;
-      thumbStack.append(thumb);
-    });
+    const thumbUrl = URL.createObjectURL(files[0]);
+    singleReferenceThumbUrls.push(thumbUrl);
+    const thumb = document.createElement("img");
+    thumb.src = thumbUrl;
+    thumb.alt = "Reference";
+    thumbStack.append(thumb);
+    const addHint = document.createElement("span");
+    addHint.className = "reference-add-hint";
+    addHint.textContent = "+";
+    thumbStack.append(addHint);
     preview.querySelector("span").textContent = "✓";
     preview.querySelector("strong").textContent = "参考图已载入";
     preview.querySelector("small").textContent = files.length > 1
       ? `${files.length} 张参考图 · ${files[0].name}`
       : files[0].name;
+    preview.querySelector("small").textContent = files[0].name;
   } else {
     if (singleReferenceObjectUrl) URL.revokeObjectURL(singleReferenceObjectUrl);
     singleReferenceObjectUrl = null;
