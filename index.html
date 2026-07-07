@@ -14,6 +14,10 @@
         <span>FRAME</span>
       </div>
 
+      <button type="button" class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle sidebar" aria-expanded="true">
+        <span></span>
+      </button>
+
       <div class="workspace-card">
         <span class="workspace-icon">P</span>
         <span>
@@ -45,6 +49,11 @@
         </button>
       </nav>
 
+      <button type="button" class="theme-switch" id="themeSwitch" aria-pressed="false">
+        <span>色彩模式</span>
+        <strong id="themeSwitchLabel">夜间</strong>
+      </button>
+
       <div class="sidebar-tip">
         <strong>PROTOTYPE · 01</strong>
         <p>Local routing. No data uploaded.</p>
@@ -60,7 +69,7 @@
     <main class="main">
       <header class="topbar">
         <div>
-          <p class="eyebrow" id="pageEyebrow">CREATE REQUEST</p>
+          <p class="eyebrow" id="pageEyebrow">制作方式</p>
           <h1 id="pageTitle">创建图片需求</h1>
         </div>
         <div class="topbar-actions">
@@ -72,45 +81,41 @@
       <section class="view active" id="requestView">
         <section class="studio-hero">
           <div class="hero-copy">
-            <span class="micro-label">CHOOSE YOUR WORKFLOW</span>
             <h2>选择熟悉的方式，<br><em>直接开始创作。</em></h2>
-            <p>不再由模型判断分流。美工根据需求精度直接选择制作方式，进入对应工作台。</p>
           </div>
           <div class="hero-signal" aria-hidden="true">
-            <span>01</span>
             <i></i>
-            <b>BRIEF<br>TO FLOW</b>
           </div>
         </section>
 
         <section class="method-picker" aria-label="制作方式">
           <button type="button" class="method-card primary-method" data-method="suite">
             <span class="method-number">01</span>
-            <span class="method-status">AVAILABLE</span>
+            <span class="method-status">可用</span>
             <span class="method-icon">✦</span>
             <strong>AI 生成套图</strong>
             <p>上传产品与基础需求，在画布中一次生成多张风格统一的电商图片。</p>
-            <span class="method-meta"><b>效率优先</b><b>约 50–90 分钟</b></span>
+            <span class="method-meta"><b>效率优先</b></span>
             <span class="method-action">进入套图画布 <i>→</i></span>
           </button>
 
           <button type="button" class="method-card" data-method="single">
             <span class="method-number">02</span>
-            <span class="method-status">AVAILABLE</span>
+            <span class="method-status">可用</span>
             <span class="method-icon">◇</span>
             <strong>手工 AI 单张制作</strong>
             <p>围绕参考图逐张创作，AI 负责背景、模特与局部素材，美工完成合成。</p>
-            <span class="method-meta"><b>效率与准确度平衡</b><b>约 1–2 小时</b></span>
+            <span class="method-meta"><b>效率与准确度平衡</b></span>
             <span class="method-action">进入单张画布 <i>→</i></span>
           </button>
 
           <button type="button" class="method-card" data-method="precision">
             <span class="method-number">03</span>
-            <span class="method-status muted">NEXT</span>
+            <span class="method-status muted">待开发</span>
             <span class="method-icon">⌖</span>
             <strong>精确需求 + AI 辅助</strong>
             <p>人工主导精确排版与产品呈现，AI 仅辅助生成背景、模特和局部效果。</p>
-            <span class="method-meta"><b>质量优先</b><b>约 3–8 小时</b></span>
+            <span class="method-meta"><b>质量优先</b></span>
             <span class="method-action">即将开发</span>
           </button>
         </section>
@@ -414,9 +419,7 @@
               </div>
 
               <div class="assistant-actions" id="assistantActions" hidden>
-                <span>这套图片需要修改吗？</span>
-                <button type="button" class="secondary-button" id="chooseRevision">选择图片修改</button>
-                <button type="button" class="confirm-button" id="approveSuite">无需修改，确认套图</button>
+                <button type="button" class="confirm-button" id="approveSuite">保存</button>
               </div>
 
               <div class="suite-feedback" id="suiteFeedback" aria-live="polite"></div>
@@ -497,12 +500,6 @@
                 <div><strong>上传白底产品图</strong><small id="singleProductFileLabel">建议使用已完成 AI 修图的产品图</small></div>
               </label>
 
-              <label class="mini-upload reference-required">
-                <input type="file" id="singleReferenceFile" accept="image/*" multiple>
-                <span>＋</span>
-                <div><strong>上传参考排版 / 参考图</strong><small id="singleReferenceFileLabel">方式二的主要制作依据</small></div>
-              </label>
-
               <fieldset class="suite-field">
                 <legend>需要 AI 辅助的部分</legend>
                 <div class="constraint-stack" id="singleAssistScopes">
@@ -540,16 +537,13 @@
             <div class="single-canvas-area">
               <section class="reference-frame">
                 <div class="frame-label"><span>REFERENCE</span><b>参考方向</b></div>
-                <div class="reference-visual" id="singleReferencePreview">
+                <label class="reference-visual" id="singleReferencePreview">
+                  <input type="file" id="singleReferenceFile" accept="image/*" multiple>
+                  <img id="singleReferenceImage" alt="已上传的参考图预览" hidden>
                   <span>↥</span>
-                  <strong>参考图</strong>
-                  <small>上传后显示排版方向</small>
-                </div>
-                <div class="reference-tags">
-                  <span>左文右产品</span>
-                  <span>柔和棚拍光</span>
-                  <span>低饱和配色</span>
-                </div>
+                  <strong>点击上传参考图</strong>
+                  <small>支持排版图、风格图和品牌参考</small>
+                </label>
               </section>
 
               <section class="output-frame">
