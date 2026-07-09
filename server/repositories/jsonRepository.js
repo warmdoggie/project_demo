@@ -1,27 +1,30 @@
 const fs = require("fs/promises");
 const path = require("path");
+const { storageDir, uploadsDir } = require("../config/storagePaths");
 
-const storageDir = path.join(__dirname, "..", "storage");
-const uploadsDir = path.join(storageDir, "uploads");
 const databasePath = path.join(storageDir, "db.json");
 
 const emptyDatabase = {
+  users: [],
   tasks: [],
   assets: [],
   generationJobs: [],
   generatedVersions: [],
   revisionRequests: [],
-  reviewRecords: []
+  reviewRecords: [],
+  auditLogs: []
 };
 
 function normalizeDatabase(data) {
   return {
+    users: Array.isArray(data?.users) ? data.users : [],
     tasks: Array.isArray(data?.tasks) ? data.tasks : [],
     assets: Array.isArray(data?.assets) ? data.assets : [],
     generationJobs: Array.isArray(data?.generationJobs) ? data.generationJobs : [],
     generatedVersions: Array.isArray(data?.generatedVersions) ? data.generatedVersions : [],
     revisionRequests: Array.isArray(data?.revisionRequests) ? data.revisionRequests : [],
-    reviewRecords: Array.isArray(data?.reviewRecords) ? data.reviewRecords : []
+    reviewRecords: Array.isArray(data?.reviewRecords) ? data.reviewRecords : [],
+    auditLogs: Array.isArray(data?.auditLogs) ? data.auditLogs : []
   };
 }
 

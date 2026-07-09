@@ -1,12 +1,16 @@
 const express = require("express");
 const generationService = require("../services/generationService");
+const { requireRole } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 
-router.post("/tasks/:taskId/generation-jobs", async (req, res, next) => {
+router.post("/tasks/:taskId/generation-jobs", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    const result = await generationService.createGenerationJob(req.params.taskId, req.body);
+    const result = await generationService.createGenerationJob(req.params.taskId, {
+      ...req.body,
+      createdBy: req.currentUser?.id || req.body?.createdBy
+    });
     sendSuccess(res, result, 201);
   } catch (error) {
     next(error);

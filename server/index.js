@@ -1,12 +1,20 @@
+require("./config/env");
 const express = require("express");
+const session = require("express-session");
 const path = require("path");
+const auditLogRoutes = require("./routes/auditLogs");
+const authRoutes = require("./routes/auth");
 const assetRoutes = require("./routes/assets");
 const generationJobRoutes = require("./routes/generationJobs");
 const healthRoutes = require("./routes/health");
 const historyRoutes = require("./routes/history");
 const taskRoutes = require("./routes/tasks");
+const versionRoutes = require("./routes/versions");
+const { attachCurrentUser } = require("./middleware/auth");
+const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { ensureDatabase } = require("./repositories/storageRepository");
+const { ensureDefaultUser } = require("./services/authService");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -17,6 +25,19 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
   .filter(Boolean);
 
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
+app.use(session({
+  name: "frame.sid",
+  secret: process.env.SESSION_SECRET || "dev-session-secret-change-me",
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    sameSite: isProduction ? "strict" : "lax",
+    secure: isProduction,
+    maxAge: 1000 * 60 * 60 * 8
+  }
+}));
+app.use(attachCurrentUser);
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
@@ -27,6 +48,7 @@ app.use((req, res, next) => {
   if (origin && allowOrigin) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Credentials", "true");
   }
 
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
@@ -40,7 +62,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use("/uploads", express.static(path.join(__dirname, "storage", "uploads")));
+app.use("/uploads", express.static(uploadsDir));
 function sendMockGeneratedImage(req, res) {
   const index = String(req.params.index || "1").replace(/[^\d]/g, "") || "1";
   const label = `Mock ${index}`;
@@ -58,10 +80,13 @@ function sendMockGeneratedImage(req, res) {
 
 app.get("/mock/generated-:index.svg", sendMockGeneratedImage);
 app.get("/mock/generated-:index.png", sendMockGeneratedImage);
+app.use("/api/auth", authRoutes);
+app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/health", healthRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);
 app.use("/api/history", historyRoutes);
+app.use("/api/versions", versionRoutes);
 app.use("/api", generationJobRoutes);
 
 const frontendRoot = path.join(__dirname, "..");
@@ -77,8 +102,10 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error(err);
   if (err.status && err.code) {
+    if (err.status >= 500) {
+      console.error(err);
+    }
     sendError(res, err.status, err.code, err.message, err.details);
     return;
   }
@@ -86,6 +113,7 @@ app.use((err, req, res, next) => {
 });
 
 ensureDatabase()
+  .then(() => ensureDefaultUser())
   .then(() => {
     app.listen(port, () => {
       console.log(`Backend server listening on http://localhost:${port}`);

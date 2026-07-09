@@ -1,4 +1,5 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { appendAuditLog } = require("./auditService");
 const generationProvider = require("../providers/generationProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
@@ -119,11 +120,12 @@ async function createGenerationJob(taskId, input) {
     prompt: normalizedInput.prompt,
     modelConfig: normalizedInput.modelConfig,
     requestedCount: normalizedInput.requestedCount,
+    createdBy: normalizeString(input?.createdBy),
     startedAt: now,
     createdAt: now
   };
 
-  await updateDatabase((currentDb) => ({
+  await updateDatabase((currentDb) => appendAuditLog({
     ...currentDb,
     tasks: currentDb.tasks.map((item) => (
       item.id === taskId
@@ -135,6 +137,17 @@ async function createGenerationJob(taskId, input) {
         : item
     )),
     generationJobs: [runningJob, ...currentDb.generationJobs]
+  }, {
+    actorId: runningJob.createdBy,
+    action: "generation.started",
+    entityType: "generationJob",
+    entityId: runningJob.id,
+    metadata: {
+      taskId,
+      requestedCount: runningJob.requestedCount,
+      imageType: normalizedInput.imageType
+    },
+    createdAt: now
   }));
 
   let providerResult;
@@ -156,7 +169,7 @@ async function createGenerationJob(taskId, input) {
       completedAt: failedAt
     };
 
-    await updateDatabase((currentDb) => ({
+    await updateDatabase((currentDb) => appendAuditLog({
       ...currentDb,
       tasks: currentDb.tasks.map((item) => (
         item.id === taskId
@@ -170,6 +183,16 @@ async function createGenerationJob(taskId, input) {
       generationJobs: currentDb.generationJobs.map((job) => (
         job.id === jobId ? failedJob : job
       ))
+    }, {
+      actorId: runningJob.createdBy,
+      action: "generation.failed",
+      entityType: "generationJob",
+      entityId: jobId,
+      metadata: {
+        taskId,
+        errorMessage: failedJob.errorMessage
+      },
+      createdAt: failedAt
     }));
 
     throw createHttpError(502, "PROVIDER_ERROR", failedJob.errorMessage);
@@ -220,7 +243,7 @@ async function createGenerationJob(taskId, input) {
     completedAt
   };
 
-  await updateDatabase((currentDb) => ({
+  await updateDatabase((currentDb) => appendAuditLog({
     ...currentDb,
     tasks: currentDb.tasks.map((item) => (
       item.id === taskId
@@ -236,6 +259,17 @@ async function createGenerationJob(taskId, input) {
       job.id === jobId ? completedJob : job
     )),
     generatedVersions: [...versions, ...currentDb.generatedVersions]
+  }, {
+    actorId: runningJob.createdBy,
+    action: "generation.succeeded",
+    entityType: "generationJob",
+    entityId: jobId,
+    metadata: {
+      taskId,
+      versionIds: versions.map((version) => version.id),
+      assetIds: generatedAssets.map((asset) => asset.id)
+    },
+    createdAt: completedAt
   }));
 
   return {

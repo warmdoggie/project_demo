@@ -388,6 +388,97 @@ textarea,
   background: transparent;
 }
 
+.user-card button:hover {
+  color: var(--text);
+}
+
+.auth-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 8, 10, .58);
+  backdrop-filter: blur(10px);
+}
+
+.auth-modal[hidden] {
+  display: none;
+}
+
+.auth-dialog {
+  position: relative;
+  width: min(420px, 100%);
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-strong);
+  box-shadow: var(--shadow);
+}
+
+.auth-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--text-soft);
+  background: var(--surface);
+}
+
+.auth-dialog h2 {
+  margin: 18px 0 8px;
+  color: var(--text);
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.auth-dialog p {
+  margin: 0 0 22px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.auth-dialog form {
+  display: grid;
+  gap: 14px;
+}
+
+.auth-dialog label {
+  display: grid;
+  gap: 8px;
+}
+
+.auth-dialog label span {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.auth-dialog input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  color: var(--text);
+  background: var(--surface);
+}
+
+.auth-message {
+  min-height: 22px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.auth-message.error {
+  color: #ff8d84;
+}
+
 /* Main frame */
 
 .main {

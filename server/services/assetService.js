@@ -1,4 +1,5 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
@@ -75,10 +76,11 @@ async function createAsset(taskId, input) {
       id: createId("asset"),
       taskId,
       ...normalizedInput,
+      createdBy: normalizeString(input?.createdBy),
       createdAt: now
     };
 
-    return {
+    return appendAuditLog({
       ...db,
       tasks: db.tasks.map((item) => (
         item.id === taskId
@@ -90,7 +92,18 @@ async function createAsset(taskId, input) {
           : item
       )),
       assets: [createdAsset, ...db.assets]
-    };
+    }, {
+      actorId: createdAsset.createdBy,
+      action: "asset.created",
+      entityType: "asset",
+      entityId: createdAsset.id,
+      metadata: {
+        taskId,
+        type: createdAsset.type,
+        storageType: createdAsset.storageType
+      },
+      createdAt: now
+    });
   });
 
   return createdAsset;

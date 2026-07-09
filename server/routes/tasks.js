@@ -1,12 +1,16 @@
 const express = require("express");
 const taskService = require("../services/taskService");
+const { requireRole } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 
-router.post("/", async (req, res, next) => {
+router.post("/", requireRole(["admin", "operator"]), async (req, res, next) => {
   try {
-    const task = await taskService.createTask(req.body);
+    const task = await taskService.createTask({
+      ...req.body,
+      createdBy: req.currentUser?.id || req.body?.createdBy
+    });
     sendSuccess(res, { task }, 201);
   } catch (error) {
     next(error);

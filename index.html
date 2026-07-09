@@ -60,9 +60,9 @@
       </div>
 
       <div class="user-card">
-        <span class="avatar">林</span>
-        <span><strong>林小满</strong><small>运营专员</small></span>
-        <button aria-label="更多">•••</button>
+        <span class="avatar" id="authAvatar">访</span>
+        <span><strong id="authUserName">未登录</strong><small id="authUserRole">访客模式</small></span>
+        <button type="button" id="authToggle" aria-label="登录">登录</button>
       </div>
     </aside>
 
@@ -843,6 +843,27 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <div class="auth-modal" id="authModal" hidden>
+    <div class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <button type="button" class="auth-close" id="authClose" aria-label="关闭登录面板">×</button>
+      <span class="section-icon violet">ID</span>
+      <h2 id="authTitle">登录 FRAME</h2>
+      <p>使用内部账号登录后，任务、生成、返修和审核会记录到你的用户身份。</p>
+      <form id="authForm">
+        <label>
+          <span>邮箱</span>
+          <input id="authEmail" type="email" autocomplete="username" value="admin@example.com" required>
+        </label>
+        <label>
+          <span>密码</span>
+          <input id="authPassword" type="password" autocomplete="current-password" value="admin123" required>
+        </label>
+        <button type="submit" class="primary-button">登录</button>
+      </form>
+      <div class="auth-message" id="authMessage" aria-live="polite"></div>
+    </div>
   </div>
 
   <script src="app.js"></script>

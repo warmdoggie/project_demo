@@ -1,4 +1,5 @@
 const express = require("express");
+const { isAuthRequired } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 const { getStorageDriverName, readDatabase } = require("../repositories/storageRepository");
 
@@ -10,8 +11,10 @@ router.get("/", async (req, res, next) => {
 
     sendSuccess(res, {
       status: "ok",
+      authRequired: isAuthRequired(),
       storage: {
         type: getStorageDriverName(),
+        users: db.users.length,
         tasks: db.tasks.length,
         assets: db.assets.length,
         generationJobs: db.generationJobs.length,

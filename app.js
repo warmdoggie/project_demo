@@ -52,6 +52,7 @@ let singleReferenceObjectUrl = null;
 let singleReferenceThumbUrls = [];
 const uploadPreviewUrls = new Map();
 const uploadAssetUrls = new Map();
+const uploadAssetFiles = new Map();
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 const WORKFLOW_STORAGE_KEY = "frame-workflow-data-v1";
@@ -59,6 +60,7 @@ const THEME_STORAGE_KEY = "frame-color-theme-v1";
 const API_BASE_URL = window.FRAME_API_BASE_URL
   || localStorage.getItem("frame-api-base-url")
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
+let currentUser = null;
 const COLOR_THEMES = ["night", "day", "focus"];
 const COLOR_THEME_LABELS = {
   night: "夜间",
@@ -246,6 +248,7 @@ function clearUploadedAssets(input) {
   const previousUrls = uploadAssetUrls.get(input.id) || [];
   previousUrls.forEach((url) => URL.revokeObjectURL(url));
   uploadAssetUrls.set(input.id, []);
+  uploadAssetFiles.delete(input.id);
 }
 
 function uploadAssetContext(inputId) {
@@ -291,11 +294,14 @@ function persistUploadedAssets(input, files, options = {}) {
   const visibleFiles = options.single ? files.slice(0, 1) : files.slice(0, 8);
   const createdAt = new Date().toISOString();
   const urls = [];
+  const fileEntries = new Map();
   const assets = visibleFiles.map((file, index) => {
     const previewUrl = URL.createObjectURL(file);
+    const assetId = createId("asset");
     urls.push(previewUrl);
+    fileEntries.set(assetId, file);
     return {
-      id: createId("asset"),
+      id: assetId,
       taskId: context.taskId,
       workflowType: context.workflowType,
       type: context.type,
@@ -311,6 +317,7 @@ function persistUploadedAssets(input, files, options = {}) {
     };
   });
   uploadAssetUrls.set(input.id, urls);
+  uploadAssetFiles.set(input.id, fileEntries);
   data.assets = data.assets.filter((asset) => asset.sourceInputId !== input.id);
   data.assets.push(...assets);
   persistWorkflowData(data);
@@ -433,24 +440,181 @@ function escapeHtml(value) {
 }
 
 async function apiRequest(path, options = {}) {
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {})
-    },
+    credentials: "include",
+    headers: isFormData
+      ? { ...(options.headers || {}) }
+      : {
+          "Content-Type": "application/json",
+          ...(options.headers || {})
+        },
     ...options,
-    body: options.body ? JSON.stringify(options.body) : undefined
+    body: isFormData
+      ? options.body
+      : options.body ? JSON.stringify(options.body) : undefined
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.success) {
-    throw new Error(payload?.error?.message || `API request failed: ${response.status}`);
+    const error = new Error(payload?.error?.message || `API request failed: ${response.status}`);
+    error.status = response.status;
+    error.code = payload?.error?.code;
+    if (error.status === 401) {
+      showAuthModal("请先登录后再继续操作。");
+    }
+    throw error;
   }
   return payload.data;
 }
 
+function roleLabel(role) {
+  const labels = {
+    admin: "管理员",
+    operator: "运营",
+    designer: "设计师",
+    reviewer: "审核员"
+  };
+  return labels[role] || "成员";
+}
+
+function updateAuthUI(user) {
+  currentUser = user || null;
+  const avatar = document.querySelector("#authAvatar");
+  const name = document.querySelector("#authUserName");
+  const role = document.querySelector("#authUserRole");
+  const toggle = document.querySelector("#authToggle");
+
+  if (!avatar || !name || !role || !toggle) return;
+
+  if (currentUser) {
+    avatar.textContent = currentUser.name?.trim()?.[0] || "U";
+    name.textContent = currentUser.name || currentUser.email || "已登录";
+    role.textContent = roleLabel(currentUser.role);
+    toggle.textContent = "退出";
+    toggle.setAttribute("aria-label", "退出登录");
+    return;
+  }
+
+  avatar.textContent = "访";
+  name.textContent = "未登录";
+  role.textContent = "访客模式";
+  toggle.textContent = "登录";
+  toggle.setAttribute("aria-label", "登录");
+}
+
+function showAuthModal(message = "") {
+  const modal = document.querySelector("#authModal");
+  const messageEl = document.querySelector("#authMessage");
+  if (!modal) return;
+  if (messageEl) {
+    messageEl.textContent = message;
+    messageEl.classList.toggle("error", Boolean(message));
+  }
+  modal.hidden = false;
+  document.querySelector("#authEmail")?.focus();
+}
+
+function hideAuthModal() {
+  const modal = document.querySelector("#authModal");
+  const messageEl = document.querySelector("#authMessage");
+  if (messageEl) {
+    messageEl.textContent = "";
+    messageEl.classList.remove("error");
+  }
+  if (modal) modal.hidden = true;
+}
+
+async function loadCurrentUser() {
+  try {
+    const data = await apiRequest("/api/auth/me", { method: "GET" });
+    updateAuthUI(data.user);
+  } catch {
+    updateAuthUI(null);
+  }
+}
+
+async function loginUser(email, password) {
+  const data = await apiRequest("/api/auth/login", {
+    method: "POST",
+    body: { email, password }
+  });
+  updateAuthUI(data.user);
+  hideAuthModal();
+}
+
+async function logoutUser() {
+  try {
+    await apiRequest("/api/auth/logout", { method: "POST" });
+  } finally {
+    updateAuthUI(null);
+  }
+}
+
+function initAuthControls() {
+  const toggle = document.querySelector("#authToggle");
+  const close = document.querySelector("#authClose");
+  const modal = document.querySelector("#authModal");
+  const form = document.querySelector("#authForm");
+  const message = document.querySelector("#authMessage");
+
+  toggle?.addEventListener("click", async () => {
+    if (currentUser) {
+      await logoutUser();
+      return;
+    }
+    showAuthModal();
+  });
+
+  close?.addEventListener("click", hideAuthModal);
+  modal?.addEventListener("click", (event) => {
+    if (event.target === modal) hideAuthModal();
+  });
+
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = form.querySelector("button[type='submit']");
+    if (message) {
+      message.textContent = "";
+      message.classList.remove("error");
+    }
+    if (submit) {
+      submit.disabled = true;
+      submit.textContent = "登录中";
+    }
+
+    try {
+      await loginUser(
+        document.querySelector("#authEmail").value.trim(),
+        document.querySelector("#authPassword").value
+      );
+    } catch (error) {
+      if (message) {
+        message.textContent = error.message || "登录失败";
+        message.classList.add("error");
+      }
+    } finally {
+      if (submit) {
+        submit.disabled = false;
+        submit.textContent = "登录";
+      }
+    }
+  });
+
+  loadCurrentUser();
+}
+
 function workflowAssets(workflowType) {
+  const fileEntries = new Map();
+  uploadAssetFiles.forEach((entries) => {
+    entries.forEach((file, assetId) => fileEntries.set(assetId, file));
+  });
+
   return loadWorkflowData().assets
     .filter((asset) => asset.workflowType === workflowType && asset.type !== "generated_output")
+    .map((asset) => ({
+      ...asset,
+      localFile: fileEntries.get(asset.id) || null
+    }))
     .slice(0, 8);
 }
 
@@ -482,6 +646,20 @@ async function createBackendTask(workflowType, input) {
 async function createBackendAssets(taskId, assets) {
   const createdAssets = [];
   for (const asset of assets) {
+    if (asset.localFile) {
+      const formData = new FormData();
+      formData.append("files", asset.localFile);
+      formData.append("type", asset.type || "reference_layout");
+      formData.append("sortOrder", String(asset.sortOrder || 0));
+
+      const data = await apiRequest(`/api/tasks/${taskId}/assets/upload`, {
+        method: "POST",
+        body: formData
+      });
+      createdAssets.push(...(data.assets || []));
+      continue;
+    }
+
     const data = await apiRequest(`/api/tasks/${taskId}/assets`, {
       method: "POST",
       body: {
@@ -715,7 +893,9 @@ function backendHistoryItemToRecord(item) {
 }
 
 async function loadBackendHistoryRecords() {
-  const response = await fetch(`${API_BASE_URL}/api/history`);
+  const response = await fetch(`${API_BASE_URL}/api/history`, {
+    credentials: "include"
+  });
   if (!response.ok) {
     throw new Error(`History API failed with ${response.status}`);
   }
@@ -1571,6 +1751,7 @@ document.querySelectorAll("[data-decision]").forEach((button) => {
 });
 
 renderResult(collectFormData(), workflowDefinitions.method2);
+initAuthControls();
 
 const requestedView = new URLSearchParams(window.location.search).get("view");
 if (requestedView && views[requestedView]) {

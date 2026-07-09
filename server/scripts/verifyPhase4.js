@@ -1,0 +1,95 @@
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+async function main() {
+  process.env.STORAGE_DRIVER = "sqlite";
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-backend-phase4-"));
+  process.env.DEFAULT_ADMIN_EMAIL = "admin@example.com";
+  process.env.DEFAULT_ADMIN_PASSWORD = "admin123";
+
+  const { ensureDatabase, getStorageDriverName, readDatabase } = require("../repositories/storageRepository");
+  const authService = require("../services/authService");
+  const taskService = require("../services/taskService");
+  const assetService = require("../services/assetService");
+  const generationService = require("../services/generationService");
+
+  await ensureDatabase();
+  await authService.ensureDefaultUser();
+
+  const admin = await authService.login({
+    email: "admin@example.com",
+    password: "admin123"
+  });
+
+  const task = await taskService.createTask({
+    title: "Phase 4 SQLite auth task",
+    productName: "Demo Product",
+    workflowType: "single",
+    imageTypes: ["main"],
+    createdBy: admin.id,
+    brief: {
+      promptText: "Create a SQLite-backed demo image"
+    }
+  });
+
+  const asset = await assetService.createAsset(task.id, {
+    type: "reference_layout",
+    fileName: "reference.png",
+    mimeType: "image/png",
+    size: 10,
+    url: "/uploads/reference.png",
+    createdBy: admin.id
+  });
+
+  const generation = await generationService.createGenerationJob(task.id, {
+    inputAssetIds: [asset.id],
+    imageType: "main",
+    requestedCount: 1,
+    createdBy: admin.id,
+    prompt: {
+      userPrompt: "Create a SQLite-backed demo image"
+    },
+    modelConfig: {
+      provider: "mock"
+    }
+  });
+
+  const db = await readDatabase();
+  const auditActions = db.auditLogs.map((item) => item.action);
+
+  if (getStorageDriverName() !== "sqlite") {
+    throw new Error("Expected sqlite storage driver");
+  }
+
+  if (db.users.length !== 1) {
+    throw new Error(`Expected one default user, got ${db.users.length}`);
+  }
+
+  if (task.createdBy !== admin.id || asset.createdBy !== admin.id || generation.job.createdBy !== admin.id) {
+    throw new Error("Expected created records to keep current user id");
+  }
+
+  for (const action of ["task.created", "asset.created", "generation.started", "generation.succeeded"]) {
+    if (!auditActions.includes(action)) {
+      throw new Error(`Expected audit log action ${action}`);
+    }
+  }
+
+  console.log(JSON.stringify({
+    ok: true,
+    storageDriver: getStorageDriverName(),
+    storageDir: process.env.STORAGE_DIR,
+    userId: admin.id,
+    taskId: task.id,
+    assetId: asset.id,
+    jobId: generation.job.id,
+    versionId: generation.versions[0]?.id,
+    auditLogs: db.auditLogs.length
+  }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,4 +1,5 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
@@ -68,9 +69,19 @@ async function createTask(input) {
     updatedAt: now
   };
 
-  await updateDatabase((db) => ({
+  await updateDatabase((db) => appendAuditLog({
     ...db,
     tasks: [task, ...db.tasks]
+  }, {
+    actorId: task.createdBy,
+    action: "task.created",
+    entityType: "task",
+    entityId: task.id,
+    metadata: {
+      workflowType: task.workflowType,
+      productName: task.productName
+    },
+    createdAt: now
   }));
 
   return task;

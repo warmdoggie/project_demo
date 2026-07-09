@@ -5,5 +5,7 @@
 node_modules/
 server/storage/uploads/*
 !server/storage/uploads/.gitkeep
+server/storage/*.sqlite
+server/storage/*.sqlite-*
 .DS_Store
 Thumbs.db

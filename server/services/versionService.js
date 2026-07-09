@@ -1,0 +1,278 @@
+const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const generationService = require("./generationService");
+const { appendAuditLog } = require("./auditService");
+const { createId } = require("../utils/ids");
+const { createHttpError } = require("../utils/errors");
+
+const REVIEW_DECISIONS = new Set(["approve", "minor_revision", "redo", "reject"]);
+
+function normalizeString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeStringArray(value) {
+  return Array.isArray(value)
+    ? value.map(normalizeString).filter(Boolean)
+    : [];
+}
+
+function normalizeChecks(value) {
+  return Array.isArray(value)
+    ? value
+        .filter((item) => item && typeof item === "object")
+        .map((item) => ({
+          key: normalizeString(item.key),
+          passed: Boolean(item.passed),
+          note: normalizeString(item.note)
+        }))
+        .filter((item) => item.key)
+    : [];
+}
+
+function reviewStatusFromDecision(decision) {
+  if (decision === "approve") return "approved";
+  if (decision === "reject") return "rejected";
+  return "revision_needed";
+}
+
+async function getVersionContext(versionId) {
+  const db = await readDatabase();
+  const version = db.generatedVersions.find((item) => item.id === versionId);
+
+  if (!version) {
+    throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+  }
+
+  const task = db.tasks.find((item) => item.id === version.taskId);
+
+  if (!task) {
+    throw createHttpError(404, "NOT_FOUND", "Task was not found");
+  }
+
+  return { db, task, version };
+}
+
+async function createRevision(versionId, input = {}) {
+  const { task, version } = await getVersionContext(versionId);
+  const instruction = normalizeString(input.instruction);
+  const now = new Date().toISOString();
+
+  if (!instruction) {
+    throw createHttpError(400, "VALIDATION_ERROR", "instruction is required");
+  }
+
+  const revision = {
+    id: createId("revision"),
+    taskId: task.id,
+    versionId: version.id,
+    targetScopes: normalizeStringArray(input.targetScopes),
+    instruction,
+    status: "running",
+    createdBy: normalizeString(input.createdBy) || "local-user",
+    createdAt: now
+  };
+
+  await updateDatabase((db) => appendAuditLog({
+    ...db,
+    tasks: db.tasks.map((item) => (
+      item.id === task.id
+        ? {
+            ...item,
+            status: "generating",
+            updatedAt: now
+          }
+        : item
+    )),
+    generatedVersions: db.generatedVersions.map((item) => (
+      item.id === version.id
+        ? {
+            ...item,
+            status: "revising"
+          }
+        : item
+    )),
+    revisionRequests: [revision, ...db.revisionRequests]
+  }, {
+    actorId: revision.createdBy,
+    action: "revision.started",
+    entityType: "revisionRequest",
+    entityId: revision.id,
+    metadata: {
+      taskId: task.id,
+      versionId: version.id,
+      targetScopes: revision.targetScopes
+    },
+    createdAt: now
+  }));
+
+  try {
+    const generationResult = await generationService.createGenerationJob(task.id, {
+      parentVersionId: version.id,
+      inputAssetIds: normalizeStringArray(input.inputAssetIds),
+      imageType: normalizeString(input.imageType) || version.imageType || "main",
+      requestedCount: Number(input.requestedCount) || 1,
+      prompt: {
+        userPrompt: instruction,
+        systemInstruction: normalizeString(input.systemInstruction),
+        negativePrompt: normalizeString(input.negativePrompt),
+        preservedElements: normalizeStringArray(input.preservedElements),
+        assistScopes: normalizeStringArray(input.targetScopes)
+      },
+      modelConfig: {
+        provider: normalizeString(input.provider) || "mock",
+        model: normalizeString(input.model),
+        size: normalizeString(input.size) || "1:1",
+        quality: normalizeString(input.quality) || "draft"
+      }
+    });
+
+    const completedAt = new Date().toISOString();
+    const resultVersion = generationResult.versions[0] || null;
+    const completedRevision = {
+      ...revision,
+      status: "done",
+      resultVersionId: resultVersion?.id,
+      completedAt
+    };
+
+    await updateDatabase((db) => appendAuditLog({
+      ...db,
+      revisionRequests: db.revisionRequests.map((item) => (
+        item.id === revision.id ? completedRevision : item
+      ))
+    }, {
+      actorId: revision.createdBy,
+      action: "revision.done",
+      entityType: "revisionRequest",
+      entityId: revision.id,
+      metadata: {
+        taskId: task.id,
+        versionId: version.id,
+        resultVersionId: completedRevision.resultVersionId
+      },
+      createdAt: completedAt
+    }));
+
+    return {
+      revision: completedRevision,
+      job: generationResult.job,
+      versions: generationResult.versions,
+      assets: generationResult.assets
+    };
+  } catch (error) {
+    const failedAt = new Date().toISOString();
+    const failedRevision = {
+      ...revision,
+      status: "failed",
+      errorMessage: error.message || "Revision generation failed",
+      completedAt: failedAt
+    };
+
+    await updateDatabase((db) => appendAuditLog({
+      ...db,
+      tasks: db.tasks.map((item) => (
+        item.id === task.id
+          ? {
+              ...item,
+              status: "generated",
+              updatedAt: failedAt
+            }
+          : item
+      )),
+      generatedVersions: db.generatedVersions.map((item) => (
+        item.id === version.id
+          ? {
+              ...item,
+              status: "generated"
+            }
+          : item
+      )),
+      revisionRequests: db.revisionRequests.map((item) => (
+        item.id === revision.id ? failedRevision : item
+      ))
+    }, {
+      actorId: revision.createdBy,
+      action: "revision.failed",
+      entityType: "revisionRequest",
+      entityId: revision.id,
+      metadata: {
+        taskId: task.id,
+        versionId: version.id,
+        errorMessage: failedRevision.errorMessage
+      },
+      createdAt: failedAt
+    }));
+
+    throw error;
+  }
+}
+
+async function createReview(versionId, input = {}) {
+  const { task, version } = await getVersionContext(versionId);
+  const decision = normalizeString(input.decision) || "minor_revision";
+
+  if (!REVIEW_DECISIONS.has(decision)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "decision is not supported");
+  }
+
+  const now = new Date().toISOString();
+  const nextStatus = reviewStatusFromDecision(decision);
+  const review = {
+    id: createId("review"),
+    taskId: task.id,
+    versionId: version.id,
+    decision,
+    checks: normalizeChecks(input.checks),
+    note: normalizeString(input.note),
+    reviewerId: normalizeString(input.reviewerId) || "local-reviewer",
+    createdAt: now
+  };
+
+  await updateDatabase((db) => appendAuditLog({
+    ...db,
+    tasks: db.tasks.map((item) => (
+      item.id === task.id
+        ? {
+            ...item,
+            status: nextStatus,
+            updatedAt: now
+          }
+        : item
+    )),
+    generatedVersions: db.generatedVersions.map((item) => (
+      item.id === version.id
+        ? {
+            ...item,
+            status: nextStatus,
+            isSelected: decision === "approve" ? true : item.isSelected
+          }
+        : item
+    )),
+    reviewRecords: [review, ...db.reviewRecords]
+  }, {
+    actorId: review.reviewerId,
+    action: "review.created",
+    entityType: "reviewRecord",
+    entityId: review.id,
+    metadata: {
+      taskId: task.id,
+      versionId: version.id,
+      decision
+    },
+    createdAt: now
+  }));
+
+  return {
+    review,
+    version: {
+      ...version,
+      status: nextStatus,
+      isSelected: decision === "approve" ? true : version.isSelected
+    }
+  };
+}
+
+module.exports = {
+  createReview,
+  createRevision
+};

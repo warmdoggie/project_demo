@@ -1,11 +1,13 @@
 const jsonRepository = require("./jsonRepository");
+const sqliteRepository = require("./sqliteRepository");
 
 const DRIVER_MODULES = {
-  json: jsonRepository
+  json: jsonRepository,
+  sqlite: sqliteRepository
 };
 
 function normalizeDriver(value) {
-  return String(value || "json").trim().toLowerCase();
+  return String(value || "sqlite").trim().toLowerCase();
 }
 
 function getStorageDriverName() {

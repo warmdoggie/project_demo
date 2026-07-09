@@ -183,14 +183,16 @@ POST /api/versions/:id/reviews
 -> 视情况更新 task.status
 ```
 
-### Phase 4：数据层升级
+### Phase 4：数据层升级、登录和多人协作基础
 
-预计时间：1-3 天，视选型而定
+预计时间：3-6 天，视选型和登录范围而定
 
 目标：
 
-- 从 JSON 文件升级到 SQLite 或 Postgres/Supabase。
+- 从 JSON 文件升级到 SQLite，解决多人同时操作时的数据覆盖风险。
 - 引入清晰的 repository 层，业务逻辑不直接依赖具体数据库。
+- 增加最小可用登录能力，让 `createdBy`、`assignedTo`、`reviewerId` 不再写死为占位用户。
+- 增加基础权限和审计字段，为公司内部多人协作做准备。
 
 推荐演进：
 
@@ -207,7 +209,75 @@ JSON 适合 demo，但限制明显：
 - 数据量大后查询困难。
 - 不适合公司内部多人系统长期使用。
 
-如果时间允许，可以跳过 JSON，直接使用 SQLite。若当前目标是快速打通 demo，JSON 更容易理解和调试，但必须在文档中明确它只是临时存储方案。
+当前项目已经有 `storageRepository` 适配层，因此 Phase 4 不应该继续扩大 JSON 的使用范围，而应该优先补一个 SQLite driver。业务层继续调用同一套 repository 接口，后续迁移到 Postgres/Supabase 时主要替换 repository 和数据库 schema。
+
+推荐拆分：
+
+```text
+Phase 4.1：SQLite repository
+-> 建立 SQLite 数据库文件
+-> 创建 users/tasks/assets/generation_jobs/generated_versions/revision_requests/review_records 表
+-> 用事务包裹创建生成任务、创建返修、创建审核等多步写入
+-> 保留 JSON driver 作为 demo fallback，不作为正式多人存储
+
+Phase 4.2：登录和 Session
+-> 增加 users 表
+-> 增加 POST /api/auth/login
+-> 增加 POST /api/auth/logout
+-> 增加 GET /api/auth/me
+-> 使用 cookie + server session，先不引入复杂 JWT
+
+Phase 4.3：用户字段接入业务
+-> 创建任务时 createdBy 来自当前登录用户
+-> 审核时 reviewerId 来自当前登录用户
+-> 返修和生成记录保留 createdBy / updatedBy
+-> 任务可以 assignedTo 到设计师或运营
+
+Phase 4.4：基础权限
+-> admin：可以查看和操作全部数据
+-> operator：可以创建任务、查看任务、发起生成
+-> designer：可以登记素材、生成、返修
+-> reviewer：可以审核版本
+
+Phase 4.5：审计和并发保护
+-> 关键写操作记录 actorId、action、entityType、entityId、createdAt
+-> 对状态更新增加 updatedAt 检查，避免旧页面覆盖新状态
+-> 对创建生成、返修、审核使用数据库事务
+```
+
+当前实现进度：
+
+- 已新增 SQLite driver，并默认使用 `STORAGE_DRIVER=sqlite`。
+- 已保留 JSON driver，可通过 `STORAGE_DRIVER=json` 回退 demo 存储。
+- 已支持首次从 `server/storage/db.json` 导入 SQLite。
+- 已新增 session 登录接口：`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`。
+- 已新增管理员创建用户接口：`POST /api/auth/users`。
+- 已把 `createdBy`、`reviewerId` 接入当前登录用户。
+- 已接入基础角色权限：`admin`、`operator`、`designer`、`reviewer`。
+- 已新增审计日志：任务、素材、生成、返修、审核、用户创建会写入 `auditLogs`。
+- 已新增 `GET /api/audit-logs`，仅 admin 可查看。
+- 已完成前端登录弹窗，页面可读取当前 session 并登录/退出。
+- 已新增真实图片上传：`POST /api/tasks/:taskId/assets/upload` 支持 `multipart/form-data`。
+- 已将前端上传素材从临时 `blob:` 登记升级为优先上传真实文件，后端返回稳定 `/uploads/...` URL。
+
+第一版登录不建议做得太复杂。当前系统更像公司内部工作流工具，优先推荐 `express-session + bcrypt`：
+
+```text
+浏览器登录
+-> 后端写入 session
+-> 浏览器通过 HttpOnly cookie 保持登录
+-> 后端从 req.user 判断是谁在操作
+```
+
+暂不建议一开始使用 JWT，除非明确需要移动端、开放 API 或跨多个独立服务。Session 更容易理解、退出登录更直接，也更适合当前阶段。
+
+Phase 4 成功标准：
+
+- 多人同时创建任务、生成版本、审核版本时，不会互相覆盖数据。
+- 重启后端后，用户、任务、版本、审核、返修数据仍然存在。
+- 所有写操作都能追踪到具体用户。
+- 未登录用户不能创建、生成、返修、审核。
+- 不同角色至少有最基本的操作边界。
 
 ### Phase 5：真实 AI、云存储和公司部署
 
@@ -217,7 +287,7 @@ JSON 适合 demo，但限制明显：
 
 - 替换 mock provider 为真实 AI provider。
 - 替换本地 uploads 为云存储或公司内部对象存储。
-- 增加登录、权限、审计和部署配置。
+- 增强部署配置、日志、备份和监控。
 
 可选 provider：
 
@@ -247,22 +317,29 @@ internalStorageProvider
 server/
   index.js
   routes/
+    auth.js              # Phase 4 引入
     tasks.js
     assets.js
     generationJobs.js
     history.js
+    versions.js
   services/
+    authService.js       # Phase 4 引入
     taskService.js
     assetService.js
     generationService.js
     historyService.js
+    versionService.js
   providers/
     generationProvider.js
     mockProvider.js
   repositories/
     jsonRepository.js
+    sqliteRepository.js  # Phase 4 引入
+    storageRepository.js
   storage/
     db.json
+    app.sqlite           # Phase 4 引入
     uploads/
   utils/
     ids.js
@@ -293,6 +370,32 @@ schemas/
 ## 5. 核心数据对象
 
 第一版数据仍沿用 `DATA_MODEL.md` 的方向，但可以适当收缩字段，避免过早复杂化。
+
+### User
+
+Phase 4 引入。代表一个可以登录系统、创建任务、生成图片、审核或管理数据的内部用户。
+
+关键字段：
+
+```ts
+type User = {
+  id: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  role: "admin" | "operator" | "designer" | "reviewer";
+  status: "active" | "disabled";
+  createdAt: string;
+  updatedAt: string;
+};
+```
+
+注意：
+
+- 密码不能明文保存，只能保存 `passwordHash`。
+- 第一版可以由管理员预置账号，不急着做公开注册。
+- 业务表里的 `createdBy`、`assignedTo`、`reviewerId` 都应该引用 `User.id`。
+- 如果公司后续已有统一登录系统，再把本地账号迁移到 SSO、企业微信、飞书或 LDAP。
 
 ### Task
 
@@ -587,6 +690,62 @@ deleted
   },
   "error": null
 }
+```
+
+### Phase 4 追加：Auth API
+
+当系统进入 SQLite 和多人协作阶段，需要增加登录接口。第一版不开放注册，用户可以由管理员预置或用脚本初始化。
+
+```http
+POST /api/auth/login
+POST /api/auth/logout
+GET  /api/auth/me
+```
+
+`POST /api/auth/login`
+
+用途：登录系统，后端写入 session，浏览器通过 HttpOnly cookie 保持登录。
+
+请求：
+
+```json
+{
+  "email": "designer@example.com",
+  "password": "password"
+}
+```
+
+返回：
+
+```json
+{
+  "success": true,
+  "data": {
+    "user": {
+      "id": "user_001",
+      "name": "Designer",
+      "email": "designer@example.com",
+      "role": "designer"
+    }
+  },
+  "error": null
+}
+```
+
+`GET /api/auth/me`
+
+用途：刷新页面后确认当前是谁登录。
+
+未登录时返回 `401 UNAUTHORIZED`。
+
+登录接入后，所有写接口都应该从 session 读取当前用户：
+
+```text
+POST /api/tasks                  -> task.createdBy = req.user.id
+POST /api/tasks/:id/assets        -> asset.createdBy = req.user.id
+POST /api/tasks/:id/generation-jobs -> job.createdBy = req.user.id
+POST /api/versions/:id/revisions  -> revision.createdBy = req.user.id
+POST /api/versions/:id/reviews    -> review.reviewerId = req.user.id
 ```
 
 ### POST /api/tasks
@@ -1111,13 +1270,14 @@ GET /api/history 能看到生成历史
 主链路稳定后，按优先级扩展：
 
 1. 返修和审核：补齐 `RevisionRequest` 和 `ReviewRecord`。
-2. SQLite/Postgres：替换 JSON，提高可靠性。
-3. 文件真实上传：从假 URL/登记素材升级到 multipart 上传。
-4. AI provider：接真实图片生成服务。
-5. 用户和权限：区分运营、设计师、审核者、管理员。
-6. 内部部署：配置公司内网域名、反向代理、日志和备份。
-7. 任务列表和筛选：支持状态、平台、负责人、时间范围。
-8. 审计日志：记录关键操作，满足公司内部追责和复盘。
+2. SQLite：替换 JSON，提高可靠性，并用事务解决多人同时写入的覆盖风险。
+3. 登录和权限：区分运营、设计师、审核者、管理员，让 `createdBy`、`assignedTo`、`reviewerId` 绑定真实用户。
+4. 审计日志：记录关键操作，满足公司内部追责和复盘。
+5. 文件真实上传：从假 URL/登记素材升级到 multipart 上传。
+6. AI provider：接真实图片生成服务。
+7. Postgres/Supabase：当 SQLite 难以满足部署、备份、远程访问或多人规模时再迁移。
+8. 内部部署：配置公司内网域名、反向代理、日志、备份和监控。
+9. 任务列表和筛选：支持状态、平台、负责人、时间范围。
 
 ## 16. 最终判断
 
@@ -1131,4 +1291,4 @@ Task
 + History view
 ```
 
-只要这条链路跑通，后端骨架就是正确的。后续真实 AI、云存储、数据库、权限、审核和返修，都可以在这个骨架上继续扩展，而不需要推翻重来。
+只要这条链路跑通，后端骨架就是正确的。后续返修审核、SQLite、登录权限、真实 AI、云存储和公司部署，都可以在这个骨架上继续扩展，而不需要推翻重来。
