@@ -46,13 +46,19 @@ let suiteGenerated = false;
 let suiteSaved = false;
 let singleGenerated = false;
 let selectedSingleTargets = new Set();
+const suiteRevisionDrafts = new Map();
 let currentHistoryFilter = "all";
 let singleReferenceObjectUrl = null;
 let singleReferenceThumbUrls = [];
 const uploadPreviewUrls = new Map();
+const uploadAssetUrls = new Map();
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
+const WORKFLOW_STORAGE_KEY = "frame-workflow-data-v1";
 const THEME_STORAGE_KEY = "frame-color-theme-v1";
+const API_BASE_URL = window.FRAME_API_BASE_URL
+  || localStorage.getItem("frame-api-base-url")
+  || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 const COLOR_THEMES = ["night", "day", "focus"];
 const COLOR_THEME_LABELS = {
   night: "夜间",
@@ -83,7 +89,7 @@ function setColorTheme(theme, shouldPersist = true) {
   }
   if (themeSwitch) {
     themeSwitch.setAttribute("aria-pressed", String(nextTheme !== "night"));
-    themeSwitch.title = `当前颜色模式：${COLOR_THEME_LABELS[nextTheme]}`;
+    themeSwitch.title = `\u5f53\u524d\u989c\u8272\u6a21\u5f0f\uff1a${COLOR_THEME_LABELS[nextTheme]}`;
   }
   if (themeSwitchLabel) {
     themeSwitchLabel.textContent = COLOR_THEME_LABELS[nextTheme];
@@ -113,61 +119,59 @@ if (sidebarToggle) {
     sidebarToggle.setAttribute("aria-expanded", String(!isCollapsed));
   });
 }
-
 const workflowDefinitions = {
   method1: {
     number: "01",
-    name: "AI 一键生成套图",
-    reason: "需求没有明确排版和精细卡位要求，适合先由 AI 批量生成，再由美工筛选和小改。",
+    name: "\u0041\u0049 \u4e00\u952e\u751f\u6210\u5957\u56fe",
+    reason: "\u9700\u6c42\u6ca1\u6709\u660e\u786e\u6392\u7248\u548c\u7cbe\u7ec6\u5361\u4f4d\u8981\u6c42\uff0c\u9002\u5408\u5148\u7531 \u0041\u0049 \u6279\u91cf\u751f\u6210\uff0c\u518d\u7531\u7f8e\u5de5\u7b5b\u9009\u548c\u5c0f\u6539\u3002",
     confidence: "95%",
-    time: "50–90 分钟",
-    risk: "较低",
-    human: "轻度",
+    time: "50-90 \u5206\u949f",
+    risk: "\u8f83\u4f4e",
+    human: "\u8f7b\u5ea6",
     steps: [
-      ["整理商品信息", "确认产品、卖点、人群和投放平台"],
-      ["处理白底产品图", "清理瑕疵并保持包装信息真实"],
-      ["生成风格方案", "根据平台和人群确定视觉方向"],
-      ["批量生成套图", "使用统一提示词生成多个候选版本"],
-      ["美工筛选小改", "选择可用结果并调整细节"],
-      ["提交运营审核", "保存版本并收集反馈"]
+      ["\u6574\u7406\u5546\u54c1\u4fe1\u606f", "\u786e\u8ba4\u4ea7\u54c1\u3001\u5356\u70b9\u3001\u4eba\u7fa4\u548c\u6295\u653e\u5e73\u53f0"],
+      ["\u5904\u7406\u767d\u5e95\u4ea7\u54c1\u56fe", "\u6e05\u7406\u7455\u75b5\u5e76\u4fdd\u6301\u5305\u88c5\u4fe1\u606f\u771f\u5b9e"],
+      ["\u751f\u6210\u98ce\u683c\u65b9\u6848", "\u6839\u636e\u5e73\u53f0\u548c\u4eba\u7fa4\u786e\u5b9a\u89c6\u89c9\u65b9\u5411"],
+      ["\u6279\u91cf\u751f\u6210\u5957\u56fe", "\u4f7f\u7528\u7edf\u4e00\u63d0\u793a\u8bcd\u751f\u6210\u591a\u4e2a\u5019\u9009\u7248\u672c"],
+      ["\u7f8e\u5de5\u7b5b\u9009\u5c0f\u6539", "\u9009\u62e9\u53ef\u7528\u7ed3\u679c\u5e76\u8c03\u6574\u7ec6\u8282"],
+      ["\u63d0\u4ea4\u8fd0\u8425\u5ba1\u6838", "\u4fdd\u5b58\u7248\u672c\u5e76\u6536\u96c6\u53cd\u9988"]
     ]
   },
   method2: {
     number: "02",
-    name: "手工 AI 单张制作",
-    reason: "有参考图或大致排版方向，但不要求完全卡位，适合 AI 生成局部素材后由美工合成。",
+    name: "\u624b\u5de5 \u0041\u0049 \u5355\u5f20\u5236\u4f5c",
+    reason: "\u6709\u53c2\u8003\u56fe\u6216\u5927\u81f4\u6392\u7248\u65b9\u5411\uff0c\u4f46\u4e0d\u8981\u6c42\u5b8c\u5168\u5361\u4f4d\uff0c\u9002\u5408 \u0041\u0049 \u751f\u6210\u5c40\u90e8\u7d20\u6750\u540e\u7531\u7f8e\u5de5\u5408\u6210\u3002",
     confidence: "92%",
-    time: "1–2 小时",
-    risk: "中等",
-    human: "必要",
+    time: "1-2 \u5c0f\u65f6",
+    risk: "\u4e2d\u7b49",
+    human: "\u5fc5\u8981",
     steps: [
-      ["拆分单张任务", "按主图、卖点图拆解制作目标"],
-      ["处理真实产品图", "保留原始产品、Logo、颜色和文字"],
-      ["分析参考方向", "提取构图、光影与风格特征"],
-      ["生成辅助素材", "AI 负责背景、模特或局部元素"],
-      ["美工合成调整", "人工完成排版并修正细节"],
-      ["一致性检查", "核对产品、文字与平台规范"]
+      ["\u62c6\u5206\u5355\u5f20\u4efb\u52a1", "\u6309\u4e3b\u56fe\u3001\u5356\u70b9\u56fe\u62c6\u89e3\u5236\u4f5c\u76ee\u6807"],
+      ["\u5904\u7406\u771f\u5b9e\u4ea7\u54c1\u56fe", "\u4fdd\u7559\u539f\u59cb\u4ea7\u54c1\u3001\u004c\u006f\u0067\u006f\u3001\u989c\u8272\u548c\u6587\u5b57"],
+      ["\u5206\u6790\u53c2\u8003\u65b9\u5411", "\u63d0\u53d6\u6784\u56fe\u3001\u5149\u5f71\u4e0e\u98ce\u683c\u7279\u5f81"],
+      ["\u751f\u6210\u8f85\u52a9\u7d20\u6750", "\u0041\u0049 \u8d1f\u8d23\u80cc\u666f\u3001\u6a21\u7279\u6216\u5c40\u90e8\u5143\u7d20"],
+      ["\u7f8e\u5de5\u5408\u6210\u8c03\u6574", "\u4eba\u5de5\u5b8c\u6210\u6392\u7248\u5e76\u4fee\u6b63\u7ec6\u8282"],
+      ["\u4e00\u81f4\u6027\u68c0\u67e5", "\u6838\u5bf9\u4ea7\u54c1\u3001\u6587\u5b57\u4e0e\u5e73\u53f0\u89c4\u8303"]
     ]
   },
   method3: {
     number: "03",
-    name: "精确需求制作 + AI 辅助",
-    reason: "需求包含精确排版或产品角度约束，应由美工主导，AI 仅用于背景、模特和局部素材辅助。",
+    name: "\u7cbe\u786e\u9700\u6c42\u5236\u4f5c + \u0041\u0049 \u8f85\u52a9",
+    reason: "\u9700\u6c42\u5305\u542b\u7cbe\u786e\u6392\u7248\u6216\u4ea7\u54c1\u89d2\u5ea6\u7ea6\u675f\uff0c\u5e94\u7531\u7f8e\u5de5\u4e3b\u5bfc\uff0c\u0041\u0049 \u4ec5\u7528\u4e8e\u80cc\u666f\u3001\u6a21\u7279\u548c\u5c40\u90e8\u7d20\u6750\u8f85\u52a9\u3002",
     confidence: "97%",
-    time: "3–8 小时",
-    risk: "较高",
-    human: "主导",
+    time: "3-5 \u5c0f\u65f6",
+    risk: "\u8f83\u9ad8",
+    human: "\u4e3b\u5bfc",
     steps: [
-      ["确认完整需求", "锁定版式、文案、模特与产品角度"],
-      ["制定拍摄清单", "补齐指定角度和比例的产品素材"],
-      ["建立精确版式", "按要求确定文字与产品位置"],
-      ["AI 辅助素材", "仅生成背景、模特和局部效果"],
-      ["人工精修合成", "美工主导审美与产品真实性"],
-      ["逐项审核交付", "检查细节、版本和上线表现"]
+      ["\u786e\u8ba4\u5b8c\u6574\u9700\u6c42", "\u9501\u5b9a\u7248\u5f0f\u3001\u6587\u6848\u3001\u6a21\u7279\u4e0e\u4ea7\u54c1\u89d2\u5ea6"],
+      ["\u5236\u5b9a\u62cd\u6444\u6e05\u5355", "\u8865\u9f50\u6307\u5b9a\u89d2\u5ea6\u548c\u6bd4\u4f8b\u7684\u4ea7\u54c1\u7d20\u6750"],
+      ["\u5efa\u7acb\u7cbe\u786e\u7248\u5f0f", "\u6309\u8981\u6c42\u786e\u5b9a\u6587\u5b57\u4e0e\u4ea7\u54c1\u4f4d\u7f6e"],
+      ["\u0041\u0049 \u8f85\u52a9\u7d20\u6750", "\u4ec5\u751f\u6210\u80cc\u666f\u3001\u6a21\u7279\u548c\u5c40\u90e8\u6548\u679c"],
+      ["\u4eba\u5de5\u7cbe\u4fee\u5408\u6210", "\u7f8e\u5de5\u4e3b\u5bfc\u5ba1\u7f8e\u4e0e\u4ea7\u54c1\u771f\u5b9e\u6027"],
+      ["\u9010\u9879\u5ba1\u6838\u4ea4\u4ed8", "\u68c0\u67e5\u7ec6\u8282\u3001\u7248\u672c\u548c\u4e0a\u7ebf\u8868\u73b0"]
     ]
   }
 };
-
 function showView(name) {
   document.body.dataset.view = name;
   Object.entries(views).forEach(([key, view]) => {
@@ -204,7 +208,7 @@ document.querySelectorAll("[data-method]").forEach((button) => {
       showView(method);
       return;
     }
-    notice.textContent = "方式三“精确需求 + AI 辅助”将在下一阶段开发。";
+    notice.textContent = "\u65b9\u5f0f\u4e09\u5c06\u5728\u4e0b\u4e00\u9636\u6bb5\u5f00\u53d1\u3002";
     notice.classList.add("show");
   });
 });
@@ -236,6 +240,81 @@ function clearUploadPreview(input) {
   const previousUrls = uploadPreviewUrls.get(input) || [];
   previousUrls.forEach((url) => URL.revokeObjectURL(url));
   uploadPreviewUrls.set(input, []);
+}
+
+function clearUploadedAssets(input) {
+  const previousUrls = uploadAssetUrls.get(input.id) || [];
+  previousUrls.forEach((url) => URL.revokeObjectURL(url));
+  uploadAssetUrls.set(input.id, []);
+}
+
+function uploadAssetContext(inputId) {
+  const contexts = {
+    referenceFile: {
+      taskId: "draft-request",
+      workflowType: "precision",
+      type: "reference_layout"
+    },
+    suiteProductFile: {
+      taskId: "draft-suite",
+      workflowType: "suite",
+      type: "product_white_bg"
+    },
+    suiteReferenceFile: {
+      taskId: "draft-suite",
+      workflowType: "suite",
+      type: "reference_layout"
+    },
+    singleProductFile: {
+      taskId: "draft-single",
+      workflowType: "single",
+      type: "product_white_bg"
+    },
+    singleReferenceFile: {
+      taskId: "draft-single",
+      workflowType: "single",
+      type: "reference_layout"
+    }
+  };
+  return contexts[inputId] || {
+    taskId: "draft-upload",
+    workflowType: "single",
+    type: "reference_layout"
+  };
+}
+
+function persistUploadedAssets(input, files, options = {}) {
+  if (!input?.id) return [];
+  clearUploadedAssets(input);
+  const data = loadWorkflowData();
+  const context = uploadAssetContext(input.id);
+  const visibleFiles = options.single ? files.slice(0, 1) : files.slice(0, 8);
+  const createdAt = new Date().toISOString();
+  const urls = [];
+  const assets = visibleFiles.map((file, index) => {
+    const previewUrl = URL.createObjectURL(file);
+    urls.push(previewUrl);
+    return {
+      id: createId("asset"),
+      taskId: context.taskId,
+      workflowType: context.workflowType,
+      type: context.type,
+      sourceInputId: input.id,
+      fileName: file.name || "upload-image",
+      mimeType: file.type || "application/octet-stream",
+      size: file.size || 0,
+      url: previewUrl,
+      thumbnailUrl: previewUrl,
+      isLocalPreview: true,
+      sortOrder: index,
+      createdAt
+    };
+  });
+  uploadAssetUrls.set(input.id, urls);
+  data.assets = data.assets.filter((asset) => asset.sourceInputId !== input.id);
+  data.assets.push(...assets);
+  persistWorkflowData(data);
+  return assets;
 }
 
 function renderUploadPreview(input, zone, files, options = {}) {
@@ -272,6 +351,7 @@ function renderUploadPreview(input, zone, files, options = {}) {
     add.textContent = "+";
     preview.append(add);
   }
+  persistUploadedAssets(input, visibleFiles, options);
 }
 
 function updateSuiteUpload(inputId, labelId, emptyText) {
@@ -280,15 +360,15 @@ function updateSuiteUpload(inputId, labelId, emptyText) {
   input.addEventListener("change", () => {
     const files = [...input.files];
     label.textContent = files.length
-      ? `${files.length} 个文件 · ${files.map((file) => file.name).join("、")}`
+      ? `${files.length} \u4e2a\u6587\u4ef6 \u00b7 ${files.map((file) => file.name).join("\u3001")}`
       : emptyText;
     renderUploadPreview(input, input.closest(".mini-upload"), files);
   });
 }
 
-updateSuiteUpload("#suiteProductFile", "#productFileLabel", "白底图、细节图、不同角度");
+updateSuiteUpload("#suiteProductFile", "#productFileLabel", "\u767d\u5e95\u56fe\u3001\u7ec6\u8282\u56fe\u3001\u4e0d\u540c\u89d2\u5ea6");
 updateSuiteUpload("#suiteReferenceFile", "#referenceFileLabel", "参考图、排版或品牌规范");
-updateSuiteUpload("#singleProductFile", "#singleProductFileLabel", "建议使用已完成 AI 修图的产品图");
+updateSuiteUpload("#singleProductFile", "#singleProductFileLabel", "\u5efa\u8bae\u4f7f\u7528\u5df2\u5b8c\u6210 AI \u4fee\u56fe\u7684\u4ea7\u54c1\u56fe");
 
 document.querySelector("#singleReferenceFile").addEventListener("change", (event) => {
   const preview = document.querySelector("#singleReferencePreview");
@@ -319,12 +399,13 @@ document.querySelector("#singleReferenceFile").addEventListener("change", (event
     addHint.className = "reference-add-hint";
     addHint.textContent = "+";
     thumbStack.append(addHint);
-    preview.querySelector("span").textContent = "✓";
-    preview.querySelector("strong").textContent = "参考图已载入";
+    preview.querySelector("span").textContent = "\u2713";
+    preview.querySelector("strong").textContent = "\u53c2\u8003\u56fe\u5df2\u8f7d\u5165";
     preview.querySelector("small").textContent = files.length > 1
       ? `${files.length} 张参考图 · ${files[0].name}`
       : files[0].name;
-    preview.querySelector("small").textContent = files[0].name;
+
+    persistUploadedAssets(event.target, files, { single: true });
   } else {
     if (singleReferenceObjectUrl) URL.revokeObjectURL(singleReferenceObjectUrl);
     singleReferenceObjectUrl = null;
@@ -333,13 +414,14 @@ document.querySelector("#singleReferenceFile").addEventListener("change", (event
     thumbStack.innerHTML = "";
     image.removeAttribute("src");
     image.hidden = true;
-    preview.querySelector("span").textContent = "↥";
-    preview.querySelector("strong").textContent = "点击上传参考图";
-    preview.querySelector("small").textContent = "支持排版图、风格图和品牌参考";
+    preview.querySelector("span").textContent = "\u2191";
+    preview.querySelector("strong").textContent = "\u70b9\u51fb\u4e0a\u4f20\u53c2\u8003\u56fe";
+    preview.querySelector("small").textContent = "支持参考图";
+    persistUploadedAssets(event.target, [], { single: true });
   }
 });
 
-let fallbackHistory = [];
+let fallbackWorkflowData = createEmptyWorkflowData();
 
 function escapeHtml(value) {
   return String(value)
@@ -350,38 +432,449 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function loadHistoryRecords() {
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    },
+    ...options,
+    body: options.body ? JSON.stringify(options.body) : undefined
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.success) {
+    throw new Error(payload?.error?.message || `API request failed: ${response.status}`);
+  }
+  return payload.data;
+}
+
+function workflowAssets(workflowType) {
+  return loadWorkflowData().assets
+    .filter((asset) => asset.workflowType === workflowType && asset.type !== "generated_output")
+    .slice(0, 8);
+}
+
+async function createBackendTask(workflowType, input) {
+  const productName = input.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
+  const data = await apiRequest("/api/tasks", {
+    method: "POST",
+    body: {
+      title: input.title || productName,
+      productName,
+      sku: input.sku || "",
+      platform: input.platform || "Amazon",
+      workflowType,
+      imageTypes: input.imageTypes || ["main"],
+      brief: {
+        sellingPoints: input.sellingPoints || "",
+        targetAudience: input.targetAudience || "",
+        visualStyle: input.visualStyle || "",
+        layoutRequirement: input.layoutRequirement || "none",
+        promptText: input.prompt || "",
+        notes: input.notes || ""
+      },
+      constraints: input.constraints || ["product_shape", "product_color", "logo_text"]
+    }
+  });
+  return data.task;
+}
+
+async function createBackendAssets(taskId, assets) {
+  const createdAssets = [];
+  for (const asset of assets) {
+    const data = await apiRequest(`/api/tasks/${taskId}/assets`, {
+      method: "POST",
+      body: {
+        type: asset.type || "reference_layout",
+        fileName: asset.fileName || "local-preview.png",
+        mimeType: asset.mimeType || "image/mock",
+        size: asset.size || 0,
+        url: asset.url || "/uploads/local-preview.png",
+        thumbnailUrl: asset.thumbnailUrl || asset.url || "/uploads/local-preview.png",
+        storageType: asset.isLocalPreview ? "external" : asset.storageType || "local",
+        sortOrder: asset.sortOrder || 0
+      }
+    });
+    createdAssets.push(data.asset);
+  }
+  return createdAssets;
+}
+
+async function createBackendGeneration(task, assets, input) {
+  const data = await apiRequest(`/api/tasks/${task.id}/generation-jobs`, {
+    method: "POST",
+    body: {
+      prompt: {
+        userPrompt: input.prompt,
+        negativePrompt: input.negativePrompt || "",
+        preservedElements: input.preservedElements || ["product_shape", "product_color", "logo_text"],
+        assistScopes: input.assistScopes || ["background"]
+      },
+      inputAssetIds: assets.map((asset) => asset.id),
+      modelConfig: {
+        provider: "mock",
+        size: input.size || "1:1",
+        quality: "draft"
+      },
+      requestedCount: input.requestedCount || 1,
+      imageType: input.imageType || "main"
+    }
+  });
+  return data;
+}
+
+function backendAssetUrl(url) {
+  if (!url) return "";
+  if (/^https?:\/\//i.test(url) || url.startsWith("data:") || url.startsWith("blob:")) {
+    return url;
+  }
+  return `${API_BASE_URL}${url.startsWith("/") ? url : `/${url}`}`;
+}
+
+function createEmptyWorkflowData() {
+  return {
+    tasks: [],
+    assets: [],
+    jobs: [],
+    versions: [],
+    revisions: [],
+    reviews: []
+  };
+}
+
+function createId(prefix) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function normalizeWorkflowData(data) {
+  return {
+    tasks: Array.isArray(data?.tasks) ? data.tasks : [],
+    assets: Array.isArray(data?.assets) ? data.assets : [],
+    jobs: Array.isArray(data?.jobs) ? data.jobs : [],
+    versions: Array.isArray(data?.versions) ? data.versions : [],
+    revisions: Array.isArray(data?.revisions) ? data.revisions : [],
+    reviews: Array.isArray(data?.reviews) ? data.reviews : []
+  };
+}
+
+function legacyRecordToWorkflow(record) {
+  const createdAt = record.createdAt || new Date().toISOString();
+  const workflowType = record.sourceMode === "suite" || record.mode === "suite" ? "suite" : "single";
+  const taskId = record.taskId || createId("task");
+  const jobId = record.jobId || createId("job");
+  const versionId = record.versionId || record.id || createId("version");
+  const task = {
+    id: taskId,
+    title: record.title || "Untitled task",
+    sku: "",
+    productName: record.title || "Untitled product",
+    platform: "Amazon",
+    workflowType,
+    imageTypes: [record.mode === "suite" ? "main" : "selling_point"],
+    status: record.mode === "revision" ? "revision_needed" : "generated",
+    brief: {
+      sellingPoints: "",
+      targetAudience: "",
+      visualStyle: "",
+      layoutRequirement: workflowType === "single" ? "reference" : "none",
+      promptText: record.prompt || "",
+      notes: ""
+    },
+    constraints: ["product_shape", "product_color", "logo_text", "package_text"],
+    createdBy: "local-user",
+    createdAt,
+    updatedAt: createdAt
+  };
+  const job = {
+    id: jobId,
+    taskId,
+    workflowType,
+    status: "succeeded",
+    inputAssetIds: [],
+    prompt: {
+      userPrompt: record.prompt || "",
+      preservedElements: task.constraints,
+      assistScopes: workflowType === "single" ? ["background", "local_effect"] : []
+    },
+    modelConfig: {
+      provider: "mock",
+      size: "1:1",
+      quality: "draft"
+    },
+    requestedCount: workflowType === "suite" ? 6 : 1,
+    completedAt: createdAt,
+    createdAt
+  };
+  const version = {
+    id: versionId,
+    legacyId: record.id || versionId,
+    taskId,
+    jobId,
+    parentVersionId: record.parentVersionId,
+    versionNumber: Number(String(record.version || "V1").replace(/\D/g, "")) || 1,
+    imageType: record.mode === "suite" ? "main" : "selling_point",
+    assetId: record.assetId || createId("asset"),
+    status: record.mode === "revision" ? "revision_needed" : "candidate",
+    isSelected: Boolean(record.isSelected),
+    title: record.title || "Untitled result",
+    promptSnapshot: job.prompt,
+    mode: record.mode || workflowType,
+    sourceMode: record.sourceMode || workflowType,
+    previewType: record.previewType || (workflowType === "single" ? "single" : "artboard"),
+    artClass: record.artClass,
+    versionLabel: record.version || `V${Number(String(record.version || "V1").replace(/\D/g, "")) || 1}`,
+    createdAt
+  };
+  return { task, job, version };
+}
+
+function migrateLegacyHistory(records) {
+  const data = createEmptyWorkflowData();
+  records.forEach((record) => {
+    const { task, job, version } = legacyRecordToWorkflow(record);
+    if (!data.tasks.some((item) => item.id === task.id)) data.tasks.push(task);
+    if (!data.jobs.some((item) => item.id === job.id)) data.jobs.push(job);
+    data.versions.push(version);
+  });
+  return data;
+}
+
+function loadWorkflowData() {
   try {
-    const saved = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || "[]");
-    return Array.isArray(saved) ? saved : [];
+    const saved = JSON.parse(localStorage.getItem(WORKFLOW_STORAGE_KEY) || "null");
+    if (saved) return normalizeWorkflowData(saved);
+    const legacyRecords = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || "[]");
+    if (Array.isArray(legacyRecords) && legacyRecords.length) {
+      const migrated = migrateLegacyHistory(legacyRecords);
+      persistWorkflowData(migrated);
+      return migrated;
+    }
+    return createEmptyWorkflowData();
   } catch {
-    return fallbackHistory;
+    return fallbackWorkflowData;
   }
 }
 
-function persistHistoryRecords(records) {
-  fallbackHistory = records;
+function persistWorkflowData(data) {
+  const normalized = normalizeWorkflowData(data);
+  fallbackWorkflowData = normalized;
   try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(records));
+    localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(normalized));
   } catch {
     // File previews or privacy settings may block localStorage; session memory remains available.
   }
 }
 
+function versionToHistoryRecord(version, data) {
+  const task = data.tasks.find((item) => item.id === version.taskId);
+  const prompt = version.promptSnapshot?.userPrompt || task?.brief?.promptText || "";
+  return {
+    id: version.id,
+    taskId: version.taskId,
+    jobId: version.jobId,
+    versionId: version.id,
+    createdAt: version.createdAt,
+    mode: version.mode || (task?.workflowType === "suite" ? "suite" : "single"),
+    sourceMode: version.sourceMode || task?.workflowType || "single",
+    previewType: version.previewType || (task?.workflowType === "single" ? "single" : "artboard"),
+    artClass: version.artClass,
+    version: version.versionLabel || `V${version.versionNumber || 1}`,
+    title: version.title || task?.title || "Untitled result",
+    prompt
+  };
+}
+
+function loadHistoryRecords() {
+  const data = loadWorkflowData();
+  return data.versions
+    .map((version) => versionToHistoryRecord(version, data))
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
+function backendHistoryItemToRecord(item) {
+  const workflowType = item.workflowType === "suite" ? "suite" : "single";
+  const isRevision = Boolean(item.parentVersionId);
+  const candidateIndex = item.candidateIndex || 1;
+  const artIndex = ((candidateIndex - 1) % 6) + 1;
+  return {
+    id: item.versionId,
+    taskId: item.taskId,
+    jobId: item.jobId,
+    versionId: item.versionId,
+    createdAt: item.createdAt,
+    mode: isRevision ? "revision" : workflowType,
+    sourceMode: workflowType,
+    previewType: workflowType === "single" ? "single" : "artboard",
+    artClass: `artboard-${String.fromCharCode(96 + artIndex)}`,
+    version: `V${item.versionNumber || 1}-${candidateIndex}`,
+    title: item.title || item.productName || "Untitled result",
+    prompt: item.prompt || "",
+    imageUrl: item.thumbnailUrl || item.url || "",
+    isRemote: true
+  };
+}
+
+async function loadBackendHistoryRecords() {
+  const response = await fetch(`${API_BASE_URL}/api/history`);
+  if (!response.ok) {
+    throw new Error(`History API failed with ${response.status}`);
+  }
+  const payload = await response.json();
+  if (!payload.success) {
+    throw new Error(payload.error?.message || "History API returned an error");
+  }
+  return (payload.data?.items || [])
+    .map(backendHistoryItemToRecord)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
+function latestVersionForWorkflow(workflowType) {
+  const data = loadWorkflowData();
+  return data.versions
+    .filter((version) => version.sourceMode === workflowType || version.mode === workflowType)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0] || null;
+}
+
+function revisionTargetScopes(targets = []) {
+  const scopeMap = {
+    "背景": "background",
+    "排版": "layout",
+    "模特/妆效": "model_makeup",
+    "\u5c40\u90e8\u6548\u679c": "local_effect"
+  };
+  return targets.map((target) => scopeMap[target] || "local_effect");
+}
+
 function addHistoryRecords(entries) {
-  const existing = loadHistoryRecords();
-  const normalized = entries.map((entry, index) => ({
-    id: `${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
-    createdAt: new Date().toISOString(),
-    ...entry
-  }));
-  persistHistoryRecords([...normalized, ...existing].slice(0, 120));
+  const data = loadWorkflowData();
+  entries.forEach((entry, index) => {
+    const createdAt = new Date(Date.now() + index).toISOString();
+    const workflowType = entry.sourceMode === "suite" || entry.mode === "suite" ? "suite" : "single";
+    const parentVersion = entry.parentVersionId
+      ? data.versions.find((version) => version.id === entry.parentVersionId)
+      : null;
+    const taskId = entry.taskId || parentVersion?.taskId || createId("task");
+    const jobId = entry.jobId || createId("job");
+    let task = data.tasks.find((item) => item.id === taskId);
+    if (!task) {
+      task = {
+      id: taskId,
+      title: entry.title || "Untitled task",
+      sku: "",
+      productName: entry.title || "Untitled product",
+      platform: "Amazon",
+      workflowType,
+      imageTypes: [entry.mode === "suite" ? "main" : "selling_point"],
+      status: entry.mode === "revision" ? "revision_needed" : "generated",
+      brief: {
+        sellingPoints: "",
+        targetAudience: "",
+        visualStyle: "",
+        layoutRequirement: workflowType === "single" ? "reference" : "none",
+        promptText: entry.prompt || "",
+        notes: ""
+      },
+      constraints: ["product_shape", "product_color", "logo_text", "package_text"],
+      createdBy: "local-user",
+      createdAt,
+      updatedAt: createdAt
+      };
+      data.tasks.push(task);
+    } else {
+      task.status = entry.mode === "revision" ? "revision_needed" : task.status;
+      task.updatedAt = createdAt;
+    }
+    const inputAssetIds = data.assets
+      .filter((asset) => asset.workflowType === workflowType && asset.type !== "generated_output")
+      .map((asset) => asset.id);
+    const job = {
+      id: jobId,
+      taskId,
+      workflowType,
+      status: "succeeded",
+      inputAssetIds,
+      prompt: {
+        userPrompt: entry.prompt || "",
+        preservedElements: task.constraints,
+        assistScopes: workflowType === "single" ? ["background", "local_effect"] : []
+      },
+      modelConfig: {
+        provider: "mock",
+        size: workflowType === "suite" ? document.querySelector("#suiteRatio")?.value || "1:1" : "1:1",
+        quality: "draft"
+      },
+      requestedCount: workflowType === "suite" ? 6 : 1,
+      completedAt: createdAt,
+      createdAt
+    };
+    const outputAssetId = entry.assetId || createId("asset");
+    const version = {
+      id: entry.id || createId("version"),
+      taskId,
+      jobId,
+      parentVersionId: entry.parentVersionId,
+      versionNumber: Number(String(entry.version || "V1").replace(/\D/g, "")) || 1,
+      imageType: entry.mode === "suite" ? "main" : "selling_point",
+      assetId: outputAssetId,
+      status: "candidate",
+      isSelected: Boolean(entry.isSelected),
+      title: entry.title || "Untitled result",
+      promptSnapshot: job.prompt,
+      mode: entry.mode || workflowType,
+      sourceMode: entry.sourceMode || workflowType,
+      previewType: entry.previewType || (workflowType === "single" ? "single" : "artboard"),
+      artClass: entry.artClass,
+      versionLabel: entry.version || `V${Number(String(entry.version || "V1").replace(/\D/g, "")) || 1}`,
+      createdAt
+    };
+    const generatedAsset = {
+      id: outputAssetId,
+      taskId,
+      workflowType,
+      type: "generated_output",
+      fileName: `${version.title || "generated"}-${version.versionLabel}.png`,
+      mimeType: "image/mock",
+      size: 0,
+      url: "",
+      thumbnailUrl: "",
+      isLocalPreview: false,
+      sortOrder: index,
+      createdAt
+    };
+    if (entry.revisionInstruction) {
+      data.revisions.unshift({
+        id: createId("revision"),
+        taskId,
+        versionId: entry.parentVersionId || version.id,
+        targetScopes: entry.targetScopes || [],
+        instruction: entry.revisionInstruction,
+        status: "done",
+        resultVersionId: version.id,
+        createdBy: "local-user",
+        createdAt,
+        completedAt: createdAt
+      });
+    }
+    data.assets.push(generatedAsset);
+    data.jobs.push(job);
+    data.versions.unshift(version);
+  });
+  data.versions = data.versions.slice(0, 120);
+  persistWorkflowData(data);
   if (views.history.el.classList.contains("active")) renderHistory();
 }
 
 function deleteHistoryRecord(id) {
-  const nextRecords = loadHistoryRecords().filter((record) => record.id !== id);
-  persistHistoryRecords(nextRecords);
+  const data = loadWorkflowData();
+  const removedAssetIds = data.versions
+    .filter((version) => version.id === id || version.legacyId === id)
+    .map((version) => version.assetId)
+    .filter(Boolean);
+  data.versions = data.versions.filter((version) => version.id !== id && version.legacyId !== id);
+  data.assets = data.assets.filter((asset) => !removedAssetIds.includes(asset.id));
+  data.revisions = data.revisions.filter((revision) => revision.versionId !== id && revision.resultVersionId !== id);
+  data.reviews = data.reviews.filter((review) => review.versionId !== id);
+  persistWorkflowData(data);
   renderHistory();
 }
 
@@ -391,8 +884,16 @@ function historyLabel(mode) {
   return "修改版本";
 }
 
-function renderHistory() {
-  const allRecords = loadHistoryRecords();
+async function renderHistory() {
+  let allRecords = [];
+  let historySource = "backend";
+  try {
+    allRecords = await loadBackendHistoryRecords();
+  } catch {
+    allRecords = loadHistoryRecords();
+    historySource = "local";
+  }
+
   const records = currentHistoryFilter === "all"
     ? allRecords
     : allRecords.filter((record) => record.mode === currentHistoryFilter);
@@ -404,6 +905,13 @@ function renderHistory() {
   ]);
 
   document.querySelector("#historyTotal").textContent = allRecords.length;
+  const sourceLabel = document.querySelector("#historySourceLabel");
+  if (sourceLabel) {
+    sourceLabel.textContent = historySource === "backend"
+      ? "后端数据 · Demo"
+      : "\u672c\u5730\u7f13\u5b58 \u00b7 \u540e\u7aef\u672a\u8fde\u63a5";
+  }
+
   empty.style.display = records.length ? "none" : "flex";
   grid.style.display = records.length ? "grid" : "none";
   grid.innerHTML = records.map((record) => {
@@ -418,10 +926,18 @@ function renderHistory() {
       hour: "2-digit",
       minute: "2-digit"
     });
+    const deleteControl = record.isRemote
+      ? ""
+      : `<button type="button" class="history-delete" data-delete-history="${escapeHtml(record.id)}" aria-label="\u5220\u9664\u5386\u53f2\u8bb0\u5f55">\u5220\u9664</button>`;
+    const imagePreview = record.imageUrl
+      ? `<img src="${escapeHtml(backendAssetUrl(record.imageUrl))}" alt="${escapeHtml(record.title || "\u751f\u6210\u7ed3\u679c")}">`
+      : "";
+
     return `
       <article class="history-card">
-        <button type="button" class="history-delete" data-delete-history="${escapeHtml(record.id)}" aria-label="Delete history record">删除</button>
-        <div class="history-thumb ${previewClass}">
+        ${deleteControl}
+        <div class="history-thumb ${previewClass}${record.imageUrl ? " remote" : ""}">
+          ${imagePreview}
           <span class="history-version">${escapeHtml(record.version || "V1")}</span>
         </div>
         <div class="history-card-body">
@@ -429,9 +945,9 @@ function renderHistory() {
             <span>${historyLabel(record.mode)}</span>
             <time>${date}</time>
           </div>
-          <h3>${escapeHtml(record.title || "未命名生成")}</h3>
-          <p>${escapeHtml(record.prompt || "未记录 Prompt")}</p>
-          <button type="button" data-open-history="${openMode}">回到对应画布 →</button>
+          <h3>${escapeHtml(record.title || "\u672a\u547d\u540d\u7ed3\u679c")}</h3>
+          <p>${escapeHtml(record.prompt || "\u672a\u8bb0\u5f55 Prompt")}</p>
+          <button type="button" data-open-history="${openMode}">\u56de\u5230\u5bf9\u5e94\u753b\u5e03</button>
         </div>
       </article>
     `;
@@ -465,10 +981,12 @@ function setSuiteFeedback(message) {
 
 function resetSuiteSelection() {
   selectedSuiteImage = null;
+  suiteRevisionDrafts.clear();
   document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     artboard.classList.remove("selected");
+    artboard.removeAttribute("data-revision-instruction");
   });
-  document.querySelector("#selectedPreview").textContent = "—";
+  document.querySelector("#selectedPreview").textContent = "\u2014";
   document.querySelector("#selectedImageLabel").textContent = "尚未选择图片";
   document.querySelector("#selectedCount").textContent = "0";
   document.querySelector("#revisionPrompt").value = "";
@@ -476,41 +994,65 @@ function resetSuiteSelection() {
   document.querySelector("#applyRevision").disabled = true;
 }
 
-function generateSuite() {
+async function generateSuite() {
   const prompt = document.querySelector("#suitePrompt").value.trim();
   const generateButton = document.querySelector("#generateSuite");
   if (!prompt) {
-    setSuiteFeedback("请先输入套图创意描述，再开始生成。");
+    setSuiteFeedback("\u8bf7\u5148\u8f93\u5165\u5957\u56fe\u521b\u610f\u63cf\u8ff0\uff0c\u518d\u5f00\u59cb\u751f\u6210\u3002");
     document.querySelector("#suitePrompt").focus();
     return;
   }
 
   generateButton.disabled = true;
-  generateButton.innerHTML = "正在生成 <b>•••</b>";
+  generateButton.innerHTML = "\u6b63\u5728\u751f\u6210 <b>...</b>";
   document.querySelector("#canvasEmpty").hidden = true;
   document.querySelector("#suiteArtboards").hidden = true;
   document.querySelector("#canvasLoading").hidden = false;
-  document.querySelector("#canvasStatus").textContent = "AI 生成中";
-  document.querySelector("#assistantTitle").textContent = "正在生成 6 张候选图";
-  document.querySelector("#assistantText").textContent = "我正在组合产品信息、平台规则与 Prompt。生成完成后可以逐张选择和修改。";
+  document.querySelector("#canvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u751f\u6210\u4efb\u52a1";
+  document.querySelector("#assistantTitle").textContent = "\u6b63\u5728\u751f\u6210 6 \u5f20\u5019\u9009\u56fe";
+  document.querySelector("#assistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c mock \u751f\u6210\u3002";
   document.querySelector("#generationSummary").hidden = true;
   document.querySelector("#assistantActions").hidden = true;
   document.querySelector("#suiteFeedback").classList.remove("show");
   resetSuiteSelection();
 
-  window.setTimeout(() => {
+  try {
+    const productName = document.querySelector("#suiteProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
+    const task = await createBackendTask("suite", {
+      title: `${productName} \u00b7 AI \u5957\u56fe\u4efb\u52a1`,
+      productName,
+      platform: document.querySelector("#suitePlatform")?.value || "Amazon",
+      prompt,
+      imageTypes: ["main"],
+      layoutRequirement: "none"
+    });
+    const assets = await createBackendAssets(task.id, workflowAssets("suite"));
+    await createBackendGeneration(task, assets, {
+      prompt,
+      requestedCount: 6,
+      imageType: "main",
+      size: document.querySelector("#suiteRatio")?.value || "1:1"
+    });
+
     suiteGenerated = true;
-    suiteSaved = false;
+    suiteSaved = true;
     document.querySelector("#canvasLoading").hidden = true;
     document.querySelector("#suiteArtboards").hidden = false;
-    document.querySelector("#canvasStatus").textContent = "已生成 6 张 · 点击图片可选择";
-    document.querySelector("#assistantTitle").textContent = "套图已生成";
-    document.querySelector("#assistantText").textContent = "可以直接保存，或点击单张图片后输入修改要求。只有点击保存后，当前套图才会进入生成历史。";
+    document.querySelector("#canvasStatus").textContent = "\u540e\u7aef\u5df2\u751f\u6210 6 \u5f20 \u00b7 \u53ef\u5728\u5386\u53f2\u67e5\u770b";
+    document.querySelector("#assistantTitle").textContent = "\u5957\u56fe\u5df2\u751f\u6210";
+    document.querySelector("#assistantText").textContent = "\u751f\u6210\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u540e\u7aef\uff0c\u5386\u53f2\u9875\u4f1a\u4ece\u540e\u7aef\u8bfb\u53d6\u3002";
     document.querySelector("#generationSummary").hidden = false;
     document.querySelector("#assistantActions").hidden = false;
     generateButton.disabled = false;
-    generateButton.innerHTML = "重新生成 6 张 <b>✦</b>";
-  }, 1050);
+    generateButton.innerHTML = "\u91cd\u65b0\u751f\u6210 6 \u5f20 <b>OK</b>";
+    setSuiteFeedback("\u751f\u6210\u6210\u529f\uff1a\u540e\u7aef\u5df2\u4fdd\u5b58\u4efb\u52a1\u3001\u7d20\u6750\u548c\u7248\u672c\u8bb0\u5f55\u3002");
+  } catch (error) {
+    document.querySelector("#canvasLoading").hidden = true;
+    document.querySelector("#canvasEmpty").hidden = false;
+    generateButton.disabled = false;
+    generateButton.innerHTML = "\u751f\u6210 6 \u5f20\u5957\u56fe <b>AI</b>";
+    setSuiteFeedback(`\u751f\u6210\u5931\u8d25\uff1a${error.message}`);
+  }
 }
 
 document.querySelector("#generateSuite").addEventListener("click", generateSuite);
@@ -536,8 +1078,8 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     document.querySelector("#selectedCount").textContent = "1";
     document.querySelector("#revisionPrompt").disabled = false;
     document.querySelector("#applyRevision").disabled = false;
-    document.querySelector("#assistantTitle").textContent = `准备修改第 ${index} 张图片`;
-    document.querySelector("#assistantText").textContent = "请在下方说明背景、构图、产品大小、光影或文案位置需要如何调整。";
+    document.querySelector("#assistantTitle").textContent = `\u51c6\u5907\u4fee\u6539\u7b2c ${index} \u5f20\u56fe\u7247`;
+    document.querySelector("#assistantText").textContent = "\u8bf7\u5728\u4e0b\u65b9\u8bf4\u660e\u9700\u8981\u8c03\u6574\u7684\u7ec6\u8282\u3002";
     document.querySelector("#suiteFeedback").classList.remove("show");
   });
 });
@@ -546,43 +1088,46 @@ document.querySelector("#applyRevision").addEventListener("click", () => {
   const revision = document.querySelector("#revisionPrompt").value.trim();
   const button = document.querySelector("#applyRevision");
   if (!selectedSuiteImage || !revision) {
-    setSuiteFeedback("请先选择一张图片，并输入具体修改要求。");
+    setSuiteFeedback("\u8bf7\u5148\u9009\u62e9\u4e00\u5f20\u56fe\u7247\uff0c\u5e76\u8f93\u5165\u5177\u4f53\u4fee\u6539\u8981\u6c42\u3002");
     return;
   }
 
   const index = selectedSuiteImage.dataset.imageIndex;
   button.disabled = true;
-  button.textContent = "正在修改选中的图片…";
-  document.querySelector("#canvasStatus").textContent = `正在修改第 ${index} 张`;
+  button.textContent = "\u6b63\u5728\u4fee\u6539";
+  document.querySelector("#canvasStatus").textContent = `\u6b63\u5728\u4fee\u6539\u7b2c ${index} \u5f20`;
 
   window.setTimeout(() => {
     suiteSaved = false;
     selectedSuiteImage.classList.add("revised");
+    selectedSuiteImage.dataset.revisionInstruction = revision;
+    suiteRevisionDrafts.set(index, revision);
     selectedSuiteImage.querySelector(".artboard-version").textContent = "V2";
-    document.querySelector("#assistantTitle").textContent = `第 ${index} 张已生成 V2`;
-    document.querySelector("#assistantText").textContent = `已根据“${revision}”完成单图修改。你可以继续修改这张，或选择其他图片。`;
-    document.querySelector("#canvasStatus").textContent = `第 ${index} 张已更新为 V2`;
-    setSuiteFeedback(`修改完成：仅更新了第 ${index} 张，其余 5 张保持不变。`);
+    document.querySelector("#assistantTitle").textContent = `\u7b2c ${index} \u5f20\u5df2\u751f\u6210 V2`;
+    document.querySelector("#assistantText").textContent = `\u5df2\u6839\u636e\u201c${revision}\u201d\u5b8c\u6210\u5355\u56fe\u4fee\u6539\u3002\u4f60\u53ef\u4ee5\u7ee7\u7eed\u4fee\u6539\u8fd9\u5f20\uff0c\u6216\u9009\u62e9\u5176\u4ed6\u56fe\u7247\u3002`;
+    document.querySelector("#canvasStatus").textContent = `\u7b2c ${index} \u5f20\u5df2\u66f4\u65b0\u4e3a V2`;
+    setSuiteFeedback(`\u4fee\u6539\u5b8c\u6210\uff1a\u4ec5\u66f4\u65b0\u4e86\u7b2c ${index} \u5f20\uff0c\u5176\u4f59\u56fe\u7247\u4fdd\u6301\u4e0d\u53d8\u3002`);
     button.disabled = false;
-    button.textContent = "继续修改选中的图片";
+    button.textContent = "\u7ee7\u7eed\u4fee\u6539\u9009\u4e2d\u56fe\u7247";
   }, 720);
 });
 
 document.querySelector("#approveSuite").addEventListener("click", () => {
   if (!suiteGenerated) {
-    setSuiteFeedback("请先生成套图，再保存到历史。");
+    setSuiteFeedback("\u8bf7\u5148\u751f\u6210\u5957\u56fe\uff0c\u518d\u4fdd\u5b58\u5230\u5386\u53f2\u3002");
     return;
   }
   if (suiteSaved) {
-    setSuiteFeedback("当前套图已经保存到生成历史。");
+    setSuiteFeedback("\u5f53\u524d\u5957\u56fe\u5df2\u7ecf\u4fdd\u5b58\u5230\u751f\u6210\u5386\u53f2\u3002");
     return;
   }
 
   const prompt = document.querySelector("#suitePrompt").value.trim();
-  const product = document.querySelector("#suiteProduct").value.trim() || "未命名产品";
+  const product = document.querySelector("#suiteProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
   const historyEntries = [...document.querySelectorAll(".suite-artboard")].map((artboard) => {
     const artClass = [...artboard.classList].find((className) => className.startsWith("artboard-"));
     const version = artboard.querySelector(".artboard-version").textContent.trim() || "V1";
+    const revisionInstruction = artboard.dataset.revisionInstruction || suiteRevisionDrafts.get(artboard.dataset.imageIndex) || "";
     return {
       mode: version.includes("V2") ? "revision" : "suite",
       sourceMode: "suite",
@@ -590,20 +1135,22 @@ document.querySelector("#approveSuite").addEventListener("click", () => {
       artClass,
       version,
       title: `${product} · ${artboard.querySelector(".artboard-order").textContent}`,
-      prompt
+      prompt,
+      revisionInstruction,
+      targetScopes: revisionInstruction ? ["local_effect"] : []
     };
   });
 
   addHistoryRecords(historyEntries);
   suiteSaved = true;
-  document.querySelector("#canvasStatus").textContent = "套图已保存 · 可在历史查看";
-  document.querySelector("#assistantTitle").textContent = "套图已保存";
-  document.querySelector("#assistantText").textContent = "当前 6 张图片已写入生成历史。之后如果继续修改，请再次保存才会更新历史记录。";
-  setSuiteFeedback("保存成功：当前套图已加入生成历史。");
+  document.querySelector("#canvasStatus").textContent = "\u5957\u56fe\u5df2\u4fdd\u5b58 \u00b7 \u53ef\u5728\u5386\u53f2\u67e5\u770b";
+  document.querySelector("#assistantTitle").textContent = "\u5957\u56fe\u5df2\u4fdd\u5b58";
+  document.querySelector("#assistantText").textContent = "\u5f53\u524d\u5957\u56fe\u5df2\u5199\u5165\u751f\u6210\u5386\u53f2\u3002";
+  setSuiteFeedback("\u4fdd\u5b58\u6210\u529f\uff1a\u5f53\u524d\u5957\u56fe\u5df2\u52a0\u5165\u751f\u6210\u5386\u53f2\u3002");
 });
 
 document.querySelector("#saveSuiteDraft").addEventListener("click", () => {
-  setSuiteFeedback("草稿已保存在当前页面状态中；刷新页面后会重置。");
+  setSuiteFeedback("\u8349\u7a3f\u5df2\u4fdd\u5b58\u5728\u5f53\u524d\u9875\u9762\u72b6\u6001\u4e2d\u3002");
 });
 
 function setSingleFeedback(message) {
@@ -612,11 +1159,11 @@ function setSingleFeedback(message) {
   feedback.classList.add("show");
 }
 
-function generateSingle() {
+async function generateSingle() {
   const prompt = document.querySelector("#singlePrompt").value.trim();
   const generateButton = document.querySelector("#generateSingle");
   if (!prompt) {
-    setSingleFeedback("请先描述这张图的参考方向和需要 AI 辅助的部分。");
+    setSingleFeedback("\u8bf7\u5148\u63cf\u8ff0\u8fd9\u5f20\u56fe\u7684\u53c2\u8003\u65b9\u5411\u3002");
     document.querySelector("#singlePrompt").focus();
     return;
   }
@@ -626,15 +1173,15 @@ function generateSingle() {
   document.querySelector(".single-creator-shell").classList.remove("revision-open");
   document.querySelectorAll("[data-revision-target]").forEach((button) => button.classList.remove("active"));
   generateButton.disabled = true;
-  generateButton.innerHTML = "正在生成 <b>•••</b>";
+  generateButton.innerHTML = "\u6b63\u5728\u751f\u6210 <b>...</b>";
   document.querySelector("#singleOutputEmpty").hidden = true;
   document.querySelector("#singleGeneratedArt").hidden = true;
   document.querySelector("#singleOutputLoading").hidden = false;
   document.querySelector("#singleGeneratedArt").classList.remove("revised");
-  document.querySelector("#singleVersion").textContent = "AI 生成中";
-  document.querySelector("#singleCanvasStatus").textContent = "正在提取参考方向";
-  document.querySelector("#singleAssistantTitle").textContent = "正在生成背景与局部素材";
-  document.querySelector("#singleAssistantText").textContent = "根据参考排版、基础卖点和 AI 辅助范围构建当前单张方案。";
+  document.querySelector("#singleVersion").textContent = "\u751f\u6210\u4e2d";
+  document.querySelector("#singleCanvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u5355\u5f20\u4efb\u52a1";
+  document.querySelector("#singleAssistantTitle").textContent = "\u6b63\u5728\u751f\u6210\u80cc\u666f\u4e0e\u5c40\u90e8\u7d20\u6750";
+  document.querySelector("#singleAssistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c mock \u751f\u6210\u3002";
   document.querySelector("#singleResultMeta").hidden = true;
   document.querySelector("#singleAssistantActions").hidden = true;
   document.querySelector("#singleRevisionPrompt").value = "";
@@ -642,31 +1189,47 @@ function generateSingle() {
   document.querySelector("#applySingleRevision").disabled = true;
   document.querySelector("#singleFeedback").classList.remove("show");
 
-  window.setTimeout(() => {
+  try {
+    const productName = document.querySelector("#singleProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
+    const imageType = document.querySelector("#singleImageType").value;
+    const task = await createBackendTask("single", {
+      title: `${productName} \u00b7 ${imageType}`,
+      productName,
+      platform: document.querySelector("#singlePlatform")?.value || "Amazon",
+      prompt,
+      imageTypes: [imageType],
+      layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
+    });
+    const assets = await createBackendAssets(task.id, workflowAssets("single"));
+    await createBackendGeneration(task, assets, {
+      prompt,
+      requestedCount: 1,
+      imageType,
+      size: "1:1"
+    });
+
     singleGenerated = true;
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleGeneratedArt").hidden = false;
-    document.querySelector("#singleVersion").textContent = "V1 · 单张方案";
-    document.querySelector("#singleCanvasStatus").textContent = "V1 已生成 · 等待人工检查";
-    document.querySelector("#singleAssistantTitle").textContent = "单张方案已生成，哪里不合适？";
-    document.querySelector("#singleAssistantText").textContent = "请检查产品真实度、排版、美观度和平台适配。若需要调整，先选择背景、排版、模特或局部效果。";
+    document.querySelector("#singleVersion").textContent = "V1 \u00b7 \u5355\u5f20\u65b9\u6848";
+    document.querySelector("#singleCanvasStatus").textContent = "V1 \u5df2\u751f\u6210 \u00b7 \u5df2\u4fdd\u5b58\u5230\u540e\u7aef";
+    document.querySelector("#singleAssistantTitle").textContent = "\u5355\u5f20\u65b9\u6848\u5df2\u751f\u6210\uff0c\u54ea\u91cc\u4e0d\u5408\u9002\uff1f";
+    document.querySelector("#singleAssistantText").textContent = "\u751f\u6210\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u540e\u7aef\uff0c\u5386\u53f2\u9875\u4f1a\u4ece\u540e\u7aef\u8bfb\u53d6\u3002";
     document.querySelector(".single-creator-shell").classList.add("revision-open");
     document.querySelector("#singleResultMeta").hidden = false;
     document.querySelector("#singleAssistantActions").hidden = false;
     document.querySelector("#singleRevisionPrompt").disabled = false;
     document.querySelector("#applySingleRevision").disabled = false;
     generateButton.disabled = false;
-    generateButton.innerHTML = "重新生成当前单张 <b>◇</b>";
-
-    addHistoryRecords([{
-      mode: "single",
-      sourceMode: "single",
-      previewType: "single",
-      version: "V1",
-      title: `${document.querySelector("#singleProduct").value.trim() || "未命名产品"} · ${document.querySelector("#singleImageType").value}`,
-      prompt
-    }]);
-  }, 900);
+    generateButton.innerHTML = "\u91cd\u65b0\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>OK</b>";
+    setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u540e\u7aef\u5df2\u4fdd\u5b58\u4efb\u52a1\u3001\u7d20\u6750\u548c\u7248\u672c\u8bb0\u5f55\u3002");
+  } catch (error) {
+    document.querySelector("#singleOutputLoading").hidden = true;
+    document.querySelector("#singleOutputEmpty").hidden = false;
+    generateButton.disabled = false;
+    generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
+    setSingleFeedback(`\u751f\u6210\u5931\u8d25\uff1a${error.message}`);
+  }
 }
 
 document.querySelector("#generateSingle").addEventListener("click", generateSingle);
@@ -681,7 +1244,7 @@ document.querySelector("#singlePrompt").addEventListener("keydown", (event) => {
 document.querySelectorAll("[data-revision-target]").forEach((button) => {
   button.addEventListener("click", () => {
     if (!singleGenerated) {
-      setSingleFeedback("请先生成当前单张，再选择需要修改的位置。");
+      setSingleFeedback("\u8bf7\u5148\u751f\u6210\u5f53\u524d\u5355\u5f20\uff0c\u518d\u9009\u62e9\u9700\u8981\u4fee\u6539\u7684\u4f4d\u7f6e\u3002");
       return;
     }
     const target = button.dataset.revisionTarget;
@@ -697,7 +1260,7 @@ document.querySelectorAll("[data-revision-target]").forEach((button) => {
 
 document.querySelector("#focusSingleRevision").addEventListener("click", () => {
   document.querySelector("#singleAssistantTitle").textContent = "请选择不合适的部分";
-  document.querySelector("#singleAssistantText").textContent = "先选择修改范围，再描述具体问题。修改只作用于当前图片，不影响历史版本。";
+  document.querySelector("#singleAssistantText").textContent = "\u5148\u9009\u62e9\u4fee\u6539\u8303\u56f4\uff0c\u518d\u63cf\u8ff0\u5177\u4f53\u95ee\u9898\u3002";
   document.querySelector("#singleRevisionPrompt").focus();
 });
 
@@ -706,35 +1269,42 @@ document.querySelector("#applySingleRevision").addEventListener("click", () => {
   const button = document.querySelector("#applySingleRevision");
   if (!singleGenerated) return;
   if (!selectedSingleTargets.size) {
-    setSingleFeedback("请先选择修改范围：背景、排版、模特/妆效或局部效果。");
+    setSingleFeedback("\u8bf7\u5148\u9009\u62e9\u4fee\u6539\u8303\u56f4\u3002");
     return;
   }
   if (!revision) {
-    setSingleFeedback("请说明具体哪里不合适，以及希望怎样修改。");
+    setSingleFeedback("\u8bf7\u8bf4\u660e\u5177\u4f53\u54ea\u91cc\u4e0d\u5408\u9002\u3002");
     document.querySelector("#singleRevisionPrompt").focus();
     return;
   }
 
-  const targets = [...selectedSingleTargets].join("、");
+  const revisionTargets = [...selectedSingleTargets];
+  const targets = revisionTargets.join("\u3001");
+  const parentVersion = latestVersionForWorkflow("single");
+  const nextVersionNumber = (parentVersion?.versionNumber || 1) + 1;
+  const nextVersionLabel = `V${nextVersionNumber}`;
   button.disabled = true;
-  button.textContent = "正在修改当前图片…";
-  document.querySelector("#singleCanvasStatus").textContent = `正在修改：${targets}`;
+  button.textContent = "\u6b63\u5728\u4fee\u6539";
+  document.querySelector("#singleCanvasStatus").textContent = `\u6b63\u5728\u4fee\u6539\uff1a${targets}`;
 
   window.setTimeout(() => {
     document.querySelector("#singleGeneratedArt").classList.add("revised");
-    document.querySelector("#singleVersion").textContent = "V2 · 已定向修改";
-    document.querySelector("#singleResultMeta").querySelector("b").textContent = "V2";
-    document.querySelector("#singleCanvasStatus").textContent = "V2 已生成 · 保留 V1 历史";
-    document.querySelector("#singleAssistantTitle").textContent = "定向修改已完成";
-    document.querySelector("#singleAssistantText").textContent = `已修改${targets}：${revision}。V1 已保留，可在生成历史中查看。`;
-    setSingleFeedback(`V2 已生成，仅调整${targets}，原始 V1 未被覆盖。`);
+    document.querySelector("#singleVersion").textContent = `${nextVersionLabel} \u00b7 \u5df2\u5b9a\u5411\u4fee\u6539`;
+    document.querySelector("#singleResultMeta").querySelector("b").textContent = nextVersionLabel;
+    document.querySelector("#singleCanvasStatus").textContent = `${nextVersionLabel} \u5df2\u751f\u6210 \u00b7 \u4fdd\u7559\u5386\u53f2\u7248\u672c`;
+    document.querySelector("#singleAssistantTitle").textContent = "\u5b9a\u5411\u4fee\u6539\u5df2\u5b8c\u6210";
+    document.querySelector("#singleAssistantText").textContent = `\u5df2\u4fee\u6539\uff1a${targets}\u3002${revision}\u3002V1 \u5df2\u4fdd\u7559\uff0c\u53ef\u5728\u751f\u6210\u5386\u53f2\u4e2d\u67e5\u770b\u3002`;
+    setSingleFeedback(`${nextVersionLabel} \u5df2\u751f\u6210\uff0c\u4ec5\u8c03\u6574 ${targets}\uff0c\u539f V1 \u672a\u88ab\u8986\u76d6\u3002`);
     addHistoryRecords([{
       mode: "revision",
       sourceMode: "single",
       previewType: "single",
-      version: "V2",
-      title: `${document.querySelector("#singleProduct").value.trim() || "未命名产品"} · ${targets}修改`,
-      prompt: revision
+      version: nextVersionLabel,
+      title: `${document.querySelector("#singleProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1"} \u00b7 ${targets}\u4fee\u6539`,
+      prompt: revision,
+      parentVersionId: parentVersion?.id,
+      revisionInstruction: revision,
+      targetScopes: revisionTargetScopes(revisionTargets)
     }]);
     button.disabled = false;
     button.textContent = "继续修改当前图片";
@@ -742,14 +1312,14 @@ document.querySelector("#applySingleRevision").addEventListener("click", () => {
 });
 
 document.querySelector("#approveSingle").addEventListener("click", () => {
-  document.querySelector("#singleCanvasStatus").textContent = "单张已确认 · 待人工合成";
-  document.querySelector("#singleAssistantTitle").textContent = "当前单张已确认";
-  document.querySelector("#singleAssistantText").textContent = "正式系统中，此结果会进入人工合成与产品真实性检查，并保留完整版本记录。";
-  setSingleFeedback("已确认当前单张，下一步由美工完成真实产品合成和最终检查。");
+  document.querySelector("#singleCanvasStatus").textContent = "\u5355\u5f20\u5df2\u786e\u8ba4 \u00b7 \u5f85\u4eba\u5de5\u5408\u6210";
+  document.querySelector("#singleAssistantTitle").textContent = "\u5f53\u524d\u5355\u5f20\u5df2\u786e\u8ba4";
+  document.querySelector("#singleAssistantText").textContent = "\u6b63\u5f0f\u7cfb\u7edf\u4e2d\uff0c\u8be5\u7ed3\u679c\u4f1a\u8fdb\u5165\u4eba\u5de5\u5408\u6210\u4e0e\u68c0\u67e5\u3002";
+  setSingleFeedback("\u5df2\u786e\u8ba4\u5f53\u524d\u5355\u5f20\u3002");
 });
 
 document.querySelector("#saveSingleDraft").addEventListener("click", () => {
-  setSingleFeedback("单张草稿已保存在当前页面状态中；生成结果会进入本地历史。");
+  setSingleFeedback("\u5355\u5f20\u8349\u7a3f\u5df2\u4fdd\u5b58\u5728\u5f53\u524d\u9875\u9762\u72b6\u6001\u4e2d\u3002");
 });
 
 function collectFormData() {
@@ -773,82 +1343,78 @@ function classify(data) {
 
 function getMissingItems(data) {
   const missing = [];
-  if (!hasReferenceFile) missing.push("产品白底图 / 参考图");
-  if (!data.audience) missing.push("目标人群");
-  if (!data.sellingPoint) missing.push("主卖点文案");
-  missing.push("最终图片尺寸");
+  if (!hasReferenceFile) missing.push("\u4ea7\u54c1\u767d\u5e95\u56fe / \u53c2\u8003\u56fe");
+  if (!data.audience) missing.push("\u76ee\u6807\u4eba\u7fa4");
+  if (!data.sellingPoint) missing.push("\u4e3b\u5356\u70b9\u6587\u6848");
+  missing.push("\u6700\u7ec8\u56fe\u7247\u5c3a\u5bf8");
   return missing.slice(0, 3);
 }
 
 function workflowPromptInstruction(result) {
   if (result.number === "01") {
-    return "生成一套风格统一但构图有变化的电商图片；先给出 3 个视觉方向，再为每种图片类型给出独立画面方案。";
+    return "\u751f\u6210\u4e00\u5957\u98ce\u683c\u7edf\u4e00\u4f46\u6784\u56fe\u6709\u53d8\u5316\u7684\u7535\u5546\u56fe\u7247\u3002";
   }
   if (result.number === "02") {
-    return "AI 只生成背景、模特或局部辅助素材；真实产品必须由美工后期合成，不要让 AI 重绘产品主体。";
+    return "AI \u53ea\u751f\u6210\u80cc\u666f\u3001\u6a21\u7279\u6216\u5c40\u90e8\u8f85\u52a9\u7d20\u6750\u3002";
   }
-  return "严格遵守参考版式、文字位置和产品角度；AI 只提供背景、模特或局部素材，最终构图和产品呈现由美工主导。";
+  return "\u4e25\u683c\u9075\u5b88\u53c2\u8003\u7248\u5f0f\uff0cAI \u4ec5\u63d0\u4f9b\u8f85\u52a9\u7d20\u6750\u3002";
 }
 
 function buildModelPrompt(data, result) {
   const constraints = data.constraints.length
-    ? data.constraints.join("、")
-    : "产品外形、颜色、Logo 与包装文字";
+    ? data.constraints.join("\u3001")
+    : "\u4ea7\u54c1\u5916\u5f62\u3001\u989c\u8272\u3001Logo \u4e0e\u5305\u88c5\u6587\u5b57";
 
   return [
-    "【角色】",
-    `你是一名擅长 ${data.platform} 电商视觉的资深商业设计师。`,
+    "\u3010\u89d2\u8272\u3011",
+    `\u4f60\u662f\u4e00\u540d\u64c5\u957f ${data.platform} \u7535\u5546\u89c6\u89c9\u7684\u5546\u4e1a\u8bbe\u8ba1\u5e08\u3002`,
     "",
-    "【设计任务】",
-    `为“${data.product}”设计${data.types.join("、")}。`,
-    `核心卖点：${data.sellingPoint || "待补充"}`,
-    `目标人群：${data.audience || "待补充"}`,
-    `视觉方向：${data.style}`,
+    "\u3010\u8bbe\u8ba1\u4efb\u52a1\u3011",
+    `\u4e3a\u201c${data.product}\u201d\u8bbe\u8ba1 ${data.types.join("\u3001") || "\u7535\u5546\u56fe\u7247"}\u3002`,
+    `\u6838\u5fc3\u5356\u70b9\uff1a${data.sellingPoint || "\u5f85\u8865\u5145"}`,
+    `\u76ee\u6807\u4eba\u7fa4\uff1a${data.audience || "\u5f85\u8865\u5145"}`,
+    `\u89c6\u89c9\u65b9\u5411\uff1a${data.style}`,
     "",
-    "【制作策略】",
+    "\u3010\u5236\u4f5c\u7b56\u7565\u3011",
     workflowPromptInstruction(result),
-    "画面应具有清晰的视觉焦点、足够的商品展示空间和可用于文案排版的留白。",
-    "采用高级商业摄影质感，光影自然，材质真实，画面干净，符合电商转化目标。",
+    "\u753b\u9762\u9700\u8981\u6709\u6e05\u6670\u89c6\u89c9\u7126\u70b9\u3001\u8db3\u591f\u5546\u54c1\u5c55\u793a\u7a7a\u95f4\u548c\u53ef\u653e\u7f6e\u6587\u6848\u7684\u7559\u767d\u3002",
     "",
-    "【产品保真约束】",
-    `必须保持：${constraints}。`,
-    "不得改变产品比例、包装结构、SKU 色号及真实材质。",
-    "不得生成错误文字、乱码、虚假功效或不存在的产品结构。",
+    "\u3010\u4ea7\u54c1\u4fdd\u771f\u7ea6\u675f\u3011",
+    `\u5fc5\u987b\u4fdd\u6301\uff1a${constraints}\u3002`,
+    "\u4e0d\u5f97\u6539\u53d8\u4ea7\u54c1\u6bd4\u4f8b\u3001\u5305\u88c5\u7ed3\u6784\u3001SKU \u8272\u53f7\u548c\u771f\u5b9e\u6750\u8d28\u3002",
     "",
-    "【输出要求】",
-    `输出适配 ${data.platform} 的画面方案，分别说明构图、场景、光影、配色和可放置文案的位置。`,
+    "\u3010\u53c2\u8003\u56fe\u3011",
     hasReferenceFile
-      ? "已提供参考图：提取其构图和氛围，但不要复制品牌元素或直接照搬画面。"
-      : "未提供参考图：先给出稳定、可执行的通用电商构图。",
+      ? "\u5df2\u63d0\u4f9b\u53c2\u8003\u56fe\uff1a\u63d0\u53d6\u6784\u56fe\u548c\u6c1b\u56f4\uff0c\u4e0d\u590d\u5236\u54c1\u724c\u5143\u7d20\u3002"
+      : "\u672a\u63d0\u4f9b\u53c2\u8003\u56fe\uff1a\u7ed9\u51fa\u7a33\u5b9a\u53ef\u6267\u884c\u7684\u901a\u7528\u7535\u5546\u6784\u56fe\u3002",
     "",
-    "【负面提示词】",
-    "产品变形，比例错误，Logo 错误，包装文字乱码，色号偏移，低清晰度，过度磨皮，杂乱背景，不合理阴影，虚假功效，廉价塑料质感。"
+    "\u3010\u8d1f\u9762\u63d0\u793a\u8bcd\u3011",
+    "\u4ea7\u54c1\u53d8\u5f62\uff0c\u6bd4\u4f8b\u9519\u8bef\uff0cLogo \u9519\u8bef\uff0c\u5305\u88c5\u6587\u5b57\u4e71\u7801\uff0c\u4f4e\u6e05\u6670\u5ea6\uff0c\u6742\u4e71\u80cc\u666f\u3002"
   ].join("\n");
 }
 
 function buildDesignerBrief(data, result) {
   const missing = getMissingItems(data);
   return [
-    "【制作结论】",
-    `推荐流程：方式 ${result.number} · ${result.name}`,
-    `判断原因：${result.reason}`,
-    `预计耗时：${result.time}；返修风险：${result.risk}；人工参与：${result.human}。`,
+    "\u3010\u5236\u4f5c\u7ed3\u8bba\u3011",
+    `\u63a8\u8350\u6d41\u7a0b\uff1a\u65b9\u5f0f ${result.number} \u00b7 ${result.name}`,
+    `\u5224\u65ad\u539f\u56e0\uff1a${result.reason}`,
+    `\u9884\u8ba1\u8017\u65f6\uff1a${result.time}\uff1b\u8fd4\u4fee\u98ce\u9669\uff1a${result.risk}\uff1b\u4eba\u5de5\u53c2\u4e0e\uff1a${result.human}\u3002`,
     "",
-    "【美工执行原则】",
+    "\u3010\u7f8e\u5de5\u6267\u884c\u539f\u5219\u3011",
     workflowPromptInstruction(result),
-    `重点表达：${data.sellingPoint || "待补充"}`,
-    `目标视觉：${data.style}，面向${data.audience || "待补充人群"}。`,
+    `\u91cd\u70b9\u8868\u8fbe\uff1a${data.sellingPoint || "\u5f85\u8865\u5145"}`,
+    `\u76ee\u6807\u89c6\u89c9\uff1a${data.style}\uff0c\u9762\u5411 ${data.audience || "\u5f85\u8865\u5145\u4eba\u7fa4"}\u3002`,
     "",
-    "【制作步骤】",
-    ...result.steps.map(([title, description], index) => `${index + 1}. ${title}：${description}`),
+    "\u3010\u5236\u4f5c\u6b65\u9aa4\u3011",
+    ...result.steps.map(([title, description], index) => `${index + 1}. ${title}\uff1a${description}`),
     "",
-    "【交付前检查】",
-    `1. 核对${data.constraints.join("、") || "产品外形、颜色、Logo 和包装文字"}。`,
-    "2. 检查产品比例、边缘、阴影及场景光线是否一致。",
-    `3. 检查画面尺寸与 ${data.platform} 平台规范。`,
-    "4. 保存 V1 版本并记录返修原因，不覆盖原始产品图。",
+    "\u3010\u4ea4\u4ed8\u524d\u68c0\u67e5\u3011",
+    `1. \u6838\u5bf9 ${data.constraints.join("\u3001") || "\u4ea7\u54c1\u5916\u5f62\u3001\u989c\u8272\u3001Logo \u548c\u5305\u88c5\u6587\u5b57"}\u3002`,
+    `2. \u68c0\u67e5\u753b\u9762\u5c3a\u5bf8\u4e0e ${data.platform} \u5e73\u53f0\u89c4\u8303\u3002`,
+    "3. \u4fdd\u5b58 V1 \u7248\u672c\u5e76\u8bb0\u5f55\u8fd4\u4fee\u539f\u56e0\uff0c\u4e0d\u8986\u76d6\u539f\u59cb\u4ea7\u54c1\u56fe\u3002",
     "",
-    "【当前需要补充】",
+    "\u3010\u5f53\u524d\u9700\u8981\u8865\u5145\u3011",
     ...missing.map((item, index) => `${index + 1}. ${item}`)
   ].join("\n");
 }
@@ -878,8 +1444,8 @@ function renderResult(data, result) {
 
   document.querySelector("#summaryProduct").textContent = data.product;
   document.querySelector("#summaryPlatform").textContent = data.platform;
-  document.querySelector("#summaryTypes").textContent = data.types.join("、") || "未选择";
-  document.querySelector("#summaryAudience").textContent = data.audience || "待补充";
+  document.querySelector("#summaryTypes").textContent = data.types.join("\u3001") || "\u672a\u9009\u62e9";
+  document.querySelector("#summaryAudience").textContent = data.audience || "\u5f85\u8865\u5145";
   document.querySelector("#summaryStyle").textContent = data.style;
 
   document.querySelector("#missingList").innerHTML = getMissingItems(data)
@@ -891,7 +1457,7 @@ function renderResult(data, result) {
     .join("");
 
   document.querySelector("#taskProduct").textContent = data.product;
-  document.querySelector("#taskWorkflow").textContent = `方式${["一", "二", "三"][Number(result.number) - 1]} · ${result.name}`;
+  document.querySelector("#taskWorkflow").textContent = `\u65b9\u5f0f${["\u4e00", "\u4e8c", "\u4e09"][Number(result.number) - 1]} \u00b7 ${result.name}`;
   document.querySelector("#reviewProduct").textContent = data.product;
   renderPrompt();
 }
@@ -900,7 +1466,7 @@ document.querySelector("#requestForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const data = collectFormData();
   if (!data.types.length) {
-    alert("请至少选择一种图片类型。");
+    alert("\u8bf7\u81f3\u5c11\u9009\u62e9\u4e00\u79cd\u56fe\u7247\u7c7b\u578b\u3002");
     return;
   }
   renderResult(data, classify(data));
@@ -931,7 +1497,7 @@ document.querySelector("#promptOutput").addEventListener("input", (event) => {
 
 document.querySelector("#regeneratePrompt").addEventListener("click", () => {
   renderPrompt();
-  document.querySelector("#promptStatus").textContent = "已按当前需求重新生成";
+  document.querySelector("#promptStatus").textContent = "\u5df2\u6309\u5f53\u524d\u9700\u6c42\u91cd\u65b0\u751f\u6210";
 });
 
 document.querySelector("#copyPrompt").addEventListener("click", async () => {
@@ -955,14 +1521,51 @@ document.querySelectorAll("[data-prompt-feedback]").forEach((button) => {
   });
 });
 
+function mapReviewDecision(decision) {
+  if (decision === "通过" || decision === "approve") return "approve";
+  if (decision === "重做" || decision === "redo") return "redo";
+  return "minor_revision";
+}
+
+function addReviewRecord(decision, note) {
+  const data = loadWorkflowData();
+  const latestVersion = data.versions[0];
+  if (!latestVersion) return;
+  const review = {
+    id: createId("review"),
+    taskId: latestVersion.taskId,
+    versionId: latestVersion.id,
+    decision: mapReviewDecision(decision),
+    checks: [
+      { key: "product_shape", passed: true },
+      { key: "product_color", passed: true },
+      { key: "logo_text", passed: mapReviewDecision(decision) !== "redo" },
+      { key: "platform_compliance", passed: mapReviewDecision(decision) === "approve" },
+      { key: "layout_quality", passed: mapReviewDecision(decision) !== "redo" }
+    ],
+    note,
+    reviewerId: "local-reviewer",
+    createdAt: new Date().toISOString()
+  };
+  latestVersion.status = review.decision === "approve" ? "approved" : "revision_needed";
+  const task = data.tasks.find((item) => item.id === latestVersion.taskId);
+  if (task) {
+    task.status = review.decision === "approve" ? "approved" : "revision_needed";
+    task.updatedAt = review.createdAt;
+  }
+  data.reviews.unshift(review);
+  persistWorkflowData(data);
+}
+
 document.querySelectorAll("[data-decision]").forEach((button) => {
   button.addEventListener("click", () => {
     const decision = button.dataset.decision;
     const note = document.querySelector("#reviewNote").value.trim();
     const message = document.querySelector("#decisionMessage");
+    addReviewRecord(decision, note);
     message.textContent = note
-      ? `已标记为“${decision}”，审核备注已加入版本记录。`
-      : `已标记为“${decision}”。这是前端演示，刷新页面后记录会重置。`;
+      ? `\u5df2\u6807\u8bb0\u4e3a\u201c${decision}\u201d\uff0c\u5ba1\u6838\u5907\u6ce8\u5df2\u52a0\u5165\u7248\u672c\u8bb0\u5f55\u3002`
+      : `\u5df2\u6807\u8bb0\u4e3a\u201c${decision}\u201d\uff0c\u5ba1\u6838\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u5f53\u524d\u6d4f\u89c8\u5668\u3002`;
     message.classList.add("show");
   });
 });

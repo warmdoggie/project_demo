@@ -3829,6 +3829,22 @@ textarea {
   letter-spacing: .14em;
 }
 
+.history-thumb.remote {
+  background: #f5f7f8;
+}
+
+.history-thumb.remote img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.history-thumb.remote::before,
+.history-thumb.remote::after {
+  content: none;
+}
+
 .history-version {
   position: absolute;
   top: 9px;

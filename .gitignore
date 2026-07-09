@@ -1,6 +1,9 @@
 .agents/
 .env
 .env.*
+!.env.example
 node_modules/
+server/storage/uploads/*
+!server/storage/uploads/.gitkeep
 .DS_Store
 Thumbs.db

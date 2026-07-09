@@ -1,0 +1,118 @@
+const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { createId } = require("../utils/ids");
+const { createHttpError } = require("../utils/errors");
+
+const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
+const DEFAULT_PLATFORM = "Amazon";
+
+function normalizeString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeStringArray(value) {
+  return Array.isArray(value)
+    ? value.map(normalizeString).filter(Boolean)
+    : [];
+}
+
+function normalizeBrief(value) {
+  const brief = value && typeof value === "object" ? value : {};
+
+  return {
+    sellingPoints: normalizeString(brief.sellingPoints),
+    targetAudience: normalizeString(brief.targetAudience),
+    visualStyle: normalizeString(brief.visualStyle),
+    layoutRequirement: ["none", "reference", "exact"].includes(brief.layoutRequirement)
+      ? brief.layoutRequirement
+      : "none",
+    promptText: normalizeString(brief.promptText),
+    notes: normalizeString(brief.notes)
+  };
+}
+
+function normalizeTaskInput(input) {
+  const productName = normalizeString(input?.productName);
+  const title = normalizeString(input?.title) || productName;
+  const workflowType = normalizeString(input?.workflowType) || "single";
+
+  if (!title) {
+    throw createHttpError(400, "VALIDATION_ERROR", "title or productName is required");
+  }
+
+  if (!WORKFLOW_TYPES.has(workflowType)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "workflowType must be suite, single, or precision");
+  }
+
+  return {
+    title,
+    sku: normalizeString(input?.sku),
+    productName: productName || title,
+    platform: normalizeString(input?.platform) || DEFAULT_PLATFORM,
+    workflowType,
+    imageTypes: normalizeStringArray(input?.imageTypes),
+    brief: normalizeBrief(input?.brief),
+    constraints: normalizeStringArray(input?.constraints),
+    createdBy: normalizeString(input?.createdBy) || "local-user",
+    assignedTo: normalizeString(input?.assignedTo)
+  };
+}
+
+async function createTask(input) {
+  const normalizedInput = normalizeTaskInput(input);
+  const now = new Date().toISOString();
+  const task = {
+    id: createId("task"),
+    ...normalizedInput,
+    status: "draft",
+    createdAt: now,
+    updatedAt: now
+  };
+
+  await updateDatabase((db) => ({
+    ...db,
+    tasks: [task, ...db.tasks]
+  }));
+
+  return task;
+}
+
+async function listTasks(filters = {}) {
+  const db = await readDatabase();
+  const status = normalizeString(filters.status);
+  const workflowType = normalizeString(filters.workflowType);
+  const limit = Math.min(Number(filters.limit) || 50, 100);
+
+  return db.tasks
+    .filter((task) => !status || task.status === status)
+    .filter((task) => !workflowType || task.workflowType === workflowType)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .slice(0, limit);
+}
+
+async function getTaskDetail(id) {
+  const db = await readDatabase();
+  const task = db.tasks.find((item) => item.id === id);
+
+  if (!task) {
+    throw createHttpError(404, "NOT_FOUND", "Task was not found");
+  }
+
+  return {
+    task,
+    assets: db.assets.filter((asset) => asset.taskId === id),
+    jobs: db.generationJobs.filter((job) => job.taskId === id),
+    versions: db.generatedVersions.filter((version) => version.taskId === id)
+  };
+}
+
+async function getTaskById(id) {
+  const db = await readDatabase();
+  return db.tasks.find((task) => task.id === id) || null;
+}
+
+module.exports = {
+  createTask,
+  getTaskById,
+  getTaskDetail,
+  listTasks
+};

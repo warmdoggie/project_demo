@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js"
+  },
+  "dependencies": {
+    "express": "^5.2.1"
+  }
+}
