@@ -475,11 +475,11 @@
                 <label class="suite-field">
                   <span>图片类型</span>
                   <select id="singleImageType">
-                    <option>卖点图</option>
-                    <option>主图</option>
-                    <option>场景图</option>
-                    <option>模特图</option>
-                    <option>详情页图</option>
+                    <option value="selling_point">卖点图</option>
+                    <option value="main">主图</option>
+                    <option value="scene">场景图</option>
+                    <option value="model">模特图</option>
+                    <option value="detail">详情页图</option>
                   </select>
                 </label>
               </div>
@@ -761,48 +761,31 @@
 
       <section class="view" id="workspaceView">
         <div class="stats-grid">
-          <article><span class="stat-icon coral">▦</span><div><small>进行中任务</small><strong>3</strong></div><em>本周 +2</em></article>
-          <article><span class="stat-icon violet">◫</span><div><small>待审核版本</small><strong>2</strong></div><em>需要处理</em></article>
-          <article><span class="stat-icon mint">↗</span><div><small>一次通过率</small><strong>76%</strong></div><em>较上周 +8%</em></article>
+          <article><span class="stat-icon coral">▦</span><div><small>后端任务</small><strong id="workspaceTaskCount">0</strong></div><em id="workspaceTaskHint">等待同步</em></article>
+          <article><span class="stat-icon violet">◫</span><div><small>生成版本</small><strong id="workspaceVersionCount">0</strong></div><em id="workspaceVersionHint">历史记录</em></article>
+          <article><span class="stat-icon mint">↗</span><div><small>素材数量</small><strong id="workspaceAssetCount">0</strong></div><em id="workspaceStorageHint">SQLite</em></article>
         </div>
+
+        <section class="panel system-panel">
+          <div class="panel-heading compact">
+            <div><h2>系统状态</h2><p>当前后端连接、登录和权限状态</p></div>
+            <button type="button" class="secondary-button small" id="refreshWorkspace">刷新</button>
+          </div>
+          <div class="system-grid">
+            <article><small>登录用户</small><strong id="systemUser">未登录</strong></article>
+            <article><small>权限开关</small><strong id="systemAuth">未知</strong></article>
+            <article><small>存储驱动</small><strong id="systemStorage">未知</strong></article>
+            <article><small>生成任务</small><strong id="systemJobs">0</strong></article>
+          </div>
+          <div class="system-message" id="workspaceMessage" aria-live="polite"></div>
+        </section>
 
         <section class="panel">
           <div class="panel-heading compact">
-            <div><h2>当前任务</h2><p>按优先级排列的制作队列</p></div>
+            <div><h2>当前任务</h2><p id="workspaceTaskSubtitle">从后端读取的真实任务队列</p></div>
             <button class="secondary-button small" data-back="request">＋ 新建提需</button>
           </div>
-          <div class="task-list" id="taskList">
-            <article class="task-row featured">
-              <span class="task-thumb lipstick">LIP</span>
-              <div class="task-main">
-                <div><span class="tag coral-tag">进行中</span><small>Amazon · 主图 / 卖点图</small></div>
-                <h3 id="taskProduct">雾感丝绒唇釉 · LIP-024</h3>
-                <p id="taskWorkflow">方式二 · 手工 AI 单张制作</p>
-              </div>
-              <div class="progress-block"><span><b>制作进度</b><em>60%</em></span><i><b></b></i></div>
-              <button class="row-action" data-view-target="review">继续制作 →</button>
-            </article>
-            <article class="task-row">
-              <span class="task-thumb cream">CRM</span>
-              <div class="task-main">
-                <div><span class="tag amber">待补充</span><small>TikTok Shop · 模特图</small></div>
-                <h3>焕亮修护面霜 · CRM-108</h3>
-                <p>方式三 · 精确需求 + AI 辅助</p>
-              </div>
-              <div class="progress-block"><span><b>资料完整度</b><em>40%</em></span><i><b style="width:40%"></b></i></div>
-              <button class="row-action">查看需求 →</button>
-            </article>
-            <article class="task-row">
-              <span class="task-thumb brush">SET</span>
-              <div class="task-main">
-                <div><span class="tag">生成中</span><small>Temu · 套图</small></div>
-                <h3>旅行化妆刷套装 · SET-052</h3>
-                <p>方式一 · AI 一键生成套图</p>
-              </div>
-              <div class="progress-block"><span><b>生成进度</b><em>80%</em></span><i><b style="width:80%"></b></i></div>
-              <button class="row-action">查看结果 →</button>
-            </article>
-          </div>
+          <div class="task-list" id="taskList"></div>
         </section>
       </section>
 
@@ -854,15 +837,23 @@
       <form id="authForm">
         <label>
           <span>邮箱</span>
-          <input id="authEmail" type="email" autocomplete="username" value="admin@example.com" required>
+          <input id="authEmail" type="email" autocomplete="username" placeholder="admin@example.com" required>
         </label>
         <label>
           <span>密码</span>
-          <input id="authPassword" type="password" autocomplete="current-password" value="admin123" required>
+          <input id="authPassword" type="password" autocomplete="current-password" placeholder="输入密码" required>
         </label>
         <button type="submit" class="primary-button">登录</button>
       </form>
       <div class="auth-message" id="authMessage" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div class="image-lightbox" id="imageLightbox" hidden>
+    <div class="image-lightbox-dialog" role="dialog" aria-modal="true" aria-label="图片预览">
+      <button type="button" class="image-lightbox-close" id="imageLightboxClose" aria-label="关闭图片预览">×</button>
+      <img id="imageLightboxImage" alt="生成图片预览">
+      <div class="image-lightbox-caption" id="imageLightboxCaption"></div>
     </div>
   </div>
 

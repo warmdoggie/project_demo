@@ -3,15 +3,23 @@
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "encoding:check": "node server/scripts/checkEncoding.js",
+    "auth:reset-admin": "node server/scripts/resetAdminPassword.js",
     "hooks:install": "git config core.hooksPath .githooks",
     "verify:phase4": "node server/scripts/verifyPhase4.js",
-    "verify:phase3": "node server/scripts/verifyPhase3.js"
+    "verify:phase3": "node server/scripts/verifyPhase3.js",
+    "verify:config": "node server/scripts/verifyRuntimeConfig.js",
+    "verify:providers": "node server/scripts/verifyProviderContracts.js",
+    "verify:http": "node server/scripts/verifyHttpApi.js",
+    "smoke:provider-live": "node server/scripts/smokeProviderLive.js",
+    "verify": "npm run encoding:check && npm run verify:config && npm run verify:providers && npm run verify:http && npm run verify:phase3 && npm run verify:phase4"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.11.1",
     "express": "^5.2.1",
     "express-session": "^1.19.0",
-    "multer": "^2.2.0"
+    "multer": "^2.2.0",
+    "openai": "^6.46.0",
+    "undici": "^8.7.0"
   }
 }

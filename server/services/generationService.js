@@ -175,7 +175,7 @@ async function createGenerationJob(taskId, input) {
         item.id === taskId
           ? {
               ...item,
-              status: "asset_uploaded",
+              status: "generation_failed",
               updatedAt: failedAt
             }
           : item

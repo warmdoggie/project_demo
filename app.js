@@ -44,6 +44,8 @@ let currentPromptTab = "model";
 let selectedSuiteImage = null;
 let suiteGenerated = false;
 let suiteSaved = false;
+const savedSuiteVersionIds = new Set();
+let currentSuiteGeneration = null;
 let singleGenerated = false;
 let selectedSingleTargets = new Set();
 const suiteRevisionDrafts = new Map();
@@ -186,6 +188,7 @@ function showView(name) {
   document.querySelector("#pageTitle").textContent = views[name].title;
   document.querySelector(".main").classList.toggle("canvas-mode", name === "suite" || name === "single");
   if (name === "history") renderHistory();
+  if (name === "workspace") renderWorkspace();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -492,6 +495,7 @@ function updateAuthUI(user) {
     role.textContent = roleLabel(currentUser.role);
     toggle.textContent = "退出";
     toggle.setAttribute("aria-label", "退出登录");
+    if (views.workspace.el.classList.contains("active")) renderWorkspace();
     return;
   }
 
@@ -500,6 +504,7 @@ function updateAuthUI(user) {
   role.textContent = "访客模式";
   toggle.textContent = "登录";
   toggle.setAttribute("aria-label", "登录");
+  if (views.workspace.el.classList.contains("active")) renderWorkspace();
 }
 
 function showAuthModal(message = "") {
@@ -552,17 +557,28 @@ async function logoutUser() {
 
 function initAuthControls() {
   const toggle = document.querySelector("#authToggle");
+  const userCard = document.querySelector(".user-card");
   const close = document.querySelector("#authClose");
   const modal = document.querySelector("#authModal");
   const form = document.querySelector("#authForm");
   const message = document.querySelector("#authMessage");
+  const refreshWorkspace = document.querySelector("#refreshWorkspace");
 
-  toggle?.addEventListener("click", async () => {
+  const handleAuthToggle = async () => {
     if (currentUser) {
       await logoutUser();
       return;
     }
     showAuthModal();
+  };
+
+  toggle?.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    await handleAuthToggle();
+  });
+
+  userCard?.addEventListener("click", async () => {
+    await handleAuthToggle();
   });
 
   close?.addEventListener("click", hideAuthModal);
@@ -599,6 +615,8 @@ function initAuthControls() {
       }
     }
   });
+
+  refreshWorkspace?.addEventListener("click", renderWorkspace);
 
   loadCurrentUser();
 }
@@ -701,12 +719,158 @@ async function createBackendGeneration(task, assets, input) {
   return data;
 }
 
+function normalizeImageType(value) {
+  const imageTypeAliases = {
+    "主图": "main",
+    "卖点图": "selling_point",
+    "场景图": "scene",
+    "模特图": "model",
+    "详情页图": "detail",
+    "SKU图": "sku"
+  };
+  const normalized = String(value || "").trim();
+  return imageTypeAliases[normalized] || normalized || "main";
+}
+
+async function deleteBackendVersion(versionId) {
+  return apiRequest(`/api/versions/${versionId}`, {
+    method: "DELETE"
+  });
+}
+
 function backendAssetUrl(url) {
   if (!url) return "";
   if (/^https?:\/\//i.test(url) || url.startsWith("data:") || url.startsWith("blob:")) {
     return url;
   }
   return `${API_BASE_URL}${url.startsWith("/") ? url : `/${url}`}`;
+}
+
+function showImageLightbox(url, caption = "") {
+  const modal = document.querySelector("#imageLightbox");
+  const image = document.querySelector("#imageLightboxImage");
+  const captionEl = document.querySelector("#imageLightboxCaption");
+  if (!modal || !image) return;
+
+  image.src = url;
+  captionEl.textContent = caption;
+  modal.hidden = false;
+}
+
+function hideImageLightbox() {
+  const modal = document.querySelector("#imageLightbox");
+  const image = document.querySelector("#imageLightboxImage");
+  if (image) image.removeAttribute("src");
+  if (modal) modal.hidden = true;
+}
+
+document.querySelector("#imageLightboxClose")?.addEventListener("click", hideImageLightbox);
+document.querySelector("#imageLightbox")?.addEventListener("click", (event) => {
+  if (event.target.id === "imageLightbox") hideImageLightbox();
+});
+
+function imageUrlFromAsset(asset) {
+  return backendAssetUrl(asset?.thumbnailUrl || asset?.url || "");
+}
+
+function clearGeneratedPreview(container) {
+  container?.querySelectorAll(".generated-preview-image").forEach((image) => image.remove());
+  container?.querySelectorAll(".generated-preview-action").forEach((item) => item.remove());
+  container?.querySelectorAll(".generated-missing").forEach((item) => item.remove());
+  container?.querySelectorAll(".saved-generated-badge").forEach((item) => item.remove());
+  container?.classList.remove("has-generated-preview", "missing-generated-preview", "saved-generated-preview");
+  if (container?.dataset) delete container.dataset.saved;
+}
+
+function suiteArtboardTitle(artboard) {
+  return artboard?.querySelector(".artboard-order")?.textContent?.trim() || "候选图";
+}
+
+function updateSuiteSaveButton() {
+  const button = document.querySelector("#approveSuite");
+  if (!button) return;
+
+  const versionId = selectedSuiteImage?.dataset.versionId;
+  const isSaved = Boolean(versionId && savedSuiteVersionIds.has(versionId));
+
+  button.disabled = !selectedSuiteImage || !versionId || isSaved;
+  button.textContent = isSaved ? "已保存" : "保存";
+}
+
+function markSuiteArtboardSaved(artboard) {
+  if (!artboard) return;
+
+  artboard.classList.add("saved-generated-preview");
+  artboard.dataset.saved = "true";
+
+  if (!artboard.querySelector(".saved-generated-badge")) {
+    const badge = document.createElement("span");
+    badge.className = "saved-generated-badge";
+    badge.textContent = "已保存";
+    artboard.prepend(badge);
+  }
+}
+
+function renderSuiteGeneratedImages(assets = [], versions = []) {
+  const artboards = [...document.querySelectorAll(".suite-artboard")];
+  artboards.forEach((artboard, index) => {
+    clearGeneratedPreview(artboard);
+    delete artboard.dataset.versionId;
+    delete artboard.dataset.assetId;
+    delete artboard.dataset.imageUrl;
+    const url = imageUrlFromAsset(assets[index]);
+    if (!url) {
+      const missing = document.createElement("span");
+      missing.className = "generated-missing";
+      missing.textContent = "未返回图片";
+      artboard.prepend(missing);
+      artboard.classList.add("missing-generated-preview");
+      return;
+    }
+
+    if (versions[index]?.id) artboard.dataset.versionId = versions[index].id;
+    if (assets[index]?.id) artboard.dataset.assetId = assets[index].id;
+    artboard.dataset.imageUrl = url;
+    const image = document.createElement("img");
+    image.className = "generated-preview-image";
+    image.src = url;
+    image.alt = `Generated candidate ${index + 1}`;
+    image.title = "点击放大预览";
+    const action = document.createElement("span");
+    action.className = "generated-preview-action";
+    action.textContent = "点击预览";
+    artboard.prepend(image);
+    artboard.prepend(action);
+    artboard.classList.add("has-generated-preview");
+  });
+}
+
+function resetSuiteGeneratedPreviews() {
+  savedSuiteVersionIds.clear();
+  document.querySelectorAll(".suite-artboard").forEach((artboard) => {
+    clearGeneratedPreview(artboard);
+    delete artboard.dataset.versionId;
+    delete artboard.dataset.assetId;
+    delete artboard.dataset.imageUrl;
+  });
+  currentSuiteGeneration = null;
+  updateSuiteSaveButton();
+}
+
+function renderSingleGeneratedImage(assets = []) {
+  const container = document.querySelector("#singleGeneratedArt");
+  clearGeneratedPreview(container);
+  const url = imageUrlFromAsset(assets[0]);
+  if (!url) return;
+
+  const image = document.createElement("img");
+  image.className = "generated-preview-image";
+  image.src = url;
+  image.alt = "Generated image";
+  image.title = "点击放大预览";
+  image.addEventListener("click", () => showImageLightbox(url, "生成图片"));
+  container.prepend(image);
+  container.classList.add("has-generated-preview");
 }
 
 function createEmptyWorkflowData() {
@@ -908,6 +1072,158 @@ async function loadBackendHistoryRecords() {
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 
+async function loadBackendTasks() {
+  const data = await apiRequest("/api/tasks?limit=20", { method: "GET" });
+  return data.tasks || [];
+}
+
+async function loadBackendHealth() {
+  const data = await apiRequest("/api/health", { method: "GET" });
+  return data;
+}
+
+function taskStatusLabel(status) {
+  const labels = {
+    draft: "草稿",
+    asset_uploaded: "已上传素材",
+    generating: "生成中",
+    generation_failed: "生成失败",
+    generated: "已生成",
+    revision_needed: "需返修",
+    approved: "已通过",
+    rejected: "已驳回",
+    archived: "已归档"
+  };
+  return labels[status] || status || "未知";
+}
+
+function taskProgress(status) {
+  const values = {
+    draft: 20,
+    asset_uploaded: 45,
+    generating: 70,
+    generation_failed: 45,
+    generated: 85,
+    revision_needed: 75,
+    approved: 100,
+    rejected: 100,
+    archived: 100
+  };
+  return values[status] || 30;
+}
+
+function workflowLabel(workflowType) {
+  const labels = {
+    suite: "AI 套图",
+    single: "AI 单张",
+    precision: "精确需求"
+  };
+  return labels[workflowType] || workflowType || "未分类";
+}
+
+function taskTagClass(status) {
+  if (status === "draft" || status === "asset_uploaded" || status === "generation_failed") return "amber";
+  if (status === "generated" || status === "approved") return "coral-tag";
+  return "";
+}
+
+function taskInitials(task) {
+  const sku = task.sku || task.productName || task.title || "TASK";
+  return sku
+    .replace(/[^\w\u4e00-\u9fa5]/g, "")
+    .slice(0, 3)
+    .toUpperCase() || "T";
+}
+
+function renderTaskRows(tasks) {
+  const list = document.querySelector("#taskList");
+  if (!list) return;
+
+  if (!tasks.length) {
+    list.innerHTML = `
+      <div class="workspace-empty">
+        <strong>还没有后端任务</strong>
+        <p>从“选择制作方式”创建一次任务后，这里会显示真实队列。</p>
+      </div>
+    `;
+    return;
+  }
+
+  list.innerHTML = tasks.map((task, index) => {
+    const progress = taskProgress(task.status);
+    const imageTypes = Array.isArray(task.imageTypes) && task.imageTypes.length
+      ? task.imageTypes.join(" / ")
+      : "未指定图片类型";
+    const date = task.updatedAt
+      ? new Date(task.updatedAt).toLocaleString("zh-CN", {
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit"
+        })
+      : "";
+    return `
+      <article class="task-row${index === 0 ? " featured" : ""}">
+        <span class="task-thumb">${escapeHtml(taskInitials(task))}</span>
+        <div class="task-main">
+          <div>
+            <span class="tag ${taskTagClass(task.status)}">${escapeHtml(taskStatusLabel(task.status))}</span>
+            <small>${escapeHtml(task.platform || "未指定平台")} · ${escapeHtml(imageTypes)} · ${escapeHtml(date)}</small>
+          </div>
+          <h3>${escapeHtml(task.productName || task.title || "未命名任务")}</h3>
+          <p>${escapeHtml(workflowLabel(task.workflowType))} · ${escapeHtml(task.brief?.promptText || task.title || "未记录 Prompt")}</p>
+        </div>
+        <div class="progress-block"><span><b>任务进度</b><em>${progress}%</em></span><i><b style="width:${progress}%"></b></i></div>
+        <button class="row-action" data-view-target="${task.status === "generated" ? "history" : "review"}">查看</button>
+      </article>
+    `;
+  }).join("");
+}
+
+function setText(selector, value) {
+  const el = document.querySelector(selector);
+  if (el) el.textContent = value;
+}
+
+async function renderWorkspace() {
+  const message = document.querySelector("#workspaceMessage");
+  if (message) {
+    message.textContent = "正在同步后端数据...";
+    message.classList.remove("error");
+  }
+
+  try {
+    const [health, tasks, history] = await Promise.all([
+      loadBackendHealth(),
+      loadBackendTasks(),
+      loadBackendHistoryRecords()
+    ]);
+    const storage = health.storage || {};
+    const generatedCount = history.length;
+
+    setText("#workspaceTaskCount", String(storage.tasks ?? tasks.length));
+    setText("#workspaceVersionCount", String(storage.generatedVersions ?? generatedCount));
+    setText("#workspaceAssetCount", String(storage.assets ?? 0));
+    setText("#workspaceTaskHint", tasks.length ? `最近 ${tasks.length} 条` : "暂无任务");
+    setText("#workspaceVersionHint", generatedCount ? `历史 ${generatedCount} 条` : "暂无版本");
+    setText("#workspaceStorageHint", storage.type || "未知");
+    setText("#systemUser", currentUser ? `${currentUser.name || currentUser.email} · ${roleLabel(currentUser.role)}` : "未登录");
+    setText("#systemAuth", health.authRequired ? "已开启" : "未开启");
+    setText("#systemStorage", storage.type || "未知");
+    setText("#systemJobs", String(storage.generationJobs || 0));
+    setText("#workspaceTaskSubtitle", `后端任务 ${storage.tasks ?? tasks.length} 条 · 素材 ${storage.assets || 0} 个`);
+
+    renderTaskRows(tasks);
+    if (message) message.textContent = `已同步：${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+  } catch (error) {
+    renderTaskRows([]);
+    if (message) {
+      message.textContent = `同步失败：${error.message}`;
+      message.classList.add("error");
+    }
+  }
+}
+
 function latestVersionForWorkflow(workflowType) {
   const data = loadWorkflowData();
   return data.versions
@@ -1044,7 +1360,13 @@ function addHistoryRecords(entries) {
   if (views.history.el.classList.contains("active")) renderHistory();
 }
 
-function deleteHistoryRecord(id) {
+async function deleteHistoryRecord(id, isRemote = false) {
+  if (isRemote) {
+    await deleteBackendVersion(id);
+    await renderHistory();
+    return;
+  }
+
   const data = loadWorkflowData();
   const removedAssetIds = data.versions
     .filter((version) => version.id === id || version.legacyId === id)
@@ -1106,9 +1428,7 @@ async function renderHistory() {
       hour: "2-digit",
       minute: "2-digit"
     });
-    const deleteControl = record.isRemote
-      ? ""
-      : `<button type="button" class="history-delete" data-delete-history="${escapeHtml(record.id)}" aria-label="\u5220\u9664\u5386\u53f2\u8bb0\u5f55">\u5220\u9664</button>`;
+    const deleteControl = `<button type="button" class="history-delete" data-delete-history="${escapeHtml(record.id)}" data-delete-remote="${record.isRemote ? "true" : "false"}" aria-label="\u5220\u9664\u5386\u53f2\u8bb0\u5f55">\u5220\u9664</button>`;
     const imagePreview = record.imageUrl
       ? `<img src="${escapeHtml(backendAssetUrl(record.imageUrl))}" alt="${escapeHtml(record.title || "\u751f\u6210\u7ed3\u679c")}">`
       : "";
@@ -1143,10 +1463,18 @@ document.querySelectorAll("[data-history-filter]").forEach((button) => {
   });
 });
 
-document.querySelector("#historyGrid").addEventListener("click", (event) => {
+document.querySelector("#historyGrid").addEventListener("click", async (event) => {
   const deleteButton = event.target.closest("[data-delete-history]");
   if (deleteButton) {
-    deleteHistoryRecord(deleteButton.dataset.deleteHistory);
+    deleteButton.disabled = true;
+    deleteButton.textContent = "\u5220\u9664\u4e2d";
+    try {
+      await deleteHistoryRecord(deleteButton.dataset.deleteHistory, deleteButton.dataset.deleteRemote === "true");
+    } catch (error) {
+      deleteButton.disabled = false;
+      deleteButton.textContent = "\u5220\u9664";
+      alert(`\u5220\u9664\u5931\u8d25\uff1a${error.message}`);
+    }
     return;
   }
   const button = event.target.closest("[data-open-history]");
@@ -1172,6 +1500,7 @@ function resetSuiteSelection() {
   document.querySelector("#revisionPrompt").value = "";
   document.querySelector("#revisionPrompt").disabled = true;
   document.querySelector("#applyRevision").disabled = true;
+  updateSuiteSaveButton();
 }
 
 async function generateSuite() {
@@ -1190,10 +1519,11 @@ async function generateSuite() {
   document.querySelector("#canvasLoading").hidden = false;
   document.querySelector("#canvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u751f\u6210\u4efb\u52a1";
   document.querySelector("#assistantTitle").textContent = "\u6b63\u5728\u751f\u6210 6 \u5f20\u5019\u9009\u56fe";
-  document.querySelector("#assistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c mock \u751f\u6210\u3002";
+  document.querySelector("#assistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
   document.querySelector("#generationSummary").hidden = true;
   document.querySelector("#assistantActions").hidden = true;
   document.querySelector("#suiteFeedback").classList.remove("show");
+  resetSuiteGeneratedPreviews();
   resetSuiteSelection();
 
   try {
@@ -1207,25 +1537,27 @@ async function generateSuite() {
       layoutRequirement: "none"
     });
     const assets = await createBackendAssets(task.id, workflowAssets("suite"));
-    await createBackendGeneration(task, assets, {
+    const generation = await createBackendGeneration(task, assets, {
       prompt,
       requestedCount: 6,
       imageType: "main",
       size: document.querySelector("#suiteRatio")?.value || "1:1"
     });
+    currentSuiteGeneration = generation;
+    renderSuiteGeneratedImages(generation.assets || [], generation.versions || []);
 
     suiteGenerated = true;
-    suiteSaved = true;
+    suiteSaved = false;
     document.querySelector("#canvasLoading").hidden = true;
     document.querySelector("#suiteArtboards").hidden = false;
-    document.querySelector("#canvasStatus").textContent = "\u540e\u7aef\u5df2\u751f\u6210 6 \u5f20 \u00b7 \u53ef\u5728\u5386\u53f2\u67e5\u770b";
+    document.querySelector("#canvasStatus").textContent = "\u540e\u7aef\u5df2\u751f\u6210 6 \u5f20 \u00b7 \u53ef\u9010\u5f20\u9884\u89c8\u548c\u4fdd\u5b58";
     document.querySelector("#assistantTitle").textContent = "\u5957\u56fe\u5df2\u751f\u6210";
     document.querySelector("#assistantText").textContent = "\u751f\u6210\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u540e\u7aef\uff0c\u5386\u53f2\u9875\u4f1a\u4ece\u540e\u7aef\u8bfb\u53d6\u3002";
     document.querySelector("#generationSummary").hidden = false;
     document.querySelector("#assistantActions").hidden = false;
     generateButton.disabled = false;
     generateButton.innerHTML = "\u91cd\u65b0\u751f\u6210 6 \u5f20 <b>OK</b>";
-    setSuiteFeedback("\u751f\u6210\u6210\u529f\uff1a\u540e\u7aef\u5df2\u4fdd\u5b58\u4efb\u52a1\u3001\u7d20\u6750\u548c\u7248\u672c\u8bb0\u5f55\u3002");
+    setSuiteFeedback("\u751f\u6210\u6210\u529f\uff1a\u70b9\u51fb\u56fe\u7247\u53ef\u653e\u5927\u9884\u89c8\uff0c\u9009\u4e2d\u540e\u53ef\u9010\u5f20\u4fdd\u5b58\u3002");
   } catch (error) {
     document.querySelector("#canvasLoading").hidden = true;
     document.querySelector("#canvasEmpty").hidden = false;
@@ -1245,7 +1577,7 @@ document.querySelector("#suitePrompt").addEventListener("keydown", (event) => {
 });
 
 document.querySelectorAll(".suite-artboard").forEach((artboard) => {
-  artboard.addEventListener("click", () => {
+  artboard.addEventListener("click", (event) => {
     if (!suiteGenerated) return;
     document.querySelectorAll(".suite-artboard").forEach((item) => item.classList.remove("selected"));
     artboard.classList.add("selected");
@@ -1261,6 +1593,20 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     document.querySelector("#assistantTitle").textContent = `\u51c6\u5907\u4fee\u6539\u7b2c ${index} \u5f20\u56fe\u7247`;
     document.querySelector("#assistantText").textContent = "\u8bf7\u5728\u4e0b\u65b9\u8bf4\u660e\u9700\u8981\u8c03\u6574\u7684\u7ec6\u8282\u3002";
     document.querySelector("#suiteFeedback").classList.remove("show");
+    updateSuiteSaveButton();
+
+    if (event.target?.classList?.contains("generated-preview-image")) {
+      const url = artboard.dataset.imageUrl;
+      if (url) showImageLightbox(url, suiteArtboardTitle(artboard));
+    }
+  });
+
+  artboard.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    const url = artboard.dataset.imageUrl;
+    if (!url) return;
+
+    showImageLightbox(url, suiteArtboardTitle(artboard));
   });
 });
 
@@ -1279,6 +1625,12 @@ document.querySelector("#applyRevision").addEventListener("click", () => {
 
   window.setTimeout(() => {
     suiteSaved = false;
+    if (selectedSuiteImage.dataset.versionId) {
+      savedSuiteVersionIds.delete(selectedSuiteImage.dataset.versionId);
+      selectedSuiteImage.classList.remove("saved-generated-preview");
+      delete selectedSuiteImage.dataset.saved;
+      selectedSuiteImage.querySelectorAll(".saved-generated-badge").forEach((item) => item.remove());
+    }
     selectedSuiteImage.classList.add("revised");
     selectedSuiteImage.dataset.revisionInstruction = revision;
     suiteRevisionDrafts.set(index, revision);
@@ -1289,22 +1641,36 @@ document.querySelector("#applyRevision").addEventListener("click", () => {
     setSuiteFeedback(`\u4fee\u6539\u5b8c\u6210\uff1a\u4ec5\u66f4\u65b0\u4e86\u7b2c ${index} \u5f20\uff0c\u5176\u4f59\u56fe\u7247\u4fdd\u6301\u4e0d\u53d8\u3002`);
     button.disabled = false;
     button.textContent = "\u7ee7\u7eed\u4fee\u6539\u9009\u4e2d\u56fe\u7247";
+    updateSuiteSaveButton();
   }, 720);
 });
 
-document.querySelector("#approveSuite").addEventListener("click", () => {
+document.querySelector("#approveSuite").addEventListener("click", async () => {
   if (!suiteGenerated) {
     setSuiteFeedback("\u8bf7\u5148\u751f\u6210\u5957\u56fe\uff0c\u518d\u4fdd\u5b58\u5230\u5386\u53f2\u3002");
     return;
   }
-  if (suiteSaved) {
-    setSuiteFeedback("\u5f53\u524d\u5957\u56fe\u5df2\u7ecf\u4fdd\u5b58\u5230\u751f\u6210\u5386\u53f2\u3002");
+
+  if (!selectedSuiteImage?.dataset.versionId) {
+    setSuiteFeedback("\u8bf7\u5148\u70b9\u9009\u4e00\u5f20\u5019\u9009\u56fe\uff0c\u518d\u4fdd\u5b58\u5355\u5f20\u3002");
     return;
   }
 
+  const button = document.querySelector("#approveSuite");
+  const selectedVersionId = selectedSuiteImage.dataset.versionId;
+
+  if (savedSuiteVersionIds.has(selectedVersionId)) {
+    setSuiteFeedback("\u8fd9\u5f20\u5019\u9009\u56fe\u5df2\u4fdd\u5b58\uff0c\u53ef\u4ee5\u7ee7\u7eed\u9009\u62e9\u5176\u4ed6\u5019\u9009\u56fe\u4fdd\u5b58\u3002");
+    updateSuiteSaveButton();
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "\u4fdd\u5b58\u4e2d";
+
   const prompt = document.querySelector("#suitePrompt").value.trim();
   const product = document.querySelector("#suiteProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
-  const historyEntries = [...document.querySelectorAll(".suite-artboard")].map((artboard) => {
+  const historyEntries = [selectedSuiteImage].map((artboard) => {
     const artClass = [...artboard.classList].find((className) => className.startsWith("artboard-"));
     const version = artboard.querySelector(".artboard-version").textContent.trim() || "V1";
     const revisionInstruction = artboard.dataset.revisionInstruction || suiteRevisionDrafts.get(artboard.dataset.imageIndex) || "";
@@ -1322,11 +1688,16 @@ document.querySelector("#approveSuite").addEventListener("click", () => {
   });
 
   addHistoryRecords(historyEntries);
-  suiteSaved = true;
-  document.querySelector("#canvasStatus").textContent = "\u5957\u56fe\u5df2\u4fdd\u5b58 \u00b7 \u53ef\u5728\u5386\u53f2\u67e5\u770b";
-  document.querySelector("#assistantTitle").textContent = "\u5957\u56fe\u5df2\u4fdd\u5b58";
-  document.querySelector("#assistantText").textContent = "\u5f53\u524d\u5957\u56fe\u5df2\u5199\u5165\u751f\u6210\u5386\u53f2\u3002";
-  setSuiteFeedback("\u4fdd\u5b58\u6210\u529f\uff1a\u5f53\u524d\u5957\u56fe\u5df2\u52a0\u5165\u751f\u6210\u5386\u53f2\u3002");
+  savedSuiteVersionIds.add(selectedVersionId);
+  markSuiteArtboardSaved(selectedSuiteImage);
+
+  const totalGenerated = (currentSuiteGeneration?.versions || []).filter((version) => version.id).length || 1;
+  suiteSaved = savedSuiteVersionIds.size >= totalGenerated;
+  document.querySelector("#canvasStatus").textContent = `\u5df2\u4fdd\u5b58 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20 \u00b7 \u53ef\u7ee7\u7eed\u9009\u62e9\u5176\u4ed6\u5019\u9009\u56fe`;
+  document.querySelector("#assistantTitle").textContent = "\u5355\u5f20\u5df2\u4fdd\u5b58";
+  document.querySelector("#assistantText").textContent = "\u5df2\u4fdd\u5b58\u5f53\u524d\u9009\u4e2d\u5019\u9009\u56fe\uff0c\u5176\u4ed6\u5019\u9009\u56fe\u4ecd\u7136\u53ef\u4ee5\u7ee7\u7eed\u9884\u89c8\u548c\u5355\u72ec\u4fdd\u5b58\u3002";
+  setSuiteFeedback(`\u4fdd\u5b58\u6210\u529f\uff1a\u5df2\u4fdd\u5b58 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20\u3002`);
+  updateSuiteSaveButton();
 });
 
 document.querySelector("#saveSuiteDraft").addEventListener("click", () => {
@@ -1361,7 +1732,7 @@ async function generateSingle() {
   document.querySelector("#singleVersion").textContent = "\u751f\u6210\u4e2d";
   document.querySelector("#singleCanvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u5355\u5f20\u4efb\u52a1";
   document.querySelector("#singleAssistantTitle").textContent = "\u6b63\u5728\u751f\u6210\u80cc\u666f\u4e0e\u5c40\u90e8\u7d20\u6750";
-  document.querySelector("#singleAssistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c mock \u751f\u6210\u3002";
+  document.querySelector("#singleAssistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
   document.querySelector("#singleResultMeta").hidden = true;
   document.querySelector("#singleAssistantActions").hidden = true;
   document.querySelector("#singleRevisionPrompt").value = "";
@@ -1371,7 +1742,7 @@ async function generateSingle() {
 
   try {
     const productName = document.querySelector("#singleProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
-    const imageType = document.querySelector("#singleImageType").value;
+    const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
     const task = await createBackendTask("single", {
       title: `${productName} \u00b7 ${imageType}`,
       productName,
@@ -1381,12 +1752,13 @@ async function generateSingle() {
       layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
     });
     const assets = await createBackendAssets(task.id, workflowAssets("single"));
-    await createBackendGeneration(task, assets, {
+    const generation = await createBackendGeneration(task, assets, {
       prompt,
       requestedCount: 1,
       imageType,
       size: "1:1"
     });
+    renderSingleGeneratedImage(generation.assets || []);
 
     singleGenerated = true;
     document.querySelector("#singleOutputLoading").hidden = true;
@@ -1636,8 +2008,12 @@ function renderResult(data, result) {
     .map(([title, description]) => `<li><b>${title}</b><span>${description}</span></li>`)
     .join("");
 
-  document.querySelector("#taskProduct").textContent = data.product;
-  document.querySelector("#taskWorkflow").textContent = `\u65b9\u5f0f${["\u4e00", "\u4e8c", "\u4e09"][Number(result.number) - 1]} \u00b7 ${result.name}`;
+  const taskProduct = document.querySelector("#taskProduct");
+  const taskWorkflow = document.querySelector("#taskWorkflow");
+  if (taskProduct) taskProduct.textContent = data.product;
+  if (taskWorkflow) {
+    taskWorkflow.textContent = `\u65b9\u5f0f${["\u4e00", "\u4e8c", "\u4e09"][Number(result.number) - 1]} \u00b7 ${result.name}`;
+  }
   document.querySelector("#reviewProduct").textContent = data.product;
   renderPrompt();
 }

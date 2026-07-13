@@ -123,9 +123,54 @@ async function createUser(input) {
   return publicUser(createdUser);
 }
 
+async function resetDefaultAdminPassword() {
+  const email = normalizeString(process.env.DEFAULT_ADMIN_EMAIL || "admin@example.com").toLowerCase();
+  const password = String(process.env.DEFAULT_ADMIN_PASSWORD || "");
+
+  if (!password) {
+    throw createHttpError(400, "VALIDATION_ERROR", "DEFAULT_ADMIN_PASSWORD is required");
+  }
+
+  let updatedUser;
+  await updateDatabase(async (db) => {
+    const now = new Date().toISOString();
+    const users = await Promise.all(db.users.map(async (user) => {
+      if (normalizeString(user.email).toLowerCase() !== email) return user;
+
+      updatedUser = {
+        ...user,
+        passwordHash: await bcrypt.hash(password, 10),
+        updatedAt: now
+      };
+      return updatedUser;
+    }));
+
+    if (!updatedUser) {
+      throw createHttpError(404, "NOT_FOUND", `Default admin user not found: ${email}`);
+    }
+
+    return appendAuditLog({
+      ...db,
+      users
+    }, {
+      actorId: updatedUser.id,
+      action: "user.password_reset",
+      entityType: "user",
+      entityId: updatedUser.id,
+      metadata: {
+        email: updatedUser.email
+      },
+      createdAt: now
+    });
+  });
+
+  return publicUser(updatedUser);
+}
+
 module.exports = {
   createUser,
   ensureDefaultUser,
   login,
-  publicUser
+  publicUser,
+  resetDefaultAdminPassword
 };

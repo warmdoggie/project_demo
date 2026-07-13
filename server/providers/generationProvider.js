@@ -1,12 +1,18 @@
 const mockProvider = require("./mockProvider");
+const openaiProvider = require("./openaiProvider");
+const geminiProvider = require("./geminiProvider");
+const apimartProvider = require("./apimartProvider");
 const { createHttpError } = require("../utils/errors");
 
 const providers = {
-  mock: mockProvider
+  mock: mockProvider,
+  openai: openaiProvider,
+  gemini: geminiProvider,
+  apimart: apimartProvider
 };
 
 async function generate(input) {
-  const providerName = input.modelConfig?.provider || "mock";
+  const providerName = process.env.AI_PROVIDER || input.modelConfig?.provider || "mock";
   const provider = providers[providerName];
 
   if (!provider) {

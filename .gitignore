@@ -7,5 +7,6 @@ server/storage/uploads/*
 !server/storage/uploads/.gitkeep
 server/storage/*.sqlite
 server/storage/*.sqlite-*
+server/storage/db.json
 .DS_Store
 Thumbs.db

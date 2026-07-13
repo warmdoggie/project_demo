@@ -5,6 +5,7 @@ const path = require("path");
 async function main() {
   process.env.STORAGE_DRIVER = "sqlite";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-backend-phase4-"));
+  process.env.AI_PROVIDER = "mock";
   process.env.DEFAULT_ADMIN_EMAIL = "admin@example.com";
   process.env.DEFAULT_ADMIN_PASSWORD = "admin123";
 

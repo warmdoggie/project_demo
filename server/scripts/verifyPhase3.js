@@ -4,6 +4,7 @@ const path = require("path");
 
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-backend-verify-"));
+  process.env.AI_PROVIDER = "mock";
 
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");

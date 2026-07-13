@@ -1,0 +1,41 @@
+const { generateWithConfig } = require("./openaiProvider");
+
+function numberFromEnv(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+async function generate(input) {
+  if (!process.env.APIMART_BASE_URL) {
+    throw new Error("APIMART_BASE_URL is required when AI_PROVIDER=apimart");
+  }
+
+  return generateWithConfig(input, {
+    apiKey: process.env.APIMART_API_KEY || process.env.OPENAI_API_KEY,
+    apiKeyName: "APIMART_API_KEY",
+    baseURL: process.env.APIMART_BASE_URL,
+    imageModel: process.env.APIMART_IMAGE_MODEL || process.env.OPENAI_IMAGE_MODEL,
+    proxyUrl: process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL,
+    timeoutMs: numberFromEnv("APIMART_TIMEOUT_MS", numberFromEnv("OPENAI_TIMEOUT_MS", 300000)),
+    maxRetries: numberFromEnv("APIMART_MAX_RETRIES", numberFromEnv("OPENAI_MAX_RETRIES", 1)),
+    maxImagesPerRequest: numberFromEnv("APIMART_MAX_IMAGES_PER_REQUEST", 4),
+    useFetch: true,
+    downloadExternalImages: process.env.APIMART_DOWNLOAD_IMAGES !== "false",
+    imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
+    imageSizeParameter: process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio",
+    referenceImagesParameter: process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",
+    maxReferenceImages: numberFromEnv("APIMART_MAX_REFERENCE_IMAGES", 4),
+    maxReferenceImageBytes: numberFromEnv("APIMART_MAX_REFERENCE_IMAGE_BYTES", 10 * 1024 * 1024),
+    includeQuality: process.env.APIMART_INCLUDE_QUALITY === "true",
+    pollTask: true,
+    taskStatusPath: process.env.APIMART_TASK_STATUS_PATH || "/tasks/{task_id}",
+    taskPollAttempts: numberFromEnv("APIMART_TASK_POLL_ATTEMPTS", 80),
+    taskPollIntervalMs: numberFromEnv("APIMART_TASK_POLL_INTERVAL_MS", 3000),
+    providerLabel: "apimart",
+    filePrefix: "apimart"
+  });
+}
+
+module.exports = {
+  generate
+};

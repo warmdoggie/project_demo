@@ -272,7 +272,57 @@ async function createReview(versionId, input = {}) {
   };
 }
 
+async function deleteVersion(versionId, input = {}) {
+  const { task, version } = await getVersionContext(versionId);
+  const now = new Date().toISOString();
+  const actorId = normalizeString(input.actorId) || normalizeString(input.deletedBy) || "local-user";
+
+  if (version.status === "deleted") {
+    return {
+      version
+    };
+  }
+
+  const deletedVersion = {
+    ...version,
+    status: "deleted",
+    deletedAt: now,
+    deletedBy: actorId
+  };
+
+  await updateDatabase((db) => appendAuditLog({
+    ...db,
+    generatedVersions: db.generatedVersions.map((item) => (
+      item.id === version.id ? deletedVersion : item
+    )),
+    tasks: db.tasks.map((item) => (
+      item.id === task.id
+        ? {
+            ...item,
+            updatedAt: now
+          }
+        : item
+    ))
+  }, {
+    actorId,
+    action: "version.deleted",
+    entityType: "generatedVersion",
+    entityId: version.id,
+    metadata: {
+      taskId: task.id,
+      jobId: version.jobId,
+      assetId: version.assetId
+    },
+    createdAt: now
+  }));
+
+  return {
+    version: deletedVersion
+  };
+}
+
 module.exports = {
   createReview,
-  createRevision
+  createRevision,
+  deleteVersion
 };

@@ -1,15 +1,16 @@
 # FRAME Creative Workflow Demo
 
-FRAME 是一个面向公司内部图片制作流程的原型系统。当前版本用于验证“前端工作流 + 后端业务对象 + mock 生成服务 + 历史记录”的基础链路。
+FRAME 是一个面向公司内部图片制作流程的 Alpha 原型系统。当前版本已打通前端工作流、后端业务对象、登录权限、SQLite 持久化、图片上传、版本审核和可切换的图片生成 Provider。
 
-当前目标不是接入真实 AI，而是先把内部系统的骨架打稳：
+当前主链路：
 
 ```text
 创建任务
 登记素材
 提交生成任务
-后端生成 mock 版本
+后端通过 mock / OpenAI / Gemini / APIMart 生成版本
 前端展示结果
+返修或审核版本
 历史页从后端读取记录
 ```
 
@@ -22,6 +23,7 @@ FRAME 是一个面向公司内部图片制作流程的原型系统。当前版�
 Express 后端服务
 Task / Asset / GenerationJob / GeneratedVersion 基础对象
 mock 生成 provider
+OpenAI / Gemini / APIMart provider
 历史记录接口
 前端套图生成接后端
 前端单张生成接后端
@@ -31,16 +33,20 @@ CORS 基础配置
 生成失败状态落库
 JSON 存储损坏保护
 Repository 存储入口抽象
+SQLite 持久化与 JSON demo fallback
+Session 登录、角色权限和审计日志
+真实图片上传
+版本返修与审核
 ```
 
-当前仍是 demo 阶段：
+当前仍是 Alpha 阶段，尚未完成：
 
 ```text
-没有真实 AI 生成
-没有用户登录
-没有权限系统
-没有真实文件上传存储
-没有数据库事务
+真实 AI 服务的稳定性与失败场景验证
+持久化 Session Store
+对象存储、备份与多实例部署
+完整 API / 浏览器端到端测试
+限流、CSRF、安全响应头等生产安全加固
 ```
 
 ## 技术栈
@@ -48,8 +54,8 @@ Repository 存储入口抽象
 ```text
 Frontend: HTML / CSS / Vanilla JavaScript
 Backend: Node.js / Express
-Storage: db.json demo storage
-Generation: mock provider
+Storage: SQLite（默认）/ db.json（demo fallback）
+Generation: mock / OpenAI / Gemini / APIMart
 ```
 
 ## 目录结构
@@ -118,7 +124,10 @@ http://localhost:3002/
 ```text
 PORT=3000
 NODE_ENV=development
-STORAGE_DRIVER=json
+STORAGE_DRIVER=sqlite
+AUTH_REQUIRED=false
+SESSION_SECRET=change-this-session-secret
+AI_PROVIDER=mock
 ALLOWED_ORIGINS=
 JSON_BODY_LIMIT=1mb
 ```
@@ -126,9 +135,9 @@ JSON_BODY_LIMIT=1mb
 说明：
 
 ```text
-STORAGE_DRIVER 当前只支持 json
-sqlite 是后续迁移目标，当前不要启用
-生产环境必须配置 ALLOWED_ORIGINS
+本地默认使用 SQLite；仅在临时 demo 时使用 JSON fallback
+生产环境必须配置 ALLOWED_ORIGINS、非默认 SESSION_SECRET，并设置 AUTH_REQUIRED=true
+AI_PROVIDER 使用真实服务时，必须配置对应 API Key、模型和服务地址
 ```
 
 ## 前端 API 地址配置
@@ -238,26 +247,30 @@ Invoke-RestMethod -Uri http://localhost:3000/api/history
 
 ## 存储说明
 
-当前 demo 使用：
+当前默认使用：
 
 ```text
-server/storage/db.json
+server/storage/app.sqlite
 ```
 
-这个文件只适合本地 demo 和单人验证，不适合多人并发使用。
+设置 `STORAGE_DRIVER=json` 时可回退到 `server/storage/db.json`。JSON 只适合临时 demo 和单人验证，不适合多人并发使用；运行数据不应提交到 Git。
 
-已完成的迁移准备：
+已完成：
 
 ```text
 server/repositories/storageRepository.js
+server/repositories/sqliteRepository.js
 ```
 
-业务 service 已经依赖统一的 `storageRepository`，不再直接依赖 `jsonRepository`。后续切 SQLite 时，优先新增：
+业务 service 已经依赖统一的 `storageRepository`，不再直接依赖具体 driver。后续切 Postgres / Supabase 时主要替换 repository 和 schema。
 
 ```text
-server/repositories/sqliteRepository.js
-server/storage/app.sqlite
+建议下一步补充：
+
+```text
 server/storage/migrations/
+持久化 Session Store
+数据库与上传文件的统一备份策略
 ```
 
 详细迁移计划见 [DATABASE_MIGRATION_PREP.md](./DATABASE_MIGRATION_PREP.md)。
@@ -269,6 +282,7 @@ BACKEND_DEVELOPMENT_PLAN.md     后端开发计划
 DATA_MODEL.md                   数据模型草案
 DEMO_RUNBOOK.md                 本地 demo 运行说明
 DATABASE_MIGRATION_PREP.md      数据库迁移准备
+PROVIDER_INTEGRATION_RUNBOOK.md Provider 联调、开发测试流程与发布门槛
 ```
 
 ## 部署注意事项
@@ -287,3 +301,21 @@ DATABASE_MIGRATION_PREP.md      数据库迁移准备
 ```
 
 当前版本可以部署到单台服务器做内部演示，但不建议作为正式多人生产系统长期使用。
+
+## 验证
+
+运行全部离线检查：
+
+```powershell
+npm run verify
+```
+
+该命令会执行编码检查、运行配置契约、Provider 离线契约、隔离的 HTTP/Session 集成测试、Phase 3 返修审核链路和 Phase 4 SQLite/认证链路验证，不会调用真实 AI 服务或产生模型费用。
+
+真实 Provider 最小联调（会发起一次单图请求并可能产生费用）：
+
+```powershell
+npm run smoke:provider-live
+```
+
+该命令使用通用非敏感提示词和临时存储目录，不上传公司素材，也不会输出密钥或完整供应商响应。

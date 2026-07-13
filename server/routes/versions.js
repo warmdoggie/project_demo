@@ -29,4 +29,15 @@ router.post("/:id/reviews", requireRole(["admin", "reviewer"]), async (req, res,
   }
 });
 
+router.delete("/:id", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    const result = await versionService.deleteVersion(req.params.id, {
+      actorId: req.currentUser?.id || req.body?.deletedBy
+    });
+    sendSuccess(res, result);
+  } catch (error) {
+    next(error);
+  }
+});
+
 module.exports = router;

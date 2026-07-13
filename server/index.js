@@ -15,6 +15,12 @@ const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
+const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
+
+const runtimeConfig = assertRuntimeConfig();
+for (const warning of runtimeConfig.warnings) {
+  console.warn(`[configuration] ${warning}`);
+}
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
