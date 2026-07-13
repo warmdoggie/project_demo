@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 node_modules/
+.worktrees/
 server/storage/uploads/*
 !server/storage/uploads/.gitkeep
 server/storage/*.sqlite
