@@ -321,8 +321,24 @@ async function deleteVersion(versionId, input = {}) {
   };
 }
 
+async function selectVersion(versionId) {
+  const { version } = await getVersionContext(versionId);
+  let selectedVersion;
+  await updateDatabase((db) => ({
+    ...db,
+    generatedVersions: db.generatedVersions.map((item) => {
+      if (item.taskId !== version.taskId || item.slotId !== version.slotId) return item;
+      const next = { ...item, isSelected: item.id === versionId };
+      if (item.id === versionId) selectedVersion = next;
+      return next;
+    })
+  }));
+  return { version: selectedVersion };
+}
+
 module.exports = {
   createReview,
   createRevision,
-  deleteVersion
+  deleteVersion,
+  selectVersion
 };

@@ -11,6 +11,7 @@ const emptyDatabase = {
   assets: [],
   generationJobs: [],
   generatedVersions: [],
+  revisionBatches: [],
   revisionRequests: [],
   reviewRecords: [],
   auditLogs: []
@@ -24,6 +25,7 @@ function normalizeDatabase(data) {
     assets: Array.isArray(data?.assets) ? data.assets : [],
     generationJobs: Array.isArray(data?.generationJobs) ? data.generationJobs : [],
     generatedVersions: Array.isArray(data?.generatedVersions) ? data.generatedVersions : [],
+    revisionBatches: Array.isArray(data?.revisionBatches) ? data.revisionBatches : [],
     revisionRequests: Array.isArray(data?.revisionRequests) ? data.revisionRequests : [],
     reviewRecords: Array.isArray(data?.reviewRecords) ? data.reviewRecords : [],
     auditLogs: Array.isArray(data?.auditLogs) ? data.auditLogs : []

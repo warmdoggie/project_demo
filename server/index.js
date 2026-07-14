@@ -9,6 +9,7 @@ const generationJobRoutes = require("./routes/generationJobs");
 const healthRoutes = require("./routes/health");
 const historyRoutes = require("./routes/history");
 const referenceAssetRoutes = require("./routes/referenceAssets");
+const revisionBatchRoutes = require("./routes/revisionBatches");
 const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
 const { attachCurrentUser } = require("./middleware/auth");
@@ -98,6 +99,7 @@ app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);
 app.use("/api/history", historyRoutes);
 app.use("/api/reference-assets", referenceAssetRoutes);
+app.use("/api/revision-batches", revisionBatchRoutes);
 app.use("/api/versions", versionRoutes);
 app.use("/api", generationJobRoutes);
 

@@ -153,7 +153,35 @@ async function main() {
     expect(reopened.response.ok, "A generated task should be reopenable by ID");
     expect(reopened.payload.data.jobs[0].slots.length === 6, "Reopened task should retain generation slots");
 
-    console.log(JSON.stringify({ ok: true, cases: 14, storageDir }, null, 2));
+    const revisionBatch = await request(baseUrl, "/api/revision-batches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        versionIds: [completedJob.versions[0].id],
+        instruction: "Reduce the background highlight",
+        targetScopes: ["background"]
+      })
+    });
+    expect(revisionBatch.response.status === 202, "Revision batch creation should return 202");
+    const revisionJobId = revisionBatch.payload.data.jobs[0].id;
+    let revisedVersion;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const detail = await request(baseUrl, `/api/generation-jobs/${revisionJobId}`, { headers: { Cookie: cookie } });
+      if (detail.payload?.data?.job?.status === "succeeded") {
+        revisedVersion = detail.payload.data.versions[0];
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(revisedVersion?.versionNumber === 2, "Revision should create an independent V2");
+    const adopted = await request(baseUrl, `/api/versions/${revisedVersion.id}/selection`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ isSelected: true })
+    });
+    expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
+
+    console.log(JSON.stringify({ ok: true, cases: 17, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

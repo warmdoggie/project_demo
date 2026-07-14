@@ -42,6 +42,7 @@ function normalizeInput(task, input = {}) {
       seed: Number.isFinite(Number(input.modelConfig?.seed)) ? Number(input.modelConfig.seed) : undefined
     },
     parentVersionId: normalizeString(input.parentVersionId),
+    canvasSlotId: normalizeString(input.canvasSlotId),
     idempotencyKey: normalizeString(input.idempotencyKey),
     createdBy: normalizeString(input.createdBy)
   };
@@ -68,6 +69,28 @@ function taskStatusFor(job) {
   return "generating";
 }
 
+function syncRevisionState(db, jobId, status, resultVersionId) {
+  const matched = db.revisionRequests.find((item) => item.jobId === jobId);
+  if (!matched) return db;
+  const revisionRequests = db.revisionRequests.map((item) => item.jobId === jobId
+    ? { ...item, status, resultVersionId: resultVersionId || item.resultVersionId, completedAt: new Date().toISOString() }
+    : item);
+  const related = revisionRequests.filter((item) => item.batchId === matched.batchId);
+  const terminal = related.filter((item) => ["done", "failed"].includes(item.status));
+  let batchStatus = "running";
+  if (terminal.length === related.length) {
+    const done = related.filter((item) => item.status === "done").length;
+    batchStatus = done === related.length ? "done" : done === 0 ? "failed" : "partial_failed";
+  }
+  return {
+    ...db,
+    revisionRequests,
+    revisionBatches: db.revisionBatches.map((batch) => batch.id === matched.batchId
+      ? { ...batch, status: batchStatus, completedAt: batchStatus === "running" ? undefined : new Date().toISOString() }
+      : batch)
+  };
+}
+
 async function createGenerationJob(taskId, input) {
   const db = await readDatabase();
   const task = db.tasks.find((item) => item.id === taskId);
@@ -91,6 +114,7 @@ async function createGenerationJob(taskId, input) {
     prompt: normalized.prompt,
     modelConfig: normalized.modelConfig,
     parentVersionId: normalized.parentVersionId || undefined,
+    canvasSlotId: normalized.canvasSlotId || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
     versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
     createdBy: normalized.createdBy,
@@ -119,11 +143,12 @@ async function updateSlot(jobId, slotId, status, extra = {}) {
     if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
     const slots = patchSlot(job.slots, slotId, { status, ...extra });
     updatedJob = withSummary(job, slots);
-    return {
+    const nextDb = {
       ...db,
       generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item),
       tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: new Date().toISOString() } : item)
     };
+    return status === "failed" ? syncRevisionState(nextDb, jobId, "failed") : nextDb;
   });
   return updatedJob;
 }
@@ -150,7 +175,7 @@ async function completeSlot(jobId, slotId, output) {
       metadata: output.metadata || {}, createdAt: now
     };
     const version = {
-      id: createId("version"), taskId: job.taskId, jobId, slotId,
+      id: createId("version"), taskId: job.taskId, jobId, slotId: job.canvasSlotId || slotId,
       parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
       candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
       assetId: asset.id, status: "generated", isSelected: false,
@@ -167,8 +192,9 @@ async function completeSlot(jobId, slotId, output) {
       generatedVersions: [version, ...db.generatedVersions],
       generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item)
     };
-    if (updatedJob.status !== "succeeded") return nextDb;
-    return appendAuditLog(nextDb, {
+    const revisionDb = syncRevisionState(nextDb, jobId, "done", version.id);
+    if (updatedJob.status !== "succeeded") return revisionDb;
+    return appendAuditLog(revisionDb, {
       actorId: job.createdBy,
       action: "generation.succeeded",
       entityType: "generationJob",

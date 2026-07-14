@@ -1,0 +1,73 @@
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+process.env.STORAGE_DRIVER = "json";
+process.env.AI_PROVIDER = "mock";
+process.env.MOCK_GENERATION_DELAY_MS = "20";
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function waitForJobs(generationService, jobIds, timeoutMs = 5000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const details = await Promise.all(jobIds.map((id) => generationService.getGenerationJob(id)));
+    if (details.every(({ job }) => ["succeeded", "partial_failed", "failed"].includes(job.status))) return details;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("Timed out waiting for revision jobs");
+}
+
+async function main() {
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-revision-batches-"));
+  const taskService = require("../services/taskService");
+  const generationService = require("../services/generationService");
+  const generationRunner = require("../services/generationRunner");
+  const revisionBatchService = require("../services/revisionBatchService");
+  const versionService = require("../services/versionService");
+
+  const task = await taskService.createTask({ title: "Revision suite", workflowType: "suite", imageTypes: ["main"] });
+  const originalJob = await generationService.createGenerationJob(task.id, {
+    requestedCount: 3,
+    imageType: "main",
+    prompt: { userPrompt: "Create three originals" },
+    modelConfig: { provider: "mock" }
+  });
+  generationRunner.enqueueGenerationJob(originalJob.job.id);
+  const [originalDetail] = await waitForJobs(generationService, [originalJob.job.id]);
+  const originalIds = originalDetail.versions.map((version) => version.id);
+
+  const batch = await revisionBatchService.createRevisionBatch({
+    versionIds: originalIds,
+    instruction: "Reduce the background highlight",
+    targetScopes: ["background"]
+  });
+  expect(batch.jobs.length === 3, "Three selected images should create three independent jobs");
+  expect(new Set(batch.items.map((item) => item.originalVersionId)).size === 3, "Every item should retain its own original version");
+  expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
+  batch.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));
+  const completed = await waitForJobs(generationService, batch.jobs.map((job) => job.id));
+  const newVersions = completed.flatMap((detail) => detail.versions);
+  expect(newVersions.length === 3, "Every selected original should create one new version");
+  expect(newVersions.every((version) => version.versionNumber === 2), "Every original V1 should receive an independent V2");
+
+  const reopened = await taskService.getTaskDetail(task.id);
+  expect(originalIds.every((id) => reopened.versions.some((version) => version.id === id)), "Original versions must remain stored");
+  const { readDatabase } = require("../repositories/storageRepository");
+  const stored = await readDatabase();
+  expect(stored.revisionBatches.find((item) => item.id === batch.batch.id)?.status === "done", "Revision batch should finish after all independent jobs succeed");
+  expect(stored.revisionRequests.filter((item) => item.batchId === batch.batch.id).every((item) => item.status === "done" && item.resultVersionId), "Every revision request should point to its new version");
+  const adopted = await versionService.selectVersion(newVersions[0].id);
+  expect(adopted.version.isSelected === true, "A new version should be markable as adopted");
+  const adoptedDetail = await taskService.getTaskDetail(task.id);
+  expect(adoptedDetail.versions.find((version) => version.id === newVersions[0].id)?.isSelected, "Adoption should persist when reopening the task");
+
+  console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

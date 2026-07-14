@@ -9,7 +9,9 @@ async function main() {
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const generationService = require("../services/generationService");
+  const generationRunner = require("../services/generationRunner");
   const historyService = require("../services/historyService");
+  const revisionBatchService = require("../services/revisionBatchService");
   const versionService = require("../services/versionService");
 
   const task = await taskService.createTask({
@@ -42,7 +44,17 @@ async function main() {
     }
   });
 
-  const firstVersion = generation.versions[0];
+  generationRunner.enqueueGenerationJob(generation.job.id);
+  let generatedDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const detail = await generationService.getGenerationJob(generation.job.id);
+    if (detail.job.status === "succeeded") {
+      generatedDetail = detail;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const firstVersion = generatedDetail?.versions[0];
   if (!firstVersion) {
     throw new Error("Expected generation to create a version");
   }
@@ -59,13 +71,23 @@ async function main() {
     throw new Error("Expected review decision to be saved");
   }
 
-  const revisionResult = await versionService.createRevision(firstVersion.id, {
+  const revisionResult = await revisionBatchService.createRevisionBatch({
+    versionIds: [firstVersion.id],
     instruction: "Make the background softer",
-    targetScopes: ["background"],
-    requestedCount: 1
+    targetScopes: ["background"]
   });
+  revisionResult.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));
+  let revisedDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const detail = await generationService.getGenerationJob(revisionResult.jobs[0].id);
+    if (detail.job.status === "succeeded") {
+      revisedDetail = detail;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 
-  if (!revisionResult.revision.resultVersionId) {
+  if (!revisedDetail?.versions[0]?.id) {
     throw new Error("Expected revision to create a result version");
   }
 
@@ -80,8 +102,8 @@ async function main() {
     taskId: task.id,
     originalVersionId: firstVersion.id,
     reviewId: reviewResult.review.id,
-    revisionId: revisionResult.revision.id,
-    resultVersionId: revisionResult.revision.resultVersionId,
+    revisionId: revisionResult.items[0].revisionId,
+    resultVersionId: revisedDetail.versions[0].id,
     historyItems: history.length
   }, null, 2));
 }
