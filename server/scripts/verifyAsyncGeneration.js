@@ -99,7 +99,25 @@ async function main() {
   expect(preservedIds.every((id) => retried.versions.some((version) => version.id === id)), "Retry must preserve successful sibling versions");
   expect(retried.versions.length === 3, "Retry should add only the missing version");
 
-  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
+  const interruptedTask = await taskService.createTask({
+    title: "Interrupted single",
+    workflowType: "single",
+    imageTypes: ["main"]
+  });
+  const interrupted = await generationService.createGenerationJob(interruptedTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Exercise startup recovery" },
+    modelConfig: { provider: "mock" }
+  });
+  await generationService.markSlotRunning(interrupted.job.id, interrupted.job.slots[0].id);
+  const recoveredIds = await generationRunner.recoverInterruptedJobs();
+  const recovered = await generationService.getGenerationJob(interrupted.job.id);
+  expect(recoveredIds.includes(interrupted.job.id), "Recovery should report interrupted jobs");
+  expect(recovered.job.status === "failed", "An interrupted one-slot job should become retryable failed state");
+  expect(recovered.job.slots[0].errorCode === "RUNNER_INTERRUPTED", "Recovered slot should explain the interruption");
+
+  console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
 }
 
 main().catch((error) => {

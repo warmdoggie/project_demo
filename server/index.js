@@ -8,6 +8,7 @@ const assetRoutes = require("./routes/assets");
 const generationJobRoutes = require("./routes/generationJobs");
 const healthRoutes = require("./routes/health");
 const historyRoutes = require("./routes/history");
+const referenceAssetRoutes = require("./routes/referenceAssets");
 const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
 const { attachCurrentUser } = require("./middleware/auth");
@@ -15,6 +16,7 @@ const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
+const generationRunner = require("./services/generationRunner");
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 
 const runtimeConfig = assertRuntimeConfig();
@@ -25,6 +27,7 @@ for (const warning of runtimeConfig.warnings) {
 const app = express();
 const port = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === "production";
+const frontendRoot = path.join(__dirname, "..");
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
   .split(",")
   .map((origin) => origin.trim())
@@ -69,6 +72,8 @@ app.use((req, res, next) => {
 });
 
 app.use("/uploads", express.static(uploadsDir));
+app.use("/ui-v2", express.static(path.join(frontendRoot, "ui-redesign-liquid-glass")));
+app.use("/ui-legacy", express.static(path.join(frontendRoot, "ui-original-legacy")));
 function sendMockGeneratedImage(req, res) {
   const index = String(req.params.index || "1").replace(/[^\d]/g, "") || "1";
   const label = `Mock ${index}`;
@@ -92,14 +97,14 @@ app.use("/api/health", healthRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);
 app.use("/api/history", historyRoutes);
+app.use("/api/reference-assets", referenceAssetRoutes);
 app.use("/api/versions", versionRoutes);
 app.use("/api", generationJobRoutes);
 
-const frontendRoot = path.join(__dirname, "..");
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"));
 });
-app.get(["/app.js", "/styles.css"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)));
 });
 
@@ -120,6 +125,7 @@ app.use((err, req, res, next) => {
 
 ensureDatabase()
   .then(() => ensureDefaultUser())
+  .then(() => generationRunner.recoverInterruptedJobs())
   .then(() => {
     app.listen(port, () => {
       console.log(`Backend server listening on http://localhost:${port}`);

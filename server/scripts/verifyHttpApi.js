@@ -68,6 +68,26 @@ async function main() {
     const health = await waitForHealth(baseUrl, child);
     expect(health?.success === true && health?.data?.status === "ok", "Health endpoint should report ok");
 
+    const uiV2 = await fetch(`${baseUrl}/ui-v2/`);
+    const uiV2Html = await uiV2.text();
+    expect(uiV2.ok, "Liquid-glass UI V2 entry should be served");
+    expect(uiV2Html.includes('data-theme="day"'), "Liquid-glass UI V2 should use the fixed day theme");
+
+    const currentUi = await fetch(`${baseUrl}/`);
+    const currentUiHtml = await currentUi.text();
+    expect(currentUi.ok && currentUiHtml === uiV2Html, "Root entry should serve the promoted liquid-glass UI");
+
+    const uploadHelper = await fetch(`${baseUrl}/uploadFileCollection.js`);
+    const uploadHelperSource = await uploadHelper.text();
+    expect(
+      uploadHelper.ok && uploadHelperSource.includes("mergeImageFiles"),
+      "Root entry should serve the multi-image upload helper"
+    );
+
+    const legacyUi = await fetch(`${baseUrl}/ui-legacy/`);
+    const legacyUiHtml = await legacyUi.text();
+    expect(legacyUi.ok && legacyUiHtml.includes("themeSwitch"), "Archived legacy UI entry should remain available");
+
     const unauthorized = await request(baseUrl, "/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -90,7 +110,50 @@ async function main() {
     const tasks = await request(baseUrl, "/api/tasks", { headers: { Cookie: cookie } });
     expect(tasks.response.ok && Array.isArray(tasks.payload?.data?.tasks), "Authenticated user should be able to list tasks");
 
-    console.log(JSON.stringify({ ok: true, cases: 4, storageDir }, null, 2));
+    const createdTask = await request(baseUrl, "/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        title: "HTTP suite lifecycle",
+        workflowType: "suite",
+        imageTypes: ["main"]
+      })
+    });
+    expect(createdTask.response.status === 201, "Authenticated user should create a suite task");
+    const taskId = createdTask.payload.data.task.id;
+    const createdJob = await request(baseUrl, `/api/tasks/${taskId}/generation-jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        requestedCount: 6,
+        imageType: "main",
+        prompt: { userPrompt: "Generate six HTTP candidates" },
+        modelConfig: { provider: "mock" },
+        idempotencyKey: "http-suite-lifecycle"
+      })
+    });
+    expect(createdJob.response.status === 202, "Generation creation should return 202");
+    expect(createdJob.payload?.data?.job?.slots?.length === 6, "Suite creation should return six slots immediately");
+    expect(createdJob.payload.data.job.progress === 0, "New job should start at truthful zero progress");
+
+    let completedJob;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const detail = await request(baseUrl, `/api/generation-jobs/${createdJob.payload.data.job.id}`, {
+        headers: { Cookie: cookie }
+      });
+      if (detail.payload?.data?.job?.status === "succeeded") {
+        completedJob = detail.payload.data;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(completedJob?.versions?.length === 6, "Polling should return six completed versions");
+
+    const reopened = await request(baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
+    expect(reopened.response.ok, "A generated task should be reopenable by ID");
+    expect(reopened.payload.data.jobs[0].slots.length === 6, "Reopened task should retain generation slots");
+
+    console.log(JSON.stringify({ ok: true, cases: 14, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

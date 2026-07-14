@@ -1,6 +1,7 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const generationProvider = require("../providers/generationProvider");
 const generationService = require("./generationService");
+const { summarizeSlots } = require("./generationState");
 
 const activeJobs = new Map();
 
@@ -57,26 +58,35 @@ function enqueueGenerationJob(jobId) {
 }
 
 async function retryGenerationSlot(jobId, slotId) {
-  await generationService.resetSlot(jobId, slotId);
-  if (activeJobs.has(jobId)) await activeJobs.get(jobId);
-  return enqueueGenerationJob(jobId);
+  const job = await generationService.resetSlot(jobId, slotId);
+  const active = activeJobs.get(jobId);
+  if (active) active.finally(() => enqueueGenerationJob(jobId));
+  else enqueueGenerationJob(jobId);
+  return { job };
 }
 
 async function recoverInterruptedJobs() {
   const recovered = [];
-  await updateDatabase((db) => ({
-    ...db,
-    generationJobs: db.generationJobs.map((job) => {
+  await updateDatabase((db) => {
+    const generationJobs = db.generationJobs.map((job) => {
       if (!job.slots?.some((slot) => ["running", "saving"].includes(slot.status))) return job;
       recovered.push(job.id);
-      return {
-        ...job,
-        slots: job.slots.map((slot) => ["running", "saving"].includes(slot.status)
+      const slots = job.slots.map((slot) => ["running", "saving"].includes(slot.status)
           ? { ...slot, status: "failed", errorCode: "RUNNER_INTERRUPTED", errorMessage: "Generation was interrupted and can be retried", completedAt: new Date().toISOString() }
-          : slot)
-      };
-    })
-  }));
+          : slot);
+      return { ...job, slots, ...summarizeSlots(slots) };
+    });
+    const recoveredJobs = new Map(generationJobs.filter((job) => recovered.includes(job.id)).map((job) => [job.taskId, job]));
+    return {
+      ...db,
+      generationJobs,
+      tasks: db.tasks.map((task) => {
+        const job = recoveredJobs.get(task.id);
+        if (!job) return task;
+        return { ...task, status: job.status === "partial_failed" ? "generation_partial_failed" : "generation_failed", updatedAt: new Date().toISOString() };
+      })
+    };
+  });
   return recovered;
 }
 

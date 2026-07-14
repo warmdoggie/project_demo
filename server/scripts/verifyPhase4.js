@@ -14,6 +14,7 @@ async function main() {
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const generationService = require("../services/generationService");
+  const generationRunner = require("../services/generationRunner");
 
   await ensureDatabase();
   await authService.ensureDefaultUser();
@@ -56,6 +57,18 @@ async function main() {
     }
   });
 
+  generationRunner.enqueueGenerationJob(generation.job.id);
+  let completedGeneration;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const detail = await generationService.getGenerationJob(generation.job.id);
+    if (detail.job.status === "succeeded") {
+      completedGeneration = detail;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  if (!completedGeneration) throw new Error("Expected asynchronous generation to succeed");
+
   const db = await readDatabase();
   const auditActions = db.auditLogs.map((item) => item.action);
 
@@ -71,7 +84,7 @@ async function main() {
     throw new Error("Expected created records to keep current user id");
   }
 
-  for (const action of ["task.created", "asset.created", "generation.started", "generation.succeeded"]) {
+  for (const action of ["task.created", "asset.created", "generation.queued", "generation.succeeded"]) {
     if (!auditActions.includes(action)) {
       throw new Error(`Expected audit log action ${action}`);
     }
@@ -85,7 +98,7 @@ async function main() {
     taskId: task.id,
     assetId: asset.id,
     jobId: generation.job.id,
-    versionId: generation.versions[0]?.id,
+    versionId: completedGeneration.versions[0]?.id,
     auditLogs: db.auditLogs.length
   }, null, 2));
 }

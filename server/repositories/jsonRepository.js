@@ -62,7 +62,15 @@ async function writeDatabase(data) {
   const normalized = normalizeDatabase(data);
   const temporaryPath = `${databasePath}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(temporaryPath, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
-  await fs.rename(temporaryPath, databasePath);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await fs.rename(temporaryPath, databasePath);
+      break;
+    } catch (error) {
+      if (!["EPERM", "EBUSY"].includes(error.code) || attempt === 7) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
   return normalized;
 }
 

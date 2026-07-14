@@ -1,5 +1,6 @@
 const express = require("express");
 const generationService = require("../services/generationService");
+const generationRunner = require("../services/generationRunner");
 const { requireRole } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 
@@ -11,7 +12,17 @@ router.post("/tasks/:taskId/generation-jobs", requireRole(["admin", "operator", 
       ...req.body,
       createdBy: req.currentUser?.id || req.body?.createdBy
     });
-    sendSuccess(res, result, 201);
+    generationRunner.enqueueGenerationJob(result.job.id);
+    sendSuccess(res, result, 202);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/generation-jobs/:jobId/slots/:slotId/retry", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    const result = await generationRunner.retryGenerationSlot(req.params.jobId, req.params.slotId);
+    sendSuccess(res, result, 202);
   } catch (error) {
     next(error);
   }

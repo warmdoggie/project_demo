@@ -160,13 +160,22 @@ async function completeSlot(jobId, slotId, output) {
     const slots = patchSlot(job.slots, slotId, { status: "succeeded", assetId: asset.id, versionId: version.id, completedAt: now });
     const updatedJob = withSummary(job, slots);
     result = { job: updatedJob, asset, version };
-    return {
+    const nextDb = {
       ...db,
       tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: now } : item),
       assets: [asset, ...db.assets],
       generatedVersions: [version, ...db.generatedVersions],
       generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item)
     };
+    if (updatedJob.status !== "succeeded") return nextDb;
+    return appendAuditLog(nextDb, {
+      actorId: job.createdBy,
+      action: "generation.succeeded",
+      entityType: "generationJob",
+      entityId: jobId,
+      metadata: { taskId: job.taskId },
+      createdAt: now
+    });
   });
   return result;
 }
