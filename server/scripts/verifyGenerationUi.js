@@ -32,5 +32,8 @@ expect(app.includes("/api/revision-batches"), "AI repair should use persisted re
 expect(app.includes("/selection"), "Adopted versions should be persisted through the API");
 expect(app.includes("selectedSuiteImages"), "Suite repair should support selecting multiple images");
 expect(app.includes("currentSingleGeneration = { task, job: latestJob, versions, assets }"), "Reopened single tasks should restore their editable persisted version");
+expect(!html.includes("前端交互演示 · 暂未调用真实模型"), "Suite page should not claim the real task flow is only a front-end demo");
+expect(!html.includes("在线 · 前端模拟"), "AI assistant should not claim revisions are simulated");
+expect(!app.includes('button.textContent = isSaved ? "已保存" : "保存"'), "Adoption control should not revert to save terminology");
 
-console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));

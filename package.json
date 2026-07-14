@@ -18,7 +18,7 @@
     "verify:multi-upload": "node server/scripts/verifyMultiImageUpload.js",
     "verify:http": "node server/scripts/verifyHttpApi.js",
     "smoke:provider-live": "node server/scripts/smokeProviderLive.js",
-    "verify": "npm run encoding:check && npm run verify:config && npm run verify:providers && npm run verify:reference-library && npm run verify:ui-v2 && npm run verify:multi-upload && npm run verify:http && npm run verify:phase3 && npm run verify:phase4"
+    "verify": "npm run encoding:check && npm run verify:config && npm run verify:providers && npm run verify:generation-state && npm run verify:async-generation && npm run verify:revision-batches && npm run verify:reference-library && npm run verify:ui-v2 && npm run verify:generation-ui && npm run verify:multi-upload && npm run verify:http && npm run verify:phase3 && npm run verify:phase4"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

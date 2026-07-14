@@ -851,7 +851,7 @@ async function loadBackendGeneration(jobId) {
 
 function renderSuiteJob(detail) {
   const job = detail.job;
-  const versionsBySlot = new Map((detail.versions || []).map((version) => [version.slotId, version]));
+  const versionsBySlot = GenerationLifecycle.latestVersionsBySlot(detail.versions || []);
   const assetsById = new Map((detail.assets || []).map((asset) => [asset.id, asset]));
   document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {
     const slot = job.slots[index];
@@ -954,7 +954,7 @@ function updateSuiteSaveButton() {
   const isSaved = Boolean(versionId && savedSuiteVersionIds.has(versionId));
 
   button.disabled = !selectedSuiteImage || !versionId || isSaved;
-  button.textContent = isSaved ? "已保存" : "保存";
+  button.textContent = isSaved ? "已采用" : "标记采用";
 }
 
 function markSuiteArtboardSaved(artboard) {
@@ -966,7 +966,7 @@ function markSuiteArtboardSaved(artboard) {
   if (!artboard.querySelector(".saved-generated-badge")) {
     const badge = document.createElement("span");
     badge.className = "saved-generated-badge";
-    badge.textContent = "已保存";
+    badge.textContent = "已采用";
     artboard.prepend(badge);
   }
 }
@@ -1349,7 +1349,9 @@ function renderTaskRows(tasks) {
 async function openTask(taskId) {
   const detail = await apiRequest(`/api/tasks/${taskId}`, { method: "GET" });
   const { task, jobs = [], versions = [], assets = [] } = detail;
-  const latestJob = jobs[0];
+  const latestJob = task.workflowType === "suite"
+    ? jobs.find((job) => !job.parentVersionId && Number(job.requestedCount) > 1) || jobs[0]
+    : jobs[0];
   if (task.workflowType === "suite") {
     document.querySelector("#suiteProduct").value = task.productName || task.title || "";
     document.querySelector("#suitePlatform").value = task.platform || "Amazon";
