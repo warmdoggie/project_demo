@@ -106,7 +106,7 @@ app.use("/api", generationJobRoutes);
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"));
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/generationLifecycle.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)));
 });
 

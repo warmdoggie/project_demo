@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="day">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -48,13 +48,7 @@
           <b class="nav-badge muted">2</b>
         </button>
       </nav>
-
-      <button type="button" class="theme-switch" id="themeSwitch" aria-pressed="false">
-        <span>色彩模式</span>
-        <strong id="themeSwitchLabel">夜间</strong>
-      </button>
-
-      <div class="sidebar-tip">
+<div class="sidebar-tip">
         <strong>PROTOTYPE · 01</strong>
         <p>Local routing. No data uploaded.</p>
       </div>
@@ -212,11 +206,13 @@
               <div><h2>参考资料</h2><p>上传参考图将优先进入人工可控的制作流程</p></div>
             </div>
             <label class="upload-box" id="uploadBox">
-              <input id="referenceFile" type="file" accept="image/*">
+              <input id="referenceFile" type="file" accept="image/*" multiple>
               <span class="upload-icon">↥</span>
               <strong id="uploadTitle">上传产品图或参考图</strong>
               <small id="uploadHint">支持 JPG、PNG，单张不超过 10 MB</small>
             </label>
+            <button type="button" class="upload-library-save" data-save-upload="referenceFile" disabled>保存到素材库</button>
+            <button type="button" class="reference-library-button" data-reference-library-target="referenceFile">从参考素材库选择</button>
           </section>
 
           <div class="form-actions">
@@ -284,14 +280,17 @@
               <label class="mini-upload" id="productUploadZone">
                 <input type="file" id="suiteProductFile" accept="image/*" multiple>
                 <span>＋</span>
-                <div><strong>上传产品图</strong><small id="productFileLabel">白底图、细节图、不同角度</small></div>
+                <div class="upload-copy"><strong>上传产品图</strong><small id="productFileLabel">白底图、细节图、不同角度</small></div>
               </label>
+              <button type="button" class="upload-library-save" data-save-upload="suiteProductFile" disabled>保存到素材库</button>
 
               <label class="mini-upload" id="referenceUploadZone">
                 <input type="file" id="suiteReferenceFile" accept="image/*" multiple>
                 <span>＋</span>
-                <div><strong>上传参考资料</strong><small id="referenceFileLabel">参考图、排版或品牌规范</small></div>
+                <div class="upload-copy"><strong>上传参考资料</strong><small id="referenceFileLabel">参考图、排版或品牌规范</small></div>
               </label>
+              <button type="button" class="upload-library-save" data-save-upload="suiteReferenceFile" disabled>保存到素材库</button>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="suiteReferenceFile">从参考素材库选择</button>
 
             </div>
           </aside>
@@ -305,7 +304,6 @@
               </div>
               <div class="canvas-tools">
                 <button type="button" title="缩小">−</button>
-                <span>72%</span>
                 <button type="button" title="放大">＋</button>
                 <i></i>
                 <button type="button" title="适应画布">⌗</button>
@@ -392,7 +390,7 @@
             </div>
 
             <div class="assistant-thread">
-              <article class="assistant-message">
+              <article class="assistant-message" hidden>
                 <span>AI</span>
                 <div>
                   <strong id="assistantTitle">资料准备好后开始生成</strong>
@@ -407,7 +405,7 @@
               </div>
 
               <div class="revision-panel" id="revisionPanel">
-                <div class="selected-artboard-info">
+                <div class="selected-artboard-info" hidden>
                   <span id="selectedPreview">—</span>
                   <div><strong id="selectedImageLabel">尚未选择图片</strong><small>在中间画布点击需要修改的图片</small></div>
                 </div>
@@ -497,8 +495,9 @@
               <label class="mini-upload">
                 <input type="file" id="singleProductFile" accept="image/*" multiple>
                 <span>＋</span>
-                <div><strong>上传白底产品图</strong><small id="singleProductFileLabel">建议使用已完成 AI 修图的产品图</small></div>
+                <div class="upload-copy"><strong>上传白底产品图</strong><small id="singleProductFileLabel">建议使用已完成 AI 修图的产品图</small></div>
               </label>
+              <button type="button" class="upload-library-save" data-save-upload="singleProductFile" disabled>保存到素材库</button>
 
               <fieldset class="suite-field">
                 <legend>需要 AI 辅助的部分</legend>
@@ -538,12 +537,14 @@
               <section class="reference-frame">
                 <div class="frame-label"><span>REFERENCE</span><b>参考方向</b></div>
                 <label class="reference-visual" id="singleReferencePreview">
-                  <input type="file" id="singleReferenceFile" accept="image/*">
+                  <input type="file" id="singleReferenceFile" accept="image/*" multiple>
                   <img id="singleReferenceImage" alt="已上传的参考图预览" hidden>
                   <span>↥</span>
                   <strong>点击上传参考图</strong>
                   <small>支持排版图、风格图和品牌参考</small>
                 </label>
+                <button type="button" class="upload-library-save" data-save-upload="singleReferenceFile" disabled>保存到素材库</button>
+                <button type="button" class="reference-library-button compact" data-reference-library-target="singleReferenceFile">从参考素材库选择</button>
               </section>
 
               <section class="output-frame">
@@ -857,6 +858,21 @@
     </div>
   </div>
 
+  <div class="reference-library-modal" id="referenceLibraryModal" hidden>
+    <div class="reference-library-dialog" role="dialog" aria-modal="true" aria-labelledby="referenceLibraryTitle">
+      <div class="reference-library-head">
+        <div><p>REFERENCE LIBRARY</p><h2 id="referenceLibraryTitle">选择参考素材</h2></div>
+        <button type="button" class="reference-library-close" id="referenceLibraryClose" aria-label="关闭">×</button>
+      </div>
+      <p class="reference-library-note">已上传的参考图可重复用于不同任务；删除只会移出素材库，已用于历史任务的文件仍会保留。</p>
+      <label class="reference-library-upload"><input type="file" id="referenceLibraryUpload" accept="image/*" multiple><span>＋</span> 上传到参考素材库</label>
+      <div class="reference-library-grid" id="referenceLibraryGrid"></div>
+      <div class="reference-library-actions"><span id="referenceLibrarySelectionCount">未选择素材</span><button type="button" class="secondary-button" id="referenceLibraryCancel">取消</button><button type="button" class="primary-button" id="referenceLibraryConfirm">使用选中参考图</button></div>
+    </div>
+  </div>
+
+  <script src="uploadFileCollection.js"></script>
+  <script src="generationLifecycle.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

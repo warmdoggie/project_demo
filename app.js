@@ -50,72 +50,24 @@ let singleGenerated = false;
 let selectedSingleTargets = new Set();
 const suiteRevisionDrafts = new Map();
 let currentHistoryFilter = "all";
-let singleReferenceObjectUrl = null;
-let singleReferenceThumbUrls = [];
 const uploadPreviewUrls = new Map();
 const uploadAssetUrls = new Map();
 const uploadAssetFiles = new Map();
+const selectedUploadFiles = new Map();
+const savedLibraryFileIdentities = new Map();
+const selectedLibraryReferences = new Map();
+let referenceLibraryTargetId = null;
+let referenceLibraryAssets = [];
+let referenceLibrarySelectedIds = new Set();
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 const WORKFLOW_STORAGE_KEY = "frame-workflow-data-v1";
-const THEME_STORAGE_KEY = "frame-color-theme-v1";
 const API_BASE_URL = window.FRAME_API_BASE_URL
   || localStorage.getItem("frame-api-base-url")
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
-const COLOR_THEMES = ["night", "day", "focus"];
-const COLOR_THEME_LABELS = {
-  night: "夜间",
-  day: "白天",
-  focus: "玫红"
-};
-
-const themeSwitch = document.querySelector("#themeSwitch");
-const themeSwitchLabel = document.querySelector("#themeSwitchLabel");
 const appShell = document.querySelector(".app-shell");
 const sidebarToggle = document.querySelector("#sidebarToggle");
-
-function getSavedTheme() {
-  try {
-    const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
-    return COLOR_THEMES.includes(savedTheme) ? savedTheme : "night";
-  } catch {
-    return "night";
-  }
-}
-
-function setColorTheme(theme, shouldPersist = true) {
-  const nextTheme = COLOR_THEMES.includes(theme) ? theme : "night";
-  if (nextTheme === "night") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    document.documentElement.setAttribute("data-theme", nextTheme);
-  }
-  if (themeSwitch) {
-    themeSwitch.setAttribute("aria-pressed", String(nextTheme !== "night"));
-    themeSwitch.title = `\u5f53\u524d\u989c\u8272\u6a21\u5f0f\uff1a${COLOR_THEME_LABELS[nextTheme]}`;
-  }
-  if (themeSwitchLabel) {
-    themeSwitchLabel.textContent = COLOR_THEME_LABELS[nextTheme];
-  }
-  if (shouldPersist) {
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-    } catch {
-      // Theme still changes for the current page if localStorage is unavailable.
-    }
-  }
-}
-
-setColorTheme(getSavedTheme(), false);
-
-if (themeSwitch) {
-  themeSwitch.addEventListener("click", () => {
-    const currentTheme = document.documentElement.dataset.theme || "night";
-    const currentIndex = COLOR_THEMES.indexOf(currentTheme);
-    setColorTheme(COLOR_THEMES[(currentIndex + 1) % COLOR_THEMES.length]);
-  });
-}
 
 if (sidebarToggle) {
   sidebarToggle.addEventListener("click", () => {
@@ -230,17 +182,6 @@ document.querySelectorAll("#layoutLevel button").forEach((button) => {
   });
 });
 
-document.querySelector("#referenceFile").addEventListener("change", (event) => {
-  const file = event.target.files[0];
-  hasReferenceFile = Boolean(file);
-  if (file) {
-    document.querySelector("#uploadTitle").textContent = file.name;
-    document.querySelector("#uploadHint").textContent = "参考资料已选择，本演示不会上传文件";
-    document.querySelector("#uploadBox").style.borderColor = "#7bb6a6";
-  }
-  renderUploadPreview(event.target, document.querySelector("#uploadBox"), file ? [file] : [], { single: true });
-});
-
 function clearUploadPreview(input) {
   const previousUrls = uploadPreviewUrls.get(input) || [];
   previousUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -351,84 +292,158 @@ function renderUploadPreview(input, zone, files, options = {}) {
     image.alt = file.name || "upload preview";
     const name = document.createElement("em");
     name.textContent = file.name || "image";
-    item.append(image, name);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "upload-preview-remove";
+    remove.dataset.uploadRemove = FrameUploadFiles.fileIdentity(file);
+    remove.setAttribute("aria-label", `删除 ${file.name || "图片"}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const next = FrameUploadFiles.removeImageFile(
+        selectedUploadFiles.get(input) || [],
+        remove.dataset.uploadRemove
+      );
+      selectedUploadFiles.set(input, next);
+      if (input.id === "referenceFile") hasReferenceFile = next.length > 0;
+      renderUploadPreview(input, zone, next, options);
+      updateUploadLabel(input, next);
+    });
+    item.append(image, name, remove);
     preview.append(item);
   });
 
-  if (visibleFiles.length) {
+  if (visibleFiles.length && visibleFiles.length < 8) {
     const add = document.createElement("span");
     add.className = "upload-add-thumb";
     add.textContent = "+";
     preview.append(add);
   }
   persistUploadedAssets(input, visibleFiles, options);
+  updateLibrarySaveButton(input);
 }
 
-function updateSuiteUpload(inputId, labelId, emptyText) {
+function uploadSelectionFeedback(result) {
+  const messages = [];
+  if (result.duplicateCount) messages.push(`已忽略 ${result.duplicateCount} 张重复图片`);
+  if (result.overflowCount) messages.push(`最多保留 8 张，已忽略 ${result.overflowCount} 张`);
+  return messages.join("；");
+}
+
+function updateUploadLabel(input, files, feedback = "") {
+  const names = files.map((file) => file.name).join("、");
+  const labelText = feedback || (files.length ? `${files.length} 个文件 · ${names}` : "");
+
+  if (input.id === "referenceFile") {
+    document.querySelector("#uploadTitle").textContent = files.length ? `${files.length} 个本地参考图` : "上传产品图或参考图";
+    document.querySelector("#uploadHint").textContent = labelText || "支持 JPG、PNG，单张不超过 10 MB";
+    return;
+  }
+
+  const labels = {
+    suiteProductFile: ["#productFileLabel", "白底图、细节图、不同角度"],
+    suiteReferenceFile: ["#referenceFileLabel", "参考图、排版或品牌规范"],
+    singleProductFile: ["#singleProductFileLabel", "建议使用已完成 AI 修图的产品图"]
+  };
+  const config = labels[input.id];
+  if (config) {
+    document.querySelector(config[0]).textContent = labelText || config[1];
+    return;
+  }
+
+  if (input.id === "singleReferenceFile") {
+    const zone = document.querySelector("#singleReferencePreview");
+    zone.querySelector("strong").textContent = files.length ? `已选择 ${files.length} 张参考图` : "点击上传参考图";
+    zone.querySelector("small").textContent = labelText || "支持排版图、风格图和品牌参考";
+  }
+}
+
+function savedIdentitiesForInput(input) {
+  if (!savedLibraryFileIdentities.has(input.id)) savedLibraryFileIdentities.set(input.id, new Set());
+  return savedLibraryFileIdentities.get(input.id);
+}
+
+function updateLibrarySaveButton(input) {
+  const button = document.querySelector(`[data-save-upload="${input.id}"]`);
+  if (!button) return;
+  const files = selectedUploadFiles.get(input) || [];
+  const pending = FrameUploadFiles.filesPendingLibrarySave(files, savedIdentitiesForInput(input));
+  button.disabled = pending.length === 0;
+  button.classList.toggle("is-saved", files.length > 0 && pending.length === 0);
+  button.textContent = files.length > 0 && pending.length === 0 ? "已保存" : "保存到素材库";
+}
+
+async function saveUploadFilesToLibrary(input, button) {
+  const savedIdentities = savedIdentitiesForInput(input);
+  const pending = FrameUploadFiles.filesPendingLibrarySave(selectedUploadFiles.get(input) || [], savedIdentities);
+  if (!pending.length) return;
+
+  const formData = new FormData();
+  pending.forEach((file) => formData.append("files", file));
+  button.disabled = true;
+  button.classList.remove("is-error", "is-saved");
+  button.textContent = "保存中…";
+
+  try {
+    const data = await apiRequest("/api/reference-assets/upload", { method: "POST", body: formData });
+    const successfulCounts = new Map();
+    (data.assets || []).forEach((asset) => {
+      const key = `${asset.fileName || ""}::${Number(asset.size) || 0}`;
+      successfulCounts.set(key, (successfulCounts.get(key) || 0) + 1);
+    });
+    let savedCount = 0;
+    pending.forEach((file) => {
+      const key = `${file.name || ""}::${Number(file.size) || 0}`;
+      const remaining = successfulCounts.get(key) || 0;
+      if (!remaining) return;
+      successfulCounts.set(key, remaining - 1);
+      savedIdentities.add(FrameUploadFiles.fileIdentity(file));
+      savedCount += 1;
+    });
+    await refreshReferenceLibrary();
+    updateUploadLabel(input, selectedUploadFiles.get(input) || [], `已保存 ${savedCount} 张到素材库`);
+  } catch (error) {
+    button.classList.add("is-error");
+    updateUploadLabel(input, selectedUploadFiles.get(input) || [], error.message || "保存失败，请重试");
+  } finally {
+    updateLibrarySaveButton(input);
+  }
+}
+
+function handleUploadSelection(input, zone, incoming, options = {}) {
+  const current = selectedUploadFiles.get(input) || [];
+  const result = FrameUploadFiles.mergeImageFiles(current, incoming, 8);
+  selectedUploadFiles.set(input, result.files);
+  input.value = "";
+  if (input.id === "referenceFile") hasReferenceFile = result.files.length > 0;
+  renderUploadPreview(input, zone, result.files, options);
+  updateUploadLabel(input, result.files, uploadSelectionFeedback(result));
+}
+
+function setupMiniUpload(inputId) {
   const input = document.querySelector(inputId);
-  const label = document.querySelector(labelId);
   input.addEventListener("change", () => {
-    const files = [...input.files];
-    label.textContent = files.length
-      ? `${files.length} \u4e2a\u6587\u4ef6 \u00b7 ${files.map((file) => file.name).join("\u3001")}`
-      : emptyText;
-    renderUploadPreview(input, input.closest(".mini-upload"), files);
+    handleUploadSelection(input, input.closest(".mini-upload"), [...input.files]);
   });
 }
 
-updateSuiteUpload("#suiteProductFile", "#productFileLabel", "\u767d\u5e95\u56fe\u3001\u7ec6\u8282\u56fe\u3001\u4e0d\u540c\u89d2\u5ea6");
-updateSuiteUpload("#suiteReferenceFile", "#referenceFileLabel", "参考图、排版或品牌规范");
-updateSuiteUpload("#singleProductFile", "#singleProductFileLabel", "\u5efa\u8bae\u4f7f\u7528\u5df2\u5b8c\u6210 AI \u4fee\u56fe\u7684\u4ea7\u54c1\u56fe");
+setupMiniUpload("#suiteProductFile");
+setupMiniUpload("#suiteReferenceFile");
+setupMiniUpload("#singleProductFile");
+
+const requestReferenceInput = document.querySelector("#referenceFile");
+requestReferenceInput.addEventListener("change", () => {
+  handleUploadSelection(requestReferenceInput, document.querySelector("#uploadBox"), [...requestReferenceInput.files]);
+});
 
 document.querySelector("#singleReferenceFile").addEventListener("change", (event) => {
-  const preview = document.querySelector("#singleReferencePreview");
-  const image = document.querySelector("#singleReferenceImage");
-  let thumbStack = preview.querySelector(".reference-thumb-stack");
-  if (!thumbStack) {
-    thumbStack = document.createElement("div");
-    thumbStack.className = "reference-thumb-stack";
-    preview.append(thumbStack);
-  }
-  singleReferenceThumbUrls.forEach((url) => URL.revokeObjectURL(url));
-  singleReferenceThumbUrls = [];
-  thumbStack.innerHTML = "";
-  const files = [...event.target.files];
-  preview.classList.toggle("has-file", files.length > 0);
-  if (files.length) {
-    if (singleReferenceObjectUrl) URL.revokeObjectURL(singleReferenceObjectUrl);
-    singleReferenceObjectUrl = URL.createObjectURL(files[0]);
-    image.src = singleReferenceObjectUrl;
-    image.hidden = false;
-    const thumbUrl = URL.createObjectURL(files[0]);
-    singleReferenceThumbUrls.push(thumbUrl);
-    const thumb = document.createElement("img");
-    thumb.src = thumbUrl;
-    thumb.alt = "Reference";
-    thumbStack.append(thumb);
-    const addHint = document.createElement("span");
-    addHint.className = "reference-add-hint";
-    addHint.textContent = "+";
-    thumbStack.append(addHint);
-    preview.querySelector("span").textContent = "\u2713";
-    preview.querySelector("strong").textContent = "\u53c2\u8003\u56fe\u5df2\u8f7d\u5165";
-    preview.querySelector("small").textContent = files.length > 1
-      ? `${files.length} 张参考图 · ${files[0].name}`
-      : files[0].name;
+  handleUploadSelection(event.target, document.querySelector("#singleReferencePreview"), [...event.target.files]);
+});
 
-    persistUploadedAssets(event.target, files, { single: true });
-  } else {
-    if (singleReferenceObjectUrl) URL.revokeObjectURL(singleReferenceObjectUrl);
-    singleReferenceObjectUrl = null;
-    singleReferenceThumbUrls.forEach((url) => URL.revokeObjectURL(url));
-    singleReferenceThumbUrls = [];
-    thumbStack.innerHTML = "";
-    image.removeAttribute("src");
-    image.hidden = true;
-    preview.querySelector("span").textContent = "\u2191";
-    preview.querySelector("strong").textContent = "\u70b9\u51fb\u4e0a\u4f20\u53c2\u8003\u56fe";
-    preview.querySelector("small").textContent = "支持参考图";
-    persistUploadedAssets(event.target, [], { single: true });
-  }
+document.querySelectorAll("[data-save-upload]").forEach((button) => {
+  const input = document.querySelector(`#${button.dataset.saveUpload}`);
+  button.addEventListener("click", () => saveUploadFilesToLibrary(input, button));
 });
 
 let fallbackWorkflowData = createEmptyWorkflowData();
@@ -469,6 +484,101 @@ async function apiRequest(path, options = {}) {
   }
   return payload.data;
 }
+
+function librarySelectionForInput(inputId) {
+  return selectedLibraryReferences.get(inputId) || [];
+}
+
+function renderLibrarySelectionSummary(inputId) {
+  const count = librarySelectionForInput(inputId).length;
+  if (inputId === "referenceFile") {
+    document.querySelector("#uploadTitle").textContent = count ? `${count} 个素材库参考图已选` : "上传产品图或参考图";
+    document.querySelector("#uploadHint").textContent = count ? "素材库引用不会重复上传或占用存储" : "支持 JPG、PNG，单张不超过 10 MB";
+  }
+  if (inputId === "suiteReferenceFile") {
+    document.querySelector("#referenceFileLabel").textContent = count ? `${count} 个素材库参考图已选` : "参考图、排版或品牌规范";
+  }
+  if (inputId === "singleReferenceFile") {
+    document.querySelector("#singleReferencePreview small").textContent = count ? `${count} 个素材库参考图已选` : "支持排版图、风格图和品牌参考";
+  }
+}
+
+function renderReferenceLibrary() {
+  const grid = document.querySelector("#referenceLibraryGrid");
+  grid.innerHTML = "";
+  if (!referenceLibraryAssets.length) {
+    grid.innerHTML = '<p class="reference-library-empty">还没有素材。上传产品图、排版参考或品牌视觉后，可在任何制图方式中复用。</p>';
+  }
+  referenceLibraryAssets.forEach((asset) => {
+    const card = document.createElement("article");
+    card.className = "reference-library-card";
+    card.classList.toggle("selected", referenceLibrarySelectedIds.has(asset.id));
+    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></button><button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`;
+    card.querySelector(".reference-library-select").addEventListener("click", () => {
+      if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
+      else referenceLibrarySelectedIds.add(asset.id);
+      renderReferenceLibrary();
+    });
+    card.querySelector(".reference-library-delete").addEventListener("click", async () => {
+      if (!window.confirm(`从素材库删除“${asset.fileName}”？已用于历史任务的文件会保留。`)) return;
+      await apiRequest(`/api/reference-assets/${asset.id}`, { method: "DELETE" });
+      referenceLibrarySelectedIds.delete(asset.id);
+      await refreshReferenceLibrary();
+    });
+    grid.append(card);
+  });
+  document.querySelector("#referenceLibrarySelectionCount").textContent = referenceLibrarySelectedIds.size
+    ? `已选择 ${referenceLibrarySelectedIds.size} 个素材`
+    : "未选择素材";
+}
+
+async function refreshReferenceLibrary() {
+  const data = await apiRequest("/api/reference-assets?limit=100", { method: "GET" });
+  referenceLibraryAssets = data.assets || [];
+  const availableIds = new Set(referenceLibraryAssets.map((asset) => asset.id));
+  referenceLibrarySelectedIds = new Set([...referenceLibrarySelectedIds].filter((id) => availableIds.has(id)));
+  renderReferenceLibrary();
+}
+
+function closeReferenceLibrary() {
+  document.querySelector("#referenceLibraryModal").hidden = true;
+  referenceLibraryTargetId = null;
+}
+
+document.querySelectorAll("[data-reference-library-target]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    referenceLibraryTargetId = button.dataset.referenceLibraryTarget;
+    referenceLibrarySelectedIds = new Set(librarySelectionForInput(referenceLibraryTargetId).map((asset) => asset.id));
+    document.querySelector("#referenceLibraryModal").hidden = false;
+    try {
+      await refreshReferenceLibrary();
+    } catch (error) {
+      document.querySelector("#referenceLibraryGrid").innerHTML = `<p class="reference-library-empty">无法读取素材库：${escapeHtml(error.message)}</p>`;
+    }
+  });
+});
+
+document.querySelector("#referenceLibraryClose").addEventListener("click", closeReferenceLibrary);
+document.querySelector("#referenceLibraryCancel").addEventListener("click", closeReferenceLibrary);
+document.querySelector("#referenceLibraryModal").addEventListener("click", (event) => {
+  if (event.target.id === "referenceLibraryModal") closeReferenceLibrary();
+});
+document.querySelector("#referenceLibraryConfirm").addEventListener("click", () => {
+  if (!referenceLibraryTargetId) return;
+  selectedLibraryReferences.set(referenceLibraryTargetId, referenceLibraryAssets.filter((asset) => referenceLibrarySelectedIds.has(asset.id)));
+  renderLibrarySelectionSummary(referenceLibraryTargetId);
+  hasReferenceFile = hasReferenceFile || referenceLibraryTargetId === "referenceFile" && referenceLibrarySelectedIds.size > 0;
+  closeReferenceLibrary();
+});
+document.querySelector("#referenceLibraryUpload").addEventListener("change", async (event) => {
+  const files = [...event.target.files];
+  if (!files.length) return;
+  const formData = new FormData();
+  files.forEach((file) => formData.append("files", file));
+  await apiRequest("/api/reference-assets/upload", { method: "POST", body: formData });
+  event.target.value = "";
+  await refreshReferenceLibrary();
+});
 
 function roleLabel(role) {
   const labels = {
@@ -627,13 +737,26 @@ function workflowAssets(workflowType) {
     entries.forEach((file, assetId) => fileEntries.set(assetId, file));
   });
 
-  return loadWorkflowData().assets
+  const uploadedAssets = loadWorkflowData().assets
     .filter((asset) => asset.workflowType === workflowType && asset.type !== "generated_output")
     .map((asset) => ({
       ...asset,
       localFile: fileEntries.get(asset.id) || null
-    }))
-    .slice(0, 8);
+    }));
+  const libraryAssets = [...selectedLibraryReferences.entries()]
+    .filter(([inputId]) => uploadAssetContext(inputId).workflowType === workflowType)
+    .flatMap(([inputId, assets]) => assets.map((asset, index) => ({
+      ...asset,
+      id: `library-${asset.id}`,
+      libraryAssetId: asset.id,
+      sourceInputId: inputId,
+      workflowType,
+      type: "reference_layout",
+      sortOrder: index,
+      isLibraryReference: true,
+      localFile: null
+    })));
+  return [...uploadedAssets, ...libraryAssets].slice(0, 8);
 }
 
 async function createBackendTask(workflowType, input) {
@@ -1103,7 +1226,7 @@ function taskProgress(status) {
     asset_uploaded: 45,
     generating: 70,
     generation_failed: 45,
-    generated: 85,
+    generated: 100,
     revision_needed: 75,
     approved: 100,
     rejected: 100,
@@ -1487,6 +1610,9 @@ function setSuiteFeedback(message) {
   feedback.classList.add("show");
 }
 
+const assistantMessage = document.querySelector("#assistantTitle").closest(".assistant-message");
+const selectedArtboardInfo = document.querySelector(".selected-artboard-info");
+
 function resetSuiteSelection() {
   selectedSuiteImage = null;
   suiteRevisionDrafts.clear();
@@ -1496,6 +1622,7 @@ function resetSuiteSelection() {
   });
   document.querySelector("#selectedPreview").textContent = "\u2014";
   document.querySelector("#selectedImageLabel").textContent = "尚未选择图片";
+  selectedArtboardInfo.hidden = true;
   document.querySelector("#selectedCount").textContent = "0";
   document.querySelector("#revisionPrompt").value = "";
   document.querySelector("#revisionPrompt").disabled = true;
@@ -1520,6 +1647,7 @@ async function generateSuite() {
   document.querySelector("#canvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u751f\u6210\u4efb\u52a1";
   document.querySelector("#assistantTitle").textContent = "\u6b63\u5728\u751f\u6210 6 \u5f20\u5019\u9009\u56fe";
   document.querySelector("#assistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
+  assistantMessage.hidden = false;
   document.querySelector("#generationSummary").hidden = true;
   document.querySelector("#assistantActions").hidden = true;
   document.querySelector("#suiteFeedback").classList.remove("show");
@@ -1587,6 +1715,7 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     const title = artboard.querySelector(".artboard-order").textContent;
     document.querySelector("#selectedPreview").textContent = index.padStart(2, "0");
     document.querySelector("#selectedImageLabel").textContent = `已选择 ${title}`;
+    selectedArtboardInfo.hidden = false;
     document.querySelector("#selectedCount").textContent = "1";
     document.querySelector("#revisionPrompt").disabled = false;
     document.querySelector("#applyRevision").disabled = false;
