@@ -5,6 +5,11 @@ function generateMockUrl(index, size) {
 
 async function generate(input) {
   const count = input.requestedCount || 1;
+  const delay = Number(process.env.MOCK_GENERATION_DELAY_MS || 0);
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  if (Number(process.env.MOCK_FAIL_SLOT_INDEX) === Number(input.slotIndex)) {
+    throw new Error(`Mock slot ${input.slotIndex} failed`);
+  }
 
   return {
     outputs: Array.from({ length: count }, (_, index) => ({
@@ -12,8 +17,8 @@ async function generate(input) {
       mimeType: "image/svg+xml",
       size: 0,
       storageType: "local",
-      url: generateMockUrl(index, input.modelConfig?.size),
-      thumbnailUrl: generateMockUrl(index, input.modelConfig?.size),
+      url: generateMockUrl((input.slotIndex || index + 1) - 1, input.modelConfig?.size),
+      thumbnailUrl: generateMockUrl((input.slotIndex || index + 1) - 1, input.modelConfig?.size),
       metadata: {
         provider: "mock",
         imageType: input.imageType,

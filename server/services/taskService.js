@@ -108,11 +108,27 @@ async function getTaskDetail(id) {
     throw createHttpError(404, "NOT_FOUND", "Task was not found");
   }
 
+  const jobs = db.generationJobs
+    .filter((job) => job.taskId === id)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .map((job) => ({
+      ...job,
+      slots: Array.isArray(job.slots)
+        ? [...job.slots].sort((a, b) => a.index - b.index)
+        : []
+    }));
+  const versions = db.generatedVersions
+    .filter((version) => version.taskId === id)
+    .sort((a, b) => (
+      Number(a.candidateIndex || 0) - Number(b.candidateIndex || 0)
+      || Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
+    ));
+
   return {
     task,
     assets: db.assets.filter((asset) => asset.taskId === id),
-    jobs: db.generationJobs.filter((job) => job.taskId === id),
-    versions: db.generatedVersions.filter((version) => version.taskId === id)
+    jobs,
+    versions
   };
 }
 

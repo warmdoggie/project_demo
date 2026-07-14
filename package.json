@@ -10,6 +10,7 @@
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
     "verify:generation-state": "node server/scripts/verifyGenerationState.js",
+    "verify:async-generation": "node server/scripts/verifyAsyncGeneration.js",
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:ui-v2": "node server/scripts/verifyUiV2.js",
     "verify:multi-upload": "node server/scripts/verifyMultiImageUpload.js",

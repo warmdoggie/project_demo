@@ -1,6 +1,6 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
-const generationProvider = require("../providers/generationProvider");
+const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
@@ -11,292 +11,175 @@ function normalizeString(value) {
 }
 
 function normalizeStringArray(value) {
-  return Array.isArray(value)
-    ? value.map(normalizeString).filter(Boolean)
-    : [];
+  return Array.isArray(value) ? value.map(normalizeString).filter(Boolean) : [];
 }
 
-function normalizeRequestedCount(value, workflowType) {
-  const fallback = workflowType === "suite" ? 6 : 1;
-  const count = Number(value || fallback);
-
-  if (!Number.isInteger(count) || count < 1 || count > 12) {
+function normalizeInput(task, input = {}) {
+  const imageType = normalizeString(input.imageType) || task.imageTypes?.[0] || "main";
+  if (!IMAGE_TYPES.has(imageType)) throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
+  const requestedCount = Number(input.requestedCount || (task.workflowType === "suite" ? 6 : 1));
+  if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > 12) {
     throw createHttpError(400, "VALIDATION_ERROR", "requestedCount must be an integer from 1 to 12");
   }
-
-  return count;
-}
-
-function normalizePrompt(input) {
-  const prompt = input && typeof input === "object" ? input : {};
-  const userPrompt = normalizeString(prompt.userPrompt);
-
-  if (!userPrompt) {
-    throw createHttpError(400, "VALIDATION_ERROR", "prompt.userPrompt is required");
-  }
-
+  const prompt = input.prompt && typeof input.prompt === "object" ? input.prompt : {};
+  if (!normalizeString(prompt.userPrompt)) throw createHttpError(400, "VALIDATION_ERROR", "prompt.userPrompt is required");
   return {
-    userPrompt,
-    systemInstruction: normalizeString(prompt.systemInstruction),
-    negativePrompt: normalizeString(prompt.negativePrompt),
-    preservedElements: normalizeStringArray(prompt.preservedElements),
-    assistScopes: normalizeStringArray(prompt.assistScopes)
+    imageType,
+    requestedCount,
+    inputAssetIds: normalizeStringArray(input.inputAssetIds),
+    prompt: {
+      userPrompt: normalizeString(prompt.userPrompt),
+      systemInstruction: normalizeString(prompt.systemInstruction),
+      negativePrompt: normalizeString(prompt.negativePrompt),
+      preservedElements: normalizeStringArray(prompt.preservedElements),
+      assistScopes: normalizeStringArray(prompt.assistScopes)
+    },
+    modelConfig: {
+      provider: normalizeString(input.modelConfig?.provider) || "mock",
+      model: normalizeString(input.modelConfig?.model),
+      size: normalizeString(input.modelConfig?.size) || "1:1",
+      quality: normalizeString(input.modelConfig?.quality) || "draft",
+      seed: Number.isFinite(Number(input.modelConfig?.seed)) ? Number(input.modelConfig.seed) : undefined
+    },
+    parentVersionId: normalizeString(input.parentVersionId),
+    idempotencyKey: normalizeString(input.idempotencyKey),
+    createdBy: normalizeString(input.createdBy)
   };
 }
 
-function normalizeModelConfig(input) {
-  const config = input && typeof input === "object" ? input : {};
-
-  return {
-    provider: normalizeString(config.provider) || "mock",
-    model: normalizeString(config.model),
-    size: normalizeString(config.size) || "1:1",
-    quality: normalizeString(config.quality) || "draft",
-    seed: Number.isFinite(Number(config.seed)) ? Number(config.seed) : undefined
-  };
-}
-
-function normalizeGenerationInput(task, input) {
-  const imageType = normalizeString(input?.imageType) || task.imageTypes?.[0] || "main";
-
-  if (!IMAGE_TYPES.has(imageType)) {
-    throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
-  }
-
-  return {
-    inputAssetIds: normalizeStringArray(input?.inputAssetIds),
-    prompt: normalizePrompt(input?.prompt),
-    modelConfig: normalizeModelConfig(input?.modelConfig),
-    requestedCount: normalizeRequestedCount(input?.requestedCount, task.workflowType),
-    imageType
-  };
-}
-
-function validateInputAssets(db, taskId, inputAssetIds) {
-  const invalidAssetIds = inputAssetIds.filter((assetId) => (
-    !db.assets.some((asset) => asset.id === assetId && asset.taskId === taskId)
-  ));
-
-  if (invalidAssetIds.length) {
-    throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", {
-      invalidAssetIds
-    });
-  }
-}
-
-function nextVersionNumber(existingVersions, taskId, imageType, parentVersionId) {
+function nextVersionNumber(versions, taskId, imageType, parentVersionId) {
   if (parentVersionId) {
-    const parentVersion = existingVersions.find((version) => version.id === parentVersionId);
-    return (parentVersion?.versionNumber || 1) + 1;
+    const original = versions.find((version) => version.id === parentVersionId);
+    return Number(original?.versionNumber || 1) + 1;
   }
-
-  const numbers = existingVersions
+  return Math.max(0, ...versions
     .filter((version) => version.taskId === taskId && version.imageType === imageType)
-    .map((version) => Number(version.versionNumber) || 0);
+    .map((version) => Number(version.versionNumber) || 0)) + 1;
+}
 
-  return Math.max(0, ...numbers) + 1;
+function withSummary(job, slots) {
+  return { ...job, slots, ...summarizeSlots(slots) };
+}
+
+function taskStatusFor(job) {
+  if (job.status === "succeeded") return "generated";
+  if (job.status === "partial_failed") return "generation_partial_failed";
+  if (job.status === "failed") return "generation_failed";
+  return "generating";
 }
 
 async function createGenerationJob(taskId, input) {
   const db = await readDatabase();
   const task = db.tasks.find((item) => item.id === taskId);
-
-  if (!task) {
-    throw createHttpError(404, "NOT_FOUND", "Task was not found");
+  if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+  const normalized = normalizeInput(task, input);
+  const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
+  if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
+  if (normalized.idempotencyKey) {
+    const existing = db.generationJobs.find((job) => job.taskId === taskId && job.idempotencyKey === normalized.idempotencyKey);
+    if (existing) return { job: existing };
   }
 
-  const normalizedInput = normalizeGenerationInput(task, input);
-  validateInputAssets(db, taskId, normalizedInput.inputAssetIds);
-
-  const jobId = createId("job");
   const now = new Date().toISOString();
-  const inputAssets = db.assets.filter((asset) => normalizedInput.inputAssetIds.includes(asset.id));
-  const runningJob = {
-    id: jobId,
+  const id = createId("job");
+  const job = withSummary({
+    id,
     taskId,
     workflowType: task.workflowType,
-    status: "running",
-    inputAssetIds: normalizedInput.inputAssetIds,
-    prompt: normalizedInput.prompt,
-    modelConfig: normalizedInput.modelConfig,
-    requestedCount: normalizedInput.requestedCount,
-    createdBy: normalizeString(input?.createdBy),
-    startedAt: now,
+    imageType: normalized.imageType,
+    inputAssetIds: normalized.inputAssetIds,
+    prompt: normalized.prompt,
+    modelConfig: normalized.modelConfig,
+    parentVersionId: normalized.parentVersionId || undefined,
+    idempotencyKey: normalized.idempotencyKey || undefined,
+    versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
+    createdBy: normalized.createdBy,
     createdAt: now
-  };
+  }, createSlots(id, normalized.requestedCount));
 
-  await updateDatabase((currentDb) => appendAuditLog({
-    ...currentDb,
-    tasks: currentDb.tasks.map((item) => (
-      item.id === taskId
-        ? {
-            ...item,
-            status: "generating",
-            updatedAt: now
-          }
-        : item
-    )),
-    generationJobs: [runningJob, ...currentDb.generationJobs]
+  await updateDatabase((current) => appendAuditLog({
+    ...current,
+    tasks: current.tasks.map((item) => item.id === taskId ? { ...item, status: "generating", updatedAt: now } : item),
+    generationJobs: [job, ...current.generationJobs]
   }, {
-    actorId: runningJob.createdBy,
-    action: "generation.started",
+    actorId: job.createdBy,
+    action: "generation.queued",
     entityType: "generationJob",
-    entityId: runningJob.id,
-    metadata: {
-      taskId,
-      requestedCount: runningJob.requestedCount,
-      imageType: normalizedInput.imageType
-    },
+    entityId: id,
+    metadata: { taskId, requestedCount: job.requestedCount },
     createdAt: now
   }));
+  return { job };
+}
 
-  let providerResult;
-  try {
-    providerResult = await generationProvider.generate({
-      task,
-      assets: inputAssets,
-      prompt: normalizedInput.prompt,
-      modelConfig: normalizedInput.modelConfig,
-      requestedCount: normalizedInput.requestedCount,
-      imageType: normalizedInput.imageType
-    });
-  } catch (error) {
-    const failedAt = new Date().toISOString();
-    const failedJob = {
-      ...runningJob,
-      status: "failed",
-      errorMessage: error.message || "Generation provider failed",
-      completedAt: failedAt
+async function updateSlot(jobId, slotId, status, extra = {}) {
+  let updatedJob;
+  await updateDatabase((db) => {
+    const job = db.generationJobs.find((item) => item.id === jobId);
+    if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+    const slots = patchSlot(job.slots, slotId, { status, ...extra });
+    updatedJob = withSummary(job, slots);
+    return {
+      ...db,
+      generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item),
+      tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: new Date().toISOString() } : item)
     };
+  });
+  return updatedJob;
+}
 
-    await updateDatabase((currentDb) => appendAuditLog({
-      ...currentDb,
-      tasks: currentDb.tasks.map((item) => (
-        item.id === taskId
-          ? {
-              ...item,
-              status: "generation_failed",
-              updatedAt: failedAt
-            }
-          : item
-      )),
-      generationJobs: currentDb.generationJobs.map((job) => (
-        job.id === jobId ? failedJob : job
-      ))
-    }, {
-      actorId: runningJob.createdBy,
-      action: "generation.failed",
-      entityType: "generationJob",
-      entityId: jobId,
-      metadata: {
-        taskId,
-        errorMessage: failedJob.errorMessage
-      },
-      createdAt: failedAt
-    }));
+const markSlotRunning = (jobId, slotId) => updateSlot(jobId, slotId, "running", { startedAt: new Date().toISOString(), errorMessage: undefined });
+const markSlotSaving = (jobId, slotId) => updateSlot(jobId, slotId, "saving");
+const failSlot = (jobId, slotId, error) => updateSlot(jobId, slotId, "failed", { errorMessage: error?.message || String(error), completedAt: new Date().toISOString() });
+const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", { errorMessage: undefined, completedAt: undefined });
 
-    throw createHttpError(502, "PROVIDER_ERROR", failedJob.errorMessage);
-  }
-
-  const completedAt = new Date().toISOString();
-  const versionNumber = nextVersionNumber(
-    db.generatedVersions,
-    taskId,
-    normalizedInput.imageType,
-    input?.parentVersionId
-  );
-  const generatedAssets = providerResult.outputs.map((output, index) => ({
-    id: createId("asset"),
-    taskId,
-    type: "generated_output",
-    storageType: output.storageType || "local",
-    fileName: output.fileName,
-    mimeType: output.mimeType || "image/png",
-    size: Number(output.size) || 0,
-    url: output.url,
-    thumbnailUrl: output.thumbnailUrl || output.url,
-    width: output.width,
-    height: output.height,
-    sortOrder: index,
-    metadata: output.metadata || {},
-    createdAt: completedAt
-  }));
-  const versions = generatedAssets.map((asset, index) => ({
-    id: createId("version"),
-    taskId,
-    jobId,
-    parentVersionId: normalizeString(input?.parentVersionId) || undefined,
-    versionNumber,
-    candidateIndex: index + 1,
-    sortOrder: index,
-    imageType: normalizedInput.imageType,
-    assetId: asset.id,
-    status: "generated",
-    isSelected: false,
-    title: `${task.title} V${versionNumber}-${index + 1}`,
-    promptSnapshot: normalizedInput.prompt,
-    createdAt: completedAt
-  }));
-  const completedJob = {
-    ...runningJob,
-    status: "succeeded",
-    completedAt
-  };
-
-  await updateDatabase((currentDb) => appendAuditLog({
-    ...currentDb,
-    tasks: currentDb.tasks.map((item) => (
-      item.id === taskId
-        ? {
-            ...item,
-            status: "generated",
-            updatedAt: completedAt
-          }
-        : item
-    )),
-    assets: [...generatedAssets, ...currentDb.assets],
-    generationJobs: currentDb.generationJobs.map((job) => (
-      job.id === jobId ? completedJob : job
-    )),
-    generatedVersions: [...versions, ...currentDb.generatedVersions]
-  }, {
-    actorId: runningJob.createdBy,
-    action: "generation.succeeded",
-    entityType: "generationJob",
-    entityId: jobId,
-    metadata: {
-      taskId,
-      versionIds: versions.map((version) => version.id),
-      assetIds: generatedAssets.map((asset) => asset.id)
-    },
-    createdAt: completedAt
-  }));
-
-  return {
-    job: completedJob,
-    versions,
-    assets: generatedAssets
-  };
+async function completeSlot(jobId, slotId, output) {
+  let result;
+  await updateDatabase((db) => {
+    const job = db.generationJobs.find((item) => item.id === jobId);
+    const slot = job?.slots.find((item) => item.id === slotId);
+    const task = db.tasks.find((item) => item.id === job?.taskId);
+    if (!job || !slot || !task) throw createHttpError(404, "NOT_FOUND", "Generation slot context was not found");
+    const now = new Date().toISOString();
+    const asset = {
+      id: createId("asset"), taskId: job.taskId, type: "generated_output",
+      storageType: output.storageType || "local", fileName: output.fileName,
+      mimeType: output.mimeType || "image/png", size: Number(output.size) || 0,
+      url: output.url, thumbnailUrl: output.thumbnailUrl || output.url,
+      width: output.width, height: output.height, sortOrder: slot.index - 1,
+      metadata: output.metadata || {}, createdAt: now
+    };
+    const version = {
+      id: createId("version"), taskId: job.taskId, jobId, slotId,
+      parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
+      candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
+      assetId: asset.id, status: "generated", isSelected: false,
+      title: `${task.title} V${job.versionNumber}-${slot.index}`,
+      promptSnapshot: job.prompt, createdAt: now
+    };
+    const slots = patchSlot(job.slots, slotId, { status: "succeeded", assetId: asset.id, versionId: version.id, completedAt: now });
+    const updatedJob = withSummary(job, slots);
+    result = { job: updatedJob, asset, version };
+    return {
+      ...db,
+      tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: now } : item),
+      assets: [asset, ...db.assets],
+      generatedVersions: [version, ...db.generatedVersions],
+      generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item)
+    };
+  });
+  return result;
 }
 
 async function getGenerationJob(id) {
   const db = await readDatabase();
   const job = db.generationJobs.find((item) => item.id === id);
-
-  if (!job) {
-    throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
-  }
-
-  return {
-    job,
-    versions: db.generatedVersions.filter((version) => version.jobId === id),
-    assets: db.assets.filter((asset) => (
-      db.generatedVersions.some((version) => version.jobId === id && version.assetId === asset.id)
-    ))
-  };
+  if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+  const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
+  return { job, versions, assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)) };
 }
 
 module.exports = {
-  createGenerationJob,
-  getGenerationJob
+  completeSlot, createGenerationJob, failSlot, getGenerationJob,
+  markSlotRunning, markSlotSaving, resetSlot
 };

@@ -6,6 +6,7 @@ const databasePath = path.join(storageDir, "db.json");
 
 const emptyDatabase = {
   users: [],
+  referenceAssets: [],
   tasks: [],
   assets: [],
   generationJobs: [],
@@ -18,6 +19,7 @@ const emptyDatabase = {
 function normalizeDatabase(data) {
   return {
     users: Array.isArray(data?.users) ? data.users : [],
+    referenceAssets: Array.isArray(data?.referenceAssets) ? data.referenceAssets : [],
     tasks: Array.isArray(data?.tasks) ? data.tasks : [],
     assets: Array.isArray(data?.assets) ? data.assets : [],
     generationJobs: Array.isArray(data?.generationJobs) ? data.generationJobs : [],
@@ -58,7 +60,9 @@ async function readDatabase() {
 async function writeDatabase(data) {
   await fs.mkdir(storageDir, { recursive: true });
   const normalized = normalizeDatabase(data);
-  await fs.writeFile(databasePath, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
+  const temporaryPath = `${databasePath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(temporaryPath, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
+  await fs.rename(temporaryPath, databasePath);
   return normalized;
 }
 
