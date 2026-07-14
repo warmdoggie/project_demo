@@ -1,5 +1,12 @@
 const assert = require("assert");
-const { fileIdentity, mergeImageFiles, removeImageFile } = require("../../uploadFileCollection");
+const fs = require("fs");
+const path = require("path");
+const {
+  fileIdentity,
+  filesPendingLibrarySave,
+  mergeImageFiles,
+  removeImageFile
+} = require("../../uploadFileCollection");
 
 const file = (name, size, lastModified) => ({ name, size, lastModified });
 const a = file("a.png", 10, 1);
@@ -13,5 +20,44 @@ assert.strictEqual(
   "the collection should retain no more than eight files"
 );
 assert.deepStrictEqual(removeImageFile([a, b], fileIdentity(a)), [b], "removal should preserve the other files");
+assert.deepStrictEqual(
+  filesPendingLibrarySave([a, b], new Set([fileIdentity(a)])),
+  [b],
+  "files saved in this session should not be submitted twice"
+);
 
-console.log(JSON.stringify({ ok: true, cases: 4 }, null, 2));
+const projectRoot = path.join(__dirname, "..", "..");
+const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
+const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
+const helper = fs.readFileSync(path.join(projectRoot, "uploadFileCollection.js"), "utf8");
+const mirrorRoot = path.join(projectRoot, "ui-redesign-liquid-glass");
+const mirrorHtml = fs.readFileSync(path.join(mirrorRoot, "index.html"), "utf8");
+const mirrorApp = fs.readFileSync(path.join(mirrorRoot, "app.js"), "utf8");
+const mirrorCss = fs.readFileSync(path.join(mirrorRoot, "styles.css"), "utf8");
+const mirrorHelper = fs.readFileSync(path.join(mirrorRoot, "uploadFileCollection.js"), "utf8");
+
+assert(html.includes('<script src="uploadFileCollection.js"></script>'), "the helper should load before the app");
+assert(/const selectedUploadFiles = new Map\(\)/.test(app), "the app should retain per-input file collections");
+assert(/mergeImageFiles\(current, incoming, 8\)/.test(app), "new selections should merge with current files");
+assert(/dataset\.uploadRemove/.test(app), "previews should expose per-file remove identities");
+assert(/input\.value\s*=\s*""/.test(app), "the native input should reset after each selection");
+assert(/\.upload-preview-remove/.test(css), "thumbnail remove buttons should be styled");
+assert(/\.upload-preview-grid\s*\{[\s\S]*?display:\s*flex;/.test(css), "previews should use a one-row flex rail");
+assert(/overflow-x:\s*auto/.test(css), "the preview rail should scroll horizontally");
+assert(/flex:\s*0\s+0\s+66px/.test(css), "preview items should stay 66 pixels wide");
+assert(/\.mini-upload\s*>\s*\.upload-copy/.test(css), "upload header styles should not match the preview rail");
+assert.strictEqual((html.match(/data-save-upload=/g) || []).length, 5, "all five upload entries should offer manual library saving");
+assert(/const savedLibraryFileIdentities = new Map\(\)/.test(app), "the app should track files saved in this session");
+assert(/filesPendingLibrarySave/.test(app), "library saves should exclude files already saved in this session");
+assert(/apiRequest\("\/api\/reference-assets\/upload"/.test(app), "manual save should use the reference library upload API");
+assert(/\.upload-library-save/.test(css), "manual library save buttons should be styled");
+for (const inputId of ["referenceFile", "suiteProductFile", "suiteReferenceFile", "singleProductFile", "singleReferenceFile"]) {
+  assert(new RegExp(`id="${inputId}"[^>]*multiple`).test(html), `${inputId} should allow native multi-selection`);
+}
+assert.strictEqual(html, mirrorHtml, "the promoted HTML should match its source mirror");
+assert.strictEqual(app, mirrorApp, "the promoted app should match its source mirror");
+assert.strictEqual(css, mirrorCss, "the promoted styles should match their source mirror");
+assert.strictEqual(helper, mirrorHelper, "the promoted helper should match its source mirror");
+
+console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));

@@ -76,10 +76,10 @@ Generation: mock / OpenAI / Gemini / APIMart
 │  │  ├─ db.json
 │  │  └─ uploads/.gitkeep
 │  └─ utils/
-├─ BACKEND_DEVELOPMENT_PLAN.md
-├─ DATA_MODEL.md
-├─ DEMO_RUNBOOK.md
-└─ DATABASE_MIGRATION_PREP.md
+├─ ARCHITECTURE.md
+├─ PROJECT_ROADMAP.md
+├─ PROVIDER_INTEGRATION_RUNBOOK.md
+└─ docs/superpowers/plans/
 ```
 
 ## 本地运行
@@ -264,7 +264,6 @@ server/repositories/sqliteRepository.js
 
 业务 service 已经依赖统一的 `storageRepository`，不再直接依赖具体 driver。后续切 Postgres / Supabase 时主要替换 repository 和 schema。
 
-```text
 建议下一步补充：
 
 ```text
@@ -273,16 +272,16 @@ server/storage/migrations/
 数据库与上传文件的统一备份策略
 ```
 
-详细迁移计划见 [DATABASE_MIGRATION_PREP.md](./DATABASE_MIGRATION_PREP.md)。
+当前架构与后续实施顺序见 [ARCHITECTURE.md](./ARCHITECTURE.md) 和 [PROJECT_ROADMAP.md](./PROJECT_ROADMAP.md)。
 
 ## 文档
 
 ```text
-BACKEND_DEVELOPMENT_PLAN.md     后端开发计划
-DATA_MODEL.md                   数据模型草案
-DEMO_RUNBOOK.md                 本地 demo 运行说明
-DATABASE_MIGRATION_PREP.md      数据库迁移准备
-PROVIDER_INTEGRATION_RUNBOOK.md Provider 联调、开发测试流程与发布门槛
+ARCHITECTURE.md                  当前架构、模块边界与运行限制
+PROJECT_ROADMAP.md               后期实施路线图与阶段验收标准
+PROVIDER_INTEGRATION_RUNBOOK.md  Provider 联调、开发测试流程与发布门槛
+OPERATIONS_RUNBOOK.md            运维、备份和恢复流程（阶段 3 创建，尚未存在）
+docs/superpowers/plans/          可交接的分任务实施计划
 ```
 
 ## 部署注意事项
@@ -294,10 +293,9 @@ PROVIDER_INTEGRATION_RUNBOOK.md Provider 联调、开发测试流程与发布门
 配置 ALLOWED_ORIGINS
 确认 PORT
 确认 STORAGE_DRIVER
-替换 db.json 为 SQLite 或正式数据库
-规划真实文件存储
-增加账号与权限
-增加备份与日志
+配置持久化 Session Store
+规划备份、恢复与真实文件存储
+增加限流、安全响应头和监控日志
 ```
 
 当前版本可以部署到单台服务器做内部演示，但不建议作为正式多人生产系统长期使用。

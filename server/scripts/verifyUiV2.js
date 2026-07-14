@@ -1,0 +1,45 @@
+const fs = require("fs");
+const path = require("path");
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const projectRoot = path.join(__dirname, "..", "..");
+const html = fs.readFileSync(path.join(projectRoot, "ui-redesign-liquid-glass", "index.html"), "utf8");
+const css = fs.readFileSync(path.join(projectRoot, "ui-redesign-liquid-glass", "styles.css"), "utf8");
+const rootHtml = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
+const v2Layer = css.slice(css.indexOf("UI V2 HIGH-SPECIFICITY SURFACE LAYER"));
+
+expect(html.includes('data-theme="day"'), "UI V2 should be fixed to the day theme");
+expect(!html.includes("themeSwitch"), "UI V2 should not render a theme switch");
+expect(css.includes("UI V2 HIGH-SPECIFICITY SURFACE LAYER"), "UI V2 should define an explicit high-specificity surface layer");
+expect(/html\[data-theme="day"\]\s+:is\([^}]*\.panel/.test(css), "UI V2 glass surfaces should outrank legacy day selectors");
+expect(/\.main::before/.test(css) && /\.main::after/.test(css), "UI V2 should provide visible background light fields behind glass surfaces");
+expect(css.includes("--glass-edge-highlight"), "UI V2 should define an inner edge highlight token");
+expect(!/108,\s*207,\s*180|112,\s*204,\s*181|#48a993/i.test(v2Layer), "UI V2 active layer should not contain decorative mint hues");
+expect(/\.main::before[\s\S]*?top:\s*-18rem;[\s\S]*?left:\s*-18rem;/.test(v2Layer), "UI V2 hero light field should stay outside the central content area");
+const featuredCardsRule = v2Layer.match(/:is\(\.method-card\.primary-method[\s\S]*?\)\s*\{([\s\S]*?)\}/)?.[1] || "";
+expect(featuredCardsRule && !featuredCardsRule.includes("radial-gradient"), "UI V2 method cards should not stack corner color gradients");
+expect(v2Layer.includes("UI V2 NEUTRAL INNER SURFACES"), "UI V2 should override legacy warm inner surfaces");
+expect(/html\[data-theme="day"\]\s+:is\(\.artboard-canvas,\s*\.single-canvas-area\)/.test(v2Layer), "UI V2 should explicitly neutralize canvas backgrounds");
+expect(/html\[data-theme="day"\]\s+:is\(\.selected-artboard-info[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.52\)/.test(v2Layer), "UI V2 should use neutral glass for inner information surfaces");
+expect(v2Layer.includes("UI V2 CLEAN DECORATIVE DETAILS"), "UI V2 should define a cleanup layer for residual decorative colors");
+expect(/html\[data-theme="day"\]\s+\.method-card::after\s*\{[\s\S]*?display:\s*none;/.test(v2Layer), "UI V2 method cards should not render colored corner ornaments");
+expect(/html\[data-theme="day"\]\s+:is\(\.single-output-empty\s*>\s*span,\s*\.prompt-context\s*>\s*span\)[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.5\)/.test(v2Layer), "UI V2 spark markers should use neutral glass backgrounds");
+expect(/html\[data-theme="day"\]\s+\.reference-visual\s*\{[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.56\);[\s\S]*?background-image:\s*none;/.test(v2Layer), "UI V2 reference upload should use a neutral cold-white surface");
+expect(/html\[data-theme="day"\]\s+\.hero-signal\s*\{[\s\S]*?background:\s*transparent;[\s\S]*?background-image:\s*none;/.test(v2Layer), "UI V2 hero signal should have no circular fill");
+expect(/<article class="assistant-message(?:\s+assistant-status-card)?" hidden>/.test(html), "UI V2 should hide the initial assistant placeholder copy");
+expect(/<div class="selected-artboard-info" hidden>/.test(html), "UI V2 should hide the initial unselected-image placeholder copy");
+expect(/assistantMessage\.hidden\s*=\s*false/.test(fs.readFileSync(path.join(projectRoot, "ui-redesign-liquid-glass", "app.js"), "utf8")), "UI V2 should reveal assistant feedback when workflow state changes");
+expect(v2Layer.includes("UI V2 AUTH DIALOG"), "UI V2 should define an explicit light-theme auth dialog layer");
+expect(/html\[data-theme="day"\]\s+\.auth-dialog\s*\{[\s\S]*?background:\s*rgba\(250,\s*252,\s*255,\s*\.94\)/.test(v2Layer), "UI V2 auth dialog should use an opaque readable glass surface");
+expect(/html\[data-theme="day"\]\s+\.auth-modal\s*\{[\s\S]*?background:\s*rgba\(35,\s*46,\s*65,\s*\.28\)/.test(v2Layer), "UI V2 auth overlay should dim without muddying the dialog");
+expect(/html\[data-theme="day"\]\s+\.auth-dialog input\s*\{[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.9\)/.test(v2Layer), "UI V2 auth inputs should remain bright and legible");
+expect(/html\[data-theme="day"\]\s+\.stats-grid article:first-child\s*\{[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.58\);[\s\S]*?background-image:\s*none;/.test(v2Layer), "UI V2 first workspace statistic should not retain a warm paper fill");
+expect(/html\[data-theme="day"\]\s+\.user-card\s*\{[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.56\);/.test(v2Layer), "UI V2 user card should use a neutral glass surface");
+expect(rootHtml === html, "The project root should serve the promoted liquid-glass UI");
+expect(fs.existsSync(path.join(projectRoot, "ui-original-legacy", "index.html")), "The previous root UI should be archived separately");
+expect(fs.readFileSync(path.join(projectRoot, "ui-original-legacy", "index.html"), "utf8").includes("themeSwitch"), "The archived legacy UI should retain its original theme controls");
+
+console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));

@@ -19,6 +19,9 @@ async function createRevisionBatch(input = {}) {
   const now = new Date().toISOString();
   const batchId = createId("revision_batch");
   const targetScopes = uniqueStrings(input.targetScopes);
+  const taskReferenceAssetIds = db.assets
+    .filter((asset) => asset.taskId === versions[0].taskId && asset.type !== "generated_output")
+    .map((asset) => asset.id);
   const jobs = [];
   const requests = [];
   const items = [];
@@ -26,7 +29,9 @@ async function createRevisionBatch(input = {}) {
     const created = await generationService.createGenerationJob(original.taskId, {
       parentVersionId: original.id,
       canvasSlotId: original.slotId,
-      inputAssetIds: original.assetId ? [original.assetId] : [],
+      inputAssetIds: taskReferenceAssetIds.length
+        ? taskReferenceAssetIds
+        : [original.assetId].filter(Boolean),
       imageType: original.imageType || "main",
       requestedCount: 1,
       prompt: { userPrompt: instruction, assistScopes: targetScopes },

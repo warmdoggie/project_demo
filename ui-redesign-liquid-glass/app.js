@@ -47,6 +47,7 @@ let suiteGenerated = false;
 let suiteSaved = false;
 const savedSuiteVersionIds = new Set();
 let currentSuiteGeneration = null;
+let suiteOpenToken = 0;
 let singleGenerated = false;
 let currentSingleGeneration = null;
 let selectedSingleTargets = new Set();
@@ -849,8 +850,28 @@ async function loadBackendGeneration(jobId) {
   return apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" });
 }
 
+function selectedSuiteCandidateCount() {
+  const value = Number(document.querySelector("#suiteCandidateCount")?.value || 6);
+  return Number.isInteger(value) && value >= 1 && value <= 6 ? value : 6;
+}
+
+function updateSuiteCandidateCopy() {
+  const count = selectedSuiteCandidateCount();
+  const hint = document.querySelector("#suiteCandidateHint");
+  const button = document.querySelector("#generateSuite");
+  if (hint) hint.textContent = `在下方描述想要的套图，AI 将一次生成 ${count} 张候选图片。`;
+  if (button && !button.disabled) button.innerHTML = `生成 ${count} 张套图 <b>✦</b>`;
+}
+
+function setSuiteArtboardCount(count) {
+  document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {
+    artboard.hidden = index >= count;
+  });
+}
+
 function renderSuiteJob(detail) {
   const job = detail.job;
+  setSuiteArtboardCount(Number(job.requestedCount || job.slots?.length || 0));
   const versionsBySlot = GenerationLifecycle.latestVersionsBySlot(detail.versions || []);
   const assetsById = new Map((detail.assets || []).map((asset) => [asset.id, asset]));
   document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {
@@ -906,6 +927,13 @@ function backendAssetUrl(url) {
   return `${API_BASE_URL}${url.startsWith("/") ? url : `/${url}`}`;
 }
 
+let imageLightboxScale = 1;
+
+function applyImageLightboxScale() {
+  const image = document.querySelector("#imageLightboxImage");
+  if (image) image.style.transform = `scale(${imageLightboxScale})`;
+}
+
 function showImageLightbox(url, caption = "") {
   const modal = document.querySelector("#imageLightbox");
   const image = document.querySelector("#imageLightboxImage");
@@ -913,6 +941,8 @@ function showImageLightbox(url, caption = "") {
   if (!modal || !image) return;
 
   image.src = url;
+  imageLightboxScale = 1;
+  applyImageLightboxScale();
   captionEl.textContent = caption;
   modal.hidden = false;
 }
@@ -928,6 +958,11 @@ document.querySelector("#imageLightboxClose")?.addEventListener("click", hideIma
 document.querySelector("#imageLightbox")?.addEventListener("click", (event) => {
   if (event.target.id === "imageLightbox") hideImageLightbox();
 });
+document.querySelector("#imageLightboxImage")?.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  imageLightboxScale = Math.min(3, Math.max(1, imageLightboxScale + (event.deltaY < 0 ? .2 : -.2)));
+  applyImageLightboxScale();
+}, { passive: false });
 
 function imageUrlFromAsset(asset) {
   return backendAssetUrl(asset?.thumbnailUrl || asset?.url || "");
@@ -1106,7 +1141,7 @@ function legacyRecordToWorkflow(record) {
       size: "1:1",
       quality: "draft"
     },
-    requestedCount: workflowType === "suite" ? 6 : 1,
+    requestedCount: workflowType === "suite" ? selectedSuiteCandidateCount() : 1,
     completedAt: createdAt,
     createdAt
   };
@@ -1337,24 +1372,37 @@ function renderTaskRows(tasks) {
             <small>${escapeHtml(task.platform || "未指定平台")} · ${escapeHtml(imageTypes)} · ${escapeHtml(date)}</small>
           </div>
           <h3>${escapeHtml(task.productName || task.title || "未命名任务")}</h3>
-          <p>${escapeHtml(workflowLabel(task.workflowType))} · ${escapeHtml(task.brief?.promptText || task.title || "未记录 Prompt")}</p>
+          <p class="task-description">${escapeHtml(workflowLabel(task.workflowType))} · ${escapeHtml(task.brief?.promptText || task.title || "未记录 Prompt")}</p>
+          <button class="task-description-toggle" type="button" data-task-description-toggle aria-expanded="false" hidden>展开全文</button>
         </div>
         <div class="progress-block"><span><b>任务进度</b><em>${progress}%</em></span><i><b style="width:${progress}%"></b></i></div>
         <button class="row-action" data-task-id="${escapeHtml(task.id)}">打开任务</button>
       </article>
     `;
   }).join("");
+  requestAnimationFrame(() => {
+    list.querySelectorAll("[data-task-description-toggle]").forEach((button) => {
+      const description = button.parentElement?.querySelector(".task-description");
+      if (!description) return;
+      button.hidden = description.scrollHeight <= description.clientHeight + 1;
+    });
+  });
 }
 
 async function openTask(taskId) {
+  const openToken = ++suiteOpenToken;
   const detail = await apiRequest(`/api/tasks/${taskId}`, { method: "GET" });
   const { task, jobs = [], versions = [], assets = [] } = detail;
   const latestJob = task.workflowType === "suite"
     ? jobs.find((job) => !job.parentVersionId && Number(job.requestedCount) > 1) || jobs[0]
     : jobs[0];
   if (task.workflowType === "suite") {
+    resetSuiteSelection();
     document.querySelector("#suiteProduct").value = task.productName || task.title || "";
     document.querySelector("#suitePlatform").value = task.platform || "Amazon";
+    document.querySelector("#suiteCandidateCount").value = String(Math.min(6, Math.max(1, Number(latestJob?.requestedCount) || 6)));
+    updateSuiteCandidateCopy();
+    setSuiteArtboardCount(Number(latestJob?.requestedCount || 6));
     document.querySelector("#suitePrompt").value = latestJob?.prompt?.userPrompt || task.brief?.promptText || "";
     showView("suite");
     document.querySelector("#canvasEmpty").hidden = true;
@@ -1369,6 +1417,7 @@ async function openTask(taskId) {
         fetchJob: loadBackendGeneration,
         intervalMs: 700,
         onUpdate: (jobDetail) => {
+          if (openToken !== suiteOpenToken) return;
           currentSuiteGeneration = { task, ...jobDetail };
           suiteGenerated = jobDetail.versions.length > 0;
           renderSuiteJob(jobDetail);
@@ -1393,6 +1442,14 @@ async function openTask(taskId) {
 }
 
 document.querySelector("#taskList")?.addEventListener("click", (event) => {
+  const descriptionToggle = event.target.closest("[data-task-description-toggle]");
+  if (descriptionToggle) {
+    const row = descriptionToggle.closest(".task-row");
+    const isExpanded = row?.classList.toggle("is-expanded");
+    descriptionToggle.setAttribute("aria-expanded", String(Boolean(isExpanded)));
+    descriptionToggle.textContent = isExpanded ? "收起" : "展开全文";
+    return;
+  }
   const button = event.target.closest("[data-task-id]");
   if (button) openTask(button.dataset.taskId).catch((error) => {
     const message = document.querySelector("#workspaceMessage");
@@ -1519,7 +1576,7 @@ function addHistoryRecords(entries) {
         size: workflowType === "suite" ? document.querySelector("#suiteRatio")?.value || "1:1" : "1:1",
         quality: "draft"
       },
-      requestedCount: workflowType === "suite" ? 6 : 1,
+      requestedCount: workflowType === "suite" ? selectedSuiteCandidateCount() : 1,
       completedAt: createdAt,
       createdAt
     };
@@ -1731,6 +1788,7 @@ function resetSuiteSelection() {
 async function generateSuite() {
   const prompt = document.querySelector("#suitePrompt").value.trim();
   const generateButton = document.querySelector("#generateSuite");
+  const candidateCount = selectedSuiteCandidateCount();
   if (!prompt) {
     setSuiteFeedback("\u8bf7\u5148\u8f93\u5165\u5957\u56fe\u521b\u610f\u63cf\u8ff0\uff0c\u518d\u5f00\u59cb\u751f\u6210\u3002");
     document.querySelector("#suitePrompt").focus();
@@ -1741,9 +1799,10 @@ async function generateSuite() {
   generateButton.innerHTML = "\u6b63\u5728\u751f\u6210 <b>...</b>";
   document.querySelector("#canvasEmpty").hidden = true;
   document.querySelector("#suiteArtboards").hidden = false;
+  setSuiteArtboardCount(candidateCount);
   document.querySelector("#canvasLoading").hidden = true;
   document.querySelector("#canvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u751f\u6210\u4efb\u52a1";
-  document.querySelector("#assistantTitle").textContent = "\u6b63\u5728\u751f\u6210 6 \u5f20\u5019\u9009\u56fe";
+  document.querySelector("#assistantTitle").textContent = `正在生成 ${candidateCount} 张候选图`;
   document.querySelector("#assistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
   assistantMessage.hidden = false;
   document.querySelector("#generationSummary").hidden = true;
@@ -1765,7 +1824,7 @@ async function generateSuite() {
     const assets = await createBackendAssets(task.id, workflowAssets("suite"));
     const generation = await createBackendGeneration(task, assets, {
       prompt,
-      requestedCount: 6,
+      requestedCount: candidateCount,
       imageType: "main",
       size: document.querySelector("#suiteRatio")?.value || "1:1"
     });
@@ -1791,18 +1850,20 @@ async function generateSuite() {
     document.querySelector("#generationSummary").hidden = false;
     document.querySelector("#assistantActions").hidden = false;
     generateButton.disabled = false;
-    generateButton.innerHTML = "\u91cd\u65b0\u751f\u6210 6 \u5f20 <b>OK</b>";
+    generateButton.innerHTML = `重新生成 ${candidateCount} 张 <b>OK</b>`;
     setSuiteFeedback("\u751f\u6210\u6210\u529f\uff1a\u70b9\u51fb\u56fe\u7247\u53ef\u653e\u5927\u9884\u89c8\uff0c\u9009\u4e2d\u540e\u53ef\u9010\u5f20\u4fdd\u5b58\u3002");
   } catch (error) {
     document.querySelector("#canvasLoading").hidden = true;
     document.querySelector("#canvasEmpty").hidden = false;
     generateButton.disabled = false;
-    generateButton.innerHTML = "\u751f\u6210 6 \u5f20\u5957\u56fe <b>AI</b>";
+    generateButton.innerHTML = `生成 ${candidateCount} 张套图 <b>✦</b>`;
     setSuiteFeedback(`\u751f\u6210\u5931\u8d25\uff1a${error.message}`);
   }
 }
 
 document.querySelector("#generateSuite").addEventListener("click", generateSuite);
+document.querySelector("#suiteCandidateCount")?.addEventListener("change", updateSuiteCandidateCopy);
+updateSuiteCandidateCopy();
 
 document.querySelector("#suitePrompt").addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -1812,15 +1873,31 @@ document.querySelector("#suitePrompt").addEventListener("keydown", (event) => {
 });
 
 document.querySelectorAll(".suite-artboard").forEach((artboard) => {
+  const selector = document.createElement("button");
+  selector.type = "button";
+  selector.className = "slot-select";
+  selector.setAttribute("aria-label", "选择此图片用于修改");
+  selector.setAttribute("aria-pressed", "false");
+  selector.textContent = "✓";
+  artboard.append(selector);
+
   artboard.addEventListener("click", (event) => {
     if (!suiteGenerated) return;
+    if (!event.target.closest(".slot-select")) {
+      const url = artboard.dataset.imageUrl;
+      if (url) showImageLightbox(url, suiteArtboardTitle(artboard));
+      return;
+    }
+    event.preventDefault();
     if (selectedSuiteImages.has(artboard)) {
       selectedSuiteImages.delete(artboard);
       artboard.classList.remove("selected");
+      selector.setAttribute("aria-pressed", "false");
     } else {
       selectedSuiteImages.add(artboard);
       artboard.classList.add("selected");
       selectedSuiteImage = artboard;
+      selector.setAttribute("aria-pressed", "true");
     }
     if (!selectedSuiteImages.size) selectedSuiteImage = null;
 
@@ -1837,10 +1914,6 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     document.querySelector("#suiteFeedback").classList.remove("show");
     updateSuiteSaveButton();
 
-    if (event.target?.classList?.contains("generated-preview-image")) {
-      const url = artboard.dataset.imageUrl;
-      if (url) showImageLightbox(url, suiteArtboardTitle(artboard));
-    }
   });
 
   artboard.addEventListener("dblclick", (event) => {

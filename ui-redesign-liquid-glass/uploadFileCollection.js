@@ -34,5 +34,9 @@
     return files.filter((file) => fileIdentity(file) !== identity);
   }
 
-  return { fileIdentity, mergeImageFiles, removeImageFile };
+  function filesPendingLibrarySave(files = [], savedIdentities = new Set()) {
+    return files.filter((file) => !savedIdentities.has(fileIdentity(file)));
+  }
+
+  return { fileIdentity, filesPendingLibrarySave, mergeImageFiles, removeImageFile };
 });

@@ -27,8 +27,11 @@ async function main() {
   const generationRunner = require("../services/generationRunner");
   const revisionBatchService = require("../services/revisionBatchService");
   const versionService = require("../services/versionService");
+  const assetService = require("../services/assetService");
 
   const task = await taskService.createTask({ title: "Revision suite", workflowType: "suite", imageTypes: ["main"] });
+  const productAsset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "product.png", mimeType: "image/png", size: 1, url: "/uploads/product.png" });
+  const referenceAsset = await assetService.createAsset(task.id, { type: "reference_layout", fileName: "reference.png", mimeType: "image/png", size: 1, url: "/uploads/reference.png" });
   const originalJob = await generationService.createGenerationJob(task.id, {
     requestedCount: 3,
     imageType: "main",
@@ -38,6 +41,7 @@ async function main() {
   generationRunner.enqueueGenerationJob(originalJob.job.id);
   const [originalDetail] = await waitForJobs(generationService, [originalJob.job.id]);
   const originalIds = originalDetail.versions.map((version) => version.id);
+  const originalAssetIds = originalDetail.versions.map((version) => version.assetId);
 
   const batch = await revisionBatchService.createRevisionBatch({
     versionIds: originalIds,
@@ -47,6 +51,9 @@ async function main() {
   expect(batch.jobs.length === 3, "Three selected images should create three independent jobs");
   expect(new Set(batch.items.map((item) => item.originalVersionId)).size === 3, "Every item should retain its own original version");
   expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
+  expect(batch.jobs.every((job) => job.inputAssetIds.includes(productAsset.id) && job.inputAssetIds.includes(referenceAsset.id)), "Every revision must retain the task product and reference assets");
+  expect(batch.jobs.every((job) => originalAssetIds.every((assetId) => !job.inputAssetIds.includes(assetId))), "Product-fidelity revisions must not pass the previously generated image when original references exist");
+  expect(batch.jobs.every((job) => job.inputAssetIds.length === 2), "Every product-fidelity revision must use only the two task source references");
   batch.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));
   const completed = await waitForJobs(generationService, batch.jobs.map((job) => job.id));
   const newVersions = completed.flatMap((detail) => detail.versions);

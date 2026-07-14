@@ -25,7 +25,7 @@ chcp 65001
 Prefer reading files through Node when checking exact content:
 
 ```powershell
-node -e "console.log(require('fs').readFileSync('BACKEND_DEVELOPMENT_PLAN.md','utf8').slice(0,200))"
+node -e "console.log(require('fs').readFileSync('PROJECT_ROADMAP.md','utf8').slice(0,200))"
 ```
 
 ## What the checker catches

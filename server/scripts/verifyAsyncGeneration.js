@@ -32,6 +32,19 @@ async function main() {
     workflowType: "suite",
     imageTypes: ["main"]
   });
+  let rejectedTooManyCandidates = false;
+  try {
+    await generationService.createGenerationJob(task.id, {
+      requestedCount: 7,
+      imageType: "main",
+      prompt: { userPrompt: "Reject more than six candidates" },
+      modelConfig: { provider: "mock" }
+    });
+  } catch (error) {
+    rejectedTooManyCandidates = error.code === "VALIDATION_ERROR";
+  }
+  expect(rejectedTooManyCandidates, "Suite generation should reject requests above six candidates");
+
   const started = Date.now();
   const created = await generationService.createGenerationJob(task.id, {
     requestedCount: 6,

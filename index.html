@@ -265,6 +265,17 @@
                     <option>16 : 9</option>
                   </select>
                 </label>
+                <label class="suite-field">
+                  <span>生图数量</span>
+                  <select id="suiteCandidateCount">
+                    <option value="1">1 张</option>
+                    <option value="2">2 张</option>
+                    <option value="3">3 张</option>
+                    <option value="4">4 张</option>
+                    <option value="5">5 张</option>
+                    <option value="6" selected>6 张</option>
+                  </select>
+                </label>
               </div>
 
               <fieldset class="suite-field">
@@ -314,7 +325,7 @@
               <div class="canvas-empty" id="canvasEmpty">
                 <span class="empty-orbit"><i></i></span>
                 <strong>画布等待你的创意</strong>
-                <p>在下方描述想要的套图，AI 将一次生成 6 张候选图片。</p>
+                <p id="suiteCandidateHint">在下方描述想要的套图，AI 将一次生成 6 张候选图片。</p>
                 <small>产品图与参考资料可在左侧上传</small>
               </div>
 
@@ -325,42 +336,42 @@
               </div>
 
               <div class="suite-artboards" id="suiteArtboards" hidden>
-                <button type="button" class="suite-artboard generation-slot artboard-a" data-image-index="1" data-slot-status="idle" data-slot-label="等待生成">
+                <button type="button" class="suite-artboard generation-slot slot-preview artboard-a" data-image-index="1" data-slot-status="idle" data-slot-label="等待生成">
                   <span class="artboard-order">01 · 主图</span>
                   <span class="artboard-version">V1</span>
                   <span class="mock-product"><i></i><b>FRAME</b></span>
                   <span class="mock-copy">VELVET<br><b>ALL DAY</b></span>
                   <span class="selection-mark">✓</span>
                 </button>
-                <button type="button" class="suite-artboard generation-slot artboard-b" data-image-index="2" data-slot-status="idle" data-slot-label="等待生成">
+                <button type="button" class="suite-artboard generation-slot slot-preview artboard-b" data-image-index="2" data-slot-status="idle" data-slot-label="等待生成">
                   <span class="artboard-order">02 · 卖点图</span>
                   <span class="artboard-version">V1</span>
                   <span class="mock-product"><i></i><b>FRAME</b></span>
                   <span class="mock-copy">SOFT<br><b>MATTE</b></span>
                   <span class="selection-mark">✓</span>
                 </button>
-                <button type="button" class="suite-artboard generation-slot artboard-c" data-image-index="3" data-slot-status="idle" data-slot-label="等待生成">
+                <button type="button" class="suite-artboard generation-slot slot-preview artboard-c" data-image-index="3" data-slot-status="idle" data-slot-label="等待生成">
                   <span class="artboard-order">03 · 场景图</span>
                   <span class="artboard-version">V1</span>
                   <span class="mock-product"><i></i><b>FRAME</b></span>
                   <span class="mock-copy">DAY TO<br><b>NIGHT</b></span>
                   <span class="selection-mark">✓</span>
                 </button>
-                <button type="button" class="suite-artboard generation-slot artboard-d" data-image-index="4" data-slot-status="idle" data-slot-label="等待生成">
+                <button type="button" class="suite-artboard generation-slot slot-preview artboard-d" data-image-index="4" data-slot-status="idle" data-slot-label="等待生成">
                   <span class="artboard-order">04 · 卖点图</span>
                   <span class="artboard-version">V1</span>
                   <span class="mock-product"><i></i><b>FRAME</b></span>
                   <span class="mock-copy">12H<br><b>COLOR</b></span>
                   <span class="selection-mark">✓</span>
                 </button>
-                <button type="button" class="suite-artboard generation-slot artboard-e" data-image-index="5" data-slot-status="idle" data-slot-label="等待生成">
+                <button type="button" class="suite-artboard generation-slot slot-preview artboard-e" data-image-index="5" data-slot-status="idle" data-slot-label="等待生成">
                   <span class="artboard-order">05 · 质地图</span>
                   <span class="artboard-version">V1</span>
                   <span class="mock-product"><i></i><b>FRAME</b></span>
                   <span class="mock-copy">LIGHT<br><b>TOUCH</b></span>
                   <span class="selection-mark">✓</span>
                 </button>
-                <button type="button" class="suite-artboard generation-slot artboard-f" data-image-index="6" data-slot-status="idle" data-slot-label="等待生成">
+                <button type="button" class="suite-artboard generation-slot slot-preview artboard-f" data-image-index="6" data-slot-status="idle" data-slot-label="等待生成">
                   <span class="artboard-order">06 · 收尾图</span>
                   <span class="artboard-version">V1</span>
                   <span class="mock-product"><i></i><b>FRAME</b></span>
@@ -390,7 +401,7 @@
             </div>
 
             <div class="assistant-thread">
-              <article class="assistant-message" hidden>
+              <article class="assistant-message assistant-status-card" hidden>
                 <span>AI</span>
                 <div>
                   <strong id="assistantTitle">资料准备好后开始生成</strong>

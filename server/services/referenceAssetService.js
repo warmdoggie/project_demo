@@ -1,0 +1,114 @@
+const fs = require("fs/promises");
+const path = require("path");
+const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { appendAuditLog } = require("./auditService");
+const { createId } = require("../utils/ids");
+const { createHttpError } = require("../utils/errors");
+const { uploadsDir } = require("../config/storagePaths");
+
+function normalizeString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeSize(value) {
+  const size = Number(value);
+  return Number.isFinite(size) && size >= 0 ? size : 0;
+}
+
+function normalizeReferenceAssetInput(input) {
+  const fileName = normalizeString(input?.fileName);
+  const url = normalizeString(input?.url);
+
+  if (!fileName) throw createHttpError(400, "VALIDATION_ERROR", "fileName is required");
+  if (!url) throw createHttpError(400, "VALIDATION_ERROR", "url is required");
+
+  return {
+    fileName,
+    url,
+    thumbnailUrl: normalizeString(input?.thumbnailUrl) || url,
+    mimeType: normalizeString(input?.mimeType) || "application/octet-stream",
+    size: normalizeSize(input?.size),
+    storageType: normalizeString(input?.storageType) || "local",
+    createdBy: normalizeString(input?.createdBy)
+  };
+}
+
+async function createReferenceAsset(input) {
+  const normalized = normalizeReferenceAssetInput(input);
+  const now = new Date().toISOString();
+  const asset = {
+    id: createId("reference"),
+    ...normalized,
+    createdAt: now
+  };
+
+  await updateDatabase((db) => appendAuditLog({
+    ...db,
+    referenceAssets: [asset, ...(db.referenceAssets || [])]
+  }, {
+    actorId: asset.createdBy,
+    action: "reference_asset.created",
+    entityType: "referenceAsset",
+    entityId: asset.id,
+    metadata: { storageType: asset.storageType, mimeType: asset.mimeType },
+    createdAt: now
+  }));
+
+  return asset;
+}
+
+async function listReferenceAssets(filters = {}) {
+  const db = await readDatabase();
+  const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 200);
+
+  return (db.referenceAssets || [])
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .slice(0, limit);
+}
+
+function localUploadPath(url) {
+  if (!String(url || "").startsWith("/uploads/")) return null;
+  return path.join(uploadsDir, path.basename(url));
+}
+
+async function deleteReferenceAsset(id, actorId) {
+  const normalizedId = normalizeString(id);
+  let deleted;
+  let isStillReferenced = false;
+
+  await updateDatabase((db) => {
+    deleted = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
+    if (!deleted) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
+
+    const remainingReferences = (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
+    isStillReferenced = [...remainingReferences, ...(db.assets || [])]
+      .some((asset) => asset.url === deleted.url);
+
+    return appendAuditLog({
+      ...db,
+      referenceAssets: remainingReferences
+    }, {
+      actorId: normalizeString(actorId),
+      action: "reference_asset.deleted",
+      entityType: "referenceAsset",
+      entityId: deleted.id,
+      metadata: { retainedFile: isStillReferenced },
+      createdAt: new Date().toISOString()
+    });
+  });
+
+  const filePath = localUploadPath(deleted.url);
+  if (filePath && !isStillReferenced) {
+    await fs.unlink(filePath).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
+
+  return { ...deleted, retainedFile: isStillReferenced };
+}
+
+module.exports = {
+  createReferenceAsset,
+  deleteReferenceAsset,
+  listReferenceAssets
+};

@@ -1,0 +1,94 @@
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+async function expectRejects(fn, expectedCode) {
+  try {
+    await fn();
+  } catch (error) {
+    if (error.code === expectedCode) return;
+    throw error;
+  }
+  throw new Error(`Expected error code ${expectedCode}`);
+}
+
+async function main() {
+  process.env.STORAGE_DRIVER = "sqlite";
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-reference-library-"));
+
+  const { ensureDatabase, readDatabase } = require("../repositories/storageRepository");
+  const referenceAssetService = require("../services/referenceAssetService");
+  const taskService = require("../services/taskService");
+  const assetService = require("../services/assetService");
+  const { uploadsDir } = require("../config/storagePaths");
+
+  await ensureDatabase();
+  await fs.mkdir(uploadsDir, { recursive: true });
+
+  const firstFile = "reference-a.png";
+  const firstPath = path.join(uploadsDir, firstFile);
+  await fs.writeFile(firstPath, "reference-a");
+  const first = await referenceAssetService.createReferenceAsset({
+    fileName: "reference-a.png",
+    mimeType: "image/png",
+    size: 11,
+    url: `/uploads/${firstFile}`,
+    thumbnailUrl: `/uploads/${firstFile}`,
+    createdBy: "user-a"
+  });
+
+  const second = await referenceAssetService.createReferenceAsset({
+    fileName: "reference-b.png",
+    mimeType: "image/png",
+    size: 12,
+    url: "https://example.test/reference-b.png",
+    thumbnailUrl: "https://example.test/reference-b.png",
+    createdBy: "user-b"
+  });
+
+  const listed = await referenceAssetService.listReferenceAssets();
+  if (listed.length !== 2 || listed[0].id !== second.id) {
+    throw new Error("Expected reference assets to be listed newest first");
+  }
+
+  await referenceAssetService.deleteReferenceAsset(second.id, "user-a");
+  if ((await referenceAssetService.listReferenceAssets()).length !== 1) {
+    throw new Error("Expected deleted library record to disappear");
+  }
+
+  const task = await taskService.createTask({
+    title: "Reference reuse task",
+    productName: "Demo product",
+    workflowType: "single",
+    createdBy: "user-a"
+  });
+  await assetService.createAsset(task.id, {
+    type: "reference_layout",
+    fileName: first.fileName,
+    mimeType: first.mimeType,
+    size: first.size,
+    url: first.url,
+    thumbnailUrl: first.thumbnailUrl,
+    storageType: first.storageType,
+    createdBy: "user-a"
+  });
+
+  await referenceAssetService.deleteReferenceAsset(first.id, "user-a");
+  await fs.access(firstPath);
+  const db = await readDatabase();
+  if (db.referenceAssets.length !== 0 || !db.assets.some((asset) => asset.url === first.url)) {
+    throw new Error("Expected reuse deletion to keep the task asset and remove only the library record");
+  }
+
+  await expectRejects(
+    () => referenceAssetService.deleteReferenceAsset("missing-reference", "user-a"),
+    "NOT_FOUND"
+  );
+
+  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 5 }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
