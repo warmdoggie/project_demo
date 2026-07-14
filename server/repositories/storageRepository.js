@@ -6,6 +6,8 @@ const DRIVER_MODULES = {
   sqlite: sqliteRepository
 };
 
+let mutationTail = Promise.resolve();
+
 function normalizeDriver(value) {
   return String(value || "sqlite").trim().toLowerCase();
 }
@@ -41,7 +43,9 @@ async function writeDatabase(data) {
 }
 
 async function updateDatabase(updater) {
-  return getRepository().updateDatabase(updater);
+  const mutation = mutationTail.then(() => getRepository().updateDatabase(updater));
+  mutationTail = mutation.catch(() => undefined);
+  return mutation;
 }
 
 module.exports = {
