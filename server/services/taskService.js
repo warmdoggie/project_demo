@@ -97,7 +97,13 @@ async function listTasks(filters = {}) {
     .filter((task) => !status || task.status === status)
     .filter((task) => !workflowType || task.workflowType === workflowType)
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    .slice(0, limit);
+    .slice(0, limit)
+    .map((task) => ({
+      ...task,
+      latestJob: db.generationJobs
+        .filter((job) => job.taskId === task.id)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]
+    }));
 }
 
 async function getTaskDetail(id) {

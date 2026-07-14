@@ -152,6 +152,9 @@ async function main() {
     const reopened = await request(baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
     expect(reopened.response.ok, "A generated task should be reopenable by ID");
     expect(reopened.payload.data.jobs[0].slots.length === 6, "Reopened task should retain generation slots");
+    const workspaceTasks = await request(baseUrl, "/api/tasks?limit=20", { headers: { Cookie: cookie } });
+    const workspaceTask = workspaceTasks.payload.data.tasks.find((item) => item.id === taskId);
+    expect(workspaceTask.latestJob?.progress === 100, "Workspace task should expose its latest real job progress");
 
     const revisionBatch = await request(baseUrl, "/api/revision-batches", {
       method: "POST",

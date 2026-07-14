@@ -22,5 +22,15 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 expect(!html.includes("<span>72%</span>"), "The hard-coded 72 percent must be removed");
 expect(!/generated:\s*85/.test(app), "Generated tasks must not be fixed at 85 percent");
+expect((html.match(/class="suite-artboard generation-slot/g) || []).length === 6, "Suite canvas should contain six pending generation slots");
+expect(html.includes("data-slot-status=\"idle\""), "Generation slots should expose a truthful status state");
+expect(html.includes("标记采用") || html.includes("\u6807\u8bb0\u91c7\u7528"), "Save semantics should be renamed to adopted version");
+expect(app.includes("data-task-id"), "Workspace actions should carry a task ID");
+expect(app.includes("async function openTask(taskId)"), "Workspace should open a specific persisted task");
+expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
+expect(app.includes("/api/revision-batches"), "AI repair should use persisted revision batches");
+expect(app.includes("/selection"), "Adopted versions should be persisted through the API");
+expect(app.includes("selectedSuiteImages"), "Suite repair should support selecting multiple images");
+expect(app.includes("currentSingleGeneration = { task, job: latestJob, versions, assets }"), "Reopened single tasks should restore their editable persisted version");
 
-console.log(JSON.stringify({ ok: true, cases: 6 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));

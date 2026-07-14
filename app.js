@@ -42,11 +42,13 @@ let currentResult = null;
 let currentData = null;
 let currentPromptTab = "model";
 let selectedSuiteImage = null;
+const selectedSuiteImages = new Set();
 let suiteGenerated = false;
 let suiteSaved = false;
 const savedSuiteVersionIds = new Set();
 let currentSuiteGeneration = null;
 let singleGenerated = false;
+let currentSingleGeneration = null;
 let selectedSingleTargets = new Set();
 const suiteRevisionDrafts = new Map();
 let currentHistoryFilter = "all";
@@ -836,10 +838,45 @@ async function createBackendGeneration(task, assets, input) {
         quality: "draft"
       },
       requestedCount: input.requestedCount || 1,
-      imageType: input.imageType || "main"
+      imageType: input.imageType || "main",
+      idempotencyKey: input.idempotencyKey || crypto.randomUUID()
     }
   });
   return data;
+}
+
+async function loadBackendGeneration(jobId) {
+  return apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" });
+}
+
+function renderSuiteJob(detail) {
+  const job = detail.job;
+  const versionsBySlot = new Map((detail.versions || []).map((version) => [version.slotId, version]));
+  const assetsById = new Map((detail.assets || []).map((asset) => [asset.id, asset]));
+  document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {
+    const slot = job.slots[index];
+    if (!slot) return;
+    artboard.dataset.slotId = slot.id;
+    artboard.dataset.slotStatus = slot.status;
+    const labels = { queued: "等待生成", running: "生成中", saving: "保存中", failed: "生成失败", succeeded: "已完成" };
+    artboard.dataset.slotLabel = labels[slot.status] || "等待生成";
+    const version = versionsBySlot.get(slot.id) || (detail.versions || []).find((item) => item.candidateIndex === slot.index);
+    const asset = version ? assetsById.get(version.assetId) : null;
+    if (!asset || !version) return;
+    clearGeneratedPreview(artboard);
+    const url = imageUrlFromAsset(asset);
+    artboard.dataset.versionId = version.id;
+    artboard.dataset.assetId = asset.id;
+    artboard.dataset.imageUrl = url;
+    artboard.querySelector(".artboard-version").textContent = version.parentVersionId ? `新版本 V${version.versionNumber}` : `原版 V${version.versionNumber}`;
+    const image = document.createElement("img");
+    image.className = "generated-preview-image";
+    image.src = url;
+    image.alt = `Generated candidate ${slot.index}`;
+    artboard.prepend(image);
+    artboard.classList.add("has-generated-preview");
+  });
+  document.querySelector("#canvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job);
 }
 
 function normalizeImageType(value) {
@@ -972,6 +1009,9 @@ function resetSuiteGeneratedPreviews() {
   savedSuiteVersionIds.clear();
   document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     clearGeneratedPreview(artboard);
+    artboard.dataset.slotStatus = "idle";
+    artboard.dataset.slotLabel = "等待生成";
+    delete artboard.dataset.slotId;
     delete artboard.dataset.versionId;
     delete artboard.dataset.assetId;
     delete artboard.dataset.imageUrl;
@@ -1220,7 +1260,10 @@ function taskStatusLabel(status) {
   return labels[status] || status || "未知";
 }
 
-function taskProgress(status) {
+function taskProgress(task) {
+  const job = task.latestJob;
+  if (job) return Number(job.progress || 0);
+  const status = task.status;
   const values = {
     draft: 20,
     asset_uploaded: 45,
@@ -1273,7 +1316,7 @@ function renderTaskRows(tasks) {
   }
 
   list.innerHTML = tasks.map((task, index) => {
-    const progress = taskProgress(task.status);
+    const progress = taskProgress(task);
     const imageTypes = Array.isArray(task.imageTypes) && task.imageTypes.length
       ? task.imageTypes.join(" / ")
       : "未指定图片类型";
@@ -1297,11 +1340,63 @@ function renderTaskRows(tasks) {
           <p>${escapeHtml(workflowLabel(task.workflowType))} · ${escapeHtml(task.brief?.promptText || task.title || "未记录 Prompt")}</p>
         </div>
         <div class="progress-block"><span><b>任务进度</b><em>${progress}%</em></span><i><b style="width:${progress}%"></b></i></div>
-        <button class="row-action" data-view-target="${task.status === "generated" ? "history" : "review"}">查看</button>
+        <button class="row-action" data-task-id="${escapeHtml(task.id)}">打开任务</button>
       </article>
     `;
   }).join("");
 }
+
+async function openTask(taskId) {
+  const detail = await apiRequest(`/api/tasks/${taskId}`, { method: "GET" });
+  const { task, jobs = [], versions = [], assets = [] } = detail;
+  const latestJob = jobs[0];
+  if (task.workflowType === "suite") {
+    document.querySelector("#suiteProduct").value = task.productName || task.title || "";
+    document.querySelector("#suitePlatform").value = task.platform || "Amazon";
+    document.querySelector("#suitePrompt").value = latestJob?.prompt?.userPrompt || task.brief?.promptText || "";
+    showView("suite");
+    document.querySelector("#canvasEmpty").hidden = true;
+    document.querySelector("#canvasLoading").hidden = true;
+    document.querySelector("#suiteArtboards").hidden = false;
+    currentSuiteGeneration = { task, job: latestJob, versions, assets };
+    suiteGenerated = versions.length > 0;
+    renderSuiteJob({ job: latestJob, versions, assets });
+    if (latestJob && !["succeeded", "partial_failed", "failed"].includes(latestJob.status)) {
+      GenerationLifecycle.pollJob({
+        jobId: latestJob.id,
+        fetchJob: loadBackendGeneration,
+        intervalMs: 700,
+        onUpdate: (jobDetail) => {
+          currentSuiteGeneration = { task, ...jobDetail };
+          suiteGenerated = jobDetail.versions.length > 0;
+          renderSuiteJob(jobDetail);
+        }
+      }).catch((error) => setSuiteFeedback(`同步失败：${error.message}`));
+    }
+    return;
+  }
+  document.querySelector("#singleProduct").value = task.productName || task.title || "";
+  document.querySelector("#singlePrompt").value = latestJob?.prompt?.userPrompt || task.brief?.promptText || "";
+  showView("single");
+  currentSingleGeneration = { task, job: latestJob, versions, assets };
+  if (versions.length) {
+    renderSingleGeneratedImage(assets.filter((asset) => versions.some((version) => version.assetId === asset.id)));
+    document.querySelector("#singleOutputEmpty").hidden = true;
+    document.querySelector("#singleGeneratedArt").hidden = false;
+    singleGenerated = true;
+    document.querySelector(".single-creator-shell").classList.add("revision-open");
+    document.querySelector("#singleRevisionPrompt").disabled = false;
+    document.querySelector("#applySingleRevision").disabled = false;
+  }
+}
+
+document.querySelector("#taskList")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-task-id]");
+  if (button) openTask(button.dataset.taskId).catch((error) => {
+    const message = document.querySelector("#workspaceMessage");
+    if (message) message.textContent = `打开任务失败：${error.message}`;
+  });
+});
 
 function setText(selector, value) {
   const el = document.querySelector(selector);
@@ -1615,6 +1710,7 @@ const selectedArtboardInfo = document.querySelector(".selected-artboard-info");
 
 function resetSuiteSelection() {
   selectedSuiteImage = null;
+  selectedSuiteImages.clear();
   suiteRevisionDrafts.clear();
   document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     artboard.classList.remove("selected");
@@ -1642,8 +1738,8 @@ async function generateSuite() {
   generateButton.disabled = true;
   generateButton.innerHTML = "\u6b63\u5728\u751f\u6210 <b>...</b>";
   document.querySelector("#canvasEmpty").hidden = true;
-  document.querySelector("#suiteArtboards").hidden = true;
-  document.querySelector("#canvasLoading").hidden = false;
+  document.querySelector("#suiteArtboards").hidden = false;
+  document.querySelector("#canvasLoading").hidden = true;
   document.querySelector("#canvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u751f\u6210\u4efb\u52a1";
   document.querySelector("#assistantTitle").textContent = "\u6b63\u5728\u751f\u6210 6 \u5f20\u5019\u9009\u56fe";
   document.querySelector("#assistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
@@ -1671,15 +1767,24 @@ async function generateSuite() {
       imageType: "main",
       size: document.querySelector("#suiteRatio")?.value || "1:1"
     });
-    currentSuiteGeneration = generation;
-    renderSuiteGeneratedImages(generation.assets || [], generation.versions || []);
+    currentSuiteGeneration = { task, ...generation };
+    renderSuiteJob({ job: generation.job, assets: [], versions: [] });
+    const completed = await GenerationLifecycle.pollJob({
+      jobId: generation.job.id,
+      fetchJob: loadBackendGeneration,
+      intervalMs: 700,
+      onUpdate: (detail) => {
+        currentSuiteGeneration = { task, ...detail };
+        renderSuiteJob(detail);
+      }
+    });
 
-    suiteGenerated = true;
+    suiteGenerated = completed.job.completedCount > 0;
     suiteSaved = false;
     document.querySelector("#canvasLoading").hidden = true;
     document.querySelector("#suiteArtboards").hidden = false;
-    document.querySelector("#canvasStatus").textContent = "\u540e\u7aef\u5df2\u751f\u6210 6 \u5f20 \u00b7 \u53ef\u9010\u5f20\u9884\u89c8\u548c\u4fdd\u5b58";
-    document.querySelector("#assistantTitle").textContent = "\u5957\u56fe\u5df2\u751f\u6210";
+    document.querySelector("#canvasStatus").textContent = GenerationLifecycle.jobProgressCopy(completed.job);
+    document.querySelector("#assistantTitle").textContent = completed.job.failedCount ? "套图部分生成失败" : "套图已生成";
     document.querySelector("#assistantText").textContent = "\u751f\u6210\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u540e\u7aef\uff0c\u5386\u53f2\u9875\u4f1a\u4ece\u540e\u7aef\u8bfb\u53d6\u3002";
     document.querySelector("#generationSummary").hidden = false;
     document.querySelector("#assistantActions").hidden = false;
@@ -1707,20 +1812,26 @@ document.querySelector("#suitePrompt").addEventListener("keydown", (event) => {
 document.querySelectorAll(".suite-artboard").forEach((artboard) => {
   artboard.addEventListener("click", (event) => {
     if (!suiteGenerated) return;
-    document.querySelectorAll(".suite-artboard").forEach((item) => item.classList.remove("selected"));
-    artboard.classList.add("selected");
-    selectedSuiteImage = artboard;
+    if (selectedSuiteImages.has(artboard)) {
+      selectedSuiteImages.delete(artboard);
+      artboard.classList.remove("selected");
+    } else {
+      selectedSuiteImages.add(artboard);
+      artboard.classList.add("selected");
+      selectedSuiteImage = artboard;
+    }
+    if (!selectedSuiteImages.size) selectedSuiteImage = null;
 
     const index = artboard.dataset.imageIndex;
     const title = artboard.querySelector(".artboard-order").textContent;
     document.querySelector("#selectedPreview").textContent = index.padStart(2, "0");
     document.querySelector("#selectedImageLabel").textContent = `已选择 ${title}`;
     selectedArtboardInfo.hidden = false;
-    document.querySelector("#selectedCount").textContent = "1";
+    document.querySelector("#selectedCount").textContent = String(selectedSuiteImages.size);
     document.querySelector("#revisionPrompt").disabled = false;
     document.querySelector("#applyRevision").disabled = false;
-    document.querySelector("#assistantTitle").textContent = `\u51c6\u5907\u4fee\u6539\u7b2c ${index} \u5f20\u56fe\u7247`;
-    document.querySelector("#assistantText").textContent = "\u8bf7\u5728\u4e0b\u65b9\u8bf4\u660e\u9700\u8981\u8c03\u6574\u7684\u7ec6\u8282\u3002";
+    document.querySelector("#assistantTitle").textContent = GenerationLifecycle.revisionSelectionCopy(selectedSuiteImages.size);
+    document.querySelector("#assistantText").textContent = "输入一次修改要求，系统会为每张选中图片分别生成独立新版本。";
     document.querySelector("#suiteFeedback").classList.remove("show");
     updateSuiteSaveButton();
 
@@ -1739,39 +1850,54 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
   });
 });
 
-document.querySelector("#applyRevision").addEventListener("click", () => {
+document.querySelector("#applyRevision").addEventListener("click", async () => {
   const revision = document.querySelector("#revisionPrompt").value.trim();
   const button = document.querySelector("#applyRevision");
-  if (!selectedSuiteImage || !revision) {
+  const targets = [...selectedSuiteImages].filter((artboard) => artboard.dataset.versionId);
+  if (!targets.length || !revision) {
     setSuiteFeedback("\u8bf7\u5148\u9009\u62e9\u4e00\u5f20\u56fe\u7247\uff0c\u5e76\u8f93\u5165\u5177\u4f53\u4fee\u6539\u8981\u6c42\u3002");
     return;
   }
-
-  const index = selectedSuiteImage.dataset.imageIndex;
   button.disabled = true;
-  button.textContent = "\u6b63\u5728\u4fee\u6539";
-  document.querySelector("#canvasStatus").textContent = `\u6b63\u5728\u4fee\u6539\u7b2c ${index} \u5f20`;
-
-  window.setTimeout(() => {
-    suiteSaved = false;
-    if (selectedSuiteImage.dataset.versionId) {
-      savedSuiteVersionIds.delete(selectedSuiteImage.dataset.versionId);
-      selectedSuiteImage.classList.remove("saved-generated-preview");
-      delete selectedSuiteImage.dataset.saved;
-      selectedSuiteImage.querySelectorAll(".saved-generated-badge").forEach((item) => item.remove());
-    }
-    selectedSuiteImage.classList.add("revised");
-    selectedSuiteImage.dataset.revisionInstruction = revision;
-    suiteRevisionDrafts.set(index, revision);
-    selectedSuiteImage.querySelector(".artboard-version").textContent = "V2";
-    document.querySelector("#assistantTitle").textContent = `\u7b2c ${index} \u5f20\u5df2\u751f\u6210 V2`;
-    document.querySelector("#assistantText").textContent = `\u5df2\u6839\u636e\u201c${revision}\u201d\u5b8c\u6210\u5355\u56fe\u4fee\u6539\u3002\u4f60\u53ef\u4ee5\u7ee7\u7eed\u4fee\u6539\u8fd9\u5f20\uff0c\u6216\u9009\u62e9\u5176\u4ed6\u56fe\u7247\u3002`;
-    document.querySelector("#canvasStatus").textContent = `\u7b2c ${index} \u5f20\u5df2\u66f4\u65b0\u4e3a V2`;
-    setSuiteFeedback(`\u4fee\u6539\u5b8c\u6210\uff1a\u4ec5\u66f4\u65b0\u4e86\u7b2c ${index} \u5f20\uff0c\u5176\u4f59\u56fe\u7247\u4fdd\u6301\u4e0d\u53d8\u3002`);
+  button.textContent = "正在分别生成新版本";
+  targets.forEach((artboard) => { artboard.dataset.slotStatus = "running"; artboard.dataset.slotLabel = "正在生成新版本"; });
+  try {
+    const result = await apiRequest("/api/revision-batches", {
+      method: "POST",
+      body: { versionIds: targets.map((artboard) => artboard.dataset.versionId), instruction: revision, targetScopes: ["local_effect"] }
+    });
+    await Promise.allSettled(result.items.map(async (item) => {
+      const artboard = targets.find((target) => target.dataset.versionId === item.originalVersionId);
+      const detail = await GenerationLifecycle.pollJob({
+        jobId: item.jobId,
+        fetchJob: loadBackendGeneration,
+        intervalMs: 700,
+        onUpdate: ({ job }) => { artboard.dataset.slotStatus = job.status === "running" ? "running" : job.status; artboard.dataset.slotLabel = job.status === "failed" ? "新版本生成失败" : "正在生成新版本"; }
+      });
+      if (detail.job.status !== "succeeded") return;
+      const version = detail.versions[0];
+      const asset = detail.assets.find((entry) => entry.id === version.assetId);
+      clearGeneratedPreview(artboard);
+      const image = document.createElement("img");
+      image.className = "generated-preview-image";
+      image.src = imageUrlFromAsset(asset);
+      artboard.prepend(image);
+      artboard.dataset.versionId = version.id;
+      artboard.dataset.imageUrl = image.src;
+      artboard.dataset.slotStatus = "succeeded";
+      artboard.querySelector(".artboard-version").textContent = `新版本 V${version.versionNumber}`;
+      artboard.classList.add("has-generated-preview", "revised");
+    }));
+    document.querySelector("#assistantTitle").textContent = "独立新版本已生成";
+    document.querySelector("#assistantText").textContent = `已按同一要求分别处理 ${targets.length} 张图片，原版均已保留。`;
+    setSuiteFeedback(`修改完成：${targets.length} 张图片已分别生成独立新版本。`);
+  } catch (error) {
+    setSuiteFeedback(`修改失败：${error.message}`);
+  } finally {
     button.disabled = false;
-    button.textContent = "\u7ee7\u7eed\u4fee\u6539\u9009\u4e2d\u56fe\u7247";
+    button.textContent = "继续修改选中图片";
     updateSuiteSaveButton();
-  }, 720);
+  }
 });
 
 document.querySelector("#approveSuite").addEventListener("click", async () => {
@@ -1795,7 +1921,16 @@ document.querySelector("#approveSuite").addEventListener("click", async () => {
   }
 
   button.disabled = true;
-  button.textContent = "\u4fdd\u5b58\u4e2d";
+  button.textContent = "标记中";
+
+  try {
+    await apiRequest(`/api/versions/${selectedVersionId}/selection`, { method: "PATCH", body: { isSelected: true } });
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "标记采用";
+    setSuiteFeedback(`标记采用失败：${error.message}`);
+    return;
+  }
 
   const prompt = document.querySelector("#suitePrompt").value.trim();
   const product = document.querySelector("#suiteProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
@@ -1887,12 +2022,22 @@ async function generateSingle() {
       imageType,
       size: "1:1"
     });
-    renderSingleGeneratedImage(generation.assets || []);
+    currentSingleGeneration = { task, ...generation };
+    const completed = await GenerationLifecycle.pollJob({
+      jobId: generation.job.id,
+      fetchJob: loadBackendGeneration,
+      intervalMs: 700,
+      onUpdate: (detail) => {
+        currentSingleGeneration = { task, ...detail };
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
+      }
+    });
+    renderSingleGeneratedImage(completed.assets || []);
 
-    singleGenerated = true;
+    singleGenerated = completed.job.status === "succeeded";
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleGeneratedArt").hidden = false;
-    document.querySelector("#singleVersion").textContent = "V1 \u00b7 \u5355\u5f20\u65b9\u6848";
+    document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
     document.querySelector("#singleCanvasStatus").textContent = "V1 \u5df2\u751f\u6210 \u00b7 \u5df2\u4fdd\u5b58\u5230\u540e\u7aef";
     document.querySelector("#singleAssistantTitle").textContent = "\u5355\u5f20\u65b9\u6848\u5df2\u751f\u6210\uff0c\u54ea\u91cc\u4e0d\u5408\u9002\uff1f";
     document.querySelector("#singleAssistantText").textContent = "\u751f\u6210\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u540e\u7aef\uff0c\u5386\u53f2\u9875\u4f1a\u4ece\u540e\u7aef\u8bfb\u53d6\u3002";
@@ -1945,7 +2090,7 @@ document.querySelector("#focusSingleRevision").addEventListener("click", () => {
   document.querySelector("#singleRevisionPrompt").focus();
 });
 
-document.querySelector("#applySingleRevision").addEventListener("click", () => {
+document.querySelector("#applySingleRevision").addEventListener("click", async () => {
   const revision = document.querySelector("#singleRevisionPrompt").value.trim();
   const button = document.querySelector("#applySingleRevision");
   if (!singleGenerated) return;
@@ -1960,6 +2105,38 @@ document.querySelector("#applySingleRevision").addEventListener("click", () => {
   }
 
   const revisionTargets = [...selectedSingleTargets];
+  const originalVersion = currentSingleGeneration?.versions?.[0];
+  if (!originalVersion) {
+    setSingleFeedback("当前图片缺少可编辑版本，请重新打开任务后再试。");
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "正在生成新版本";
+  try {
+    const batch = await apiRequest("/api/revision-batches", {
+      method: "POST",
+      body: { versionIds: [originalVersion.id], instruction: revision, targetScopes: revisionTargetScopes(revisionTargets) }
+    });
+    const detail = await GenerationLifecycle.pollJob({
+      jobId: batch.jobs[0].id,
+      fetchJob: loadBackendGeneration,
+      intervalMs: 700,
+      onUpdate: ({ job }) => { document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job); }
+    });
+    if (detail.job.status !== "succeeded") throw new Error("新版本生成失败");
+    currentSingleGeneration = { ...currentSingleGeneration, ...detail };
+    renderSingleGeneratedImage(detail.assets);
+    const newVersion = detail.versions[0];
+    document.querySelector("#singleVersion").textContent = `新版本 V${newVersion.versionNumber}`;
+    document.querySelector("#singleCanvasStatus").textContent = `新版本 V${newVersion.versionNumber} 已生成 · 原版已保留`;
+    setSingleFeedback(`新版本 V${newVersion.versionNumber} 已生成，原版未被覆盖。`);
+  } catch (error) {
+    setSingleFeedback(`修改失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "继续修改当前图片";
+  }
+  return;
   const targets = revisionTargets.join("\u3001");
   const parentVersion = latestVersionForWorkflow("single");
   const nextVersionNumber = (parentVersion?.versionNumber || 1) + 1;
@@ -1992,11 +2169,18 @@ document.querySelector("#applySingleRevision").addEventListener("click", () => {
   }, 700);
 });
 
-document.querySelector("#approveSingle").addEventListener("click", () => {
+document.querySelector("#approveSingle").addEventListener("click", async () => {
+  const version = currentSingleGeneration?.versions?.[0];
+  if (!version) return setSingleFeedback("当前没有可标记采用的版本。");
+  try {
+    await apiRequest(`/api/versions/${version.id}/selection`, { method: "PATCH", body: { isSelected: true } });
+  } catch (error) {
+    return setSingleFeedback(`标记采用失败：${error.message}`);
+  }
   document.querySelector("#singleCanvasStatus").textContent = "\u5355\u5f20\u5df2\u786e\u8ba4 \u00b7 \u5f85\u4eba\u5de5\u5408\u6210";
   document.querySelector("#singleAssistantTitle").textContent = "\u5f53\u524d\u5355\u5f20\u5df2\u786e\u8ba4";
   document.querySelector("#singleAssistantText").textContent = "\u6b63\u5f0f\u7cfb\u7edf\u4e2d\uff0c\u8be5\u7ed3\u679c\u4f1a\u8fdb\u5165\u4eba\u5de5\u5408\u6210\u4e0e\u68c0\u67e5\u3002";
-  setSingleFeedback("\u5df2\u786e\u8ba4\u5f53\u524d\u5355\u5f20\u3002");
+  setSingleFeedback("已标记采用当前单张版本。");
 });
 
 document.querySelector("#saveSingleDraft").addEventListener("click", () => {
