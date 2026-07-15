@@ -1,4 +1,5 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 function expect(condition, message) {
@@ -33,7 +34,17 @@ function main() {
   expect(serverEntry.includes("module.exports"), "server/index.js should export the Express app for serverless deployment");
   expect(serverEntry.includes("require.main === module"), "server/index.js should only listen when run directly");
 
-  console.log(JSON.stringify({ ok: true, cases: 6 }, null, 2));
+  const storageModulePath = path.join(projectRoot, "server", "config", "storagePaths.js");
+  delete require.cache[require.resolve(storageModulePath)];
+  process.env.VERCEL = "1";
+  delete process.env.STORAGE_DIR;
+  const { storageDir } = require(storageModulePath);
+  expect(
+    storageDir.startsWith(path.join(os.tmpdir(), "frame-storage")),
+    "Vercel deployments should default STORAGE_DIR to a writable tmp location"
+  );
+
+  console.log(JSON.stringify({ ok: true, cases: 7 }, null, 2));
 }
 
 main();
