@@ -125,16 +125,23 @@ app.use((err, req, res, next) => {
   sendError(res, 500, "INTERNAL_ERROR", "Unexpected server error");
 });
 
-ensureDatabase()
+const ready = ensureDatabase()
   .then(() => ensureDefaultUser())
-  .then(() => generationRunner.recoverInterruptedJobs())
-  .then(() => {
+  .then(() => generationRunner.recoverInterruptedJobs());
+
+if (require.main === module) {
+  ready.then(() => {
     app.listen(port, () => {
       console.log(`Backend server listening on http://localhost:${port}`);
     });
-  })
-  .catch((error) => {
+  }).catch((error) => {
     console.error("Failed to initialize backend storage");
     console.error(error);
     process.exit(1);
   });
+}
+
+module.exports = {
+  app,
+  ready
+};
