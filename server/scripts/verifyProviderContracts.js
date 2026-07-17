@@ -1,6 +1,11 @@
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const {
+  classifyTransportError,
+  assertLocalProxyAvailable,
+  withTransientRetry
+} = require("../providers/providerTransport");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -21,6 +26,41 @@ async function main() {
   const originalEnv = { ...process.env };
 
   try {
+    const tlsDiagnostic = classifyTransportError(
+      new Error("Client network socket disconnected before secure TLS connection was established"),
+      { proxyUrl: "http://127.0.0.1:7897" }
+    );
+    expect(tlsDiagnostic.failureCategory === "network", "TLS disconnect should be a network failure");
+    expect(tlsDiagnostic.retryable === true, "TLS disconnect should be retryable before task acceptance");
+    expect(tlsDiagnostic.userMessage.includes("代理链路"), "TLS diagnostics should mention the configured proxy path");
+
+    let retryCalls = 0;
+    const retryResult = await withTransientRetry(async () => {
+      retryCalls += 1;
+      if (retryCalls < 3) {
+        const error = new Error("temporary reset");
+        error.failureCategory = "network";
+        throw error;
+      }
+      return "ok";
+    }, { maxAttempts: 3, delaysMs: [0, 0], sleep: async () => {} });
+    expect(retryResult === "ok" && retryCalls === 3, "Transient failures should use the configured limit");
+
+    let authCalls = 0;
+    await withTransientRetry(async () => {
+      authCalls += 1;
+      const error = new Error("unauthorized");
+      error.failureCategory = "authentication";
+      throw error;
+    }, { maxAttempts: 3, delaysMs: [0, 0], sleep: async () => {} }).catch(() => undefined);
+    expect(authCalls === 1, "Authentication failures must not retry");
+
+    await assertLocalProxyAvailable("");
+    await assertLocalProxyAvailable("http://127.0.0.1:1", { timeoutMs: 50 }).then(
+      () => { throw new Error("A closed local proxy port should fail preflight"); },
+      (error) => expect(error.failureCategory === "proxy_unavailable", "Closed local proxy should be actionable")
+    );
+
     const generationProvider = require("../providers/generationProvider");
     const geminiProvider = require("../providers/geminiProvider");
     const apimartProvider = require("../providers/apimartProvider");
@@ -88,6 +128,7 @@ async function main() {
     });
     expect(apimartRequest.url === "https://api.example.test/v1/images/generations", "APIMart endpoint should preserve the /v1 base path");
     expect(apimartRequest.options.headers.Authorization === "Bearer contract-key", "APIMart should send bearer authentication");
+    expect(apimartRequest.options.signal, "APIMart native fetch should enforce APIMART_TIMEOUT_MS with an abort signal");
     expect(apimartRequest.body.model === "gemini-contract-image-model", "APIMart should receive the configured Gemini model name unchanged");
     expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
     expect(apimartRequest.body.image_urls[0].includes("product.png"), "APIMart should include reference images");
@@ -123,7 +164,56 @@ async function main() {
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
     expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
 
-    console.log(JSON.stringify({ ok: true, cases: 16, storageDir: process.env.STORAGE_DIR }, null, 2));
+    let acceptedTask;
+    let durableSubmitCalls = 0;
+    let durablePollCalls = 0;
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        durableSubmitCalls += 1;
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_resume_contract" }] });
+      }
+      durablePollCalls += 1;
+      return jsonResponse({ data: { id: "task_resume_contract", status: "completed", result: { images: [{ url: "https://cdn.example.test/resumed.png" }] } } });
+    };
+    await apimartProvider.generate({
+      prompt: { userPrompt: "persist task id" }, modelConfig: {}, requestedCount: 1,
+      onTaskAccepted: async (task) => { acceptedTask = task; }
+    });
+    expect(acceptedTask?.upstreamTaskId === "task_resume_contract", "APIMart should expose an accepted task before polling");
+    expect(durableSubmitCalls === 1 && durablePollCalls === 1, "Normal generation should submit once and poll once");
+
+    durableSubmitCalls = 0;
+    durablePollCalls = 0;
+    await apimartProvider.generate({
+      prompt: { userPrompt: "resume task" }, modelConfig: {}, requestedCount: 1,
+      upstreamTaskId: "task_resume_contract"
+    });
+    expect(durableSubmitCalls === 0 && durablePollCalls === 1, "Resume must poll the existing task without a new submission");
+
+    process.env.APIMART_POLL_ERROR_RETRIES = "1";
+    let recoverySubmitCalls = 0;
+    let recoveryPollCalls = 0;
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        recoverySubmitCalls += 1;
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_network_recovery" }] });
+      }
+      recoveryPollCalls += 1;
+      const error = new Error("fetch failed");
+      error.cause = new Error("Client network socket disconnected before secure TLS connection was established");
+      throw error;
+    };
+    const recoveryFailure = await apimartProvider.generate({
+      prompt: { userPrompt: "recover polling" }, modelConfig: {}, requestedCount: 1
+    }).then(
+      () => { throw new Error("Polling retry exhaustion should request durable recovery"); },
+      (error) => error
+    );
+    expect(recoverySubmitCalls === 1 && recoveryPollCalls === 1, "Polling errors must not resubmit an accepted task");
+    expect(recoveryFailure.upstreamTaskId === "task_network_recovery", "Recovery error should retain the accepted task ID");
+    expect(recoveryFailure.recoveryPending === true, "Polling retry exhaustion should request durable recovery");
+
+    console.log(JSON.stringify({ ok: true, cases: 27, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

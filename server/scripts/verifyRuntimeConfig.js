@@ -49,7 +49,20 @@ function verify() {
   });
   expect(validProduction.errors.length === 0, `Expected valid production config: ${validProduction.errors.join(", ")}`);
 
-  console.log(JSON.stringify({ ok: true, cases: 5 }, null, 2));
+  const validApimartEnv = {
+    NODE_ENV: "development",
+    STORAGE_DRIVER: "sqlite",
+    AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "test-key",
+    APIMART_BASE_URL: "https://example.com/v1",
+    APIMART_IMAGE_MODEL: "test-model"
+  };
+  expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_SUBMIT_MAX_ATTEMPTS: "0" }).errors.some((item) => item.includes("APIMART_SUBMIT_MAX_ATTEMPTS")), "Submit attempts must be positive");
+  expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_POLL_ERROR_RETRIES: "abc" }).errors.some((item) => item.includes("APIMART_POLL_ERROR_RETRIES")), "Poll retry count must be numeric");
+  expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_TASK_RECOVERY_WINDOW_MS: "30000" }).errors.some((item) => item.includes("APIMART_TASK_RECOVERY_WINDOW_MS")), "Recovery window must be at least one minute");
+  expect(validateRuntimeConfig({ ...validApimartEnv, GENERATION_CONCURRENCY: "2", APIMART_SLOT_MAX_ATTEMPTS: "3" }).errors.length === 0, "Valid retry settings should pass");
+
+  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
 }
 
 verify();

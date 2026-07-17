@@ -14,6 +14,18 @@ expect(
   lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 5, failedCount: 1, progress: 100 }) === "成功 5/6 · 1 张失败",
   "Partial failure copy should not imply full success"
 );
+expect(
+  lifecycle.slotStatusCopy({ status: "waiting_recovery", upstreamTaskId: "task_1" }).includes("不会重复提交"),
+  "Recovery copy should reassure the user about duplicate billing"
+);
+expect(
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "proxy_unavailable" }).includes("代理未启动"),
+  "Proxy failures should be actionable"
+);
+expect(
+  lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 2, failedCount: 4, terminalCount: 6, progress: 100 }).includes("仍缺少 4 张"),
+  "Terminal partial failure should state the missing count"
+);
 expect(lifecycle.revisionSelectionCopy(3).includes("分别生成独立新版本"), "Batch copy should explain independent versions");
 expect(!lifecycle.revisionSelectionCopy(1).includes("父版本"), "Public copy must not use forbidden terminology");
 
@@ -66,4 +78,4 @@ expect(app.includes("body: { versionIds: targets.map"), "Suite save request shou
 expect(app.includes("targets.forEach((artboard) =>"), "Suite save handler should mark every saved candidate");
 expect(app.includes("resetSuiteSelection();"), "Suite save success should reset the selected count");
 
-console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 41 }, null, 2));

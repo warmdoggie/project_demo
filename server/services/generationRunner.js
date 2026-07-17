@@ -4,6 +4,7 @@ const generationService = require("./generationService");
 const { summarizeSlots } = require("./generationState");
 
 const activeJobs = new Map();
+const recoveryTimers = new Map();
 
 async function jobContext(jobId) {
   const db = await readDatabase();
@@ -19,20 +20,59 @@ async function jobContext(jobId) {
 async function runSlot(jobId, slotId) {
   const { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
-  if (!slot || slot.status !== "queued") return;
+  if (!slot || !["queued", "polling", "waiting_recovery"].includes(slot.status)) return;
   // Measure the complete slot attempt so diagnostics show Provider + persistence time, not just the upstream call.
   const startedAt = Date.now();
   try {
-    await generationService.markSlotRunning(jobId, slotId);
+    const upstreamTaskId = String(slot.upstreamTaskId || "").trim();
+    if (upstreamTaskId) {
+      await generationService.markSlotPolling(jobId, slotId, {
+        upstreamTaskId,
+        providerStatus: slot.providerStatus || "submitted"
+      });
+    } else {
+      await generationService.markSlotSubmitting(jobId, slotId);
+    }
     const providerResult = await generationProvider.generate({
       task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
-      requestedCount: 1, imageType: job.imageType, slotIndex: slot.index
+      requestedCount: 1, imageType: job.imageType, slotIndex: slot.index,
+      upstreamTaskId: upstreamTaskId || undefined,
+      onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState)
     });
     await generationService.markSlotSaving(jobId, slotId);
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);
   } catch (error) {
+    if (error.recoveryPending && error.upstreamTaskId) {
+      const recoveryWindowMs = Math.max(1, Number(process.env.APIMART_TASK_RECOVERY_WINDOW_MS || 30 * 60 * 1000));
+      const recoveryStartedAt = Date.parse(slot.startedAt || "") || startedAt;
+      if (Date.now() - recoveryStartedAt >= recoveryWindowMs) {
+        error.recoveryPending = false;
+        error.failureCategory = "timeout";
+        error.message = `APIMart task recovery window expired: ${error.message}`;
+        await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
+        return;
+      }
+      const delayMs = Math.max(100, Number(process.env.APIMART_RECOVERY_DELAY_MS || 1000));
+      const nextRetryAt = new Date(Date.now() + delayMs).toISOString();
+      await generationService.markSlotWaitingRecovery(jobId, slotId, error, nextRetryAt);
+      scheduleJob(jobId, nextRetryAt);
+      return;
+    }
+    const currentAttempt = Number(slot.attemptCount || 0) + (slot.upstreamTaskId ? 0 : 1);
+    if (mayStartNewAttempt(currentAttempt, error)) {
+      await generationService.queueSlotAttempt(jobId, slotId, error);
+      scheduleJob(jobId, new Date(Date.now() + 10).toISOString());
+      return;
+    }
     await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
   }
+}
+
+function mayStartNewAttempt(currentAttempt, error) {
+  const maxAttempts = Math.max(1, Number(process.env.APIMART_SLOT_MAX_ATTEMPTS || 3));
+  return error.providerStatus === "failed"
+    && ["upstream", "rate_limit"].includes(error.failureCategory)
+    && currentAttempt < maxAttempts;
 }
 
 async function runWithConcurrency(items, limit, worker) {
@@ -45,8 +85,25 @@ async function runWithConcurrency(items, limit, worker) {
 
 async function runJob(jobId) {
   const { job } = await jobContext(jobId);
-  const queued = job.slots.filter((slot) => slot.status === "queued");
-  await runWithConcurrency(queued, Math.max(1, Number(process.env.GENERATION_CONCURRENCY || 2)), (slot) => runSlot(jobId, slot.id));
+  const now = Date.now();
+  const runnable = job.slots.filter((slot) => slot.status === "queued"
+    || slot.status === "polling"
+    || (slot.status === "waiting_recovery" && Date.parse(slot.nextRetryAt || 0) <= now));
+  await runWithConcurrency(runnable, Math.max(1, Number(process.env.GENERATION_CONCURRENCY || 2)), (slot) => runSlot(jobId, slot.id));
+}
+
+function scheduleJob(jobId, nextRetryAt) {
+  const existing = recoveryTimers.get(jobId);
+  if (existing) clearTimeout(existing);
+  const delayMs = Math.max(0, Date.parse(nextRetryAt) - Date.now());
+  const timer = setTimeout(() => {
+    recoveryTimers.delete(jobId);
+    const active = activeJobs.get(jobId);
+    if (active) active.finally(() => enqueueGenerationJob(jobId));
+    else enqueueGenerationJob(jobId);
+  }, delayMs);
+  timer.unref?.();
+  recoveryTimers.set(jobId, timer);
 }
 
 function enqueueGenerationJob(jobId) {
@@ -60,7 +117,16 @@ function enqueueGenerationJob(jobId) {
 }
 
 async function retryGenerationSlot(jobId, slotId) {
-  const job = await generationService.resetSlot(jobId, slotId);
+  const detail = await generationService.getGenerationJob(jobId);
+  const slot = detail.job.slots.find((item) => item.id === slotId);
+  if (!slot) throw new Error(`Generation slot ${slotId} was not found`);
+  const shouldResumeAcceptedTask = Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
+  const job = shouldResumeAcceptedTask
+    ? await generationService.markSlotPolling(jobId, slotId, {
+        upstreamTaskId: slot.upstreamTaskId,
+        providerStatus: slot.providerStatus || "submitted"
+      })
+    : await generationService.resetSlot(jobId, slotId);
   const active = activeJobs.get(jobId);
   if (active) active.finally(() => enqueueGenerationJob(jobId));
   else enqueueGenerationJob(jobId);
@@ -70,16 +136,26 @@ async function retryGenerationSlot(jobId, slotId) {
 async function recoverInterruptedJobs() {
   const recovered = [];
   const resumable = [];
+  const scheduled = [];
   await updateDatabase((db) => {
     const generationJobs = db.generationJobs.map((job) => {
-      const hasInterruptedSlot = job.slots?.some((slot) => ["running", "saving"].includes(slot.status));
+      const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
       const hasQueuedSlot = job.slots?.some((slot) => slot.status === "queued");
-      if (!hasInterruptedSlot && !hasQueuedSlot) return job;
+      const hasPollingSlot = job.slots?.some((slot) => slot.status === "polling" && slot.upstreamTaskId);
+      const waitingSlots = job.slots?.filter((slot) => slot.status === "waiting_recovery" && slot.upstreamTaskId) || [];
+      if (!hasInterruptedSlot && !hasQueuedSlot && !hasPollingSlot && !waitingSlots.length) return job;
       if (hasInterruptedSlot) recovered.push(job.id);
-      if (hasQueuedSlot) resumable.push(job.id);
-      const slots = job.slots.map((slot) => ["running", "saving"].includes(slot.status)
-          ? { ...slot, status: "failed", errorCode: "RUNNER_INTERRUPTED", errorMessage: "Generation was interrupted and can be retried", completedAt: new Date().toISOString() }
-          : slot);
+      if (hasQueuedSlot || hasPollingSlot) resumable.push(job.id);
+      waitingSlots.forEach((slot) => scheduled.push({ jobId: job.id, nextRetryAt: slot.nextRetryAt || new Date().toISOString() }));
+      const slots = job.slots.map((slot) => {
+        if (slot.status === "submitting" && !slot.upstreamTaskId) {
+          return { ...slot, status: "failed", errorCode: "SUBMISSION_OUTCOME_UNKNOWN", errorMessage: "Generation submission was interrupted; retry manually to avoid duplicate billing", completedAt: new Date().toISOString() };
+        }
+        if (["running", "saving"].includes(slot.status)) {
+          return { ...slot, status: "failed", errorCode: "RUNNER_INTERRUPTED", errorMessage: "Generation was interrupted and can be retried", completedAt: new Date().toISOString() };
+        }
+        return slot;
+      });
       return { ...job, slots, ...summarizeSlots(slots) };
     });
     const recoveredJobs = new Map(generationJobs.filter((job) => recovered.includes(job.id)).map((job) => [job.taskId, job]));
@@ -94,6 +170,7 @@ async function recoverInterruptedJobs() {
     };
   });
   resumable.forEach((jobId) => enqueueGenerationJob(jobId));
+  scheduled.forEach(({ jobId, nextRetryAt }) => scheduleJob(jobId, nextRetryAt));
   return recovered;
 }
 

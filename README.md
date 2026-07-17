@@ -9,6 +9,24 @@ FRAME 是一个面向公司内部图片制作流程的 Alpha 原型系统。当�
 登记素材
 提交生成任务
 后端通过 mock / OpenAI / Gemini / APIMart 生成版本
+
+### APIMart 生成稳定性
+
+FRAME 为每个生成 slot 单独请求一张图片，`GENERATION_CONCURRENCY=2` 表示默认同时处理两个 slot，并不表示 APIMart 单次请求生成两张。并发数可以调整，但不会改变用户要求的图片总数。
+
+APIMart 使用 Node.js 原生 `fetch` 发送请求，因此重试由项目代码负责，而不是由 OpenAI SDK 自动完成：提交阶段的瞬时网络、超时、限流和上游错误最多尝试 `APIMART_SUBMIT_MAX_ATTEMPTS` 次；鉴权和参数错误不会重试。
+
+配置本地代理时，系统会在付费请求前检查代理端口。代理未启动时会直接提示用户，并且不会向 APIMart 提交任务。拿到 APIMart `upstreamTaskId` 后会先保存到数据库；之后即使代理中断或服务重启，也只查询原任务，不会重新提交和重复计费。只有 APIMart 明确返回任务失败时，才会在 `APIMART_SLOT_MAX_ATTEMPTS` 限制内安全补图。无法确认上游终态时不会自动重提。
+
+恢复相关默认配置：
+
+```env
+GENERATION_CONCURRENCY=2
+APIMART_SUBMIT_MAX_ATTEMPTS=3
+APIMART_POLL_ERROR_RETRIES=5
+APIMART_TASK_RECOVERY_WINDOW_MS=1800000
+APIMART_SLOT_MAX_ATTEMPTS=3
+```
 前端展示结果
 返修或审核版本
 历史页从后端读取记录

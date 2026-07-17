@@ -30,6 +30,12 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
+  const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
+
+  expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
+  expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
+  expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "network", "TLS disconnect should be network");
+  expect(createFailureDiagnostic(Object.assign(new Error("proxy closed"), { failureCategory: "proxy_unavailable" })).failureCategory === "proxy_unavailable", "Proxy preflight should remain actionable");
 
   const task = await taskService.createTask({
     title: "Async suite",
@@ -190,6 +196,155 @@ async function main() {
   expect(structuredAudit?.metadata.upstreamTaskId === "task_audit_contract", "Failure audit should retain the APIMart task_id");
   expect(structuredAudit?.metadata.providerStatus === "failed", "Failure audit should retain the APIMart terminal status");
 
+  const originalRecoveryGenerate = generationProvider.generate;
+  let durableSubmissions = 0;
+  let durableResumes = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      if (!input.upstreamTaskId) {
+        durableSubmissions += 1;
+        await input.onTaskAccepted({ upstreamTaskId: "task_durable_resume", providerStatus: "submitted" });
+        const error = new Error("temporary poll disconnect");
+        Object.assign(error, {
+          provider: "apimart",
+          upstreamTaskId: "task_durable_resume",
+          failureCategory: "network",
+          recoveryPending: true
+        });
+        throw error;
+      }
+      durableResumes += 1;
+      return { outputs: [{ storageType: "external", fileName: "resumed.png", mimeType: "image/png", url: "https://cdn.example.test/resumed.png" }] };
+    };
+    const durableTask = await taskService.createTask({
+      title: "Durable APIMart recovery",
+      workflowType: "single",
+      imageTypes: ["main"]
+    });
+    const durableJob = await generationService.createGenerationJob(durableTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Resume the accepted task without resubmission" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(durableJob.job.id);
+    const waitingRecovery = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(durableJob.job.id);
+      return detail.job.slots[0].status === "waiting_recovery" ? detail : null;
+    });
+    expect(waitingRecovery.job.slots[0].upstreamTaskId === "task_durable_resume", "Accepted task ID should be durable before recovery");
+    await generationRunner.retryGenerationSlot(durableJob.job.id, waitingRecovery.job.slots[0].id);
+    const durableComplete = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(durableJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(durableSubmissions === 1 && durableResumes === 1, "Recovery should poll the accepted task without resubmission");
+    expect(durableComplete.versions.length === 1, "Recovered task should persist exactly one version");
+  } finally {
+    generationProvider.generate = originalRecoveryGenerate;
+  }
+
+  const originalReplenishmentGenerate = generationProvider.generate;
+  let replenishmentSubmissions = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      replenishmentSubmissions += 1;
+      const upstreamTaskId = `task_replenishment_${replenishmentSubmissions}`;
+      await input.onTaskAccepted({ upstreamTaskId, providerStatus: "submitted" });
+      if (replenishmentSubmissions === 1) {
+        const error = new Error("APIMart task failed definitively");
+        Object.assign(error, {
+          provider: "apimart",
+          upstreamTaskId,
+          providerStatus: "failed",
+          failureCategory: "upstream"
+        });
+        throw error;
+      }
+      return { outputs: [{ storageType: "external", fileName: "replenished.png", mimeType: "image/png", url: "https://cdn.example.test/replenished.png" }] };
+    };
+    const replenishmentTask = await taskService.createTask({
+      title: "Definitive upstream replenishment",
+      workflowType: "single",
+      imageTypes: ["main"]
+    });
+    const replenishmentJob = await generationService.createGenerationJob(replenishmentTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Safely replenish a definitive failure" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(replenishmentJob.job.id);
+    const replenished = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(replenishmentJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(replenishmentSubmissions === 2, "A definitive upstream failure should start one replacement attempt");
+    expect(replenished.job.slots.length === 1 && replenished.versions.length === 1, "Replenishment must not exceed requestedCount");
+    expect(replenished.job.slots[0].attemptCount === 2, "Replenishment should persist the bounded attempt count");
+  } finally {
+    generationProvider.generate = originalReplenishmentGenerate;
+  }
+
+  const originalAuthenticationGenerate = generationProvider.generate;
+  let authenticationCalls = 0;
+  try {
+    generationProvider.generate = async () => {
+      authenticationCalls += 1;
+      const error = new Error("invalid API key");
+      Object.assign(error, { provider: "apimart", statusCode: 401, failureCategory: "authentication" });
+      throw error;
+    };
+    const authenticationTask = await taskService.createTask({ title: "Terminal authentication", workflowType: "single", imageTypes: ["main"] });
+    const authenticationJob = await generationService.createGenerationJob(authenticationTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not retry authentication" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(authenticationJob.job.id);
+    await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(authenticationJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(authenticationCalls === 1, "Authentication failures must not be retried or replenished");
+  } finally {
+    generationProvider.generate = originalAuthenticationGenerate;
+  }
+
+  const originalRecoveryWindowGenerate = generationProvider.generate;
+  const previousRecoveryWindow = process.env.APIMART_TASK_RECOVERY_WINDOW_MS;
+  let expiredWindowCalls = 0;
+  try {
+    process.env.APIMART_TASK_RECOVERY_WINDOW_MS = "1";
+    generationProvider.generate = async (input) => {
+      expiredWindowCalls += 1;
+      await input.onTaskAccepted({ upstreamTaskId: "task_expired_window", providerStatus: "submitted" });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const error = new Error("polling recovery window expired");
+      Object.assign(error, { provider: "apimart", upstreamTaskId: "task_expired_window", failureCategory: "network", recoveryPending: true });
+      throw error;
+    };
+    const expiredTask = await taskService.createTask({ title: "Expired recovery window", workflowType: "single", imageTypes: ["main"] });
+    const expiredJob = await generationService.createGenerationJob(expiredTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Stop recovery after the configured window" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(expiredJob.job.id);
+    const expired = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(expiredJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(expiredWindowCalls === 1, "Expired accepted tasks must not be resubmitted");
+    expect(expired.job.slots[0].upstreamTaskId === "task_expired_window", "Expired recovery should retain the upstream task ID for audit");
+  } finally {
+    generationProvider.generate = originalRecoveryWindowGenerate;
+    if (previousRecoveryWindow === undefined) delete process.env.APIMART_TASK_RECOVERY_WINDOW_MS;
+    else process.env.APIMART_TASK_RECOVERY_WINDOW_MS = previousRecoveryWindow;
+  }
+
   const interruptedTask = await taskService.createTask({
     title: "Interrupted single",
     workflowType: "single",
@@ -228,7 +383,7 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));
 }
 
 main().catch((error) => {

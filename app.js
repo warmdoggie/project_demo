@@ -879,8 +879,7 @@ function renderSuiteJob(detail) {
     if (!slot) return;
     artboard.dataset.slotId = slot.id;
     artboard.dataset.slotStatus = slot.status;
-    const labels = { queued: "等待生成", running: "生成中", saving: "保存中", failed: "生成失败", succeeded: "已完成" };
-    artboard.dataset.slotLabel = labels[slot.status] || "等待生成";
+    artboard.dataset.slotLabel = GenerationLifecycle.slotStatusCopy(slot);
     const version = versionsBySlot.get(slot.id) || (detail.versions || []).find((item) => item.candidateIndex === slot.index);
     const asset = version ? assetsById.get(version.assetId) : null;
     if (!asset || !version) return;

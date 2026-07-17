@@ -10,9 +10,29 @@
     const completed = Number(job?.completedCount || 0);
     const failed = Number(job?.failedCount || 0);
     if (failed && completed + failed >= requested) {
+      if (Number(job?.terminalCount || 0) >= requested) {
+        return `成功 ${completed}/${requested} · 仍缺少 ${failed} 张`;
+      }
       return `成功 ${completed}/${requested} · ${failed} 张失败`;
     }
     return `已完成 ${completed}/${requested} · ${Number(job?.progress || 0)}%`;
+  }
+
+  function slotStatusCopy(slot = {}) {
+    const labels = {
+      queued: "等待生成",
+      running: "生成中",
+      submitting: "正在向 APIMart 提交图片",
+      polling: "任务已提交，正在等待 APIMart 生成结果",
+      waiting_recovery: "APIMart 任务已提交，网络暂时中断，正在恢复查询；不会重复提交",
+      saving: "正在保存图片",
+      succeeded: "已完成"
+    };
+    if (slot.status !== "failed") return labels[slot.status] || "等待生成";
+    if (slot.failureCategory === "proxy_unavailable") {
+      return "本地网络代理未启动，请启动代理后重试；本次未向 APIMart 提交任务";
+    }
+    return slot.lastErrorMessage || slot.errorMessage || "生成失败";
   }
 
   function revisionSelectionCopy(count) {
@@ -47,5 +67,5 @@
     return undefined;
   }
 
-  return { jobProgressCopy, latestVersionsBySlot, pollJob, revisionSelectionCopy };
+  return { jobProgressCopy, latestVersionsBySlot, pollJob, revisionSelectionCopy, slotStatusCopy };
 }));
