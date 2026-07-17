@@ -18,6 +18,7 @@
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
+    "verify:product-facts": "node server/scripts/verifyProductFacts.js",
     "verify:vercel": "node server/scripts/verifyVercelDeployment.js",
     "verify:ui-v2": "node server/scripts/verifyUiV2.js",
     "verify:multi-upload": "node server/scripts/verifyMultiImageUpload.js",

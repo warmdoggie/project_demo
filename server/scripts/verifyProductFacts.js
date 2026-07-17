@@ -1,0 +1,44 @@
+const { normalizeProductFacts } = require("../services/productFacts");
+const { SLOT_CATALOG, validateSelectedSlots } = require("../services/temuSlotCatalog");
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function expectReject(action, message) {
+  try {
+    action();
+  } catch (error) {
+    expect(error?.code === "VALIDATION_ERROR", `${message}: expected VALIDATION_ERROR`);
+    return;
+  }
+  throw new Error(`${message}: expected rejection`);
+}
+
+const facts = normalizeProductFacts({
+  productName: "Velvet Lip Gloss",
+  brand: "FRAME",
+  packageText: ["FRAME", "03"],
+  skus: [{ id: "03", label: "03 Rose" }],
+  dimensions: "12 × 2 cm",
+  sourceAssetIds: ["asset_standard"]
+});
+
+expect(SLOT_CATALOG.length === 17, "catalog contains every requested slot");
+expect(new Set(SLOT_CATALOG.map((slot) => slot.id)).size === 17, "slot IDs are unique");
+expect(SLOT_CATALOG.filter((slot) => slot.group === "main").length === 5, "main group contains five slots");
+expect(SLOT_CATALOG.filter((slot) => slot.group === "detail").length === 12, "detail group contains twelve slots");
+expect(validateSelectedSlots(["hero", "product_detail"], facts).length === 2, "selected slots are retained");
+expect(facts.lockedText.includes("FRAME") && facts.lockedText.includes("03"), "brand and package text are locked");
+expect(facts.skus[0].label === "03 Rose", "SKU facts are retained");
+expectReject(() => validateSelectedSlots(["sku_series"], { ...facts, skus: [] }), "SKU slot requires SKU facts");
+expectReject(() => validateSelectedSlots(["dimensions"], { ...facts, dimensions: "" }), "dimension slot requires dimensions");
+expectReject(() => validateSelectedSlots(["hero", "hero"], facts), "duplicate slots are rejected");
+expectReject(() => validateSelectedSlots(["unknown"], facts), "unknown slots are rejected");
+expectReject(() => normalizeProductFacts({ productName: "", sourceAssetIds: [] }), "product name and standard asset are required");
+expectReject(
+  () => normalizeProductFacts({ productName: "Gloss", sourceAssetIds: ["asset"], skus: [{ id: "03" }, { id: "03" }] }),
+  "duplicate SKU IDs are rejected"
+);
+
+console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
