@@ -196,6 +196,30 @@ async function main() {
     expect(repeatedPromptJob.payload.data.job.id === promptJob.payload.data.job.id, "Prompt item generation should be idempotent");
     const promptPlanDetail = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}`, { headers: { Cookie: cookie } });
     expect(promptPlanDetail.response.ok && promptPlanDetail.payload.data.items.length === 2, "Prompt plan should be reloadable");
+    let verifiedPromptVersion;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const detail = await request(baseUrl, `/api/generation-jobs/${promptJob.payload.data.job.id}`, { headers: { Cookie: cookie } });
+      if (detail.payload?.data?.job?.status === "succeeded") {
+        verifiedPromptVersion = detail.payload.data.versions[0];
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(verifiedPromptVersion?.verificationStatus === "manual_review_required", "Mock images should require manual fidelity review");
+    const verificationReport = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report`, { headers: { Cookie: cookie } });
+    expect(verificationReport.response.ok && verificationReport.payload.data.report.checks.length === 8, "Version should expose its fidelity report");
+    const emptyManualApproval = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report/manual-approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ reason: "" })
+    });
+    expect(emptyManualApproval.response.status === 400, "Manual fidelity approval should require a reason");
+    const manualApproval = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report/manual-approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ reason: "Compared with physical product sample" })
+    });
+    expect(manualApproval.response.ok && manualApproval.payload.data.report.status === "passed", "Designer should be able to record a manual approval");
     const createdJob = await request(baseUrl, `/api/tasks/${taskId}/generation-jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -259,7 +283,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 24, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 28, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

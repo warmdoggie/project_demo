@@ -4,6 +4,7 @@ const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { verifyGeneratedVersion } = require("./productFidelityService");
 
 const { SLOT_CATALOG } = require("./temuSlotCatalog");
 
@@ -303,6 +304,10 @@ async function completeSlot(jobId, slotId, output) {
       createdAt: now
     });
   });
+  if (result.version.promptOptimizationItemId) {
+    const verification = await verifyGeneratedVersion(result.version.id, jobId);
+    result = { ...result, verification };
+  }
   return result;
 }
 

@@ -13,6 +13,7 @@ const promptOptimizationRoutes = require("./routes/promptOptimizations");
 const revisionBatchRoutes = require("./routes/revisionBatches");
 const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
+const verificationReportRoutes = require("./routes/verificationReports");
 const { attachCurrentUser } = require("./middleware/auth");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
@@ -101,6 +102,7 @@ app.use("/api/reference-assets", referenceAssetRoutes);
 app.use("/api", promptOptimizationRoutes);
 app.use("/api/revision-batches", revisionBatchRoutes);
 app.use("/api/versions", versionRoutes);
+app.use("/api", verificationReportRoutes);
 app.use("/api", generationJobRoutes);
 
 app.get(["/", "/index.html"], (req, res) => {

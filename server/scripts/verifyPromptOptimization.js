@@ -21,7 +21,7 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-prompt-optimization-"));
   process.env.PROMPT_AGENT_PROVIDER = "mock";
 
-  const { ensureDatabase, readDatabase } = require("../repositories/storageRepository");
+  const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const {
     confirmPlan,
     createPromptOptimization,
@@ -29,8 +29,20 @@ async function main() {
     getPromptOptimization,
     savePlanItemPrompt
   } = require("../services/promptOptimizationService");
+  const {
+    manualApproveVerification,
+    verifyGeneratedVersion
+  } = require("../services/productFidelityService");
 
   await ensureDatabase();
+  await updateDatabase((db) => ({
+    ...db,
+    tasks: [{ id: "task_temuglss", title: "Velvet Lip Gloss", workflowType: "suite", imageTypes: ["main"] }],
+    assets: [
+      { id: "asset_standard", taskId: "task_temuglss", type: "product_standard", url: "/mock/standard.png" },
+      { id: "asset_style", taskId: "task_temuglss", type: "reference_layout", url: "/mock/style.png" }
+    ]
+  }));
   const created = await createPromptOptimization({
     taskId: "task_temuglss",
     productFacts: {
@@ -73,7 +85,62 @@ async function main() {
   expect(database.promptOptimizationItems.length === 2, "items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "confirmation is audited");
 
-  console.log(JSON.stringify({ ok: true, cases: 12, storageDir: process.env.STORAGE_DIR }, null, 2));
+  async function addGeneratedVersion(id, checks) {
+    await updateDatabase((db) => ({
+      ...db,
+      assets: [{
+        id: `asset_${id}`,
+        taskId: "task_temuglss",
+        type: "generated_output",
+        url: `/mock/${id}.png`,
+        metadata: { fidelityChecks: checks }
+      }, ...db.assets],
+      generatedVersions: [{
+        id,
+        taskId: "task_temuglss",
+        assetId: `asset_${id}`,
+        promptOptimizationItemId: planned.items[0].id,
+        verificationStatus: "pending"
+      }, ...db.generatedVersions]
+    }));
+  }
+
+  const matchingChecks = [
+    { key: "package_text", required: true, state: "match", score: 0.99 },
+    { key: "logo", required: true, state: "match", score: 0.98 },
+    { key: "sku", required: true, state: "match", score: 0.97 },
+    { key: "product_count", required: true, state: "match", score: 0.97 },
+    { key: "package_shape", required: true, state: "match", score: 0.96 },
+    { key: "primary_color", required: true, state: "match", score: 0.96 },
+    { key: "english_ad_copy", required: true, state: "match", score: 0.95 },
+    { key: "image_quality", required: true, state: "match", score: 0.95 }
+  ];
+  await addGeneratedVersion("version_pass", matchingChecks);
+  const passed = await verifyGeneratedVersion("version_pass", "designer_1");
+  expect(passed.report.status === "passed", "matching required checks pass fidelity verification");
+
+  await addGeneratedVersion("version_fail", [
+    ...matchingChecks.filter((check) => check.key !== "package_text"),
+    { key: "package_text", required: true, state: "mismatch", score: 0.2, reason: "03 was changed to 05" }
+  ]);
+  const failed = await verifyGeneratedVersion("version_fail", "designer_1");
+  expect(failed.report.status === "failed", "required mismatch fails fidelity verification");
+
+  await addGeneratedVersion("version_unknown", [
+    ...matchingChecks.filter((check) => check.key !== "logo"),
+    { key: "logo", required: true, state: "unknown", score: 0.5, reason: "Logo is too small to read" }
+  ]);
+  const unknown = await verifyGeneratedVersion("version_unknown", "designer_1");
+  expect(unknown.report.status === "manual_review_required", "uncertain required checks require manual review");
+  await expectReject(
+    () => manualApproveVerification("version_unknown", "", "designer_1"),
+    "VALIDATION_ERROR",
+    "manual approval requires a reason"
+  );
+  const approved = await manualApproveVerification("version_unknown", "Designer compared the physical sample", "designer_1");
+  expect(approved.status === "passed" && approved.manualApproval.reason, "manual approval is recorded with a reason");
+
+  console.log(JSON.stringify({ ok: true, cases: 17, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {
