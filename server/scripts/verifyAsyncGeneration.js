@@ -218,7 +218,7 @@ async function main() {
       return detail.job.slots[0].status === "waiting_recovery" ? detail : null;
     });
     expect(waitingRecovery.job.slots[0].upstreamTaskId === "task_durable_resume", "Accepted task ID should be durable before recovery");
-    await generationRunner.recoverInterruptedJobs();
+    await generationRunner.retryGenerationSlot(durableJob.job.id, waitingRecovery.job.slots[0].id);
     const durableComplete = await waitFor(async () => {
       const detail = await generationService.getGenerationJob(durableJob.job.id);
       return detail.job.status === "succeeded" ? detail : null;

@@ -117,7 +117,16 @@ function enqueueGenerationJob(jobId) {
 }
 
 async function retryGenerationSlot(jobId, slotId) {
-  const job = await generationService.resetSlot(jobId, slotId);
+  const detail = await generationService.getGenerationJob(jobId);
+  const slot = detail.job.slots.find((item) => item.id === slotId);
+  if (!slot) throw new Error(`Generation slot ${slotId} was not found`);
+  const shouldResumeAcceptedTask = Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
+  const job = shouldResumeAcceptedTask
+    ? await generationService.markSlotPolling(jobId, slotId, {
+        upstreamTaskId: slot.upstreamTaskId,
+        providerStatus: slot.providerStatus || "submitted"
+      })
+    : await generationService.resetSlot(jobId, slotId);
   const active = activeJobs.get(jobId);
   if (active) active.finally(() => enqueueGenerationJob(jobId));
   else enqueueGenerationJob(jobId);

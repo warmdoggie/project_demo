@@ -228,7 +228,16 @@ async function failSlot(jobId, slotId, error, context = {}) {
   });
   return updatedJob;
 }
-const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", { errorMessage: undefined, completedAt: undefined });
+const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", {
+  upstreamTaskId: undefined,
+  providerStatus: undefined,
+  failureCategory: undefined,
+  lastErrorMessage: undefined,
+  errorMessage: undefined,
+  pollErrorCount: 0,
+  nextRetryAt: undefined,
+  completedAt: undefined
+});
 const queueSlotAttempt = (jobId, slotId, error) => {
   const diagnostic = createFailureDiagnostic(error);
   return updateSlot(jobId, slotId, "queued", {

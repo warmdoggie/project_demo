@@ -128,6 +128,7 @@ async function main() {
     });
     expect(apimartRequest.url === "https://api.example.test/v1/images/generations", "APIMart endpoint should preserve the /v1 base path");
     expect(apimartRequest.options.headers.Authorization === "Bearer contract-key", "APIMart should send bearer authentication");
+    expect(apimartRequest.options.signal, "APIMart native fetch should enforce APIMART_TIMEOUT_MS with an abort signal");
     expect(apimartRequest.body.model === "gemini-contract-image-model", "APIMart should receive the configured Gemini model name unchanged");
     expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
     expect(apimartRequest.body.image_urls[0].includes("product.png"), "APIMart should include reference images");

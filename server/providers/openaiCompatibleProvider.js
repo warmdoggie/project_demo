@@ -352,6 +352,11 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function requestTimeoutSignal(timeoutMs) {
+  const normalized = Math.max(1, Number(timeoutMs) || 300000);
+  return AbortSignal.timeout(normalized);
+}
+
 function taskIdFromResponse(response) {
   return response?.task_id || response?.taskId || response?.id;
 }
@@ -444,7 +449,8 @@ async function fetchImageGeneration(config, body) {
           Authorization: `Bearer ${config.apiKey}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        signal: requestTimeoutSignal(config.timeoutMs)
       });
     } catch (error) {
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
@@ -485,7 +491,8 @@ async function fetchTaskStatus(config, taskId) {
       let response;
       try {
         response = await fetch(endpoint, {
-          headers: { Authorization: `Bearer ${config.apiKey}` }
+          headers: { Authorization: `Bearer ${config.apiKey}` },
+          signal: requestTimeoutSignal(config.timeoutMs)
         });
       } catch (error) {
         const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
