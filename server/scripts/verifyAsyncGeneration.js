@@ -175,6 +175,54 @@ async function main() {
   expect(structuredAudit?.metadata.upstreamTaskId === "task_audit_contract", "Failure audit should retain the APIMart task_id");
   expect(structuredAudit?.metadata.providerStatus === "failed", "Failure audit should retain the APIMart terminal status");
 
+  const originalRecoveryGenerate = generationProvider.generate;
+  let durableSubmissions = 0;
+  let durableResumes = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      if (!input.upstreamTaskId) {
+        durableSubmissions += 1;
+        await input.onTaskAccepted({ upstreamTaskId: "task_durable_resume", providerStatus: "submitted" });
+        const error = new Error("temporary poll disconnect");
+        Object.assign(error, {
+          provider: "apimart",
+          upstreamTaskId: "task_durable_resume",
+          failureCategory: "network",
+          recoveryPending: true
+        });
+        throw error;
+      }
+      durableResumes += 1;
+      return { outputs: [{ storageType: "external", fileName: "resumed.png", mimeType: "image/png", url: "https://cdn.example.test/resumed.png" }] };
+    };
+    const durableTask = await taskService.createTask({
+      title: "Durable APIMart recovery",
+      workflowType: "single",
+      imageTypes: ["main"]
+    });
+    const durableJob = await generationService.createGenerationJob(durableTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Resume the accepted task without resubmission" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(durableJob.job.id);
+    const waitingRecovery = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(durableJob.job.id);
+      return detail.job.slots[0].status === "waiting_recovery" ? detail : null;
+    });
+    expect(waitingRecovery.job.slots[0].upstreamTaskId === "task_durable_resume", "Accepted task ID should be durable before recovery");
+    await generationRunner.recoverInterruptedJobs();
+    const durableComplete = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(durableJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(durableSubmissions === 1 && durableResumes === 1, "Recovery should poll the accepted task without resubmission");
+    expect(durableComplete.versions.length === 1, "Recovered task should persist exactly one version");
+  } finally {
+    generationProvider.generate = originalRecoveryGenerate;
+  }
+
   const interruptedTask = await taskService.createTask({
     title: "Interrupted single",
     workflowType: "single",
@@ -213,7 +261,7 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 24 }, null, 2));
 }
 
 main().catch((error) => {

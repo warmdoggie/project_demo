@@ -2,11 +2,14 @@ const { createId } = require("../utils/ids");
 
 const TERMINAL_STATUSES = new Set(["succeeded", "failed"]);
 const STATUS_TRANSITIONS = {
-  queued: new Set(["running", "failed"]),
+  queued: new Set(["running", "submitting", "failed"]),
   running: new Set(["saving", "failed"]),
+  submitting: new Set(["polling", "saving", "queued", "failed"]),
+  polling: new Set(["waiting_recovery", "saving", "queued", "failed"]),
+  waiting_recovery: new Set(["polling", "failed"]),
   saving: new Set(["succeeded", "failed"]),
   succeeded: new Set(),
-  failed: new Set(["queued"])
+  failed: new Set(["queued", "polling"])
 };
 
 function createSlots(jobId, count) {

@@ -60,4 +60,16 @@ expect(
   "Summary should separate successful and failed counts"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 5 }, null, 2));
+let recoverySlots = createSlots("job_recovery", 1);
+recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "submitting", attemptCount: 1 });
+recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "polling", upstreamTaskId: "task_accepted" });
+recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "waiting_recovery", nextRetryAt: new Date().toISOString() });
+const waitingSummary = summarizeSlots(recoverySlots);
+expect(waitingSummary.status === "running", "Waiting recovery should remain non-terminal");
+expect(waitingSummary.failedCount === 0 && waitingSummary.progress < 100, "Waiting recovery must not count as failure");
+recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "polling" });
+recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "saving" });
+recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "succeeded" });
+expect(summarizeSlots(recoverySlots).status === "succeeded", "Recovered polling slot should complete normally");
+
+console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));

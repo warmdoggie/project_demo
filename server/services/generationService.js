@@ -142,7 +142,10 @@ async function updateSlot(jobId, slotId, status, extra = {}) {
   await updateDatabase((db) => {
     const job = db.generationJobs.find((item) => item.id === jobId);
     if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
-    const slots = patchSlot(job.slots, slotId, { status, ...extra });
+    const slot = job.slots.find((item) => item.id === slotId);
+    if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    const extraPatch = typeof extra === "function" ? extra(slot) : extra;
+    const slots = patchSlot(job.slots, slotId, { status, ...extraPatch });
     updatedJob = withSummary(job, slots);
     const nextDb = {
       ...db,
@@ -155,6 +158,33 @@ async function updateSlot(jobId, slotId, status, extra = {}) {
 }
 
 const markSlotRunning = (jobId, slotId) => updateSlot(jobId, slotId, "running", { startedAt: new Date().toISOString(), errorMessage: undefined });
+const markSlotSubmitting = (jobId, slotId) => updateSlot(jobId, slotId, "submitting", (slot) => ({
+  attemptCount: Number(slot.attemptCount || 0) + 1,
+  startedAt: slot.startedAt || new Date().toISOString(),
+  errorMessage: undefined,
+  failureCategory: undefined,
+  completedAt: undefined
+}));
+const markSlotPolling = (jobId, slotId, taskState = {}) => updateSlot(jobId, slotId, "polling", {
+  upstreamTaskId: taskState.upstreamTaskId,
+  providerStatus: taskState.providerStatus || "submitted",
+  pollErrorCount: 0,
+  nextRetryAt: undefined,
+  lastPolledAt: new Date().toISOString()
+});
+const markSlotWaitingRecovery = (jobId, slotId, error, nextRetryAt) => {
+  const diagnostic = createFailureDiagnostic(error);
+  return updateSlot(jobId, slotId, "waiting_recovery", (slot) => ({
+    upstreamTaskId: diagnostic.upstreamTaskId || slot.upstreamTaskId,
+    providerStatus: diagnostic.providerStatus || slot.providerStatus,
+    failureCategory: diagnostic.failureCategory,
+    lastErrorMessage: diagnostic.errorMessage,
+    errorMessage: diagnostic.errorMessage,
+    pollErrorCount: Number(slot.pollErrorCount || 0) + 1,
+    nextRetryAt,
+    lastPolledAt: new Date().toISOString()
+  }));
+};
 const markSlotSaving = (jobId, slotId) => updateSlot(jobId, slotId, "saving");
 
 // A failed slot is the boundary between transient Provider errors and durable, administrator-visible diagnostics.
@@ -258,5 +288,6 @@ async function getGenerationJob(id) {
 
 module.exports = {
   completeSlot, createGenerationJob, failSlot, getGenerationJob,
-  markSlotRunning, markSlotSaving, resetSlot
+  markSlotPolling, markSlotRunning, markSlotSaving, markSlotSubmitting,
+  markSlotWaitingRecovery, resetSlot
 };
