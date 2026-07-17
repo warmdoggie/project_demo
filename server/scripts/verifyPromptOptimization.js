@@ -119,6 +119,10 @@ async function main() {
   const passed = await verifyGeneratedVersion("version_pass", "designer_1");
   expect(passed.report.status === "passed", "matching required checks pass fidelity verification");
 
+  await addGeneratedVersion("version_low_score", matchingChecks.map((check) => ({ ...check, score: 0.7 })));
+  const lowScore = await verifyGeneratedVersion("version_low_score", "designer_1");
+  expect(lowScore.report.status === "manual_review_required", "Low-confidence matches require manual review");
+
   await addGeneratedVersion("version_fail", [
     ...matchingChecks.filter((check) => check.key !== "package_text"),
     { key: "package_text", required: true, state: "mismatch", score: 0.2, reason: "03 was changed to 05" }
@@ -140,7 +144,7 @@ async function main() {
   const approved = await manualApproveVerification("version_unknown", "Designer compared the physical sample", "designer_1");
   expect(approved.status === "passed" && approved.manualApproval.reason, "manual approval is recorded with a reason");
 
-  console.log(JSON.stringify({ ok: true, cases: 17, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 18, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

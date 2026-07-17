@@ -1,0 +1,51 @@
+const { verifyWithConfig } = require("../providers/fidelityProvider");
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function main() {
+  let captured;
+  const result = await verifyWithConfig({
+    standardAssets: [{ id: "standard", url: "https://example.com/standard.png", mimeType: "image/png" }],
+    generatedAsset: { id: "generated", url: "https://example.com/generated.png", mimeType: "image/png" },
+    lockedFacts: ["FRAME", "03"],
+    englishAdCopy: "Beauty That Speaks for Itself"
+  }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "vision-model",
+    fetchImpl: async (url, options) => {
+      captured = { url, body: JSON.parse(options.body) };
+      return {
+        ok: true, status: 200,
+        json: async () => ({ choices: [{ message: { content: JSON.stringify({ checks: [
+          { key: "logo", required: true, state: "match", score: 0.98, reason: "visible" }
+        ] }) } }] })
+      };
+    }
+  });
+  expect(captured.url === "https://example.com/v1/chat/completions", "Fidelity provider uses configured endpoint");
+  expect(captured.body.response_format.type === "json_object", "Fidelity provider requests JSON output");
+  const userContent = captured.body.messages[1].content;
+  expect(userContent.filter((part) => part.type === "image_url").length === 2, "Standard and generated images are both submitted");
+  expect(userContent.some((part) => part.type === "text" && part.text.includes("FRAME")), "Locked facts are included");
+  expect(result.checks[0].key === "logo", "Fidelity checks are parsed");
+
+  let structuredError;
+  try {
+    await verifyWithConfig({ standardAssets: [], generatedAsset: { url: "https://example.com/generated.png" } }, {
+      baseUrl: "https://example.com/v1", apiKey: "secret", model: "vision-model",
+      fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({ error: { message: "rate limited" } }) })
+    });
+  } catch (error) {
+    structuredError = error;
+  }
+  expect(structuredError?.statusCode === 429, "Fidelity provider retains HTTP status");
+  expect(structuredError?.failureCategory === "rate_limit", "Fidelity rate limits are categorized");
+
+  console.log(JSON.stringify({ ok: true, cases: 7 }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

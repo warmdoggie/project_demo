@@ -62,7 +62,20 @@ function verify() {
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_TASK_RECOVERY_WINDOW_MS: "30000" }).errors.some((item) => item.includes("APIMART_TASK_RECOVERY_WINDOW_MS")), "Recovery window must be at least one minute");
   expect(validateRuntimeConfig({ ...validApimartEnv, GENERATION_CONCURRENCY: "2", APIMART_SLOT_MAX_ATTEMPTS: "3" }).errors.length === 0, "Valid retry settings should pass");
 
-  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
+  const missingPromptAgent = validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_AGENT_PROVIDER: "apimart"
+  });
+  expect(missingPromptAgent.errors.some((item) => item.includes("PROMPT_AGENT_BASE_URL")), "Real prompt agent requires a base URL");
+  expect(missingPromptAgent.errors.some((item) => item.includes("PROMPT_AGENT_API_KEY")), "Real prompt agent requires an API key");
+  expect(missingPromptAgent.errors.some((item) => item.includes("PROMPT_AGENT_MODEL")), "Real prompt agent requires a model");
+
+  const invalidFidelity = validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",
+    FIDELITY_PROVIDER: "mock", FIDELITY_SCORE_THRESHOLD: "1.2"
+  });
+  expect(invalidFidelity.errors.some((item) => item.includes("FIDELITY_SCORE_THRESHOLD")), "Fidelity threshold must stay between zero and one");
+
+  console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
 }
 
 verify();

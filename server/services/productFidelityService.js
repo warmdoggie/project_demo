@@ -24,9 +24,10 @@ function normalizeChecks(value) {
   });
 }
 
-function resolveStatus(checks) {
+function resolveStatus(checks, threshold = Number(process.env.FIDELITY_SCORE_THRESHOLD || 0.85)) {
   if (checks.some((check) => check.required && check.state === "mismatch")) return "failed";
   if (checks.some((check) => check.required && check.state === "unknown")) return "manual_review_required";
+  if (scoreChecks(checks) < threshold) return "manual_review_required";
   return "passed";
 }
 

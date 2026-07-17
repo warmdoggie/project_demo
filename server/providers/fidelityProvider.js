@@ -35,10 +35,18 @@ function extractJson(value) {
   return JSON.parse(raw);
 }
 
-async function verifyWithOpenAICompatible(input) {
-  const baseUrl = String(process.env.FIDELITY_BASE_URL || process.env.APIMART_BASE_URL || "").replace(/\/$/, "");
-  const apiKey = String(process.env.FIDELITY_API_KEY || process.env.APIMART_API_KEY || "");
-  const model = String(process.env.FIDELITY_MODEL || "");
+function failureCategory(status) {
+  if (status === 429) return "rate_limit";
+  if ([401, 402, 403].includes(status)) return "authentication";
+  if ([400, 422].includes(status)) return "validation";
+  if (status >= 500) return "upstream";
+  return "unknown";
+}
+
+async function verifyWithConfig(input, config = {}) {
+  const baseUrl = String(config.baseUrl || "").replace(/\/$/, "");
+  const apiKey = String(config.apiKey || "");
+  const model = String(config.model || "");
   if (!baseUrl || !apiKey || !model) {
     throw createHttpError(500, "CONFIGURATION_ERROR", "Fidelity provider configuration is incomplete");
   }
@@ -61,7 +69,8 @@ async function verifyWithOpenAICompatible(input) {
     { type: "text", text: "Generated image:" },
     { type: "image_url", image_url: { url: generatedUrl } }
   ];
-  const response = await fetch(`${baseUrl}${process.env.FIDELITY_PATH || "/chat/completions"}`, {
+  const fetchImpl = config.fetchImpl || fetch;
+  const response = await fetchImpl(`${baseUrl}${config.path || "/chat/completions"}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -73,13 +82,26 @@ async function verifyWithOpenAICompatible(input) {
         { role: "user", content }
       ]
     }),
-    signal: AbortSignal.timeout(Number(process.env.FIDELITY_TIMEOUT_MS || 120000))
+    signal: AbortSignal.timeout(Number(config.timeoutMs || 120000))
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw createHttpError(502, "FIDELITY_PROVIDER_ERROR", payload?.error?.message || `Fidelity provider returned ${response.status}`);
+    const error = createHttpError(502, "FIDELITY_PROVIDER_ERROR", payload?.error?.message || `Fidelity provider returned ${response.status}`);
+    error.statusCode = response.status;
+    error.failureCategory = failureCategory(response.status);
+    throw error;
   }
   return extractJson(payload?.choices?.[0]?.message?.content);
+}
+
+async function verifyWithOpenAICompatible(input) {
+  return verifyWithConfig(input, {
+    baseUrl: process.env.FIDELITY_BASE_URL || process.env.APIMART_BASE_URL,
+    apiKey: process.env.FIDELITY_API_KEY || process.env.APIMART_API_KEY,
+    model: process.env.FIDELITY_MODEL,
+    path: process.env.FIDELITY_PATH || "/chat/completions",
+    timeoutMs: process.env.FIDELITY_TIMEOUT_MS
+  });
 }
 
 async function verifyProductFidelity(input) {
@@ -95,5 +117,6 @@ async function verifyProductFidelity(input) {
 module.exports = {
   REQUIRED_CHECK_KEYS,
   verifyProductFidelity,
+  verifyWithConfig,
   verifyWithOpenAICompatible
 };

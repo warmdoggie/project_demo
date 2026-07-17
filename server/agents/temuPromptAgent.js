@@ -1,4 +1,5 @@
 const mockAgent = require("./mockTemuPromptAgent");
+const apimartAgent = require("./apimartTemuPromptAgent");
 const { createHttpError } = require("../utils/errors");
 
 function getPromptAgent() {
@@ -10,7 +11,7 @@ function getPromptAgent() {
     if (missing.length) {
       throw createHttpError(500, "CONFIGURATION_ERROR", "Prompt agent configuration is incomplete", { missing });
     }
-    throw createHttpError(501, "PROVIDER_NOT_IMPLEMENTED", "APIMart prompt agent is not implemented yet");
+    return apimartAgent;
   }
   throw createHttpError(500, "CONFIGURATION_ERROR", `Unsupported prompt agent provider: ${provider}`);
 }
