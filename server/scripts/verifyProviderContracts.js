@@ -1,6 +1,11 @@
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const {
+  classifyTransportError,
+  assertLocalProxyAvailable,
+  withTransientRetry
+} = require("../providers/providerTransport");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -21,6 +26,41 @@ async function main() {
   const originalEnv = { ...process.env };
 
   try {
+    const tlsDiagnostic = classifyTransportError(
+      new Error("Client network socket disconnected before secure TLS connection was established"),
+      { proxyUrl: "http://127.0.0.1:7897" }
+    );
+    expect(tlsDiagnostic.failureCategory === "network", "TLS disconnect should be a network failure");
+    expect(tlsDiagnostic.retryable === true, "TLS disconnect should be retryable before task acceptance");
+    expect(tlsDiagnostic.userMessage.includes("代理链路"), "TLS diagnostics should mention the configured proxy path");
+
+    let retryCalls = 0;
+    const retryResult = await withTransientRetry(async () => {
+      retryCalls += 1;
+      if (retryCalls < 3) {
+        const error = new Error("temporary reset");
+        error.failureCategory = "network";
+        throw error;
+      }
+      return "ok";
+    }, { maxAttempts: 3, delaysMs: [0, 0], sleep: async () => {} });
+    expect(retryResult === "ok" && retryCalls === 3, "Transient failures should use the configured limit");
+
+    let authCalls = 0;
+    await withTransientRetry(async () => {
+      authCalls += 1;
+      const error = new Error("unauthorized");
+      error.failureCategory = "authentication";
+      throw error;
+    }, { maxAttempts: 3, delaysMs: [0, 0], sleep: async () => {} }).catch(() => undefined);
+    expect(authCalls === 1, "Authentication failures must not retry");
+
+    await assertLocalProxyAvailable("");
+    await assertLocalProxyAvailable("http://127.0.0.1:1", { timeoutMs: 50 }).then(
+      () => { throw new Error("A closed local proxy port should fail preflight"); },
+      (error) => expect(error.failureCategory === "proxy_unavailable", "Closed local proxy should be actionable")
+    );
+
     const generationProvider = require("../providers/generationProvider");
     const geminiProvider = require("../providers/geminiProvider");
     const apimartProvider = require("../providers/apimartProvider");
@@ -123,7 +163,7 @@ async function main() {
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
     expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
 
-    console.log(JSON.stringify({ ok: true, cases: 16, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 21, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {
