@@ -81,6 +81,12 @@ async function main() {
       uploadHelper.ok && uploadHelperSource.includes("mergeImageFiles"),
       "Root entry should serve the multi-image upload helper"
     );
+    const promptWorkspaceScript = await fetch(`${baseUrl}/promptOptimizationWorkspace.js`);
+    const promptWorkspaceSource = await promptWorkspaceScript.text();
+    expect(
+      promptWorkspaceScript.ok && promptWorkspaceSource.includes("createPromptOptimizationPlan"),
+      "Root entry should serve the prompt optimization workspace"
+    );
 
     const removedUiV2 = await fetch(`${baseUrl}/ui-v2/`);
     expect(!removedUiV2.ok, "Removed UI V2 mirror entry should not be served");
@@ -283,7 +289,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 28, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 29, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

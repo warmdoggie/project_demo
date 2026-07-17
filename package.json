@@ -20,6 +20,7 @@
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:product-facts": "node server/scripts/verifyProductFacts.js",
     "verify:prompt-optimization": "node server/scripts/verifyPromptOptimization.js",
+    "verify:prompt-optimization-ui": "node server/scripts/verifyPromptOptimizationUi.js",
     "verify:vercel": "node server/scripts/verifyVercelDeployment.js",
     "verify:ui-v2": "node server/scripts/verifyUiV2.js",
     "verify:multi-upload": "node server/scripts/verifyMultiImageUpload.js",

@@ -4,6 +4,11 @@ const views = {
     eyebrow: "制作方式",
     title: "选择制作方式"
   },
+  promptOptimization: {
+    el: document.querySelector("#promptOptimizationView"),
+    eyebrow: "TEMU 彩妆套图",
+    title: "智能优化 Prompt"
+  },
   suite: {
     el: document.querySelector("#suiteView"),
     eyebrow: "套图画布",
