@@ -4,6 +4,11 @@ const OpenAI = require("openai");
 const { ProxyAgent, setGlobalDispatcher } = require("undici");
 const { uploadsDir } = require("../config/storagePaths");
 const { createId } = require("../utils/ids");
+const {
+  assertLocalProxyAvailable,
+  classifyTransportError,
+  withTransientRetry
+} = require("./providerTransport");
 
 let proxyConfigured = false;
 
@@ -22,7 +27,7 @@ function failureCategoryFromStatus(statusCode) {
 
 function providerError(message, details = {}) {
   const error = new Error(message);
-  for (const key of ["provider", "model", "statusCode", "upstreamTaskId", "providerStatus", "failureCategory"]) {
+  for (const key of ["provider", "model", "statusCode", "upstreamTaskId", "providerStatus", "failureCategory", "recoveryPending", "retryAfterMs"]) {
     if (details[key] !== undefined && details[key] !== "") error[key] = details[key];
   }
   return error;
@@ -428,35 +433,44 @@ function endpointPath(baseURL, template) {
 async function fetchImageGeneration(config, body) {
   const endpoint = endpointPath(config.baseURL, config.imageGenerationPath || "/images/generations");
   configureProxy(config.proxyUrl);
-  let response;
+  await assertLocalProxyAvailable(config.proxyUrl);
 
-  try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(body)
-    });
-  } catch (error) {
-    throw providerError(`image generation request failed: ${error.cause?.message || error.message}`, {
-      provider: config.providerLabel,
-      failureCategory: error.name === "AbortError" ? "timeout" : "network"
-    });
-  }
+  return withTransientRetry(async () => {
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(body)
+      });
+    } catch (error) {
+      const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+      throw providerError(`image generation request failed: ${diagnostic.userMessage}`, {
+        provider: config.providerLabel,
+        failureCategory: diagnostic.failureCategory
+      });
+    }
 
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    throw providerError(payload?.error?.message || `image generation request failed: ${response.status}`, {
-      provider: config.providerLabel,
-      statusCode: response.status,
-      failureCategory: failureCategoryFromStatus(response.status)
-    });
-  }
-
-  return payload;
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const retryAfterSeconds = Number(response.headers?.get?.("retry-after"));
+      throw providerError(payload?.error?.message || `image generation request failed: ${response.status}`, {
+        provider: config.providerLabel,
+        statusCode: response.status,
+        failureCategory: failureCategoryFromStatus(response.status),
+        retryAfterMs: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds * 1000 : undefined
+      });
+    }
+    return payload;
+  }, {
+    maxAttempts: config.submitMaxAttempts,
+    delaysMs: config.submitRetryDelaysMs || [1000, 2000],
+    sleep: config.retrySleep,
+    proxyUrl: config.proxyUrl
+  });
 }
 
 async function fetchTaskStatus(config, taskId) {
@@ -466,37 +480,54 @@ async function fetchTaskStatus(config, taskId) {
     taskId
   );
   configureProxy(config.proxyUrl);
-  let response;
-
   try {
-    response = await fetch(endpoint, {
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`
+    return await withTransientRetry(async () => {
+      let response;
+      try {
+        response = await fetch(endpoint, {
+          headers: { Authorization: `Bearer ${config.apiKey}` }
+        });
+      } catch (error) {
+        const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+        throw providerError(`task status request failed: ${diagnostic.userMessage}`, {
+          provider: config.providerLabel,
+          upstreamTaskId: taskId,
+          failureCategory: diagnostic.failureCategory
+        });
       }
+
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const retryAfterSeconds = Number(response.headers?.get?.("retry-after"));
+        throw providerError(payload?.error?.message || `task status request failed: ${response.status}`, {
+          provider: config.providerLabel,
+          statusCode: response.status,
+          upstreamTaskId: taskId,
+          failureCategory: failureCategoryFromStatus(response.status),
+          retryAfterMs: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds * 1000 : undefined
+        });
+      }
+      return payload;
+    }, {
+      maxAttempts: config.pollErrorRetries,
+      delaysMs: config.pollRetryDelaysMs || [1000, 2000, 4000, 8000, 15000],
+      sleep: config.retrySleep,
+      proxyUrl: config.proxyUrl
     });
   } catch (error) {
-    throw providerError(`task status request failed: ${error.cause?.message || error.message}`, {
+    const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+    if (!diagnostic.retryable) throw error;
+    throw providerError(error.message, {
       provider: config.providerLabel,
+      statusCode: error.statusCode,
       upstreamTaskId: taskId,
-      failureCategory: error.name === "AbortError" ? "timeout" : "network"
+      failureCategory: diagnostic.failureCategory,
+      recoveryPending: true
     });
   }
-
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    throw providerError(payload?.error?.message || `task status request failed: ${response.status}`, {
-      provider: config.providerLabel,
-      statusCode: response.status,
-      upstreamTaskId: taskId,
-      failureCategory: failureCategoryFromStatus(response.status)
-    });
-  }
-
-  return payload;
 }
 
-async function resolveAsyncImageTask(response, config) {
+async function resolveAsyncImageTask(response, config, input = {}) {
   const directImages = imageItemsFromResponse(response);
   const payloadImages = directImages.filter((item) => imagePayloadFromItem(item));
 
@@ -507,7 +538,7 @@ async function resolveAsyncImageTask(response, config) {
     const resolved = [];
 
     for (const task of nestedTasks) {
-      resolved.push(...(await resolveAsyncImageTask(task, config)));
+      resolved.push(...(await resolveAsyncImageTask(task, config, input)));
     }
 
     return resolved;
@@ -515,6 +546,13 @@ async function resolveAsyncImageTask(response, config) {
 
   const taskId = taskIdFromResponse(response);
   if (!taskId || !config.pollTask) return directImages;
+
+  if (String(input.upstreamTaskId || "") !== String(taskId)) {
+    await input.onTaskAccepted?.({
+      upstreamTaskId: String(taskId),
+      providerStatus: taskStatusFromResponse(response) || "submitted"
+    });
+  }
 
   const maxAttempts = Math.max(1, Number(config.taskPollAttempts) || 60);
   const intervalMs = Math.max(500, Number(config.taskPollIntervalMs) || 3000);
@@ -722,15 +760,21 @@ async function generateWithConfig(input, config = {}) {
   try {
     const client = config.useFetch ? null : getClient(config);
 
-    for (const count of requests) {
-      const body = await buildImageRequestBody(input, model, count, config);
-      if (config.referenceImagesParameter && Array.isArray(body[config.referenceImagesParameter])) {
-        referenceImageCount = Math.max(referenceImageCount, body[config.referenceImagesParameter].length);
+    const resumeTaskId = String(input.upstreamTaskId || "").trim();
+    if (resumeTaskId) {
+      response = { task_id: resumeTaskId, status: "submitted" };
+      images.push(...(await resolveAsyncImageTask(response, config, input)));
+    } else {
+      for (const count of requests) {
+        const body = await buildImageRequestBody(input, model, count, config);
+        if (config.referenceImagesParameter && Array.isArray(body[config.referenceImagesParameter])) {
+          referenceImageCount = Math.max(referenceImageCount, body[config.referenceImagesParameter].length);
+        }
+        response = config.useFetch
+          ? await fetchImageGeneration(config, body)
+          : await client.images.generate(body);
+        images.push(...(await resolveAsyncImageTask(response, config, input)));
       }
-      response = config.useFetch
-        ? await fetchImageGeneration(config, body)
-        : await client.images.generate(body);
-      images.push(...(await resolveAsyncImageTask(response, config)));
     }
   } catch (error) {
     throw providerError(`${providerLabel} image generation failed with ${model}: ${error.message}`, {
@@ -739,7 +783,9 @@ async function generateWithConfig(input, config = {}) {
       statusCode: error.statusCode,
       upstreamTaskId: error.upstreamTaskId,
       providerStatus: error.providerStatus,
-      failureCategory: error.failureCategory || "unknown"
+      failureCategory: error.failureCategory || "unknown",
+      recoveryPending: error.recoveryPending,
+      retryAfterMs: error.retryAfterMs
     });
   }
 

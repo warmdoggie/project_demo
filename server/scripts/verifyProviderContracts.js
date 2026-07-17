@@ -163,7 +163,56 @@ async function main() {
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
     expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
 
-    console.log(JSON.stringify({ ok: true, cases: 21, storageDir: process.env.STORAGE_DIR }, null, 2));
+    let acceptedTask;
+    let durableSubmitCalls = 0;
+    let durablePollCalls = 0;
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        durableSubmitCalls += 1;
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_resume_contract" }] });
+      }
+      durablePollCalls += 1;
+      return jsonResponse({ data: { id: "task_resume_contract", status: "completed", result: { images: [{ url: "https://cdn.example.test/resumed.png" }] } } });
+    };
+    await apimartProvider.generate({
+      prompt: { userPrompt: "persist task id" }, modelConfig: {}, requestedCount: 1,
+      onTaskAccepted: async (task) => { acceptedTask = task; }
+    });
+    expect(acceptedTask?.upstreamTaskId === "task_resume_contract", "APIMart should expose an accepted task before polling");
+    expect(durableSubmitCalls === 1 && durablePollCalls === 1, "Normal generation should submit once and poll once");
+
+    durableSubmitCalls = 0;
+    durablePollCalls = 0;
+    await apimartProvider.generate({
+      prompt: { userPrompt: "resume task" }, modelConfig: {}, requestedCount: 1,
+      upstreamTaskId: "task_resume_contract"
+    });
+    expect(durableSubmitCalls === 0 && durablePollCalls === 1, "Resume must poll the existing task without a new submission");
+
+    process.env.APIMART_POLL_ERROR_RETRIES = "1";
+    let recoverySubmitCalls = 0;
+    let recoveryPollCalls = 0;
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        recoverySubmitCalls += 1;
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_network_recovery" }] });
+      }
+      recoveryPollCalls += 1;
+      const error = new Error("fetch failed");
+      error.cause = new Error("Client network socket disconnected before secure TLS connection was established");
+      throw error;
+    };
+    const recoveryFailure = await apimartProvider.generate({
+      prompt: { userPrompt: "recover polling" }, modelConfig: {}, requestedCount: 1
+    }).then(
+      () => { throw new Error("Polling retry exhaustion should request durable recovery"); },
+      (error) => error
+    );
+    expect(recoverySubmitCalls === 1 && recoveryPollCalls === 1, "Polling errors must not resubmit an accepted task");
+    expect(recoveryFailure.upstreamTaskId === "task_network_recovery", "Recovery error should retain the accepted task ID");
+    expect(recoveryFailure.recoveryPending === true, "Polling retry exhaustion should request durable recovery");
+
+    console.log(JSON.stringify({ ok: true, cases: 27, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {
