@@ -981,15 +981,20 @@ function suiteArtboardTitle(artboard) {
   return artboard?.querySelector(".artboard-order")?.textContent?.trim() || "候选图";
 }
 
+function selectedUnsavedSuiteArtboards() {
+  return [...selectedSuiteImages].filter((artboard) => {
+    const versionId = artboard.dataset.versionId;
+    return versionId && !savedSuiteVersionIds.has(versionId);
+  });
+}
+
 function updateSuiteSaveButton() {
   const button = document.querySelector("#approveSuite");
   if (!button) return;
 
-  const versionId = selectedSuiteImage?.dataset.versionId;
-  const isSaved = Boolean(versionId && savedSuiteVersionIds.has(versionId));
-
-  button.disabled = !selectedSuiteImage || !versionId || isSaved;
-  button.textContent = isSaved ? "已采用" : "标记采用";
+  const targets = selectedUnsavedSuiteArtboards();
+  button.disabled = targets.length === 0;
+  button.textContent = targets.length ? `保存选中图片（${targets.length}）` : "保存选中图片";
 }
 
 function markSuiteArtboardSaved(artboard) {
@@ -1774,6 +1779,7 @@ function resetSuiteSelection() {
   document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     artboard.classList.remove("selected");
     artboard.removeAttribute("data-revision-instruction");
+    artboard.querySelector(".slot-select")?.setAttribute("aria-pressed", "false");
   });
   document.querySelector("#selectedPreview").textContent = "\u2014";
   document.querySelector("#selectedImageLabel").textContent = "尚未选择图片";
@@ -1898,7 +1904,7 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
       selectedSuiteImage = artboard;
       selector.setAttribute("aria-pressed", "true");
     }
-    if (!selectedSuiteImages.size) selectedSuiteImage = null;
+    selectedSuiteImage = [...selectedSuiteImages].at(-1) || null;
 
     const index = artboard.dataset.imageIndex;
     const title = artboard.querySelector(".artboard-order").textContent;
@@ -1980,35 +1986,31 @@ document.querySelector("#approveSuite").addEventListener("click", async () => {
     return;
   }
 
-  if (!selectedSuiteImage?.dataset.versionId) {
-    setSuiteFeedback("\u8bf7\u5148\u70b9\u9009\u4e00\u5f20\u5019\u9009\u56fe\uff0c\u518d\u4fdd\u5b58\u5355\u5f20\u3002");
+  const targets = selectedUnsavedSuiteArtboards();
+  if (!targets.length) {
+    setSuiteFeedback("\u8bf7\u5148\u9009\u4e2d\u81f3\u5c11\u4e00\u5f20\u5019\u9009\u56fe\uff0c\u518d\u70b9\u51fb\u4fdd\u5b58\u3002");
     return;
   }
 
   const button = document.querySelector("#approveSuite");
-  const selectedVersionId = selectedSuiteImage.dataset.versionId;
-
-  if (savedSuiteVersionIds.has(selectedVersionId)) {
-    setSuiteFeedback("\u8fd9\u5f20\u5019\u9009\u56fe\u5df2\u4fdd\u5b58\uff0c\u53ef\u4ee5\u7ee7\u7eed\u9009\u62e9\u5176\u4ed6\u5019\u9009\u56fe\u4fdd\u5b58\u3002");
-    updateSuiteSaveButton();
-    return;
-  }
-
   button.disabled = true;
-  button.textContent = "标记中";
+  button.textContent = `正在保存 ${targets.length} 张`;
 
   try {
-    await apiRequest(`/api/versions/${selectedVersionId}/selection`, { method: "PATCH", body: { isSelected: true } });
+    await apiRequest("/api/versions/selection", {
+      method: "PATCH",
+      body: { versionIds: targets.map((artboard) => artboard.dataset.versionId) }
+    });
   } catch (error) {
     button.disabled = false;
-    button.textContent = "标记采用";
-    setSuiteFeedback(`标记采用失败：${error.message}`);
+    updateSuiteSaveButton();
+    setSuiteFeedback(`保存失败：${error.message}`);
     return;
   }
 
   const prompt = document.querySelector("#suitePrompt").value.trim();
   const product = document.querySelector("#suiteProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
-  const historyEntries = [selectedSuiteImage].map((artboard) => {
+  const historyEntries = targets.map((artboard) => {
     const artClass = [...artboard.classList].find((className) => className.startsWith("artboard-"));
     const version = artboard.querySelector(".artboard-version").textContent.trim() || "V1";
     const revisionInstruction = artboard.dataset.revisionInstruction || suiteRevisionDrafts.get(artboard.dataset.imageIndex) || "";
@@ -2026,16 +2028,19 @@ document.querySelector("#approveSuite").addEventListener("click", async () => {
   });
 
   addHistoryRecords(historyEntries);
-  savedSuiteVersionIds.add(selectedVersionId);
-  markSuiteArtboardSaved(selectedSuiteImage);
+  targets.forEach((artboard) => {
+    savedSuiteVersionIds.add(artboard.dataset.versionId);
+    markSuiteArtboardSaved(artboard);
+  });
 
   const totalGenerated = (currentSuiteGeneration?.versions || []).filter((version) => version.id).length || 1;
+  const savedNow = targets.length;
   suiteSaved = savedSuiteVersionIds.size >= totalGenerated;
   document.querySelector("#canvasStatus").textContent = `\u5df2\u4fdd\u5b58 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20 \u00b7 \u53ef\u7ee7\u7eed\u9009\u62e9\u5176\u4ed6\u5019\u9009\u56fe`;
-  document.querySelector("#assistantTitle").textContent = "\u5355\u5f20\u5df2\u4fdd\u5b58";
-  document.querySelector("#assistantText").textContent = "\u5df2\u4fdd\u5b58\u5f53\u524d\u9009\u4e2d\u5019\u9009\u56fe\uff0c\u5176\u4ed6\u5019\u9009\u56fe\u4ecd\u7136\u53ef\u4ee5\u7ee7\u7eed\u9884\u89c8\u548c\u5355\u72ec\u4fdd\u5b58\u3002";
-  setSuiteFeedback(`\u4fdd\u5b58\u6210\u529f\uff1a\u5df2\u4fdd\u5b58 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20\u3002`);
-  updateSuiteSaveButton();
+  document.querySelector("#assistantTitle").textContent = `${savedNow} \u5f20\u56fe\u7247\u5df2\u4fdd\u5b58`;
+  document.querySelector("#assistantText").textContent = "\u672a\u9009\u4e2d\u7684\u5019\u9009\u56fe\u4e0d\u4f1a\u8fdb\u5165\u5df2\u4fdd\u5b58\u5386\u53f2\u3002";
+  resetSuiteSelection();
+  setSuiteFeedback(`\u4fdd\u5b58\u6210\u529f\uff1a\u672c\u6b21\u4fdd\u5b58 ${savedNow} \u5f20\uff0c\u7d2f\u8ba1 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20\u3002`);
 });
 
 function setSingleFeedback(message) {

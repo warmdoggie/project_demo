@@ -87,10 +87,19 @@ async function main() {
     reopened.versions.map((version) => version.candidateIndex).join(",") === "1,2,3,4,5,6",
     "Reopened task versions should use deterministic candidate order"
   );
+  expect(complete.versions.every((version) => version.isSaved === false), "New candidates should be explicitly marked as unsaved");
   expect((await historyService.listHistory({ taskId: task.id })).length === 0, "Unselected candidates must not appear in saved history");
-  await versionService.selectVersion(complete.versions[0].id);
+  await versionService.selectVersions(complete.versions.slice(0, 2).map((version) => version.id));
   const savedHistory = await historyService.listHistory({ taskId: task.id });
-  expect(savedHistory.length === 1 && savedHistory[0].versionId === complete.versions[0].id, "Only the explicitly saved candidate should appear in history");
+  expect(savedHistory.length === 2, "Every explicitly saved candidate should appear in history");
+  expect(complete.versions.slice(0, 2).every((version) => savedHistory.some((item) => item.versionId === version.id)), "Saved history should contain both selected candidates");
+
+  const { updateDatabase } = require("../repositories/storageRepository");
+  const legacyVersion = { ...complete.versions[2], id: "version_legacy_saved", isSelected: false };
+  delete legacyVersion.isSaved;
+  await updateDatabase((db) => ({ ...db, generatedVersions: [legacyVersion, ...db.generatedVersions] }));
+  const compatibleHistory = await historyService.listHistory({ taskId: task.id });
+  expect(compatibleHistory.some((item) => item.versionId === legacyVersion.id), "Legacy versions without an explicit save flag should remain visible");
 
   process.env.MOCK_FAIL_SLOT_INDEX = "2";
   const retryTask = await taskService.createTask({
@@ -219,7 +228,7 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
 }
 
 main().catch((error) => {

@@ -59,5 +59,11 @@ expect(!app.includes('document.querySelector("#saveSuiteDraft")'), "Suite draft-
 expect(!app.includes('document.querySelector("#saveSingleDraft")'), "Single draft-save handler must be removed");
 expect(/id="assistantActions"(?![^>]*\bhidden\b)/.test(html), "Suite save action must remain visible before a candidate is selected");
 expect(!app.includes('document.querySelector("#assistantActions").hidden'), "Suite save action must not be hidden by generation state");
+expect(app.includes("function selectedUnsavedSuiteArtboards()"), "Suite save state should derive from the full multi-selection");
+expect(app.includes("const targets = selectedUnsavedSuiteArtboards();"), "Suite save handler should collect every selected unsaved candidate");
+expect(app.includes('apiRequest("/api/versions/selection"'), "Suite save handler should use the batch selection API");
+expect(app.includes("body: { versionIds: targets.map"), "Suite save request should include every selected version ID");
+expect(app.includes("targets.forEach((artboard) =>"), "Suite save handler should mark every saved candidate");
+expect(app.includes("resetSuiteSelection();"), "Suite save success should reset the selected count");
 
-console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));

@@ -244,7 +244,8 @@ async function createReview(versionId, input = {}) {
         ? {
             ...item,
             status: nextStatus,
-            isSelected: decision === "approve" ? true : item.isSelected
+          isSelected: decision === "approve" ? true : item.isSelected,
+          isSaved: decision === "approve" ? true : item.isSaved
           }
         : item
     )),
@@ -267,7 +268,8 @@ async function createReview(versionId, input = {}) {
     version: {
       ...version,
       status: nextStatus,
-      isSelected: decision === "approve" ? true : version.isSelected
+      isSelected: decision === "approve" ? true : version.isSelected,
+      isSaved: decision === "approve" ? true : version.isSaved
     }
   };
 }
@@ -321,24 +323,51 @@ async function deleteVersion(versionId, input = {}) {
   };
 }
 
-async function selectVersion(versionId) {
-  const { version } = await getVersionContext(versionId);
-  let selectedVersion;
-  await updateDatabase((db) => ({
-    ...db,
-    generatedVersions: db.generatedVersions.map((item) => {
-      if (item.taskId !== version.taskId || item.slotId !== version.slotId) return item;
-      const next = { ...item, isSelected: item.id === versionId };
-      if (item.id === versionId) selectedVersion = next;
+async function selectVersions(versionIds) {
+  const normalizedIds = [...new Set(Array.isArray(versionIds) ? versionIds.map(normalizeString).filter(Boolean) : [])];
+  if (!normalizedIds.length) throw createHttpError(400, "VALIDATION_ERROR", "versionIds is required");
+
+  let selectedVersions = [];
+  await updateDatabase((db) => {
+    const targets = db.generatedVersions.filter((item) => normalizedIds.includes(item.id));
+    if (targets.length !== normalizedIds.length) {
+      const foundIds = new Set(targets.map((item) => item.id));
+      throw createHttpError(404, "NOT_FOUND", "One or more generated versions were not found", {
+        missingVersionIds: normalizedIds.filter((id) => !foundIds.has(id))
+      });
+    }
+
+    const targetIds = new Set(normalizedIds);
+    const targetSlots = new Set(targets.map((item) => `${item.taskId}:${item.slotId}`));
+    const savedAt = new Date().toISOString();
+    const generatedVersions = db.generatedVersions.map((item) => {
+      const isTarget = targetIds.has(item.id);
+      const sharesTargetSlot = targetSlots.has(`${item.taskId}:${item.slotId}`);
+      if (!isTarget && !sharesTargetSlot) return item;
+      const next = {
+        ...item,
+        isSelected: isTarget,
+        isSaved: isTarget ? true : item.isSaved,
+        savedAt: isTarget ? savedAt : item.savedAt
+      };
+      if (isTarget) selectedVersions.push(next);
       return next;
-    })
-  }));
-  return { version: selectedVersion };
+    });
+    return { ...db, generatedVersions };
+  });
+  selectedVersions = normalizedIds.map((id) => selectedVersions.find((version) => version.id === id));
+  return { versions: selectedVersions };
+}
+
+async function selectVersion(versionId) {
+  const result = await selectVersions([versionId]);
+  return { version: result.versions[0] };
 }
 
 module.exports = {
   createReview,
   createRevision,
   deleteVersion,
-  selectVersion
+  selectVersion,
+  selectVersions
 };

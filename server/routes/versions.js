@@ -5,6 +5,15 @@ const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 
+router.patch("/selection", requireRole(["admin", "designer"]), async (req, res, next) => {
+  try {
+    const result = await versionService.selectVersions(req.body?.versionIds);
+    sendSuccess(res, result);
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.patch("/:id/selection", requireRole(["admin", "designer"]), async (req, res, next) => {
   try {
     const result = await versionService.selectVersion(req.params.id);
