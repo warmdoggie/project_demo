@@ -1435,13 +1435,22 @@ async function openTask(taskId) {
   showView("single");
   currentSingleGeneration = { task, job: latestJob, versions, assets };
   if (versions.length) {
-    renderSingleGeneratedImage(assets.filter((asset) => versions.some((version) => version.assetId === asset.id)));
+    const version = currentSingleVersion();
+    renderSingleGeneratedImage(assets.filter((asset) => asset.id === version?.assetId));
     document.querySelector("#singleOutputEmpty").hidden = true;
     document.querySelector("#singleGeneratedArt").hidden = false;
     singleGenerated = true;
     document.querySelector(".single-creator-shell").classList.add("revision-open");
+    document.querySelector("#singleAssistantMessage").hidden = false;
+    document.querySelector("#singleAssistantTitle").textContent = version?.isSaved || version?.isSelected ? "已加载保存的单张" : "已加载尚未保存的候选图";
+    document.querySelector("#singleAssistantText").textContent = version?.isSaved || version?.isSelected ? "这张图片已在保存历史中。" : "确认使用后，请点击“保存当前单张”。";
+    document.querySelector("#singleResultMeta").hidden = false;
+    document.querySelector("#singleResultMeta").querySelector("b").textContent = `V${version?.versionNumber || 1}`;
+    document.querySelector("#singleVersion").textContent = `版本 V${version?.versionNumber || 1} · 单张方案`;
+    document.querySelector("#singleCanvasStatus").textContent = version?.isSaved || version?.isSelected ? "已保存 · 可在保存历史查看" : "候选图 · 尚未保存";
     document.querySelector("#singleRevisionPrompt").disabled = false;
     document.querySelector("#applySingleRevision").disabled = false;
+    updateSingleSaveButton();
   }
 }
 
@@ -2048,6 +2057,19 @@ function setSingleFeedback(message) {
   feedback.classList.add("show");
 }
 
+function currentSingleVersion() {
+  return [...(currentSingleGeneration?.versions || [])]
+    .sort((a, b) => Number(b.versionNumber || 0) - Number(a.versionNumber || 0))[0] || null;
+}
+
+function updateSingleSaveButton() {
+  const button = document.querySelector("#approveSingle");
+  const version = currentSingleVersion();
+  const isSaved = Boolean(version?.isSaved || version?.isSelected);
+  button.disabled = !singleGenerated || !version || isSaved;
+  button.textContent = isSaved ? "已保存到保存历史" : "保存当前单张";
+}
+
 async function generateSingle() {
   const prompt = document.querySelector("#singlePrompt").value.trim();
   const generateButton = document.querySelector("#generateSingle");
@@ -2069,14 +2091,15 @@ async function generateSingle() {
   document.querySelector("#singleGeneratedArt").classList.remove("revised");
   document.querySelector("#singleVersion").textContent = "\u751f\u6210\u4e2d";
   document.querySelector("#singleCanvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u5355\u5f20\u4efb\u52a1";
+  document.querySelector("#singleAssistantMessage").hidden = false;
   document.querySelector("#singleAssistantTitle").textContent = "\u6b63\u5728\u751f\u6210\u80cc\u666f\u4e0e\u5c40\u90e8\u7d20\u6750";
   document.querySelector("#singleAssistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
   document.querySelector("#singleResultMeta").hidden = true;
-  document.querySelector("#singleAssistantActions").hidden = true;
   document.querySelector("#singleRevisionPrompt").value = "";
   document.querySelector("#singleRevisionPrompt").disabled = true;
   document.querySelector("#applySingleRevision").disabled = true;
   document.querySelector("#singleFeedback").classList.remove("show");
+  updateSingleSaveButton();
 
   try {
     const productName = document.querySelector("#singleProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
@@ -2107,22 +2130,23 @@ async function generateSingle() {
       }
     });
     renderSingleGeneratedImage(completed.assets || []);
+    currentSingleGeneration = { task, ...completed };
 
     singleGenerated = completed.job.status === "succeeded";
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleGeneratedArt").hidden = false;
     document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
-    document.querySelector("#singleCanvasStatus").textContent = "V1 \u5df2\u751f\u6210 \u00b7 \u5df2\u4fdd\u5b58\u5230\u540e\u7aef";
-    document.querySelector("#singleAssistantTitle").textContent = "\u5355\u5f20\u65b9\u6848\u5df2\u751f\u6210\uff0c\u54ea\u91cc\u4e0d\u5408\u9002\uff1f";
-    document.querySelector("#singleAssistantText").textContent = "\u751f\u6210\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u540e\u7aef\uff0c\u5386\u53f2\u9875\u4f1a\u4ece\u540e\u7aef\u8bfb\u53d6\u3002";
+    document.querySelector("#singleCanvasStatus").textContent = "V1 \u5df2\u751f\u6210 \u00b7 \u5c1a\u672a\u4fdd\u5b58";
+    document.querySelector("#singleAssistantTitle").textContent = "\u5355\u5f20\u5019\u9009\u56fe\u5df2\u751f\u6210";
+    document.querySelector("#singleAssistantText").textContent = "\u786e\u8ba4\u4f7f\u7528\u540e\uff0c\u8bf7\u70b9\u51fb\u201c\u4fdd\u5b58\u5f53\u524d\u5355\u5f20\u201d\uff1b\u672a\u4fdd\u5b58\u7684\u5019\u9009\u56fe\u4e0d\u4f1a\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002";
     document.querySelector(".single-creator-shell").classList.add("revision-open");
     document.querySelector("#singleResultMeta").hidden = false;
-    document.querySelector("#singleAssistantActions").hidden = false;
     document.querySelector("#singleRevisionPrompt").disabled = false;
     document.querySelector("#applySingleRevision").disabled = false;
+    updateSingleSaveButton();
     generateButton.disabled = false;
     generateButton.innerHTML = "\u91cd\u65b0\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>OK</b>";
-    setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u540e\u7aef\u5df2\u4fdd\u5b58\u4efb\u52a1\u3001\u7d20\u6750\u548c\u7248\u672c\u8bb0\u5f55\u3002");
+    setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u5f53\u524d\u662f\u5019\u9009\u56fe\uff0c\u70b9\u51fb\u201c\u4fdd\u5b58\u5f53\u524d\u5355\u5f20\u201d\u540e\u624d\u4f1a\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002");
   } catch (error) {
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleOutputEmpty").hidden = false;
@@ -2158,12 +2182,6 @@ document.querySelectorAll("[data-revision-target]").forEach((button) => {
   });
 });
 
-document.querySelector("#focusSingleRevision").addEventListener("click", () => {
-  document.querySelector("#singleAssistantTitle").textContent = "请选择不合适的部分";
-  document.querySelector("#singleAssistantText").textContent = "\u5148\u9009\u62e9\u4fee\u6539\u8303\u56f4\uff0c\u518d\u63cf\u8ff0\u5177\u4f53\u95ee\u9898\u3002";
-  document.querySelector("#singleRevisionPrompt").focus();
-});
-
 document.querySelector("#applySingleRevision").addEventListener("click", async () => {
   const revision = document.querySelector("#singleRevisionPrompt").value.trim();
   const button = document.querySelector("#applySingleRevision");
@@ -2179,7 +2197,7 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
   }
 
   const revisionTargets = [...selectedSingleTargets];
-  const originalVersion = currentSingleGeneration?.versions?.[0];
+  const originalVersion = currentSingleVersion();
   if (!originalVersion) {
     setSingleFeedback("当前图片缺少可编辑版本，请重新打开任务后再试。");
     return;
@@ -2203,6 +2221,10 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
     const newVersion = detail.versions[0];
     document.querySelector("#singleVersion").textContent = `新版本 V${newVersion.versionNumber}`;
     document.querySelector("#singleCanvasStatus").textContent = `新版本 V${newVersion.versionNumber} 已生成 · 原版已保留`;
+    document.querySelector("#singleAssistantMessage").hidden = false;
+    document.querySelector("#singleAssistantTitle").textContent = "新版本已生成，尚未保存";
+    document.querySelector("#singleAssistantText").textContent = "确认使用这个版本后，请点击“保存当前单张”。";
+    updateSingleSaveButton();
     setSingleFeedback(`新版本 V${newVersion.versionNumber} 已生成，原版未被覆盖。`);
   } catch (error) {
     setSingleFeedback(`修改失败：${error.message}`);
@@ -2244,17 +2266,25 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
 });
 
 document.querySelector("#approveSingle").addEventListener("click", async () => {
-  const version = currentSingleGeneration?.versions?.[0];
-  if (!version) return setSingleFeedback("当前没有可标记采用的版本。");
+  const button = document.querySelector("#approveSingle");
+  const version = currentSingleVersion();
+  if (!version) return setSingleFeedback("当前没有可保存的版本。");
+  button.disabled = true;
+  button.textContent = "正在保存…";
+  let savedVersion;
   try {
-    await apiRequest(`/api/versions/${version.id}/selection`, { method: "PATCH", body: { isSelected: true } });
+    const result = await apiRequest(`/api/versions/${version.id}/selection`, { method: "PATCH", body: { isSelected: true } });
+    savedVersion = result.version;
   } catch (error) {
-    return setSingleFeedback(`标记采用失败：${error.message}`);
+    updateSingleSaveButton();
+    return setSingleFeedback(`保存失败：${error.message}`);
   }
-  document.querySelector("#singleCanvasStatus").textContent = "\u5355\u5f20\u5df2\u786e\u8ba4 \u00b7 \u5f85\u4eba\u5de5\u5408\u6210";
-  document.querySelector("#singleAssistantTitle").textContent = "\u5f53\u524d\u5355\u5f20\u5df2\u786e\u8ba4";
-  document.querySelector("#singleAssistantText").textContent = "\u6b63\u5f0f\u7cfb\u7edf\u4e2d\uff0c\u8be5\u7ed3\u679c\u4f1a\u8fdb\u5165\u4eba\u5de5\u5408\u6210\u4e0e\u68c0\u67e5\u3002";
-  setSingleFeedback("已标记采用当前单张版本。");
+  currentSingleGeneration.versions = currentSingleGeneration.versions.map((item) => item.id === version.id ? savedVersion : item);
+  updateSingleSaveButton();
+  document.querySelector("#singleCanvasStatus").textContent = "当前单张已保存 · 可在保存历史查看";
+  document.querySelector("#singleAssistantTitle").textContent = "当前单张已保存";
+  document.querySelector("#singleAssistantText").textContent = "这张图片已经进入保存历史。";
+  setSingleFeedback("保存成功：当前单张已进入保存历史。");
 });
 
 function collectFormData() {

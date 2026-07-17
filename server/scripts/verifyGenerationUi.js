@@ -80,5 +80,10 @@ expect(app.includes("resetSuiteSelection();"), "Suite save success should reset 
 expect(html.includes("保存历史"), "Navigation should name the page saved history");
 expect(!html.includes("生成历史"), "Navigation and page copy should no longer call saved results generation history");
 expect(app.includes('eyebrow: "保存历史"') && app.includes('title: "保存历史"'), "History page metadata should use saved history");
+expect(!html.includes("先上传参考方向"), "Single assistant should not show the initial reference-direction card");
+expect(/id="singleAssistantMessage"[^>]*\bhidden\b/.test(html), "Single assistant status card should start hidden");
+expect(/id="singleAssistantActions"(?![^>]*\bhidden\b)/.test(html), "Single save action must remain visible before generation");
+expect(/id="approveSingle"[^>]*\bdisabled\b/.test(html), "Single save action should be disabled until a candidate exists");
+expect(app.includes("function updateSingleSaveButton()"), "Single save state should be derived from the current version");
 
-console.log(JSON.stringify({ ok: true, cases: 44 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));

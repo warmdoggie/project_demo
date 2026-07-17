@@ -601,11 +601,11 @@
             </div>
 
             <div class="assistant-thread single-assistant-thread">
-              <article class="assistant-message">
+              <article class="assistant-message assistant-status-card" id="singleAssistantMessage" hidden>
                 <span>AI</span>
                 <div>
-                  <strong id="singleAssistantTitle">先上传参考方向</strong>
-                  <p id="singleAssistantText">我会参考版式生成背景、模特、妆效或局部素材。真实产品图始终由美工保留并合成。</p>
+                  <strong id="singleAssistantTitle"></strong>
+                  <p id="singleAssistantText"></p>
                 </div>
               </article>
 
@@ -627,10 +627,8 @@
                 <button type="button" class="primary-button" id="applySingleRevision" disabled>修改当前图片</button>
               </div>
 
-              <div class="assistant-actions" id="singleAssistantActions" hidden>
-                <span>这张图片需要修改吗？</span>
-                <button type="button" class="secondary-button" id="focusSingleRevision">指出不合适的位置</button>
-                <button type="button" class="confirm-button" id="approveSingle">保存当前单张</button>
+              <div class="assistant-actions" id="singleAssistantActions">
+                <button type="button" class="confirm-button" id="approveSingle" disabled>保存当前单张</button>
               </div>
 
               <div class="suite-feedback" id="singleFeedback" aria-live="polite"></div>
