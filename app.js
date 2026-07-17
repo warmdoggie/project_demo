@@ -16,8 +16,8 @@ const views = {
   },
   history: {
     el: document.querySelector("#historyView"),
-    eyebrow: "生成历史",
-    title: "生成历史"
+    eyebrow: "保存历史",
+    title: "保存历史"
   },
   result: {
     el: document.querySelector("#resultView"),

@@ -77,5 +77,8 @@ expect(app.includes('apiRequest("/api/versions/selection"'), "Suite save handler
 expect(app.includes("body: { versionIds: targets.map"), "Suite save request should include every selected version ID");
 expect(app.includes("targets.forEach((artboard) =>"), "Suite save handler should mark every saved candidate");
 expect(app.includes("resetSuiteSelection();"), "Suite save success should reset the selected count");
+expect(html.includes("保存历史"), "Navigation should name the page saved history");
+expect(!html.includes("生成历史"), "Navigation and page copy should no longer call saved results generation history");
+expect(app.includes('eyebrow: "保存历史"') && app.includes('title: "保存历史"'), "History page metadata should use saved history");
 
-console.log(JSON.stringify({ ok: true, cases: 41 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 44 }, null, 2));

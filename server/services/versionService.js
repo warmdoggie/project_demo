@@ -346,9 +346,12 @@ async function selectVersions(versionIds) {
       if (!isTarget && !sharesTargetSlot) return item;
       const next = {
         ...item,
+        status: isTarget && item.status === "deleted" ? "generated" : item.status,
         isSelected: isTarget,
         isSaved: isTarget ? true : item.isSaved,
-        savedAt: isTarget ? savedAt : item.savedAt
+        savedAt: isTarget ? savedAt : item.savedAt,
+        deletedAt: isTarget ? undefined : item.deletedAt,
+        deletedBy: isTarget ? undefined : item.deletedBy
       };
       if (isTarget) selectedVersions.push(next);
       return next;

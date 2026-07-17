@@ -99,6 +99,11 @@ async function main() {
   const savedHistory = await historyService.listHistory({ taskId: task.id });
   expect(savedHistory.length === 2, "Every explicitly saved candidate should appear in history");
   expect(complete.versions.slice(0, 2).every((version) => savedHistory.some((item) => item.versionId === version.id)), "Saved history should contain both selected candidates");
+  await versionService.deleteVersion(complete.versions[0].id);
+  expect((await historyService.listHistory({ taskId: task.id })).length === 1, "Deleting a saved version should remove it from saved history");
+  const restored = await versionService.selectVersion(complete.versions[0].id);
+  expect(restored.version.status === "generated" && !restored.version.deletedAt, "Saving a deleted version again should restore it");
+  expect((await historyService.listHistory({ taskId: task.id })).length === 2, "A restored version should return to saved history");
 
   const { updateDatabase } = require("../repositories/storageRepository");
   const legacyVersion = { ...complete.versions[2], id: "version_legacy_saved", isSelected: false };
@@ -383,7 +388,7 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 42 }, null, 2));
 }
 
 main().catch((error) => {
