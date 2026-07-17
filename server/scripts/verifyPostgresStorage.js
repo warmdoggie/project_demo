@@ -8,9 +8,11 @@ const { Pool } = require("pg");
 
 const projectRoot = path.join(__dirname, "..", "..");
 const envExample = fs.readFileSync(path.join(projectRoot, ".env.example"), "utf8");
+const composeConfig = fs.readFileSync(path.join(projectRoot, "docker-compose.yml"), "utf8");
 
 async function main() {
   assert(fs.existsSync(path.join(projectRoot, "docker-compose.yml")), "PostgreSQL Compose runtime should exist");
+  assert(composeConfig.includes("name: postgresql-storage-migration"), "Compose should reuse the migrated PostgreSQL project and data volume");
   assert(envExample.includes("STORAGE_DRIVER=postgres"), "PostgreSQL should be the documented default driver");
   assert(envExample.includes("DATABASE_URL="), "PostgreSQL connection URL should be documented");
 
