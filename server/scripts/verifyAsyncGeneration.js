@@ -388,7 +388,48 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 42 }, null, 2));
+  const verifyingTask = await taskService.createTask({ title: "Interrupted fidelity verification", workflowType: "single", imageTypes: ["hero"] });
+  const verifyingJob = await generationService.createGenerationJob(verifyingTask.id, {
+    requestedCount: 1,
+    imageType: "hero",
+    prompt: { userPrompt: "Resume fidelity verification" },
+    modelConfig: { provider: "mock" },
+    promptOptimizationItemId: "prompt_item_recovery"
+  });
+  const verifyingSlotId = verifyingJob.job.slots[0].id;
+  await generationService.markSlotRunning(verifyingJob.job.id, verifyingSlotId);
+  await generationService.markSlotSaving(verifyingJob.job.id, verifyingSlotId);
+  await updateDatabase((db) => ({
+    ...db,
+    assets: [
+      { id: "asset_recovery_standard", taskId: verifyingTask.id, url: "/mock/standard.png" },
+      { id: "asset_recovery_generated", taskId: verifyingTask.id, url: "/mock/generated.png", metadata: {} },
+      ...db.assets
+    ],
+    promptOptimizationItems: [{
+      id: "prompt_item_recovery", taskId: verifyingTask.id,
+      standardAssetIds: ["asset_recovery_standard"], lockedFacts: ["FRAME"], englishAdCopy: "Beauty That Speaks"
+    }, ...db.promptOptimizationItems],
+    generatedVersions: [{
+      id: "version_recovery", taskId: verifyingTask.id, jobId: verifyingJob.job.id,
+      assetId: "asset_recovery_generated", promptOptimizationItemId: "prompt_item_recovery", verificationStatus: "pending"
+    }, ...db.generatedVersions],
+    generationJobs: db.generationJobs.map((job) => job.id === verifyingJob.job.id ? {
+      ...job,
+      slots: job.slots.map((slot) => slot.id === verifyingSlotId ? {
+        ...slot, status: "verifying", assetId: "asset_recovery_generated", versionId: "version_recovery"
+      } : slot)
+    } : job)
+  }));
+  await generationRunner.recoverInterruptedJobs();
+  const resumedVerification = await waitFor(async () => {
+    const detail = await generationService.getGenerationJob(verifyingJob.job.id);
+    return detail.job.status === "succeeded" ? detail : null;
+  });
+  expect(resumedVerification.versions[0].verificationStatus === "manual_review_required", "Restart recovery should finish pending fidelity verification");
+  expect(resumedVerification.job.progress === 100, "Recovered verification should finish the generation job");
+
+  console.log(JSON.stringify({ ok: true, cases: 44 }, null, 2));
 }
 
 main().catch((error) => {

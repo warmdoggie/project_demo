@@ -20,10 +20,14 @@ async function jobContext(jobId) {
 async function runSlot(jobId, slotId) {
   const { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
-  if (!slot || !["queued", "polling", "waiting_recovery"].includes(slot.status)) return;
+  if (!slot || !["queued", "polling", "waiting_recovery", "verifying"].includes(slot.status)) return;
   // Measure the complete slot attempt so diagnostics show Provider + persistence time, not just the upstream call.
   const startedAt = Date.now();
   try {
+    if (slot.status === "verifying") {
+      await generationService.resumeSlotVerification(jobId, slotId);
+      return;
+    }
     const upstreamTaskId = String(slot.upstreamTaskId || "").trim();
     if (upstreamTaskId) {
       await generationService.markSlotPolling(jobId, slotId, {
@@ -88,6 +92,7 @@ async function runJob(jobId) {
   const now = Date.now();
   const runnable = job.slots.filter((slot) => slot.status === "queued"
     || slot.status === "polling"
+    || slot.status === "verifying"
     || (slot.status === "waiting_recovery" && Date.parse(slot.nextRetryAt || 0) <= now));
   await runWithConcurrency(runnable, Math.max(1, Number(process.env.GENERATION_CONCURRENCY || 2)), (slot) => runSlot(jobId, slot.id));
 }
@@ -142,10 +147,11 @@ async function recoverInterruptedJobs() {
       const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
       const hasQueuedSlot = job.slots?.some((slot) => slot.status === "queued");
       const hasPollingSlot = job.slots?.some((slot) => slot.status === "polling" && slot.upstreamTaskId);
+      const hasVerifyingSlot = job.slots?.some((slot) => slot.status === "verifying" && slot.versionId && slot.assetId);
       const waitingSlots = job.slots?.filter((slot) => slot.status === "waiting_recovery" && slot.upstreamTaskId) || [];
-      if (!hasInterruptedSlot && !hasQueuedSlot && !hasPollingSlot && !waitingSlots.length) return job;
+      if (!hasInterruptedSlot && !hasQueuedSlot && !hasPollingSlot && !hasVerifyingSlot && !waitingSlots.length) return job;
       if (hasInterruptedSlot) recovered.push(job.id);
-      if (hasQueuedSlot || hasPollingSlot) resumable.push(job.id);
+      if (hasQueuedSlot || hasPollingSlot || hasVerifyingSlot) resumable.push(job.id);
       waitingSlots.forEach((slot) => scheduled.push({ jobId: job.id, nextRetryAt: slot.nextRetryAt || new Date().toISOString() }));
       const slots = job.slots.map((slot) => {
         if (slot.status === "submitting" && !slot.upstreamTaskId) {

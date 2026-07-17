@@ -1,0 +1,47 @@
+const fs = require("fs");
+const path = require("path");
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const root = path.join(__dirname, "..", "..");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const workspace = fs.readFileSync(path.join(root, "promptOptimizationWorkspace.js"), "utf8");
+const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+const slots = [
+  "hero", "usage_scene", "multi_angle", "ambient_scene", "model",
+  "core_selling_point", "product_detail", "comparison", "dimensions", "specification_table",
+  "accessories", "craft", "sku_series", "ingredients", "usage_advice", "after_sales", "purchase_guide"
+];
+
+expect(html.includes('id="promptOptimizationView"'), "Prompt optimization workspace exists");
+expect(html.includes('data-view="promptOptimization"'), "Sidebar exposes prompt optimization workspace");
+for (const slot of slots) {
+  expect(html.includes(`data-temu-slot-id="${slot}"`), `Slot card exists: ${slot}`);
+}
+expect(html.includes('id="temuMainSelectedCount"') && html.includes('id="temuDetailSelectedCount"'), "Each slot group has a selected count");
+expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
+expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
+expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
+for (const functionName of [
+  "collectPromptOptimizationInput", "createPromptOptimizationPlan",
+  "renderPromptOptimizationItems", "renderVerificationReport"
+]) {
+  expect(workspace.includes(`function ${functionName}`) || workspace.includes(`async function ${functionName}`), `Workspace implements ${functionName}`);
+}
+expect(app.includes("promptOptimizationView"), "Root navigation registers the workspace view");
+expect(styles.includes(".temu-slot-card.is-selected"), "Selected slot card has a visual state");
+expect(styles.includes(".temu-verification-status"), "Verification states have explicit styling");
+expect(html.includes('<script src="promptOptimizationWorkspace.js"></script>'), "Workspace script is loaded");
+expect(workspace.includes("if (!saved) throw new Error"), "Plan confirmation stops when a prompt revision cannot be saved");
+expect(!workspace.includes('provider: "mock"'), "Workspace must not force paid deployments back to the mock image provider");
+expect(workspace.includes("report.standardAssets"), "Verification UI renders standard product references");
+expect(styles.includes(".temu-verification-images"), "Standard and generated images have comparison styling");
+expect(
+  workspace.indexOf('button.dataset.generated = "true"') < workspace.indexOf("GenerationLifecycle.pollJob"),
+  "A started job switches to explicit regeneration before polling can fail"
+);
+
+console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));

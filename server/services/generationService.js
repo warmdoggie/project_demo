@@ -4,8 +4,11 @@ const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { verifyGeneratedVersion } = require("./productFidelityService");
 
-const IMAGE_TYPES = new Set(["main", "selling_point", "scene", "model", "detail", "sku"]);
+const { SLOT_CATALOG } = require("./temuSlotCatalog");
+
+const IMAGE_TYPES = new Set(["main", "selling_point", "scene", "model", "detail", "sku", ...SLOT_CATALOG.map((slot) => slot.id)]);
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -44,6 +47,7 @@ function normalizeInput(task, input = {}) {
     },
     parentVersionId: normalizeString(input.parentVersionId),
     canvasSlotId: normalizeString(input.canvasSlotId),
+    promptOptimizationItemId: normalizeString(input.promptOptimizationItemId),
     idempotencyKey: normalizeString(input.idempotencyKey),
     createdBy: normalizeString(input.createdBy)
   };
@@ -116,6 +120,7 @@ async function createGenerationJob(taskId, input) {
     modelConfig: normalized.modelConfig,
     parentVersionId: normalized.parentVersionId || undefined,
     canvasSlotId: normalized.canvasSlotId || undefined,
+    promptOptimizationItemId: normalized.promptOptimizationItemId || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
     versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
     createdBy: normalized.createdBy,
@@ -252,6 +257,30 @@ const queueSlotAttempt = (jobId, slotId, error) => {
   });
 };
 
+async function finishPromptVerification(jobId, slotId, versionId, assetId) {
+  const verification = await verifyGeneratedVersion(versionId, jobId);
+  const completedAt = new Date().toISOString();
+  const finalJob = await updateSlot(jobId, slotId, "succeeded", { assetId, versionId, completedAt });
+  await updateDatabase((db) => appendAuditLog(db, {
+    actorId: finalJob.createdBy,
+    action: "generation.succeeded",
+    entityType: "generationJob",
+    entityId: jobId,
+    metadata: { taskId: finalJob.taskId },
+    createdAt: completedAt
+  }));
+  return { job: finalJob, version: verification.version, verification };
+}
+
+async function resumeSlotVerification(jobId, slotId) {
+  const detail = await getGenerationJob(jobId);
+  const slot = detail.job.slots.find((candidate) => candidate.id === slotId);
+  if (!slot || slot.status !== "verifying" || !slot.versionId || !slot.assetId) {
+    throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
+  }
+  return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
+}
+
 async function completeSlot(jobId, slotId, output) {
   let result;
   await updateDatabase((db) => {
@@ -274,9 +303,18 @@ async function completeSlot(jobId, slotId, output) {
       candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
       assetId: asset.id, status: "generated", isSelected: false, isSaved: false,
       title: `${task.title} V${job.versionNumber}-${slot.index}`,
-      promptSnapshot: job.prompt, createdAt: now
+      promptSnapshot: job.prompt,
+      promptOptimizationItemId: job.promptOptimizationItemId,
+      verificationStatus: job.promptOptimizationItemId ? "pending" : undefined,
+      createdAt: now
     };
-    const slots = patchSlot(job.slots, slotId, { status: "succeeded", assetId: asset.id, versionId: version.id, completedAt: now });
+    const completionStatus = job.promptOptimizationItemId ? "verifying" : "succeeded";
+    const slots = patchSlot(job.slots, slotId, {
+      status: completionStatus,
+      assetId: asset.id,
+      versionId: version.id,
+      completedAt: completionStatus === "succeeded" ? now : undefined
+    });
     const updatedJob = withSummary(job, slots);
     result = { job: updatedJob, asset, version };
     const nextDb = {
@@ -286,7 +324,7 @@ async function completeSlot(jobId, slotId, output) {
       generatedVersions: [version, ...db.generatedVersions],
       generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item)
     };
-    const revisionDb = syncRevisionState(nextDb, jobId, "done", version.id);
+    const revisionDb = updatedJob.status === "succeeded" ? syncRevisionState(nextDb, jobId, "done", version.id) : nextDb;
     if (updatedJob.status !== "succeeded") return revisionDb;
     return appendAuditLog(revisionDb, {
       actorId: job.createdBy,
@@ -297,6 +335,9 @@ async function completeSlot(jobId, slotId, output) {
       createdAt: now
     });
   });
+  if (result.version.promptOptimizationItemId) {
+    result = { ...result, ...await finishPromptVerification(jobId, slotId, result.version.id, result.asset.id) };
+  }
   return result;
 }
 
@@ -311,5 +352,5 @@ async function getGenerationJob(id) {
 module.exports = {
   completeSlot, createGenerationJob, failSlot, getGenerationJob,
   markSlotPolling, markSlotRunning, markSlotSaving, markSlotSubmitting,
-  markSlotWaitingRecovery, queueSlotAttempt, resetSlot
+  markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification
 };

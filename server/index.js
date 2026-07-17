@@ -9,9 +9,11 @@ const generationJobRoutes = require("./routes/generationJobs");
 const healthRoutes = require("./routes/health");
 const historyRoutes = require("./routes/history");
 const referenceAssetRoutes = require("./routes/referenceAssets");
+const promptOptimizationRoutes = require("./routes/promptOptimizations");
 const revisionBatchRoutes = require("./routes/revisionBatches");
 const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
+const verificationReportRoutes = require("./routes/verificationReports");
 const { attachCurrentUser } = require("./middleware/auth");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
@@ -97,14 +99,16 @@ app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);
 app.use("/api/history", historyRoutes);
 app.use("/api/reference-assets", referenceAssetRoutes);
+app.use("/api", promptOptimizationRoutes);
 app.use("/api/revision-batches", revisionBatchRoutes);
 app.use("/api/versions", versionRoutes);
+app.use("/api", verificationReportRoutes);
 app.use("/api", generationJobRoutes);
 
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/generationLifecycle.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/generationLifecycle.js", "/promptOptimizationWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

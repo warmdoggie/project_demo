@@ -1,5 +1,7 @@
 const SUPPORTED_STORAGE_DRIVERS = new Set(["json", "postgres", "sqlite"]);
 const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
+const SUPPORTED_PROMPT_AGENT_PROVIDERS = new Set(["mock", "apimart"]);
+const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
 
 function isTrue(value) {
   return String(value || "").toLowerCase() === "true";
@@ -19,6 +21,8 @@ function validateRuntimeConfig(env = process.env) {
   const isProduction = env.NODE_ENV === "production";
   const storageDriver = env.STORAGE_DRIVER || "postgres";
   const aiProvider = env.AI_PROVIDER || "mock";
+  const promptAgentProvider = env.PROMPT_AGENT_PROVIDER || "mock";
+  const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
 
   if (!SUPPORTED_STORAGE_DRIVERS.has(storageDriver)) {
     errors.push(`STORAGE_DRIVER must be one of: ${[...SUPPORTED_STORAGE_DRIVERS].join(", ")}`);
@@ -28,6 +32,31 @@ function validateRuntimeConfig(env = process.env) {
   }
   if (!SUPPORTED_AI_PROVIDERS.has(aiProvider)) {
     errors.push(`AI_PROVIDER must be one of: ${[...SUPPORTED_AI_PROVIDERS].join(", ")}`);
+  }
+  if (!SUPPORTED_PROMPT_AGENT_PROVIDERS.has(promptAgentProvider)) {
+    errors.push(`PROMPT_AGENT_PROVIDER must be one of: ${[...SUPPORTED_PROMPT_AGENT_PROVIDERS].join(", ")}`);
+  }
+  if (!SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
+    errors.push(`FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
+  }
+  if (promptAgentProvider === "apimart") {
+    for (const key of ["PROMPT_AGENT_BASE_URL", "PROMPT_AGENT_API_KEY", "PROMPT_AGENT_MODEL"]) {
+      if (!env[key]) errors.push(`${key} is required when PROMPT_AGENT_PROVIDER=apimart`);
+    }
+  }
+  if (["apimart", "openai-compatible"].includes(fidelityProvider)) {
+    const fidelityRequirements = [
+      ["FIDELITY_BASE_URL", env.FIDELITY_BASE_URL || env.APIMART_BASE_URL],
+      ["FIDELITY_API_KEY", env.FIDELITY_API_KEY || env.APIMART_API_KEY],
+      ["FIDELITY_MODEL", env.FIDELITY_MODEL]
+    ];
+    for (const [key, configured] of fidelityRequirements) {
+      if (!configured) errors.push(`${key} is required when FIDELITY_PROVIDER=${fidelityProvider}`);
+    }
+  }
+  const fidelityThreshold = Number(env.FIDELITY_SCORE_THRESHOLD ?? 0.85);
+  if (!Number.isFinite(fidelityThreshold) || fidelityThreshold < 0 || fidelityThreshold > 1) {
+    errors.push("FIDELITY_SCORE_THRESHOLD must be a number between 0 and 1");
   }
 
   const requiredProviderKeys = {
@@ -63,7 +92,7 @@ function validateRuntimeConfig(env = process.env) {
     warnings.push("Local uploads require a shared volume, backup policy, or object storage before multi-instance deployment");
   }
 
-  return { errors, warnings, storageDriver, aiProvider };
+  return { errors, warnings, storageDriver, aiProvider, promptAgentProvider, fidelityProvider };
 }
 
 function assertRuntimeConfig(env = process.env) {

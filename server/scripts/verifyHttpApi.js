@@ -81,6 +81,12 @@ async function main() {
       uploadHelper.ok && uploadHelperSource.includes("mergeImageFiles"),
       "Root entry should serve the multi-image upload helper"
     );
+    const promptWorkspaceScript = await fetch(`${baseUrl}/promptOptimizationWorkspace.js`);
+    const promptWorkspaceSource = await promptWorkspaceScript.text();
+    expect(
+      promptWorkspaceScript.ok && promptWorkspaceSource.includes("createPromptOptimizationPlan"),
+      "Root entry should serve the prompt optimization workspace"
+    );
 
     const removedUiV2 = await fetch(`${baseUrl}/ui-v2/`);
     expect(!removedUiV2.ok, "Removed UI V2 mirror entry should not be served");
@@ -107,6 +113,27 @@ async function main() {
     const me = await request(baseUrl, "/api/auth/me", { headers: { Cookie: cookie } });
     expect(me.response.ok && me.payload?.data?.user?.email === email, "Authenticated session should resolve the current user");
 
+    const designerEmail = "contract-designer@example.com";
+    const designerPassword = "DesignerPassword-2026!";
+    const createdDesigner = await request(baseUrl, "/api/auth/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ email: designerEmail, password: designerPassword, name: "Contract Designer", role: "designer" })
+    });
+    expect(createdDesigner.response.status === 201, "Admin should create a designer for permission verification");
+    const designerLogin = await request(baseUrl, "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: designerEmail, password: designerPassword })
+    });
+    const designerCookie = designerLogin.response.headers.get("set-cookie")?.split(";")[0];
+    const designerTask = await request(baseUrl, "/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: designerCookie },
+      body: JSON.stringify({ title: "Designer prompt workspace", workflowType: "suite", platform: "TEMU" })
+    });
+    expect(designerTask.response.status === 201, "Designer should create the task required by the prompt workspace");
+
     const tasks = await request(baseUrl, "/api/tasks", { headers: { Cookie: cookie } });
     expect(tasks.response.ok && Array.isArray(tasks.payload?.data?.tasks), "Authenticated user should be able to list tasks");
 
@@ -121,6 +148,120 @@ async function main() {
     });
     expect(createdTask.response.status === 201, "Authenticated user should create a suite task");
     const taskId = createdTask.payload.data.task.id;
+    const standardAssetResponse = await request(baseUrl, `/api/tasks/${taskId}/assets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        type: "product_standard",
+        fileName: "standard.png",
+        mimeType: "image/png",
+        url: "/mock/standard.png"
+      })
+    });
+    const styleAssetResponse = await request(baseUrl, `/api/tasks/${taskId}/assets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        type: "reference_layout",
+        fileName: "style.png",
+        mimeType: "image/png",
+        url: "/mock/style.png"
+      })
+    });
+    expect(standardAssetResponse.response.status === 201 && styleAssetResponse.response.status === 201, "Prompt assets should be created");
+    const standardAssetId = standardAssetResponse.payload.data.asset.id;
+    const styleAssetId = styleAssetResponse.payload.data.asset.id;
+    const createdPromptPlan = await request(baseUrl, "/api/prompt-optimizations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        taskId,
+        productFacts: {
+          productName: "Velvet Lip Gloss",
+          brand: "FRAME",
+          packageText: ["FRAME", "03"],
+          skus: [{ id: "03", label: "03 Rose" }],
+          claims: ["High shine finish"],
+          sourceAssetIds: [standardAssetId]
+        },
+        selectedSlotIds: ["hero", "core_selling_point"],
+        styleReferenceAssetIds: [styleAssetId],
+        visualStyle: "clean premium beauty"
+      })
+    });
+    expect(createdPromptPlan.response.status === 201, "Prompt optimization plan should be created");
+    const promptPlanId = createdPromptPlan.payload.data.plan.id;
+    const earlyStart = await request(baseUrl, "/api/prompt-optimization-items/missing/generation-jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect([404, 409].includes(earlyStart.response.status), "Unconfirmed prompt item cannot start generation");
+    const generatedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: "{}"
+    });
+    expect(generatedPromptPlan.response.status === 200 && generatedPromptPlan.payload.data.items.length === 2, "Selected slots should produce two prompt items");
+    const confirmedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: "{}"
+    });
+    expect(confirmedPromptPlan.response.status === 200, "Prompt plan should be confirmed");
+    const promptItemId = generatedPromptPlan.payload.data.items[0].id;
+    const promptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    const repeatedPromptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect(promptJob.response.status === 202, "Confirmed prompt item should start one image job");
+    expect(repeatedPromptJob.payload.data.job.id === promptJob.payload.data.job.id, "Prompt item generation should be idempotent");
+    const regeneratedPromptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/regenerate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect(
+      regeneratedPromptJob.response.status === 202 && regeneratedPromptJob.payload.data.job.id !== promptJob.payload.data.job.id,
+      "Explicit regeneration should create a new generation attempt"
+    );
+    const promptPlanDetail = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}`, { headers: { Cookie: cookie } });
+    expect(promptPlanDetail.response.ok && promptPlanDetail.payload.data.items.length === 2, "Prompt plan should be reloadable");
+    let verifiedPromptVersion;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const detail = await request(baseUrl, `/api/generation-jobs/${promptJob.payload.data.job.id}`, { headers: { Cookie: cookie } });
+      if (detail.payload?.data?.job?.status === "succeeded") {
+        verifiedPromptVersion = detail.payload.data.versions[0];
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(verifiedPromptVersion?.verificationStatus === "manual_review_required", "Mock images should require manual fidelity review");
+    const verificationReport = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report`, { headers: { Cookie: cookie } });
+    expect(verificationReport.response.ok && verificationReport.payload.data.report.checks.length === 8, "Version should expose its fidelity report");
+    expect(
+      verificationReport.payload.data.report.standardAssets.length === 1
+        && verificationReport.payload.data.report.generatedAsset.id,
+      "Fidelity report should expose standard and generated images for comparison"
+    );
+    const emptyManualApproval = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report/manual-approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ reason: "" })
+    });
+    expect(emptyManualApproval.response.status === 400, "Manual fidelity approval should require a reason");
+    const manualApproval = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report/manual-approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ reason: "Compared with physical product sample" })
+    });
+    expect(manualApproval.response.ok && manualApproval.payload.data.report.status === "passed", "Designer should be able to record a manual approval");
     const createdJob = await request(baseUrl, `/api/tasks/${taskId}/generation-jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -184,7 +325,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 17, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 34, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

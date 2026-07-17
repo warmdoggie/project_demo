@@ -7,7 +7,8 @@ const STATUS_TRANSITIONS = {
   submitting: new Set(["polling", "saving", "queued", "failed"]),
   polling: new Set(["waiting_recovery", "saving", "queued", "failed"]),
   waiting_recovery: new Set(["polling", "failed"]),
-  saving: new Set(["succeeded", "failed"]),
+  saving: new Set(["verifying", "succeeded", "failed"]),
+  verifying: new Set(["succeeded", "failed"]),
   succeeded: new Set(),
   failed: new Set(["queued", "polling"])
 };

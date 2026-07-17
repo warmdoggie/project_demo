@@ -1,0 +1,122 @@
+const fs = require("fs/promises");
+const path = require("path");
+const { uploadsDir } = require("../config/storagePaths");
+const { createHttpError } = require("../utils/errors");
+
+const REQUIRED_CHECK_KEYS = [
+  "package_text", "logo", "sku", "product_count", "package_shape",
+  "primary_color", "english_ad_copy", "image_quality"
+];
+
+async function assetImageUrl(asset) {
+  const url = String(asset?.url || "").trim();
+  if (/^(data:image\/|https?:\/\/)/i.test(url)) return url;
+  if (!url.startsWith("/uploads/")) return url;
+  const filePath = path.join(uploadsDir, path.basename(url));
+  const buffer = await fs.readFile(filePath);
+  const mimeType = String(asset.mimeType || "image/png");
+  return `data:${mimeType};base64,${buffer.toString("base64")}`;
+}
+
+function mockChecks(generatedAsset) {
+  const evidence = generatedAsset?.metadata?.fidelityChecks;
+  if (Array.isArray(evidence) && evidence.length) return evidence;
+  return REQUIRED_CHECK_KEYS.map((key) => ({
+    key,
+    required: true,
+    state: "unknown",
+    score: 0,
+    reason: "Mock provider cannot inspect image pixels"
+  }));
+}
+
+function extractJson(value) {
+  const raw = String(value || "").trim().replace(/^```json\s*/i, "").replace(/```$/, "").trim();
+  return JSON.parse(raw);
+}
+
+function failureCategory(status) {
+  if (status === 429) return "rate_limit";
+  if ([401, 402, 403].includes(status)) return "authentication";
+  if ([400, 422].includes(status)) return "validation";
+  if (status >= 500) return "upstream";
+  return "unknown";
+}
+
+async function verifyWithConfig(input, config = {}) {
+  const baseUrl = String(config.baseUrl || "").replace(/\/$/, "");
+  const apiKey = String(config.apiKey || "");
+  const model = String(config.model || "");
+  if (!baseUrl || !apiKey || !model) {
+    throw createHttpError(500, "CONFIGURATION_ERROR", "Fidelity provider configuration is incomplete");
+  }
+  const standardUrls = await Promise.all(input.standardAssets.map(assetImageUrl));
+  const generatedUrl = await assetImageUrl(input.generatedAsset);
+  const content = [
+    {
+      type: "text",
+      text: [
+        "Compare the standard product images with the generated ecommerce image.",
+        "Return strict JSON: {\"checks\":[{\"key\":string,\"required\":boolean,\"state\":\"match\"|\"mismatch\"|\"unknown\",\"score\":number,\"reason\":string}]}",
+        `Required keys: ${REQUIRED_CHECK_KEYS.join(", ")}.`,
+        `Locked facts: ${JSON.stringify(input.lockedFacts)}.`,
+        `Expected English ad copy: ${input.englishAdCopy}.`,
+        "Use unknown whenever text or visual evidence is not clear enough. Never infer a match without visible evidence.",
+        "The following images are standards, followed by the generated image."
+      ].join("\n")
+    },
+    ...standardUrls.filter(Boolean).map((url) => ({ type: "image_url", image_url: { url } })),
+    { type: "text", text: "Generated image:" },
+    { type: "image_url", image_url: { url: generatedUrl } }
+  ];
+  const fetchImpl = config.fetchImpl || fetch;
+  const response = await fetchImpl(`${baseUrl}${config.path || "/chat/completions"}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      response_format: { type: "json_object" },
+      temperature: 0,
+      messages: [
+        { role: "system", content: "You are a strict ecommerce product fidelity inspector." },
+        { role: "user", content }
+      ]
+    }),
+    signal: AbortSignal.timeout(Number(config.timeoutMs || 120000))
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = createHttpError(502, "FIDELITY_PROVIDER_ERROR", payload?.error?.message || `Fidelity provider returned ${response.status}`);
+    error.statusCode = response.status;
+    error.failureCategory = failureCategory(response.status);
+    throw error;
+  }
+  return extractJson(payload?.choices?.[0]?.message?.content);
+}
+
+async function verifyWithOpenAICompatible(input) {
+  return verifyWithConfig(input, {
+    baseUrl: process.env.FIDELITY_BASE_URL || process.env.APIMART_BASE_URL,
+    apiKey: process.env.FIDELITY_API_KEY || process.env.APIMART_API_KEY,
+    model: process.env.FIDELITY_MODEL,
+    path: process.env.FIDELITY_PATH || "/chat/completions",
+    timeoutMs: process.env.FIDELITY_TIMEOUT_MS
+  });
+}
+
+async function verifyProductFidelity(input) {
+  const provider = String(process.env.FIDELITY_PROVIDER || "mock").toLowerCase();
+  if (provider === "mock") return { provider, checks: mockChecks(input.generatedAsset) };
+  if (provider === "apimart" || provider === "openai-compatible") {
+    const result = await verifyWithOpenAICompatible(input);
+    return { provider, model: process.env.FIDELITY_MODEL, checks: result.checks };
+  }
+  throw createHttpError(500, "CONFIGURATION_ERROR", `Unsupported fidelity provider: ${provider}`);
+}
+
+module.exports = {
+  REQUIRED_CHECK_KEYS,
+  verifyProductFidelity,
+  verifyWithConfig,
+  verifyWithOpenAICompatible
+};

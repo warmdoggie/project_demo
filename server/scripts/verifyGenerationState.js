@@ -72,4 +72,13 @@ recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "saving"
 recoverySlots = patchSlot(recoverySlots, recoverySlots[0].id, { status: "succeeded" });
 expect(summarizeSlots(recoverySlots).status === "succeeded", "Recovered polling slot should complete normally");
 
-console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));
+let verifyingSlots = createSlots("job_verifying", 1);
+verifyingSlots = patchSlot(verifyingSlots, verifyingSlots[0].id, { status: "running" });
+verifyingSlots = patchSlot(verifyingSlots, verifyingSlots[0].id, { status: "saving" });
+verifyingSlots = patchSlot(verifyingSlots, verifyingSlots[0].id, { status: "verifying" });
+expect(summarizeSlots(verifyingSlots).status === "running", "Fidelity verification remains non-terminal");
+expect(summarizeSlots(verifyingSlots).progress < 100, "A report must exist before the job reaches 100 percent");
+verifyingSlots = patchSlot(verifyingSlots, verifyingSlots[0].id, { status: "succeeded" });
+expect(summarizeSlots(verifyingSlots).status === "succeeded", "Verified slots can complete");
+
+console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));

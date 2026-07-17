@@ -33,6 +33,7 @@
         <button class="nav-item" data-view="suite">
           <span>✦</span>AI 套图画布
         </button>
+        <button class="nav-item" data-view="promptOptimization"><span>PT</span>TEMU Prompt 优化</button>
         <button class="nav-item" data-view="single">
           <span>◇</span>AI 单张制作
         </button>
@@ -220,6 +221,64 @@
             <button type="submit" class="primary-button">生成分流方案 <b>→</b></button>
           </div>
         </form>
+      </section>
+
+      <section class="view temu-prompt-view" id="promptOptimizationView">
+        <div class="temu-workbench-head">
+          <div><p class="eyebrow">TEMU BEAUTY PROMPT STUDIO</p><h2>从产品事实生成可验证的电商套图 Prompt</h2><p>Prompt 使用中文，图片广告文案使用英文。包装、Logo、色号与标签文字进入不可改写的保真检查。</p></div>
+          <div class="temu-platform-mark"><b>TEMU</b><span>彩妆商品图</span></div>
+        </div>
+        <div class="temu-workbench-layout">
+          <section class="temu-input-panel">
+            <div class="temu-section-heading"><span>01</span><div><h3>产品事实与参考素材</h3><p>标准产品图是保真验证的唯一视觉基准。</p></div></div>
+            <div class="temu-field-grid">
+              <label class="temu-field temu-field-wide"><span>产品名 *</span><input id="temuProductName" placeholder="例如：丝绒哑光唇蜜 03 Rose"></label>
+              <label class="temu-field"><span>品牌</span><input id="temuBrand" placeholder="包装上的品牌名"></label>
+              <label class="temu-field"><span>尺寸/规格</span><input id="temuDimensions" placeholder="例如：5 ml / 12 × 2 cm"></label>
+              <label class="temu-field temu-field-wide"><span>包装与标签原文</span><textarea id="temuPackageText" rows="3" placeholder="每行一项，必须与包装图片完全一致"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>SKU / 色号</span><textarea id="temuSkus" rows="3" placeholder="每行格式：03 | 03 Rose"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>已确认卖点</span><textarea id="temuClaims" rows="2" placeholder="每行一项；未填写的功效不会进入 Prompt"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>成分 / 材质事实</span><textarea id="temuIngredients" rows="2" placeholder="每行一项；仅用于成分图"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>包装内物品 / 配件</span><textarea id="temuAccessories" rows="2" placeholder="每行一项；仅写实际随商品提供的物品"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>工艺事实</span><textarea id="temuCraft" rows="2" placeholder="每行一项；仅写可证明的制作工艺"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>使用方法与注意事项</span><textarea id="temuUsageAdvice" rows="2" placeholder="每行一项；仅写已确认说明"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>售后政策</span><textarea id="temuAfterSales" rows="2" placeholder="每行一项；必须与真实政策一致"></textarea></label>
+              <label class="temu-field temu-field-wide"><span>模特要求</span><input id="temuModelProfile" placeholder="仅选择模特图时必填，例如：成年女性，暖调中等肤色"></label>
+              <label class="temu-upload-field"><span>产品标准图 *</span><small>正面包装、Logo、色号与标签需清晰可读</small><input id="temuStandardFiles" type="file" accept="image/*" multiple></label>
+              <label class="temu-upload-field"><span>风格参考图</span><small>只影响构图、光影和氛围，不改变产品</small><input id="temuStyleReferenceFiles" type="file" accept="image/*" multiple></label>
+              <label class="temu-field temu-field-wide"><span>套图视觉风格</span><input id="temuVisualStyle" value="干净、高级、具有彩妆商业摄影质感" placeholder="例如：柔雾裸粉、轻奢棚拍"></label>
+            </div>
+            <div class="temu-section-heading"><span>02</span><div><h3>选择套图用途</h3><p>自由组合，仅为已选择的图位生成逐图 Prompt。</p></div></div>
+            <fieldset class="temu-slot-group"><legend><b>商品主图</b><span>选中 <i id="temuMainSelectedCount">4</i></span></legend><div class="temu-slot-grid">
+              <label class="temu-slot-card is-selected" data-temu-slot-id="hero" data-temu-slot-group="main"><input type="checkbox" checked><b>S-01</b><strong>首屏主视觉</strong><small>吸引眼球的首屏大图，展示产品整体形象</small></label>
+              <label class="temu-slot-card is-selected" data-temu-slot-id="usage_scene" data-temu-slot-group="main"><input type="checkbox" checked><b>S-02</b><strong>使用场景图</strong><small>展示产品真实使用场景</small></label>
+              <label class="temu-slot-card is-selected" data-temu-slot-id="multi_angle" data-temu-slot-group="main"><input type="checkbox" checked><b>S-03</b><strong>多角度图</strong><small>全方位展示产品外观细节</small></label>
+              <label class="temu-slot-card is-selected" data-temu-slot-id="ambient_scene" data-temu-slot-group="main"><input type="checkbox" checked><b>S-04</b><strong>场景氛围图</strong><small>营造产品使用的氛围感</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="model" data-temu-slot-group="main"><input type="checkbox"><b>S-05</b><strong>模特图</strong><small>真人模特佩戴或使用产品的实拍展示</small></label>
+            </div></fieldset>
+            <fieldset class="temu-slot-group"><legend><b>详情页</b><span>选中 <i id="temuDetailSelectedCount">2</i></span></legend><div class="temu-slot-grid">
+              <label class="temu-slot-card is-selected" data-temu-slot-id="core_selling_point" data-temu-slot-group="detail"><input type="checkbox" checked><b>D-01</b><strong>核心卖点图</strong><small>突出产品核心优势</small></label>
+              <label class="temu-slot-card is-selected" data-temu-slot-id="product_detail" data-temu-slot-group="detail"><input type="checkbox" checked><b>D-02</b><strong>商品细节图</strong><small>展示产品细节与质感</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="comparison" data-temu-slot-group="detail"><input type="checkbox"><b>D-03</b><strong>对比图</strong><small>展示使用前后效果对比</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="dimensions" data-temu-slot-group="detail"><input type="checkbox"><b>D-04</b><strong>尺寸规格图</strong><small>展示产品尺寸规格对比</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="specification_table" data-temu-slot-group="detail"><input type="checkbox"><b>D-05</b><strong>详细规格参数表</strong><small>清晰展示产品核心参数信息</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="accessories" data-temu-slot-group="detail"><input type="checkbox"><b>D-06</b><strong>配件/赠品图</strong><small>明确购买权益全部物品</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="craft" data-temu-slot-group="detail"><input type="checkbox"><b>D-07</b><strong>工艺制作图</strong><small>展示产品制作工艺流程</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="sku_series" data-temu-slot-group="detail"><input type="checkbox"><b>D-08</b><strong>系列展示图</strong><small>展示多款式/多 SKU 全系列产品</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="ingredients" data-temu-slot-group="detail"><input type="checkbox"><b>D-09</b><strong>商品成分图</strong><small>展示产品成分或材质</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="usage_advice" data-temu-slot-group="detail"><input type="checkbox"><b>D-10</b><strong>使用建议图</strong><small>展示正确使用方法与注意事项</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="after_sales" data-temu-slot-group="detail"><input type="checkbox"><b>D-11</b><strong>售后保障图</strong><small>展示品牌售后承诺内容</small></label>
+              <label class="temu-slot-card" data-temu-slot-id="purchase_guide" data-temu-slot-group="detail"><input type="checkbox"><b>D-12</b><strong>购买引导图</strong><small>引导用户下单购买</small></label>
+            </div></fieldset>
+            <div class="temu-form-actions"><span id="temuFormStatus" aria-live="polite"></span><button type="button" class="primary-button" id="temuCreatePlan">智能生成套图 Prompt</button></div>
+          </section>
+          <aside class="temu-review-panel">
+            <div class="temu-review-head"><div><p>PLAN REVIEW</p><h3>逐图 Prompt 与保真结果</h3></div><span id="temuPlanState">等待创建</span></div>
+            <div class="temu-empty-state" id="temuEmptyState"><b>尚未生成方案</b><p>每张图会在这里获得独立的中文 Prompt 和英文广告文案。</p></div>
+            <div id="temuPlanItems" class="temu-plan-items"></div>
+            <div class="temu-confirm-bar" id="temuConfirmBar" hidden><span>确认后产品事实与当前 Prompt 版本将被锁定。</span><button type="button" class="primary-button" id="temuConfirmPlan">确认方案</button></div>
+          </aside>
+        </div>
       </section>
 
       <section class="view canvas-view" id="suiteView">
@@ -881,5 +940,6 @@
   <script src="uploadFileCollection.js"></script>
   <script src="generationLifecycle.js"></script>
   <script src="app.js"></script>
+  <script src="promptOptimizationWorkspace.js"></script>
 </body>
 </html>

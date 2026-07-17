@@ -328,6 +328,21 @@ OPERATIONS_RUNBOOK.md            运维、备份和恢复流程（阶段 3 创�
 
 当前版本可以部署到单台服务器做内部演示，但不建议作为正式多人生产系统长期使用。
 
+## TEMU 彩妆 Prompt 优化
+
+侧边栏的“TEMU Prompt 优化”工作台支持：填写产品名与锁定事实、上传产品标准图和风格参考图、从 17 个主图/详情页图位中自由组合、生成逐图中文 Prompt 与英文图片广告文案，以及逐图启动生成和查看保真报告。
+
+产品标准图用于锁定品牌、Logo、包装、色号、规格和标签文字；风格参考图只影响构图、光影与氛围。保真验证结果分为 `passed`、`failed` 和 `manual_review_required`。任何关键事实不清晰或综合评分低于 `FIDELITY_SCORE_THRESHOLD` 的图片都不会自动通过。
+
+本地无费用验证使用：
+
+```text
+PROMPT_AGENT_PROVIDER=mock
+FIDELITY_PROVIDER=mock
+```
+
+启用真实策划和视觉验真时，需要显式配置 `.env.example` 中的 Prompt Agent 与 Fidelity 变量。真实模型调用可能产生费用；系统不会在真实 Provider 配置失败时静默回退到 mock。
+
 ## 验证
 
 运行全部离线检查：
