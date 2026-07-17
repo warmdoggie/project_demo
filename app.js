@@ -1836,6 +1836,7 @@ async function generateSuite() {
       intervalMs: 700,
       onUpdate: (detail) => {
         currentSuiteGeneration = { task, ...detail };
+        suiteGenerated = detail.versions.length > 0;
         renderSuiteJob(detail);
       }
     });

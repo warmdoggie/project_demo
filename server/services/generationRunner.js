@@ -69,10 +69,14 @@ async function retryGenerationSlot(jobId, slotId) {
 
 async function recoverInterruptedJobs() {
   const recovered = [];
+  const resumable = [];
   await updateDatabase((db) => {
     const generationJobs = db.generationJobs.map((job) => {
-      if (!job.slots?.some((slot) => ["running", "saving"].includes(slot.status))) return job;
-      recovered.push(job.id);
+      const hasInterruptedSlot = job.slots?.some((slot) => ["running", "saving"].includes(slot.status));
+      const hasQueuedSlot = job.slots?.some((slot) => slot.status === "queued");
+      if (!hasInterruptedSlot && !hasQueuedSlot) return job;
+      if (hasInterruptedSlot) recovered.push(job.id);
+      if (hasQueuedSlot) resumable.push(job.id);
       const slots = job.slots.map((slot) => ["running", "saving"].includes(slot.status)
           ? { ...slot, status: "failed", errorCode: "RUNNER_INTERRUPTED", errorMessage: "Generation was interrupted and can be retried", completedAt: new Date().toISOString() }
           : slot);
@@ -89,6 +93,7 @@ async function recoverInterruptedJobs() {
       })
     };
   });
+  resumable.forEach((jobId) => enqueueGenerationJob(jobId));
   return recovered;
 }
 

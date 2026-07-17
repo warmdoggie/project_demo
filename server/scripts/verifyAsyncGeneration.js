@@ -193,7 +193,27 @@ async function main() {
   expect(recovered.job.status === "failed", "An interrupted one-slot job should become retryable failed state");
   expect(recovered.job.slots[0].errorCode === "RUNNER_INTERRUPTED", "Recovered slot should explain the interruption");
 
-  console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
+  const interruptedSuiteTask = await taskService.createTask({
+    title: "Interrupted suite",
+    workflowType: "suite",
+    imageTypes: ["main"]
+  });
+  const interruptedSuite = await generationService.createGenerationJob(interruptedSuiteTask.id, {
+    requestedCount: 3,
+    imageType: "main",
+    prompt: { userPrompt: "Exercise queued-slot startup recovery" },
+    modelConfig: { provider: "mock" }
+  });
+  await generationService.markSlotRunning(interruptedSuite.job.id, interruptedSuite.job.slots[0].id);
+  await generationRunner.recoverInterruptedJobs();
+  const recoveredSuite = await waitFor(async () => {
+    const detail = await generationService.getGenerationJob(interruptedSuite.job.id);
+    return detail.job.status === "partial_failed" ? detail : null;
+  });
+  expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
+  expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
+
+  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
 }
 
 main().catch((error) => {

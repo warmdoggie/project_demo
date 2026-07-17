@@ -37,6 +37,7 @@ expect(app.includes("async function openTask(taskId)"), "Workspace should open a
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
 expect(app.includes("suiteOpenToken"), "Suite polling should ignore stale task updates");
 expect(app.includes("openToken !== suiteOpenToken"), "Suite polling should guard against cross-task rerenders");
+expect(app.includes("suiteGenerated = detail.versions.length > 0;"), "Partially generated suite images should become previewable before the job finishes");
 expect(app.includes("/api/revision-batches"), "AI repair should use persisted revision batches");
 expect(app.includes("/selection"), "Adopted versions should be persisted through the API");
 expect(app.includes("selectedSuiteImages"), "Suite repair should support selecting multiple images");
@@ -53,4 +54,4 @@ expect(app.includes("is-expanded"), "Root workspace should toggle expanded task 
 expect(styles.includes("-webkit-line-clamp: 3"), "Root styles should clamp task descriptions to three lines");
 expect(styles.includes(".task-row.is-expanded .task-description"), "Root styles should release the description clamp when expanded");
 
-console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
