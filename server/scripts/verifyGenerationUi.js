@@ -31,7 +31,7 @@ expect(!html.includes("<span>72%</span>"), "The hard-coded 72 percent must be re
 expect(!/generated:\s*85/.test(app), "Generated tasks must not be fixed at 85 percent");
 expect((html.match(/class="suite-artboard generation-slot/g) || []).length === 6, "Suite canvas should contain six pending generation slots");
 expect(html.includes("data-slot-status=\"idle\""), "Generation slots should expose a truthful status state");
-expect(html.includes("标记采用") || html.includes("\u6807\u8bb0\u91c7\u7528"), "Save semantics should be renamed to adopted version");
+expect(html.includes("保存选中图片") && html.includes("保存当前单张"), "Only explicit save actions should persist generated images");
 expect(app.includes("data-task-id"), "Workspace actions should carry a task ID");
 expect(app.includes("async function openTask(taskId)"), "Workspace should open a specific persisted task");
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
@@ -53,5 +53,9 @@ expect(app.includes("task-description"), "Root workspace should mark task descri
 expect(app.includes("is-expanded"), "Root workspace should toggle expanded task descriptions");
 expect(styles.includes("-webkit-line-clamp: 3"), "Root styles should clamp task descriptions to three lines");
 expect(styles.includes(".task-row.is-expanded .task-description"), "Root styles should release the description clamp when expanded");
+expect(!html.includes('id="saveSuiteDraft"'), "Suite page must not expose a draft-save action");
+expect(!html.includes('id="saveSingleDraft"'), "Single page must not expose a draft-save action");
+expect(!app.includes('document.querySelector("#saveSuiteDraft")'), "Suite draft-save handler must be removed");
+expect(!app.includes('document.querySelector("#saveSingleDraft")'), "Single draft-save handler must be removed");
 
-console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));

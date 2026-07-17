@@ -92,9 +92,10 @@ async function main() {
     throw new Error("Expected revision to create a result version");
   }
 
+  await versionService.selectVersion(revisedDetail.versions[0].id);
   const history = await historyService.listHistory();
-  if (history.length !== 2) {
-    throw new Error(`Expected 2 history items, got ${history.length}`);
+  if (history.length !== 1 || history[0].versionId !== revisedDetail.versions[0].id) {
+    throw new Error("Expected only the explicitly saved revision in history");
   }
 
   console.log(JSON.stringify({

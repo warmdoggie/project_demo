@@ -2040,10 +2040,6 @@ document.querySelector("#approveSuite").addEventListener("click", async () => {
   updateSuiteSaveButton();
 });
 
-document.querySelector("#saveSuiteDraft").addEventListener("click", () => {
-  setSuiteFeedback("\u8349\u7a3f\u5df2\u4fdd\u5b58\u5728\u5f53\u524d\u9875\u9762\u72b6\u6001\u4e2d\u3002");
-});
-
 function setSingleFeedback(message) {
   const feedback = document.querySelector("#singleFeedback");
   feedback.textContent = message;
@@ -2257,10 +2253,6 @@ document.querySelector("#approveSingle").addEventListener("click", async () => {
   document.querySelector("#singleAssistantTitle").textContent = "\u5f53\u524d\u5355\u5f20\u5df2\u786e\u8ba4";
   document.querySelector("#singleAssistantText").textContent = "\u6b63\u5f0f\u7cfb\u7edf\u4e2d\uff0c\u8be5\u7ed3\u679c\u4f1a\u8fdb\u5165\u4eba\u5de5\u5408\u6210\u4e0e\u68c0\u67e5\u3002";
   setSingleFeedback("已标记采用当前单张版本。");
-});
-
-document.querySelector("#saveSingleDraft").addEventListener("click", () => {
-  setSingleFeedback("\u5355\u5f20\u8349\u7a3f\u5df2\u4fdd\u5b58\u5728\u5f53\u524d\u9875\u9762\u72b6\u6001\u4e2d\u3002");
 });
 
 function collectFormData() {

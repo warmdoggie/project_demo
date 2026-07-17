@@ -25,6 +25,8 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-async-generation-"));
   const taskService = require("../services/taskService");
   const auditService = require("../services/auditService");
+  const historyService = require("../services/historyService");
+  const versionService = require("../services/versionService");
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
@@ -85,6 +87,10 @@ async function main() {
     reopened.versions.map((version) => version.candidateIndex).join(",") === "1,2,3,4,5,6",
     "Reopened task versions should use deterministic candidate order"
   );
+  expect((await historyService.listHistory({ taskId: task.id })).length === 0, "Unselected candidates must not appear in saved history");
+  await versionService.selectVersion(complete.versions[0].id);
+  const savedHistory = await historyService.listHistory({ taskId: task.id });
+  expect(savedHistory.length === 1 && savedHistory[0].versionId === complete.versions[0].id, "Only the explicitly saved candidate should appear in history");
 
   process.env.MOCK_FAIL_SLOT_INDEX = "2";
   const retryTask = await taskService.createTask({
@@ -213,7 +219,7 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
 }
 
 main().catch((error) => {

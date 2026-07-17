@@ -47,6 +47,7 @@ async function listHistory(filters = {}) {
 
   return db.generatedVersions
     .filter((version) => version.status !== "deleted")
+    .filter((version) => version.isSelected)
     .map((version) => buildHistoryItem(version, db))
     .filter((item) => !workflowType || item.workflowType === workflowType)
     .filter((item) => !status || item.status === status)
