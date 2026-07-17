@@ -1,4 +1,4 @@
-const { generateWithConfig } = require("./openaiProvider");
+const { generateWithConfig } = require("./openaiCompatibleProvider");
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -10,11 +10,12 @@ async function generate(input) {
     throw new Error("APIMART_BASE_URL is required when AI_PROVIDER=apimart");
   }
 
+  // APIMart is the Provider/gateway. APIMART_IMAGE_MODEL may name a Gemini model served by that gateway.
   return generateWithConfig(input, {
     apiKey: process.env.APIMART_API_KEY || process.env.OPENAI_API_KEY,
     apiKeyName: "APIMART_API_KEY",
     baseURL: process.env.APIMART_BASE_URL,
-    imageModel: process.env.APIMART_IMAGE_MODEL || process.env.OPENAI_IMAGE_MODEL,
+    imageModel: process.env.APIMART_IMAGE_MODEL,
     proxyUrl: process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL,
     timeoutMs: numberFromEnv("APIMART_TIMEOUT_MS", numberFromEnv("OPENAI_TIMEOUT_MS", 300000)),
     maxRetries: numberFromEnv("APIMART_MAX_RETRIES", numberFromEnv("OPENAI_MAX_RETRIES", 1)),

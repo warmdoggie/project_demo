@@ -71,7 +71,7 @@ async function main() {
     let apimartRequest;
     process.env.APIMART_API_KEY = "contract-key";
     process.env.APIMART_BASE_URL = "https://api.example.test/v1";
-    process.env.APIMART_IMAGE_MODEL = "contract-image-model";
+    process.env.APIMART_IMAGE_MODEL = "gemini-contract-image-model";
     process.env.APIMART_DOWNLOAD_IMAGES = "false";
     process.env.APIMART_REFERENCE_IMAGES_PARAMETER = "image_urls";
     global.fetch = async (url, options) => {
@@ -88,17 +88,42 @@ async function main() {
     });
     expect(apimartRequest.url === "https://api.example.test/v1/images/generations", "APIMart endpoint should preserve the /v1 base path");
     expect(apimartRequest.options.headers.Authorization === "Bearer contract-key", "APIMart should send bearer authentication");
+    expect(apimartRequest.body.model === "gemini-contract-image-model", "APIMart should receive the configured Gemini model name unchanged");
     expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
     expect(apimartRequest.body.image_urls[0].includes("product.png"), "APIMart should include reference images");
     expect(apimartResult.outputs[0].storageType === "external", "APIMart URL output should remain external when downloads are disabled");
+    expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
+    expect(apimartResult.outputs[0].metadata.model === "gemini-contract-image-model", "APIMart output metadata should retain the actual model");
 
     global.fetch = async () => jsonResponse({ error: { message: "contract rejection" } }, 429);
-    await apimartProvider.generate({ prompt: { userPrompt: "fail" }, modelConfig: {}, requestedCount: 1 }).then(
+    const httpFailure = await apimartProvider.generate({ prompt: { userPrompt: "fail" }, modelConfig: {}, requestedCount: 1 }).then(
       () => { throw new Error("APIMart HTTP failure should fail"); },
-      (error) => expect(error.message.includes("contract rejection"), "Provider errors should retain the upstream message")
+      (error) => error
     );
+    expect(httpFailure.message.includes("contract rejection"), "Provider errors should retain the upstream message");
+    expect(httpFailure.provider === "apimart", "APIMart HTTP errors should retain the provider identity");
+    expect(httpFailure.model === "gemini-contract-image-model", "APIMart HTTP errors should retain the actual model");
+    expect(httpFailure.statusCode === 429, "APIMart HTTP errors should retain the status code");
+    expect(httpFailure.failureCategory === "rate_limit", "APIMart HTTP 429 should be categorized as rate_limit");
 
-    console.log(JSON.stringify({ ok: true, cases: 7, storageDir: process.env.STORAGE_DIR }, null, 2));
+    let asyncRequestCount = 0;
+    global.fetch = async () => {
+      asyncRequestCount += 1;
+      return asyncRequestCount === 1
+        ? jsonResponse({ data: [{ status: "submitted", task_id: "task_contract_failure" }] })
+        : jsonResponse({ data: { id: "task_contract_failure", status: "failed", error: { message: "model rejected the request" } } });
+    };
+    const taskFailure = await apimartProvider.generate({ prompt: { userPrompt: "fail asynchronously" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("APIMart asynchronous failure should fail"); },
+      (error) => error
+    );
+    expect(taskFailure.message.includes("model rejected the request"), "APIMart task errors should retain the upstream message");
+    expect(taskFailure.upstreamTaskId === "task_contract_failure", "APIMart task errors should retain task_id");
+    expect(taskFailure.providerStatus === "failed", "APIMart task errors should retain the terminal status");
+    expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
+    expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
+
+    console.log(JSON.stringify({ ok: true, cases: 16, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

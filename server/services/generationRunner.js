@@ -20,6 +20,8 @@ async function runSlot(jobId, slotId) {
   const { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
   if (!slot || slot.status !== "queued") return;
+  // Measure the complete slot attempt so diagnostics show Provider + persistence time, not just the upstream call.
+  const startedAt = Date.now();
   try {
     await generationService.markSlotRunning(jobId, slotId);
     const providerResult = await generationProvider.generate({
@@ -29,7 +31,7 @@ async function runSlot(jobId, slotId) {
     await generationService.markSlotSaving(jobId, slotId);
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);
   } catch (error) {
-    await generationService.failSlot(jobId, slotId, error);
+    await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
   }
 }
 

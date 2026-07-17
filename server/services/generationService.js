@@ -1,5 +1,6 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
+const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
@@ -155,7 +156,48 @@ async function updateSlot(jobId, slotId, status, extra = {}) {
 
 const markSlotRunning = (jobId, slotId) => updateSlot(jobId, slotId, "running", { startedAt: new Date().toISOString(), errorMessage: undefined });
 const markSlotSaving = (jobId, slotId) => updateSlot(jobId, slotId, "saving");
-const failSlot = (jobId, slotId, error) => updateSlot(jobId, slotId, "failed", { errorMessage: error?.message || String(error), completedAt: new Date().toISOString() });
+
+// A failed slot is the boundary between transient Provider errors and durable, administrator-visible diagnostics.
+async function failSlot(jobId, slotId, error, context = {}) {
+  let updatedJob;
+  await updateDatabase((db) => {
+    const job = db.generationJobs.find((item) => item.id === jobId);
+    if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+    const slot = job.slots.find((item) => item.id === slotId);
+    if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    const diagnostic = createFailureDiagnostic(error, {
+      provider: job.modelConfig?.provider,
+      model: job.modelConfig?.model,
+      elapsedMs: context.elapsedMs
+    });
+    const completedAt = new Date().toISOString();
+    const slots = patchSlot(job.slots, slotId, {
+      status: "failed",
+      errorMessage: diagnostic.errorMessage,
+      failureCategory: diagnostic.failureCategory,
+      statusCode: diagnostic.statusCode,
+      upstreamTaskId: diagnostic.upstreamTaskId,
+      providerStatus: diagnostic.providerStatus,
+      completedAt
+    });
+    updatedJob = withSummary(job, slots);
+    const nextDb = syncRevisionState({
+      ...db,
+      generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item),
+      tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: completedAt } : item)
+    }, jobId, "failed");
+    // Persist the same sanitized diagnostic in the audit trail; entityId is the jobId used by audit-log filtering.
+    return appendAuditLog(nextDb, {
+      actorId: job.createdBy,
+      action: "generation.failed",
+      entityType: "generationJob",
+      entityId: jobId,
+      metadata: { taskId: job.taskId, slotId, ...diagnostic },
+      createdAt: completedAt
+    });
+  });
+  return updatedJob;
+}
 const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", { errorMessage: undefined, completedAt: undefined });
 
 async function completeSlot(jobId, slotId, output) {

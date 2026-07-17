@@ -1,0 +1,46 @@
+// This module defines the only failure details that may cross from a Provider into persisted job and audit data.
+// Keep it deliberately small so raw upstream payloads and credentials cannot be stored by accident.
+function normalizeString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function redactMessage(value) {
+  // Provider errors can echo request headers or configuration. Persist a useful summary, never an authorization value.
+  return normalizeString(value)
+    .replace(/Bearer\s+\S+/gi, "[REDACTED_AUTHORIZATION]")
+    .replace(/(api[_-]?key|authorization|token|secret)\s*[:=]\s*[^,\s]+/gi, "$1=[REDACTED]")
+    .slice(0, 1000);
+}
+
+function failureCategory(error, statusCode) {
+  // A Provider may supply a category; otherwise derive one stable, user-actionable category from the transport error.
+  if (normalizeString(error?.failureCategory)) return normalizeString(error.failureCategory);
+  if (statusCode === 401 || statusCode === 403) return "authentication";
+  if (statusCode === 429) return "rate_limit";
+  if (statusCode >= 500) return "upstream";
+  if (/timed? out|timeout/i.test(error?.message || "")) return "timeout";
+  return "unknown";
+}
+
+function createFailureDiagnostic(error, context = {}) {
+  const statusCode = Number(error?.statusCode || error?.status) || undefined;
+  const upstreamTaskId = normalizeString(error?.upstreamTaskId);
+  const providerStatus = normalizeString(error?.providerStatus);
+  const diagnostic = {
+    provider: normalizeString(error?.provider || context.provider) || "unknown",
+    model: normalizeString(error?.model || context.model),
+    failureCategory: failureCategory(error, statusCode),
+    errorMessage: redactMessage(error?.message || String(error || "Generation failed")) || "Generation failed"
+  };
+
+  // Optional upstream fields are omitted rather than fabricated, so missing data remains distinguishable from real values.
+  if (statusCode) diagnostic.statusCode = statusCode;
+  if (upstreamTaskId) diagnostic.upstreamTaskId = upstreamTaskId;
+  if (providerStatus) diagnostic.providerStatus = providerStatus;
+  if (Number.isFinite(context.elapsedMs)) diagnostic.elapsedMs = Math.max(0, Math.round(context.elapsedMs));
+  return diagnostic;
+}
+
+module.exports = {
+  createFailureDiagnostic
+};

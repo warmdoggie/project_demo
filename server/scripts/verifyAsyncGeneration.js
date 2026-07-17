@@ -24,6 +24,8 @@ async function waitFor(predicate, timeoutMs = 5000) {
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-async-generation-"));
   const taskService = require("../services/taskService");
+  const auditService = require("../services/auditService");
+  const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
 
@@ -101,9 +103,22 @@ async function main() {
     const detail = await generationService.getGenerationJob(retryJob.job.id);
     return detail.job.status === "partial_failed" ? detail : null;
   });
+  const failedSlot = partial.job.slots.find((slot) => slot.status === "failed");
+  expect(failedSlot.failureCategory === "unknown", "A failed slot should retain a normalized failure category");
+  const failureAudits = await auditService.listAuditLogs({
+    action: "generation.failed",
+    entityId: retryJob.job.id
+  });
+  const failureAudit = failureAudits.find((item) => item.metadata?.slotId === failedSlot.id);
+  expect(failureAudit, "A failed slot should create a generation.failed audit record");
+  expect(failureAudit.metadata.provider === "mock", "Failure audit should retain the selected provider");
+  expect(failureAudit.metadata.failureCategory === "unknown", "Failure audit should retain the normalized category");
+  expect(
+    !JSON.stringify(failureAudit.metadata).includes("Bearer "),
+    "Failure audit metadata must not contain authorization values"
+  );
   const preservedIds = partial.versions.map((version) => version.id);
   delete process.env.MOCK_FAIL_SLOT_INDEX;
-  const failedSlot = partial.job.slots.find((slot) => slot.status === "failed");
   await generationRunner.retryGenerationSlot(partial.job.id, failedSlot.id);
   const retried = await waitFor(async () => {
     const detail = await generationService.getGenerationJob(partial.job.id);
@@ -111,6 +126,54 @@ async function main() {
   });
   expect(preservedIds.every((id) => retried.versions.some((version) => version.id === id)), "Retry must preserve successful sibling versions");
   expect(retried.versions.length === 3, "Retry should add only the missing version");
+
+  // Exercise the final Provider -> runner -> job/audit boundary without making a billable external request.
+  const originalGenerate = generationProvider.generate;
+  let structuredFailure;
+  try {
+    generationProvider.generate = async () => {
+      const error = new Error("APIMart model rejected the request");
+      Object.assign(error, {
+        provider: "apimart",
+        model: "gemini-contract-image-model",
+        statusCode: 502,
+        upstreamTaskId: "task_audit_contract",
+        providerStatus: "failed",
+        failureCategory: "upstream"
+      });
+      throw error;
+    };
+    const diagnosticTask = await taskService.createTask({
+      title: "Structured Provider failure",
+      workflowType: "single",
+      imageTypes: ["main"]
+    });
+    const diagnosticJob = await generationService.createGenerationJob(diagnosticTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Persist structured Provider diagnostics" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(diagnosticJob.job.id);
+    structuredFailure = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(diagnosticJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+  } finally {
+    generationProvider.generate = originalGenerate;
+  }
+  const structuredSlot = structuredFailure.job.slots[0];
+  expect(structuredSlot.statusCode === 502, "A failed slot should retain the Provider HTTP status");
+  expect(structuredSlot.upstreamTaskId === "task_audit_contract", "A failed slot should retain the APIMart task_id");
+  expect(structuredSlot.providerStatus === "failed", "A failed slot should retain the APIMart terminal status");
+  const structuredAudits = await auditService.listAuditLogs({
+    action: "generation.failed",
+    entityId: structuredFailure.job.id
+  });
+  const structuredAudit = structuredAudits.find((item) => item.metadata?.slotId === structuredSlot.id);
+  expect(structuredAudit?.metadata.statusCode === 502, "Failure audit should retain the Provider HTTP status");
+  expect(structuredAudit?.metadata.upstreamTaskId === "task_audit_contract", "Failure audit should retain the APIMart task_id");
+  expect(structuredAudit?.metadata.providerStatus === "failed", "Failure audit should retain the APIMart terminal status");
 
   const interruptedTask = await taskService.createTask({
     title: "Interrupted single",
@@ -130,7 +193,7 @@ async function main() {
   expect(recovered.job.status === "failed", "An interrupted one-slot job should become retryable failed state");
   expect(recovered.job.slots[0].errorCode === "RUNNER_INTERRUPTED", "Recovered slot should explain the interruption");
 
-  console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
 }
 
 main().catch((error) => {

@@ -68,14 +68,9 @@ async function main() {
     const health = await waitForHealth(baseUrl, child);
     expect(health?.success === true && health?.data?.status === "ok", "Health endpoint should report ok");
 
-    const uiV2 = await fetch(`${baseUrl}/ui-v2/`);
-    const uiV2Html = await uiV2.text();
-    expect(uiV2.ok, "Liquid-glass UI V2 entry should be served");
-    expect(uiV2Html.includes('data-theme="day"'), "Liquid-glass UI V2 should use the fixed day theme");
-
     const currentUi = await fetch(`${baseUrl}/`);
     const currentUiHtml = await currentUi.text();
-    expect(currentUi.ok && currentUiHtml === uiV2Html, "Root entry should serve the promoted liquid-glass UI");
+    expect(currentUi.ok && currentUiHtml.includes('data-theme="day"'), "Root entry should serve the fixed day theme UI");
 
     const uploadHelper = await fetch(`${baseUrl}/uploadFileCollection.js`);
     const uploadHelperSource = await uploadHelper.text();
@@ -84,9 +79,11 @@ async function main() {
       "Root entry should serve the multi-image upload helper"
     );
 
-    const legacyUi = await fetch(`${baseUrl}/ui-legacy/`);
-    const legacyUiHtml = await legacyUi.text();
-    expect(legacyUi.ok && legacyUiHtml.includes("themeSwitch"), "Archived legacy UI entry should remain available");
+    const removedUiV2 = await fetch(`${baseUrl}/ui-v2/`);
+    expect(!removedUiV2.ok, "Removed UI V2 mirror entry should not be served");
+
+    const removedLegacyUi = await fetch(`${baseUrl}/ui-legacy/`);
+    expect(!removedLegacyUi.ok, "Removed legacy UI entry should not be served");
 
     const unauthorized = await request(baseUrl, "/api/tasks", {
       method: "POST",

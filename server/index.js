@@ -73,8 +73,6 @@ app.use((req, res, next) => {
 });
 
 app.use("/uploads", express.static(uploadsDir));
-app.use("/ui-v2", express.static(path.join(frontendRoot, "ui-redesign-liquid-glass")));
-app.use("/ui-legacy", express.static(path.join(frontendRoot, "ui-original-legacy")));
 function sendMockGeneratedImage(req, res) {
   const index = String(req.params.index || "1").replace(/[^\d]/g, "") || "1";
   const label = `Mock ${index}`;

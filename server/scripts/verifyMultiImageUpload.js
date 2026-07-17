@@ -31,11 +31,6 @@ const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const helper = fs.readFileSync(path.join(projectRoot, "uploadFileCollection.js"), "utf8");
-const mirrorRoot = path.join(projectRoot, "ui-redesign-liquid-glass");
-const mirrorHtml = fs.readFileSync(path.join(mirrorRoot, "index.html"), "utf8");
-const mirrorApp = fs.readFileSync(path.join(mirrorRoot, "app.js"), "utf8");
-const mirrorCss = fs.readFileSync(path.join(mirrorRoot, "styles.css"), "utf8");
-const mirrorHelper = fs.readFileSync(path.join(mirrorRoot, "uploadFileCollection.js"), "utf8");
 
 assert(html.includes('<script src="uploadFileCollection.js"></script>'), "the helper should load before the app");
 assert(/const selectedUploadFiles = new Map\(\)/.test(app), "the app should retain per-input file collections");
@@ -55,9 +50,4 @@ assert(/\.upload-library-save/.test(css), "manual library save buttons should be
 for (const inputId of ["referenceFile", "suiteProductFile", "suiteReferenceFile", "singleProductFile", "singleReferenceFile"]) {
   assert(new RegExp(`id="${inputId}"[^>]*multiple`).test(html), `${inputId} should allow native multi-selection`);
 }
-assert.strictEqual(html, mirrorHtml, "the promoted HTML should match its source mirror");
-assert.strictEqual(app, mirrorApp, "the promoted app should match its source mirror");
-assert.strictEqual(css, mirrorCss, "the promoted styles should match their source mirror");
-assert.strictEqual(helper, mirrorHelper, "the promoted helper should match its source mirror");
-
-console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));

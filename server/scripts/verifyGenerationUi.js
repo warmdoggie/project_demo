@@ -21,8 +21,6 @@ const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
-const liquidApp = fs.readFileSync(path.join(root, "ui-redesign-liquid-glass", "app.js"), "utf8");
-const liquidStyles = fs.readFileSync(path.join(root, "ui-redesign-liquid-glass", "styles.css"), "utf8");
 expect(html.includes('id="suiteCandidateCount"'), "Suite inspector should offer a candidate-count selector");
 expect(/id="suiteCandidateCount"[\s\S]*?<option value="6"[^>]*>6/.test(html), "Candidate-count selector should include a six-candidate option");
 expect(app.includes("suiteCandidateCount"), "Suite submission should read the selected candidate count");
@@ -49,14 +47,10 @@ expect(app.includes("currentSingleGeneration = { task, job: latestJob, versions,
 expect(!html.includes("前端交互演示 · 暂未调用真实模型"), "Suite page should not claim the real task flow is only a front-end demo");
 expect(!html.includes("在线 · 前端模拟"), "AI assistant should not claim revisions are simulated");
 expect(!app.includes('button.textContent = isSaved ? "已保存" : "保存"'), "Adoption control should not revert to save terminology");
-for (const [name, source] of [["root workspace", app], ["liquid workspace", liquidApp]]) {
-  expect(source.includes("data-task-description-toggle"), `${name} should expose a task-description toggle`);
-  expect(source.includes("task-description"), `${name} should mark task descriptions`);
-  expect(source.includes("is-expanded"), `${name} should toggle expanded task descriptions`);
-}
-for (const [name, source] of [["root styles", styles], ["liquid styles", liquidStyles]]) {
-  expect(source.includes("-webkit-line-clamp: 3"), `${name} should clamp task descriptions to three lines`);
-  expect(source.includes(".task-row.is-expanded .task-description"), `${name} should release the description clamp when expanded`);
-}
+expect(app.includes("data-task-description-toggle"), "Root workspace should expose a task-description toggle");
+expect(app.includes("task-description"), "Root workspace should mark task descriptions");
+expect(app.includes("is-expanded"), "Root workspace should toggle expanded task descriptions");
+expect(styles.includes("-webkit-line-clamp: 3"), "Root styles should clamp task descriptions to three lines");
+expect(styles.includes(".task-row.is-expanded .task-description"), "Root styles should release the description clamp when expanded");
 
-console.log(JSON.stringify({ ok: true, cases: 27 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));

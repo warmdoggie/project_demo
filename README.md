@@ -79,7 +79,6 @@ Generation: mock / OpenAI / Gemini / APIMart
 ├─ ARCHITECTURE.md
 ├─ PROJECT_ROADMAP.md
 ├─ PROVIDER_INTEGRATION_RUNBOOK.md
-└─ docs/superpowers/plans/
 ```
 
 ## 本地运行
@@ -281,7 +280,6 @@ ARCHITECTURE.md                  当前架构、模块边界与运行限制
 PROJECT_ROADMAP.md               后期实施路线图与阶段验收标准
 PROVIDER_INTEGRATION_RUNBOOK.md  Provider 联调、开发测试流程与发布门槛
 OPERATIONS_RUNBOOK.md            运维、备份和恢复流程（阶段 3 创建，尚未存在）
-docs/superpowers/plans/          可交接的分任务实施计划
 ```
 
 ## 部署注意事项

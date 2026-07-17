@@ -6,9 +6,10 @@ function expect(condition, message) {
 }
 
 const projectRoot = path.join(__dirname, "..", "..");
-const html = fs.readFileSync(path.join(projectRoot, "ui-redesign-liquid-glass", "index.html"), "utf8");
-const css = fs.readFileSync(path.join(projectRoot, "ui-redesign-liquid-glass", "styles.css"), "utf8");
-const rootHtml = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
+const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
+const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
+const appJs = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+const serverIndex = fs.readFileSync(path.join(projectRoot, "server", "index.js"), "utf8");
 const v2Layer = css.slice(css.indexOf("UI V2 HIGH-SPECIFICITY SURFACE LAYER"));
 
 expect(html.includes('data-theme="day"'), "UI V2 should be fixed to the day theme");
@@ -31,15 +32,17 @@ expect(/html\[data-theme="day"\]\s+\.reference-visual\s*\{[\s\S]*?background:\s*
 expect(/html\[data-theme="day"\]\s+\.hero-signal\s*\{[\s\S]*?background:\s*transparent;[\s\S]*?background-image:\s*none;/.test(v2Layer), "UI V2 hero signal should have no circular fill");
 expect(/<article class="assistant-message(?:\s+assistant-status-card)?" hidden>/.test(html), "UI V2 should hide the initial assistant placeholder copy");
 expect(/<div class="selected-artboard-info" hidden>/.test(html), "UI V2 should hide the initial unselected-image placeholder copy");
-expect(/assistantMessage\.hidden\s*=\s*false/.test(fs.readFileSync(path.join(projectRoot, "ui-redesign-liquid-glass", "app.js"), "utf8")), "UI V2 should reveal assistant feedback when workflow state changes");
+expect(/assistantMessage\.hidden\s*=\s*false/.test(appJs), "UI V2 should reveal assistant feedback when workflow state changes");
 expect(v2Layer.includes("UI V2 AUTH DIALOG"), "UI V2 should define an explicit light-theme auth dialog layer");
 expect(/html\[data-theme="day"\]\s+\.auth-dialog\s*\{[\s\S]*?background:\s*rgba\(250,\s*252,\s*255,\s*\.94\)/.test(v2Layer), "UI V2 auth dialog should use an opaque readable glass surface");
 expect(/html\[data-theme="day"\]\s+\.auth-modal\s*\{[\s\S]*?background:\s*rgba\(35,\s*46,\s*65,\s*\.28\)/.test(v2Layer), "UI V2 auth overlay should dim without muddying the dialog");
 expect(/html\[data-theme="day"\]\s+\.auth-dialog input\s*\{[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.9\)/.test(v2Layer), "UI V2 auth inputs should remain bright and legible");
 expect(/html\[data-theme="day"\]\s+\.stats-grid article:first-child\s*\{[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.58\);[\s\S]*?background-image:\s*none;/.test(v2Layer), "UI V2 first workspace statistic should not retain a warm paper fill");
 expect(/html\[data-theme="day"\]\s+\.user-card\s*\{[\s\S]*?background:\s*rgba\(255,\s*255,\s*255,\s*\.56\);/.test(v2Layer), "UI V2 user card should use a neutral glass surface");
-expect(rootHtml === html, "The project root should serve the promoted liquid-glass UI");
-expect(fs.existsSync(path.join(projectRoot, "ui-original-legacy", "index.html")), "The previous root UI should be archived separately");
-expect(fs.readFileSync(path.join(projectRoot, "ui-original-legacy", "index.html"), "utf8").includes("themeSwitch"), "The archived legacy UI should retain its original theme controls");
+for (const directory of ["ui-original-legacy", "ui-redesign-industrial", "ui-redesign-liquid-glass"]) {
+  expect(!fs.existsSync(path.join(projectRoot, directory)), `Stored UI directory should be removed: ${directory}`);
+}
+expect(!serverIndex.includes('app.use("/ui-v2"'), "The obsolete UI V2 mirror route should be removed");
+expect(!serverIndex.includes('app.use("/ui-legacy"'), "The obsolete legacy UI route should be removed");
 
-console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));

@@ -1,0 +1,212 @@
+{
+  "success": true,
+  "data": {
+    "job": {
+      "id": "job_1784109707656_e46bc49c6b68",
+      "taskId": "task_1784109707408_0d500d6ea19c",
+      "workflowType": "suite",
+      "imageType": "main",
+      "inputAssetIds": [
+        "asset_1784109707522_28d75ff7be4c",
+        "asset_1784109707598_eb1876374046"
+      ],
+      "prompt": {
+        "userPrompt": "商品名建议\n\nRippleGlow Glass Lip Oil\n\n通用保真要求（放在每一张提示词最前面，只需复制一次）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n图1｜Amazon白底主图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张Amazon商品主图。纯白背景，画面中心展示4支唇油，直立摆放，整齐有层次，产品占画面主要面积。标签清晰可读，玻璃通透，光线柔和，阴影自然，整体像高端电商主图。不要加任何道具，不要加人物，不要加多余装饰，不要加复杂排版，不要加边框。画面干净利落，符合亚马逊主图风格。1:1构图。\n图2｜系列主视觉广告图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张品牌主视觉广告图。暖桃色或奶油杏色背景，4支唇油自然排列，可以略有高低错落，但不要太散乱。画面重点是产品本身，风格年轻、清爽、时尚，有轻微阳光感和玻璃折射感。文案排版简洁大方，留白充足，不要做成拼贴海报。\n\n画面英文文案：\nHeadline: “GLOSS YOUR WAY”\nSubheadline: “Four juicy tints. One glass-like glow.”\nSmall text: “RIPPLEGLOW GLASS LIP OIL”\n\n要求字体简洁高级，英文清晰，文字不要压住产品。1:1构图。\n图3｜单支主打卖点图（质地/光泽）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张突出“光泽质地”的广告图。只重点展示1支珊瑚橙色唇油，放在画面中心，产品放大，成为绝对主角。背景用柔和奶油桃色，加入少量通透的油润质地元素或液体高光，表现水润、轻盈、玻璃唇感，但不要夸张，不要杂乱。可以把另外3支产品虚化或缩小放在远处作为陪衬，也可以不出现。\n\n画面英文文案：\nHeadline: “GLASS-LIKE SHINE”\nSubheadline: “Smooth glow. Soft tint.”\nSmall text: “RIPPLEGLOW GLASS LIP OIL”\n\n整体要像国际美妆品牌的高级单品海报。4:5构图。\n图4｜色彩/上唇效果图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张简洁的色号效果广告图。画面左侧整齐展示4支唇油，右侧只放1张大面积嘴唇特写，体现自然水光唇效果，不要拼很多张嘴，不要做九宫格。嘴唇质感真实，细节自然，不能夸张，不能塑料感。整体版式干净，像欧美美妆广告页。可以在4支产品旁边用简洁文字标出4个色号名。\n\n画面英文文案：\nHeadline: “4 JUICY TINTS”\nSubheadline: “A fresh pop of color with glossy shine.”\nShade names:\n“HONEY GLOW”\n“CORAL SPLASH”\n“ROSE DEW”\n“CLEAR WAVE”\n\n要求英文排版简洁、整齐、高级。1:1构图。\n图5｜使用场景图（手持/上唇）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张使用场景广告图。画面以一只手拿着玫瑰粉色唇油为主，产品清晰可见，标签清楚，手部自然好看，指甲简洁。可以搭配一张小范围的嘴唇涂抹动作，但不要做成复杂拼贴，整体仍然以单一主视觉为主。背景用柔和粉米色，风格干净、轻奢、适合TikTok Shop。\n\n画面英文文案：\nHeadline: “SWIPE ON THE SHINE”\nSubheadline: “Soft tint. Fresh gloss.”\nSmall text: “YOUR EVERYDAY GLOSS MOMENT”\n\n英文文字排版简洁，不要太多。4:5构图。\n图6｜生活方式收尾图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张生活方式广告图。以前景1支珊瑚橙色唇油为主角，后方自然摆放另外几支产品。场景是简洁的梳妆台或化妆台一角，可以有很少量辅助道具，例如模糊的镜子边缘或淡粉色化妆包，但道具一定要少，不能抢产品。整体氛围温暖、时尚、轻松，像海外社媒上的高端美妆短视频封面。不要做成复杂拼图，不要塞太多信息。\n\n画面英文文案：\nHeadline: “YOUR LIPS, TURNED UP”\nSubheadline: “Pick a tint. Add the shine.”\nCTA: “FIND YOUR GLOW”\n\n要求文字大方简洁，有呼吸感，适合TikTok封面。9:16构图。\n额外建议（很重要）\n\n如果你后面是拿去继续生成，我建议你不要一次性让模型生成6张完全不同的大杂烩广告图，而是这样控制：\n\n最稳的出图顺序\n先生成图1主图\n再生成图2品牌主视觉\n再生成图3单支卖点图\n最后再做图4~图6\n\n这样更容易先把产品保真跑稳。",
+        "systemInstruction": "",
+        "negativePrompt": "",
+        "preservedElements": [
+          "product_shape",
+          "product_color",
+          "logo_text"
+        ],
+        "assistScopes": [
+          "background"
+        ]
+      },
+      "modelConfig": {
+        "provider": "mock",
+        "model": "",
+        "size": "1 : 1",
+        "quality": "draft"
+      },
+      "idempotencyKey": "f6e3e2c6-3984-4897-8e7b-504b68b98ec0",
+      "versionNumber": 1,
+      "createdBy": "user_1783581922486_bc7b48a2bb33",
+      "createdAt": "2026-07-15T10:01:47.656Z",
+      "slots": [
+        {
+          "id": "slot_1784109707656_8f406d51d73c",
+          "jobId": "job_1784109707656_e46bc49c6b68",
+          "index": 1,
+          "status": "succeeded",
+          "createdAt": "2026-07-15T10:01:47.656Z",
+          "startedAt": "2026-07-15T10:01:47.703Z",
+          "assetId": "asset_1784109776196_f19a836582f3",
+          "versionId": "version_1784109776196_aff201089bf2",
+          "completedAt": "2026-07-15T10:02:56.196Z"
+        },
+        {
+          "id": "slot_1784109707656_0079e1b1cd60",
+          "jobId": "job_1784109707656_e46bc49c6b68",
+          "index": 2,
+          "status": "failed",
+          "createdAt": "2026-07-15T10:01:47.656Z",
+          "startedAt": "2026-07-15T10:01:47.703Z",
+          "errorMessage": "apimart image generation failed with gemini-3-pro-image-preview: task status request failed: Client network socket disconnected before secure TLS connection was established",
+          "completedAt": "2026-07-15T10:02:04.459Z"
+        },
+        {
+          "id": "slot_1784109707656_45c4ee3bbaf7",
+          "jobId": "job_1784109707656_e46bc49c6b68",
+          "index": 3,
+          "status": "failed",
+          "createdAt": "2026-07-15T10:01:47.656Z",
+          "startedAt": "2026-07-15T10:02:04.495Z",
+          "errorMessage": "apimart image generation failed with gemini-3-pro-image-preview: task status request failed: Client network socket disconnected before secure TLS connection was established",
+          "completedAt": "2026-07-15T10:02:57.970Z"
+        },
+        {
+          "id": "slot_1784109707656_6d6987aa4129",
+          "jobId": "job_1784109707656_e46bc49c6b68",
+          "index": 4,
+          "status": "succeeded",
+          "createdAt": "2026-07-15T10:01:47.656Z",
+          "startedAt": "2026-07-15T10:02:56.214Z",
+          "assetId": "asset_1784109857738_107e2423a107",
+          "versionId": "version_1784109857738_51247ae9926e",
+          "completedAt": "2026-07-15T10:04:17.738Z"
+        },
+        {
+          "id": "slot_1784109707656_1c29c03fe2bc",
+          "jobId": "job_1784109707656_e46bc49c6b68",
+          "index": 5,
+          "status": "failed",
+          "createdAt": "2026-07-15T10:01:47.656Z",
+          "startedAt": "2026-07-15T10:02:58.000Z",
+          "errorMessage": "apimart image generation failed with gemini-3-pro-image-preview: image generation request failed: Client network socket disconnected before secure TLS connection was established",
+          "completedAt": "2026-07-15T10:02:58.481Z"
+        },
+        {
+          "id": "slot_1784109707656_b7e4db551082",
+          "jobId": "job_1784109707656_e46bc49c6b68",
+          "index": 6,
+          "status": "failed",
+          "createdAt": "2026-07-15T10:01:47.656Z",
+          "startedAt": "2026-07-15T10:02:58.565Z",
+          "errorMessage": "apimart image generation failed with gemini-3-pro-image-preview: image generation request failed: Client network socket disconnected before secure TLS connection was established",
+          "completedAt": "2026-07-15T10:02:58.842Z"
+        }
+      ],
+      "requestedCount": 6,
+      "completedCount": 2,
+      "succeededCount": 2,
+      "failedCount": 4,
+      "terminalCount": 6,
+      "progress": 100,
+      "status": "partial_failed"
+    },
+    "versions": [
+      {
+        "id": "version_1784109776196_aff201089bf2",
+        "taskId": "task_1784109707408_0d500d6ea19c",
+        "jobId": "job_1784109707656_e46bc49c6b68",
+        "slotId": "slot_1784109707656_8f406d51d73c",
+        "versionNumber": 1,
+        "candidateIndex": 1,
+        "sortOrder": 0,
+        "imageType": "main",
+        "assetId": "asset_1784109776196_f19a836582f3",
+        "status": "generated",
+        "isSelected": false,
+        "title": "RippleGlow Glass Lip Oil · AI 套图任务 V1-1",
+        "promptSnapshot": {
+          "userPrompt": "商品名建议\n\nRippleGlow Glass Lip Oil\n\n通用保真要求（放在每一张提示词最前面，只需复制一次）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n图1｜Amazon白底主图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张Amazon商品主图。纯白背景，画面中心展示4支唇油，直立摆放，整齐有层次，产品占画面主要面积。标签清晰可读，玻璃通透，光线柔和，阴影自然，整体像高端电商主图。不要加任何道具，不要加人物，不要加多余装饰，不要加复杂排版，不要加边框。画面干净利落，符合亚马逊主图风格。1:1构图。\n图2｜系列主视觉广告图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张品牌主视觉广告图。暖桃色或奶油杏色背景，4支唇油自然排列，可以略有高低错落，但不要太散乱。画面重点是产品本身，风格年轻、清爽、时尚，有轻微阳光感和玻璃折射感。文案排版简洁大方，留白充足，不要做成拼贴海报。\n\n画面英文文案：\nHeadline: “GLOSS YOUR WAY”\nSubheadline: “Four juicy tints. One glass-like glow.”\nSmall text: “RIPPLEGLOW GLASS LIP OIL”\n\n要求字体简洁高级，英文清晰，文字不要压住产品。1:1构图。\n图3｜单支主打卖点图（质地/光泽）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张突出“光泽质地”的广告图。只重点展示1支珊瑚橙色唇油，放在画面中心，产品放大，成为绝对主角。背景用柔和奶油桃色，加入少量通透的油润质地元素或液体高光，表现水润、轻盈、玻璃唇感，但不要夸张，不要杂乱。可以把另外3支产品虚化或缩小放在远处作为陪衬，也可以不出现。\n\n画面英文文案：\nHeadline: “GLASS-LIKE SHINE”\nSubheadline: “Smooth glow. Soft tint.”\nSmall text: “RIPPLEGLOW GLASS LIP OIL”\n\n整体要像国际美妆品牌的高级单品海报。4:5构图。\n图4｜色彩/上唇效果图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张简洁的色号效果广告图。画面左侧整齐展示4支唇油，右侧只放1张大面积嘴唇特写，体现自然水光唇效果，不要拼很多张嘴，不要做九宫格。嘴唇质感真实，细节自然，不能夸张，不能塑料感。整体版式干净，像欧美美妆广告页。可以在4支产品旁边用简洁文字标出4个色号名。\n\n画面英文文案：\nHeadline: “4 JUICY TINTS”\nSubheadline: “A fresh pop of color with glossy shine.”\nShade names:\n“HONEY GLOW”\n“CORAL SPLASH”\n“ROSE DEW”\n“CLEAR WAVE”\n\n要求英文排版简洁、整齐、高级。1:1构图。\n图5｜使用场景图（手持/上唇）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张使用场景广告图。画面以一只手拿着玫瑰粉色唇油为主，产品清晰可见，标签清楚，手部自然好看，指甲简洁。可以搭配一张小范围的嘴唇涂抹动作，但不要做成复杂拼贴，整体仍然以单一主视觉为主。背景用柔和粉米色，风格干净、轻奢、适合TikTok Shop。\n\n画面英文文案：\nHeadline: “SWIPE ON THE SHINE”\nSubheadline: “Soft tint. Fresh gloss.”\nSmall text: “YOUR EVERYDAY GLOSS MOMENT”\n\n英文文字排版简洁，不要太多。4:5构图。\n图6｜生活方式收尾图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张生活方式广告图。以前景1支珊瑚橙色唇油为主角，后方自然摆放另外几支产品。场景是简洁的梳妆台或化妆台一角，可以有很少量辅助道具，例如模糊的镜子边缘或淡粉色化妆包，但道具一定要少，不能抢产品。整体氛围温暖、时尚、轻松，像海外社媒上的高端美妆短视频封面。不要做成复杂拼图，不要塞太多信息。\n\n画面英文文案：\nHeadline: “YOUR LIPS, TURNED UP”\nSubheadline: “Pick a tint. Add the shine.”\nCTA: “FIND YOUR GLOW”\n\n要求文字大方简洁，有呼吸感，适合TikTok封面。9:16构图。\n额外建议（很重要）\n\n如果你后面是拿去继续生成，我建议你不要一次性让模型生成6张完全不同的大杂烩广告图，而是这样控制：\n\n最稳的出图顺序\n先生成图1主图\n再生成图2品牌主视觉\n再生成图3单支卖点图\n最后再做图4~图6\n\n这样更容易先把产品保真跑稳。",
+          "systemInstruction": "",
+          "negativePrompt": "",
+          "preservedElements": [
+            "product_shape",
+            "product_color",
+            "logo_text"
+          ],
+          "assistScopes": [
+            "background"
+          ]
+        },
+        "createdAt": "2026-07-15T10:02:56.196Z"
+      },
+      {
+        "id": "version_1784109857738_51247ae9926e",
+        "taskId": "task_1784109707408_0d500d6ea19c",
+        "jobId": "job_1784109707656_e46bc49c6b68",
+        "slotId": "slot_1784109707656_6d6987aa4129",
+        "versionNumber": 1,
+        "candidateIndex": 4,
+        "sortOrder": 3,
+        "imageType": "main",
+        "assetId": "asset_1784109857738_107e2423a107",
+        "status": "generated",
+        "isSelected": false,
+        "title": "RippleGlow Glass Lip Oil · AI 套图任务 V1-4",
+        "promptSnapshot": {
+          "userPrompt": "商品名建议\n\nRippleGlow Glass Lip Oil\n\n通用保真要求（放在每一张提示词最前面，只需复制一次）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n图1｜Amazon白底主图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张Amazon商品主图。纯白背景，画面中心展示4支唇油，直立摆放，整齐有层次，产品占画面主要面积。标签清晰可读，玻璃通透，光线柔和，阴影自然，整体像高端电商主图。不要加任何道具，不要加人物，不要加多余装饰，不要加复杂排版，不要加边框。画面干净利落，符合亚马逊主图风格。1:1构图。\n图2｜系列主视觉广告图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张品牌主视觉广告图。暖桃色或奶油杏色背景，4支唇油自然排列，可以略有高低错落，但不要太散乱。画面重点是产品本身，风格年轻、清爽、时尚，有轻微阳光感和玻璃折射感。文案排版简洁大方，留白充足，不要做成拼贴海报。\n\n画面英文文案：\nHeadline: “GLOSS YOUR WAY”\nSubheadline: “Four juicy tints. One glass-like glow.”\nSmall text: “RIPPLEGLOW GLASS LIP OIL”\n\n要求字体简洁高级，英文清晰，文字不要压住产品。1:1构图。\n图3｜单支主打卖点图（质地/光泽）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张突出“光泽质地”的广告图。只重点展示1支珊瑚橙色唇油，放在画面中心，产品放大，成为绝对主角。背景用柔和奶油桃色，加入少量通透的油润质地元素或液体高光，表现水润、轻盈、玻璃唇感，但不要夸张，不要杂乱。可以把另外3支产品虚化或缩小放在远处作为陪衬，也可以不出现。\n\n画面英文文案：\nHeadline: “GLASS-LIKE SHINE”\nSubheadline: “Smooth glow. Soft tint.”\nSmall text: “RIPPLEGLOW GLASS LIP OIL”\n\n整体要像国际美妆品牌的高级单品海报。4:5构图。\n图4｜色彩/上唇效果图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张简洁的色号效果广告图。画面左侧整齐展示4支唇油，右侧只放1张大面积嘴唇特写，体现自然水光唇效果，不要拼很多张嘴，不要做九宫格。嘴唇质感真实，细节自然，不能夸张，不能塑料感。整体版式干净，像欧美美妆广告页。可以在4支产品旁边用简洁文字标出4个色号名。\n\n画面英文文案：\nHeadline: “4 JUICY TINTS”\nSubheadline: “A fresh pop of color with glossy shine.”\nShade names:\n“HONEY GLOW”\n“CORAL SPLASH”\n“ROSE DEW”\n“CLEAR WAVE”\n\n要求英文排版简洁、整齐、高级。1:1构图。\n图5｜使用场景图（手持/上唇）\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张使用场景广告图。画面以一只手拿着玫瑰粉色唇油为主，产品清晰可见，标签清楚，手部自然好看，指甲简洁。可以搭配一张小范围的嘴唇涂抹动作，但不要做成复杂拼贴，整体仍然以单一主视觉为主。背景用柔和粉米色，风格干净、轻奢、适合TikTok Shop。\n\n画面英文文案：\nHeadline: “SWIPE ON THE SHINE”\nSubheadline: “Soft tint. Fresh gloss.”\nSmall text: “YOUR EVERYDAY GLOSS MOMENT”\n\n英文文字排版简洁，不要太多。4:5构图。\n图6｜生活方式收尾图\n严格保真要求：必须严格参考我提供的商品图生成，不能更改商品外观。瓶身造型、玻璃材质、波浪轮廓、瓶盖颜色与形状、液体颜色、灌装高度、标签位置、Logo、字体、容量文字都必须与参考图一致。不得擅自改包装、改瓶型、改颜色、改标签、改品牌名。广告图中的“RippleGlow Glass Lip Oil”只是这套广告的系列名，只能作为画面文案出现，不能替换瓶身原有品牌文字。整体画面要高级、简洁、干净，避免一张图里拼很多小图，避免信息过多，避免杂乱排版。产品必须清晰、真实、写实、精致，像海外美妆品牌广告图。\n\n生成一张生活方式广告图。以前景1支珊瑚橙色唇油为主角，后方自然摆放另外几支产品。场景是简洁的梳妆台或化妆台一角，可以有很少量辅助道具，例如模糊的镜子边缘或淡粉色化妆包，但道具一定要少，不能抢产品。整体氛围温暖、时尚、轻松，像海外社媒上的高端美妆短视频封面。不要做成复杂拼图，不要塞太多信息。\n\n画面英文文案：\nHeadline: “YOUR LIPS, TURNED UP”\nSubheadline: “Pick a tint. Add the shine.”\nCTA: “FIND YOUR GLOW”\n\n要求文字大方简洁，有呼吸感，适合TikTok封面。9:16构图。\n额外建议（很重要）\n\n如果你后面是拿去继续生成，我建议你不要一次性让模型生成6张完全不同的大杂烩广告图，而是这样控制：\n\n最稳的出图顺序\n先生成图1主图\n再生成图2品牌主视觉\n再生成图3单支卖点图\n最后再做图4~图6\n\n这样更容易先把产品保真跑稳。",
+          "systemInstruction": "",
+          "negativePrompt": "",
+          "preservedElements": [
+            "product_shape",
+            "product_color",
+            "logo_text"
+          ],
+          "assistScopes": [
+            "background"
+          ]
+        },
+        "createdAt": "2026-07-15T10:04:17.738Z"
+      }
+    ],
+    "assets": [
+      {
+        "id": "asset_1784109857738_107e2423a107",
+        "taskId": "task_1784109707408_0d500d6ea19c",
+        "type": "generated_output",
+        "storageType": "local",
+        "fileName": "apimart_1784109857696_6a95a6eec7a3-1.png",
+        "mimeType": "image/png",
+        "size": 1290627,
+        "url": "/uploads/apimart_1784109857696_6a95a6eec7a3-1.png",
+        "thumbnailUrl": "/uploads/apimart_1784109857696_6a95a6eec7a3-1.png",
+        "sortOrder": 3,
+        "metadata": {
+          "provider": "openai",
+          "sourceProvider": "apimart",
+          "model": "gemini-3-pro-image-preview",
+          "imageType": "main",
+          "referenceImageCount": 2,
+          "sourceUrl": "https://getapib.org/image/9998215890145323-73045dda-9714-4a96-acd3-e0eb0bf2ef85-image_task_01KXJKQVYM8RKAAZCKWZ20SXRH_0.png"
+        },
+        "createdAt": "2026-07-15T10:04:17.738Z"
+      },
+      {
+        "id": "asset_1784109776196_f19a836582f3",
+        "taskId": "task_1784109707408_0d500d6ea19c",
+        "type": "generated_output",
+        "storageType": "local",
+        "fileName": "apimart_1784109776143_b9d738714f6a-1.png",
+        "mimeType": "image/png",
+        "size": 1306572,
+        "url": "/uploads/apimart_1784109776143_b9d738714f6a-1.png",
+        "thumbnailUrl": "/uploads/apimart_1784109776143_b9d738714f6a-1.png",
+        "sortOrder": 0,
+        "metadata": {
+          "provider": "openai",
+          "sourceProvider": "apimart",
+          "model": "gemini-3-pro-image-preview",
+          "imageType": "main",
+          "referenceImageCount": 2,
+          "sourceUrl": "https://getapib.org/image/9998215890227418-8f9048a5-7203-4757-aa40-a0d97d69d0f9-image_task_01KXJKNBS53YB6ARPJT3JNWBKR_0.png"
+        },
+        "createdAt": "2026-07-15T10:02:56.196Z"
+      }
+    ]
+  },
+  "error": null
+}
