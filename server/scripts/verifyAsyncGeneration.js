@@ -297,6 +297,39 @@ async function main() {
     generationProvider.generate = originalAuthenticationGenerate;
   }
 
+  const originalRecoveryWindowGenerate = generationProvider.generate;
+  const previousRecoveryWindow = process.env.APIMART_TASK_RECOVERY_WINDOW_MS;
+  let expiredWindowCalls = 0;
+  try {
+    process.env.APIMART_TASK_RECOVERY_WINDOW_MS = "1";
+    generationProvider.generate = async (input) => {
+      expiredWindowCalls += 1;
+      await input.onTaskAccepted({ upstreamTaskId: "task_expired_window", providerStatus: "submitted" });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const error = new Error("polling recovery window expired");
+      Object.assign(error, { provider: "apimart", upstreamTaskId: "task_expired_window", failureCategory: "network", recoveryPending: true });
+      throw error;
+    };
+    const expiredTask = await taskService.createTask({ title: "Expired recovery window", workflowType: "single", imageTypes: ["main"] });
+    const expiredJob = await generationService.createGenerationJob(expiredTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Stop recovery after the configured window" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(expiredJob.job.id);
+    const expired = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(expiredJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(expiredWindowCalls === 1, "Expired accepted tasks must not be resubmitted");
+    expect(expired.job.slots[0].upstreamTaskId === "task_expired_window", "Expired recovery should retain the upstream task ID for audit");
+  } finally {
+    generationProvider.generate = originalRecoveryWindowGenerate;
+    if (previousRecoveryWindow === undefined) delete process.env.APIMART_TASK_RECOVERY_WINDOW_MS;
+    else process.env.APIMART_TASK_RECOVERY_WINDOW_MS = previousRecoveryWindow;
+  }
+
   const interruptedTask = await taskService.createTask({
     title: "Interrupted single",
     workflowType: "single",
@@ -335,7 +368,7 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));
 }
 
 main().catch((error) => {

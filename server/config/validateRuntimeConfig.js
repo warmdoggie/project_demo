@@ -5,6 +5,14 @@ function isTrue(value) {
   return String(value || "").toLowerCase() === "true";
 }
 
+function positiveInteger(env, key, fallback, minimum = 1) {
+  const raw = env[key] ?? String(fallback);
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= minimum
+    ? null
+    : `${key} must be an integer greater than or equal to ${minimum}`;
+}
+
 function validateRuntimeConfig(env = process.env) {
   const errors = [];
   const warnings = [];
@@ -29,6 +37,19 @@ function validateRuntimeConfig(env = process.env) {
   };
   for (const key of requiredProviderKeys[aiProvider] || []) {
     if (!env[key]) errors.push(`${key} is required when AI_PROVIDER=${aiProvider}`);
+  }
+  if (aiProvider === "apimart") {
+    const numericSettings = [
+      ["GENERATION_CONCURRENCY", 2, 1],
+      ["APIMART_SUBMIT_MAX_ATTEMPTS", 3, 1],
+      ["APIMART_POLL_ERROR_RETRIES", 5, 1],
+      ["APIMART_TASK_RECOVERY_WINDOW_MS", 1800000, 60000],
+      ["APIMART_SLOT_MAX_ATTEMPTS", 3, 1]
+    ];
+    for (const [key, fallback, minimum] of numericSettings) {
+      const error = positiveInteger(env, key, fallback, minimum);
+      if (error) errors.push(error);
+    }
   }
 
   if (isProduction) {

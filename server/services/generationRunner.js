@@ -43,6 +43,15 @@ async function runSlot(jobId, slotId) {
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);
   } catch (error) {
     if (error.recoveryPending && error.upstreamTaskId) {
+      const recoveryWindowMs = Math.max(1, Number(process.env.APIMART_TASK_RECOVERY_WINDOW_MS || 30 * 60 * 1000));
+      const recoveryStartedAt = Date.parse(slot.startedAt || "") || startedAt;
+      if (Date.now() - recoveryStartedAt >= recoveryWindowMs) {
+        error.recoveryPending = false;
+        error.failureCategory = "timeout";
+        error.message = `APIMart task recovery window expired: ${error.message}`;
+        await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
+        return;
+      }
       const delayMs = Math.max(100, Number(process.env.APIMART_RECOVERY_DELAY_MS || 1000));
       const nextRetryAt = new Date(Date.now() + delayMs).toISOString();
       await generationService.markSlotWaitingRecovery(jobId, slotId, error, nextRetryAt);
