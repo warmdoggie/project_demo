@@ -5,7 +5,9 @@ const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
-const IMAGE_TYPES = new Set(["main", "selling_point", "scene", "model", "detail", "sku"]);
+const { SLOT_CATALOG } = require("./temuSlotCatalog");
+
+const IMAGE_TYPES = new Set(["main", "selling_point", "scene", "model", "detail", "sku", ...SLOT_CATALOG.map((slot) => slot.id)]);
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -44,6 +46,7 @@ function normalizeInput(task, input = {}) {
     },
     parentVersionId: normalizeString(input.parentVersionId),
     canvasSlotId: normalizeString(input.canvasSlotId),
+    promptOptimizationItemId: normalizeString(input.promptOptimizationItemId),
     idempotencyKey: normalizeString(input.idempotencyKey),
     createdBy: normalizeString(input.createdBy)
   };
@@ -116,6 +119,7 @@ async function createGenerationJob(taskId, input) {
     modelConfig: normalized.modelConfig,
     parentVersionId: normalized.parentVersionId || undefined,
     canvasSlotId: normalized.canvasSlotId || undefined,
+    promptOptimizationItemId: normalized.promptOptimizationItemId || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
     versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
     createdBy: normalized.createdBy,
@@ -274,7 +278,9 @@ async function completeSlot(jobId, slotId, output) {
       candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
       assetId: asset.id, status: "generated", isSelected: false, isSaved: false,
       title: `${task.title} V${job.versionNumber}-${slot.index}`,
-      promptSnapshot: job.prompt, createdAt: now
+      promptSnapshot: job.prompt,
+      promptOptimizationItemId: job.promptOptimizationItemId,
+      createdAt: now
     };
     const slots = patchSlot(job.slots, slotId, { status: "succeeded", assetId: asset.id, versionId: version.id, completedAt: now });
     const updatedJob = withSummary(job, slots);

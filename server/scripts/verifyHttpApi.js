@@ -121,6 +121,81 @@ async function main() {
     });
     expect(createdTask.response.status === 201, "Authenticated user should create a suite task");
     const taskId = createdTask.payload.data.task.id;
+    const standardAssetResponse = await request(baseUrl, `/api/tasks/${taskId}/assets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        type: "product_standard",
+        fileName: "standard.png",
+        mimeType: "image/png",
+        url: "/mock/standard.png"
+      })
+    });
+    const styleAssetResponse = await request(baseUrl, `/api/tasks/${taskId}/assets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        type: "reference_layout",
+        fileName: "style.png",
+        mimeType: "image/png",
+        url: "/mock/style.png"
+      })
+    });
+    expect(standardAssetResponse.response.status === 201 && styleAssetResponse.response.status === 201, "Prompt assets should be created");
+    const standardAssetId = standardAssetResponse.payload.data.asset.id;
+    const styleAssetId = styleAssetResponse.payload.data.asset.id;
+    const createdPromptPlan = await request(baseUrl, "/api/prompt-optimizations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        taskId,
+        productFacts: {
+          productName: "Velvet Lip Gloss",
+          brand: "FRAME",
+          packageText: ["FRAME", "03"],
+          skus: [{ id: "03", label: "03 Rose" }],
+          sourceAssetIds: [standardAssetId]
+        },
+        selectedSlotIds: ["hero", "core_selling_point"],
+        styleReferenceAssetIds: [styleAssetId],
+        visualStyle: "clean premium beauty"
+      })
+    });
+    expect(createdPromptPlan.response.status === 201, "Prompt optimization plan should be created");
+    const promptPlanId = createdPromptPlan.payload.data.plan.id;
+    const earlyStart = await request(baseUrl, "/api/prompt-optimization-items/missing/generation-jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect([404, 409].includes(earlyStart.response.status), "Unconfirmed prompt item cannot start generation");
+    const generatedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: "{}"
+    });
+    expect(generatedPromptPlan.response.status === 200 && generatedPromptPlan.payload.data.items.length === 2, "Selected slots should produce two prompt items");
+    const confirmedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: "{}"
+    });
+    expect(confirmedPromptPlan.response.status === 200, "Prompt plan should be confirmed");
+    const promptItemId = generatedPromptPlan.payload.data.items[0].id;
+    const promptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    const repeatedPromptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect(promptJob.response.status === 202, "Confirmed prompt item should start one image job");
+    expect(repeatedPromptJob.payload.data.job.id === promptJob.payload.data.job.id, "Prompt item generation should be idempotent");
+    const promptPlanDetail = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}`, { headers: { Cookie: cookie } });
+    expect(promptPlanDetail.response.ok && promptPlanDetail.payload.data.items.length === 2, "Prompt plan should be reloadable");
     const createdJob = await request(baseUrl, `/api/tasks/${taskId}/generation-jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -184,7 +259,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 17, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 24, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

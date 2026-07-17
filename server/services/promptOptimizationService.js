@@ -3,6 +3,7 @@ const { appendAuditLog } = require("./auditService");
 const { normalizeProductFacts } = require("./productFacts");
 const { validateSelectedSlots } = require("./temuSlotCatalog");
 const promptAgent = require("../agents/temuPromptAgent");
+const generationService = require("./generationService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
@@ -31,14 +32,28 @@ function assertPromptPreservesFacts(prompt, facts) {
 async function createPromptOptimization(input = {}, actorId = "local-user") {
   const factsSnapshot = normalizeProductFacts(input.productFacts);
   const slots = validateSelectedSlots(input.selectedSlotIds, factsSnapshot);
+  const taskId = text(input.taskId);
+  if (!taskId) throw validation("taskId is required");
+  const database = await readDatabase();
+  if (!database.tasks.some((task) => task.id === taskId)) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+  const standardAssets = factsSnapshot.sourceAssetIds.filter((assetId) => (
+    database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId)
+  ));
+  if (standardAssets.length !== factsSnapshot.sourceAssetIds.length) {
+    throw validation("Every standard asset must belong to the task");
+  }
+  const styleReferenceAssetIds = [...new Set((input.styleReferenceAssetIds || []).map(text).filter(Boolean))];
+  if (styleReferenceAssetIds.some((assetId) => !database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId))) {
+    throw validation("Every style reference asset must belong to the task");
+  }
   const now = new Date().toISOString();
   const plan = {
     id: createId("prompt_plan"),
-    taskId: text(input.taskId),
+    taskId,
     platform: "TEMU",
     factsSnapshot,
     selectedSlotIds: slots.map((slot) => slot.id),
-    styleReferenceAssetIds: [...new Set((input.styleReferenceAssetIds || []).map(text).filter(Boolean))],
+    styleReferenceAssetIds,
     visualStyle: text(input.visualStyle),
     status: "draft",
     createdBy: actorId,
@@ -183,10 +198,37 @@ async function getPromptOptimization(planId) {
   };
 }
 
+async function startItemGeneration(itemId, input = {}, actorId = "local-user") {
+  const db = await readDatabase();
+  const item = db.promptOptimizationItems.find((candidate) => candidate.id === itemId);
+  if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.status !== "confirmed") {
+    throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
+  }
+  return generationService.createGenerationJob(item.taskId, {
+    requestedCount: 1,
+    imageType: item.slotId,
+    inputAssetIds: item.standardAssetIds,
+    prompt: {
+      userPrompt: item.chinesePrompt,
+      negativePrompt: item.negativePrompt,
+      preservedElements: item.lockedFacts,
+      assistScopes: ["temu_prompt_optimization"]
+    },
+    modelConfig: input.modelConfig,
+    idempotencyKey: `prompt-item:${item.id}:${item.promptVersion}`,
+    canvasSlotId: item.id,
+    promptOptimizationItemId: item.id,
+    createdBy: actorId
+  });
+}
+
 module.exports = {
   confirmPlan,
   createPromptOptimization,
   generatePlanItems,
   getPromptOptimization,
-  savePlanItemPrompt
+  savePlanItemPrompt,
+  startItemGeneration
 };
