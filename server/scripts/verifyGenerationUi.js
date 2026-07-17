@@ -57,5 +57,7 @@ expect(!html.includes('id="saveSuiteDraft"'), "Suite page must not expose a draf
 expect(!html.includes('id="saveSingleDraft"'), "Single page must not expose a draft-save action");
 expect(!app.includes('document.querySelector("#saveSuiteDraft")'), "Suite draft-save handler must be removed");
 expect(!app.includes('document.querySelector("#saveSingleDraft")'), "Single draft-save handler must be removed");
+expect(/id="assistantActions"(?![^>]*\bhidden\b)/.test(html), "Suite save action must remain visible before a candidate is selected");
+expect(!app.includes('document.querySelector("#assistantActions").hidden'), "Suite save action must not be hidden by generation state");
 
-console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));

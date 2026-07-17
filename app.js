@@ -1806,7 +1806,6 @@ async function generateSuite() {
   document.querySelector("#assistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
   assistantMessage.hidden = false;
   document.querySelector("#generationSummary").hidden = true;
-  document.querySelector("#assistantActions").hidden = true;
   document.querySelector("#suiteFeedback").classList.remove("show");
   resetSuiteGeneratedPreviews();
   resetSuiteSelection();
@@ -1849,7 +1848,6 @@ async function generateSuite() {
     document.querySelector("#assistantTitle").textContent = completed.job.failedCount ? "套图部分生成失败" : "套图已生成";
     document.querySelector("#assistantText").textContent = "\u751f\u6210\u8bb0\u5f55\u5df2\u4fdd\u5b58\u5230\u540e\u7aef\uff0c\u5386\u53f2\u9875\u4f1a\u4ece\u540e\u7aef\u8bfb\u53d6\u3002";
     document.querySelector("#generationSummary").hidden = false;
-    document.querySelector("#assistantActions").hidden = false;
     generateButton.disabled = false;
     generateButton.innerHTML = `重新生成 ${candidateCount} 张 <b>OK</b>`;
     setSuiteFeedback("\u751f\u6210\u6210\u529f\uff1a\u70b9\u51fb\u56fe\u7247\u53ef\u653e\u5927\u9884\u89c8\uff0c\u9009\u4e2d\u540e\u53ef\u9010\u5f20\u4fdd\u5b58\u3002");
