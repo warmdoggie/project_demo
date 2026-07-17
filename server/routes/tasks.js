@@ -5,7 +5,7 @@ const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 
-router.post("/", requireRole(["admin", "operator"]), async (req, res, next) => {
+router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
     const task = await taskService.createTask({
       ...req.body,

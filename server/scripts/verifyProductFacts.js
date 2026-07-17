@@ -21,6 +21,12 @@ const facts = normalizeProductFacts({
   packageText: ["FRAME", "03"],
   skus: [{ id: "03", label: "03 Rose" }],
   dimensions: "12 × 2 cm",
+  claims: ["High shine finish"],
+  ingredients: ["Vitamin E"],
+  accessories: ["Lip applicator"],
+  craft: ["Precision molded applicator"],
+  usageAdvice: ["Apply to clean lips"],
+  afterSales: ["30-day support"],
   sourceAssetIds: ["asset_standard"]
 });
 
@@ -33,6 +39,12 @@ expect(facts.lockedText.includes("FRAME") && facts.lockedText.includes("03"), "b
 expect(facts.skus[0].label === "03 Rose", "SKU facts are retained");
 expectReject(() => validateSelectedSlots(["sku_series"], { ...facts, skus: [] }), "SKU slot requires SKU facts");
 expectReject(() => validateSelectedSlots(["dimensions"], { ...facts, dimensions: "" }), "dimension slot requires dimensions");
+expectReject(() => validateSelectedSlots(["core_selling_point"], { ...facts, claims: [] }), "selling-point slot requires proven claims");
+expectReject(() => validateSelectedSlots(["ingredients"], { ...facts, ingredients: [] }), "ingredient slot requires registered ingredients");
+expectReject(() => validateSelectedSlots(["accessories"], { ...facts, accessories: [] }), "accessory slot requires registered package contents");
+expectReject(() => validateSelectedSlots(["craft"], { ...facts, craft: [] }), "craft slot requires registered process facts");
+expectReject(() => validateSelectedSlots(["usage_advice"], { ...facts, usageAdvice: [] }), "usage-advice slot requires confirmed directions");
+expectReject(() => validateSelectedSlots(["after_sales"], { ...facts, afterSales: [] }), "after-sales slot requires a confirmed policy");
 expectReject(() => validateSelectedSlots(["hero", "hero"], facts), "duplicate slots are rejected");
 expectReject(() => validateSelectedSlots(["unknown"], facts), "unknown slots are rejected");
 expectReject(() => normalizeProductFacts({ productName: "", sourceAssetIds: [] }), "product name and standard asset are required");
@@ -41,4 +53,4 @@ expectReject(
   "duplicate SKU IDs are rejected"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));

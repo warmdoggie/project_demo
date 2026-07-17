@@ -43,8 +43,29 @@ function buildAgentInput(input) {
   };
 }
 
+async function assetImageUrl(asset) {
+  const url = String(asset?.url || "").trim();
+  if (/^(data:image\/|https?:\/\/)/i.test(url)) return url;
+  if (!url.startsWith("/uploads/")) return url;
+  const buffer = await fs.readFile(path.join(uploadsDir, path.basename(url)));
+  return `data:${String(asset.mimeType || "image/png")};base64,${buffer.toString("base64")}`;
+}
+
+async function buildUserContent(input) {
+  const standardUrls = await Promise.all((input.standardAssets || []).map(assetImageUrl));
+  const styleUrls = await Promise.all((input.styleReferenceAssets || []).map(assetImageUrl));
+  return [
+    { type: "text", text: JSON.stringify(buildAgentInput(input)) },
+    { type: "text", text: "以下是必须严格保真的产品标准图：" },
+    ...standardUrls.filter(Boolean).map((url) => ({ type: "image_url", image_url: { url } })),
+    { type: "text", text: "以下是仅用于构图、光影与氛围分析的风格参考图，不得复制其中商品：" },
+    ...styleUrls.filter(Boolean).map((url) => ({ type: "image_url", image_url: { url } }))
+  ];
+}
+
 async function planSlotsWithConfig(input, config = {}) {
   const fetchImpl = config.fetchImpl || fetch;
+  const userContent = await buildUserContent(input);
   let response;
   try {
     response = await fetchImpl(endpoint(config.baseUrl, config.path), {
@@ -64,7 +85,7 @@ async function planSlotsWithConfig(input, config = {}) {
               "Never change, omit, translate, or invent locked product facts, SKU, color, logo, packaging text, dimensions, or claims."
             ].join(" ")
           },
-          { role: "user", content: JSON.stringify(buildAgentInput(input)) }
+          { role: "user", content: userContent }
         ]
       }),
       signal: AbortSignal.timeout(Number(config.timeoutMs || 120000))
@@ -100,3 +121,6 @@ module.exports = {
   planSlots,
   planSlotsWithConfig
 };
+const fs = require("fs/promises");
+const path = require("path");
+const { uploadsDir } = require("../config/storagePaths");

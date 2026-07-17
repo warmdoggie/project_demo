@@ -60,4 +60,18 @@ router.post("/prompt-optimization-items/:id/generation-jobs", requireRole(writeR
   }
 });
 
+router.post("/prompt-optimization-items/:id/regenerate", requireRole(writeRoles), async (req, res, next) => {
+  try {
+    const result = await promptOptimizationService.startItemGeneration(
+      req.params.id,
+      { ...req.body, regenerate: true },
+      req.currentUser?.id
+    );
+    generationRunner.enqueueGenerationJob(result.job.id);
+    sendSuccess(res, result, 202);
+  } catch (error) {
+    next(error);
+  }
+});
+
 module.exports = router;

@@ -35,6 +35,15 @@ function reviewStatusFromDecision(decision) {
   return "revision_needed";
 }
 
+function assertFidelityPassed(version) {
+  if (version.promptOptimizationItemId && version.verificationStatus !== "passed") {
+    throw createHttpError(409, "FIDELITY_NOT_PASSED", "Product fidelity verification must pass before adoption", {
+      versionId: version.id,
+      verificationStatus: version.verificationStatus || "pending"
+    });
+  }
+}
+
 async function getVersionContext(versionId) {
   const db = await readDatabase();
   const version = db.generatedVersions.find((item) => item.id === versionId);
@@ -214,6 +223,7 @@ async function createReview(versionId, input = {}) {
   if (!REVIEW_DECISIONS.has(decision)) {
     throw createHttpError(400, "VALIDATION_ERROR", "decision is not supported");
   }
+  if (decision === "approve") assertFidelityPassed(version);
 
   const now = new Date().toISOString();
   const nextStatus = reviewStatusFromDecision(decision);
@@ -336,6 +346,7 @@ async function selectVersions(versionIds) {
         missingVersionIds: normalizedIds.filter((id) => !foundIds.has(id))
       });
     }
+    targets.forEach(assertFidelityPassed);
 
     const targetIds = new Set(normalizedIds);
     const targetSlots = new Set(targets.map((item) => `${item.taskId}:${item.slotId}`));

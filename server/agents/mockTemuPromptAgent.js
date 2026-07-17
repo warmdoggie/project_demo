@@ -19,7 +19,8 @@ const ENGLISH_COPY = {
 };
 
 function buildChinesePrompt({ facts, slot, visualStyle }) {
-  const locked = facts.lockedText.length ? facts.lockedText.join("、") : "产品标准图中的全部文字";
+  const lockedFacts = slot.requiredLockedFacts || facts.lockedText;
+  const locked = lockedFacts.length ? lockedFacts.join("、") : "产品标准图中的全部文字";
   const claimConstraint = slot.restrictedClaim ? "仅表达已登记卖点，不得夸大或新增功效。" : "";
   return [
     `为 TEMU 商品 ${facts.productName} 制作${slot.title}。`,
@@ -40,7 +41,7 @@ async function planSlots({ facts, slots, styleReferenceAssetIds = [], visualStyl
       englishAdCopy: ENGLISH_COPY[slot.id],
       chinesePrompt: buildChinesePrompt({ facts, slot, visualStyle }),
       negativePrompt: "错误 Logo，错误色号，错误包装文字，变形包装，新增配件，中文广告文案，拼写错误，夸大功效",
-      lockedFacts: [...facts.lockedText],
+      lockedFacts: [...(slot.requiredLockedFacts || facts.lockedText)],
       standardAssetIds: [...facts.sourceAssetIds],
       styleReferenceAssetIds: [...styleReferenceAssetIds]
     }))

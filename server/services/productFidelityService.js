@@ -16,7 +16,7 @@ function normalizeChecks(value) {
     const check = input.find((candidate) => candidate?.key === key) || {};
     return {
       key,
-      required: check.required !== false,
+      required: true,
       state: VALID_STATES.has(check.state) ? check.state : "unknown",
       score: Math.max(0, Math.min(1, Number(check.score) || 0)),
       reason: text(check.reason) || (check.state ? "" : "Provider omitted this required check")
@@ -103,7 +103,21 @@ async function getVerificationReport(versionId) {
   const db = await readDatabase();
   const report = db.verificationReports.find((candidate) => candidate.versionId === versionId);
   if (!report) throw createHttpError(404, "NOT_FOUND", "Verification report was not found");
-  return report;
+  const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  const item = db.promptOptimizationItems.find((candidate) => candidate.id === version?.promptOptimizationItemId);
+  const summarizeAsset = (asset) => asset ? ({
+    id: asset.id,
+    url: asset.url,
+    thumbnailUrl: asset.thumbnailUrl || asset.url,
+    mimeType: asset.mimeType
+  }) : null;
+  return {
+    ...report,
+    standardAssets: (item?.standardAssetIds || [])
+      .map((id) => summarizeAsset(db.assets.find((asset) => asset.id === id)))
+      .filter(Boolean),
+    generatedAsset: summarizeAsset(db.assets.find((asset) => asset.id === version?.assetId))
+  };
 }
 
 async function manualApproveVerification(versionId, reason, actorId) {
@@ -136,7 +150,7 @@ async function manualApproveVerification(versionId, reason, actorId) {
       createdAt: now
     });
   });
-  return updated;
+  return getVerificationReport(versionId);
 }
 
 module.exports = {

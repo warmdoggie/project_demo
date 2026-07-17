@@ -29,6 +29,9 @@ async function main() {
   expect(userContent.filter((part) => part.type === "image_url").length === 2, "Standard and generated images are both submitted");
   expect(userContent.some((part) => part.type === "text" && part.text.includes("FRAME")), "Locked facts are included");
   expect(result.checks[0].key === "logo", "Fidelity checks are parsed");
+  const { normalizeChecks } = require("../services/productFidelityService");
+  const normalized = normalizeChecks([{ key: "logo", required: false, state: "mismatch", score: 0.1 }]);
+  expect(normalized.find((check) => check.key === "logo").required === true, "Server keeps every fidelity check mandatory");
 
   let structuredError;
   try {
@@ -42,7 +45,7 @@ async function main() {
   expect(structuredError?.statusCode === 429, "Fidelity provider retains HTTP status");
   expect(structuredError?.failureCategory === "rate_limit", "Fidelity rate limits are categorized");
 
-  console.log(JSON.stringify({ ok: true, cases: 7 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));
 }
 
 main().catch((error) => {

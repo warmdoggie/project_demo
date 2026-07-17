@@ -113,6 +113,27 @@ async function main() {
     const me = await request(baseUrl, "/api/auth/me", { headers: { Cookie: cookie } });
     expect(me.response.ok && me.payload?.data?.user?.email === email, "Authenticated session should resolve the current user");
 
+    const designerEmail = "contract-designer@example.com";
+    const designerPassword = "DesignerPassword-2026!";
+    const createdDesigner = await request(baseUrl, "/api/auth/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ email: designerEmail, password: designerPassword, name: "Contract Designer", role: "designer" })
+    });
+    expect(createdDesigner.response.status === 201, "Admin should create a designer for permission verification");
+    const designerLogin = await request(baseUrl, "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: designerEmail, password: designerPassword })
+    });
+    const designerCookie = designerLogin.response.headers.get("set-cookie")?.split(";")[0];
+    const designerTask = await request(baseUrl, "/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: designerCookie },
+      body: JSON.stringify({ title: "Designer prompt workspace", workflowType: "suite", platform: "TEMU" })
+    });
+    expect(designerTask.response.status === 201, "Designer should create the task required by the prompt workspace");
+
     const tasks = await request(baseUrl, "/api/tasks", { headers: { Cookie: cookie } });
     expect(tasks.response.ok && Array.isArray(tasks.payload?.data?.tasks), "Authenticated user should be able to list tasks");
 
@@ -160,6 +181,7 @@ async function main() {
           brand: "FRAME",
           packageText: ["FRAME", "03"],
           skus: [{ id: "03", label: "03 Rose" }],
+          claims: ["High shine finish"],
           sourceAssetIds: [standardAssetId]
         },
         selectedSlotIds: ["hero", "core_selling_point"],
@@ -200,6 +222,15 @@ async function main() {
     });
     expect(promptJob.response.status === 202, "Confirmed prompt item should start one image job");
     expect(repeatedPromptJob.payload.data.job.id === promptJob.payload.data.job.id, "Prompt item generation should be idempotent");
+    const regeneratedPromptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/regenerate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect(
+      regeneratedPromptJob.response.status === 202 && regeneratedPromptJob.payload.data.job.id !== promptJob.payload.data.job.id,
+      "Explicit regeneration should create a new generation attempt"
+    );
     const promptPlanDetail = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}`, { headers: { Cookie: cookie } });
     expect(promptPlanDetail.response.ok && promptPlanDetail.payload.data.items.length === 2, "Prompt plan should be reloadable");
     let verifiedPromptVersion;
@@ -214,6 +245,11 @@ async function main() {
     expect(verifiedPromptVersion?.verificationStatus === "manual_review_required", "Mock images should require manual fidelity review");
     const verificationReport = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report`, { headers: { Cookie: cookie } });
     expect(verificationReport.response.ok && verificationReport.payload.data.report.checks.length === 8, "Version should expose its fidelity report");
+    expect(
+      verificationReport.payload.data.report.standardAssets.length === 1
+        && verificationReport.payload.data.report.generatedAsset.id,
+      "Fidelity report should expose standard and generated images for comparison"
+    );
     const emptyManualApproval = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report/manual-approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -289,7 +325,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 29, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 34, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

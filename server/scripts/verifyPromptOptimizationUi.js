@@ -35,5 +35,13 @@ expect(app.includes("promptOptimizationView"), "Root navigation registers the wo
 expect(styles.includes(".temu-slot-card.is-selected"), "Selected slot card has a visual state");
 expect(styles.includes(".temu-verification-status"), "Verification states have explicit styling");
 expect(html.includes('<script src="promptOptimizationWorkspace.js"></script>'), "Workspace script is loaded");
+expect(workspace.includes("if (!saved) throw new Error"), "Plan confirmation stops when a prompt revision cannot be saved");
+expect(!workspace.includes('provider: "mock"'), "Workspace must not force paid deployments back to the mock image provider");
+expect(workspace.includes("report.standardAssets"), "Verification UI renders standard product references");
+expect(styles.includes(".temu-verification-images"), "Standard and generated images have comparison styling");
+expect(
+  workspace.indexOf('button.dataset.generated = "true"') < workspace.indexOf("GenerationLifecycle.pollJob"),
+  "A started job switches to explicit regeneration before polling can fail"
+);
 
-console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));

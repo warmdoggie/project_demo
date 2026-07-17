@@ -52,6 +52,17 @@
       throw new Error("尺寸图或规格参数表需要填写尺寸/规格。");
     }
     if (slots.includes("sku_series") && !parseSkus().length) throw new Error("系列展示图需要填写 SKU / 色号。");
+    const requiredInputs = [
+      [["core_selling_point", "comparison"], "temuClaims", "核心卖点图或对比图需要填写可证明的卖点。"],
+      [["ingredients"], "temuIngredients", "成分图需要填写已确认成分或材质。"],
+      [["accessories"], "temuAccessories", "配件图需要填写实际包装内物品。"],
+      [["craft"], "temuCraft", "工艺图需要填写可证明的工艺事实。"],
+      [["usage_advice"], "temuUsageAdvice", "使用建议图需要填写已确认的用法与注意事项。"],
+      [["after_sales"], "temuAfterSales", "售后保障图需要填写真实售后政策。"]
+    ];
+    for (const [slotIds, fieldId, message] of requiredInputs) {
+      if (slots.some((slot) => slotIds.includes(slot)) && !lines(fieldId).length) throw new Error(message);
+    }
     return {
       productName,
       standardFiles,
@@ -62,6 +73,11 @@
       packageText: lines("temuPackageText"),
       skus: parseSkus(),
       claims: lines("temuClaims"),
+      ingredients: lines("temuIngredients"),
+      accessories: lines("temuAccessories"),
+      craft: lines("temuCraft"),
+      usageAdvice: lines("temuUsageAdvice"),
+      afterSales: lines("temuAfterSales"),
       modelProfile: value("temuModelProfile"),
       visualStyle: value("temuVisualStyle")
     };
@@ -115,6 +131,11 @@
             skus: input.skus,
             dimensions: input.dimensions,
             claims: input.claims,
+            ingredients: input.ingredients,
+            accessories: input.accessories,
+            craft: input.craft,
+            usageAdvice: input.usageAdvice,
+            afterSales: input.afterSales,
             modelProfile: input.modelProfile,
             sourceAssetIds: state.standardAssets.map((asset) => asset.id)
           },
@@ -169,8 +190,10 @@
       state.items = state.items.map((item) => item.id === itemId ? data.item : item);
       status.textContent = `已保存 V${data.item.promptVersion}`;
       card.querySelector("header > span").textContent = `Prompt V${data.item.promptVersion}`;
+      return true;
     } catch (error) {
       status.textContent = error.message;
+      return false;
     }
   }
 
@@ -181,7 +204,10 @@
       for (const card of document.querySelectorAll("[data-temu-item-id]")) {
         const item = state.items.find((candidate) => candidate.id === card.dataset.temuItemId);
         const prompt = card.querySelector("[data-temu-prompt]").value.trim();
-        if (prompt !== item.chinesePrompt) await savePromptCard(card);
+        if (prompt !== item.chinesePrompt) {
+          const saved = await savePromptCard(card);
+          if (!saved) throw new Error("存在未保存成功的 Prompt，请修正后再确认。");
+        }
       }
       const data = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/confirm`, { method: "POST", body: {} });
       state.plan = data.plan;
@@ -203,9 +229,12 @@
     button.disabled = true;
     resultContainer.innerHTML = '<p class="temu-generating">正在生成并进行产品保真验证…</p>';
     try {
-      const started = await apiRequest(`/api/prompt-optimization-items/${itemId}/generation-jobs`, {
-        method: "POST", body: { modelConfig: { provider: "mock", size: "1:1", quality: "draft" } }
+      const actionPath = button.dataset.generated === "true" ? "regenerate" : "generation-jobs";
+      const started = await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
+        method: "POST", body: { modelConfig: { size: "1:1", quality: "draft" } }
       });
+      button.dataset.generated = "true";
+      button.textContent = "重新生成此图";
       const completed = await GenerationLifecycle.pollJob({
         jobId: started.job.id,
         intervalMs: 500,
@@ -218,8 +247,12 @@
       const asset = completed.assets.find((candidate) => candidate.id === version.assetId);
       const reportData = await apiRequest(`/api/versions/${version.id}/verification-report`);
       renderVerificationReport(resultContainer, reportData.report, { version, asset });
+      button.dataset.generated = "true";
+      button.textContent = "重新生成此图";
+      button.disabled = false;
     } catch (error) {
       resultContainer.innerHTML = `<p class="temu-error">${escape(error.message || "生成失败")}</p>`;
+      if (button.dataset.generated === "true") button.textContent = "重新生成此图";
       button.disabled = false;
     }
   }
@@ -227,9 +260,19 @@
   function renderVerificationReport(container, report, context = {}) {
     const labels = { passed: "保真通过", failed: "验证未通过", manual_review_required: "需人工确认" };
     const checks = report.checks.map((check) => `<li data-state="${check.state}"><b>${escape(check.key)}</b><span>${escape(check.state)}</span><p>${escape(check.reason || `评分 ${Math.round(check.score * 100)}`)}</p></li>`).join("");
-    const imageUrl = context.asset?.url ? `${apiBaseUrl}${context.asset.url}` : "";
+    const resolveAssetUrl = (asset) => {
+      const url = asset?.thumbnailUrl || asset?.url || "";
+      return /^(https?:|data:)/i.test(url) ? url : `${apiBaseUrl}${url}`;
+    };
+    const standardImages = (report.standardAssets || []).map((asset) => (
+      `<figure><img src="${escape(resolveAssetUrl(asset))}" alt="产品标准原图"><figcaption>产品标准原图</figcaption></figure>`
+    )).join("");
+    const generatedAsset = report.generatedAsset || context.asset;
+    const generatedImage = generatedAsset
+      ? `<figure><img src="${escape(resolveAssetUrl(generatedAsset))}" alt="生成结果"><figcaption>生成结果</figcaption></figure>`
+      : "";
     container.innerHTML = `<div class="temu-verification-report">
-      ${imageUrl ? `<img src="${escape(imageUrl)}" alt="生成结果">` : ""}
+      <div class="temu-verification-images">${standardImages}${generatedImage}</div>
       <div class="temu-verification-status" data-status="${report.status}"><b>${labels[report.status]}</b><span>综合评分 ${Math.round(report.score * 100)}</span></div>
       <ul>${checks}</ul>
       ${report.status === "manual_review_required" ? '<div class="temu-manual-review"><input placeholder="填写人工核对依据"><button type="button" class="secondary-button">人工确认通过</button></div>' : ""}
