@@ -1,0 +1,125 @@
+const fs = require("fs");
+const { Pool } = require("pg");
+const { uploadsDir } = require("../config/storagePaths");
+const { emptyDatabase } = require("./jsonRepository");
+
+const collections = Object.keys(emptyDatabase);
+let pool;
+let databaseReady;
+
+function databaseUrl() {
+  const value = String(process.env.DATABASE_URL || "").trim();
+  if (value) return value;
+
+  const error = new Error("DATABASE_URL is required when STORAGE_DRIVER=postgres");
+  error.status = 500;
+  error.code = "STORAGE_DRIVER_ERROR";
+  throw error;
+}
+
+function getPool() {
+  if (!pool) {
+    pool = new Pool({ connectionString: databaseUrl() });
+  }
+  return pool;
+}
+
+function normalizeDatabase(data = {}) {
+  return collections.reduce((normalized, collection) => {
+    normalized[collection] = Array.isArray(data[collection]) ? data[collection] : [];
+    return normalized;
+  }, {});
+}
+
+async function ensureDatabase() {
+  if (!databaseReady) {
+    databaseReady = (async () => {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      await getPool().query(`
+        CREATE TABLE IF NOT EXISTS records (
+          collection TEXT NOT NULL,
+          id TEXT NOT NULL,
+          data JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (collection, id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_records_collection ON records(collection);
+      `);
+    })().catch((error) => {
+      databaseReady = undefined;
+      throw error;
+    });
+  }
+
+  return databaseReady;
+}
+
+function recordId(record) {
+  return String(record?.id || "");
+}
+
+async function readDatabase() {
+  await ensureDatabase();
+  const normalized = normalizeDatabase();
+
+  for (const collection of collections) {
+    const result = await getPool().query("SELECT data FROM records WHERE collection = $1", [collection]);
+    normalized[collection] = result.rows.map((row) => row.data);
+  }
+
+  return normalized;
+}
+
+async function replaceAllRecords(normalized) {
+  const client = await getPool().connect();
+  const now = new Date().toISOString();
+
+  try {
+    await client.query("BEGIN");
+    for (const collection of collections) {
+      await client.query("DELETE FROM records WHERE collection = $1", [collection]);
+
+      for (const record of normalized[collection]) {
+        const id = recordId(record);
+        if (!id) continue;
+
+        await client.query(
+          `INSERT INTO records (collection, id, data, created_at, updated_at)
+           VALUES ($1, $2, $3::jsonb, $4, $5)
+           ON CONFLICT (collection, id) DO UPDATE SET
+             data = EXCLUDED.data,
+             updated_at = EXCLUDED.updated_at`,
+          [collection, id, JSON.stringify(record), record.createdAt || now, record.updatedAt || now]
+        );
+      }
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function writeDatabase(data) {
+  await ensureDatabase();
+  const normalized = normalizeDatabase(data);
+  await replaceAllRecords(normalized);
+  return normalized;
+}
+
+async function updateDatabase(updater) {
+  const current = await readDatabase();
+  const next = await updater(current);
+  return writeDatabase(next);
+}
+
+module.exports = {
+  ensureDatabase,
+  getPool,
+  readDatabase,
+  updateDatabase,
+  writeDatabase
+};

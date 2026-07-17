@@ -14,7 +14,7 @@ Express API + Session + 角色权限
         ├─ RevisionRequest / ReviewRecord / AuditLog
         │
         ▼
-Repository：SQLite（默认）或 JSON（仅临时 demo 回退）
+Repository：PostgreSQL（默认），SQLite 或 JSON（显式本地回退）
         │
         ▼
 Generation Provider：mock / OpenAI / Gemini / APIMart
@@ -27,7 +27,7 @@ Generation Provider：mock / OpenAI / Gemini / APIMart
 | 页面与交互 | `index.html`、`app.js`、`styles.css` | 需求录入、素材、生成、历史、返修和审核界面。 |
 | API 入口 | `server/index.js`、`server/routes/` | 静态页面、会话、CORS、错误返回与 HTTP 路由。 |
 | 业务服务 | `server/services/` | 任务、任务素材、可复用参考素材库、生成、版本、历史、认证和审计。 |
-| 数据层 | `server/repositories/` | 用统一接口隔离 SQLite 与 JSON。 |
+| 数据层 | `server/repositories/` | 用统一接口隔离 PostgreSQL、SQLite 与 JSON。 |
 | Provider | `server/providers/` | 适配模型请求、响应解析、异步轮询和生成图片落盘。 |
 | 上传 | `server/middleware/upload.js`、`server/storage/uploads/` | 接收并本地保存素材。 |
 | 验证脚本 | `server/scripts/` | 离线契约、HTTP、Phase 3/4 与真实 Provider 最小冒烟。 |
@@ -57,7 +57,7 @@ npm run auth:reset-admin    # 重置管理员密码
 - 默认 Session Store 在内存中，不适合多实例部署。
 - 上传文件使用本地目录，尚无共享存储、备份和恢复方案。
 - 真实 Provider 已有适配和离线验证，但目标 Provider 尚缺一次稳定、可留档的端到端成功证据。
-- SQLite 适合单机内部试用；是否迁移 Postgres 取决于并发、部署拓扑和备份要求，而不是当前功能数量。
+- PostgreSQL 是默认持久化层；SQLite 仅用于回退、导入来源或隔离测试，部署时应备份 PostgreSQL 数据卷或托管数据库。
 
 ## 参考素材库
 

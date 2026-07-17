@@ -1,6 +1,6 @@
 # FRAME Creative Workflow Demo
 
-FRAME 是一个面向公司内部图片制作流程的 Alpha 原型系统。当前版本已打通前端工作流、后端业务对象、登录权限、SQLite 持久化、图片上传、版本审核和可切换的图片生成 Provider。
+FRAME 是一个面向公司内部图片制作流程的 Alpha 原型系统。当前版本已打通前端工作流、后端业务对象、登录权限、PostgreSQL 持久化、图片上传、版本审核和可切换的图片生成 Provider。
 
 当前主链路：
 
@@ -33,7 +33,7 @@ CORS 基础配置
 生成失败状态落库
 JSON 存储损坏保护
 Repository 存储入口抽象
-SQLite 持久化与 JSON demo fallback
+PostgreSQL 持久化，以及 SQLite / JSON 本地回退
 Session 登录、角色权限和审计日志
 真实图片上传
 版本返修与审核
@@ -54,7 +54,7 @@ Session 登录、角色权限和审计日志
 ```text
 Frontend: HTML / CSS / Vanilla JavaScript
 Backend: Node.js / Express
-Storage: SQLite（默认）/ db.json（demo fallback）
+Storage: PostgreSQL（默认）/ SQLite / db.json（显式回退）
 Generation: mock / OpenAI / Gemini / APIMart
 ```
 
@@ -82,6 +82,16 @@ Generation: mock / OpenAI / Gemini / APIMart
 ```
 
 ## 本地运行
+
+### PostgreSQL（默认）
+
+```powershell
+npm run db:up
+npm run db:migrate:sqlite-to-postgres
+npm run dev
+```
+
+迁移只读取 `server/storage/app.sqlite`，可安全重复执行；`npm run db:down` 只停止容器，保留 Docker 数据卷。
 
 安装依赖：
 
@@ -123,7 +133,8 @@ http://localhost:3002/
 ```text
 PORT=3000
 NODE_ENV=development
-STORAGE_DRIVER=sqlite
+STORAGE_DRIVER=postgres
+DATABASE_URL=postgresql://frame:frame_dev_password@127.0.0.1:5432/frame
 AUTH_REQUIRED=false
 SESSION_SECRET=change-this-session-secret
 AI_PROVIDER=mock
@@ -134,7 +145,7 @@ JSON_BODY_LIMIT=1mb
 说明：
 
 ```text
-本地默认使用 SQLite；仅在临时 demo 时使用 JSON fallback
+本地默认使用 Docker PostgreSQL；SQLite 和 JSON 仅作为显式回退。首次切换时运行 `npm run db:migrate:sqlite-to-postgres`，该命令会保留原始 SQLite 文件并支持重复执行。
 生产环境必须配置 ALLOWED_ORIGINS、非默认 SESSION_SECRET，并设置 AUTH_REQUIRED=true
 AI_PROVIDER 使用真实服务时，必须配置对应 API Key、模型和服务地址
 ```
@@ -249,19 +260,20 @@ Invoke-RestMethod -Uri http://localhost:3000/api/history
 当前默认使用：
 
 ```text
-server/storage/app.sqlite
+PostgreSQL（Docker `postgres_data` volume）
 ```
 
-设置 `STORAGE_DRIVER=json` 时可回退到 `server/storage/db.json`。JSON 只适合临时 demo 和单人验证，不适合多人并发使用；运行数据不应提交到 Git。
+设置 `STORAGE_DRIVER=sqlite` 时可回退到 `server/storage/app.sqlite`；设置 `STORAGE_DRIVER=json` 时可回退到 `server/storage/db.json`。JSON 只适合临时 demo 和单人验证，不适合多人并发使用；运行数据不应提交到 Git。
 
 已完成：
 
 ```text
 server/repositories/storageRepository.js
+server/repositories/postgresRepository.js
 server/repositories/sqliteRepository.js
 ```
 
-业务 service 已经依赖统一的 `storageRepository`，不再直接依赖具体 driver。后续切 Postgres / Supabase 时主要替换 repository 和 schema。
+业务 service 已经依赖统一的 `storageRepository`，不再直接依赖具体 driver。当前 PostgreSQL、SQLite 和 JSON 都通过该边界实现。
 
 建议下一步补充：
 

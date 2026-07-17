@@ -12,6 +12,21 @@ function verify() {
   });
   expect(development.errors.length === 0, "Development mock configuration should be valid");
 
+  const postgresWithoutUrl = validateRuntimeConfig({
+    NODE_ENV: "development",
+    STORAGE_DRIVER: "postgres",
+    AI_PROVIDER: "mock"
+  });
+  expect(postgresWithoutUrl.errors.some((message) => message.includes("DATABASE_URL")), "PostgreSQL should require DATABASE_URL");
+
+  const postgresDevelopment = validateRuntimeConfig({
+    NODE_ENV: "development",
+    STORAGE_DRIVER: "postgres",
+    DATABASE_URL: "postgresql://frame:frame_dev_password@127.0.0.1:5432/frame",
+    AI_PROVIDER: "mock"
+  });
+  expect(postgresDevelopment.errors.length === 0, `Expected valid PostgreSQL config: ${postgresDevelopment.errors.join(", ")}`);
+
   const production = validateRuntimeConfig({
     NODE_ENV: "production",
     STORAGE_DRIVER: "json",
@@ -34,7 +49,7 @@ function verify() {
   });
   expect(validProduction.errors.length === 0, `Expected valid production config: ${validProduction.errors.join(", ")}`);
 
-  console.log(JSON.stringify({ ok: true, cases: 3 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 5 }, null, 2));
 }
 
 verify();

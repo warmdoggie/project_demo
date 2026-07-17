@@ -4,11 +4,15 @@
     "dev": "node server/index.js",
     "encoding:check": "node server/scripts/checkEncoding.js",
     "auth:reset-admin": "node server/scripts/resetAdminPassword.js",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:migrate:sqlite-to-postgres": "node server/scripts/migrateSqliteToPostgres.js",
     "hooks:install": "git config core.hooksPath .githooks",
     "verify:phase4": "node server/scripts/verifyPhase4.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
+    "verify:postgres": "node server/scripts/verifyPostgresStorage.js",
     "verify:generation-state": "node server/scripts/verifyGenerationState.js",
     "verify:async-generation": "node server/scripts/verifyAsyncGeneration.js",
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
@@ -28,6 +32,7 @@
     "express-session": "^1.19.0",
     "multer": "^2.2.0",
     "openai": "^6.46.0",
+    "pg": "^8.22.0",
     "undici": "^8.7.0"
   }
 }

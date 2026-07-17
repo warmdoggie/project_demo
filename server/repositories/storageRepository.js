@@ -1,15 +1,17 @@
 const jsonRepository = require("./jsonRepository");
+const postgresRepository = require("./postgresRepository");
 const sqliteRepository = require("./sqliteRepository");
 
 const DRIVER_MODULES = {
   json: jsonRepository,
+  postgres: postgresRepository,
   sqlite: sqliteRepository
 };
 
 let mutationTail = Promise.resolve();
 
 function normalizeDriver(value) {
-  return String(value || "sqlite").trim().toLowerCase();
+  return String(value || "postgres").trim().toLowerCase();
 }
 
 function getStorageDriverName() {

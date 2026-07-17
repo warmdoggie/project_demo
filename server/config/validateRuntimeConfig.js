@@ -1,4 +1,4 @@
-const SUPPORTED_STORAGE_DRIVERS = new Set(["json", "sqlite"]);
+const SUPPORTED_STORAGE_DRIVERS = new Set(["json", "postgres", "sqlite"]);
 const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
 
 function isTrue(value) {
@@ -9,11 +9,14 @@ function validateRuntimeConfig(env = process.env) {
   const errors = [];
   const warnings = [];
   const isProduction = env.NODE_ENV === "production";
-  const storageDriver = env.STORAGE_DRIVER || "sqlite";
+  const storageDriver = env.STORAGE_DRIVER || "postgres";
   const aiProvider = env.AI_PROVIDER || "mock";
 
   if (!SUPPORTED_STORAGE_DRIVERS.has(storageDriver)) {
     errors.push(`STORAGE_DRIVER must be one of: ${[...SUPPORTED_STORAGE_DRIVERS].join(", ")}`);
+  }
+  if (storageDriver === "postgres" && !env.DATABASE_URL) {
+    errors.push("DATABASE_URL is required when STORAGE_DRIVER=postgres");
   }
   if (!SUPPORTED_AI_PROVIDERS.has(aiProvider)) {
     errors.push(`AI_PROVIDER must be one of: ${[...SUPPORTED_AI_PROVIDERS].join(", ")}`);

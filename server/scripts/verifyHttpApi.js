@@ -42,6 +42,8 @@ async function request(baseUrl, route, options = {}) {
 async function main() {
   const port = await findFreePort();
   const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-http-api-"));
+  const storageDriver = process.env.STORAGE_DRIVER || "sqlite";
+  const databaseUrl = process.env.DATABASE_URL;
   const email = "contract-admin@example.com";
   const password = "ContractPassword-2026!";
   let stderr = "";
@@ -50,7 +52,8 @@ async function main() {
       ...process.env,
       PORT: String(port),
       NODE_ENV: "development",
-      STORAGE_DRIVER: "sqlite",
+      STORAGE_DRIVER: storageDriver,
+      ...(storageDriver === "postgres" ? { DATABASE_URL: databaseUrl } : {}),
       STORAGE_DIR: storageDir,
       AUTH_REQUIRED: "true",
       AI_PROVIDER: "mock",
