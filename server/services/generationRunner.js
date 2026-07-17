@@ -49,8 +49,21 @@ async function runSlot(jobId, slotId) {
       scheduleJob(jobId, nextRetryAt);
       return;
     }
+    const currentAttempt = Number(slot.attemptCount || 0) + (slot.upstreamTaskId ? 0 : 1);
+    if (mayStartNewAttempt(currentAttempt, error)) {
+      await generationService.queueSlotAttempt(jobId, slotId, error);
+      scheduleJob(jobId, new Date(Date.now() + 10).toISOString());
+      return;
+    }
     await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
   }
+}
+
+function mayStartNewAttempt(currentAttempt, error) {
+  const maxAttempts = Math.max(1, Number(process.env.APIMART_SLOT_MAX_ATTEMPTS || 3));
+  return error.providerStatus === "failed"
+    && ["upstream", "rate_limit"].includes(error.failureCategory)
+    && currentAttempt < maxAttempts;
 }
 
 async function runWithConcurrency(items, limit, worker) {

@@ -229,6 +229,19 @@ async function failSlot(jobId, slotId, error, context = {}) {
   return updatedJob;
 }
 const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", { errorMessage: undefined, completedAt: undefined });
+const queueSlotAttempt = (jobId, slotId, error) => {
+  const diagnostic = createFailureDiagnostic(error);
+  return updateSlot(jobId, slotId, "queued", {
+    upstreamTaskId: undefined,
+    providerStatus: undefined,
+    failureCategory: diagnostic.failureCategory,
+    lastErrorMessage: diagnostic.errorMessage,
+    errorMessage: undefined,
+    pollErrorCount: 0,
+    nextRetryAt: undefined,
+    completedAt: undefined
+  });
+};
 
 async function completeSlot(jobId, slotId, output) {
   let result;
@@ -289,5 +302,5 @@ async function getGenerationJob(id) {
 module.exports = {
   completeSlot, createGenerationJob, failSlot, getGenerationJob,
   markSlotPolling, markSlotRunning, markSlotSaving, markSlotSubmitting,
-  markSlotWaitingRecovery, resetSlot
+  markSlotWaitingRecovery, queueSlotAttempt, resetSlot
 };
