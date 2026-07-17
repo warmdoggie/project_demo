@@ -28,6 +28,12 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
+  const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
+
+  expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
+  expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
+  expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "network", "TLS disconnect should be network");
+  expect(createFailureDiagnostic(Object.assign(new Error("proxy closed"), { failureCategory: "proxy_unavailable" })).failureCategory === "proxy_unavailable", "Proxy preflight should remain actionable");
 
   const task = await taskService.createTask({
     title: "Async suite",
@@ -329,7 +335,7 @@ async function main() {
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "succeeded").length === 2, "Recovery should resume queued sibling slots");
   expect(recoveredSuite.job.slots.filter((slot) => slot.status === "failed").length === 1, "Recovery should fail only the interrupted slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 28 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
 }
 
 main().catch((error) => {

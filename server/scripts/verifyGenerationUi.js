@@ -14,6 +14,18 @@ expect(
   lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 5, failedCount: 1, progress: 100 }) === "成功 5/6 · 1 张失败",
   "Partial failure copy should not imply full success"
 );
+expect(
+  lifecycle.slotStatusCopy({ status: "waiting_recovery", upstreamTaskId: "task_1" }).includes("不会重复提交"),
+  "Recovery copy should reassure the user about duplicate billing"
+);
+expect(
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "proxy_unavailable" }).includes("代理未启动"),
+  "Proxy failures should be actionable"
+);
+expect(
+  lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 2, failedCount: 4, terminalCount: 6, progress: 100 }).includes("仍缺少 4 张"),
+  "Terminal partial failure should state the missing count"
+);
 expect(lifecycle.revisionSelectionCopy(3).includes("分别生成独立新版本"), "Batch copy should explain independent versions");
 expect(!lifecycle.revisionSelectionCopy(1).includes("父版本"), "Public copy must not use forbidden terminology");
 
@@ -54,4 +66,4 @@ expect(app.includes("is-expanded"), "Root workspace should toggle expanded task 
 expect(styles.includes("-webkit-line-clamp: 3"), "Root styles should clamp task descriptions to three lines");
 expect(styles.includes(".task-row.is-expanded .task-description"), "Root styles should release the description clamp when expanded");
 
-console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));
