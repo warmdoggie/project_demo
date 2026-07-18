@@ -31,6 +31,8 @@ FRAME 第一阶段预计部署为单服务器、单应用实例，供 3～10 名
 
 系统只保留 `postgresRepository`。`storageRepository` 继续作为业务层的稳定入口，但不再读取 `STORAGE_DRIVER` 或选择实现。
 
+当前 collection 清单不得继续由待删除的 JSON Repository 间接提供。新增独立的 PostgreSQL collection catalog，集中定义现有业务集合，并允许后续“生成效果与成本统计”子项目增加 `generationOutcomeEvents`、`generationCostRecords` 和 `providerPricingRules`，而不重新引入存储驱动耦合。
+
 `DATABASE_URL` 是唯一存储连接配置。数据库不可连接时，初始化失败，服务拒绝启动；系统不得创建本地数据库或静默降级。
 
 统一的 `records` 表结构保持不变：
@@ -89,6 +91,8 @@ updated_at 保存最后修改时间
 - `STORAGE_DRIVER` 配置、校验和文档
 - SQLite 到 PostgreSQL 的迁移脚本与 npm 命令
 - 仅验证 SQLite、JSON 或存储驱动切换的测试分支
+
+同时新增独立 collection catalog，接管原先 `jsonRepository.emptyDatabase` 隐含承担的集合清单职责。PostgreSQL Repository、测试数据初始化和后续集合扩展都依赖该 catalog。
 
 需要同步更新现有验证脚本，使其连接隔离的 PostgreSQL 测试数据库。生产配置继续强制 `AUTH_REQUIRED=true`、非默认 `SESSION_SECRET` 和明确的 `ALLOWED_ORIGINS`。
 
