@@ -233,6 +233,8 @@ async function main() {
     );
     const promptPlanDetail = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}`, { headers: { Cookie: cookie } });
     expect(promptPlanDetail.response.ok && promptPlanDetail.payload.data.items.length === 2, "Prompt plan should be reloadable");
+    expect(promptPlanDetail.payload.data.plan.agentRun.requestedModel === "mock", "Prompt detail should return planner model provenance");
+    expect(promptPlanDetail.payload.data.plan.planningRuns[0].status === "ready", "Prompt detail should return planning run state");
     let verifiedPromptVersion;
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const detail = await request(baseUrl, `/api/generation-jobs/${promptJob.payload.data.job.id}`, { headers: { Cookie: cookie } });

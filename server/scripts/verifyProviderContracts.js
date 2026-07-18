@@ -120,10 +120,22 @@ async function main() {
     };
     const apimartResult = await apimartProvider.generate({
       task: { productName: "Contract Product" },
-      assets: [{ type: "product", fileName: "product.png", mimeType: "image/png", url: "https://cdn.example.test/product.png" }],
+      assets: [
+        { id: "asset_product_private", type: "product", fileName: "private-product.png", mimeType: "image/png", url: "https://cdn.example.test/product.png" },
+        { id: "asset_style_private", type: "reference", fileName: "private-style.png", mimeType: "image/png", url: "https://cdn.example.test/style.png" }
+      ],
       imageType: "main",
       requestedCount: 1,
-      prompt: { userPrompt: "Create a clean product hero" },
+      prompt: {
+        userPrompt: "【任务与平台】\nCreate a clean product hero",
+        renderedPromptText: "【任务与平台】\nCreate a clean product hero",
+        negativeInstructions: [{ code: "incorrect_logo", text: "不得修改 Logo" }],
+        assetManifest: [
+          { assetId: "asset_product_private", role: "product_identity", order: 0 },
+          { assetId: "asset_style_private", role: "style_reference", order: 1 }
+        ],
+        inputFingerprint: "a".repeat(64)
+      },
       modelConfig: { size: "16:9" }
     });
     expect(apimartRequest.url === "https://api.example.test/v1/images/generations", "APIMart endpoint should preserve the /v1 base path");
@@ -131,7 +143,12 @@ async function main() {
     expect(apimartRequest.options.signal, "APIMart native fetch should enforce APIMART_TIMEOUT_MS with an abort signal");
     expect(apimartRequest.body.model === "gemini-contract-image-model", "APIMart should receive the configured Gemini model name unchanged");
     expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
-    expect(apimartRequest.body.image_urls[0].includes("product.png"), "APIMart should include reference images");
+    expect(apimartRequest.body.image_urls.length === 2, "APIMart should resolve every Manifest reference image");
+    expect(apimartRequest.body.image_urls[0].includes("product.png"), "Product identity image should be first");
+    expect(apimartRequest.body.prompt.includes("【必须避免】"), "Compiled negatives should be merged into the Gemini prompt");
+    expect(apimartRequest.body.prompt.includes("不得修改 Logo"), "Structured negative text should reach Gemini");
+    expect(!apimartRequest.body.prompt.includes("asset_product_private"), "Provider prompt must exclude internal asset IDs");
+    expect(!apimartRequest.body.prompt.includes("private-product.png"), "Provider prompt must exclude internal filenames");
     expect(apimartResult.outputs[0].storageType === "external", "APIMart URL output should remain external when downloads are disabled");
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
     expect(apimartResult.outputs[0].metadata.model === "gemini-contract-image-model", "APIMart output metadata should retain the actual model");

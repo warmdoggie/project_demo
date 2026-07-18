@@ -124,6 +124,16 @@ function sortedInputAssets(input) {
       return (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) - (bIndex < 0 ? Number.MAX_SAFE_INTEGER : bIndex);
     });
   }
+  const manifestOrder = new Map((input.prompt?.assetManifest || []).map((item, index) => (
+    [item.assetId, Number.isInteger(item.order) ? item.order : index]
+  )));
+  if (manifestOrder.size) {
+    return assets.sort((a, b) => (
+      (manifestOrder.has(a.id) ? manifestOrder.get(a.id) : referenceAssetPriority(a) + 1000)
+      - (manifestOrder.has(b.id) ? manifestOrder.get(b.id) : referenceAssetPriority(b) + 1000)
+      || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)
+    ));
+  }
   return assets.sort((a, b) => (
     referenceAssetPriority(a) - referenceAssetPriority(b)
     || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)
@@ -133,6 +143,13 @@ function sortedInputAssets(input) {
 function buildPrompt(input) {
   const task = input.task || {};
   const prompt = input.prompt || {};
+  const compiledText = String(prompt.renderedPromptText || "").trim();
+  if (compiledText) {
+    const negative = Array.isArray(prompt.negativeInstructions)
+      ? prompt.negativeInstructions.map((item) => String(item?.text || item || "").trim()).filter(Boolean)
+      : [];
+    return negative.length ? `${compiledText}\n\n【必须避免】\n${negative.join("\n")}` : compiledText;
+  }
   const assets = sortedInputAssets(input);
   const assetSummary = assets.length
     ? assets.map((asset, index) => `${index + 1}. ${asset.type || "asset"}: ${asset.fileName || asset.id}`).join("\n")

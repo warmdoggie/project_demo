@@ -1,0 +1,137 @@
+const { createHttpError } = require("../utils/errors");
+const { getSlotSkill } = require("../services/temuSlotSkills");
+
+const ENUMS = Object.freeze({
+  shotType: ["medium_closeup", "closeup", "wide", "full", "macro", "detail", "grid"],
+  viewAngle: ["front", "front_three_quarter", "side", "top_down", "low_angle", "eye_level", "multiple"],
+  elevation: ["eye_level", "top_down", "low", "high"],
+  lensStyle: ["commercial_product", "macro_product", "lifestyle", "portrait"],
+  depthOfField: ["shallow", "medium", "deep"],
+  contrast: ["low", "medium", "high"],
+  backgroundType: ["studio_gradient", "studio_solid", "lifestyle", "contextual", "split", "infographic", "transparent", "white", "texture"],
+  alignment: ["left", "center", "right"]
+});
+const TOKEN_ENUMS = Object.freeze({
+  depthLayer: ["foreground_product", "foreground_prop", "midground_product", "midground_prop", "background_graphics", "background_environment"],
+  keyLight: ["softbox_left", "softbox_right", "soft_top", "window_left", "window_right", "frontal_soft"],
+  fillLight: ["soft_front", "soft_left", "soft_right", "bounce_front", "none"],
+  shadowStyle: ["soft_ground_shadow", "soft_directional_shadow", "minimal_shadow", "natural_shadow"],
+  palette: ["brand_primary", "brand_secondary", "soft_white", "pure_white", "neutral_gray", "warm_neutral", "cool_neutral", "black"],
+  texture: ["clean", "matte", "glossy", "paper", "stone", "fabric", "subtle_grain"],
+  environment: ["studio", "tabletop", "vanity", "bathroom", "interior", "outdoor"],
+  propName: ["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"],
+  propPosition: ["bottom_center", "bottom_left", "bottom_right", "foreground_left", "foreground_right", "background_left", "background_right"]
+});
+const CREATIVE_IR_ENUMS = Object.freeze({ ...ENUMS, ...TOKEN_ENUMS });
+
+function fail(message, details) {
+  throw createHttpError(400, "VALIDATION_ERROR", message, details);
+}
+
+function object(value, field) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${field} must be an object`, { field });
+  return value;
+}
+
+function exactKeys(value, allowed, field) {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  const missing = allowed.filter((key) => !(key in value));
+  if (unknown.length || missing.length) fail(`${field} has an invalid schema`, { field, unknown, missing });
+}
+
+function text(value, field, maxLength = 500, nullable = false) {
+  if (nullable && value === null) return null;
+  if (typeof value !== "string" || !value.trim() || value.length > maxLength) {
+    fail(`${field} must be a non-empty string`, { field, maxLength });
+  }
+  return value.trim();
+}
+
+function enumValue(value, allowed, field) {
+  if (!allowed.includes(value)) fail(`${field} is not allowed`, { field, value, allowed });
+  return value;
+}
+
+function number(value, field, min, max, integer = false) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+    fail(`${field} is outside the allowed range`, { field, min, max });
+  }
+  return value;
+}
+
+function stringList(value, field, { min = 0, max = 8 } = {}) {
+  if (!Array.isArray(value) || value.length < min || value.length > max) fail(`${field} has an invalid item count`, { field, min, max });
+  return value.map((item, index) => text(item, `${field}[${index}]`, 120));
+}
+
+function validateCreativeItem(item, slot, factRegistry) {
+  object(item, "item");
+  exactKeys(item, ["slotId", "objective", "creativeDirection", "composition", "camera", "lighting", "background", "copy", "props"], "item");
+  if (item.slotId !== slot.id) fail("Creative IR slot order or identity does not match the request", { expected: slot.id, received: item.slotId });
+  const skill = getSlotSkill(slot.id);
+  const composition = object(item.composition, `${slot.id}.composition`);
+  const camera = object(item.camera, `${slot.id}.camera`);
+  const lighting = object(item.lighting, `${slot.id}.lighting`);
+  const background = object(item.background, `${slot.id}.background`);
+  const copy = object(item.copy, `${slot.id}.copy`);
+  exactKeys(composition, ["layoutType", "productAnchor", "productScalePercent", "productRotationDegrees", "productCount", "negativeSpaceZone", "depthLayers"], `${slot.id}.composition`);
+  exactKeys(camera, ["shotType", "viewAngle", "elevation", "lensStyle", "depthOfField"], `${slot.id}.camera`);
+  exactKeys(lighting, ["keyLight", "fillLight", "contrast", "shadowStyle"], `${slot.id}.lighting`);
+  exactKeys(background, ["type", "palette", "texture", "environment"], `${slot.id}.background`);
+  exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs"], `${slot.id}.copy`);
+
+  text(item.objective, `${slot.id}.objective`);
+  text(item.creativeDirection, `${slot.id}.creativeDirection`);
+  enumValue(composition.layoutType, skill.compositionRules.allowedLayoutTypes, `${slot.id}.composition.layoutType`);
+  enumValue(composition.productAnchor, skill.compositionRules.allowedProductAnchors, `${slot.id}.composition.productAnchor`);
+  number(composition.productScalePercent, `${slot.id}.composition.productScalePercent`, skill.compositionRules.productScaleRange.min, skill.compositionRules.productScaleRange.max, true);
+  number(composition.productRotationDegrees, `${slot.id}.composition.productRotationDegrees`, -180, 180);
+  number(composition.productCount, `${slot.id}.composition.productCount`, skill.compositionRules.productCount.min, skill.compositionRules.productCount.max, true);
+  enumValue(composition.negativeSpaceZone, skill.copyRules.safeZones, `${slot.id}.composition.negativeSpaceZone`);
+  const depthLayers = stringList(composition.depthLayers, `${slot.id}.composition.depthLayers`, { min: 1, max: 5 });
+  depthLayers.forEach((value, index) => enumValue(value, TOKEN_ENUMS.depthLayer, `${slot.id}.composition.depthLayers[${index}]`));
+
+  for (const field of ["shotType", "viewAngle", "elevation", "lensStyle", "depthOfField"]) {
+    enumValue(camera[field], ENUMS[field], `${slot.id}.camera.${field}`);
+  }
+  enumValue(lighting.keyLight, TOKEN_ENUMS.keyLight, `${slot.id}.lighting.keyLight`);
+  enumValue(lighting.fillLight, TOKEN_ENUMS.fillLight, `${slot.id}.lighting.fillLight`);
+  enumValue(lighting.contrast, ENUMS.contrast, `${slot.id}.lighting.contrast`);
+  enumValue(lighting.shadowStyle, TOKEN_ENUMS.shadowStyle, `${slot.id}.lighting.shadowStyle`);
+
+  enumValue(background.type, ENUMS.backgroundType, `${slot.id}.background.type`);
+  const palette = stringList(background.palette, `${slot.id}.background.palette`, { min: 1, max: 5 });
+  palette.forEach((value, index) => enumValue(value, TOKEN_ENUMS.palette, `${slot.id}.background.palette[${index}]`));
+  enumValue(background.texture, TOKEN_ENUMS.texture, `${slot.id}.background.texture`);
+  if (background.environment !== null) enumValue(background.environment, TOKEN_ENUMS.environment, `${slot.id}.background.environment`);
+
+  if (copy.approvedCopyId !== null) text(copy.approvedCopyId, `${slot.id}.copy.approvedCopyId`, 100);
+  enumValue(copy.zone, skill.copyRules.safeZones, `${slot.id}.copy.zone`);
+  enumValue(copy.alignment, ENUMS.alignment, `${slot.id}.copy.alignment`);
+  const factRefs = stringList(copy.factRefs, `${slot.id}.copy.factRefs`, { max: 12 });
+  const registry = factRegistry?.byId || {};
+  const unknownFactRefs = factRefs.filter((factId) => !registry[factId]);
+  if (unknownFactRefs.length) fail("Creative IR references unknown product facts", { slotId: slot.id, unknownFactRefs });
+  if (skill.copyRules.requireFactRefs && !factRefs.length) fail("This slot requires traceable fact references", { slotId: slot.id });
+
+  if (!Array.isArray(item.props) || item.props.length > skill.propRules.maxCount) {
+    fail("Creative IR contains too many props", { slotId: slot.id, maxCount: skill.propRules.maxCount });
+  }
+  for (const [index, prop] of item.props.entries()) {
+    object(prop, `${slot.id}.props[${index}]`);
+    exactKeys(prop, ["type", "name", "position"], `${slot.id}.props[${index}]`);
+    enumValue(prop.type, skill.propRules.allowedTypes, `${slot.id}.props[${index}].type`);
+    enumValue(prop.name, TOKEN_ENUMS.propName, `${slot.id}.props[${index}].name`);
+    enumValue(prop.position, TOKEN_ENUMS.propPosition, `${slot.id}.props[${index}].position`);
+  }
+  return JSON.parse(JSON.stringify(item));
+}
+
+function validateCreativeIr(items, slots, factRegistry) {
+  if (!Array.isArray(items) || items.length !== slots.length) {
+    fail("Creative IR must contain exactly one item per requested slot", { expected: slots.length, received: Array.isArray(items) ? items.length : null });
+  }
+  return items.map((item, index) => validateCreativeItem(item, slots[index], factRegistry));
+}
+
+module.exports = { CREATIVE_IR_ENUMS, validateCreativeIr };

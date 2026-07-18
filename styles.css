@@ -7311,6 +7311,19 @@ html[data-theme="day"] .user-card {
   font-size: 12px;
 }
 
+.temu-agent-run {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+}
+
+.temu-agent-run[data-state="ready"] { color: var(--mint); }
+.temu-agent-run[data-state="failed"] { color: var(--danger); }
+
 .temu-empty-state {
   padding: 64px 28px;
   text-align: center;

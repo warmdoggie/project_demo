@@ -40,6 +40,21 @@ function normalizeAssetRoles(value = {}) {
   };
 }
 
+function normalizeNegativeInstructions(value) {
+  return Array.isArray(value) ? value.map((item) => ({
+    code: normalizeString(item?.code),
+    text: normalizeString(item?.text || item)
+  })).filter((item) => item.text) : [];
+}
+
+function normalizeAssetManifest(value) {
+  return Array.isArray(value) ? value.map((item, index) => ({
+    assetId: normalizeString(item?.assetId),
+    role: normalizeString(item?.role),
+    order: Number.isInteger(item?.order) ? item.order : index
+  })).filter((item) => item.assetId).sort((left, right) => left.order - right.order) : [];
+}
+
 function normalizeInput(task, input = {}) {
   const imageType = normalizeString(input.imageType) || task.imageTypes?.[0] || "main";
   if (!IMAGE_TYPES.has(imageType)) throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
@@ -68,6 +83,10 @@ function normalizeInput(task, input = {}) {
     inputAssetIds: normalizeStringArray(input.inputAssetIds),
     prompt: {
       userPrompt: normalizeString(prompt.userPrompt),
+      renderedPromptText: normalizeString(prompt.renderedPromptText),
+      negativeInstructions: normalizeNegativeInstructions(prompt.negativeInstructions),
+      assetManifest: normalizeAssetManifest(prompt.assetManifest),
+      inputFingerprint: normalizeString(prompt.inputFingerprint),
       systemInstruction: normalizeString(prompt.systemInstruction),
       negativePrompt: normalizeString(prompt.negativePrompt),
       preservedElements: normalizeStringArray(prompt.preservedElements),

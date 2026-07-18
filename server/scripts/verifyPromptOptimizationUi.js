@@ -25,6 +25,7 @@ expect(html.includes('id="temuMainSelectedCount"') && html.includes('id="temuDet
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
+expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
 for (const functionName of [
   "collectPromptOptimizationInput", "createPromptOptimizationPlan",
   "renderPromptOptimizationItems", "renderVerificationReport"
@@ -39,6 +40,11 @@ expect(workspace.includes("if (!saved) throw new Error"), "Plan confirmation sto
 expect(!workspace.includes('provider: "mock"'), "Workspace must not force paid deployments back to the mock image provider");
 expect(workspace.includes("report.standardAssets"), "Verification UI renders standard product references");
 expect(styles.includes(".temu-verification-images"), "Standard and generated images have comparison styling");
+expect(workspace.includes("function renderAgentRun"), "Workspace formats planner provenance");
+expect(workspace.includes("resolvedModel"), "Workspace displays the resolved model");
+expect(workspace.includes("providerLatencyMs"), "Workspace displays planner latency");
+expect(workspace.includes("usage.available"), "Workspace distinguishes unavailable usage from zero tokens");
+expect(workspace.includes("planningRuns"), "Workspace exposes the latest planning run state");
 expect(
   workspace.indexOf('button.dataset.generated = "true"') < workspace.indexOf("GenerationLifecycle.pollJob"),
   "A started job switches to explicit regeneration before polling can fail"

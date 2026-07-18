@@ -1,0 +1,65 @@
+const crypto = require("crypto");
+
+const PROMPT_COMPILER_VERSION = "prompt-compiler-v1";
+const PROMPT_VERSION_BUNDLE = Object.freeze({
+  plannerTemplateVersion: "temu-planner-v1",
+  constraintSchemaVersion: "constraint-pack-v1",
+  creativeSchemaVersion: "creative-ir-v1",
+  skillCatalogVersion: "temu-skill-catalog-v1",
+  compilerVersion: PROMPT_COMPILER_VERSION,
+  policyPackVersion: "temu-us-policy-2026-07",
+  providerAdapterVersion: "apimart-gemini-v1"
+});
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableValue(value[key])]));
+}
+
+function fingerprintPromptInput(value) {
+  return crypto.createHash("sha256").update(JSON.stringify(stableValue(value))).digest("hex");
+}
+
+function buildAssetManifest(assets = []) {
+  return assets.map((asset, index) => ({
+    assetId: String(asset.assetId || asset.id || "").trim(),
+    role: String(asset.role || "style_reference").trim(),
+    order: Number.isInteger(asset.order) ? asset.order : index
+  })).filter((asset) => asset.assetId).sort((left, right) => (
+    left.order - right.order || left.role.localeCompare(right.role) || left.assetId.localeCompare(right.assetId)
+  )).map((asset, index) => ({ ...asset, order: index }));
+}
+
+function createExecutionPackage(input) {
+  const versions = { ...PROMPT_VERSION_BUNDLE };
+  const fingerprintSource = {
+    facts: input.facts,
+    registry: input.registry?.facts || [],
+    skill: input.skill,
+    constraints: input.constraints,
+    creativeIr: input.creativeIr,
+    assetManifest: input.assetManifest,
+    versions
+  };
+  return {
+    slotId: input.skill.slotId,
+    objective: input.creativeIr?.objective || input.skill.slotId,
+    renderedPromptText: input.renderedPromptText,
+    englishAdCopy: input.englishAdCopy,
+    negativeInstructions: input.negativeInstructions,
+    assetManifest: input.assetManifest,
+    creativePlan: input.creativeIr || null,
+    versions,
+    inputFingerprint: fingerprintPromptInput(fingerprintSource)
+  };
+}
+
+module.exports = {
+  PROMPT_COMPILER_VERSION,
+  PROMPT_VERSION_BUNDLE,
+  buildAssetManifest,
+  createExecutionPackage,
+  fingerprintPromptInput,
+  stableValue
+};

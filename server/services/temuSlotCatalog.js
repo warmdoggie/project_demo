@@ -51,8 +51,27 @@ function validateSelectedSlots(slotIds, facts = {}) {
   return slots;
 }
 
+function validatePromptPreflight(input = {}) {
+  const slots = validateSelectedSlots(input.slotIds, input.facts);
+  const standardAssets = Array.isArray(input.standardAssets) ? input.standardAssets.filter(Boolean) : [];
+  const expectedAssetCount = Array.isArray(input.facts?.sourceAssetIds) ? input.facts.sourceAssetIds.length : 0;
+  if (!standardAssets.length || standardAssets.length !== expectedAssetCount) {
+    throw createHttpError(400, "ASSET_REQUIRED", "Prompt planning requires a standard product asset");
+  }
+  if (input.providerReadiness?.status === "MISCONFIGURED") {
+    throw createHttpError(
+      503,
+      "PROMPT_AGENT_CONFIGURATION_ERROR",
+      "Prompt optimization provider is not configured",
+      { missing: input.providerReadiness.missing || [] }
+    );
+  }
+  return slots;
+}
+
 module.exports = {
   SLOT_CATALOG,
   requiredFactValues,
+  validatePromptPreflight,
   validateSelectedSlots
 };

@@ -1,69 +1,164 @@
-const { planSlotsWithConfig } = require("../agents/apimartTemuPromptAgent");
+const { classifyPromptProviderFailure, planSlotsWithConfig } = require("../agents/apimartTemuPromptAgent");
+const { buildFactRegistry } = require("../services/promptFactRegistry");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function main() {
-  let captured;
-  const result = await planSlotsWithConfig({
-    facts: {
-      productName: "Velvet Lip Gloss", brand: "FRAME", lockedText: ["FRAME", "03"],
-      sourceAssetIds: ["asset_standard"], skus: [{ id: "03", label: "03 Rose" }]
+async function expectReject(action, code, message) {
+  try {
+    await action();
+  } catch (error) {
+    expect(error?.code === code || error?.failureCategory === code, `${message}: expected ${code}, received ${error?.code || error?.failureCategory}`);
+    return error;
+  }
+  throw new Error(`${message}: expected rejection`);
+}
+
+function creativeItem(overrides = {}) {
+  return {
+    slotId: "hero",
+    objective: "突出产品和视觉焦点",
+    creativeDirection: "clean premium beauty",
+    composition: {
+      layoutType: "single_focus",
+      productAnchor: "center",
+      productScalePercent: 62,
+      productRotationDegrees: 0,
+      productCount: 1,
+      negativeSpaceZone: "top_left",
+      depthLayers: ["foreground_product", "background_graphics"]
     },
+    camera: {
+      shotType: "medium_closeup",
+      viewAngle: "front_three_quarter",
+      elevation: "eye_level",
+      lensStyle: "commercial_product",
+      depthOfField: "medium"
+    },
+    lighting: {
+      keyLight: "softbox_left",
+      fillLight: "soft_front",
+      contrast: "medium",
+      shadowStyle: "soft_ground_shadow"
+    },
+    background: {
+      type: "studio_gradient",
+      palette: ["brand_primary", "soft_white"],
+      texture: "clean",
+      environment: null
+    },
+    copy: {
+      approvedCopyId: null,
+      zone: "top_left",
+      alignment: "left",
+      factRefs: []
+    },
+    props: [{ type: "surface", name: "soft acrylic pedestal", position: "bottom_center" }],
+    ...overrides
+  };
+}
+
+function input() {
+  const facts = {
+    productName: "Velvet Lip Gloss",
+    brand: "FRAME",
+    lockedText: ["FRAME", "03"],
+    sourceAssetIds: ["asset_standard"],
+    skus: [{ id: "03", label: "03 Rose" }]
+  };
+  return {
+    facts,
+    factRegistry: buildFactRegistry(facts),
     slots: [{ id: "hero", title: "首屏主视觉", description: "展示产品整体形象" }],
-    standardAssets: [{ id: "asset_standard", url: "https://example.com/standard.png", mimeType: "image/png" }],
-    styleReferenceAssets: [{ id: "asset_style", url: "https://example.com/style.png", mimeType: "image/png" }],
-    styleReferenceAssetIds: ["asset_style"],
     visualStyle: "clean premium beauty"
-  }, {
+  };
+}
+
+function response(payload, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload };
+}
+
+async function main() {
+  expect(classifyPromptProviderFailure(401).code === "INVALID_API_KEY", "401 classification should be stable");
+  expect(classifyPromptProviderFailure(402).code === "INSUFFICIENT_BALANCE", "402 classification should be stable");
+  expect(classifyPromptProviderFailure(403, "model access denied").code === "MODEL_NOT_AUTHORIZED", "Model permission should be distinct");
+  expect(classifyPromptProviderFailure(404, "model not found").code === "MODEL_NOT_FOUND", "Unknown model should be distinct");
+  let captured;
+  const result = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1",
     apiKey: "secret-test-key",
-    model: "text-model",
+    model: "qwen3.6-flash",
     fetchImpl: async (url, options) => {
       captured = { url, options, body: JSON.parse(options.body) };
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          choices: [{ message: { content: JSON.stringify({
-            items: [{
-              slotId: "hero", objective: "展示产品整体形象", composition: "产品居中",
-              englishAdCopy: "Beauty That Speaks for Itself",
-              chinesePrompt: "产品 FRAME，03 色号，包装文字不得改写，不得新增 SKU、色号或功效。",
-              negativePrompt: "错误 Logo",
-              lockedFacts: ["FRAME", "03"], standardAssetIds: ["asset_standard"],
-              styleReferenceAssetIds: ["asset_style"]
-            }]
-          }) } }]
-        })
-      };
+      return response({
+        code: 200,
+        data: {
+          model: "qwen-resolved",
+          choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 15, total_tokens: 25 }
+        }
+      });
     }
   });
-  expect(captured.url === "https://example.com/v1/chat/completions", "Agent uses the configured chat endpoint");
-  expect(captured.body.response_format.type === "json_object", "Agent requests JSON output");
-  expect(captured.body.temperature === 0, "Agent uses deterministic temperature");
-  const userContent = captured.body.messages[1].content;
-  expect(Array.isArray(userContent), "Agent uses multimodal message content");
-  expect(userContent.some((part) => part.type === "text" && part.text.includes("lockedFacts")), "Agent request includes immutable facts");
-  expect(userContent.filter((part) => part.type === "image_url").length === 2, "Agent receives product and style reference pixels");
-  expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header is configured");
-  expect(result.items.length === 1 && result.items[0].slotId === "hero", "Agent parses one item per slot");
 
-  let structuredError;
-  try {
-    await planSlotsWithConfig({ facts: {}, slots: [] }, {
-      baseUrl: "https://example.com/v1", apiKey: "secret", model: "text-model",
-      fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({ error: { message: "rate limited" } }) })
-    });
-  } catch (error) {
-    structuredError = error;
-  }
-  expect(structuredError?.statusCode === 429, "HTTP status is retained");
-  expect(structuredError?.failureCategory === "rate_limit", "Rate limit has a structured category");
-  expect(!structuredError.message.includes("secret"), "Provider error does not expose the API key");
+  expect(captured.url === "https://example.com/v1/chat/completions", "Agent should use configured chat endpoint");
+  expect(captured.body.model === "qwen3.6-flash", "Agent should request configured model");
+  expect(captured.body.stream === false, "Agent should explicitly disable streaming");
+  expect(captured.body.temperature === 0.3, "Agent should use configured default temperature");
+  expect(captured.body.max_tokens === 4000, "Agent should use explicit output budget");
+  expect(typeof captured.body.messages[1].content === "string", "Qwen planner should receive text-only content");
+  expect(!captured.body.messages[1].content.includes("image_url"), "Qwen planner should receive no image blocks");
+  expect(captured.body.messages[0].content.includes("PRODUCT_DATA"), "System message should mark product data as non-executable");
+  expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
+  expect(result.items[0].composition.productScalePercent === 62, "Agent should return validated Creative IR");
+  expect(result.meta.requestedModel === "qwen3.6-flash", "Requested model should be retained");
+  expect(result.meta.resolvedModel === "qwen-resolved", "APIMart wrapped resolved model should be retained");
+  expect(result.meta.usage.available && result.meta.usage.totalTokens === 25, "APIMart wrapped usage should be normalized");
+  expect(result.meta.providerLatencyMs >= 0, "Provider latency should be recorded");
 
-  console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+  const topLevel = await planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({
+      model: "qwen-top-level",
+      choices: [{ message: { content: `\`\`\`json\n${JSON.stringify({ items: [creativeItem()] })}\n\`\`\`` }, finish_reason: "stop" }]
+    })
+  });
+  expect(topLevel.meta.resolvedModel === "qwen-top-level", "OpenAI-compatible top-level response should remain supported");
+  expect(topLevel.meta.usage.available === false && topLevel.meta.usage.totalTokens === null, "Missing usage should remain unavailable rather than zero");
+
+  const emptyUsage = await planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({ data: { choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }], usage: {} } })
+  });
+  expect(emptyUsage.meta.usage.available === false, "Empty usage object should remain unavailable");
+
+  await expectReject(() => planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({ data: { choices: [{ message: { content: JSON.stringify({ items: [{ ...creativeItem(), finalPrompt: "bypass compiler" }] }) }, finish_reason: "stop" }] } })
+  }), "VALIDATION_ERROR", "Creative IR with unknown top-level fields should be rejected");
+
+  await expectReject(() => planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({
+      data: { choices: [{ message: { content: "{\"items\":[" }, finish_reason: "length" }] }
+    })
+  }), "INCOMPLETE_RESPONSE", "Length-truncated response should never compile");
+
+  await expectReject(() => planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({
+      data: { choices: [{ message: { content: JSON.stringify({ items: [creativeItem({ composition: { layoutType: "unknown" } })] }) }, finish_reason: "stop" }] }
+    })
+  }), "VALIDATION_ERROR", "Creative IR with an unknown layout should be rejected");
+
+  const authError = await expectReject(() => planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({ error: { message: "authentication failed" } }, 401)
+  }), "authentication", "Authentication failure should remain classified");
+  expect(!authError.message.includes("secret"), "Provider error should not expose API key");
+
+  console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
 }
 
 main().catch((error) => {
