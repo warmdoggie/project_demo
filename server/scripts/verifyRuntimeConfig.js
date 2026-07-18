@@ -77,6 +77,11 @@ function verify() {
     readinessError = error;
   }
   expect(readinessError?.code === "PROMPT_AGENT_CONFIGURATION_ERROR", "Prompt use should reject incomplete provider configuration");
+  const wrongPromptModel = getPromptAgentReadiness({
+    PROMPT_AGENT_PROVIDER: "apimart", PROMPT_AGENT_BASE_URL: "https://example.test/v1",
+    PROMPT_AGENT_API_KEY: "secret", PROMPT_AGENT_MODEL: "some-other-model"
+  });
+  expect(wrongPromptModel.status === "MISCONFIGURED" && wrongPromptModel.invalid?.includes("PROMPT_AGENT_MODEL"), "Prompt provider must be locked to qwen3.6-flash");
 
   const invalidFidelity = validateRuntimeConfig({
     NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",

@@ -1,6 +1,15 @@
 const crypto = require("crypto");
 
-const PROMPT_COMPILER_VERSION = "temu-prompt-compiler-v1";
+const PROMPT_COMPILER_VERSION = "prompt-compiler-v1";
+const PROMPT_VERSION_BUNDLE = Object.freeze({
+  plannerTemplateVersion: "temu-planner-v1",
+  constraintSchemaVersion: "constraint-pack-v1",
+  creativeSchemaVersion: "creative-ir-v1",
+  skillCatalogVersion: "temu-skill-catalog-v1",
+  compilerVersion: PROMPT_COMPILER_VERSION,
+  policyPackVersion: "temu-us-policy-2026-07",
+  providerAdapterVersion: "apimart-gemini-v1"
+});
 
 function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
@@ -23,7 +32,7 @@ function buildAssetManifest(assets = []) {
 }
 
 function createExecutionPackage(input) {
-  const versions = { ...input.versions, compiler: PROMPT_COMPILER_VERSION };
+  const versions = { ...PROMPT_VERSION_BUNDLE };
   const fingerprintSource = {
     facts: input.facts,
     registry: input.registry?.facts || [],
@@ -35,6 +44,7 @@ function createExecutionPackage(input) {
   };
   return {
     slotId: input.skill.slotId,
+    objective: input.creativeIr?.objective || input.skill.slotId,
     renderedPromptText: input.renderedPromptText,
     englishAdCopy: input.englishAdCopy,
     negativeInstructions: input.negativeInstructions,
@@ -47,6 +57,7 @@ function createExecutionPackage(input) {
 
 module.exports = {
   PROMPT_COMPILER_VERSION,
+  PROMPT_VERSION_BUNDLE,
   buildAssetManifest,
   createExecutionPackage,
   fingerprintPromptInput,

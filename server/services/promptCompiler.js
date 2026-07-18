@@ -57,8 +57,6 @@ function compositionLines(skill, creativeIr) {
   }
   const composition = creativeIr.composition;
   return [
-    `创意目标：${creativeIr.objective}`,
-    `创意方向：${creativeIr.creativeDirection}`,
     `使用 ${composition.layoutType} 布局`,
     `商品位于 ${composition.productAnchor}，商品主体占画面约 ${composition.productScalePercent}%`,
     `商品旋转 ${composition.productRotationDegrees} 度，画面内商品数量 ${composition.productCount}`,
@@ -70,7 +68,7 @@ function compositionLines(skill, creativeIr) {
 function atmosphereLines(creativeIr, constraints) {
   if (!creativeIr) return [`视觉风格：${constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"}`];
   return [
-    `视觉风格：${constraints?.visualStyle || creativeIr.creativeDirection}`,
+    `视觉风格：${constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"}`,
     `灯光：主光 ${creativeIr.lighting.keyLight}，补光 ${creativeIr.lighting.fillLight}，对比度 ${creativeIr.lighting.contrast}，阴影 ${creativeIr.lighting.shadowStyle}`,
     `背景：${creativeIr.background.type}，配色 ${creativeIr.background.palette.join("、")}，质感 ${creativeIr.background.texture}${creativeIr.background.environment ? `，环境 ${creativeIr.background.environment}` : ""}`,
     ...(creativeIr.props || []).map((prop) => `辅助道具：${prop.type} / ${prop.name} / ${prop.position}`)

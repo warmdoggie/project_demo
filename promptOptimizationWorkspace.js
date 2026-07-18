@@ -104,7 +104,7 @@
     const run = plan?.agentRun;
     let message = "提示词来源：尚未运行";
     let stateName = "idle";
-    if (latestRun?.status === "failed") {
+    if (latestRun?.status && latestRun.status !== "ready") {
       const failure = latestRun.validationErrors?.[0];
       message = `最近一次规划失败 · 已保留上次可用结果${failure?.code ? ` · ${failure.code}` : ""}`;
       stateName = "failed";
@@ -115,7 +115,9 @@
         : run.requestedModel;
       const latency = run.providerLatencyMs === null ? "耗时未返回" : `${run.providerLatencyMs} ms`;
       const tokens = run.usage && run.usage.available ? `${run.usage.totalTokens} tokens` : "Token 未返回";
-      message = `${provider} · ${model} · ${latency} · ${tokens}`;
+      const versions = plan.versionBundle;
+      const versionText = versions ? `${versions.skillCatalogVersion} · ${versions.compilerVersion}` : "版本未记录";
+      message = `${provider} · ${model} · ${versionText} · ${latency} · ${tokens}`;
       stateName = run.provider === "mock" ? "mock" : "ready";
     }
     if (target) {

@@ -1,18 +1,20 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { normalizeProductFacts } = require("./productFacts");
-const { requiredFactValues, validateSelectedSlots } = require("./temuSlotCatalog");
+const { requiredFactValues, validatePromptPreflight, validateSelectedSlots } = require("./temuSlotCatalog");
 const promptAgent = require("../agents/temuPromptAgent");
 const generationService = require("./generationService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { buildFactRegistry } = require("./promptFactRegistry");
 const { routeSlots } = require("./promptSlotRouter");
-const { getSlotSkill, TEMU_SKILL_CATALOG_VERSION } = require("./temuSlotSkills");
+const { getSlotSkill } = require("./temuSlotSkills");
 const { compilePromptItem } = require("./promptCompiler");
 const { validateCompiledSuite } = require("./promptQualityGate");
 const { failedPlanningRun, readyPlanningRun, sanitizeAgentMeta } = require("./promptPlanningRun");
 const { validateCreativeIr } = require("../agents/creativeIrValidator");
+const { sanitizePromptInput } = require("./promptInputSafety");
+const { getPromptAgentReadiness } = require("../config/providerReadiness");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -37,9 +39,10 @@ function assertPromptPreservesFacts(prompt, facts, requiredLockedFacts = facts.l
 }
 
 async function createPromptOptimization(input = {}, actorId = "local-user") {
-  const factsSnapshot = normalizeProductFacts(input.productFacts);
-  const slots = validateSelectedSlots(input.selectedSlotIds, factsSnapshot);
-  const taskId = text(input.taskId);
+  const safeInput = sanitizePromptInput(input);
+  const factsSnapshot = normalizeProductFacts(safeInput.productFacts);
+  const slots = validateSelectedSlots(safeInput.selectedSlotIds, factsSnapshot);
+  const taskId = text(safeInput.taskId);
   if (!taskId) throw validation("taskId is required");
   const database = await readDatabase();
   if (!database.tasks.some((task) => task.id === taskId)) throw createHttpError(404, "NOT_FOUND", "Task was not found");
@@ -49,7 +52,7 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
   if (standardAssets.length !== factsSnapshot.sourceAssetIds.length) {
     throw validation("Every standard asset must belong to the task");
   }
-  const styleReferenceAssetIds = [...new Set((input.styleReferenceAssetIds || []).map(text).filter(Boolean))];
+  const styleReferenceAssetIds = [...new Set((safeInput.styleReferenceAssetIds || []).map(text).filter(Boolean))];
   if (styleReferenceAssetIds.some((assetId) => !database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId))) {
     throw validation("Every style reference asset must belong to the task");
   }
@@ -61,7 +64,7 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     factsSnapshot,
     selectedSlotIds: slots.map((slot) => slot.id),
     styleReferenceAssetIds,
-    visualStyle: text(input.visualStyle),
+    visualStyle: text(safeInput.visualStyle),
     status: "draft",
     createdBy: actorId,
     createdAt: now,
@@ -122,7 +125,14 @@ async function generatePlanItems(planId, actorId = "local-user") {
   const styleReferenceAssets = plan.styleReferenceAssetIds
     .map((assetId) => db.assets.find((asset) => asset.id === assetId))
     .filter(Boolean);
+  validatePromptPreflight({
+    facts: plan.factsSnapshot,
+    slotIds: plan.selectedSlotIds,
+    standardAssets,
+    providerReadiness: getPromptAgentReadiness()
+  });
   const startedAt = new Date().toISOString();
+  let failureStage = "planning";
   try {
     const registry = buildFactRegistry(plan.factsSnapshot);
     const routes = routeSlots(plan.selectedSlotIds);
@@ -143,6 +153,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
     if (!Array.isArray(result.items) || result.items.length !== plannerSlots.length) {
       throw validation("Planner must return exactly one Creative IR item per routed slot");
     }
+    failureStage = "schema";
     validateCreativeIr(result.items, plannerSlots, registry);
     const creativeBySlot = new Map(result.items.map((item) => [item.slotId, item]));
     if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.id))) {
@@ -152,15 +163,16 @@ async function generatePlanItems(planId, actorId = "local-user") {
       ...standardAssets.map((asset, index) => ({ assetId: asset.id, role: "product_identity", order: index })),
       ...styleReferenceAssets.map((asset, index) => ({ assetId: asset.id, role: "style_reference", order: standardAssets.length + index }))
     ];
+    failureStage = "compile";
     const packages = slots.map((slot) => compilePromptItem({
       facts: plan.factsSnapshot,
       registry,
       skill: getSlotSkill(slot.id),
       constraints: { platform: "TEMU", visualStyle: plan.visualStyle, approvedCopy: {} },
       creativeIr: creativeBySlot.get(slot.id) || null,
-      assets: assetManifestInput,
-      versions: { skillCatalog: TEMU_SKILL_CATALOG_VERSION, policy: "temu-policy-v1" }
+      assets: assetManifestInput
     }));
+    failureStage = "quality";
     validateCompiledSuite(packages);
     const now = new Date().toISOString();
     const priorItems = db.promptOptimizationItems.filter((item) => item.planId === planId);
@@ -188,7 +200,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
       };
     });
     const run = readyPlanningRun({ meta: result.meta, items: packages, startedAt, completedAt: now });
-    const updatedPlan = { ...plan, status: "planned", agentRun: sanitizeAgentMeta(result.meta), planningRuns: [run, ...(plan.planningRuns || [])], updatedAt: now };
+    const updatedPlan = { ...plan, status: "planned", agentRun: sanitizeAgentMeta(result.meta), versionBundle: packages[0]?.versions || null, planningRuns: [run, ...(plan.planningRuns || [])], updatedAt: now };
     await updateDatabase((current) => appendAuditLog({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),
@@ -204,7 +216,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
     return { plan: updatedPlan, items };
   } catch (error) {
     const now = new Date().toISOString();
-    const run = failedPlanningRun({ error, startedAt, completedAt: now });
+    const run = failedPlanningRun({ error, stage: failureStage, startedAt, completedAt: now });
     await updateDatabase((current) => ({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? { ...item, planningRuns: [run, ...(item.planningRuns || [])], updatedAt: now } : item)
@@ -233,6 +245,7 @@ async function savePlanItemPrompt(itemId, input = {}, actorId = "local-user") {
     updated = {
       ...item,
       chinesePrompt: prompt,
+      renderedPromptText: prompt,
       promptVersion,
       promptRevisions: [...item.promptRevisions, { version: promptVersion, chinesePrompt: prompt, actorId, createdAt: now }],
       updatedAt: now
@@ -343,7 +356,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
     assets: item.assetManifest,
     versions: item.versions
   });
-  if (currentPackage.inputFingerprint !== item.inputFingerprint) {
+  if (JSON.stringify(currentPackage.versions) !== JSON.stringify(item.versions) || currentPackage.inputFingerprint !== item.inputFingerprint) {
     throw createHttpError(409, "PROMPT_PLAN_STALE", "Product facts or prompt constraints changed after compilation");
   }
   const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;

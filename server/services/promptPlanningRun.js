@@ -38,10 +38,11 @@ function readyPlanningRun({ meta, items, startedAt, completedAt }) {
   };
 }
 
-function failedPlanningRun({ error, startedAt, completedAt }) {
+function failedPlanningRun({ error, stage = "planning", startedAt, completedAt }) {
+  const statusByStage = { schema: "schema_invalid", compile: "compile_failed", quality: "quality_failed" };
   return {
     id: createId("prompt_run"),
-    status: "failed",
+    status: statusByStage[stage] || "failed",
     startedAt,
     completedAt,
     provider: String(process.env.PROMPT_AGENT_PROVIDER || "mock"),

@@ -43,6 +43,13 @@ async function main() {
     ]
   }));
 
+  await expectReject(() => createPromptOptimization({
+    taskId: "task_temugloss",
+    productFacts: { productName: "Velvet Lip Gloss", sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"],
+    visualStyle: "x".repeat(5001)
+  }, "designer_1"), "INPUT_TOO_LARGE", "Oversized non-fact planner input is rejected before persistence");
+
   const created = await createPromptOptimization({
     taskId: "task_temugloss",
     productFacts: {
@@ -78,6 +85,7 @@ async function main() {
   expect(planned.items.every((item) => item.chinesePrompt.includes("【产品一致性】")), "Compiled consistency policy is present");
   expect(planned.items.every((item) => /^[\x00-\x7F\s\p{P}]+$/u.test(item.englishAdCopy)), "Advertising copy remains English-only");
   expect(planned.items.every((item) => item.promptVersion === 1), "Generated prompts begin at version one");
+  expect(planned.items.every((item) => item.objective), "Every compiled item keeps a review title");
   expect(planned.items.find((item) => item.slotId === "dimensions").creativePlan === null, "Deterministic slots compile without Creative IR");
   expect(planned.items.find((item) => item.slotId === "dimensions").chinesePrompt.includes("120 × 20 × 20 mm"), "Deterministic required facts are injected");
   expect(!planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("High shine finish"), "Unapproved claims remain reference-only");
@@ -98,6 +106,19 @@ async function main() {
   expect(afterFailure.plan.planningRuns[0].status === "failed", "Failed run is auditable");
   expect(!JSON.stringify(afterFailure.plan.planningRuns[0]).includes("Authorization"), "Run record contains no headers");
 
+  const assetLossPlan = await createPromptOptimization({
+    taskId: "task_temugloss",
+    productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  await updateDatabase((db) => ({ ...db, assets: db.assets.filter((asset) => asset.id !== "asset_standard") }));
+  let paidPlannerCalls = 0;
+  promptAgent.planSlots = async () => { paidPlannerCalls += 1; return originalPlanSlots(...arguments); };
+  await expectReject(() => generatePlanItems(assetLossPlan.plan.id, "designer_1"), "ASSET_REQUIRED", "Lost standard assets fail before provider selection");
+  promptAgent.planSlots = originalPlanSlots;
+  expect(paidPlannerCalls === 0, "Asset preflight failure must make zero planner calls");
+  await updateDatabase((db) => ({ ...db, assets: [{ id: "asset_standard", taskId: "task_temugloss", type: "product_standard", url: "/mock/standard.png" }, ...db.assets] }));
+
   await expectReject(
     () => savePlanItemPrompt(planned.items[0].id, { chinesePrompt: "Replace locked facts" }, "designer_1"),
     "VALIDATION_ERROR",
@@ -112,6 +133,8 @@ async function main() {
   expect(detail.items.length === 4 && detail.plan.status === "confirmed", "Plan detail is reloadable");
 
   process.env.AI_PROVIDER = "gemini";
+  const revisedGeneration = await startItemGeneration(revised.id, {}, "designer_1");
+  expect(revisedGeneration.job.prompt.userPrompt.includes("增加柔和高光"), "Saved prompt revisions must reach image generation");
   const generated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
   expect(generated.job.modelConfig.provider === "gemini", "Image generation keeps its independent provider");
   expect(generated.job.prompt.userPrompt === planned.items[1].renderedPromptText, "Generation receives compiled prompt text");
@@ -123,6 +146,20 @@ async function main() {
 
   await updateDatabase((db) => ({
     ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id
+      ? { ...item, versions: { ...item.versions, providerAdapterVersion: "legacy-adapter-v0" } }
+      : item)
+  }));
+  await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Version changes invalidate a compiled item");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id
+      ? { ...item, versions: planned.items[1].versions }
+      : item)
+  }));
+
+  await updateDatabase((db) => ({
+    ...db,
     promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
       ? { ...plan, factsSnapshot: { ...plan.factsSnapshot, brand: "CHANGED" } }
       : plan)
@@ -130,7 +167,7 @@ async function main() {
   await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Changed facts invalidate the compiled plan");
 
   const database = await readDatabase();
-  expect(database.promptOptimizationPlans.length === 1, "Plan is persisted");
+  expect(database.promptOptimizationPlans.length === 2, "Plans are persisted");
   expect(database.promptOptimizationItems.length === 4, "Compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
 

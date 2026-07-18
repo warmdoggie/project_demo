@@ -1,6 +1,6 @@
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill } = require("../services/temuSlotSkills");
-const { validateCreativeIr } = require("./creativeIrValidator");
+const { CREATIVE_IR_ENUMS, validateCreativeIr } = require("./creativeIrValidator");
 
 function endpoint(baseUrl, path = "/chat/completions") {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(path).replace(/^\//, "")}`;
@@ -42,6 +42,7 @@ function plannerInput(input, factRegistry) {
     productData: input.facts,
     factRegistry: factRegistry.facts,
     selectedSlots: input.slots.map((slot) => ({ id: slot.id, title: slot.title, description: slot.description, skill: getSlotSkill(slot.id) })),
+    creativeFieldEnums: CREATIVE_IR_ENUMS,
     visualStyle: String(input.visualStyle || ""),
     outputContract: {
       items: [{
@@ -60,12 +61,18 @@ function plannerInput(input, factRegistry) {
 }
 
 function usageMeta(usage) {
+  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) && Number(value) >= 0
+    ? Number(value)
+    : null;
   if (!usage || typeof usage !== "object") return { available: false, promptTokens: null, completionTokens: null, totalTokens: null };
+  const promptTokens = finite(usage.prompt_tokens);
+  const completionTokens = finite(usage.completion_tokens);
+  const totalTokens = finite(usage.total_tokens);
   return {
-    available: true,
-    promptTokens: usage.prompt_tokens ?? null,
-    completionTokens: usage.completion_tokens ?? null,
-    totalTokens: usage.total_tokens ?? null
+    available: [promptTokens, completionTokens, totalTokens].some((value) => value !== null),
+    promptTokens,
+    completionTokens,
+    totalTokens
   };
 }
 

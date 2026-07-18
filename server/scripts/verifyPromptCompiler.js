@@ -74,13 +74,16 @@ async function main() {
   expect(first.inputFingerprint === compilePromptItem(base).inputFingerprint, "Same input must have the same fingerprint");
   expect(/^[a-f0-9]{64}$/.test(first.inputFingerprint), "Fingerprint must be lowercase SHA-256");
   expect(fingerprintPromptInput({ b: 2, a: 1 }) === fingerprintPromptInput({ a: 1, b: 2 }), "Stable serialization must ignore object key order");
-  expect(first.versions.compiler === PROMPT_COMPILER_VERSION, "Compiler version must be included");
-  expect(first.versions.skillCatalog === TEMU_SKILL_CATALOG_VERSION, "Skill version must be included");
+  expect(first.versions.compilerVersion === PROMPT_COMPILER_VERSION, "Compiler version must be included");
+  expect(first.versions.skillCatalogVersion === TEMU_SKILL_CATALOG_VERSION, "Skill version must be included");
+  expect(first.versions.plannerTemplateVersion && first.versions.constraintSchemaVersion && first.versions.creativeSchemaVersion, "Complete schema provenance must be included");
+  expect(first.versions.providerAdapterVersion === "apimart-gemini-v1" && first.versions.policyPackVersion === "temu-us-policy-2026-07", "Execution adapter and policy versions must be exact");
   expect(first.negativeInstructions.some((item) => item.code === "incorrect_logo"), "Skill negative codes must compile");
   expect(first.negativeInstructions.every((item) => item.code && item.text), "Negative instructions must be structured");
   expect(first.creativePlan.slotId === "hero", "Planner Creative IR must be retained in the package");
   expect(first.renderedPromptText.includes("商品主体占画面约 62%"), "Allowed composition fields must compile deterministically");
   expect(!first.renderedPromptText.includes("Natural-looking shine"), "Unapproved claims must not be injected as advertising copy");
+  expect(!first.renderedPromptText.includes("突出商品主体"), "Planner free-text objective must not enter the final image prompt");
 
   const dimensionFacts = { ...base.facts, dimensions: "120 × 20 × 20 mm" };
   const deterministic = compilePromptItem({

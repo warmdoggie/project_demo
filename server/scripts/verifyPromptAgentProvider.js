@@ -127,6 +127,17 @@ async function main() {
   expect(topLevel.meta.resolvedModel === "qwen-top-level", "OpenAI-compatible top-level response should remain supported");
   expect(topLevel.meta.usage.available === false && topLevel.meta.usage.totalTokens === null, "Missing usage should remain unavailable rather than zero");
 
+  const emptyUsage = await planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({ data: { choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }], usage: {} } })
+  });
+  expect(emptyUsage.meta.usage.available === false, "Empty usage object should remain unavailable");
+
+  await expectReject(() => planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    fetchImpl: async () => response({ data: { choices: [{ message: { content: JSON.stringify({ items: [{ ...creativeItem(), finalPrompt: "bypass compiler" }] }) }, finish_reason: "stop" }] } })
+  }), "VALIDATION_ERROR", "Creative IR with unknown top-level fields should be rejected");
+
   await expectReject(() => planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
     fetchImpl: async () => response({

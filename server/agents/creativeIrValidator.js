@@ -11,6 +11,18 @@ const ENUMS = Object.freeze({
   backgroundType: ["studio_gradient", "studio_solid", "lifestyle", "contextual", "split", "infographic", "transparent", "white", "texture"],
   alignment: ["left", "center", "right"]
 });
+const TOKEN_ENUMS = Object.freeze({
+  depthLayer: ["foreground_product", "foreground_prop", "midground_product", "midground_prop", "background_graphics", "background_environment"],
+  keyLight: ["softbox_left", "softbox_right", "soft_top", "window_left", "window_right", "frontal_soft"],
+  fillLight: ["soft_front", "soft_left", "soft_right", "bounce_front", "none"],
+  shadowStyle: ["soft_ground_shadow", "soft_directional_shadow", "minimal_shadow", "natural_shadow"],
+  palette: ["brand_primary", "brand_secondary", "soft_white", "pure_white", "neutral_gray", "warm_neutral", "cool_neutral", "black"],
+  texture: ["clean", "matte", "glossy", "paper", "stone", "fabric", "subtle_grain"],
+  environment: ["studio", "tabletop", "vanity", "bathroom", "interior", "outdoor"],
+  propName: ["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"],
+  propPosition: ["bottom_center", "bottom_left", "bottom_right", "foreground_left", "foreground_right", "background_left", "background_right"]
+});
+const CREATIVE_IR_ENUMS = Object.freeze({ ...ENUMS, ...TOKEN_ENUMS });
 
 function fail(message, details) {
   throw createHttpError(400, "VALIDATION_ERROR", message, details);
@@ -19,6 +31,12 @@ function fail(message, details) {
 function object(value, field) {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${field} must be an object`, { field });
   return value;
+}
+
+function exactKeys(value, allowed, field) {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  const missing = allowed.filter((key) => !(key in value));
+  if (unknown.length || missing.length) fail(`${field} has an invalid schema`, { field, unknown, missing });
 }
 
 function text(value, field, maxLength = 500, nullable = false) {
@@ -48,6 +66,7 @@ function stringList(value, field, { min = 0, max = 8 } = {}) {
 
 function validateCreativeItem(item, slot, factRegistry) {
   object(item, "item");
+  exactKeys(item, ["slotId", "objective", "creativeDirection", "composition", "camera", "lighting", "background", "copy", "props"], "item");
   if (item.slotId !== slot.id) fail("Creative IR slot order or identity does not match the request", { expected: slot.id, received: item.slotId });
   const skill = getSlotSkill(slot.id);
   const composition = object(item.composition, `${slot.id}.composition`);
@@ -55,6 +74,11 @@ function validateCreativeItem(item, slot, factRegistry) {
   const lighting = object(item.lighting, `${slot.id}.lighting`);
   const background = object(item.background, `${slot.id}.background`);
   const copy = object(item.copy, `${slot.id}.copy`);
+  exactKeys(composition, ["layoutType", "productAnchor", "productScalePercent", "productRotationDegrees", "productCount", "negativeSpaceZone", "depthLayers"], `${slot.id}.composition`);
+  exactKeys(camera, ["shotType", "viewAngle", "elevation", "lensStyle", "depthOfField"], `${slot.id}.camera`);
+  exactKeys(lighting, ["keyLight", "fillLight", "contrast", "shadowStyle"], `${slot.id}.lighting`);
+  exactKeys(background, ["type", "palette", "texture", "environment"], `${slot.id}.background`);
+  exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs"], `${slot.id}.copy`);
 
   text(item.objective, `${slot.id}.objective`);
   text(item.creativeDirection, `${slot.id}.creativeDirection`);
@@ -64,20 +88,22 @@ function validateCreativeItem(item, slot, factRegistry) {
   number(composition.productRotationDegrees, `${slot.id}.composition.productRotationDegrees`, -180, 180);
   number(composition.productCount, `${slot.id}.composition.productCount`, skill.compositionRules.productCount.min, skill.compositionRules.productCount.max, true);
   enumValue(composition.negativeSpaceZone, skill.copyRules.safeZones, `${slot.id}.composition.negativeSpaceZone`);
-  stringList(composition.depthLayers, `${slot.id}.composition.depthLayers`, { min: 1, max: 5 });
+  const depthLayers = stringList(composition.depthLayers, `${slot.id}.composition.depthLayers`, { min: 1, max: 5 });
+  depthLayers.forEach((value, index) => enumValue(value, TOKEN_ENUMS.depthLayer, `${slot.id}.composition.depthLayers[${index}]`));
 
   for (const field of ["shotType", "viewAngle", "elevation", "lensStyle", "depthOfField"]) {
     enumValue(camera[field], ENUMS[field], `${slot.id}.camera.${field}`);
   }
-  text(lighting.keyLight, `${slot.id}.lighting.keyLight`, 100);
-  text(lighting.fillLight, `${slot.id}.lighting.fillLight`, 100);
+  enumValue(lighting.keyLight, TOKEN_ENUMS.keyLight, `${slot.id}.lighting.keyLight`);
+  enumValue(lighting.fillLight, TOKEN_ENUMS.fillLight, `${slot.id}.lighting.fillLight`);
   enumValue(lighting.contrast, ENUMS.contrast, `${slot.id}.lighting.contrast`);
-  text(lighting.shadowStyle, `${slot.id}.lighting.shadowStyle`, 100);
+  enumValue(lighting.shadowStyle, TOKEN_ENUMS.shadowStyle, `${slot.id}.lighting.shadowStyle`);
 
   enumValue(background.type, ENUMS.backgroundType, `${slot.id}.background.type`);
-  stringList(background.palette, `${slot.id}.background.palette`, { min: 1, max: 5 });
-  text(background.texture, `${slot.id}.background.texture`, 100);
-  if (background.environment !== null) text(background.environment, `${slot.id}.background.environment`, 160);
+  const palette = stringList(background.palette, `${slot.id}.background.palette`, { min: 1, max: 5 });
+  palette.forEach((value, index) => enumValue(value, TOKEN_ENUMS.palette, `${slot.id}.background.palette[${index}]`));
+  enumValue(background.texture, TOKEN_ENUMS.texture, `${slot.id}.background.texture`);
+  if (background.environment !== null) enumValue(background.environment, TOKEN_ENUMS.environment, `${slot.id}.background.environment`);
 
   if (copy.approvedCopyId !== null) text(copy.approvedCopyId, `${slot.id}.copy.approvedCopyId`, 100);
   enumValue(copy.zone, skill.copyRules.safeZones, `${slot.id}.copy.zone`);
@@ -93,11 +119,12 @@ function validateCreativeItem(item, slot, factRegistry) {
   }
   for (const [index, prop] of item.props.entries()) {
     object(prop, `${slot.id}.props[${index}]`);
+    exactKeys(prop, ["type", "name", "position"], `${slot.id}.props[${index}]`);
     enumValue(prop.type, skill.propRules.allowedTypes, `${slot.id}.props[${index}].type`);
-    text(prop.name, `${slot.id}.props[${index}].name`, 100);
-    text(prop.position, `${slot.id}.props[${index}].position`, 100);
+    enumValue(prop.name, TOKEN_ENUMS.propName, `${slot.id}.props[${index}].name`);
+    enumValue(prop.position, TOKEN_ENUMS.propPosition, `${slot.id}.props[${index}].position`);
   }
-  return item;
+  return JSON.parse(JSON.stringify(item));
 }
 
 function validateCreativeIr(items, slots, factRegistry) {
@@ -107,4 +134,4 @@ function validateCreativeIr(items, slots, factRegistry) {
   return items.map((item, index) => validateCreativeItem(item, slots[index], factRegistry));
 }
 
-module.exports = { validateCreativeIr };
+module.exports = { CREATIVE_IR_ENUMS, validateCreativeIr };

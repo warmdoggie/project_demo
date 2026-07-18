@@ -54,7 +54,8 @@ function validateSelectedSlots(slotIds, facts = {}) {
 function validatePromptPreflight(input = {}) {
   const slots = validateSelectedSlots(input.slotIds, input.facts);
   const standardAssets = Array.isArray(input.standardAssets) ? input.standardAssets.filter(Boolean) : [];
-  if (!standardAssets.length) {
+  const expectedAssetCount = Array.isArray(input.facts?.sourceAssetIds) ? input.facts.sourceAssetIds.length : 0;
+  if (!standardAssets.length || standardAssets.length !== expectedAssetCount) {
     throw createHttpError(400, "ASSET_REQUIRED", "Prompt planning requires a standard product asset");
   }
   if (input.providerReadiness?.status === "MISCONFIGURED") {
