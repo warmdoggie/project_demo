@@ -9,7 +9,8 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-http-"));
   process.env.AUTH_REQUIRED = "false";
   process.env.SESSION_SECRET = "precision-http-session-secret";
-  delete process.env.AI_PROVIDER;
+  // Keep a local .env from overriding the Provider selected by each test request.
+  process.env.AI_PROVIDER = "";
 
   const { app, ready } = require("../index");
   await ready;
