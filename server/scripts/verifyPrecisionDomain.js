@@ -10,6 +10,9 @@ async function main() {
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
+  const precisionFidelityService = require("../services/precisionFidelityService");
+  const generationService = require("../services/generationService");
+  const versionService = require("../services/versionService");
   const storageRepository = require("../repositories/storageRepository");
 
   const task = await taskService.createTask({
@@ -99,12 +102,60 @@ async function main() {
   assert.equal(manualVersion.versionNumber, 2);
   assert.equal(manualVersion.sourceType, "manual");
   assert.equal(manualVersion.verificationStatus, "manual_review_required");
+  await assert.rejects(
+    versionService.selectVersion(manualVersion.id),
+    (error) => error.code === "FIDELITY_NOT_PASSED"
+  );
+
+  const replacementAsset = await assetService.createAsset(task.id, {
+    type: "replacement_reference",
+    fileName: "apple.png",
+    url: "/uploads/apple.png",
+    metadata: { precisionItemId: item.id }
+  });
+  const exact = await precisionWorkflowService.createExactEditOperation(item.id, {
+    sourceImageId: sourceAsset.id,
+    replacementReferenceIds: [replacementAsset.id],
+    instruction: "只替换苹果",
+    editRegion: { x: 0.5, y: 0.4, width: 0.2, height: 0.3 },
+    lockedElements: ["人物", "手势", "背景"],
+    allowedChanges: ["苹果", "苹果边缘光影"],
+    modelConfig: { provider: "mock" }
+  }, "designer-1");
+  await generationService.markSlotRunning(exact.job.id, exact.job.slots[0].id);
+  await generationService.markSlotSaving(exact.job.id, exact.job.slots[0].id);
+  const completed = await generationService.completeSlot(exact.job.id, exact.job.slots[0].id, {
+    fileName: "exact-v2.png",
+    mimeType: "image/png",
+    url: "/uploads/exact-v2.png",
+    metadata: {
+      precisionFidelityChecks: [
+        { key: "source_preservation", state: "match", score: 0.99, reason: "Locked regions match" },
+        { key: "product_facts", state: "match", score: 0.98, reason: "Product facts match" },
+        { key: "replacement_match", state: "match", score: 0.96, reason: "Apple matches reference" },
+        { key: "local_blend", state: "match", score: 0.94, reason: "Edges and lighting are natural" }
+      ]
+    }
+  });
+  assert.equal(completed.version.verificationStatus, "passed");
+  const verificationReport = await precisionFidelityService.getPrecisionVerificationReport(completed.version.id);
+  assert.deepEqual(verificationReport.checks.map((check) => check.key), [
+    "source_preservation", "product_facts", "replacement_match", "local_blend"
+  ]);
+  assert.equal((await versionService.selectVersion(completed.version.id)).version.isSelected, true);
+  const approved = await versionService.createReview(completed.version.id, {
+    decision: "approve",
+    reviewerId: "reviewer-1",
+    note: "保真与排版通过"
+  });
+  assert.equal(approved.review.decision, "approve");
+  assert.equal((await precisionWorkflowService.getPrecisionWorkspace(task.id)).items[0].status, "adopted");
 
   const workspace = await precisionWorkflowService.getPrecisionWorkspace(task.id);
   assert.equal(workspace.task.id, task.id);
   assert.equal(workspace.items[0].id, item.id);
-  assert.equal(workspace.assets.length, 2);
-  assert.equal(workspace.versions.length, 2);
+  assert.equal(workspace.assets.length, 4);
+  assert.equal(workspace.versions.length, 3);
 
   const database = await storageRepository.readDatabase();
   assert.ok(Array.isArray(database.precisionItems));
@@ -113,7 +164,7 @@ async function main() {
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.created"));
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.updated"));
 
-  console.log(JSON.stringify({ ok: true, cases: 32, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 41, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

@@ -1,5 +1,7 @@
 const express = require("express");
 const fidelityService = require("../services/productFidelityService");
+const precisionFidelityService = require("../services/precisionFidelityService");
+const { readDatabase } = require("../repositories/storageRepository");
 const { requireRole } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 
@@ -7,7 +9,12 @@ const router = express.Router();
 
 router.get("/versions/:id/verification-report", async (req, res, next) => {
   try {
-    sendSuccess(res, { report: await fidelityService.getVerificationReport(req.params.id) });
+    const db = await readDatabase();
+    const version = db.generatedVersions.find((candidate) => candidate.id === req.params.id);
+    const report = version?.precisionOperationId
+      ? await precisionFidelityService.getPrecisionVerificationReport(req.params.id)
+      : await fidelityService.getVerificationReport(req.params.id);
+    sendSuccess(res, { report });
   } catch (error) {
     next(error);
   }

@@ -5,6 +5,7 @@ const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { verifyGeneratedVersion } = require("./productFidelityService");
+const { verifyPrecisionVersion } = require("./precisionFidelityService");
 
 const { SLOT_CATALOG } = require("./temuSlotCatalog");
 
@@ -324,6 +325,21 @@ async function finishPromptVerification(jobId, slotId, versionId, assetId) {
   return { job: finalJob, version: verification.version, verification };
 }
 
+async function finishPrecisionVerification(jobId, slotId, versionId, assetId) {
+  const verification = await verifyPrecisionVersion(versionId, jobId);
+  const completedAt = new Date().toISOString();
+  const finalJob = await updateSlot(jobId, slotId, "succeeded", { assetId, versionId, completedAt });
+  await updateDatabase((db) => appendAuditLog(db, {
+    actorId: finalJob.createdBy,
+    action: "generation.succeeded",
+    entityType: "generationJob",
+    entityId: jobId,
+    metadata: { taskId: finalJob.taskId, operationMode: "exact_edit" },
+    createdAt: completedAt
+  }));
+  return { job: finalJob, version: verification.version, verification };
+}
+
 async function resumeSlotVerification(jobId, slotId) {
   const detail = await getGenerationJob(jobId);
   const slot = detail.job.slots.find((candidate) => candidate.id === slotId);
@@ -357,10 +373,12 @@ async function completeSlot(jobId, slotId, output) {
       title: `${task.title} V${job.versionNumber}-${slot.index}`,
       promptSnapshot: job.prompt,
       promptOptimizationItemId: job.promptOptimizationItemId,
-      verificationStatus: job.promptOptimizationItemId ? "pending" : undefined,
+      precisionItemId: db.precisionOperations.find((operation) => operation.id === job.precisionOperationId)?.precisionItemId,
+      precisionOperationId: job.precisionOperationId,
+      verificationStatus: job.promptOptimizationItemId || job.precisionOperationId ? "pending" : undefined,
       createdAt: now
     };
-    const completionStatus = job.promptOptimizationItemId ? "verifying" : "succeeded";
+    const completionStatus = job.promptOptimizationItemId || job.precisionOperationId ? "verifying" : "succeeded";
     const slots = patchSlot(job.slots, slotId, {
       status: completionStatus,
       assetId: asset.id,
@@ -389,6 +407,9 @@ async function completeSlot(jobId, slotId, output) {
   });
   if (result.version.promptOptimizationItemId) {
     result = { ...result, ...await finishPromptVerification(jobId, slotId, result.version.id, result.asset.id) };
+  }
+  if (result.version.precisionOperationId) {
+    result = { ...result, ...await finishPrecisionVerification(jobId, slotId, result.version.id, result.asset.id) };
   }
   return result;
 }
