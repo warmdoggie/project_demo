@@ -53,6 +53,9 @@ async function main() {
   assert.equal(mock.outputs[0].metadata.operationMode, "exact_edit");
   assert.equal(mock.outputs[0].metadata.sourceAssetId, "asset-source");
   assert.deepEqual(mock.outputs[0].metadata.replacementReferenceIds, ["asset-apple"]);
+  assert.deepEqual(mock.outputs[0].metadata.precisionFidelityChecks.map((check) => check.key), [
+    "source_preservation", "product_facts", "replacement_match", "local_blend"
+  ]);
 
   delete process.env.APIMART_EXACT_EDIT_ENABLED;
   const taskService = require("../services/taskService");
@@ -111,7 +114,7 @@ async function main() {
   assert.equal(exact.job.precisionOperationId, exact.operation.id);
   assert.deepEqual(exact.job.lockedElements, ["模特身份", "脸部", "手势", "服装", "背景", "构图"]);
 
-  console.log(JSON.stringify({ ok: true, cases: 19, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 20, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

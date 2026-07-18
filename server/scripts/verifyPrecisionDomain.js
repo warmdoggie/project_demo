@@ -106,6 +106,13 @@ async function main() {
     versionService.selectVersion(manualVersion.id),
     (error) => error.code === "FIDELITY_NOT_PASSED"
   );
+  const approvedManual = await versionService.createReview(manualVersion.id, {
+    decision: "approve",
+    reviewerId: "reviewer-manual",
+    note: "人工完成稿已逐项检查"
+  });
+  assert.equal(approvedManual.review.decision, "approve");
+  assert.equal(approvedManual.version.isSelected, true);
 
   const replacementAsset = await assetService.createAsset(task.id, {
     type: "replacement_reference",
@@ -164,7 +171,7 @@ async function main() {
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.created"));
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.updated"));
 
-  console.log(JSON.stringify({ ok: true, cases: 41, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 43, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

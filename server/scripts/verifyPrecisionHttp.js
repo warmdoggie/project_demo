@@ -25,6 +25,14 @@ async function main() {
     });
     return { status: response.status, body: await response.json() };
   }
+  async function waitForJob(jobId) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const detail = await request(`/api/generation-jobs/${jobId}`);
+      if (["succeeded", "partial_failed", "failed"].includes(detail.body.data.job.status)) return detail;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`Generation job ${jobId} did not finish`);
+  }
 
   try {
     const createdTask = await request("/api/tasks", "POST", {
@@ -63,8 +71,52 @@ async function main() {
     assert.equal(unsupported.status, 409);
     assert.equal(unsupported.body.error.code, "PROVIDER_CAPABILITY_UNSUPPORTED");
 
+    const replacement = await request(`/api/tasks/${taskId}/assets`, "POST", {
+      type: "replacement_reference", fileName: "exact-apple.png", url: "/uploads/exact-apple.png",
+      metadata: { precisionItemId: itemId }
+    });
+    assert.equal(replacement.status, 201);
+    const replacementAssetId = replacement.body.data.asset.id;
+
+    const exactEdit = await request(`/api/precision-items/${itemId}/exact-edits`, "POST", {
+      sourceImageId: sourceAssetId,
+      replacementReferenceIds: [replacementAssetId],
+      instruction: "只把模特手中的苹果替换为指定参照苹果，其余完全不变",
+      editRegion: { x: 0.55, y: 0.35, width: 0.25, height: 0.3 },
+      lockedElements: ["模特身份", "脸部", "手势", "背景", "构图", "文案"],
+      allowedChanges: ["手中的苹果", "苹果边缘光影"]
+    });
+    assert.equal(exactEdit.status, 202);
+    const completedJob = await waitForJob(exactEdit.body.data.job.id);
+    assert.equal(completedJob.body.data.job.status, "succeeded");
+    const exactVersion = completedJob.body.data.versions[0];
+    assert.equal(exactVersion.verificationStatus, "passed");
+
+    const exactReview = await request(`/api/versions/${exactVersion.id}/reviews`, "POST", {
+      decision: "approve", reviewerId: "reviewer-http", note: "指定苹果一致，其余区域保持"
+    });
+    assert.equal(exactReview.status, 201);
+
+    const manualAsset = await request(`/api/tasks/${taskId}/assets`, "POST", {
+      type: "manual_delivery", fileName: "manual-final.png", url: "/uploads/manual-final.png",
+      metadata: { precisionItemId: itemId }
+    });
+    assert.equal(manualAsset.status, 201);
+    const manualVersion = await request(`/api/precision-items/${itemId}/manual-versions`, "POST", {
+      assetId: manualAsset.body.data.asset.id,
+      parentVersionId: exactVersion.id,
+      title: "人工精修交付 V3"
+    });
+    assert.equal(manualVersion.status, 201);
+    assert.equal(manualVersion.body.data.version.parentVersionId, exactVersion.id);
+
+    const manualReview = await request(`/api/versions/${manualVersion.body.data.version.id}/reviews`, "POST", {
+      decision: "approve", reviewerId: "reviewer-http", note: "人工稿逐项审核通过"
+    });
+    assert.equal(manualReview.status, 201);
+
     const feedback = await request(`/api/precision-items/${itemId}/performance-feedback`, "POST", {
-      versionId: sourceVersion.body.data.version.id,
+      versionId: manualVersion.body.data.version.id,
       clickRate: 0.021,
       conversionRate: 0.004,
       conclusion: "点击率偏低，换排版表达",
@@ -76,9 +128,24 @@ async function main() {
     const workspace = await request(`/api/tasks/${taskId}/precision-workspace`);
     assert.equal(workspace.status, 200);
     assert.equal(workspace.body.data.items.length, 2);
+    assert.equal(workspace.body.data.versions.length, 3);
+    assert.equal(workspace.body.data.operations.length, 1);
+    assert.equal(workspace.body.data.reviews.length, 2);
     assert.equal(workspace.body.data.feedback.length, 1);
+    assert.ok(workspace.body.data.versions.some((version) => version.id === sourceVersion.body.data.version.id));
+    assert.ok(workspace.body.data.versions.some((version) => version.id === exactVersion.id));
+    assert.equal(workspace.body.data.items.find((item) => item.id === itemId).adoptedVersionId, manualVersion.body.data.version.id);
 
-    console.log(JSON.stringify({ ok: true, cases: 14, storageDir: process.env.STORAGE_DIR }, null, 2));
+    const { readDatabase } = require("../repositories/storageRepository");
+    const database = await readDatabase();
+    for (const action of [
+      "precision_item.created", "precision.source_version_created", "precision_operation.queued",
+      "precision.manual_version_created", "review.created", "precision.expression_branch_created"
+    ]) {
+      assert.ok(database.auditLogs.some((entry) => entry.action === action), `Missing audit action: ${action}`);
+    }
+
+    console.log(JSON.stringify({ ok: true, cases: 34, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

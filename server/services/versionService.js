@@ -45,6 +45,11 @@ function assertFidelityPassed(version) {
   }
 }
 
+function assertReviewableFidelity(version) {
+  if (version.sourceType === "manual" && version.verificationStatus === "manual_review_required") return;
+  assertFidelityPassed(version);
+}
+
 async function getVersionContext(versionId) {
   const db = await readDatabase();
   const version = db.generatedVersions.find((item) => item.id === versionId);
@@ -224,7 +229,7 @@ async function createReview(versionId, input = {}) {
   if (!REVIEW_DECISIONS.has(decision)) {
     throw createHttpError(400, "VALIDATION_ERROR", "decision is not supported");
   }
-  if (decision === "approve") assertFidelityPassed(version);
+  if (decision === "approve") assertReviewableFidelity(version);
 
   const now = new Date().toISOString();
   const nextStatus = reviewStatusFromDecision(decision);
