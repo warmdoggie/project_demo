@@ -333,6 +333,19 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
   if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
+  const registry = buildFactRegistry(plan.factsSnapshot);
+  const currentPackage = compilePromptItem({
+    facts: plan.factsSnapshot,
+    registry,
+    skill: getSlotSkill(item.slotId),
+    constraints: { platform: "TEMU", visualStyle: plan.visualStyle, approvedCopy: {} },
+    creativeIr: item.creativePlan,
+    assets: item.assetManifest,
+    versions: item.versions
+  });
+  if (currentPackage.inputFingerprint !== item.inputFingerprint) {
+    throw createHttpError(409, "PROMPT_PLAN_STALE", "Product facts or prompt constraints changed after compilation");
+  }
   const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;
   const previousAttempts = db.generationJobs.filter((job) => job.promptOptimizationItemId === item.id && String(job.idempotencyKey || "").startsWith(baseIdempotencyKey)).length;
   const idempotencyKey = input.regenerate ? `${baseIdempotencyKey}:attempt:${previousAttempts + 1}` : baseIdempotencyKey;

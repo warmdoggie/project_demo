@@ -121,6 +121,14 @@ async function main() {
   const regenerated = await startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1");
   expect(regenerated.job.id !== generated.job.id, "Explicit regeneration creates a new attempt");
 
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? { ...plan, factsSnapshot: { ...plan.factsSnapshot, brand: "CHANGED" } }
+      : plan)
+  }));
+  await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Changed facts invalidate the compiled plan");
+
   const database = await readDatabase();
   expect(database.promptOptimizationPlans.length === 1, "Plan is persisted");
   expect(database.promptOptimizationItems.length === 4, "Compiled items are persisted");
