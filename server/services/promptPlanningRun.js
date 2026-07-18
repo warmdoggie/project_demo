@@ -25,6 +25,15 @@ function outputHash(items) {
   return crypto.createHash("sha256").update(JSON.stringify(items.map((item) => item.inputFingerprint))).digest("hex");
 }
 
+function sanitizedErrorDetails(details) {
+  if (!details || typeof details !== "object") return undefined;
+  const safe = {};
+  if (Number.isInteger(details.expected)) safe.expected = details.expected;
+  if (Number.isInteger(details.received)) safe.received = details.received;
+  if (typeof details.slotId === "string") safe.slotId = details.slotId.slice(0, 80);
+  return Object.keys(safe).length ? safe : undefined;
+}
+
 function readyPlanningRun({ meta, items, startedAt, completedAt }) {
   return {
     id: createId("prompt_run"),
@@ -53,7 +62,11 @@ function failedPlanningRun({ error, stage = "planning", startedAt, completedAt }
     finishReason: null,
     candidateCount: 0,
     outputHash: null,
-    validationErrors: [{ code: error?.code || error?.failureCategory || "PLANNING_FAILED", message: String(error?.message || "Planning failed").slice(0, 300) }]
+    validationErrors: [{
+      code: error?.code || error?.failureCategory || "PLANNING_FAILED",
+      message: String(error?.message || "Planning failed").slice(0, 300),
+      details: sanitizedErrorDetails(error?.details)
+    }]
   };
 }
 

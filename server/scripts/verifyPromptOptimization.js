@@ -104,6 +104,8 @@ async function main() {
   expect(afterFailure.items.length === 4, "Failed regeneration retains usable items");
   expect(afterFailure.items.every((item) => item.promptVersion === 1), "Failed regeneration retains prompt versions");
   expect(afterFailure.plan.planningRuns[0].status === "failed", "Failed run is auditable");
+  expect(afterFailure.plan.planningRuns[0].validationErrors[0].details.expected === 3, "Failed run retains sanitized expected planner count");
+  expect(afterFailure.plan.planningRuns[0].validationErrors[0].details.received === 0, "Failed run retains sanitized received planner count");
   expect(!JSON.stringify(afterFailure.plan.planningRuns[0]).includes("Authorization"), "Run record contains no headers");
 
   const assetLossPlan = await createPromptOptimization({

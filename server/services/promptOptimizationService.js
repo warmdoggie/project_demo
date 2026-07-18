@@ -151,7 +151,10 @@ async function generatePlanItems(planId, actorId = "local-user") {
       meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0, usage: { available: false }, finishReason: null }
     };
     if (!Array.isArray(result.items) || result.items.length !== plannerSlots.length) {
-      throw validation("Planner must return exactly one Creative IR item per routed slot");
+      throw validation("Planner must return exactly one Creative IR item per routed slot", {
+        expected: plannerSlots.length,
+        received: Array.isArray(result.items) ? result.items.length : null
+      });
     }
     failureStage = "schema";
     validateCreativeIr(result.items, plannerSlots, registry);

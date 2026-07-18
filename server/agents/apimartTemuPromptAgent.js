@@ -55,6 +55,18 @@ function parseJsonContent(value) {
   return JSON.parse(content);
 }
 
+function normalizeCreativeItems(parsed, slots) {
+  if (Array.isArray(parsed)) return parsed;
+  if (Array.isArray(parsed?.items)) return parsed.items;
+  if (parsed?.items && typeof parsed.items === "object") {
+    const values = Object.values(parsed.items).filter((item) => item && typeof item === "object");
+    return slots.map((slot) => parsed.items[slot.id] || values.find((item) => item.slotId === slot.id)).filter(Boolean);
+  }
+  if (slots.length === 1 && parsed?.item && typeof parsed.item === "object") return [parsed.item];
+  if (slots.length === 1 && parsed?.slotId) return [parsed];
+  return undefined;
+}
+
 function plannerInput(input, factRegistry) {
   return {
     productData: input.facts,
@@ -152,7 +164,7 @@ async function planSlotsWithConfig(input, config = {}) {
   } catch (error) {
     throw providerError(`Prompt agent returned invalid JSON: ${error.message}`, { failureCategory: "invalid_response" });
   }
-  const items = validateCreativeIr(parsed?.items, input.slots, factRegistry);
+  const items = validateCreativeIr(normalizeCreativeItems(parsed, input.slots), input.slots, factRegistry);
   return {
     items,
     meta: {
