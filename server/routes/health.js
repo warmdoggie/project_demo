@@ -2,6 +2,7 @@ const express = require("express");
 const { isAuthRequired } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 const { getStorageDriverName, readDatabase } = require("../repositories/storageRepository");
+const { getPromptAgentReadiness } = require("../config/providerReadiness");
 
 const router = express.Router();
 
@@ -12,6 +13,9 @@ router.get("/", async (req, res, next) => {
     sendSuccess(res, {
       status: "ok",
       authRequired: isAuthRequired(),
+      providers: {
+        promptAgent: getPromptAgentReadiness()
+      },
       storage: {
         type: getStorageDriverName(),
         users: db.users.length,

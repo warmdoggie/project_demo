@@ -39,11 +39,12 @@ function validateRuntimeConfig(env = process.env) {
   if (!SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
     errors.push(`FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
   }
-  if (promptAgentProvider === "apimart") {
-    for (const key of ["PROMPT_AGENT_BASE_URL", "PROMPT_AGENT_API_KEY", "PROMPT_AGENT_MODEL"]) {
-      if (!env[key]) errors.push(`${key} is required when PROMPT_AGENT_PROVIDER=apimart`);
-    }
+  const promptTemperature = Number(env.PROMPT_AGENT_TEMPERATURE ?? 0.3);
+  if (!Number.isFinite(promptTemperature) || promptTemperature < 0 || promptTemperature > 2) {
+    errors.push("PROMPT_AGENT_TEMPERATURE must be a number between 0 and 2");
   }
+  const promptMaxTokensError = positiveInteger(env, "PROMPT_AGENT_MAX_TOKENS", 4000, 1);
+  if (promptMaxTokensError) errors.push(promptMaxTokensError);
   if (["apimart", "openai-compatible"].includes(fidelityProvider)) {
     const fidelityRequirements = [
       ["FIDELITY_BASE_URL", env.FIDELITY_BASE_URL || env.APIMART_BASE_URL],
