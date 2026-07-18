@@ -6,6 +6,13 @@ const promptAgent = require("../agents/temuPromptAgent");
 const generationService = require("./generationService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { buildFactRegistry } = require("./promptFactRegistry");
+const { routeSlots } = require("./promptSlotRouter");
+const { getSlotSkill, TEMU_SKILL_CATALOG_VERSION } = require("./temuSlotSkills");
+const { compilePromptItem } = require("./promptCompiler");
+const { validateCompiledSuite } = require("./promptQualityGate");
+const { failedPlanningRun, readyPlanningRun, sanitizeAgentMeta } = require("./promptPlanningRun");
+const { validateCreativeIr } = require("../agents/creativeIrValidator");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -85,11 +92,10 @@ function validateAgentItems(plan, proposals) {
   if (new Set(proposals.map((item) => item.slotId)).size !== expected.length) throw validation("Agent returned duplicate slot ids");
   for (const item of proposals) {
     if (!expected.includes(item.slotId)) throw validation("Agent returned an unknown slot id", { slotId: item.slotId });
-    const slot = validateSelectedSlots([item.slotId], plan.factsSnapshot)[0];
-    const requiredLockedFacts = [...new Set([
-      ...plan.factsSnapshot.lockedText,
-      ...requiredFactValues(slot, plan.factsSnapshot)
-    ])];
+    validateSelectedSlots([item.slotId], plan.factsSnapshot);
+    const requiredLockedFacts = buildFactRegistry(plan.factsSnapshot).facts
+      .filter((fact) => fact.lockLevel === "exact")
+      .map((fact) => fact.value);
     assertEnglishCopy(text(item.englishAdCopy));
     assertPromptPreservesFacts(text(item.chinesePrompt), plan.factsSnapshot, requiredLockedFacts);
     if (!sameStrings(item.lockedFacts, requiredLockedFacts)) {
@@ -116,45 +122,96 @@ async function generatePlanItems(planId, actorId = "local-user") {
   const styleReferenceAssets = plan.styleReferenceAssetIds
     .map((assetId) => db.assets.find((asset) => asset.id === assetId))
     .filter(Boolean);
-  const agentSlots = slots.map((slot) => ({
-    ...slot,
-    requiredLockedFacts: [...new Set([...plan.factsSnapshot.lockedText, ...requiredFactValues(slot, plan.factsSnapshot)])]
-  }));
-  const result = await promptAgent.planSlots({
-    facts: plan.factsSnapshot,
-    slots: agentSlots,
-    standardAssets,
-    styleReferenceAssets,
-    styleReferenceAssetIds: plan.styleReferenceAssetIds,
-    visualStyle: plan.visualStyle
-  });
-  validateAgentItems(plan, result.items);
-  const now = new Date().toISOString();
-  const items = result.items.map((proposal) => ({
-    id: createId("prompt_item"),
-    planId,
-    taskId: plan.taskId,
-    ...proposal,
-    promptVersion: 1,
-    promptRevisions: [{ version: 1, chinesePrompt: proposal.chinesePrompt, actorId, createdAt: now }],
-    status: "review",
-    createdAt: now,
-    updatedAt: now
-  }));
-  const updatedPlan = { ...plan, status: "planned", updatedAt: now };
-  await updateDatabase((current) => appendAuditLog({
-    ...current,
-    promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),
-    promptOptimizationItems: [...items, ...current.promptOptimizationItems.filter((item) => item.planId !== planId)]
-  }, {
-    actorId,
-    action: "prompt_optimization.planned",
-    entityType: "promptOptimizationPlan",
-    entityId: planId,
-    metadata: { itemCount: items.length },
-    createdAt: now
-  }));
-  return { plan: updatedPlan, items };
+  const startedAt = new Date().toISOString();
+  try {
+    const registry = buildFactRegistry(plan.factsSnapshot);
+    const routes = routeSlots(plan.selectedSlotIds);
+    const plannedIds = new Set([...routes.planner, ...routes.hybrid]);
+    const plannerSlots = slots.filter((slot) => plannedIds.has(slot.id));
+    const result = plannerSlots.length ? await promptAgent.planSlots({
+      facts: plan.factsSnapshot,
+      factRegistry: registry,
+      slots: plannerSlots,
+      standardAssets,
+      styleReferenceAssets,
+      styleReferenceAssetIds: plan.styleReferenceAssetIds,
+      visualStyle: plan.visualStyle
+    }) : {
+      items: [],
+      meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0, usage: { available: false }, finishReason: null }
+    };
+    if (!Array.isArray(result.items) || result.items.length !== plannerSlots.length) {
+      throw validation("Planner must return exactly one Creative IR item per routed slot");
+    }
+    validateCreativeIr(result.items, plannerSlots, registry);
+    const creativeBySlot = new Map(result.items.map((item) => [item.slotId, item]));
+    if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.id))) {
+      throw validation("Planner returned duplicate or unknown Creative IR slot ids");
+    }
+    const assetManifestInput = [
+      ...standardAssets.map((asset, index) => ({ assetId: asset.id, role: "product_identity", order: index })),
+      ...styleReferenceAssets.map((asset, index) => ({ assetId: asset.id, role: "style_reference", order: standardAssets.length + index }))
+    ];
+    const packages = slots.map((slot) => compilePromptItem({
+      facts: plan.factsSnapshot,
+      registry,
+      skill: getSlotSkill(slot.id),
+      constraints: { platform: "TEMU", visualStyle: plan.visualStyle, approvedCopy: {} },
+      creativeIr: creativeBySlot.get(slot.id) || null,
+      assets: assetManifestInput,
+      versions: { skillCatalog: TEMU_SKILL_CATALOG_VERSION, policy: "temu-policy-v1" }
+    }));
+    validateCompiledSuite(packages);
+    const now = new Date().toISOString();
+    const priorItems = db.promptOptimizationItems.filter((item) => item.planId === planId);
+    const priorBySlot = new Map(priorItems.map((item) => [item.slotId, item]));
+    const exactFacts = registry.facts.filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value);
+    const items = packages.map((executionPackage) => {
+      const previous = priorBySlot.get(executionPackage.slotId);
+      const promptVersion = previous ? previous.promptVersion + 1 : 1;
+      const promptRevisions = [...(previous?.promptRevisions || []), { version: promptVersion, chinesePrompt: executionPackage.renderedPromptText, actorId, createdAt: now }];
+      return {
+        id: previous?.id || createId("prompt_item"),
+        planId,
+        taskId: plan.taskId,
+        ...executionPackage,
+        chinesePrompt: executionPackage.renderedPromptText,
+        negativePrompt: executionPackage.negativeInstructions.map((item) => item.text).join("，"),
+        lockedFacts: [...new Set(exactFacts)],
+        standardAssetIds: executionPackage.assetManifest.filter((asset) => asset.role === "product_identity").map((asset) => asset.assetId),
+        styleReferenceAssetIds: executionPackage.assetManifest.filter((asset) => asset.role === "style_reference").map((asset) => asset.assetId),
+        promptVersion,
+        promptRevisions,
+        status: "review",
+        createdAt: previous?.createdAt || now,
+        updatedAt: now
+      };
+    });
+    const run = readyPlanningRun({ meta: result.meta, items: packages, startedAt, completedAt: now });
+    const updatedPlan = { ...plan, status: "planned", agentRun: sanitizeAgentMeta(result.meta), planningRuns: [run, ...(plan.planningRuns || [])], updatedAt: now };
+    await updateDatabase((current) => appendAuditLog({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),
+      promptOptimizationItems: [...items, ...current.promptOptimizationItems.filter((item) => item.planId !== planId)]
+    }, {
+      actorId,
+      action: "prompt_optimization.planned",
+      entityType: "promptOptimizationPlan",
+      entityId: planId,
+      metadata: { itemCount: items.length, planningRunId: run.id },
+      createdAt: now
+    }));
+    return { plan: updatedPlan, items };
+  } catch (error) {
+    const now = new Date().toISOString();
+    const run = failedPlanningRun({ error, startedAt, completedAt: now });
+    await updateDatabase((current) => ({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? { ...item, planningRuns: [run, ...(item.planningRuns || [])], updatedAt: now } : item)
+    }));
+    if (error?.code) throw error;
+    throw validation(error.message || "Prompt planning failed");
+  }
 }
 
 async function savePlanItemPrompt(itemId, input = {}, actorId = "local-user") {
@@ -270,11 +327,42 @@ async function startItemGeneration(itemId, input = {}, actorId = "local-user") {
   });
 }
 
+async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-user") {
+  const db = await readDatabase();
+  const item = db.promptOptimizationItems.find((candidate) => candidate.id === itemId);
+  if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
+  const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;
+  const previousAttempts = db.generationJobs.filter((job) => job.promptOptimizationItemId === item.id && String(job.idempotencyKey || "").startsWith(baseIdempotencyKey)).length;
+  const idempotencyKey = input.regenerate ? `${baseIdempotencyKey}:attempt:${previousAttempts + 1}` : baseIdempotencyKey;
+  return generationService.createGenerationJob(item.taskId, {
+    requestedCount: 1,
+    imageType: item.slotId,
+    inputAssetIds: item.assetManifest.map((asset) => asset.assetId),
+    prompt: {
+      userPrompt: item.renderedPromptText,
+      renderedPromptText: item.renderedPromptText,
+      negativeInstructions: item.negativeInstructions,
+      assetManifest: item.assetManifest,
+      inputFingerprint: item.inputFingerprint,
+      negativePrompt: item.negativePrompt,
+      preservedElements: item.lockedFacts,
+      assistScopes: ["temu_prompt_optimization"]
+    },
+    modelConfig: { ...input.modelConfig, provider: input.modelConfig?.provider || process.env.AI_PROVIDER || "mock" },
+    idempotencyKey,
+    canvasSlotId: item.id,
+    promptOptimizationItemId: item.id,
+    createdBy: actorId
+  });
+}
+
 module.exports = {
   confirmPlan,
   createPromptOptimization,
   generatePlanItems,
   getPromptOptimization,
   savePlanItemPrompt,
-  startItemGeneration
+  startItemGeneration: startCompiledItemGeneration
 };

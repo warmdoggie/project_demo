@@ -36,6 +36,7 @@ function createExecutionPackage(input) {
   return {
     slotId: input.skill.slotId,
     renderedPromptText: input.renderedPromptText,
+    englishAdCopy: input.englishAdCopy,
     negativeInstructions: input.negativeInstructions,
     assetManifest: input.assetManifest,
     creativePlan: input.creativeIr || null,

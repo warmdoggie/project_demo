@@ -118,6 +118,7 @@ function compilePromptItem(input = {}) {
   ].filter(Boolean);
   const negativeInstructions = skill.negativeElements.map((code) => ({ code, text: NEGATIVE_TEXT[code] || `避免 ${code}` }));
   const assetManifest = buildAssetManifest(assets);
+  const englishAdCopy = selectedCopy(skill, creativeIr, constraints);
   return createExecutionPackage({
     facts,
     registry,
@@ -127,6 +128,7 @@ function compilePromptItem(input = {}) {
     assetManifest,
     versions,
     renderedPromptText: sections.join("\n\n"),
+    englishAdCopy,
     negativeInstructions
   });
 }
