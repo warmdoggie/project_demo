@@ -98,6 +98,33 @@
     status.dataset.tone = tone;
   }
 
+  function renderAgentRun(plan) {
+    const target = document.querySelector("#temuAgentRun");
+    const latestRun = plan?.planningRuns?.[0];
+    const run = plan?.agentRun;
+    let message = "提示词来源：尚未运行";
+    let stateName = "idle";
+    if (latestRun?.status === "failed") {
+      const failure = latestRun.validationErrors?.[0];
+      message = `最近一次规划失败 · 已保留上次可用结果${failure?.code ? ` · ${failure.code}` : ""}`;
+      stateName = "failed";
+    } else if (run) {
+      const provider = run.provider === "mock" ? "Mock" : run.provider;
+      const model = run.resolvedModel && run.resolvedModel !== run.requestedModel
+        ? `${run.requestedModel} → ${run.resolvedModel}`
+        : run.requestedModel;
+      const latency = run.providerLatencyMs === null ? "耗时未返回" : `${run.providerLatencyMs} ms`;
+      const tokens = run.usage && run.usage.available ? `${run.usage.totalTokens} tokens` : "Token 未返回";
+      message = `${provider} · ${model} · ${latency} · ${tokens}`;
+      stateName = run.provider === "mock" ? "mock" : "ready";
+    }
+    if (target) {
+      target.textContent = message;
+      target.dataset.state = stateName;
+    }
+    return message;
+  }
+
   async function createPromptOptimizationPlan() {
     const button = document.querySelector("#temuCreatePlan");
     try {
@@ -148,6 +175,7 @@
       state.plan = planned.plan;
       state.items = planned.items;
       renderPromptOptimizationItems(planned);
+      renderAgentRun(planned.plan);
       document.querySelector("#temuEmptyState").hidden = true;
       document.querySelector("#temuConfirmBar").hidden = false;
       document.querySelector("#temuPlanState").textContent = `待确认 · ${state.items.length} 张`;
@@ -300,6 +328,7 @@
     collectPromptOptimizationInput,
     createPromptOptimizationPlan,
     renderPromptOptimizationItems,
+    renderAgentRun,
     renderVerificationReport
   };
 }());
