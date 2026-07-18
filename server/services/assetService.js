@@ -10,7 +10,7 @@ const ALLOWED_ASSET_TYPES = new Set([
   "replacement_reference", "manual_delivery"
 ]);
 const PRECISION_ASSET_TYPES = new Set([
-  "source_image", "product_standard", "product_angle", "layout_reference",
+  "source_image", "product_angle", "layout_reference",
   "style_reference", "model_reference", "replacement_reference", "manual_delivery"
 ]);
 

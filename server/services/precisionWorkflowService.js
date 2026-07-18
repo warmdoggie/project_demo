@@ -228,6 +228,59 @@ function registerManualVersion(itemId, input = {}, actorId = "local-user") {
   });
 }
 
+async function recordPerformanceFeedback(itemId, input = {}, actorId = "local-user") {
+  const now = new Date().toISOString();
+  let feedback;
+  let branch = null;
+  await updateDatabase((db) => {
+    const item = db.precisionItems.find((candidate) => candidate.id === itemId);
+    if (!item) throw createHttpError(404, "NOT_FOUND", "Precision item was not found");
+    const version = db.generatedVersions.find((candidate) => candidate.id === text(input.versionId) && candidate.precisionItemId === itemId);
+    if (!version) throw createHttpError(400, "VALIDATION_ERROR", "Feedback version must belong to the precision item");
+    const action = text(input.action) || "keep";
+    feedback = {
+      id: createId("performance_feedback"),
+      taskId: item.taskId,
+      precisionItemId: item.id,
+      versionId: version.id,
+      clickRate: nonNegativeNumber(input.clickRate),
+      conversionRate: nonNegativeNumber(input.conversionRate),
+      inquiryResult: text(input.inquiryResult),
+      conclusion: text(input.conclusion),
+      action,
+      createdBy: text(actorId) || "local-user",
+      createdAt: now
+    };
+    if (action === "change_expression") {
+      branch = {
+        ...item,
+        id: createId("precision_item"),
+        title: `${item.title} · 更换表达`,
+        sourceItemId: item.id,
+        sourceVersionId: version.id,
+        status: "ready",
+        adoptedVersionId: undefined,
+        createdBy: feedback.createdBy,
+        createdAt: now,
+        updatedAt: now
+      };
+    }
+    return appendAuditLog({
+      ...db,
+      precisionItems: branch ? [branch, ...db.precisionItems] : db.precisionItems,
+      performanceFeedback: [feedback, ...db.performanceFeedback]
+    }, {
+      actorId: feedback.createdBy,
+      action: branch ? "precision.expression_branch_created" : "precision.performance_feedback_recorded",
+      entityType: "performanceFeedback",
+      entityId: feedback.id,
+      metadata: { taskId: item.taskId, precisionItemId: item.id, branchId: branch?.id },
+      createdAt: now
+    });
+  });
+  return { feedback, branch };
+}
+
 async function createExactEditOperation(itemId, input = {}, actorId = "local-user") {
   const db = await readDatabase();
   const item = db.precisionItems.find((candidate) => candidate.id === itemId);
@@ -321,5 +374,6 @@ module.exports = {
   getPrecisionWorkspace,
   registerManualVersion,
   registerSourceVersion,
+  recordPerformanceFeedback,
   updatePrecisionItem
 };
