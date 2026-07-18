@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { sanitizePromptInput } = require("./promptInputSafety");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -25,28 +26,29 @@ function normalizeSkus(value) {
 }
 
 function normalizeProductFacts(input = {}) {
-  const productName = text(input.productName);
-  const sourceAssetIds = uniqueStrings(input.sourceAssetIds);
+  const safeInput = sanitizePromptInput(input, { maxStringLength: 2000, maxTotalLength: 20000 });
+  const productName = text(safeInput.productName);
+  const sourceAssetIds = uniqueStrings(safeInput.sourceAssetIds);
   if (!productName || sourceAssetIds.length === 0) {
     throw validation("productName and sourceAssetIds are required");
   }
-  const brand = text(input.brand);
-  const packageText = uniqueStrings(input.packageText);
-  const skus = normalizeSkus(input.skus);
+  const brand = text(safeInput.brand);
+  const packageText = uniqueStrings(safeInput.packageText);
+  const skus = normalizeSkus(safeInput.skus);
   return {
     productName,
     brand,
     packageText,
     skus,
-    dimensions: text(input.dimensions),
-    claims: uniqueStrings(input.claims),
-    ingredients: uniqueStrings(input.ingredients),
-    accessories: uniqueStrings(input.accessories),
-    craft: uniqueStrings(input.craft),
-    usageAdvice: uniqueStrings(input.usageAdvice),
-    afterSales: uniqueStrings(input.afterSales),
-    specifications: uniqueStrings(input.specifications),
-    modelProfile: text(input.modelProfile),
+    dimensions: text(safeInput.dimensions),
+    claims: uniqueStrings(safeInput.claims),
+    ingredients: uniqueStrings(safeInput.ingredients),
+    accessories: uniqueStrings(safeInput.accessories),
+    craft: uniqueStrings(safeInput.craft),
+    usageAdvice: uniqueStrings(safeInput.usageAdvice),
+    afterSales: uniqueStrings(safeInput.afterSales),
+    specifications: uniqueStrings(safeInput.specifications),
+    modelProfile: text(safeInput.modelProfile),
     lockedText: uniqueStrings([brand, ...packageText, ...skus.flatMap((sku) => [sku.id, sku.label, sku.color, sku.specification])]),
     sourceAssetIds
   };
