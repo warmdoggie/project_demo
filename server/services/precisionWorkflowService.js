@@ -127,9 +127,95 @@ async function getPrecisionWorkspace(taskId) {
   };
 }
 
+function nextItemVersionNumber(db, itemId) {
+  return Math.max(0, ...db.generatedVersions
+    .filter((version) => version.precisionItemId === itemId)
+    .map((version) => Number(version.versionNumber) || 0)) + 1;
+}
+
+async function registerVersion(itemId, input, actorId, options) {
+  const now = new Date().toISOString();
+  let created;
+  await updateDatabase((db) => {
+    const item = db.precisionItems.find((candidate) => candidate.id === itemId);
+    if (!item) throw createHttpError(404, "NOT_FOUND", "Precision item was not found");
+    const asset = db.assets.find((candidate) => candidate.id === text(input.assetId) && candidate.taskId === item.taskId);
+    if (!asset || asset.type !== options.assetType || asset.metadata?.precisionItemId !== itemId) {
+      throw createHttpError(400, "VALIDATION_ERROR", `${options.assetType} asset is required`);
+    }
+    const parentVersionId = text(input.parentVersionId);
+    if (options.parentRequired && !parentVersionId) {
+      throw createHttpError(400, "VALIDATION_ERROR", "parentVersionId is required");
+    }
+    const parent = parentVersionId
+      ? db.generatedVersions.find((version) => version.id === parentVersionId && version.precisionItemId === itemId)
+      : null;
+    if (parentVersionId && !parent) {
+      throw createHttpError(400, "VALIDATION_ERROR", "Parent version must belong to the precision item");
+    }
+    created = {
+      id: createId("version"),
+      taskId: item.taskId,
+      precisionItemId: item.id,
+      parentVersionId: parent?.id,
+      versionNumber: nextItemVersionNumber(db, itemId),
+      candidateIndex: 1,
+      imageType: item.imageType,
+      assetId: asset.id,
+      sourceType: options.sourceType,
+      status: "generated",
+      isSelected: false,
+      isSaved: true,
+      verificationStatus: options.verificationStatus,
+      title: text(input.title) || `${item.title} V${nextItemVersionNumber(db, itemId)}`,
+      createdBy: text(actorId) || "local-user",
+      createdAt: now
+    };
+    return appendAuditLog({
+      ...db,
+      precisionItems: db.precisionItems.map((candidate) => candidate.id === itemId
+        ? { ...candidate, status: options.itemStatus, updatedAt: now }
+        : candidate),
+      generatedVersions: [created, ...db.generatedVersions]
+    }, {
+      actorId: created.createdBy,
+      action: options.auditAction,
+      entityType: "generatedVersion",
+      entityId: created.id,
+      metadata: { taskId: item.taskId, precisionItemId: itemId, parentVersionId: parent?.id },
+      createdAt: now
+    });
+  });
+  return created;
+}
+
+function registerSourceVersion(itemId, input = {}, actorId = "local-user") {
+  return registerVersion(itemId, input, actorId, {
+    assetType: "source_image",
+    sourceType: "external",
+    verificationStatus: "manual_review_required",
+    itemStatus: "ready",
+    parentRequired: false,
+    auditAction: "precision.source_version_created"
+  });
+}
+
+function registerManualVersion(itemId, input = {}, actorId = "local-user") {
+  return registerVersion(itemId, input, actorId, {
+    assetType: "manual_delivery",
+    sourceType: "manual",
+    verificationStatus: "manual_review_required",
+    itemStatus: "awaiting_review",
+    parentRequired: true,
+    auditAction: "precision.manual_version_created"
+  });
+}
+
 module.exports = {
   ITEM_STATES,
   createPrecisionItem,
   getPrecisionWorkspace,
+  registerManualVersion,
+  registerSourceVersion,
   updatePrecisionItem
 };

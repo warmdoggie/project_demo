@@ -8,6 +8,7 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-domain-"));
 
   const taskService = require("../services/taskService");
+  const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
   const storageRepository = require("../repositories/storageRepository");
 
@@ -59,11 +60,51 @@ async function main() {
   assert.equal(updated.assignedTo, "designer-2");
   assert.equal(updated.status, "ready");
 
+  await assert.rejects(
+    assetService.createAsset(task.id, {
+      type: "unknown_precision_role",
+      fileName: "unknown.png",
+      url: "/uploads/unknown.png"
+    }),
+    (error) => error.code === "VALIDATION_ERROR"
+  );
+
+  const sourceAsset = await assetService.createAsset(task.id, {
+    type: "source_image",
+    fileName: "external-v1.png",
+    url: "/uploads/external-v1.png",
+    metadata: { precisionItemId: item.id, role: "source_image" }
+  });
+  assert.equal(sourceAsset.metadata.precisionItemId, item.id);
+
+  const sourceVersion = await precisionWorkflowService.registerSourceVersion(item.id, {
+    assetId: sourceAsset.id,
+    title: "外部原图 V1"
+  }, "designer-1");
+  assert.equal(sourceVersion.versionNumber, 1);
+  assert.equal(sourceVersion.sourceType, "external");
+
+  const deliveryAsset = await assetService.createAsset(task.id, {
+    type: "manual_delivery",
+    fileName: "manual-v2.png",
+    url: "/uploads/manual-v2.png",
+    metadata: { precisionItemId: item.id, role: "manual_delivery" }
+  });
+  const manualVersion = await precisionWorkflowService.registerManualVersion(item.id, {
+    assetId: deliveryAsset.id,
+    parentVersionId: sourceVersion.id,
+    title: "人工成品 V2"
+  }, "designer-1");
+  assert.equal(manualVersion.parentVersionId, sourceVersion.id);
+  assert.equal(manualVersion.versionNumber, 2);
+  assert.equal(manualVersion.sourceType, "manual");
+  assert.equal(manualVersion.verificationStatus, "manual_review_required");
+
   const workspace = await precisionWorkflowService.getPrecisionWorkspace(task.id);
   assert.equal(workspace.task.id, task.id);
   assert.equal(workspace.items[0].id, item.id);
-  assert.deepEqual(workspace.assets, []);
-  assert.deepEqual(workspace.versions, []);
+  assert.equal(workspace.assets.length, 2);
+  assert.equal(workspace.versions.length, 2);
 
   const database = await storageRepository.readDatabase();
   assert.ok(Array.isArray(database.precisionItems));
@@ -72,7 +113,7 @@ async function main() {
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.created"));
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.updated"));
 
-  console.log(JSON.stringify({ ok: true, cases: 19, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 32, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

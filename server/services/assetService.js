@@ -4,6 +4,15 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
 const ALLOWED_STORAGE_TYPES = new Set(["local", "s3", "oss", "supabase", "external"]);
+const ALLOWED_ASSET_TYPES = new Set([
+  "reference_layout", "generated_output", "source_image", "product_standard",
+  "product_angle", "layout_reference", "style_reference", "model_reference",
+  "replacement_reference", "manual_delivery"
+]);
+const PRECISION_ASSET_TYPES = new Set([
+  "source_image", "product_standard", "product_angle", "layout_reference",
+  "style_reference", "model_reference", "replacement_reference", "manual_delivery"
+]);
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -34,6 +43,10 @@ function normalizeAssetInput(input) {
     throw createHttpError(400, "VALIDATION_ERROR", "asset type is required");
   }
 
+  if (!ALLOWED_ASSET_TYPES.has(type)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "asset type is not supported");
+  }
+
   if (!fileName) {
     throw createHttpError(400, "VALIDATION_ERROR", "fileName is required");
   }
@@ -46,6 +59,10 @@ function normalizeAssetInput(input) {
     throw createHttpError(400, "VALIDATION_ERROR", "storageType is not supported");
   }
 
+  const metadata = input?.metadata && typeof input.metadata === "object" && !Array.isArray(input.metadata)
+    ? { ...input.metadata }
+    : {};
+
   return {
     type,
     storageType,
@@ -56,7 +73,8 @@ function normalizeAssetInput(input) {
     thumbnailUrl: normalizeString(input?.thumbnailUrl) || url,
     width: normalizeNumber(input?.width, undefined),
     height: normalizeNumber(input?.height, undefined),
-    sortOrder: normalizeNumber(input?.sortOrder)
+    sortOrder: normalizeNumber(input?.sortOrder),
+    metadata
   };
 }
 
@@ -70,6 +88,23 @@ async function createAsset(taskId, input) {
 
     if (!task) {
       throw createHttpError(404, "NOT_FOUND", "Task was not found");
+    }
+
+    if (PRECISION_ASSET_TYPES.has(normalizedInput.type)) {
+      if (task.workflowType !== "precision") {
+        throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", "Precision asset requires a precision task");
+      }
+      const precisionItemId = normalizeString(normalizedInput.metadata.precisionItemId);
+      const item = db.precisionItems.find((candidate) => candidate.id === precisionItemId && candidate.taskId === taskId);
+      if (!item) {
+        throw createHttpError(400, "VALIDATION_ERROR", "Precision asset requires a task-owned precisionItemId");
+      }
+      normalizedInput.metadata = {
+        ...normalizedInput.metadata,
+        precisionItemId,
+        role: normalizedInput.type,
+        sourceVersionId: normalizeString(normalizedInput.metadata.sourceVersionId) || undefined
+      };
     }
 
     createdAsset = {
@@ -119,6 +154,8 @@ async function listAssetsForTask(taskId) {
 }
 
 module.exports = {
+  ALLOWED_ASSET_TYPES,
+  PRECISION_ASSET_TYPES,
   createAsset,
   listAssetsForTask
 };
