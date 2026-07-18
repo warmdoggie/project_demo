@@ -1,4 +1,4 @@
-const { planSlotsWithConfig } = require("../agents/apimartTemuPromptAgent");
+const { classifyPromptProviderFailure, planSlotsWithConfig } = require("../agents/apimartTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
 function expect(condition, message) {
@@ -80,6 +80,10 @@ function response(payload, status = 200) {
 }
 
 async function main() {
+  expect(classifyPromptProviderFailure(401).code === "INVALID_API_KEY", "401 classification should be stable");
+  expect(classifyPromptProviderFailure(402).code === "INSUFFICIENT_BALANCE", "402 classification should be stable");
+  expect(classifyPromptProviderFailure(403, "model access denied").code === "MODEL_NOT_AUTHORIZED", "Model permission should be distinct");
+  expect(classifyPromptProviderFailure(404, "model not found").code === "MODEL_NOT_FOUND", "Unknown model should be distinct");
   let captured;
   const result = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1",

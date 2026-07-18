@@ -343,6 +343,16 @@ FIDELITY_PROVIDER=mock
 
 启用真实策划和视觉验真时，需要显式配置 `.env.example` 中的 Prompt Agent 与 Fidelity 变量。真实模型调用可能产生费用；系统不会在真实 Provider 配置失败时静默回退到 mock。
 
+Prompt Agent 与生图 Provider 完全分离：`PROMPT_AGENT_API_KEY` 只供 APIMart `qwen3.6-flash` 生成结构化 Creative IR，`APIMART_API_KEY` 只供 Gemini 生图。两者不会互相回退或复用。服务端再将 Creative IR、锁定事实和 17 个图位 Skill 确定性编译为最终提示词。
+
+真实 Prompt Agent 联调必须手动执行，且可能产生一次生文费用。先运行最小连通性检查：
+
+```powershell
+npm run verify:prompt-agent-live
+```
+
+连通性检查成功后，如需验证一个 `hero` 图位的完整 Creative IR 契约，再显式设置 `PROMPT_AGENT_LIVE_MODE=planner` 后运行同一命令。脚本只输出 Provider、请求/实际模型、延迟、Token 是否返回、条目数和校验状态，不输出 Key、请求正文或原始响应。该命令不属于 `npm run verify`。
+
 ## 验证
 
 运行全部离线检查：

@@ -14,6 +14,18 @@ function failureCategory(status) {
   return "unknown";
 }
 
+function classifyPromptProviderFailure(status, message = "") {
+  const normalized = String(message || "").toLowerCase();
+  if (status === 401) return { code: "INVALID_API_KEY", failureCategory: "authentication" };
+  if (status === 402) return { code: "INSUFFICIENT_BALANCE", failureCategory: "authentication" };
+  if (status === 403 && /(model|access|authoriz|permission)/.test(normalized)) return { code: "MODEL_NOT_AUTHORIZED", failureCategory: "authentication" };
+  if (status === 403) return { code: "ACCESS_DENIED", failureCategory: "authentication" };
+  if (status === 404 && /model/.test(normalized)) return { code: "MODEL_NOT_FOUND", failureCategory: "validation" };
+  if (status === 404) return { code: "ENDPOINT_NOT_FOUND", failureCategory: "validation" };
+  if (status === 429) return { code: "RATE_LIMITED", failureCategory: "rate_limit" };
+  return { code: "PROMPT_PROVIDER_ERROR", failureCategory: failureCategory(status) };
+}
+
 function providerError(message, details) {
   const error = new Error(message);
   Object.assign(error, details);
@@ -95,7 +107,8 @@ async function planSlotsWithConfig(input, config = {}) {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Prompt agent returned ${response.status}`;
-    throw providerError(providerMessage, { statusCode: response.status, failureCategory: failureCategory(response.status) });
+    const classification = classifyPromptProviderFailure(response.status, providerMessage);
+    throw providerError(providerMessage, { statusCode: response.status, ...classification });
   }
   const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
   const choice = data?.choices?.[0];
@@ -136,4 +149,4 @@ async function planSlots(input) {
   });
 }
 
-module.exports = { planSlots, planSlotsWithConfig };
+module.exports = { classifyPromptProviderFailure, planSlots, planSlotsWithConfig };

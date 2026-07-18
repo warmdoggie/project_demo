@@ -70,4 +70,13 @@ npm run smoke:provider-live
 
 ## 6. 本次联调记录
 
+### Prompt Agent（APIMart qwen3.6-flash）
+
+- `PROMPT_AGENT_API_KEY` 必须与生图用的 `APIMART_API_KEY` 分开配置，不允许回退复用。
+- 离线门禁：`npm run verify:prompt-agent-provider`，不访问外部服务、不计费。
+- 真实预检：`npm run verify:prompt-agent-live`，仅在获得一次可能计费调用的明确批准后执行，不自动重试。
+- 预检成功后，设置 `PROMPT_AGENT_LIVE_MODE=planner` 可再验证一次单 `hero` Creative IR；该步骤只生文，不生图。
+- 401、402、模型无权限、模型不存在分别归类为 `INVALID_API_KEY`、`INSUFFICIENT_BALANCE`、`MODEL_NOT_AUTHORIZED`、`MODEL_NOT_FOUND`。
+- 输出禁止包含 Key、Authorization、完整请求、Base64 图片或原始失败响应。
+
 2026-07-13：APIMart 最小单图请求已发起，但执行通道约 100 秒后无最终 JSON、无生成文件、无残留进程。当前证据不足以判断供应商成功或失败，因此状态记为“不确定”，不自动重复请求。已为脚本增加阶段报告持久化，后续调用可从 `smoke-report.json` 判断中断点。

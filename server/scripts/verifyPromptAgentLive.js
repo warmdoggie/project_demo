@@ -1,0 +1,93 @@
+const { assertPromptAgentReady } = require("../config/providerReadiness");
+const { classifyPromptProviderFailure, planSlotsWithConfig } = require("../agents/apimartTemuPromptAgent");
+const { buildFactRegistry } = require("../services/promptFactRegistry");
+
+function endpoint(baseUrl, requestPath) {
+  return `${String(baseUrl).replace(/\/$/, "")}/${String(requestPath || "/chat/completions").replace(/^\//, "")}`;
+}
+
+function config() {
+  return {
+    baseUrl: process.env.PROMPT_AGENT_BASE_URL,
+    apiKey: process.env.PROMPT_AGENT_API_KEY,
+    model: process.env.PROMPT_AGENT_MODEL,
+    path: process.env.PROMPT_AGENT_PATH || "/chat/completions",
+    timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS || 120000,
+    temperature: process.env.PROMPT_AGENT_TEMPERATURE || 0.3,
+    maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS || 4000
+  };
+}
+
+async function preflight(options) {
+  const startedAt = Date.now();
+  const response = await fetch(endpoint(options.baseUrl, options.path), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: options.model,
+      stream: false,
+      temperature: 0,
+      max_tokens: 32,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: "Return strict JSON only." },
+        { role: "user", content: "Return exactly {\"ok\":true}." }
+      ]
+    }),
+    signal: AbortSignal.timeout(Number(options.timeoutMs))
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = payload?.error?.message || payload?.data?.error?.message || `HTTP ${response.status}`;
+    const classification = classifyPromptProviderFailure(response.status, message);
+    const error = new Error(`${classification.code}: prompt provider preflight failed`);
+    error.code = classification.code;
+    throw error;
+  }
+  const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
+  if (!data?.choices?.[0]?.message?.content) throw new Error("INVALID_RESPONSE: prompt provider returned no content");
+  return {
+    ok: true,
+    mode: "preflight",
+    provider: "apimart",
+    requestedModel: options.model,
+    resolvedModel: data.model || options.model,
+    providerLatencyMs: Date.now() - startedAt,
+    usageAvailable: Boolean(data.usage)
+  };
+}
+
+async function plannerSmoke(options) {
+  const facts = { productName: "Generic Lip Gloss", brand: "FRAME TEST", packageText: ["FRAME TEST"], sourceAssetIds: ["live_test_asset"], skus: [] };
+  const result = await planSlotsWithConfig({
+    facts,
+    factRegistry: buildFactRegistry(facts),
+    slots: [{ id: "hero", title: "Hero image", description: "Plan a clean ecommerce hero composition" }],
+    visualStyle: "clean neutral commercial beauty"
+  }, options);
+  return {
+    ok: true,
+    mode: "planner",
+    provider: result.meta.provider,
+    requestedModel: result.meta.requestedModel,
+    resolvedModel: result.meta.resolvedModel,
+    providerLatencyMs: result.meta.providerLatencyMs,
+    usageAvailable: result.meta.usage.available,
+    itemCount: result.items.length,
+    validationStatus: "passed"
+  };
+}
+
+async function main() {
+  require("../config/env");
+  const readiness = assertPromptAgentReady();
+  if (readiness.provider !== "apimart") throw new Error("PROMPT_AGENT_PROVIDER must be apimart for live verification");
+  const mode = String(process.env.PROMPT_AGENT_LIVE_MODE || "preflight").trim().toLowerCase();
+  const report = mode === "planner" ? await plannerSmoke(config()) : await preflight(config());
+  console.log(JSON.stringify(report, null, 2));
+}
+
+main().catch((error) => {
+  console.error(JSON.stringify({ ok: false, code: error.code || "LIVE_PREFLIGHT_FAILED", message: String(error.message || "Live preflight failed").slice(0, 200) }, null, 2));
+  process.exit(1);
+});
