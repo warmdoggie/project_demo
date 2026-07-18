@@ -26,6 +26,11 @@ function normalizeBrief(value) {
     layoutRequirement: ["none", "reference", "exact"].includes(brief.layoutRequirement)
       ? brief.layoutRequirement
       : "none",
+    productAngle: normalizeString(brief.productAngle),
+    copyPlacement: normalizeString(brief.copyPlacement),
+    modelProfile: normalizeString(brief.modelProfile),
+    outputSize: normalizeString(brief.outputSize),
+    deliveryDeadline: normalizeString(brief.deliveryDeadline),
     promptText: normalizeString(brief.promptText),
     notes: normalizeString(brief.notes)
   };
