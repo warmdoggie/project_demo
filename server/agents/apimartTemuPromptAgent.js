@@ -1,6 +1,24 @@
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill } = require("../services/temuSlotSkills");
 const { CREATIVE_IR_ENUMS, validateCreativeIr } = require("./creativeIrValidator");
+const { ProxyAgent, fetch: undiciFetch } = require("undici");
+const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
+
+const proxyDispatchers = new Map();
+
+function getProxyDispatcher(proxyUrl, factory) {
+  const normalized = String(proxyUrl || "").trim();
+  if (!normalized) return undefined;
+  if (factory) return factory(normalized);
+  if (!proxyDispatchers.has(normalized)) proxyDispatchers.set(normalized, new ProxyAgent(normalized));
+  return proxyDispatchers.get(normalized);
+}
+
+function selectPromptFetch(config = {}, implementations = {}) {
+  const globalFetch = implementations.globalFetch || globalThis.fetch;
+  const proxyFetch = implementations.proxyFetch || undiciFetch;
+  return String(config.proxyUrl || "").trim() ? proxyFetch : globalFetch;
+}
 
 function endpoint(baseUrl, path = "/chat/completions") {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(path).replace(/^\//, "")}`;
@@ -77,11 +95,13 @@ function usageMeta(usage) {
 }
 
 async function planSlotsWithConfig(input, config = {}) {
-  const fetchImpl = config.fetchImpl || fetch;
+  const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   const factRegistry = input.factRegistry || buildFactRegistry(input.facts);
   const startedAt = Date.now();
   let response;
   try {
+    await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+    const dispatcher = getProxyDispatcher(config.proxyUrl, config.dispatcherFactory);
     response = await fetchImpl(endpoint(config.baseUrl, config.path), {
       method: "POST",
       headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
@@ -105,10 +125,12 @@ async function planSlotsWithConfig(input, config = {}) {
           { role: "user", content: JSON.stringify(plannerInput(input, factRegistry)) }
         ]
       }),
-      signal: AbortSignal.timeout(Number(config.timeoutMs || 120000))
+      signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+      dispatcher
     });
   } catch (error) {
-    throw providerError(`Prompt agent request failed: ${error.message}`, { failureCategory: "transport" });
+    const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+    throw providerError(`Prompt agent request failed: ${diagnostic.userMessage}`, { failureCategory: diagnostic.failureCategory });
   }
 
   const payload = await response.json().catch(() => null);
@@ -152,8 +174,9 @@ async function planSlots(input) {
     path: process.env.PROMPT_AGENT_PATH || "/chat/completions",
     timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS,
     temperature: process.env.PROMPT_AGENT_TEMPERATURE,
-    maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS
+    maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS,
+    proxyUrl: process.env.PROMPT_AGENT_PROXY_URL || process.env.APIMART_PROXY_URL
   });
 }
 
-module.exports = { classifyPromptProviderFailure, planSlots, planSlotsWithConfig };
+module.exports = { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPromptFetch };

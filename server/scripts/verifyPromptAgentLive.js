@@ -1,5 +1,6 @@
 const { assertPromptAgentReady } = require("../config/providerReadiness");
-const { classifyPromptProviderFailure, planSlotsWithConfig } = require("../agents/apimartTemuPromptAgent");
+const { ProxyAgent } = require("undici");
+const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
 function endpoint(baseUrl, requestPath) {
@@ -14,13 +15,14 @@ function config() {
     path: process.env.PROMPT_AGENT_PATH || "/chat/completions",
     timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS || 120000,
     temperature: process.env.PROMPT_AGENT_TEMPERATURE || 0.3,
-    maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS || 4000
+    maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS || 4000,
+    proxyUrl: process.env.PROMPT_AGENT_PROXY_URL || process.env.APIMART_PROXY_URL
   };
 }
 
 async function preflight(options) {
   const startedAt = Date.now();
-  const response = await fetch(endpoint(options.baseUrl, options.path), {
+  const response = await selectPromptFetch(options)(endpoint(options.baseUrl, options.path), {
     method: "POST",
     headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -34,7 +36,8 @@ async function preflight(options) {
         { role: "user", content: "Return exactly {\"ok\":true}." }
       ]
     }),
-    signal: AbortSignal.timeout(Number(options.timeoutMs))
+    signal: AbortSignal.timeout(Number(options.timeoutMs)),
+    dispatcher: options.proxyUrl ? new ProxyAgent(options.proxyUrl) : undefined
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {

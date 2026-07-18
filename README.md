@@ -382,6 +382,8 @@ FIDELITY_PROVIDER=mock
 
 Prompt Agent 与生图 Provider 完全分离：`PROMPT_AGENT_API_KEY` 只供 APIMart `qwen3.6-flash` 生成结构化 Creative IR，`APIMART_API_KEY` 只供 Gemini 生图。两者不会互相回退或复用。服务端再将 Creative IR、锁定事实和 17 个图位 Skill 确定性编译为最终提示词。
 
+如本机访问 APIMart 需要代理，可设置 `PROMPT_AGENT_PROXY_URL`；未单独设置时，Prompt Agent 会复用 `APIMART_PROXY_URL`。代理地址可以共享，但生文 Key 与生图 Key 仍保持独立。
+
 真实 Prompt Agent 联调必须手动执行，且可能产生一次生文费用。先运行最小连通性检查：
 
 ```powershell

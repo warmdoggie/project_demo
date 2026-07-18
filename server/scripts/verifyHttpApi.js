@@ -57,6 +57,8 @@ async function main() {
       STORAGE_DIR: storageDir,
       AUTH_REQUIRED: "true",
       AI_PROVIDER: "mock",
+      PROMPT_AGENT_PROVIDER: "mock",
+      FIDELITY_PROVIDER: "mock",
       SESSION_SECRET: "http-contract-session-secret",
       DEFAULT_ADMIN_EMAIL: email,
       DEFAULT_ADMIN_PASSWORD: password,

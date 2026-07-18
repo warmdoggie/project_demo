@@ -1,4 +1,4 @@
-const { classifyPromptProviderFailure, planSlotsWithConfig } = require("../agents/apimartTemuPromptAgent");
+const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
 function expect(condition, message) {
@@ -80,15 +80,24 @@ function response(payload, status = 200) {
 }
 
 async function main() {
+  const globalFetchMarker = () => "global";
+  const proxyFetchMarker = () => "proxy";
+  expect(selectPromptFetch({ proxyUrl: "http://127.0.0.1:7897" }, { globalFetch: globalFetchMarker, proxyFetch: proxyFetchMarker }) === proxyFetchMarker, "Proxy mode should use undici.fetch with its ProxyAgent");
+  expect(selectPromptFetch({}, { globalFetch: globalFetchMarker, proxyFetch: proxyFetchMarker }) === globalFetchMarker, "Direct mode should retain global fetch");
   expect(classifyPromptProviderFailure(401).code === "INVALID_API_KEY", "401 classification should be stable");
   expect(classifyPromptProviderFailure(402).code === "INSUFFICIENT_BALANCE", "402 classification should be stable");
   expect(classifyPromptProviderFailure(403, "model access denied").code === "MODEL_NOT_AUTHORIZED", "Model permission should be distinct");
   expect(classifyPromptProviderFailure(404, "model not found").code === "MODEL_NOT_FOUND", "Unknown model should be distinct");
   let captured;
+  let proxyPreflightUrl;
+  const fakeDispatcher = { name: "test-proxy-dispatcher" };
   const result = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1",
     apiKey: "secret-test-key",
     model: "qwen3.6-flash",
+    proxyUrl: "http://127.0.0.1:7897",
+    proxyPreflight: async (url) => { proxyPreflightUrl = url; },
+    dispatcherFactory: () => fakeDispatcher,
     fetchImpl: async (url, options) => {
       captured = { url, options, body: JSON.parse(options.body) };
       return response({
@@ -104,6 +113,8 @@ async function main() {
 
   expect(captured.url === "https://example.com/v1/chat/completions", "Agent should use configured chat endpoint");
   expect(captured.body.model === "qwen3.6-flash", "Agent should request configured model");
+  expect(proxyPreflightUrl === "http://127.0.0.1:7897", "Prompt agent should preflight the configured proxy");
+  expect(captured.options.dispatcher === fakeDispatcher, "Prompt agent fetch should use the configured proxy dispatcher");
   expect(captured.body.stream === false, "Agent should explicitly disable streaming");
   expect(captured.body.temperature === 0.3, "Agent should use configured default temperature");
   expect(captured.body.max_tokens === 4000, "Agent should use explicit output budget");
