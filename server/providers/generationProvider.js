@@ -3,6 +3,7 @@ const openaiProvider = require("./openaiProvider");
 const geminiProvider = require("./geminiProvider");
 const apimartProvider = require("./apimartProvider");
 const { createHttpError } = require("../utils/errors");
+const { assertPrecisionCapabilities } = require("./precisionProviderCapabilities");
 
 const providers = {
   mock: mockProvider,
@@ -11,8 +12,28 @@ const providers = {
   apimart: apimartProvider
 };
 
+function resolveProviderName(input = {}) {
+  return process.env.AI_PROVIDER || input.modelConfig?.provider || "mock";
+}
+
+function assertSupports(input = {}) {
+  const providerName = resolveProviderName(input);
+  if (input.operationMode === "exact_edit") {
+    const replacementCount = Array.isArray(input.assetRoles?.replacementReferenceIds)
+      ? input.assetRoles.replacementReferenceIds.length
+      : 0;
+    assertPrecisionCapabilities(providerName, {
+      exactEdit: true,
+      multipleReferences: replacementCount > 0,
+      roleAwareInputs: true,
+      editRegion: Boolean(input.editRegion)
+    });
+  }
+  return providerName;
+}
+
 async function generate(input) {
-  const providerName = process.env.AI_PROVIDER || input.modelConfig?.provider || "mock";
+  const providerName = assertSupports(input);
   const provider = providers[providerName];
 
   if (!provider) {
@@ -23,5 +44,7 @@ async function generate(input) {
 }
 
 module.exports = {
-  generate
+  assertSupports,
+  generate,
+  resolveProviderName
 };

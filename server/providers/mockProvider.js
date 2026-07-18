@@ -22,7 +22,11 @@ async function generate(input) {
       metadata: {
         provider: "mock",
         imageType: input.imageType,
-        promptPreview: input.prompt?.userPrompt?.slice(0, 120) || ""
+        promptPreview: input.prompt?.userPrompt?.slice(0, 120) || "",
+        operationMode: input.operationMode,
+        sourceAssetId: input.assetRoles?.sourceImageId,
+        replacementReferenceIds: input.assetRoles?.replacementReferenceIds || [],
+        editRegion: input.editRegion
       }
     }))
   };
