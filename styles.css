@@ -7514,3 +7514,75 @@ html[data-theme="day"] .user-card {
   .temu-manual-review { grid-template-columns: 1fr; }
   .temu-slot-card { min-height: 112px; }
 }
+
+/* Method 03 uses the same creator shell, controls, color and glass system as methods 01/02. */
+.precision-creator-shell { grid-template-columns:minmax(238px,.78fr) minmax(540px,2fr) minmax(260px,.88fr); height:calc(100vh - 40px); min-height:680px; }
+.precision-creator-shell > * { min-height:0; }
+.precision-process-strip span small { max-width:132px; }
+.precision-more-assets { border:1px solid var(--line); border-radius:16px; padding:11px; background:rgba(255,255,255,.25); }
+.precision-more-assets summary { color:var(--muted); cursor:pointer; font-size:12px; font-weight:800; }
+.precision-more-assets[open] summary { margin-bottom:10px; }
+.precision-more-assets .mini-upload + .mini-upload { margin-top:8px; }
+.precision-workspace { grid-template-rows:auto auto minmax(390px,1fr) auto; min-height:690px; }
+.precision-item-strip { display:flex; gap:8px; padding:10px 14px 0; overflow-x:auto; }
+.precision-item-strip button,.precision-version-rail button { border:1px solid var(--line); border-radius:12px; background:rgba(255,255,255,.35); color:var(--ink); cursor:pointer; }
+.precision-item-strip button { align-items:center; display:grid; grid-template-columns:auto auto; gap:1px 9px; min-width:145px; padding:9px 12px; text-align:left; }
+.precision-item-strip button b { grid-row:1 / 3; color:var(--violet); font-size:16px; }
+.precision-item-strip button span { font-size:12px; font-weight:800; }
+.precision-item-strip button small { color:var(--muted); font-size:10px; }
+.precision-item-strip button.active { border-color:rgba(123,106,255,.45); background:rgba(123,106,255,.09); }
+.precision-compare-stage { align-items:center; display:grid; flex:1; gap:10px; grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr); min-height:390px; padding:14px; }
+.precision-frame { aspect-ratio:1 / 1; border:1px solid var(--line); border-radius:18px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.25); overflow:hidden; position:relative; }
+.precision-frame.source-frame { background:linear-gradient(145deg,rgba(255,255,255,.6),rgba(230,235,247,.42)); }
+.precision-frame.current-frame { background:radial-gradient(circle at 48% 45%,rgba(162,184,255,.18),transparent 35%),rgba(255,255,255,.3); }
+.precision-frame .frame-label { left:12px; position:absolute; right:12px; top:12px; z-index:3; }
+.precision-frame > img { height:100%; object-fit:contain; width:100%; }
+.precision-image-empty { align-items:center; color:var(--muted); display:flex; flex-direction:column; height:100%; justify-content:center; padding:28px; text-align:center; }
+.precision-image-empty > span { color:var(--violet); font-size:30px; margin-bottom:10px; }
+.precision-image-empty strong { color:var(--ink); font-size:13px; }
+.precision-image-empty small { font-size:11px; line-height:1.5; margin-top:5px; }
+.precision-link { color:var(--muted); text-align:center; }
+.precision-link span { color:var(--violet); display:block; font-size:25px; }
+.precision-link small { display:block; font-size:9px; line-height:1.35; margin-top:4px; }
+.precision-region-overlay { border:1px dashed rgba(123,106,255,.8); border-radius:9px; box-shadow:0 0 0 999px rgba(21,27,43,.08); pointer-events:none; position:absolute; transition:all .25s ease; z-index:2; }
+.precision-region-overlay span { background:var(--violet); border-radius:999px; color:white; font-size:8px; left:6px; padding:3px 6px; position:absolute; top:6px; }
+.precision-version-rail { align-items:center; border-top:1px solid var(--line); display:flex; gap:12px; justify-content:space-between; padding:12px 14px; }
+.precision-version-rail > div:first-child { display:flex; flex-direction:column; }
+.precision-version-rail strong { font-size:12px; }
+.precision-version-rail small { color:var(--muted); font-size:9px; }
+.precision-version-rail > div:last-child { display:flex; gap:7px; overflow-x:auto; }
+.precision-version-rail button { min-width:66px; padding:7px 10px; }
+.precision-version-rail button b,.precision-version-rail button span { display:block; }
+.precision-version-rail button b { color:var(--violet); font-size:11px; }
+.precision-version-rail button span { color:var(--muted); font-size:9px; margin-top:2px; }
+.precision-version-rail button.active { border-color:rgba(123,106,255,.48); background:rgba(123,106,255,.1); }
+.precision-assistant .assistant-thread { display:flex; flex-direction:column; gap:10px; overflow-y:auto; }
+.precision-assistant { grid-column:auto; }
+.precision-assistant .suite-field textarea { min-height:60px; }
+.precision-run-button { width:100%; }
+.precision-checklist { display:grid; gap:6px; grid-template-columns:1fr 1fr; }
+.precision-checklist span { align-items:center; color:var(--muted); display:flex; font-size:10px; gap:6px; }
+.precision-checklist i { border:1px solid var(--line); border-radius:50%; height:8px; width:8px; }
+.precision-checklist.passed i { background:var(--mint); border-color:var(--mint); box-shadow:0 0 0 3px rgba(72,203,154,.12); }
+.precision-manual-box { border-top:1px solid var(--line); display:grid; gap:8px; padding-top:12px; }
+.precision-manual-box > div { display:flex; flex-direction:column; }
+.precision-manual-box > div strong { font-size:12px; }
+.precision-manual-box > div small { color:var(--muted); font-size:9px; }
+.precision-manual-box .mini-upload { min-height:58px; }
+body[data-view="precision"] #precisionView { min-height:calc(100vh - 76px); }
+body[data-view="precision"] #precisionView .suite-page-head { margin-bottom:10px; }
+
+@media (max-width:1280px) {
+  .precision-creator-shell { grid-template-columns:210px minmax(360px,1fr) 220px; }
+  .precision-creator-shell > .precision-assistant { grid-column:auto; }
+  .precision-compare-stage { grid-template-columns:minmax(0,1fr) 38px minmax(0,1fr); }
+}
+@media (max-width:980px) {
+  .precision-creator-shell { grid-template-columns:1fr; height:auto; }
+  .precision-compare-stage { min-height:auto; }
+}
+@media (max-width:640px) {
+  .precision-compare-stage { grid-template-columns:1fr; }
+  .precision-link { transform:rotate(90deg); }
+  .precision-version-rail { align-items:flex-start; flex-direction:column; }
+}

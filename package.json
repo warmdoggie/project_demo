@@ -12,6 +12,7 @@
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
+    "verify:precision-provider": "node server/scripts/verifyPrecisionProvider.js",
     "verify:postgres": "node server/scripts/verifyPostgresStorage.js",
     "verify:generation-state": "node server/scripts/verifyGenerationState.js",
     "verify:async-generation": "node server/scripts/verifyAsyncGeneration.js",
@@ -19,6 +20,9 @@
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:product-facts": "node server/scripts/verifyProductFacts.js",
+    "verify:precision-domain": "node server/scripts/verifyPrecisionDomain.js",
+    "verify:precision-http": "node server/scripts/verifyPrecisionHttp.js",
+    "verify:precision-ui": "node server/scripts/verifyPrecisionUi.js",
     "verify:prompt-optimization": "node server/scripts/verifyPromptOptimization.js",
     "verify:prompt-optimization-ui": "node server/scripts/verifyPromptOptimizationUi.js",
     "verify:prompt-agent-provider": "node server/scripts/verifyPromptAgentProvider.js",
@@ -28,7 +32,7 @@
     "verify:multi-upload": "node server/scripts/verifyMultiImageUpload.js",
     "verify:http": "node server/scripts/verifyHttpApi.js",
     "smoke:provider-live": "node server/scripts/smokeProviderLive.js",
-    "verify": "npm run encoding:check && npm run verify:config && npm run verify:providers && npm run verify:product-facts && npm run verify:prompt-agent-provider && npm run verify:fidelity-provider && npm run verify:prompt-optimization && npm run verify:prompt-optimization-ui && npm run verify:generation-state && npm run verify:async-generation && npm run verify:revision-batches && npm run verify:reference-library && npm run verify:vercel && npm run verify:ui-v2 && npm run verify:generation-ui && npm run verify:multi-upload && npm run verify:http && npm run verify:phase3 && npm run verify:phase4"
+    "verify": "npm run encoding:check && npm run verify:config && npm run verify:providers && npm run verify:precision-provider && npm run verify:product-facts && npm run verify:precision-domain && npm run verify:prompt-agent-provider && npm run verify:fidelity-provider && npm run verify:prompt-optimization && npm run verify:prompt-optimization-ui && npm run verify:generation-state && npm run verify:async-generation && npm run verify:revision-batches && npm run verify:reference-library && npm run verify:vercel && npm run verify:ui-v2 && npm run verify:generation-ui && npm run verify:multi-upload && npm run verify:precision-ui && npm run verify:precision-http && npm run verify:http && npm run verify:phase3 && npm run verify:phase4"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

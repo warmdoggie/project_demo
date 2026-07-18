@@ -1,0 +1,123 @@
+const assert = require("assert/strict");
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+async function main() {
+  process.env.STORAGE_DRIVER = "sqlite";
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-provider-"));
+  const {
+    assertPrecisionCapabilities,
+    getPrecisionCapabilities
+  } = require("../providers/precisionProviderCapabilities");
+  const generationProvider = require("../providers/generationProvider");
+
+  assert.equal(getPrecisionCapabilities("mock").exactEdit, true);
+  assert.equal(getPrecisionCapabilities("mock").multipleReferences, true);
+  assert.throws(
+    () => assertPrecisionCapabilities("gemini", {
+      exactEdit: true,
+      multipleReferences: true,
+      roleAwareInputs: true,
+      editRegion: true
+    }),
+    (error) => error.status === 409
+      && error.code === "PROVIDER_CAPABILITY_UNSUPPORTED"
+      && error.details.missingCapabilities.includes("exactEdit")
+  );
+
+  delete process.env.APIMART_EXACT_EDIT_ENABLED;
+  assert.equal(getPrecisionCapabilities("apimart").exactEdit, false);
+  process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+  assert.equal(getPrecisionCapabilities("apimart").exactEdit, true);
+
+  await assert.rejects(
+    generationProvider.generate({
+      operationMode: "exact_edit",
+      modelConfig: { provider: "gemini" },
+      assetRoles: { sourceImageId: "asset-source", replacementReferenceIds: ["asset-apple"] },
+      editRegion: { x: 0.5, y: 0.4, width: 0.2, height: 0.3 }
+    }),
+    (error) => error.code === "PROVIDER_CAPABILITY_UNSUPPORTED"
+  );
+
+  const mock = await generationProvider.generate({
+    operationMode: "exact_edit",
+    modelConfig: { provider: "mock", size: "1:1" },
+    requestedCount: 1,
+    slotIndex: 1,
+    prompt: { userPrompt: "只替换苹果" },
+    assetRoles: { sourceImageId: "asset-source", replacementReferenceIds: ["asset-apple"] },
+    editRegion: { x: 0.5, y: 0.4, width: 0.2, height: 0.3 }
+  });
+  assert.equal(mock.outputs[0].metadata.operationMode, "exact_edit");
+  assert.equal(mock.outputs[0].metadata.sourceAssetId, "asset-source");
+  assert.deepEqual(mock.outputs[0].metadata.replacementReferenceIds, ["asset-apple"]);
+  assert.deepEqual(mock.outputs[0].metadata.precisionFidelityChecks.map((check) => check.key), [
+    "source_preservation", "product_facts", "replacement_match", "local_blend"
+  ]);
+
+  delete process.env.APIMART_EXACT_EDIT_ENABLED;
+  const taskService = require("../services/taskService");
+  const assetService = require("../services/assetService");
+  const precisionWorkflowService = require("../services/precisionWorkflowService");
+  const task = await taskService.createTask({
+    title: "苹果精确替换",
+    workflowType: "precision",
+    imageTypes: ["main"],
+    brief: { layoutRequirement: "exact", outputSize: "1500x1500" }
+  });
+  const item = await precisionWorkflowService.createPrecisionItem(task.id, {
+    title: "模特主图",
+    imageType: "main",
+    outputSize: "1500x1500",
+    productionGoal: "只替换模特手中的苹果",
+    operationType: "object_replacement"
+  }, "designer-1");
+  const source = await assetService.createAsset(task.id, {
+    type: "source_image",
+    fileName: "model-apple.png",
+    url: "/uploads/model-apple.png",
+    metadata: { precisionItemId: item.id }
+  });
+  const apple = await assetService.createAsset(task.id, {
+    type: "replacement_reference",
+    fileName: "target-apple.png",
+    url: "/uploads/target-apple.png",
+    metadata: { precisionItemId: item.id }
+  });
+
+  await assert.rejects(
+    precisionWorkflowService.createExactEditOperation(item.id, {
+      sourceImageId: source.id,
+      instruction: "只修改苹果",
+      editRegion: { x: 1.1, y: 0.3, width: 0.2, height: 0.2 },
+      lockedElements: ["模特"],
+      allowedChanges: ["苹果"],
+      modelConfig: { provider: "mock" }
+    }, "designer-1"),
+    (error) => error.code === "VALIDATION_ERROR"
+  );
+
+  const exact = await precisionWorkflowService.createExactEditOperation(item.id, {
+    sourceImageId: source.id,
+    replacementReferenceIds: [apple.id],
+    instruction: "只把模特右手中的苹果替换为参考苹果",
+    editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
+    lockedElements: ["模特身份", "脸部", "手势", "服装", "背景", "构图"],
+    allowedChanges: ["右手中的苹果", "苹果边缘", "苹果环境光影"],
+    modelConfig: { provider: "mock", size: "1:1" }
+  }, "designer-1");
+  assert.deepEqual(exact.job.inputAssetIds, [source.id, apple.id]);
+  assert.equal(exact.job.operationMode, "exact_edit");
+  assert.equal(exact.job.assetRoles.sourceImageId, source.id);
+  assert.equal(exact.job.precisionOperationId, exact.operation.id);
+  assert.deepEqual(exact.job.lockedElements, ["模特身份", "脸部", "手势", "服装", "背景", "构图"]);
+
+  console.log(JSON.stringify({ ok: true, cases: 20, storageDir: process.env.STORAGE_DIR }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

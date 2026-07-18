@@ -37,6 +37,9 @@
         <button class="nav-item" data-view="single">
           <span>◇</span>AI 单张制作
         </button>
+        <button class="nav-item" data-view="precision">
+          <span>⌖</span>精确需求制作
+        </button>
         <button class="nav-item" data-view="history">
           <span>◷</span>保存历史
         </button>
@@ -106,12 +109,12 @@
 
           <button type="button" class="method-card" data-method="precision">
             <span class="method-number">03</span>
-            <span class="method-status muted">待开发</span>
+            <span class="method-status">可用</span>
             <span class="method-icon">⌖</span>
             <strong>精确需求 + AI 辅助</strong>
-            <p>人工主导精确排版与产品呈现，AI 仅辅助生成背景、模特和局部效果。</p>
+            <p>按明确要求精修已有版本，支持指定替换、精确排版、人工交付和版本审核。</p>
             <span class="method-meta"><b>质量优先</b></span>
-            <span class="method-action">即将开发</span>
+            <span class="method-action">进入精修画布 <i>→</i></span>
           </button>
         </section>
 
@@ -696,12 +699,109 @@
         </div>
       </section>
 
+      <section class="view canvas-view" id="precisionView">
+        <div class="suite-page-head">
+          <button type="button" class="back-link" data-back="request">← 返回制作方式</button>
+          <div>
+            <span class="tag">方式 03</span>
+            <strong>精确需求制作 + AI 辅助</strong>
+            <small>严格执行需求 · 指定素材替换 · 人工审美把关</small>
+          </div>
+        </div>
+
+        <div class="single-process-strip precision-process-strip">
+          <span><b>01</b>锁定完整需求<small>排版、风格与细节</small></span><i>→</i>
+          <span><b>02</b>准备准确素材<small>原稿与指定参照</small></span><i>→</i>
+          <span class="active"><b>03</b>局部精修制作<small>当前工作台</small></span><i>→</i>
+          <span><b>04</b>人工审核交付<small>版本与数据反馈</small></span>
+        </div>
+
+        <div class="creator-shell precision-creator-shell">
+          <aside class="brief-inspector">
+            <div class="inspector-title">
+              <span>03</span>
+              <div><strong>精确制作单</strong><small>PRECISION BRIEF</small></div>
+            </div>
+            <div class="inspector-scroll">
+              <label class="suite-field"><span>制作项名称</span><input id="precisionTitle" value="主图精修 · 指定产品替换"></label>
+              <div class="suite-field-row">
+                <label class="suite-field"><span>图片类型</span><select id="precisionImageType"><option value="main">主图</option><option value="selling_point">卖点图</option><option value="scene">场景图</option><option value="model">模特图</option><option value="detail">详情页图</option></select></label>
+                <label class="suite-field"><span>交付尺寸</span><input id="precisionOutputSize" value="1500 × 1500"></label>
+              </div>
+              <label class="suite-field"><span>完整排版要求</span><textarea id="precisionLayout">严格保持现有构图、模特位置和文案区不变。</textarea></label>
+              <label class="suite-field"><span>风格与人群</span><textarea id="precisionStyle">高级商业摄影；欧美 25–35 岁女性，真实自然。</textarea></label>
+              <label class="suite-field"><span>模特年龄段 / 细节</span><input id="precisionModelProfile" value="25–35 岁；手部姿势、肤色与光影保持不变"></label>
+              <label class="suite-field"><span>文案位置</span><input id="precisionCopyPlacement" value="左上区域，位置和字号不变"></label>
+              <label class="suite-field"><span>产品角度要求</span><input id="precisionProductAngle" value="沿用原稿角度；替换物朝向必须一致"></label>
+
+              <label class="mini-upload precision-upload">
+                <input type="file" id="precisionSourceFile" accept="image/*" data-precision-role="source_image">
+                <span>＋</span><div class="upload-copy"><strong>上传待精修原稿</strong><small id="precisionSourceLabel">已有版本或外部成稿，作为 V1</small></div>
+              </label>
+              <label class="mini-upload precision-upload">
+                <input type="file" id="precisionReplacementFile" accept="image/*" multiple data-precision-role="replacement_reference">
+                <span>＋</span><div class="upload-copy"><strong>上传指定替换参照</strong><small id="precisionReplacementLabel">例如必须一模一样的苹果图</small></div>
+              </label>
+              <details class="precision-more-assets"><summary>更多精确素材</summary>
+                <label class="mini-upload"><input type="file" id="precisionAngleFile" accept="image/*" multiple data-precision-role="product_angle"><span>＋</span><div class="upload-copy"><strong>产品角度图</strong><small>按要求拍摄的真实角度</small></div></label>
+                <label class="mini-upload"><input type="file" id="precisionLayoutFile" accept="image/*" multiple data-precision-role="layout_reference"><span>＋</span><div class="upload-copy"><strong>排版参考图</strong><small>版式、卡位和文案区域</small></div></label>
+              </details>
+            </div>
+          </aside>
+
+          <section class="canvas-workspace precision-workspace">
+            <div class="canvas-toolbar">
+              <div><span class="canvas-dot"></span><strong>精修对照画布</strong><small id="precisionCanvasStatus">等待上传原稿</small></div>
+              <div class="canvas-tools"><button type="button">−</button><span>68%</span><button type="button">＋</button><i></i><button type="button">⌗</button></div>
+            </div>
+            <div class="precision-item-strip" id="precisionItemStrip"><button type="button" class="active"><b>01</b><span>主图精修</span><small>准备中</small></button><button type="button" id="precisionAddItem"><b>＋</b><span>新增制作项</span></button></div>
+            <div class="precision-compare-stage">
+              <section class="precision-frame source-frame">
+                <div class="frame-label"><span>SOURCE · V1</span><b>原始版本</b></div>
+                <div class="precision-image-empty" id="precisionSourceEmpty"><span>↥</span><strong>上传待精修版本</strong><small>它将作为所有修改的保留基准</small></div>
+                <img id="precisionSourcePreview" alt="待精修原稿预览" hidden>
+              </section>
+              <div class="precision-link" aria-hidden="true"><span>→</span><small>只改允许区域</small></div>
+              <section class="precision-frame current-frame">
+                <div class="frame-label"><span id="precisionCurrentVersion">CURRENT</span><b>当前结果</b></div>
+                <div class="precision-image-empty" id="precisionCurrentEmpty"><span>⌖</span><strong>等待精修结果</strong><small>原稿之外的元素默认全部锁定</small></div>
+                <img id="precisionCurrentPreview" alt="当前精修版本预览" hidden>
+                <div class="precision-region-overlay" id="precisionRegionOverlay"><span>允许修改区域</span></div>
+              </section>
+            </div>
+            <div class="precision-version-rail">
+              <div><strong>版本记录</strong><small>原稿、AI 精修和人工交付统一追踪</small></div>
+              <div id="precisionVersionList"><button type="button" class="active"><b>V1</b><span>待上传</span></button></div>
+            </div>
+          </section>
+
+          <aside class="ai-assistant precision-assistant">
+            <div class="assistant-head"><span>AI</span><div><strong>精修执行台</strong><small>严格约束 · 人工确认</small></div></div>
+            <div class="assistant-thread">
+              <label class="suite-field"><span>本次操作</span><select id="precisionOperationType"><option value="object_replacement">指定物体替换</option><option value="product_retouch">产品精修</option><option value="background_change">背景修改</option><option value="model_change">模特修改</option><option value="local_effect">局部效果</option><option value="layout_refinement">精确排版</option></select></label>
+              <label class="suite-field"><span>修改区域</span><select id="precisionRegion"><option value="center">画面中心</option><option value="left">左侧区域</option><option value="right">右侧区域</option><option value="top">上方区域</option><option value="bottom">下方区域</option><option value="full">全图（谨慎）</option></select></label>
+              <label class="suite-field"><span>必须保持不变</span><textarea id="precisionLockedElements">模特、手部姿势、背景、构图、文案、光影、肤色</textarea></label>
+              <label class="suite-field"><span>只允许修改</span><textarea id="precisionAllowedChanges">模特手中的原有物体</textarea></label>
+              <label class="suite-field"><span>精确修改指令</span><textarea id="precisionInstruction">仅替换模特手中的物体，必须与上传的指定参照在形状、颜色、纹理和细节上一致；其余内容完全不变。</textarea></label>
+              <button type="button" class="primary-button precision-run-button" id="precisionRunEdit">执行严格精修 <b>⌖</b></button>
+              <div class="precision-checklist" id="precisionChecklist"><span><i></i>原稿保留</span><span><i></i>产品事实</span><span><i></i>参照匹配</span><span><i></i>局部融合</span></div>
+              <div class="precision-manual-box">
+                <div><strong>人工精修交付</strong><small>可直接上传 PSD 导出的最终版本</small></div>
+                <label class="mini-upload"><input type="file" id="precisionManualFile" accept="image/*" data-precision-role="manual_delivery"><span>＋</span><div class="upload-copy"><strong>上传人工完成稿</strong><small id="precisionManualLabel">登记为新的交付版本</small></div></label>
+                <button type="button" class="confirm-button" id="precisionRegisterManual" disabled>登记人工版本</button>
+              </div>
+              <div class="suite-feedback" id="precisionFeedback" aria-live="polite"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
       <section class="view history-view" id="historyView">
         <div class="history-hero">
           <div>
             <span class="micro-label">GENERATION ARCHIVE</span>
             <h2>每一次生成，<br><em>都可以回来查看。</em></h2>
-            <p>套图、单张和修改版本会保存在当前浏览器中，便于美工追踪 Prompt 与版本。</p>
+            <p>套图、单张、精修和修改版本会统一保存，便于美工追踪 Prompt 与交付版本。</p>
           </div>
           <div class="history-counter">
             <strong id="historyTotal">0</strong>
@@ -941,5 +1041,6 @@
   <script src="generationLifecycle.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
+  <script src="precisionWorkspace.js"></script>
 </body>
 </html>

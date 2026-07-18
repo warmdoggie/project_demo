@@ -1,5 +1,6 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const generationService = require("./generationService");
+const generationProvider = require("../providers/generationProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
@@ -19,19 +20,62 @@ async function createRevisionBatch(input = {}) {
   const now = new Date().toISOString();
   const batchId = createId("revision_batch");
   const targetScopes = uniqueStrings(input.targetScopes);
+  const task = db.tasks.find((candidate) => candidate.id === versions[0].taskId);
+  const isPrecision = task?.workflowType === "precision";
+  const selectedReferenceAssets = uniqueStrings(input.referenceAssetIds)
+    .map((id) => db.assets.find((asset) => asset.id === id && asset.taskId === versions[0].taskId))
+    .filter(Boolean);
   const taskReferenceAssetIds = db.assets
     .filter((asset) => asset.taskId === versions[0].taskId && asset.type !== "generated_output")
     .map((asset) => asset.id);
   const jobs = [];
   const requests = [];
   const items = [];
+  const precisionOperations = [];
   for (const original of versions) {
+    const precisionOperationId = isPrecision ? createId("precision_operation") : undefined;
+    const assetRoles = isPrecision ? {
+      sourceImageId: original.assetId,
+      replacementReferenceIds: selectedReferenceAssets.filter((asset) => asset.type === "replacement_reference").map((asset) => asset.id),
+      referenceIds: selectedReferenceAssets.filter((asset) => asset.type !== "replacement_reference").map((asset) => asset.id)
+    } : undefined;
+    const inputAssetIds = isPrecision
+      ? [original.assetId, ...selectedReferenceAssets.map((asset) => asset.id)]
+      : taskReferenceAssetIds.length ? taskReferenceAssetIds : [original.assetId].filter(Boolean);
+    if (isPrecision) {
+      generationProvider.assertSupports({
+        operationMode: "exact_edit",
+        modelConfig: input.modelConfig || { provider: "mock" },
+        assetRoles,
+        editRegion: input.editRegion
+      });
+      precisionOperations.push({
+        id: precisionOperationId,
+        precisionItemId: original.precisionItemId,
+        taskId: original.taskId,
+        type: "exact_edit",
+        status: "queued",
+        sourceImageId: original.assetId,
+        replacementReferenceIds: assetRoles.replacementReferenceIds,
+        referenceIds: assetRoles.referenceIds,
+        instruction,
+        editRegion: input.editRegion,
+        lockedElements: uniqueStrings(input.lockedElements),
+        allowedChanges: uniqueStrings(input.allowedChanges),
+        createdBy: clean(input.createdBy) || "local-user",
+        createdAt: now
+      });
+    }
     const created = await generationService.createGenerationJob(original.taskId, {
       parentVersionId: original.id,
       canvasSlotId: original.slotId,
-      inputAssetIds: taskReferenceAssetIds.length
-        ? taskReferenceAssetIds
-        : [original.assetId].filter(Boolean),
+      inputAssetIds,
+      operationMode: isPrecision ? "exact_edit" : "generate",
+      precisionOperationId,
+      assetRoles,
+      editRegion: isPrecision ? input.editRegion : undefined,
+      lockedElements: isPrecision ? uniqueStrings(input.lockedElements) : undefined,
+      allowedChanges: isPrecision ? uniqueStrings(input.allowedChanges) : undefined,
       imageType: original.imageType || "main",
       requestedCount: 1,
       prompt: { userPrompt: instruction, assistScopes: targetScopes },
@@ -56,7 +100,8 @@ async function createRevisionBatch(input = {}) {
   await updateDatabase((current) => ({
     ...current,
     revisionBatches: [batch, ...current.revisionBatches],
-    revisionRequests: [...requests, ...current.revisionRequests]
+    revisionRequests: [...requests, ...current.revisionRequests],
+    precisionOperations: [...precisionOperations, ...current.precisionOperations]
   }));
   return { batch, items, jobs };
 }

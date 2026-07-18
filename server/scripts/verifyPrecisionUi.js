@@ -1,0 +1,34 @@
+const fs = require("fs");
+const path = require("path");
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const root = path.join(__dirname, "..", "..");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const workspace = fs.readFileSync(path.join(root, "precisionWorkspace.js"), "utf8");
+const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+
+expect(html.includes('id="precisionView"'), "Precision production workspace exists");
+expect(html.includes('class="creator-shell precision-creator-shell"'), "Precision workspace reuses the creator shell");
+expect(html.includes('data-method="precision"'), "Method 03 remains available from the method picker");
+expect(html.includes('data-view="precision"'), "Sidebar exposes method 03 directly");
+expect(html.includes('data-precision-role="source_image"'), "Source image upload is role-aware");
+expect(html.includes('data-precision-role="replacement_reference"'), "Replacement reference upload is role-aware");
+expect(html.includes('id="precisionLockedElements"') && html.includes('id="precisionAllowedChanges"'), "Exact edit constraints are visible");
+expect(html.includes('id="precisionManualFile"'), "Manual delivery is supported");
+expect(html.includes('<script src="precisionWorkspace.js"></script>'), "Precision workspace script is loaded");
+expect(app.includes("precisionView"), "Root navigation registers method 03");
+expect(app.includes('name === "precision"'), "Method 03 receives canvas mode");
+expect(app.includes("PrecisionWorkspace.open"), "Opening method 03 initializes its workspace");
+expect(workspace.includes("window.PrecisionWorkspace"), "Precision workspace exposes a narrow public API");
+expect(workspace.includes("refresh: refreshWorkspace") && workspace.includes("reset,"), "Precision workspace supports refresh and reset");
+expect(workspace.includes("createExactEdit"), "Precision workspace submits exact edit operations");
+expect(workspace.includes("registerManualVersion"), "Precision workspace registers manual delivery versions");
+expect(styles.includes(".precision-creator-shell"), "Precision workspace has scoped layout styling");
+expect(styles.includes(".precision-compare-stage"), "Source and current versions have comparison styling");
+expect(!styles.includes("--precision-accent"), "Method 03 does not introduce a separate visual theme");
+
+console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));

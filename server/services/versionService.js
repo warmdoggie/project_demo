@@ -36,12 +36,18 @@ function reviewStatusFromDecision(decision) {
 }
 
 function assertFidelityPassed(version) {
-  if (version.promptOptimizationItemId && version.verificationStatus !== "passed") {
+  if ((version.promptOptimizationItemId || version.precisionItemId || version.precisionOperationId)
+    && version.verificationStatus !== "passed") {
     throw createHttpError(409, "FIDELITY_NOT_PASSED", "Product fidelity verification must pass before adoption", {
       versionId: version.id,
       verificationStatus: version.verificationStatus || "pending"
     });
   }
+}
+
+function assertReviewableFidelity(version) {
+  if (version.sourceType === "manual" && version.verificationStatus === "manual_review_required") return;
+  assertFidelityPassed(version);
 }
 
 async function getVersionContext(versionId) {
@@ -223,10 +229,13 @@ async function createReview(versionId, input = {}) {
   if (!REVIEW_DECISIONS.has(decision)) {
     throw createHttpError(400, "VALIDATION_ERROR", "decision is not supported");
   }
-  if (decision === "approve") assertFidelityPassed(version);
+  if (decision === "approve") assertReviewableFidelity(version);
 
   const now = new Date().toISOString();
   const nextStatus = reviewStatusFromDecision(decision);
+  const precisionStatus = decision === "approve"
+    ? "adopted"
+    : decision === "reject" ? "rejected" : "revision_needed";
   const review = {
     id: createId("review"),
     taskId: task.id,
@@ -257,6 +266,11 @@ async function createReview(versionId, input = {}) {
           isSelected: decision === "approve" ? true : item.isSelected,
           isSaved: decision === "approve" ? true : item.isSaved
           }
+        : item
+    )),
+    precisionItems: db.precisionItems.map((item) => (
+      item.id === version.precisionItemId
+        ? { ...item, status: precisionStatus, adoptedVersionId: decision === "approve" ? version.id : item.adoptedVersionId, updatedAt: now }
         : item
     )),
     reviewRecords: [review, ...db.reviewRecords]

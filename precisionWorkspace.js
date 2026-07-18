@@ -1,0 +1,320 @@
+(function precisionWorkspaceModule() {
+  const state = {
+    opened: false,
+    loading: false,
+    taskId: null,
+    itemId: null,
+    workspace: null,
+    sourceAsset: null,
+    sourceVersion: null,
+    currentAsset: null,
+    currentVersion: null,
+    replacementAssets: [],
+    referenceAssets: [],
+    manualAsset: null
+  };
+
+  const regionPresets = {
+    center: { x: 0.3, y: 0.25, width: 0.4, height: 0.5 },
+    left: { x: 0.02, y: 0.05, width: 0.46, height: 0.9 },
+    right: { x: 0.52, y: 0.05, width: 0.46, height: 0.9 },
+    top: { x: 0.05, y: 0.02, width: 0.9, height: 0.46 },
+    bottom: { x: 0.05, y: 0.52, width: 0.9, height: 0.46 },
+    full: { x: 0.01, y: 0.01, width: 0.98, height: 0.98 }
+  };
+
+  const byId = (id) => document.getElementById(id);
+  const list = (value) => String(value || "").split(/[，,、\n]/).map((item) => item.trim()).filter(Boolean);
+  const assetUrl = (asset) => asset?.url?.startsWith("http") ? asset.url : `${window.location.origin}${asset?.url || ""}`;
+
+  function feedback(message, type = "") {
+    const element = byId("precisionFeedback");
+    element.textContent = message;
+    element.className = `suite-feedback ${type}`.trim();
+  }
+
+  function setBusy(button, busy, copy) {
+    button.disabled = busy;
+    if (!button.dataset.originalCopy) button.dataset.originalCopy = button.innerHTML;
+    button.innerHTML = busy ? copy : button.dataset.originalCopy;
+  }
+
+  function brief() {
+    return {
+      title: byId("precisionTitle").value.trim(),
+      imageType: byId("precisionImageType").value,
+      outputSize: byId("precisionOutputSize").value.trim(),
+      productionGoal: [
+        byId("precisionLayout").value,
+        byId("precisionStyle").value,
+        byId("precisionModelProfile").value,
+        byId("precisionCopyPlacement").value,
+        byId("precisionProductAngle").value
+      ].filter(Boolean).join("；")
+    };
+  }
+
+  async function ensureWorkspace() {
+    if (state.itemId || state.loading) return;
+    state.loading = true;
+    feedback("正在建立精确制作单……");
+    try {
+      const input = brief();
+      const taskData = await apiRequest("/api/tasks", {
+        method: "POST",
+        body: {
+          title: input.title || "精确需求制作",
+          productName: input.title || "待确认产品",
+          platform: "Amazon",
+          workflowType: "precision",
+          imageTypes: [input.imageType],
+          brief: {
+            layoutRequirement: byId("precisionLayout").value,
+            visualStyle: byId("precisionStyle").value,
+            modelProfile: byId("precisionModelProfile").value,
+            copyPlacement: byId("precisionCopyPlacement").value,
+            productAngle: byId("precisionProductAngle").value,
+            outputSize: input.outputSize
+          },
+          constraints: ["source_preservation", "reference_match", "manual_review"]
+        }
+      });
+      state.taskId = taskData.task.id;
+      const itemData = await apiRequest(`/api/tasks/${state.taskId}/precision-items`, {
+        method: "POST",
+        body: { ...input, operationType: byId("precisionOperationType").value }
+      });
+      state.itemId = itemData.item.id;
+      byId("precisionItemStrip").querySelector("small").textContent = "等待素材";
+      feedback("制作单已建立，请上传待精修原稿。", "success");
+    } catch (error) {
+      feedback(`无法建立制作单：${error.message}`, "error");
+      throw error;
+    } finally {
+      state.loading = false;
+    }
+  }
+
+  async function uploadRoleFiles(input) {
+    await ensureWorkspace();
+    const files = [...input.files];
+    if (!files.length) return [];
+    const formData = new FormData();
+    files.forEach((file) => formData.append("files", file));
+    formData.append("type", input.dataset.precisionRole);
+    formData.append("metadata", JSON.stringify({ precisionItemId: state.itemId }));
+    const data = await apiRequest(`/api/tasks/${state.taskId}/assets/upload`, { method: "POST", body: formData });
+    return data.assets || [];
+  }
+
+  function showPreview(imageId, emptyId, source) {
+    const image = byId(imageId);
+    image.src = typeof source === "string" ? source : assetUrl(source);
+    image.hidden = false;
+    byId(emptyId).hidden = true;
+  }
+
+  function renderRegion() {
+    const region = regionPresets[byId("precisionRegion").value];
+    const overlay = byId("precisionRegionOverlay");
+    overlay.style.left = `${region.x * 100}%`;
+    overlay.style.top = `${region.y * 100}%`;
+    overlay.style.width = `${region.width * 100}%`;
+    overlay.style.height = `${region.height * 100}%`;
+  }
+
+  function renderVersions() {
+    const versions = (state.workspace?.versions || []).filter((version) => version.precisionItemId === state.itemId)
+      .sort((a, b) => Number(a.versionNumber) - Number(b.versionNumber));
+    const rail = byId("precisionVersionList");
+    rail.innerHTML = "";
+    versions.forEach((version) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.classList.toggle("active", version.id === state.currentVersion?.id);
+      button.innerHTML = `<b>V${version.versionNumber}</b><span>${version.sourceType === "manual" ? "人工交付" : version.sourceType === "external" ? "原始版本" : "AI 精修"}</span>`;
+      button.addEventListener("click", () => {
+        const asset = state.workspace.assets.find((candidate) => candidate.id === version.assetId);
+        if (asset) showPreview("precisionCurrentPreview", "precisionCurrentEmpty", asset);
+        state.currentVersion = version;
+        state.currentAsset = asset;
+        byId("precisionCurrentVersion").textContent = `CURRENT · V${version.versionNumber}`;
+        renderVersions();
+      });
+      rail.append(button);
+    });
+  }
+
+  async function refreshWorkspace() {
+    if (!state.taskId) return;
+    state.workspace = await apiRequest(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
+    const versions = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
+      .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber));
+    if (versions[0]) {
+      state.currentVersion = versions[0];
+      state.currentAsset = state.workspace.assets.find((asset) => asset.id === versions[0].assetId);
+      if (state.currentAsset) showPreview("precisionCurrentPreview", "precisionCurrentEmpty", state.currentAsset);
+      byId("precisionCurrentVersion").textContent = `CURRENT · V${versions[0].versionNumber}`;
+    }
+    renderVersions();
+  }
+
+  async function registerSource(input) {
+    const assets = await uploadRoleFiles(input);
+    if (!assets[0]) return;
+    state.sourceAsset = assets[0];
+    const data = await apiRequest(`/api/precision-items/${state.itemId}/source-versions`, {
+      method: "POST", body: { assetId: state.sourceAsset.id, title: "外部原稿 V1" }
+    });
+    state.sourceVersion = data.version;
+    state.currentVersion = data.version;
+    state.currentAsset = state.sourceAsset;
+    showPreview("precisionSourcePreview", "precisionSourceEmpty", URL.createObjectURL(input.files[0]));
+    showPreview("precisionCurrentPreview", "precisionCurrentEmpty", URL.createObjectURL(input.files[0]));
+    byId("precisionSourceLabel").textContent = input.files[0].name;
+    byId("precisionCanvasStatus").textContent = "原稿已锁定 · 可开始精修";
+    byId("precisionItemStrip").querySelector("small").textContent = "可精修";
+    await refreshWorkspace();
+    feedback("原稿已登记为 V1，未允许修改的内容将默认保持不变。", "success");
+  }
+
+  async function registerReferences(input) {
+    const assets = await uploadRoleFiles(input);
+    if (input.dataset.precisionRole === "replacement_reference") {
+      state.replacementAssets.push(...assets);
+      byId("precisionReplacementLabel").textContent = `已指定 ${state.replacementAssets.length} 张准确替换参照`;
+      feedback("指定替换参照已锁定，精修时将按角色传给模型。", "success");
+    } else {
+      state.referenceAssets.push(...assets);
+      feedback(`已加入 ${assets.length} 张精确参考素材。`, "success");
+    }
+  }
+
+  async function createExactEdit() {
+    if (!state.sourceAsset) throw new Error("请先上传待精修原稿");
+    if (byId("precisionOperationType").value === "object_replacement" && !state.replacementAssets.length) {
+      throw new Error("指定物体替换必须上传准确替换参照");
+    }
+    const input = {
+      sourceImageId: state.currentAsset?.id || state.sourceAsset.id,
+      replacementReferenceIds: state.replacementAssets.map((asset) => asset.id),
+      referenceIds: state.referenceAssets.map((asset) => asset.id),
+      instruction: byId("precisionInstruction").value.trim(),
+      lockedElements: list(byId("precisionLockedElements").value),
+      allowedChanges: list(byId("precisionAllowedChanges").value),
+      editRegion: regionPresets[byId("precisionRegion").value]
+    };
+    return apiRequest(`/api/precision-items/${state.itemId}/exact-edits`, { method: "POST", body: input });
+  }
+
+  async function runEdit() {
+    const button = byId("precisionRunEdit");
+    setBusy(button, true, "正在严格精修……");
+    feedback("正在检查原稿、指定参照、修改区域和锁定项……");
+    byId("precisionCanvasStatus").textContent = "严格精修中";
+    try {
+      const result = await createExactEdit();
+      const completed = await GenerationLifecycle.pollJob({
+        jobId: result.job.id,
+        fetchJob: (jobId) => apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" }),
+        onUpdate: (detail) => {
+          byId("precisionCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
+        }
+      });
+      if (completed.job.status === "failed") throw new Error(completed.job.lastErrorMessage || "精修生成失败");
+      state.workspace = await apiRequest(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
+      const latest = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
+        .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber))[0];
+      state.currentVersion = latest;
+      state.currentAsset = state.workspace.assets.find((asset) => asset.id === latest?.assetId);
+      if (state.currentAsset) showPreview("precisionCurrentPreview", "precisionCurrentEmpty", state.currentAsset);
+      byId("precisionCurrentVersion").textContent = `CURRENT · V${latest.versionNumber}`;
+      byId("precisionCanvasStatus").textContent = "精修完成 · 等待人工审核";
+      byId("precisionChecklist").classList.add("passed");
+      renderVersions();
+      feedback("精修版本已生成并完成四项保真检查，请人工对照确认。", "success");
+    } catch (error) {
+      feedback(error.code === "PROVIDER_CAPABILITY_UNSUPPORTED" ? "当前图片模型不支持严格精修，请切换已启用精确编辑能力的模型。" : error.message, "error");
+      byId("precisionCanvasStatus").textContent = "精修未完成";
+    } finally {
+      setBusy(button, false, "");
+    }
+  }
+
+  async function registerManualVersion() {
+    const input = byId("precisionManualFile");
+    if (!input.files.length || !state.currentVersion) return;
+    const button = byId("precisionRegisterManual");
+    setBusy(button, true, "正在登记……");
+    try {
+      const assets = await uploadRoleFiles(input);
+      state.manualAsset = assets[0];
+      await apiRequest(`/api/precision-items/${state.itemId}/manual-versions`, {
+        method: "POST",
+        body: { assetId: state.manualAsset.id, parentVersionId: state.currentVersion.id, title: "人工精修交付" }
+      });
+      await refreshWorkspace();
+      feedback("人工完成稿已登记为新版本，进入审核交付。", "success");
+    } catch (error) {
+      feedback(error.message, "error");
+    } finally {
+      setBusy(button, false, "");
+    }
+  }
+
+  function bind() {
+    byId("precisionSourceFile").addEventListener("change", (event) => registerSource(event.target).catch((error) => feedback(error.message, "error")));
+    ["precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"].forEach((id) => {
+      byId(id).addEventListener("change", (event) => registerReferences(event.target).catch((error) => feedback(error.message, "error")));
+    });
+    byId("precisionManualFile").addEventListener("change", (event) => {
+      byId("precisionManualLabel").textContent = event.target.files[0]?.name || "登记为新的交付版本";
+      byId("precisionRegisterManual").disabled = !event.target.files.length;
+    });
+    byId("precisionRegion").addEventListener("change", renderRegion);
+    byId("precisionRunEdit").addEventListener("click", runEdit);
+    byId("precisionRegisterManual").addEventListener("click", registerManualVersion);
+    byId("precisionAddItem").addEventListener("click", () => feedback("请从左侧修改制作项名称和要求；保存当前项后即可继续新增。"));
+    renderRegion();
+  }
+
+  async function open({ taskId, itemId } = {}) {
+    if (!state.opened) {
+      bind();
+      state.opened = true;
+    }
+    if (taskId && taskId !== state.taskId) {
+      reset();
+      state.opened = true;
+      state.taskId = taskId;
+      state.workspace = await apiRequest(`/api/tasks/${taskId}/precision-workspace`, { method: "GET" });
+      state.itemId = itemId || state.workspace.items[0]?.id || null;
+      if (state.itemId) {
+        state.sourceAsset = state.workspace.assets.find((asset) => asset.type === "source_image" && asset.metadata?.precisionItemId === state.itemId) || null;
+        state.replacementAssets = state.workspace.assets.filter((asset) => asset.type === "replacement_reference" && asset.metadata?.precisionItemId === state.itemId);
+        state.referenceAssets = state.workspace.assets.filter((asset) => ["product_angle", "layout_reference", "style_reference", "model_reference"].includes(asset.type) && asset.metadata?.precisionItemId === state.itemId);
+        state.sourceVersion = state.workspace.versions.find((version) => version.precisionItemId === state.itemId && version.sourceType === "external") || null;
+        if (state.sourceAsset) showPreview("precisionSourcePreview", "precisionSourceEmpty", state.sourceAsset);
+        await refreshWorkspace();
+      }
+      return state.workspace;
+    }
+    if (!state.itemId) await ensureWorkspace().catch(() => undefined);
+    return state.workspace;
+  }
+
+  function reset() {
+    Object.assign(state, {
+      taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,
+      currentAsset: null, currentVersion: null, replacementAssets: [], referenceAssets: [], manualAsset: null
+    });
+  }
+
+  window.PrecisionWorkspace = {
+    open,
+    refresh: refreshWorkspace,
+    reset,
+    createExactEdit,
+    registerManualVersion
+  };
+}());

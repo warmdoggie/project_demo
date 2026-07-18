@@ -9,6 +9,18 @@ FRAME 是一个面向公司内部图片制作流程的 Alpha 原型系统。当�
 登记素材
 提交生成任务
 后端通过 mock / OpenAI / Gemini / APIMart 生成版本
+前端展示结果
+返修或审核版本
+历史页从后端读取记录
+```
+
+## 三种做图方式
+
+1. **AI 生成套图**：上传产品资料和基础需求，批量生成统一风格的候选图片。
+2. **手工 AI 单张制作**：参考图驱动，AI 生成背景、模特或局部素材，美工完成合成。
+3. **精确需求制作 + AI 辅助**：以已有 FRAME 版本或外部成稿为原稿，严格执行排版、风格、人群、模特年龄、文案位置和产品角度要求；支持指定物体替换、产品精修、背景/模特/局部效果修改、人工交付、版本审核和数据反馈分支。
+
+方式 03 会明确区分 `source_image`、`replacement_reference`、`product_angle`、`layout_reference` 和 `manual_delivery` 等素材角色。例如替换模特手中的苹果时，原稿始终是被编辑对象，运营提供的苹果图是必须精确匹配的替换参照，其他锁定区域不得变化。
 
 ### APIMart 生成稳定性
 
@@ -27,10 +39,17 @@ APIMART_POLL_ERROR_RETRIES=5
 APIMART_TASK_RECOVERY_WINDOW_MS=1800000
 APIMART_SLOT_MAX_ATTEMPTS=3
 ```
-前端展示结果
-返修或审核版本
-历史页从后端读取记录
+
+### 精确编辑能力门禁
+
+精确编辑不会退化成普通生图。Provider 必须在付费请求前声明支持精确编辑、角色化多参考图和修改区域；不支持时接口返回 `409 PROVIDER_CAPABILITY_UNSUPPORTED`，且不创建生成任务。
+
+```env
+APIMART_EXACT_EDIT_ENABLED=false
+PRECISION_FIDELITY_PROVIDER=mock
 ```
+
+只有完成目标模型的低成本真实验证后，才能显式设置 `APIMART_EXACT_EDIT_ENABLED=true`。Mock 用于离线流程验证，不能证明真实模型能达到“一模一样替换”的视觉质量。
 
 ## 当前进度
 
@@ -55,6 +74,9 @@ PostgreSQL 持久化，以及 SQLite / JSON 本地回退
 Session 登录、角色权限和审计日志
 真实图片上传
 版本返修与审核
+精确需求制作工作台、指定替换与局部精修
+原稿/AI/人工交付版本链和精确保真门禁
+点击率/转化率反馈与更换表达分支
 ```
 
 当前仍是 Alpha 阶段，尚未完成：
@@ -64,6 +86,7 @@ Session 登录、角色权限和审计日志
 持久化 Session Store
 对象存储、备份与多实例部署
 完整 API / 浏览器端到端测试
+真实精确编辑模型的单图质量验证
 限流、CSRF、安全响应头等生产安全加固
 ```
 
@@ -156,6 +179,8 @@ DATABASE_URL=postgresql://frame:frame_dev_password@127.0.0.1:5432/frame
 AUTH_REQUIRED=false
 SESSION_SECRET=change-this-session-secret
 AI_PROVIDER=mock
+APIMART_EXACT_EDIT_ENABLED=false
+PRECISION_FIDELITY_PROVIDER=mock
 ALLOWED_ORIGINS=
 JSON_BODY_LIMIT=1mb
 ```
@@ -226,6 +251,18 @@ GET  /api/tasks/:id
 ```http
 POST /api/tasks/:id/assets
 GET  /api/tasks/:id/assets
+```
+
+精确制作：
+
+```http
+GET   /api/tasks/:id/precision-workspace
+POST  /api/tasks/:id/precision-items
+PATCH /api/precision-items/:id
+POST  /api/precision-items/:id/source-versions
+POST  /api/precision-items/:id/exact-edits
+POST  /api/precision-items/:id/manual-versions
+POST  /api/precision-items/:id/performance-feedback
 ```
 
 生成：

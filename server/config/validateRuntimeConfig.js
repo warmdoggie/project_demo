@@ -23,6 +23,7 @@ function validateRuntimeConfig(env = process.env) {
   const aiProvider = env.AI_PROVIDER || "mock";
   const promptAgentProvider = env.PROMPT_AGENT_PROVIDER || "mock";
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
+  const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
 
   if (!SUPPORTED_STORAGE_DRIVERS.has(storageDriver)) {
     errors.push(`STORAGE_DRIVER must be one of: ${[...SUPPORTED_STORAGE_DRIVERS].join(", ")}`);
@@ -38,6 +39,9 @@ function validateRuntimeConfig(env = process.env) {
   }
   if (!SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
     errors.push(`FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
+  }
+  if (!SUPPORTED_FIDELITY_PROVIDERS.has(precisionFidelityProvider)) {
+    errors.push(`PRECISION_FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
   }
   if (promptAgentProvider === "apimart") {
     for (const key of ["PROMPT_AGENT_BASE_URL", "PROMPT_AGENT_API_KEY", "PROMPT_AGENT_MODEL"]) {
@@ -80,6 +84,11 @@ function validateRuntimeConfig(env = process.env) {
       if (error) errors.push(error);
     }
   }
+  if (isTrue(env.APIMART_EXACT_EDIT_ENABLED)) {
+    for (const key of ["APIMART_API_KEY", "APIMART_BASE_URL", "APIMART_IMAGE_MODEL"]) {
+      if (!env[key]) errors.push(`${key} is required when APIMART_EXACT_EDIT_ENABLED=true`);
+    }
+  }
 
   if (isProduction) {
     if (!env.SESSION_SECRET || env.SESSION_SECRET === "dev-session-secret-change-me" || env.SESSION_SECRET === "change-this-session-secret") {
@@ -92,7 +101,7 @@ function validateRuntimeConfig(env = process.env) {
     warnings.push("Local uploads require a shared volume, backup policy, or object storage before multi-instance deployment");
   }
 
-  return { errors, warnings, storageDriver, aiProvider, promptAgentProvider, fidelityProvider };
+  return { errors, warnings, storageDriver, aiProvider, promptAgentProvider, fidelityProvider, precisionFidelityProvider };
 }
 
 function assertRuntimeConfig(env = process.env) {

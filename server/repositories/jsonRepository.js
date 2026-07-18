@@ -17,6 +17,9 @@ const emptyDatabase = {
   revisionBatches: [],
   revisionRequests: [],
   reviewRecords: [],
+  precisionItems: [],
+  precisionOperations: [],
+  performanceFeedback: [],
   auditLogs: []
 };
 
@@ -34,6 +37,9 @@ function normalizeDatabase(data) {
     revisionBatches: Array.isArray(data?.revisionBatches) ? data.revisionBatches : [],
     revisionRequests: Array.isArray(data?.revisionRequests) ? data.revisionRequests : [],
     reviewRecords: Array.isArray(data?.reviewRecords) ? data.reviewRecords : [],
+    precisionItems: Array.isArray(data?.precisionItems) ? data.precisionItems : [],
+    precisionOperations: Array.isArray(data?.precisionOperations) ? data.precisionOperations : [],
+    performanceFeedback: Array.isArray(data?.performanceFeedback) ? data.performanceFeedback : [],
     auditLogs: Array.isArray(data?.auditLogs) ? data.auditLogs : []
   };
 }

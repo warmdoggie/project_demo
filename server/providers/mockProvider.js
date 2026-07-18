@@ -22,7 +22,17 @@ async function generate(input) {
       metadata: {
         provider: "mock",
         imageType: input.imageType,
-        promptPreview: input.prompt?.userPrompt?.slice(0, 120) || ""
+        promptPreview: input.prompt?.userPrompt?.slice(0, 120) || "",
+        operationMode: input.operationMode,
+        sourceAssetId: input.assetRoles?.sourceImageId,
+        replacementReferenceIds: input.assetRoles?.replacementReferenceIds || [],
+        editRegion: input.editRegion,
+        precisionFidelityChecks: input.operationMode === "exact_edit" ? [
+          { key: "source_preservation", state: "match", score: 1, reason: "Mock exact-edit contract preserved the source" },
+          { key: "product_facts", state: "match", score: 1, reason: "Mock exact-edit contract preserved product facts" },
+          { key: "replacement_match", state: "match", score: 1, reason: "Mock exact-edit contract used the replacement role" },
+          { key: "local_blend", state: "match", score: 1, reason: "Mock exact-edit contract completed the local edit" }
+        ] : undefined
       }
     }))
   };

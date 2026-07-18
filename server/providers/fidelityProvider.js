@@ -7,6 +7,9 @@ const REQUIRED_CHECK_KEYS = [
   "package_text", "logo", "sku", "product_count", "package_shape",
   "primary_color", "english_ad_copy", "image_quality"
 ];
+const PRECISION_REQUIRED_CHECK_KEYS = [
+  "source_preservation", "product_facts", "replacement_match", "local_blend"
+];
 
 async function assetImageUrl(asset) {
   const url = String(asset?.url || "").trim();
@@ -114,8 +117,46 @@ async function verifyProductFidelity(input) {
   throw createHttpError(500, "CONFIGURATION_ERROR", `Unsupported fidelity provider: ${provider}`);
 }
 
+async function verifyPrecisionFidelity(input) {
+  const provider = String(process.env.PRECISION_FIDELITY_PROVIDER || "mock").toLowerCase();
+  if (provider === "mock") {
+    const evidence = input.generatedAsset?.metadata?.precisionFidelityChecks;
+    const checks = Array.isArray(evidence) && evidence.length
+      ? evidence
+      : PRECISION_REQUIRED_CHECK_KEYS.map((key) => ({
+          key, required: true, state: "unknown", score: 0,
+          reason: "Mock provider cannot inspect image pixels"
+        }));
+    return { provider, checks };
+  }
+  if (!["apimart", "openai-compatible"].includes(provider)) {
+    throw createHttpError(500, "CONFIGURATION_ERROR", `Unsupported precision fidelity provider: ${provider}`);
+  }
+  const standards = [input.sourceAsset, ...input.productStandardAssets, ...input.replacementAssets].filter(Boolean);
+  const result = await verifyWithConfig({
+    standardAssets: standards,
+    generatedAsset: input.generatedAsset,
+    lockedFacts: {
+      requiredChecks: PRECISION_REQUIRED_CHECK_KEYS,
+      editRegion: input.editRegion,
+      lockedElements: input.lockedElements,
+      allowedChanges: input.allowedChanges
+    },
+    englishAdCopy: "Preserve the source outside the edit region and match replacement references."
+  }, {
+    baseUrl: process.env.FIDELITY_BASE_URL || process.env.APIMART_BASE_URL,
+    apiKey: process.env.FIDELITY_API_KEY || process.env.APIMART_API_KEY,
+    model: process.env.FIDELITY_MODEL,
+    path: process.env.FIDELITY_PATH || "/chat/completions",
+    timeoutMs: process.env.FIDELITY_TIMEOUT_MS
+  });
+  return { provider, model: process.env.FIDELITY_MODEL, checks: result.checks };
+}
+
 module.exports = {
   REQUIRED_CHECK_KEYS,
+  PRECISION_REQUIRED_CHECK_KEYS,
+  verifyPrecisionFidelity,
   verifyProductFidelity,
   verifyWithConfig,
   verifyWithOpenAICompatible
