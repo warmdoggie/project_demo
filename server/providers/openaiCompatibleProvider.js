@@ -111,15 +111,29 @@ function normalizeImageModel(model) {
   return value;
 }
 
+function sortedInputAssets(input) {
+  const assets = Array.isArray(input.assets) ? [...input.assets] : [];
+  if (input.operationMode === "exact_edit") {
+    const sourceId = input.assetRoles?.sourceImageId;
+    const replacementIds = input.assetRoles?.replacementReferenceIds || [];
+    const referenceIds = input.assetRoles?.referenceIds || [];
+    const orderedIds = [sourceId, ...replacementIds, ...referenceIds].filter(Boolean);
+    return assets.sort((a, b) => {
+      const aIndex = orderedIds.indexOf(a.id);
+      const bIndex = orderedIds.indexOf(b.id);
+      return (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) - (bIndex < 0 ? Number.MAX_SAFE_INTEGER : bIndex);
+    });
+  }
+  return assets.sort((a, b) => (
+    referenceAssetPriority(a) - referenceAssetPriority(b)
+    || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)
+  ));
+}
+
 function buildPrompt(input) {
   const task = input.task || {};
   const prompt = input.prompt || {};
-  const assets = Array.isArray(input.assets)
-    ? [...input.assets].sort((a, b) => (
-        referenceAssetPriority(a) - referenceAssetPriority(b)
-        || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)
-      ))
-    : [];
+  const assets = sortedInputAssets(input);
   const assetSummary = assets.length
     ? assets.map((asset, index) => `${index + 1}. ${asset.type || "asset"}: ${asset.fileName || asset.id}`).join("\n")
     : "";
@@ -134,6 +148,18 @@ function buildPrompt(input) {
     "User request:",
     prompt.userPrompt
   ];
+
+  if (input.operationMode === "exact_edit") {
+    lines.push(
+      "",
+      "Operation: exact_edit",
+      "Image 1 role: source_image; this is the only image to edit.",
+      ...((input.assetRoles?.replacementReferenceIds || []).map((id, index) => `Image ${index + 2} role: replacement_reference (${id}); match object identity and details.`)),
+      `Locked: ${(input.lockedElements || []).join(", ")}`,
+      `Allowed changes: ${(input.allowedChanges || []).join(", ")}`,
+      input.editRegion ? `Normalized edit region: ${JSON.stringify(input.editRegion)}` : "Edit region: described by the user instruction."
+    );
+  }
 
   if (assetSummary) {
     lines.push(
@@ -705,12 +731,7 @@ async function assetToReferenceImageUrl(asset, config) {
 async function buildReferenceImageUrls(input, config) {
   if (!config.referenceImagesParameter) return [];
 
-  const assets = Array.isArray(input.assets)
-    ? [...input.assets].sort((a, b) => (
-        referenceAssetPriority(a) - referenceAssetPriority(b)
-        || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)
-      ))
-    : [];
+  const assets = sortedInputAssets(input);
   const maxReferenceImages = Math.max(1, Number(config.maxReferenceImages) || assets.length || 1);
   const referenceImageUrls = [];
 

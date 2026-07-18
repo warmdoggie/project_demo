@@ -18,6 +18,27 @@ function normalizeStringArray(value) {
   return Array.isArray(value) ? value.map(normalizeString).filter(Boolean) : [];
 }
 
+function normalizeEditRegion(value) {
+  if (!value || typeof value !== "object") return undefined;
+  const region = {
+    x: Number(value.x), y: Number(value.y), width: Number(value.width), height: Number(value.height)
+  };
+  if (Object.values(region).some((number) => !Number.isFinite(number) || number < 0 || number > 1)
+    || region.width === 0 || region.height === 0
+    || region.x + region.width > 1 || region.y + region.height > 1) {
+    throw createHttpError(400, "VALIDATION_ERROR", "editRegion must stay within the normalized image bounds");
+  }
+  return region;
+}
+
+function normalizeAssetRoles(value = {}) {
+  return {
+    sourceImageId: normalizeString(value.sourceImageId),
+    replacementReferenceIds: normalizeStringArray(value.replacementReferenceIds),
+    referenceIds: normalizeStringArray(value.referenceIds)
+  };
+}
+
 function normalizeInput(task, input = {}) {
   const imageType = normalizeString(input.imageType) || task.imageTypes?.[0] || "main";
   if (!IMAGE_TYPES.has(imageType)) throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
@@ -27,6 +48,19 @@ function normalizeInput(task, input = {}) {
   }
   const prompt = input.prompt && typeof input.prompt === "object" ? input.prompt : {};
   if (!normalizeString(prompt.userPrompt)) throw createHttpError(400, "VALIDATION_ERROR", "prompt.userPrompt is required");
+  const operationMode = normalizeString(input.operationMode) || "generate";
+  const assetRoles = normalizeAssetRoles(input.assetRoles);
+  const editRegion = normalizeEditRegion(input.editRegion);
+  const lockedElements = normalizeStringArray(input.lockedElements);
+  const allowedChanges = normalizeStringArray(input.allowedChanges);
+  if (operationMode === "exact_edit") {
+    if (task.workflowType !== "precision") {
+      throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", "exact_edit requires a precision task");
+    }
+    if (!assetRoles.sourceImageId || !lockedElements.length || !allowedChanges.length) {
+      throw createHttpError(400, "VALIDATION_ERROR", "exact_edit requires source, locked elements, and allowed changes");
+    }
+  }
   return {
     imageType,
     requestedCount,
@@ -49,6 +83,12 @@ function normalizeInput(task, input = {}) {
     canvasSlotId: normalizeString(input.canvasSlotId),
     promptOptimizationItemId: normalizeString(input.promptOptimizationItemId),
     idempotencyKey: normalizeString(input.idempotencyKey),
+    operationMode,
+    precisionOperationId: normalizeString(input.precisionOperationId),
+    assetRoles,
+    editRegion,
+    lockedElements,
+    allowedChanges,
     createdBy: normalizeString(input.createdBy)
   };
 }
@@ -103,6 +143,12 @@ async function createGenerationJob(taskId, input) {
   const normalized = normalizeInput(task, input);
   const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
+  if (normalized.operationMode === "exact_edit") {
+    const roleIds = [normalized.assetRoles.sourceImageId, ...normalized.assetRoles.replacementReferenceIds, ...normalized.assetRoles.referenceIds];
+    if (roleIds.some((id) => !normalized.inputAssetIds.includes(id))) {
+      throw createHttpError(400, "VALIDATION_ERROR", "Every exact-edit asset role must appear in inputAssetIds");
+    }
+  }
   if (normalized.idempotencyKey) {
     const existing = db.generationJobs.find((job) => job.taskId === taskId && job.idempotencyKey === normalized.idempotencyKey);
     if (existing) return { job: existing };
@@ -122,6 +168,12 @@ async function createGenerationJob(taskId, input) {
     canvasSlotId: normalized.canvasSlotId || undefined,
     promptOptimizationItemId: normalized.promptOptimizationItemId || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
+    operationMode: normalized.operationMode,
+    precisionOperationId: normalized.precisionOperationId || undefined,
+    assetRoles: normalized.assetRoles,
+    editRegion: normalized.editRegion,
+    lockedElements: normalized.lockedElements,
+    allowedChanges: normalized.allowedChanges,
     versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
     createdBy: normalized.createdBy,
     createdAt: now

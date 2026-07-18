@@ -13,7 +13,7 @@ async function jobContext(jobId) {
   return {
     job,
     task: db.tasks.find((item) => item.id === job.taskId),
-    assets: db.assets.filter((asset) => job.inputAssetIds.includes(asset.id))
+    assets: job.inputAssetIds.map((id) => db.assets.find((asset) => asset.id === id)).filter(Boolean)
   };
 }
 
@@ -40,6 +40,9 @@ async function runSlot(jobId, slotId) {
     const providerResult = await generationProvider.generate({
       task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
       requestedCount: 1, imageType: job.imageType, slotIndex: slot.index,
+      operationMode: job.operationMode, precisionOperationId: job.precisionOperationId,
+      assetRoles: job.assetRoles, editRegion: job.editRegion,
+      lockedElements: job.lockedElements, allowedChanges: job.allowedChanges,
       upstreamTaskId: upstreamTaskId || undefined,
       onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState)
     });

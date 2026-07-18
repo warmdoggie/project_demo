@@ -28,6 +28,7 @@ async function main() {
   const revisionBatchService = require("../services/revisionBatchService");
   const versionService = require("../services/versionService");
   const assetService = require("../services/assetService");
+  const precisionWorkflowService = require("../services/precisionWorkflowService");
 
   const task = await taskService.createTask({ title: "Revision suite", workflowType: "suite", imageTypes: ["main"] });
   const productAsset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "product.png", mimeType: "image/png", size: 1, url: "/uploads/product.png" });
@@ -71,7 +72,40 @@ async function main() {
   const adoptedDetail = await taskService.getTaskDetail(task.id);
   expect(adoptedDetail.versions.find((version) => version.id === newVersions[0].id)?.isSelected, "Adoption should persist when reopening the task");
 
-  console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+  const precisionTask = await taskService.createTask({
+    title: "Precision revision", workflowType: "precision", imageTypes: ["main"]
+  });
+  const precisionItem = await precisionWorkflowService.createPrecisionItem(precisionTask.id, {
+    title: "Apple replacement", imageType: "main", outputSize: "1500x1500",
+    productionGoal: "Replace only the apple", operationType: "object_replacement"
+  }, "designer-1");
+  const precisionSource = await assetService.createAsset(precisionTask.id, {
+    type: "source_image", fileName: "source.png", url: "/uploads/source.png",
+    metadata: { precisionItemId: precisionItem.id }
+  });
+  const precisionVersion = await precisionWorkflowService.registerSourceVersion(precisionItem.id, {
+    assetId: precisionSource.id, title: "Source V1"
+  }, "designer-1");
+  const appleReference = await assetService.createAsset(precisionTask.id, {
+    type: "replacement_reference", fileName: "apple.png", url: "/uploads/apple.png",
+    metadata: { precisionItemId: precisionItem.id }
+  });
+  const precisionBatch = await revisionBatchService.createRevisionBatch({
+    versionIds: [precisionVersion.id],
+    instruction: "Replace only the apple",
+    targetScopes: ["apple"],
+    referenceAssetIds: [appleReference.id],
+    lockedElements: ["model", "face", "pose", "background"],
+    allowedChanges: ["apple", "apple edge", "apple lighting"],
+    editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
+    modelConfig: { provider: "mock" }
+  });
+  expect(precisionBatch.jobs[0].inputAssetIds[0] === precisionVersion.assetId, "Precision revision must send the parent image first");
+  expect(precisionBatch.jobs[0].inputAssetIds.includes(appleReference.id), "Precision revision must include selected replacement references");
+  expect(precisionBatch.jobs[0].operationMode === "exact_edit", "Precision revision must use exact_edit mode");
+  expect(precisionBatch.jobs[0].assetRoles.sourceImageId === precisionVersion.assetId, "Precision revision must retain the source role");
+
+  console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
 }
 
 main().catch((error) => {

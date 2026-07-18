@@ -5,7 +5,7 @@ const { createHttpError } = require("../utils/errors");
 
 const ALLOWED_STORAGE_TYPES = new Set(["local", "s3", "oss", "supabase", "external"]);
 const ALLOWED_ASSET_TYPES = new Set([
-  "reference_layout", "generated_output", "source_image", "product_standard",
+  "reference_layout", "product_white_bg", "generated_output", "source_image", "product_standard",
   "product_angle", "layout_reference", "style_reference", "model_reference",
   "replacement_reference", "manual_delivery"
 ]);

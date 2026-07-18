@@ -2,6 +2,8 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const generationProvider = require("../providers/generationProvider");
+const generationService = require("./generationService");
 
 const ITEM_STATES = new Set([
   "draft", "awaiting_assets", "ready", "ai_processing", "designer_review",
@@ -16,6 +18,21 @@ function text(value) {
 function nonNegativeNumber(value) {
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 ? number : 0;
+}
+
+function strings(value) {
+  return Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))] : [];
+}
+
+function editRegion(value) {
+  if (!value || typeof value !== "object") return undefined;
+  const result = { x: Number(value.x), y: Number(value.y), width: Number(value.width), height: Number(value.height) };
+  if (Object.values(result).some((number) => !Number.isFinite(number) || number < 0 || number > 1)
+    || result.width <= 0 || result.height <= 0
+    || result.x + result.width > 1 || result.y + result.height > 1) {
+    throw createHttpError(400, "VALIDATION_ERROR", "editRegion must stay within the normalized image bounds");
+  }
+  return result;
 }
 
 function normalizeItemInput(input = {}) {
@@ -211,9 +228,96 @@ function registerManualVersion(itemId, input = {}, actorId = "local-user") {
   });
 }
 
+async function createExactEditOperation(itemId, input = {}, actorId = "local-user") {
+  const db = await readDatabase();
+  const item = db.precisionItems.find((candidate) => candidate.id === itemId);
+  if (!item) throw createHttpError(404, "NOT_FOUND", "Precision item was not found");
+  const instruction = text(input.instruction);
+  const sourceImageId = text(input.sourceImageId);
+  const replacementReferenceIds = strings(input.replacementReferenceIds);
+  const referenceIds = strings(input.referenceIds);
+  const lockedElements = strings(input.lockedElements);
+  const allowedChanges = strings(input.allowedChanges);
+  const normalizedRegion = editRegion(input.editRegion);
+  if (!instruction || !sourceImageId || !lockedElements.length || !allowedChanges.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Exact edit requires source, instruction, locked elements, and allowed changes");
+  }
+  const source = db.assets.find((asset) => asset.id === sourceImageId && asset.taskId === item.taskId);
+  if (!source || !["source_image", "generated_output", "manual_delivery"].includes(source.type)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "A task-owned source image is required");
+  }
+  const referenceAssetIds = [...replacementReferenceIds, ...referenceIds];
+  if (referenceAssetIds.some((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === item.taskId))) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Every reference must belong to the task");
+  }
+  const assetRoles = { sourceImageId, replacementReferenceIds, referenceIds };
+  const modelConfig = input.modelConfig || { provider: "mock" };
+  generationProvider.assertSupports({
+    operationMode: "exact_edit", modelConfig, assetRoles, editRegion: normalizedRegion
+  });
+  const now = new Date().toISOString();
+  const operation = {
+    id: createId("precision_operation"),
+    precisionItemId: item.id,
+    taskId: item.taskId,
+    type: "exact_edit",
+    status: "queued",
+    sourceImageId,
+    replacementReferenceIds,
+    referenceIds,
+    instruction,
+    editRegion: normalizedRegion,
+    lockedElements,
+    allowedChanges,
+    createdBy: text(actorId) || "local-user",
+    createdAt: now
+  };
+  await updateDatabase((current) => appendAuditLog({
+    ...current,
+    precisionItems: current.precisionItems.map((candidate) => candidate.id === item.id
+      ? { ...candidate, status: "ai_processing", updatedAt: now }
+      : candidate),
+    precisionOperations: [operation, ...current.precisionOperations]
+  }, {
+    actorId: operation.createdBy,
+    action: "precision_operation.queued",
+    entityType: "precisionOperation",
+    entityId: operation.id,
+    metadata: { taskId: item.taskId, precisionItemId: item.id },
+    createdAt: now
+  }));
+  try {
+    const created = await generationService.createGenerationJob(item.taskId, {
+      operationMode: "exact_edit",
+      precisionOperationId: operation.id,
+      inputAssetIds: [sourceImageId, ...replacementReferenceIds, ...referenceIds],
+      assetRoles,
+      editRegion: normalizedRegion,
+      lockedElements,
+      allowedChanges,
+      imageType: item.imageType,
+      requestedCount: 1,
+      prompt: { userPrompt: instruction, preservedElements: lockedElements, assistScopes: allowedChanges },
+      modelConfig,
+      idempotencyKey: `precision-operation:${operation.id}`,
+      createdBy: operation.createdBy
+    });
+    return { operation, job: created.job };
+  } catch (error) {
+    await updateDatabase((current) => ({
+      ...current,
+      precisionOperations: current.precisionOperations.map((candidate) => candidate.id === operation.id
+        ? { ...candidate, status: "failed", errorMessage: error.message, completedAt: new Date().toISOString() }
+        : candidate)
+    }));
+    throw error;
+  }
+}
+
 module.exports = {
   ITEM_STATES,
   createPrecisionItem,
+  createExactEditOperation,
   getPrecisionWorkspace,
   registerManualVersion,
   registerSourceVersion,
