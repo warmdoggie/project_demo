@@ -12,6 +12,10 @@ router.post("/upload", requireRole(["admin", "operator", "designer"]), uploadIma
     const files = req.files || [];
     const type = req.body.type || "reference_layout";
     const baseSortOrder = Number(req.body.sortOrder) || 0;
+    let metadata = {};
+    if (req.body.metadata) {
+      metadata = typeof req.body.metadata === "string" ? JSON.parse(req.body.metadata) : req.body.metadata;
+    }
     const createdAssets = [];
 
     for (const [index, file] of files.entries()) {
@@ -25,6 +29,7 @@ router.post("/upload", requireRole(["admin", "operator", "designer"]), uploadIma
         thumbnailUrl: url,
         storageType: "local",
         sortOrder: baseSortOrder + index,
+        metadata,
         createdBy: req.currentUser?.id || req.body?.createdBy
       });
       createdAssets.push(asset);

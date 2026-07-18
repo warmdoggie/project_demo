@@ -41,10 +41,14 @@ async function main() {
     assert.equal(createdItem.status, 201);
     const itemId = createdItem.body.data.item.id;
 
-    const source = await request(`/api/tasks/${taskId}/assets`, "POST", {
-      type: "source_image", fileName: "source.png", url: "/uploads/source.png",
-      metadata: { precisionItemId: itemId }
-    });
+    const sourceForm = new FormData();
+    sourceForm.append("files", new Blob(["precision-source"], { type: "image/png" }), "source.png");
+    sourceForm.append("type", "source_image");
+    sourceForm.append("metadata", JSON.stringify({ precisionItemId: itemId }));
+    const sourceResponse = await fetch(`${baseUrl}/api/tasks/${taskId}/assets/upload`, { method: "POST", body: sourceForm });
+    const source = { status: sourceResponse.status, body: await sourceResponse.json() };
+    assert.equal(source.status, 201);
+    assert.equal(source.body.data.asset.metadata.precisionItemId, itemId);
     const sourceAssetId = source.body.data.asset.id;
     const sourceVersion = await request(`/api/precision-items/${itemId}/source-versions`, "POST", {
       assetId: sourceAssetId, title: "External V1"
@@ -74,7 +78,7 @@ async function main() {
     assert.equal(workspace.body.data.items.length, 2);
     assert.equal(workspace.body.data.feedback.length, 1);
 
-    console.log(JSON.stringify({ ok: true, cases: 12, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 14, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

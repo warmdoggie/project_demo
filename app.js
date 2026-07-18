@@ -19,6 +19,11 @@ const views = {
     eyebrow: "单张制作",
     title: "手工 AI 单张制作"
   },
+  precision: {
+    el: document.querySelector("#precisionView"),
+    eyebrow: "精确制作",
+    title: "精确需求制作 + AI 辅助"
+  },
   history: {
     el: document.querySelector("#historyView"),
     eyebrow: "保存历史",
@@ -146,9 +151,10 @@ function showView(name) {
   });
   document.querySelector("#pageEyebrow").textContent = views[name].eyebrow;
   document.querySelector("#pageTitle").textContent = views[name].title;
-  document.querySelector(".main").classList.toggle("canvas-mode", name === "suite" || name === "single");
+  document.querySelector(".main").classList.toggle("canvas-mode", name === "suite" || name === "single" || name === "precision");
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
+  if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -168,12 +174,12 @@ document.querySelectorAll("[data-method]").forEach((button) => {
   button.addEventListener("click", () => {
     const method = button.dataset.method;
     const notice = document.querySelector("#methodNotice");
-    if (method === "suite" || method === "single") {
+    if (method === "suite" || method === "single" || method === "precision") {
       notice.classList.remove("show");
       showView(method);
       return;
     }
-    notice.textContent = "\u65b9\u5f0f\u4e09\u5c06\u5728\u4e0b\u4e00\u9636\u6bb5\u5f00\u53d1\u3002";
+    notice.textContent = "暂不支持这种制作方式。";
     notice.classList.add("show");
   });
 });
