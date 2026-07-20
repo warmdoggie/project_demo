@@ -40,7 +40,7 @@ router.patch("/prompt-optimizations/:id/review", requireRole(writeRoles), async 
   }
 });
 
-router.get("/prompt-optimizations/:id", async (req, res, next) => {
+router.get("/prompt-optimizations/:id", requireRole(writeRoles), async (req, res, next) => {
   try {
     sendSuccess(res, await promptOptimizationService.getPromptOptimization(req.params.id));
   } catch (error) {

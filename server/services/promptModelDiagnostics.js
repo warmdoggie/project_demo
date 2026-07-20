@@ -11,7 +11,7 @@ function rawText(value) {
 
 function sanitizeResponsePreview(raw, maxChars) {
   const configured = maxChars ?? process.env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS ?? 4000;
-  const limit = Number.isFinite(Number(configured)) ? Math.max(0, Number(configured)) : 4000;
+  const limit = Number.isFinite(Number(configured)) ? Math.min(4000, Math.max(0, Number(configured))) : 4000;
   return rawText(raw)
     .replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [REDACTED]")
     .replace(/("?(?:api[_-]?key|authorization|access[_-]?token|token|secret)"?\s*[:=]\s*")[^"]*/gi, "$1[REDACTED]")

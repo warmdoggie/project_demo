@@ -195,6 +195,8 @@ async function main() {
     });
     expect(createdPromptPlan.response.status === 201, "Prompt optimization plan should be created");
     const promptPlanId = createdPromptPlan.payload.data.plan.id;
+    const unauthenticatedPromptDetail = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}`);
+    expect(unauthenticatedPromptDetail.response.status === 401, "Prompt execution diagnostics require authentication when auth is enabled");
     const earlyGenerate = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },

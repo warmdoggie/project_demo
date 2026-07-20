@@ -45,5 +45,6 @@ const huge = `prefix ${"A".repeat(5000)}`;
 expect(sanitizeResponsePreview(huge, 100).length <= 100, "Preview is bounded");
 const echoedImage = JSON.stringify({ image: "A".repeat(512) });
 expect(!sanitizeResponsePreview(echoedImage).includes("A".repeat(256)), "Long Base64-like image data is removed");
+expect(sanitizeResponsePreview("x-".repeat(3000), 9000).length === 4000, "Preview cannot exceed the hard safety cap");
 
-console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));

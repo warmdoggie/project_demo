@@ -56,6 +56,9 @@ function validateRuntimeConfig(env = process.env) {
   if (promptMaxTokensError) errors.push(promptMaxTokensError);
   const promptPreviewError = positiveInteger(env, "PROMPT_RESPONSE_PREVIEW_MAX_CHARS", 4000, 1);
   if (promptPreviewError) errors.push(promptPreviewError);
+  if (Number(env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS ?? 4000) > 4000) {
+    errors.push("PROMPT_RESPONSE_PREVIEW_MAX_CHARS must be at most 4000");
+  }
   const promptRepairAttempts = Number(env.PROMPT_SCHEMA_REPAIR_ATTEMPTS ?? 1);
   if (!Number.isInteger(promptRepairAttempts) || promptRepairAttempts !== 1) {
     errors.push("PROMPT_SCHEMA_REPAIR_ATTEMPTS must equal 1");
