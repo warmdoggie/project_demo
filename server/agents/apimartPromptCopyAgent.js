@@ -23,7 +23,13 @@ function exactKeys(value, allowed, field) {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${field} must be an object`, { field });
   const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
   const missing = allowed.filter((key) => !(key in value));
-  if (unknown.length || missing.length) fail(`${field} has an invalid schema`, { field, unknown, missing });
+  if (unknown.length || missing.length) {
+    const issues = [
+      ...missing.map((key) => ({ field: `${field}.${key}`, issueType: "missing" })),
+      ...unknown.map((key) => ({ field: `${field}.${key}`, issueType: "unknown" }))
+    ];
+    fail(`${field} has an invalid schema`, { field, unknown, missing, issues });
+  }
 }
 
 function text(value, field) {
