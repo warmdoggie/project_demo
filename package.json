@@ -20,6 +20,7 @@
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:product-facts": "node server/scripts/verifyProductFacts.js",
+    "verify:temu-suite-template": "node server/scripts/verifyTemuSuiteTemplate.js",
     "verify:precision-domain": "node server/scripts/verifyPrecisionDomain.js",
     "verify:precision-http": "node server/scripts/verifyPrecisionHttp.js",
     "verify:precision-ui": "node server/scripts/verifyPrecisionUi.js",

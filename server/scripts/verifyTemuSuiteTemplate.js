@@ -1,0 +1,56 @@
+const {
+  DEFAULT_TEMU_SUITE_TYPES,
+  createDefaultTemuSuiteSlots,
+  normalizeTemuSuiteSlots,
+  replaceTemuSuiteSlot
+} = require("../services/temuSuiteTemplate");
+
+let cases = 0;
+function expect(condition, message) {
+  cases += 1;
+  if (!condition) throw new Error(message);
+}
+
+const facts = {
+  productName: "Lip color",
+  claims: ["verified color payoff"],
+  dimensions: "10 ml; 12 × 24 × 85 mm"
+};
+const defaults = createDefaultTemuSuiteSlots();
+
+expect(
+  DEFAULT_TEMU_SUITE_TYPES.join(",") === "hero,core_selling_point,usage_scene,product_detail,comparison,dimensions",
+  "Default types must be exact"
+);
+expect(defaults.length === 6, "Default suite must contain six positions");
+expect(new Set(defaults.map((slot) => slot.slotInstanceId)).size === 6, "Position identity must be unique");
+expect(defaults.every((slot, index) => slot.slotIndex === index + 1), "Positions must be ordered 1..6");
+
+const replaced = replaceTemuSuiteSlot(defaults, "suite_slot_03", "core_selling_point", facts);
+expect(replaced[2].slotType === "core_selling_point", "A position type must be replaceable");
+expect(replaced[0] === defaults[0] && replaced[3] === defaults[3], "Replacement must preserve unrelated positions");
+expect(
+  replaced.filter((slot) => slot.slotType === "core_selling_point").length === 2,
+  "Duplicate slot types must be allowed across distinct positions"
+);
+
+const legacy = normalizeTemuSuiteSlots({ selectedSlotIds: ["hero", "dimensions"] }, facts);
+expect(legacy.map((slot) => slot.slotType).join(",") === "hero,dimensions", "Legacy slot ids must normalize in order");
+
+let missingDimensions = false;
+try {
+  normalizeTemuSuiteSlots({ suiteSlots: defaults }, { productName: "Lip color", claims: ["verified color payoff"] });
+} catch (error) {
+  missingDimensions = error.code === "VALIDATION_ERROR" && /dimensions/.test(error.message);
+}
+expect(missingDimensions, "Dimensions positions must require verified dimensions");
+
+let duplicateInstances = false;
+try {
+  normalizeTemuSuiteSlots({ suiteSlots: [defaults[0], { ...defaults[1], slotInstanceId: defaults[0].slotInstanceId }] }, facts);
+} catch (error) {
+  duplicateInstances = error.code === "VALIDATION_ERROR";
+}
+expect(duplicateInstances, "Slot instance identities must remain unique");
+
+console.log(JSON.stringify({ ok: true, cases }, null, 2));
