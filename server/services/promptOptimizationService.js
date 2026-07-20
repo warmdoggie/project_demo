@@ -43,7 +43,9 @@ function validation(message, details) {
 
 function recoverAbandonedPromptExecutions(executions, completedAt) {
   const configured = Number(process.env.PROMPT_EXECUTION_LEASE_MS ?? 600000);
-  const leaseMs = Number.isFinite(configured) && configured > 0 ? Math.min(configured, 3600000) : 600000;
+  const operationTimeout = Number(process.env.PROMPT_AGENT_TIMEOUT_MS ?? 120000);
+  const safeMinimum = Math.min(3600000, (Number.isFinite(operationTimeout) && operationTimeout > 0 ? operationTimeout : 120000) + 60000);
+  const leaseMs = Number.isFinite(configured) && configured > 0 ? Math.min(3600000, Math.max(configured, safeMinimum)) : Math.max(600000, safeMinimum);
   const nowMs = new Date(completedAt).getTime();
   const abandoned = [];
   const recovered = (executions || []).map((execution) => {
@@ -268,8 +270,28 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
     copy: sanitizeAgentMeta(copyResult.meta)
   };
   let updatedPlan;
+  let commitConflict;
   await updateDatabase((current) => {
     const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId) || plan;
+    if (currentPlan.updatedAt !== startedAt) {
+      commitConflict = createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed while analysis was running");
+      const failedExecution = { ...completedExecution, status: "failed", errorCode: commitConflict.code, errorMessage: commitConflict.message, failureCategory: "conflict" };
+      const failedRun = {
+        id: createId("prompt_analysis"), stage: "commit", status: "failed", startedAt, completedAt,
+        validationErrors: [{ code: commitConflict.code, message: commitConflict.message }]
+      };
+      updatedPlan = {
+        ...currentPlan,
+        analysisRun: failedRun,
+        analysisRuns: [failedRun, ...(currentPlan.analysisRuns || [])],
+        promptExecutions: [failedExecution, ...(currentPlan.promptExecutions || []).filter((candidate) => candidate.id !== execution.id)],
+        updatedAt: completedAt
+      };
+      return appendAuditEntries({
+        ...current,
+        promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
+      }, completedAuditEntries(failedExecution, auditContext));
+    }
     updatedPlan = {
       ...currentPlan,
       productVisualIr,
@@ -295,6 +317,9 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
     });
     return next;
   });
+  if (commitConflict) {
+    throw createHttpError(409, commitConflict.code, commitConflict.message, { executionId: completedExecution.id, stage: "commit", failureCategory: "conflict" });
+  }
   return { plan: updatedPlan, items: [] };
 }
 
@@ -507,6 +532,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
     });
     const run = readyPlanningRun({ meta: result.meta, items: packages, startedAt, completedAt: now });
     let updatedPlan;
+    failureStage = "commit";
     await updateDatabase((current) => {
       const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId) || plan;
       if (currentPlan.updatedAt !== startedAt) {
@@ -547,8 +573,11 @@ async function generatePlanItems(planId, actorId = "local-user") {
       if (index > failedIndex) return skipPromptStage(stage, now);
       return stage;
     });
-    const completedExecution = finishPromptExecution(planningExecution, executionStages, now);
+    let completedExecution = finishPromptExecution(planningExecution, executionStages, now);
     const failedExecutionStage = executionStages.find((stage) => stage.status === "failed");
+    if (!failedExecutionStage) {
+      completedExecution = { ...completedExecution, status: "failed", errorCode: error?.code || "PROMPT_PLANNING_FAILED", errorMessage: error?.message || "Prompt planning failed", failureCategory: "conflict" };
+    }
     await updateDatabase((current) => appendAuditEntries({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? {

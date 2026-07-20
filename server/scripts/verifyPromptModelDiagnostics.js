@@ -48,5 +48,6 @@ expect(!sanitizeResponsePreview(echoedImage).includes("A".repeat(256)), "Long Ba
 expect(sanitizeResponsePreview("x-".repeat(3000), 9000).length === 4000, "Preview cannot exceed the hard safety cap");
 const chunkedImage = `data:image/png;base64,${("A".repeat(120) + "\n").repeat(6)}`;
 expect(!sanitizeResponsePreview(chunkedImage).includes("A".repeat(120)), "Whitespace-chunked image data is removed");
+expect(!sanitizeResponsePreview(JSON.stringify({ image: chunkedImage })).includes("A".repeat(120)), "JSON-escaped whitespace image data is removed");
 
 console.log(JSON.stringify({ ok: true, cases: 14 }, null, 2));

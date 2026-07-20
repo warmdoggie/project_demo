@@ -80,6 +80,32 @@ async function main() {
   expect(analysisExecution.stages.map((stage) => stage.stage).sort().join(",") === "copy_suggestions,product_visual_analysis,style_analysis", "Parallel analysis stages remain independently traceable");
   expect(analysisExecution.stages.every((stage) => stage.status === "succeeded"), "Every successful analysis stage is persisted");
 
+  const conflictPlan = await createPromptOptimization({
+    taskId: "task_temugloss",
+    productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  await analyzePromptOptimization(conflictPlan.plan.id, "designer_1");
+  const originalConflictAnalyzer = promptVisualAnalyzer.analyzeProduct;
+  let enterConflictAnalyzer;
+  let releaseConflictAnalyzer;
+  const conflictAnalyzerEntered = new Promise((resolve) => { enterConflictAnalyzer = resolve; });
+  const conflictAnalyzerGate = new Promise((resolve) => { releaseConflictAnalyzer = resolve; });
+  promptVisualAnalyzer.analyzeProduct = async (input) => {
+    enterConflictAnalyzer();
+    await conflictAnalyzerGate;
+    return originalConflictAnalyzer(input);
+  };
+  const conflictingAnalysis = analyzePromptOptimization(conflictPlan.plan.id, "designer_1");
+  await conflictAnalyzerEntered;
+  await reviewPromptOptimization(conflictPlan.plan.id, { verifiedClaimIds: [], approvedCopies: [] }, "designer_1");
+  releaseConflictAnalyzer();
+  const conflictError = await expectReject(() => conflictingAnalysis, "PROMPT_PLAN_CHANGED", "Concurrent review prevents stale analysis commit");
+  promptVisualAnalyzer.analyzeProduct = originalConflictAnalyzer;
+  expect(conflictError.details.executionId, "Analysis commit conflicts remain traceable");
+  const conflictDetail = await getPromptOptimization(conflictPlan.plan.id);
+  expect(conflictDetail.plan.status === "reviewed" && conflictDetail.plan.promptExecutions[0].status === "failed", "Analysis conflict preserves the newer review and records failed execution");
+
   const failedAnalysisPlan = await createPromptOptimization({
     taskId: "task_temugloss",
     productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
@@ -125,7 +151,11 @@ async function main() {
       promptExecutions: [{ id: "prompt_execution_active", kind: "planning", status: "started", startedAt: new Date().toISOString(), stages: [] }]
     } : item)
   }));
+  const previousLease = process.env.PROMPT_EXECUTION_LEASE_MS;
+  process.env.PROMPT_EXECUTION_LEASE_MS = "1";
   await expectReject(() => analyzePromptOptimization(concurrentPlan.plan.id, "designer_1"), "PROMPT_EXECUTION_IN_PROGRESS", "Analysis cannot overlap an active planning execution");
+  if (previousLease === undefined) delete process.env.PROMPT_EXECUTION_LEASE_MS;
+  else process.env.PROMPT_EXECUTION_LEASE_MS = previousLease;
   await updateDatabase((db) => ({
     ...db,
     promptOptimizationPlans: db.promptOptimizationPlans.map((item) => item.id === concurrentPlan.plan.id ? {
@@ -145,6 +175,27 @@ async function main() {
   expect(reviewed.plan.status === "reviewed", "Approved facts unlock planning");
 
   const originalPlanSlots = promptAgent.planSlots;
+  let enterPlanningConflict;
+  let releasePlanningConflict;
+  const planningConflictEntered = new Promise((resolve) => { enterPlanningConflict = resolve; });
+  const planningConflictGate = new Promise((resolve) => { releasePlanningConflict = resolve; });
+  promptAgent.planSlots = async (input) => {
+    enterPlanningConflict();
+    await planningConflictGate;
+    return originalPlanSlots(input);
+  };
+  const conflictingPlanning = generatePlanItems(created.plan.id, "designer_1");
+  await planningConflictEntered;
+  await reviewPromptOptimization(created.plan.id, {
+    verifiedClaimIds: [analyzed.plan.claimRegistry[0].claimId],
+    approvedCopies: [{ claimId: analyzed.plan.claimRegistry[0].claimId, copyId: "copy_001", text: "HIGH SHINE FINISH" }]
+  }, "designer_1");
+  releasePlanningConflict();
+  await expectReject(() => conflictingPlanning, "PROMPT_PLAN_CHANGED", "Concurrent review prevents stale planning commit");
+  promptAgent.planSlots = originalPlanSlots;
+  const planningConflictDetail = await getPromptOptimization(created.plan.id);
+  expect(planningConflictDetail.plan.promptExecutions[0].status === "failed", "Planning commit conflict records a failed execution");
+
   let plannerCalls = 0;
   let plannedSlotIds = [];
   promptAgent.planSlots = async (input) => {
@@ -249,14 +300,14 @@ async function main() {
   await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Changed facts invalidate the compiled plan");
 
   const database = await readDatabase();
-  expect(database.promptOptimizationPlans.length === 4, "Plans are persisted");
+  expect(database.promptOptimizationPlans.length === 5, "Plans are persisted");
   expect(database.promptOptimizationItems.length === 4, "Compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_execution.started"), "Prompt execution starts are audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");
   expect(!JSON.stringify(database.auditLogs).includes("Bearer hidden"), "Global prompt audit metadata contains no authorization values");
 
-  console.log(JSON.stringify({ ok: true, cases: 56, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 57, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {
