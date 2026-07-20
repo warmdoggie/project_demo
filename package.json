@@ -30,6 +30,7 @@
     "verify:prompt-agent-provider": "node server/scripts/verifyPromptAgentProvider.js",
     "verify:prompt-brief-claims": "node server/scripts/verifyPromptBriefAndClaims.js",
     "verify:prompt-visual-ir": "node server/scripts/verifyPromptVisualIr.js",
+    "verify:prompt-visual-provider": "node server/scripts/verifyPromptVisualAnalyzerProvider.js",
     "verify:prompt-agent-live": "node server/scripts/verifyPromptAgentLive.js",
     "verify:fidelity-provider": "node server/scripts/verifyFidelityProvider.js",
     "verify:vercel": "node server/scripts/verifyVercelDeployment.js",

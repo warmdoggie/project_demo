@@ -1,0 +1,90 @@
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function expectReject(action, code, message) {
+  try {
+    await action();
+  } catch (error) {
+    expect(error?.code === code, `${message}: expected ${code}, received ${error?.code}`);
+    return;
+  }
+  throw new Error(`${message}: expected rejection`);
+}
+
+function response(content, model = "qwen-visual-resolved") {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ model, choices: [{ message: { content: JSON.stringify(content) }, finish_reason: "stop" }] })
+  };
+}
+
+async function main() {
+  const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-prompt-visual-provider-"));
+  process.env.STORAGE_DIR = storageDir;
+  const uploadsDir = path.join(storageDir, "uploads");
+  await fs.mkdir(uploadsDir, { recursive: true });
+  await fs.writeFile(path.join(uploadsDir, "pixel.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+  const { assetImageBlock } = require("../services/promptAssetContent");
+  const { analyzeProductWithConfig, analyzeStyleWithConfig } = require("../agents/apimartPromptVisualAnalyzer");
+  const localAsset = { id: "asset_product", url: "/uploads/pixel.png", mimeType: "image/png" };
+  let captured;
+  const product = {
+    productCount: 1,
+    geometry: { containerShape: "wave bottle", capShape: "cylinder", proportions: "tall compact" },
+    materials: ["clear glass"], colors: [], identityAnchors: [], uncertainties: []
+  };
+  const result = await analyzeProductWithConfig({ assets: [localAsset] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      captured = { url, options, body: JSON.parse(options.body) };
+      return response(product);
+    }
+  });
+
+  expect(Array.isArray(captured.body.messages[1].content), "Visual request uses multimodal content blocks");
+  expect(captured.body.messages[1].content[0].type === "text", "Text instruction is first");
+  expect(captured.body.messages[1].content[1].type === "image_url", "Product image is included");
+  expect(captured.body.messages[1].content[1].image_url.url.startsWith("data:image/png;base64,"), "Local image is encoded safely");
+  expect(captured.body.messages[0].content.includes("observations are candidates"), "System policy prevents automatic facts");
+  expect(!captured.body.messages[0].content.includes("style reference may define product identity"), "Style cannot donate identity");
+  expect(result.data.productCount === 1 && result.meta.resolvedModel === "qwen-visual-resolved", "Product response is validated with provenance");
+
+  await expectReject(() => assetImageBlock({ id: "asset_bad", url: "/uploads/../secret", mimeType: "image/png" }), "VALIDATION_ERROR", "Traversal URL is rejected");
+  const external = await assetImageBlock({ id: "asset_external", url: "https://cdn.example.com/style.png", mimeType: "image/png" });
+  expect(external.image_url.url === "https://cdn.example.com/style.png", "External HTTPS image remains a URL");
+
+  let styleCaptured;
+  const style = {
+    sourceType: "image_reference",
+    composition: { layoutFamily: "clean commercial", visualDensity: "low", negativeSpace: "top_left" },
+    camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
+    lighting: { key: "soft upper left", contrast: "medium", shadow: "soft grounded" },
+    palette: { dominant: ["soft white"], accent: [], relationship: "neutral" },
+    materials: [], typography: { hierarchy: "single headline", character: "modern sans serif" },
+    graphicMotifs: [], sourceAssetIds: ["asset_style"],
+    excludedIdentity: ["reference product", "reference logo", "reference package text"]
+  };
+  await analyzeStyleWithConfig({ assets: [{ id: "asset_style", url: "https://cdn.example.com/style.png", mimeType: "image/png" }] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      styleCaptured = JSON.parse(options.body);
+      return response(style);
+    }
+  });
+  expect(styleCaptured.messages[0].content.includes("Never copy or describe the reference product identity"), "Style policy excludes reference identity");
+  expect(styleCaptured.messages[1].content[1].image_url.url === "https://cdn.example.com/style.png", "Style image is sent without server download");
+
+  console.log(JSON.stringify({ ok: true, cases: 11, storageDir }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
