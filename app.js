@@ -176,7 +176,7 @@ document.querySelectorAll("[data-method]").forEach((button) => {
     const notice = document.querySelector("#methodNotice");
     if (method === "suite" || method === "single" || method === "precision") {
       notice.classList.remove("show");
-      showView(method);
+      showView(method === "suite" ? "promptOptimization" : method);
       return;
     }
     notice.textContent = "暂不支持这种制作方式。";
@@ -781,7 +781,7 @@ async function createBackendTask(workflowType, input) {
       title: input.title || productName,
       productName,
       sku: input.sku || "",
-      platform: input.platform || "Amazon",
+      platform: "TEMU",
       workflowType,
       imageTypes: input.imageTypes || ["main"],
       brief: {
@@ -861,13 +861,12 @@ async function loadBackendGeneration(jobId) {
   return apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" });
 }
 
-function selectedSuiteCandidateCount() {
-  const value = Number(document.querySelector("#suiteCandidateCount")?.value || 6);
-  return Number.isInteger(value) && value >= 1 && value <= 6 ? value : 6;
+function legacySuiteArtboardCount() {
+  return 6;
 }
 
 function updateSuiteCandidateCopy() {
-  const count = selectedSuiteCandidateCount();
+  const count = legacySuiteArtboardCount();
   const hint = document.querySelector("#suiteCandidateHint");
   const button = document.querySelector("#generateSuite");
   if (hint) hint.textContent = `在下方描述想要的套图，AI 将一次生成 ${count} 张候选图片。`;
@@ -1123,7 +1122,7 @@ function legacyRecordToWorkflow(record) {
     title: record.title || "Untitled task",
     sku: "",
     productName: record.title || "Untitled product",
-    platform: "Amazon",
+    platform: "TEMU",
     workflowType,
     imageTypes: [record.mode === "suite" ? "main" : "selling_point"],
     status: record.mode === "revision" ? "revision_needed" : "generated",
@@ -1156,7 +1155,7 @@ function legacyRecordToWorkflow(record) {
       size: "1:1",
       quality: "draft"
     },
-    requestedCount: workflowType === "suite" ? selectedSuiteCandidateCount() : 1,
+    requestedCount: workflowType === "suite" ? legacySuiteArtboardCount() : 1,
     completedAt: createdAt,
     createdAt
   };
@@ -1414,8 +1413,6 @@ async function openTask(taskId) {
   if (task.workflowType === "suite") {
     resetSuiteSelection();
     document.querySelector("#suiteProduct").value = task.productName || task.title || "";
-    document.querySelector("#suitePlatform").value = task.platform || "Amazon";
-    document.querySelector("#suiteCandidateCount").value = String(Math.min(6, Math.max(1, Number(latestJob?.requestedCount) || 6)));
     updateSuiteCandidateCopy();
     setSuiteArtboardCount(Number(latestJob?.requestedCount || 6));
     document.querySelector("#suitePrompt").value = latestJob?.prompt?.userPrompt || task.brief?.promptText || "";
@@ -1559,7 +1556,7 @@ function addHistoryRecords(entries) {
       title: entry.title || "Untitled task",
       sku: "",
       productName: entry.title || "Untitled product",
-      platform: "Amazon",
+      platform: "TEMU",
       workflowType,
       imageTypes: [entry.mode === "suite" ? "main" : "selling_point"],
       status: entry.mode === "revision" ? "revision_needed" : "generated",
@@ -1600,7 +1597,7 @@ function addHistoryRecords(entries) {
         size: workflowType === "suite" ? document.querySelector("#suiteRatio")?.value || "1:1" : "1:1",
         quality: "draft"
       },
-      requestedCount: workflowType === "suite" ? selectedSuiteCandidateCount() : 1,
+      requestedCount: workflowType === "suite" ? legacySuiteArtboardCount() : 1,
       completedAt: createdAt,
       createdAt
     };
@@ -1811,9 +1808,12 @@ function resetSuiteSelection() {
 }
 
 async function generateSuite() {
+  showView("promptOptimization");
+  return;
+  /* Legacy task playback remains below for historical records only. */
   const prompt = document.querySelector("#suitePrompt").value.trim();
   const generateButton = document.querySelector("#generateSuite");
-  const candidateCount = selectedSuiteCandidateCount();
+  const candidateCount = legacySuiteArtboardCount();
   if (!prompt) {
     setSuiteFeedback("\u8bf7\u5148\u8f93\u5165\u5957\u56fe\u521b\u610f\u63cf\u8ff0\uff0c\u518d\u5f00\u59cb\u751f\u6210\u3002");
     document.querySelector("#suitePrompt").focus();
@@ -1840,7 +1840,7 @@ async function generateSuite() {
     const task = await createBackendTask("suite", {
       title: `${productName} \u00b7 AI \u5957\u56fe\u4efb\u52a1`,
       productName,
-      platform: document.querySelector("#suitePlatform")?.value || "Amazon",
+      platform: "TEMU",
       prompt,
       imageTypes: ["main"],
       layoutRequirement: "none"
@@ -1886,7 +1886,6 @@ async function generateSuite() {
 }
 
 document.querySelector("#generateSuite").addEventListener("click", generateSuite);
-document.querySelector("#suiteCandidateCount")?.addEventListener("change", updateSuiteCandidateCopy);
 updateSuiteCandidateCopy();
 
 document.querySelector("#suitePrompt").addEventListener("keydown", (event) => {
@@ -2118,7 +2117,7 @@ async function generateSingle() {
     const task = await createBackendTask("single", {
       title: `${productName} \u00b7 ${imageType}`,
       productName,
-      platform: document.querySelector("#singlePlatform")?.value || "Amazon",
+      platform: "TEMU",
       prompt,
       imageTypes: [imageType],
       layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
@@ -2301,7 +2300,7 @@ document.querySelector("#approveSingle").addEventListener("click", async () => {
 function collectFormData() {
   return {
     product: document.querySelector("#product").value.trim(),
-    platform: document.querySelector("#platform").value,
+    platform: "TEMU",
     types: [...document.querySelectorAll(".choice.active")].map((button) => button.dataset.value),
     sellingPoint: document.querySelector("#sellingPoint").value.trim(),
     audience: document.querySelector("#audience").value.trim(),

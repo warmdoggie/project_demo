@@ -10,18 +10,14 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const workspace = fs.readFileSync(path.join(root, "promptOptimizationWorkspace.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
-const slots = [
-  "hero", "usage_scene", "multi_angle", "ambient_scene", "model",
-  "core_selling_point", "product_detail", "comparison", "dimensions", "specification_table",
-  "accessories", "craft", "sku_series", "ingredients", "usage_advice", "after_sales", "purchase_guide"
-];
-
 expect(html.includes('id="promptOptimizationView"'), "Prompt optimization workspace exists");
 expect(html.includes('data-view="promptOptimization"'), "Sidebar exposes prompt optimization workspace");
-for (const slot of slots) {
-  expect(html.includes(`data-temu-slot-id="${slot}"`), `Slot card exists: ${slot}`);
-}
-expect(html.includes('id="temuMainSelectedCount"') && html.includes('id="temuDetailSelectedCount"'), "Each slot group has a selected count");
+expect(html.includes('id="temuSuitePositions"'), "Prompt workspace exposes ordered suite positions");
+expect(workspace.includes("TEMU_SLOT_OPTIONS"), "Workspace retains the complete replaceable slot catalog");
+expect(workspace.includes("DEFAULT_SUITE_TYPES"), "Workspace defines the approved six defaults");
+expect(workspace.includes("collectSuiteSlots"), "Workspace submits ordered slot instances");
+expect(workspace.includes("generate-suite"), "Workspace starts a confirmed suite in one action");
+expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
@@ -47,6 +43,7 @@ expect(workspace.includes("if (!saved) throw new Error"), "Plan confirmation sto
 expect(!workspace.includes('provider: "mock"'), "Workspace must not force paid deployments back to the mock image provider");
 expect(workspace.includes("report.standardAssets"), "Verification UI renders standard product references");
 expect(styles.includes(".temu-verification-images"), "Standard and generated images have comparison styling");
+expect(styles.includes(".temu-suite-position"), "Ordered suite positions have explicit styling");
 expect(workspace.includes("function renderAgentRun"), "Workspace formats planner provenance");
 expect(workspace.includes("resolvedModel"), "Workspace displays the resolved model");
 expect(workspace.includes("providerLatencyMs"), "Workspace displays planner latency");

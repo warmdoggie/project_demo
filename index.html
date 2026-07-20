@@ -139,15 +139,6 @@
                 <span>产品名称 / SKU <em>*</em></span>
                 <input id="product" required value="雾感丝绒唇釉 · LIP-024" placeholder="输入产品名称或 SKU">
               </label>
-              <label>
-                <span>投放平台 <em>*</em></span>
-                <select id="platform" required>
-                  <option>Amazon</option>
-                  <option>TikTok Shop</option>
-                  <option>Temu</option>
-                  <option>独立站</option>
-                </select>
-              </label>
               <label class="wide">
                 <span>图片类型 <em>*</em></span>
                 <div class="choice-row" id="imageTypes">
@@ -251,28 +242,8 @@
               <label class="temu-upload-field"><span>风格参考图</span><small>只影响构图、光影和氛围，不改变产品</small><input id="temuStyleReferenceFiles" type="file" accept="image/*" multiple></label>
               <label class="temu-field temu-field-wide"><span>套图视觉风格</span><input id="temuVisualStyle" value="干净、高级、具有彩妆商业摄影质感" placeholder="例如：柔雾裸粉、轻奢棚拍"></label>
             </div>
-            <div class="temu-section-heading"><span>02</span><div><h3>选择套图用途</h3><p>自由组合，仅为已选择的图位生成逐图 Prompt。</p></div></div>
-            <fieldset class="temu-slot-group"><legend><b>商品主图</b><span>选中 <i id="temuMainSelectedCount">4</i></span></legend><div class="temu-slot-grid">
-              <label class="temu-slot-card is-selected" data-temu-slot-id="hero" data-temu-slot-group="main"><input type="checkbox" checked><b>S-01</b><strong>首屏主视觉</strong><small>吸引眼球的首屏大图，展示产品整体形象</small></label>
-              <label class="temu-slot-card is-selected" data-temu-slot-id="usage_scene" data-temu-slot-group="main"><input type="checkbox" checked><b>S-02</b><strong>使用场景图</strong><small>展示产品真实使用场景</small></label>
-              <label class="temu-slot-card is-selected" data-temu-slot-id="multi_angle" data-temu-slot-group="main"><input type="checkbox" checked><b>S-03</b><strong>多角度图</strong><small>全方位展示产品外观细节</small></label>
-              <label class="temu-slot-card is-selected" data-temu-slot-id="ambient_scene" data-temu-slot-group="main"><input type="checkbox" checked><b>S-04</b><strong>场景氛围图</strong><small>营造产品使用的氛围感</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="model" data-temu-slot-group="main"><input type="checkbox"><b>S-05</b><strong>模特图</strong><small>真人模特佩戴或使用产品的实拍展示</small></label>
-            </div></fieldset>
-            <fieldset class="temu-slot-group"><legend><b>详情页</b><span>选中 <i id="temuDetailSelectedCount">2</i></span></legend><div class="temu-slot-grid">
-              <label class="temu-slot-card is-selected" data-temu-slot-id="core_selling_point" data-temu-slot-group="detail"><input type="checkbox" checked><b>D-01</b><strong>核心卖点图</strong><small>突出产品核心优势</small></label>
-              <label class="temu-slot-card is-selected" data-temu-slot-id="product_detail" data-temu-slot-group="detail"><input type="checkbox" checked><b>D-02</b><strong>商品细节图</strong><small>展示产品细节与质感</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="comparison" data-temu-slot-group="detail"><input type="checkbox"><b>D-03</b><strong>对比图</strong><small>展示使用前后效果对比</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="dimensions" data-temu-slot-group="detail"><input type="checkbox"><b>D-04</b><strong>尺寸规格图</strong><small>展示产品尺寸规格对比</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="specification_table" data-temu-slot-group="detail"><input type="checkbox"><b>D-05</b><strong>详细规格参数表</strong><small>清晰展示产品核心参数信息</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="accessories" data-temu-slot-group="detail"><input type="checkbox"><b>D-06</b><strong>配件/赠品图</strong><small>明确购买权益全部物品</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="craft" data-temu-slot-group="detail"><input type="checkbox"><b>D-07</b><strong>工艺制作图</strong><small>展示产品制作工艺流程</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="sku_series" data-temu-slot-group="detail"><input type="checkbox"><b>D-08</b><strong>系列展示图</strong><small>展示多款式/多 SKU 全系列产品</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="ingredients" data-temu-slot-group="detail"><input type="checkbox"><b>D-09</b><strong>商品成分图</strong><small>展示产品成分或材质</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="usage_advice" data-temu-slot-group="detail"><input type="checkbox"><b>D-10</b><strong>使用建议图</strong><small>展示正确使用方法与注意事项</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="after_sales" data-temu-slot-group="detail"><input type="checkbox"><b>D-11</b><strong>售后保障图</strong><small>展示品牌售后承诺内容</small></label>
-              <label class="temu-slot-card" data-temu-slot-id="purchase_guide" data-temu-slot-group="detail"><input type="checkbox"><b>D-12</b><strong>购买引导图</strong><small>引导用户下单购买</small></label>
-            </div></fieldset>
+            <div class="temu-section-heading"><span>02</span><div><h3>确认 6 张套图定位</h3><p>每个位置独立生成一张；可逐张替换定位，不会把整套缩略图塞进单张画面。</p></div></div>
+            <div id="temuSuitePositions" class="temu-suite-positions" aria-label="六张套图定位"></div>
             <div class="temu-form-actions"><span id="temuFormStatus" aria-live="polite"></span><button type="button" class="primary-button" id="temuCreatePlan">智能生成套图 Prompt</button></div>
           </section>
           <aside class="temu-review-panel">
@@ -290,6 +261,7 @@
             <div class="temu-empty-state" id="temuEmptyState"><b>尚未生成方案</b><p>每张图会在这里获得独立的中文 Prompt 和英文广告文案。</p></div>
             <div id="temuPlanItems" class="temu-plan-items"></div>
             <div class="temu-confirm-bar" id="temuConfirmBar" hidden><span>确认后产品事实与当前 Prompt 版本将被锁定。</span><button type="button" class="primary-button" id="temuConfirmPlan">确认方案</button></div>
+            <div class="temu-confirm-bar" id="temuGenerateBar" hidden><span id="temuSuiteProgress">6 个图位将分别生成。</span><button type="button" class="primary-button" id="temuGenerateSuite">生成整套 6 张</button></div>
           </aside>
         </div>
       </section>
@@ -319,32 +291,12 @@
 
               <div class="suite-field-row">
                 <label class="suite-field">
-                  <span>投放平台</span>
-                  <select id="suitePlatform">
-                    <option>Amazon</option>
-                    <option>TikTok Shop</option>
-                    <option>Temu</option>
-                    <option>独立站</option>
-                  </select>
-                </label>
-                <label class="suite-field">
                   <span>画面比例</span>
                   <select id="suiteRatio">
                     <option>1 : 1</option>
                     <option>4 : 5</option>
                     <option>3 : 4</option>
                     <option>16 : 9</option>
-                  </select>
-                </label>
-                <label class="suite-field">
-                  <span>生图数量</span>
-                  <select id="suiteCandidateCount">
-                    <option value="1">1 张</option>
-                    <option value="2">2 张</option>
-                    <option value="3">3 张</option>
-                    <option value="4">4 张</option>
-                    <option value="5">5 张</option>
-                    <option value="6" selected>6 张</option>
                   </select>
                 </label>
               </div>
@@ -457,7 +409,7 @@
                 <span>✦</span>
                 <div><strong>描述你想要的套图</strong><small>支持自然语言，生成后可点选单张继续修改</small></div>
               </div>
-              <textarea id="suitePrompt" placeholder="例如：为这款唇釉生成一套高级感 Amazon 套图……">为这款雾感丝绒唇釉生成一套高级商业摄影风格的 Amazon 图片，突出持久不脱妆、轻盈不拔干。使用深酒红和柔和裸粉配色，产品必须保持外形、色号、Logo 和包装文字不变，画面留出文案位置。</textarea>
+              <textarea id="suitePrompt" placeholder="例如：为这款唇釉生成一套高级感 TEMU 套图……">为这款雾感丝绒唇釉生成一套高级商业摄影风格的 TEMU 图片，突出持久不脱妆、轻盈不拔干。使用深酒红和柔和裸粉配色，产品必须保持外形、色号、Logo 和包装文字不变，画面留出文案位置。</textarea>
               <div class="prompt-send-row">
                 <span>⌘ + Enter 快速生成</span>
                 <button type="button" class="primary-button" id="generateSuite">生成 6 张套图 <b>✦</b></button>
@@ -542,15 +494,6 @@
               </label>
 
               <div class="suite-field-row">
-                <label class="suite-field">
-                  <span>投放平台</span>
-                  <select id="singlePlatform">
-                    <option>Amazon</option>
-                    <option>TikTok Shop</option>
-                    <option>Temu</option>
-                    <option>独立站</option>
-                  </select>
-                </label>
                 <label class="suite-field">
                   <span>图片类型</span>
                   <select id="singleImageType">
@@ -862,7 +805,7 @@
             <div class="panel-heading compact"><h2>需求摘要</h2><span class="tag">已结构化</span></div>
             <dl class="summary-list">
               <div><dt>产品</dt><dd id="summaryProduct">雾感丝绒唇釉</dd></div>
-              <div><dt>平台</dt><dd id="summaryPlatform">Amazon</dd></div>
+              <div><dt>平台</dt><dd id="summaryPlatform">TEMU</dd></div>
               <div><dt>图片</dt><dd id="summaryTypes">主图、卖点图</dd></div>
               <div><dt>目标人群</dt><dd id="summaryAudience">欧美年轻女性</dd></div>
               <div><dt>风格</dt><dd id="summaryStyle">高级商业摄影</dd></div>

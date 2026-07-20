@@ -11,7 +11,7 @@ function list(value) {
 function normalizePromptBrief(input = {}) {
   const safe = sanitizePromptInput(input, { maxStringLength: 2000, maxTotalLength: 20000 });
   return {
-    platform: text(safe.platform) || "TEMU",
+    platform: "TEMU",
     category: text(safe.category) || "general",
     appearanceText: text(safe.appearanceText),
     claimCandidates: list(safe.claims),

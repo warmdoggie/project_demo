@@ -3,6 +3,17 @@
   if (!root) return;
 
   const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [] };
+  const TEMU_SLOT_OPTIONS = Object.freeze([
+    ["hero", "商品主图"], ["usage_scene", "使用场景图"], ["multi_angle", "多角度图"],
+    ["ambient_scene", "场景氛围图"], ["model", "模特图"], ["core_selling_point", "核心卖点 / 效果图"],
+    ["product_detail", "商品细节图"], ["comparison", "对比图"], ["dimensions", "规格尺寸图"],
+    ["specification_table", "规格参数表"], ["accessories", "配件 / 赠品图"], ["craft", "工艺制作图"],
+    ["sku_series", "系列展示图"], ["ingredients", "商品成分图"], ["usage_advice", "使用建议图"],
+    ["after_sales", "售后保障图"], ["purchase_guide", "购买引导图"]
+  ]);
+  const DEFAULT_SUITE_TYPES = Object.freeze([
+    "hero", "core_selling_point", "usage_scene", "product_detail", "comparison", "dimensions"
+  ]);
   const apiBaseUrl = window.FRAME_API_BASE_URL
     || localStorage.getItem("frame-api-base-url")
     || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
@@ -28,22 +39,36 @@
       .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   }
 
-  function selectedSlotIds() {
-    return [...root.querySelectorAll("[data-temu-slot-id] input:checked")]
-      .map((input) => input.closest("[data-temu-slot-id]").dataset.temuSlotId);
+  function renderSuitePositions() {
+    document.querySelector("#temuSuitePositions").innerHTML = DEFAULT_SUITE_TYPES.map((selectedType, index) => {
+      const slotInstanceId = `suite_slot_${String(index + 1).padStart(2, "0")}`;
+      const options = TEMU_SLOT_OPTIONS.map(([value, label]) => (
+        `<option value="${value}"${value === selectedType ? " selected" : ""}>${label}</option>`
+      )).join("");
+      return `<div class="temu-suite-position" data-suite-slot-instance="${slotInstanceId}" data-suite-slot-index="${index + 1}">
+        <b>${String(index + 1).padStart(2, "0")}</b>
+        <label><span>第 ${index + 1} 张定位</span><select data-suite-slot-type aria-label="第 ${index + 1} 张图片定位">${options}</select></label>
+      </div>`;
+    }).join("");
   }
 
-  function updateSelectedCounts() {
-    for (const group of ["main", "detail"]) {
-      const count = root.querySelectorAll(`[data-temu-slot-group="${group}"] input:checked`).length;
-      document.querySelector(group === "main" ? "#temuMainSelectedCount" : "#temuDetailSelectedCount").textContent = count;
-    }
+  function collectSuiteSlots() {
+    return [...root.querySelectorAll("[data-suite-slot-instance]")].map((row) => ({
+      slotInstanceId: row.dataset.suiteSlotInstance,
+      slotIndex: Number(row.dataset.suiteSlotIndex),
+      slotType: row.querySelector("[data-suite-slot-type]").value
+    }));
+  }
+
+  function selectedSlotIds() {
+    return collectSuiteSlots().map((slot) => slot.slotType);
   }
 
   function collectPromptOptimizationInput() {
     const productName = value("temuProductName");
     const standardFiles = [...document.querySelector("#temuStandardFiles").files];
-    const slots = selectedSlotIds();
+    const suiteSlots = collectSuiteSlots();
+    const slots = suiteSlots.map((slot) => slot.slotType);
     if (!productName) throw new Error("请填写产品名。");
     if (!standardFiles.length) throw new Error("请至少上传一张清晰的产品标准图。");
     if (!slots.length) throw new Error("请至少选择一个套图用途。");
@@ -67,6 +92,7 @@
       productName,
       standardFiles,
       styleFiles: [...document.querySelector("#temuStyleReferenceFiles").files],
+      suiteSlots,
       selectedSlotIds: slots,
       brand: value("temuBrand"),
       dimensions: value("temuDimensions"),
@@ -223,7 +249,7 @@
           productName: input.productName,
           platform: "TEMU",
           workflowType: "suite",
-          imageTypes: input.selectedSlotIds,
+          imageTypes: input.suiteSlots.map((slot) => slot.slotType),
           brief: { visualStyle: input.visualStyle, sellingPoints: input.claims.join("；") }
         }
       });
@@ -251,7 +277,7 @@
             modelProfile: input.modelProfile,
             sourceAssetIds: state.standardAssets.map((asset) => asset.id)
           },
-          selectedSlotIds: input.selectedSlotIds,
+          suiteSlots: input.suiteSlots,
           styleReferenceAssetIds: state.styleAssets.map((asset) => asset.id),
           visualStyle: input.visualStyle
         }
@@ -274,8 +300,8 @@
 
   function itemCardMarkup(item) {
     const lockedFacts = item.lockedFacts.map((fact) => `<span>${escape(fact)}</span>`).join("");
-    return `<article class="temu-plan-item" data-temu-item-id="${escape(item.id)}">
-      <header><div><small>${escape(item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
+    return `<article class="temu-plan-item" data-temu-item-id="${escape(item.id)}" data-slot-instance-id="${escape(item.slotInstanceId)}">
+      <header><div><small>第 ${escape(item.slotIndex)} 张 · ${escape(item.slotType || item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
       <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" readonly></label>
       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt>${escape(item.chinesePrompt)}</textarea></label>
@@ -326,6 +352,7 @@
       state.plan = data.plan;
       document.querySelector("#temuPlanState").textContent = `已确认 · ${state.items.length} 张`;
       document.querySelector("#temuConfirmBar").hidden = true;
+      document.querySelector("#temuGenerateBar").hidden = false;
       document.querySelectorAll("[data-temu-generate]").forEach((action) => { action.disabled = false; });
       document.querySelectorAll("[data-temu-save]").forEach((action) => { action.disabled = true; });
     } catch (error) {
@@ -370,6 +397,56 @@
     }
   }
 
+  async function pollPromptItemJob(entry) {
+    const item = state.items.find((candidate) => candidate.slotInstanceId === entry.slotInstanceId);
+    const card = item ? root.querySelector(`[data-temu-item-id="${item.id}"]`) : null;
+    const resultContainer = card?.querySelector("[data-temu-result]");
+    if (!card || !resultContainer) throw new Error(`找不到第 ${entry.slotIndex} 张图位。`);
+    resultContainer.innerHTML = '<p class="temu-generating">正在生成并进行产品保真验证…</p>';
+    const completed = await GenerationLifecycle.pollJob({
+      jobId: entry.job.id,
+      intervalMs: 500,
+      fetchJob: (jobId) => apiRequest(`/api/generation-jobs/${jobId}`),
+      onUpdate: (detail) => {
+        resultContainer.innerHTML = `<p class="temu-generating">生成进度 ${detail.job.progress || 0}%</p>`;
+      }
+    });
+    const version = completed.versions[0];
+    const asset = completed.assets.find((candidate) => candidate.id === version.assetId);
+    const reportData = await apiRequest(`/api/versions/${version.id}/verification-report`);
+    renderVerificationReport(resultContainer, reportData.report, { version, asset });
+    const button = card.querySelector("[data-temu-generate]");
+    button.dataset.generated = "true";
+    button.textContent = "重新生成此图";
+  }
+
+  async function generatePromptSuite() {
+    const button = document.querySelector("#temuGenerateSuite");
+    const progress = document.querySelector("#temuSuiteProgress");
+    button.disabled = true;
+    progress.textContent = "正在启动 6 个独立图位任务…";
+    try {
+      const started = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/generate-suite`, {
+        method: "POST",
+        body: { modelConfig: { size: "1:1", quality: "draft" } }
+      });
+      let completedCount = 0;
+      const results = await Promise.allSettled(started.jobs.map(async (entry) => {
+        await pollPromptItemJob(entry);
+        completedCount += 1;
+        progress.textContent = `已完成 ${completedCount}/${started.jobs.length} 个图位`;
+      }));
+      const failedCount = results.filter((result) => result.status === "rejected").length;
+      progress.textContent = failedCount
+        ? `已完成 ${results.length - failedCount}/${results.length} 个图位 · ${failedCount} 个失败，可逐张重试`
+        : `已完成 ${results.length}/${results.length} 个图位`;
+    } catch (error) {
+      progress.textContent = error.message || "整套生成启动失败。";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function renderVerificationReport(container, report, context = {}) {
     const labels = { passed: "保真通过", failed: "验证未通过", manual_review_required: "需人工确认" };
     const checks = report.checks.map((check) => `<li data-state="${check.state}"><b>${escape(check.key)}</b><span>${escape(check.state)}</span><p>${escape(check.reason || `评分 ${Math.round(check.score * 100)}`)}</p></li>`).join("");
@@ -399,19 +476,26 @@
     });
   }
 
-  root.querySelectorAll("[data-temu-slot-id] input").forEach((checkbox) => {
-    checkbox.addEventListener("change", () => {
-      checkbox.closest(".temu-slot-card").classList.toggle("is-selected", checkbox.checked);
-      updateSelectedCounts();
+  renderSuitePositions();
+  root.querySelectorAll("[data-suite-slot-type]").forEach((select) => {
+    select.addEventListener("change", () => {
+      state.plan = null;
+      state.items = [];
+      document.querySelector("#temuPlanItems").innerHTML = "";
+      document.querySelector("#temuEmptyState").hidden = false;
+      document.querySelector("#temuConfirmBar").hidden = true;
+      document.querySelector("#temuGenerateBar").hidden = true;
+      document.querySelector("#temuPlanState").textContent = "定位已修改，等待重新规划";
     });
   });
   document.querySelector("#temuCreatePlan").addEventListener("click", createPromptOptimizationPlan);
   document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);
   document.querySelector("#temuConfirmPlan").addEventListener("click", confirmCurrentPlan);
-  updateSelectedCounts();
+  document.querySelector("#temuGenerateSuite").addEventListener("click", generatePromptSuite);
 
   window.TemuPromptOptimization = {
     collectPromptOptimizationInput,
+    collectSuiteSlots,
     createPromptOptimizationPlan,
     collectClaimReview,
     renderPromptAnalysisReview,

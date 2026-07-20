@@ -134,7 +134,7 @@ async function main() {
     const designerTask = await request(baseUrl, "/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: designerCookie },
-      body: JSON.stringify({ title: "Designer prompt workspace", workflowType: "suite", platform: "TEMU" })
+      body: JSON.stringify({ title: "Designer prompt workspace", workflowType: "suite", platform: "Amazon" })
     });
     expect(designerTask.response.status === 201, "Designer should create the task required by the prompt workspace");
 
@@ -152,6 +152,7 @@ async function main() {
     });
     expect(createdTask.response.status === 201, "Authenticated user should create a suite task");
     const taskId = createdTask.payload.data.task.id;
+    expect(createdTask.payload.data.task.platform === "TEMU", "New task platform must be canonicalized to TEMU");
     const standardAssetResponse = await request(baseUrl, `/api/tasks/${taskId}/assets`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },

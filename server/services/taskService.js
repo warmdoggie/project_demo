@@ -4,7 +4,6 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 
 const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
-const DEFAULT_PLATFORM = "Amazon";
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -53,7 +52,7 @@ function normalizeTaskInput(input) {
     title,
     sku: normalizeString(input?.sku),
     productName: productName || title,
-    platform: normalizeString(input?.platform) || DEFAULT_PLATFORM,
+    platform: "TEMU",
     workflowType,
     imageTypes: normalizeStringArray(input?.imageTypes),
     brief: normalizeBrief(input?.brief),
