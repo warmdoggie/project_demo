@@ -1,0 +1,130 @@
+const { ProxyAgent } = require("undici");
+const { assertPromptRoleReady } = require("../config/promptModelRoles");
+const { createHttpError } = require("../utils/errors");
+const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
+const { classifyPromptProviderFailure, selectPromptFetch } = require("./apimartTemuPromptAgent");
+
+const SYSTEM_POLICY = [
+  "Return strict JSON only.",
+  "Produce one short English visual headline candidate per supplied claim.",
+  "Do not add facts, numbers, durations, comparisons, certifications, medical language, or performance intensity absent from the exact source claim.",
+  "Suggestions remain unapproved until the user explicitly approves them."
+].join(" ");
+
+const RISK_TERMS = Object.freeze([
+  "best", "better", "clinically", "clinical", "cure", "dermatologist", "heal", "leading", "medical", "more", "most", "proven", "superior", "therapeutic"
+]);
+
+function fail(message, details) {
+  throw createHttpError(400, "VALIDATION_ERROR", message, details);
+}
+
+function exactKeys(value, allowed, field) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${field} must be an object`, { field });
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  const missing = allowed.filter((key) => !(key in value));
+  if (unknown.length || missing.length) fail(`${field} has an invalid schema`, { field, unknown, missing });
+}
+
+function text(value, field) {
+  if (typeof value !== "string" || !value.trim()) fail(`${field} must be a non-empty string`, { field });
+  return value.trim();
+}
+
+function validateCopySuggestions(value, claims = []) {
+  exactKeys(value, ["items"], "copySuggestions");
+  if (!Array.isArray(value.items) || value.items.length !== claims.length) {
+    fail("Copy suggestions must contain exactly one item per claim", { expected: claims.length, received: value.items?.length });
+  }
+  const copyIds = new Set();
+  const items = value.items.map((item, index) => {
+    const field = `copySuggestions.items[${index}]`;
+    exactKeys(item, ["claimId", "copyId", "text"], field);
+    const expectedClaim = claims[index];
+    const claimId = text(item.claimId, `${field}.claimId`);
+    if (claimId !== expectedClaim?.claimId) fail("Copy suggestion claim order or identity does not match", { expected: expectedClaim?.claimId, received: claimId });
+    const copyId = text(item.copyId, `${field}.copyId`);
+    if (copyIds.has(copyId)) fail("Copy suggestion ids must be unique", { copyId });
+    copyIds.add(copyId);
+    const copy = text(item.text, `${field}.text`);
+    if (!/^[\x00-\x7F]+$/.test(copy) || !/[A-Za-z]/.test(copy)) fail("Copy suggestion must be English-only ASCII text", { claimId });
+    if (copy.split(/\s+/).length > 8) fail("Copy suggestion exceeds eight words", { claimId });
+    const source = String(expectedClaim?.value || "").toLowerCase();
+    const normalizedCopy = copy.toLowerCase();
+    const addedRiskTerms = RISK_TERMS.filter((term) => new RegExp(`\\b${term}\\b`, "i").test(normalizedCopy) && !new RegExp(`\\b${term}\\b`, "i").test(source));
+    if (addedRiskTerms.length) fail("Copy suggestion adds unsupported regulated or comparative language", { claimId, addedRiskTerms });
+    const sourceDigits = new Set(source.match(/\d+/g) || []);
+    const addedDigits = (normalizedCopy.match(/\d+/g) || []).filter((digits) => !sourceDigits.has(digits));
+    if (addedDigits.length) fail("Copy suggestion adds unsupported numbers", { claimId, addedDigits });
+    return { claimId, copyId, text: copy };
+  });
+  return { items };
+}
+
+function endpoint(baseUrl, requestPath = "/chat/completions") {
+  return `${String(baseUrl || "").replace(/\/$/, "")}/${String(requestPath).replace(/^\//, "")}`;
+}
+
+function providerError(message, details) {
+  const error = new Error(message);
+  Object.assign(error, details);
+  return error;
+}
+
+async function suggestCopiesWithConfig(input, config) {
+  const claims = Array.isArray(input?.claims) ? input.claims : [];
+  const fetchImpl = config.fetchImpl || selectPromptFetch(config);
+  const startedAt = Date.now();
+  let response;
+  try {
+    await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+    const dispatcher = String(config.proxyUrl || "").trim()
+      ? (config.dispatcherFactory ? config.dispatcherFactory(config.proxyUrl) : new ProxyAgent(config.proxyUrl))
+      : undefined;
+    response = await fetchImpl(endpoint(config.baseUrl, config.path), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: config.model,
+        stream: false,
+        temperature: 0.2,
+        max_tokens: Number(config.maxTokens || 1200),
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_POLICY },
+          { role: "user", content: JSON.stringify({ claims: claims.map(({ claimId, value }) => ({ claimId, value })), slots: input.slots || [], outputContract: { items: [{ claimId: "source claim id", copyId: "stable candidate id", text: "1 to 8 English words" }] } }) }
+        ]
+      }),
+      signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+      dispatcher
+    });
+  } catch (error) {
+    const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+    throw providerError(`Prompt copy request failed: ${diagnostic.userMessage}`, { failureCategory: diagnostic.failureCategory });
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = payload?.error?.message || payload?.data?.error?.message || `Prompt copy agent returned ${response.status}`;
+    throw providerError(message, { statusCode: response.status, ...classifyPromptProviderFailure(response.status, message) });
+  }
+  const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
+  const choice = data?.choices?.[0];
+  if (!choice || choice.finish_reason !== "stop") throw providerError("Prompt copy response was incomplete", { code: "INCOMPLETE_RESPONSE", failureCategory: "invalid_response" });
+  let parsed;
+  try {
+    parsed = JSON.parse(String(choice.message?.content || ""));
+  } catch (error) {
+    throw providerError(`Prompt copy agent returned invalid JSON: ${error.message}`, { failureCategory: "invalid_response" });
+  }
+  return {
+    ...validateCopySuggestions(parsed, claims),
+    meta: { provider: "apimart", requestedModel: config.model, resolvedModel: data?.model || config.model, providerLatencyMs: Date.now() - startedAt, finishReason: choice.finish_reason }
+  };
+}
+
+function suggestCopies(input) {
+  const config = assertPromptRoleReady("copy_agent");
+  return suggestCopiesWithConfig(input, { ...config, timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS });
+}
+
+module.exports = { RISK_TERMS, SYSTEM_POLICY, suggestCopies, suggestCopiesWithConfig, validateCopySuggestions };
