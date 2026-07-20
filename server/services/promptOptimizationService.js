@@ -22,6 +22,16 @@ const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
 const { buildAssetManifest } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
+const {
+  appendAuditEntries,
+  completedAuditEntries,
+  createPromptExecution,
+  failPromptStage,
+  finishPromptExecution,
+  skipPromptStage,
+  startedAuditEntries,
+  succeedPromptStage
+} = require("./promptExecutionRun");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -102,6 +112,7 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     styleIr: null,
     analysisRun: null,
     analysisRuns: [],
+    promptExecutions: [],
     status: "draft",
     createdBy: actorId,
     createdAt: now,
@@ -132,76 +143,125 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
     throw createHttpError(400, "ASSET_REQUIRED", "Every product identity asset must remain available before visual analysis");
   }
   const startedAt = new Date().toISOString();
-  try {
-    const [productResult, styleResult, copyResult] = await Promise.all([
-      promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
-      styleReferenceAssets.length
-        ? promptVisualAnalyzer.analyzeStyle({ assets: styleReferenceAssets })
-        : Promise.resolve({ data: textStyleIr(plan.brief?.styleText || plan.visualStyle), meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 } }),
-      promptCopyAgent.suggestCopies({ claims: plan.claimRegistry || [], slots: plan.selectedSlotIds.map((id) => ({ id, maxWords: 8 })) })
-    ]);
-    const productVisualIr = validateProductVisualIr(productResult.data, standardAssets);
-    const styleIr = validateStyleIr(styleResult.data, styleReferenceAssets);
-    const suggestedByClaim = Object.fromEntries((copyResult.items || []).map((item) => [item.claimId, item]));
-    const claimRegistry = (plan.claimRegistry || []).map((claim) => {
-      const suggestion = suggestedByClaim[claim.claimId];
-      return { ...claim, copyCandidates: suggestion ? [{ ...suggestion, status: "suggested" }] : [] };
-    });
-    const now = new Date().toISOString();
+  const execution = createPromptExecution({
+    kind: "analysis",
+    startedAt,
+    stages: [
+      { stage: "product_visual_analysis", role: "visual_analyzer" },
+      { stage: "style_analysis", role: styleReferenceAssets.length ? "visual_analyzer" : "deterministic" },
+      { stage: "copy_suggestions", role: "copy_agent" }
+    ]
+  });
+  const auditContext = { actorId, planId, taskId: plan.taskId };
+  await updateDatabase((current) => appendAuditEntries({
+    ...current,
+    promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
+      ? { ...item, promptExecutions: [execution, ...(item.promptExecutions || [])], updatedAt: startedAt }
+      : item)
+  }, startedAuditEntries(execution, auditContext)));
+
+  const operations = [
+    () => promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
+    () => styleReferenceAssets.length
+      ? promptVisualAnalyzer.analyzeStyle({ assets: styleReferenceAssets })
+      : Promise.resolve({ data: textStyleIr(plan.brief?.styleText || plan.visualStyle), meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 } }),
+    () => promptCopyAgent.suggestCopies({ claims: plan.claimRegistry || [], slots: plan.selectedSlotIds.map((id) => ({ id, maxWords: 8 })) })
+  ];
+  const settled = await Promise.allSettled(operations.map((operation) => operation()));
+  const completedAt = new Date().toISOString();
+  const results = {};
+  const stages = execution.stages.map((stageRun, index) => {
+    const outcome = settled[index];
+    if (outcome.status === "rejected") return failPromptStage(stageRun, outcome.reason, completedAt);
+    try {
+      if (stageRun.stage === "product_visual_analysis") validateProductVisualIr(outcome.value.data, standardAssets);
+      if (stageRun.stage === "style_analysis") validateStyleIr(outcome.value.data, styleReferenceAssets);
+      results[stageRun.stage] = outcome.value;
+      return succeedPromptStage(stageRun, outcome.value, completedAt);
+    } catch (error) {
+      return failPromptStage(stageRun, error, completedAt);
+    }
+  });
+  const completedExecution = finishPromptExecution(execution, stages, completedAt);
+  const failedStage = stages.find((stage) => stage.status === "failed");
+
+  if (failedStage) {
+    const sourceError = settled[stages.indexOf(failedStage)]?.reason || new Error(failedStage.errorMessage);
     const analysisRun = {
       id: createId("prompt_analysis"),
-      stage: "visual_analysis",
-      status: "ready",
-      startedAt,
-      completedAt: now,
-      product: sanitizeAgentMeta(productResult.meta),
-      style: sanitizeAgentMeta(styleResult.meta),
-      copy: sanitizeAgentMeta(copyResult.meta)
-    };
-    const updatedPlan = {
-      ...plan,
-      productVisualIr,
-      styleIr,
-      claimRegistry,
-      status: "analyzed",
-      analysisRun,
-      analysisRuns: [analysisRun, ...(plan.analysisRuns || [])],
-      updatedAt: now
-    };
-    await updateDatabase((current) => appendAuditLog({
-      ...current,
-      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
-    }, {
-      actorId,
-      action: "prompt_optimization.analyzed",
-      entityType: "promptOptimizationPlan",
-      entityId: planId,
-      metadata: { analysisRunId: analysisRun.id, productAssetCount: standardAssets.length, styleAssetCount: styleReferenceAssets.length },
-      createdAt: now
-    }));
-    return { plan: updatedPlan, items: [] };
-  } catch (error) {
-    const now = new Date().toISOString();
-    const analysisRun = {
-      id: createId("prompt_analysis"),
-      stage: "visual_analysis",
+      stage: failedStage.stage,
       status: "failed",
       startedAt,
-      completedAt: now,
-      validationErrors: [{ code: error?.code || "ANALYSIS_FAILED", message: String(error?.message || "Visual analysis failed").slice(0, 300) }]
+      completedAt,
+      validationErrors: [{ code: failedStage.errorCode, message: failedStage.errorMessage, details: { validationIssues: failedStage.validationIssues } }]
     };
-    await updateDatabase((current) => ({
+    await updateDatabase((current) => appendAuditEntries({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? {
         ...item,
         analysisRun,
         analysisRuns: [analysisRun, ...(item.analysisRuns || [])],
-        updatedAt: now
+        promptExecutions: [completedExecution, ...(item.promptExecutions || []).filter((candidate) => candidate.id !== execution.id)],
+        updatedAt: completedAt
       } : item)
-    }));
-    if (error?.code) throw error;
-    throw validation(error.message || "Prompt visual analysis failed");
+    }, completedAuditEntries(completedExecution, auditContext)));
+    const status = Number(sourceError?.status) || (failedStage.failureCategory === "validation" ? 400 : 503);
+    throw createHttpError(status, failedStage.errorCode || "PROMPT_ANALYSIS_FAILED", failedStage.errorMessage || "Prompt analysis failed", {
+      executionId: completedExecution.id,
+      stageRunId: failedStage.id,
+      stage: failedStage.stage,
+      failureCategory: failedStage.failureCategory,
+      validationIssues: failedStage.validationIssues
+    });
   }
+
+  const productResult = results.product_visual_analysis;
+  const styleResult = results.style_analysis;
+  const copyResult = results.copy_suggestions;
+  const productVisualIr = validateProductVisualIr(productResult.data, standardAssets);
+  const styleIr = validateStyleIr(styleResult.data, styleReferenceAssets);
+  const suggestedByClaim = Object.fromEntries((copyResult.items || []).map((item) => [item.claimId, item]));
+  const claimRegistry = (plan.claimRegistry || []).map((claim) => {
+    const suggestion = suggestedByClaim[claim.claimId];
+    return { ...claim, copyCandidates: suggestion ? [{ ...suggestion, status: "suggested" }] : [] };
+  });
+  const analysisRun = {
+    id: createId("prompt_analysis"),
+    stage: "visual_analysis",
+    status: "ready",
+    startedAt,
+    completedAt,
+    product: sanitizeAgentMeta(productResult.meta),
+    style: sanitizeAgentMeta(styleResult.meta),
+    copy: sanitizeAgentMeta(copyResult.meta)
+  };
+  const updatedPlan = {
+    ...plan,
+    productVisualIr,
+    styleIr,
+    claimRegistry,
+    status: "analyzed",
+    analysisRun,
+    analysisRuns: [analysisRun, ...(plan.analysisRuns || [])],
+    promptExecutions: [completedExecution, ...(plan.promptExecutions || [])],
+    updatedAt: completedAt
+  };
+  await updateDatabase((current) => {
+    let next = appendAuditEntries({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
+    }, completedAuditEntries(completedExecution, auditContext));
+    next = appendAuditLog(next, {
+      actorId,
+      action: "prompt_optimization.analyzed",
+      entityType: "promptOptimizationPlan",
+      entityId: planId,
+      metadata: { analysisRunId: analysisRun.id, executionId: completedExecution.id, productAssetCount: standardAssets.length, styleAssetCount: styleReferenceAssets.length },
+      createdAt: completedAt
+    });
+    return next;
+  });
+  return { plan: updatedPlan, items: [] };
 }
 
 async function reviewPromptOptimization(planId, input = {}, actorId = "local-user") {
@@ -281,6 +341,23 @@ async function generatePlanItems(planId, actorId = "local-user") {
     providerReadiness: getPromptAgentReadiness()
   });
   const startedAt = new Date().toISOString();
+  const planningExecution = createPromptExecution({
+    kind: "planning",
+    startedAt,
+    stages: [
+      { stage: "creative_planning", role: "creative_planner" },
+      { stage: "prompt_compilation", role: "deterministic" },
+      { stage: "prompt_quality_gate", role: "deterministic" }
+    ]
+  });
+  const planningAuditContext = { actorId, planId, taskId: plan.taskId };
+  await updateDatabase((current) => appendAuditEntries({
+    ...current,
+    promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
+      ? { ...item, promptExecutions: [planningExecution, ...(item.promptExecutions || [])], updatedAt: startedAt }
+      : item)
+  }, startedAuditEntries(planningExecution, planningAuditContext)));
+  let executionStages = [...planningExecution.stages];
   let failureStage = "planning";
   try {
     const registry = buildFactRegistry(plan.factsSnapshot);
@@ -329,6 +406,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
     if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.id))) {
       throw validation("Planner returned duplicate or unknown Creative IR slot ids");
     }
+    executionStages[0] = succeedPromptStage(executionStages[0], result, new Date().toISOString());
     failureStage = "compile";
     const packages = slots.map((slot) => compilePromptItem({
       facts: plan.factsSnapshot,
@@ -347,9 +425,16 @@ async function generatePlanItems(planId, actorId = "local-user") {
       creativeIr: creativeBySlot.get(slot.id) || null,
       assets: assetManifestInput
     }));
+    executionStages[1] = succeedPromptStage(executionStages[1], {
+      meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0, usage: { available: false }, finishReason: null }
+    }, new Date().toISOString(), { componentVersion: packages[0]?.versions?.compilerVersion || null, outputFingerprint: packages.map((item) => item.inputFingerprint).join(":") });
     failureStage = "quality";
     validateCompiledSuite(packages);
     const now = new Date().toISOString();
+    executionStages[2] = succeedPromptStage(executionStages[2], {
+      meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0, usage: { available: false }, finishReason: null }
+    }, now, { gateResult: "passed" });
+    const completedExecution = finishPromptExecution(planningExecution, executionStages, now);
     const priorItems = db.promptOptimizationItems.filter((item) => item.planId === planId);
     const priorBySlot = new Map(priorItems.map((item) => [item.slotId, item]));
     const exactFacts = registry.facts.filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value);
@@ -375,29 +460,61 @@ async function generatePlanItems(planId, actorId = "local-user") {
       };
     });
     const run = readyPlanningRun({ meta: result.meta, items: packages, startedAt, completedAt: now });
-    const updatedPlan = { ...plan, status: "planned", agentRun: sanitizeAgentMeta(result.meta), versionBundle: packages[0]?.versions || null, planningRuns: [run, ...(plan.planningRuns || [])], updatedAt: now };
-    await updateDatabase((current) => appendAuditLog({
-      ...current,
-      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),
-      promptOptimizationItems: [...items, ...current.promptOptimizationItems.filter((item) => item.planId !== planId)]
-    }, {
-      actorId,
-      action: "prompt_optimization.planned",
-      entityType: "promptOptimizationPlan",
-      entityId: planId,
-      metadata: { itemCount: items.length, planningRunId: run.id },
-      createdAt: now
-    }));
+    const updatedPlan = {
+      ...plan,
+      status: "planned",
+      agentRun: sanitizeAgentMeta(result.meta),
+      versionBundle: packages[0]?.versions || null,
+      planningRuns: [run, ...(plan.planningRuns || [])],
+      promptExecutions: [completedExecution, ...(plan.promptExecutions || [])],
+      updatedAt: now
+    };
+    await updateDatabase((current) => {
+      let next = appendAuditEntries({
+        ...current,
+        promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),
+        promptOptimizationItems: [...items, ...current.promptOptimizationItems.filter((item) => item.planId !== planId)]
+      }, completedAuditEntries(completedExecution, planningAuditContext));
+      next = appendAuditLog(next, {
+        actorId,
+        action: "prompt_optimization.planned",
+        entityType: "promptOptimizationPlan",
+        entityId: planId,
+        metadata: { itemCount: items.length, planningRunId: run.id, executionId: completedExecution.id },
+        createdAt: now
+      });
+      return next;
+    });
     return { plan: updatedPlan, items };
   } catch (error) {
     const now = new Date().toISOString();
     const run = failedPlanningRun({ error, stage: failureStage, startedAt, completedAt: now });
-    await updateDatabase((current) => ({
+    const failedIndex = ["planning", "schema"].includes(failureStage) ? 0 : failureStage === "compile" ? 1 : 2;
+    executionStages = executionStages.map((stage, index) => {
+      if (stage.status !== "started") return stage;
+      if (index === failedIndex) return failPromptStage(stage, error, now);
+      if (index > failedIndex) return skipPromptStage(stage, now);
+      return stage;
+    });
+    const completedExecution = finishPromptExecution(planningExecution, executionStages, now);
+    const failedExecutionStage = executionStages.find((stage) => stage.status === "failed");
+    await updateDatabase((current) => appendAuditEntries({
       ...current,
-      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? { ...item, planningRuns: [run, ...(item.planningRuns || [])], updatedAt: now } : item)
-    }));
-    if (error?.code) throw error;
-    throw validation(error.message || "Prompt planning failed");
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? {
+        ...item,
+        planningRuns: [run, ...(item.planningRuns || [])],
+        promptExecutions: [completedExecution, ...(item.promptExecutions || []).filter((candidate) => candidate.id !== planningExecution.id)],
+        updatedAt: now
+      } : item)
+    }, completedAuditEntries(completedExecution, planningAuditContext)));
+    const status = Number(error?.status) || (failedExecutionStage?.failureCategory === "validation" ? 400 : 503);
+    throw createHttpError(status, error?.code || "PROMPT_PLANNING_FAILED", error?.message || "Prompt planning failed", {
+      executionId: completedExecution.id,
+      stageRunId: failedExecutionStage?.id,
+      stage: failedExecutionStage?.stage,
+      failureCategory: failedExecutionStage?.failureCategory,
+      validationIssues: failedExecutionStage?.validationIssues || []
+    });
   }
 }
 

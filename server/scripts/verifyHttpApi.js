@@ -208,6 +208,7 @@ async function main() {
     });
     expect(analyzedPromptPlan.response.status === 200 && analyzedPromptPlan.payload.data.plan.status === "analyzed", "Prompt assets should be analyzed before planning");
     expect(analyzedPromptPlan.payload.data.plan.productVisualIr && analyzedPromptPlan.payload.data.plan.styleIr, "HTTP analysis returns both visual IRs");
+    expect(analyzedPromptPlan.payload.data.plan.promptExecutions[0].kind === "analysis", "HTTP analysis returns its execution audit");
     const analyzedClaim = analyzedPromptPlan.payload.data.plan.claimRegistry[0];
     const reviewedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/review`, {
       method: "PATCH",
@@ -231,6 +232,7 @@ async function main() {
     });
     expect(generatedPromptPlan.response.status === 200 && generatedPromptPlan.payload.data.items.length === 2, "Selected slots should produce two prompt items");
     expect(generatedPromptPlan.payload.data.items.some((item) => item.renderedPromptText.includes("HIGH SHINE FINISH")), "Approved HTTP copy reaches compiled prompts");
+    expect(generatedPromptPlan.payload.data.plan.promptExecutions[0].kind === "planning", "HTTP planning returns planning, compiler, and gate stages");
     const confirmedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/confirm`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -263,6 +265,7 @@ async function main() {
     expect(promptPlanDetail.response.ok && promptPlanDetail.payload.data.items.length === 2, "Prompt plan should be reloadable");
     expect(promptPlanDetail.payload.data.plan.agentRun.requestedModel === "mock", "Prompt detail should return planner model provenance");
     expect(promptPlanDetail.payload.data.plan.planningRuns[0].status === "ready", "Prompt detail should return planning run state");
+    expect(promptPlanDetail.payload.data.plan.promptExecutions.length >= 2, "Prompt detail returns historical prompt executions");
     let verifiedPromptVersion;
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const detail = await request(baseUrl, `/api/generation-jobs/${promptJob.payload.data.job.id}`, { headers: { Cookie: cookie } });

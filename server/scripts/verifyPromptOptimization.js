@@ -23,6 +23,7 @@ async function main() {
 
   const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const promptAgent = require("../agents/temuPromptAgent");
+  const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const {
     analyzePromptOptimization,
@@ -74,6 +75,44 @@ async function main() {
   expect(analyzed.plan.productVisualIr && analyzed.plan.styleIr, "Analysis persists Product and Style IR");
   expect(analyzed.plan.claimRegistry.every((claim) => claim.status === "pending"), "Claims remain pending after model analysis");
   expect(analyzed.plan.claimRegistry.every((claim) => claim.copyCandidates[0]?.status === "suggested"), "Copy candidates remain suggestions");
+  const analysisExecution = analyzed.plan.promptExecutions?.[0];
+  expect(analysisExecution?.kind === "analysis" && analysisExecution.status === "succeeded", "Analysis creates a successful unified execution");
+  expect(analysisExecution.stages.map((stage) => stage.stage).sort().join(",") === "copy_suggestions,product_visual_analysis,style_analysis", "Parallel analysis stages remain independently traceable");
+  expect(analysisExecution.stages.every((stage) => stage.status === "succeeded"), "Every successful analysis stage is persisted");
+
+  const failedAnalysisPlan = await createPromptOptimization({
+    taskId: "task_temugloss",
+    productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  const originalAnalyzeProduct = promptVisualAnalyzer.analyzeProduct;
+  const schemaFailure = Object.assign(new Error("productVisualIr has an invalid schema"), {
+    status: 400,
+    code: "VALIDATION_ERROR",
+    details: { field: "productVisualIr", missing: ["geometry"], unknown: ["shape"], issues: [
+      { field: "productVisualIr.geometry", issueType: "missing" },
+      { field: "productVisualIr.shape", issueType: "unknown" }
+    ] },
+    provider: "apimart",
+    model: "qwen3.7-plus",
+    rawResponse: JSON.stringify({ shape: "round", authorization: "Bearer hidden" }),
+    promptAttempts: [{ attemptNumber: 1, status: "failed", responsePreview: "safe", responseHash: "a".repeat(64) }]
+  });
+  promptVisualAnalyzer.analyzeProduct = async () => { throw schemaFailure; };
+  const failedAnalysisError = await expectReject(
+    () => analyzePromptOptimization(failedAnalysisPlan.plan.id, "designer_1"),
+    "VALIDATION_ERROR",
+    "Schema-invalid analysis returns a traceable error"
+  );
+  promptVisualAnalyzer.analyzeProduct = originalAnalyzeProduct;
+  expect(failedAnalysisError.details.executionId && failedAnalysisError.details.stageRunId, "Analysis error returns execution trace ids");
+  expect(failedAnalysisError.details.stage === "product_visual_analysis", "Analysis error identifies the failing stage");
+  const failedAnalysisDetail = await getPromptOptimization(failedAnalysisPlan.plan.id);
+  const failedExecution = failedAnalysisDetail.plan.promptExecutions[0];
+  expect(failedExecution.status === "failed", "Failed analysis execution is durable");
+  expect(failedExecution.stages.find((stage) => stage.stage === "product_visual_analysis").validationIssues.length === 2, "Failed stage retains schema differences");
+  expect(failedExecution.stages.filter((stage) => stage.status === "succeeded").length === 2, "Successful sibling stages survive a parallel failure");
+  expect(!JSON.stringify(failedExecution).includes("Bearer hidden"), "Execution diagnostics redact authorization values");
   await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before explicit review");
   const reviewed = await reviewPromptOptimization(created.plan.id, {
     verifiedClaimIds: [analyzed.plan.claimRegistry[0].claimId],
@@ -105,6 +144,7 @@ async function main() {
   expect(planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("HIGH SHINE FINISH"), "Approved copy reaches the compiler");
   expect(planned.plan.agentRun.resolvedModel === "mock", "Planner model provenance is persisted");
   expect(planned.plan.planningRuns[0].status === "ready", "Successful run is auditable");
+  expect(planned.plan.promptExecutions[0].kind === "planning" && planned.plan.promptExecutions[0].stages.length === 3, "Planning, compilation, and quality gate share one execution");
   expect(planned.plan.agentRun.usage.available === false, "Missing usage remains unavailable rather than zero");
 
   const creativeItems = planned.items.filter((item) => item.creativePlan).slice(0, 2);
@@ -185,11 +225,14 @@ async function main() {
   await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Changed facts invalidate the compiled plan");
 
   const database = await readDatabase();
-  expect(database.promptOptimizationPlans.length === 2, "Plans are persisted");
+  expect(database.promptOptimizationPlans.length === 3, "Plans are persisted");
   expect(database.promptOptimizationItems.length === 4, "Compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
+  expect(database.auditLogs.some((entry) => entry.action === "prompt_execution.started"), "Prompt execution starts are audited");
+  expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");
+  expect(!JSON.stringify(database.auditLogs).includes("Bearer hidden"), "Global prompt audit metadata contains no authorization values");
 
-  console.log(JSON.stringify({ ok: true, cases: 40, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 55, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {
