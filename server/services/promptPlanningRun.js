@@ -55,7 +55,7 @@ function failedPlanningRun({ error, stage = "planning", startedAt, completedAt }
     startedAt,
     completedAt,
     provider: String(process.env.PROMPT_AGENT_PROVIDER || "mock"),
-    requestedModel: String(process.env.PROMPT_AGENT_MODEL || (process.env.PROMPT_AGENT_PROVIDER === "mock" ? "mock" : "unknown")),
+    requestedModel: String(process.env.CREATIVE_PLANNER_MODEL || (process.env.PROMPT_AGENT_PROVIDER === "mock" ? "mock" : "unknown")),
     resolvedModel: null,
     providerLatencyMs: null,
     usage: safeUsage(null),

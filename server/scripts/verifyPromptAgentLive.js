@@ -11,7 +11,7 @@ function config() {
   return {
     baseUrl: process.env.PROMPT_AGENT_BASE_URL,
     apiKey: process.env.PROMPT_AGENT_API_KEY,
-    model: process.env.PROMPT_AGENT_MODEL,
+    model: process.env.CREATIVE_PLANNER_MODEL,
     path: process.env.PROMPT_AGENT_PATH || "/chat/completions",
     timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS || 120000,
     temperature: process.env.PROMPT_AGENT_TEMPERATURE || 0.3,

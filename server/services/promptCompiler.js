@@ -1,5 +1,6 @@
 const { createHttpError } = require("../utils/errors");
 const { buildAssetManifest, createExecutionPackage } = require("./promptExecutionPackage");
+const { adaptPromptSections } = require("./promptProviderAdapter");
 
 const NEGATIVE_TEXT = Object.freeze({
   additional_product: "不得添加额外商品主体",
@@ -61,7 +62,8 @@ function compositionLines(skill, creativeIr) {
     `商品位于 ${composition.productAnchor}，商品主体占画面约 ${composition.productScalePercent}%`,
     `商品旋转 ${composition.productRotationDegrees} 度，画面内商品数量 ${composition.productCount}`,
     `文案留白区域 ${composition.negativeSpaceZone}，景深层次 ${composition.depthLayers.join("、")}`,
-    `镜头：${creativeIr.camera.shotType}，${creativeIr.camera.viewAngle}，${creativeIr.camera.elevation}，${creativeIr.camera.lensStyle}，景深 ${creativeIr.camera.depthOfField}`
+    `镜头：${creativeIr.camera.shotType}，${creativeIr.camera.viewAngle}，${creativeIr.camera.elevation}，${creativeIr.camera.lensStyle}，景深 ${creativeIr.camera.depthOfField}`,
+    `商品呈现：组合 ${creativeIr.productPresentation.grouping}，遮挡 ${creativeIr.productPresentation.occlusion}，接触面 ${creativeIr.productPresentation.contactSurface}`
   ];
 }
 
@@ -71,8 +73,40 @@ function atmosphereLines(creativeIr, constraints) {
     `视觉风格：${constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"}`,
     `灯光：主光 ${creativeIr.lighting.keyLight}，补光 ${creativeIr.lighting.fillLight}，对比度 ${creativeIr.lighting.contrast}，阴影 ${creativeIr.lighting.shadowStyle}`,
     `背景：${creativeIr.background.type}，配色 ${creativeIr.background.palette.join("、")}，质感 ${creativeIr.background.texture}${creativeIr.background.environment ? `，环境 ${creativeIr.background.environment}` : ""}`,
+    `艺术指导：视觉密度 ${creativeIr.artDirection.visualDensity}，风格强度 ${creativeIr.artDirection.styleStrength}，图形母题 ${(creativeIr.artDirection.graphicMotifs || []).join("、") || "无"}`,
     ...(creativeIr.props || []).map((prop) => `辅助道具：${prop.type} / ${prop.name} / ${prop.position}`)
   ];
+}
+
+function productIdentityLines(productVisualIr) {
+  if (!productVisualIr) return ["product identity reference: strictly follow supplied product identity assets"];
+  return [
+    "product identity reference: strictly follow supplied product identity assets",
+    `观察到的商品几何：${productVisualIr.geometry.containerShape}，${productVisualIr.geometry.capShape}，${productVisualIr.geometry.proportions}`,
+    productVisualIr.materials.length ? `观察到的材质：${productVisualIr.materials.join("、")}` : "",
+    productVisualIr.colors.length ? `观察到的颜色：${productVisualIr.colors.map((item) => `${item.role} ${item.value}`).join("、")}` : "",
+    productVisualIr.uncertainties.length ? `视觉不确定项：${productVisualIr.uncertainties.join("、")}，不得自行补全` : ""
+  ].filter(Boolean);
+}
+
+function styleReferenceLines(styleIr) {
+  if (!styleIr) return [];
+  return [
+    `style reference: ${styleIr.composition.layoutFamily}，视觉密度 ${styleIr.composition.visualDensity}，留白 ${styleIr.composition.negativeSpace}`,
+    `风格镜头：${styleIr.camera.viewAngle}，${styleIr.camera.lensCharacter}`,
+    `风格灯光：${styleIr.lighting.key}，对比度 ${styleIr.lighting.contrast}，阴影 ${styleIr.lighting.shadow}`,
+    `风格配色：${[...styleIr.palette.dominant, ...styleIr.palette.accent].join("、")}，${styleIr.palette.relationship}`,
+    styleIr.materials.length ? `风格材质：${styleIr.materials.join("、")}` : "",
+    styleIr.graphicMotifs.length ? `风格图形母题：${styleIr.graphicMotifs.join("、")}` : "",
+    `禁止继承风格参考图身份：${styleIr.excludedIdentity.join("、")}`
+  ].filter(Boolean);
+}
+
+function approvedClaimLines(creativeIr, constraints) {
+  const claims = Object.fromEntries((constraints?.claimRegistry || []).map((claim) => [claim.claimId, claim]));
+  return (creativeIr?.copy?.claimRefs || []).map((claimId) => claims[claimId])
+    .filter((claim) => claim && ["verified", "approved"].includes(claim.status))
+    .map((claim) => `已核验卖点：${claim.value}`);
 }
 
 function selectedCopy(skill, creativeIr, constraints) {
@@ -106,14 +140,16 @@ function compilePromptItem(input = {}) {
     throw createHttpError(400, "VALIDATION_ERROR", "Planner and hybrid slots require Creative IR", { slotId: skill.slotId });
   }
 
-  const sections = [
-    linesSection("任务与平台", [`为 ${constraints.platform || "TEMU"} 生成 ${skill.slotId} 电商图片`, "输出一张可直接用于商品详情页的完整画面"]),
-    linesSection("产品事实", renderFactLines(registry)),
-    linesSection("构图与镜头", compositionLines(skill, creativeIr)),
-    linesSection("光线、背景与道具", atmosphereLines(creativeIr, constraints)),
-    linesSection("画面文字", copyLines(skill, creativeIr, constraints)),
-    linesSection("产品一致性", ["严格依据产品标准参考图保持产品外观、包装结构、Logo、标签位置、颜色和材质一致", "风格参考图只用于构图、光线和氛围，不得复制其中的商品主体"])
-  ].filter(Boolean);
+  const sections = {
+    task: linesSection("任务与平台", [`为 ${constraints.platform || "TEMU"} 生成 ${skill.slotId} 电商图片`, "输出一张可直接用于商品详情页的完整画面"]),
+    productFacts: linesSection("产品事实", renderFactLines(registry)),
+    productIdentity: linesSection("商品视觉身份", productIdentityLines(constraints.productVisualIr)),
+    composition: linesSection("构图与镜头", compositionLines(skill, creativeIr)),
+    styleReference: linesSection("风格参考", styleReferenceLines(constraints.styleIr)),
+    atmosphere: linesSection("光线、背景与道具", atmosphereLines(creativeIr, constraints)),
+    copy: linesSection("画面文字与已核验卖点", [...copyLines(skill, creativeIr, constraints), ...approvedClaimLines(creativeIr, constraints)]),
+    consistency: linesSection("产品一致性", ["严格依据产品标准参考图保持产品外观、包装结构、Logo、标签位置、颜色和材质一致", "风格参考图只用于构图、光线和氛围，不得复制其中的商品主体"])
+  };
   const negativeInstructions = skill.negativeElements.map((code) => ({ code, text: NEGATIVE_TEXT[code] || `避免 ${code}` }));
   const assetManifest = buildAssetManifest(assets);
   const englishAdCopy = selectedCopy(skill, creativeIr, constraints);
@@ -125,7 +161,7 @@ function compilePromptItem(input = {}) {
     creativeIr,
     assetManifest,
     versions,
-    renderedPromptText: sections.join("\n\n"),
+    renderedPromptText: adaptPromptSections(constraints.generationProvider, sections),
     englishAdCopy,
     negativeInstructions
   });

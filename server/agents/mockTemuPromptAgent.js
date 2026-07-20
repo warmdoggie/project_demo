@@ -1,16 +1,24 @@
 const { getSlotSkill } = require("../services/temuSlotSkills");
+const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
 
 function firstFactRef(registry, skill) {
   return (registry?.facts || []).find((fact) => skill.requiredFactTypes.includes(fact.type))?.factId || "product_name";
 }
 
-function creativeItem(slot, registry) {
+function creativeItem(slot, registry, context = {}) {
   const skill = getSlotSkill(slot.id);
   const scale = Math.round((skill.compositionRules.productScaleRange.min + skill.compositionRules.productScaleRange.max) / 2);
+  const strategy = resolvePromptStrategy({
+    platform: context.platform || "TEMU",
+    slotId: slot.id,
+    category: context.category || "general",
+    generationProvider: context.generationProvider || "apimart-gemini"
+  });
   return {
     slotId: slot.id,
     objective: slot.description || `Plan ${slot.id}`,
     creativeDirection: `clean commercial ${slot.id}`,
+    strategyId: strategy.strategyId,
     composition: {
       layoutType: skill.compositionRules.allowedLayoutTypes[0],
       productAnchor: skill.compositionRules.allowedProductAnchors[0],
@@ -23,19 +31,26 @@ function creativeItem(slot, registry) {
     camera: { shotType: "medium_closeup", viewAngle: slot.id === "multi_angle" ? "multiple" : "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
     lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
     background: { type: slot.id === "multi_angle" ? "studio_solid" : "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: null },
+    productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: [] },
+    referenceControl: {
+      productIdentityAssetIds: (context.standardAssets || []).map((asset) => asset.id),
+      styleAssetIds: (context.styleReferenceAssets || []).map((asset) => asset.id)
+    },
     copy: {
       approvedCopyId: null,
       zone: skill.copyRules.safeZones[0],
       alignment: "left",
-      factRefs: skill.copyRules.requireFactRefs ? [firstFactRef(registry, skill)] : []
+      factRefs: skill.copyRules.requireFactRefs ? [firstFactRef(registry, skill)] : [],
+      claimRefs: []
     },
     props: []
   };
 }
 
-async function planSlots({ slots, factRegistry }) {
+async function planSlots(input) {
   return {
-    items: slots.map((slot) => creativeItem(slot, factRegistry)),
+    items: input.slots.map((slot) => creativeItem(slot, input.factRegistry, input)),
     meta: {
       provider: "mock",
       requestedModel: "mock",

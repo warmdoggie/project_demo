@@ -2,6 +2,7 @@ const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill, TEMU_SKILL_CATALOG_VERSION } = require("../services/temuSlotSkills");
 const { compilePromptItem } = require("../services/promptCompiler");
 const { fingerprintPromptInput, PROMPT_COMPILER_VERSION } = require("../services/promptExecutionPackage");
+const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -16,10 +17,33 @@ function creativeIr() {
     camera: { shotType: "medium_closeup", viewAngle: "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
     lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
     background: { type: "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: null },
-    copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: [] },
+    copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: [], claimRefs: [] },
+    strategyId: "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
+    productPresentation: { grouping: "compact", occlusion: "none", contactSurface: "acrylic pedestal" },
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["soft curved highlight"] },
+    referenceControl: { productIdentityAssetIds: ["asset_standard_001"], styleAssetIds: ["asset_style_002"] },
     props: [{ type: "surface", name: "soft acrylic pedestal", position: "bottom_center" }]
   };
 }
+
+const productVisualFixture = {
+  productCount: 1,
+  geometry: { containerShape: "wave bottle", capShape: "cylinder", proportions: "tall compact" },
+  materials: ["clear glass"],
+  colors: [{ role: "liquid", value: "rose pink", confidence: 0.92 }],
+  identityAnchors: [], uncertainties: []
+};
+
+const styleFixture = {
+  sourceType: "image_reference",
+  composition: { layoutFamily: "compact asymmetric hero", visualDensity: "low", negativeSpace: "top_left" },
+  camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
+  lighting: { key: "large soft source upper left", contrast: "medium-low", shadow: "soft grounded" },
+  palette: { dominant: ["warm peach", "cream"], accent: ["rose pink"], relationship: "analogous warm" },
+  materials: ["translucent acrylic"], typography: { hierarchy: "single headline", character: "modern sans serif" },
+  graphicMotifs: ["soft curved highlight"], sourceAssetIds: ["asset_style_002"],
+  excludedIdentity: ["reference product", "reference logo", "reference package text"]
+};
 
 function fixture() {
   const facts = {
@@ -35,7 +59,10 @@ function fixture() {
     facts,
     registry: buildFactRegistry(facts),
     skill: getSlotSkill("hero"),
-    constraints: { platform: "TEMU", visualStyle: "clean premium beauty", approvedCopy: {} },
+    constraints: {
+      platform: "TEMU", category: "cosmetics", generationProvider: "apimart-gemini", visualStyle: "clean premium beauty",
+      approvedCopy: {}, claimRegistry: [], productVisualIr: productVisualFixture, styleIr: styleFixture
+    },
     creativeIr: creativeIr(),
     assets: [
       { assetId: "asset_style_002", role: "style_reference", order: 1, fileName: "private-style.png" },
@@ -56,7 +83,7 @@ async function main() {
     versions: { policy: "temu-policy-v1", skillCatalog: TEMU_SKILL_CATALOG_VERSION },
     assets: [...base.assets].reverse().map((item) => ({ fileName: item.fileName, order: item.order, role: item.role, assetId: item.assetId })),
     creativeIr: JSON.parse(JSON.stringify(base.creativeIr)),
-    constraints: { approvedCopy: {}, visualStyle: "clean premium beauty", platform: "TEMU" },
+    constraints: { ...base.constraints },
     skill: base.skill,
     registry: base.registry,
     facts: { ...base.facts }
@@ -97,7 +124,34 @@ async function main() {
   expect(deterministic.renderedPromptText.includes("120 × 20 × 20 mm"), "Deterministic slots must inject required facts");
   expect(deterministic.slotId === "dimensions", "Execution package must identify its slot");
 
-  console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
+  const strategy = resolvePromptStrategy({ platform: "TEMU", slotId: "hero", category: "cosmetics", generationProvider: "apimart-gemini" });
+  expect(strategy.strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1", "Specialized strategy resolves deterministically");
+  const approvedIr = {
+    ...creativeIr(),
+    copy: { approvedCopyId: "copy_001", zone: "top_left", alignment: "left", factRefs: [], claimRefs: ["claim_001"] }
+  };
+  const approved = compilePromptItem({
+    ...base,
+    creativeIr: approvedIr,
+    constraints: {
+      ...base.constraints,
+      approvedCopy: { copy_001: "GLASS-LIKE SHINE" },
+      claimRegistry: [
+        { claimId: "claim_001", value: "high shine finish", status: "approved", source: "user_verified" },
+        { claimId: "claim_pending", value: "clinically proven", status: "pending", source: "user_submitted" }
+      ]
+    }
+  });
+  expect(approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy reaches the rendered prompt");
+  expect(approved.renderedPromptText.includes("warm peach"), "Style palette reaches the rendered prompt");
+  expect(approved.renderedPromptText.includes("product identity reference"), "Product identity reference is explicit");
+  expect(approved.renderedPromptText.includes("style reference"), "Style reference is explicit and separate");
+  expect(approved.renderedPromptText.includes("high shine finish"), "Referenced verified claim reaches the approved selling-point section");
+  expect(!approved.renderedPromptText.includes("clinically proven"), "Unapproved claims never reach the rendered prompt");
+  const changedStyle = compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });
+  expect(changedStyle.inputFingerprint !== first.inputFingerprint, "Style IR changes the execution fingerprint");
+
+  console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
 }
 
 main().catch((error) => {

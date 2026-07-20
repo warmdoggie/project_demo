@@ -64,24 +64,35 @@ function stringList(value, field, { min = 0, max = 8 } = {}) {
   return value.map((item, index) => text(item, `${field}[${index}]`, 120));
 }
 
-function validateCreativeItem(item, slot, factRegistry) {
+function validateCreativeItem(item, slot, factRegistry, context = {}) {
   object(item, "item");
-  exactKeys(item, ["slotId", "objective", "creativeDirection", "composition", "camera", "lighting", "background", "copy", "props"], "item");
+  exactKeys(item, ["slotId", "objective", "creativeDirection", "strategyId", "composition", "camera", "lighting", "background", "productPresentation", "artDirection", "referenceControl", "copy", "props"], "item");
   if (item.slotId !== slot.id) fail("Creative IR slot order or identity does not match the request", { expected: slot.id, received: item.slotId });
   const skill = getSlotSkill(slot.id);
   const composition = object(item.composition, `${slot.id}.composition`);
   const camera = object(item.camera, `${slot.id}.camera`);
   const lighting = object(item.lighting, `${slot.id}.lighting`);
   const background = object(item.background, `${slot.id}.background`);
+  const productPresentation = object(item.productPresentation, `${slot.id}.productPresentation`);
+  const artDirection = object(item.artDirection, `${slot.id}.artDirection`);
+  const referenceControl = object(item.referenceControl, `${slot.id}.referenceControl`);
   const copy = object(item.copy, `${slot.id}.copy`);
   exactKeys(composition, ["layoutType", "productAnchor", "productScalePercent", "productRotationDegrees", "productCount", "negativeSpaceZone", "depthLayers"], `${slot.id}.composition`);
   exactKeys(camera, ["shotType", "viewAngle", "elevation", "lensStyle", "depthOfField"], `${slot.id}.camera`);
   exactKeys(lighting, ["keyLight", "fillLight", "contrast", "shadowStyle"], `${slot.id}.lighting`);
   exactKeys(background, ["type", "palette", "texture", "environment"], `${slot.id}.background`);
-  exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs"], `${slot.id}.copy`);
+  exactKeys(productPresentation, ["grouping", "occlusion", "contactSurface"], `${slot.id}.productPresentation`);
+  exactKeys(artDirection, ["visualDensity", "styleStrength", "graphicMotifs"], `${slot.id}.artDirection`);
+  exactKeys(referenceControl, ["productIdentityAssetIds", "styleAssetIds"], `${slot.id}.referenceControl`);
+  exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs", "claimRefs"], `${slot.id}.copy`);
 
   text(item.objective, `${slot.id}.objective`);
   text(item.creativeDirection, `${slot.id}.creativeDirection`);
+  const strategyId = text(item.strategyId, `${slot.id}.strategyId`, 200);
+  const expectedStrategy = context.strategies?.[slot.id] || context.strategy;
+  if (expectedStrategy?.strategyId && strategyId !== expectedStrategy.strategyId) {
+    fail("Creative IR strategy does not match the resolved strategy", { expected: expectedStrategy.strategyId, received: strategyId });
+  }
   enumValue(composition.layoutType, skill.compositionRules.allowedLayoutTypes, `${slot.id}.composition.layoutType`);
   enumValue(composition.productAnchor, skill.compositionRules.allowedProductAnchors, `${slot.id}.composition.productAnchor`);
   number(composition.productScalePercent, `${slot.id}.composition.productScalePercent`, skill.compositionRules.productScaleRange.min, skill.compositionRules.productScaleRange.max, true);
@@ -105,7 +116,26 @@ function validateCreativeItem(item, slot, factRegistry) {
   enumValue(background.texture, TOKEN_ENUMS.texture, `${slot.id}.background.texture`);
   if (background.environment !== null) enumValue(background.environment, TOKEN_ENUMS.environment, `${slot.id}.background.environment`);
 
-  if (copy.approvedCopyId !== null) text(copy.approvedCopyId, `${slot.id}.copy.approvedCopyId`, 100);
+  for (const field of ["grouping", "occlusion", "contactSurface"]) text(productPresentation[field], `${slot.id}.productPresentation.${field}`, 120);
+  enumValue(artDirection.visualDensity, ["low", "medium", "high"], `${slot.id}.artDirection.visualDensity`);
+  enumValue(artDirection.styleStrength, ["low", "medium", "high"], `${slot.id}.artDirection.styleStrength`);
+  stringList(artDirection.graphicMotifs, `${slot.id}.artDirection.graphicMotifs`, { max: 12 });
+
+  const productIdentityAssetIds = stringList(referenceControl.productIdentityAssetIds, `${slot.id}.referenceControl.productIdentityAssetIds`, { min: 1, max: 12 });
+  const styleAssetIds = stringList(referenceControl.styleAssetIds, `${slot.id}.referenceControl.styleAssetIds`, { max: 12 });
+  const assetRoles = Object.fromEntries((context.assetManifest || []).map((asset) => [asset.assetId || asset.id, asset.role]));
+  if (Object.keys(assetRoles).length) {
+    const invalidProductAssets = productIdentityAssetIds.filter((assetId) => assetRoles[assetId] !== "product_identity");
+    const invalidStyleAssets = styleAssetIds.filter((assetId) => assetRoles[assetId] !== "style_reference");
+    if (invalidProductAssets.length || invalidStyleAssets.length) {
+      fail("Creative IR references assets with unknown or incorrect roles", { invalidProductAssets, invalidStyleAssets });
+    }
+  }
+
+  if (copy.approvedCopyId !== null) {
+    const copyId = text(copy.approvedCopyId, `${slot.id}.copy.approvedCopyId`, 100);
+    if (context.approvedCopy && !context.approvedCopy[copyId]) fail("Creative IR references unapproved copy", { copyId });
+  }
   enumValue(copy.zone, skill.copyRules.safeZones, `${slot.id}.copy.zone`);
   enumValue(copy.alignment, ENUMS.alignment, `${slot.id}.copy.alignment`);
   const factRefs = stringList(copy.factRefs, `${slot.id}.copy.factRefs`, { max: 12 });
@@ -113,6 +143,12 @@ function validateCreativeItem(item, slot, factRegistry) {
   const unknownFactRefs = factRefs.filter((factId) => !registry[factId]);
   if (unknownFactRefs.length) fail("Creative IR references unknown product facts", { slotId: slot.id, unknownFactRefs });
   if (skill.copyRules.requireFactRefs && !factRefs.length) fail("This slot requires traceable fact references", { slotId: slot.id });
+  const claimRefs = stringList(copy.claimRefs, `${slot.id}.copy.claimRefs`, { max: 12 });
+  const claimRegistry = Object.fromEntries((context.claimRegistry || []).map((claim) => [claim.claimId, claim]));
+  if (claimRefs.length) {
+    const invalidClaimRefs = claimRefs.filter((claimId) => !claimRegistry[claimId] || !["verified", "approved"].includes(claimRegistry[claimId].status));
+    if (invalidClaimRefs.length) fail("Creative IR references unknown or unverified claims", { invalidClaimRefs });
+  }
 
   if (!Array.isArray(item.props) || item.props.length > skill.propRules.maxCount) {
     fail("Creative IR contains too many props", { slotId: slot.id, maxCount: skill.propRules.maxCount });
@@ -127,11 +163,11 @@ function validateCreativeItem(item, slot, factRegistry) {
   return JSON.parse(JSON.stringify(item));
 }
 
-function validateCreativeIr(items, slots, factRegistry) {
+function validateCreativeIr(items, slots, factRegistry, context = {}) {
   if (!Array.isArray(items) || items.length !== slots.length) {
     fail("Creative IR must contain exactly one item per requested slot", { expected: slots.length, received: Array.isArray(items) ? items.length : null });
   }
-  return items.map((item, index) => validateCreativeItem(item, slots[index], factRegistry));
+  return items.map((item, index) => validateCreativeItem(item, slots[index], factRegistry, context));
 }
 
 module.exports = { CREATIVE_IR_ENUMS, validateCreativeIr };

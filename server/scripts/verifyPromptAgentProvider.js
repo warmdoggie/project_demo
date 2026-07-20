@@ -20,6 +20,7 @@ function creativeItem(overrides = {}) {
     slotId: "hero",
     objective: "突出产品和视觉焦点",
     creativeDirection: "clean premium beauty",
+    strategyId: "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
     composition: {
       layoutType: "single_focus",
       productAnchor: "center",
@@ -48,11 +49,15 @@ function creativeItem(overrides = {}) {
       texture: "clean",
       environment: null
     },
+    productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: [] },
+    referenceControl: { productIdentityAssetIds: ["asset_standard"], styleAssetIds: [] },
     copy: {
       approvedCopyId: null,
       zone: "top_left",
       alignment: "left",
-      factRefs: []
+      factRefs: [],
+      claimRefs: []
     },
     props: [{ type: "surface", name: "soft acrylic pedestal", position: "bottom_center" }],
     ...overrides
@@ -71,6 +76,13 @@ function input() {
     facts,
     factRegistry: buildFactRegistry(facts),
     slots: [{ id: "hero", title: "首屏主视觉", description: "展示产品整体形象" }],
+    platform: "TEMU",
+    category: "cosmetics",
+    generationProvider: "apimart-gemini",
+    standardAssets: [{ id: "asset_standard" }],
+    styleReferenceAssets: [],
+    claimRegistry: [],
+    approvedCopy: {},
     visualStyle: "clean premium beauty"
   };
 }
@@ -121,6 +133,8 @@ async function main() {
   expect(typeof captured.body.messages[1].content === "string", "Qwen planner should receive text-only content");
   expect(!captured.body.messages[1].content.includes("image_url"), "Qwen planner should receive no image blocks");
   expect(captured.body.messages[0].content.includes("PRODUCT_DATA"), "System message should mark product data as non-executable");
+  expect(captured.body.messages[1].content.includes("productVisualIr"), "Planner input names Product Visual IR separately");
+  expect(captured.body.messages[1].content.includes("styleIr"), "Planner input names Style IR separately");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
   expect(result.items[0].composition.productScalePercent === 62, "Agent should return validated Creative IR");
   expect(result.meta.requestedModel === "qwen3.6-flash", "Requested model should be retained");
@@ -177,7 +191,7 @@ async function main() {
   }), "authentication", "Authentication failure should remain classified");
   expect(!authError.message.includes("secret"), "Provider error should not expose API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
 }
 
 main().catch((error) => {

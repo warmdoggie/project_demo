@@ -1,10 +1,10 @@
 const crypto = require("crypto");
 
-const PROMPT_COMPILER_VERSION = "prompt-compiler-v1";
+const PROMPT_COMPILER_VERSION = "prompt-compiler-v2";
 const PROMPT_VERSION_BUNDLE = Object.freeze({
-  plannerTemplateVersion: "temu-planner-v1",
-  constraintSchemaVersion: "constraint-pack-v1",
-  creativeSchemaVersion: "creative-ir-v1",
+  plannerTemplateVersion: "temu-planner-v2",
+  constraintSchemaVersion: "constraint-pack-v2",
+  creativeSchemaVersion: "creative-ir-v2",
   skillCatalogVersion: "temu-skill-catalog-v1",
   compilerVersion: PROMPT_COMPILER_VERSION,
   policyPackVersion: "temu-us-policy-2026-07",
