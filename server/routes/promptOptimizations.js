@@ -1,5 +1,6 @@
 const express = require("express");
 const promptOptimizationService = require("../services/promptOptimizationService");
+const promptSuiteGenerationService = require("../services/promptSuiteGenerationService");
 const generationRunner = require("../services/generationRunner");
 const { requireRole } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
@@ -61,6 +62,16 @@ router.post("/prompt-optimizations/:id/confirm", requireRole(writeRoles), async 
   try {
     const plan = await promptOptimizationService.confirmPlan(req.params.id, req.currentUser?.id);
     sendSuccess(res, { plan });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/prompt-optimizations/:id/generate-suite", requireRole(writeRoles), async (req, res, next) => {
+  try {
+    const result = await promptSuiteGenerationService.startPromptSuiteGeneration(req.params.id, req.body, req.currentUser?.id);
+    result.jobs.forEach((entry) => generationRunner.enqueueGenerationJob(entry.job.id));
+    sendSuccess(res, result, 202);
   } catch (error) {
     next(error);
   }

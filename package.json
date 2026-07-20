@@ -27,6 +27,7 @@
     "verify:prompt-slot-skills": "node server/scripts/verifyPromptSlotSkills.js",
     "verify:prompt-compiler": "node server/scripts/verifyPromptCompiler.js",
     "verify:prompt-optimization": "node server/scripts/verifyPromptOptimization.js",
+    "verify:prompt-suite-generation": "node server/scripts/verifyPromptSuiteGeneration.js",
     "verify:prompt-optimization-ui": "node server/scripts/verifyPromptOptimizationUi.js",
     "verify:prompt-agent-provider": "node server/scripts/verifyPromptAgentProvider.js",
     "verify:prompt-brief-claims": "node server/scripts/verifyPromptBriefAndClaims.js",

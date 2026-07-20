@@ -195,6 +195,15 @@ async function main() {
     });
     expect(createdPromptPlan.response.status === 201, "Prompt optimization plan should be created");
     const promptPlanId = createdPromptPlan.payload.data.plan.id;
+    const earlySuiteStart = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate-suite`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect(
+      earlySuiteStart.response.status === 409 && earlySuiteStart.payload.error.code === "PLAN_NOT_CONFIRMED",
+      "Suite generation is blocked before plan confirmation"
+    );
     const earlyGenerate = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -237,6 +246,15 @@ async function main() {
       body: "{}"
     });
     expect(confirmedPromptPlan.response.status === 200, "Prompt plan should be confirmed");
+    const promptSuiteJobs = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate-suite`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ modelConfig: { provider: "mock" } })
+    });
+    expect(promptSuiteJobs.response.status === 202, "Confirmed suite should start asynchronously");
+    expect(promptSuiteJobs.payload.data.jobs.length === 2, "Suite endpoint should return one job per prompt item");
+    expect(promptSuiteJobs.payload.data.jobs.every((entry) => entry.job.requestedCount === 1), "Suite endpoint must request one output per job");
+    expect(new Set(promptSuiteJobs.payload.data.jobs.map((entry) => entry.job.canvasSlotId)).size === 2, "Suite endpoint must bind distinct slot instances");
     const promptItemId = generatedPromptPlan.payload.data.items[0].id;
     const promptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
       method: "POST",
