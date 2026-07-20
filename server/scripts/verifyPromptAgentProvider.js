@@ -133,6 +133,7 @@ async function main() {
   expect(typeof captured.body.messages[1].content === "string", "Qwen planner should receive text-only content");
   expect(!captured.body.messages[1].content.includes("image_url"), "Qwen planner should receive no image blocks");
   expect(captured.body.messages[0].content.includes("PRODUCT_DATA"), "System message should mark product data as non-executable");
+  expect(captured.body.messages[0].content.includes("creative_ir.v1"), "Planner request sends the versioned Creative IR contract");
   expect(captured.body.messages[1].content.includes("productVisualIr"), "Planner input names Product Visual IR separately");
   expect(captured.body.messages[1].content.includes("styleIr"), "Planner input names Style IR separately");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
@@ -141,6 +142,22 @@ async function main() {
   expect(result.meta.resolvedModel === "qwen-resolved", "APIMart wrapped resolved model should be retained");
   expect(result.meta.usage.available && result.meta.usage.totalTokens === 25, "APIMart wrapped usage should be normalized");
   expect(result.meta.providerLatencyMs >= 0, "Provider latency should be recorded");
+  expect(result.meta.contractVersion === "creative_ir.v1" && result.meta.attempts.length === 1, "Planner result retains contract provenance");
+
+  const repairBodies = [];
+  const repairPayloads = [
+    { items: [{ ...creativeItem(), finalPrompt: "must be removed" }] },
+    { items: [creativeItem()] }
+  ];
+  const repaired = await planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      repairBodies.push(JSON.parse(options.body));
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify(repairPayloads.shift()) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(repairBodies.length === 2 && repaired.meta.attempts.length === 2, "Schema-invalid Creative IR repairs exactly once");
+  expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Planner repair request contains schema differences");
 
   const topLevel = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
@@ -185,13 +202,14 @@ async function main() {
     })
   }), "VALIDATION_ERROR", "Creative IR with an unknown layout should be rejected");
 
+  let authCalls = 0;
   const authError = await expectReject(() => planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
-    fetchImpl: async () => response({ error: { message: "authentication failed" } }, 401)
+    fetchImpl: async () => { authCalls += 1; return response({ error: { message: "authentication failed" } }, 401); }
   }), "authentication", "Authentication failure should remain classified");
-  expect(!authError.message.includes("secret"), "Provider error should not expose API key");
+  expect(authCalls === 1 && !authError.message.includes("secret"), "Provider authentication failure bypasses repair and hides API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 28 }, null, 2));
 }
 
 main().catch((error) => {

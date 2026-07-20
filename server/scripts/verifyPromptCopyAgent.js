@@ -10,7 +10,7 @@ async function expectReject(action, code, message) {
     await action();
   } catch (error) {
     expect(error?.code === code, `${message}: expected ${code}, received ${error?.code}`);
-    return;
+    return error;
   }
   throw new Error(`${message}: expected rejection`);
 }
@@ -49,7 +49,32 @@ async function main() {
   expect(result.items.every((item) => item.text.split(/\s+/).length <= 8), "Suggested copy respects the word limit");
   expect(captured.response_format.type === "json_object" && captured.stream === false, "Copy request requires strict non-streaming JSON");
   expect(captured.messages[0].content.includes("Suggestions remain unapproved"), "Copy policy preserves manual approval");
+  expect(captured.messages[0].content.includes("copy_suggestions.v1"), "Copy request sends the versioned output contract");
   expect(result.meta.resolvedModel === "qwen-copy-resolved", "Copy model provenance is retained");
+  expect(result.meta.contractVersion === "copy_suggestions.v1" && result.meta.attempts.length === 1, "Copy result retains contract provenance");
+
+  const validItems = result.items;
+  const repairBodies = [];
+  const repairPayloads = [{ items: validItems, extra: true }, { items: validItems }];
+  const repaired = await suggestCopiesWithConfig({ claims, slots }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      repairBodies.push(JSON.parse(options.body));
+      return { ok: true, status: 200, json: async () => ({
+        model: "qwen-copy-resolved",
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify(repairPayloads.shift()) } }]
+      }) };
+    }
+  });
+  expect(repairBodies.length === 2 && repaired.meta.attempts.length === 2, "Schema-invalid copy response repairs exactly once");
+  expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Copy repair request contains schema differences");
+
+  let forbiddenCalls = 0;
+  const forbidden = await expectReject(() => suggestCopiesWithConfig({ claims, slots }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => { forbiddenCalls += 1; return { ok: false, status: 403, json: async () => ({ error: { message: "model access denied" } }) }; }
+  }), "MODEL_NOT_AUTHORIZED", "Copy model authorization failure is classified");
+  expect(forbiddenCalls === 1 && forbidden.failureCategory === "authentication", "Copy authorization failure bypasses repair");
 
   await expectReject(() => Promise.resolve(validateCopySuggestions({ items: [
     { claimId: "claim_001", copyId: "copy_bad", text: "CLINICALLY PROVEN SHINE" },
@@ -60,7 +85,7 @@ async function main() {
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
   ] }, claims)), "VALIDATION_ERROR", "Unfounded digits and comparison are rejected");
 
-  console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
 }
 
 main().catch((error) => {
