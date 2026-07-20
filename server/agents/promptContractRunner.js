@@ -52,7 +52,9 @@ async function runPromptContract({ contractName, rawContent, validate, repair })
   const contract = getPromptContract(contractName);
   const attempts = [];
   let content = String(rawContent || "");
-  for (let attemptNumber = 1; attemptNumber <= 2; attemptNumber += 1) {
+  const repairAttempts = Number(process.env.PROMPT_SCHEMA_REPAIR_ATTEMPTS ?? 1);
+  const maxAttempts = 1 + (Number.isInteger(repairAttempts) ? Math.min(Math.max(repairAttempts, 0), 1) : 1);
+  for (let attemptNumber = 1; attemptNumber <= maxAttempts; attemptNumber += 1) {
     try {
       const parsed = parseJsonContent(content);
       const data = validate(unwrapContractEnvelope(contractName, parsed));
@@ -61,7 +63,7 @@ async function runPromptContract({ contractName, rawContent, validate, repair })
     } catch (error) {
       attempts.push(failedAttempt(attemptNumber, content, contract.version, error));
       const repairable = ["VALIDATION_ERROR", "INVALID_JSON"].includes(error?.code);
-      if (!repairable || attemptNumber === 2 || typeof repair !== "function") {
+      if (!repairable || attemptNumber === maxAttempts || typeof repair !== "function") {
         throw attachAttempts(error, attempts, content);
       }
       try {

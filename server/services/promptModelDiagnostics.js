@@ -9,8 +9,9 @@ function rawText(value) {
   }
 }
 
-function sanitizeResponsePreview(raw, maxChars = 4000) {
-  const limit = Number.isFinite(Number(maxChars)) ? Math.max(0, Number(maxChars)) : 4000;
+function sanitizeResponsePreview(raw, maxChars) {
+  const configured = maxChars ?? process.env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS ?? 4000;
+  const limit = Number.isFinite(Number(configured)) ? Math.max(0, Number(configured)) : 4000;
   return rawText(raw)
     .replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [REDACTED]")
     .replace(/("?(?:api[_-]?key|authorization|access[_-]?token|token|secret)"?\s*[:=]\s*")[^"]*/gi, "$1[REDACTED]")
@@ -84,7 +85,7 @@ function createPromptFailureDiagnostic(error, context = {}) {
   const providerRequestId = error?.providerRequestId || context.providerRequestId;
   if (providerRequestId) diagnostic.providerRequestId = String(providerRequestId).slice(0, 200);
   if (context.rawResponse !== undefined) {
-    diagnostic.responsePreview = sanitizeResponsePreview(context.rawResponse, context.maxPreviewChars || 4000);
+    diagnostic.responsePreview = sanitizeResponsePreview(context.rawResponse, context.maxPreviewChars);
     diagnostic.responseHash = hashRawResponse(context.rawResponse);
     diagnostic.responseKeys = responseKeys(context.rawResponse);
   }

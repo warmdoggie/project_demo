@@ -18,6 +18,7 @@ const verificationReportRoutes = require("./routes/verificationReports");
 const { attachCurrentUser } = require("./middleware/auth");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
+const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
 const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
@@ -119,10 +120,19 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
+  const structuredLog = {
+    method: req.method,
+    path: req.path,
+    status: err.status || 500,
+    code: err.code || "INTERNAL_ERROR",
+    message: sanitizeResponsePreview(err.message || "Unexpected server error", 1000),
+    executionId: err.details?.executionId,
+    stageRunId: err.details?.stageRunId,
+    stage: err.details?.stage
+  };
+  if (!err.status || !err.code) structuredLog.stack = isProduction ? undefined : sanitizeResponsePreview(err.stack || "", 2000);
+  console.error("API error", structuredLog);
   if (err.status && err.code) {
-    if (err.status >= 500) {
-      console.error(err);
-    }
     sendError(res, err.status, err.code, err.message, err.details);
     return;
   }

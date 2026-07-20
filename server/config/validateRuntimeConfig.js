@@ -54,6 +54,12 @@ function validateRuntimeConfig(env = process.env) {
   }
   const promptMaxTokensError = positiveInteger(env, "PROMPT_AGENT_MAX_TOKENS", 4000, 1);
   if (promptMaxTokensError) errors.push(promptMaxTokensError);
+  const promptPreviewError = positiveInteger(env, "PROMPT_RESPONSE_PREVIEW_MAX_CHARS", 4000, 1);
+  if (promptPreviewError) errors.push(promptPreviewError);
+  const promptRepairAttempts = Number(env.PROMPT_SCHEMA_REPAIR_ATTEMPTS ?? 1);
+  if (!Number.isInteger(promptRepairAttempts) || promptRepairAttempts !== 1) {
+    errors.push("PROMPT_SCHEMA_REPAIR_ATTEMPTS must equal 1");
+  }
   if (["apimart", "openai-compatible"].includes(fidelityProvider)) {
     const fidelityRequirements = [
       ["FIDELITY_BASE_URL", env.FIDELITY_BASE_URL || env.APIMART_BASE_URL],
