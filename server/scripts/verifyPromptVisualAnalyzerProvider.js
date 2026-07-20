@@ -11,7 +11,7 @@ async function expectReject(action, code, message) {
     await action();
   } catch (error) {
     expect(error?.code === code, `${message}: expected ${code}, received ${error?.code}`);
-    return;
+    return error;
   }
   throw new Error(`${message}: expected rejection`);
 }
@@ -22,6 +22,10 @@ function response(content, model = "qwen-visual-resolved") {
     status: 200,
     json: async () => ({ model, choices: [{ message: { content: JSON.stringify(content) }, finish_reason: "stop" }] })
   };
+}
+
+function errorResponse(message, status) {
+  return { ok: false, status, headers: { get: () => "request-test" }, json: async () => ({ error: { message } }) };
 }
 
 async function main() {
@@ -53,8 +57,30 @@ async function main() {
   expect(captured.body.messages[1].content[1].type === "image_url", "Product image is included");
   expect(captured.body.messages[1].content[1].image_url.url.startsWith("data:image/png;base64,"), "Local image is encoded safely");
   expect(captured.body.messages[0].content.includes("observations are candidates"), "System policy prevents automatic facts");
+  expect(captured.body.messages[0].content.includes("product_visual_ir.v1"), "Visual request sends the versioned Product IR contract");
   expect(!captured.body.messages[0].content.includes("style reference may define product identity"), "Style cannot donate identity");
   expect(result.data.productCount === 1 && result.meta.resolvedModel === "qwen-visual-resolved", "Product response is validated with provenance");
+  expect(result.meta.contractVersion === "product_visual_ir.v1" && result.meta.attempts.length === 1, "Visual result retains contract and attempt provenance");
+
+  const repairBodies = [];
+  const repairResponses = [{ ...product, shape: "round" }, product];
+  const repaired = await analyzeProductWithConfig({ assets: [localAsset] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      repairBodies.push(JSON.parse(options.body));
+      return response(repairResponses.shift());
+    }
+  });
+  expect(repairBodies.length === 2, "Schema-invalid visual response is repaired exactly once");
+  expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Repair request contains schema differences");
+  expect(repaired.meta.attempts.length === 2 && repaired.meta.attempts[1].repairAttempt, "Repair attempt is auditable");
+
+  let forbiddenCalls = 0;
+  const forbidden = await expectReject(() => analyzeProductWithConfig({ assets: [localAsset] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => { forbiddenCalls += 1; return errorResponse("model access denied", 403); }
+  }), "MODEL_NOT_AUTHORIZED", "Provider authorization failure is classified");
+  expect(forbiddenCalls === 1 && forbidden.failureCategory === "authentication", "Authorization failure bypasses schema repair");
 
   await expectReject(() => assetImageBlock({ id: "asset_bad", url: "/uploads/../secret", mimeType: "image/png" }), "VALIDATION_ERROR", "Traversal URL is rejected");
   const external = await assetImageBlock({ id: "asset_external", url: "https://cdn.example.com/style.png", mimeType: "image/png" });
@@ -81,7 +107,7 @@ async function main() {
   expect(styleCaptured.messages[0].content.includes("Never copy or describe the reference product identity"), "Style policy excludes reference identity");
   expect(styleCaptured.messages[1].content[1].image_url.url === "https://cdn.example.com/style.png", "Style image is sent without server download");
 
-  console.log(JSON.stringify({ ok: true, cases: 11, storageDir }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 18, storageDir }, null, 2));
 }
 
 main().catch((error) => {

@@ -491,6 +491,7 @@ async function apiRequest(path, options = {}) {
     const error = new Error(payload?.error?.message || `API request failed: ${response.status}`);
     error.status = response.status;
     error.code = payload?.error?.code;
+    error.details = payload?.error?.details;
     if (error.status === 401) {
       showAuthModal("请先登录后再继续操作。");
     }

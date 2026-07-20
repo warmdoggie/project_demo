@@ -153,6 +153,72 @@
     return message;
   }
 
+  function renderPromptExecutionLog(plan, focusStageRunId = "") {
+    const timeline = document.querySelector("#temuPromptRunTimeline");
+    const summary = document.querySelector("#temuPromptRunSummary");
+    if (!timeline || !summary) return;
+    const executions = Array.isArray(plan?.promptExecutions) ? plan.promptExecutions : [];
+    if (!executions.length) {
+      summary.textContent = "尚未运行";
+      timeline.innerHTML = '<p class="temu-run-empty">暂无模型调用记录</p>';
+      return;
+    }
+    const stageLabels = {
+      product_visual_analysis: "商品视觉分析",
+      style_analysis: "风格分析",
+      copy_suggestions: "广告文案建议",
+      creative_planning: "创意规划",
+      prompt_compilation: "Prompt 编译",
+      prompt_quality_gate: "质量门禁"
+    };
+    const statusLabels = { started: "运行中", succeeded: "成功", failed: "失败", skipped: "已跳过" };
+    summary.textContent = `${executions.length} 次执行 · ${statusLabels[executions[0].status] || executions[0].status}`;
+    timeline.innerHTML = executions.map((execution) => {
+      const stages = (execution.stages || []).map((stage) => {
+        const model = stage.resolvedModel || stage.requestedModel || stage.componentVersion || stage.role || "-";
+        const attempts = stage.attempts?.length || 0;
+        const issues = (stage.validationIssues || []).map((issue) => (
+          `<li><b>${escape(issue.issueType)}</b><code>${escape(issue.field)}</code></li>`
+        )).join("");
+        const providerRequestIds = Array.isArray(stage.providerRequestIds) && stage.providerRequestIds.length
+          ? stage.providerRequestIds
+          : [stage.providerRequestId].filter(Boolean);
+        const trace = [
+          stage.contractVersion ? `<span>契约 ${escape(stage.contractVersion)}</span>` : "",
+          ...providerRequestIds.map((requestId, index) => `<span>Provider Request ${index + 1}: ${escape(requestId)}</span>`),
+          `<span>Execution ${escape(execution.id)}</span>`,
+          `<span>Stage ${escape(stage.id)}</span>`,
+          stage.responseHash ? `<span>SHA-256 ${escape(stage.responseHash)}</span>` : ""
+        ].filter(Boolean).join("");
+        const expanded = stage.status === "failed" || stage.id === focusStageRunId ? " open" : "";
+        return `<details class="temu-run-stage" data-status="${escape(stage.status)}" data-stage-run-id="${escape(stage.id)}"${expanded}>
+          <summary><span><b>${escape(stageLabels[stage.stage] || stage.stage)}</b><small>${escape(statusLabels[stage.status] || stage.status)}</small></span><span>${escape(model)} · ${escape(Number.isFinite(stage.elapsedMs) ? String(stage.elapsedMs) : "-")} ms · ${escape(String(attempts))} 次</span></summary>
+          <div class="temu-run-stage-body">
+            ${stage.errorMessage ? `<p class="temu-run-error">${escape(stage.errorCode || "ERROR")} · ${escape(stage.errorMessage)}</p>` : ""}
+            ${issues ? `<ul class="temu-run-issues">${issues}</ul>` : ""}
+            ${stage.responsePreview ? `<pre>${escape(stage.responsePreview)}</pre>` : ""}
+            <div class="temu-run-trace">${trace}</div>
+          </div>
+        </details>`;
+      }).join("");
+      return `<article class="temu-run-execution" data-status="${escape(execution.status)}">
+        <header><b>${execution.kind === "analysis" ? "分析执行" : "提示词规划执行"}</b><span>${escape(execution.startedAt)} · ${escape(statusLabels[execution.status] || execution.status)}</span></header>
+        ${stages}
+      </article>`;
+    }).join("");
+  }
+
+  async function refreshPromptExecutionLog(focusStageRunId = "") {
+    if (!state.plan?.id) return;
+    try {
+      const detail = await apiRequest(`/api/prompt-optimizations/${state.plan.id}`);
+      state.plan = detail.plan;
+      renderPromptExecutionLog(detail.plan, focusStageRunId);
+    } catch (auditError) {
+      // The primary action error remains visible when the audit refresh is unavailable.
+    }
+  }
+
   function observationList(items) {
     return `<ul>${items.filter(Boolean).map((item) => `<li>${escape(item)}</li>`).join("")}</ul>`;
   }
@@ -223,6 +289,7 @@
       state.items = planned.items;
       renderPromptOptimizationItems(planned);
       renderAgentRun(planned.plan);
+      renderPromptExecutionLog(planned.plan);
       document.querySelector("#temuAnalysisReview").hidden = true;
       document.querySelector("#temuEmptyState").hidden = true;
       document.querySelector("#temuConfirmBar").hidden = false;
@@ -231,6 +298,7 @@
     } catch (error) {
       document.querySelector("#temuAnalysisState").textContent = "需要修改";
       setFormStatus(error.message || "审核提交失败，请重试。", "error");
+      await refreshPromptExecutionLog(error.details?.stageRunId);
     } finally {
       button.disabled = false;
     }
@@ -282,10 +350,12 @@
           visualStyle: input.visualStyle
         }
       });
+      state.plan = created.plan;
       const analyzed = await apiRequest(`/api/prompt-optimizations/${created.plan.id}/analyze`, { method: "POST", body: {} });
       state.plan = analyzed.plan;
       state.items = [];
       renderPromptAnalysisReview(analyzed.plan);
+      renderPromptExecutionLog(analyzed.plan);
       document.querySelector("#temuAnalysisReview").hidden = false;
       document.querySelector("#temuEmptyState").hidden = true;
       document.querySelector("#temuConfirmBar").hidden = true;
@@ -293,6 +363,7 @@
       setFormStatus("分析完成，请先确认商品观察和卖点文案。", "success");
     } catch (error) {
       setFormStatus(error.message || "方案生成失败，请重试。", "error");
+      await refreshPromptExecutionLog(error.details?.stageRunId);
     } finally {
       button.disabled = false;
     }
@@ -499,6 +570,7 @@
     createPromptOptimizationPlan,
     collectClaimReview,
     renderPromptAnalysisReview,
+    renderPromptExecutionLog,
     renderPromptOptimizationItems,
     renderAgentRun,
     renderVerificationReport

@@ -127,7 +127,23 @@ function verify() {
   });
   expect(invalidFidelity.errors.some((item) => item.includes("FIDELITY_SCORE_THRESHOLD")), "Fidelity threshold must stay between zero and one");
 
-  console.log(JSON.stringify({ ok: true, cases: 24 }, null, 2));
+  const invalidPromptPreview = validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "0"
+  });
+  expect(invalidPromptPreview.errors.some((item) => item.includes("PROMPT_RESPONSE_PREVIEW_MAX_CHARS")), "Prompt response preview limit must be positive");
+  expect(validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "4001"
+  }).errors.some((item) => item.includes("must be at most 4000")), "Prompt response preview limit has a hard maximum");
+  const invalidRepairAttempts = validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_SCHEMA_REPAIR_ATTEMPTS: "2"
+  });
+  expect(invalidRepairAttempts.errors.some((item) => item.includes("PROMPT_SCHEMA_REPAIR_ATTEMPTS must equal 1")), "Prompt schema repair is capped at one attempt");
+  expect(validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",
+    PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "4000", PROMPT_SCHEMA_REPAIR_ATTEMPTS: "1"
+  }).errors.length === 0, "Supported prompt audit limits are valid");
+
+  console.log(JSON.stringify({ ok: true, cases: 27 }, null, 2));
 }
 
 verify();

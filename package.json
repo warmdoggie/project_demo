@@ -34,6 +34,8 @@
     "verify:prompt-visual-ir": "node server/scripts/verifyPromptVisualIr.js",
     "verify:prompt-visual-provider": "node server/scripts/verifyPromptVisualAnalyzerProvider.js",
     "verify:prompt-copy-agent": "node server/scripts/verifyPromptCopyAgent.js",
+    "verify:prompt-model-diagnostics": "node server/scripts/verifyPromptModelDiagnostics.js",
+    "verify:prompt-contract-runner": "node server/scripts/verifyPromptContractRunner.js",
     "verify:prompt-golden-set": "node server/scripts/verifyPromptGoldenSet.js",
     "verify:prompt-agent-live": "node server/scripts/verifyPromptAgentLive.js",
     "verify:fidelity-provider": "node server/scripts/verifyFidelityProvider.js",
@@ -42,7 +44,7 @@
     "verify:multi-upload": "node server/scripts/verifyMultiImageUpload.js",
     "verify:http": "node server/scripts/verifyHttpApi.js",
     "smoke:provider-live": "node server/scripts/smokeProviderLive.js",
-    "verify": "npm run encoding:check && npm run verify:config && npm run verify:providers && npm run verify:precision-provider && npm run verify:product-facts && npm run verify:precision-domain && npm run verify:temu-suite-template && npm run verify:prompt-slot-skills && npm run verify:prompt-compiler && npm run verify:prompt-agent-provider && npm run verify:prompt-brief-claims && npm run verify:prompt-visual-ir && npm run verify:prompt-visual-provider && npm run verify:prompt-copy-agent && npm run verify:prompt-golden-set && npm run verify:fidelity-provider && npm run verify:prompt-optimization && npm run verify:prompt-suite-generation && npm run verify:prompt-optimization-ui && npm run verify:generation-state && npm run verify:async-generation && npm run verify:revision-batches && npm run verify:reference-library && npm run verify:vercel && npm run verify:ui-v2 && npm run verify:generation-ui && npm run verify:multi-upload && npm run verify:precision-ui && npm run verify:precision-http && npm run verify:http && npm run verify:phase3 && npm run verify:phase4"
+    "verify": "npm run encoding:check && npm run verify:config && npm run verify:providers && npm run verify:precision-provider && npm run verify:product-facts && npm run verify:precision-domain && npm run verify:temu-suite-template && npm run verify:prompt-slot-skills && npm run verify:prompt-compiler && npm run verify:prompt-model-diagnostics && npm run verify:prompt-contract-runner && npm run verify:prompt-agent-provider && npm run verify:prompt-brief-claims && npm run verify:prompt-visual-ir && npm run verify:prompt-visual-provider && npm run verify:prompt-copy-agent && npm run verify:prompt-golden-set && npm run verify:fidelity-provider && npm run verify:prompt-optimization && npm run verify:prompt-suite-generation && npm run verify:prompt-optimization-ui && npm run verify:generation-state && npm run verify:async-generation && npm run verify:revision-batches && npm run verify:reference-library && npm run verify:vercel && npm run verify:ui-v2 && npm run verify:generation-ui && npm run verify:multi-upload && npm run verify:precision-ui && npm run verify:precision-http && npm run verify:http && npm run verify:phase3 && npm run verify:phase4"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

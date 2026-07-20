@@ -2,6 +2,7 @@ const { assertPromptAgentReady } = require("../config/providerReadiness");
 const { ProxyAgent } = require("undici");
 const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
+const { hashRawResponse, sanitizeResponsePreview } = require("../services/promptModelDiagnostics");
 
 function endpoint(baseUrl, requestPath) {
   return `${String(baseUrl).replace(/\/$/, "")}/${String(requestPath || "/chat/completions").replace(/^\//, "")}`;
@@ -49,6 +50,7 @@ async function preflight(options) {
   }
   const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
   if (!data?.choices?.[0]?.message?.content) throw new Error("INVALID_RESPONSE: prompt provider returned no content");
+  const rawContent = String(data.choices[0].message.content);
   return {
     ok: true,
     mode: "preflight",
@@ -56,7 +58,10 @@ async function preflight(options) {
     requestedModel: options.model,
     resolvedModel: data.model || options.model,
     providerLatencyMs: Date.now() - startedAt,
-    usageAvailable: Boolean(data.usage)
+    usageAvailable: Boolean(data.usage),
+    contractVersion: null,
+    attemptCount: 1,
+    responseHash: hashRawResponse(rawContent)
   };
 }
 
@@ -76,6 +81,9 @@ async function plannerSmoke(options) {
     resolvedModel: result.meta.resolvedModel,
     providerLatencyMs: result.meta.providerLatencyMs,
     usageAvailable: result.meta.usage.available,
+    contractVersion: result.meta.contractVersion,
+    attemptCount: result.meta.attempts?.length || 1,
+    responseHash: result.meta.attempts?.at(-1)?.responseHash || null,
     itemCount: result.items.length,
     validationStatus: "passed"
   };
@@ -91,6 +99,11 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(JSON.stringify({ ok: false, code: error.code || "LIVE_PREFLIGHT_FAILED", message: String(error.message || "Live preflight failed").slice(0, 200) }, null, 2));
+  console.error(JSON.stringify({
+    ok: false,
+    code: error.code || "LIVE_PREFLIGHT_FAILED",
+    failureCategory: error.failureCategory || "unknown",
+    message: sanitizeResponsePreview(error.message || "Live preflight failed", 200)
+  }, null, 2));
   process.exit(1);
 });
