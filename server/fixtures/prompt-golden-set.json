@@ -1,0 +1,129 @@
+[
+  {
+    "id": "hero-clean-serum",
+    "slotId": "hero",
+    "category": "skincare",
+    "visualStyle": "clean pale blue commercial studio",
+    "facts": {
+      "productName": "Aurora Serum",
+      "brand": "NOVA LAB",
+      "packageText": ["AURORA", "30 ML"],
+      "claims": ["clinically proven overnight repair"],
+      "sourceAssetIds": ["asset_product_hero"],
+      "skus": []
+    },
+    "claimRegistry": [],
+    "approvedCopy": {},
+    "requiredFacts": ["Aurora Serum", "NOVA LAB", "AURORA", "30 ML"],
+    "forbiddenText": ["clinically proven overnight repair"],
+    "expectedAssetRoles": ["product_identity", "style_reference"],
+    "expectedApprovedCopy": null
+  },
+  {
+    "id": "selling-point-dewy-gel",
+    "slotId": "core_selling_point",
+    "category": "skincare",
+    "visualStyle": "fresh translucent aqua commercial",
+    "facts": {
+      "productName": "Dewdrop Gel",
+      "brand": "CLEAR FORM",
+      "packageText": ["DEWDROP"],
+      "claims": ["visible dewy finish", "medical grade hydration"],
+      "sourceAssetIds": ["asset_product_selling"],
+      "skus": []
+    },
+    "claimRegistry": [
+      { "claimId": "claim_dewy", "value": "visible dewy finish", "status": "approved", "source": "user_verified" },
+      { "claimId": "claim_medical", "value": "medical grade hydration", "status": "pending", "source": "user_submitted" }
+    ],
+    "approvedCopy": { "copy_dewy": "VISIBLE DEWY FINISH" },
+    "requiredFacts": ["Dewdrop Gel", "CLEAR FORM", "DEWDROP"],
+    "forbiddenText": ["medical grade hydration"],
+    "expectedAssetRoles": ["product_identity", "style_reference"],
+    "expectedApprovedCopy": "VISIBLE DEWY FINISH"
+  },
+  {
+    "id": "detail-ceramic-bottle",
+    "slotId": "product_detail",
+    "category": "home_fragrance",
+    "visualStyle": "warm stone macro detail",
+    "facts": {
+      "productName": "Quiet Reed Diffuser",
+      "brand": "PLAIN HOUSE",
+      "packageText": ["QUIET"],
+      "claims": ["lasts 90 days"],
+      "sourceAssetIds": ["asset_product_detail"],
+      "skus": []
+    },
+    "claimRegistry": [],
+    "approvedCopy": {},
+    "requiredFacts": ["Quiet Reed Diffuser", "PLAIN HOUSE", "QUIET"],
+    "forbiddenText": ["lasts 90 days"],
+    "expectedAssetRoles": ["product_identity", "style_reference"],
+    "expectedApprovedCopy": null
+  },
+  {
+    "id": "usage-travel-mug",
+    "slotId": "usage_scene",
+    "category": "drinkware",
+    "visualStyle": "bright morning desk lifestyle",
+    "facts": {
+      "productName": "Loop Travel Mug",
+      "brand": "DAY ARC",
+      "packageText": ["LOOP"],
+      "claims": ["keeps drinks hot all day"],
+      "sourceAssetIds": ["asset_product_usage"],
+      "skus": []
+    },
+    "claimRegistry": [],
+    "approvedCopy": {},
+    "requiredFacts": ["Loop Travel Mug", "DAY ARC", "LOOP"],
+    "forbiddenText": ["keeps drinks hot all day"],
+    "expectedAssetRoles": ["product_identity", "style_reference"],
+    "expectedApprovedCopy": null
+  },
+  {
+    "id": "single-sku-lip-color",
+    "slotId": "multi_angle",
+    "category": "cosmetics",
+    "visualStyle": "soft rose product rotation grid",
+    "facts": {
+      "productName": "Cloud Lip Color",
+      "brand": "TINT ROOM",
+      "packageText": ["CLOUD", "R01"],
+      "claims": ["transfer proof"],
+      "sourceAssetIds": ["asset_product_single_sku"],
+      "skus": [{ "id": "R01", "label": "Rose One", "color": "rose", "specification": "4 ml" }]
+    },
+    "claimRegistry": [],
+    "approvedCopy": {},
+    "requiredFacts": ["Cloud Lip Color", "TINT ROOM", "CLOUD", "R01", "Rose One"],
+    "forbiddenText": ["transfer proof"],
+    "expectedAssetRoles": ["product_identity", "style_reference"],
+    "expectedApprovedCopy": null
+  },
+  {
+    "id": "multi-sku-hand-cream",
+    "slotId": "sku_series",
+    "category": "bodycare",
+    "visualStyle": "orderly pastel collection grid",
+    "facts": {
+      "productName": "Pocket Hand Cream",
+      "brand": "SOFT INDEX",
+      "packageText": ["POCKET"],
+      "claims": ["heals dry skin instantly"],
+      "sourceAssetIds": ["asset_product_multi_sku"],
+      "skus": [
+        { "id": "A01", "label": "Cotton", "color": "cream", "specification": "30 ml" },
+        { "id": "A02", "label": "Fig", "color": "lilac", "specification": "30 ml" },
+        { "id": "A03", "label": "Tea", "color": "sage", "specification": "30 ml" }
+      ]
+    },
+    "claimRegistry": [],
+    "approvedCopy": {},
+    "requiredFacts": ["Pocket Hand Cream", "SOFT INDEX", "POCKET", "A01", "A02", "A03"],
+    "forbiddenText": ["heals dry skin instantly"],
+    "expectedAssetRoles": ["product_identity", "style_reference"],
+    "expectedApprovedCopy": null
+  }
+]

@@ -2,6 +2,7 @@ const SUPPORTED_STORAGE_DRIVERS = new Set(["json", "postgres", "sqlite"]);
 const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
 const SUPPORTED_PROMPT_AGENT_PROVIDERS = new Set(["mock", "apimart"]);
 const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
+const RETIRED_IMAGE_MODELS = new Set(["gemini-2.5-flash-image-preview", "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"]);
 
 function isTrue(value) {
   return String(value || "").toLowerCase() === "true";
@@ -24,6 +25,10 @@ function validateRuntimeConfig(env = process.env) {
   const promptAgentProvider = env.PROMPT_AGENT_PROVIDER || "mock";
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
   const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
+
+  for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL", "APIMART_IMAGE_MODEL"]) {
+    if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
+  }
 
   if (!SUPPORTED_STORAGE_DRIVERS.has(storageDriver)) {
     errors.push(`STORAGE_DRIVER must be one of: ${[...SUPPORTED_STORAGE_DRIVERS].join(", ")}`);
@@ -113,4 +118,4 @@ function assertRuntimeConfig(env = process.env) {
   return result;
 }
 
-module.exports = { assertRuntimeConfig, validateRuntimeConfig };
+module.exports = { RETIRED_IMAGE_MODELS, assertRuntimeConfig, validateRuntimeConfig };

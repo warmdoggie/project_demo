@@ -11,6 +11,16 @@ function numberFromEnv(name, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+function resolveGeminiImageModel(input = {}, env = process.env) {
+  const explicit = String(input.modelConfig?.model || "").trim();
+  if (explicit) return explicit;
+  const quality = String(input.modelConfig?.quality || input.quality || "preview").trim().toLowerCase();
+  if (["final", "high", "production"].includes(quality)) {
+    return String(env.FINAL_IMAGE_MODEL || env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image").trim();
+  }
+  return String(env.PREVIEW_IMAGE_MODEL || env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image").trim();
+}
+
 function configureProxy() {
   const proxyUrl = String(process.env.GEMINI_PROXY_URL || process.env.OPENAI_PROXY_URL || "").trim();
 
@@ -132,7 +142,7 @@ async function callGemini(model, prompt) {
 }
 
 async function generate(input) {
-  const model = input.modelConfig?.model || process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image-preview";
+  const model = resolveGeminiImageModel(input);
   const response = await callGemini(model, buildPrompt(input));
   const imageParts = imagePartsFromResponse(response);
 
@@ -164,5 +174,6 @@ async function generate(input) {
 }
 
 module.exports = {
-  generate
+  generate,
+  resolveGeminiImageModel
 };

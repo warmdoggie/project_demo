@@ -72,6 +72,8 @@ async function main() {
     const baseUrl = `http://127.0.0.1:${port}`;
     const health = await waitForHealth(baseUrl, child);
     expect(health?.success === true && health?.data?.status === "ok", "Health endpoint should report ok");
+    expect(health.data.providers.promptModelRoles.visual_analyzer === "MOCK" && health.data.providers.promptModelRoles.creative_planner === "MOCK", "Health reports prompt capability-role statuses");
+    expect(!JSON.stringify(health.data.providers.promptModelRoles).includes("API_KEY"), "Prompt role health never exposes credential fields");
 
     const currentUi = await fetch(`${baseUrl}/`);
     const currentUiHtml = await currentUi.text();
@@ -353,7 +355,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 39, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 41, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

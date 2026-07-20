@@ -1,6 +1,7 @@
 const { validateRuntimeConfig } = require("../config/validateRuntimeConfig");
 const { assertPromptAgentReady, getPromptAgentReadiness } = require("../config/providerReadiness");
 const { getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
+const { resolveGeminiImageModel } = require("../providers/geminiProvider");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -109,13 +110,24 @@ function verify() {
   expect(missingVisual.status === "MISCONFIGURED", "Missing role model is rejected");
   expect(missingVisual.missing.includes("VISUAL_ANALYZER_MODEL"), "Readiness names the missing role key");
 
+  const retired = validateRuntimeConfig({
+    STORAGE_DRIVER: "json",
+    AI_PROVIDER: "gemini",
+    GEMINI_API_KEY: "secret",
+    GEMINI_IMAGE_MODEL: "gemini-3-pro-image-preview"
+  });
+  expect(retired.errors.some((item) => item.includes("retired preview image model")), "Retired preview is blocked");
+  expect(resolveGeminiImageModel({ modelConfig: { quality: "preview" } }, { PREVIEW_IMAGE_MODEL: "gemini-preview-ga" }) === "gemini-preview-ga", "Preview generation uses its role model");
+  expect(resolveGeminiImageModel({ modelConfig: { quality: "final" } }, { FINAL_IMAGE_MODEL: "gemini-final-ga" }) === "gemini-final-ga", "Final generation uses its role model");
+  expect(resolveGeminiImageModel({}, {}) === "gemini-3.1-flash-image", "Direct Gemini fallback uses a GA model");
+
   const invalidFidelity = validateRuntimeConfig({
     NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",
     FIDELITY_PROVIDER: "mock", FIDELITY_SCORE_THRESHOLD: "1.2"
   });
   expect(invalidFidelity.errors.some((item) => item.includes("FIDELITY_SCORE_THRESHOLD")), "Fidelity threshold must stay between zero and one");
 
-  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 24 }, null, 2));
 }
 
 verify();
