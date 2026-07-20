@@ -167,7 +167,7 @@ async function planSlotsWithConfig(input, config = {}) {
     } catch (error) {
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
       throw providerError(`Prompt agent request failed: ${diagnostic.userMessage}`, {
-        provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory
+        provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
       });
     }
 
@@ -177,20 +177,20 @@ async function planSlotsWithConfig(input, config = {}) {
       const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Prompt agent returned ${response.status}`;
       const classification = classifyPromptProviderFailure(response.status, providerMessage);
       throw providerError(providerMessage, {
-        provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, ...classification
+        provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt, ...classification
       });
     }
     const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
     const choice = data?.choices?.[0];
     if (!choice) {
       throw providerError("Prompt agent returned no completion choice", {
-        provider: "apimart", model: config.model, failureCategory: "invalid_response", providerRequestId
+        provider: "apimart", model: config.model, failureCategory: "invalid_response", providerRequestId, providerLatencyMs: Date.now() - startedAt
       });
     }
     if (choice.finish_reason !== "stop") {
       throw providerError("Prompt agent response was incomplete", {
         provider: "apimart", model: config.model, code: "INCOMPLETE_RESPONSE",
-        failureCategory: "INCOMPLETE_RESPONSE", finishReason: choice.finish_reason || null, providerRequestId
+        failureCategory: "INCOMPLETE_RESPONSE", finishReason: choice.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt
       });
     }
     const meta = {
@@ -235,8 +235,8 @@ async function planSlotsWithConfig(input, config = {}) {
     error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
     error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({
       ...attempt,
-      providerRequestId: providerMetas[index]?.providerRequestId || null,
-      providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? null
+      providerRequestId: providerMetas[index]?.providerRequestId || attempt.providerRequestId || null,
+      providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? attempt.providerLatencyMs ?? null
     }));
     throw error;
   }

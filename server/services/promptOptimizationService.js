@@ -41,6 +41,27 @@ function validation(message, details) {
   return createHttpError(400, "VALIDATION_ERROR", message, details);
 }
 
+function recoverAbandonedPromptExecutions(executions, completedAt) {
+  const configured = Number(process.env.PROMPT_EXECUTION_LEASE_MS ?? 600000);
+  const leaseMs = Number.isFinite(configured) && configured > 0 ? Math.min(configured, 3600000) : 600000;
+  const nowMs = new Date(completedAt).getTime();
+  const abandoned = [];
+  const recovered = (executions || []).map((execution) => {
+    if (execution.status !== "started") return execution;
+    const startedMs = new Date(execution.startedAt).getTime();
+    if (Number.isFinite(startedMs) && nowMs - startedMs < leaseMs) return execution;
+    const error = Object.assign(new Error("Prompt execution lease expired before completion"), {
+      code: "PROMPT_EXECUTION_ABANDONED",
+      failureCategory: "timeout"
+    });
+    const stages = (execution.stages || []).map((stage) => stage.status === "started" ? failPromptStage(stage, error, completedAt) : stage);
+    const completed = { ...execution, status: "failed", completedAt, stages };
+    abandoned.push(completed);
+    return completed;
+  });
+  return { abandoned, recovered };
+}
+
 function assertEnglishCopy(value) {
   if (!value || /[^\x00-\x7F]/.test(value)) throw validation("englishAdCopy must contain English text only");
 }
@@ -155,15 +176,20 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
   const auditContext = { actorId, planId, taskId: plan.taskId };
   await updateDatabase((current) => {
     const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId);
-    if ((currentPlan?.promptExecutions || []).some((item) => item.kind === execution.kind && item.status === "started")) {
-      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "A prompt analysis is already running for this plan");
+    if (!currentPlan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+    if (["confirmed", "planned"].includes(currentPlan.status)) throw createHttpError(409, "PLAN_ALREADY_PLANNED", "Planned or confirmed prompts cannot be re-analyzed");
+    const recovery = recoverAbandonedPromptExecutions(currentPlan?.promptExecutions, startedAt);
+    if (recovery.recovered.some((item) => item.status === "started")) {
+      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "Another prompt execution is already running for this plan");
     }
-    return appendAuditEntries({
+    let next = appendAuditEntries({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
-        ? { ...item, promptExecutions: [execution, ...(item.promptExecutions || [])], updatedAt: startedAt }
+        ? { ...item, promptExecutions: [execution, ...recovery.recovered], updatedAt: startedAt }
         : item)
     }, startedAuditEntries(execution, auditContext));
+    for (const abandoned of recovery.abandoned) next = appendAuditEntries(next, completedAuditEntries(abandoned, auditContext));
+    return next;
   });
 
   const operations = [
@@ -361,15 +387,21 @@ async function generatePlanItems(planId, actorId = "local-user") {
   const planningAuditContext = { actorId, planId, taskId: plan.taskId };
   await updateDatabase((current) => {
     const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId);
-    if ((currentPlan?.promptExecutions || []).some((item) => item.kind === planningExecution.kind && item.status === "started")) {
-      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "Prompt planning is already running for this plan");
+    const recovery = recoverAbandonedPromptExecutions(currentPlan?.promptExecutions, startedAt);
+    if (recovery.recovered.some((item) => item.status === "started")) {
+      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "Another prompt execution is already running for this plan");
     }
-    return appendAuditEntries({
+    if (!currentPlan || !["reviewed", "planned"].includes(currentPlan.status)) {
+      throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
+    }
+    let next = appendAuditEntries({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
-        ? { ...item, promptExecutions: [planningExecution, ...(item.promptExecutions || [])], updatedAt: startedAt }
+        ? { ...item, promptExecutions: [planningExecution, ...recovery.recovered], updatedAt: startedAt }
         : item)
     }, startedAuditEntries(planningExecution, planningAuditContext));
+    for (const abandoned of recovery.abandoned) next = appendAuditEntries(next, completedAuditEntries(abandoned, planningAuditContext));
+    return next;
   });
   let executionStages = [...planningExecution.stages];
   let failureStage = "planning";
@@ -477,6 +509,9 @@ async function generatePlanItems(planId, actorId = "local-user") {
     let updatedPlan;
     await updateDatabase((current) => {
       const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId) || plan;
+      if (currentPlan.updatedAt !== startedAt) {
+        throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed while planning was running");
+      }
       updatedPlan = {
         ...currentPlan,
         status: "planned",

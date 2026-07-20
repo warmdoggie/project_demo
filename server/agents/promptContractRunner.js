@@ -80,6 +80,10 @@ async function runPromptContract({ contractName, rawContent, validate, repair })
           contractInstruction: contractInstruction(contractName)
         }) || "");
       } catch (repairError) {
+        const repairAttempt = failedAttempt(attemptNumber + 1, "", contract.version, repairError);
+        repairAttempt.providerRequestId = repairError?.providerRequestId || null;
+        repairAttempt.providerLatencyMs = Number.isFinite(repairError?.providerLatencyMs) ? repairError.providerLatencyMs : null;
+        attempts.push(repairAttempt);
         throw attachAttempts(repairError, attempts, content);
       }
     }

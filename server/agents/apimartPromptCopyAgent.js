@@ -110,7 +110,7 @@ async function suggestCopiesWithConfig(input, config) {
     } catch (error) {
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
       throw providerError(`Prompt copy request failed: ${diagnostic.userMessage}`, {
-        provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory
+        provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
       });
     }
     const payload = await response.json().catch(() => null);
@@ -118,7 +118,7 @@ async function suggestCopiesWithConfig(input, config) {
     if (!response.ok) {
       const message = payload?.error?.message || payload?.data?.error?.message || `Prompt copy agent returned ${response.status}`;
       throw providerError(message, {
-        provider: "apimart", model: config.model, statusCode: response.status, providerRequestId,
+        provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
         ...classifyPromptProviderFailure(response.status, message)
       });
     }
@@ -127,7 +127,7 @@ async function suggestCopiesWithConfig(input, config) {
     if (!choice || choice.finish_reason !== "stop") {
       throw providerError("Prompt copy response was incomplete", {
         provider: "apimart", model: config.model, code: "INCOMPLETE_RESPONSE",
-        failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId
+        failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt
       });
     }
     const meta = {
@@ -162,8 +162,8 @@ async function suggestCopiesWithConfig(input, config) {
     error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
     error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({
       ...attempt,
-      providerRequestId: providerMetas[index]?.providerRequestId || null,
-      providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? null
+      providerRequestId: providerMetas[index]?.providerRequestId || attempt.providerRequestId || null,
+      providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? attempt.providerLatencyMs ?? null
     }));
     throw error;
   }

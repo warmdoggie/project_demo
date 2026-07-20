@@ -122,10 +122,21 @@ async function main() {
     ...db,
     promptOptimizationPlans: db.promptOptimizationPlans.map((item) => item.id === concurrentPlan.plan.id ? {
       ...item,
-      promptExecutions: [{ id: "prompt_execution_active", kind: "analysis", status: "started", stages: [] }]
+      promptExecutions: [{ id: "prompt_execution_active", kind: "planning", status: "started", startedAt: new Date().toISOString(), stages: [] }]
     } : item)
   }));
-  await expectReject(() => analyzePromptOptimization(concurrentPlan.plan.id, "designer_1"), "PROMPT_EXECUTION_IN_PROGRESS", "A second analysis cannot overwrite an active execution");
+  await expectReject(() => analyzePromptOptimization(concurrentPlan.plan.id, "designer_1"), "PROMPT_EXECUTION_IN_PROGRESS", "Analysis cannot overlap an active planning execution");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((item) => item.id === concurrentPlan.plan.id ? {
+      ...item,
+      promptExecutions: item.promptExecutions.map((execution) => execution.id === "prompt_execution_active"
+        ? { ...execution, startedAt: "2000-01-01T00:00:00.000Z" }
+        : execution)
+    } : item)
+  }));
+  const recoveredAnalysis = await analyzePromptOptimization(concurrentPlan.plan.id, "designer_1");
+  expect(recoveredAnalysis.plan.promptExecutions.some((execution) => execution.id === "prompt_execution_active" && execution.status === "failed"), "Expired prompt execution leases are recovered as failed");
   await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before explicit review");
   const reviewed = await reviewPromptOptimization(created.plan.id, {
     verifiedClaimIds: [analyzed.plan.claimRegistry[0].claimId],

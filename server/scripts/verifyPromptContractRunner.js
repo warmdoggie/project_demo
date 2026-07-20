@@ -67,6 +67,19 @@ async function main() {
   }), "VALIDATION_ERROR", "Second invalid response stops");
   expect(doubleFailure.promptAttempts.length === 2, "Double schema failure retains both attempts");
 
+  const repairProviderError = Object.assign(new Error("repair provider failed"), {
+    code: "PROMPT_PROVIDER_ERROR",
+    providerRequestId: "repair-request-2",
+    providerLatencyMs: 37
+  });
+  const failedRepairCall = await expectReject(() => runPromptContract({
+    contractName: "product_visual_ir",
+    rawContent: "{}",
+    validate: (value) => validateProductVisualIr(value, assets),
+    repair: async () => { throw repairProviderError; }
+  }), "PROMPT_PROVIDER_ERROR", "Failed repair provider invocation is auditable");
+  expect(failedRepairCall.promptAttempts.length === 2 && failedRepairCall.promptAttempts[1].providerRequestId === "repair-request-2", "Failed paid repair is recorded as its own attempt");
+
   let invalidJsonRepairs = 0;
   const repairedJson = await runPromptContract({
     contractName: "product_visual_ir",
