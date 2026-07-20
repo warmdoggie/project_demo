@@ -1,0 +1,81 @@
+const { createHttpError } = require("../utils/errors");
+const {
+  createPromptFailureDiagnostic,
+  hashRawResponse,
+  responseKeys,
+  sanitizeResponsePreview
+} = require("../services/promptModelDiagnostics");
+const { contractInstruction, getPromptContract, unwrapContractEnvelope } = require("./promptResponseContracts");
+
+function parseJsonContent(content) {
+  const normalized = String(content || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+  try {
+    return JSON.parse(normalized);
+  } catch (error) {
+    throw createHttpError(400, "INVALID_JSON", "Prompt model returned invalid JSON", {
+      field: "response",
+      issues: [{ field: "response", issueType: "invalid_json" }]
+    });
+  }
+}
+
+function successfulAttempt(attemptNumber, content, contractVersion) {
+  return {
+    attemptNumber,
+    repairAttempt: attemptNumber > 1,
+    status: "succeeded",
+    contractVersion,
+    responsePreview: sanitizeResponsePreview(content),
+    responseHash: hashRawResponse(content),
+    responseKeys: responseKeys(content),
+    validationIssues: []
+  };
+}
+
+function failedAttempt(attemptNumber, content, contractVersion, error) {
+  return {
+    attemptNumber,
+    repairAttempt: attemptNumber > 1,
+    status: "failed",
+    contractVersion,
+    ...createPromptFailureDiagnostic(error, { rawResponse: content })
+  };
+}
+
+function attachAttempts(error, attempts, content) {
+  error.promptAttempts = attempts;
+  error.rawResponse = content;
+  return error;
+}
+
+async function runPromptContract({ contractName, rawContent, validate, repair }) {
+  const contract = getPromptContract(contractName);
+  const attempts = [];
+  let content = String(rawContent || "");
+  for (let attemptNumber = 1; attemptNumber <= 2; attemptNumber += 1) {
+    try {
+      const parsed = parseJsonContent(content);
+      const data = validate(unwrapContractEnvelope(contractName, parsed));
+      attempts.push(successfulAttempt(attemptNumber, content, contract.version));
+      return { data, attempts, contractVersion: contract.version };
+    } catch (error) {
+      attempts.push(failedAttempt(attemptNumber, content, contract.version, error));
+      const repairable = ["VALIDATION_ERROR", "INVALID_JSON"].includes(error?.code);
+      if (!repairable || attemptNumber === 2 || typeof repair !== "function") {
+        throw attachAttempts(error, attempts, content);
+      }
+      try {
+        content = String(await repair({
+          rawResponse: sanitizeResponsePreview(content),
+          issues: attempts.at(-1).validationIssues,
+          contractInstruction: contractInstruction(contractName)
+        }) || "");
+      } catch (repairError) {
+        throw attachAttempts(repairError, attempts, content);
+      }
+    }
+  }
+  throw new Error("Prompt contract runner reached an invalid state");
+}
+
+module.exports = { parseJsonContent, runPromptContract };
