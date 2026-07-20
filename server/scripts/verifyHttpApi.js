@@ -193,6 +193,29 @@ async function main() {
     });
     expect(createdPromptPlan.response.status === 201, "Prompt optimization plan should be created");
     const promptPlanId = createdPromptPlan.payload.data.plan.id;
+    const earlyGenerate = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: "{}"
+    });
+    expect(earlyGenerate.response.status === 409 && earlyGenerate.payload.error.code === "PLAN_NOT_REVIEWED", "Prompt generation is blocked before analysis review");
+    const analyzedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/analyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: "{}"
+    });
+    expect(analyzedPromptPlan.response.status === 200 && analyzedPromptPlan.payload.data.plan.status === "analyzed", "Prompt assets should be analyzed before planning");
+    expect(analyzedPromptPlan.payload.data.plan.productVisualIr && analyzedPromptPlan.payload.data.plan.styleIr, "HTTP analysis returns both visual IRs");
+    const analyzedClaim = analyzedPromptPlan.payload.data.plan.claimRegistry[0];
+    const reviewedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/review`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        verifiedClaimIds: [analyzedClaim.claimId],
+        approvedCopies: [{ claimId: analyzedClaim.claimId, copyId: "copy_http_001", text: "HIGH SHINE FINISH" }]
+      })
+    });
+    expect(reviewedPromptPlan.response.status === 200 && reviewedPromptPlan.payload.data.plan.status === "reviewed", "HTTP review unlocks planning");
     const earlyStart = await request(baseUrl, "/api/prompt-optimization-items/missing/generation-jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -205,6 +228,7 @@ async function main() {
       body: "{}"
     });
     expect(generatedPromptPlan.response.status === 200 && generatedPromptPlan.payload.data.items.length === 2, "Selected slots should produce two prompt items");
+    expect(generatedPromptPlan.payload.data.items.some((item) => item.renderedPromptText.includes("HIGH SHINE FINISH")), "Approved HTTP copy reaches compiled prompts");
     const confirmedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/confirm`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -329,7 +353,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 34, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 39, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

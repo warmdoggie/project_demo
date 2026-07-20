@@ -14,6 +14,9 @@ function creativeItem(slot, registry, context = {}) {
     category: context.category || "general",
     generationProvider: context.generationProvider || "apimart-gemini"
   });
+  const approvedClaim = (context.claimRegistry || []).find((claim) => ["verified", "approved"].includes(claim.status));
+  const approvedCopyId = Object.keys(context.approvedCopy || {})[0] || null;
+  const useApprovedSellingPoint = slot.id === "core_selling_point" && approvedClaim && approvedCopyId;
   return {
     slotId: slot.id,
     objective: slot.description || `Plan ${slot.id}`,
@@ -38,11 +41,11 @@ function creativeItem(slot, registry, context = {}) {
       styleAssetIds: (context.styleReferenceAssets || []).map((asset) => asset.id)
     },
     copy: {
-      approvedCopyId: null,
+      approvedCopyId: useApprovedSellingPoint ? approvedCopyId : null,
       zone: skill.copyRules.safeZones[0],
       alignment: "left",
       factRefs: skill.copyRules.requireFactRefs ? [firstFactRef(registry, skill)] : [],
-      claimRefs: []
+      claimRefs: useApprovedSellingPoint ? [approvedClaim.claimId] : []
     },
     props: []
   };

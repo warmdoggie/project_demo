@@ -15,6 +15,13 @@ const { failedPlanningRun, readyPlanningRun, sanitizeAgentMeta } = require("./pr
 const { validateCreativeIr } = require("../agents/creativeIrValidator");
 const { sanitizePromptInput } = require("./promptInputSafety");
 const { getPromptAgentReadiness } = require("../config/providerReadiness");
+const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
+const promptCopyAgent = require("../agents/promptCopyAgent");
+const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
+const { normalizePromptBrief } = require("./promptBriefNormalizer");
+const { approvedCopyMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
+const { buildAssetManifest } = require("./promptExecutionPackage");
+const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -38,6 +45,21 @@ function assertPromptPreservesFacts(prompt, facts, requiredLockedFacts = facts.l
   if (unknownSkuIds.length) throw validation("chinesePrompt contains an unregistered SKU or color", { unknownSkuIds });
 }
 
+function textStyleIr(styleText) {
+  return {
+    sourceType: "user_text",
+    composition: { layoutFamily: text(styleText) || "clean commercial", visualDensity: "low", negativeSpace: "top_left" },
+    camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
+    lighting: { key: "soft upper left", contrast: "medium", shadow: "soft grounded" },
+    palette: { dominant: ["neutral commercial"], accent: [], relationship: "user directed" },
+    materials: [],
+    typography: { hierarchy: "single headline", character: "modern sans serif" },
+    graphicMotifs: [],
+    sourceAssetIds: [],
+    excludedIdentity: ["reference product", "reference logo", "reference package text"]
+  };
+}
+
 async function createPromptOptimization(input = {}, actorId = "local-user") {
   const safeInput = sanitizePromptInput(input);
   const factsSnapshot = normalizeProductFacts(safeInput.productFacts);
@@ -57,6 +79,15 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     throw validation("Every style reference asset must belong to the task");
   }
   const now = new Date().toISOString();
+  const brief = normalizePromptBrief({
+    platform: "TEMU",
+    category: safeInput.category,
+    appearanceText: safeInput.appearanceText,
+    claims: factsSnapshot.claims,
+    visualStyle: safeInput.visualStyle,
+    preserve: safeInput.preserve,
+    forbid: safeInput.forbid
+  });
   const plan = {
     id: createId("prompt_plan"),
     taskId,
@@ -65,6 +96,12 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     selectedSlotIds: slots.map((slot) => slot.id),
     styleReferenceAssetIds,
     visualStyle: text(safeInput.visualStyle),
+    brief,
+    claimRegistry: createClaimRegistry(brief.claimCandidates),
+    productVisualIr: null,
+    styleIr: null,
+    analysisRun: null,
+    analysisRuns: [],
     status: "draft",
     createdBy: actorId,
     createdAt: now,
@@ -82,6 +119,117 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     createdAt: now
   }));
   return { plan, items: [] };
+}
+
+async function analyzePromptOptimization(planId, actorId = "local-user") {
+  const db = await readDatabase();
+  const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
+  if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+  if (["confirmed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_ALREADY_PLANNED", "Planned or confirmed prompts cannot be re-analyzed");
+  const standardAssets = plan.factsSnapshot.sourceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
+  const styleReferenceAssets = plan.styleReferenceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
+  if (standardAssets.length !== plan.factsSnapshot.sourceAssetIds.length) {
+    throw createHttpError(400, "ASSET_REQUIRED", "Every product identity asset must remain available before visual analysis");
+  }
+  const startedAt = new Date().toISOString();
+  try {
+    const [productResult, styleResult, copyResult] = await Promise.all([
+      promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
+      styleReferenceAssets.length
+        ? promptVisualAnalyzer.analyzeStyle({ assets: styleReferenceAssets })
+        : Promise.resolve({ data: textStyleIr(plan.brief?.styleText || plan.visualStyle), meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 } }),
+      promptCopyAgent.suggestCopies({ claims: plan.claimRegistry || [], slots: plan.selectedSlotIds.map((id) => ({ id, maxWords: 8 })) })
+    ]);
+    const productVisualIr = validateProductVisualIr(productResult.data, standardAssets);
+    const styleIr = validateStyleIr(styleResult.data, styleReferenceAssets);
+    const suggestedByClaim = Object.fromEntries((copyResult.items || []).map((item) => [item.claimId, item]));
+    const claimRegistry = (plan.claimRegistry || []).map((claim) => {
+      const suggestion = suggestedByClaim[claim.claimId];
+      return { ...claim, copyCandidates: suggestion ? [{ ...suggestion, status: "suggested" }] : [] };
+    });
+    const now = new Date().toISOString();
+    const analysisRun = {
+      id: createId("prompt_analysis"),
+      stage: "visual_analysis",
+      status: "ready",
+      startedAt,
+      completedAt: now,
+      product: sanitizeAgentMeta(productResult.meta),
+      style: sanitizeAgentMeta(styleResult.meta),
+      copy: sanitizeAgentMeta(copyResult.meta)
+    };
+    const updatedPlan = {
+      ...plan,
+      productVisualIr,
+      styleIr,
+      claimRegistry,
+      status: "analyzed",
+      analysisRun,
+      analysisRuns: [analysisRun, ...(plan.analysisRuns || [])],
+      updatedAt: now
+    };
+    await updateDatabase((current) => appendAuditLog({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
+    }, {
+      actorId,
+      action: "prompt_optimization.analyzed",
+      entityType: "promptOptimizationPlan",
+      entityId: planId,
+      metadata: { analysisRunId: analysisRun.id, productAssetCount: standardAssets.length, styleAssetCount: styleReferenceAssets.length },
+      createdAt: now
+    }));
+    return { plan: updatedPlan, items: [] };
+  } catch (error) {
+    const now = new Date().toISOString();
+    const analysisRun = {
+      id: createId("prompt_analysis"),
+      stage: "visual_analysis",
+      status: "failed",
+      startedAt,
+      completedAt: now,
+      validationErrors: [{ code: error?.code || "ANALYSIS_FAILED", message: String(error?.message || "Visual analysis failed").slice(0, 300) }]
+    };
+    await updateDatabase((current) => ({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? {
+        ...item,
+        analysisRun,
+        analysisRuns: [analysisRun, ...(item.analysisRuns || [])],
+        updatedAt: now
+      } : item)
+    }));
+    if (error?.code) throw error;
+    throw validation(error.message || "Prompt visual analysis failed");
+  }
+}
+
+async function reviewPromptOptimization(planId, input = {}, actorId = "local-user") {
+  let updatedPlan;
+  await updateDatabase((db) => {
+    const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
+    if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+    if (!["analyzed", "reviewed"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_ANALYZED", "Prompt analysis must complete before review");
+    const knownClaimIds = new Set((plan.claimRegistry || []).map((claim) => claim.claimId));
+    const requestedClaimIds = [...(input.verifiedClaimIds || []), ...(input.approvedCopies || []).map((copy) => copy.claimId)];
+    const unknownClaimIds = requestedClaimIds.filter((claimId) => !knownClaimIds.has(claimId));
+    if (unknownClaimIds.length) throw validation("Prompt review references unknown claims", { unknownClaimIds });
+    const claimRegistry = reviewClaims(plan.claimRegistry || [], input);
+    const now = new Date().toISOString();
+    updatedPlan = { ...plan, claimRegistry, status: "reviewed", reviewedBy: actorId, reviewedAt: now, updatedAt: now };
+    return appendAuditLog({
+      ...db,
+      promptOptimizationPlans: db.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
+    }, {
+      actorId,
+      action: "prompt_optimization.reviewed",
+      entityType: "promptOptimizationPlan",
+      entityId: planId,
+      metadata: { verifiedClaimCount: claimRegistry.filter((claim) => ["verified", "approved"].includes(claim.status)).length },
+      createdAt: now
+    });
+  });
+  return { plan: updatedPlan, items: [] };
 }
 
 function validateAgentItems(plan, proposals) {
@@ -118,6 +266,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
   const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
   if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
   if (plan.status === "confirmed") throw createHttpError(409, "PLAN_CONFIRMED", "Confirmed plans cannot be regenerated");
+  if (!["reviewed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
   const slots = validateSelectedSlots(plan.selectedSlotIds, plan.factsSnapshot);
   const standardAssets = plan.factsSnapshot.sourceAssetIds
     .map((assetId) => db.assets.find((asset) => asset.id === assetId))
@@ -138,6 +287,17 @@ async function generatePlanItems(planId, actorId = "local-user") {
     const routes = routeSlots(plan.selectedSlotIds);
     const plannedIds = new Set([...routes.planner, ...routes.hybrid]);
     const plannerSlots = slots.filter((slot) => plannedIds.has(slot.id));
+    const approvedCopy = approvedCopyMap(plan.claimRegistry || []);
+    const assetManifestInput = [
+      ...standardAssets.map((asset, index) => ({ assetId: asset.id, role: "product_identity", order: index })),
+      ...styleReferenceAssets.map((asset, index) => ({ assetId: asset.id, role: "style_reference", order: standardAssets.length + index }))
+    ];
+    const strategies = Object.fromEntries(plannerSlots.map((slot) => [slot.id, resolvePromptStrategy({
+      platform: plan.platform || "TEMU",
+      slotId: slot.id,
+      category: plan.brief?.category || "general",
+      generationProvider: "apimart-gemini"
+    })]));
     const result = plannerSlots.length ? await promptAgent.planSlots({
       facts: plan.factsSnapshot,
       factRegistry: registry,
@@ -145,7 +305,14 @@ async function generatePlanItems(planId, actorId = "local-user") {
       standardAssets,
       styleReferenceAssets,
       styleReferenceAssetIds: plan.styleReferenceAssetIds,
-      visualStyle: plan.visualStyle
+      visualStyle: plan.visualStyle,
+      platform: plan.platform || "TEMU",
+      category: plan.brief?.category || "general",
+      generationProvider: "apimart-gemini",
+      productVisualIr: plan.productVisualIr,
+      styleIr: plan.styleIr,
+      claimRegistry: plan.claimRegistry || [],
+      approvedCopy
     }) : {
       items: [],
       meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0, usage: { available: false }, finishReason: null }
@@ -157,21 +324,26 @@ async function generatePlanItems(planId, actorId = "local-user") {
       });
     }
     failureStage = "schema";
-    validateCreativeIr(result.items, plannerSlots, registry);
+    validateCreativeIr(result.items, plannerSlots, registry, { approvedCopy, claimRegistry: plan.claimRegistry || [], assetManifest: buildAssetManifest(assetManifestInput), strategies });
     const creativeBySlot = new Map(result.items.map((item) => [item.slotId, item]));
     if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.id))) {
       throw validation("Planner returned duplicate or unknown Creative IR slot ids");
     }
-    const assetManifestInput = [
-      ...standardAssets.map((asset, index) => ({ assetId: asset.id, role: "product_identity", order: index })),
-      ...styleReferenceAssets.map((asset, index) => ({ assetId: asset.id, role: "style_reference", order: standardAssets.length + index }))
-    ];
     failureStage = "compile";
     const packages = slots.map((slot) => compilePromptItem({
       facts: plan.factsSnapshot,
       registry,
       skill: getSlotSkill(slot.id),
-      constraints: { platform: "TEMU", visualStyle: plan.visualStyle, approvedCopy: {} },
+      constraints: {
+        platform: "TEMU",
+        category: plan.brief?.category || "general",
+        generationProvider: "apimart-gemini",
+        visualStyle: plan.visualStyle,
+        approvedCopy,
+        claimRegistry: plan.claimRegistry || [],
+        productVisualIr: plan.productVisualIr,
+        styleIr: plan.styleIr
+      },
       creativeIr: creativeBySlot.get(slot.id) || null,
       assets: assetManifestInput
     }));
@@ -354,7 +526,16 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
     facts: plan.factsSnapshot,
     registry,
     skill: getSlotSkill(item.slotId),
-    constraints: { platform: "TEMU", visualStyle: plan.visualStyle, approvedCopy: {} },
+    constraints: {
+      platform: "TEMU",
+      category: plan.brief?.category || "general",
+      generationProvider: "apimart-gemini",
+      visualStyle: plan.visualStyle,
+      approvedCopy: approvedCopyMap(plan.claimRegistry || []),
+      claimRegistry: plan.claimRegistry || [],
+      productVisualIr: plan.productVisualIr,
+      styleIr: plan.styleIr
+    },
     creativeIr: item.creativePlan,
     assets: item.assetManifest,
     versions: item.versions
@@ -388,10 +569,12 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
 }
 
 module.exports = {
+  analyzePromptOptimization,
   confirmPlan,
   createPromptOptimization,
   generatePlanItems,
   getPromptOptimization,
+  reviewPromptOptimization,
   savePlanItemPrompt,
   startItemGeneration: startCompiledItemGeneration
 };

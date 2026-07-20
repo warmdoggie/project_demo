@@ -25,10 +25,12 @@ async function main() {
   const promptAgent = require("../agents/temuPromptAgent");
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const {
+    analyzePromptOptimization,
     confirmPlan,
     createPromptOptimization,
     generatePlanItems,
     getPromptOptimization,
+    reviewPromptOptimization,
     savePlanItemPrompt,
     startItemGeneration
   } = require("../services/promptOptimizationService");
@@ -66,6 +68,18 @@ async function main() {
     visualStyle: "clean premium beauty"
   }, "designer_1");
   expect(created.plan.status === "draft", "New plan starts as draft");
+  await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before analysis and review");
+  const analyzed = await analyzePromptOptimization(created.plan.id, "designer_1");
+  expect(analyzed.plan.status === "analyzed", "Visual analysis requires review");
+  expect(analyzed.plan.productVisualIr && analyzed.plan.styleIr, "Analysis persists Product and Style IR");
+  expect(analyzed.plan.claimRegistry.every((claim) => claim.status === "pending"), "Claims remain pending after model analysis");
+  expect(analyzed.plan.claimRegistry.every((claim) => claim.copyCandidates[0]?.status === "suggested"), "Copy candidates remain suggestions");
+  await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before explicit review");
+  const reviewed = await reviewPromptOptimization(created.plan.id, {
+    verifiedClaimIds: [analyzed.plan.claimRegistry[0].claimId],
+    approvedCopies: [{ claimId: analyzed.plan.claimRegistry[0].claimId, copyId: "copy_001", text: "HIGH SHINE FINISH" }]
+  }, "designer_1");
+  expect(reviewed.plan.status === "reviewed", "Approved facts unlock planning");
 
   const originalPlanSlots = promptAgent.planSlots;
   let plannerCalls = 0;
@@ -88,7 +102,7 @@ async function main() {
   expect(planned.items.every((item) => item.objective), "Every compiled item keeps a review title");
   expect(planned.items.find((item) => item.slotId === "dimensions").creativePlan === null, "Deterministic slots compile without Creative IR");
   expect(planned.items.find((item) => item.slotId === "dimensions").chinesePrompt.includes("120 × 20 × 20 mm"), "Deterministic required facts are injected");
-  expect(!planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("High shine finish"), "Unapproved claims remain reference-only");
+  expect(planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("HIGH SHINE FINISH"), "Approved copy reaches the compiler");
   expect(planned.plan.agentRun.resolvedModel === "mock", "Planner model provenance is persisted");
   expect(planned.plan.planningRuns[0].status === "ready", "Successful run is auditable");
   expect(planned.plan.agentRun.usage.available === false, "Missing usage remains unavailable rather than zero");
@@ -113,6 +127,8 @@ async function main() {
     productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
     selectedSlotIds: ["hero"]
   }, "designer_1");
+  const analyzedAssetLossPlan = await analyzePromptOptimization(assetLossPlan.plan.id, "designer_1");
+  await reviewPromptOptimization(assetLossPlan.plan.id, { verifiedClaimIds: [], approvedCopies: [] }, "designer_1");
   await updateDatabase((db) => ({ ...db, assets: db.assets.filter((asset) => asset.id !== "asset_standard") }));
   let paidPlannerCalls = 0;
   promptAgent.planSlots = async () => { paidPlannerCalls += 1; return originalPlanSlots(...arguments); };
@@ -173,7 +189,7 @@ async function main() {
   expect(database.promptOptimizationItems.length === 4, "Compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
 
-  console.log(JSON.stringify({ ok: true, cases: 32, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 40, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {
