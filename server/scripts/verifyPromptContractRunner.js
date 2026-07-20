@@ -76,7 +76,21 @@ async function main() {
   }), "MODEL_NOT_AUTHORIZED", "Authentication failure bypasses repair");
   expect(forbiddenRepairCalls === 0 && rejectedAuth.promptAttempts.length === 1, "Non-schema failure makes no repair request");
 
-  console.log(JSON.stringify({ ok: true, cases: 10 }, null, 2));
+  let semanticRepairCalls = 0;
+  const semanticError = Object.assign(new Error("Unknown asset id"), {
+    status: 400,
+    code: "VALIDATION_ERROR",
+    details: { field: "productVisualIr.identityAnchors[0].assetId", assetId: "invented_asset" }
+  });
+  await expectReject(() => runPromptContract({
+    contractName: "product_visual_ir",
+    rawContent: JSON.stringify(product),
+    validate: () => { throw semanticError; },
+    repair: async () => { semanticRepairCalls += 1; return JSON.stringify(product); }
+  }), "VALIDATION_ERROR", "Semantic validation failure bypasses repair");
+  expect(semanticRepairCalls === 0, "Only missing and unknown schema keys are repairable");
+
+  console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
 }
 
 main().catch((error) => {

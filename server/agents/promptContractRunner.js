@@ -62,7 +62,9 @@ async function runPromptContract({ contractName, rawContent, validate, repair })
       return { data, attempts, contractVersion: contract.version };
     } catch (error) {
       attempts.push(failedAttempt(attemptNumber, content, contract.version, error));
-      const repairable = ["VALIDATION_ERROR", "INVALID_JSON"].includes(error?.code);
+      const issueTypes = attempts.at(-1).validationIssues.map((issue) => issue.issueType);
+      const schemaKeyMismatch = issueTypes.length > 0 && issueTypes.every((type) => ["missing", "unknown"].includes(type));
+      const repairable = error?.code === "INVALID_JSON" || (error?.code === "VALIDATION_ERROR" && schemaKeyMismatch);
       if (!repairable || attemptNumber === maxAttempts || typeof repair !== "function") {
         throw attachAttempts(error, attempts, content);
       }

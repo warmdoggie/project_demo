@@ -17,6 +17,7 @@ function sanitizeResponsePreview(raw, maxChars) {
     .replace(/("?(?:api[_-]?key|authorization|access[_-]?token|token|secret)"?\s*[:=]\s*")[^"]*/gi, "$1[REDACTED]")
     .replace(/((?:api[_-]?key|authorization|access[_-]?token|token|secret)\s*[:=]\s*)[^,\s}]+/gi, "$1[REDACTED]")
     .replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, "[REDACTED_IMAGE_DATA]")
+    .replace(/[A-Za-z0-9+/]{256,}={0,2}/g, "[REDACTED_BASE64_DATA]")
     .slice(0, limit);
 }
 

@@ -42,6 +42,8 @@ expect(diagnostic.responseHash.length === 64, "SHA-256 hash is persisted");
 expect(diagnostic.responseKeys.includes("productVisualIr"), "Parsed top-level keys are retained");
 
 const huge = `prefix ${"A".repeat(5000)}`;
-expect(sanitizeResponsePreview(huge, 100).length === 100, "Preview is bounded");
+expect(sanitizeResponsePreview(huge, 100).length <= 100, "Preview is bounded");
+const echoedImage = JSON.stringify({ image: "A".repeat(512) });
+expect(!sanitizeResponsePreview(echoedImage).includes("A".repeat(256)), "Long Base64-like image data is removed");
 
-console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
