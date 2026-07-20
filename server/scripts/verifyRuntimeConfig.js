@@ -1,5 +1,6 @@
 const { validateRuntimeConfig } = require("../config/validateRuntimeConfig");
 const { assertPromptAgentReady, getPromptAgentReadiness } = require("../config/providerReadiness");
+const { getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -77,11 +78,36 @@ function verify() {
     readinessError = error;
   }
   expect(readinessError?.code === "PROMPT_AGENT_CONFIGURATION_ERROR", "Prompt use should reject incomplete provider configuration");
-  const wrongPromptModel = getPromptAgentReadiness({
+  const configurablePromptModel = getPromptAgentReadiness({
     PROMPT_AGENT_PROVIDER: "apimart", PROMPT_AGENT_BASE_URL: "https://example.test/v1",
-    PROMPT_AGENT_API_KEY: "secret", PROMPT_AGENT_MODEL: "some-other-model"
+    PROMPT_AGENT_API_KEY: "secret", CREATIVE_PLANNER_MODEL: "some-other-model"
   });
-  expect(wrongPromptModel.status === "MISCONFIGURED" && wrongPromptModel.invalid?.includes("PROMPT_AGENT_MODEL"), "Prompt provider must be locked to qwen3.6-flash");
+  expect(configurablePromptModel.status === "READY", "Prompt provider accepts the configured planner model");
+
+  const visual = getPromptRoleConfig("visual_analyzer", {
+    PROMPT_AGENT_PROVIDER: "apimart",
+    PROMPT_AGENT_BASE_URL: "https://example.com/v1",
+    PROMPT_AGENT_API_KEY: "secret",
+    VISUAL_ANALYZER_MODEL: "qwen3.7-plus"
+  });
+  expect(visual.model === "qwen3.7-plus", "Visual analyzer uses its role model");
+  expect(visual.requiresImages === true, "Visual analyzer declares image capability");
+
+  const planner = getPromptRoleConfig("creative_planner", {
+    PROMPT_AGENT_PROVIDER: "apimart",
+    PROMPT_AGENT_BASE_URL: "https://example.com/v1",
+    PROMPT_AGENT_API_KEY: "secret",
+    CREATIVE_PLANNER_MODEL: "qwen3.6-flash"
+  });
+  expect(planner.model === "qwen3.6-flash", "Planner uses its role model");
+
+  const missingVisual = getPromptRoleReadiness("visual_analyzer", {
+    PROMPT_AGENT_PROVIDER: "apimart",
+    PROMPT_AGENT_BASE_URL: "https://example.com/v1",
+    PROMPT_AGENT_API_KEY: "secret"
+  });
+  expect(missingVisual.status === "MISCONFIGURED", "Missing role model is rejected");
+  expect(missingVisual.missing.includes("VISUAL_ANALYZER_MODEL"), "Readiness names the missing role key");
 
   const invalidFidelity = validateRuntimeConfig({
     NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",
@@ -89,7 +115,7 @@ function verify() {
   });
   expect(invalidFidelity.errors.some((item) => item.includes("FIDELITY_SCORE_THRESHOLD")), "Fidelity threshold must stay between zero and one");
 
-  console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
 }
 
 verify();
