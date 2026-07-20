@@ -11,6 +11,11 @@ const NEGATIVE_TEXT = Object.freeze({
   incorrect_packaging_text: "不得改写、翻译、增删或拼错包装文字"
 });
 
+const NO_SUITE_CONTACT_SHEET = Object.freeze({
+  code: "NO_SUITE_CONTACT_SHEET",
+  text: "只完成当前图位；不要把整套套图、其他图位任务或 5–6 张缩略图联系表/故事板塞进当前画布。当前图位明确要求的多色上脸、对比、多角度、步骤或其他多区域构图仍须正常执行。"
+});
+
 const GENERIC_COPY = Object.freeze({
   hero: "Discover the Details",
   usage_scene: "Designed for Everyday Use",
@@ -142,6 +147,10 @@ function compilePromptItem(input = {}) {
 
   const sections = {
     task: linesSection("任务与平台", [`为 ${constraints.platform || "TEMU"} 生成 ${skill.slotId} 电商图片`, "输出一张可直接用于商品详情页的完整画面"]),
+    scope: linesSection("当前图位边界", [
+      `只完成当前图位（${skill.slotId}），输出一张最终成品图`,
+      "不要展示整套套图或其他图位；保留当前任务明确要求的拼接、对比、多色上脸和多角度构图"
+    ]),
     productFacts: linesSection("产品事实", renderFactLines(registry)),
     productIdentity: linesSection("商品视觉身份", productIdentityLines(constraints.productVisualIr)),
     composition: linesSection("构图与镜头", compositionLines(skill, creativeIr)),
@@ -150,10 +159,15 @@ function compilePromptItem(input = {}) {
     copy: linesSection("画面文字与已核验卖点", [...copyLines(skill, creativeIr, constraints), ...approvedClaimLines(creativeIr, constraints)]),
     consistency: linesSection("产品一致性", ["严格依据产品标准参考图保持产品外观、包装结构、Logo、标签位置、颜色和材质一致", "风格参考图只用于构图、光线和氛围，不得复制其中的商品主体"])
   };
-  const negativeInstructions = skill.negativeElements.map((code) => ({ code, text: NEGATIVE_TEXT[code] || `避免 ${code}` }));
+  const negativeInstructions = [
+    ...skill.negativeElements.map((code) => ({ code, text: NEGATIVE_TEXT[code] || `避免 ${code}` })),
+    NO_SUITE_CONTACT_SHEET
+  ];
   const assetManifest = buildAssetManifest(assets);
   const englishAdCopy = selectedCopy(skill, creativeIr, constraints);
   return createExecutionPackage({
+    slotInstanceId: input.slotInstanceId,
+    slotIndex: input.slotIndex,
     facts,
     registry,
     skill,

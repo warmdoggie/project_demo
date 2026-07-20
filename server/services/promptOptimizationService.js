@@ -22,6 +22,7 @@ const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
 const { buildAssetManifest } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
+const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -63,7 +64,7 @@ function textStyleIr(styleText) {
 async function createPromptOptimization(input = {}, actorId = "local-user") {
   const safeInput = sanitizePromptInput(input);
   const factsSnapshot = normalizeProductFacts(safeInput.productFacts);
-  const slots = validateSelectedSlots(safeInput.selectedSlotIds, factsSnapshot);
+  const suiteSlots = normalizeTemuSuiteSlots(safeInput, factsSnapshot);
   const taskId = text(safeInput.taskId);
   if (!taskId) throw validation("taskId is required");
   const database = await readDatabase();
@@ -93,7 +94,8 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     taskId,
     platform: "TEMU",
     factsSnapshot,
-    selectedSlotIds: slots.map((slot) => slot.id),
+    suiteSlots,
+    selectedSlotIds: suiteSlots.map((slot) => slot.slotType),
     styleReferenceAssetIds,
     visualStyle: text(safeInput.visualStyle),
     brief,
@@ -261,13 +263,22 @@ function validateAgentItems(plan, proposals) {
   }
 }
 
+function planSuiteSlots(plan) {
+  return normalizeTemuSuiteSlots({
+    suiteSlots: plan.suiteSlots,
+    selectedSlotIds: plan.selectedSlotIds
+  }, plan.factsSnapshot);
+}
+
 async function generatePlanItems(planId, actorId = "local-user") {
   const db = await readDatabase();
   const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
   if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
   if (plan.status === "confirmed") throw createHttpError(409, "PLAN_CONFIRMED", "Confirmed plans cannot be regenerated");
   if (!["reviewed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
-  const slots = validateSelectedSlots(plan.selectedSlotIds, plan.factsSnapshot);
+  const suiteSlots = planSuiteSlots(plan);
+  const slotTypeIds = [...new Set(suiteSlots.map((slot) => slot.slotType))];
+  const slots = validateSelectedSlots(slotTypeIds, plan.factsSnapshot);
   const standardAssets = plan.factsSnapshot.sourceAssetIds
     .map((assetId) => db.assets.find((asset) => asset.id === assetId))
     .filter(Boolean);
@@ -276,7 +287,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
     .filter(Boolean);
   validatePromptPreflight({
     facts: plan.factsSnapshot,
-    slotIds: plan.selectedSlotIds,
+    slotIds: slotTypeIds,
     standardAssets,
     providerReadiness: getPromptAgentReadiness()
   });
@@ -284,7 +295,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
   let failureStage = "planning";
   try {
     const registry = buildFactRegistry(plan.factsSnapshot);
-    const routes = routeSlots(plan.selectedSlotIds);
+    const routes = routeSlots(slotTypeIds);
     const plannedIds = new Set([...routes.planner, ...routes.hybrid]);
     const plannerSlots = slots.filter((slot) => plannedIds.has(slot.id));
     const approvedCopy = approvedCopyMap(plan.claimRegistry || []);
@@ -330,10 +341,12 @@ async function generatePlanItems(planId, actorId = "local-user") {
       throw validation("Planner returned duplicate or unknown Creative IR slot ids");
     }
     failureStage = "compile";
-    const packages = slots.map((slot) => compilePromptItem({
+    const packages = suiteSlots.map((suiteSlot) => compilePromptItem({
+      slotInstanceId: suiteSlot.slotInstanceId,
+      slotIndex: suiteSlot.slotIndex,
       facts: plan.factsSnapshot,
       registry,
-      skill: getSlotSkill(slot.id),
+      skill: getSlotSkill(suiteSlot.slotType),
       constraints: {
         platform: "TEMU",
         category: plan.brief?.category || "general",
@@ -344,17 +357,17 @@ async function generatePlanItems(planId, actorId = "local-user") {
         productVisualIr: plan.productVisualIr,
         styleIr: plan.styleIr
       },
-      creativeIr: creativeBySlot.get(slot.id) || null,
+      creativeIr: creativeBySlot.get(suiteSlot.slotType) || null,
       assets: assetManifestInput
     }));
     failureStage = "quality";
     validateCompiledSuite(packages);
     const now = new Date().toISOString();
     const priorItems = db.promptOptimizationItems.filter((item) => item.planId === planId);
-    const priorBySlot = new Map(priorItems.map((item) => [item.slotId, item]));
+    const priorBySlot = new Map(priorItems.map((item) => [item.slotInstanceId || item.slotId, item]));
     const exactFacts = registry.facts.filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value);
     const items = packages.map((executionPackage) => {
-      const previous = priorBySlot.get(executionPackage.slotId);
+      const previous = priorBySlot.get(executionPackage.slotInstanceId);
       const promptVersion = previous ? previous.promptVersion + 1 : 1;
       const promptRevisions = [...(previous?.promptRevisions || []), { version: promptVersion, chinesePrompt: executionPackage.renderedPromptText, actorId, createdAt: now }];
       return {
@@ -362,6 +375,7 @@ async function generatePlanItems(planId, actorId = "local-user") {
         planId,
         taskId: plan.taskId,
         ...executionPackage,
+        slotType: executionPackage.slotType,
         chinesePrompt: executionPackage.renderedPromptText,
         negativePrompt: executionPackage.negativeInstructions.map((item) => item.text).join("，"),
         lockedFacts: [...new Set(exactFacts)],
@@ -409,7 +423,7 @@ async function savePlanItemPrompt(itemId, input = {}, actorId = "local-user") {
     if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
     const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
     if (plan?.status === "confirmed") throw createHttpError(409, "PLAN_CONFIRMED", "Confirmed prompts cannot be edited");
-    const slot = validateSelectedSlots([item.slotId], plan.factsSnapshot)[0];
+    const slot = validateSelectedSlots([item.slotType || item.slotId], plan.factsSnapshot)[0];
     const requiredLockedFacts = [...new Set([
       ...plan.factsSnapshot.lockedText,
       ...requiredFactValues(slot, plan.factsSnapshot)
@@ -446,7 +460,7 @@ async function confirmPlan(planId, actorId = "local-user") {
     const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
     if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
     const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
-    if (items.length !== plan.selectedSlotIds.length || items.some((item) => !text(item.chinesePrompt))) {
+    if (items.length !== planSuiteSlots(plan).length || items.some((item) => !text(item.chinesePrompt))) {
       throw createHttpError(409, "PLAN_INCOMPLETE", "Every selected slot requires a prompt before confirmation");
     }
     const now = new Date().toISOString();
@@ -496,7 +510,7 @@ async function startItemGeneration(itemId, input = {}, actorId = "local-user") {
     : baseIdempotencyKey;
   return generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
-    imageType: item.slotId,
+    imageType: item.slotType || item.slotId,
     inputAssetIds: item.standardAssetIds,
     prompt: {
       userPrompt: `${item.chinesePrompt}\n图片内必须逐字使用以下英文广告文案，不得翻译、改写、增删或替换：${item.englishAdCopy}`,
@@ -509,7 +523,7 @@ async function startItemGeneration(itemId, input = {}, actorId = "local-user") {
       provider: input.modelConfig?.provider || process.env.AI_PROVIDER || "mock"
     },
     idempotencyKey,
-    canvasSlotId: item.id,
+    canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
     createdBy: actorId
   });
@@ -525,7 +539,9 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
   const currentPackage = compilePromptItem({
     facts: plan.factsSnapshot,
     registry,
-    skill: getSlotSkill(item.slotId),
+    slotInstanceId: item.slotInstanceId,
+    slotIndex: item.slotIndex,
+    skill: getSlotSkill(item.slotType || item.slotId),
     constraints: {
       platform: "TEMU",
       category: plan.brief?.category || "general",
@@ -548,7 +564,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
   const idempotencyKey = input.regenerate ? `${baseIdempotencyKey}:attempt:${previousAttempts + 1}` : baseIdempotencyKey;
   return generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
-    imageType: item.slotId,
+    imageType: item.slotType || item.slotId,
     inputAssetIds: item.assetManifest.map((asset) => asset.assetId),
     prompt: {
       userPrompt: item.renderedPromptText,
@@ -562,7 +578,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
     },
     modelConfig: { ...input.modelConfig, provider: input.modelConfig?.provider || process.env.AI_PROVIDER || "mock" },
     idempotencyKey,
-    canvasSlotId: item.id,
+    canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
     createdBy: actorId
   });

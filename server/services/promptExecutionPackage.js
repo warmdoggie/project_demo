@@ -34,6 +34,9 @@ function buildAssetManifest(assets = []) {
 function createExecutionPackage(input) {
   const versions = { ...PROMPT_VERSION_BUNDLE };
   const fingerprintSource = {
+    slotInstanceId: input.slotInstanceId || input.skill.slotId,
+    slotIndex: Number(input.slotIndex || 1),
+    slotType: input.skill.slotId,
     facts: input.facts,
     registry: input.registry?.facts || [],
     skill: input.skill,
@@ -44,6 +47,9 @@ function createExecutionPackage(input) {
   };
   return {
     slotId: input.skill.slotId,
+    slotInstanceId: input.slotInstanceId || input.skill.slotId,
+    slotIndex: Number(input.slotIndex || 1),
+    slotType: input.skill.slotId,
     objective: input.creativeIr?.objective || input.skill.slotId,
     renderedPromptText: input.renderedPromptText,
     englishAdCopy: input.englishAdCopy,

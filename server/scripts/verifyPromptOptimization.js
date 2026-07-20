@@ -63,11 +63,17 @@ async function main() {
       dimensions: "120 × 20 × 20 mm",
       sourceAssetIds: ["asset_standard"]
     },
-    selectedSlotIds: ["hero", "core_selling_point", "dimensions", "multi_angle"],
+    suiteSlots: [
+      { slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" },
+      { slotInstanceId: "suite_slot_02", slotIndex: 2, slotType: "core_selling_point" },
+      { slotInstanceId: "suite_slot_03", slotIndex: 3, slotType: "dimensions" },
+      { slotInstanceId: "suite_slot_04", slotIndex: 4, slotType: "multi_angle" }
+    ],
     styleReferenceAssetIds: ["asset_style"],
     visualStyle: "clean premium beauty"
   }, "designer_1");
   expect(created.plan.status === "draft", "New plan starts as draft");
+  expect(created.plan.suiteSlots.length === 4, "Ordered slot instances persist on the plan");
   await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before analysis and review");
   const analyzed = await analyzePromptOptimization(created.plan.id, "designer_1");
   expect(analyzed.plan.status === "analyzed", "Visual analysis requires review");
@@ -94,6 +100,8 @@ async function main() {
 
   expect(planned.plan.status === "planned", "Generated plan enters planned status");
   expect(planned.items.length === 4, "One item is created for each selected slot");
+  expect(new Set(planned.items.map((item) => item.slotInstanceId)).size === 4, "Prompt items bind to unique slot instances");
+  expect(planned.items.every((item, index) => item.slotIndex === index + 1), "Prompt items retain suite order");
   expect(plannerCalls === 1, "Planner and hybrid slots share one model request");
   expect(plannedSlotIds.sort().join(",") === "core_selling_point,hero,multi_angle", "Deterministic slots bypass Qwen");
   expect(planned.items.every((item) => item.chinesePrompt.includes("【产品一致性】")), "Compiled consistency policy is present");

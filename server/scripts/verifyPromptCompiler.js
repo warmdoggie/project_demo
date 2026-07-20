@@ -56,6 +56,8 @@ function fixture() {
     skus: [{ id: "03", label: "03 Rose", color: "rose", specification: "5 ml" }]
   };
   return {
+    slotInstanceId: "suite_slot_01",
+    slotIndex: 1,
     facts,
     registry: buildFactRegistry(facts),
     skill: getSlotSkill("hero"),
@@ -107,6 +109,13 @@ async function main() {
   expect(first.versions.providerAdapterVersion === "apimart-gemini-v1" && first.versions.policyPackVersion === "temu-us-policy-2026-07", "Execution adapter and policy versions must be exact");
   expect(first.negativeInstructions.some((item) => item.code === "incorrect_logo"), "Skill negative codes must compile");
   expect(first.negativeInstructions.every((item) => item.code && item.text), "Negative instructions must be structured");
+  expect(first.slotInstanceId === "suite_slot_01" && first.slotIndex === 1, "Execution package must retain the slot instance identity");
+  expect(first.slotType === "hero", "Execution package must retain the current slot type");
+  expect(first.negativeInstructions.some((item) => item.code === "NO_SUITE_CONTACT_SHEET"), "Every slot must reject whole-suite contact sheets");
+  expect(first.negativeInstructions.find((item) => item.code === "NO_SUITE_CONTACT_SHEET").text.includes("当前图位"), "Guard must be scoped to the current slot");
+  expect(!first.negativeInstructions.find((item) => item.code === "NO_SUITE_CONTACT_SHEET").text.includes("禁止拼接"), "Guard must not forbid intentional multi-panel composition");
+  expect(first.negativeInstructions.find((item) => item.code === "NO_SUITE_CONTACT_SHEET").text.includes("多色上脸"), "Guard must preserve intentional color comparisons");
+  expect(first.renderedPromptText.includes("只完成当前图位"), "Rendered prompt must state the single-slot boundary");
   expect(first.creativePlan.slotId === "hero", "Planner Creative IR must be retained in the package");
   expect(first.renderedPromptText.includes("商品主体占画面约 62%"), "Allowed composition fields must compile deterministically");
   expect(!first.renderedPromptText.includes("Natural-looking shine"), "Unapproved claims must not be injected as advertising copy");
