@@ -154,16 +154,19 @@
         const issues = (stage.validationIssues || []).map((issue) => (
           `<li><b>${escape(issue.issueType)}</b><code>${escape(issue.field)}</code></li>`
         )).join("");
+        const providerRequestIds = Array.isArray(stage.providerRequestIds) && stage.providerRequestIds.length
+          ? stage.providerRequestIds
+          : [stage.providerRequestId].filter(Boolean);
         const trace = [
           stage.contractVersion ? `<span>契约 ${escape(stage.contractVersion)}</span>` : "",
-          stage.providerRequestId ? `<span>Provider Request ${escape(stage.providerRequestId)}</span>` : "",
+          ...providerRequestIds.map((requestId, index) => `<span>Provider Request ${index + 1}: ${escape(requestId)}</span>`),
           `<span>Execution ${escape(execution.id)}</span>`,
           `<span>Stage ${escape(stage.id)}</span>`,
           stage.responseHash ? `<span>SHA-256 ${escape(stage.responseHash)}</span>` : ""
         ].filter(Boolean).join("");
         const expanded = stage.status === "failed" || stage.id === focusStageRunId ? " open" : "";
         return `<details class="temu-run-stage" data-status="${escape(stage.status)}" data-stage-run-id="${escape(stage.id)}"${expanded}>
-          <summary><span><b>${escape(stageLabels[stage.stage] || stage.stage)}</b><small>${escape(statusLabels[stage.status] || stage.status)}</small></span><span>${escape(model)} · ${stage.elapsedMs ?? "-"} ms · ${attempts} 次</span></summary>
+          <summary><span><b>${escape(stageLabels[stage.stage] || stage.stage)}</b><small>${escape(statusLabels[stage.status] || stage.status)}</small></span><span>${escape(model)} · ${escape(Number.isFinite(stage.elapsedMs) ? String(stage.elapsedMs) : "-")} ms · ${escape(String(attempts))} 次</span></summary>
           <div class="temu-run-stage-body">
             ${stage.errorMessage ? `<p class="temu-run-error">${escape(stage.errorCode || "ERROR")} · ${escape(stage.errorMessage)}</p>` : ""}
             ${issues ? `<ul class="temu-run-issues">${issues}</ul>` : ""}

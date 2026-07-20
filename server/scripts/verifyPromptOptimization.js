@@ -98,7 +98,7 @@ async function main() {
     rawResponse: JSON.stringify({ shape: "round", authorization: "Bearer hidden" }),
     promptAttempts: [{ attemptNumber: 1, status: "failed", responsePreview: "safe", responseHash: "a".repeat(64) }]
   });
-  promptVisualAnalyzer.analyzeProduct = async () => { throw schemaFailure; };
+  promptVisualAnalyzer.analyzeProduct = () => { throw schemaFailure; };
   const failedAnalysisError = await expectReject(
     () => analyzePromptOptimization(failedAnalysisPlan.plan.id, "designer_1"),
     "VALIDATION_ERROR",
@@ -113,6 +113,19 @@ async function main() {
   expect(failedExecution.stages.find((stage) => stage.stage === "product_visual_analysis").validationIssues.length === 2, "Failed stage retains schema differences");
   expect(failedExecution.stages.filter((stage) => stage.status === "succeeded").length === 2, "Successful sibling stages survive a parallel failure");
   expect(!JSON.stringify(failedExecution).includes("Bearer hidden"), "Execution diagnostics redact authorization values");
+  const concurrentPlan = await createPromptOptimization({
+    taskId: "task_temugloss",
+    productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((item) => item.id === concurrentPlan.plan.id ? {
+      ...item,
+      promptExecutions: [{ id: "prompt_execution_active", kind: "analysis", status: "started", stages: [] }]
+    } : item)
+  }));
+  await expectReject(() => analyzePromptOptimization(concurrentPlan.plan.id, "designer_1"), "PROMPT_EXECUTION_IN_PROGRESS", "A second analysis cannot overwrite an active execution");
   await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before explicit review");
   const reviewed = await reviewPromptOptimization(created.plan.id, {
     verifiedClaimIds: [analyzed.plan.claimRegistry[0].claimId],
@@ -225,14 +238,14 @@ async function main() {
   await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Changed facts invalidate the compiled plan");
 
   const database = await readDatabase();
-  expect(database.promptOptimizationPlans.length === 3, "Plans are persisted");
+  expect(database.promptOptimizationPlans.length === 4, "Plans are persisted");
   expect(database.promptOptimizationItems.length === 4, "Compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_execution.started"), "Prompt execution starts are audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");
   expect(!JSON.stringify(database.auditLogs).includes("Bearer hidden"), "Global prompt audit metadata contains no authorization values");
 
-  console.log(JSON.stringify({ ok: true, cases: 55, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 56, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

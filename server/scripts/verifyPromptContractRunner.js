@@ -1,5 +1,6 @@
 const { runPromptContract } = require("../agents/promptContractRunner");
 const { validateProductVisualIr } = require("../agents/visualIrValidator");
+const { validateCopySuggestions } = require("../agents/apimartPromptCopyAgent");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -33,6 +34,7 @@ async function main() {
   });
   expect(valid.attempts.length === 1 && valid.data.productCount === 1, "Valid output uses one attempt");
   expect(valid.attempts[0].status === "succeeded" && valid.attempts[0].responseHash.length === 64, "Successful attempt is auditable");
+  expect(valid.attempts[0].attemptId.startsWith("prompt_attempt_") && valid.attempts[0].recordedAt, "Each contract attempt has a durable identity and timestamp");
 
   let repairCalls = 0;
   const repaired = await runPromptContract({
@@ -48,6 +50,14 @@ async function main() {
   });
   expect(repairCalls === 1 && repaired.attempts.length === 2, "Schema failure repairs once");
   expect(repaired.attempts[0].repairAttempt === false && repaired.attempts[1].repairAttempt === true, "Repair attempts are labeled");
+  expect(repaired.attempts[0].attemptId !== repaired.attempts[1].attemptId, "Repair attempts have distinct identities");
+
+  const siblingEnvelope = await expectReject(() => runPromptContract({
+    contractName: "copy_suggestions",
+    rawContent: JSON.stringify({ copySuggestions: { items: [] }, unexpected: true }),
+    validate: validateCopySuggestions
+  }), "VALIDATION_ERROR", "Envelope siblings remain visible to strict validation");
+  expect(siblingEnvelope.promptAttempts[0].responseKeys.includes("unexpected"), "Unknown envelope siblings remain auditable");
 
   const doubleFailure = await expectReject(() => runPromptContract({
     contractName: "product_visual_ir",

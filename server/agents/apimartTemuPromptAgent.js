@@ -90,21 +90,24 @@ function plannerInput(input, factRegistry) {
     ]),
     strategies,
     outputContract: {
-      items: [{
-        slotId: "requested slot id",
+      items: input.slots.map((slot) => {
+        const skill = getSlotSkill(slot.id);
+        const factRefs = skill.copyRules.requireFactRefs && factRegistry.facts[0]?.factId ? [factRegistry.facts[0].factId] : [];
+        return {
+        slotId: slot.id,
         objective: "short intent",
         creativeDirection: "short visual direction",
-        strategyId: "resolved strategy id for this slot",
-        composition: { layoutType: "skill allowlist value", productAnchor: "skill allowlist value", productScalePercent: 60, productRotationDegrees: 0, productCount: 1, negativeSpaceZone: "skill safe zone", depthLayers: ["foreground_product", "background_graphics"] },
+        strategyId: strategies[slot.id].strategyId,
+        composition: { layoutType: skill.compositionRules.allowedLayoutTypes[0], productAnchor: skill.compositionRules.allowedProductAnchors[0], productScalePercent: skill.compositionRules.productScaleRange.min, productRotationDegrees: 0, productCount: skill.compositionRules.productCount.min, negativeSpaceZone: skill.copyRules.safeZones[0], depthLayers: ["foreground_product", "background_graphics"] },
         camera: { shotType: "medium_closeup", viewAngle: "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
         lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
         background: { type: "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: null },
         productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
         artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: [] },
-        referenceControl: { productIdentityAssetIds: ["supplied product asset id"], styleAssetIds: [] },
-        copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: [], claimRefs: [] },
-        props: [{ type: "surface", name: "acrylic pedestal", position: "bottom_center" }]
-      }]
+        referenceControl: { productIdentityAssetIds: (input.standardAssets || []).map((asset) => asset.id), styleAssetIds: (input.styleReferenceAssets || []).map((asset) => asset.id) },
+        copy: { approvedCopyId: null, zone: skill.copyRules.safeZones[0], alignment: "left", factRefs, claimRefs: [] },
+        props: skill.propRules.maxCount > 0 ? [{ type: skill.propRules.allowedTypes[0], name: "acrylic pedestal", position: "bottom_center" }] : []
+      }; })
     }
   };
 }
@@ -229,6 +232,12 @@ async function planSlotsWithConfig(input, config = {}) {
   } catch (error) {
     error.provider = error.provider || "apimart";
     error.model = error.model || config.model;
+    error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
+    error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({
+      ...attempt,
+      providerRequestId: providerMetas[index]?.providerRequestId || null,
+      providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? null
+    }));
     throw error;
   }
   const latestMeta = providerMetas.at(-1) || first.meta;
@@ -239,7 +248,11 @@ async function planSlotsWithConfig(input, config = {}) {
       providerLatencyMs: providerMetas.reduce((total, item) => total + item.providerLatencyMs, 0),
       providerRequestIds: providerMetas.map((item) => item.providerRequestId).filter(Boolean),
       contractVersion: contracted.contractVersion,
-      attempts: contracted.attempts
+      attempts: contracted.attempts.map((attempt, index) => ({
+        ...attempt,
+        providerRequestId: providerMetas[index]?.providerRequestId || null,
+        providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? null
+      }))
     }
   };
 }

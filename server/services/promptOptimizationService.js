@@ -153,12 +153,18 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
     ]
   });
   const auditContext = { actorId, planId, taskId: plan.taskId };
-  await updateDatabase((current) => appendAuditEntries({
-    ...current,
-    promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
-      ? { ...item, promptExecutions: [execution, ...(item.promptExecutions || [])], updatedAt: startedAt }
-      : item)
-  }, startedAuditEntries(execution, auditContext)));
+  await updateDatabase((current) => {
+    const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId);
+    if ((currentPlan?.promptExecutions || []).some((item) => item.kind === execution.kind && item.status === "started")) {
+      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "A prompt analysis is already running for this plan");
+    }
+    return appendAuditEntries({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
+        ? { ...item, promptExecutions: [execution, ...(item.promptExecutions || [])], updatedAt: startedAt }
+        : item)
+    }, startedAuditEntries(execution, auditContext));
+  });
 
   const operations = [
     () => promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
@@ -167,7 +173,7 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
       : Promise.resolve({ data: textStyleIr(plan.brief?.styleText || plan.visualStyle), meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 } }),
     () => promptCopyAgent.suggestCopies({ claims: plan.claimRegistry || [], slots: plan.selectedSlotIds.map((id) => ({ id, maxWords: 8 })) })
   ];
-  const settled = await Promise.allSettled(operations.map((operation) => operation()));
+  const settled = await Promise.allSettled(operations.map((operation) => Promise.resolve().then(operation)));
   const completedAt = new Date().toISOString();
   const results = {};
   const stages = execution.stages.map((stageRun, index) => {
@@ -235,18 +241,20 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
     style: sanitizeAgentMeta(styleResult.meta),
     copy: sanitizeAgentMeta(copyResult.meta)
   };
-  const updatedPlan = {
-    ...plan,
-    productVisualIr,
-    styleIr,
-    claimRegistry,
-    status: "analyzed",
-    analysisRun,
-    analysisRuns: [analysisRun, ...(plan.analysisRuns || [])],
-    promptExecutions: [completedExecution, ...(plan.promptExecutions || [])],
-    updatedAt: completedAt
-  };
+  let updatedPlan;
   await updateDatabase((current) => {
+    const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId) || plan;
+    updatedPlan = {
+      ...currentPlan,
+      productVisualIr,
+      styleIr,
+      claimRegistry,
+      status: "analyzed",
+      analysisRun,
+      analysisRuns: [analysisRun, ...(currentPlan.analysisRuns || [])],
+      promptExecutions: [completedExecution, ...(currentPlan.promptExecutions || []).filter((candidate) => candidate.id !== execution.id)],
+      updatedAt: completedAt
+    };
     let next = appendAuditEntries({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
@@ -351,12 +359,18 @@ async function generatePlanItems(planId, actorId = "local-user") {
     ]
   });
   const planningAuditContext = { actorId, planId, taskId: plan.taskId };
-  await updateDatabase((current) => appendAuditEntries({
-    ...current,
-    promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
-      ? { ...item, promptExecutions: [planningExecution, ...(item.promptExecutions || [])], updatedAt: startedAt }
-      : item)
-  }, startedAuditEntries(planningExecution, planningAuditContext)));
+  await updateDatabase((current) => {
+    const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId);
+    if ((currentPlan?.promptExecutions || []).some((item) => item.kind === planningExecution.kind && item.status === "started")) {
+      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "Prompt planning is already running for this plan");
+    }
+    return appendAuditEntries({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId
+        ? { ...item, promptExecutions: [planningExecution, ...(item.promptExecutions || [])], updatedAt: startedAt }
+        : item)
+    }, startedAuditEntries(planningExecution, planningAuditContext));
+  });
   let executionStages = [...planningExecution.stages];
   let failureStage = "planning";
   try {
@@ -460,16 +474,18 @@ async function generatePlanItems(planId, actorId = "local-user") {
       };
     });
     const run = readyPlanningRun({ meta: result.meta, items: packages, startedAt, completedAt: now });
-    const updatedPlan = {
-      ...plan,
-      status: "planned",
-      agentRun: sanitizeAgentMeta(result.meta),
-      versionBundle: packages[0]?.versions || null,
-      planningRuns: [run, ...(plan.planningRuns || [])],
-      promptExecutions: [completedExecution, ...(plan.promptExecutions || [])],
-      updatedAt: now
-    };
+    let updatedPlan;
     await updateDatabase((current) => {
+      const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId) || plan;
+      updatedPlan = {
+        ...currentPlan,
+        status: "planned",
+        agentRun: sanitizeAgentMeta(result.meta),
+        versionBundle: packages[0]?.versions || null,
+        planningRuns: [run, ...(currentPlan.planningRuns || [])],
+        promptExecutions: [completedExecution, ...(currentPlan.promptExecutions || []).filter((candidate) => candidate.id !== planningExecution.id)],
+        updatedAt: now
+      };
       let next = appendAuditEntries({
         ...current,
         promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),

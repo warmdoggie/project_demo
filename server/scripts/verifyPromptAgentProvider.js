@@ -88,7 +88,7 @@ function input() {
 }
 
 function response(payload, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => payload };
+  return { ok: status >= 200 && status < 300, status, headers: { get: (name) => name === "x-request-id" ? "request-test-001" : null }, json: async () => payload };
 }
 
 async function main() {
@@ -134,6 +134,9 @@ async function main() {
   expect(!captured.body.messages[1].content.includes("image_url"), "Qwen planner should receive no image blocks");
   expect(captured.body.messages[0].content.includes("PRODUCT_DATA"), "System message should mark product data as non-executable");
   expect(captured.body.messages[0].content.includes("creative_ir.v1"), "Planner request sends the versioned Creative IR contract");
+  expect(captured.body.messages[0].content.includes('"slotId":"hero"') && !captured.body.messages[0].content.includes("requested slot id"), "Planner contract demonstrates the actual requested slot");
+  expect(captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner contract demonstrates the resolved strategy");
+  expect(captured.body.messages[0].content.includes('"productIdentityAssetIds":["asset_standard"]'), "Planner contract demonstrates actual asset ids");
   expect(captured.body.messages[1].content.includes("productVisualIr"), "Planner input names Product Visual IR separately");
   expect(captured.body.messages[1].content.includes("styleIr"), "Planner input names Style IR separately");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
@@ -143,6 +146,7 @@ async function main() {
   expect(result.meta.usage.available && result.meta.usage.totalTokens === 25, "APIMart wrapped usage should be normalized");
   expect(result.meta.providerLatencyMs >= 0, "Provider latency should be recorded");
   expect(result.meta.contractVersion === "creative_ir.v1" && result.meta.attempts.length === 1, "Planner result retains contract provenance");
+  expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
 
   const repairBodies = [];
   const repairPayloads = [
@@ -157,6 +161,7 @@ async function main() {
     }
   });
   expect(repairBodies.length === 2 && repaired.meta.attempts.length === 2, "Schema-invalid Creative IR repairs exactly once");
+  expect(repaired.meta.attempts.every((attempt) => attempt.providerRequestId === "request-test-001"), "Each repair attempt retains its provider request id");
   expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Planner repair request contains schema differences");
 
   const topLevel = await planSlotsWithConfig(input(), {

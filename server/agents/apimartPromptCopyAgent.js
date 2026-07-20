@@ -159,6 +159,12 @@ async function suggestCopiesWithConfig(input, config) {
   } catch (error) {
     error.provider = error.provider || "apimart";
     error.model = error.model || config.model;
+    error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
+    error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({
+      ...attempt,
+      providerRequestId: providerMetas[index]?.providerRequestId || null,
+      providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? null
+    }));
     throw error;
   }
   const latestMeta = providerMetas.at(-1) || first.meta;
@@ -169,7 +175,11 @@ async function suggestCopiesWithConfig(input, config) {
       providerLatencyMs: providerMetas.reduce((total, item) => total + item.providerLatencyMs, 0),
       providerRequestIds: providerMetas.map((item) => item.providerRequestId).filter(Boolean),
       contractVersion: contracted.contractVersion,
-      attempts: contracted.attempts
+      attempts: contracted.attempts.map((attempt, index) => ({
+        ...attempt,
+        providerRequestId: providerMetas[index]?.providerRequestId || null,
+        providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? null
+      }))
     }
   };
 }

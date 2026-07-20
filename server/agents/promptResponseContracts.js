@@ -73,7 +73,7 @@ function contractInstruction(name, example) {
 
 function unwrapContractEnvelope(name, value) {
   const { envelopeKey } = getPromptContract(name);
-  if (value && typeof value === "object" && !Array.isArray(value) && value[envelopeKey] && typeof value[envelopeKey] === "object") {
+  if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1 && value[envelopeKey] && typeof value[envelopeKey] === "object") {
     return value[envelopeKey];
   }
   return value;

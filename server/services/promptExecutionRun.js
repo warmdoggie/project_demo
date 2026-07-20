@@ -10,6 +10,8 @@ function elapsedMs(startedAt, completedAt) {
 
 function boundedAttempts(attempts) {
   return (Array.isArray(attempts) ? attempts : []).slice(0, 2).map((attempt) => ({
+    attemptId: String(attempt.attemptId || "").slice(0, 200),
+    recordedAt: attempt.recordedAt || null,
     attemptNumber: Number(attempt.attemptNumber) || 1,
     repairAttempt: Boolean(attempt.repairAttempt),
     status: String(attempt.status || "unknown").slice(0, 40),
@@ -17,6 +19,8 @@ function boundedAttempts(attempts) {
     responsePreview: sanitizeResponsePreview(attempt.responsePreview || "", 4000),
     responseHash: String(attempt.responseHash || "").slice(0, 64),
     responseKeys: (Array.isArray(attempt.responseKeys) ? attempt.responseKeys : []).map((key) => String(key).slice(0, 100)).slice(0, 100),
+    providerRequestId: String(attempt.providerRequestId || "").slice(0, 200) || null,
+    providerLatencyMs: Number.isFinite(attempt.providerLatencyMs) ? attempt.providerLatencyMs : null,
     validationIssues: (Array.isArray(attempt.validationIssues) ? attempt.validationIssues : []).slice(0, 100)
   }));
 }
@@ -56,6 +60,7 @@ function succeedPromptStage(stageRun, result = {}, completedAt = new Date().toIS
     elapsedMs: Number.isFinite(meta.providerLatencyMs) ? meta.providerLatencyMs : elapsedMs(stageRun.startedAt, completedAt),
     contractVersion: meta.contractVersion || extra.contractVersion || null,
     providerRequestIds: (meta.providerRequestIds || [meta.providerRequestId]).filter(Boolean).map((id) => String(id).slice(0, 200)),
+    providerRequestId: latest?.providerRequestId || meta.providerRequestId || null,
     attempts,
     validationIssues: [],
     responsePreview: latest?.responsePreview || null,

@@ -6,6 +6,7 @@ const {
   sanitizeResponsePreview
 } = require("../services/promptModelDiagnostics");
 const { contractInstruction, getPromptContract, unwrapContractEnvelope } = require("./promptResponseContracts");
+const { createId } = require("../utils/ids");
 
 function parseJsonContent(content) {
   const normalized = String(content || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
@@ -21,6 +22,8 @@ function parseJsonContent(content) {
 
 function successfulAttempt(attemptNumber, content, contractVersion) {
   return {
+    attemptId: createId("prompt_attempt"),
+    recordedAt: new Date().toISOString(),
     attemptNumber,
     repairAttempt: attemptNumber > 1,
     status: "succeeded",
@@ -34,6 +37,8 @@ function successfulAttempt(attemptNumber, content, contractVersion) {
 
 function failedAttempt(attemptNumber, content, contractVersion, error) {
   return {
+    attemptId: createId("prompt_attempt"),
+    recordedAt: new Date().toISOString(),
     attemptNumber,
     repairAttempt: attemptNumber > 1,
     status: "failed",
