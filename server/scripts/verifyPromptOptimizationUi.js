@@ -26,6 +26,13 @@ expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardF
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
+expect(html.includes('id="temuAnalysisReview"'), "Analysis review region exists");
+expect(html.includes('id="temuProductObservations"'), "Product observations are visible");
+expect(html.includes('id="temuStyleObservations"'), "Style observations are visible");
+expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
+expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
+expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");
+expect(workspace.includes("/review"), "Workspace calls review endpoint");
 for (const functionName of [
   "collectPromptOptimizationInput", "createPromptOptimizationPlan",
   "renderPromptOptimizationItems", "renderVerificationReport"
@@ -50,4 +57,4 @@ expect(
   "A started job switches to explicit regeneration before polling can fail"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 41 }, null, 2));

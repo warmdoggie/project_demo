@@ -127,11 +127,94 @@
     return message;
   }
 
+  function observationList(items) {
+    return `<ul>${items.filter(Boolean).map((item) => `<li>${escape(item)}</li>`).join("")}</ul>`;
+  }
+
+  function renderPromptAnalysisReview(plan) {
+    const product = plan.productVisualIr;
+    const style = plan.styleIr;
+    const productItems = product ? [
+      `商品数量：${product.productCount}`,
+      `外形：${product.geometry.containerShape} / ${product.geometry.capShape} / ${product.geometry.proportions}`,
+      product.materials.length ? `材质：${product.materials.join("、")}` : "",
+      product.colors.length ? `颜色：${product.colors.map((item) => `${item.role} ${item.value}`).join("、")}` : "",
+      ...(product.identityAnchors || []).map((anchor) => `${anchor.type}：${anchor.value}${anchor.confidence < 0.75 ? " · 需人工核对" : ""}`),
+      ...(product.uncertainties || []).map((item) => `需人工核对：${item}`)
+    ] : ["未返回商品视觉观察"];
+    const styleItems = style ? [
+      `来源：${style.sourceType === "image_reference" ? "风格参考图" : "文字风格描述"}`,
+      `构图：${style.composition.layoutFamily} / ${style.composition.visualDensity} / 留白 ${style.composition.negativeSpace}`,
+      `镜头：${style.camera.viewAngle} / ${style.camera.lensCharacter}`,
+      `灯光：${style.lighting.key} / ${style.lighting.contrast} / ${style.lighting.shadow}`,
+      `配色：${[...style.palette.dominant, ...style.palette.accent].join("、")}`,
+      style.graphicMotifs.length ? `图形元素：${style.graphicMotifs.join("、")}` : ""
+    ] : ["未返回风格观察"];
+    document.querySelector("#temuProductObservations").innerHTML = observationList(productItems);
+    document.querySelector("#temuStyleObservations").innerHTML = observationList(styleItems);
+    const claimTarget = document.querySelector("#temuClaimReview");
+    const claims = plan.claimRegistry || [];
+    claimTarget.innerHTML = claims.length ? `<h4>卖点与图片英文文案</h4>${claims.map((claim) => {
+      const suggestion = claim.copyCandidates?.find((copy) => copy.status === "suggested") || claim.copyCandidates?.[0];
+      return `<article class="temu-claim-review" data-claim-id="${escape(claim.claimId)}">
+        <label class="temu-claim-check"><input type="checkbox" data-claim-verified><span><b>${escape(claim.value)}</b><small>勾选表示你已核验该卖点真实有效</small></span></label>
+        <label><span>图片内英文文案</span><input data-claim-copy data-copy-id="${escape(suggestion?.copyId || `copy_${claim.claimId}_approved`)}" value="${escape(suggestion?.text || "")}" placeholder="1–8 个英文单词"></label>
+      </article>`;
+    }).join("")}` : "<p>没有待核验卖点；可直接确认商品与风格观察。</p>";
+    document.querySelector("#temuAnalysisState").textContent = "待人工确认";
+  }
+
+  function collectClaimReview() {
+    const verifiedClaimIds = [];
+    const approvedCopies = [];
+    document.querySelectorAll(".temu-claim-review").forEach((card) => {
+      const checked = card.querySelector("[data-claim-verified]").checked;
+      if (!checked) return;
+      const claimId = card.dataset.claimId;
+      const copyInput = card.querySelector("[data-claim-copy]");
+      const copyText = copyInput.value.trim();
+      if (!copyText) throw new Error("勾选真实卖点后，请确认对应的英文图片文案。");
+      if (!/^[\x00-\x7F]+$/.test(copyText) || copyText.split(/\s+/).length > 8) throw new Error("英文图片文案必须为 1–8 个英文单词。");
+      verifiedClaimIds.push(claimId);
+      approvedCopies.push({ claimId, copyId: copyInput.dataset.copyId, text: copyText });
+    });
+    const sellingPointSelected = selectedSlotIds().some((slotId) => ["core_selling_point", "comparison"].includes(slotId));
+    if (sellingPointSelected && document.querySelectorAll(".temu-claim-review").length && !verifiedClaimIds.length) {
+      throw new Error("卖点图需要至少核验一个真实卖点并确认英文文案。");
+    }
+    return { verifiedClaimIds, approvedCopies };
+  }
+
+  async function approvePromptAnalysis() {
+    const button = document.querySelector("#temuApproveAnalysis");
+    try {
+      button.disabled = true;
+      document.querySelector("#temuAnalysisState").textContent = "正在生成";
+      const review = collectClaimReview();
+      const reviewed = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/review`, { method: "PATCH", body: review });
+      const planned = await apiRequest(`/api/prompt-optimizations/${reviewed.plan.id}/generate`, { method: "POST", body: {} });
+      state.plan = planned.plan;
+      state.items = planned.items;
+      renderPromptOptimizationItems(planned);
+      renderAgentRun(planned.plan);
+      document.querySelector("#temuAnalysisReview").hidden = true;
+      document.querySelector("#temuEmptyState").hidden = true;
+      document.querySelector("#temuConfirmBar").hidden = false;
+      document.querySelector("#temuPlanState").textContent = `待确认 · ${state.items.length} 张`;
+      setFormStatus("套图 Prompt 已生成，请在右侧逐张审核。", "success");
+    } catch (error) {
+      document.querySelector("#temuAnalysisState").textContent = "需要修改";
+      setFormStatus(error.message || "审核提交失败，请重试。", "error");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function createPromptOptimizationPlan() {
     const button = document.querySelector("#temuCreatePlan");
     try {
       button.disabled = true;
-      setFormStatus("正在上传素材并生成逐图方案…", "working");
+      setFormStatus("正在上传素材并分析商品与风格…", "working");
       const input = collectPromptOptimizationInput();
       const taskData = await apiRequest("/api/tasks", {
         method: "POST",
@@ -173,15 +256,15 @@
           visualStyle: input.visualStyle
         }
       });
-      const planned = await apiRequest(`/api/prompt-optimizations/${created.plan.id}/generate`, { method: "POST", body: {} });
-      state.plan = planned.plan;
-      state.items = planned.items;
-      renderPromptOptimizationItems(planned);
-      renderAgentRun(planned.plan);
+      const analyzed = await apiRequest(`/api/prompt-optimizations/${created.plan.id}/analyze`, { method: "POST", body: {} });
+      state.plan = analyzed.plan;
+      state.items = [];
+      renderPromptAnalysisReview(analyzed.plan);
+      document.querySelector("#temuAnalysisReview").hidden = false;
       document.querySelector("#temuEmptyState").hidden = true;
-      document.querySelector("#temuConfirmBar").hidden = false;
-      document.querySelector("#temuPlanState").textContent = `待确认 · ${state.items.length} 张`;
-      setFormStatus("套图 Prompt 已生成，请在右侧逐张审核。", "success");
+      document.querySelector("#temuConfirmBar").hidden = true;
+      document.querySelector("#temuPlanState").textContent = "等待人工审核";
+      setFormStatus("分析完成，请先确认商品观察和卖点文案。", "success");
     } catch (error) {
       setFormStatus(error.message || "方案生成失败，请重试。", "error");
     } finally {
@@ -323,12 +406,15 @@
     });
   });
   document.querySelector("#temuCreatePlan").addEventListener("click", createPromptOptimizationPlan);
+  document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);
   document.querySelector("#temuConfirmPlan").addEventListener("click", confirmCurrentPlan);
   updateSelectedCounts();
 
   window.TemuPromptOptimization = {
     collectPromptOptimizationInput,
     createPromptOptimizationPlan,
+    collectClaimReview,
+    renderPromptAnalysisReview,
     renderPromptOptimizationItems,
     renderAgentRun,
     renderVerificationReport

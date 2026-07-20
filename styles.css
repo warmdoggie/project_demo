@@ -7324,6 +7324,69 @@ html[data-theme="day"] .user-card {
 .temu-agent-run[data-state="ready"] { color: var(--mint); }
 .temu-agent-run[data-state="failed"] { color: var(--danger); }
 
+.temu-analysis-review {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid rgba(136, 157, 224, .3);
+  border-radius: 16px;
+  background: rgba(21, 29, 53, .72);
+}
+
+.temu-analysis-review[hidden] { display: none; }
+
+.temu-analysis-review > header,
+.temu-claim-check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.temu-analysis-review header small,
+.temu-claim-check small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+#temuAnalysisState { color: var(--amber); font-size: 12px; }
+
+.temu-analysis-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.temu-analysis-columns article,
+.temu-claim-review {
+  padding: 13px;
+  border: 1px solid rgba(255, 255, 255, .09);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .035);
+}
+
+.temu-analysis-columns h4,
+#temuClaimReview > h4 { margin: 0 0 10px; }
+
+.temu-analysis-columns ul { margin: 0; padding-left: 18px; color: var(--muted); }
+.temu-analysis-columns li + li { margin-top: 6px; }
+
+#temuClaimReview { display: grid; gap: 10px; }
+.temu-claim-review { display: grid; gap: 12px; }
+.temu-claim-check { justify-content: flex-start; }
+.temu-claim-check input { width: 18px; height: 18px; flex: 0 0 auto; }
+.temu-claim-review > label:last-child { display: grid; gap: 7px; }
+.temu-claim-review input[data-claim-copy] {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 10px;
+  background: rgba(8, 14, 29, .72);
+  color: var(--text);
+}
+
 .temu-empty-state {
   padding: 64px 28px;
   text-align: center;
@@ -7521,7 +7584,7 @@ html[data-theme="day"] .user-card {
   .temu-workbench-head { align-items: flex-start; flex-direction: column; }
   .temu-platform-mark { width: 100%; }
   .temu-input-panel { padding: 16px; }
-  .temu-field-grid, .temu-slot-grid, .temu-verification-report ul, .temu-verification-images { grid-template-columns: 1fr; }
+  .temu-field-grid, .temu-slot-grid, .temu-verification-report ul, .temu-verification-images, .temu-analysis-columns { grid-template-columns: 1fr; }
   .temu-field-wide { grid-column: auto; }
   .temu-form-actions, .temu-confirm-bar { align-items: stretch; flex-direction: column; }
   .temu-manual-review { grid-template-columns: 1fr; }
