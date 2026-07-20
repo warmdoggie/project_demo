@@ -26,6 +26,7 @@ expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardF
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
+expect(html.includes('id="temuPromptRunLog"'), "Workspace contains prompt run log");
 expect(html.includes('id="temuAnalysisReview"'), "Analysis review region exists");
 expect(html.includes('id="temuProductObservations"'), "Product observations are visible");
 expect(html.includes('id="temuStyleObservations"'), "Style observations are visible");
@@ -52,9 +53,15 @@ expect(workspace.includes("resolvedModel"), "Workspace displays the resolved mod
 expect(workspace.includes("providerLatencyMs"), "Workspace displays planner latency");
 expect(workspace.includes("usage.available"), "Workspace distinguishes unavailable usage from zero tokens");
 expect(workspace.includes("planningRuns"), "Workspace exposes the latest planning run state");
+expect(workspace.includes("function renderPromptExecutionLog"), "Workspace renders execution timeline");
+expect(workspace.includes("responsePreview"), "Workspace exposes sanitized response previews");
+expect(workspace.includes("validationIssues"), "Workspace exposes schema differences");
+expect(workspace.includes("stageRunId"), "Failed API responses can focus the matching stage");
+expect(app.includes("error.details = payload?.error?.details"), "API client preserves safe trace details");
+expect(styles.includes(".temu-prompt-run-log"), "Prompt audit timeline has explicit styling");
 expect(
   workspace.indexOf('button.dataset.generated = "true"') < workspace.indexOf("GenerationLifecycle.pollJob"),
   "A started job switches to explicit regeneration before polling can fail"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 41 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 48 }, null, 2));

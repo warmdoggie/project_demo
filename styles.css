@@ -7324,6 +7324,47 @@ html[data-theme="day"] .user-card {
 .temu-agent-run[data-state="ready"] { color: var(--mint); }
 .temu-agent-run[data-state="failed"] { color: var(--danger); }
 
+.temu-prompt-run-log {
+  margin-top: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: rgba(7, 12, 20, 0.5);
+  overflow: hidden;
+}
+
+.temu-prompt-run-log > header,
+.temu-run-execution > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.temu-prompt-run-log > header { padding: 12px 14px; }
+.temu-prompt-run-log > header h3 { margin: 0; font-size: 14px; }
+.temu-prompt-run-log > header span,
+.temu-run-execution > header span { color: var(--text-muted); font-size: 11px; }
+.temu-run-empty { margin: 0; padding: 0 14px 14px; color: var(--text-muted); font-size: 12px; }
+.temu-run-execution { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 12px 14px; }
+.temu-run-execution > header { margin-bottom: 8px; }
+.temu-run-stage { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.temu-run-stage summary { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; cursor: pointer; font-size: 12px; }
+.temu-run-stage summary span:first-child { display: flex; gap: 8px; align-items: center; }
+.temu-run-stage summary small { color: var(--text-muted); }
+.temu-run-stage[data-status="succeeded"] summary small { color: var(--mint); }
+.temu-run-stage[data-status="failed"] summary small,
+.temu-run-error { color: var(--danger); }
+.temu-run-stage-body { padding: 0 0 12px; }
+.temu-run-stage-body pre { max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; padding: 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.35); font-size: 11px; }
+.temu-run-issues { margin: 8px 0; padding-left: 18px; }
+.temu-run-issues li { display: flex; gap: 8px; margin: 4px 0; font-size: 11px; }
+.temu-run-trace { display: grid; gap: 3px; color: var(--text-muted); font-size: 10px; word-break: break-all; }
+
+@media (max-width: 720px) {
+  .temu-run-stage summary,
+  .temu-run-execution > header { align-items: flex-start; flex-direction: column; }
+}
+
 .temu-analysis-review {
   display: grid;
   gap: 16px;
