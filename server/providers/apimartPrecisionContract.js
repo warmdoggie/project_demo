@@ -65,4 +65,21 @@ function buildApimartPrecisionFields(input, context = {}, env = process.env) {
   throw error;
 }
 
-module.exports = { buildApimartPrecisionFields, getApimartPrecisionContract, resolveModelContract };
+function buildApimartGuidedEditFields(input, context = {}, env = process.env) {
+  if (!Array.isArray(context.referenceImageUrls) || context.referenceImageUrls.length < 2) {
+    const error = new Error("APIMart guided edit requires source and replacement reference images");
+    error.code = "VALIDATION_ERROR";
+    throw error;
+  }
+  return {
+    size: String(input.modelConfig?.size || env.APIMART_GUIDED_EDIT_SIZE || "1:1").trim(),
+    resolution: String(env.APIMART_GUIDED_EDIT_RESOLUTION || "1K").trim()
+  };
+}
+
+module.exports = {
+  buildApimartGuidedEditFields,
+  buildApimartPrecisionFields,
+  getApimartPrecisionContract,
+  resolveModelContract
+};

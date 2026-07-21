@@ -187,6 +187,32 @@ async function main() {
     process.env.APIMART_IMAGE_MODEL = "gemini-contract-image-model";
     delete process.env.APIMART_EXACT_EDIT_ENABLED;
 
+    global.fetch = async (url, options) => {
+      apimartRequest = { url, options, body: JSON.parse(options.body) };
+      return jsonResponse({ data: [{ url: "https://cdn.example.test/guided.png" }] });
+    };
+    const guidedResult = await apimartProvider.generate({
+      task: { productName: "Guided fixture", workflowType: "precision" },
+      operationMode: "guided_edit",
+      assets: [
+        { id: "guided_source", type: "source_image", fileName: "source.png", mimeType: "image/png", url: "https://cdn.example.test/source.png" },
+        { id: "guided_replacement", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", url: "https://cdn.example.test/replacement.png" }
+      ],
+      assetRoles: { sourceImageId: "guided_source", replacementReferenceIds: ["guided_replacement"], referenceIds: [] },
+      editRegion: { x: 0.35, y: 0.3, width: 0.3, height: 0.4 },
+      lockedElements: ["background", "frame"],
+      allowedChanges: ["center object"],
+      requestedCount: 3,
+      prompt: { userPrompt: "Replace only the center object" },
+      modelConfig: { size: "1:1" }
+    });
+    expect(apimartRequest.body.image_urls.length === 2, "Guided edit sends source and replacement references");
+    expect(apimartRequest.body.bbox_list === undefined, "Guided edit must not claim a strict region field");
+    expect(apimartRequest.body.size === "1:1" && apimartRequest.body.resolution === "1K", "Gemini guided edit uses documented size and resolution fields");
+    expect(apimartRequest.body.n === 1, "Guided edit forces one output");
+    expect(apimartRequest.body.prompt.includes("semantic guidance only"), "Guided prompt discloses non-strict region semantics");
+    expect(guidedResult.outputs[0].metadata.editMode === "guided_edit", "Guided outputs retain their non-strict mode");
+
     global.fetch = async () => jsonResponse({ error: { message: "contract rejection" } }, 429);
     const httpFailure = await apimartProvider.generate({ prompt: { userPrompt: "fail" }, modelConfig: {}, requestedCount: 1 }).then(
       () => { throw new Error("APIMart HTTP failure should fail"); },

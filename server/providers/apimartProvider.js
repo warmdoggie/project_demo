@@ -1,5 +1,9 @@
 const { generateWithConfig } = require("./openaiCompatibleProvider");
-const { buildApimartPrecisionFields, getApimartPrecisionContract } = require("./apimartPrecisionContract");
+const {
+  buildApimartGuidedEditFields,
+  buildApimartPrecisionFields,
+  getApimartPrecisionContract
+} = require("./apimartPrecisionContract");
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -13,9 +17,11 @@ async function generate(input) {
 
   // APIMart is the Provider/gateway. APIMART_IMAGE_MODEL may name a Gemini model served by that gateway.
   const precisionEdit = input.operationMode === "exact_edit";
+  const guidedEdit = input.operationMode === "guided_edit";
+  const specialEdit = precisionEdit || guidedEdit;
   const startedAt = Date.now();
   let upstreamTaskId = String(input.upstreamTaskId || "").trim();
-  const normalizedInput = precisionEdit ? {
+  const normalizedInput = specialEdit ? {
     ...input,
     requestedCount: 1,
     onTaskAccepted: async (task) => {
@@ -51,16 +57,19 @@ async function generate(input) {
     filePrefix: "apimart",
     buildAdditionalBody: precisionEdit
       ? (generationInput, context) => buildApimartPrecisionFields(generationInput, context)
-      : undefined
+      : guidedEdit
+        ? (generationInput, context) => buildApimartGuidedEditFields(generationInput, context)
+        : undefined
   });
-  if (!precisionEdit) return result;
-  const contract = getApimartPrecisionContract();
+  if (!specialEdit) return result;
+  const contract = precisionEdit ? getApimartPrecisionContract() : { modelFamily: "gemini" };
   return {
     outputs: result.outputs.map((output) => ({
       ...output,
       metadata: {
         ...output.metadata,
         modelFamily: contract.modelFamily,
+        editMode: input.operationMode,
         upstreamTaskId: upstreamTaskId || undefined,
         providerLatencyMs: Date.now() - startedAt,
         storageType: output.storageType

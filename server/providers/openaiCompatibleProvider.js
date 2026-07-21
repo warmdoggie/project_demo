@@ -124,6 +124,7 @@ function sortedInputAssets(input) {
       return (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) - (bIndex < 0 ? Number.MAX_SAFE_INTEGER : bIndex);
     });
   }
+
   const manifestOrder = new Map((input.prompt?.assetManifest || []).map((item, index) => (
     [item.assetId, Number.isInteger(item.order) ? item.order : index]
   )));
@@ -176,6 +177,19 @@ function buildPrompt(input) {
       `Locked: ${(input.lockedElements || []).join(", ")}`,
       `Allowed changes: ${(input.allowedChanges || []).join(", ")}`,
       input.editRegion ? `Normalized edit region: ${JSON.stringify(input.editRegion)}` : "Edit region: described by the user instruction."
+    );
+  }
+
+  if (input.operationMode === "guided_edit") {
+    lines.push(
+      "",
+      "Operation: guided_edit; the region is semantic guidance only, not a pixel-locked mask.",
+      "Image 1 role: source_image; preserve its background, frame, scale, and composition as closely as possible.",
+      ...((input.assetRoles?.replacementReferenceIds || []).map((_, index) => `Image ${index + 2} role: replacement_reference; use only its object identity and appearance.`)),
+      "Concentrate changes inside the described normalized region, but do not claim strict region fidelity.",
+      `Locked: ${(input.lockedElements || []).join(", ")}`,
+      `Allowed changes: ${(input.allowedChanges || []).join(", ")}`,
+      input.editRegion ? `Semantic target region: ${JSON.stringify(input.editRegion)}` : "Semantic target region: described by the user instruction."
     );
   }
 
