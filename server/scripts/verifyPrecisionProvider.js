@@ -29,7 +29,20 @@ async function main() {
   delete process.env.APIMART_EXACT_EDIT_ENABLED;
   assert.equal(getPrecisionCapabilities("apimart").exactEdit, false);
   process.env.APIMART_EXACT_EDIT_ENABLED = "true";
-  assert.equal(getPrecisionCapabilities("apimart").exactEdit, true);
+  process.env.APIMART_IMAGE_MODEL = "unsupported-gemini-fixture";
+  assert.deepEqual(getPrecisionCapabilities("apimart"), {
+    exactEdit: false,
+    multipleReferences: false,
+    roleAwareInputs: false,
+    editRegion: false
+  });
+  process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
+  assert.deepEqual(getPrecisionCapabilities("apimart"), {
+    exactEdit: true,
+    multipleReferences: true,
+    roleAwareInputs: true,
+    editRegion: true
+  });
 
   await assert.rejects(
     generationProvider.generate({
@@ -58,6 +71,7 @@ async function main() {
   ]);
 
   delete process.env.APIMART_EXACT_EDIT_ENABLED;
+  delete process.env.APIMART_IMAGE_MODEL;
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
