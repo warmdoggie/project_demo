@@ -3,6 +3,7 @@ const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
 const SUPPORTED_PROMPT_AGENT_PROVIDERS = new Set(["mock", "apimart"]);
 const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
 const RETIRED_IMAGE_MODELS = new Set(["gemini-2.5-flash-image-preview", "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"]);
+const { resolveModelContract } = require("../providers/apimartPrecisionContract");
 
 function isTrue(value) {
   return String(value || "").toLowerCase() === "true";
@@ -102,6 +103,9 @@ function validateRuntimeConfig(env = process.env) {
   if (isTrue(env.APIMART_EXACT_EDIT_ENABLED)) {
     for (const key of ["APIMART_API_KEY", "APIMART_BASE_URL", "APIMART_IMAGE_MODEL"]) {
       if (!env[key]) errors.push(`${key} is required when APIMART_EXACT_EDIT_ENABLED=true`);
+    }
+    if (env.APIMART_IMAGE_MODEL && !resolveModelContract(env.APIMART_IMAGE_MODEL)) {
+      errors.push("APIMART_IMAGE_MODEL must have a verified precision region contract when APIMART_EXACT_EDIT_ENABLED=true");
     }
   }
 

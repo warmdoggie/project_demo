@@ -1,8 +1,5 @@
 const { createHttpError } = require("../utils/errors");
-
-function enabled(value) {
-  return String(value || "").trim().toLowerCase() === "true";
-}
+const { getApimartPrecisionContract } = require("./apimartPrecisionContract");
 
 function getPrecisionCapabilities(providerName) {
   const name = String(providerName || "mock").trim().toLowerCase();
@@ -10,12 +7,12 @@ function getPrecisionCapabilities(providerName) {
     return Object.freeze({ exactEdit: true, multipleReferences: true, roleAwareInputs: true, editRegion: true });
   }
   if (name === "apimart") {
-    const exactEdit = enabled(process.env.APIMART_EXACT_EDIT_ENABLED);
+    const contract = getApimartPrecisionContract();
     return Object.freeze({
-      exactEdit,
-      multipleReferences: exactEdit,
-      roleAwareInputs: exactEdit,
-      editRegion: exactEdit
+      exactEdit: contract.enabled,
+      multipleReferences: contract.multipleReferences,
+      roleAwareInputs: contract.roleAwareInputs,
+      editRegion: contract.editRegion
     });
   }
   return Object.freeze({ exactEdit: false, multipleReferences: false, roleAwareInputs: false, editRegion: false });

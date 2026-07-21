@@ -136,6 +136,14 @@ async function main() {
     mimeType: "image/png",
     url: "/uploads/exact-v2.png",
     metadata: {
+      provider: "apimart",
+      model: "wan2.7-image",
+      modelFamily: "wan2.7",
+      editMode: "guided_edit",
+      upstreamTaskId: "task_precision_fixture",
+      providerLatencyMs: 42,
+      storageType: "external",
+      authorization: "Bearer must-not-persist",
       precisionFidelityChecks: [
         { key: "source_preservation", state: "match", score: 0.99, reason: "Locked regions match" },
         { key: "product_facts", state: "match", score: 0.98, reason: "Product facts match" },
@@ -145,6 +153,16 @@ async function main() {
     }
   });
   assert.equal(completed.version.verificationStatus, "passed");
+  assert.deepEqual(completed.version.providerDiagnostics, {
+    provider: "apimart",
+    model: "wan2.7-image",
+    modelFamily: "wan2.7",
+    editMode: "guided_edit",
+    upstreamTaskId: "task_precision_fixture",
+    providerLatencyMs: 42,
+    storageType: "external"
+  });
+  assert.equal(completed.version.providerDiagnostics.authorization, undefined);
   const verificationReport = await precisionFidelityService.getPrecisionVerificationReport(completed.version.id);
   assert.deepEqual(verificationReport.checks.map((check) => check.key), [
     "source_preservation", "product_facts", "replacement_match", "local_blend"

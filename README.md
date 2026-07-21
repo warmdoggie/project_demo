@@ -49,6 +49,8 @@ APIMART_EXACT_EDIT_ENABLED=false
 PRECISION_FIDELITY_PROVIDER=mock
 ```
 
+当前严格区域契约仅放行 APIMart `wan2.7-image` / `wan2.7-image-pro`，并把归一化编辑区转换为 `bbox_list`。Gemini 的多参考图能力不等同于严格区域编辑，因此即使打开总开关也会被启动配置和请求前门禁拒绝。真实精准测试固定一次请求、一张输出；如需回滚，只需恢复 `APIMART_EXACT_EDIT_ENABLED=false`。`PRECISION_FIDELITY_PROVIDER=mock` 只验证流程证据，不能证明真实视觉保真。
+
 只有完成目标模型的低成本真实验证后，才能显式设置 `APIMART_EXACT_EDIT_ENABLED=true`。Mock 用于离线流程验证，不能证明真实模型能达到“一模一样替换”的视觉质量。
 
 ## 当前进度
@@ -393,6 +395,12 @@ npm run verify:prompt-agent-live
 连通性检查成功后，如需验证一个 `hero` 图位的完整 Creative IR 契约，再显式设置 `PROMPT_AGENT_LIVE_MODE=planner` 后运行同一命令。脚本只输出 Provider、请求/实际模型、延迟、Token 是否返回、条目数和校验状态，不输出 Key、请求正文或原始响应。该命令不属于 `npm run verify`。
 
 ## 验证
+
+### Method 03 APIMart 引导编辑联调记录（2026-07-21）
+
+Method 03 支持显式 `guided_edit`：原图与替换参考图按角色顺序发送，编辑区域仅进入提示词作为语义约束，不宣称像素级锁定或严格区域保真。严格 `exact_edit` 门禁继续独立保留。
+
+本次使用两张非敏感合成图执行了一次、仅一张输出的 APIMart Gemini 请求。上游返回模型权限错误，未生成图片，未自动重试；是否计费无法从响应确认。账号获得已配置 Gemini 图片模型权限后，才可继续视觉效果验收。
 
 运行全部离线检查：
 

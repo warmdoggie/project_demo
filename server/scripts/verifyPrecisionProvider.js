@@ -11,6 +11,36 @@ async function main() {
     getPrecisionCapabilities
   } = require("../providers/precisionProviderCapabilities");
   const generationProvider = require("../providers/generationProvider");
+  const { assertLivePrecisionReady } = require("./smokePrecisionProviderLive");
+
+  assert.throws(
+    () => assertLivePrecisionReady({
+      AI_PROVIDER: "apimart",
+      APIMART_EXACT_EDIT_ENABLED: "true",
+      APIMART_IMAGE_MODEL: "wan2.7-image"
+    }),
+    /PRECISION_LIVE_CONFIRMED=true/
+  );
+  assert.doesNotThrow(() => assertLivePrecisionReady({
+    AI_PROVIDER: "apimart",
+    APIMART_EXACT_EDIT_ENABLED: "true",
+    APIMART_IMAGE_MODEL: "wan2.7-image",
+    APIMART_API_KEY: "configured",
+    APIMART_BASE_URL: "https://example.test/v1",
+    PRECISION_SOURCE_IMAGE_PATH: "source.png",
+    PRECISION_REPLACEMENT_IMAGE_PATH: "replacement.png",
+    PRECISION_LIVE_CONFIRMED: "true"
+  }));
+  assert.doesNotThrow(() => assertLivePrecisionReady({
+    AI_PROVIDER: "apimart",
+    APIMART_IMAGE_MODEL: "gemini-3.1-flash-image-preview",
+    APIMART_API_KEY: "configured",
+    APIMART_BASE_URL: "https://example.test/v1",
+    PRECISION_EDIT_MODE: "guided_edit",
+    PRECISION_SOURCE_IMAGE_PATH: "source.png",
+    PRECISION_REPLACEMENT_IMAGE_PATH: "replacement.png",
+    PRECISION_LIVE_CONFIRMED: "true"
+  }));
 
   assert.equal(getPrecisionCapabilities("mock").exactEdit, true);
   assert.equal(getPrecisionCapabilities("mock").multipleReferences, true);
@@ -29,7 +59,20 @@ async function main() {
   delete process.env.APIMART_EXACT_EDIT_ENABLED;
   assert.equal(getPrecisionCapabilities("apimart").exactEdit, false);
   process.env.APIMART_EXACT_EDIT_ENABLED = "true";
-  assert.equal(getPrecisionCapabilities("apimart").exactEdit, true);
+  process.env.APIMART_IMAGE_MODEL = "unsupported-gemini-fixture";
+  assert.deepEqual(getPrecisionCapabilities("apimart"), {
+    exactEdit: false,
+    multipleReferences: false,
+    roleAwareInputs: false,
+    editRegion: false
+  });
+  process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
+  assert.deepEqual(getPrecisionCapabilities("apimart"), {
+    exactEdit: true,
+    multipleReferences: true,
+    roleAwareInputs: true,
+    editRegion: true
+  });
 
   await assert.rejects(
     generationProvider.generate({
@@ -58,6 +101,7 @@ async function main() {
   ]);
 
   delete process.env.APIMART_EXACT_EDIT_ENABLED;
+  delete process.env.APIMART_IMAGE_MODEL;
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
@@ -86,6 +130,18 @@ async function main() {
     url: "/uploads/target-apple.png",
     metadata: { precisionItemId: item.id }
   });
+
+  const guided = await precisionWorkflowService.createExactEditOperation(item.id, {
+    editMode: "guided_edit",
+    sourceImageId: source.id,
+    replacementReferenceIds: [apple.id],
+    instruction: "Use the replacement as semantic guidance",
+    editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
+    lockedElements: ["background", "layout"],
+    allowedChanges: ["selected object"],
+    modelConfig: { provider: "apimart", size: "1:1" }
+  }, "designer-1");
+  assert.equal(guided.job.operationMode, "guided_edit");
 
   await assert.rejects(
     precisionWorkflowService.createExactEditOperation(item.id, {

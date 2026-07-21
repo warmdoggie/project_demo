@@ -1,4 +1,9 @@
 const { generateWithConfig } = require("./openaiCompatibleProvider");
+const {
+  buildApimartGuidedEditFields,
+  buildApimartPrecisionFields,
+  getApimartPrecisionContract
+} = require("./apimartPrecisionContract");
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -11,7 +16,20 @@ async function generate(input) {
   }
 
   // APIMart is the Provider/gateway. APIMART_IMAGE_MODEL may name a Gemini model served by that gateway.
-  return generateWithConfig(input, {
+  const precisionEdit = input.operationMode === "exact_edit";
+  const guidedEdit = input.operationMode === "guided_edit";
+  const specialEdit = precisionEdit || guidedEdit;
+  const startedAt = Date.now();
+  let upstreamTaskId = String(input.upstreamTaskId || "").trim();
+  const normalizedInput = specialEdit ? {
+    ...input,
+    requestedCount: 1,
+    onTaskAccepted: async (task) => {
+      upstreamTaskId = String(task?.upstreamTaskId || upstreamTaskId);
+      await input.onTaskAccepted?.(task);
+    }
+  } : input;
+  const result = await generateWithConfig(normalizedInput, {
     apiKey: process.env.APIMART_API_KEY || process.env.OPENAI_API_KEY,
     apiKeyName: "APIMART_API_KEY",
     baseURL: process.env.APIMART_BASE_URL,
@@ -36,8 +54,28 @@ async function generate(input) {
     taskPollAttempts: numberFromEnv("APIMART_TASK_POLL_ATTEMPTS", 80),
     taskPollIntervalMs: numberFromEnv("APIMART_TASK_POLL_INTERVAL_MS", 3000),
     providerLabel: "apimart",
-    filePrefix: "apimart"
+    filePrefix: "apimart",
+    buildAdditionalBody: precisionEdit
+      ? (generationInput, context) => buildApimartPrecisionFields(generationInput, context)
+      : guidedEdit
+        ? (generationInput, context) => buildApimartGuidedEditFields(generationInput, context)
+        : undefined
   });
+  if (!specialEdit) return result;
+  const contract = precisionEdit ? getApimartPrecisionContract() : { modelFamily: "gemini" };
+  return {
+    outputs: result.outputs.map((output) => ({
+      ...output,
+      metadata: {
+        ...output.metadata,
+        modelFamily: contract.modelFamily,
+        editMode: input.operationMode,
+        upstreamTaskId: upstreamTaskId || undefined,
+        providerLatencyMs: Date.now() - startedAt,
+        storageType: output.storageType
+      }
+    }))
+  };
 }
 
 module.exports = {

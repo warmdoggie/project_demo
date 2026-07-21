@@ -33,6 +33,23 @@
     element.className = `suite-feedback ${type}`.trim();
   }
 
+  function precisionErrorMessage(error = {}) {
+    const category = error.failureCategory || error.details?.failureCategory;
+    if (error.code === "PROVIDER_CAPABILITY_UNSUPPORTED") {
+      return "当前图片模型不支持严格区域精修，请切换已验证精确编辑能力的模型。";
+    }
+    if (["authentication", "credit"].includes(category)) {
+      return "APIMart 鉴权失败或余额不足，请检查账号配置后重试；系统不会自动重复计费。";
+    }
+    if (category === "validation") {
+      return "APIMart 拒绝了精修参数，请检查模型、参考图尺寸和编辑区域设置。";
+    }
+    if (error.recoveryPending || category === "timeout") {
+      return "上游任务状态暂未确认，系统将只恢复查询，不会重新提交计费任务。";
+    }
+    return error.message || "精修生成失败";
+  }
+
   function setBusy(button, busy, copy) {
     button.disabled = busy;
     if (!button.dataset.originalCopy) button.dataset.originalCopy = button.innerHTML;
@@ -196,6 +213,7 @@
       throw new Error("指定物体替换必须上传准确替换参照");
     }
     const input = {
+      editMode: window.FRAME_PRECISION_EDIT_MODE || "guided_edit",
       sourceImageId: state.currentAsset?.id || state.sourceAsset.id,
       replacementReferenceIds: state.replacementAssets.map((asset) => asset.id),
       referenceIds: state.referenceAssets.map((asset) => asset.id),
@@ -214,6 +232,9 @@
     byId("precisionCanvasStatus").textContent = "严格精修中";
     try {
       const result = await createExactEdit();
+      if ((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit") {
+        feedback("正在执行多参考图引导编辑；区域仅为语义约束，不代表像素级锁定。", "");
+      }
       const completed = await GenerationLifecycle.pollJob({
         jobId: result.job.id,
         fetchJob: (jobId) => apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" }),
@@ -221,7 +242,12 @@
           byId("precisionCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
         }
       });
-      if (completed.job.status === "failed") throw new Error(completed.job.lastErrorMessage || "精修生成失败");
+      if (completed.job.status === "failed") {
+        throw Object.assign(new Error(completed.job.lastErrorMessage || "精修生成失败"), {
+          failureCategory: completed.job.failureCategory,
+          recoveryPending: completed.job.recoveryPending
+        });
+      }
       state.workspace = await apiRequest(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
       const latest = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
         .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber))[0];
@@ -234,7 +260,7 @@
       renderVersions();
       feedback("精修版本已生成并完成四项保真检查，请人工对照确认。", "success");
     } catch (error) {
-      feedback(error.code === "PROVIDER_CAPABILITY_UNSUPPORTED" ? "当前图片模型不支持严格精修，请切换已启用精确编辑能力的模型。" : error.message, "error");
+      feedback(precisionErrorMessage(error), "error");
       byId("precisionCanvasStatus").textContent = "精修未完成";
     } finally {
       setBusy(button, false, "");

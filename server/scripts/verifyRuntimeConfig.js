@@ -64,6 +64,18 @@ function verify() {
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_POLL_ERROR_RETRIES: "abc" }).errors.some((item) => item.includes("APIMART_POLL_ERROR_RETRIES")), "Poll retry count must be numeric");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_TASK_RECOVERY_WINDOW_MS: "30000" }).errors.some((item) => item.includes("APIMART_TASK_RECOVERY_WINDOW_MS")), "Recovery window must be at least one minute");
   expect(validateRuntimeConfig({ ...validApimartEnv, GENERATION_CONCURRENCY: "2", APIMART_SLOT_MAX_ATTEMPTS: "3" }).errors.length === 0, "Valid retry settings should pass");
+  const unsupportedPrecisionModel = validateRuntimeConfig({
+    ...validApimartEnv,
+    APIMART_EXACT_EDIT_ENABLED: "true",
+    APIMART_IMAGE_MODEL: "gemini-contract-image-model"
+  });
+  expect(unsupportedPrecisionModel.errors.some((item) => item.includes("verified precision region contract")), "Exact editing rejects models without a verified region contract");
+  const supportedPrecisionModel = validateRuntimeConfig({
+    ...validApimartEnv,
+    APIMART_EXACT_EDIT_ENABLED: "true",
+    APIMART_IMAGE_MODEL: "wan2.7-image"
+  });
+  expect(supportedPrecisionModel.errors.length === 0, `Expected valid precision model config: ${supportedPrecisionModel.errors.join(", ")}`);
 
   const missingPromptAgent = validateRuntimeConfig({
     NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_AGENT_PROVIDER: "apimart"
