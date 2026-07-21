@@ -20,13 +20,22 @@ function assertLivePrecisionReady(env = process.env) {
   ]) {
     if (!configured(env[key])) throw new Error(`${key} is required for the precision smoke test`);
   }
+  const editMode = env.PRECISION_EDIT_MODE === "guided_edit" ? "guided_edit" : "exact_edit";
+  if (editMode === "guided_edit") {
+    if (!/^gemini-/i.test(String(env.APIMART_IMAGE_MODEL || ""))) {
+      const error = new Error("PROVIDER_CAPABILITY_UNSUPPORTED: guided edit requires a configured Gemini image model");
+      error.code = "PROVIDER_CAPABILITY_UNSUPPORTED";
+      throw error;
+    }
+    return Object.freeze({ enabled: true, modelFamily: "gemini", regionMode: "semantic_prompt", editMode });
+  }
   const contract = getApimartPrecisionContract(env);
   if (!contract.enabled) {
     const error = new Error("PROVIDER_CAPABILITY_UNSUPPORTED: configured model has no verified precision region contract");
     error.code = "PROVIDER_CAPABILITY_UNSUPPORTED";
     throw error;
   }
-  return contract;
+  return Object.freeze({ ...contract, editMode });
 }
 
 function pngDimensions(buffer) {
@@ -64,6 +73,7 @@ async function main() {
     billingOccurred: "unknown",
     provider: "apimart",
     modelFamily: contract.modelFamily,
+    editMode: contract.editMode,
     requestedCount: 1,
     startedAt: new Date(startedAt).toISOString()
   }, null, 2));
@@ -73,7 +83,7 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const result = await generationProvider.generate({
     task: { title: "Synthetic precision edit", productName: "Synthetic product fixture", workflowType: "precision" },
-    operationMode: "exact_edit",
+    operationMode: contract.editMode,
     assets: [source, replacement],
     assetRoles: { sourceImageId: source.id, replacementReferenceIds: [replacement.id], referenceIds: [] },
     editRegion: { x: 0.35, y: 0.3, width: 0.3, height: 0.4 },
@@ -98,6 +108,7 @@ async function main() {
     billingOccurred: "provider-dependent",
     provider: "apimart",
     modelFamily: contract.modelFamily,
+    editMode: contract.editMode,
     elapsedMs: Date.now() - startedAt,
     outputCount: 1,
     storageType: output.storageType,
@@ -121,6 +132,7 @@ if (require.main === module) {
       externalRequestSent: process.env.PRECISION_LIVE_CONFIRMED === "true",
       billingOccurred: "unknown",
       provider: "apimart",
+      editMode: process.env.PRECISION_EDIT_MODE === "guided_edit" ? "guided_edit" : "exact_edit",
       errorCode: error.code,
       failureCategory: error.failureCategory,
       message: error.message

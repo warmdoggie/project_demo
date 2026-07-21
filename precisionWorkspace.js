@@ -213,6 +213,7 @@
       throw new Error("指定物体替换必须上传准确替换参照");
     }
     const input = {
+      editMode: window.FRAME_PRECISION_EDIT_MODE || "guided_edit",
       sourceImageId: state.currentAsset?.id || state.sourceAsset.id,
       replacementReferenceIds: state.replacementAssets.map((asset) => asset.id),
       referenceIds: state.referenceAssets.map((asset) => asset.id),
@@ -231,6 +232,9 @@
     byId("precisionCanvasStatus").textContent = "严格精修中";
     try {
       const result = await createExactEdit();
+      if ((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit") {
+        feedback("正在执行多参考图引导编辑；区域仅为语义约束，不代表像素级锁定。", "");
+      }
       const completed = await GenerationLifecycle.pollJob({
         jobId: result.job.id,
         fetchJob: (jobId) => apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" }),

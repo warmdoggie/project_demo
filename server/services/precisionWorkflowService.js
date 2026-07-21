@@ -305,15 +305,18 @@ async function createExactEditOperation(itemId, input = {}, actorId = "local-use
   }
   const assetRoles = { sourceImageId, replacementReferenceIds, referenceIds };
   const modelConfig = input.modelConfig || { provider: "mock" };
-  generationProvider.assertSupports({
-    operationMode: "exact_edit", modelConfig, assetRoles, editRegion: normalizedRegion
-  });
+  const operationMode = text(input.editMode) === "guided_edit" ? "guided_edit" : "exact_edit";
+  if (operationMode === "exact_edit") {
+    generationProvider.assertSupports({
+      operationMode, modelConfig, assetRoles, editRegion: normalizedRegion
+    });
+  }
   const now = new Date().toISOString();
   const operation = {
     id: createId("precision_operation"),
     precisionItemId: item.id,
     taskId: item.taskId,
-    type: "exact_edit",
+    type: operationMode,
     status: "queued",
     sourceImageId,
     replacementReferenceIds,
@@ -341,7 +344,7 @@ async function createExactEditOperation(itemId, input = {}, actorId = "local-use
   }));
   try {
     const created = await generationService.createGenerationJob(item.taskId, {
-      operationMode: "exact_edit",
+      operationMode,
       precisionOperationId: operation.id,
       inputAssetIds: [sourceImageId, ...replacementReferenceIds, ...referenceIds],
       assetRoles,

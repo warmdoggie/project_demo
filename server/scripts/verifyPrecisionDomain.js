@@ -139,6 +139,7 @@ async function main() {
       provider: "apimart",
       model: "wan2.7-image",
       modelFamily: "wan2.7",
+      editMode: "guided_edit",
       upstreamTaskId: "task_precision_fixture",
       providerLatencyMs: 42,
       storageType: "external",
@@ -156,6 +157,7 @@ async function main() {
     provider: "apimart",
     model: "wan2.7-image",
     modelFamily: "wan2.7",
+    editMode: "guided_edit",
     upstreamTaskId: "task_precision_fixture",
     providerLatencyMs: 42,
     storageType: "external"

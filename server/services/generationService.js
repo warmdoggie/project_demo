@@ -11,7 +11,7 @@ const { SLOT_CATALOG } = require("./temuSlotCatalog");
 
 const IMAGE_TYPES = new Set(["main", "selling_point", "scene", "model", "detail", "sku", ...SLOT_CATALOG.map((slot) => slot.id)]);
 const PROVIDER_DIAGNOSTIC_KEYS = Object.freeze([
-  "provider", "model", "modelFamily", "upstreamTaskId", "providerLatencyMs", "storageType"
+  "provider", "model", "modelFamily", "editMode", "upstreamTaskId", "providerLatencyMs", "storageType"
 ]);
 
 function pickProviderDiagnostics(metadata = {}, storageType) {
@@ -79,12 +79,12 @@ function normalizeInput(task, input = {}) {
   const editRegion = normalizeEditRegion(input.editRegion);
   const lockedElements = normalizeStringArray(input.lockedElements);
   const allowedChanges = normalizeStringArray(input.allowedChanges);
-  if (operationMode === "exact_edit") {
+  if (["exact_edit", "guided_edit"].includes(operationMode)) {
     if (task.workflowType !== "precision") {
-      throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", "exact_edit requires a precision task");
+      throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", `${operationMode} requires a precision task`);
     }
     if (!assetRoles.sourceImageId || !lockedElements.length || !allowedChanges.length) {
-      throw createHttpError(400, "VALIDATION_ERROR", "exact_edit requires source, locked elements, and allowed changes");
+      throw createHttpError(400, "VALIDATION_ERROR", `${operationMode} requires source, locked elements, and allowed changes`);
     }
   }
   return {
@@ -173,10 +173,10 @@ async function createGenerationJob(taskId, input) {
   const normalized = normalizeInput(task, input);
   const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
-  if (normalized.operationMode === "exact_edit") {
+  if (["exact_edit", "guided_edit"].includes(normalized.operationMode)) {
     const roleIds = [normalized.assetRoles.sourceImageId, ...normalized.assetRoles.replacementReferenceIds, ...normalized.assetRoles.referenceIds];
     if (roleIds.some((id) => !normalized.inputAssetIds.includes(id))) {
-      throw createHttpError(400, "VALIDATION_ERROR", "Every exact-edit asset role must appear in inputAssetIds");
+      throw createHttpError(400, "VALIDATION_ERROR", `Every ${normalized.operationMode} asset role must appear in inputAssetIds`);
     }
   }
   if (normalized.idempotencyKey) {
@@ -363,7 +363,7 @@ async function finishPrecisionVerification(jobId, slotId, versionId, assetId) {
     action: "generation.succeeded",
     entityType: "generationJob",
     entityId: jobId,
-    metadata: { taskId: finalJob.taskId, operationMode: "exact_edit" },
+    metadata: { taskId: finalJob.taskId, operationMode: finalJob.operationMode },
     createdAt: completedAt
   }));
   return { job: finalJob, version: verification.version, verification };
