@@ -19,6 +19,10 @@ expect(html.includes('data-precision-role="source_image"'), "Source image upload
 expect(html.includes('data-precision-role="replacement_reference"'), "Replacement reference upload is role-aware");
 expect(html.includes('id="precisionLockedElements"') && html.includes('id="precisionAllowedChanges"'), "Exact edit constraints are visible");
 expect(html.includes('id="precisionManualFile"'), "Manual delivery is supported");
+for (const inputId of ["precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"]) {
+  expect(html.includes(`data-reference-library-target="${inputId}"`), `${inputId} can reuse a library image`);
+}
+expect(!html.includes('data-reference-library-target="precisionManualFile"'), "Manual delivery remains upload-only");
 expect(html.includes('<script src="precisionWorkspace.js"></script>'), "Precision workspace script is loaded");
 expect(app.includes("precisionView"), "Root navigation registers method 03");
 expect(app.includes('name === "precision"'), "Method 03 receives canvas mode");
@@ -31,6 +35,9 @@ expect(workspace.includes("authentication") && workspace.includes("余额"), "Pr
 expect(workspace.includes("validation") && workspace.includes("参数"), "Precision UI distinguishes provider validation failures");
 expect(workspace.includes("refresh: refreshWorkspace") && workspace.includes("reset,"), "Precision workspace supports refresh and reset");
 expect(workspace.includes("createExactEdit"), "Precision workspace submits exact edit operations");
+expect(workspace.includes("precisionLibraryRoles"), "Precision library inputs map to explicit asset roles");
+expect(workspace.includes("/assets/from-reference-library"), "Precision library images become task assets without re-uploading");
+expect(!workspace.includes('FrameAssetLibrary.get("precisionManualFile")'), "Manual precision delivery is never read from the library");
 expect(workspace.includes("registerManualVersion"), "Precision workspace registers manual delivery versions");
 expect(styles.includes(".precision-creator-shell"), "Precision workspace has scoped layout styling");
 expect(styles.includes(".precision-compare-stage"), "Source and current versions have comparison styling");

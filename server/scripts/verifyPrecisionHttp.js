@@ -50,6 +50,25 @@ async function main() {
     assert.equal(createdItem.status, 201);
     const itemId = createdItem.body.data.item.id;
 
+    const referenceAssetService = require("../services/referenceAssetService");
+    const librarySource = await referenceAssetService.createReferenceAsset({
+      fileName: "library-source.png",
+      mimeType: "image/png",
+      size: 20,
+      url: "/uploads/library-source.png",
+      thumbnailUrl: "/uploads/library-source.png",
+      createdBy: "designer-http"
+    });
+    const reusedSource = await request(`/api/tasks/${taskId}/assets/from-reference-library`, "POST", {
+      referenceAssetIds: [librarySource.id],
+      type: "source_image",
+      metadata: { precisionItemId: itemId },
+      selectionMode: "single"
+    });
+    assert.equal(reusedSource.status, 201);
+    assert.equal(reusedSource.body.data.assets[0].metadata.referenceAssetId, librarySource.id);
+    assert.equal(reusedSource.body.data.assets[0].metadata.role, "source_image");
+
     const sourceForm = new FormData();
     sourceForm.append("files", new Blob(["precision-source"], { type: "image/png" }), "source.png");
     sourceForm.append("type", "source_image");

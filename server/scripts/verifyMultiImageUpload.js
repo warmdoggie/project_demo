@@ -33,6 +33,7 @@ const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const helper = fs.readFileSync(path.join(projectRoot, "uploadFileCollection.js"), "utf8");
 
 assert(html.includes('<script src="uploadFileCollection.js"></script>'), "the helper should load before the app");
+assert(html.includes('<script src="assetLibrarySelection.js"></script>'), "the asset library selection helper should load before the app");
 assert(/const selectedUploadFiles = new Map\(\)/.test(app), "the app should retain per-input file collections");
 assert(/mergeImageFiles\(current, incoming, 8\)/.test(app), "new selections should merge with current files");
 assert(/dataset\.uploadRemove/.test(app), "previews should expose per-file remove identities");
@@ -50,4 +51,14 @@ assert(/\.upload-library-save/.test(css), "manual library save buttons should be
 for (const inputId of ["referenceFile", "suiteProductFile", "suiteReferenceFile", "singleProductFile", "singleReferenceFile"]) {
   assert(new RegExp(`id="${inputId}"[^>]*multiple`).test(html), `${inputId} should allow native multi-selection`);
 }
+const reusableInputIds = [
+  "referenceFile", "temuStandardFiles", "temuStyleReferenceFiles",
+  "suiteProductFile", "suiteReferenceFile", "singleProductFile", "singleReferenceFile",
+  "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"
+];
+assert.strictEqual(new Set(reusableInputIds).size, 11, "the reusable business upload inventory should contain eleven unique entries");
+for (const inputId of reusableInputIds) {
+  assert(html.includes(`data-reference-library-target="${inputId}"`), `${inputId} should reuse library assets`);
+}
+assert(!html.includes('data-reference-library-target="precisionManualFile"'), "manual precision delivery should remain upload-only");
 console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));

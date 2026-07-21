@@ -129,6 +129,15 @@ function verify() {
     GEMINI_IMAGE_MODEL: "gemini-3-pro-image-preview"
   });
   expect(retired.errors.some((item) => item.includes("retired preview image model")), "Retired preview is blocked");
+
+  const apimartPreviewModel = validateRuntimeConfig({
+    STORAGE_DRIVER: "json",
+    AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "secret",
+    APIMART_BASE_URL: "https://api.example.test/v1",
+    APIMART_IMAGE_MODEL: "gemini-3-pro-image-preview"
+  });
+  expect(!apimartPreviewModel.errors.some((item) => item.includes("APIMART_IMAGE_MODEL uses a retired preview image model")), "APIMart gateway model names are not rejected by direct Gemini retirement rules");
   expect(resolveGeminiImageModel({ modelConfig: { quality: "preview" } }, { PREVIEW_IMAGE_MODEL: "gemini-preview-ga" }) === "gemini-preview-ga", "Preview generation uses its role model");
   expect(resolveGeminiImageModel({ modelConfig: { quality: "final" } }, { FINAL_IMAGE_MODEL: "gemini-final-ga" }) === "gemini-final-ga", "Final generation uses its role model");
   expect(resolveGeminiImageModel({}, {}) === "gemini-3.1-flash-image", "Direct Gemini fallback uses a GA model");

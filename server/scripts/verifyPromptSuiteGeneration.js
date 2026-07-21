@@ -33,8 +33,33 @@ async function main() {
     reviewPromptOptimization
   } = require("../services/promptOptimizationService");
   const { startPromptSuiteGeneration } = require("../services/promptSuiteGenerationService");
+  let buildPromptSuiteTaskView;
+  try {
+    ({ buildPromptSuiteTaskView } = require("../services/promptSuiteTaskView"));
+  } catch (error) {
+    buildPromptSuiteTaskView = undefined;
+  }
 
   await ensureDatabase();
+  expect(typeof buildPromptSuiteTaskView === "function", "Task detail exposes a Prompt-suite projection builder");
+  const projected = buildPromptSuiteTaskView({
+    items: [
+      { id: "item_1", slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" },
+      { id: "item_2", slotInstanceId: "suite_slot_02", slotIndex: 2, slotType: "usage_scene" }
+    ],
+    jobs: [
+      { id: "job_old", promptOptimizationItemId: "item_1", canvasSlotId: "suite_slot_01", createdAt: "2026-01-01", status: "succeeded", slots: [{ id: "slot_old", status: "succeeded", index: 1 }] },
+      { id: "job_latest", promptOptimizationItemId: "item_1", canvasSlotId: "suite_slot_01", createdAt: "2026-01-02", status: "failed", slots: [{ id: "slot_latest", status: "failed", index: 1, errorMessage: "model denied" }] },
+      { id: "job_second", promptOptimizationItemId: "item_2", canvasSlotId: "suite_slot_02", createdAt: "2026-01-01", status: "succeeded", slots: [{ id: "slot_second", status: "succeeded", index: 1 }] }
+    ],
+    versions: [
+      { id: "version_old", jobId: "job_old", slotId: "slot_old", assetId: "asset_old" },
+      { id: "version_second", jobId: "job_second", slotId: "slot_second", assetId: "asset_second" }
+    ]
+  });
+  expect(projected.entries.map((entry) => entry.slotIndex).join(",") === "1,2", "Prompt-suite projection preserves canvas order");
+  expect(projected.entries[0].jobId === "job_latest" && projected.entries[0].status === "failed", "Prompt-suite projection selects the latest attempt and retains failure state");
+  expect(projected.entries[0].versionId === null && projected.entries[1].versionId === "version_second", "Prompt-suite projection maps versions only from each latest Job");
   await updateDatabase((db) => ({
     ...db,
     tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [] }],
@@ -92,6 +117,21 @@ async function main() {
     repeated.jobs.every((entry, index) => entry.job.id === result.jobs[index].job.id),
     "Initial suite start must be idempotent per slot"
   );
+
+  const failedFirstJobId = result.jobs[0].job.id;
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => job.id === failedFirstJobId ? {
+      ...job,
+      status: "failed",
+      slots: job.slots.map((slot) => ({ ...slot, status: "failed", failureCategory: "authentication" }))
+    } : job)
+  }));
+  const retriedFailed = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
+  expect(retriedFailed.jobs[0].job.id !== failedFirstJobId, "A persisted failed Prompt slot starts a new generation attempt");
+  expect(retriedFailed.jobs.slice(1).every((entry, index) => entry.job.id === result.jobs[index + 1].job.id), "Non-failed Prompt slots retain their idempotent jobs");
+  const repeatedRetry = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
+  expect(repeatedRetry.jobs[0].job.id === retriedFailed.jobs[0].job.id, "A refreshed suite reuses the latest non-failed retry instead of the original failed Job");
 
   const regenerated = await startPromptSuiteGeneration(created.plan.id, { regenerateSlotIds: ["suite_slot_03"] }, "designer_1");
   expect(regenerated.jobs.length === 1, "Targeted regeneration must start only the selected position");

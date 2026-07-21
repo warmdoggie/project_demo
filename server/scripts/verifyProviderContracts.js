@@ -111,7 +111,9 @@ async function main() {
     let apimartRequest;
     process.env.APIMART_API_KEY = "contract-key";
     process.env.APIMART_BASE_URL = "https://api.example.test/v1";
-    process.env.APIMART_IMAGE_MODEL = "gemini-contract-image-model";
+    process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
+    process.env.PREVIEW_IMAGE_MODEL = "gemini-preview-image-model";
+    process.env.FINAL_IMAGE_MODEL = "gemini-final-image-model";
     process.env.APIMART_DOWNLOAD_IMAGES = "false";
     process.env.APIMART_REFERENCE_IMAGES_PARAMETER = "image_urls";
     global.fetch = async (url, options) => {
@@ -141,7 +143,7 @@ async function main() {
     expect(apimartRequest.url === "https://api.example.test/v1/images/generations", "APIMart endpoint should preserve the /v1 base path");
     expect(apimartRequest.options.headers.Authorization === "Bearer contract-key", "APIMart should send bearer authentication");
     expect(apimartRequest.options.signal, "APIMart native fetch should enforce APIMART_TIMEOUT_MS with an abort signal");
-    expect(apimartRequest.body.model === "gemini-contract-image-model", "APIMart should receive the configured Gemini model name unchanged");
+    expect(apimartRequest.body.model === "gemini-3-pro-image-preview", "APIMart generation should use APIMART_IMAGE_MODEL without role remapping");
     expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
     expect(apimartRequest.body.image_urls.length === 2, "APIMart should resolve every Manifest reference image");
     expect(apimartRequest.body.image_urls[0].includes("product.png"), "Product identity image should be first");
@@ -151,7 +153,17 @@ async function main() {
     expect(!apimartRequest.body.prompt.includes("private-product.png"), "Provider prompt must exclude internal filenames");
     expect(apimartResult.outputs[0].storageType === "external", "APIMart URL output should remain external when downloads are disabled");
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
-    expect(apimartResult.outputs[0].metadata.model === "gemini-contract-image-model", "APIMart output metadata should retain the actual model");
+    expect(apimartResult.outputs[0].metadata.model === "gemini-3-pro-image-preview", "APIMart output metadata should retain the configured gateway model");
+
+    await apimartProvider.generate({
+      prompt: { userPrompt: "final role model" }, modelConfig: { quality: "final" }, requestedCount: 1
+    });
+    expect(apimartRequest.body.model === "gemini-3-pro-image-preview", "APIMart final generation should not remap the configured gateway model");
+
+    await apimartProvider.generate({
+      prompt: { userPrompt: "explicit model" }, modelConfig: { quality: "draft", model: "gemini-explicit-image-model" }, requestedCount: 1
+    });
+    expect(apimartRequest.body.model === "gemini-explicit-image-model", "An explicit APIMart image model should override the role model");
 
     process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
     process.env.APIMART_EXACT_EDIT_ENABLED = "true";
@@ -220,7 +232,7 @@ async function main() {
     );
     expect(httpFailure.message.includes("contract rejection"), "Provider errors should retain the upstream message");
     expect(httpFailure.provider === "apimart", "APIMart HTTP errors should retain the provider identity");
-    expect(httpFailure.model === "gemini-contract-image-model", "APIMart HTTP errors should retain the actual model");
+    expect(httpFailure.model === "gemini-3-pro-image-preview", "APIMart HTTP errors should retain the actual model");
     expect(httpFailure.statusCode === 429, "APIMart HTTP errors should retain the status code");
     expect(httpFailure.failureCategory === "rate_limit", "APIMart HTTP 429 should be categorized as rate_limit");
 
@@ -239,7 +251,7 @@ async function main() {
     expect(taskFailure.upstreamTaskId === "task_contract_failure", "APIMart task errors should retain task_id");
     expect(taskFailure.providerStatus === "failed", "APIMart task errors should retain the terminal status");
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
-    expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
+    expect(taskFailure.model === "gemini-3-pro-image-preview", "APIMart task errors should retain the actual model");
 
     let acceptedTask;
     let durableSubmitCalls = 0;
@@ -290,7 +302,7 @@ async function main() {
     expect(recoveryFailure.upstreamTaskId === "task_network_recovery", "Recovery error should retain the accepted task ID");
     expect(recoveryFailure.recoveryPending === true, "Polling retry exhaustion should request durable recovery");
 
-    console.log(JSON.stringify({ ok: true, cases: 27, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 29, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

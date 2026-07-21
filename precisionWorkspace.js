@@ -11,7 +11,15 @@
     currentVersion: null,
     replacementAssets: [],
     referenceAssets: [],
-    manualAsset: null
+    manualAsset: null,
+    libraryTaskAssets: new Map()
+  };
+
+  const precisionLibraryRoles = {
+    precisionSourceFile: "source_image",
+    precisionReplacementFile: "replacement_reference",
+    precisionAngleFile: "product_angle",
+    precisionLayoutFile: "layout_reference"
   };
 
   const regionPresets = {
@@ -124,6 +132,48 @@
     return data.assets || [];
   }
 
+  async function resolveLibrarySelections() {
+    await ensureWorkspace();
+    for (const [inputId, role] of Object.entries(precisionLibraryRoles)) {
+      const selected = window.FrameAssetLibrary?.get(inputId) || [];
+      const resolved = [];
+      for (const reference of selected) {
+        const cacheKey = `${inputId}:${reference.id}`;
+        let taskAsset = state.libraryTaskAssets.get(cacheKey);
+        if (!taskAsset) {
+          const data = await apiRequest(`/api/tasks/${state.taskId}/assets/from-reference-library`, {
+            method: "POST",
+            body: {
+              referenceAssetIds: [reference.id],
+              type: role,
+              metadata: { precisionItemId: state.itemId },
+              selectionMode: "single"
+            }
+          });
+          taskAsset = data.assets?.[0];
+          if (taskAsset) state.libraryTaskAssets.set(cacheKey, taskAsset);
+        }
+        if (taskAsset) resolved.push(taskAsset);
+      }
+      if (role === "source_image" && resolved[0] && state.sourceAsset?.id !== resolved[0].id) {
+        state.sourceAsset = resolved[0];
+        state.currentAsset = resolved[0];
+        const data = await apiRequest(`/api/precision-items/${state.itemId}/source-versions`, {
+          method: "POST",
+          body: { assetId: resolved[0].id, title: "素材库原稿 V1" }
+        });
+        state.sourceVersion = data.version;
+        state.currentVersion = data.version;
+      } else if (role === "replacement_reference" && resolved.length) {
+        state.replacementAssets = [...new Map([...state.replacementAssets, ...resolved].map((asset) => [asset.id, asset])).values()];
+      }
+    }
+    const libraryReferences = [...state.libraryTaskAssets.entries()]
+      .filter(([key]) => (key.startsWith("precisionAngleFile:") || key.startsWith("precisionLayoutFile:")))
+      .map(([, asset]) => asset);
+    state.referenceAssets = [...new Map([...state.referenceAssets, ...libraryReferences].map((asset) => [asset.id, asset])).values()];
+  }
+
   function showPreview(imageId, emptyId, source) {
     const image = byId(imageId);
     image.src = typeof source === "string" ? source : assetUrl(source);
@@ -231,6 +281,7 @@
     feedback("正在检查原稿、指定参照、修改区域和锁定项……");
     byId("precisionCanvasStatus").textContent = "严格精修中";
     try {
+      await resolveLibrarySelections();
       const result = await createExactEdit();
       if ((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit") {
         feedback("正在执行多参考图引导编辑；区域仅为语义约束，不代表像素级锁定。", "");
@@ -301,6 +352,16 @@
     byId("precisionRunEdit").addEventListener("click", runEdit);
     byId("precisionRegisterManual").addEventListener("click", registerManualVersion);
     byId("precisionAddItem").addEventListener("click", () => feedback("请从左侧修改制作项名称和要求；保存当前项后即可继续新增。"));
+    window.FrameAssetLibrary?.subscribe((inputId, assets) => {
+      if (!precisionLibraryRoles[inputId]) return;
+      if (inputId === "precisionSourceFile") {
+        byId("precisionSourceLabel").textContent = assets[0]?.fileName || "已有版本或外部成稿，作为 V1";
+        if (assets[0]) showPreview("precisionSourcePreview", "precisionSourceEmpty", assets[0]);
+      }
+      if (inputId === "precisionReplacementFile") {
+        byId("precisionReplacementLabel").textContent = assets.length ? `已从素材库选择 ${assets.length} 张替换参照` : "例如必须一模一样的苹果图";
+      }
+    });
     renderRegion();
   }
 
@@ -332,7 +393,8 @@
   function reset() {
     Object.assign(state, {
       taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,
-      currentAsset: null, currentVersion: null, replacementAssets: [], referenceAssets: [], manualAsset: null
+      currentAsset: null, currentVersion: null, replacementAssets: [], referenceAssets: [], manualAsset: null,
+      libraryTaskAssets: new Map()
     });
   }
 

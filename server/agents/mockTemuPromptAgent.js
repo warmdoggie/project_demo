@@ -6,21 +6,27 @@ function firstFactRef(registry, skill) {
 }
 
 function creativeItem(slot, registry, context = {}) {
-  const skill = getSlotSkill(slot.id);
+  const slotType = slot.slotType || slot.id;
+  const slotInstanceId = slot.slotInstanceId || slot.id;
+  const slotIndex = Number(slot.slotIndex || 1);
+  const skill = getSlotSkill(slotType);
   const scale = Math.round((skill.compositionRules.productScaleRange.min + skill.compositionRules.productScaleRange.max) / 2);
   const strategy = resolvePromptStrategy({
     platform: context.platform || "TEMU",
-    slotId: slot.id,
+    slotId: slotType,
     category: context.category || "general",
     generationProvider: context.generationProvider || "apimart-gemini"
   });
   const approvedClaim = (context.claimRegistry || []).find((claim) => ["verified", "approved"].includes(claim.status));
   const approvedCopyId = Object.keys(context.approvedCopy || {})[0] || null;
-  const useApprovedSellingPoint = slot.id === "core_selling_point" && approvedClaim && approvedCopyId;
+  const useApprovedSellingPoint = slotType === "core_selling_point" && approvedClaim && approvedCopyId;
   return {
-    slotId: slot.id,
-    objective: slot.description || `Plan ${slot.id}`,
-    creativeDirection: `clean commercial ${slot.id}`,
+    slotId: slotType,
+    slotType,
+    slotInstanceId,
+    slotIndex,
+    objective: slot.description || `Plan ${slotInstanceId}`,
+    creativeDirection: `clean commercial ${slotType} variation ${slotIndex}`,
     strategyId: strategy.strategyId,
     composition: {
       layoutType: skill.compositionRules.allowedLayoutTypes[0],
@@ -31,9 +37,9 @@ function creativeItem(slot, registry, context = {}) {
       negativeSpaceZone: skill.copyRules.safeZones[0],
       depthLayers: ["foreground_product", "background_graphics"]
     },
-    camera: { shotType: "medium_closeup", viewAngle: slot.id === "multi_angle" ? "multiple" : "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
+    camera: { shotType: "medium_closeup", viewAngle: slotType === "multi_angle" ? "multiple" : "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
     lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
-    background: { type: slot.id === "multi_angle" ? "studio_solid" : "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: null },
+    background: { type: slotType === "multi_angle" ? "studio_solid" : "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: null },
     productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
     artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: [] },
     referenceControl: {

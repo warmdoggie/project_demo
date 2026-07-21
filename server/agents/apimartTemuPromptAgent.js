@@ -8,6 +8,8 @@ const { buildAssetManifest } = require("../services/promptExecutionPackage");
 const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
 const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
+const { hashRawResponse, responseKeys, sanitizeResponsePreview } = require("../services/promptModelDiagnostics");
+const { createId } = require("../utils/ids");
 
 const proxyDispatchers = new Map();
 
@@ -128,7 +130,85 @@ function usageMeta(usage) {
   };
 }
 
+function plannerBatchSize(config = {}) {
+  const configured = Number(config.maxSlotsPerRequest ?? process.env.PROMPT_AGENT_MAX_SLOTS_PER_REQUEST ?? 2);
+  return Number.isInteger(configured) && configured > 0 ? configured : 2;
+}
+
+function transientResponseAttempts(config = {}) {
+  const configured = Number(config.transientResponseAttempts ?? process.env.PROMPT_AGENT_TRANSIENT_RESPONSE_ATTEMPTS ?? 2);
+  return Number.isInteger(configured) ? Math.min(Math.max(configured, 1), 3) : 2;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function failedProviderAttempt(attemptNumber, payload, providerRequestId, providerLatencyMs) {
+  return {
+    attemptId: createId("prompt_attempt"),
+    recordedAt: new Date().toISOString(),
+    attemptNumber,
+    repairAttempt: false,
+    status: "failed",
+    contractVersion: "creative_ir.v1",
+    responsePreview: sanitizeResponsePreview(payload),
+    responseHash: hashRawResponse(payload),
+    responseKeys: responseKeys(payload),
+    providerRequestId,
+    providerLatencyMs,
+    validationIssues: []
+  };
+}
+
+function mergePlannerBatchResults(results, startedAt, requestedModel) {
+  const metas = results.map((result) => result.meta || {});
+  const usageFields = ["promptTokens", "completionTokens", "totalTokens"];
+  const usage = { available: metas.some((meta) => meta.usage?.available) };
+  for (const field of usageFields) {
+    const values = metas.map((meta) => meta.usage?.[field]).filter((value) => Number.isFinite(value));
+    usage[field] = values.length ? values.reduce((total, value) => total + value, 0) : null;
+  }
+  const providerRequestIds = metas.flatMap((meta) => meta.providerRequestIds || [meta.providerRequestId]).filter(Boolean);
+  const attempts = metas.flatMap((meta) => meta.attempts || []).map((attempt, index) => ({
+    ...attempt,
+    attemptNumber: index + 1
+  }));
+  return {
+    items: results.flatMap((result) => result.items || []),
+    meta: {
+      provider: metas[0]?.provider || "apimart",
+      requestedModel,
+      resolvedModel: metas.find((meta) => meta.resolvedModel)?.resolvedModel || requestedModel,
+      providerLatencyMs: Date.now() - startedAt,
+      usage,
+      finishReason: metas.every((meta) => meta.finishReason === "stop") ? "stop" : metas.at(-1)?.finishReason || null,
+      providerRequestId: providerRequestIds[0] || null,
+      providerRequestIds,
+      contractVersion: metas.find((meta) => meta.contractVersion)?.contractVersion || null,
+      attempts
+    }
+  };
+}
+
 async function planSlotsWithConfig(input, config = {}) {
+  const slots = Array.isArray(input?.slots) ? input.slots : [];
+  const maxSlotsPerRequest = plannerBatchSize(config);
+  if (!config.disableSlotBatching && slots.length > maxSlotsPerRequest) {
+    const startedAt = Date.now();
+    const batches = [];
+    for (let index = 0; index < slots.length; index += maxSlotsPerRequest) {
+      batches.push(slots.slice(index, index + maxSlotsPerRequest));
+    }
+    const results = [];
+    for (const batchSlots of batches) {
+      results.push(await planSlotsWithConfig(
+        { ...input, slots: batchSlots },
+        { ...config, disableSlotBatching: true }
+      ));
+    }
+    return mergePlannerBatchResults(results, startedAt, config.model);
+  }
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   const factRegistry = input.factRegistry || buildFactRegistry(input.facts);
   const contract = plannerInput(input, factRegistry);
@@ -145,47 +225,66 @@ async function planSlotsWithConfig(input, config = {}) {
   ].join(" ");
 
   async function requestCompletion(messages) {
-    const startedAt = Date.now();
-    let response;
-    try {
-      await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
-      const dispatcher = getProxyDispatcher(config.proxyUrl, config.dispatcherFactory);
-      response = await fetchImpl(endpoint(config.baseUrl, config.path), {
-        method: "POST",
-        headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: config.model,
-          stream: false,
-          temperature: Number(config.temperature ?? process.env.PROMPT_AGENT_TEMPERATURE ?? 0.3),
-          max_tokens: Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000),
-          response_format: { type: "json_object" },
-          messages
-        }),
-        signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
-        dispatcher
-      });
-    } catch (error) {
-      const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
-      throw providerError(`Prompt agent request failed: ${diagnostic.userMessage}`, {
-        provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
-      });
-    }
+    const maxAttempts = transientResponseAttempts(config);
+    const failedAttempts = [];
+    let choice;
+    let data;
+    let providerRequestId;
+    let startedAt;
+    for (let attemptNumber = 1; attemptNumber <= maxAttempts; attemptNumber += 1) {
+      startedAt = Date.now();
+      let response;
+      try {
+        await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+        const dispatcher = getProxyDispatcher(config.proxyUrl, config.dispatcherFactory);
+        response = await fetchImpl(endpoint(config.baseUrl, config.path), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: config.model,
+            stream: false,
+            temperature: Number(config.temperature ?? process.env.PROMPT_AGENT_TEMPERATURE ?? 0.3),
+            max_tokens: Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000),
+            response_format: { type: "json_object" },
+            messages
+          }),
+          signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+          dispatcher
+        });
+      } catch (error) {
+        const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+        throw providerError(`Prompt agent request failed: ${diagnostic.userMessage}`, {
+          provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
+        });
+      }
 
-    const payload = await response.json().catch(() => null);
-    const providerRequestId = response.headers?.get?.("x-request-id") || payload?.request_id || payload?.data?.request_id || null;
-    if (!response.ok) {
-      const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Prompt agent returned ${response.status}`;
-      const classification = classifyPromptProviderFailure(response.status, providerMessage);
-      throw providerError(providerMessage, {
-        provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt, ...classification
-      });
+      const payload = await response.json().catch(() => null);
+      providerRequestId = response.headers?.get?.("x-request-id") || payload?.request_id || payload?.data?.request_id || null;
+      if (!response.ok) {
+        const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Prompt agent returned ${response.status}`;
+        const classification = classifyPromptProviderFailure(response.status, providerMessage);
+        throw providerError(providerMessage, {
+          provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt, ...classification
+        });
+      }
+      data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
+      choice = data?.choices?.[0];
+      if (choice) break;
+
+      failedAttempts.push(failedProviderAttempt(attemptNumber, payload, providerRequestId, Date.now() - startedAt));
+      if (attemptNumber < maxAttempts) {
+        const delayMs = Number(config.retryDelayMs ?? process.env.PROMPT_AGENT_RETRY_DELAY_MS ?? 500);
+        await (config.sleep || sleep)(Number.isFinite(delayMs) ? Math.max(0, delayMs) : 500);
+      }
     }
-    const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
-    const choice = data?.choices?.[0];
     if (!choice) {
-      throw providerError("Prompt agent returned no completion choice", {
-        provider: "apimart", model: config.model, failureCategory: "invalid_response", providerRequestId, providerLatencyMs: Date.now() - startedAt
+      const error = providerError("Prompt agent returned no completion choice after retry", {
+        provider: "apimart", model: config.model, failureCategory: "invalid_response", providerRequestId,
+        providerLatencyMs: failedAttempts.reduce((total, attempt) => total + (attempt.providerLatencyMs || 0), 0),
+        promptAttempts: failedAttempts
       });
+      error.rawResponse = failedAttempts.at(-1)?.responsePreview || "";
+      throw error;
     }
     if (choice.finish_reason !== "stop") {
       throw providerError("Prompt agent response was incomplete", {
@@ -208,7 +307,7 @@ async function planSlotsWithConfig(input, config = {}) {
 
   const first = await requestCompletion([
     { role: "system", content: `${plannerPolicy} ${contractInstruction(contractName, contract.outputContract)}` },
-    { role: "user", content: JSON.stringify(contract) }
+    { role: "user", content: JSON.stringify(Object.fromEntries(Object.entries(contract).filter(([key]) => key !== "outputContract"))) }
   ]);
   let contracted;
   try {

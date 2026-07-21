@@ -67,10 +67,12 @@
   function collectPromptOptimizationInput() {
     const productName = value("temuProductName");
     const standardFiles = [...document.querySelector("#temuStandardFiles").files];
+    const standardLibraryAssets = window.FrameAssetLibrary?.get("temuStandardFiles") || [];
+    const styleLibraryAssets = window.FrameAssetLibrary?.get("temuStyleReferenceFiles") || [];
     const suiteSlots = collectSuiteSlots();
     const slots = suiteSlots.map((slot) => slot.slotType);
     if (!productName) throw new Error("请填写产品名。");
-    if (!standardFiles.length) throw new Error("请至少上传一张清晰的产品标准图。");
+    if (!standardFiles.length && !standardLibraryAssets.length) throw new Error("请至少上传或从素材库选择一张清晰的产品标准图。");
     if (!slots.length) throw new Error("请至少选择一个套图用途。");
     if (slots.includes("model") && !value("temuModelProfile")) throw new Error("选择模特图后，请填写模特要求。");
     if (slots.some((slot) => ["dimensions", "specification_table"].includes(slot)) && !value("temuDimensions")) {
@@ -91,7 +93,9 @@
     return {
       productName,
       standardFiles,
+      standardLibraryAssets,
       styleFiles: [...document.querySelector("#temuStyleReferenceFiles").files],
+      styleLibraryAssets,
       suiteSlots,
       selectedSlotIds: slots,
       brand: value("temuBrand"),
@@ -116,6 +120,19 @@
     formData.append("type", type);
     const data = await apiRequest(`/api/tasks/${taskId}/assets/upload`, { method: "POST", body: formData });
     return data.assets;
+  }
+
+  async function reuseAssets(taskId, assets, type) {
+    if (!assets.length) return [];
+    const data = await apiRequest(`/api/tasks/${taskId}/assets/from-reference-library`, {
+      method: "POST",
+      body: {
+        referenceAssetIds: assets.map((asset) => asset.id),
+        type,
+        selectionMode: "multiple"
+      }
+    });
+    return data.assets || [];
   }
 
   function setFormStatus(message, tone = "") {
@@ -322,10 +339,14 @@
         }
       });
       state.task = taskData.task;
-      [state.standardAssets, state.styleAssets] = await Promise.all([
+      const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
         uploadAssets(state.task.id, input.standardFiles, "product_standard"),
-        uploadAssets(state.task.id, input.styleFiles, "reference_layout")
+        reuseAssets(state.task.id, input.standardLibraryAssets, "product_standard"),
+        uploadAssets(state.task.id, input.styleFiles, "reference_layout"),
+        reuseAssets(state.task.id, input.styleLibraryAssets, "reference_layout")
       ]);
+      state.standardAssets = [...uploadedStandards, ...reusedStandards];
+      state.styleAssets = [...uploadedStyles, ...reusedStyles];
       const created = await apiRequest("/api/prompt-optimizations", {
         method: "POST",
         body: {
@@ -455,6 +476,11 @@
         }
       });
       const version = completed.versions[0];
+      if (!version) {
+        const slot = completed.job?.slots?.[0];
+        const message = slot?.lastErrorMessage || slot?.errorMessage || "图片生成失败";
+        throw new Error(message);
+      }
       const asset = completed.assets.find((candidate) => candidate.id === version.assetId);
       const reportData = await apiRequest(`/api/versions/${version.id}/verification-report`);
       renderVerificationReport(resultContainer, reportData.report, { version, asset });
@@ -473,6 +499,9 @@
     const card = item ? root.querySelector(`[data-temu-item-id="${item.id}"]`) : null;
     const resultContainer = card?.querySelector("[data-temu-result]");
     if (!card || !resultContainer) throw new Error(`找不到第 ${entry.slotIndex} 张图位。`);
+    const button = card.querySelector("[data-temu-generate]");
+    button.dataset.generated = "true";
+    button.textContent = "重新生成此图";
     resultContainer.innerHTML = '<p class="temu-generating">正在生成并进行产品保真验证…</p>';
     const completed = await GenerationLifecycle.pollJob({
       jobId: entry.job.id,
@@ -483,12 +512,16 @@
       }
     });
     const version = completed.versions[0];
+    if (!version) {
+      const slot = completed.job?.slots?.[0];
+      const message = slot?.lastErrorMessage || slot?.errorMessage || "图片生成失败";
+      resultContainer.innerHTML = `<p class="temu-error">${escape(message)}</p>`;
+      throw new Error(message);
+    }
     const asset = completed.assets.find((candidate) => candidate.id === version.assetId);
     const reportData = await apiRequest(`/api/versions/${version.id}/verification-report`);
     renderVerificationReport(resultContainer, reportData.report, { version, asset });
-    const button = card.querySelector("[data-temu-generate]");
-    button.dataset.generated = "true";
-    button.textContent = "重新生成此图";
+    return completed;
   }
 
   async function generatePromptSuite() {
@@ -508,9 +541,13 @@
         progress.textContent = `已完成 ${completedCount}/${started.jobs.length} 个图位`;
       }));
       const failedCount = results.filter((result) => result.status === "rejected").length;
+      const successfulCount = results.filter((result) => result.status === "fulfilled").length;
       progress.textContent = failedCount
         ? `已完成 ${results.length - failedCount}/${results.length} 个图位 · ${failedCount} 个失败，可逐张重试`
         : `已完成 ${results.length}/${results.length} 个图位`;
+      if (successfulCount > 0 && window.FrameSuiteWorkspace?.openTask) {
+        await window.FrameSuiteWorkspace.openTask(state.task.id);
+      }
     } catch (error) {
       progress.textContent = error.message || "整套生成启动失败。";
     } finally {

@@ -47,7 +47,12 @@ expect(html.includes("data-slot-status=\"idle\""), "Generation slots should expo
 expect(html.includes("保存选中图片") && html.includes("保存当前单张"), "Only explicit save actions should persist generated images");
 expect(app.includes("data-task-id"), "Workspace actions should carry a task ID");
 expect(app.includes("async function openTask(taskId)"), "Workspace should open a specific persisted task");
+expect(app.includes("function promptSuiteDetail"), "Suite canvas should adapt independent Prompt jobs into its render contract");
+expect(app.includes("detail.promptSuite"), "Suite canvas should consume the persisted Prompt-suite projection");
+expect(app.includes("window.FrameSuiteWorkspace"), "Suite canvas should expose a narrow task-opening bridge");
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
+expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");
+expect(app.includes("/assets/from-reference-library"), "Generation should reuse library files without uploading them again");
 expect(app.includes("suiteOpenToken"), "Suite polling should ignore stale task updates");
 expect(app.includes("openToken !== suiteOpenToken"), "Suite polling should guard against cross-task rerenders");
 expect(app.includes("suiteGenerated = detail.versions.length > 0;"), "Partially generated suite images should become previewable before the job finishes");
@@ -87,4 +92,4 @@ expect(/id="singleAssistantActions"(?![^>]*\bhidden\b)/.test(html), "Single save
 expect(/id="approveSingle"[^>]*\bdisabled\b/.test(html), "Single save action should be disabled until a candidate exists");
 expect(app.includes("function updateSingleSaveButton()"), "Single save state should be derived from the current version");
 
-console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 52 }, null, 2));

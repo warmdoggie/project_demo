@@ -2,6 +2,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
 
 const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
 
@@ -133,12 +134,14 @@ async function getTaskDetail(id) {
       Number(a.candidateIndex || 0) - Number(b.candidateIndex || 0)
       || Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
     ));
+  const promptItems = db.promptOptimizationItems.filter((item) => item.taskId === id);
 
   return {
     task,
     assets: db.assets.filter((asset) => asset.taskId === id),
     jobs,
-    versions
+    versions,
+    promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions })
   };
 }
 

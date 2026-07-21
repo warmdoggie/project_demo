@@ -36,10 +36,18 @@ async function startPromptSuiteGeneration(planId, input = {}, actorId = "local-u
 
   const jobs = [];
   for (const item of selectedItems) {
-    const started = await promptOptimizationService.startItemGeneration(item.id, {
-      modelConfig: input.modelConfig,
-      regenerate: requestedRegenerations.includes(item.slotInstanceId || item.slotId)
-    }, actorId);
+    const latestItemJob = db.generationJobs
+      .filter((job) => job.promptOptimizationItemId === item.id)
+      .sort((left, right) => String(right.createdAt || "").localeCompare(String(left.createdAt || "")))[0];
+    const explicitlyRequested = requestedRegenerations.includes(item.slotInstanceId || item.slotId);
+    const retryPersistedFailure = !requestedRegenerations.length && ["failed", "partial_failed"].includes(latestItemJob?.status);
+    const reuseLatestAttempt = !requestedRegenerations.length && latestItemJob && !retryPersistedFailure;
+    const started = reuseLatestAttempt
+      ? { job: latestItemJob }
+      : await promptOptimizationService.startItemGeneration(item.id, {
+          modelConfig: input.modelConfig,
+          regenerate: explicitlyRequested || retryPersistedFailure
+        }, actorId);
     jobs.push({
       slotInstanceId: item.slotInstanceId || item.slotId,
       slotIndex: Number(item.slotIndex || 1),

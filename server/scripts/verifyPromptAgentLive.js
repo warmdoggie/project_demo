@@ -70,7 +70,11 @@ async function plannerSmoke(options) {
   const result = await planSlotsWithConfig({
     facts,
     factRegistry: buildFactRegistry(facts),
-    slots: [{ id: "hero", title: "Hero image", description: "Plan a clean ecommerce hero composition" }],
+    standardAssets: [{ id: "live_test_asset" }],
+    slots: [
+      { id: "hero", title: "Hero image", description: "Plan a clean ecommerce hero composition" },
+      { id: "usage_scene", title: "Usage scene", description: "Plan a restrained ecommerce usage scene" }
+    ],
     visualStyle: "clean neutral commercial beauty"
   }, options);
   return {

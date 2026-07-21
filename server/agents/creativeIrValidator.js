@@ -72,9 +72,21 @@ function stringList(value, field, { min = 0, max = 8 } = {}) {
 
 function validateCreativeItem(item, slot, factRegistry, context = {}) {
   object(item, "item");
-  exactKeys(item, ["slotId", "objective", "creativeDirection", "strategyId", "composition", "camera", "lighting", "background", "productPresentation", "artDirection", "referenceControl", "copy", "props"], "item");
-  if (item.slotId !== slot.id) fail("Creative IR slot order or identity does not match the request", { expected: slot.id, received: item.slotId });
-  const skill = getSlotSkill(slot.id);
+  const slotType = String(slot.slotType || slot.id || "");
+  const slotInstanceId = String(slot.slotInstanceId || slot.id || "");
+  const instanceAware = Boolean(slot.slotInstanceId);
+  const identityKeys = instanceAware ? ["slotType", "slotInstanceId", "slotIndex"] : [];
+  exactKeys(item, ["slotId", ...identityKeys, "objective", "creativeDirection", "strategyId", "composition", "camera", "lighting", "background", "productPresentation", "artDirection", "referenceControl", "copy", "props"], "item");
+  if (item.slotId !== slotType || (instanceAware && item.slotType !== slotType)) {
+    fail("Creative IR slot type does not match the request", { expected: slotType, received: item.slotType || item.slotId });
+  }
+  if (instanceAware && (item.slotInstanceId !== slotInstanceId || item.slotIndex !== slot.slotIndex)) {
+    fail("Creative IR slot order or instance identity does not match the request", {
+      expected: { slotInstanceId, slotIndex: slot.slotIndex },
+      received: { slotInstanceId: item.slotInstanceId, slotIndex: item.slotIndex }
+    });
+  }
+  const skill = getSlotSkill(slotType);
   const composition = object(item.composition, `${slot.id}.composition`);
   const camera = object(item.camera, `${slot.id}.camera`);
   const lighting = object(item.lighting, `${slot.id}.lighting`);
@@ -95,7 +107,7 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   text(item.objective, `${slot.id}.objective`);
   text(item.creativeDirection, `${slot.id}.creativeDirection`);
   const strategyId = text(item.strategyId, `${slot.id}.strategyId`, 200);
-  const expectedStrategy = context.strategies?.[slot.id] || context.strategy;
+  const expectedStrategy = context.strategies?.[slotInstanceId] || context.strategies?.[slotType] || context.strategy;
   if (expectedStrategy?.strategyId && strategyId !== expectedStrategy.strategyId) {
     fail("Creative IR strategy does not match the resolved strategy", { expected: expectedStrategy.strategyId, received: strategyId });
   }
