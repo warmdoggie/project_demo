@@ -1,6 +1,7 @@
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const assert = require("assert/strict");
 
 async function expectRejects(fn, expectedCode) {
   try {
@@ -62,6 +63,33 @@ async function main() {
     workflowType: "single",
     createdBy: "user-a"
   });
+  const third = await referenceAssetService.createReferenceAsset({
+    fileName: "reference-c.png",
+    mimeType: "image/png",
+    size: 13,
+    url: "https://example.test/reference-c.png",
+    thumbnailUrl: "https://example.test/reference-c.png",
+    createdBy: "user-a"
+  });
+  const reused = await assetService.createAssetsFromReferenceLibrary(task.id, {
+    referenceAssetIds: [first.id, third.id, first.id],
+    type: "product_white_bg",
+    selectionMode: "multiple"
+  }, "user-a");
+  assert.deepEqual(reused.map((asset) => asset.url), [first.url, third.url]);
+  assert.ok(reused.every((asset) => asset.metadata.referenceAssetId));
+  await expectRejects(() => assetService.createAssetsFromReferenceLibrary(task.id, {
+    referenceAssetIds: [first.id, third.id],
+    type: "product_white_bg",
+    selectionMode: "single"
+  }, "user-a"), "VALIDATION_ERROR");
+  const countBeforeInvalidBatch = (await readDatabase()).assets.length;
+  await expectRejects(() => assetService.createAssetsFromReferenceLibrary(task.id, {
+    referenceAssetIds: [first.id, "missing-reference"],
+    type: "reference_layout",
+    selectionMode: "multiple"
+  }, "user-a"), "NOT_FOUND");
+  assert.equal((await readDatabase()).assets.length, countBeforeInvalidBatch, "invalid batches must not create partial task assets");
   await assetService.createAsset(task.id, {
     type: "reference_layout",
     fileName: first.fileName,
@@ -76,7 +104,7 @@ async function main() {
   await referenceAssetService.deleteReferenceAsset(first.id, "user-a");
   await fs.access(firstPath);
   const db = await readDatabase();
-  if (db.referenceAssets.length !== 0 || !db.assets.some((asset) => asset.url === first.url)) {
+  if (db.referenceAssets.some((asset) => asset.id === first.id) || !db.assets.some((asset) => asset.url === first.url)) {
     throw new Error("Expected reuse deletion to keep the task asset and remove only the library record");
   }
 
@@ -85,7 +113,7 @@ async function main() {
     "NOT_FOUND"
   );
 
-  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 5 }, null, 2));
+  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 10 }, null, 2));
 }
 
 main().catch((error) => {

@@ -153,6 +153,37 @@ async function main() {
     expect(createdTask.response.status === 201, "Authenticated user should create a suite task");
     const taskId = createdTask.payload.data.task.id;
     expect(createdTask.payload.data.task.platform === "TEMU", "New task platform must be canonicalized to TEMU");
+    const libraryForm = new FormData();
+    libraryForm.append("files", new Blob(["library-reference"], { type: "image/png" }), "library-reference.png");
+    const libraryUpload = await request(baseUrl, "/api/reference-assets/upload", {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: libraryForm
+    });
+    expect(libraryUpload.response.status === 201, "Authenticated user should upload a reusable library asset");
+    const libraryAsset = libraryUpload.payload.data.assets[0];
+    const reusedLibrary = await request(baseUrl, `/api/tasks/${taskId}/assets/from-reference-library`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        referenceAssetIds: [libraryAsset.id],
+        type: "product_white_bg",
+        selectionMode: "single"
+      })
+    });
+    expect(reusedLibrary.response.status === 201, "A library record should be reusable as a task asset");
+    expect(reusedLibrary.payload.data.assets[0].url === libraryAsset.url, "Reused assets should keep the library file URL");
+    expect(reusedLibrary.payload.data.assets[0].metadata.referenceAssetId === libraryAsset.id, "Reused assets should retain their library source ID");
+    const missingLibrary = await request(baseUrl, `/api/tasks/${taskId}/assets/from-reference-library`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        referenceAssetIds: ["missing-reference"],
+        type: "reference_layout",
+        selectionMode: "multiple"
+      })
+    });
+    expect(missingLibrary.response.status === 404 && missingLibrary.payload.error.code === "NOT_FOUND", "Missing library records should be rejected explicitly");
     const standardAssetResponse = await request(baseUrl, `/api/tasks/${taskId}/assets`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },

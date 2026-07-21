@@ -44,6 +44,19 @@ router.post("/upload", requireRole(["admin", "operator", "designer"]), uploadIma
   }
 });
 
+router.post("/from-reference-library", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    const assets = await assetService.createAssetsFromReferenceLibrary(
+      req.params.taskId,
+      req.body,
+      req.currentUser?.id || req.body?.createdBy
+    );
+    sendSuccess(res, { assets }, 201);
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
     const asset = await assetService.createAsset(req.params.taskId, {

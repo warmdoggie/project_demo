@@ -144,6 +144,98 @@ async function createAsset(taskId, input) {
   return createdAsset;
 }
 
+async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
+  const referenceAssetIds = [...new Set(
+    (Array.isArray(input?.referenceAssetIds) ? input.referenceAssetIds : [])
+      .map(normalizeString)
+      .filter(Boolean)
+  )];
+  const selectionMode = normalizeString(input?.selectionMode) || "multiple";
+  if (!referenceAssetIds.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", "referenceAssetIds is required");
+  }
+  if (!new Set(["single", "multiple"]).has(selectionMode)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "selectionMode must be single or multiple");
+  }
+  if (selectionMode === "single" && referenceAssetIds.length > 1) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Single selection accepts only one reference asset");
+  }
+
+  let createdAssets = [];
+  await updateDatabase((db) => {
+    const task = db.tasks.find((item) => item.id === taskId);
+    if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+
+    const referencesById = new Map((db.referenceAssets || []).map((asset) => [asset.id, asset]));
+    const references = referenceAssetIds.map((id) => {
+      const reference = referencesById.get(id);
+      if (!reference) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
+      return reference;
+    });
+    const baseMetadata = input?.metadata && typeof input.metadata === "object" && !Array.isArray(input.metadata)
+      ? { ...input.metadata }
+      : {};
+    const normalized = references.map((reference, index) => normalizeAssetInput({
+      type: input?.type,
+      fileName: reference.fileName,
+      mimeType: reference.mimeType,
+      size: reference.size,
+      url: reference.url,
+      thumbnailUrl: reference.thumbnailUrl,
+      storageType: reference.storageType,
+      sortOrder: normalizeNumber(input?.sortOrder) + index,
+      metadata: { ...baseMetadata, referenceAssetId: reference.id }
+    }));
+
+    if (PRECISION_ASSET_TYPES.has(normalized[0].type)) {
+      if (task.workflowType !== "precision") {
+        throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", "Precision asset requires a precision task");
+      }
+      const precisionItemId = normalizeString(baseMetadata.precisionItemId);
+      const item = db.precisionItems.find((candidate) => candidate.id === precisionItemId && candidate.taskId === taskId);
+      if (!item) {
+        throw createHttpError(400, "VALIDATION_ERROR", "Precision asset requires a task-owned precisionItemId");
+      }
+      normalized.forEach((asset) => {
+        asset.metadata = {
+          ...asset.metadata,
+          precisionItemId,
+          role: asset.type,
+          sourceVersionId: normalizeString(baseMetadata.sourceVersionId) || undefined
+        };
+      });
+    }
+
+    const now = new Date().toISOString();
+    createdAssets = normalized.map((asset) => ({
+      id: createId("asset"),
+      taskId,
+      ...asset,
+      createdBy: normalizeString(actorId),
+      createdAt: now
+    }));
+    let next = {
+      ...db,
+      tasks: db.tasks.map((item) => item.id === taskId
+        ? { ...item, status: item.status === "draft" ? "asset_uploaded" : item.status, updatedAt: now }
+        : item),
+      assets: [...createdAssets, ...db.assets]
+    };
+    createdAssets.forEach((asset) => {
+      next = appendAuditLog(next, {
+        actorId: asset.createdBy,
+        action: "asset.created",
+        entityType: "asset",
+        entityId: asset.id,
+        metadata: { taskId, type: asset.type, storageType: asset.storageType, referenceAssetId: asset.metadata.referenceAssetId },
+        createdAt: now
+      });
+    });
+    return next;
+  });
+  return createdAssets;
+}
+
 async function listAssetsForTask(taskId) {
   const db = await readDatabase();
   await ensureTaskExists(db, taskId);
@@ -157,5 +249,6 @@ module.exports = {
   ALLOWED_ASSET_TYPES,
   PRECISION_ASSET_TYPES,
   createAsset,
+  createAssetsFromReferenceLibrary,
   listAssetsForTask
 };
