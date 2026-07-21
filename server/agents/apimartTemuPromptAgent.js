@@ -62,7 +62,9 @@ function normalizeCreativeItems(parsed, slots) {
   if (Array.isArray(parsed?.items)) return parsed.items;
   if (parsed?.items && typeof parsed.items === "object") {
     const values = Object.values(parsed.items).filter((item) => item && typeof item === "object");
-    return slots.map((slot) => parsed.items[slot.id] || values.find((item) => item.slotId === slot.id)).filter(Boolean);
+    return slots.map((slot) => parsed.items[slot.slotInstanceId || slot.id]
+      || values.find((item) => item.slotInstanceId === slot.slotInstanceId)
+      || values.find((item) => item.slotId === (slot.slotType || slot.id))).filter(Boolean);
   }
   if (slots.length === 1 && parsed?.item && typeof parsed.item === "object") return [parsed.item];
   if (slots.length === 1 && parsed?.slotId) return [parsed];
@@ -70,16 +72,24 @@ function normalizeCreativeItems(parsed, slots) {
 }
 
 function plannerInput(input, factRegistry) {
-  const strategies = Object.fromEntries(input.slots.map((slot) => [slot.id, resolvePromptStrategy({
+  const strategies = Object.fromEntries(input.slots.map((slot) => [slot.slotInstanceId || slot.id, resolvePromptStrategy({
     platform: input.platform || "TEMU",
-    slotId: slot.id,
+    slotId: slot.slotType || slot.id,
     category: input.category || "general",
     generationProvider: input.generationProvider || "apimart-gemini"
   })]));
   return {
     productData: input.facts,
     factRegistry: factRegistry.facts,
-    selectedSlots: input.slots.map((slot) => ({ id: slot.id, title: slot.title, description: slot.description, skill: getSlotSkill(slot.id) })),
+    selectedSlots: input.slots.map((slot) => ({
+      id: slot.slotType || slot.id,
+      slotType: slot.slotType || slot.id,
+      slotInstanceId: slot.slotInstanceId || slot.id,
+      slotIndex: Number(slot.slotIndex || 1),
+      title: slot.title,
+      description: slot.description,
+      skill: getSlotSkill(slot.slotType || slot.id)
+    })),
     creativeFieldEnums: CREATIVE_IR_ENUMS,
     visualStyle: String(input.visualStyle || ""),
     productVisualIr: input.productVisualIr || null,
@@ -93,13 +103,16 @@ function plannerInput(input, factRegistry) {
     strategies,
     outputContract: {
       items: input.slots.map((slot) => {
-        const skill = getSlotSkill(slot.id);
+        const slotType = slot.slotType || slot.id;
+        const slotInstanceId = slot.slotInstanceId || slot.id;
+        const skill = getSlotSkill(slotType);
         const factRefs = skill.copyRules.requireFactRefs && factRegistry.facts[0]?.factId ? [factRegistry.facts[0].factId] : [];
         return {
-        slotId: slot.id,
+        slotId: slotType,
+        ...(slot.slotInstanceId ? { slotType, slotInstanceId, slotIndex: slot.slotIndex } : {}),
         objective: "short intent",
         creativeDirection: "short visual direction",
-        strategyId: strategies[slot.id].strategyId,
+        strategyId: strategies[slotInstanceId].strategyId,
         composition: { layoutType: skill.compositionRules.allowedLayoutTypes[0], productAnchor: skill.compositionRules.allowedProductAnchors[0], productScalePercent: skill.compositionRules.productScaleRange.min, productRotationDegrees: 0, productCount: skill.compositionRules.productCount.min, negativeSpaceZone: skill.copyRules.safeZones[0], depthLayers: ["foreground_product", "background_graphics"] },
         camera: { shotType: "medium_closeup", viewAngle: "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
         lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },

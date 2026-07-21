@@ -185,7 +185,14 @@ async function main() {
   expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
 
   const defaultBatchInput = input();
-  defaultBatchInput.slots = ["hero", "core_selling_point", "usage_scene"].map((id) => ({ id, title: id, description: id }));
+  defaultBatchInput.slots = ["hero", "core_selling_point", "usage_scene"].map((id, index) => ({
+    id,
+    slotType: id,
+    slotInstanceId: `suite_slot_${String(index + 1).padStart(2, "0")}`,
+    slotIndex: index + 1,
+    title: id,
+    description: id
+  }));
   let defaultBatchCalls = 0;
   await planSlotsWithConfig(defaultBatchInput, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
@@ -204,7 +211,14 @@ async function main() {
   expect(defaultBatchCalls === 2, "The Qwen 3.7 planner defaults to at most two slots per request");
 
   const batchedInput = input();
-  batchedInput.slots = ["hero", "core_selling_point", "usage_scene", "product_detail"].map((id) => ({ id, title: id, description: id }));
+  batchedInput.slots = ["hero", "core_selling_point", "usage_scene", "product_detail"].map((id, index) => ({
+    id,
+    slotType: id,
+    slotInstanceId: `suite_slot_${String(index + 1).padStart(2, "0")}`,
+    slotIndex: index + 1,
+    title: id,
+    description: id
+  }));
   const batchBodies = [];
   const batched = await planSlotsWithConfig(batchedInput, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus", maxSlotsPerRequest: 3,
