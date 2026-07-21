@@ -1,4 +1,5 @@
 const { generateWithConfig } = require("./openaiCompatibleProvider");
+const { buildApimartPrecisionFields } = require("./apimartPrecisionContract");
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -11,7 +12,9 @@ async function generate(input) {
   }
 
   // APIMart is the Provider/gateway. APIMART_IMAGE_MODEL may name a Gemini model served by that gateway.
-  return generateWithConfig(input, {
+  const precisionEdit = input.operationMode === "exact_edit";
+  const normalizedInput = precisionEdit ? { ...input, requestedCount: 1 } : input;
+  return generateWithConfig(normalizedInput, {
     apiKey: process.env.APIMART_API_KEY || process.env.OPENAI_API_KEY,
     apiKeyName: "APIMART_API_KEY",
     baseURL: process.env.APIMART_BASE_URL,
@@ -36,7 +39,10 @@ async function generate(input) {
     taskPollAttempts: numberFromEnv("APIMART_TASK_POLL_ATTEMPTS", 80),
     taskPollIntervalMs: numberFromEnv("APIMART_TASK_POLL_INTERVAL_MS", 3000),
     providerLabel: "apimart",
-    filePrefix: "apimart"
+    filePrefix: "apimart",
+    buildAdditionalBody: precisionEdit
+      ? (generationInput, context) => buildApimartPrecisionFields(generationInput, context)
+      : undefined
   });
 }
 

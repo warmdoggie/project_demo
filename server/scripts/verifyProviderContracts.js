@@ -153,6 +153,39 @@ async function main() {
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
     expect(apimartResult.outputs[0].metadata.model === "gemini-contract-image-model", "APIMart output metadata should retain the actual model");
 
+    process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
+    process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+    global.fetch = async (url, options) => {
+      apimartRequest = { url, options, body: JSON.parse(options.body) };
+      return jsonResponse({ data: [{ url: "https://cdn.example.test/precision.png" }] });
+    };
+    await apimartProvider.generate({
+      task: { productName: "Precision fixture", workflowType: "precision" },
+      operationMode: "exact_edit",
+      assets: [
+        { id: "asset_source_private", type: "source_image", fileName: "source.png", mimeType: "image/png", url: "https://cdn.example.test/source.png", metadata: { width: 1000, height: 800 } },
+        { id: "asset_replacement_private", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", url: "https://cdn.example.test/replacement.png" }
+      ],
+      assetRoles: { sourceImageId: "asset_source_private", replacementReferenceIds: ["asset_replacement_private"], referenceIds: [] },
+      editRegion: { x: 0.5, y: 0.25, width: 0.2, height: 0.5 },
+      lockedElements: ["background", "layout"],
+      allowedChanges: ["object inside region"],
+      imageType: "main",
+      requestedCount: 1,
+      prompt: { userPrompt: "Replace only the selected object" },
+      modelConfig: { size: "1:1" }
+    });
+    expect(apimartRequest.body.image_urls[0].includes("source.png"), "Precision source image must be first");
+    expect(apimartRequest.body.image_urls[1].includes("replacement.png"), "Replacement reference must be second");
+    expect(apimartRequest.body.n === 1, "Precision edits must request exactly one output");
+    expect(apimartRequest.body.bbox_list.length === 2, "Each precision reference needs a bbox entry");
+    expect(JSON.stringify(apimartRequest.body.bbox_list[0]) === JSON.stringify([[500, 200, 700, 600]]), "Normalized edit region becomes an absolute source bbox");
+    expect(apimartRequest.body.bbox_list[1].length === 0, "Replacement reference has no edit bbox");
+    expect(!apimartRequest.body.prompt.includes("asset_source_private"), "Precision prompt must exclude the source asset ID");
+    expect(!apimartRequest.body.prompt.includes("asset_replacement_private"), "Precision prompt must exclude replacement asset IDs");
+    process.env.APIMART_IMAGE_MODEL = "gemini-contract-image-model";
+    delete process.env.APIMART_EXACT_EDIT_ENABLED;
+
     global.fetch = async () => jsonResponse({ error: { message: "contract rejection" } }, 429);
     const httpFailure = await apimartProvider.generate({ prompt: { userPrompt: "fail" }, modelConfig: {}, requestedCount: 1 }).then(
       () => { throw new Error("APIMart HTTP failure should fail"); },

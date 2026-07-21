@@ -24,4 +24,42 @@ function getApimartPrecisionContract(env = process.env) {
   });
 }
 
-module.exports = { getApimartPrecisionContract, resolveModelContract };
+function dimension(asset, key) {
+  const value = Number(asset?.metadata?.[key] ?? asset?.[key]);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function buildApimartPrecisionFields(input, context = {}, env = process.env) {
+  const contract = getApimartPrecisionContract(env);
+  if (!contract.enabled) {
+    const error = new Error("Configured APIMart model does not support a verified precision region contract");
+    error.code = "PROVIDER_CAPABILITY_UNSUPPORTED";
+    throw error;
+  }
+
+  const imageUrls = Array.isArray(context.referenceImageUrls) ? context.referenceImageUrls : [];
+  const assets = Array.isArray(context.referenceAssets) ? context.referenceAssets : [];
+  const source = assets[0];
+  const width = dimension(source, "width");
+  const height = dimension(source, "height");
+  const region = input.editRegion;
+  if (!region || !width || !height || imageUrls.length < 2) {
+    const error = new Error("APIMart precision edit requires source dimensions, an edit region, and a replacement reference");
+    error.code = "VALIDATION_ERROR";
+    throw error;
+  }
+
+  if (contract.regionMode === "bbox_list") {
+    const x1 = Math.round(region.x * width);
+    const y1 = Math.round(region.y * height);
+    const x2 = Math.round((region.x + region.width) * width);
+    const y2 = Math.round((region.y + region.height) * height);
+    return { bbox_list: [[[x1, y1, x2, y2]], ...imageUrls.slice(1).map(() => [])] };
+  }
+
+  const error = new Error("APIMart precision region strategy is not implemented");
+  error.code = "PROVIDER_CAPABILITY_UNSUPPORTED";
+  throw error;
+}
+
+module.exports = { buildApimartPrecisionFields, getApimartPrecisionContract, resolveModelContract };

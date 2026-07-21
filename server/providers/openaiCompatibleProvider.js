@@ -171,7 +171,8 @@ function buildPrompt(input) {
       "",
       "Operation: exact_edit",
       "Image 1 role: source_image; this is the only image to edit.",
-      ...((input.assetRoles?.replacementReferenceIds || []).map((id, index) => `Image ${index + 2} role: replacement_reference (${id}); match object identity and details.`)),
+      ...((input.assetRoles?.replacementReferenceIds || []).map((_, index) => `Image ${index + 2} role: replacement_reference; match object identity and details, but do not copy its background.`)),
+      "Change only the declared region. Preserve every locked element outside it pixel-close to Image 1.",
       `Locked: ${(input.lockedElements || []).join(", ")}`,
       `Allowed changes: ${(input.allowedChanges || []).join(", ")}`,
       input.editRegion ? `Normalized edit region: ${JSON.stringify(input.editRegion)}` : "Edit region: described by the user instruction."
@@ -779,9 +780,14 @@ async function buildImageRequestBody(input, model, count, config) {
     body.quality = normalizeImageQuality(input.modelConfig?.quality);
   }
 
+  const referenceAssets = sortedInputAssets(input).slice(0, Math.max(1, Number(config.maxReferenceImages) || 1));
   const referenceImageUrls = await buildReferenceImageUrls(input, config);
   if (referenceImageUrls.length) {
     body[config.referenceImagesParameter] = referenceImageUrls;
+  }
+
+  if (config.buildAdditionalBody) {
+    Object.assign(body, await config.buildAdditionalBody(input, { referenceAssets, referenceImageUrls }));
   }
 
   return body;
