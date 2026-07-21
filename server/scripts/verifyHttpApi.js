@@ -85,6 +85,12 @@ async function main() {
       uploadHelper.ok && uploadHelperSource.includes("mergeImageFiles"),
       "Root entry should serve the multi-image upload helper"
     );
+    const librarySelectionHelper = await fetch(`${baseUrl}/assetLibrarySelection.js`);
+    const librarySelectionSource = await librarySelectionHelper.text();
+    expect(
+      librarySelectionHelper.ok && librarySelectionSource.includes("createSelectionStore"),
+      "Root entry should serve the asset library selection helper"
+    );
     const promptWorkspaceScript = await fetch(`${baseUrl}/promptOptimizationWorkspace.js`);
     const promptWorkspaceSource = await promptWorkspaceScript.text();
     expect(

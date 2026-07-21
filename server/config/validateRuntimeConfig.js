@@ -26,7 +26,7 @@ function validateRuntimeConfig(env = process.env) {
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
   const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
 
-  for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL", "APIMART_IMAGE_MODEL"]) {
+  for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
     if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
   }
 

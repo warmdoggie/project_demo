@@ -7369,9 +7369,10 @@ html[data-theme="day"] .user-card {
 
 .temu-prompt-run-log {
   margin-top: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(7, 12, 20, 0.5);
+  background: var(--surface-raised);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .72);
   overflow: hidden;
 }
 
@@ -7388,9 +7389,9 @@ html[data-theme="day"] .user-card {
 .temu-prompt-run-log > header span,
 .temu-run-execution > header span { color: var(--text-muted); font-size: 11px; }
 .temu-run-empty { margin: 0; padding: 0 14px 14px; color: var(--text-muted); font-size: 12px; }
-.temu-run-execution { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 12px 14px; }
+.temu-run-execution { border-top: 1px solid var(--line); padding: 12px 14px; }
 .temu-run-execution > header { margin-bottom: 8px; }
-.temu-run-stage { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.temu-run-stage { border-top: 1px solid var(--line); }
 .temu-run-stage summary { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; cursor: pointer; font-size: 12px; }
 .temu-run-stage summary span:first-child { display: flex; gap: 8px; align-items: center; }
 .temu-run-stage summary small { color: var(--text-muted); }
@@ -7398,7 +7399,7 @@ html[data-theme="day"] .user-card {
 .temu-run-stage[data-status="failed"] summary small,
 .temu-run-error { color: var(--danger); }
 .temu-run-stage-body { padding: 0 0 12px; }
-.temu-run-stage-body pre { max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; padding: 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.35); font-size: 11px; }
+.temu-run-stage-body pre { max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; padding: 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: rgba(239, 243, 250, .86); font-size: 11px; }
 .temu-run-issues { margin: 8px 0; padding-left: 18px; }
 .temu-run-issues li { display: flex; gap: 8px; margin: 4px 0; font-size: 11px; }
 .temu-run-trace { display: grid; gap: 3px; color: var(--text-muted); font-size: 10px; word-break: break-all; }
@@ -7413,9 +7414,11 @@ html[data-theme="day"] .user-card {
   gap: 16px;
   margin: 16px 0;
   padding: 16px;
-  border: 1px solid rgba(136, 157, 224, .3);
+  border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(21, 29, 53, .72);
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .76);
 }
 
 .temu-analysis-review[hidden] { display: none; }
@@ -7446,9 +7449,9 @@ html[data-theme="day"] .user-card {
 .temu-analysis-columns article,
 .temu-claim-review {
   padding: 13px;
-  border: 1px solid rgba(255, 255, 255, .09);
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, .035);
+  background: rgba(255, 255, 255, .5);
 }
 
 .temu-analysis-columns h4,

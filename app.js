@@ -68,7 +68,7 @@ const uploadAssetUrls = new Map();
 const uploadAssetFiles = new Map();
 const selectedUploadFiles = new Map();
 const savedLibraryFileIdentities = new Map();
-const selectedLibraryReferences = new Map();
+const assetLibrarySelection = FrameAssetLibrarySelection.createSelectionStore();
 let referenceLibraryTargetId = null;
 let referenceLibraryAssets = [];
 let referenceLibrarySelectedIds = new Set();
@@ -501,7 +501,7 @@ async function apiRequest(path, options = {}) {
 }
 
 function librarySelectionForInput(inputId) {
-  return selectedLibraryReferences.get(inputId) || [];
+  return assetLibrarySelection.get(inputId);
 }
 
 function renderLibrarySelectionSummary(inputId) {
@@ -531,7 +531,11 @@ function renderReferenceLibrary() {
     card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></button><button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`;
     card.querySelector(".reference-library-select").addEventListener("click", () => {
       if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
-      else referenceLibrarySelectedIds.add(asset.id);
+      else {
+        const input = document.getElementById(referenceLibraryTargetId);
+        if (input && !input.multiple) referenceLibrarySelectedIds.clear();
+        referenceLibrarySelectedIds.add(asset.id);
+      }
       renderReferenceLibrary();
     });
     card.querySelector(".reference-library-delete").addEventListener("click", async () => {
@@ -560,9 +564,8 @@ function closeReferenceLibrary() {
   referenceLibraryTargetId = null;
 }
 
-document.querySelectorAll("[data-reference-library-target]").forEach((button) => {
-  button.addEventListener("click", async () => {
-    referenceLibraryTargetId = button.dataset.referenceLibraryTarget;
+async function openReferenceLibrary(inputId) {
+    referenceLibraryTargetId = inputId;
     referenceLibrarySelectedIds = new Set(librarySelectionForInput(referenceLibraryTargetId).map((asset) => asset.id));
     document.querySelector("#referenceLibraryModal").hidden = false;
     try {
@@ -570,6 +573,13 @@ document.querySelectorAll("[data-reference-library-target]").forEach((button) =>
     } catch (error) {
       document.querySelector("#referenceLibraryGrid").innerHTML = `<p class="reference-library-empty">无法读取素材库：${escapeHtml(error.message)}</p>`;
     }
+}
+
+document.querySelectorAll("[data-reference-library-target]").forEach((button) => {
+  const input = document.getElementById(button.dataset.referenceLibraryTarget);
+  assetLibrarySelection.configure(input.id, { multiple: input.multiple });
+  button.addEventListener("click", async () => {
+    await openReferenceLibrary(button.dataset.referenceLibraryTarget);
   });
 });
 
@@ -580,7 +590,7 @@ document.querySelector("#referenceLibraryModal").addEventListener("click", (even
 });
 document.querySelector("#referenceLibraryConfirm").addEventListener("click", () => {
   if (!referenceLibraryTargetId) return;
-  selectedLibraryReferences.set(referenceLibraryTargetId, referenceLibraryAssets.filter((asset) => referenceLibrarySelectedIds.has(asset.id)));
+  assetLibrarySelection.replace(referenceLibraryTargetId, referenceLibraryAssets.filter((asset) => referenceLibrarySelectedIds.has(asset.id)));
   renderLibrarySelectionSummary(referenceLibraryTargetId);
   hasReferenceFile = hasReferenceFile || referenceLibraryTargetId === "referenceFile" && referenceLibrarySelectedIds.size > 0;
   closeReferenceLibrary();
@@ -594,6 +604,12 @@ document.querySelector("#referenceLibraryUpload").addEventListener("change", asy
   event.target.value = "";
   await refreshReferenceLibrary();
 });
+
+window.FrameAssetLibrary = {
+  get: (inputId) => assetLibrarySelection.get(inputId),
+  subscribe: (listener) => assetLibrarySelection.subscribe(listener),
+  open: openReferenceLibrary
+};
 
 function roleLabel(role) {
   const labels = {
@@ -758,15 +774,18 @@ function workflowAssets(workflowType) {
       ...asset,
       localFile: fileEntries.get(asset.id) || null
     }));
-  const libraryAssets = [...selectedLibraryReferences.entries()]
-    .filter(([inputId]) => uploadAssetContext(inputId).workflowType === workflowType)
+  const libraryAssets = [...document.querySelectorAll("[data-reference-library-target]")]
+    .map((button) => button.dataset.referenceLibraryTarget)
+    .filter((inputId, index, inputIds) => inputIds.indexOf(inputId) === index)
+    .map((inputId) => [inputId, librarySelectionForInput(inputId)])
+    .filter(([inputId, assets]) => assets.length && uploadAssetContext(inputId).workflowType === workflowType)
     .flatMap(([inputId, assets]) => assets.map((asset, index) => ({
       ...asset,
       id: `library-${asset.id}`,
       libraryAssetId: asset.id,
       sourceInputId: inputId,
       workflowType,
-      type: "reference_layout",
+      type: uploadAssetContext(inputId).type,
       sortOrder: index,
       isLibraryReference: true,
       localFile: null
@@ -802,6 +821,10 @@ async function createBackendTask(workflowType, input) {
 async function createBackendAssets(taskId, assets) {
   const createdAssets = [];
   for (const asset of assets) {
+    if (asset.libraryAssetId) {
+      createdAssets.push(...await reuseLibraryAssets(taskId, asset.sourceInputId, asset.type, {}, [asset.libraryAssetId]));
+      continue;
+    }
     if (asset.localFile) {
       const formData = new FormData();
       formData.append("files", asset.localFile);
@@ -832,6 +855,22 @@ async function createBackendAssets(taskId, assets) {
     createdAssets.push(data.asset);
   }
   return createdAssets;
+}
+
+async function reuseLibraryAssets(taskId, inputId, type, metadata = {}, selectedIds) {
+  const referenceAssetIds = selectedIds || FrameAssetLibrary.get(inputId).map((asset) => asset.id);
+  if (!referenceAssetIds.length) return [];
+  const input = document.getElementById(inputId);
+  const data = await apiRequest(`/api/tasks/${taskId}/assets/from-reference-library`, {
+    method: "POST",
+    body: {
+      referenceAssetIds,
+      type,
+      metadata,
+      selectionMode: input?.multiple ? "multiple" : "single"
+    }
+  });
+  return data.assets || [];
 }
 
 async function createBackendGeneration(task, assets, input) {
@@ -888,13 +927,16 @@ function renderSuiteJob(detail) {
   document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {
     const slot = job.slots[index];
     if (!slot) return;
+    clearGeneratedPreview(artboard);
+    delete artboard.dataset.versionId;
+    delete artboard.dataset.assetId;
+    delete artboard.dataset.imageUrl;
     artboard.dataset.slotId = slot.id;
     artboard.dataset.slotStatus = slot.status;
     artboard.dataset.slotLabel = GenerationLifecycle.slotStatusCopy(slot);
     const version = versionsBySlot.get(slot.id) || (detail.versions || []).find((item) => item.candidateIndex === slot.index);
     const asset = version ? assetsById.get(version.assetId) : null;
     if (!asset || !version) return;
-    clearGeneratedPreview(artboard);
     const url = imageUrlFromAsset(asset);
     artboard.dataset.versionId = version.id;
     artboard.dataset.assetId = asset.id;
@@ -908,6 +950,46 @@ function renderSuiteJob(detail) {
     artboard.classList.add("has-generated-preview");
   });
   document.querySelector("#canvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job);
+}
+
+function promptSuiteDetail(detail) {
+  const entries = detail.promptSuite?.entries || [];
+  if (!entries.length) return null;
+  const jobsById = new Map((detail.jobs || []).map((job) => [job.id, job]));
+  const versionIds = new Set(entries.map((entry) => entry.versionId).filter(Boolean));
+  const slots = entries.map((entry) => {
+    const source = jobsById.get(entry.jobId)?.slots?.find((slot) => slot.id === entry.slotId) || {};
+    return {
+      ...source,
+      id: entry.slotId || `prompt-suite-slot-${entry.slotIndex}`,
+      index: entry.slotIndex,
+      status: entry.status,
+      failureCategory: entry.failureCategory || source.failureCategory,
+      errorMessage: entry.errorMessage || source.errorMessage
+    };
+  });
+  const completedCount = entries.filter((entry) => entry.versionId).length;
+  const failedCount = entries.filter((entry) => entry.status === "failed").length;
+  const terminalCount = entries.filter((entry) => ["succeeded", "failed"].includes(entry.status)).length;
+  const status = terminalCount === entries.length
+    ? completedCount === entries.length ? "succeeded" : completedCount ? "partial_failed" : "failed"
+    : "running";
+  return {
+    job: {
+      id: `prompt-suite-${detail.task.id}`,
+      taskId: detail.task.id,
+      requestedCount: entries.length,
+      completedCount,
+      failedCount,
+      terminalCount,
+      progress: Math.round((terminalCount / entries.length) * 100),
+      status,
+      slots,
+      prompt: jobsById.get(entries[0]?.jobId)?.prompt || {}
+    },
+    versions: (detail.versions || []).filter((version) => versionIds.has(version.id)),
+    assets: detail.assets || []
+  };
 }
 
 function normalizeImageType(value) {
@@ -1412,19 +1494,22 @@ async function openTask(taskId) {
     ? jobs.find((job) => !job.parentVersionId && Number(job.requestedCount) > 1) || jobs[0]
     : jobs[0];
   if (task.workflowType === "suite") {
+    const promptSuite = promptSuiteDetail(detail);
+    const suiteDetail = promptSuite || { job: latestJob, versions, assets };
+    const suiteJob = suiteDetail.job;
     resetSuiteSelection();
     document.querySelector("#suiteProduct").value = task.productName || task.title || "";
     updateSuiteCandidateCopy();
-    setSuiteArtboardCount(Number(latestJob?.requestedCount || 6));
-    document.querySelector("#suitePrompt").value = latestJob?.prompt?.userPrompt || task.brief?.promptText || "";
+    setSuiteArtboardCount(Number(suiteJob?.requestedCount || 6));
+    document.querySelector("#suitePrompt").value = suiteJob?.prompt?.userPrompt || task.brief?.promptText || "";
     showView("suite");
     document.querySelector("#canvasEmpty").hidden = true;
     document.querySelector("#canvasLoading").hidden = true;
     document.querySelector("#suiteArtboards").hidden = false;
-    currentSuiteGeneration = { task, job: latestJob, versions, assets };
-    suiteGenerated = versions.length > 0;
-    renderSuiteJob({ job: latestJob, versions, assets });
-    if (latestJob && !["succeeded", "partial_failed", "failed"].includes(latestJob.status)) {
+    currentSuiteGeneration = { task, ...suiteDetail };
+    suiteGenerated = suiteDetail.versions.length > 0;
+    renderSuiteJob(suiteDetail);
+    if (!promptSuite && latestJob && !["succeeded", "partial_failed", "failed"].includes(latestJob.status)) {
       GenerationLifecycle.pollJob({
         jobId: latestJob.id,
         fetchJob: loadBackendGeneration,
@@ -1462,6 +1547,8 @@ async function openTask(taskId) {
     updateSingleSaveButton();
   }
 }
+
+window.FrameSuiteWorkspace = { openTask };
 
 document.querySelector("#taskList")?.addEventListener("click", (event) => {
   const descriptionToggle = event.target.closest("[data-task-description-toggle]");

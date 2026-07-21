@@ -17,6 +17,16 @@ expect(workspace.includes("TEMU_SLOT_OPTIONS"), "Workspace retains the complete 
 expect(workspace.includes("DEFAULT_SUITE_TYPES"), "Workspace defines the approved six defaults");
 expect(workspace.includes("collectSuiteSlots"), "Workspace submits ordered slot instances");
 expect(workspace.includes("generate-suite"), "Workspace starts a confirmed suite in one action");
+expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
+expect(workspace.includes("successfulCount > 0"), "Prompt suite navigation requires at least one successful image");
+expect(workspace.includes("slot?.errorMessage"), "Failed Prompt cards expose the persisted image Provider error");
+const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function pollPromptItemJob"));
+expect(singleGenerationSection.includes("slot?.errorMessage"), "Single Prompt generation exposes the persisted image Provider error");
+const suitePollingSection = workspace.slice(workspace.indexOf("async function pollPromptItemJob"), workspace.indexOf("async function generatePromptSuite"));
+expect(
+  suitePollingSection.indexOf('button.dataset.generated = "true"') < suitePollingSection.indexOf("GenerationLifecycle.pollJob"),
+  "A suite-started slot switches to regeneration before polling can fail"
+);
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
@@ -29,6 +39,9 @@ expect(html.includes('id="temuStyleObservations"'), "Style observations are visi
 expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
 expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
 expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");
+expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
+expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
+expect(workspace.includes("/assets/from-reference-library"), "TEMU library images become task assets without re-uploading");
 expect(workspace.includes("/review"), "Workspace calls review endpoint");
 for (const functionName of [
   "collectPromptOptimizationInput", "createPromptOptimizationPlan",
@@ -56,9 +69,12 @@ expect(workspace.includes("validationIssues"), "Workspace exposes schema differe
 expect(workspace.includes("stageRunId"), "Failed API responses can focus the matching stage");
 expect(app.includes("error.details = payload?.error?.details"), "API client preserves safe trace details");
 expect(styles.includes(".temu-prompt-run-log"), "Prompt audit timeline has explicit styling");
+expect(!styles.includes("background: rgba(21, 29, 53, .72)"), "Analysis review does not retain a hard-coded dark surface");
+expect(!styles.includes("background: rgba(7, 12, 20, 0.5)"), "Prompt run log does not retain a hard-coded dark surface");
+expect(styles.includes(".temu-analysis-review") && styles.includes("background: var(--surface-raised)"), "Prompt review uses the shared light surface");
 expect(
   workspace.indexOf('button.dataset.generated = "true"') < workspace.indexOf("GenerationLifecycle.pollJob"),
   "A started job switches to explicit regeneration before polling can fail"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 48 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 53 }, null, 2));

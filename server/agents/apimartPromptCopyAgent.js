@@ -9,6 +9,7 @@ const { runPromptContract } = require("./promptContractRunner");
 const SYSTEM_POLICY = [
   "Return strict JSON only.",
   "Produce one short English visual headline candidate per supplied claim.",
+  "Slots are context only: never produce one suggestion per slot, and return exactly claims.length items in claim order.",
   "Do not add facts, numbers, durations, comparisons, certifications, medical language, or performance intensity absent from the exact source claim.",
   "Suggestions remain unapproved until the user explicitly approves them."
 ].join(" ");
@@ -42,7 +43,11 @@ function text(value, field) {
 function validateCopySuggestions(value, claims = []) {
   exactKeys(value, ["items"], "copySuggestions");
   if (!Array.isArray(value.items) || value.items.length !== claims.length) {
-    fail("Copy suggestions must contain exactly one item per claim", { expected: claims.length, received: value.items?.length });
+    fail("Copy suggestions must contain exactly one item per claim", {
+      expected: claims.length,
+      received: value.items?.length,
+      issues: [{ field: "copySuggestions.items", issueType: "cardinality" }]
+    });
   }
   const copyIds = new Set();
   const items = value.items.map((item, index) => {
@@ -151,7 +156,15 @@ async function suggestCopiesWithConfig(input, config) {
       repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
         const repaired = await requestCompletion([
           { role: "system", content: `${SYSTEM_POLICY} Repair JSON structure only; do not add or rewrite claims. ${instruction}` },
-          { role: "user", content: JSON.stringify({ rawResponse, issues }) }
+          {
+            role: "user",
+            content: JSON.stringify({
+              rawResponse,
+              issues,
+              expectedItemCount: claims.length,
+              expectedClaims: claims.map(({ claimId, value }) => ({ claimId, value }))
+            })
+          }
         ]);
         return repaired.rawContent;
       }

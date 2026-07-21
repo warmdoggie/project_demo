@@ -20,7 +20,7 @@ const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
-const { buildAssetManifest } = require("./promptExecutionPackage");
+const { buildAssetManifest, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
 const {
@@ -753,7 +753,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
     assets: item.assetManifest,
     versions: item.versions
   });
-  if (JSON.stringify(currentPackage.versions) !== JSON.stringify(item.versions) || currentPackage.inputFingerprint !== item.inputFingerprint) {
+  if (JSON.stringify(stableValue(currentPackage.versions)) !== JSON.stringify(stableValue(item.versions)) || currentPackage.inputFingerprint !== item.inputFingerprint) {
     throw createHttpError(409, "PROMPT_PLAN_STALE", "Product facts or prompt constraints changed after compilation");
   }
   const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;

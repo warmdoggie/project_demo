@@ -239,7 +239,9 @@
               <label class="temu-field temu-field-wide"><span>售后政策</span><textarea id="temuAfterSales" rows="2" placeholder="每行一项；必须与真实政策一致"></textarea></label>
               <label class="temu-field temu-field-wide"><span>模特要求</span><input id="temuModelProfile" placeholder="仅选择模特图时必填，例如：成年女性，暖调中等肤色"></label>
               <label class="temu-upload-field"><span>产品标准图 *</span><small>正面包装、Logo、色号与标签需清晰可读</small><input id="temuStandardFiles" type="file" accept="image/*" multiple></label>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="temuStandardFiles">从素材库选择产品图</button>
               <label class="temu-upload-field"><span>风格参考图</span><small>只影响构图、光影和氛围，不改变产品</small><input id="temuStyleReferenceFiles" type="file" accept="image/*" multiple></label>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="temuStyleReferenceFiles">从素材库选择风格图</button>
               <label class="temu-field temu-field-wide"><span>套图视觉风格</span><input id="temuVisualStyle" value="干净、高级、具有彩妆商业摄影质感" placeholder="例如：柔雾裸粉、轻奢棚拍"></label>
             </div>
             <div class="temu-section-heading"><span>02</span><div><h3>确认 6 张套图定位</h3><p>每个位置独立生成一张；可逐张替换定位，不会把整套缩略图塞进单张画面。</p></div></div>
@@ -321,6 +323,7 @@
                 <div class="upload-copy"><strong>上传产品图</strong><small id="productFileLabel">白底图、细节图、不同角度</small></div>
               </label>
               <button type="button" class="upload-library-save" data-save-upload="suiteProductFile" disabled>保存到素材库</button>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="suiteProductFile">从素材库选择产品图</button>
 
               <label class="mini-upload" id="referenceUploadZone">
                 <input type="file" id="suiteReferenceFile" accept="image/*" multiple>
@@ -526,6 +529,7 @@
                 <div class="upload-copy"><strong>上传白底产品图</strong><small id="singleProductFileLabel">建议使用已完成 AI 修图的产品图</small></div>
               </label>
               <button type="button" class="upload-library-save" data-save-upload="singleProductFile" disabled>保存到素材库</button>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="singleProductFile">从素材库选择产品图</button>
 
               <fieldset class="suite-field">
                 <legend>需要 AI 辅助的部分</legend>
@@ -695,13 +699,17 @@
                 <input type="file" id="precisionSourceFile" accept="image/*" data-precision-role="source_image">
                 <span>＋</span><div class="upload-copy"><strong>上传待精修原稿</strong><small id="precisionSourceLabel">已有版本或外部成稿，作为 V1</small></div>
               </label>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="precisionSourceFile">从素材库选择原稿</button>
               <label class="mini-upload precision-upload">
                 <input type="file" id="precisionReplacementFile" accept="image/*" multiple data-precision-role="replacement_reference">
                 <span>＋</span><div class="upload-copy"><strong>上传指定替换参照</strong><small id="precisionReplacementLabel">例如必须一模一样的苹果图</small></div>
               </label>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="precisionReplacementFile">从素材库选择替换参照</button>
               <details class="precision-more-assets"><summary>更多精确素材</summary>
                 <label class="mini-upload"><input type="file" id="precisionAngleFile" accept="image/*" multiple data-precision-role="product_angle"><span>＋</span><div class="upload-copy"><strong>产品角度图</strong><small>按要求拍摄的真实角度</small></div></label>
+                <button type="button" class="reference-library-button compact" data-reference-library-target="precisionAngleFile">从素材库选择角度图</button>
                 <label class="mini-upload"><input type="file" id="precisionLayoutFile" accept="image/*" multiple data-precision-role="layout_reference"><span>＋</span><div class="upload-copy"><strong>排版参考图</strong><small>版式、卡位和文案区域</small></div></label>
+                <button type="button" class="reference-library-button compact" data-reference-library-target="precisionLayoutFile">从素材库选择排版图</button>
               </details>
             </div>
           </aside>
@@ -995,6 +1003,7 @@
   </div>
 
   <script src="uploadFileCollection.js"></script>
+  <script src="assetLibrarySelection.js"></script>
   <script src="generationLifecycle.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>

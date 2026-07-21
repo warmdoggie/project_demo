@@ -9,7 +9,7 @@ function elapsedMs(startedAt, completedAt) {
 }
 
 function boundedAttempts(attempts) {
-  return (Array.isArray(attempts) ? attempts : []).slice(0, 2).map((attempt) => ({
+  return (Array.isArray(attempts) ? attempts : []).slice(0, 10).map((attempt) => ({
     attemptId: String(attempt.attemptId || "").slice(0, 200),
     recordedAt: attempt.recordedAt || null,
     attemptNumber: Number(attempt.attemptNumber) || 1,

@@ -1,4 +1,5 @@
 const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
+const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
 function expect(condition, message) {
@@ -18,6 +19,9 @@ async function expectReject(action, code, message) {
 function creativeItem(overrides = {}) {
   return {
     slotId: "hero",
+    slotType: "hero",
+    slotInstanceId: "suite_slot_01",
+    slotIndex: 1,
     objective: "突出产品和视觉焦点",
     creativeDirection: "clean premium beauty",
     strategyId: "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
@@ -64,6 +68,37 @@ function creativeItem(overrides = {}) {
   };
 }
 
+function creativeItemFromPlannerPayload(slot, payload) {
+  const skill = slot.skill;
+  const factRefs = skill.copyRules.requireFactRefs && payload.factRegistry[0]?.factId
+    ? [payload.factRegistry[0].factId]
+    : [];
+  return creativeItem({
+    slotId: slot.id,
+    slotType: slot.slotType || slot.id,
+    slotInstanceId: slot.slotInstanceId || slot.id,
+    slotIndex: Number(slot.slotIndex || 1),
+    strategyId: payload.strategies[slot.slotInstanceId || slot.id].strategyId,
+    composition: {
+      layoutType: skill.compositionRules.allowedLayoutTypes[0],
+      productAnchor: skill.compositionRules.allowedProductAnchors[0],
+      productScalePercent: skill.compositionRules.productScaleRange.min,
+      productRotationDegrees: 0,
+      productCount: skill.compositionRules.productCount.min,
+      negativeSpaceZone: skill.copyRules.safeZones[0],
+      depthLayers: ["foreground_product", "background_graphics"]
+    },
+    referenceControl: {
+      productIdentityAssetIds: payload.assetManifest.filter((asset) => asset.role === "product_identity").map((asset) => asset.assetId),
+      styleAssetIds: payload.assetManifest.filter((asset) => asset.role === "style_reference").map((asset) => asset.assetId)
+    },
+    copy: { approvedCopyId: null, zone: skill.copyRules.safeZones[0], alignment: "left", factRefs, claimRefs: [] },
+    props: skill.propRules.maxCount > 0
+      ? [{ type: skill.propRules.allowedTypes[0], name: "acrylic pedestal", position: "bottom_center" }]
+      : []
+  });
+}
+
 function input() {
   const facts = {
     productName: "Velvet Lip Gloss",
@@ -75,7 +110,7 @@ function input() {
   return {
     facts,
     factRegistry: buildFactRegistry(facts),
-    slots: [{ id: "hero", title: "首屏主视觉", description: "展示产品整体形象" }],
+    slots: [{ id: "hero", slotType: "hero", slotInstanceId: "suite_slot_01", slotIndex: 1, title: "首屏主视觉", description: "展示产品整体形象" }],
     platform: "TEMU",
     category: "cosmetics",
     generationProvider: "apimart-gemini",
@@ -137,6 +172,7 @@ async function main() {
   expect(captured.body.messages[0].content.includes('"slotId":"hero"') && !captured.body.messages[0].content.includes("requested slot id"), "Planner contract demonstrates the actual requested slot");
   expect(captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner contract demonstrates the resolved strategy");
   expect(captured.body.messages[0].content.includes('"productIdentityAssetIds":["asset_standard"]'), "Planner contract demonstrates actual asset ids");
+  expect(!captured.body.messages[1].content.includes('"outputContract"'), "Planner input does not duplicate the full output contract");
   expect(captured.body.messages[1].content.includes("productVisualIr"), "Planner input names Product Visual IR separately");
   expect(captured.body.messages[1].content.includes("styleIr"), "Planner input names Style IR separately");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
@@ -147,6 +183,97 @@ async function main() {
   expect(result.meta.providerLatencyMs >= 0, "Provider latency should be recorded");
   expect(result.meta.contractVersion === "creative_ir.v1" && result.meta.attempts.length === 1, "Planner result retains contract provenance");
   expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
+
+  const defaultBatchInput = input();
+  defaultBatchInput.slots = ["hero", "core_selling_point", "usage_scene"].map((id) => ({ id, title: id, description: id }));
+  let defaultBatchCalls = 0;
+  await planSlotsWithConfig(defaultBatchInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      defaultBatchCalls += 1;
+      const payload = JSON.parse(JSON.parse(options.body).messages[1].content);
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{
+          message: { content: JSON.stringify({ items: payload.selectedSlots.map((slot) => creativeItemFromPlannerPayload(slot, payload)) }) },
+          finish_reason: "stop"
+        }]
+      });
+    }
+  });
+  expect(defaultBatchCalls === 2, "The Qwen 3.7 planner defaults to at most two slots per request");
+
+  const batchedInput = input();
+  batchedInput.slots = ["hero", "core_selling_point", "usage_scene", "product_detail"].map((id) => ({ id, title: id, description: id }));
+  const batchBodies = [];
+  const batched = await planSlotsWithConfig(batchedInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus", maxSlotsPerRequest: 3,
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      batchBodies.push(body);
+      const payload = JSON.parse(body.messages[1].content);
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{
+          message: { content: JSON.stringify({ items: payload.selectedSlots.map((slot) => creativeItemFromPlannerPayload(slot, payload)) }) },
+          finish_reason: "stop"
+        }]
+      });
+    }
+  });
+  expect(batchBodies.length === 2, "Large planner requests split into multiple provider calls");
+  expect(batchBodies.every((body) => JSON.parse(body.messages[1].content).selectedSlots.length <= 3), "Each planner request respects the slot batch limit");
+  expect(batched.items.map((item) => item.slotId).join(",") === batchedInput.slots.map((slot) => slot.id).join(","), "Batched planner results preserve requested slot order");
+  expect(batched.meta.attempts.length === 2, "Batched planner retains one auditable attempt per provider call");
+
+  let activeBatchCalls = 0;
+  let maxActiveBatchCalls = 0;
+  await planSlotsWithConfig(batchedInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus", maxSlotsPerRequest: 3,
+    fetchImpl: async (url, options) => {
+      activeBatchCalls += 1;
+      maxActiveBatchCalls = Math.max(maxActiveBatchCalls, activeBatchCalls);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const payload = JSON.parse(JSON.parse(options.body).messages[1].content);
+      activeBatchCalls -= 1;
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{
+          message: { content: JSON.stringify({ items: payload.selectedSlots.map((slot) => creativeItemFromPlannerPayload(slot, payload)) }) },
+          finish_reason: "stop"
+        }]
+      });
+    }
+  });
+  let emptyChoiceCalls = 0;
+  const recoveredEmptyChoice = await planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus", transientResponseAttempts: 2,
+    retryDelayMs: 0,
+    fetchImpl: async () => {
+      emptyChoiceCalls += 1;
+      if (emptyChoiceCalls === 1) return response({ code: 200, data: {} });
+      return response({
+        code: 200,
+        data: {
+          model: "qwen3.7-plus",
+          choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }]
+        }
+      });
+    }
+  });
+  expect(emptyChoiceCalls === 2 && recoveredEmptyChoice.items.length === 1, "A transient HTTP 200 response without choices is retried once");
+
+  let exhaustedChoiceCalls = 0;
+  const exhaustedChoiceError = await expectReject(() => planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus", transientResponseAttempts: 2,
+    retryDelayMs: 0,
+    fetchImpl: async () => {
+      exhaustedChoiceCalls += 1;
+      return response({ code: 200, data: {} });
+    }
+  }), "invalid_response", "Repeated empty choices remain a classified provider failure");
+  expect(exhaustedChoiceCalls === 2 && exhaustedChoiceError.promptAttempts?.length === 2, "Every exhausted empty-choice attempt is retained for diagnostics");
+  expect(maxActiveBatchCalls === 1, "Planner batches run sequentially to avoid overloading the text provider");
 
   const repairBodies = [];
   const repairPayloads = [
@@ -214,7 +341,43 @@ async function main() {
   }), "authentication", "Authentication failure should remain classified");
   expect(authCalls === 1 && !authError.message.includes("secret"), "Provider authentication failure bypasses repair and hides API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 28 }, null, 2));
+  const repeatedTypeInput = input();
+  repeatedTypeInput.slots = [
+    { id: "core_selling_point", slotType: "core_selling_point", slotInstanceId: "suite_slot_02", slotIndex: 2, title: "卖点 A", description: "强调显色" },
+    { id: "core_selling_point", slotType: "core_selling_point", slotInstanceId: "suite_slot_03", slotIndex: 3, title: "卖点 B", description: "强调质地" }
+  ];
+  const repeatedTypeResult = await mockTemuPromptAgent.planSlots(repeatedTypeInput);
+  expect(repeatedTypeResult.items.length === 2, "Repeated slot types still return one Creative IR per instance");
+  expect(
+    repeatedTypeResult.items.map((item) => item.slotInstanceId).join(",") === "suite_slot_02,suite_slot_03",
+    "Creative IR retains ordered slot-instance identities"
+  );
+  expect(
+    repeatedTypeResult.items[0].creativeDirection !== repeatedTypeResult.items[1].creativeDirection,
+    "Repeated slot types receive distinct creative directions"
+  );
+
+  const repeatedProviderResult = await planSlotsWithConfig(repeatedTypeInput, {
+    baseUrl: "https://example.com/v1",
+    apiKey: "secret",
+    model: "qwen3.7-plus",
+    maxSlotsPerRequest: 2,
+    fetchImpl: async (url, options) => {
+      const requestBody = JSON.parse(options.body);
+      const plannerPayload = JSON.parse(requestBody.messages[1].content);
+      const items = plannerPayload.selectedSlots.map((slot) => creativeItemFromPlannerPayload(slot, plannerPayload));
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{ message: { content: JSON.stringify({ items }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  expect(
+    repeatedProviderResult.items.map((item) => item.slotInstanceId).join(",") === "suite_slot_02,suite_slot_03",
+    "APIMart planner contract retains ordered slot-instance identities"
+  );
+
+  console.log(JSON.stringify({ ok: true, cases: 41 }, null, 2));
 }
 
 main().catch((error) => {

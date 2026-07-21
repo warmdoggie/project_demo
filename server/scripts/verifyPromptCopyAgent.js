@@ -69,6 +69,30 @@ async function main() {
   expect(repairBodies.length === 2 && repaired.meta.attempts.length === 2, "Schema-invalid copy response repairs exactly once");
   expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Copy repair request contains schema differences");
 
+  const cardinalityRepairBodies = [];
+  const singleClaim = [claims[0]];
+  const duplicatedBySlot = {
+    items: slots.concat([{ id: "detail" }]).map((slot) => ({
+      claimId: claims[0].claimId,
+      copyId: `copy_${slot.id}`,
+      text: "GLASS LIKE SHINE"
+    }))
+  };
+  const cardinalityPayloads = [duplicatedBySlot, { items: [validItems[0]] }];
+  await suggestCopiesWithConfig({ claims: singleClaim, slots }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      cardinalityRepairBodies.push(JSON.parse(options.body));
+      return { ok: true, status: 200, json: async () => ({
+        model: "qwen-copy-resolved",
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify(cardinalityPayloads.shift()) } }]
+      }) };
+    }
+  });
+  const cardinalityRepairInput = JSON.parse(cardinalityRepairBodies[1].messages.at(-1).content);
+  expect(cardinalityRepairInput.expectedClaims.length === singleClaim.length, "Cardinality repair receives the expected claim count");
+  expect(cardinalityRepairInput.expectedClaims.every((claim, index) => claim.claimId === singleClaim[index].claimId), "Cardinality repair receives ordered claim identities");
+
   let forbiddenCalls = 0;
   const forbidden = await expectReject(() => suggestCopiesWithConfig({ claims, slots }, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
@@ -85,7 +109,7 @@ async function main() {
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
   ] }, claims)), "VALIDATION_ERROR", "Unfounded digits and comparison are rejected");
 
-  console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
 }
 
 main().catch((error) => {

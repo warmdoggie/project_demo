@@ -25,6 +25,7 @@ async function main() {
   const promptAgent = require("../agents/temuPromptAgent");
   const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
   const { validateCompiledSuite } = require("../services/promptQualityGate");
+  const { succeedPromptStage } = require("../services/promptExecutionRun");
   const {
     analyzePromptOptimization,
     confirmPlan,
@@ -37,6 +38,16 @@ async function main() {
   } = require("../services/promptOptimizationService");
 
   await ensureDatabase();
+  const batchedStage = succeedPromptStage({
+    id: "prompt_stage_batched", stage: "creative_planning", role: "creative_planner", status: "started",
+    startedAt: new Date().toISOString(), attempts: []
+  }, {
+    meta: {
+      provider: "apimart", requestedModel: "qwen3.7-plus", resolvedModel: "qwen3.7-plus", providerLatencyMs: 10,
+      attempts: [1, 2, 3].map((attemptNumber) => ({ attemptNumber, status: "succeeded", providerRequestId: `request-${attemptNumber}` }))
+    }
+  });
+  expect(batchedStage.attempts.length === 3, "A three-batch planner run retains all provider attempts");
   await updateDatabase((db) => ({
     ...db,
     tasks: [{ id: "task_temugloss", title: "Velvet Lip Gloss", workflowType: "suite", imageTypes: ["main"] }],
@@ -285,6 +296,16 @@ async function main() {
   const regenerated = await startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1");
   expect(regenerated.job.id !== generated.job.id, "Explicit regeneration creates a new attempt");
 
+  const reorderedVersions = Object.fromEntries(Object.entries(planned.items[1].versions).reverse());
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id
+      ? { ...item, versions: reorderedVersions }
+      : item)
+  }));
+  const reorderedVersionGeneration = await startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1");
+  expect(reorderedVersionGeneration.job.id, "Version key order does not invalidate an unchanged compiled item");
+
   await updateDatabase((db) => ({
     ...db,
     promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id
@@ -315,7 +336,7 @@ async function main() {
   expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");
   expect(!JSON.stringify(database.auditLogs).includes("Bearer hidden"), "Global prompt audit metadata contains no authorization values");
 
-  console.log(JSON.stringify({ ok: true, cases: 57, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 58, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {
