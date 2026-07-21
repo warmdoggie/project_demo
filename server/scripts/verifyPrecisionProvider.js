@@ -11,6 +11,26 @@ async function main() {
     getPrecisionCapabilities
   } = require("../providers/precisionProviderCapabilities");
   const generationProvider = require("../providers/generationProvider");
+  const { assertLivePrecisionReady } = require("./smokePrecisionProviderLive");
+
+  assert.throws(
+    () => assertLivePrecisionReady({
+      AI_PROVIDER: "apimart",
+      APIMART_EXACT_EDIT_ENABLED: "true",
+      APIMART_IMAGE_MODEL: "wan2.7-image"
+    }),
+    /PRECISION_LIVE_CONFIRMED=true/
+  );
+  assert.doesNotThrow(() => assertLivePrecisionReady({
+    AI_PROVIDER: "apimart",
+    APIMART_EXACT_EDIT_ENABLED: "true",
+    APIMART_IMAGE_MODEL: "wan2.7-image",
+    APIMART_API_KEY: "configured",
+    APIMART_BASE_URL: "https://example.test/v1",
+    PRECISION_SOURCE_IMAGE_PATH: "source.png",
+    PRECISION_REPLACEMENT_IMAGE_PATH: "replacement.png",
+    PRECISION_LIVE_CONFIRMED: "true"
+  }));
 
   assert.equal(getPrecisionCapabilities("mock").exactEdit, true);
   assert.equal(getPrecisionCapabilities("mock").multipleReferences, true);

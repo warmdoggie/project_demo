@@ -178,6 +178,7 @@ async function main() {
     expect(apimartRequest.body.image_urls[0].includes("source.png"), "Precision source image must be first");
     expect(apimartRequest.body.image_urls[1].includes("replacement.png"), "Replacement reference must be second");
     expect(apimartRequest.body.n === 1, "Precision edits must request exactly one output");
+    expect(apimartRequest.body.size === "2K" && apimartRequest.body.aspect_ratio === undefined, "Wan precision edits use the documented 2K size field instead of Gemini aspect_ratio");
     expect(apimartRequest.body.bbox_list.length === 2, "Each precision reference needs a bbox entry");
     expect(JSON.stringify(apimartRequest.body.bbox_list[0]) === JSON.stringify([[500, 200, 700, 600]]), "Normalized edit region becomes an absolute source bbox");
     expect(apimartRequest.body.bbox_list[1].length === 0, "Replacement reference has no edit bbox");

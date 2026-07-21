@@ -54,7 +54,10 @@ function buildApimartPrecisionFields(input, context = {}, env = process.env) {
     const y1 = Math.round(region.y * height);
     const x2 = Math.round((region.x + region.width) * width);
     const y2 = Math.round((region.y + region.height) * height);
-    return { bbox_list: [[[x1, y1, x2, y2]], ...imageUrls.slice(1).map(() => [])] };
+    return {
+      size: String(env.APIMART_PRECISION_SIZE || "2K").trim(),
+      bbox_list: [[[x1, y1, x2, y2]], ...imageUrls.slice(1).map(() => [])]
+    };
   }
 
   const error = new Error("APIMart precision region strategy is not implemented");

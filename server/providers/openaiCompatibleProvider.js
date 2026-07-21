@@ -770,10 +770,12 @@ async function buildImageRequestBody(input, model, count, config) {
     n: count
   };
 
-  if (config.imageSizeParameter === "aspect_ratio") {
-    body.aspect_ratio = normalizeAspectRatio(input.modelConfig?.size);
-  } else {
-    body.size = normalizeImageSize(input.modelConfig?.size);
+  if (!config.buildAdditionalBody) {
+    if (config.imageSizeParameter === "aspect_ratio") {
+      body.aspect_ratio = normalizeAspectRatio(input.modelConfig?.size);
+    } else {
+      body.size = normalizeImageSize(input.modelConfig?.size);
+    }
   }
 
   if (config.includeQuality !== false) {
