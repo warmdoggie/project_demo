@@ -49,6 +49,8 @@ APIMART_EXACT_EDIT_ENABLED=false
 PRECISION_FIDELITY_PROVIDER=mock
 ```
 
+当前严格区域契约仅放行 APIMart `wan2.7-image` / `wan2.7-image-pro`，并把归一化编辑区转换为 `bbox_list`。Gemini 的多参考图能力不等同于严格区域编辑，因此即使打开总开关也会被启动配置和请求前门禁拒绝。真实精准测试固定一次请求、一张输出；如需回滚，只需恢复 `APIMART_EXACT_EDIT_ENABLED=false`。`PRECISION_FIDELITY_PROVIDER=mock` 只验证流程证据，不能证明真实视觉保真。
+
 只有完成目标模型的低成本真实验证后，才能显式设置 `APIMART_EXACT_EDIT_ENABLED=true`。Mock 用于离线流程验证，不能证明真实模型能达到“一模一样替换”的视觉质量。
 
 ## 当前进度

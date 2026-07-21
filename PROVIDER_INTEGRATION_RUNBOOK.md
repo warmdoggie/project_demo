@@ -93,6 +93,10 @@ npm run smoke:provider-live
 - 选择最低可用成本和单张输出；
 - `APIMART_BASE_URL`、`APIMART_API_KEY`、`APIMART_IMAGE_MODEL` 已配置；
 - `APIMART_EXACT_EDIT_ENABLED=true` 只在本次隔离联调环境启用。
+- 当前代码仅允许 APIMart `wan2.7-image` / `wan2.7-image-pro` 通过严格区域门禁，使用 `bbox_list`；Gemini 多参考图能力不等于严格区域编辑能力。
+- 每次真实精准冒烟测试固定一次请求、一张输出。鉴权、余额、参数错误和未知终态均不得自动重新提交。
+- 回滚时设置 `APIMART_EXACT_EDIT_ENABLED=false`，无需关闭普通 APIMart 生图。
+- `PRECISION_FIDELITY_PROVIDER=mock` 只验证流程证据，不能证明真实视觉保真。
 
 建议验收用例：只替换模特手中的通用水果，锁定人物身份、脸部、手势、服装、背景、构图和文案。替换物必须匹配参照的形状、颜色、纹理和细节。
 
