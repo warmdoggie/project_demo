@@ -232,7 +232,7 @@ async function main() {
     );
     expect(httpFailure.message.includes("contract rejection"), "Provider errors should retain the upstream message");
     expect(httpFailure.provider === "apimart", "APIMart HTTP errors should retain the provider identity");
-    expect(httpFailure.model === "gemini-3-pro-image-preview", "APIMart HTTP errors should retain the actual model");
+    expect(httpFailure.model === "gemini-contract-image-model", "APIMart HTTP errors should retain the actual model");
     expect(httpFailure.statusCode === 429, "APIMart HTTP errors should retain the status code");
     expect(httpFailure.failureCategory === "rate_limit", "APIMart HTTP 429 should be categorized as rate_limit");
 
@@ -251,7 +251,7 @@ async function main() {
     expect(taskFailure.upstreamTaskId === "task_contract_failure", "APIMart task errors should retain task_id");
     expect(taskFailure.providerStatus === "failed", "APIMart task errors should retain the terminal status");
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
-    expect(taskFailure.model === "gemini-3-pro-image-preview", "APIMart task errors should retain the actual model");
+    expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
 
     let acceptedTask;
     let durableSubmitCalls = 0;
