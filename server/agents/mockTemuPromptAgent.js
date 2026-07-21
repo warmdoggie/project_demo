@@ -22,9 +22,7 @@ function creativeItem(slot, registry, context = {}) {
   const useApprovedSellingPoint = slotType === "core_selling_point" && approvedClaim && approvedCopyId;
   return {
     slotId: slotType,
-    slotType,
-    slotInstanceId,
-    slotIndex,
+    ...(slot.slotInstanceId ? { slotType, slotInstanceId, slotIndex } : {}),
     objective: slot.description || `Plan ${slotInstanceId}`,
     creativeDirection: `clean commercial ${slotType} variation ${slotIndex}`,
     strategyId: strategy.strategyId,
