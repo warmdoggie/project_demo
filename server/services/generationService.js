@@ -10,6 +10,16 @@ const { verifyPrecisionVersion } = require("./precisionFidelityService");
 const { SLOT_CATALOG } = require("./temuSlotCatalog");
 
 const IMAGE_TYPES = new Set(["main", "selling_point", "scene", "model", "detail", "sku", ...SLOT_CATALOG.map((slot) => slot.id)]);
+const PROVIDER_DIAGNOSTIC_KEYS = Object.freeze([
+  "provider", "model", "modelFamily", "upstreamTaskId", "providerLatencyMs", "storageType"
+]);
+
+function pickProviderDiagnostics(metadata = {}, storageType) {
+  const source = { ...metadata, storageType: metadata.storageType || storageType };
+  return Object.fromEntries(PROVIDER_DIAGNOSTIC_KEYS
+    .filter((key) => source[key] !== undefined && source[key] !== "")
+    .map((key) => [key, source[key]]));
+}
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -394,6 +404,9 @@ async function completeSlot(jobId, slotId, output) {
       promptOptimizationItemId: job.promptOptimizationItemId,
       precisionItemId: db.precisionOperations.find((operation) => operation.id === job.precisionOperationId)?.precisionItemId,
       precisionOperationId: job.precisionOperationId,
+      providerDiagnostics: job.precisionOperationId
+        ? pickProviderDiagnostics(output.metadata, output.storageType)
+        : undefined,
       verificationStatus: job.promptOptimizationItemId || job.precisionOperationId ? "pending" : undefined,
       createdAt: now
     };

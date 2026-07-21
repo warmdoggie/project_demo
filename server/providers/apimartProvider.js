@@ -1,5 +1,5 @@
 const { generateWithConfig } = require("./openaiCompatibleProvider");
-const { buildApimartPrecisionFields } = require("./apimartPrecisionContract");
+const { buildApimartPrecisionFields, getApimartPrecisionContract } = require("./apimartPrecisionContract");
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -13,8 +13,17 @@ async function generate(input) {
 
   // APIMart is the Provider/gateway. APIMART_IMAGE_MODEL may name a Gemini model served by that gateway.
   const precisionEdit = input.operationMode === "exact_edit";
-  const normalizedInput = precisionEdit ? { ...input, requestedCount: 1 } : input;
-  return generateWithConfig(normalizedInput, {
+  const startedAt = Date.now();
+  let upstreamTaskId = String(input.upstreamTaskId || "").trim();
+  const normalizedInput = precisionEdit ? {
+    ...input,
+    requestedCount: 1,
+    onTaskAccepted: async (task) => {
+      upstreamTaskId = String(task?.upstreamTaskId || upstreamTaskId);
+      await input.onTaskAccepted?.(task);
+    }
+  } : input;
+  const result = await generateWithConfig(normalizedInput, {
     apiKey: process.env.APIMART_API_KEY || process.env.OPENAI_API_KEY,
     apiKeyName: "APIMART_API_KEY",
     baseURL: process.env.APIMART_BASE_URL,
@@ -44,6 +53,20 @@ async function generate(input) {
       ? (generationInput, context) => buildApimartPrecisionFields(generationInput, context)
       : undefined
   });
+  if (!precisionEdit) return result;
+  const contract = getApimartPrecisionContract();
+  return {
+    outputs: result.outputs.map((output) => ({
+      ...output,
+      metadata: {
+        ...output.metadata,
+        modelFamily: contract.modelFamily,
+        upstreamTaskId: upstreamTaskId || undefined,
+        providerLatencyMs: Date.now() - startedAt,
+        storageType: output.storageType
+      }
+    }))
+  };
 }
 
 module.exports = {
