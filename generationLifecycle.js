@@ -58,6 +58,21 @@
     }, new Map());
   }
 
+  function versionForSlot(versions = [], slot = {}) {
+    const persistentIds = new Set([slot.slotInstanceId, slot.id].filter(Boolean));
+    return versions
+      .filter((version) => (
+        persistentIds.has(version.slotId)
+        || (slot.promptOptimizationItemId && version.promptOptimizationItemId === slot.promptOptimizationItemId)
+      ))
+      .reduce((latest, version) => {
+        if (!latest) return version;
+        const versionDelta = Number(version.versionNumber || 0) - Number(latest.versionNumber || 0);
+        if (versionDelta !== 0) return versionDelta > 0 ? version : latest;
+        return String(version.createdAt || "").localeCompare(String(latest.createdAt || "")) > 0 ? version : latest;
+      }, null);
+  }
+
   async function pollJob({ jobId, fetchJob, onUpdate, signal, intervalMs = 1000 }) {
     while (!signal?.aborted) {
       const detail = await fetchJob(jobId);
@@ -98,6 +113,7 @@
   return {
     jobProgressCopy,
     latestVersionsBySlot,
+    versionForSlot,
     pollJob,
     pollPromptSuiteTask,
     promptSuiteIsTerminal,

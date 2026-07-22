@@ -67,9 +67,30 @@ expect(openTaskSection.includes('window.TemuPromptOptimization?.setStage("result
 expect(!openTaskSection.includes('showView("suite")'), "No task opens the removed standalone suite view");
 const suiteRenderSection = app.slice(app.indexOf("function renderSuiteJob"), app.indexOf("function promptSuiteDetail"));
 expect(suiteRenderSection.includes("artboard.dataset.slotInstanceId"), "Rendered suite slots retain Prompt slot identity");
+expect(suiteRenderSection.includes("GenerationLifecycle.versionForSlot"), "Suite rendering resolves output versions by persistent slot identity");
+expect(!suiteRenderSection.includes("candidateIndex === slot.index"), "Suite rendering must not collapse independent jobs through their local candidate index");
 expect(app.includes("window.FrameSuiteWorkspace"), "Suite canvas should expose a narrow task-opening bridge");
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
 expect(typeof lifecycle.pollPromptSuiteTask === "function", "Prompt suites should expose task-level polling");
+expect(typeof lifecycle.versionForSlot === "function", "Suite rendering should expose one identity-based version resolver");
+const independentPromptSlots = Array.from({ length: 6 }, (_, index) => ({
+  id: `job_${index + 1}_slot_1`,
+  slotInstanceId: `suite_slot_0${index + 1}`,
+  promptOptimizationItemId: `prompt_item_${index + 1}`,
+  index: index + 1
+}));
+const independentPromptVersions = independentPromptSlots.map((slot, index) => ({
+  id: `version_${index + 1}`,
+  slotId: slot.slotInstanceId,
+  promptOptimizationItemId: slot.promptOptimizationItemId,
+  candidateIndex: 1,
+  versionNumber: 1
+}));
+expect(
+  independentPromptSlots.map((slot) => lifecycle.versionForSlot(independentPromptVersions, slot)?.id).join(",")
+    === "version_1,version_2,version_3,version_4,version_5,version_6",
+  "Six independent Prompt jobs must map to six distinct suite slots even though every candidateIndex is 1"
+);
 expect(lifecycle.promptSuiteIsTerminal({ promptSuite: { entries: [{ status: "succeeded" }, { status: "failed" }] } }), "Succeeded and failed Prompt slots should finish suite polling");
 expect(!lifecycle.promptSuiteIsTerminal({ promptSuite: { entries: [{ status: "succeeded" }, { status: "running" }] } }), "Running Prompt slots should keep suite polling active");
 expect(app.includes("GenerationLifecycle.pollPromptSuiteTask"), "Prompt suite canvas should poll the persisted task projection");
@@ -118,4 +139,4 @@ expect(/id="singleAssistantActions"(?![^>]*\bhidden\b)/.test(html), "Single save
 expect(/id="approveSingle"[^>]*\bdisabled\b/.test(html), "Single save action should be disabled until a candidate exists");
 expect(app.includes("function updateSingleSaveButton()"), "Single save state should be derived from the current version");
 
-console.log(JSON.stringify({ ok: true, cases: 52 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 56 }, null, 2));

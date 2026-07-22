@@ -947,7 +947,6 @@ function setSuiteArtboardCount(count) {
 function renderSuiteJob(detail) {
   const job = detail.job;
   setSuiteArtboardCount(Number(job.requestedCount || job.slots?.length || 0));
-  const versionsBySlot = GenerationLifecycle.latestVersionsBySlot(detail.versions || []);
   const assetsById = new Map((detail.assets || []).map((asset) => [asset.id, asset]));
   document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {
     const slot = job.slots[index];
@@ -966,7 +965,7 @@ function renderSuiteJob(detail) {
       selector.disabled = slot.status !== "succeeded";
       selector.title = slot.status === "succeeded" ? "选择此图" : "产品保真通过后才能选择";
     }
-    const version = versionsBySlot.get(slot.id) || (detail.versions || []).find((item) => item.candidateIndex === slot.index);
+    const version = GenerationLifecycle.versionForSlot(detail.versions || [], slot);
     const asset = version ? assetsById.get(version.assetId) : null;
     if (!asset || !version) return;
     const url = imageUrlFromAsset(asset);
