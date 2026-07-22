@@ -281,7 +281,15 @@ async function planSlotsWithConfig(input, config = {}) {
       ));
       validatePromptSuiteDiversity(repairedItems, input.slots);
       const finalResult = mergePlannerBatchResults([...results, repaired], startedAt, config.model);
-      return { ...finalResult, items: repairedItems };
+      return {
+        ...finalResult,
+        items: repairedItems,
+        meta: {
+          ...finalResult.meta,
+          diversityRepairApplied: true,
+          repairedSlotInstanceIds: [targetSlotInstanceId]
+        }
+      };
     }
   }
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
