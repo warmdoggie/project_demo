@@ -13,13 +13,31 @@ const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 expect(html.includes('id="promptOptimizationView"'), "Prompt optimization workspace exists");
 expect(html.includes('data-view="promptOptimization"'), "Sidebar exposes prompt optimization workspace");
 expect(html.includes('id="temuSuitePositions"'), "Prompt workspace exposes ordered suite positions");
+expect(html.includes('id="temuAddSuiteSlot"'), "Prompt workspace can add a suite slot");
 expect(workspace.includes("TEMU_SLOT_OPTIONS"), "Workspace retains the complete replaceable slot catalog");
 expect(workspace.includes("DEFAULT_SUITE_TYPES"), "Workspace defines the approved six defaults");
 expect(workspace.includes("collectSuiteSlots"), "Workspace submits ordered slot instances");
+expect(workspace.includes("data-suite-slot-direction"), "Each suite slot accepts a user direction");
+expect(workspace.includes("data-suite-slot-remove"), "Each suite slot can be removed");
+expect(workspace.includes("MAX_SUITE_SLOTS = 6"), "Suite slot count is capped at six");
+expect(workspace.includes("MIN_SUITE_SLOTS = 1"), "Suite retains at least one slot");
+expect(workspace.includes("userDirection:"), "Collected suite slots preserve user directions");
 expect(workspace.includes("generate-suite"), "Workspace starts a confirmed suite in one action");
 expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
-expect(workspace.includes("successfulCount > 0"), "Prompt suite navigation requires at least one successful image");
+const generateSuiteSection = workspace.slice(workspace.indexOf("async function generatePromptSuite"), workspace.indexOf("function renderVerificationReport"));
+expect(
+  generateSuiteSection.indexOf("window.FrameSuiteWorkspace.openTask") < generateSuiteSection.indexOf("Promise.allSettled"),
+  "Prompt suite should open the shared canvas immediately after jobs are created"
+);
+expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
 expect(workspace.includes("slot?.errorMessage"), "Failed Prompt cards expose the persisted image Provider error");
+expect(workspace.includes('class="temu-standard-evidence"'), "Product standards should be collapsed into fidelity evidence");
+expect(workspace.includes("verificationCheckLabels"), "Fidelity check names should be readable Chinese labels");
+const verificationRenderSection = workspace.slice(workspace.indexOf("function renderVerificationReport"), workspace.indexOf("renderSuitePositions();"));
+expect(
+  verificationRenderSection.includes('<div class="temu-verification-images">${generatedImage}</div>'),
+  "Generated output should be the only image in the default result view"
+);
 const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function pollPromptItemJob"));
 expect(singleGenerationSection.includes("slot?.errorMessage"), "Single Prompt generation exposes the persisted image Provider error");
 const suitePollingSection = workspace.slice(workspace.indexOf("async function pollPromptItemJob"), workspace.indexOf("async function generatePromptSuite"));
@@ -46,6 +64,7 @@ expect(html.includes('id="temuProductObservations"'), "Product observations are 
 expect(html.includes('id="temuStyleObservations"'), "Style observations are visible");
 expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
 expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
+expect(workspace.includes("技术详情"), "Machine creative fields are hidden in a technical details disclosure");
 expect(workspace.includes('button.textContent = "正在生成 Prompt…"'), "Approval button exposes its working state");
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");
@@ -87,4 +106,4 @@ expect(
   "A started job switches to explicit regeneration before polling can fail"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 63 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 69 }, null, 2));

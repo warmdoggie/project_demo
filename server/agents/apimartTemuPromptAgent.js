@@ -10,6 +10,7 @@ const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 const { hashRawResponse, responseKeys, sanitizeResponsePreview } = require("../services/promptModelDiagnostics");
 const { createId } = require("../utils/ids");
+const { validatePromptSuiteDiversity } = require("../services/promptSuiteDiversity");
 
 const proxyDispatchers = new Map();
 
@@ -89,6 +90,7 @@ function plannerInput(input, factRegistry) {
       slotIndex: Number(slot.slotIndex || 1),
       title: slot.title,
       description: slot.description,
+      userDirection: String(slot.userDirection || ""),
       skill: getSlotSkill(slot.slotType || slot.id)
     })),
     creativeFieldEnums: CREATIVE_IR_ENUMS,
@@ -221,7 +223,9 @@ async function planSlotsWithConfig(input, config = {}) {
         { ...config, disableSlotBatching: true }
       ));
     }
-    return mergePlannerBatchResults(results, startedAt, config.model);
+    const merged = mergePlannerBatchResults(results, startedAt, config.model);
+    validatePromptSuiteDiversity(merged.items, input.slots);
+    return merged;
   }
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   const factRegistry = input.factRegistry || buildFactRegistry(input.facts);
@@ -236,6 +240,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Return strict JSON only, with exactly one Creative IR item per selected slot and in the requested order.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
+    "Treat each non-empty userDirection as a binding visual requirement unless it conflicts with verified facts.",
     "Do not produce final image prompts and do not request or analyze images."
   ].join(" ");
 
@@ -329,15 +334,18 @@ async function planSlotsWithConfig(input, config = {}) {
     contracted = await runPromptContract({
       contractName,
       rawContent: first.rawContent,
-      validate: (value) => validateCreativeIr(normalizeCreativeIrFactReferences(
-        normalizeCreativeItems(value, input.slots),
-        factRegistry
-      ), input.slots, factRegistry, {
-        approvedCopy: input.approvedCopy || {},
-        claimRegistry: input.claimRegistry || [],
-        assetManifest: contract.assetManifest,
-        strategies: contract.strategies
-      }),
+      validate: (value) => {
+        const validated = validateCreativeIr(normalizeCreativeIrFactReferences(
+          normalizeCreativeItems(value, input.slots),
+          factRegistry
+        ), input.slots, factRegistry, {
+          approvedCopy: input.approvedCopy || {},
+          claimRegistry: input.claimRegistry || [],
+          assetManifest: contract.assetManifest,
+          strategies: contract.strategies
+        });
+        return validatePromptSuiteDiversity(validated, input.slots);
+      },
       repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
         const repaired = await requestCompletion([
           { role: "system", content: `${plannerPolicy} Repair JSON structure only; do not change creative facts. ${instruction}` },

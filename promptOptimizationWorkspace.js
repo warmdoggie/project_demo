@@ -14,6 +14,9 @@
   const DEFAULT_SUITE_TYPES = Object.freeze([
     "hero", "core_selling_point", "usage_scene", "product_detail", "comparison", "dimensions"
   ]);
+  const MIN_SUITE_SLOTS = 1;
+  const MAX_SUITE_SLOTS = 6;
+  let suiteSlotDrafts = DEFAULT_SUITE_TYPES.map((slotType) => ({ slotType, userDirection: "" }));
   const apiBaseUrl = window.FRAME_API_BASE_URL
     || localStorage.getItem("frame-api-base-url")
     || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
@@ -40,7 +43,8 @@
   }
 
   function renderSuitePositions() {
-    document.querySelector("#temuSuitePositions").innerHTML = DEFAULT_SUITE_TYPES.map((selectedType, index) => {
+    document.querySelector("#temuSuitePositions").innerHTML = suiteSlotDrafts.map((draft, index) => {
+      const selectedType = draft.slotType;
       const slotInstanceId = `suite_slot_${String(index + 1).padStart(2, "0")}`;
       const options = TEMU_SLOT_OPTIONS.map(([value, label]) => (
         `<option value="${value}"${value === selectedType ? " selected" : ""}>${label}</option>`
@@ -48,16 +52,36 @@
       return `<div class="temu-suite-position" data-suite-slot-instance="${slotInstanceId}" data-suite-slot-index="${index + 1}">
         <b>${String(index + 1).padStart(2, "0")}</b>
         <label><span>第 ${index + 1} 张定位</span><select data-suite-slot-type aria-label="第 ${index + 1} 张图片定位">${options}</select></label>
+        <label class="temu-suite-direction"><span>本张补充要求（可选）</span><input data-suite-slot-direction value="${escape(draft.userDirection)}" maxlength="1000" placeholder="例如：同一位模特、同一角度，左侧使用前，右侧使用后"></label>
+        <button type="button" class="temu-suite-remove" data-suite-slot-remove aria-label="删除第 ${index + 1} 个图位"${suiteSlotDrafts.length <= MIN_SUITE_SLOTS ? " disabled" : ""}>×</button>
       </div>`;
     }).join("");
+    document.querySelector("#temuSuiteSlotCount").textContent = `${suiteSlotDrafts.length} 个图位`;
+    document.querySelector("#temuAddSuiteSlot").disabled = suiteSlotDrafts.length >= MAX_SUITE_SLOTS;
   }
 
   function collectSuiteSlots() {
     return [...root.querySelectorAll("[data-suite-slot-instance]")].map((row) => ({
       slotInstanceId: row.dataset.suiteSlotInstance,
       slotIndex: Number(row.dataset.suiteSlotIndex),
-      slotType: row.querySelector("[data-suite-slot-type]").value
+      slotType: row.querySelector("[data-suite-slot-type]").value,
+      userDirection: row.querySelector("[data-suite-slot-direction]").value.trim()
     }));
+  }
+
+  function invalidateCurrentPlan() {
+    state.plan = null;
+    state.items = [];
+    document.querySelector("#temuPlanItems").innerHTML = "";
+    document.querySelector("#temuEmptyState").hidden = false;
+    document.querySelector("#temuAnalysisReview").hidden = true;
+    document.querySelector("#temuConfirmBar").hidden = true;
+    document.querySelector("#temuGenerateBar").hidden = true;
+    document.querySelector("#temuPlanState").textContent = "定位已修改，等待重新规划";
+  }
+
+  function syncSuiteSlotDraftsFromDom() {
+    suiteSlotDrafts = collectSuiteSlots().map(({ slotType, userDirection }) => ({ slotType, userDirection }));
   }
 
   function selectedSlotIds() {
@@ -409,6 +433,7 @@
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
       <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" readonly></label>
       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt>${escape(item.chinesePrompt)}</textarea></label>
+      <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
       <div class="temu-item-actions"><span data-temu-item-status>等待审核</span><button type="button" class="secondary-button" data-temu-save>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" ? "" : "disabled"}>生成此图</button></div>
       <div class="temu-generation-result" data-temu-result></div>
     </article>`;
@@ -546,6 +571,9 @@
         method: "POST",
         body: { modelConfig: { size: "1:1", quality: "draft" } }
       });
+      if (window.FrameSuiteWorkspace?.openTask) {
+        await window.FrameSuiteWorkspace.openTask(state.task.id);
+      }
       let completedCount = 0;
       const results = await Promise.allSettled(started.jobs.map(async (entry) => {
         await pollPromptItemJob(entry);
@@ -553,13 +581,9 @@
         progress.textContent = `已完成 ${completedCount}/${started.jobs.length} 个图位`;
       }));
       const failedCount = results.filter((result) => result.status === "rejected").length;
-      const successfulCount = results.filter((result) => result.status === "fulfilled").length;
       progress.textContent = failedCount
         ? `已完成 ${results.length - failedCount}/${results.length} 个图位 · ${failedCount} 个失败，可逐张重试`
         : `已完成 ${results.length}/${results.length} 个图位`;
-      if (successfulCount > 0 && window.FrameSuiteWorkspace?.openTask) {
-        await window.FrameSuiteWorkspace.openTask(state.task.id);
-      }
     } catch (error) {
       progress.textContent = error.message || "整套生成启动失败。";
     } finally {
@@ -569,7 +593,20 @@
 
   function renderVerificationReport(container, report, context = {}) {
     const labels = { passed: "保真通过", failed: "验证未通过", manual_review_required: "需人工确认" };
-    const checks = report.checks.map((check) => `<li data-state="${check.state}"><b>${escape(check.key)}</b><span>${escape(check.state)}</span><p>${escape(check.reason || `评分 ${Math.round(check.score * 100)}`)}</p></li>`).join("");
+    const verificationCheckLabels = {
+      package_text: "包装文字",
+      logo: "品牌标志",
+      sku: "产品规格",
+      product_count: "产品数量",
+      package_shape: "包装外形",
+      primary_color: "主体颜色",
+      material_transparency: "材质与透明度",
+      structure_proportion: "关键结构与比例",
+      english_ad_copy: "英文广告文案",
+      image_quality: "图像质量"
+    };
+    const checkStateLabels = { match: "一致", mismatch: "不一致", unknown: "无法确认" };
+    const checks = report.checks.map((check) => `<li data-state="${check.state}" data-check-key="${escape(check.key)}"><b>${escape(verificationCheckLabels[check.key] || check.key)}</b><span>${escape(checkStateLabels[check.state] || check.state)}</span><p>${escape(check.reason || `评分 ${Math.round(check.score * 100)}`)}</p><code>${escape(check.key)}</code></li>`).join("");
     const resolveAssetUrl = (asset) => {
       const url = asset?.thumbnailUrl || asset?.url || "";
       return /^(https?:|data:)/i.test(url) ? url : `${apiBaseUrl}${url}`;
@@ -582,9 +619,20 @@
       ? `<figure><img src="${escape(resolveAssetUrl(generatedAsset))}" alt="生成结果"><figcaption>生成结果</figcaption></figure>`
       : "";
     container.innerHTML = `<div class="temu-verification-report">
-      <div class="temu-verification-images">${standardImages}${generatedImage}</div>
+      <div class="temu-verification-images">${generatedImage}</div>
       <div class="temu-verification-status" data-status="${report.status}"><b>${labels[report.status]}</b><span>综合评分 ${Math.round(report.score * 100)}</span></div>
-      <ul>${checks}</ul>
+      <details class="temu-standard-evidence">
+        <summary>查看产品保真依据与核验详情</summary>
+        <div class="temu-verification-trace">
+          <span>核验服务：${escape(report.provider || "unknown")}</span>
+          <span>模型：${escape(report.model || "unknown")}</span>
+          <span>执行 ID：${escape(report.executionId || "未提供")}</span>
+          <span>耗时：${Number(report.elapsedMs) || 0} ms</span>
+          <span>核验时间：${escape(report.createdAt || "未知")}</span>
+        </div>
+        <div class="temu-standard-evidence-images">${standardImages || "<p>暂无产品标准原图</p>"}</div>
+        <ul>${checks}</ul>
+      </details>
       ${report.status === "manual_review_required" ? '<div class="temu-manual-review"><input placeholder="填写人工核对依据"><button type="button" class="secondary-button">人工确认通过</button></div>' : ""}
     </div>`;
     const manualButton = container.querySelector(".temu-manual-review button");
@@ -597,16 +645,26 @@
   }
 
   renderSuitePositions();
-  root.querySelectorAll("[data-suite-slot-type]").forEach((select) => {
-    select.addEventListener("change", () => {
-      state.plan = null;
-      state.items = [];
-      document.querySelector("#temuPlanItems").innerHTML = "";
-      document.querySelector("#temuEmptyState").hidden = false;
-      document.querySelector("#temuConfirmBar").hidden = true;
-      document.querySelector("#temuGenerateBar").hidden = true;
-      document.querySelector("#temuPlanState").textContent = "定位已修改，等待重新规划";
-    });
+  document.querySelector("#temuSuitePositions").addEventListener("input", (event) => {
+    if (!event.target.matches("[data-suite-slot-type], [data-suite-slot-direction]")) return;
+    syncSuiteSlotDraftsFromDom();
+    invalidateCurrentPlan();
+  });
+  document.querySelector("#temuSuitePositions").addEventListener("click", (event) => {
+    const removeButton = event.target.closest("[data-suite-slot-remove]");
+    if (!removeButton || suiteSlotDrafts.length <= MIN_SUITE_SLOTS) return;
+    syncSuiteSlotDraftsFromDom();
+    const row = removeButton.closest("[data-suite-slot-index]");
+    suiteSlotDrafts.splice(Number(row.dataset.suiteSlotIndex) - 1, 1);
+    renderSuitePositions();
+    invalidateCurrentPlan();
+  });
+  document.querySelector("#temuAddSuiteSlot").addEventListener("click", () => {
+    if (suiteSlotDrafts.length >= MAX_SUITE_SLOTS) return;
+    syncSuiteSlotDraftsFromDom();
+    suiteSlotDrafts.push({ slotType: DEFAULT_SUITE_TYPES[suiteSlotDrafts.length] || "hero", userDirection: "" });
+    renderSuitePositions();
+    invalidateCurrentPlan();
   });
   document.querySelector("#temuCreatePlan").addEventListener("click", createPromptOptimizationPlan);
   document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);

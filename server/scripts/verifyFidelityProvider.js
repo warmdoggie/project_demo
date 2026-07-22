@@ -30,8 +30,13 @@ async function main() {
   expect(userContent.some((part) => part.type === "text" && part.text.includes("FRAME")), "Locked facts are included");
   expect(result.checks[0].key === "logo", "Fidelity checks are parsed");
   const { normalizeChecks } = require("../services/productFidelityService");
+  const { resolveStatus } = require("../services/productFidelityService");
   const normalized = normalizeChecks([{ key: "logo", required: false, state: "mismatch", score: 0.1 }]);
   expect(normalized.find((check) => check.key === "logo").required === true, "Server keeps every fidelity check mandatory");
+  const matching = normalizeChecks(normalized.map((check) => ({ ...check, state: "match", score: 0.99 })));
+  expect(resolveStatus(matching) === "passed", "All required visual matches pass fidelity");
+  expect(resolveStatus(matching.map((check, index) => index === 0 ? { ...check, state: "mismatch" } : check)) === "failed", "Any required mismatch fails fidelity");
+  expect(resolveStatus(matching.map((check, index) => index === 0 ? { ...check, state: "unknown" } : check)) === "manual_review_required", "Unclear required evidence needs manual review");
 
   let structuredError;
   try {

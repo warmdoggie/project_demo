@@ -1,6 +1,6 @@
 const { createId } = require("../utils/ids");
 
-const TERMINAL_STATUSES = new Set(["succeeded", "failed"]);
+const TERMINAL_STATUSES = new Set(["succeeded", "manual_review_required", "failed"]);
 const STATUS_TRANSITIONS = {
   queued: new Set(["running", "submitting", "failed"]),
   running: new Set(["saving", "failed"]),
@@ -8,7 +8,8 @@ const STATUS_TRANSITIONS = {
   polling: new Set(["waiting_recovery", "saving", "queued", "failed"]),
   waiting_recovery: new Set(["polling", "failed"]),
   saving: new Set(["verifying", "succeeded", "failed"]),
-  verifying: new Set(["succeeded", "failed"]),
+  verifying: new Set(["succeeded", "manual_review_required", "failed"]),
+  manual_review_required: new Set(["succeeded", "queued"]),
   succeeded: new Set(),
   failed: new Set(["queued", "polling"])
 };
@@ -46,6 +47,7 @@ function summarizeSlots(slots) {
   const requestedCount = slots.length;
   const succeededCount = slots.filter((slot) => slot.status === "succeeded").length;
   const failedCount = slots.filter((slot) => slot.status === "failed").length;
+  const manualReviewCount = slots.filter((slot) => slot.status === "manual_review_required").length;
   const completedCount = succeededCount;
   const terminalCount = slots.filter((slot) => TERMINAL_STATUSES.has(slot.status)).length;
   const progress = requestedCount
@@ -55,8 +57,8 @@ function summarizeSlots(slots) {
   let status = slots.some((slot) => slot.status !== "queued") ? "running" : "queued";
   if (requestedCount > 0 && terminalCount === requestedCount) {
     status = failedCount === 0
-      ? "succeeded"
-      : succeededCount === 0
+      ? manualReviewCount > 0 ? "manual_review_required" : "succeeded"
+      : succeededCount === 0 && manualReviewCount === 0
         ? "failed"
         : "partial_failed";
   }
@@ -66,6 +68,7 @@ function summarizeSlots(slots) {
     completedCount,
     succeededCount,
     failedCount,
+    manualReviewCount,
     terminalCount,
     progress,
     status

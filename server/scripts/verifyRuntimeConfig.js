@@ -46,6 +46,8 @@ function verify() {
     APIMART_API_KEY: "test-key",
     APIMART_BASE_URL: "https://example.com/v1",
     APIMART_IMAGE_MODEL: "test-model",
+    FIDELITY_PROVIDER: "apimart",
+    FIDELITY_MODEL: "vision-model",
     SESSION_SECRET: "a-long-random-production-secret",
     ALLOWED_ORIGINS: "https://frame.example.com",
     AUTH_REQUIRED: "true"
@@ -58,8 +60,21 @@ function verify() {
     AI_PROVIDER: "apimart",
     APIMART_API_KEY: "test-key",
     APIMART_BASE_URL: "https://example.com/v1",
-    APIMART_IMAGE_MODEL: "test-model"
+    APIMART_IMAGE_MODEL: "test-model",
+    FIDELITY_PROVIDER: "apimart",
+    FIDELITY_MODEL: "vision-model"
   };
+  const paidWithoutFidelity = validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "test-key", APIMART_BASE_URL: "https://example.com/v1", APIMART_IMAGE_MODEL: "test-model"
+  });
+  expect(paidWithoutFidelity.errors.some((item) => item.includes("FIDELITY_PROVIDER")), "Paid APIMart generation must reject missing fidelity configuration");
+  const paidWithMockFidelity = validateRuntimeConfig({
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "test-key", APIMART_BASE_URL: "https://example.com/v1", APIMART_IMAGE_MODEL: "test-model",
+    FIDELITY_PROVIDER: "mock"
+  });
+  expect(paidWithMockFidelity.errors.some((item) => item.includes("FIDELITY_PROVIDER")), "Paid APIMart generation must reject Mock fidelity");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_SUBMIT_MAX_ATTEMPTS: "0" }).errors.some((item) => item.includes("APIMART_SUBMIT_MAX_ATTEMPTS")), "Submit attempts must be positive");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_POLL_ERROR_RETRIES: "abc" }).errors.some((item) => item.includes("APIMART_POLL_ERROR_RETRIES")), "Poll retry count must be numeric");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_TASK_RECOVERY_WINDOW_MS: "30000" }).errors.some((item) => item.includes("APIMART_TASK_RECOVERY_WINDOW_MS")), "Recovery window must be at least one minute");
@@ -135,7 +150,9 @@ function verify() {
     AI_PROVIDER: "apimart",
     APIMART_API_KEY: "secret",
     APIMART_BASE_URL: "https://api.example.test/v1",
-    APIMART_IMAGE_MODEL: "gemini-3-pro-image-preview"
+    APIMART_IMAGE_MODEL: "gemini-3-pro-image-preview",
+    FIDELITY_PROVIDER: "apimart",
+    FIDELITY_MODEL: "vision-model"
   });
   expect(!apimartPreviewModel.errors.some((item) => item.includes("APIMART_IMAGE_MODEL uses a retired preview image model")), "APIMart gateway model names are not rejected by direct Gemini retirement rules");
   expect(resolveGeminiImageModel({ modelConfig: { quality: "preview" } }, { PREVIEW_IMAGE_MODEL: "gemini-preview-ga" }) === "gemini-preview-ga", "Preview generation uses its role model");

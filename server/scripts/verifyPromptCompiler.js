@@ -63,7 +63,8 @@ function fixture() {
     skill: getSlotSkill("hero"),
     constraints: {
       platform: "TEMU", category: "cosmetics", generationProvider: "apimart-gemini", visualStyle: "clean premium beauty",
-      approvedCopy: {}, claimRegistry: [], productVisualIr: productVisualFixture, styleIr: styleFixture
+      approvedCopy: {}, claimRegistry: [], productVisualIr: productVisualFixture, styleIr: styleFixture,
+      userDirection: "封面要有高级感，但不要与使用场景图重复"
     },
     creativeIr: creativeIr(),
     assets: [
@@ -93,7 +94,7 @@ async function main() {
 
   expect(first.renderedPromptText === reordered.renderedPromptText, "Input object order must not change compilation");
   expect(first.renderedPromptText.indexOf("【任务与平台】") < first.renderedPromptText.indexOf("【产品事实】"), "Section order must be fixed");
-  expect(first.renderedPromptText.indexOf("【产品事实】") < first.renderedPromptText.indexOf("【构图与镜头】"), "Facts must precede creative direction");
+  expect(first.renderedPromptText.indexOf("【产品事实】") < first.renderedPromptText.indexOf("【构图、位置关系与视觉动线】"), "Facts must precede creative direction");
   expect(count(first.renderedPromptText, "FRAME") === 1, "Locked facts must appear exactly once");
   expect(count(first.renderedPromptText, "VELVET GLOSS") === 1, "Package text must appear exactly once");
   expect(!first.renderedPromptText.includes("asset_standard_001"), "Asset IDs must never enter prompt text");
@@ -119,7 +120,14 @@ async function main() {
   expect(first.creativePlan.slotId === "hero", "Planner Creative IR must be retained in the package");
   expect(first.renderedPromptText.includes("商品主体占画面约 62%"), "Allowed composition fields must compile deterministically");
   expect(!first.renderedPromptText.includes("Natural-looking shine"), "Unapproved claims must not be injected as advertising copy");
-  expect(!first.renderedPromptText.includes("突出商品主体"), "Planner free-text objective must not enter the final image prompt");
+  for (const title of ["定位与销售目的", "产品保真要求", "主体、人物、动作与场景", "构图、位置关系与视觉动线", "镜头、景别、角度与景深", "光线、背景、配色与材质", "英文广告文案与排版", "本图专属禁止事项", "全套统一视觉规则"]) {
+    expect(first.renderedPromptText.includes(`【${title}】`), `Art-facing prompt must include ${title}`);
+  }
+  expect(first.renderedPromptText.includes("突出商品主体"), "Planner objective must enter the art-facing brief");
+  expect(first.renderedPromptText.includes("clean premium beauty"), "Planner creative direction must enter the art-facing brief");
+  expect(first.renderedPromptText.includes("封面要有高级感"), "User direction must enter the final image prompt");
+  expect(!first.renderedPromptText.includes("single_focus"), "Raw layout keys must not enter the art-facing prompt");
+  expect(!first.renderedPromptText.includes("front_three_quarter"), "Raw camera keys must not enter the art-facing prompt");
 
   const dimensionFacts = { ...base.facts, dimensions: "120 × 20 × 20 mm" };
   const deterministic = compilePromptItem({
@@ -153,8 +161,8 @@ async function main() {
   });
   expect(approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy reaches the rendered prompt");
   expect(approved.renderedPromptText.includes("warm peach"), "Style palette reaches the rendered prompt");
-  expect(approved.renderedPromptText.includes("product identity reference"), "Product identity reference is explicit");
-  expect(approved.renderedPromptText.includes("style reference"), "Style reference is explicit and separate");
+  expect(approved.renderedPromptText.includes("产品身份参考图"), "Product identity reference is explicit");
+  expect(approved.renderedPromptText.includes("风格参考"), "Style reference is explicit and separate");
   expect(approved.renderedPromptText.includes("high shine finish"), "Referenced verified claim reaches the approved selling-point section");
   expect(!approved.renderedPromptText.includes("clinically proven"), "Unapproved claims never reach the rendered prompt");
   const changedStyle = compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });

@@ -26,7 +26,10 @@ function buildPromptSuiteTaskView({ jobs = [], items = [], versions = [] } = {})
       errorMessage: slot?.lastErrorMessage || slot?.errorMessage || null,
       failureCategory: slot?.failureCategory || null,
       versionId: version?.id || null,
-      assetId: version?.assetId || null
+      assetId: version?.assetId || null,
+      verificationStatus: version?.verificationStatus || null,
+      verificationScore: version?.verificationScore ?? null,
+      verificationReportId: version?.verificationReportId || null
     };
   });
 

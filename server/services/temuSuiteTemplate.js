@@ -14,7 +14,8 @@ function createSlotInstance(slotType, index) {
   return Object.freeze({
     slotInstanceId: `suite_slot_${String(index + 1).padStart(2, "0")}`,
     slotIndex: index + 1,
-    slotType
+    slotType,
+    userDirection: ""
   });
 }
 
@@ -32,6 +33,11 @@ function validateInstances(slots, facts) {
     throw createHttpError(400, "VALIDATION_ERROR", "Suite slot instance ids and indexes must be unique");
   }
   for (const slot of slots) validateSelectedSlots([slot.slotType], facts);
+  for (const slot of slots) {
+    if (slot.userDirection.length > 1000) {
+      throw createHttpError(400, "VALIDATION_ERROR", "Suite slot user direction must be at most 1000 characters", { slotInstanceId: slot.slotInstanceId });
+    }
+  }
   return [...slots].sort((left, right) => left.slotIndex - right.slotIndex);
 }
 
@@ -40,7 +46,8 @@ function normalizeTemuSuiteSlots(input = {}, facts = {}) {
     ? input.suiteSlots.map((slot, index) => ({
         slotInstanceId: String(slot?.slotInstanceId || `suite_slot_${String(index + 1).padStart(2, "0")}`),
         slotIndex: Number(slot?.slotIndex || index + 1),
-        slotType: String(slot?.slotType || "").trim()
+        slotType: String(slot?.slotType || "").trim(),
+        userDirection: String(slot?.userDirection || "").trim()
       }))
     : (input.selectedSlotIds || []).map(createSlotInstance);
   return validateInstances(source, facts);

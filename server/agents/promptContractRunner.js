@@ -70,7 +70,7 @@ async function runPromptContract({ contractName, rawContent, validate, repair })
       const issueTypes = attempts.at(-1).validationIssues.map((issue) => issue.issueType);
       const schemaKeyMismatch = issueTypes.length > 0 && issueTypes.every((type) => ["missing", "unknown"].includes(type));
       const cardinalityMismatch = issueTypes.length > 0 && issueTypes.every((type) => type === "cardinality");
-      const repairable = error?.code === "INVALID_JSON" || (error?.code === "VALIDATION_ERROR" && (schemaKeyMismatch || cardinalityMismatch));
+      const repairable = error?.code === "INVALID_JSON" || (error?.code === "VALIDATION_ERROR" && (schemaKeyMismatch || cardinalityMismatch || error?.details?.repairable === true));
       if (!repairable || attemptNumber === maxAttempts || typeof repair !== "function") {
         throw attachAttempts(error, attempts, content);
       }

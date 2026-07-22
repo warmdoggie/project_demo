@@ -327,7 +327,7 @@ async function main() {
     let verifiedPromptVersion;
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const detail = await request(baseUrl, `/api/generation-jobs/${promptJob.payload.data.job.id}`, { headers: { Cookie: cookie } });
-      if (detail.payload?.data?.job?.status === "succeeded") {
+      if (detail.payload?.data?.job?.status === "manual_review_required") {
         verifiedPromptVersion = detail.payload.data.versions[0];
         break;
       }
@@ -335,7 +335,7 @@ async function main() {
     }
     expect(verifiedPromptVersion?.verificationStatus === "manual_review_required", "Mock images should require manual fidelity review");
     const verificationReport = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report`, { headers: { Cookie: cookie } });
-    expect(verificationReport.response.ok && verificationReport.payload.data.report.checks.length === 8, "Version should expose its fidelity report");
+    expect(verificationReport.response.ok && verificationReport.payload.data.report.checks.length === 10, "Version should expose its complete fidelity report");
     expect(
       verificationReport.payload.data.report.standardAssets.length === 1
         && verificationReport.payload.data.report.generatedAsset.id,

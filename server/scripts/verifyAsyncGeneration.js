@@ -424,9 +424,10 @@ async function main() {
   await generationRunner.recoverInterruptedJobs();
   const resumedVerification = await waitFor(async () => {
     const detail = await generationService.getGenerationJob(verifyingJob.job.id);
-    return detail.job.status === "succeeded" ? detail : null;
+    return detail.job.status === "manual_review_required" ? detail : null;
   });
   expect(resumedVerification.versions[0].verificationStatus === "manual_review_required", "Restart recovery should finish pending fidelity verification");
+  expect(resumedVerification.job.slots[0].status === "manual_review_required", "Unclear fidelity evidence must not count as a successful slot");
   expect(resumedVerification.job.progress === 100, "Recovered verification should finish the generation job");
 
   console.log(JSON.stringify({ ok: true, cases: 44 }, null, 2));

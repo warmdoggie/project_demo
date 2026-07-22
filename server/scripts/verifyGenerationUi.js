@@ -26,6 +26,10 @@ expect(
   lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 2, failedCount: 4, terminalCount: 6, progress: 100 }).includes("仍缺少 4 张"),
   "Terminal partial failure should state the missing count"
 );
+expect(
+  lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 4, manualReviewCount: 2, terminalCount: 6, progress: 100 }).includes("2 张待人工确认"),
+  "Terminal fidelity review should not be presented as ordinary completion"
+);
 expect(lifecycle.revisionSelectionCopy(3).includes("分别生成独立新版本"), "Batch copy should explain independent versions");
 expect(!lifecycle.revisionSelectionCopy(1).includes("父版本"), "Public copy must not use forbidden terminology");
 
@@ -51,6 +55,13 @@ expect(app.includes("function promptSuiteDetail"), "Suite canvas should adapt in
 expect(app.includes("detail.promptSuite"), "Suite canvas should consume the persisted Prompt-suite projection");
 expect(app.includes("window.FrameSuiteWorkspace"), "Suite canvas should expose a narrow task-opening bridge");
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
+expect(typeof lifecycle.pollPromptSuiteTask === "function", "Prompt suites should expose task-level polling");
+expect(lifecycle.promptSuiteIsTerminal({ promptSuite: { entries: [{ status: "succeeded" }, { status: "failed" }] } }), "Succeeded and failed Prompt slots should finish suite polling");
+expect(!lifecycle.promptSuiteIsTerminal({ promptSuite: { entries: [{ status: "succeeded" }, { status: "running" }] } }), "Running Prompt slots should keep suite polling active");
+expect(app.includes("GenerationLifecycle.pollPromptSuiteTask"), "Prompt suite canvas should poll the persisted task projection");
+expect(app.includes("verificationStatus: entry.verificationStatus"), "Prompt suite canvas should retain projected fidelity state");
+expect(app.includes("fidelity-retry-action"), "Failed fidelity slots should expose a targeted regeneration action");
+expect(app.includes("slot.status === \"succeeded\""), "Only fidelity-passed slots should become selectable candidates");
 expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");
 expect(app.includes("/assets/from-reference-library"), "Generation should reuse library files without uploading them again");
 expect(app.includes("suiteOpenToken"), "Suite polling should ignore stale task updates");
