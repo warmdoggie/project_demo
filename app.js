@@ -504,6 +504,20 @@ function librarySelectionForInput(inputId) {
   return assetLibrarySelection.get(inputId);
 }
 
+function renderTemuLibrarySelectionSummary(inputId, summaryId, defaultHint) {
+  const assets = librarySelectionForInput(inputId);
+  const summary = document.querySelector(`#${summaryId}`);
+  const field = document.querySelector(`#${inputId}`)?.closest(".temu-upload-field");
+  const hint = field?.querySelector("small");
+  const button = document.querySelector(`[data-reference-library-target="${inputId}"]`);
+  if (!summary || !hint || !button) return;
+  button.dataset.defaultLabel ||= button.textContent;
+  hint.textContent = assets.length ? `已从素材库选择 ${assets.length} 张` : defaultHint;
+  button.textContent = assets.length ? `已从素材库选择 ${assets.length} 张` : button.dataset.defaultLabel;
+  summary.hidden = !assets.length;
+  summary.innerHTML = assets.map((asset) => `<span class="temu-library-selection-item"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></span>`).join("");
+}
+
 function renderLibrarySelectionSummary(inputId) {
   const count = librarySelectionForInput(inputId).length;
   if (inputId === "referenceFile") {
@@ -515,6 +529,12 @@ function renderLibrarySelectionSummary(inputId) {
   }
   if (inputId === "singleReferenceFile") {
     document.querySelector("#singleReferencePreview small").textContent = count ? `${count} 个素材库参考图已选` : "支持排版图、风格图和品牌参考";
+  }
+  if (inputId === "temuStandardFiles") {
+    renderTemuLibrarySelectionSummary(inputId, "temuStandardLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");
+  }
+  if (inputId === "temuStyleReferenceFiles") {
+    renderTemuLibrarySelectionSummary(inputId, "temuStyleLibrarySummary", "只影响构图、光影和氛围，不改变产品");
   }
 }
 

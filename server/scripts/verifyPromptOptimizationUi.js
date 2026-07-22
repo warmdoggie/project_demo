@@ -30,6 +30,13 @@ expect(
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
+expect(html.includes('id="temuStandardLibrarySummary"'), "Prompt product library selection has a visible summary");
+expect(html.includes('id="temuStyleLibrarySummary"'), "Prompt style library selection has a visible summary");
+expect(app.includes('inputId === "temuStandardFiles"'), "Shared summary renderer handles Prompt product assets");
+expect(app.includes('inputId === "temuStyleReferenceFiles"'), "Shared summary renderer handles Prompt style assets");
+expect(app.includes('class="temu-library-selection-item"'), "Prompt library summary renders selected asset rows");
+expect(app.includes("escapeHtml(asset.thumbnailUrl || asset.url)"), "Prompt library summary escapes selected asset URLs");
+expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escapes selected asset names");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
 expect(html.includes('id="temuPromptRunLog"'), "Workspace contains prompt run log");
@@ -80,4 +87,4 @@ expect(
   "A started job switches to explicit regeneration before polling can fail"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 56 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 63 }, null, 2));

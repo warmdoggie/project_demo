@@ -7189,6 +7189,41 @@ html[data-theme="day"] .user-card {
   font-size: 12px;
 }
 
+.temu-library-selection-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.temu-library-selection-summary[hidden] { display: none; }
+
+.temu-library-selection-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+
+.temu-library-selection-item img {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  object-fit: cover;
+}
+
+.temu-library-selection-item span {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .temu-slot-group {
   margin: 0 0 20px;
   padding: 0;
