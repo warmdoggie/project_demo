@@ -616,7 +616,9 @@ async function generatePlanItems(planId, actorId = "local-user") {
       stageRunId: failedExecutionStage?.id,
       stage: failedExecutionStage?.stage,
       failureCategory: failedExecutionStage?.failureCategory,
-      validationIssues: failedExecutionStage?.validationIssues || []
+      validationIssues: failedExecutionStage?.validationIssues || [],
+      conflictingSlotIds: error?.details?.conflictingSlotIds || [],
+      matchingDimensionKeys: error?.details?.matchingDimensionKeys || []
     });
   }
 }

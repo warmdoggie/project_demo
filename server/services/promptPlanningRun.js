@@ -17,7 +17,11 @@ function sanitizeAgentMeta(meta = {}) {
     resolvedModel: String(meta.resolvedModel || meta.requestedModel || "unknown"),
     providerLatencyMs: Number.isFinite(meta.providerLatencyMs) ? meta.providerLatencyMs : null,
     usage: safeUsage(meta.usage),
-    finishReason: meta.finishReason || null
+    finishReason: meta.finishReason || null,
+    diversityRepairApplied: Boolean(meta.diversityRepairApplied),
+    repairedSlotInstanceIds: Array.isArray(meta.repairedSlotInstanceIds)
+      ? meta.repairedSlotInstanceIds.map(String).slice(0, 6)
+      : []
   };
 }
 

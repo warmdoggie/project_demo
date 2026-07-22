@@ -23,6 +23,11 @@ expect(workspace.includes("MAX_SUITE_SLOTS = 6"), "Suite slot count is capped at
 expect(workspace.includes("MIN_SUITE_SLOTS = 1"), "Suite retains at least one slot");
 expect(workspace.includes("userDirection:"), "Collected suite slots preserve user directions");
 expect(workspace.includes("generate-suite"), "Workspace starts a confirmed suite in one action");
+expect(workspace.includes("正在规划套图差异"), "Prompt planning explains that suite differentiation is being checked");
+expect(workspace.includes("formatSuiteDiversityError"), "Remaining suite conflicts should be translated into actionable slot labels");
+expect(workspace.includes("系统已自动调整一次但仍未通过"), "Terminal diversity copy should explain the automatic repair attempt");
+const analysisApprovalSection = workspace.slice(workspace.indexOf("async function approvePromptAnalysis"), workspace.indexOf("async function createPromptOptimizationPlan"));
+expect(analysisApprovalSection.includes("button.disabled = false") && analysisApprovalSection.includes("button.textContent = originalLabel"), "Prompt planning always restores the action button after failure");
 expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
 const generateSuiteSection = workspace.slice(workspace.indexOf("async function generatePromptSuite"), workspace.indexOf("function renderVerificationReport"));
 expect(
@@ -65,7 +70,7 @@ expect(html.includes('id="temuStyleObservations"'), "Style observations are visi
 expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
 expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
 expect(workspace.includes("技术详情"), "Machine creative fields are hidden in a technical details disclosure");
-expect(workspace.includes('button.textContent = "正在生成 Prompt…"'), "Approval button exposes its working state");
+expect(workspace.includes('button.textContent = "正在规划套图差异…"'), "Approval button exposes its working state");
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");

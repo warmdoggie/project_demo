@@ -245,6 +245,20 @@ async function main() {
   const homogeneous = creativeItems.map((item) => ({ ...item, creativePlan: { ...creativeItems[0].creativePlan, slotId: item.slotId } }));
   await expectReject(() => Promise.resolve(validateCompiledSuite(homogeneous)), "VALIDATION_ERROR", "Homogeneous creative suites are rejected");
 
+  promptAgent.planSlots = async () => {
+    const error = new Error("套图创意过度相似，请改变构图、主体位置、镜头或背景");
+    error.code = "VALIDATION_ERROR";
+    error.details = {
+      repairable: true,
+      conflictingSlotIds: ["suite_slot_01", "suite_slot_03"],
+      matchingDimensionKeys: ["layoutType", "productAnchor", "camera", "background"]
+    };
+    throw error;
+  };
+  const diversityFailure = await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "VALIDATION_ERROR", "Unresolved suite diversity remains a terminal planning error");
+  expect(diversityFailure.details.conflictingSlotIds.join(",") === "suite_slot_01,suite_slot_03", "Planning API preserves conflicting slot identities for actionable UI copy");
+  expect(diversityFailure.details.matchingDimensionKeys.includes("camera"), "Planning API preserves matching creative dimensions");
+
   promptAgent.planSlots = async () => ({ items: [] });
   await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "VALIDATION_ERROR", "Failed regeneration is rejected");
   promptAgent.planSlots = originalPlanSlots;

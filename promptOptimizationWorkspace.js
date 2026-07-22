@@ -42,6 +42,26 @@
       .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   }
 
+  function formatSuiteDiversityError(error) {
+    const slotIds = error?.details?.conflictingSlotIds || [];
+    const dimensionLabels = {
+      layoutType: "构图",
+      productCount: "产品数量",
+      productAnchor: "主体位置",
+      camera: "镜头",
+      background: "背景"
+    };
+    if (slotIds.length < 2) return error?.message || "套图创意规划失败，请重试。";
+    const slotLabel = (slotId) => {
+      const slot = state.plan?.suiteSlots?.find((item) => item.slotInstanceId === slotId);
+      return slot ? `第 ${slot.slotIndex} 张` : slotId;
+    };
+    const dimensions = (error?.details?.matchingDimensionKeys || [])
+      .map((key) => dimensionLabels[key] || key)
+      .join("、");
+    return `${slotLabel(slotIds[0])}与${slotLabel(slotIds[1])}的${dimensions || "创意方案"}仍然重复，系统已自动调整一次但仍未通过。请修改其中一张的“本张补充要求”后重试。`;
+  }
+
   function renderSuitePositions() {
     document.querySelector("#temuSuitePositions").innerHTML = suiteSlotDrafts.map((draft, index) => {
       const selectedType = draft.slotType;
@@ -327,8 +347,8 @@
     const originalLabel = button.textContent;
     try {
       button.disabled = true;
-      button.textContent = "正在生成 Prompt…";
-      actionStatus.textContent = "正在提交审核并生成逐图 Prompt，请稍候…";
+      button.textContent = "正在规划套图差异…";
+      actionStatus.textContent = "正在规划套图差异；如检测到构图重复，系统会自动调整冲突图位…";
       actionStatus.dataset.tone = "working";
       document.querySelector("#temuAnalysisState").textContent = "正在生成";
       const review = collectClaimReview();
@@ -343,10 +363,15 @@
       document.querySelector("#temuEmptyState").hidden = true;
       document.querySelector("#temuConfirmBar").hidden = false;
       document.querySelector("#temuPlanState").textContent = `待确认 · ${state.items.length} 张`;
-      setFormStatus("套图 Prompt 已生成，请在右侧逐张审核。", "success");
+      if (planned.plan.agentRun?.diversityRepairApplied) {
+        actionStatus.textContent = "已检测到构图重复，并完成冲突图位自动调整。";
+        setFormStatus("已自动调整重复构图，套图 Prompt 已生成，请逐张审核。", "success");
+      } else {
+        setFormStatus("套图 Prompt 已生成，请在右侧逐张审核。", "success");
+      }
     } catch (error) {
       document.querySelector("#temuAnalysisState").textContent = "需要修改";
-      const message = error.message || "审核提交失败，请重试。";
+      const message = formatSuiteDiversityError(error);
       actionStatus.textContent = message;
       actionStatus.dataset.tone = "error";
       setFormStatus(message, "error");
@@ -680,6 +705,7 @@
     renderPromptExecutionLog,
     renderPromptOptimizationItems,
     renderAgentRun,
-    renderVerificationReport
+    renderVerificationReport,
+    formatSuiteDiversityError
   };
 }());

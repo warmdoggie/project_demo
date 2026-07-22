@@ -10,7 +10,11 @@ const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 const { hashRawResponse, responseKeys, sanitizeResponsePreview } = require("../services/promptModelDiagnostics");
 const { createId } = require("../utils/ids");
-const { validatePromptSuiteDiversity } = require("../services/promptSuiteDiversity");
+const {
+  buildSuiteDiversityBlueprint,
+  describeSuiteDiversityConflict,
+  validatePromptSuiteDiversity
+} = require("../services/promptSuiteDiversity");
 
 const proxyDispatchers = new Map();
 
@@ -91,6 +95,7 @@ function plannerInput(input, factRegistry) {
       title: slot.title,
       description: slot.description,
       userDirection: String(slot.userDirection || ""),
+      diversityDirective: slot.diversityDirective || input.diversityBlueprint?.[slot.slotInstanceId || slot.id] || null,
       skill: getSlotSkill(slot.slotType || slot.id)
     })),
     creativeFieldEnums: CREATIVE_IR_ENUMS,
@@ -103,12 +108,14 @@ function plannerInput(input, factRegistry) {
       ...(input.standardAssets || []).map((asset, order) => ({ assetId: asset.id, role: "product_identity", order })),
       ...(input.styleReferenceAssets || []).map((asset, index) => ({ assetId: asset.id, role: "style_reference", order: (input.standardAssets || []).length + index }))
     ]),
+    suiteRepairContext: input.suiteRepairContext || null,
     strategies,
     outputContract: {
       items: input.slots.map((slot) => {
         const slotType = slot.slotType || slot.id;
         const slotInstanceId = slot.slotInstanceId || slot.id;
         const skill = getSlotSkill(slotType);
+        const diversityDirective = slot.diversityDirective || input.diversityBlueprint?.[slotInstanceId] || null;
         const factRefs = skill.copyRules.requireFactRefs && factRegistry.facts[0]?.factId ? [factRegistry.facts[0].factId] : [];
         return {
         slotId: slotType,
@@ -116,10 +123,10 @@ function plannerInput(input, factRegistry) {
         objective: "short intent",
         creativeDirection: "short visual direction",
         strategyId: strategies[slotInstanceId].strategyId,
-        composition: { layoutType: skill.compositionRules.allowedLayoutTypes[0], productAnchor: skill.compositionRules.allowedProductAnchors[0], productScalePercent: skill.compositionRules.productScaleRange.min, productRotationDegrees: 0, productCount: skill.compositionRules.productCount.min, negativeSpaceZone: skill.copyRules.safeZones[0], depthLayers: ["foreground_product", "background_graphics"] },
-        camera: { shotType: "medium_closeup", viewAngle: "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
+        composition: { layoutType: diversityDirective?.layoutType || skill.compositionRules.allowedLayoutTypes[0], productAnchor: diversityDirective?.productAnchor || skill.compositionRules.allowedProductAnchors[0], productScalePercent: skill.compositionRules.productScaleRange.min, productRotationDegrees: 0, productCount: diversityDirective?.productCount || skill.compositionRules.productCount.min, negativeSpaceZone: skill.copyRules.safeZones[0], depthLayers: ["foreground_product", "background_graphics"] },
+        camera: { shotType: diversityDirective?.shotType || "medium_closeup", viewAngle: diversityDirective?.viewAngle || "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
         lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
-        background: { type: "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: null },
+        background: { type: diversityDirective?.backgroundType || "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: diversityDirective?.backgroundEnvironment ?? null },
         productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
         artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: [] },
         referenceControl: { productIdentityAssetIds: (input.standardAssets || []).map((asset) => asset.id), styleAssetIds: (input.styleReferenceAssets || []).map((asset) => asset.id) },
@@ -207,8 +214,27 @@ function mergePlannerBatchResults(results, startedAt, requestedModel) {
   };
 }
 
+function creativeSummary(item) {
+  return {
+    slotInstanceId: item.slotInstanceId || item.slotId,
+    layoutType: item.composition?.layoutType,
+    productAnchor: item.composition?.productAnchor,
+    productCount: item.composition?.productCount,
+    shotType: item.camera?.shotType,
+    viewAngle: item.camera?.viewAngle,
+    backgroundType: item.background?.type,
+    backgroundEnvironment: item.background?.environment || null
+  };
+}
+
 async function planSlotsWithConfig(input, config = {}) {
-  const slots = Array.isArray(input?.slots) ? input.slots : [];
+  const sourceSlots = Array.isArray(input?.slots) ? input.slots : [];
+  const diversityBlueprint = input.diversityBlueprint || buildSuiteDiversityBlueprint(sourceSlots);
+  const slots = sourceSlots.map((slot) => ({
+    ...slot,
+    diversityDirective: slot.diversityDirective || diversityBlueprint[slot.slotInstanceId || slot.id] || null
+  }));
+  input = { ...input, slots, diversityBlueprint };
   const maxSlotsPerRequest = plannerBatchSize(config);
   if (!config.disableSlotBatching && slots.length > maxSlotsPerRequest) {
     const startedAt = Date.now();
@@ -224,8 +250,47 @@ async function planSlotsWithConfig(input, config = {}) {
       ));
     }
     const merged = mergePlannerBatchResults(results, startedAt, config.model);
-    validatePromptSuiteDiversity(merged.items, input.slots);
-    return merged;
+    try {
+      validatePromptSuiteDiversity(merged.items, input.slots);
+      return merged;
+    } catch (error) {
+      const conflict = describeSuiteDiversityConflict(error);
+      if (config.disableMergedDiversityRepair || error?.details?.repairable !== true || conflict.conflictingSlotIds.length < 2) throw error;
+      const targetSlotInstanceId = conflict.conflictingSlotIds[1];
+      const targetSlot = input.slots.find((slot) => (slot.slotInstanceId || slot.id) === targetSlotInstanceId);
+      if (!targetSlot) throw error;
+      const repaired = await planSlotsWithConfig({
+        ...input,
+        slots: [targetSlot],
+        suiteRepairContext: {
+          targetSlotInstanceId,
+          conflictingSlotIds: conflict.conflictingSlotIds,
+          matchingDimensionKeys: conflict.matchingDimensionKeys,
+          otherSlotSummaries: merged.items
+            .filter((item) => (item.slotInstanceId || item.slotId) !== targetSlotInstanceId)
+            .map(creativeSummary)
+        }
+      }, {
+        ...config,
+        disableSlotBatching: true,
+        disableMergedDiversityRepair: true
+      });
+      const repairedItem = repaired.items[0];
+      const repairedItems = merged.items.map((item) => (
+        (item.slotInstanceId || item.slotId) === targetSlotInstanceId ? repairedItem : item
+      ));
+      validatePromptSuiteDiversity(repairedItems, input.slots);
+      const finalResult = mergePlannerBatchResults([...results, repaired], startedAt, config.model);
+      return {
+        ...finalResult,
+        items: repairedItems,
+        meta: {
+          ...finalResult.meta,
+          diversityRepairApplied: true,
+          repairedSlotInstanceIds: [targetSlotInstanceId]
+        }
+      };
+    }
   }
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   const factRegistry = input.factRegistry || buildFactRegistry(input.facts);
@@ -241,6 +306,8 @@ async function planSlotsWithConfig(input, config = {}) {
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
     "Treat each non-empty userDirection as a binding visual requirement unless it conflicts with verified facts.",
+    "Each diversityDirective is binding. Follow its layout, anchor, product count, camera and background assignments unless they conflict with verified product facts or the user's explicit direction.",
+    "When suiteRepairContext is present, revise the target slot to resolve every listed matching dimension while keeping facts, approved copy, asset references and userDirection unchanged.",
     "Do not produce final image prompts and do not request or analyze images."
   ].join(" ");
 
@@ -347,9 +414,21 @@ async function planSlotsWithConfig(input, config = {}) {
         return validatePromptSuiteDiversity(validated, input.slots);
       },
       repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+        const semanticRepair = issues.some((issue) => issue.issueType === "semantic");
+        const repairPolicy = semanticRepair
+          ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references, asset references and userDirection unchanged."
+          : "Repair JSON structure only; do not change creative facts.";
         const repaired = await requestCompletion([
-          { role: "system", content: `${plannerPolicy} Repair JSON structure only; do not change creative facts. ${instruction}` },
-          { role: "user", content: JSON.stringify({ rawResponse, issues }) }
+          { role: "system", content: `${plannerPolicy} ${repairPolicy} ${instruction}` },
+          { role: "user", content: JSON.stringify({
+            rawResponse,
+            issues,
+            diversityDirectives: input.slots.map((slot) => ({
+              slotInstanceId: slot.slotInstanceId || slot.id,
+              userDirection: String(slot.userDirection || ""),
+              diversityDirective: slot.diversityDirective || null
+            }))
+          }) }
         ]);
         return repaired.rawContent;
       }
