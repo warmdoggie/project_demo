@@ -24,6 +24,11 @@ expect(html.includes('id="temuAddSuiteSlot"'), "Prompt workspace can add a suite
 expect(workspace.includes("TEMU_SLOT_OPTIONS"), "Workspace retains the complete replaceable slot catalog");
 expect(workspace.includes("DEFAULT_SUITE_TYPES"), "Workspace defines the approved six defaults");
 expect(workspace.includes("collectSuiteSlots"), "Workspace submits ordered slot instances");
+expect(workspace.includes("function setWorkspaceStage"), "Workspace owns explicit stage state");
+expect(workspace.includes('setWorkspaceStage("prompts")'), "Generated Prompt plan advances to Prompt stage");
+expect(workspace.includes('setWorkspaceStage("results")'), "Suite generation advances immediately to result stage");
+expect(workspace.includes("function focusPromptItem"), "Result selection can focus its Prompt card");
+expect(!workspace.includes('class="temu-generation-result"'), "Prompt cards no longer embed generated images");
 expect(workspace.includes("data-suite-slot-direction"), "Each suite slot accepts a user direction");
 expect(workspace.includes("data-suite-slot-remove"), "Each suite slot can be removed");
 expect(workspace.includes("MAX_SUITE_SLOTS = 6"), "Suite slot count is capped at six");
@@ -37,12 +42,9 @@ const analysisApprovalSection = workspace.slice(workspace.indexOf("async functio
 expect(analysisApprovalSection.includes("button.disabled = false") && analysisApprovalSection.includes("button.textContent = originalLabel"), "Prompt planning always restores the action button after failure");
 expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
 const generateSuiteSection = workspace.slice(workspace.indexOf("async function generatePromptSuite"), workspace.indexOf("function renderVerificationReport"));
-expect(
-  generateSuiteSection.indexOf("window.FrameSuiteWorkspace.openTask") < generateSuiteSection.indexOf("Promise.allSettled"),
-  "Prompt suite should open the shared canvas immediately after jobs are created"
-);
+expect(generateSuiteSection.includes("window.FrameSuiteWorkspace.openTask"), "Prompt suite should open the shared result pane after jobs are created");
+expect(!generateSuiteSection.includes("Promise.allSettled"), "Prompt suite result updates use one task-level poller");
 expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
-expect(workspace.includes("slot?.errorMessage"), "Failed Prompt cards expose the persisted image Provider error");
 expect(workspace.includes('class="temu-standard-evidence"'), "Product standards should be collapsed into fidelity evidence");
 expect(workspace.includes("verificationCheckLabels"), "Fidelity check names should be readable Chinese labels");
 const verificationRenderSection = workspace.slice(workspace.indexOf("function renderVerificationReport"), workspace.indexOf("renderSuitePositions();"));
@@ -50,13 +52,8 @@ expect(
   verificationRenderSection.includes('<div class="temu-verification-images">${generatedImage}</div>'),
   "Generated output should be the only image in the default result view"
 );
-const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function pollPromptItemJob"));
-expect(singleGenerationSection.includes("slot?.errorMessage"), "Single Prompt generation exposes the persisted image Provider error");
-const suitePollingSection = workspace.slice(workspace.indexOf("async function pollPromptItemJob"), workspace.indexOf("async function generatePromptSuite"));
-expect(
-  suitePollingSection.indexOf('button.dataset.generated = "true"') < suitePollingSection.indexOf("GenerationLifecycle.pollJob"),
-  "A suite-started slot switches to regeneration before polling can fail"
-);
+const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function generatePromptSuite"));
+expect(singleGenerationSection.includes("status.textContent = error.message"), "Single Prompt generation exposes the Provider error beside its action");
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
@@ -114,8 +111,8 @@ expect(!styles.includes("background: rgba(21, 29, 53, .72)"), "Analysis review d
 expect(!styles.includes("background: rgba(7, 12, 20, 0.5)"), "Prompt run log does not retain a hard-coded dark surface");
 expect(styles.includes(".temu-analysis-review") && styles.includes("background: var(--surface-raised)"), "Prompt review uses the shared light surface");
 expect(
-  workspace.indexOf('button.dataset.generated = "true"') < workspace.indexOf("GenerationLifecycle.pollJob"),
-  "A started job switches to explicit regeneration before polling can fail"
+  singleGenerationSection.indexOf('button.dataset.generated = "true"') < singleGenerationSection.indexOf("window.FrameSuiteWorkspace?.openTask"),
+  "A started job switches to explicit regeneration before opening the result pane"
 );
 
 console.log(JSON.stringify({ ok: true, cases: 69 }, null, 2));

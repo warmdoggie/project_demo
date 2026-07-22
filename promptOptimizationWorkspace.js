@@ -42,6 +42,30 @@
       .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   }
 
+  const WORKSPACE_STAGES = new Set(["facts", "prompts", "results"]);
+
+  function setWorkspaceStage(stage) {
+    const next = WORKSPACE_STAGES.has(stage) ? stage : "facts";
+    root.dataset.temuStage = next;
+    root.querySelectorAll("[data-temu-stage]").forEach((button) => {
+      const active = button.dataset.temuStage === next;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-current", active ? "step" : "false");
+    });
+    root.querySelectorAll("[data-temu-stage-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.temuStagePanel !== next;
+    });
+  }
+
+  function focusPromptItem(slotInstanceId) {
+    setWorkspaceStage("prompts");
+    root.querySelectorAll("[data-slot-instance-id]").forEach((card) => {
+      const focused = card.dataset.slotInstanceId === slotInstanceId;
+      card.classList.toggle("is-focused", focused);
+      if (focused) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  }
+
   function formatSuiteDiversityError(error) {
     const slotIds = error?.details?.conflictingSlotIds || [];
     const dimensionLabels = {
@@ -357,6 +381,7 @@
       state.plan = planned.plan;
       state.items = planned.items;
       renderPromptOptimizationItems(planned);
+      setWorkspaceStage("prompts");
       renderAgentRun(planned.plan);
       renderPromptExecutionLog(planned.plan);
       document.querySelector("#temuAnalysisReview").hidden = true;
@@ -437,6 +462,7 @@
       state.plan = analyzed.plan;
       state.items = [];
       renderPromptAnalysisReview(analyzed.plan);
+      setWorkspaceStage("prompts");
       renderPromptExecutionLog(analyzed.plan);
       document.querySelector("#temuAnalysisReview").hidden = false;
       document.querySelector("#temuEmptyState").hidden = true;
@@ -460,7 +486,6 @@
       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt>${escape(item.chinesePrompt)}</textarea></label>
       <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
       <div class="temu-item-actions"><span data-temu-item-status>等待审核</span><button type="button" class="secondary-button" data-temu-save>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" ? "" : "disabled"}>生成此图</button></div>
-      <div class="temu-generation-result" data-temu-result></div>
     </article>`;
   }
 
@@ -519,71 +544,25 @@
   async function generatePromptItem(card) {
     const itemId = card.dataset.temuItemId;
     const button = card.querySelector("[data-temu-generate]");
-    const resultContainer = card.querySelector("[data-temu-result]");
+    const status = card.querySelector("[data-temu-item-status]");
     button.disabled = true;
-    resultContainer.innerHTML = '<p class="temu-generating">正在生成并进行产品保真验证…</p>';
+    status.textContent = "正在启动生成…";
     try {
       const actionPath = button.dataset.generated === "true" ? "regenerate" : "generation-jobs";
-      const started = await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
+      await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
         method: "POST", body: { modelConfig: { size: "1:1", quality: "draft" } }
       });
       button.dataset.generated = "true";
       button.textContent = "重新生成此图";
-      const completed = await GenerationLifecycle.pollJob({
-        jobId: started.job.id,
-        intervalMs: 500,
-        fetchJob: (jobId) => apiRequest(`/api/generation-jobs/${jobId}`),
-        onUpdate: (detail) => {
-          resultContainer.innerHTML = `<p class="temu-generating">生成进度 ${detail.job.progress || 0}%</p>`;
-        }
-      });
-      const version = completed.versions[0];
-      if (!version) {
-        const slot = completed.job?.slots?.[0];
-        const message = slot?.lastErrorMessage || slot?.errorMessage || "图片生成失败";
-        throw new Error(message);
-      }
-      const asset = completed.assets.find((candidate) => candidate.id === version.assetId);
-      const reportData = await apiRequest(`/api/versions/${version.id}/verification-report`);
-      renderVerificationReport(resultContainer, reportData.report, { version, asset });
-      button.dataset.generated = "true";
-      button.textContent = "重新生成此图";
-      button.disabled = false;
+      status.textContent = "已启动，前往成片查看进度";
+      setWorkspaceStage("results");
+      await window.FrameSuiteWorkspace?.openTask(state.task.id);
     } catch (error) {
-      resultContainer.innerHTML = `<p class="temu-error">${escape(error.message || "生成失败")}</p>`;
+      status.textContent = error.message || "生成失败";
       if (button.dataset.generated === "true") button.textContent = "重新生成此图";
+    } finally {
       button.disabled = false;
     }
-  }
-
-  async function pollPromptItemJob(entry) {
-    const item = state.items.find((candidate) => candidate.slotInstanceId === entry.slotInstanceId);
-    const card = item ? root.querySelector(`[data-temu-item-id="${item.id}"]`) : null;
-    const resultContainer = card?.querySelector("[data-temu-result]");
-    if (!card || !resultContainer) throw new Error(`找不到第 ${entry.slotIndex} 张图位。`);
-    const button = card.querySelector("[data-temu-generate]");
-    button.dataset.generated = "true";
-    button.textContent = "重新生成此图";
-    resultContainer.innerHTML = '<p class="temu-generating">正在生成并进行产品保真验证…</p>';
-    const completed = await GenerationLifecycle.pollJob({
-      jobId: entry.job.id,
-      intervalMs: 500,
-      fetchJob: (jobId) => apiRequest(`/api/generation-jobs/${jobId}`),
-      onUpdate: (detail) => {
-        resultContainer.innerHTML = `<p class="temu-generating">生成进度 ${detail.job.progress || 0}%</p>`;
-      }
-    });
-    const version = completed.versions[0];
-    if (!version) {
-      const slot = completed.job?.slots?.[0];
-      const message = slot?.lastErrorMessage || slot?.errorMessage || "图片生成失败";
-      resultContainer.innerHTML = `<p class="temu-error">${escape(message)}</p>`;
-      throw new Error(message);
-    }
-    const asset = completed.assets.find((candidate) => candidate.id === version.assetId);
-    const reportData = await apiRequest(`/api/versions/${version.id}/verification-report`);
-    renderVerificationReport(resultContainer, reportData.report, { version, asset });
-    return completed;
   }
 
   async function generatePromptSuite() {
@@ -596,19 +575,9 @@
         method: "POST",
         body: { modelConfig: { size: "1:1", quality: "draft" } }
       });
-      if (window.FrameSuiteWorkspace?.openTask) {
-        await window.FrameSuiteWorkspace.openTask(state.task.id);
-      }
-      let completedCount = 0;
-      const results = await Promise.allSettled(started.jobs.map(async (entry) => {
-        await pollPromptItemJob(entry);
-        completedCount += 1;
-        progress.textContent = `已完成 ${completedCount}/${started.jobs.length} 个图位`;
-      }));
-      const failedCount = results.filter((result) => result.status === "rejected").length;
-      progress.textContent = failedCount
-        ? `已完成 ${results.length - failedCount}/${results.length} 个图位 · ${failedCount} 个失败，可逐张重试`
-        : `已完成 ${results.length}/${results.length} 个图位`;
+      setWorkspaceStage("results");
+      progress.textContent = `已启动 ${started.jobs.length} 个图位，图片完成后会逐张显示。`;
+      await window.FrameSuiteWorkspace.openTask(state.task.id);
     } catch (error) {
       progress.textContent = error.message || "整套生成启动失败。";
     } finally {
@@ -695,6 +664,9 @@
   document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);
   document.querySelector("#temuConfirmPlan").addEventListener("click", confirmCurrentPlan);
   document.querySelector("#temuGenerateSuite").addEventListener("click", generatePromptSuite);
+  root.querySelectorAll("[data-temu-stage]").forEach((button) => {
+    button.addEventListener("click", () => setWorkspaceStage(button.dataset.temuStage));
+  });
 
   window.TemuPromptOptimization = {
     collectPromptOptimizationInput,
@@ -706,6 +678,12 @@
     renderPromptOptimizationItems,
     renderAgentRun,
     renderVerificationReport,
-    formatSuiteDiversityError
+    formatSuiteDiversityError,
+    setStage: setWorkspaceStage,
+    focusPromptItem,
+    openTask(detail) {
+      if (detail?.task) state.task = detail.task;
+      setWorkspaceStage("results");
+    }
   };
 }());
