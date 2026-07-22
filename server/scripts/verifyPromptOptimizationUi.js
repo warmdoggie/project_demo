@@ -12,6 +12,13 @@ const workspace = fs.readFileSync(path.join(root, "promptOptimizationWorkspace.j
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 expect(html.includes('id="promptOptimizationView"'), "Prompt optimization workspace exists");
 expect(html.includes('data-view="promptOptimization"'), "Sidebar exposes prompt optimization workspace");
+expect(html.includes('id="temuWorkspaceStages"'), "Unified workspace exposes three stages");
+for (const stage of ["facts", "prompts", "results"]) {
+  expect(html.includes(`data-temu-stage="${stage}"`), `Unified workspace exposes ${stage} stage`);
+  expect(html.includes(`data-temu-stage-panel="${stage}"`), `Unified workspace exposes ${stage} panel`);
+}
+expect(html.includes('id="temuSuiteResults"'), "Unified workspace keeps a persistent suite result pane");
+expect((html.match(/class="suite-artboard generation-slot/g) || []).length === 6, "Unified workspace contains six result slots");
 expect(html.includes('id="temuSuitePositions"'), "Prompt workspace exposes ordered suite positions");
 expect(html.includes('id="temuAddSuiteSlot"'), "Prompt workspace can add a suite slot");
 expect(workspace.includes("TEMU_SLOT_OPTIONS"), "Workspace retains the complete replaceable slot catalog");

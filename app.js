@@ -9,11 +9,6 @@ const views = {
     eyebrow: "TEMU 彩妆套图",
     title: "智能优化 Prompt"
   },
-  suite: {
-    el: document.querySelector("#suiteView"),
-    eyebrow: "套图画布",
-    title: "AI 生成套图"
-  },
   single: {
     el: document.querySelector("#singleView"),
     eyebrow: "单张制作",
@@ -142,7 +137,8 @@ const workflowDefinitions = {
     ]
   }
 };
-function showView(name) {
+function showView(requestedName) {
+  const name = requestedName === "suite" ? "promptOptimization" : requestedName;
   document.body.dataset.view = name;
   Object.entries(views).forEach(([key, view]) => {
     view.el.classList.toggle("active", key === name);
@@ -152,7 +148,7 @@ function showView(name) {
   });
   document.querySelector("#pageEyebrow").textContent = views[name].eyebrow;
   document.querySelector("#pageTitle").textContent = views[name].title;
-  document.querySelector(".main").classList.toggle("canvas-mode", name === "suite" || name === "single" || name === "precision");
+  document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "precision");
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();

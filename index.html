@@ -30,10 +30,7 @@
         <button class="nav-item active" data-view="request">
           <span>＋</span>选择制作方式
         </button>
-        <button class="nav-item" data-view="suite">
-          <span>✦</span>AI 套图画布
-        </button>
-        <button class="nav-item" data-view="promptOptimization"><span>PT</span>TEMU Prompt 优化</button>
+        <button class="nav-item" data-view="promptOptimization"><span>✦</span>AI 套图策划</button>
         <button class="nav-item" data-view="single">
           <span>◇</span>AI 单张制作
         </button>
@@ -94,7 +91,7 @@
             <strong>AI 生成套图</strong>
             <p>上传产品与基础需求，在画布中一次生成多张风格统一的电商图片。</p>
             <span class="method-meta"><b>效率优先</b></span>
-            <span class="method-action">进入套图画布 <i>→</i></span>
+            <span class="method-action">进入套图策划 <i>→</i></span>
           </button>
 
           <button type="button" class="method-card" data-method="single">
@@ -222,8 +219,15 @@
           <div><p class="eyebrow">TEMU BEAUTY PROMPT STUDIO</p><h2>从产品事实生成可验证的电商套图 Prompt</h2><p>Prompt 使用中文，图片广告文案使用英文。包装、Logo、色号与标签文字进入不可改写的保真检查。</p></div>
           <div class="temu-platform-mark"><b>TEMU</b><span>彩妆商品图</span></div>
         </div>
-        <div class="temu-workbench-layout">
-          <section class="temu-input-panel">
+        <nav class="temu-workspace-stages" id="temuWorkspaceStages" aria-label="套图制作阶段">
+          <button type="button" class="is-active" data-temu-stage="facts" aria-current="step">1 产品事实</button>
+          <button type="button" data-temu-stage="prompts" aria-current="false">2 Prompt</button>
+          <button type="button" data-temu-stage="results" aria-current="false">3 成片</button>
+        </nav>
+        <div class="temu-unified-workspace">
+          <div class="temu-stage-column">
+            <section data-temu-stage-panel="facts">
+              <section class="temu-input-panel">
             <div class="temu-section-heading"><span>01</span><div><h3>产品事实与参考素材</h3><p>标准产品图是保真验证的唯一视觉基准。</p></div></div>
             <div class="temu-field-grid">
               <label class="temu-field temu-field-wide"><span>产品名 *</span><input id="temuProductName" placeholder="例如：丝绒哑光唇蜜 03 Rose"></label>
@@ -248,8 +252,10 @@
             <div id="temuSuitePositions" class="temu-suite-positions" aria-label="六张套图定位"></div>
             <div class="temu-suite-controls"><span id="temuSuiteSlotCount">6 个图位</span><button type="button" class="secondary-button" id="temuAddSuiteSlot">增加图位</button></div>
             <div class="temu-form-actions"><span id="temuFormStatus" aria-live="polite"></span><button type="button" class="primary-button" id="temuCreatePlan">智能生成套图 Prompt</button></div>
-          </section>
-          <aside class="temu-review-panel">
+              </section>
+            </section>
+            <section data-temu-stage-panel="prompts" hidden>
+              <aside class="temu-review-panel">
             <div class="temu-review-head"><div><p>PLAN REVIEW</p><h3>逐图 Prompt 与保真结果</h3></div><span id="temuPlanState">等待创建</span></div>
             <div class="temu-agent-run" id="temuAgentRun" aria-live="polite">提示词来源：尚未运行</div>
             <section class="temu-prompt-run-log" id="temuPromptRunLog" aria-labelledby="temuPromptRunLogTitle">
@@ -272,11 +278,35 @@
             <div id="temuPlanItems" class="temu-plan-items"></div>
             <div class="temu-confirm-bar" id="temuConfirmBar" hidden><span>确认后产品事实与当前 Prompt 版本将被锁定。</span><button type="button" class="primary-button" id="temuConfirmPlan">确认方案</button></div>
             <div class="temu-confirm-bar" id="temuGenerateBar" hidden><span id="temuSuiteProgress">6 个图位将分别生成。</span><button type="button" class="primary-button" id="temuGenerateSuite">生成整套 6 张</button></div>
+              </aside>
+            </section>
+            <section class="temu-result-stage-panel" data-temu-stage-panel="results" hidden>
+              <div id="temuSelectedFidelityReview" class="temu-selected-fidelity-review">
+                <div class="temu-empty-state"><b>选择右侧图片进行审核</b><p>图片生成后，可在这里查看保真报告、确认或重新生成。</p></div>
+              </div>
+              <div class="temu-suite-result-actions">
+                <label><span>告诉 AI 要修改什么</span><textarea id="temuSuiteRevisionPrompt" placeholder="例如：背景改成更浅的裸粉色，产品再放大 10%……" disabled></textarea></label>
+                <button type="button" class="primary-button" id="temuApplySuiteRevision" disabled>修改选中的图片</button>
+                <button type="button" class="confirm-button" id="temuSaveSelectedSuite" disabled>保存选中图片</button>
+                <div id="temuSuiteFeedback" role="status" aria-live="polite"></div>
+              </div>
+            </section>
+          </div>
+          <aside class="temu-suite-results" id="temuSuiteResults">
+            <header><div><h3>最终套图</h3><p>生成后在这里审核、选择和保存</p></div><span id="temuResultStatus">等待生成</span></header>
+            <div class="suite-artboards" id="suiteArtboards">
+              <button type="button" class="suite-artboard generation-slot slot-preview artboard-a" data-image-index="1" data-slot-status="idle" data-slot-label="等待生成"><span class="artboard-order">01 · 主图</span><span class="artboard-version">V1</span><span class="mock-product"><i></i><b>FRAME</b></span><span class="mock-copy">VELVET<br><b>ALL DAY</b></span><span class="selection-mark">✓</span></button>
+              <button type="button" class="suite-artboard generation-slot slot-preview artboard-b" data-image-index="2" data-slot-status="idle" data-slot-label="等待生成"><span class="artboard-order">02 · 卖点图</span><span class="artboard-version">V1</span><span class="mock-product"><i></i><b>FRAME</b></span><span class="mock-copy">SOFT<br><b>MATTE</b></span><span class="selection-mark">✓</span></button>
+              <button type="button" class="suite-artboard generation-slot slot-preview artboard-c" data-image-index="3" data-slot-status="idle" data-slot-label="等待生成"><span class="artboard-order">03 · 场景图</span><span class="artboard-version">V1</span><span class="mock-product"><i></i><b>FRAME</b></span><span class="mock-copy">DAY TO<br><b>NIGHT</b></span><span class="selection-mark">✓</span></button>
+              <button type="button" class="suite-artboard generation-slot slot-preview artboard-d" data-image-index="4" data-slot-status="idle" data-slot-label="等待生成"><span class="artboard-order">04 · 卖点图</span><span class="artboard-version">V1</span><span class="mock-product"><i></i><b>FRAME</b></span><span class="mock-copy">12H<br><b>COLOR</b></span><span class="selection-mark">✓</span></button>
+              <button type="button" class="suite-artboard generation-slot slot-preview artboard-e" data-image-index="5" data-slot-status="idle" data-slot-label="等待生成"><span class="artboard-order">05 · 质地图</span><span class="artboard-version">V1</span><span class="mock-product"><i></i><b>FRAME</b></span><span class="mock-copy">LIGHT<br><b>TOUCH</b></span><span class="selection-mark">✓</span></button>
+              <button type="button" class="suite-artboard generation-slot slot-preview artboard-f" data-image-index="6" data-slot-status="idle" data-slot-label="等待生成"><span class="artboard-order">06 · 收尾图</span><span class="artboard-version">V1</span><span class="mock-product"><i></i><b>FRAME</b></span><span class="mock-copy">YOUR<br><b>COLOR</b></span><span class="selection-mark">✓</span></button>
+            </div>
           </aside>
         </div>
       </section>
 
-      <section class="view canvas-view" id="suiteView">
+      <section class="view canvas-view" id="legacySuiteWorkspace" hidden>
         <div class="suite-page-head">
           <button type="button" class="back-link" data-back="request">← 返回制作方式</button>
           <div>
@@ -369,50 +399,6 @@
                 <p>分析产品、平台与提示词，生成 6 个画面……</p>
               </div>
 
-              <div class="suite-artboards" id="suiteArtboards" hidden>
-                <button type="button" class="suite-artboard generation-slot slot-preview artboard-a" data-image-index="1" data-slot-status="idle" data-slot-label="等待生成">
-                  <span class="artboard-order">01 · 主图</span>
-                  <span class="artboard-version">V1</span>
-                  <span class="mock-product"><i></i><b>FRAME</b></span>
-                  <span class="mock-copy">VELVET<br><b>ALL DAY</b></span>
-                  <span class="selection-mark">✓</span>
-                </button>
-                <button type="button" class="suite-artboard generation-slot slot-preview artboard-b" data-image-index="2" data-slot-status="idle" data-slot-label="等待生成">
-                  <span class="artboard-order">02 · 卖点图</span>
-                  <span class="artboard-version">V1</span>
-                  <span class="mock-product"><i></i><b>FRAME</b></span>
-                  <span class="mock-copy">SOFT<br><b>MATTE</b></span>
-                  <span class="selection-mark">✓</span>
-                </button>
-                <button type="button" class="suite-artboard generation-slot slot-preview artboard-c" data-image-index="3" data-slot-status="idle" data-slot-label="等待生成">
-                  <span class="artboard-order">03 · 场景图</span>
-                  <span class="artboard-version">V1</span>
-                  <span class="mock-product"><i></i><b>FRAME</b></span>
-                  <span class="mock-copy">DAY TO<br><b>NIGHT</b></span>
-                  <span class="selection-mark">✓</span>
-                </button>
-                <button type="button" class="suite-artboard generation-slot slot-preview artboard-d" data-image-index="4" data-slot-status="idle" data-slot-label="等待生成">
-                  <span class="artboard-order">04 · 卖点图</span>
-                  <span class="artboard-version">V1</span>
-                  <span class="mock-product"><i></i><b>FRAME</b></span>
-                  <span class="mock-copy">12H<br><b>COLOR</b></span>
-                  <span class="selection-mark">✓</span>
-                </button>
-                <button type="button" class="suite-artboard generation-slot slot-preview artboard-e" data-image-index="5" data-slot-status="idle" data-slot-label="等待生成">
-                  <span class="artboard-order">05 · 质地图</span>
-                  <span class="artboard-version">V1</span>
-                  <span class="mock-product"><i></i><b>FRAME</b></span>
-                  <span class="mock-copy">LIGHT<br><b>TOUCH</b></span>
-                  <span class="selection-mark">✓</span>
-                </button>
-                <button type="button" class="suite-artboard generation-slot slot-preview artboard-f" data-image-index="6" data-slot-status="idle" data-slot-label="等待生成">
-                  <span class="artboard-order">06 · 收尾图</span>
-                  <span class="artboard-version">V1</span>
-                  <span class="mock-product"><i></i><b>FRAME</b></span>
-                  <span class="mock-copy">YOUR<br><b>COLOR</b></span>
-                  <span class="selection-mark">✓</span>
-                </button>
-              </div>
             </div>
 
             <div class="canvas-prompt">
