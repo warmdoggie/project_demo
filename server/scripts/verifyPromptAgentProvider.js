@@ -271,6 +271,69 @@ async function main() {
   expect(batched.items.map((item) => item.slotId).join(",") === batchedInput.slots.map((slot) => slot.id).join(","), "Batched planner results preserve requested slot order");
   expect(batched.meta.attempts.length === 2, "Batched planner retains one auditable attempt per provider call");
 
+  const crossBatchInput = input();
+  crossBatchInput.slots = Array.from({ length: 4 }, (_, index) => ({
+    id: "core_selling_point",
+    slotType: "core_selling_point",
+    slotInstanceId: `suite_slot_${String(index + 1).padStart(2, "0")}`,
+    slotIndex: index + 1,
+    title: `卖点图 ${index + 1}`,
+    description: `突出卖点角度 ${index + 1}`,
+    userDirection: index === 2 ? "第三张强调真实质地" : ""
+  }));
+  const crossBatchBodies = [];
+  const crossBatchResult = await planSlotsWithConfig(crossBatchInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus", maxSlotsPerRequest: 2,
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      crossBatchBodies.push(body);
+      const payload = JSON.parse(body.messages[1].content);
+      const repairRequest = Boolean(payload.suiteRepairContext);
+      const items = payload.selectedSlots.map((slot, localIndex) => {
+        const base = creativeItemFromPlannerPayload(slot, payload);
+        if (repairRequest) {
+          return {
+            ...base,
+            composition: { ...base.composition, layoutType: "benefit_callout", productAnchor: "center_left", productCount: 1 },
+            camera: { ...base.camera, shotType: "wide", viewAngle: "top_down" },
+            background: { ...base.background, type: "white", environment: null }
+          };
+        }
+        if (localIndex === 0) {
+          return {
+            ...base,
+            composition: { ...base.composition, layoutType: "benefit_callout", productAnchor: "center_left", productCount: 1 },
+            camera: { ...base.camera, shotType: "medium_closeup", viewAngle: "front_three_quarter" },
+            background: { ...base.background, type: "studio_gradient", environment: "studio" }
+          };
+        }
+        return Number(slot.slotIndex) === 2
+          ? {
+              ...base,
+              composition: { ...base.composition, layoutType: "single_focus", productAnchor: "center_right", productCount: 1 },
+              camera: { ...base.camera, shotType: "closeup", viewAngle: "side" },
+              background: { ...base.background, type: "lifestyle", environment: "vanity" }
+            }
+          : {
+              ...base,
+              composition: { ...base.composition, layoutType: "single_focus", productAnchor: "center_right", productCount: 1 },
+              camera: { ...base.camera, shotType: "detail", viewAngle: "low_angle" },
+              background: { ...base.background, type: "split", environment: null }
+            };
+      });
+      return response({ model: "qwen3.7-plus", choices: [{ message: { content: JSON.stringify({ items }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(crossBatchBodies.length === 3, "A merged cross-batch conflict triggers exactly one targeted repair call");
+  const repairPayload = JSON.parse(crossBatchBodies[2].messages[1].content);
+  const firstCrossBatchPayload = JSON.parse(crossBatchBodies[0].messages[1].content);
+  expect(firstCrossBatchPayload.selectedSlots.every((slot) => slot.diversityDirective?.instruction), "Every initial batch receives its global diversity directive");
+  expect(repairPayload.selectedSlots.length === 1 && repairPayload.selectedSlots[0].slotInstanceId === "suite_slot_03", "Targeted repair requests only the later conflicting slot");
+  expect(repairPayload.selectedSlots[0].userDirection === "第三张强调真实质地", "Targeted repair preserves the user's per-slot direction");
+  expect(repairPayload.selectedSlots[0].diversityDirective && repairPayload.suiteRepairContext.matchingDimensionKeys.length >= 4, "Targeted repair receives the global directive and conflicting dimensions");
+  expect(crossBatchResult.items.length === 4 && crossBatchResult.items[2].camera.viewAngle === "top_down", "Targeted repair replaces only the conflicting Creative IR item");
+  expect(crossBatchResult.meta.attempts.length === 3, "Targeted repair remains auditable with every Provider attempt");
+
   let activeBatchCalls = 0;
   let maxActiveBatchCalls = 0;
   await planSlotsWithConfig(batchedInput, {
