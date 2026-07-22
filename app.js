@@ -54,6 +54,14 @@ const savedSuiteVersionIds = new Set();
 let currentSuiteGeneration = null;
 let suiteOpenToken = 0;
 let suiteTaskPollController = null;
+const suiteUi = Object.freeze({
+  revisionPrompt: "#temuSuiteRevisionPrompt",
+  applyRevision: "#temuApplySuiteRevision",
+  saveSelection: "#temuSaveSelectedSuite",
+  feedback: "#temuSuiteFeedback",
+  selectedCount: "#temuSelectedCount",
+  resultStatus: "#temuResultStatus"
+});
 let singleGenerated = false;
 let currentSingleGeneration = null;
 let selectedSingleTargets = new Set();
@@ -1165,7 +1173,7 @@ function selectedUnsavedSuiteArtboards() {
 }
 
 function updateSuiteSaveButton() {
-  const button = document.querySelector("#approveSuite");
+  const button = document.querySelector(suiteUi.saveSelection);
   if (!button) return;
 
   const targets = selectedUnsavedSuiteArtboards();
@@ -1969,13 +1977,10 @@ document.querySelector("#historyGrid").addEventListener("click", async (event) =
 });
 
 function setSuiteFeedback(message) {
-  const feedback = document.querySelector("#suiteFeedback");
+  const feedback = document.querySelector(suiteUi.feedback);
   feedback.textContent = message;
   feedback.classList.add("show");
 }
-
-const assistantMessage = document.querySelector("#assistantTitle").closest(".assistant-message");
-const selectedArtboardInfo = document.querySelector(".selected-artboard-info");
 
 function resetSuiteSelection() {
   selectedSuiteImage = null;
@@ -1986,13 +1991,10 @@ function resetSuiteSelection() {
     artboard.removeAttribute("data-revision-instruction");
     artboard.querySelector(".slot-select")?.setAttribute("aria-pressed", "false");
   });
-  document.querySelector("#selectedPreview").textContent = "\u2014";
-  document.querySelector("#selectedImageLabel").textContent = "尚未选择图片";
-  selectedArtboardInfo.hidden = true;
-  document.querySelector("#selectedCount").textContent = "0";
-  document.querySelector("#revisionPrompt").value = "";
-  document.querySelector("#revisionPrompt").disabled = true;
-  document.querySelector("#applyRevision").disabled = true;
+  document.querySelector(suiteUi.selectedCount).textContent = "0";
+  document.querySelector(suiteUi.revisionPrompt).value = "";
+  document.querySelector(suiteUi.revisionPrompt).disabled = true;
+  document.querySelector(suiteUi.applyRevision).disabled = true;
   updateSuiteSaveButton();
 }
 
@@ -2125,17 +2127,10 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     }
     selectedSuiteImage = [...selectedSuiteImages].at(-1) || null;
 
-    const index = artboard.dataset.imageIndex;
-    const title = artboard.querySelector(".artboard-order").textContent;
-    document.querySelector("#selectedPreview").textContent = index.padStart(2, "0");
-    document.querySelector("#selectedImageLabel").textContent = `已选择 ${title}`;
-    selectedArtboardInfo.hidden = false;
-    document.querySelector("#selectedCount").textContent = String(selectedSuiteImages.size);
-    document.querySelector("#revisionPrompt").disabled = false;
-    document.querySelector("#applyRevision").disabled = false;
-    document.querySelector("#assistantTitle").textContent = GenerationLifecycle.revisionSelectionCopy(selectedSuiteImages.size);
-    document.querySelector("#assistantText").textContent = "输入一次修改要求，系统会为每张选中图片分别生成独立新版本。";
-    document.querySelector("#suiteFeedback").classList.remove("show");
+    document.querySelector(suiteUi.selectedCount).textContent = String(selectedSuiteImages.size);
+    document.querySelector(suiteUi.revisionPrompt).disabled = selectedSuiteImages.size === 0;
+    document.querySelector(suiteUi.applyRevision).disabled = selectedSuiteImages.size === 0;
+    document.querySelector(suiteUi.feedback).classList.remove("show");
     updateSuiteSaveButton();
 
   });
@@ -2149,9 +2144,9 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
   });
 });
 
-document.querySelector("#applyRevision").addEventListener("click", async () => {
-  const revision = document.querySelector("#revisionPrompt").value.trim();
-  const button = document.querySelector("#applyRevision");
+document.querySelector(suiteUi.applyRevision).addEventListener("click", async () => {
+  const revision = document.querySelector(suiteUi.revisionPrompt).value.trim();
+  const button = document.querySelector(suiteUi.applyRevision);
   const targets = [...selectedSuiteImages].filter((artboard) => artboard.dataset.versionId);
   if (!targets.length || !revision) {
     setSuiteFeedback("\u8bf7\u5148\u9009\u62e9\u4e00\u5f20\u56fe\u7247\uff0c\u5e76\u8f93\u5165\u5177\u4f53\u4fee\u6539\u8981\u6c42\u3002");
@@ -2187,8 +2182,6 @@ document.querySelector("#applyRevision").addEventListener("click", async () => {
       artboard.querySelector(".artboard-version").textContent = `新版本 V${version.versionNumber}`;
       artboard.classList.add("has-generated-preview", "revised");
     }));
-    document.querySelector("#assistantTitle").textContent = "独立新版本已生成";
-    document.querySelector("#assistantText").textContent = `已按同一要求分别处理 ${targets.length} 张图片，原版均已保留。`;
     setSuiteFeedback(`修改完成：${targets.length} 张图片已分别生成独立新版本。`);
   } catch (error) {
     setSuiteFeedback(`修改失败：${error.message}`);
@@ -2199,7 +2192,7 @@ document.querySelector("#applyRevision").addEventListener("click", async () => {
   }
 });
 
-document.querySelector("#approveSuite").addEventListener("click", async () => {
+document.querySelector(suiteUi.saveSelection).addEventListener("click", async () => {
   if (!suiteGenerated) {
     setSuiteFeedback("\u8bf7\u5148\u751f\u6210\u5957\u56fe\uff0c\u518d\u4fdd\u5b58\u5230\u5386\u53f2\u3002");
     return;
@@ -2211,7 +2204,7 @@ document.querySelector("#approveSuite").addEventListener("click", async () => {
     return;
   }
 
-  const button = document.querySelector("#approveSuite");
+  const button = document.querySelector(suiteUi.saveSelection);
   button.disabled = true;
   button.textContent = `正在保存 ${targets.length} 张`;
 
@@ -2227,8 +2220,12 @@ document.querySelector("#approveSuite").addEventListener("click", async () => {
     return;
   }
 
-  const prompt = document.querySelector("#suitePrompt").value.trim();
-  const product = document.querySelector("#suiteProduct").value.trim() || "\u672a\u547d\u540d\u4ea7\u54c1";
+  const prompt = currentSuiteGeneration?.job?.prompt?.userPrompt
+    || currentSuiteGeneration?.task?.brief?.promptText
+    || "";
+  const product = currentSuiteGeneration?.task?.productName
+    || currentSuiteGeneration?.task?.title
+    || "\u672a\u547d\u540d\u4ea7\u54c1";
   const historyEntries = targets.map((artboard) => {
     const artClass = [...artboard.classList].find((className) => className.startsWith("artboard-"));
     const version = artboard.querySelector(".artboard-version").textContent.trim() || "V1";
@@ -2255,9 +2252,8 @@ document.querySelector("#approveSuite").addEventListener("click", async () => {
   const totalGenerated = (currentSuiteGeneration?.versions || []).filter((version) => version.id).length || 1;
   const savedNow = targets.length;
   suiteSaved = savedSuiteVersionIds.size >= totalGenerated;
-  document.querySelector("#canvasStatus").textContent = `\u5df2\u4fdd\u5b58 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20 \u00b7 \u53ef\u7ee7\u7eed\u9009\u62e9\u5176\u4ed6\u5019\u9009\u56fe`;
-  document.querySelector("#assistantTitle").textContent = `${savedNow} \u5f20\u56fe\u7247\u5df2\u4fdd\u5b58`;
-  document.querySelector("#assistantText").textContent = "\u672a\u9009\u4e2d\u7684\u5019\u9009\u56fe\u4e0d\u4f1a\u8fdb\u5165\u5df2\u4fdd\u5b58\u5386\u53f2\u3002";
+  document.querySelector(suiteUi.resultStatus).textContent = `\u5df2\u4fdd\u5b58 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20`;
+  setSuiteFeedback(`${savedNow} \u5f20\u56fe\u7247\u5df2\u4fdd\u5b58\u3002\u672a\u9009\u4e2d\u7684\u56fe\u7247\u4e0d\u4f1a\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002`);
   resetSuiteSelection();
   setSuiteFeedback(`\u4fdd\u5b58\u6210\u529f\uff1a\u672c\u6b21\u4fdd\u5b58 ${savedNow} \u5f20\uff0c\u7d2f\u8ba1 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20\u3002`);
 });
