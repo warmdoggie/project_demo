@@ -949,6 +949,7 @@ function renderSuiteJob(detail) {
     delete artboard.dataset.assetId;
     delete artboard.dataset.imageUrl;
     artboard.dataset.slotId = slot.id;
+    artboard.dataset.slotInstanceId = slot.slotInstanceId || "";
     artboard.dataset.slotStatus = slot.status;
     artboard.dataset.slotLabel = GenerationLifecycle.slotStatusCopy(slot);
     artboard.dataset.verificationStatus = slot.verificationStatus || "";
@@ -996,7 +997,11 @@ function renderSuiteJob(detail) {
       artboard.append(retry);
     }
   });
-  document.querySelector("#canvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job);
+  const progressCopy = GenerationLifecycle.jobProgressCopy(job);
+  const canvasStatus = document.querySelector("#canvasStatus");
+  const resultStatus = document.querySelector("#temuResultStatus");
+  if (canvasStatus) canvasStatus.textContent = progressCopy;
+  if (resultStatus) resultStatus.textContent = progressCopy;
 }
 
 function promptSuiteDetail(detail) {
@@ -1010,6 +1015,8 @@ function promptSuiteDetail(detail) {
       ...source,
       id: entry.slotId || `prompt-suite-slot-${entry.slotIndex}`,
       index: entry.slotIndex,
+      slotInstanceId: entry.slotInstanceId,
+      slotType: entry.slotType,
       status: entry.status,
       failureCategory: entry.failureCategory || source.failureCategory,
       errorMessage: entry.errorMessage || source.errorMessage,
@@ -1555,13 +1562,10 @@ async function openTask(taskId) {
     const suiteDetail = promptSuite || { job: latestJob, versions, assets };
     const suiteJob = suiteDetail.job;
     resetSuiteSelection();
-    document.querySelector("#suiteProduct").value = task.productName || task.title || "";
-    updateSuiteCandidateCopy();
     setSuiteArtboardCount(Number(suiteJob?.requestedCount || 6));
-    document.querySelector("#suitePrompt").value = suiteJob?.prompt?.userPrompt || task.brief?.promptText || "";
-    showView("suite");
-    document.querySelector("#canvasEmpty").hidden = true;
-    document.querySelector("#canvasLoading").hidden = true;
+    showView("promptOptimization");
+    window.TemuPromptOptimization?.openTask?.(detail);
+    window.TemuPromptOptimization?.setStage("results");
     document.querySelector("#suiteArtboards").hidden = false;
     currentSuiteGeneration = { task, ...suiteDetail };
     suiteGenerated = suiteDetail.versions.length > 0;
@@ -2071,6 +2075,11 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
   artboard.addEventListener("click", (event) => {
     if (!suiteGenerated) return;
     if (!event.target.closest(".slot-select")) {
+      const promptWorkspace = document.querySelector("#promptOptimizationView");
+      if (promptWorkspace?.dataset.temuStage === "prompts" && artboard.dataset.slotInstanceId) {
+        window.TemuPromptOptimization?.focusPromptItem?.(artboard.dataset.slotInstanceId);
+        return;
+      }
       const url = artboard.dataset.imageUrl;
       if (url) showImageLightbox(url, suiteArtboardTitle(artboard));
       return;

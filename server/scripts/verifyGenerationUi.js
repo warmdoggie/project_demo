@@ -56,6 +56,12 @@ expect(app.includes("data-task-id"), "Workspace actions should carry a task ID")
 expect(app.includes("async function openTask(taskId)"), "Workspace should open a specific persisted task");
 expect(app.includes("function promptSuiteDetail"), "Suite canvas should adapt independent Prompt jobs into its render contract");
 expect(app.includes("detail.promptSuite"), "Suite canvas should consume the persisted Prompt-suite projection");
+const openTaskSection = app.slice(app.indexOf("async function openTask(taskId)"), app.indexOf("window.FrameSuiteWorkspace"));
+expect(openTaskSection.includes('showView("promptOptimization")'), "Suite tasks open in the unified workspace");
+expect(openTaskSection.includes('window.TemuPromptOptimization?.setStage("results")'), "Reopened suite tasks enter the result stage");
+expect(!openTaskSection.includes('showView("suite")'), "No task opens the removed standalone suite view");
+const suiteRenderSection = app.slice(app.indexOf("function renderSuiteJob"), app.indexOf("function promptSuiteDetail"));
+expect(suiteRenderSection.includes("artboard.dataset.slotInstanceId"), "Rendered suite slots retain Prompt slot identity");
 expect(app.includes("window.FrameSuiteWorkspace"), "Suite canvas should expose a narrow task-opening bridge");
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
 expect(typeof lifecycle.pollPromptSuiteTask === "function", "Prompt suites should expose task-level polling");
