@@ -5,7 +5,8 @@ const { createHttpError } = require("../utils/errors");
 
 const REQUIRED_CHECK_KEYS = [
   "package_text", "logo", "sku", "product_count", "package_shape",
-  "primary_color", "english_ad_copy", "image_quality"
+  "primary_color", "material_transparency", "structure_proportion",
+  "english_ad_copy", "image_quality"
 ];
 const PRECISION_REQUIRED_CHECK_KEYS = [
   "source_preservation", "product_facts", "replacement_match", "local_blend"
@@ -65,6 +66,7 @@ async function verifyWithConfig(input, config = {}) {
         `Locked facts: ${JSON.stringify(input.lockedFacts)}.`,
         `Expected English ad copy: ${input.englishAdCopy}.`,
         "Use unknown whenever text or visual evidence is not clear enough. Never infer a match without visible evidence.",
+        "Write every check reason in Simplified Chinese.",
         "The following images are standards, followed by the generated image."
       ].join("\n")
     },
@@ -94,7 +96,10 @@ async function verifyWithConfig(input, config = {}) {
     error.failureCategory = failureCategory(response.status);
     throw error;
   }
-  return extractJson(payload?.choices?.[0]?.message?.content);
+  return {
+    ...extractJson(payload?.choices?.[0]?.message?.content),
+    executionId: payload?.id || null
+  };
 }
 
 async function verifyWithOpenAICompatible(input) {
@@ -111,8 +116,15 @@ async function verifyProductFidelity(input) {
   const provider = String(process.env.FIDELITY_PROVIDER || "mock").toLowerCase();
   if (provider === "mock") return { provider, checks: mockChecks(input.generatedAsset) };
   if (provider === "apimart" || provider === "openai-compatible") {
+    const startedAt = Date.now();
     const result = await verifyWithOpenAICompatible(input);
-    return { provider, model: process.env.FIDELITY_MODEL, checks: result.checks };
+    return {
+      provider,
+      model: process.env.FIDELITY_MODEL,
+      executionId: result.executionId,
+      elapsedMs: Date.now() - startedAt,
+      checks: result.checks
+    };
   }
   throw createHttpError(500, "CONFIGURATION_ERROR", `Unsupported fidelity provider: ${provider}`);
 }

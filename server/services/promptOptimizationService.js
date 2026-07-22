@@ -769,13 +769,28 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
   const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;
   const previousAttempts = db.generationJobs.filter((job) => job.promptOptimizationItemId === item.id && String(job.idempotencyKey || "").startsWith(baseIdempotencyKey)).length;
   const idempotencyKey = input.regenerate ? `${baseIdempotencyKey}:attempt:${previousAttempts + 1}` : baseIdempotencyKey;
+  const latestFailedReport = input.regenerate
+    ? db.verificationReports
+      .filter((report) => report.promptOptimizationItemId === item.id && report.status === "failed")
+      .sort((left, right) => String(right.createdAt || "").localeCompare(String(left.createdAt || "")))[0]
+    : null;
+  const fidelityRepairText = latestFailedReport
+    ? latestFailedReport.checks
+      .filter((check) => check.required && check.state === "mismatch")
+      .map((check) => check.reason || check.key)
+      .filter(Boolean)
+      .join("；")
+    : "";
+  const renderedPromptText = fidelityRepairText
+    ? `${item.renderedPromptText}\n\n针对上一次产品保真失败，必须修复以下问题：${fidelityRepairText}。继续严格遵守全部产品锁定事实，不得通过改变其他产品特征规避问题。`
+    : item.renderedPromptText;
   return generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
     imageType: item.slotType || item.slotId,
     inputAssetIds: item.assetManifest.map((asset) => asset.assetId),
     prompt: {
-      userPrompt: item.renderedPromptText,
-      renderedPromptText: item.renderedPromptText,
+      userPrompt: renderedPromptText,
+      renderedPromptText,
       negativeInstructions: item.negativeInstructions,
       assetManifest: item.assetManifest,
       inputFingerprint: item.inputFingerprint,

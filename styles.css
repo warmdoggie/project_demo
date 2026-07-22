@@ -2981,7 +2981,12 @@ textarea {
 
 .suite-artboard.generation-slot[data-slot-status="queued"]::before,
 .suite-artboard.generation-slot[data-slot-status="running"]::before,
+.suite-artboard.generation-slot[data-slot-status="submitting"]::before,
+.suite-artboard.generation-slot[data-slot-status="polling"]::before,
+.suite-artboard.generation-slot[data-slot-status="waiting_recovery"]::before,
 .suite-artboard.generation-slot[data-slot-status="saving"]::before,
+.suite-artboard.generation-slot[data-slot-status="verifying"]::before,
+.suite-artboard.generation-slot[data-slot-status="manual_review_required"]::before,
 .suite-artboard.generation-slot[data-slot-status="failed"]::before {
   content: attr(data-slot-label);
   position: absolute;
@@ -3000,6 +3005,27 @@ textarea {
 .suite-artboard.generation-slot[data-slot-status="failed"]::before {
   color: #b34d55;
   background: rgba(255, 239, 241, .9);
+}
+
+.suite-artboard.generation-slot[data-slot-status="manual_review_required"]::before {
+  color: #94661a;
+  background: rgba(255, 247, 222, .9);
+}
+
+.fidelity-retry-action {
+  position: absolute;
+  z-index: 8;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  min-width: max-content;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  background: #c85861;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .generated-preview-image {
@@ -7660,6 +7686,47 @@ html[data-theme="day"] .user-card {
   display: grid;
   gap: 12px;
   margin-top: 14px;
+}
+
+.temu-standard-evidence {
+  margin-top: 14px;
+  border: 1px solid rgba(119, 132, 166, 0.2);
+  border-radius: 14px;
+  background: rgba(248, 250, 255, 0.78);
+}
+
+.temu-standard-evidence > summary {
+  padding: 14px 16px;
+  color: #5d6d91;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.temu-standard-evidence-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  padding: 0 16px 14px;
+}
+
+.temu-verification-trace {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 0 16px 14px;
+  color: #68789a;
+  font-size: 12px;
+}
+
+.temu-verification-report li code {
+  display: block;
+  margin-top: 6px;
+  color: #97a0b5;
+  font-size: 11px;
+}
+
+.temu-standard-evidence-images figure {
+  margin: 0;
 }
 
 .temu-verification-images {

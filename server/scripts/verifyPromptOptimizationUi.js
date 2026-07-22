@@ -24,8 +24,20 @@ expect(workspace.includes("MIN_SUITE_SLOTS = 1"), "Suite retains at least one sl
 expect(workspace.includes("userDirection:"), "Collected suite slots preserve user directions");
 expect(workspace.includes("generate-suite"), "Workspace starts a confirmed suite in one action");
 expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
-expect(workspace.includes("successfulCount > 0"), "Prompt suite navigation requires at least one successful image");
+const generateSuiteSection = workspace.slice(workspace.indexOf("async function generatePromptSuite"), workspace.indexOf("function renderVerificationReport"));
+expect(
+  generateSuiteSection.indexOf("window.FrameSuiteWorkspace.openTask") < generateSuiteSection.indexOf("Promise.allSettled"),
+  "Prompt suite should open the shared canvas immediately after jobs are created"
+);
+expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
 expect(workspace.includes("slot?.errorMessage"), "Failed Prompt cards expose the persisted image Provider error");
+expect(workspace.includes('class="temu-standard-evidence"'), "Product standards should be collapsed into fidelity evidence");
+expect(workspace.includes("verificationCheckLabels"), "Fidelity check names should be readable Chinese labels");
+const verificationRenderSection = workspace.slice(workspace.indexOf("function renderVerificationReport"), workspace.indexOf("renderSuitePositions();"));
+expect(
+  verificationRenderSection.includes('<div class="temu-verification-images">${generatedImage}</div>'),
+  "Generated output should be the only image in the default result view"
+);
 const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function pollPromptItemJob"));
 expect(singleGenerationSection.includes("slot?.errorMessage"), "Single Prompt generation exposes the persisted image Provider error");
 const suitePollingSection = workspace.slice(workspace.indexOf("async function pollPromptItemJob"), workspace.indexOf("async function generatePromptSuite"));

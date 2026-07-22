@@ -54,12 +54,13 @@ async function main() {
     ],
     versions: [
       { id: "version_old", jobId: "job_old", slotId: "slot_old", assetId: "asset_old" },
-      { id: "version_second", jobId: "job_second", slotId: "slot_second", assetId: "asset_second" }
+      { id: "version_second", jobId: "job_second", slotId: "slot_second", assetId: "asset_second", verificationStatus: "passed", verificationScore: 0.98 }
     ]
   });
   expect(projected.entries.map((entry) => entry.slotIndex).join(",") === "1,2", "Prompt-suite projection preserves canvas order");
   expect(projected.entries[0].jobId === "job_latest" && projected.entries[0].status === "failed", "Prompt-suite projection selects the latest attempt and retains failure state");
   expect(projected.entries[0].versionId === null && projected.entries[1].versionId === "version_second", "Prompt-suite projection maps versions only from each latest Job");
+  expect(projected.entries[1].verificationStatus === "passed" && projected.entries[1].verificationScore === 0.98, "Prompt-suite projection carries fidelity status and score into the canvas");
   await updateDatabase((db) => ({
     ...db,
     tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [] }],
@@ -133,11 +134,22 @@ async function main() {
   const repeatedRetry = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(repeatedRetry.jobs[0].job.id === retriedFailed.jobs[0].job.id, "A refreshed suite reuses the latest non-failed retry instead of the original failed Job");
 
+  const thirdItem = planned.items.find((item) => item.slotInstanceId === "suite_slot_03");
+  await updateDatabase((db) => ({
+    ...db,
+    verificationReports: [{
+      id: "verification_failed_third", promptOptimizationItemId: thirdItem.id, status: "failed",
+      createdAt: "2026-07-22T00:00:00.000Z",
+      checks: [{ key: "package_shape", required: true, state: "mismatch", reason: "瓶身曲线与标准图不一致" }]
+    }, ...db.verificationReports]
+  }));
   const regenerated = await startPromptSuiteGeneration(created.plan.id, { regenerateSlotIds: ["suite_slot_03"] }, "designer_1");
   expect(regenerated.jobs.length === 1, "Targeted regeneration must start only the selected position");
   expect(regenerated.jobs[0].slotInstanceId === "suite_slot_03", "Targeted regeneration must retain position identity");
   const originalThird = result.jobs.find((entry) => entry.slotInstanceId === "suite_slot_03");
   expect(regenerated.jobs[0].job.id !== originalThird.job.id, "Targeted regeneration must create a new attempt");
+  expect(regenerated.jobs[0].job.prompt.userPrompt.includes("瓶身曲线与标准图不一致"), "Fidelity retry Prompt includes the failed check repair requirement");
+  expect(regenerated.jobs[0].job.prompt.userPrompt.includes("继续严格遵守全部产品锁定事实"), "Fidelity repair must retain every locked product fact");
   expect(planned.items.length === 6, "Fixture must compile one Prompt item per position");
 
   await updateDatabase((db) => ({

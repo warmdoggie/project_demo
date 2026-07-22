@@ -3,6 +3,7 @@ const { appendAuditLog } = require("./auditService");
 const { REQUIRED_CHECK_KEYS, verifyProductFidelity } = require("../providers/fidelityProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { patchSlot, summarizeSlots } = require("./generationState");
 
 const VALID_STATES = new Set(["match", "mismatch", "unknown"]);
 
@@ -45,6 +46,7 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
   const generatedAsset = db.assets.find((asset) => asset.id === version.assetId);
   const standardAssets = item.standardAssetIds.map((id) => db.assets.find((asset) => asset.id === id)).filter(Boolean);
   let providerResult;
+  const verificationStartedAt = Date.now();
   try {
     providerResult = await verifyProductFidelity({
       generatedAsset,
@@ -61,6 +63,7 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
       }))
     };
   }
+  providerResult.elapsedMs = Number(providerResult.elapsedMs) || Date.now() - verificationStartedAt;
   const checks = normalizeChecks(providerResult.checks);
   const now = new Date().toISOString();
   const report = {
@@ -72,6 +75,8 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
     checks,
     provider: providerResult.provider,
     model: providerResult.model,
+    executionId: providerResult.executionId || null,
+    elapsedMs: providerResult.elapsedMs,
     createdAt: now,
     updatedAt: now
   };
@@ -127,6 +132,10 @@ async function manualApproveVerification(versionId, reason, actorId) {
   await updateDatabase((db) => {
     const report = db.verificationReports.find((candidate) => candidate.versionId === versionId);
     if (!report) throw createHttpError(404, "NOT_FOUND", "Verification report was not found");
+    if (report.status !== "manual_review_required" || report.checks.some((check) => check.required && check.state === "mismatch")) {
+      throw createHttpError(409, "FIDELITY_MISMATCH_REQUIRES_REGENERATION", "明确的产品不一致不能通过普通人工确认，必须重新生成");
+    }
+    const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
     const now = new Date().toISOString();
     updated = {
       ...report,
@@ -135,12 +144,29 @@ async function manualApproveVerification(versionId, reason, actorId) {
       manualApproval: { reason: normalizedReason, actorId, createdAt: now },
       updatedAt: now
     };
+    const generationJobs = db.generationJobs.map((job) => {
+      if (job.id !== version?.jobId) return job;
+      const slot = job.slots.find((candidate) => candidate.versionId === versionId);
+      if (!slot || slot.status !== "manual_review_required") return job;
+      const slots = patchSlot(job.slots, slot.id, {
+        status: "succeeded",
+        verificationStatus: "passed",
+        errorMessage: undefined,
+        completedAt: now
+      });
+      return { ...job, slots, ...summarizeSlots(slots) };
+    });
+    const approvedJob = generationJobs.find((job) => job.id === version?.jobId);
     return appendAuditLog({
       ...db,
       verificationReports: db.verificationReports.map((candidate) => candidate.versionId === versionId ? updated : candidate),
       generatedVersions: db.generatedVersions.map((version) => version.id === versionId ? {
         ...version, verificationStatus: "passed", verificationScore: updated.score
-      } : version)
+      } : version),
+      generationJobs,
+      tasks: db.tasks.map((task) => task.id === version?.taskId && approvedJob?.status === "succeeded"
+        ? { ...task, status: "generated", updatedAt: now }
+        : task)
     }, {
       actorId,
       action: "verification.manually_approved",

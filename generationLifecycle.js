@@ -3,12 +3,17 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.GenerationLifecycle = api;
 }(typeof window !== "undefined" ? window : globalThis, () => {
-  const TERMINAL = new Set(["succeeded", "partial_failed", "failed"]);
+  const TERMINAL = new Set(["succeeded", "manual_review_required", "partial_failed", "failed"]);
+  const PROMPT_SUITE_TERMINAL = new Set(["succeeded", "manual_review_required", "failed"]);
 
   function jobProgressCopy(job) {
     const requested = Number(job?.requestedCount || job?.slots?.length || 0);
     const completed = Number(job?.completedCount || 0);
     const failed = Number(job?.failedCount || 0);
+    const manualReview = Number(job?.manualReviewCount || 0);
+    if (manualReview && Number(job?.terminalCount || 0) >= requested) {
+      return `保真通过 ${completed}/${requested} · ${manualReview} 张待人工确认${failed ? ` · ${failed} 张失败` : ""}`;
+    }
     if (failed && completed + failed >= requested) {
       if (Number(job?.terminalCount || 0) >= requested) {
         return `成功 ${completed}/${requested} · 仍缺少 ${failed} 张`;
@@ -26,8 +31,10 @@
       polling: "任务已提交，正在等待 APIMart 生成结果",
       waiting_recovery: "APIMart 任务已提交，网络暂时中断，正在恢复查询；不会重复提交",
       saving: "正在保存图片",
+      verifying: "正在核验产品保真",
       succeeded: "已完成"
     };
+    if (slot.status === "manual_review_required") return "图片已生成，产品保真需要人工确认";
     if (slot.status !== "failed") return labels[slot.status] || "等待生成";
     if (slot.failureCategory === "proxy_unavailable") {
       return "本地网络代理未启动，请启动代理后重试；本次未向 APIMart 提交任务";
@@ -67,5 +74,34 @@
     return undefined;
   }
 
-  return { jobProgressCopy, latestVersionsBySlot, pollJob, revisionSelectionCopy, slotStatusCopy };
+  function promptSuiteIsTerminal(detail) {
+    const entries = detail?.promptSuite?.entries || [];
+    return entries.length > 0 && entries.every((entry) => PROMPT_SUITE_TERMINAL.has(entry.status));
+  }
+
+  async function pollPromptSuiteTask({ taskId, fetchTask, onUpdate, signal, intervalMs = 1000 }) {
+    while (!signal?.aborted) {
+      const detail = await fetchTask(taskId);
+      onUpdate(detail);
+      if (promptSuiteIsTerminal(detail)) return detail;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, intervalMs);
+        signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+    }
+    return undefined;
+  }
+
+  return {
+    jobProgressCopy,
+    latestVersionsBySlot,
+    pollJob,
+    pollPromptSuiteTask,
+    promptSuiteIsTerminal,
+    revisionSelectionCopy,
+    slotStatusCopy
+  };
 }));

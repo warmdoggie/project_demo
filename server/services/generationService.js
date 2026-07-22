@@ -139,6 +139,7 @@ function withSummary(job, slots) {
 
 function taskStatusFor(job) {
   if (job.status === "succeeded") return "generated";
+  if (job.status === "manual_review_required") return "generation_manual_review_required";
   if (job.status === "partial_failed") return "generation_partial_failed";
   if (job.status === "failed") return "generation_failed";
   return "generating";
@@ -342,13 +343,27 @@ const queueSlotAttempt = (jobId, slotId, error) => {
 async function finishPromptVerification(jobId, slotId, versionId, assetId) {
   const verification = await verifyGeneratedVersion(versionId, jobId);
   const completedAt = new Date().toISOString();
-  const finalJob = await updateSlot(jobId, slotId, "succeeded", { assetId, versionId, completedAt });
+  const verificationStatus = verification.report.status;
+  const slotStatus = verificationStatus === "passed" ? "succeeded" : verificationStatus;
+  const failedChecks = verification.report.checks.filter((check) => check.state === "mismatch");
+  const finalJob = await updateSlot(jobId, slotId, slotStatus, {
+    assetId,
+    versionId,
+    verificationStatus,
+    verificationReportId: verification.report.id,
+    verificationScore: verification.report.score,
+    failureCategory: slotStatus === "failed" ? "product_fidelity" : undefined,
+    errorMessage: slotStatus === "failed"
+      ? `产品保真失败：${failedChecks.map((check) => check.reason || check.key).join("；")}`
+      : undefined,
+    completedAt
+  });
   await updateDatabase((db) => appendAuditLog(db, {
     actorId: finalJob.createdBy,
-    action: "generation.succeeded",
+    action: slotStatus === "succeeded" ? "generation.succeeded" : `verification.${verificationStatus}`,
     entityType: "generationJob",
     entityId: jobId,
-    metadata: { taskId: finalJob.taskId },
+    metadata: { taskId: finalJob.taskId, verificationStatus, verificationReportId: verification.report.id },
     createdAt: completedAt
   }));
   return { job: finalJob, version: verification.version, verification };

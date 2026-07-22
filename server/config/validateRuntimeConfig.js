@@ -46,6 +46,9 @@ function validateRuntimeConfig(env = process.env) {
   if (!SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
     errors.push(`FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
   }
+  if (aiProvider === "apimart" && fidelityProvider === "mock") {
+    errors.push("FIDELITY_PROVIDER must use a real vision provider when AI_PROVIDER=apimart");
+  }
   if (!SUPPORTED_FIDELITY_PROVIDERS.has(precisionFidelityProvider)) {
     errors.push(`PRECISION_FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
   }

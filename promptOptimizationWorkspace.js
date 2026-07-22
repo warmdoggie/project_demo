@@ -571,6 +571,9 @@
         method: "POST",
         body: { modelConfig: { size: "1:1", quality: "draft" } }
       });
+      if (window.FrameSuiteWorkspace?.openTask) {
+        await window.FrameSuiteWorkspace.openTask(state.task.id);
+      }
       let completedCount = 0;
       const results = await Promise.allSettled(started.jobs.map(async (entry) => {
         await pollPromptItemJob(entry);
@@ -578,13 +581,9 @@
         progress.textContent = `已完成 ${completedCount}/${started.jobs.length} 个图位`;
       }));
       const failedCount = results.filter((result) => result.status === "rejected").length;
-      const successfulCount = results.filter((result) => result.status === "fulfilled").length;
       progress.textContent = failedCount
         ? `已完成 ${results.length - failedCount}/${results.length} 个图位 · ${failedCount} 个失败，可逐张重试`
         : `已完成 ${results.length}/${results.length} 个图位`;
-      if (successfulCount > 0 && window.FrameSuiteWorkspace?.openTask) {
-        await window.FrameSuiteWorkspace.openTask(state.task.id);
-      }
     } catch (error) {
       progress.textContent = error.message || "整套生成启动失败。";
     } finally {
@@ -594,7 +593,20 @@
 
   function renderVerificationReport(container, report, context = {}) {
     const labels = { passed: "保真通过", failed: "验证未通过", manual_review_required: "需人工确认" };
-    const checks = report.checks.map((check) => `<li data-state="${check.state}"><b>${escape(check.key)}</b><span>${escape(check.state)}</span><p>${escape(check.reason || `评分 ${Math.round(check.score * 100)}`)}</p></li>`).join("");
+    const verificationCheckLabels = {
+      package_text: "包装文字",
+      logo: "品牌标志",
+      sku: "产品规格",
+      product_count: "产品数量",
+      package_shape: "包装外形",
+      primary_color: "主体颜色",
+      material_transparency: "材质与透明度",
+      structure_proportion: "关键结构与比例",
+      english_ad_copy: "英文广告文案",
+      image_quality: "图像质量"
+    };
+    const checkStateLabels = { match: "一致", mismatch: "不一致", unknown: "无法确认" };
+    const checks = report.checks.map((check) => `<li data-state="${check.state}" data-check-key="${escape(check.key)}"><b>${escape(verificationCheckLabels[check.key] || check.key)}</b><span>${escape(checkStateLabels[check.state] || check.state)}</span><p>${escape(check.reason || `评分 ${Math.round(check.score * 100)}`)}</p><code>${escape(check.key)}</code></li>`).join("");
     const resolveAssetUrl = (asset) => {
       const url = asset?.thumbnailUrl || asset?.url || "";
       return /^(https?:|data:)/i.test(url) ? url : `${apiBaseUrl}${url}`;
@@ -607,9 +619,20 @@
       ? `<figure><img src="${escape(resolveAssetUrl(generatedAsset))}" alt="生成结果"><figcaption>生成结果</figcaption></figure>`
       : "";
     container.innerHTML = `<div class="temu-verification-report">
-      <div class="temu-verification-images">${standardImages}${generatedImage}</div>
+      <div class="temu-verification-images">${generatedImage}</div>
       <div class="temu-verification-status" data-status="${report.status}"><b>${labels[report.status]}</b><span>综合评分 ${Math.round(report.score * 100)}</span></div>
-      <ul>${checks}</ul>
+      <details class="temu-standard-evidence">
+        <summary>查看产品保真依据与核验详情</summary>
+        <div class="temu-verification-trace">
+          <span>核验服务：${escape(report.provider || "unknown")}</span>
+          <span>模型：${escape(report.model || "unknown")}</span>
+          <span>执行 ID：${escape(report.executionId || "未提供")}</span>
+          <span>耗时：${Number(report.elapsedMs) || 0} ms</span>
+          <span>核验时间：${escape(report.createdAt || "未知")}</span>
+        </div>
+        <div class="temu-standard-evidence-images">${standardImages || "<p>暂无产品标准原图</p>"}</div>
+        <ul>${checks}</ul>
+      </details>
       ${report.status === "manual_review_required" ? '<div class="temu-manual-review"><input placeholder="填写人工核对依据"><button type="button" class="secondary-button">人工确认通过</button></div>' : ""}
     </div>`;
     const manualButton = container.querySelector(".temu-manual-review button");

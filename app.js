@@ -58,6 +58,7 @@ let suiteSaved = false;
 const savedSuiteVersionIds = new Set();
 let currentSuiteGeneration = null;
 let suiteOpenToken = 0;
+let suiteTaskPollController = null;
 let singleGenerated = false;
 let currentSingleGeneration = null;
 let selectedSingleTargets = new Set();
@@ -954,6 +955,12 @@ function renderSuiteJob(detail) {
     artboard.dataset.slotId = slot.id;
     artboard.dataset.slotStatus = slot.status;
     artboard.dataset.slotLabel = GenerationLifecycle.slotStatusCopy(slot);
+    artboard.dataset.verificationStatus = slot.verificationStatus || "";
+    const selector = artboard.querySelector(".slot-select");
+    if (selector) {
+      selector.disabled = slot.status !== "succeeded";
+      selector.title = slot.status === "succeeded" ? "选择此图" : "产品保真通过后才能选择";
+    }
     const version = versionsBySlot.get(slot.id) || (detail.versions || []).find((item) => item.candidateIndex === slot.index);
     const asset = version ? assetsById.get(version.assetId) : null;
     if (!asset || !version) return;
@@ -968,6 +975,30 @@ function renderSuiteJob(detail) {
     image.alt = `Generated candidate ${slot.index}`;
     artboard.prepend(image);
     artboard.classList.add("has-generated-preview");
+    if (slot.status === "failed" && slot.promptOptimizationItemId) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "fidelity-retry-action";
+      retry.textContent = "按保真问题重新生成";
+      retry.addEventListener("click", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        retry.disabled = true;
+        retry.textContent = "正在重新启动…";
+        try {
+          await apiRequest(`/api/prompt-optimization-items/${slot.promptOptimizationItemId}/regenerate`, {
+            method: "POST",
+            body: { modelConfig: { size: "1:1", quality: "draft" } }
+          });
+          await openTask(job.taskId);
+        } catch (error) {
+          retry.disabled = false;
+          retry.textContent = "按保真问题重新生成";
+          setSuiteFeedback(`重新生成失败：${error.message}`);
+        }
+      });
+      artboard.append(retry);
+    }
   });
   document.querySelector("#canvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job);
 }
@@ -985,14 +1016,21 @@ function promptSuiteDetail(detail) {
       index: entry.slotIndex,
       status: entry.status,
       failureCategory: entry.failureCategory || source.failureCategory,
-      errorMessage: entry.errorMessage || source.errorMessage
+      errorMessage: entry.errorMessage || source.errorMessage,
+      verificationStatus: entry.verificationStatus,
+      verificationScore: entry.verificationScore,
+      verificationReportId: entry.verificationReportId,
+      promptOptimizationItemId: entry.promptOptimizationItemId
     };
   });
-  const completedCount = entries.filter((entry) => entry.versionId).length;
+  const completedCount = entries.filter((entry) => entry.status === "succeeded").length;
+  const manualReviewCount = entries.filter((entry) => entry.status === "manual_review_required").length;
   const failedCount = entries.filter((entry) => entry.status === "failed").length;
-  const terminalCount = entries.filter((entry) => ["succeeded", "failed"].includes(entry.status)).length;
+  const terminalCount = entries.filter((entry) => ["succeeded", "manual_review_required", "failed"].includes(entry.status)).length;
   const status = terminalCount === entries.length
-    ? completedCount === entries.length ? "succeeded" : completedCount ? "partial_failed" : "failed"
+    ? failedCount > 0
+      ? completedCount > 0 || manualReviewCount > 0 ? "partial_failed" : "failed"
+      : manualReviewCount > 0 ? "manual_review_required" : "succeeded"
     : "running";
   return {
     job: {
@@ -1001,6 +1039,7 @@ function promptSuiteDetail(detail) {
       requestedCount: entries.length,
       completedCount,
       failedCount,
+      manualReviewCount,
       terminalCount,
       progress: Math.round((terminalCount / entries.length) * 100),
       status,
@@ -1085,6 +1124,7 @@ function clearGeneratedPreview(container) {
   container?.querySelectorAll(".generated-preview-action").forEach((item) => item.remove());
   container?.querySelectorAll(".generated-missing").forEach((item) => item.remove());
   container?.querySelectorAll(".saved-generated-badge").forEach((item) => item.remove());
+  container?.querySelectorAll(".fidelity-retry-action").forEach((item) => item.remove());
   container?.classList.remove("has-generated-preview", "missing-generated-preview", "saved-generated-preview");
   if (container?.dataset) delete container.dataset.saved;
 }
@@ -1507,6 +1547,7 @@ function renderTaskRows(tasks) {
 }
 
 async function openTask(taskId) {
+  suiteTaskPollController?.abort();
   const openToken = ++suiteOpenToken;
   const detail = await apiRequest(`/api/tasks/${taskId}`, { method: "GET" });
   const { task, jobs = [], versions = [], assets = [] } = detail;
@@ -1529,7 +1570,26 @@ async function openTask(taskId) {
     currentSuiteGeneration = { task, ...suiteDetail };
     suiteGenerated = suiteDetail.versions.length > 0;
     renderSuiteJob(suiteDetail);
-    if (!promptSuite && latestJob && !["succeeded", "partial_failed", "failed"].includes(latestJob.status)) {
+    if (promptSuite && !GenerationLifecycle.promptSuiteIsTerminal(detail)) {
+      suiteTaskPollController = new AbortController();
+      GenerationLifecycle.pollPromptSuiteTask({
+        taskId,
+        signal: suiteTaskPollController.signal,
+        intervalMs: 700,
+        fetchTask: (id) => apiRequest(`/api/tasks/${id}`, { method: "GET" }),
+        onUpdate: (taskDetail) => {
+          if (openToken !== suiteOpenToken) return;
+          const refreshedSuite = promptSuiteDetail(taskDetail);
+          if (!refreshedSuite) return;
+          currentSuiteGeneration = { task: taskDetail.task, ...refreshedSuite };
+          suiteGenerated = refreshedSuite.versions.length > 0;
+          renderSuiteJob(refreshedSuite);
+        }
+      }).catch((error) => {
+        if (error.name !== "AbortError") setSuiteFeedback(`同步失败：${error.message}`);
+      });
+    }
+    if (!promptSuite && latestJob && !["succeeded", "manual_review_required", "partial_failed", "failed"].includes(latestJob.status)) {
       GenerationLifecycle.pollJob({
         jobId: latestJob.id,
         fetchJob: loadBackendGeneration,
