@@ -10,6 +10,7 @@ const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 const { hashRawResponse, responseKeys, sanitizeResponsePreview } = require("../services/promptModelDiagnostics");
 const { createId } = require("../utils/ids");
+const { validatePromptSuiteDiversity } = require("../services/promptSuiteDiversity");
 
 const proxyDispatchers = new Map();
 
@@ -222,7 +223,9 @@ async function planSlotsWithConfig(input, config = {}) {
         { ...config, disableSlotBatching: true }
       ));
     }
-    return mergePlannerBatchResults(results, startedAt, config.model);
+    const merged = mergePlannerBatchResults(results, startedAt, config.model);
+    validatePromptSuiteDiversity(merged.items, input.slots);
+    return merged;
   }
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   const factRegistry = input.factRegistry || buildFactRegistry(input.facts);
@@ -331,15 +334,18 @@ async function planSlotsWithConfig(input, config = {}) {
     contracted = await runPromptContract({
       contractName,
       rawContent: first.rawContent,
-      validate: (value) => validateCreativeIr(normalizeCreativeIrFactReferences(
-        normalizeCreativeItems(value, input.slots),
-        factRegistry
-      ), input.slots, factRegistry, {
-        approvedCopy: input.approvedCopy || {},
-        claimRegistry: input.claimRegistry || [],
-        assetManifest: contract.assetManifest,
-        strategies: contract.strategies
-      }),
+      validate: (value) => {
+        const validated = validateCreativeIr(normalizeCreativeIrFactReferences(
+          normalizeCreativeItems(value, input.slots),
+          factRegistry
+        ), input.slots, factRegistry, {
+          approvedCopy: input.approvedCopy || {},
+          claimRegistry: input.claimRegistry || [],
+          assetManifest: contract.assetManifest,
+          strategies: contract.strategies
+        });
+        return validatePromptSuiteDiversity(validated, input.slots);
+      },
       repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
         const repaired = await requestCompletion([
           { role: "system", content: `${plannerPolicy} Repair JSON structure only; do not change creative facts. ${instruction}` },

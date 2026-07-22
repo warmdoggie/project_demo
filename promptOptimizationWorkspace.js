@@ -433,6 +433,7 @@
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
       <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" readonly></label>
       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt>${escape(item.chinesePrompt)}</textarea></label>
+      <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
       <div class="temu-item-actions"><span data-temu-item-status>等待审核</span><button type="button" class="secondary-button" data-temu-save>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" ? "" : "disabled"}>生成此图</button></div>
       <div class="temu-generation-result" data-temu-result></div>
     </article>`;

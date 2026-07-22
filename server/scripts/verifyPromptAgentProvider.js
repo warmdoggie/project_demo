@@ -71,6 +71,10 @@ function creativeItem(overrides = {}) {
 
 function creativeItemFromPlannerPayload(slot, payload) {
   const skill = slot.skill;
+  const variantIndex = Math.max(0, Number(slot.slotIndex || 1) - 1);
+  const shotTypes = ["medium_closeup", "closeup", "wide", "macro"];
+  const viewAngles = ["front_three_quarter", "side", "top_down", "front"];
+  const backgroundTypes = ["studio_gradient", "lifestyle", "white", "studio_solid"];
   const factRefs = skill.copyRules.requireFactRefs && payload.factRegistry[0]?.factId
     ? [payload.factRegistry[0].factId]
     : [];
@@ -88,6 +92,19 @@ function creativeItemFromPlannerPayload(slot, payload) {
       productCount: skill.compositionRules.productCount.min,
       negativeSpaceZone: skill.copyRules.safeZones[0],
       depthLayers: ["foreground_product", "background_graphics"]
+    },
+    camera: {
+      shotType: shotTypes[variantIndex % shotTypes.length],
+      viewAngle: viewAngles[variantIndex % viewAngles.length],
+      elevation: "eye_level",
+      lensStyle: "commercial_product",
+      depthOfField: "medium"
+    },
+    background: {
+      type: backgroundTypes[variantIndex % backgroundTypes.length],
+      palette: ["brand_primary", "soft_white"],
+      texture: "clean",
+      environment: null
     },
     referenceControl: {
       productIdentityAssetIds: payload.assetManifest.filter((asset) => asset.role === "product_identity").map((asset) => asset.assetId),

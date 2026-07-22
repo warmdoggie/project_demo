@@ -52,6 +52,7 @@ expect(html.includes('id="temuProductObservations"'), "Product observations are 
 expect(html.includes('id="temuStyleObservations"'), "Style observations are visible");
 expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
 expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
+expect(workspace.includes("技术详情"), "Machine creative fields are hidden in a technical details disclosure");
 expect(workspace.includes('button.textContent = "正在生成 Prompt…"'), "Approval button exposes its working state");
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");

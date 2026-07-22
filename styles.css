@@ -7164,6 +7164,9 @@ html[data-theme="day"] .user-card {
   line-height: 1.6;
 }
 
+.temu-technical-details { color: var(--muted); font-size: 12px; }
+.temu-technical-details pre { max-height: 240px; overflow: auto; white-space: pre-wrap; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+
 .temu-field input:focus,
 .temu-field textarea:focus,
 .temu-plan-item textarea:focus {
