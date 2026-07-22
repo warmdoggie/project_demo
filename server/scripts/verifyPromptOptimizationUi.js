@@ -91,6 +91,12 @@ for (const functionName of [
 }
 expect(app.includes("promptOptimizationView"), "Root navigation registers the workspace view");
 expect(styles.includes(".temu-slot-card.is-selected"), "Selected slot card has a visual state");
+expect(styles.includes(".temu-unified-workspace"), "Unified workspace has an explicit desktop layout");
+expect(styles.includes("grid-template-columns: minmax(360px, 41%) minmax(500px, 59%)"), "Desktop workspace reserves the larger pane for final results");
+expect(styles.includes(".temu-workspace-stages"), "Three-stage navigation has explicit styling");
+expect(styles.includes("@media (max-width: 1100px)"), "Unified workspace collapses cleanly on narrow screens");
+expect(styles.includes("@media (max-width: 1320px)") && styles.includes("minmax(320px, 41%) minmax(440px, 59%)"), "Unified workspace avoids clipping beside the desktop sidebar");
+expect(styles.includes(".temu-suite-results .suite-artboards"), "Final results use a dedicated responsive grid");
 expect(styles.includes(".temu-verification-status"), "Verification states have explicit styling");
 expect(!styles.includes('[data-slot-status="manual_review_required"]::before'), "Manual review never covers the generated image");
 expect(styles.includes(".suite-fidelity-badge"), "Manual review uses a compact badge");
@@ -119,4 +125,4 @@ expect(
   "A started job switches to explicit regeneration before opening the result pane"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 69 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 75 }, null, 2));
