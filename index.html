@@ -262,7 +262,10 @@
                 <article><h4>风格观察</h4><div id="temuStyleObservations"></div></article>
               </div>
               <div id="temuClaimReview"></div>
-              <button type="button" class="primary-button" id="temuApproveAnalysis">确认并生成 Prompt</button>
+              <div class="temu-analysis-actions">
+                <span id="temuAnalysisActionStatus" role="status" aria-live="polite"></span>
+                <button type="button" class="primary-button" id="temuApproveAnalysis">确认并生成 Prompt</button>
+              </div>
             </section>
             <div class="temu-empty-state" id="temuEmptyState"><b>尚未生成方案</b><p>每张图会在这里获得独立的中文 Prompt 和英文广告文案。</p></div>
             <div id="temuPlanItems" class="temu-plan-items"></div>

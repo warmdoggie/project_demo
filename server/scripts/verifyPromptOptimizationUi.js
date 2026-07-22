@@ -34,10 +34,13 @@ expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exis
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
 expect(html.includes('id="temuPromptRunLog"'), "Workspace contains prompt run log");
 expect(html.includes('id="temuAnalysisReview"'), "Analysis review region exists");
+expect(html.includes('id="temuAnalysisActionStatus"'), "Analysis action exposes local progress feedback");
 expect(html.includes('id="temuProductObservations"'), "Product observations are visible");
 expect(html.includes('id="temuStyleObservations"'), "Style observations are visible");
 expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
 expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
+expect(workspace.includes('button.textContent = "正在生成 Prompt…"'), "Approval button exposes its working state");
+expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
@@ -77,4 +80,4 @@ expect(
   "A started job switches to explicit regeneration before polling can fail"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 53 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 56 }, null, 2));

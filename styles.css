@@ -7440,6 +7440,20 @@ html[data-theme="day"] .user-card {
 
 #temuAnalysisState { color: var(--amber); font-size: 12px; }
 
+.temu-analysis-actions {
+  display: grid;
+  gap: 8px;
+}
+
+#temuAnalysisActionStatus {
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#temuAnalysisActionStatus[data-tone="error"] { color: var(--danger); }
+
 .temu-analysis-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

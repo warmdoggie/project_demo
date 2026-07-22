@@ -271,6 +271,9 @@
       </article>`;
     }).join("")}` : "<p>没有待核验卖点；可直接确认商品与风格观察。</p>";
     document.querySelector("#temuAnalysisState").textContent = "待人工确认";
+    const actionStatus = document.querySelector("#temuAnalysisActionStatus");
+    actionStatus.textContent = "";
+    actionStatus.dataset.tone = "";
   }
 
   function collectClaimReview() {
@@ -296,8 +299,13 @@
 
   async function approvePromptAnalysis() {
     const button = document.querySelector("#temuApproveAnalysis");
+    const actionStatus = document.querySelector("#temuAnalysisActionStatus");
+    const originalLabel = button.textContent;
     try {
       button.disabled = true;
+      button.textContent = "正在生成 Prompt…";
+      actionStatus.textContent = "正在提交审核并生成逐图 Prompt，请稍候…";
+      actionStatus.dataset.tone = "working";
       document.querySelector("#temuAnalysisState").textContent = "正在生成";
       const review = collectClaimReview();
       const reviewed = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/review`, { method: "PATCH", body: review });
@@ -314,10 +322,14 @@
       setFormStatus("套图 Prompt 已生成，请在右侧逐张审核。", "success");
     } catch (error) {
       document.querySelector("#temuAnalysisState").textContent = "需要修改";
-      setFormStatus(error.message || "审核提交失败，请重试。", "error");
+      const message = error.message || "审核提交失败，请重试。";
+      actionStatus.textContent = message;
+      actionStatus.dataset.tone = "error";
+      setFormStatus(message, "error");
       await refreshPromptExecutionLog(error.details?.stageRunId);
     } finally {
       button.disabled = false;
+      button.textContent = originalLabel;
     }
   }
 
