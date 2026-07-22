@@ -7248,6 +7248,25 @@ html[data-theme="day"] .user-card {
   background: rgba(255, 255, 255, .58);
 }
 
+.temu-suite-direction { grid-column: 2 / -2; }
+.temu-suite-direction input { width: 100%; }
+.temu-suite-remove {
+  align-self: start;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  font-size: 20px;
+}
+.temu-suite-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -6px 0 20px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .temu-suite-position > b {
   display: grid;
   place-items: center;

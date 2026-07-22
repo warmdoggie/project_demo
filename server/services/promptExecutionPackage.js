@@ -51,6 +51,7 @@ function createExecutionPackage(input) {
     slotIndex: Number(input.slotIndex || 1),
     slotType: input.skill.slotId,
     objective: input.creativeIr?.objective || input.skill.slotId,
+    userDirection: String(input.constraints?.userDirection || ""),
     renderedPromptText: input.renderedPromptText,
     englishAdCopy: input.englishAdCopy,
     negativeInstructions: input.negativeInstructions,

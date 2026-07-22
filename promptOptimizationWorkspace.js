@@ -14,6 +14,9 @@
   const DEFAULT_SUITE_TYPES = Object.freeze([
     "hero", "core_selling_point", "usage_scene", "product_detail", "comparison", "dimensions"
   ]);
+  const MIN_SUITE_SLOTS = 1;
+  const MAX_SUITE_SLOTS = 6;
+  let suiteSlotDrafts = DEFAULT_SUITE_TYPES.map((slotType) => ({ slotType, userDirection: "" }));
   const apiBaseUrl = window.FRAME_API_BASE_URL
     || localStorage.getItem("frame-api-base-url")
     || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
@@ -40,7 +43,8 @@
   }
 
   function renderSuitePositions() {
-    document.querySelector("#temuSuitePositions").innerHTML = DEFAULT_SUITE_TYPES.map((selectedType, index) => {
+    document.querySelector("#temuSuitePositions").innerHTML = suiteSlotDrafts.map((draft, index) => {
+      const selectedType = draft.slotType;
       const slotInstanceId = `suite_slot_${String(index + 1).padStart(2, "0")}`;
       const options = TEMU_SLOT_OPTIONS.map(([value, label]) => (
         `<option value="${value}"${value === selectedType ? " selected" : ""}>${label}</option>`
@@ -48,16 +52,36 @@
       return `<div class="temu-suite-position" data-suite-slot-instance="${slotInstanceId}" data-suite-slot-index="${index + 1}">
         <b>${String(index + 1).padStart(2, "0")}</b>
         <label><span>第 ${index + 1} 张定位</span><select data-suite-slot-type aria-label="第 ${index + 1} 张图片定位">${options}</select></label>
+        <label class="temu-suite-direction"><span>本张补充要求（可选）</span><input data-suite-slot-direction value="${escape(draft.userDirection)}" maxlength="1000" placeholder="例如：同一位模特、同一角度，左侧使用前，右侧使用后"></label>
+        <button type="button" class="temu-suite-remove" data-suite-slot-remove aria-label="删除第 ${index + 1} 个图位"${suiteSlotDrafts.length <= MIN_SUITE_SLOTS ? " disabled" : ""}>×</button>
       </div>`;
     }).join("");
+    document.querySelector("#temuSuiteSlotCount").textContent = `${suiteSlotDrafts.length} 个图位`;
+    document.querySelector("#temuAddSuiteSlot").disabled = suiteSlotDrafts.length >= MAX_SUITE_SLOTS;
   }
 
   function collectSuiteSlots() {
     return [...root.querySelectorAll("[data-suite-slot-instance]")].map((row) => ({
       slotInstanceId: row.dataset.suiteSlotInstance,
       slotIndex: Number(row.dataset.suiteSlotIndex),
-      slotType: row.querySelector("[data-suite-slot-type]").value
+      slotType: row.querySelector("[data-suite-slot-type]").value,
+      userDirection: row.querySelector("[data-suite-slot-direction]").value.trim()
     }));
+  }
+
+  function invalidateCurrentPlan() {
+    state.plan = null;
+    state.items = [];
+    document.querySelector("#temuPlanItems").innerHTML = "";
+    document.querySelector("#temuEmptyState").hidden = false;
+    document.querySelector("#temuAnalysisReview").hidden = true;
+    document.querySelector("#temuConfirmBar").hidden = true;
+    document.querySelector("#temuGenerateBar").hidden = true;
+    document.querySelector("#temuPlanState").textContent = "定位已修改，等待重新规划";
+  }
+
+  function syncSuiteSlotDraftsFromDom() {
+    suiteSlotDrafts = collectSuiteSlots().map(({ slotType, userDirection }) => ({ slotType, userDirection }));
   }
 
   function selectedSlotIds() {
@@ -597,16 +621,26 @@
   }
 
   renderSuitePositions();
-  root.querySelectorAll("[data-suite-slot-type]").forEach((select) => {
-    select.addEventListener("change", () => {
-      state.plan = null;
-      state.items = [];
-      document.querySelector("#temuPlanItems").innerHTML = "";
-      document.querySelector("#temuEmptyState").hidden = false;
-      document.querySelector("#temuConfirmBar").hidden = true;
-      document.querySelector("#temuGenerateBar").hidden = true;
-      document.querySelector("#temuPlanState").textContent = "定位已修改，等待重新规划";
-    });
+  document.querySelector("#temuSuitePositions").addEventListener("input", (event) => {
+    if (!event.target.matches("[data-suite-slot-type], [data-suite-slot-direction]")) return;
+    syncSuiteSlotDraftsFromDom();
+    invalidateCurrentPlan();
+  });
+  document.querySelector("#temuSuitePositions").addEventListener("click", (event) => {
+    const removeButton = event.target.closest("[data-suite-slot-remove]");
+    if (!removeButton || suiteSlotDrafts.length <= MIN_SUITE_SLOTS) return;
+    syncSuiteSlotDraftsFromDom();
+    const row = removeButton.closest("[data-suite-slot-index]");
+    suiteSlotDrafts.splice(Number(row.dataset.suiteSlotIndex) - 1, 1);
+    renderSuitePositions();
+    invalidateCurrentPlan();
+  });
+  document.querySelector("#temuAddSuiteSlot").addEventListener("click", () => {
+    if (suiteSlotDrafts.length >= MAX_SUITE_SLOTS) return;
+    syncSuiteSlotDraftsFromDom();
+    suiteSlotDrafts.push({ slotType: DEFAULT_SUITE_TYPES[suiteSlotDrafts.length] || "hero", userDirection: "" });
+    renderSuitePositions();
+    invalidateCurrentPlan();
   });
   document.querySelector("#temuCreatePlan").addEventListener("click", createPromptOptimizationPlan);
   document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);

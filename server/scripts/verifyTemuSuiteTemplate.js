@@ -37,6 +37,21 @@ expect(
 const legacy = normalizeTemuSuiteSlots({ selectedSlotIds: ["hero", "dimensions"] }, facts);
 expect(legacy.map((slot) => slot.slotType).join(",") === "hero,dimensions", "Legacy slot ids must normalize in order");
 
+const directed = normalizeTemuSuiteSlots({ suiteSlots: [
+  { slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "comparison", userDirection: "  同一模特、同一角度的使用前后对比  " }
+] }, facts);
+expect(directed[0].userDirection === "同一模特、同一角度的使用前后对比", "Per-slot user direction must be trimmed and preserved");
+
+let oversizedDirection = false;
+try {
+  normalizeTemuSuiteSlots({ suiteSlots: [
+    { slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero", userDirection: "x".repeat(1001) }
+  ] }, facts);
+} catch (error) {
+  oversizedDirection = error.code === "VALIDATION_ERROR";
+}
+expect(oversizedDirection, "Per-slot user direction must be capped at 1000 characters");
+
 let missingDimensions = false;
 try {
   normalizeTemuSuiteSlots({ suiteSlots: defaults }, { productName: "Lip color", claims: ["verified color payoff"] });

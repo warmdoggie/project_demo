@@ -445,13 +445,21 @@ async function generatePlanItems(planId, actorId = "local-user") {
     const registry = buildFactRegistry(plan.factsSnapshot);
     const routes = routeSlots(slotTypeIds);
     const plannedIds = new Set([...routes.planner, ...routes.hybrid]);
-    const plannerSlots = slots.filter((slot) => plannedIds.has(slot.id));
+    const slotsByType = new Map(slots.map((slot) => [slot.id, slot]));
+    const plannerSlots = suiteSlots.filter((slot) => plannedIds.has(slot.slotType)).map((slot) => ({
+      ...slotsByType.get(slot.slotType),
+      id: slot.slotType,
+      slotType: slot.slotType,
+      slotInstanceId: slot.slotInstanceId,
+      slotIndex: slot.slotIndex,
+      userDirection: slot.userDirection
+    }));
     const approvedCopy = approvedCopyMap(plan.claimRegistry || []);
     const assetManifestInput = [
       ...standardAssets.map((asset, index) => ({ assetId: asset.id, role: "product_identity", order: index })),
       ...styleReferenceAssets.map((asset, index) => ({ assetId: asset.id, role: "style_reference", order: standardAssets.length + index }))
     ];
-    const strategies = Object.fromEntries(plannerSlots.map((slot) => [slot.id, resolvePromptStrategy({
+    const strategies = Object.fromEntries(plannerSlots.map((slot) => [slot.slotInstanceId, resolvePromptStrategy({
       platform: plan.platform || "TEMU",
       slotId: slot.id,
       category: plan.brief?.category || "general",
@@ -484,8 +492,8 @@ async function generatePlanItems(planId, actorId = "local-user") {
     }
     failureStage = "schema";
     validateCreativeIr(result.items, plannerSlots, registry, { approvedCopy, claimRegistry: plan.claimRegistry || [], assetManifest: buildAssetManifest(assetManifestInput), strategies });
-    const creativeBySlot = new Map(result.items.map((item) => [item.slotId, item]));
-    if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.id))) {
+    const creativeBySlot = new Map(result.items.map((item) => [item.slotInstanceId || item.slotId, item]));
+    if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.slotInstanceId))) {
       throw validation("Planner returned duplicate or unknown Creative IR slot ids");
     }
     executionStages[0] = succeedPromptStage(executionStages[0], result, new Date().toISOString());
@@ -504,9 +512,10 @@ async function generatePlanItems(planId, actorId = "local-user") {
         approvedCopy,
         claimRegistry: plan.claimRegistry || [],
         productVisualIr: plan.productVisualIr,
-        styleIr: plan.styleIr
+        styleIr: plan.styleIr,
+        userDirection: suiteSlot.userDirection
       },
-      creativeIr: creativeBySlot.get(suiteSlot.slotType) || null,
+      creativeIr: creativeBySlot.get(suiteSlot.slotInstanceId) || null,
       assets: assetManifestInput
     }));
     executionStages[1] = succeedPromptStage(executionStages[1], {
@@ -747,7 +756,8 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
       approvedCopy: approvedCopyMap(plan.claimRegistry || []),
       claimRegistry: plan.claimRegistry || [],
       productVisualIr: plan.productVisualIr,
-      styleIr: plan.styleIr
+      styleIr: plan.styleIr,
+      userDirection: item.userDirection
     },
     creativeIr: item.creativePlan,
     assets: item.assetManifest,

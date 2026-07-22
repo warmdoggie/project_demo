@@ -13,9 +13,15 @@ const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 expect(html.includes('id="promptOptimizationView"'), "Prompt optimization workspace exists");
 expect(html.includes('data-view="promptOptimization"'), "Sidebar exposes prompt optimization workspace");
 expect(html.includes('id="temuSuitePositions"'), "Prompt workspace exposes ordered suite positions");
+expect(html.includes('id="temuAddSuiteSlot"'), "Prompt workspace can add a suite slot");
 expect(workspace.includes("TEMU_SLOT_OPTIONS"), "Workspace retains the complete replaceable slot catalog");
 expect(workspace.includes("DEFAULT_SUITE_TYPES"), "Workspace defines the approved six defaults");
 expect(workspace.includes("collectSuiteSlots"), "Workspace submits ordered slot instances");
+expect(workspace.includes("data-suite-slot-direction"), "Each suite slot accepts a user direction");
+expect(workspace.includes("data-suite-slot-remove"), "Each suite slot can be removed");
+expect(workspace.includes("MAX_SUITE_SLOTS = 6"), "Suite slot count is capped at six");
+expect(workspace.includes("MIN_SUITE_SLOTS = 1"), "Suite retains at least one slot");
+expect(workspace.includes("userDirection:"), "Collected suite slots preserve user directions");
 expect(workspace.includes("generate-suite"), "Workspace starts a confirmed suite in one action");
 expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
 expect(workspace.includes("successfulCount > 0"), "Prompt suite navigation requires at least one successful image");
@@ -87,4 +93,4 @@ expect(
   "A started job switches to explicit regeneration before polling can fail"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 63 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 69 }, null, 2));

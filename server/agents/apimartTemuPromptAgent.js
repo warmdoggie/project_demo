@@ -89,6 +89,7 @@ function plannerInput(input, factRegistry) {
       slotIndex: Number(slot.slotIndex || 1),
       title: slot.title,
       description: slot.description,
+      userDirection: String(slot.userDirection || ""),
       skill: getSlotSkill(slot.slotType || slot.id)
     })),
     creativeFieldEnums: CREATIVE_IR_ENUMS,
@@ -236,6 +237,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Return strict JSON only, with exactly one Creative IR item per selected slot and in the requested order.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
+    "Treat each non-empty userDirection as a binding visual requirement unless it conflicts with verified facts.",
     "Do not produce final image prompts and do not request or analyze images."
   ].join(" ");
 
