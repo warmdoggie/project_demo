@@ -972,6 +972,25 @@ function renderSuiteJob(detail) {
     image.alt = `Generated candidate ${slot.index}`;
     artboard.prepend(image);
     artboard.classList.add("has-generated-preview");
+    if (slot.status === "manual_review_required") {
+      const badge = document.createElement("span");
+      badge.className = "suite-fidelity-badge";
+      badge.textContent = "待保真确认";
+      artboard.append(badge);
+      const review = document.createElement("button");
+      review.type = "button";
+      review.className = "fidelity-review-action";
+      review.textContent = "查看并确认";
+      review.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        window.TemuPromptOptimization?.openFidelityReview?.({
+          versionId: version.id,
+          slotInstanceId: slot.slotInstanceId
+        });
+      });
+      artboard.append(review);
+    }
     if (slot.status === "failed" && slot.promptOptimizationItemId) {
       const retry = document.createElement("button");
       retry.type = "button";
@@ -1128,6 +1147,8 @@ function clearGeneratedPreview(container) {
   container?.querySelectorAll(".generated-missing").forEach((item) => item.remove());
   container?.querySelectorAll(".saved-generated-badge").forEach((item) => item.remove());
   container?.querySelectorAll(".fidelity-retry-action").forEach((item) => item.remove());
+  container?.querySelectorAll(".suite-fidelity-badge").forEach((item) => item.remove());
+  container?.querySelectorAll(".fidelity-review-action").forEach((item) => item.remove());
   container?.classList.remove("has-generated-preview", "missing-generated-preview", "saved-generated-preview");
   if (container?.dataset) delete container.dataset.saved;
 }
@@ -2078,6 +2099,13 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
       const promptWorkspace = document.querySelector("#promptOptimizationView");
       if (promptWorkspace?.dataset.temuStage === "prompts" && artboard.dataset.slotInstanceId) {
         window.TemuPromptOptimization?.focusPromptItem?.(artboard.dataset.slotInstanceId);
+        return;
+      }
+      if (promptWorkspace?.dataset.temuStage === "results" && artboard.dataset.versionId) {
+        window.TemuPromptOptimization?.openFidelityReview?.({
+          versionId: artboard.dataset.versionId,
+          slotInstanceId: artboard.dataset.slotInstanceId
+        });
         return;
       }
       const url = artboard.dataset.imageUrl;

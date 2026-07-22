@@ -69,6 +69,7 @@ expect(lifecycle.promptSuiteIsTerminal({ promptSuite: { entries: [{ status: "suc
 expect(!lifecycle.promptSuiteIsTerminal({ promptSuite: { entries: [{ status: "succeeded" }, { status: "running" }] } }), "Running Prompt slots should keep suite polling active");
 expect(app.includes("GenerationLifecycle.pollPromptSuiteTask"), "Prompt suite canvas should poll the persisted task projection");
 expect(app.includes("verificationStatus: entry.verificationStatus"), "Prompt suite canvas should retain projected fidelity state");
+expect(app.includes("fidelity-review-action"), "Manual review slots expose a review action");
 expect(app.includes("fidelity-retry-action"), "Failed fidelity slots should expose a targeted regeneration action");
 expect(app.includes("slot.status === \"succeeded\""), "Only fidelity-passed slots should become selectable candidates");
 expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");

@@ -585,6 +585,28 @@
     }
   }
 
+  async function openFidelityReview({ versionId, slotInstanceId } = {}) {
+    setWorkspaceStage("results");
+    const container = root.querySelector("#temuSelectedFidelityReview");
+    if (!versionId) {
+      container.innerHTML = '<p class="temu-error">当前图位还没有可审核的生成版本。</p>';
+      return;
+    }
+    container.dataset.slotInstanceId = slotInstanceId || "";
+    container.innerHTML = '<p class="temu-generating">正在加载保真报告…</p>';
+    try {
+      const data = await apiRequest(`/api/versions/${versionId}/verification-report`);
+      renderVerificationReport(container, data.report, {
+        version: { id: versionId },
+        onApproved: async () => {
+          if (state.task?.id) await window.FrameSuiteWorkspace?.openTask(state.task.id);
+        }
+      });
+    } catch (error) {
+      container.innerHTML = `<p class="temu-error">${escape(error.message || "保真报告加载失败")}</p>`;
+    }
+  }
+
   function renderVerificationReport(container, report, context = {}) {
     const labels = { passed: "保真通过", failed: "验证未通过", manual_review_required: "需人工确认" };
     const verificationCheckLabels = {
@@ -635,6 +657,7 @@
       if (!reason) return;
       const data = await apiRequest(`/api/versions/${context.version.id}/verification-report/manual-approve`, { method: "POST", body: { reason } });
       renderVerificationReport(container, data.report, context);
+      await context.onApproved?.(data.report);
     });
   }
 
@@ -681,6 +704,7 @@
     formatSuiteDiversityError,
     setStage: setWorkspaceStage,
     focusPromptItem,
+    openFidelityReview,
     openTask(detail) {
       if (detail?.task) state.task = detail.task;
       setWorkspaceStage("results");

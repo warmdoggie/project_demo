@@ -28,6 +28,8 @@ expect(workspace.includes("function setWorkspaceStage"), "Workspace owns explici
 expect(workspace.includes('setWorkspaceStage("prompts")'), "Generated Prompt plan advances to Prompt stage");
 expect(workspace.includes('setWorkspaceStage("results")'), "Suite generation advances immediately to result stage");
 expect(workspace.includes("function focusPromptItem"), "Result selection can focus its Prompt card");
+expect(workspace.includes("function openFidelityReview"), "Unified workspace loads a selected fidelity report");
+expect(workspace.includes("onApproved"), "Manual approval refreshes the task projection");
 expect(!workspace.includes('class="temu-generation-result"'), "Prompt cards no longer embed generated images");
 expect(workspace.includes("data-suite-slot-direction"), "Each suite slot accepts a user direction");
 expect(workspace.includes("data-suite-slot-remove"), "Each suite slot can be removed");
@@ -90,6 +92,8 @@ for (const functionName of [
 expect(app.includes("promptOptimizationView"), "Root navigation registers the workspace view");
 expect(styles.includes(".temu-slot-card.is-selected"), "Selected slot card has a visual state");
 expect(styles.includes(".temu-verification-status"), "Verification states have explicit styling");
+expect(!styles.includes('[data-slot-status="manual_review_required"]::before'), "Manual review never covers the generated image");
+expect(styles.includes(".suite-fidelity-badge"), "Manual review uses a compact badge");
 expect(html.includes('<script src="promptOptimizationWorkspace.js"></script>'), "Workspace script is loaded");
 expect(workspace.includes("if (!saved) throw new Error"), "Plan confirmation stops when a prompt revision cannot be saved");
 expect(!workspace.includes('provider: "mock"'), "Workspace must not force paid deployments back to the mock image provider");

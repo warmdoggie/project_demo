@@ -2986,7 +2986,6 @@ textarea {
 .suite-artboard.generation-slot[data-slot-status="waiting_recovery"]::before,
 .suite-artboard.generation-slot[data-slot-status="saving"]::before,
 .suite-artboard.generation-slot[data-slot-status="verifying"]::before,
-.suite-artboard.generation-slot[data-slot-status="manual_review_required"]::before,
 .suite-artboard.generation-slot[data-slot-status="failed"]::before {
   content: attr(data-slot-label);
   position: absolute;
@@ -3007,9 +3006,32 @@ textarea {
   background: rgba(255, 239, 241, .9);
 }
 
-.suite-artboard.generation-slot[data-slot-status="manual_review_required"]::before {
+.suite-fidelity-badge {
+  position: absolute;
+  z-index: 7;
+  top: 10px;
+  left: 10px;
+  padding: 5px 8px;
+  border-radius: 999px;
   color: #94661a;
-  background: rgba(255, 247, 222, .9);
+  background: rgba(255, 247, 222, .94);
+  box-shadow: 0 4px 14px rgba(94, 66, 14, .12);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.fidelity-review-action {
+  position: absolute;
+  z-index: 8;
+  right: 10px;
+  bottom: 10px;
+  padding: 7px 10px;
+  border: 1px solid rgba(148, 102, 26, .24);
+  border-radius: 8px;
+  color: #7d5714;
+  background: rgba(255, 250, 235, .96);
+  font-weight: 800;
+  cursor: pointer;
 }
 
 .fidelity-retry-action {
