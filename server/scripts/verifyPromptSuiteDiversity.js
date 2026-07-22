@@ -1,4 +1,5 @@
-const { validatePromptSuiteDiversity } = require("../services/promptSuiteDiversity");
+const { buildSuiteDiversityBlueprint, validatePromptSuiteDiversity } = require("../services/promptSuiteDiversity");
+const { getSlotSkill } = require("../services/temuSlotSkills");
 
 let cases = 0;
 function expect(condition, message) { cases += 1; if (!condition) throw new Error(message); }
@@ -43,5 +44,36 @@ expect(validatePromptSuiteDiversity(valid, [
   { slotInstanceId: "suite_slot_03", slotType: "multi_angle" },
   { slotInstanceId: "suite_slot_04", slotType: "product_detail" }
 ]).length === 4, "A differentiated four-image beauty suite must pass");
+
+const blueprintSlots = ["hero", "core_selling_point", "usage_scene", "product_detail", "comparison", "dimensions"].map((slotType, index) => ({
+  slotType,
+  slotInstanceId: `suite_slot_${String(index + 1).padStart(2, "0")}`,
+  slotIndex: index + 1
+}));
+const blueprint = buildSuiteDiversityBlueprint(blueprintSlots);
+expect(Object.keys(blueprint).length === blueprintSlots.length, "Every suite slot receives a global diversity directive");
+for (const slot of blueprintSlots) {
+  const directive = blueprint[slot.slotInstanceId];
+  const skill = getSlotSkill(slot.slotType);
+  expect(skill.compositionRules.allowedLayoutTypes.includes(directive.layoutType), "Blueprint layout stays inside the slot skill allowlist");
+  expect(skill.compositionRules.allowedProductAnchors.includes(directive.productAnchor), "Blueprint anchor stays inside the slot skill allowlist");
+  expect(directive.productCount >= skill.compositionRules.productCount.min && directive.productCount <= skill.compositionRules.productCount.max, "Blueprint count stays inside the slot skill range");
+  expect(Boolean(directive.shotType && directive.viewAngle && directive.backgroundType && directive.instruction), "Blueprint contains camera, background and readable instructions");
+}
+const directives = Object.values(blueprint);
+for (let leftIndex = 0; leftIndex < directives.length; leftIndex += 1) {
+  for (let rightIndex = leftIndex + 1; rightIndex < directives.length; rightIndex += 1) {
+    const left = directives[leftIndex];
+    const right = directives[rightIndex];
+    const sameCount = [
+      left.layoutType === right.layoutType,
+      left.productCount === right.productCount,
+      left.productAnchor === right.productAnchor,
+      `${left.shotType}/${left.viewAngle}` === `${right.shotType}/${right.viewAngle}`,
+      `${left.backgroundType}/${left.backgroundEnvironment || "none"}` === `${right.backgroundType}/${right.backgroundEnvironment || "none"}`
+    ].filter(Boolean).length;
+    expect(sameCount < 4, "Global blueprint never assigns an over-similar pair");
+  }
+}
 
 console.log(JSON.stringify({ ok: true, cases }, null, 2));
