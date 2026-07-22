@@ -70,6 +70,27 @@ function stringList(value, field, { min = 0, max = 8 } = {}) {
   return value.map((item, index) => text(item, `${field}[${index}]`, 120));
 }
 
+function normalizeCreativeIrFactReferences(items, factRegistry) {
+  const registry = factRegistry?.byId || {};
+  return (Array.isArray(items) ? items : []).map((item) => {
+    const refs = item?.copy?.factRefs;
+    if (!Array.isArray(refs)) return item;
+    return {
+      ...item,
+      copy: {
+        ...item.copy,
+        factRefs: refs.map((factId) => {
+          if (registry[factId]) return factId;
+          const candidate = typeof factId === "string" && factId.startsWith("fact_")
+            ? factId.slice("fact_".length)
+            : "";
+          return candidate && registry[candidate] ? candidate : factId;
+        })
+      }
+    };
+  });
+}
+
 function validateCreativeItem(item, slot, factRegistry, context = {}) {
   object(item, "item");
   const slotType = String(slot.slotType || slot.id || "");
@@ -188,4 +209,4 @@ function validateCreativeIr(items, slots, factRegistry, context = {}) {
   return items.map((item, index) => validateCreativeItem(item, slots[index], factRegistry, context));
 }
 
-module.exports = { CREATIVE_IR_ENUMS, validateCreativeIr };
+module.exports = { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, validateCreativeIr };

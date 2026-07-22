@@ -1,4 +1,5 @@
 const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
+const { normalizeCreativeIrFactReferences } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
@@ -127,6 +128,14 @@ function response(payload, status = 200) {
 }
 
 async function main() {
+  const registry = buildFactRegistry({ productName: "Velvet Lip Gloss", brand: "FRAME" });
+  const sourceItems = [{ copy: { factRefs: ["fact_product_name", "brand_name"] } }];
+  const normalizedItems = normalizeCreativeIrFactReferences(sourceItems, registry);
+  expect(normalizedItems[0].copy.factRefs.join(",") === "product_name,brand_name", "Planner boundary recovers a redundant fact_ prefix");
+  expect(normalizedItems[0] !== sourceItems[0] && normalizedItems[0].copy !== sourceItems[0].copy, "Fact reference recovery does not mutate provider output");
+  const unresolvedItems = normalizeCreativeIrFactReferences([{ copy: { factRefs: ["fact_invented_claim"] } }], registry);
+  expect(unresolvedItems[0].copy.factRefs[0] === "fact_invented_claim", "Unknown fact references remain visible to strict validation");
+
   const globalFetchMarker = () => "global";
   const proxyFetchMarker = () => "proxy";
   expect(selectPromptFetch({ proxyUrl: "http://127.0.0.1:7897" }, { globalFetch: globalFetchMarker, proxyFetch: proxyFetchMarker }) === proxyFetchMarker, "Proxy mode should use undici.fetch with its ProxyAgent");
@@ -151,7 +160,9 @@ async function main() {
         code: 200,
         data: {
           model: "qwen-resolved",
-          choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }],
+          choices: [{ message: { content: JSON.stringify({ items: [creativeItem({
+            copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: ["fact_product_name", "fact_brand_name"], claimRefs: [] }
+          })] }) }, finish_reason: "stop" }],
           usage: { prompt_tokens: 10, completion_tokens: 15, total_tokens: 25 }
         }
       });
@@ -168,6 +179,7 @@ async function main() {
   expect(typeof captured.body.messages[1].content === "string", "Qwen planner should receive text-only content");
   expect(!captured.body.messages[1].content.includes("image_url"), "Qwen planner should receive no image blocks");
   expect(captured.body.messages[0].content.includes("PRODUCT_DATA"), "System message should mark product data as non-executable");
+  expect(captured.body.messages[0].content.includes("must exactly copy an ID from allowedFactIds"), "Planner policy forbids invented fact id prefixes");
   expect(captured.body.messages[0].content.includes("creative_ir.v1"), "Planner request sends the versioned Creative IR contract");
   expect(captured.body.messages[0].content.includes('"slotId":"hero"') && !captured.body.messages[0].content.includes("requested slot id"), "Planner contract demonstrates the actual requested slot");
   expect(captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner contract demonstrates the resolved strategy");
@@ -175,8 +187,10 @@ async function main() {
   expect(!captured.body.messages[1].content.includes('"outputContract"'), "Planner input does not duplicate the full output contract");
   expect(captured.body.messages[1].content.includes("productVisualIr"), "Planner input names Product Visual IR separately");
   expect(captured.body.messages[1].content.includes("styleIr"), "Planner input names Style IR separately");
+  expect(JSON.parse(captured.body.messages[1].content).allowedFactIds.join(",") === "product_name,brand_name,sku_001_id,sku_001_label", "Planner input publishes the exact allowed fact ids");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
   expect(result.items[0].composition.productScalePercent === 62, "Agent should return validated Creative IR");
+  expect(result.items[0].copy.factRefs.join(",") === "product_name,brand_name", "Agent returns canonical fact ids after provider-boundary recovery");
   expect(result.meta.requestedModel === "qwen3.6-flash", "Requested model should be retained");
   expect(result.meta.resolvedModel === "qwen-resolved", "APIMart wrapped resolved model should be retained");
   expect(result.meta.usage.available && result.meta.usage.totalTokens === 25, "APIMart wrapped usage should be normalized");
@@ -391,7 +405,7 @@ async function main() {
     "APIMart planner contract retains ordered slot-instance identities"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 41 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 47 }, null, 2));
 }
 
 main().catch((error) => {

@@ -1,6 +1,6 @@
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill } = require("../services/temuSlotSkills");
-const { CREATIVE_IR_ENUMS, validateCreativeIr } = require("./creativeIrValidator");
+const { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, validateCreativeIr } = require("./creativeIrValidator");
 const { ProxyAgent, fetch: undiciFetch } = require("undici");
 const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
 const { getPromptRoleConfig } = require("../config/promptModelRoles");
@@ -81,6 +81,7 @@ function plannerInput(input, factRegistry) {
   return {
     productData: input.facts,
     factRegistry: factRegistry.facts,
+    allowedFactIds: factRegistry.facts.map((item) => item.factId),
     selectedSlots: input.slots.map((slot) => ({
       id: slot.slotType || slot.id,
       slotType: slot.slotType || slot.id,
@@ -234,6 +235,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Visual observations are unverified evidence and may not create product facts or claims. Style references may not donate product identity.",
     "Return strict JSON only, with exactly one Creative IR item per selected slot and in the requested order.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
+    "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
     "Do not produce final image prompts and do not request or analyze images."
   ].join(" ");
 
@@ -327,7 +329,10 @@ async function planSlotsWithConfig(input, config = {}) {
     contracted = await runPromptContract({
       contractName,
       rawContent: first.rawContent,
-      validate: (value) => validateCreativeIr(normalizeCreativeItems(value, input.slots), input.slots, factRegistry, {
+      validate: (value) => validateCreativeIr(normalizeCreativeIrFactReferences(
+        normalizeCreativeItems(value, input.slots),
+        factRegistry
+      ), input.slots, factRegistry, {
         approvedCopy: input.approvedCopy || {},
         claimRegistry: input.claimRegistry || [],
         assetManifest: contract.assetManifest,
