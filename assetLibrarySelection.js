@@ -35,13 +35,25 @@
         : [...current, asset]);
     }
 
+    function removeAsset(assetId) {
+      const affectedInputIds = [];
+      selections.forEach((assets, inputId) => {
+        const remaining = assets.filter((asset) => asset.id !== assetId);
+        if (remaining.length === assets.length) return;
+        selections.set(inputId, remaining);
+        notify(inputId);
+        affectedInputIds.push(inputId);
+      });
+      return affectedInputIds;
+    }
+
     const clear = (inputId) => replace(inputId, []);
     const subscribe = (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     };
 
-    return { clear, configure, get, replace, subscribe, toggle };
+    return { clear, configure, get, removeAsset, replace, subscribe, toggle };
   }
 
   return { createSelectionStore };

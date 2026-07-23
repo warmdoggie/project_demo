@@ -28,4 +28,14 @@ store.clear("single");
 assert.deepEqual(store.get("single"), []);
 assert.deepEqual(changes.at(-1), ["single", []]);
 
-console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));
+store.replace("multi", [a, b]);
+store.replace("single", [a]);
+changes.length = 0;
+
+assert.deepEqual(store.removeAsset("ref-a").sort(), ["multi", "single"]);
+assert.deepEqual(store.get("multi").map((asset) => asset.id), ["ref-b"]);
+assert.deepEqual(store.get("single"), []);
+assert.deepEqual(changes, [["multi", ["ref-b"]], ["single", []]]);
+assert.deepEqual(store.removeAsset("missing"), []);
+
+console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
