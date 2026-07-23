@@ -44,5 +44,8 @@ for (const directory of ["ui-original-legacy", "ui-redesign-industrial", "ui-red
 }
 expect(!serverIndex.includes('app.use("/ui-v2"'), "The obsolete UI V2 mirror route should be removed");
 expect(!serverIndex.includes('app.use("/ui-legacy"'), "The obsolete legacy UI route should be removed");
+expect(html.includes('<div class="app-shell sidebar-collapsed">'), "Sidebar should be collapsed in the initial HTML");
+expect(/id="sidebarToggle"[^>]*aria-expanded="false"/.test(html), "Collapsed sidebar toggle should start with accurate accessibility state");
+expect(appJs.includes('classList.toggle("sidebar-collapsed")'), "Sidebar should remain manually expandable after the initial collapse");
 
-console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 33 }, null, 2));
