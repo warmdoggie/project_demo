@@ -735,7 +735,6 @@ function initAuthControls() {
   const toggle = document.querySelector("#authToggle");
   const userCard = document.querySelector(".user-card");
   const close = document.querySelector("#authClose");
-  const modal = document.querySelector("#authModal");
   const form = document.querySelector("#authForm");
   const message = document.querySelector("#authMessage");
   const refreshWorkspace = document.querySelector("#refreshWorkspace");
@@ -758,9 +757,6 @@ function initAuthControls() {
   });
 
   close?.addEventListener("click", hideAuthModal);
-  modal?.addEventListener("click", (event) => {
-    if (event.target === modal) hideAuthModal();
-  });
 
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();

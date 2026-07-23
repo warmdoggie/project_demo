@@ -47,5 +47,16 @@ expect(!serverIndex.includes('app.use("/ui-legacy"'), "The obsolete legacy UI ro
 expect(html.includes('<div class="app-shell sidebar-collapsed">'), "Sidebar should be collapsed in the initial HTML");
 expect(/id="sidebarToggle"[^>]*aria-expanded="false"/.test(html), "Collapsed sidebar toggle should start with accurate accessibility state");
 expect(appJs.includes('classList.toggle("sidebar-collapsed")'), "Sidebar should remain manually expandable after the initial collapse");
+const authControlsSection = appJs.slice(
+  appJs.indexOf("function initAuthControls()"),
+  appJs.indexOf("function workflowAssets")
+);
+const loginUserSection = appJs.slice(
+  appJs.indexOf("async function loginUser"),
+  appJs.indexOf("async function logoutUser")
+);
+expect(!authControlsSection.includes('document.querySelector("#authModal")'), "Auth controls should not bind backdrop dismissal");
+expect(authControlsSection.includes('close?.addEventListener("click", hideAuthModal)'), "Auth close button should remain the manual dismissal control");
+expect(loginUserSection.includes("hideAuthModal();"), "Successful login should still dismiss the auth modal");
 
-console.log(JSON.stringify({ ok: true, cases: 33 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 36 }, null, 2));
