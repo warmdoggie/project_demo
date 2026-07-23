@@ -138,5 +138,11 @@ expect(/id="singleAssistantMessage"[^>]*\bhidden\b/.test(html), "Single assistan
 expect(/id="singleAssistantActions"(?![^>]*\bhidden\b)/.test(html), "Single save action must remain visible before generation");
 expect(/id="approveSingle"[^>]*\bdisabled\b/.test(html), "Single save action should be disabled until a candidate exists");
 expect(app.includes("function updateSingleSaveButton()"), "Single save state should be derived from the current version");
+expect(app.includes("function removeReferenceAssetFromSelections"), "Deleted references have one shared local cleanup path");
+expect(app.includes("assetLibrarySelection.removeAsset(assetId)"), "Deleted references are removed from every confirmed input selection");
+expect(app.includes("if (error.status !== 404) throw error"), "Already-deleted reference cleanup tolerates only NOT_FOUND");
+expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task creation preflights selected reference IDs");
+expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
+expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 56 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 62 }, null, 2));

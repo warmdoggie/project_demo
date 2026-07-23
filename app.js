@@ -565,8 +565,12 @@ function renderReferenceLibrary() {
     });
     card.querySelector(".reference-library-delete").addEventListener("click", async () => {
       if (!window.confirm(`从素材库删除“${asset.fileName}”？已用于历史任务的文件会保留。`)) return;
-      await apiRequest(`/api/reference-assets/${asset.id}`, { method: "DELETE" });
-      referenceLibrarySelectedIds.delete(asset.id);
+      try {
+        await apiRequest(`/api/reference-assets/${asset.id}`, { method: "DELETE" });
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+      removeReferenceAssetFromSelections(asset.id);
       await refreshReferenceLibrary();
     });
     grid.append(card);
@@ -574,6 +578,12 @@ function renderReferenceLibrary() {
   document.querySelector("#referenceLibrarySelectionCount").textContent = referenceLibrarySelectedIds.size
     ? `已选择 ${referenceLibrarySelectedIds.size} 个素材`
     : "未选择素材";
+}
+
+function removeReferenceAssetFromSelections(assetId) {
+  referenceLibrarySelectedIds.delete(assetId);
+  const affectedInputIds = assetLibrarySelection.removeAsset(assetId);
+  affectedInputIds.forEach(renderLibrarySelectionSummary);
 }
 
 async function refreshReferenceLibrary() {
@@ -843,9 +853,33 @@ async function createBackendTask(workflowType, input) {
   return data.task;
 }
 
+async function reconcileWorkflowLibraryAssets(assets) {
+  const libraryAssets = assets.filter((asset) => asset.libraryAssetId);
+  if (!libraryAssets.length) return assets;
+
+  const data = await apiRequest("/api/reference-assets?limit=200", { method: "GET" });
+  referenceLibraryAssets = data.assets || [];
+  const availableIds = new Set(referenceLibraryAssets.map((asset) => asset.id));
+  const unavailableIds = new Set(
+    libraryAssets.map((asset) => asset.libraryAssetId).filter((id) => !availableIds.has(id))
+  );
+  unavailableIds.forEach(removeReferenceAssetFromSelections);
+
+  const validLibraryInputIds = new Set(
+    libraryAssets.filter((asset) => availableIds.has(asset.libraryAssetId)).map((asset) => asset.sourceInputId)
+  );
+  const invalidInput = libraryAssets.find(
+    (asset) => unavailableIds.has(asset.libraryAssetId) && !validLibraryInputIds.has(asset.sourceInputId)
+  );
+  if (invalidInput) throw new Error("所选参考素材已被删除，请重新选择后再试");
+
+  return assets.filter((asset) => !asset.libraryAssetId || availableIds.has(asset.libraryAssetId));
+}
+
 async function createBackendAssets(taskId, assets) {
+  const reconciledAssets = await reconcileWorkflowLibraryAssets(assets);
   const createdAssets = [];
-  for (const asset of assets) {
+  for (const asset of reconciledAssets) {
     if (asset.libraryAssetId) {
       createdAssets.push(...await reuseLibraryAssets(taskId, asset.sourceInputId, asset.type, {}, [asset.libraryAssetId]));
       continue;
