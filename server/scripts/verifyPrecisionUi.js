@@ -13,6 +13,7 @@ const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 
 expect(html.includes('id="precisionView"'), "Precision production workspace exists");
 expect(html.includes('class="creator-shell precision-creator-shell"'), "Precision workspace reuses the creator shell");
+expect(!html.includes("precision-process-strip"), "Precision workspace omits the redundant numbered process strip");
 expect(html.includes('data-method="precision"'), "Method 03 remains available from the method picker");
 expect(html.includes('data-view="precision"'), "Sidebar exposes method 03 directly");
 expect(html.includes('data-precision-role="source_image"'), "Source image upload is role-aware");

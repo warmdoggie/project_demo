@@ -93,17 +93,17 @@ async function main() {
     reopened.versions.map((version) => version.candidateIndex).join(",") === "1,2,3,4,5,6",
     "Reopened task versions should use deterministic candidate order"
   );
-  expect(complete.versions.every((version) => version.isSaved === false), "New candidates should be explicitly marked as unsaved");
-  expect((await historyService.listHistory({ taskId: task.id })).length === 0, "Unselected candidates must not appear in saved history");
+  expect(complete.versions.every((version) => version.isSaved === true), "New candidates should be saved by default");
+  expect((await historyService.listHistory({ taskId: task.id })).length === 6, "Every generated candidate should appear in saved history by default");
   await versionService.selectVersions(complete.versions.slice(0, 2).map((version) => version.id));
   const savedHistory = await historyService.listHistory({ taskId: task.id });
-  expect(savedHistory.length === 2, "Every explicitly saved candidate should appear in history");
-  expect(complete.versions.slice(0, 2).every((version) => savedHistory.some((item) => item.versionId === version.id)), "Saved history should contain both selected candidates");
+  expect(savedHistory.length === 6, "Selecting candidates should not remove other automatically saved results from history");
+  expect(complete.versions.slice(0, 2).every((version) => savedHistory.some((item) => item.versionId === version.id)), "Saved history should contain selected candidates");
   await versionService.deleteVersion(complete.versions[0].id);
-  expect((await historyService.listHistory({ taskId: task.id })).length === 1, "Deleting a saved version should remove it from saved history");
+  expect((await historyService.listHistory({ taskId: task.id })).length === 5, "Deleting a saved version should remove it from saved history");
   const restored = await versionService.selectVersion(complete.versions[0].id);
   expect(restored.version.status === "generated" && !restored.version.deletedAt, "Saving a deleted version again should restore it");
-  expect((await historyService.listHistory({ taskId: task.id })).length === 2, "A restored version should return to saved history");
+  expect((await historyService.listHistory({ taskId: task.id })).length === 6, "A restored version should return to saved history");
 
   const { updateDatabase } = require("../repositories/storageRepository");
   const legacyVersion = { ...complete.versions[2], id: "version_legacy_saved", isSelected: false };

@@ -136,6 +136,18 @@ expect(app.includes('eyebrow: "保存历史"') && app.includes('title: "保存�
 expect(!html.includes("先上传参考方向"), "Single assistant should not show the initial reference-direction card");
 expect(/id="singleAssistantMessage"[^>]*\bhidden\b/.test(html), "Single assistant status card should start hidden");
 expect(/id="singleAssistantActions"(?![^>]*\bhidden\b)/.test(html), "Single save action must remain visible before generation");
+expect(html.includes('id="singlePackageText"') && html.includes('id="singleSkus"') && html.includes('id="singleIngredients"'), "Single workflow collects product facts before generation");
+expect(!html.includes('id="singleAssistScopes"') && !html.includes("需要 AI 辅助的部分"), "Single workflow should not expose the redundant AI assist scope controls");
+expect(html.includes('name="singlePromptSource"') && html.includes('id="generateSinglePromptDraft"'), "Single prompt can be written manually or drafted by AI");
+expect(html.includes('id="singlePromptReviewed"'), "Single AI prompt requires explicit human review");
+expect(app.includes('if (!document.querySelector("#singlePromptReviewed").checked)'), "Single generation blocks unreviewed prompts");
+expect(app.includes('requestedCount: 1'), "Single workflow always requests exactly one image");
+expect(app.includes('version?.verificationStatus === "passed"'), "Single save requires a passed fidelity result");
+expect(html.includes('id="singleFidelityReport"'), "Single workflow exposes its fidelity report");
+expect(
+  app.includes('asset.type === "product_white_bg" || asset.type === "product_standard"'),
+  "Single generation accepts uploaded white-background products and standard product assets"
+);
 expect(/id="approveSingle"[^>]*\bdisabled\b/.test(html), "Single save action should be disabled until a candidate exists");
 expect(app.includes("function updateSingleSaveButton()"), "Single save state should be derived from the current version");
 expect(app.includes("function removeReferenceAssetFromSelections"), "Deleted references have one shared local cleanup path");

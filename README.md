@@ -72,7 +72,7 @@ CORS 基础配置
 生成失败状态落库
 JSON 存储损坏保护
 Repository 存储入口抽象
-PostgreSQL 持久化，以及 SQLite / JSON 本地回退
+PostgreSQL 持久化
 Session 登录、角色权限和审计日志
 真实图片上传
 版本返修与审核
@@ -97,7 +97,7 @@ Session 登录、角色权限和审计日志
 ```text
 Frontend: HTML / CSS / Vanilla JavaScript
 Backend: Node.js / Express
-Storage: PostgreSQL（默认）/ SQLite / db.json（显式回退）
+Storage: PostgreSQL
 Generation: mock / OpenAI / Gemini / APIMart
 ```
 
@@ -116,7 +116,6 @@ Generation: mock / OpenAI / Gemini / APIMart
 │  ├─ providers/
 │  ├─ repositories/
 │  ├─ storage/
-│  │  ├─ db.json
 │  │  └─ uploads/.gitkeep
 │  └─ utils/
 ├─ ARCHITECTURE.md
@@ -130,11 +129,10 @@ Generation: mock / OpenAI / Gemini / APIMart
 
 ```powershell
 npm run db:up
-npm run db:migrate:sqlite-to-postgres
 npm run dev
 ```
 
-迁移只读取 `server/storage/app.sqlite`，可安全重复执行；`npm run db:down` 只停止容器，保留 Docker 数据卷。
+`npm run db:down` 只停止容器，保留 Docker 数据卷。
 
 安装依赖：
 
@@ -190,7 +188,7 @@ JSON_BODY_LIMIT=1mb
 说明：
 
 ```text
-本地默认使用 Docker PostgreSQL；SQLite 和 JSON 仅作为显式回退。首次切换时运行 `npm run db:migrate:sqlite-to-postgres`，该命令会保留原始 SQLite 文件并支持重复执行。
+本地和生产运行时统一使用 PostgreSQL。`DATABASE_URL` 是必填配置；`npm run db:up` 可启动项目自带的本地 PostgreSQL 容器。
 生产环境必须配置 ALLOWED_ORIGINS、非默认 SESSION_SECRET，并设置 AUTH_REQUIRED=true
 AI_PROVIDER 使用真实服务时，必须配置对应 API Key、模型和服务地址
 ```
@@ -314,23 +312,22 @@ Invoke-RestMethod -Uri http://localhost:3000/api/history
 
 ## 存储说明
 
-当前默认使用：
+当前唯一运行时存储：
 
 ```text
 PostgreSQL（Docker `postgres_data` volume）
 ```
 
-设置 `STORAGE_DRIVER=sqlite` 时可回退到 `server/storage/app.sqlite`；设置 `STORAGE_DRIVER=json` 时可回退到 `server/storage/db.json`。JSON 只适合临时 demo 和单人验证，不适合多人并发使用；运行数据不应提交到 Git。
+`STORAGE_DRIVER` 必须为 `postgres`，并且必须提供 `DATABASE_URL`。业务运行不再支持 SQLite 或 JSON 文件数据库。
 
 已完成：
 
 ```text
 server/repositories/storageRepository.js
 server/repositories/postgresRepository.js
-server/repositories/sqliteRepository.js
 ```
 
-业务 service 已经依赖统一的 `storageRepository`，不再直接依赖具体 driver。当前 PostgreSQL、SQLite 和 JSON 都通过该边界实现。
+业务 service 通过统一的 `storageRepository` 使用 PostgreSQL。遗留 JSON Repository 只服务于离线测试夹具，不属于可部署运行时。
 
 建议下一步补充：
 
@@ -408,7 +405,7 @@ Method 03 支持显式 `guided_edit`：原图与替换参考图按角色顺序�
 npm run verify
 ```
 
-该命令会执行编码检查、运行配置契约、Provider 离线契约、隔离的 HTTP/Session 集成测试、Phase 3 返修审核链路和 Phase 4 SQLite/认证链路验证，不会调用真实 AI 服务或产生模型费用。
+该命令会执行编码检查、运行配置契约、Provider 离线契约、隔离的 HTTP/Session 集成测试、返修审核链路和认证验证，不会调用真实 AI 服务或产生模型费用。
 
 真实 Provider 最小联调（会发起一次单图请求并可能产生费用）：
 

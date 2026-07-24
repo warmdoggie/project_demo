@@ -393,6 +393,20 @@ async function resumeSlotVerification(jobId, slotId) {
   return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
 }
 
+async function retryPromptVerification(versionId) {
+  const db = await readDatabase();
+  const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  if (!version?.promptOptimizationItemId || !version.jobId || !version.assetId) {
+    throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Generated version cannot be reverified");
+  }
+  const job = db.generationJobs.find((candidate) => candidate.id === version.jobId);
+  const slot = job?.slots.find((candidate) => candidate.versionId === versionId);
+  if (!job || !slot) {
+    throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Generation slot cannot be reverified");
+  }
+  return finishPromptVerification(job.id, slot.id, version.id, version.assetId);
+}
+
 async function completeSlot(jobId, slotId, output) {
   let result;
   await updateDatabase((db) => {
@@ -413,7 +427,7 @@ async function completeSlot(jobId, slotId, output) {
       id: createId("version"), taskId: job.taskId, jobId, slotId: job.canvasSlotId || slotId,
       parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
       candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
-      assetId: asset.id, status: "generated", isSelected: false, isSaved: false,
+      assetId: asset.id, status: "generated", isSelected: false, isSaved: true,
       title: `${task.title} V${job.versionNumber}-${slot.index}`,
       promptSnapshot: job.prompt,
       promptOptimizationItemId: job.promptOptimizationItemId,
@@ -472,5 +486,6 @@ async function getGenerationJob(id) {
 module.exports = {
   completeSlot, createGenerationJob, failSlot, getGenerationJob,
   markSlotPolling, markSlotRunning, markSlotSaving, markSlotSubmitting,
-  markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification
+  markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification,
+  retryPromptVerification
 };

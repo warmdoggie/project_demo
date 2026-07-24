@@ -629,6 +629,9 @@ async function savePlanItemPrompt(itemId, input = {}, actorId = "local-user") {
   await updateDatabase((db) => {
     const item = db.promptOptimizationItems.find((candidate) => candidate.id === itemId);
     if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
+    const englishAdCopy = Object.prototype.hasOwnProperty.call(input, "englishAdCopy")
+      ? text(input.englishAdCopy)
+      : item.englishAdCopy;
     const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
     if (plan?.status === "confirmed") throw createHttpError(409, "PLAN_CONFIRMED", "Confirmed prompts cannot be edited");
     const slot = validateSelectedSlots([item.slotType || item.slotId], plan.factsSnapshot)[0];
@@ -637,14 +640,16 @@ async function savePlanItemPrompt(itemId, input = {}, actorId = "local-user") {
       ...requiredFactValues(slot, plan.factsSnapshot)
     ])];
     assertPromptPreservesFacts(prompt, plan.factsSnapshot, requiredLockedFacts);
+    assertEnglishCopy(englishAdCopy);
     const now = new Date().toISOString();
     const promptVersion = item.promptVersion + 1;
     updated = {
       ...item,
       chinesePrompt: prompt,
       renderedPromptText: prompt,
+      englishAdCopy,
       promptVersion,
-      promptRevisions: [...item.promptRevisions, { version: promptVersion, chinesePrompt: prompt, actorId, createdAt: now }],
+      promptRevisions: [...item.promptRevisions, { version: promptVersion, chinesePrompt: prompt, englishAdCopy, actorId, createdAt: now }],
       updatedAt: now
     };
     return appendAuditLog({

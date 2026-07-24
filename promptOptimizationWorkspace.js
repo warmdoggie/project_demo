@@ -482,7 +482,7 @@
     return `<article class="temu-plan-item" data-temu-item-id="${escape(item.id)}" data-slot-instance-id="${escape(item.slotInstanceId)}">
       <header><div><small>第 ${escape(item.slotIndex)} 张 · ${escape(item.slotType || item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
-      <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" readonly></label>
+      <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" data-temu-english-copy></label>
       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt>${escape(item.chinesePrompt)}</textarea></label>
       <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
       <div class="temu-item-actions"><span data-temu-item-status>等待审核</span><button type="button" class="secondary-button" data-temu-save>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" ? "" : "disabled"}>生成此图</button></div>
@@ -502,9 +502,10 @@
     const itemId = card.dataset.temuItemId;
     const status = card.querySelector("[data-temu-item-status]");
     const chinesePrompt = card.querySelector("[data-temu-prompt]").value.trim();
+    const englishAdCopy = card.querySelector("[data-temu-english-copy]").value.trim();
     status.textContent = "保存中…";
     try {
-      const data = await apiRequest(`/api/prompt-optimization-items/${itemId}/prompt`, { method: "PATCH", body: { chinesePrompt } });
+      const data = await apiRequest(`/api/prompt-optimization-items/${itemId}/prompt`, { method: "PATCH", body: { chinesePrompt, englishAdCopy } });
       state.items = state.items.map((item) => item.id === itemId ? data.item : item);
       status.textContent = `已保存 V${data.item.promptVersion}`;
       card.querySelector("header > span").textContent = `Prompt V${data.item.promptVersion}`;
@@ -522,7 +523,8 @@
       for (const card of document.querySelectorAll("[data-temu-item-id]")) {
         const item = state.items.find((candidate) => candidate.id === card.dataset.temuItemId);
         const prompt = card.querySelector("[data-temu-prompt]").value.trim();
-        if (prompt !== item.chinesePrompt) {
+        const englishAdCopy = card.querySelector("[data-temu-english-copy]").value.trim();
+        if (prompt !== item.chinesePrompt || englishAdCopy !== item.englishAdCopy) {
           const saved = await savePromptCard(card);
           if (!saved) throw new Error("存在未保存成功的 Prompt，请修正后再确认。");
         }
@@ -550,7 +552,7 @@
     try {
       const actionPath = button.dataset.generated === "true" ? "regenerate" : "generation-jobs";
       await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
-        method: "POST", body: { modelConfig: { size: "1:1", quality: "draft" } }
+        method: "POST", body: { modelConfig: { size: "1:1", quality: "high" } }
       });
       button.dataset.generated = "true";
       button.textContent = "重新生成此图";
@@ -573,7 +575,7 @@
     try {
       const started = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/generate-suite`, {
         method: "POST",
-        body: { modelConfig: { size: "1:1", quality: "draft" } }
+        body: { modelConfig: { size: "1:1", quality: "high" } }
       });
       setWorkspaceStage("results");
       progress.textContent = `已启动 ${started.jobs.length} 个图位，图片完成后会逐张显示。`;
@@ -649,9 +651,23 @@
         <div class="temu-standard-evidence-images">${standardImages || "<p>暂无产品标准原图</p>"}</div>
         <ul>${checks}</ul>
       </details>
-      ${report.status === "manual_review_required" ? '<div class="temu-manual-review"><input placeholder="填写人工核对依据"><button type="button" class="secondary-button">人工确认通过</button></div>' : ""}
+      ${report.status === "manual_review_required" ? '<div class="temu-manual-review"><button type="button" class="secondary-button fidelity-auto-retry">重新自动核验</button><input placeholder="填写人工核对依据"><button type="button" class="secondary-button fidelity-manual-approve">人工确认通过</button></div>' : ""}
     </div>`;
-    const manualButton = container.querySelector(".temu-manual-review button");
+    const retryButton = container.querySelector(".fidelity-auto-retry");
+    retryButton?.addEventListener("click", async () => {
+      retryButton.disabled = true;
+      retryButton.textContent = "正在重新核验…";
+      try {
+        const data = await apiRequest(`/api/versions/${context.version.id}/verification-report/retry`, { method: "POST" });
+        renderVerificationReport(container, data.report, context);
+        await context.onApproved?.(data.report);
+      } catch (error) {
+        retryButton.disabled = false;
+        retryButton.textContent = "重新自动核验";
+        window.alert(error.message || "重新核验失败");
+      }
+    });
+    const manualButton = container.querySelector(".fidelity-manual-approve");
     manualButton?.addEventListener("click", async () => {
       const reason = container.querySelector(".temu-manual-review input").value.trim();
       if (!reason) return;

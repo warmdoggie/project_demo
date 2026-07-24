@@ -67,6 +67,10 @@ expect(app.includes('class="temu-library-selection-item"'), "Prompt library summ
 expect(app.includes("escapeHtml(asset.thumbnailUrl || asset.url)"), "Prompt library summary escapes selected asset URLs");
 expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escapes selected asset names");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
+expect(workspace.includes("data-temu-english-copy") && !workspace.includes('data-temu-english-copy readonly'), "English ad copy is editable");
+expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt save persists English ad copy");
+expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
+expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
 expect(html.includes('id="temuPromptRunLog"'), "Workspace contains prompt run log");
 expect(html.includes('id="temuAnalysisReview"'), "Analysis review region exists");

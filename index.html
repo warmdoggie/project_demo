@@ -469,11 +469,11 @@
         </div>
 
         <div class="single-process-strip">
-          <span><b>01</b>准备白底图<small>约 20 分钟</small></span>
+            <span><b>01</b>产品事实<small>锁定视觉基准</small></span>
           <i>→</i>
-          <span><b>02</b>AI 修产品图<small>约 30 分钟</small></span>
+            <span><b>02</b>提示词审核<small>人工或 AI 草稿</small></span>
           <i>→</i>
-          <span class="active"><b>03</b>参考排版制作<small>当前工作台</small></span>
+            <span class="active"><b>03</b>生成单图<small>固定 1 张</small></span>
           <i>→</i>
           <span><b>04</b>人工检查<small>细节调整</small></span>
         </div>
@@ -487,9 +487,14 @@
 
             <div class="inspector-scroll">
               <label class="suite-field">
-                <span>产品名称 / SKU</span>
+                <span>产品名 *</span>
                 <input id="singleProduct" value="雾感丝绒唇釉 · LIP-024">
               </label>
+
+              <label class="suite-field"><span>品牌</span><input id="singleBrand" placeholder="包装上的品牌名"></label>
+              <label class="suite-field"><span>尺寸 / 规格</span><input id="singleDimensions" placeholder="例如：5 ml / 12 × 2 cm"></label>
+              <label class="suite-field"><span>包装与标签原文</span><textarea id="singlePackageText" placeholder="每行一项，必须与标准产品图一致"></textarea></label>
+              <label class="suite-field"><span>SKU / 色号</span><textarea id="singleSkus" placeholder="每行格式：03 | 03 Rose"></textarea></label>
 
               <div class="suite-field-row">
                 <label class="suite-field">
@@ -505,9 +510,19 @@
               </div>
 
               <label class="suite-field">
-                <span>基础卖点</span>
+                <span>已确认卖点</span>
                 <textarea id="singleSellingPoint">持久不脱妆、轻盈丝绒雾感、日常通勤。</textarea>
               </label>
+
+              <details class="single-facts-more">
+                <summary>更多产品事实</summary>
+                <label class="suite-field"><span>成分 / 材质事实</span><textarea id="singleIngredients" placeholder="每行一项；仅写可确认事实"></textarea></label>
+                <label class="suite-field"><span>包装内物品 / 配件</span><textarea id="singleAccessories" placeholder="每行一项"></textarea></label>
+                <label class="suite-field"><span>工艺事实</span><textarea id="singleCraft" placeholder="每行一项"></textarea></label>
+                <label class="suite-field"><span>使用方法与注意事项</span><textarea id="singleUsageAdvice" placeholder="每行一项"></textarea></label>
+                <label class="suite-field"><span>售后政策</span><textarea id="singleAfterSales" placeholder="每行一项"></textarea></label>
+                <label class="suite-field"><span>模特要求</span><textarea id="singleModelProfile" placeholder="只写已确认要求"></textarea></label>
+              </details>
 
               <label class="suite-field">
                 <span>目标人群</span>
@@ -521,16 +536,6 @@
               </label>
               <button type="button" class="upload-library-save" data-save-upload="singleProductFile" disabled>保存到素材库</button>
               <button type="button" class="reference-library-button compact" data-reference-library-target="singleProductFile">从素材库选择产品图</button>
-
-              <fieldset class="suite-field">
-                <legend>需要 AI 辅助的部分</legend>
-                <div class="constraint-stack" id="singleAssistScopes">
-                  <label><input type="checkbox" checked value="背景"><span>背景</span></label>
-                  <label><input type="checkbox" value="模特"><span>模特 / 妆效</span></label>
-                  <label><input type="checkbox" checked value="局部效果"><span>局部效果</span></label>
-                  <label><input type="checkbox" value="装饰素材"><span>装饰素材</span></label>
-                </div>
-              </fieldset>
 
               <div class="process-note">
                 <span>预计制作</span>
@@ -596,13 +601,19 @@
             </div>
 
             <div class="canvas-prompt">
+              <fieldset class="single-prompt-source">
+                <legend>提示词来源</legend>
+                <label><input type="radio" name="singlePromptSource" value="manual" checked> 自己写</label>
+                <label><input type="radio" name="singlePromptSource" value="ai"> AI 生成草稿</label>
+                <button type="button" id="generateSinglePromptDraft">AI 生成提示词</button>
+              </fieldset>
               <div class="prompt-context">
                 <span>◇</span>
-                <div><strong>描述这张图要怎么制作</strong><small>AI 只辅助生成选定素材，真实产品由美工保留和合成</small></div>
+                <div><strong>审核这张图的最终提示词</strong><small>AI 草稿必须人工检查、修改或明确确认后才能生图</small></div>
               </div>
               <textarea id="singlePrompt">参考上传图片的左文右产品布局，为唇釉生成柔和裸粉背景和高级棚拍光影，突出持久不脱妆。保留右侧产品位置和左侧文案留白，只生成背景与局部光影素材。</textarea>
               <div class="prompt-send-row">
-                <span>⌘ + Enter 快速生成</span>
+                <label class="single-prompt-review"><input type="checkbox" id="singlePromptReviewed"> 我已审核提示词与产品事实一致</label>
                 <button type="button" class="primary-button" id="generateSingle">生成当前单张 <b>◇</b></button>
               </div>
             </div>
@@ -628,6 +639,8 @@
                 <span><b>1</b><small>单张方案</small></span>
                 <span><b>人工</b><small>最终合成</small></span>
               </div>
+
+              <button type="button" class="reference-library-button compact" id="singleFidelityReport" hidden>查看产品保真报告</button>
 
               <div class="single-revision-box">
                 <span>哪里不合适？选择修改范围</span>
@@ -659,13 +672,6 @@
             <strong>精确需求制作 + AI 辅助</strong>
             <small>严格执行需求 · 指定素材替换 · 人工审美把关</small>
           </div>
-        </div>
-
-        <div class="single-process-strip precision-process-strip">
-          <span><b>01</b>锁定完整需求<small>排版、风格与细节</small></span><i>→</i>
-          <span><b>02</b>准备准确素材<small>原稿与指定参照</small></span><i>→</i>
-          <span class="active"><b>03</b>局部精修制作<small>当前工作台</small></span><i>→</i>
-          <span><b>04</b>人工审核交付<small>版本与数据反馈</small></span>
         </div>
 
         <div class="creator-shell precision-creator-shell">

@@ -32,7 +32,10 @@ function normalizeBrief(value) {
     outputSize: normalizeString(brief.outputSize),
     deliveryDeadline: normalizeString(brief.deliveryDeadline),
     promptText: normalizeString(brief.promptText),
-    notes: normalizeString(brief.notes)
+    notes: normalizeString(brief.notes),
+    productFacts: brief.productFacts && typeof brief.productFacts === "object" ? brief.productFacts : null,
+    promptSource: ["manual", "ai"].includes(normalizeString(brief.promptSource)) ? normalizeString(brief.promptSource) : "manual",
+    promptReviewed: brief.promptReviewed === true
   };
 }
 

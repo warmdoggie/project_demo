@@ -29,6 +29,32 @@ async function main() {
   expect(userContent.filter((part) => part.type === "image_url").length === 2, "Standard and generated images are both submitted");
   expect(userContent.some((part) => part.type === "text" && part.text.includes("FRAME")), "Locked facts are included");
   expect(result.checks[0].key === "logo", "Fidelity checks are parsed");
+
+  let boundedRequest;
+  await verifyWithConfig({
+    standardAssets: Array.from({ length: 6 }, (_, index) => ({
+      id: `standard-${index + 1}`,
+      url: `https://example.com/standard-${index + 1}.png`,
+      mimeType: "image/png"
+    })),
+    generatedAsset: { id: "generated", url: "https://example.com/generated.png", mimeType: "image/png" },
+    lockedFacts: [],
+    englishAdCopy: ""
+  }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "vision-model",
+    maxStandardImages: 4,
+    fetchImpl: async (url, options) => {
+      boundedRequest = JSON.parse(options.body);
+      return {
+        ok: true, status: 200,
+        json: async () => ({ choices: [{ message: { content: JSON.stringify({ checks: [] }) } }] })
+      };
+    }
+  });
+  expect(
+    boundedRequest.messages[1].content.filter((part) => part.type === "image_url").length === 5,
+    "Fidelity requests reserve one image block for the generated result"
+  );
   const { normalizeChecks } = require("../services/productFidelityService");
   const { resolveStatus } = require("../services/productFidelityService");
   const normalized = normalizeChecks([{ key: "logo", required: false, state: "mismatch", score: 0.1 }]);
@@ -50,7 +76,7 @@ async function main() {
   expect(structuredError?.statusCode === 429, "Fidelity provider retains HTTP status");
   expect(structuredError?.failureCategory === "rate_limit", "Fidelity rate limits are categorized");
 
-  console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
 }
 
 main().catch((error) => {

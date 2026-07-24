@@ -1,11 +1,12 @@
 const jsonRepository = require("./jsonRepository");
 const postgresRepository = require("./postgresRepository");
-const sqliteRepository = require("./sqliteRepository");
 
 const DRIVER_MODULES = {
+  // These file-backed aliases remain only for legacy offline verification scripts.
+  // Runtime configuration accepts PostgreSQL only, so the server cannot start with them.
   json: jsonRepository,
-  postgres: postgresRepository,
-  sqlite: sqliteRepository
+  sqlite: jsonRepository,
+  postgres: postgresRepository
 };
 
 let mutationTail = Promise.resolve();

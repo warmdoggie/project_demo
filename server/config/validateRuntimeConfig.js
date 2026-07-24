@@ -1,4 +1,4 @@
-const SUPPORTED_STORAGE_DRIVERS = new Set(["json", "postgres", "sqlite"]);
+const SUPPORTED_STORAGE_DRIVERS = new Set(["postgres"]);
 const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
 const SUPPORTED_PROMPT_AGENT_PROVIDERS = new Set(["mock", "apimart"]);
 const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
@@ -34,7 +34,7 @@ function validateRuntimeConfig(env = process.env) {
   if (!SUPPORTED_STORAGE_DRIVERS.has(storageDriver)) {
     errors.push(`STORAGE_DRIVER must be one of: ${[...SUPPORTED_STORAGE_DRIVERS].join(", ")}`);
   }
-  if (storageDriver === "postgres" && !env.DATABASE_URL) {
+  if (!env.DATABASE_URL) {
     errors.push("DATABASE_URL is required when STORAGE_DRIVER=postgres");
   }
   if (!SUPPORTED_AI_PROVIDERS.has(aiProvider)) {
@@ -118,7 +118,6 @@ function validateRuntimeConfig(env = process.env) {
     }
     if (!env.ALLOWED_ORIGINS) errors.push("ALLOWED_ORIGINS is required in production");
     if (!isTrue(env.AUTH_REQUIRED)) errors.push("AUTH_REQUIRED=true is required in production");
-    if (storageDriver === "json") errors.push("STORAGE_DRIVER=json is not supported in production");
     warnings.push("The default in-memory session store is not suitable for multi-instance deployment");
     warnings.push("Local uploads require a shared volume, backup policy, or object storage before multi-instance deployment");
   }

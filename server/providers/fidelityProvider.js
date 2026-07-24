@@ -54,7 +54,13 @@ async function verifyWithConfig(input, config = {}) {
   if (!baseUrl || !apiKey || !model) {
     throw createHttpError(500, "CONFIGURATION_ERROR", "Fidelity provider configuration is incomplete");
   }
-  const standardUrls = await Promise.all(input.standardAssets.map(assetImageUrl));
+  // The configured visual analyzer is proven with five image blocks. Keep one
+  // block for the generated result and bound the product standards so a suite
+  // with many uploaded views does not make every verification request invalid.
+  const maxStandardImages = Math.max(1, Number(config.maxStandardImages) || 4);
+  const selectedStandardAssets = (Array.isArray(input.standardAssets) ? input.standardAssets : [])
+    .slice(0, maxStandardImages);
+  const standardUrls = await Promise.all(selectedStandardAssets.map(assetImageUrl));
   const generatedUrl = await assetImageUrl(input.generatedAsset);
   const content = [
     {
@@ -108,7 +114,8 @@ async function verifyWithOpenAICompatible(input) {
     apiKey: process.env.FIDELITY_API_KEY || process.env.APIMART_API_KEY,
     model: process.env.FIDELITY_MODEL,
     path: process.env.FIDELITY_PATH || "/chat/completions",
-    timeoutMs: process.env.FIDELITY_TIMEOUT_MS
+    timeoutMs: process.env.FIDELITY_TIMEOUT_MS,
+    maxStandardImages: process.env.FIDELITY_MAX_STANDARD_IMAGES
   });
 }
 
@@ -160,7 +167,8 @@ async function verifyPrecisionFidelity(input) {
     apiKey: process.env.FIDELITY_API_KEY || process.env.APIMART_API_KEY,
     model: process.env.FIDELITY_MODEL,
     path: process.env.FIDELITY_PATH || "/chat/completions",
-    timeoutMs: process.env.FIDELITY_TIMEOUT_MS
+    timeoutMs: process.env.FIDELITY_TIMEOUT_MS,
+    maxStandardImages: process.env.FIDELITY_MAX_STANDARD_IMAGES
   });
   return { provider, model: process.env.FIDELITY_MODEL, checks: result.checks };
 }

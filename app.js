@@ -841,7 +841,10 @@ async function createBackendTask(workflowType, input) {
         visualStyle: input.visualStyle || "",
         layoutRequirement: input.layoutRequirement || "none",
         promptText: input.prompt || "",
-        notes: input.notes || ""
+        notes: input.notes || "",
+        productFacts: input.productFacts || null,
+        promptSource: input.promptSource || "manual",
+        promptReviewed: Boolean(input.promptReviewed)
       },
       constraints: input.constraints || ["product_shape", "product_color", "logo_text"]
     }
@@ -1009,6 +1012,28 @@ function renderSuiteJob(detail) {
     image.alt = `Generated candidate ${slot.index}`;
     artboard.prepend(image);
     artboard.classList.add("has-generated-preview");
+    const deleteAction = document.createElement("button");
+    deleteAction.type = "button";
+    deleteAction.className = "generated-delete-action";
+    deleteAction.setAttribute("aria-label", `删除第 ${slot.index} 张生成图`);
+    deleteAction.title = "删除这张生成图";
+    deleteAction.textContent = "×";
+    deleteAction.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!window.confirm("删除这张生成图？删除后仍可重新生成。")) return;
+      deleteAction.disabled = true;
+      try {
+        await deleteBackendVersion(version.id);
+        selectedSuiteImages.delete(artboard);
+        await openTask(job.taskId);
+        setSuiteFeedback("图片已删除，可回到 Prompt 阶段重新生成此图。");
+      } catch (error) {
+        deleteAction.disabled = false;
+        setSuiteFeedback(`删除失败：${error.message}`);
+      }
+    });
+    artboard.append(deleteAction);
     if (slot.status === "manual_review_required") {
       const badge = document.createElement("span");
       badge.className = "suite-fidelity-badge";
@@ -1041,7 +1066,7 @@ function renderSuiteJob(detail) {
         try {
           await apiRequest(`/api/prompt-optimization-items/${slot.promptOptimizationItemId}/regenerate`, {
             method: "POST",
-            body: { modelConfig: { size: "1:1", quality: "draft" } }
+            body: { modelConfig: { size: "1:1", quality: "high" } }
           });
           await openTask(job.taskId);
         } catch (error) {
@@ -1105,7 +1130,7 @@ function promptSuiteDetail(detail) {
       slots,
       prompt: jobsById.get(entries[0]?.jobId)?.prompt || {}
     },
-    versions: (detail.versions || []).filter((version) => versionIds.has(version.id)),
+    versions: (detail.versions || []).filter((version) => versionIds.has(version.id) && version.status !== "deleted"),
     assets: detail.assets || []
   };
 }
@@ -1186,6 +1211,7 @@ function clearGeneratedPreview(container) {
   container?.querySelectorAll(".fidelity-retry-action").forEach((item) => item.remove());
   container?.querySelectorAll(".suite-fidelity-badge").forEach((item) => item.remove());
   container?.querySelectorAll(".fidelity-review-action").forEach((item) => item.remove());
+  container?.querySelectorAll(".generated-delete-action").forEach((item) => item.remove());
   container?.classList.remove("has-generated-preview", "missing-generated-preview", "saved-generated-preview");
   if (container?.dataset) delete container.dataset.saved;
 }
@@ -1664,6 +1690,10 @@ async function openTask(taskId) {
   }
   document.querySelector("#singleProduct").value = task.productName || task.title || "";
   document.querySelector("#singlePrompt").value = latestJob?.prompt?.userPrompt || task.brief?.promptText || "";
+  restoreSingleProductFacts(task.brief?.productFacts || {});
+  const promptSource = task.brief?.promptSource === "ai" ? "ai" : "manual";
+  document.querySelector(`input[name="singlePromptSource"][value="${promptSource}"]`).checked = true;
+  document.querySelector("#singlePromptReviewed").checked = task.brief?.promptReviewed === true;
   showView("single");
   currentSingleGeneration = { task, job: latestJob, versions, assets };
   if (versions.length) {
@@ -2293,6 +2323,91 @@ function setSingleFeedback(message) {
   feedback.classList.add("show");
 }
 
+function singleFactLines(selector) {
+  return document.querySelector(selector).value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+}
+
+function collectSingleProductFacts() {
+  return {
+    productName: document.querySelector("#singleProduct").value.trim(),
+    brand: document.querySelector("#singleBrand").value.trim(),
+    dimensions: document.querySelector("#singleDimensions").value.trim(),
+    packageText: singleFactLines("#singlePackageText"),
+    skus: singleFactLines("#singleSkus"),
+    claims: singleFactLines("#singleSellingPoint"),
+    ingredients: singleFactLines("#singleIngredients"),
+    accessories: singleFactLines("#singleAccessories"),
+    craft: singleFactLines("#singleCraft"),
+    usageAdvice: singleFactLines("#singleUsageAdvice"),
+    afterSales: singleFactLines("#singleAfterSales"),
+    modelProfile: document.querySelector("#singleModelProfile").value.trim()
+  };
+}
+
+function restoreSingleProductFacts(facts = {}) {
+  const values = {
+    singleProduct: facts.productName,
+    singleBrand: facts.brand,
+    singleDimensions: facts.dimensions,
+    singlePackageText: facts.packageText,
+    singleSkus: facts.skus,
+    singleSellingPoint: facts.claims,
+    singleIngredients: facts.ingredients,
+    singleAccessories: facts.accessories,
+    singleCraft: facts.craft,
+    singleUsageAdvice: facts.usageAdvice,
+    singleAfterSales: facts.afterSales,
+    singleModelProfile: facts.modelProfile
+  };
+  Object.entries(values).forEach(([id, value]) => {
+    const input = document.getElementById(id);
+    if (!input || value === undefined || value === null) return;
+    input.value = Array.isArray(value) ? value.join("\n") : value;
+  });
+}
+
+function selectedSinglePromptSource() {
+  return document.querySelector('input[name="singlePromptSource"]:checked')?.value || "manual";
+}
+
+function resetSinglePromptReview() {
+  document.querySelector("#singlePromptReviewed").checked = false;
+}
+
+document.querySelector("#generateSinglePromptDraft").addEventListener("click", async () => {
+  const button = document.querySelector("#generateSinglePromptDraft");
+  const productFacts = collectSingleProductFacts();
+  if (!productFacts.productName) {
+    setSingleFeedback("请先填写产品名并上传标准产品图。");
+    document.querySelector("#singleProduct").focus();
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "AI 正在生成…";
+  try {
+    document.querySelector('input[name="singlePromptSource"][value="ai"]').checked = true;
+    const data = await apiRequest("/api/single-prompt-drafts", {
+      method: "POST",
+      body: {
+        productFacts,
+        imageType: document.querySelector("#singleImageType").value,
+        creativeDirection: document.querySelector("#singlePrompt").value.trim()
+      }
+    });
+    document.querySelector("#singlePrompt").value = data.promptText;
+    resetSinglePromptReview();
+    setSingleFeedback("AI 提示词草稿已生成。请逐项核对产品事实并人工修改，确认后才能生成图片。");
+  } catch (error) {
+    setSingleFeedback(`AI 提示词生成失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "AI 生成提示词";
+  }
+});
+
+document.querySelector("#singlePrompt").addEventListener("input", resetSinglePromptReview);
+document.querySelectorAll('input[name="singlePromptSource"]').forEach((input) => input.addEventListener("change", resetSinglePromptReview));
+
 function currentSingleVersion() {
   return [...(currentSingleGeneration?.versions || [])]
     .sort((a, b) => Number(b.versionNumber || 0) - Number(a.versionNumber || 0))[0] || null;
@@ -2302,9 +2417,25 @@ function updateSingleSaveButton() {
   const button = document.querySelector("#approveSingle");
   const version = currentSingleVersion();
   const isSaved = Boolean(version?.isSaved || version?.isSelected);
-  button.disabled = !singleGenerated || !version || isSaved;
-  button.textContent = isSaved ? "已保存到保存历史" : "保存当前单张";
+  const fidelityPassed = version?.verificationStatus === "passed";
+  button.disabled = !singleGenerated || !version || !fidelityPassed || isSaved;
+  button.textContent = isSaved ? "已保存到保存历史" : fidelityPassed ? "保存当前单张" : "保真未通过，暂不可保存";
 }
+
+document.querySelector("#singleFidelityReport").addEventListener("click", async () => {
+  const version = currentSingleVersion();
+  if (!version) return;
+  try {
+    const data = await apiRequest(`/api/versions/${version.id}/verification-report`, { method: "GET" });
+    const report = data.report;
+    const issues = (report?.checks || [])
+      .filter((check) => check.state !== "match")
+      .map((check) => `${check.label || check.key}：${check.reason || check.state}`);
+    setSingleFeedback(issues.length ? `保真复核：${issues.join("；")}` : `保真检查通过，得分 ${Math.round(Number(report?.score || 0) * 100)}%。`);
+  } catch (error) {
+    setSingleFeedback(`保真报告加载失败：${error.message}`);
+  }
+});
 
 async function generateSingle() {
   const prompt = document.querySelector("#singlePrompt").value.trim();
@@ -2312,6 +2443,25 @@ async function generateSingle() {
   if (!prompt) {
     setSingleFeedback("\u8bf7\u5148\u63cf\u8ff0\u8fd9\u5f20\u56fe\u7684\u53c2\u8003\u65b9\u5411\u3002");
     document.querySelector("#singlePrompt").focus();
+    return;
+  }
+  const productFacts = collectSingleProductFacts();
+  if (!productFacts.productName) {
+    setSingleFeedback("请先填写产品名。");
+    document.querySelector("#singleProduct").focus();
+    return;
+  }
+  const singleAssets = workflowAssets("single");
+  const hasSingleProductAsset = singleAssets.some((asset) =>
+    asset.type === "product_white_bg" || asset.type === "product_standard"
+  );
+  if (!hasSingleProductAsset) {
+    setSingleFeedback("请先上传或从素材库选择标准产品图；它是保真验证的唯一视觉基准。");
+    return;
+  }
+  if (!document.querySelector("#singlePromptReviewed").checked) {
+    setSingleFeedback("请先人工审核提示词与产品事实，并勾选确认。");
+    document.querySelector("#singlePromptReviewed").focus();
     return;
   }
 
@@ -2345,10 +2495,15 @@ async function generateSingle() {
       productName,
       platform: "TEMU",
       prompt,
+      productFacts,
+      promptSource: selectedSinglePromptSource(),
+      promptReviewed: true,
+      sellingPoints: productFacts.claims.join("\n"),
+      targetAudience: productFacts.modelProfile,
       imageTypes: [imageType],
       layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
     });
-    const assets = await createBackendAssets(task.id, workflowAssets("single"));
+    const assets = await createBackendAssets(task.id, singleAssets);
     const generation = await createBackendGeneration(task, assets, {
       prompt,
       requestedCount: 1,
@@ -2368,13 +2523,16 @@ async function generateSingle() {
     renderSingleGeneratedImage(completed.assets || []);
     currentSingleGeneration = { task, ...completed };
 
-    singleGenerated = completed.job.status === "succeeded";
+    singleGenerated = (completed.versions || []).length > 0;
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleGeneratedArt").hidden = false;
     document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
-    document.querySelector("#singleCanvasStatus").textContent = "V1 \u5df2\u751f\u6210 \u00b7 \u5c1a\u672a\u4fdd\u5b58";
-    document.querySelector("#singleAssistantTitle").textContent = "\u5355\u5f20\u5019\u9009\u56fe\u5df2\u751f\u6210";
-    document.querySelector("#singleAssistantText").textContent = "\u786e\u8ba4\u4f7f\u7528\u540e\uff0c\u8bf7\u70b9\u51fb\u201c\u4fdd\u5b58\u5f53\u524d\u5355\u5f20\u201d\uff1b\u672a\u4fdd\u5b58\u7684\u5019\u9009\u56fe\u4e0d\u4f1a\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002";
+    const version = currentSingleVersion();
+    const fidelityPassed = version?.verificationStatus === "passed";
+    document.querySelector("#singleCanvasStatus").textContent = fidelityPassed ? "V1 已生成 · 保真通过" : "V1 已生成 · 等待人工保真复核";
+    document.querySelector("#singleAssistantTitle").textContent = fidelityPassed ? "单张图已通过产品保真检查" : "单张图需要人工保真复核";
+    document.querySelector("#singleAssistantText").textContent = fidelityPassed ? "当前单张已自动保存；仍建议人工检查包装文字和 SKU。" : "当前结果已自动保存，请查看保真报告；存在不一致时，可修改提示词后重新生成。";
+    document.querySelector("#singleFidelityReport").hidden = false;
     document.querySelector(".single-creator-shell").classList.add("revision-open");
     document.querySelector("#singleResultMeta").hidden = false;
     document.querySelector("#singleRevisionPrompt").disabled = false;
@@ -2382,7 +2540,7 @@ async function generateSingle() {
     updateSingleSaveButton();
     generateButton.disabled = false;
     generateButton.innerHTML = "\u91cd\u65b0\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>OK</b>";
-    setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u5f53\u524d\u662f\u5019\u9009\u56fe\uff0c\u70b9\u51fb\u201c\u4fdd\u5b58\u5f53\u524d\u5355\u5f20\u201d\u540e\u624d\u4f1a\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002");
+    setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u5f53\u524d\u7ed3\u679c\u5df2\u81ea\u52a8\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002");
   } catch (error) {
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleOutputEmpty").hidden = false;

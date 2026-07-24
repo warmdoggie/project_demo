@@ -6,7 +6,6 @@
     "auth:reset-admin": "node server/scripts/resetAdminPassword.js",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
-    "db:migrate:sqlite-to-postgres": "node server/scripts/migrateSqliteToPostgres.js",
     "hooks:install": "git config core.hooksPath .githooks",
     "verify:phase4": "node server/scripts/verifyPhase4.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
@@ -18,6 +17,7 @@
     "verify:async-generation": "node server/scripts/verifyAsyncGeneration.js",
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
+    "verify:single-prompt-draft": "node server/scripts/verifySinglePromptDraft.js",
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:asset-library-selection": "node server/scripts/verifyAssetLibrarySelection.js",
     "verify:product-facts": "node server/scripts/verifyProductFacts.js",
@@ -51,7 +51,6 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "better-sqlite3": "^12.11.1",
     "express": "^5.2.1",
     "express-session": "^1.19.0",
     "multer": "^2.2.0",

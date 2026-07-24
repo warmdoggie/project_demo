@@ -1,10 +1,20 @@
-const { validateRuntimeConfig } = require("../config/validateRuntimeConfig");
+const { validateRuntimeConfig: validateRuntimeConfigRaw } = require("../config/validateRuntimeConfig");
 const { assertPromptAgentReady, getPromptAgentReadiness } = require("../config/providerReadiness");
 const { getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
 const { resolveGeminiImageModel } = require("../providers/geminiProvider");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+const TEST_DATABASE_URL = "postgresql://frame:frame_dev_password@127.0.0.1:5432/frame";
+
+function validateRuntimeConfig(env = {}) {
+  return validateRuntimeConfigRaw({
+    ...env,
+    STORAGE_DRIVER: "postgres",
+    DATABASE_URL: env.DATABASE_URL || TEST_DATABASE_URL
+  });
 }
 
 function verify() {
@@ -15,7 +25,14 @@ function verify() {
   });
   expect(development.errors.length === 0, "Development mock configuration should be valid");
 
-  const postgresWithoutUrl = validateRuntimeConfig({
+  const retiredStorage = validateRuntimeConfigRaw({
+    NODE_ENV: "development",
+    STORAGE_DRIVER: "sqlite",
+    AI_PROVIDER: "mock"
+  });
+  expect(retiredStorage.errors.some((message) => message.includes("STORAGE_DRIVER must be one of: postgres")), "SQLite runtime storage should be rejected");
+
+  const postgresWithoutUrl = validateRuntimeConfigRaw({
     NODE_ENV: "development",
     STORAGE_DRIVER: "postgres",
     AI_PROVIDER: "mock"
@@ -35,7 +52,7 @@ function verify() {
     STORAGE_DRIVER: "json",
     AI_PROVIDER: "openai"
   });
-  for (const expected of ["OPENAI_API_KEY", "SESSION_SECRET", "ALLOWED_ORIGINS", "AUTH_REQUIRED", "STORAGE_DRIVER=json"]) {
+  for (const expected of ["OPENAI_API_KEY", "SESSION_SECRET", "ALLOWED_ORIGINS", "AUTH_REQUIRED"]) {
     expect(production.errors.some((message) => message.includes(expected)), `Expected production error for ${expected}`);
   }
 
@@ -181,7 +198,7 @@ function verify() {
     PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "4000", PROMPT_SCHEMA_REPAIR_ATTEMPTS: "1"
   }).errors.length === 0, "Supported prompt audit limits are valid");
 
-  console.log(JSON.stringify({ ok: true, cases: 27 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 28 }, null, 2));
 }
 
 verify();
