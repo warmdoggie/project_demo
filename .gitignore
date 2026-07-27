@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 node_modules/
+.venv/
+.pytest_cache/
+__pycache__/
+.u2net/
 .worktrees/
 server/storage/uploads/*
 !server/storage/uploads/.gitkeep
