@@ -116,8 +116,39 @@ async function updateDatabase(updater) {
   return writeDatabase(next);
 }
 
+async function claimImageProcessingJob(jobId, claim) {
+  await ensureDatabase();
+  const patch = {
+    status: "processing",
+    workerId: claim.workerId,
+    leaseExpiresAt: claim.leaseExpiresAt,
+    updatedAt: claim.now
+  };
+  const result = await getPool().query(
+    `UPDATE records
+     SET data = (data || $2::jsonb) || jsonb_build_object(
+           'startedAt', COALESCE(data->>'startedAt', $4::text)
+         ),
+         updated_at = $3::timestamptz
+     WHERE collection = 'imageProcessingJobs'
+       AND id = $1
+       AND (
+         data->>'status' = 'queued'
+         OR (
+           data->>'status' = 'processing'
+           AND data->>'leaseExpiresAt' IS NOT NULL
+           AND (data->>'leaseExpiresAt')::timestamptz <= $3::timestamptz
+         )
+       )
+     RETURNING data`,
+    [jobId, JSON.stringify(patch), claim.now, claim.now]
+  );
+  return result.rows[0]?.data || null;
+}
+
 module.exports = {
   ensureDatabase,
+  claimImageProcessingJob,
   getPool,
   readDatabase,
   updateDatabase,

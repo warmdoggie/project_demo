@@ -9,6 +9,7 @@ const emptyDatabase = {
   referenceAssets: [],
   tasks: [],
   assets: [],
+  imageProcessingJobs: [],
   generationJobs: [],
   generatedVersions: [],
   promptOptimizationPlans: [],
@@ -29,6 +30,7 @@ function normalizeDatabase(data) {
     referenceAssets: Array.isArray(data?.referenceAssets) ? data.referenceAssets : [],
     tasks: Array.isArray(data?.tasks) ? data.tasks : [],
     assets: Array.isArray(data?.assets) ? data.assets : [],
+    imageProcessingJobs: Array.isArray(data?.imageProcessingJobs) ? data.imageProcessingJobs : [],
     generationJobs: Array.isArray(data?.generationJobs) ? data.generationJobs : [],
     generatedVersions: Array.isArray(data?.generatedVersions) ? data.generatedVersions : [],
     promptOptimizationPlans: Array.isArray(data?.promptOptimizationPlans) ? data.promptOptimizationPlans : [],
@@ -94,10 +96,36 @@ async function updateDatabase(updater) {
   return writeDatabase(next);
 }
 
+async function claimImageProcessingJob(jobId, claim) {
+  let claimed = null;
+  await updateDatabase((db) => {
+    const job = db.imageProcessingJobs.find((item) => item.id === jobId);
+    const expired = job?.status === "processing"
+      && job.leaseExpiresAt
+      && String(job.leaseExpiresAt) <= String(claim.now);
+    if (!job || (job.status !== "queued" && !expired)) return db;
+
+    claimed = {
+      ...job,
+      status: "processing",
+      workerId: claim.workerId,
+      startedAt: job.startedAt || claim.now,
+      leaseExpiresAt: claim.leaseExpiresAt,
+      updatedAt: claim.now
+    };
+    return {
+      ...db,
+      imageProcessingJobs: db.imageProcessingJobs.map((item) => item.id === jobId ? claimed : item)
+    };
+  });
+  return claimed;
+}
+
 module.exports = {
   databasePath,
   emptyDatabase,
   ensureDatabase,
+  claimImageProcessingJob,
   readDatabase,
   updateDatabase,
   writeDatabase

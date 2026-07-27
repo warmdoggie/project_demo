@@ -1,0 +1,56 @@
+const assert = require("assert/strict");
+require("../config/env");
+const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
+
+async function main() {
+  const testDatabase = await createTemporaryPostgresDatabase(
+    process.env.DATABASE_URL,
+    "frame_image_claim"
+  );
+  process.env.STORAGE_DRIVER = "postgres";
+  process.env.DATABASE_URL = testDatabase.connectionString;
+
+  const repository = require("../repositories/storageRepository");
+  const postgresRepository = require("../repositories/postgresRepository");
+  try {
+    await repository.ensureDatabase();
+    await repository.updateDatabase((db) => ({
+      ...db,
+      imageProcessingJobs: [{
+        id: "image_job_claim",
+        status: "queued",
+        createdAt: "2026-07-27T00:00:00.000Z",
+        updatedAt: "2026-07-27T00:00:00.000Z"
+      }]
+    }));
+
+    const now = "2026-07-27T01:00:00.000Z";
+    const attempts = await Promise.all([
+      postgresRepository.claimImageProcessingJob("image_job_claim", {
+        workerId: "worker-a",
+        now,
+        leaseExpiresAt: "2026-07-27T01:01:00.000Z"
+      }),
+      postgresRepository.claimImageProcessingJob("image_job_claim", {
+        workerId: "worker-b",
+        now,
+        leaseExpiresAt: "2026-07-27T01:01:00.000Z"
+      })
+    ]);
+    const claimed = attempts.filter(Boolean);
+    assert.equal(claimed.length, 1, "Only one PostgreSQL worker can claim a queued job");
+    assert.equal(claimed[0].status, "processing");
+    assert.ok(["worker-a", "worker-b"].includes(claimed[0].workerId));
+    assert.equal(claimed[0].startedAt, now);
+
+    console.log(JSON.stringify({ ok: true, cases: 4 }, null, 2));
+  } finally {
+    await postgresRepository.getPool().end();
+    await testDatabase.cleanup();
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

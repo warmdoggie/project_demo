@@ -51,8 +51,15 @@ async function updateDatabase(updater) {
   return mutation;
 }
 
+async function claimImageProcessingJob(jobId, claim) {
+  const mutation = mutationTail.then(() => getRepository().claimImageProcessingJob(jobId, claim));
+  mutationTail = mutation.catch(() => undefined);
+  return mutation;
+}
+
 module.exports = {
   ensureDatabase,
+  claimImageProcessingJob,
   getStorageDriverName,
   readDatabase,
   updateDatabase,
