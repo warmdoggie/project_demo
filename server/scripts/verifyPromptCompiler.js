@@ -1,7 +1,17 @@
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill, TEMU_SKILL_CATALOG_VERSION } = require("../services/temuSlotSkills");
+const { SLOT_CATALOG } = require("../services/temuSlotCatalog");
 const { compilePromptItem } = require("../services/promptCompiler");
-const { fingerprintPromptInput, PROMPT_COMPILER_VERSION } = require("../services/promptExecutionPackage");
+const {
+  fingerprintPromptInput,
+  PROMPT_COMPILER_VERSION,
+  PROMPT_VERSION_BUNDLE
+} = require("../services/promptExecutionPackage");
+const {
+  COMMON_PRODUCT_IDENTITY_LOCKS,
+  NEGATIVE_TEXT_BY_CODE,
+  PRODUCT_RETOUCH_TASK_TYPES
+} = require("../services/productRetouchPolicy");
 const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
 
 function expect(condition, message) {
@@ -80,6 +90,28 @@ function count(source, value) {
 }
 
 async function main() {
+  const expectedIdentityLocks = ["shape", "structure", "proportions", "color", "material", "logo", "packaging_text", "sku"];
+  expect(
+    Object.isFrozen(COMMON_PRODUCT_IDENTITY_LOCKS) && COMMON_PRODUCT_IDENTITY_LOCKS?.join(",") === expectedIdentityLocks.join(","),
+    "Product identity locks must be exported once without composition locks"
+  );
+  expect(
+    Object.isFrozen(NEGATIVE_TEXT_BY_CODE) && [
+      "additional_product", "unregistered_accessory", "altered_packaging", "unregistered_claim", "incorrect_logo", "incorrect_packaging_text",
+      "altered_logo", "altered_packaging_text", "incorrect_sku"
+    ].every((code) => typeof NEGATIVE_TEXT_BY_CODE?.[code] === "string" && /[\u4e00-\u9fff]/.test(NEGATIVE_TEXT_BY_CODE[code])),
+    "Shared negative codes must resolve to Chinese instructions"
+  );
+  const catalogIds = SLOT_CATALOG.map((slot) => slot.id);
+  expect(
+    catalogIds.join(",") === "hero,usage_scene,multi_angle,ambient_scene,model,core_selling_point,product_detail,comparison,dimensions,specification_table,accessories,craft,sku_series,ingredients,usage_advice,after_sales,purchase_guide",
+    "TEMU slot catalog must retain its existing 17 slots"
+  );
+  expect(
+    PRODUCT_RETOUCH_TASK_TYPES.every((taskType) => !catalogIds.includes(taskType)),
+    "Product retouch task types must not enter the TEMU slot catalog"
+  );
+
   const base = fixture();
   const first = compilePromptItem(base);
   const reordered = compilePromptItem({
@@ -108,6 +140,8 @@ async function main() {
   expect(first.versions.skillCatalogVersion === TEMU_SKILL_CATALOG_VERSION, "Skill version must be included");
   expect(first.versions.plannerTemplateVersion && first.versions.constraintSchemaVersion && first.versions.creativeSchemaVersion, "Complete schema provenance must be included");
   expect(first.versions.providerAdapterVersion === "apimart-gemini-v1" && first.versions.policyPackVersion === "temu-us-policy-2026-07", "Execution adapter and policy versions must be exact");
+  expect(PROMPT_VERSION_BUNDLE.productRetouchPolicyVersion === "product-retouch-policy-v1", "Prompt version bundle must identify the shared product retouch policy");
+  expect(first.versions.productRetouchPolicyVersion === "product-retouch-policy-v1", "Execution package must carry the shared product retouch policy version");
   expect(first.negativeInstructions.some((item) => item.code === "incorrect_logo"), "Skill negative codes must compile");
   expect(first.negativeInstructions.every((item) => item.code && item.text), "Negative instructions must be structured");
   expect(first.slotInstanceId === "suite_slot_01" && first.slotIndex === 1, "Execution package must retain the slot instance identity");
@@ -124,6 +158,9 @@ async function main() {
     expect(first.renderedPromptText.includes(`【${title}】`), `Art-facing prompt must include ${title}`);
   }
   expect(first.renderedPromptText.includes("突出商品主体"), "Planner objective must enter the art-facing brief");
+  expect(first.renderedPromptText.includes("产品形状、结构、比例、颜色、材质、Logo、包装文字和 SKU 必须保持"), "Product fidelity text must render every shared identity lock");
+  expect(first.renderedPromptText.includes("产品自带 Logo 和包装文字必须保留"), "Product-owned logo and packaging text must be explicitly preserved");
+  expect(!/删除(?:产品自带)?\s*(?:Logo|包装文字)|(?:Logo|包装文字).*删除/.test(first.renderedPromptText), "Product fidelity text must not permit deleting product-owned logo or packaging text");
   expect(first.renderedPromptText.includes("clean premium beauty"), "Planner creative direction must enter the art-facing brief");
   expect(first.renderedPromptText.includes("封面要有高级感"), "User direction must enter the final image prompt");
   expect(!first.renderedPromptText.includes("single_focus"), "Raw layout keys must not enter the art-facing prompt");
@@ -168,7 +205,7 @@ async function main() {
   const changedStyle = compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });
   expect(changedStyle.inputFingerprint !== first.inputFingerprint, "Style IR changes the execution fingerprint");
 
-  console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 39 }, null, 2));
 }
 
 main().catch((error) => {

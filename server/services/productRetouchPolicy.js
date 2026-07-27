@@ -8,7 +8,7 @@ const PRODUCT_RETOUCH_TASK_TYPES = Object.freeze([
   "commercial_retouch_general"
 ]);
 
-const COMMON_PRODUCT_LOCKS = Object.freeze([
+const COMMON_PRODUCT_IDENTITY_LOCKS = Object.freeze([
   "shape",
   "structure",
   "proportions",
@@ -18,6 +18,17 @@ const COMMON_PRODUCT_LOCKS = Object.freeze([
   "packaging_text",
   "sku"
 ]);
+const NEGATIVE_TEXT_BY_CODE = Object.freeze({
+  additional_product: "不得添加额外商品主体",
+  unregistered_accessory: "不得添加未登记的配件或赠品",
+  altered_packaging: "不得改变包装结构、材质或标签位置",
+  unregistered_claim: "不得新增、暗示或夸大未经批准的功效与承诺",
+  incorrect_logo: "不得改写、变形或替换品牌 Logo",
+  incorrect_packaging_text: "不得改写、翻译、增删或拼错包装文字",
+  altered_logo: "不得改写、变形或替换产品自带 Logo",
+  altered_packaging_text: "不得改写、翻译、增删或拼错产品包装文字",
+  incorrect_sku: "不得改变、混淆或虚构产品 SKU"
+});
 const COMPOSITION_LOCKS = Object.freeze(["position", "angle", "scale", "negative_space"]);
 const RECOMPOSABLE_LOCKS = Object.freeze(["position", "angle", "scale"]);
 const IDENTITY_ASSET_ROLE = "product_identity";
@@ -46,7 +57,7 @@ function template(overrides) {
     language: "zh-CN",
     inputAssets: [],
     generationIntent: "product_retouch",
-    productLocks: [...COMMON_PRODUCT_LOCKS],
+    productLocks: [...COMMON_PRODUCT_IDENTITY_LOCKS],
     allowedAdjustments: ["remove_minor_defects", "adjust_lighting", "color_correction"],
     retouchRequirements: ["preserve_product_identity", "preserve_registered_text"],
     cameraLighting: { preserveReference: true, allow: ["exposure", "white_balance", "shadow_cleanup"] },
@@ -64,7 +75,7 @@ function template(overrides) {
 const PRODUCT_RETOUCH_TEMPLATES = deepFreeze({
   white_background_single: template({
     taskType: "white_background_single",
-    productLocks: [...COMMON_PRODUCT_LOCKS, ...COMPOSITION_LOCKS],
+    productLocks: [...COMMON_PRODUCT_IDENTITY_LOCKS, ...COMPOSITION_LOCKS],
     allowedAdjustments: ["set_pure_white_background", "remove_minor_defects", "adjust_lighting", "color_correction"],
     retouchRequirements: ["preserve_product_identity", "preserve_registered_text", "isolate_product_on_white"],
     composition: { lockToReference: true, lockedFields: [...COMPOSITION_LOCKS], assetBindings: [] },
@@ -188,6 +199,8 @@ function normalizeProductRetouchRequest(input = {}) {
 }
 
 module.exports = {
+  COMMON_PRODUCT_IDENTITY_LOCKS,
+  NEGATIVE_TEXT_BY_CODE,
   PRODUCT_RETOUCH_POLICY_VERSION,
   PRODUCT_RETOUCH_TASK_TYPES,
   getProductRetouchTemplate,

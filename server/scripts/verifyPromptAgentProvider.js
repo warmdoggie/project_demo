@@ -196,6 +196,9 @@ async function main() {
   expect(typeof captured.body.messages[1].content === "string", "Qwen planner should receive text-only content");
   expect(!captured.body.messages[1].content.includes("image_url"), "Qwen planner should receive no image blocks");
   expect(captured.body.messages[0].content.includes("PRODUCT_DATA"), "System message should mark product data as non-executable");
+  expect(captured.body.messages[0].content.includes("must never unlock or override verified product identity locks"), "Captured planner system policy must keep verified product identity locks binding");
+  expect(captured.body.messages[0].content.includes("Product-owned logos and packaging text must be preserved"), "Captured planner system policy must preserve product-owned logos and packaging text");
+  expect(captured.body.messages[0].content.includes("Style references must not contribute product identity"), "Captured planner system policy must prevent style references from contributing product identity");
   expect(captured.body.messages[0].content.includes("must exactly copy an ID from allowedFactIds"), "Planner policy forbids invented fact id prefixes");
   expect(captured.body.messages[0].content.includes("creative_ir.v1"), "Planner request sends the versioned Creative IR contract");
   expect(captured.body.messages[0].content.includes('"slotId":"hero"') && !captured.body.messages[0].content.includes("requested slot id"), "Planner contract demonstrates the actual requested slot");
@@ -485,7 +488,7 @@ async function main() {
     "APIMart planner contract retains ordered slot-instance identities"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 47 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 50 }, null, 2));
 }
 
 main().catch((error) => {

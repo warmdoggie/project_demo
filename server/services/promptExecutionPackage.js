@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { PRODUCT_RETOUCH_POLICY_VERSION } = require("./productRetouchPolicy");
 
 const PROMPT_COMPILER_VERSION = "prompt-compiler-v2";
 const PROMPT_VERSION_BUNDLE = Object.freeze({
@@ -7,6 +8,7 @@ const PROMPT_VERSION_BUNDLE = Object.freeze({
   creativeSchemaVersion: "creative-ir-v2",
   skillCatalogVersion: "temu-skill-catalog-v1",
   compilerVersion: PROMPT_COMPILER_VERSION,
+  productRetouchPolicyVersion: PRODUCT_RETOUCH_POLICY_VERSION,
   policyPackVersion: "temu-us-policy-2026-07",
   providerAdapterVersion: "apimart-gemini-v1"
 });
