@@ -137,8 +137,12 @@ const recomposed = normalizeProductRetouchRequest({
   inputAssets: [{ assetId: "asset_1", role: "product_identity", order: 0 }]
 });
 expect(
-  ["position", "angle", "scale", "negative_space"].every((lock) => !recomposed.productLocks.includes(lock)),
-  "allowRecompose unlocks only composition locks"
+  ["position", "angle", "scale"].every((lock) => !recomposed.productLocks.includes(lock)),
+  "allowRecompose unlocks position, angle, and scale only"
+);
+expect(
+  recomposed.productLocks.includes("negative_space"),
+  "allowRecompose keeps negative-space locking"
 );
 expect(
   ["shape", "structure", "proportions", "color", "material", "logo", "packaging_text", "sku"].every((lock) => recomposed.productLocks.includes(lock)),

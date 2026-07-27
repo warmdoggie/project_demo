@@ -18,7 +18,8 @@ const COMMON_PRODUCT_LOCKS = Object.freeze([
   "packaging_text",
   "sku"
 ]);
-const RECOMPOSABLE_LOCKS = Object.freeze(["position", "angle", "scale", "negative_space"]);
+const COMPOSITION_LOCKS = Object.freeze(["position", "angle", "scale", "negative_space"]);
+const RECOMPOSABLE_LOCKS = Object.freeze(["position", "angle", "scale"]);
 const IDENTITY_ASSET_ROLE = "product_identity";
 
 function deepFreeze(value) {
@@ -63,10 +64,10 @@ function template(overrides) {
 const PRODUCT_RETOUCH_TEMPLATES = deepFreeze({
   white_background_single: template({
     taskType: "white_background_single",
-    productLocks: [...COMMON_PRODUCT_LOCKS, ...RECOMPOSABLE_LOCKS],
+    productLocks: [...COMMON_PRODUCT_LOCKS, ...COMPOSITION_LOCKS],
     allowedAdjustments: ["set_pure_white_background", "remove_minor_defects", "adjust_lighting", "color_correction"],
     retouchRequirements: ["preserve_product_identity", "preserve_registered_text", "isolate_product_on_white"],
-    composition: { lockToReference: true, lockedFields: [...RECOMPOSABLE_LOCKS], assetBindings: [] },
+    composition: { lockToReference: true, lockedFields: [...COMPOSITION_LOCKS], assetBindings: [] },
     background: { mode: "pure_white", rgb: "255,255,255" }
   }),
   preserve_background_single: template({
@@ -126,7 +127,7 @@ function normalizeBatchBindings(inputAssets, assetBindings, allowRecompose) {
     throw validationError("Batch white-background assetBindings must bind every input asset exactly once");
   }
 
-  const lockedFields = allowRecompose ? [] : [...RECOMPOSABLE_LOCKS];
+  const lockedFields = allowRecompose ? ["negative_space"] : [...COMPOSITION_LOCKS];
   return assetBindings.map((binding) => ({
     assetId: String(binding.assetId).trim(),
     composition: clone(binding.composition || {}),
@@ -161,7 +162,7 @@ function normalizeProductRetouchRequest(input = {}) {
     if (allowRecompose) {
       constraints.productLocks = constraints.productLocks.filter((lock) => !RECOMPOSABLE_LOCKS.includes(lock));
       constraints.composition.lockToReference = false;
-      constraints.composition.lockedFields = [];
+      constraints.composition.lockedFields = ["negative_space"];
     }
   }
   if (taskType === "white_background_batch") {
