@@ -76,6 +76,8 @@ const assetLibrarySelection = FrameAssetLibrarySelection.createSelectionStore();
 let referenceLibraryTargetId = null;
 let referenceLibraryAssets = [];
 let referenceLibrarySelectedIds = new Set();
+let productStandardizationController = null;
+let productStandardizationTrigger = null;
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 const WORKFLOW_STORAGE_KEY = "frame-workflow-data-v1";
@@ -543,6 +545,79 @@ function renderLibrarySelectionSummary(inputId) {
   }
 }
 
+const productStandardizationRiskLabels = Object.freeze({
+  EMPTY_FOREGROUND: "未识别到有效商品主体",
+  FULL_FRAME_FOREGROUND: "商品主体几乎占满整张图片",
+  SEMITRANSPARENT_BOUNDARY: "检测到半透明边缘，请检查玻璃、反光或柔边区域",
+  TOUCHES_IMAGE_EDGE: "商品接触图片边缘，可能存在裁切"
+});
+
+function productStandardizationAsset(job, type) {
+  return (job?.outputAssets || []).find((asset) => asset.type === type);
+}
+
+function renderProductStandardization(state) {
+  const status = document.querySelector("#productStandardizationStatus");
+  const previews = document.querySelector("#productStandardizationPreviews");
+  const risks = document.querySelector("#productStandardizationRisks");
+  const retry = document.querySelector("#productStandardizationRetry");
+  const confirm = document.querySelector("#productStandardizationConfirm");
+  const phaseMessages = {
+    idle: "准备处理",
+    starting: "正在创建产品图标准化任务…",
+    polling: state.job?.status === "processing" ? "正在识别商品主体并生成标准资产…" : "任务已排队，等待处理…",
+    review: "处理完成，请重点检查透明边缘后确认。",
+    confirming: "正在确认标准化结果…",
+    confirmed: "标准化结果已确认，可用于后续商品身份流程。",
+    failed: state.message || "产品图标准化失败"
+  };
+  status.textContent = phaseMessages[state.phase] || "正在处理…";
+  status.dataset.phase = state.phase;
+
+  const cutout = productStandardizationAsset(state.job, "product_cutout_rgba");
+  const white = productStandardizationAsset(state.job, "product_standard_white");
+  previews.hidden = !cutout || !white;
+  if (cutout && white) {
+    document.querySelector("#productStandardizationCheckerboard").src = backendAssetUrl(cutout.url);
+    document.querySelector("#productStandardizationBlack").src = backendAssetUrl(cutout.url);
+    document.querySelector("#productStandardizationWhite").src = backendAssetUrl(white.url);
+  }
+
+  const riskFlags = state.job?.riskFlags || [];
+  risks.hidden = !riskFlags.length;
+  risks.querySelector("ul").innerHTML = riskFlags.map((code) => (
+    `<li data-risk-code="${escapeHtml(code)}">${escapeHtml(productStandardizationRiskLabels[code] || code)}</li>`
+  )).join("");
+  retry.hidden = !["failed", "review"].includes(state.phase);
+  retry.disabled = ["starting", "polling", "confirming"].includes(state.phase);
+  confirm.hidden = state.phase !== "review";
+  confirm.disabled = state.phase !== "review";
+}
+
+function closeProductStandardization() {
+  productStandardizationController?.dispose();
+  productStandardizationController = null;
+  document.querySelector("#productStandardizationModal").hidden = true;
+  for (const id of ["productStandardizationCheckerboard", "productStandardizationWhite", "productStandardizationBlack"]) {
+    document.getElementById(id).removeAttribute("src");
+  }
+  const trigger = productStandardizationTrigger;
+  productStandardizationTrigger = null;
+  trigger?.focus();
+}
+
+async function openProductStandardization(asset, trigger) {
+  productStandardizationController?.dispose();
+  productStandardizationTrigger = trigger;
+  document.querySelector("#productStandardizationModal").hidden = false;
+  productStandardizationController = FrameProductImageStandardization.createStandardizationController({
+    request: apiRequest,
+    pollIntervalMs: 1000
+  });
+  productStandardizationController.subscribe(renderProductStandardization);
+  await productStandardizationController.start(asset.id);
+}
+
 function renderReferenceLibrary() {
   const grid = document.querySelector("#referenceLibraryGrid");
   grid.innerHTML = "";
@@ -553,7 +628,7 @@ function renderReferenceLibrary() {
     const card = document.createElement("article");
     card.className = "reference-library-card";
     card.classList.toggle("selected", referenceLibrarySelectedIds.has(asset.id));
-    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></button><button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`;
+    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></button><button type="button" class="reference-library-standardize" data-standardize-asset="${escapeHtml(asset.id)}">产品图标准化</button><button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`;
     card.querySelector(".reference-library-select").addEventListener("click", () => {
       if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
       else {
@@ -572,6 +647,10 @@ function renderReferenceLibrary() {
       }
       removeReferenceAssetFromSelections(asset.id);
       await refreshReferenceLibrary();
+    });
+    card.querySelector(".reference-library-standardize").addEventListener("click", async (event) => {
+      event.stopPropagation();
+      await openProductStandardization(asset, event.currentTarget);
     });
     grid.append(card);
   });
@@ -629,6 +708,22 @@ document.querySelector("#referenceLibraryConfirm").addEventListener("click", () 
   renderLibrarySelectionSummary(referenceLibraryTargetId);
   hasReferenceFile = hasReferenceFile || referenceLibraryTargetId === "referenceFile" && referenceLibrarySelectedIds.size > 0;
   closeReferenceLibrary();
+});
+
+document.querySelector("#productStandardizationClose").addEventListener("click", closeProductStandardization);
+document.querySelector("#productStandardizationModal").addEventListener("click", (event) => {
+  if (event.target.id === "productStandardizationModal") closeProductStandardization();
+});
+document.querySelector("#productStandardizationRetry").addEventListener("click", async () => {
+  await productStandardizationController?.retry();
+});
+document.querySelector("#productStandardizationConfirm").addEventListener("click", async () => {
+  await productStandardizationController?.confirm();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !document.querySelector("#productStandardizationModal").hidden) {
+    closeProductStandardization();
+  }
 });
 document.querySelector("#referenceLibraryUpload").addEventListener("change", async (event) => {
   const files = [...event.target.files];

@@ -116,7 +116,7 @@ app.use("/api", generationJobRoutes);
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/promptOptimizationWorkspace.js", "/precisionWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/productImageStandardization.js", "/promptOptimizationWorkspace.js", "/precisionWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

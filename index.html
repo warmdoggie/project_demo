@@ -999,9 +999,31 @@
     </div>
   </div>
 
+  <div class="product-standardization-modal" id="productStandardizationModal" hidden>
+    <div class="product-standardization-dialog" role="dialog" aria-modal="true" aria-labelledby="productStandardizationTitle">
+      <div class="product-standardization-head">
+        <div><p>PRODUCT IMAGE STANDARDIZATION</p><h2 id="productStandardizationTitle">产品图标准化</h2></div>
+        <button type="button" class="product-standardization-close" id="productStandardizationClose" aria-label="关闭产品图标准化">×</button>
+      </div>
+      <p class="product-standardization-note">保留原始产品像素，只生成透明通道、商品 Mask 和标准白底图。确认前不会替换原图。</p>
+      <div class="product-standardization-status" id="productStandardizationStatus" aria-live="polite">准备处理</div>
+      <div class="standardization-preview-grid" id="productStandardizationPreviews" hidden>
+        <figure class="standardization-preview checkerboard"><div><img id="productStandardizationCheckerboard" alt="透明棋盘格上的产品抠图"></div><figcaption>透明底预览</figcaption></figure>
+        <figure class="standardization-preview white"><div><img id="productStandardizationWhite" alt="标准白底产品图"></div><figcaption>标准白底预览</figcaption></figure>
+        <figure class="standardization-preview black"><div><img id="productStandardizationBlack" alt="黑色背景上的产品边缘预览"></div><figcaption>黑底边缘检查</figcaption></figure>
+      </div>
+      <div class="product-standardization-risks" id="productStandardizationRisks" hidden><strong>需要人工确认</strong><ul></ul></div>
+      <div class="product-standardization-actions">
+        <button type="button" class="secondary-button" id="productStandardizationRetry" hidden>重新处理</button>
+        <button type="button" class="primary-button" id="productStandardizationConfirm" hidden>确认标准化结果</button>
+      </div>
+    </div>
+  </div>
+
   <script src="uploadFileCollection.js"></script>
   <script src="assetLibrarySelection.js"></script>
   <script src="generationLifecycle.js"></script>
+  <script src="productImageStandardization.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionWorkspace.js"></script>

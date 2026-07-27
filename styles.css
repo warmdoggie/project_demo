@@ -6712,6 +6712,196 @@ html[data-theme="day"] #promptOutput {
   background: var(--danger);
 }
 
+.reference-library-standardize {
+  width: calc(100% - 14px);
+  min-height: 30px;
+  margin: 0 7px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--text-soft);
+  background: var(--surface-raised);
+  font-size: 11px;
+}
+
+.reference-library-standardize:hover,
+.reference-library-standardize:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.product-standardization-modal {
+  position: fixed;
+  z-index: 90;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 4, 6, .72);
+  backdrop-filter: blur(10px);
+}
+
+.product-standardization-modal[hidden] {
+  display: none;
+}
+
+.product-standardization-dialog {
+  width: min(1040px, 100%);
+  max-height: 92vh;
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--card-radius);
+  background: var(--surface-raised);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, .42);
+}
+
+.product-standardization-head,
+.product-standardization-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.product-standardization-head p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: .15em;
+}
+
+.product-standardization-head h2 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.product-standardization-close {
+  width: 34px;
+  height: 34px;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--text);
+  background: transparent;
+  font-size: 24px;
+}
+
+.product-standardization-note,
+.product-standardization-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.product-standardization-status {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  color: var(--text-soft);
+  background: var(--surface-soft);
+}
+
+.product-standardization-status[data-phase="failed"] {
+  border-color: rgba(185, 55, 72, .3);
+  color: var(--danger);
+}
+
+.product-standardization-status[data-phase="confirmed"] {
+  border-color: rgba(31, 145, 101, .3);
+  color: #15704f;
+}
+
+.standardization-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.standardization-preview {
+  min-width: 0;
+  margin: 0;
+}
+
+.standardization-preview > div {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--control-radius);
+}
+
+.standardization-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.standardization-preview.checkerboard > div {
+  background-color: #eef1f4;
+  background-image:
+    linear-gradient(45deg, #cbd2db 25%, transparent 25%),
+    linear-gradient(-45deg, #cbd2db 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #cbd2db 75%),
+    linear-gradient(-45deg, transparent 75%, #cbd2db 75%);
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  background-size: 20px 20px;
+}
+
+.standardization-preview.white > div {
+  background: #fff;
+}
+
+.standardization-preview.black > div {
+  background: #111;
+}
+
+.standardization-preview figcaption {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.product-standardization-risks {
+  padding: 12px 14px;
+  border: 1px solid rgba(199, 135, 28, .3);
+  border-radius: var(--control-radius);
+  color: #785313;
+  background: rgba(255, 190, 70, .11);
+  font-size: 12px;
+}
+
+.product-standardization-risks ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.product-standardization-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 720px) {
+  .product-standardization-modal {
+    padding: 10px;
+  }
+
+  .product-standardization-dialog {
+    max-height: 96vh;
+    padding: 16px;
+  }
+
+  .standardization-preview-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .reference-library-empty {
   grid-column: 1 / -1;
   align-self: center;
