@@ -26,6 +26,7 @@ function validateRuntimeConfig(env = process.env) {
   const promptAgentProvider = env.PROMPT_AGENT_PROVIDER || "mock";
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
   const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
+  const backgroundRemovalEnabled = isTrue(env.BACKGROUND_REMOVAL_ENABLED);
 
   for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
     if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
@@ -81,6 +82,23 @@ function validateRuntimeConfig(env = process.env) {
   if (!Number.isFinite(fidelityThreshold) || fidelityThreshold < 0 || fidelityThreshold > 1) {
     errors.push("FIDELITY_SCORE_THRESHOLD must be a number between 0 and 1");
   }
+  if (backgroundRemovalEnabled) {
+    const backgroundRemovalUrl = String(env.BACKGROUND_REMOVAL_URL || "http://127.0.0.1:8001");
+    try {
+      const parsed = new URL(backgroundRemovalUrl);
+      if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("unsupported protocol");
+    } catch (error) {
+      errors.push("BACKGROUND_REMOVAL_URL must be a valid HTTP or HTTPS URL");
+    }
+    for (const [key, fallback] of [
+      ["BACKGROUND_REMOVAL_TIMEOUT_MS", 120000],
+      ["BACKGROUND_REMOVAL_CONCURRENCY", 1],
+      ["BACKGROUND_REMOVAL_RESULT_MAX_BYTES", 31457280]
+    ]) {
+      const validationError = positiveInteger(env, key, fallback, 1);
+      if (validationError) errors.push(validationError);
+    }
+  }
 
   const requiredProviderKeys = {
     openai: ["OPENAI_API_KEY"],
@@ -118,6 +136,9 @@ function validateRuntimeConfig(env = process.env) {
     }
     if (!env.ALLOWED_ORIGINS) errors.push("ALLOWED_ORIGINS is required in production");
     if (!isTrue(env.AUTH_REQUIRED)) errors.push("AUTH_REQUIRED=true is required in production");
+    if (backgroundRemovalEnabled && !env.BACKGROUND_REMOVAL_SERVICE_TOKEN) {
+      errors.push("BACKGROUND_REMOVAL_SERVICE_TOKEN is required when background removal is enabled in production");
+    }
     warnings.push("The default in-memory session store is not suitable for multi-instance deployment");
     warnings.push("Local uploads require a shared volume, backup policy, or object storage before multi-instance deployment");
   }

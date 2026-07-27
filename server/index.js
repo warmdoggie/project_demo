@@ -8,6 +8,7 @@ const assetRoutes = require("./routes/assets");
 const generationJobRoutes = require("./routes/generationJobs");
 const healthRoutes = require("./routes/health");
 const historyRoutes = require("./routes/history");
+const imageProcessingJobRoutes = require("./routes/imageProcessingJobs");
 const referenceAssetRoutes = require("./routes/referenceAssets");
 const promptOptimizationRoutes = require("./routes/promptOptimizations");
 const singlePromptDraftRoutes = require("./routes/singlePromptDrafts");
@@ -23,6 +24,7 @@ const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics")
 const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
+const imageProcessingRunner = require("./services/imageProcessingRunner");
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 
 const runtimeConfig = assertRuntimeConfig();
@@ -102,6 +104,7 @@ app.use("/api", singlePromptDraftRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);
 app.use("/api/history", historyRoutes);
+app.use("/api", imageProcessingJobRoutes);
 app.use("/api/reference-assets", referenceAssetRoutes);
 app.use("/api", promptOptimizationRoutes);
 app.use("/api", precisionWorkflowRoutes);
@@ -143,7 +146,8 @@ app.use((err, req, res, next) => {
 
 const ready = ensureDatabase()
   .then(() => ensureDefaultUser())
-  .then(() => generationRunner.recoverInterruptedJobs());
+  .then(() => generationRunner.recoverInterruptedJobs())
+  .then(() => imageProcessingRunner.recoverInterruptedJobs());
 
 if (require.main === module) {
   ready.then(() => {

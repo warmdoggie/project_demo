@@ -198,7 +198,26 @@ function verify() {
     PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "4000", PROMPT_SCHEMA_REPAIR_ATTEMPTS: "1"
   }).errors.length === 0, "Supported prompt audit limits are valid");
 
-  console.log(JSON.stringify({ ok: true, cases: 28 }, null, 2));
+  expect(validateRuntimeConfig({
+    NODE_ENV: "development", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    BACKGROUND_REMOVAL_URL: "not-a-url"
+  }).errors.some((item) => item.includes("BACKGROUND_REMOVAL_URL")), "Enabled background removal requires an HTTP URL");
+  expect(validateRuntimeConfig({
+    NODE_ENV: "development", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    BACKGROUND_REMOVAL_URL: "http://127.0.0.1:8001", BACKGROUND_REMOVAL_TIMEOUT_MS: "0"
+  }).errors.some((item) => item.includes("BACKGROUND_REMOVAL_TIMEOUT_MS")), "Background removal timeout must be positive");
+  expect(validateRuntimeConfig({
+    NODE_ENV: "production", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    BACKGROUND_REMOVAL_URL: "http://background-removal:8001",
+    SESSION_SECRET: "production-session-secret", ALLOWED_ORIGINS: "https://frame.example.com", AUTH_REQUIRED: "true"
+  }).errors.some((item) => item.includes("BACKGROUND_REMOVAL_SERVICE_TOKEN")), "Production background removal requires a service token");
+  expect(validateRuntimeConfig({
+    NODE_ENV: "development", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    BACKGROUND_REMOVAL_URL: "http://127.0.0.1:8001", BACKGROUND_REMOVAL_TIMEOUT_MS: "120000",
+    BACKGROUND_REMOVAL_CONCURRENCY: "1", BACKGROUND_REMOVAL_RESULT_MAX_BYTES: "31457280"
+  }).errors.length === 0, "Valid local background removal configuration passes");
+
+  console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
 }
 
 verify();

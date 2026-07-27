@@ -364,11 +364,17 @@ async function recoverStaleJobs(nowInput = new Date().toISOString()) {
   return recoveredIds;
 }
 
+async function listQueuedJobs() {
+  const db = await readDatabase();
+  return db.imageProcessingJobs.filter((job) => job.status === "queued");
+}
+
 module.exports = {
   claimJob,
   confirmJob,
   createJob,
   getJob,
+  listQueuedJobs,
   markAwaitingConfirmation,
   markFailed,
   persistResult,

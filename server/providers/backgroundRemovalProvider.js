@@ -23,6 +23,32 @@ function normalizedConfig(options = {}) {
 function createBackgroundRemovalProvider(options = {}) {
   const config = normalizedConfig(options);
 
+  async function checkAvailability() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs, 5_000));
+    try {
+      const response = await config.fetchImpl(`${config.baseUrl}/health/ready`, {
+        method: "GET",
+        headers: config.token ? { "X-Service-Token": config.token } : undefined,
+        signal: controller.signal
+      });
+      const payload = await response.json().catch(() => ({}));
+      return {
+        ready: response.ok && payload.status === "ready",
+        status: response.ok ? String(payload.status || "ready") : "not_ready",
+        model: typeof payload.model === "string" ? payload.model : null
+      };
+    } catch (error) {
+      return {
+        ready: false,
+        status: controller.signal.aborted ? "timeout" : "unavailable",
+        model: null
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function removeBackground(input = {}) {
     const sourceBytes = await fs.readFile(input.sourcePath);
     const form = new FormData();
@@ -81,12 +107,13 @@ function createBackgroundRemovalProvider(options = {}) {
     return parseResultBundle(responseBuffer, { maxExpandedBytes: config.maxResultBytes });
   }
 
-  return { removeBackground };
+  return { checkAvailability, removeBackground };
 }
 
 const configuredProvider = createBackgroundRemovalProvider();
 
 module.exports = {
+  checkAvailability: configuredProvider.checkAvailability,
   createBackgroundRemovalProvider,
   removeBackground: configuredProvider.removeBackground
 };
