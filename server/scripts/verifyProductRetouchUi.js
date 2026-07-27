@@ -1,0 +1,100 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const root = path.join(__dirname, "..", "..");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+
+for (const id of [
+  "singleAssistSkill",
+  "singleRetouchOptions",
+  "singleRetouchTaskType",
+  "singleAllowRecompose",
+  "singleOrdinaryMaterial"
+]) {
+  expect(html.includes(`id="${id}"`), `Single retouch UI exposes #${id}`);
+}
+
+for (const value of [
+  "white_background_single",
+  "preserve_background_single",
+  "white_background_batch",
+  "commercial_retouch_general"
+]) {
+  expect(html.includes(`value="${value}"`), `Single retouch task selector exposes ${value}`);
+}
+
+const contractStart = "/* product-retouch-ui:start */";
+const contractEnd = "/* product-retouch-ui:end */";
+const start = app.indexOf(contractStart);
+const end = app.indexOf(contractEnd);
+expect(start >= 0 && end > start, "Single retouch behavior has an executable pure contract");
+const contractSource = app.slice(start + contractStart.length, end);
+const singleRetouchUi = vm.runInNewContext(`${contractSource}\nsingleRetouchUi;`);
+
+expect(singleRetouchUi.collectRequest({ assistSkill: "" }) === null, "Ordinary mode contributes no retouch request fields");
+const ordinaryBody = { productFacts: { productName: "Lip Balm" }, ...(singleRetouchUi.collectRequest({ assistSkill: "" }) || {}) };
+expect(!("assistSkill" in ordinaryBody) && !("retouch" in ordinaryBody), "Ordinary request body does not send assistSkill or retouch");
+
+const single = singleRetouchUi.collectRequest({
+  assistSkill: "product-image-retouching",
+  taskType: "white_background_single",
+  allowRecompose: true,
+  ordinaryMaterial: true,
+  savedAssetIds: ["asset_saved_1", "asset_saved_1", ""]
+});
+expect(single.outputMode === "prompt_only", "Retouch defaults to prompt-only output");
+expect(single.retouch.inputAssets.length === 1, "Retouch de-duplicates saved asset IDs");
+expect(single.retouch.inputAssets[0].assetId === "asset_saved_1", "Retouch uses the explicit saved asset ID");
+expect(single.retouch.inputAssets[0].role === "product_identity", "Saved product assets carry the identity role");
+expect(!JSON.stringify(single).includes("fileName"), "Retouch payload never derives identity from a file name");
+
+const blocked = singleRetouchUi.batchGate({
+  assistSkill: "product-image-retouching",
+  taskType: "white_background_batch",
+  savedAssetIds: ["asset_saved_1"]
+});
+expect(blocked.blocked === true, "Batch retouch blocks fewer than two saved assets");
+expect(blocked.message === "请先将多张产品图保存到素材库并逐一选择", "Batch retouch explains how to establish explicit bindings");
+
+const batch = singleRetouchUi.collectRequest({
+  assistSkill: "product-image-retouching",
+  taskType: "white_background_batch",
+  savedAssetIds: ["asset_saved_1", "asset_saved_2"]
+});
+expect(batch.retouch.assetBindings.length === 2, "Batch retouch binds every saved input asset");
+expect(
+  batch.retouch.assetBindings.map((binding) => binding.assetId).join(",") === "asset_saved_1,asset_saved_2",
+  "Batch bindings preserve explicit asset identity"
+);
+expect(singleRetouchUi.batchGate({
+  assistSkill: "product-image-retouching",
+  taskType: "white_background_batch",
+  savedAssetIds: ["asset_saved_1", "asset_saved_2"]
+}).blocked === false, "Batch retouch enables prompt generation once every saved input can be bound");
+
+const reviewMessage = singleRetouchUi.reviewMessage(["missing_product_identity_asset", "uncertain_packaging_text"]);
+expect(reviewMessage.includes("缺少已保存的产品身份素材"), "Review reasons are translated into readable Chinese");
+expect(reviewMessage.includes("需人工核对"), "Review reason feedback explicitly requires human checking");
+
+expect(app.includes("function collectSingleRetouchRequest()"), "DOM collection exposes the requested collectSingleRetouchRequest function");
+expect(app.includes("...(assist || {})"), "Prompt draft request conditionally merges the retouch payload");
+expect(app.includes("const body = {"), "Prompt draft request builds the conditional body before submission");
+expect(app.includes('librarySelectionForInput("singleProductFile").map((asset) => asset.id)'), "Retouch collection reads saved library asset IDs directly");
+expect(app.includes("updateSingleRetouchUi"), "Retouch controls synchronize visibility and batch gating");
+expect(app.includes('options.querySelectorAll("input, select").forEach'), "Retouch mode enables and disables every internal control");
+expect(app.includes("singlePromptDraftPending || gate.blocked"), "Retouch state changes cannot re-enable an in-flight draft action");
+const draftHandler = app.slice(app.indexOf('document.querySelector("#generateSinglePromptDraft").addEventListener'), app.indexOf('document.querySelector("#singlePrompt").addEventListener'));
+expect(draftHandler.includes("resetSinglePromptReview();"), "AI retouch drafts reset the manual review gate");
+expect(!draftHandler.includes('singlePromptReviewed").checked = true'), "AI retouch drafts never auto-approve the manual review checkbox");
+expect(draftHandler.includes("data.reviewReasons"), "AI retouch drafts display returned review reasons");
+expect(styles.includes(".single-retouch-options"), "Retouch controls have a focused visual treatment");
+expect(styles.includes(".single-retouch-grid"), "Retouch controls include a responsive layout hook");
+
+console.log(JSON.stringify({ ok: true, cases: 35 }, null, 2));

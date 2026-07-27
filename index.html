@@ -507,7 +507,34 @@
                     <option value="detail">详情页图</option>
                   </select>
                 </label>
+                <label class="suite-field">
+                  <span>生成辅助</span>
+                  <select id="singleAssistSkill">
+                    <option value="">普通生图</option>
+                    <option value="product-image-retouching">产品图精修</option>
+                  </select>
+                </label>
               </div>
+
+              <fieldset class="single-retouch-options" id="singleRetouchOptions" hidden disabled>
+                <legend>产品图精修选项</legend>
+                <div class="single-retouch-grid">
+                  <label class="suite-field">
+                    <span>精修任务</span>
+                    <select id="singleRetouchTaskType" disabled>
+                      <option value="white_background_single">单品白底精修</option>
+                      <option value="preserve_background_single">保留背景精修</option>
+                      <option value="white_background_batch">多图逐张白底精修</option>
+                      <option value="commercial_retouch_general">通用商业精修</option>
+                    </select>
+                  </label>
+                  <div class="single-retouch-toggles">
+                    <label><input type="checkbox" id="singleAllowRecompose" disabled> 允许重新构图</label>
+                    <label><input type="checkbox" id="singleOrdinaryMaterial" disabled> 普通材质商品</label>
+                  </div>
+                </div>
+                <small id="singleRetouchHint">普通生图不会发送精修参数。</small>
+              </fieldset>
 
               <label class="suite-field">
                 <span>已确认卖点</span>
