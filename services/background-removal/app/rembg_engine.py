@@ -15,6 +15,9 @@ class RembgEngine:
     def is_ready(self) -> bool:
         return self._session is not None
 
+    def load(self) -> None:
+        self._get_session()
+
     def _get_session(self):
         if self._session is not None:
             return self._session

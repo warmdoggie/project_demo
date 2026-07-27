@@ -2,6 +2,8 @@ import io
 import logging
 import secrets
 import time
+import asyncio
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -53,7 +55,17 @@ def _validate_source(source_bytes: bytes, max_pixels: int) -> None:
 def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
     configured = settings or Settings.from_env()
     inference_engine = engine or RembgEngine(configured.model_name)
-    application = FastAPI(title="FRAME Background Removal", version="1")
+
+    @asynccontextmanager
+    async def lifespan(_application: FastAPI):
+        if configured.preload_model:
+            try:
+                await asyncio.to_thread(inference_engine.load)
+            except Exception as error:
+                LOGGER.exception("Background removal model preload failed", exc_info=error)
+        yield
+
+    application = FastAPI(title="FRAME Background Removal", version="1", lifespan=lifespan)
 
     @application.exception_handler(ServiceError)
     async def service_error_handler(_request: Request, error: ServiceError):

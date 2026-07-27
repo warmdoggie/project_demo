@@ -40,6 +40,11 @@ class FakeEngine:
     def is_ready(self) -> bool:
         return self.ready
 
+    def load(self) -> None:
+        if self.fail:
+            raise RuntimeError("secret engine failure")
+        self.ready = True
+
     def alpha(self, source_bytes: bytes) -> Image.Image:
         if self.fail:
             raise RuntimeError("secret engine failure")
@@ -82,6 +87,23 @@ def test_health_reports_liveness_and_inference_readiness():
     after = client.get("/health/ready")
     assert after.status_code == 200
     assert after.json() == {"status": "ready", "model": "fake-model"}
+
+
+def test_preload_setting_loads_model_during_application_startup():
+    engine = FakeEngine()
+    settings = Settings(
+        service_token="test-token",
+        model_name="fake-model",
+        max_bytes=1024,
+        max_pixels=100,
+        preload_model=True,
+    )
+
+    with TestClient(create_app(settings, engine)) as client:
+        readiness = client.get("/health/ready")
+
+    assert readiness.status_code == 200
+    assert readiness.json() == {"status": "ready", "model": "fake-model"}
 
 
 def test_remove_background_returns_exact_zip_contract():
@@ -169,3 +191,17 @@ def test_remove_background_hides_engine_failure_details():
         "error": {"code": "INFERENCE_FAILED", "message": "Background removal failed"}
     }
     assert "secret engine failure" not in response.text
+
+
+def test_container_and_compose_keep_inference_private_and_persistent():
+    dockerfile = (SERVICE_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    compose = (SERVICE_ROOT.parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+
+    assert dockerfile.startswith("FROM python:3.12-slim")
+    assert "USER appuser" in dockerfile
+    assert "U2NET_HOME=/models" in dockerfile
+    assert 'CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]' in dockerfile
+    assert "background-removal:" in compose
+    assert '127.0.0.1:8001:8001' in compose
+    assert "rembg_models:/models" in compose
+    assert "/health/ready" in compose

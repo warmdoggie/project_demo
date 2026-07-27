@@ -17,5 +17,28 @@ services:
       timeout: 5s
       retries: 12
 
+  background-removal:
+    build:
+      context: ./services/background-removal
+    environment:
+      BACKGROUND_REMOVAL_SERVICE_TOKEN: ${BACKGROUND_REMOVAL_SERVICE_TOKEN:-local-dev-token}
+      BACKGROUND_REMOVAL_MODEL: ${BACKGROUND_REMOVAL_MODEL:-u2net}
+      BACKGROUND_REMOVAL_MAX_BYTES: ${BACKGROUND_REMOVAL_MAX_BYTES:-10485760}
+      BACKGROUND_REMOVAL_MAX_PIXELS: ${BACKGROUND_REMOVAL_MAX_PIXELS:-40000000}
+      BACKGROUND_REMOVAL_PRELOAD_MODEL: "true"
+      U2NET_HOME: /models
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - rembg_models:/models
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
 volumes:
   postgres_data:
+  rembg_models:

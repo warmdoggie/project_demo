@@ -19,6 +19,7 @@ class Settings:
     model_name: str = "u2net"
     max_bytes: int = 10 * 1024 * 1024
     max_pixels: int = 40_000_000
+    preload_model: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -35,4 +36,5 @@ class Settings:
                 os.getenv("BACKGROUND_REMOVAL_MAX_PIXELS", ""),
                 40_000_000,
             ),
+            preload_model=os.getenv("BACKGROUND_REMOVAL_PRELOAD_MODEL", "").strip().lower() == "true",
         )

@@ -18,6 +18,9 @@ const textExtensions = new Set([
 const ignoredDirs = new Set([
   ".git",
   ".agents",
+  ".pytest_cache",
+  ".venv",
+  "__pycache__",
   "node_modules"
 ]);
 const ignoredFiles = new Set([

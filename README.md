@@ -20,6 +20,12 @@ FRAME 是一个面向公司内部图片制作流程的 Alpha 原型系统。当�
 2. **手工 AI 单张制作**：参考图驱动，AI 生成背景、模特或局部素材，美工完成合成。
 3. **精确需求制作 + AI 辅助**：以已有 FRAME 版本或外部成稿为原稿，严格执行排版、风格、人群、模特年龄、文案位置和产品角度要求；支持指定物体替换、产品精修、背景/模特/局部效果修改、人工交付、版本审核和数据反馈分支。
 
+### 产品图标准化
+
+参考素材库中的图片可以点击“产品图标准化”。Node.js 创建异步任务并调用私有 Python `rembg` 服务，保留原图和历史版本，同时生成透明底产品图、商品 Mask 和标准白底图。结果必须经过人工确认；抠图只改变 Alpha，不让生成模型重新绘制产品 RGB。
+
+Windows 安装、启动、健康检查、Docker 和阿里云内网部署说明见 [`services/background-removal/README.md`](services/background-removal/README.md)。
+
 方式 03 会明确区分 `source_image`、`replacement_reference`、`product_angle`、`layout_reference` 和 `manual_delivery` 等素材角色。例如替换模特手中的苹果时，原稿始终是被编辑对象，运营提供的苹果图是必须精确匹配的替换参照，其他锁定区域不得变化。
 
 ### APIMart 生成稳定性
@@ -99,6 +105,7 @@ Frontend: HTML / CSS / Vanilla JavaScript
 Backend: Node.js / Express
 Storage: PostgreSQL
 Generation: mock / OpenAI / Gemini / APIMart
+Segmentation: Python 3.12 / FastAPI / rembg / ONNX Runtime
 ```
 
 ## 目录结构
@@ -118,6 +125,8 @@ Generation: mock / OpenAI / Gemini / APIMart
 │  ├─ storage/
 │  │  └─ uploads/.gitkeep
 │  └─ utils/
+├─ services/
+│  └─ background-removal/
 ├─ ARCHITECTURE.md
 ├─ PROJECT_ROADMAP.md
 ├─ PROVIDER_INTEGRATION_RUNBOOK.md
@@ -191,6 +200,7 @@ JSON_BODY_LIMIT=1mb
 本地和生产运行时统一使用 PostgreSQL。`DATABASE_URL` 是必填配置；`npm run db:up` 可启动项目自带的本地 PostgreSQL 容器。
 生产环境必须配置 ALLOWED_ORIGINS、非默认 SESSION_SECRET，并设置 AUTH_REQUIRED=true
 AI_PROVIDER 使用真实服务时，必须配置对应 API Key、模型和服务地址
+产品图标准化启用后，需另行启动 `services/background-removal`，并保证 Node 与 Python 的服务令牌一致
 ```
 
 ## 前端 API 地址配置
@@ -251,6 +261,15 @@ GET  /api/tasks/:id
 ```http
 POST /api/tasks/:id/assets
 GET  /api/tasks/:id/assets
+```
+
+产品图标准化：
+
+```http
+GET  /api/image-processing/availability
+POST /api/assets/:assetId/standardize
+GET  /api/image-processing-jobs/:jobId
+POST /api/image-processing-jobs/:jobId/confirm
 ```
 
 精确制作：
