@@ -1,7 +1,10 @@
+const fs = require("fs/promises");
+const path = require("path");
 const { readDatabase, updateDatabase, claimImageProcessingJob } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { uploadsDir } = require("../config/storagePaths");
 
 const SUPPORTED_SOURCE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const ACTIVE_STATUSES = new Set(["queued", "processing"]);
@@ -207,6 +210,105 @@ async function markFailed(jobId, failure = {}) {
   }));
 }
 
+async function persistResult(jobId, result = {}) {
+  const detail = await getJob(jobId);
+  if (detail.job.status !== "processing") {
+    throw createHttpError(409, "IMAGE_PROCESSING_STATE_CONFLICT", `Cannot persist result from ${detail.job.status}`);
+  }
+  const artifactRoles = {
+    "cutout.png": "product_cutout_rgba",
+    "mask.png": "product_mask",
+    "white.png": "product_standard_white"
+  };
+  for (const artifactName of Object.keys(artifactRoles)) {
+    if (!Buffer.isBuffer(result.files?.[artifactName])) {
+      throw createHttpError(400, "VALIDATION_ERROR", `Missing ${artifactName} result`);
+    }
+  }
+
+  await fs.mkdir(uploadsDir, { recursive: true });
+  const now = new Date().toISOString();
+  const assets = Object.entries(artifactRoles).map(([artifactName, type]) => {
+    const id = createId("asset");
+    const safeJobId = detail.job.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const fileName = `standardized_${safeJobId}_${detail.job.version}_${id}_${type}.png`;
+    return {
+      id,
+      taskId: detail.sourceAsset?.taskId || null,
+      type,
+      fileName,
+      mimeType: "image/png",
+      size: result.files[artifactName].length,
+      url: `/uploads/${fileName}`,
+      thumbnailUrl: `/uploads/${fileName}`,
+      storageType: "local",
+      metadata: {
+        sourceAssetId: detail.job.sourceAssetId,
+        imageProcessingJobId: detail.job.id,
+        standardizationVersion: detail.job.version,
+        sha256: result.metadata.sha256[artifactName],
+        width: result.metadata.width,
+        height: result.metadata.height
+      },
+      createdBy: detail.job.createdBy,
+      createdAt: now,
+      artifactName,
+      buffer: result.files[artifactName]
+    };
+  });
+  const writtenPaths = [];
+
+  try {
+    for (const asset of assets) {
+      const finalPath = path.join(uploadsDir, asset.fileName);
+      const temporaryPath = `${finalPath}.${process.pid}.tmp`;
+      await fs.writeFile(temporaryPath, asset.buffer, { flag: "wx" });
+      await fs.rename(temporaryPath, finalPath);
+      writtenPaths.push(finalPath);
+    }
+
+    let persistedJob;
+    await updateDatabase((db) => {
+      const current = db.imageProcessingJobs.find((job) => job.id === detail.job.id);
+      if (!current || current.status !== "processing") {
+        throw createHttpError(409, "IMAGE_PROCESSING_STATE_CONFLICT", "Image processing job is no longer processing");
+      }
+      const publicAssets = assets.map(({ artifactName, buffer, ...asset }) => asset);
+      persistedJob = {
+        ...current,
+        status: "awaiting_confirmation",
+        outputAssetIds: publicAssets.map((asset) => asset.id),
+        riskFlags: Array.isArray(result.metadata.riskFlags) ? [...new Set(result.metadata.riskFlags)] : [],
+        modelName: normalizeString(result.metadata.modelName) || current.modelName,
+        modelVersion: normalizeString(result.metadata.modelVersion) || current.modelVersion,
+        workerId: null,
+        leaseExpiresAt: null,
+        completedAt: now,
+        updatedAt: now
+      };
+      return appendAuditLog({
+        ...db,
+        assets: [...publicAssets, ...db.assets],
+        imageProcessingJobs: db.imageProcessingJobs.map((job) => job.id === current.id ? persistedJob : job)
+      }, {
+        actorId: "system",
+        action: "image_processing.awaiting_confirmation",
+        entityType: "imageProcessingJob",
+        entityId: current.id,
+        metadata: { outputAssetIds: persistedJob.outputAssetIds, riskFlags: persistedJob.riskFlags },
+        createdAt: now
+      });
+    });
+    return {
+      job: persistedJob,
+      assets: assets.map(({ artifactName, buffer, ...asset }) => asset)
+    };
+  } catch (error) {
+    await Promise.all(writtenPaths.map((filePath) => fs.unlink(filePath).catch(() => undefined)));
+    throw error;
+  }
+}
+
 async function confirmJob(jobId, actorId) {
   const detail = await getJob(jobId);
   if (detail.job.status === "confirmed") return detail.job;
@@ -269,5 +371,6 @@ module.exports = {
   getJob,
   markAwaitingConfirmation,
   markFailed,
+  persistResult,
   recoverStaleJobs
 };
