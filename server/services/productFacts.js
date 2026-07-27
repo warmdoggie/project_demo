@@ -25,6 +25,20 @@ function normalizeSkus(value) {
   return skus;
 }
 
+function normalizeOptionalFacts(input = {}) {
+  const safeInput = sanitizePromptInput(input, { maxStringLength: 2000, maxTotalLength: 20000 });
+  return {
+    packageText: uniqueStrings(safeInput.packageText),
+    dimensions: text(safeInput.dimensions),
+    claims: uniqueStrings(safeInput.claims),
+    ingredients: uniqueStrings(safeInput.ingredients),
+    accessories: uniqueStrings(safeInput.accessories),
+    craft: uniqueStrings(safeInput.craft),
+    usageAdvice: uniqueStrings(safeInput.usageAdvice),
+    afterSales: uniqueStrings(safeInput.afterSales)
+  };
+}
+
 function normalizeProductFacts(input = {}) {
   const safeInput = sanitizePromptInput(input, { maxStringLength: 2000, maxTotalLength: 20000 });
   const productName = text(safeInput.productName);
@@ -50,12 +64,23 @@ function normalizeProductFacts(input = {}) {
     specifications: uniqueStrings(safeInput.specifications),
     modelProfile: text(safeInput.modelProfile),
     lockedText: uniqueStrings([brand, ...packageText, ...skus.flatMap((sku) => [sku.id, sku.label, sku.color, sku.specification])]),
-    sourceAssetIds
+    sourceAssetIds,
+    skuFacts: Array.isArray(safeInput.skuFacts)
+      ? safeInput.skuFacts.map((entry) => ({
+        skuId: text(entry?.skuId),
+        skuCode: text(entry?.skuCode),
+        label: text(entry?.label),
+        color: text(entry?.color),
+        specification: text(entry?.specification),
+        facts: normalizeOptionalFacts(entry?.facts)
+      })).filter((entry) => entry.skuId && entry.skuCode)
+      : []
   };
 }
 
 module.exports = {
   normalizeProductFacts,
+  normalizeOptionalFacts,
   normalizeSkus,
   uniqueStrings
 };

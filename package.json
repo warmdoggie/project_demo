@@ -26,6 +26,7 @@
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:asset-library-selection": "node server/scripts/verifyAssetLibrarySelection.js",
     "verify:product-facts": "node server/scripts/verifyProductFacts.js",
+    "verify:product-card-domain": "node server/scripts/verifyProductCardDomain.js",
     "verify:temu-suite-template": "node server/scripts/verifyTemuSuiteTemplate.js",
     "verify:precision-domain": "node server/scripts/verifyPrecisionDomain.js",
     "verify:precision-http": "node server/scripts/verifyPrecisionHttp.js",
