@@ -19,6 +19,7 @@
     "verify:background-removal-provider": "node server/scripts/verifyBackgroundRemovalProvider.js",
     "verify:image-processing-http": "node server/scripts/verifyImageProcessingHttp.js",
     "verify:product-standardization-ui": "node server/scripts/verifyProductImageStandardizationUi.js",
+    "verify:product-retouch-policy": "node server/scripts/verifyProductRetouchPolicy.js",
     "verify:async-generation": "node server/scripts/verifyAsyncGeneration.js",
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",

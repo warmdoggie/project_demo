@@ -1,0 +1,194 @@
+const { createHttpError } = require("../utils/errors");
+
+const PRODUCT_RETOUCH_POLICY_VERSION = "product-retouch-policy-v1";
+const PRODUCT_RETOUCH_TASK_TYPES = Object.freeze([
+  "white_background_single",
+  "preserve_background_single",
+  "white_background_batch",
+  "commercial_retouch_general"
+]);
+
+const COMMON_PRODUCT_LOCKS = Object.freeze([
+  "shape",
+  "structure",
+  "proportions",
+  "color",
+  "material",
+  "logo",
+  "packaging_text",
+  "sku"
+]);
+const RECOMPOSABLE_LOCKS = Object.freeze(["position", "angle", "scale", "negative_space"]);
+const IDENTITY_ASSET_ROLE = "product_identity";
+
+function deepFreeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  Object.values(value).forEach(deepFreeze);
+  return Object.freeze(value);
+}
+
+function clone(value) {
+  if (Array.isArray(value)) return value.map(clone);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)]));
+  }
+  return value;
+}
+
+function validationError(message, details) {
+  return createHttpError(400, "VALIDATION_ERROR", message, details);
+}
+
+function template(overrides) {
+  return deepFreeze({
+    taskType: "",
+    language: "zh-CN",
+    inputAssets: [],
+    generationIntent: "product_retouch",
+    productLocks: [...COMMON_PRODUCT_LOCKS],
+    allowedAdjustments: ["remove_minor_defects", "adjust_lighting", "color_correction"],
+    retouchRequirements: ["preserve_product_identity", "preserve_registered_text"],
+    cameraLighting: { preserveReference: true, allow: ["exposure", "white_balance", "shadow_cleanup"] },
+    composition: { lockToReference: false, lockedFields: [], assetBindings: [] },
+    background: { mode: "source_or_directed", rgb: null },
+    qualityTargets: ["clean_edges", "natural_texture", "high_resolution"],
+    negativeElements: ["additional_product", "altered_logo", "altered_packaging_text", "incorrect_sku"],
+    imageLayout: { mode: "single_image", count: 1 },
+    requiresHumanReview: false,
+    reviewReasons: [],
+    ...overrides
+  });
+}
+
+const PRODUCT_RETOUCH_TEMPLATES = deepFreeze({
+  white_background_single: template({
+    taskType: "white_background_single",
+    productLocks: [...COMMON_PRODUCT_LOCKS, ...RECOMPOSABLE_LOCKS],
+    allowedAdjustments: ["set_pure_white_background", "remove_minor_defects", "adjust_lighting", "color_correction"],
+    retouchRequirements: ["preserve_product_identity", "preserve_registered_text", "isolate_product_on_white"],
+    composition: { lockToReference: true, lockedFields: [...RECOMPOSABLE_LOCKS], assetBindings: [] },
+    background: { mode: "pure_white", rgb: "255,255,255" }
+  }),
+  preserve_background_single: template({
+    taskType: "preserve_background_single",
+    allowedAdjustments: ["remove_minor_defects", "adjust_lighting", "color_correction"],
+    retouchRequirements: ["preserve_product_identity", "preserve_registered_text", "preserve_source_background"],
+    background: { mode: "preserve", rgb: null }
+  }),
+  white_background_batch: template({
+    taskType: "white_background_batch",
+    allowedAdjustments: ["set_pure_white_background", "remove_minor_defects", "adjust_lighting", "color_correction"],
+    retouchRequirements: ["preserve_product_identity", "preserve_registered_text", "isolate_product_on_white"],
+    composition: { lockToReference: true, lockedFields: [], assetBindings: [] },
+    background: { mode: "pure_white", rgb: "255,255,255" },
+    imageLayout: { mode: "batch", count: null }
+  }),
+  commercial_retouch_general: template({ taskType: "commercial_retouch_general" })
+});
+
+function getProductRetouchTemplate(taskType) {
+  const normalizedTaskType = String(taskType || "").trim();
+  const selected = PRODUCT_RETOUCH_TEMPLATES[normalizedTaskType];
+  if (!selected) throw validationError("Unknown product retouch task type", { taskType });
+  return selected;
+}
+
+function normalizeInputAssets(inputAssets) {
+  if (!Array.isArray(inputAssets)) return [];
+  return inputAssets.map((asset, index) => ({
+    assetId: String(asset?.assetId || "").trim(),
+    role: String(asset?.role || "").trim(),
+    order: Number.isInteger(asset?.order) ? asset.order : index
+  }));
+}
+
+function backgroundMode(input) {
+  return String(input?.backgroundMode || input?.background?.mode || "").trim();
+}
+
+function normalizeBatchBindings(inputAssets, assetBindings, allowRecompose) {
+  if (!Array.isArray(assetBindings) || !assetBindings.length) {
+    throw validationError("Batch white-background tasks require assetBindings");
+  }
+  if (!inputAssets.length || assetBindings.length !== inputAssets.length) {
+    throw validationError("Batch white-background assetBindings must match inputAssets");
+  }
+
+  const assetIds = inputAssets.map((asset) => asset.assetId);
+  const bindingIds = assetBindings.map((binding) => String(binding?.assetId || "").trim());
+  if (
+    assetIds.some((assetId) => !assetId) ||
+    bindingIds.some((assetId) => !assetId) ||
+    new Set(assetIds).size !== assetIds.length ||
+    new Set(bindingIds).size !== bindingIds.length ||
+    bindingIds.some((assetId) => !assetIds.includes(assetId))
+  ) {
+    throw validationError("Batch white-background assetBindings must bind every input asset exactly once");
+  }
+
+  const lockedFields = allowRecompose ? [] : [...RECOMPOSABLE_LOCKS];
+  return assetBindings.map((binding) => ({
+    assetId: String(binding.assetId).trim(),
+    composition: clone(binding.composition || {}),
+    lockedFields
+  }));
+}
+
+function normalizeProductRetouchRequest(input = {}) {
+  const source = input && typeof input === "object" ? input : {};
+  const taskType = String(source.taskType || "").trim();
+  const constraints = clone(getProductRetouchTemplate(taskType));
+  const inputAssets = normalizeInputAssets(source.inputAssets);
+  const requestedBackground = backgroundMode(source);
+  const wantsPreservedBackground = source.preserveBackground === true || requestedBackground === "preserve";
+  const wantsWhiteBackground = requestedBackground === "pure_white" || requestedBackground === "white";
+
+  if (taskType.startsWith("white_background") && wantsPreservedBackground) {
+    throw validationError("White-background tasks cannot preserve the background");
+  }
+  if (taskType === "preserve_background_single" && wantsWhiteBackground) {
+    throw validationError("Preserve-background tasks cannot use a white background");
+  }
+
+  constraints.inputAssets = inputAssets;
+  const reviewReasons = [...constraints.reviewReasons];
+  if (!inputAssets.some((asset) => asset.role === IDENTITY_ASSET_ROLE && asset.assetId)) {
+    reviewReasons.push("missing_product_identity_asset");
+  }
+
+  const allowRecompose = source.allowRecompose === true;
+  if (taskType === "white_background_single") {
+    if (allowRecompose) {
+      constraints.productLocks = constraints.productLocks.filter((lock) => !RECOMPOSABLE_LOCKS.includes(lock));
+      constraints.composition.lockToReference = false;
+      constraints.composition.lockedFields = [];
+    }
+  }
+  if (taskType === "white_background_batch") {
+    constraints.composition.assetBindings = normalizeBatchBindings(inputAssets, source.assetBindings, allowRecompose);
+    constraints.imageLayout.count = inputAssets.length;
+    if (allowRecompose) constraints.composition.lockToReference = false;
+  }
+
+  if (source.repairMissingStructure === true) {
+    const verifiedRepairAssetIds = Array.isArray(source.verifiedRepairAssetIds)
+      ? source.verifiedRepairAssetIds.map((assetId) => String(assetId).trim()).filter(Boolean)
+      : [];
+    if (verifiedRepairAssetIds.length) {
+      constraints.allowedAdjustments.push("repair_structure");
+    } else {
+      reviewReasons.push("unverified_structure_repair");
+    }
+  }
+
+  constraints.reviewReasons = [...new Set(reviewReasons)];
+  constraints.requiresHumanReview = constraints.requiresHumanReview || constraints.reviewReasons.length > 0;
+  return deepFreeze(constraints);
+}
+
+module.exports = {
+  PRODUCT_RETOUCH_POLICY_VERSION,
+  PRODUCT_RETOUCH_TASK_TYPES,
+  getProductRetouchTemplate,
+  normalizeProductRetouchRequest
+};
