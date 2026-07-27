@@ -3,6 +3,8 @@ const net = require("net");
 const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
+require("../config/env");
+const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -42,8 +44,7 @@ async function request(baseUrl, route, options = {}) {
 async function main() {
   const port = await findFreePort();
   const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-http-api-"));
-  const storageDriver = process.env.STORAGE_DRIVER || "sqlite";
-  const databaseUrl = process.env.DATABASE_URL;
+  const testDatabase = await createTemporaryPostgresDatabase(process.env.DATABASE_URL, "frame_http_api");
   const email = "contract-admin@example.com";
   const password = "ContractPassword-2026!";
   let stderr = "";
@@ -52,8 +53,8 @@ async function main() {
       ...process.env,
       PORT: String(port),
       NODE_ENV: "development",
-      STORAGE_DRIVER: storageDriver,
-      ...(storageDriver === "postgres" ? { DATABASE_URL: databaseUrl } : {}),
+      STORAGE_DRIVER: "postgres",
+      DATABASE_URL: testDatabase.connectionString,
       STORAGE_DIR: storageDir,
       AUTH_REQUIRED: "true",
       AI_PROVIDER: "mock",
@@ -425,6 +426,7 @@ async function main() {
       setTimeout(resolve, 2000);
     });
     if (stderr.trim()) process.stderr.write(stderr);
+    await testDatabase.cleanup();
   }
 }
 

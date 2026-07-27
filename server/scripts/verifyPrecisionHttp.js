@@ -2,10 +2,14 @@ const assert = require("assert/strict");
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+require("../config/env");
+const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
 
 async function main() {
+  const testDatabase = await createTemporaryPostgresDatabase(process.env.DATABASE_URL, "frame_precision_http");
   process.env.NODE_ENV = "development";
-  process.env.STORAGE_DRIVER = "json";
+  process.env.STORAGE_DRIVER = "postgres";
+  process.env.DATABASE_URL = testDatabase.connectionString;
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-http-"));
   process.env.AUTH_REQUIRED = "false";
   process.env.SESSION_SECRET = "precision-http-session-secret";
@@ -168,6 +172,9 @@ async function main() {
     console.log(JSON.stringify({ ok: true, cases: 34, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    const postgresRepository = require("../repositories/postgresRepository");
+    await postgresRepository.getPool().end();
+    await testDatabase.cleanup();
   }
 }
 

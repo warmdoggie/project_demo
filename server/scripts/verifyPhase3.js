@@ -94,8 +94,13 @@ async function main() {
 
   await versionService.selectVersion(revisedDetail.versions[0].id);
   const history = await historyService.listHistory();
-  if (history.length !== 1 || history[0].versionId !== revisedDetail.versions[0].id) {
-    throw new Error("Expected only the explicitly saved revision in history");
+  const historyVersionIds = new Set(history.map((item) => item.versionId));
+  if (
+    history.length !== 2
+    || !historyVersionIds.has(firstVersion.id)
+    || !historyVersionIds.has(revisedDetail.versions[0].id)
+  ) {
+    throw new Error("Expected original and revised generated versions to be saved in history");
   }
 
   console.log(JSON.stringify({
