@@ -21,7 +21,10 @@ function validationError(message, details) {
 }
 
 function resolveOutputMode(input) {
-  const outputMode = String(input?.outputMode || input?.retouch?.outputMode || "prompt_only").trim();
+  const requestedOutputMode = input?.outputMode ?? input?.retouch?.outputMode;
+  const outputMode = requestedOutputMode === undefined || requestedOutputMode === null
+    ? "prompt_only"
+    : String(requestedOutputMode).trim();
   if (!PRODUCT_RETOUCH_SKILL_META.outputModes.includes(outputMode)) {
     throw validationError("Unknown product retouch skill output mode", { outputMode });
   }

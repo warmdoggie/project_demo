@@ -76,6 +76,12 @@ expectValidationError(
   () => runProductRetouchSkill({ outputMode: "unsupported", retouch: { taskType: "commercial_retouch_general" } }),
   "Unknown output modes are rejected"
 );
+for (const outputMode of ["", false, 0]) {
+  expectValidationError(
+    () => runProductRetouchSkill({ outputMode, retouch: { taskType: "commercial_retouch_general" } }),
+    `Explicit ${JSON.stringify(outputMode)} output mode is rejected instead of defaulted`
+  );
+}
 
 const skillDocument = fs.readFileSync(path.join(__dirname, "../skills/product-image-retouching/SKILL.md"), "utf8");
 expect(/^---\s*\n[\s\S]*?^name:\s*.+\n[\s\S]*?^description:\s*.+\n---/m.test(skillDocument), "Skill document has name and description frontmatter");
