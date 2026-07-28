@@ -33,6 +33,13 @@ function normalizeBrief(value) {
     deliveryDeadline: normalizeString(brief.deliveryDeadline),
     promptText: normalizeString(brief.promptText),
     notes: normalizeString(brief.notes),
+    productCardSource: brief.productCardSource && typeof brief.productCardSource === "object"
+      ? {
+          productCardId: normalizeString(brief.productCardSource.productCardId),
+          productSkuIds: normalizeStringArray(brief.productCardSource.productSkuIds),
+          productImageIds: normalizeStringArray(brief.productCardSource.productImageIds)
+        }
+      : null,
     productFacts: brief.productFacts && typeof brief.productFacts === "object" ? brief.productFacts : null,
     promptSource: ["manual", "ai"].includes(normalizeString(brief.promptSource)) ? normalizeString(brief.promptSource) : "manual",
     promptReviewed: brief.promptReviewed === true

@@ -13,6 +13,11 @@ const PRECISION_ASSET_TYPES = new Set([
   "source_image", "product_angle", "layout_reference",
   "style_reference", "model_reference", "replacement_reference", "manual_delivery"
 ]);
+const PRODUCT_IMAGE_ASSET_TYPES = {
+  primary: "product_white_bg",
+  angle: "product_angle",
+  detail: "product_angle"
+};
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -21,6 +26,23 @@ function normalizeString(value) {
 function normalizeNumber(value, fallback = 0) {
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 ? number : fallback;
+}
+
+function normalizeSelectionIds(value, field, required = false) {
+  if (!Array.isArray(value)) {
+    throw createHttpError(400, "VALIDATION_ERROR", `${field} must be an array`);
+  }
+  const ids = value.map((id) => typeof id === "string" ? id.trim() : "");
+  if (ids.some((id) => !id)) {
+    throw createHttpError(400, "VALIDATION_ERROR", `${field} must contain only non-empty strings`);
+  }
+  if (required && !ids.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", `${field} is required`);
+  }
+  if (new Set(ids).size !== ids.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", `${field} must not contain duplicates`);
+  }
+  return ids;
 }
 
 async function ensureTaskExists(db, taskId) {
@@ -236,6 +258,98 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
   return createdAssets;
 }
 
+async function createAssetsFromProductCard(taskId, input, actorId) {
+  const productCardId = normalizeString(input?.productCardId);
+  const productSkuIds = normalizeSelectionIds(input?.productSkuIds, "productSkuIds");
+  const productImageIds = normalizeSelectionIds(input?.productImageIds, "productImageIds", true);
+  if (!productCardId) {
+    throw createHttpError(400, "VALIDATION_ERROR", "productCardId is required");
+  }
+
+  let createdAssets = [];
+  await updateDatabase((db) => {
+    const task = db.tasks.find((item) => item.id === taskId);
+    if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+    const card = (db.productCards || []).find((item) => item.id === productCardId);
+    if (!card || card.status !== "active") {
+      throw createHttpError(404, "NOT_FOUND", "Product card was not found");
+    }
+
+    const selectedSkuIds = new Set(productSkuIds);
+    const skusById = new Map((db.productSkus || []).map((sku) => [sku.id, sku]));
+    productSkuIds.forEach((id) => {
+      const sku = skusById.get(id);
+      if (!sku || sku.status !== "active" || sku.productCardId !== productCardId) {
+        throw createHttpError(400, "VALIDATION_ERROR", "Selected SKU must be active and belong to the product card");
+      }
+    });
+
+    const imagesById = new Map((db.productImages || []).map((image) => [image.id, image]));
+    const images = productImageIds.map((id) => {
+      const image = imagesById.get(id);
+      if (!image || image.status !== "active" || image.productCardId !== productCardId
+        || (image.productSkuId && !selectedSkuIds.has(image.productSkuId))) {
+        throw createHttpError(
+          400,
+          "VALIDATION_ERROR",
+          "Selected image must be active and belong to the product card or selected SKU"
+        );
+      }
+      return image;
+    });
+
+    const normalized = images.map((image, index) => normalizeAssetInput({
+      type: PRODUCT_IMAGE_ASSET_TYPES[image.role],
+      fileName: image.fileName,
+      mimeType: image.mimeType,
+      size: image.size,
+      url: image.url,
+      thumbnailUrl: image.thumbnailUrl,
+      storageType: image.storageType || "local",
+      sortOrder: index,
+      metadata: {
+        productCardId,
+        productSkuId: image.productSkuId || null,
+        productImageId: image.id,
+        productImageRole: image.role
+      }
+    }));
+    const now = new Date().toISOString();
+    createdAssets = normalized.map((asset) => ({
+      id: createId("asset"),
+      taskId,
+      ...asset,
+      createdBy: normalizeString(actorId),
+      createdAt: now
+    }));
+    let next = {
+      ...db,
+      tasks: db.tasks.map((item) => item.id === taskId
+        ? { ...item, status: item.status === "draft" ? "asset_uploaded" : item.status, updatedAt: now }
+        : item),
+      assets: [...createdAssets, ...db.assets]
+    };
+    createdAssets.forEach((asset) => {
+      next = appendAuditLog(next, {
+        actorId: asset.createdBy,
+        action: "asset.created",
+        entityType: "asset",
+        entityId: asset.id,
+        metadata: {
+          taskId,
+          type: asset.type,
+          storageType: asset.storageType,
+          productCardId,
+          productImageId: asset.metadata.productImageId
+        },
+        createdAt: now
+      });
+    });
+    return next;
+  });
+  return createdAssets;
+}
+
 async function listAssetsForTask(taskId) {
   const db = await readDatabase();
   await ensureTaskExists(db, taskId);
@@ -249,6 +363,7 @@ module.exports = {
   ALLOWED_ASSET_TYPES,
   PRECISION_ASSET_TYPES,
   createAsset,
+  createAssetsFromProductCard,
   createAssetsFromReferenceLibrary,
   listAssetsForTask
 };
