@@ -29,6 +29,7 @@
     "verify:product-card-domain": "node server/scripts/verifyProductCardDomain.js",
     "verify:product-card-service": "node server/scripts/verifyProductCardService.js",
     "verify:product-card-http": "node server/scripts/verifyProductCardHttp.js",
+    "verify:product-card-selection": "node server/scripts/verifyProductCardSelection.js",
     "verify:temu-suite-template": "node server/scripts/verifyTemuSuiteTemplate.js",
     "verify:precision-domain": "node server/scripts/verifyPrecisionDomain.js",
     "verify:precision-http": "node server/scripts/verifyPrecisionHttp.js",

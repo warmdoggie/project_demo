@@ -1,0 +1,124 @@
+const assert = require("assert/strict");
+const { createController } = require("../../productCardSelection");
+
+assert.equal(globalThis.FrameProductCardSelection.createController, createController, "the controller is available to browser globals and CommonJS");
+
+function detail(overrides = {}) {
+  return {
+    id: "card_1",
+    status: "active",
+    updatedAt: "2026-07-28T00:00:00.000Z",
+    skus: [
+      { id: "sku_03", status: "active", defaultImageId: "img_primary", updatedAt: "2026-07-28T00:00:00.000Z" }
+    ],
+    images: [
+      { id: "img_primary", productSkuId: "sku_03", status: "active", updatedAt: "2026-07-28T00:00:00.000Z" },
+      { id: "img_detail", productSkuId: null, status: "active", updatedAt: "2026-07-28T00:00:00.000Z" }
+    ],
+    ...overrides
+  };
+}
+
+function resolved(overrides = {}) {
+  return {
+    card: { id: "card_1", updatedAt: "2026-07-28T00:00:00.000Z" },
+    skus: [{ id: "sku_03", updatedAt: "2026-07-28T00:00:00.000Z" }],
+    images: [
+      { id: "img_primary", updatedAt: "2026-07-28T00:00:00.000Z" },
+      { id: "img_detail", updatedAt: "2026-07-28T00:00:00.000Z" }
+    ],
+    productFacts: { brand: "RippleGlow", dimensions: "5 ml", claims: ["Glass-like shine", "Hydrating"] },
+    skuFacts: [{ skuId: "sku_03", facts: { dimensions: "5 ml" } }],
+    productImageIds: ["img_primary", "img_detail"],
+    ...overrides
+  };
+}
+
+async function main() {
+  let currentDetail = detail();
+  let currentResolved = resolved();
+  const controller = createController({
+    resolveSelection: async () => currentResolved,
+    getCard: async () => currentDetail
+  });
+
+  await controller.open("card_1");
+  controller.toggleImage("img_detail");
+  controller.toggleSku("sku_03");
+  assert.deepEqual(controller.getState().selectedImageIds, ["img_detail", "img_primary"], "selecting a SKU also selects its default primary image");
+  controller.toggleSku("sku_03");
+  assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "deselecting a SKU removes its SKU-owned images");
+  assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "common images remain optional");
+  controller.toggleSku("sku_03");
+
+  const plan = controller.buildFillPlan({
+    brand: "Manual Brand",
+    dimensions: "",
+    claims: ["Hydrating", "Glass-like shine"]
+  });
+  assert.deepEqual(plan.direct.brand, undefined);
+  assert.equal(plan.direct.dimensions, "5 ml");
+  assert.equal(plan.conflicts.brand.current, "Manual Brand");
+  assert.equal(plan.conflicts.brand.incoming, "RippleGlow");
+  assert.deepEqual(plan.conflicts.claims.incoming, ["Glass-like shine", "Hydrating"], "trimmed array comparison remains order-sensitive");
+  await assert.rejects(
+    () => controller.confirm({ brand: "Manual Brand", dimensions: "", claims: ["Hydrating", "Glass-like shine"] }),
+    /conflict/i,
+    "unresolved conflicts block confirmation"
+  );
+
+  controller.resolveConflict("brand", "current");
+  controller.resolveConflict("claims", "current");
+  const result = await controller.confirm({
+    brand: "Manual Brand",
+    dimensions: "",
+    claims: ["Hydrating", "Glass-like shine"]
+  });
+  assert.deepEqual(Object.keys(result).sort(), ["fieldValues", "images", "productCardSource", "productFacts", "skuFacts"]);
+  assert.equal(result.fieldValues.brand, "Manual Brand");
+  assert.equal(result.fieldValues.dimensions, "5 ml");
+  assert.deepEqual(result.productCardSource, {
+    productCardId: "card_1",
+    productSkuIds: ["sku_03"],
+    productImageIds: ["img_detail", "img_primary"]
+  });
+
+  let resolveCount = 0;
+  const staleController = createController({
+    getCard: async () => detail(),
+    resolveSelection: async () => {
+      resolveCount += 1;
+      return resolveCount === 1
+        ? resolved()
+        : resolved({
+          card: { id: "card_1", updatedAt: "2026-07-28T00:30:00.000Z" },
+          productFacts: { brand: "Updated RippleGlow", dimensions: "5 ml" }
+        });
+    }
+  });
+  await staleController.open("card_1");
+  staleController.buildFillPlan({ brand: "" });
+  assert.equal(await staleController.confirm({ brand: "" }), null, "a changed server selection returns to review instead of confirming stale data");
+  assert.equal(staleController.getState().phase, "reviewing");
+  assert.equal(staleController.getState().fillPlan.direct.brand, "Updated RippleGlow", "the stale review is rebuilt from the fresh server selection");
+
+  currentResolved = resolved({
+    card: { id: "card_1", updatedAt: "2026-07-28T01:00:00.000Z" }
+  });
+  const refreshed = await controller.refresh();
+  assert.equal(refreshed.resolved.card.updatedAt, "2026-07-28T01:00:00.000Z", "refresh uses the current server selection");
+  assert.match(refreshed.message, /changed/i, "refresh reports a changed version");
+
+  currentDetail = detail({ skus: [], images: [{ id: "img_detail", productSkuId: null, status: "active", updatedAt: "2026-07-28T00:00:00.000Z" }] });
+  await controller.refresh();
+  assert.deepEqual(controller.getState().selectedSkuIds, [], "archived SKU selections are removed");
+  assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "archived SKU-owned image selections are removed");
+  assert.match(controller.getState().message, /archived/i, "archived selections produce a user-facing message");
+
+  console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
