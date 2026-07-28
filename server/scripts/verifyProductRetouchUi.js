@@ -154,6 +154,7 @@ const retouchScripts = {
   "verify:product-retouch-policy": "node server/scripts/verifyProductRetouchPolicy.js",
   "verify:product-retouch-compiler": "node server/scripts/verifyProductRetouchPromptCompiler.js",
   "verify:product-retouch-skill": "node server/scripts/verifyProductRetouchSkill.js",
+  "verify:product-retouch-http": "node server/scripts/verifyProductRetouchHttp.js",
   "verify:product-retouch-ui": "node server/scripts/verifyProductRetouchUi.js"
 };
 for (const [name, command] of Object.entries(retouchScripts)) {
@@ -164,10 +165,14 @@ const verifyOrder = [
   "verify:product-retouch-policy",
   "verify:product-retouch-compiler",
   "verify:product-retouch-skill",
+  "verify:product-retouch-http",
   "verify:single-prompt-draft",
   "verify:product-retouch-ui"
 ];
 const verifyIndexes = verifyScriptIndexes(verifyScript, verifyOrder);
+for (const name of Object.keys(retouchScripts)) {
+  expect(verifyOrder.includes(name), `verify order includes ${name}`);
+}
 for (let index = 0; index < verifyOrder.length; index += 1) {
   expect(verifyIndexes[index] >= 0, `verify includes ${verifyOrder[index]}`);
 }
