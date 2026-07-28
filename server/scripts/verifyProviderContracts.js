@@ -64,6 +64,160 @@ async function main() {
     const generationProvider = require("../providers/generationProvider");
     const geminiProvider = require("../providers/geminiProvider");
     const apimartProvider = require("../providers/apimartProvider");
+    const { downloadGeneratedImage, generateWithConfig } = require("../providers/openaiCompatibleProvider");
+
+    const ssrfFailures = [];
+    const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+    const imageDownloadResponse = () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : null },
+      arrayBuffer: async () => Buffer.from("png")
+    });
+    const captureError = (promise) => promise.then(() => null, (error) => error);
+
+    let httpFetchCalls = 0;
+    const httpError = await captureError(downloadGeneratedImage("http://images.example.test/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => { httpFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!httpError?.message.includes("HTTPS") || httpFetchCalls !== 0) {
+      ssrfFailures.push("HTTP download target was not rejected before fetch");
+    }
+
+    let metadataFetchCalls = 0;
+    const metadataError = await captureError(downloadGeneratedImage("https://100.100.100.200/latest/meta-data", {
+      lookup: publicLookup,
+      fetchImpl: async () => { metadataFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!metadataError?.message.includes("public") || metadataFetchCalls !== 0) {
+      ssrfFailures.push("Alibaba metadata address was not rejected before fetch");
+    }
+
+    let privateHostnameFetchCalls = 0;
+    const privateHostnameError = await captureError(downloadGeneratedImage("https://private.example.test/result.png", {
+      lookup: async () => [
+        { address: "93.184.216.34", family: 4 },
+        { address: "10.0.0.7", family: 4 }
+      ],
+      fetchImpl: async () => { privateHostnameFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!privateHostnameError?.message.includes("public") || privateHostnameFetchCalls !== 0) {
+      ssrfFailures.push("Hostname resolving to RFC1918 was not rejected before fetch");
+    }
+
+    let ipv6LocalFetchCalls = 0;
+    const ipv6LocalError = await captureError(downloadGeneratedImage("https://[::1]/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => { ipv6LocalFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!ipv6LocalError?.message.includes("public") || ipv6LocalFetchCalls !== 0) {
+      ssrfFailures.push("IPv6 local address was not rejected before fetch");
+    }
+
+    const redirectFetchUrls = [];
+    const redirectError = await captureError(downloadGeneratedImage("https://public.example.test/result.png", {
+      lookup: async (hostname) => [{
+        address: hostname === "public.example.test" ? "93.184.216.34" : "192.168.1.20",
+        family: 4
+      }],
+      fetchImpl: async (url) => {
+        redirectFetchUrls.push(String(url));
+        return {
+          ok: false,
+          status: 302,
+          headers: { get: (name) => name.toLowerCase() === "location" ? "https://internal.example.test/private.png" : null }
+        };
+      }
+    }));
+    if (!redirectError?.message.includes("public")
+      || redirectFetchUrls.length !== 1
+      || redirectFetchUrls.some((url) => url.includes("internal.example.test"))) {
+      ssrfFailures.push("Redirect to a private hostname was not rejected before the private fetch");
+    }
+    expect(ssrfFailures.length === 0, ssrfFailures.join("; "));
+
+    const outputLimitFailures = [];
+    const fetchBeforeOutputLimit = global.fetch;
+    const maxBytesBeforeOutputLimit = process.env.GENERATED_IMAGE_MAX_BYTES;
+    const originalBufferFrom = Buffer.from;
+    try {
+      let limitedRequestCount;
+      let limitedDownloadCalls = 0;
+      global.fetch = async (url, options) => {
+        if (String(url).includes("/images/generations")) {
+          limitedRequestCount = JSON.parse(options.body).n;
+          return jsonResponse({
+            data: Array.from({ length: 40 }, (_, index) => ({ url: `https://93.184.216.34/extra-${index}.png` }))
+          });
+        }
+        limitedDownloadCalls += 1;
+        return imageDownloadResponse();
+      };
+      const limitedOutputs = await generateWithConfig({
+        prompt: { userPrompt: "limit upstream extras" }, modelConfig: {}, requestedCount: 20
+      }, {
+        apiKey: "contract-key",
+        baseURL: "https://api.example.test/v1",
+        imageModel: "contract-image-model",
+        imageGenerationPath: "/images/generations",
+        providerLabel: "limit-contract",
+        filePrefix: "limit-contract",
+        useFetch: true,
+        downloadExternalImages: true,
+        maxImagesPerRequest: 20,
+        maxOutputCount: 2
+      });
+      if (limitedRequestCount !== 2 || limitedOutputs.outputs.length !== 2 || limitedDownloadCalls !== 2) {
+        outputLimitFailures.push("Upstream extras were processed beyond requestedCount/configured output cap");
+      }
+
+      process.env.GENERATED_IMAGE_MAX_BYTES = "4";
+      global.fetch = async () => jsonResponse({ data: [
+        { b64_json: Buffer.from("png").toString("base64"), mime_type: "image/png" },
+        { b64_json: "A".repeat(12), mime_type: "image/png" }
+      ] });
+      const croppedBase64 = await generateWithConfig({
+        prompt: { userPrompt: "ignore extra base64" }, modelConfig: {}, requestedCount: 1
+      }, {
+        apiKey: "contract-key",
+        baseURL: "https://api.example.test/v1",
+        imageModel: "contract-image-model",
+        imageGenerationPath: "/images/generations",
+        providerLabel: "base64-crop-contract",
+        useFetch: true
+      }).then((value) => value, (error) => error);
+      if (croppedBase64 instanceof Error || croppedBase64.outputs.length !== 1) {
+        outputLimitFailures.push("Unrequested base64 output was decoded instead of being cropped first");
+      }
+
+      const oversizedBase64 = "B".repeat(12);
+      let oversizedDecodeCalls = 0;
+      Buffer.from = function observedBufferFrom(value, ...args) {
+        if (value === oversizedBase64 && args[0] === "base64") oversizedDecodeCalls += 1;
+        return originalBufferFrom.call(Buffer, value, ...args);
+      };
+      global.fetch = async () => jsonResponse({ data: [{ b64_json: oversizedBase64, mime_type: "image/png" }] });
+      const preflightError = await captureError(generateWithConfig({
+        prompt: { userPrompt: "reject before decode" }, modelConfig: {}, requestedCount: 1
+      }, {
+        apiKey: "contract-key",
+        baseURL: "https://api.example.test/v1",
+        imageModel: "contract-image-model",
+        imageGenerationPath: "/images/generations",
+        providerLabel: "base64-preflight-contract",
+        useFetch: true
+      }));
+      if (!preflightError?.message.includes("size limit") || oversizedDecodeCalls !== 0) {
+        outputLimitFailures.push("Oversized base64 was not rejected before Buffer decoding");
+      }
+    } finally {
+      Buffer.from = originalBufferFrom;
+      global.fetch = fetchBeforeOutputLimit;
+      if (maxBytesBeforeOutputLimit === undefined) delete process.env.GENERATED_IMAGE_MAX_BYTES;
+      else process.env.GENERATED_IMAGE_MAX_BYTES = maxBytesBeforeOutputLimit;
+    }
+    expect(outputLimitFailures.length === 0, outputLimitFailures.join("; "));
 
     process.env.AI_PROVIDER = "mock";
     const mockResult = await generationProvider.generate({
@@ -108,6 +262,44 @@ async function main() {
     expect(geminiRequest.body.contents[0].parts[0].text.includes("Contract Product"), "Gemini prompt should include product context");
     expect(Buffer.isBuffer(geminiResult.outputs[0].body), "Gemini base64 output should return bytes to the persistence layer");
     expect(geminiResult.outputs[0].url === undefined, "Gemini must not return a permanent /uploads URL");
+
+    const geminiOversizedBase64 = "C".repeat(12);
+    const geminiMaxBytesBeforePreflight = process.env.GENERATED_IMAGE_MAX_BYTES;
+    const bufferFromBeforeGeminiPreflight = Buffer.from;
+    let geminiOversizedDecodeCalls = 0;
+    process.env.GENERATED_IMAGE_MAX_BYTES = "4";
+    Buffer.from = function observedGeminiBufferFrom(value, ...args) {
+      if (value === geminiOversizedBase64 && args[0] === "base64") geminiOversizedDecodeCalls += 1;
+      return bufferFromBeforeGeminiPreflight.call(Buffer, value, ...args);
+    };
+    global.fetch = async () => jsonResponse({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: geminiOversizedBase64 } }] } }]
+    });
+    const geminiPreflightError = await captureError(geminiProvider.generate({
+      prompt: { userPrompt: "reject oversized Gemini bytes before decode" }, modelConfig: { model: "contract-image-model" }
+    }));
+    Buffer.from = bufferFromBeforeGeminiPreflight;
+    if (geminiMaxBytesBeforePreflight === undefined) delete process.env.GENERATED_IMAGE_MAX_BYTES;
+    else process.env.GENERATED_IMAGE_MAX_BYTES = geminiMaxBytesBeforePreflight;
+    expect(geminiPreflightError?.message.includes("size limit") && geminiOversizedDecodeCalls === 0,
+      "Gemini should reject oversized base64 before Buffer decoding");
+
+    const geminiMaxOutputsBeforeLimit = process.env.GENERATED_IMAGE_MAX_OUTPUTS;
+    process.env.GENERATED_IMAGE_MAX_OUTPUTS = "2";
+    global.fetch = async () => jsonResponse({
+      candidates: [{ content: { parts: Array.from({ length: 40 }, () => ({
+        inlineData: { mimeType: "image/png", data: Buffer.from("png").toString("base64") }
+      })) } }]
+    });
+    const limitedGeminiResult = await geminiProvider.generate({
+      prompt: { userPrompt: "limit extra Gemini images" },
+      modelConfig: { model: "contract-image-model" },
+      requestedCount: 20
+    });
+    if (geminiMaxOutputsBeforeLimit === undefined) delete process.env.GENERATED_IMAGE_MAX_OUTPUTS;
+    else process.env.GENERATED_IMAGE_MAX_OUTPUTS = geminiMaxOutputsBeforeLimit;
+    expect(limitedGeminiResult.outputs.length === 2,
+      "Gemini should crop upstream extras to the configured output limit before decoding");
 
     let apimartRequest;
     process.env.APIMART_API_KEY = "contract-key";
@@ -171,7 +363,7 @@ async function main() {
     global.fetch = async (url, options) => {
       if (String(url).includes("/images/generations")) {
         apimartRequest = { url, options, body: JSON.parse(options.body) };
-        return jsonResponse({ data: [{ url: "https://cdn.example.test/bounded.png" }] });
+        return jsonResponse({ data: [{ url: "https://93.184.216.34/bounded.png" }] });
       }
       return {
         ok: true,
@@ -189,7 +381,7 @@ async function main() {
 
     global.fetch = async (url, options) => {
       if (String(url).includes("/images/generations")) {
-        return jsonResponse({ data: [{ url: "https://cdn.example.test/oversize.png" }] });
+        return jsonResponse({ data: [{ url: "https://93.184.216.34/oversize.png" }] });
       }
       return {
         ok: true,
@@ -204,7 +396,7 @@ async function main() {
     );
 
     global.fetch = async (url) => String(url).includes("/images/generations")
-      ? jsonResponse({ data: [{ url: "https://cdn.example.test/not-image" }] })
+      ? jsonResponse({ data: [{ url: "https://93.184.216.34/not-image" }] })
       : {
           ok: true,
           status: 200,
@@ -217,7 +409,7 @@ async function main() {
     );
 
     global.fetch = async (url) => String(url).includes("/images/generations")
-      ? jsonResponse({ data: [{ url: "https://cdn.example.test/status-failure.png" }] })
+      ? jsonResponse({ data: [{ url: "https://93.184.216.34/status-failure.png" }] })
       : { ok: false, status: 502, headers: { get: () => null } };
     await apimartProvider.generate({ prompt: { userPrompt: "reject status" }, modelConfig: {}, requestedCount: 1 }).then(
       () => { throw new Error("Failed generated downloads should fail"); },
@@ -227,7 +419,7 @@ async function main() {
     process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS = "5";
     global.fetch = async (url, options) => {
       if (String(url).includes("/images/generations")) {
-        return jsonResponse({ data: [{ url: "https://cdn.example.test/timeout.png" }] });
+        return jsonResponse({ data: [{ url: "https://93.184.216.34/timeout.png" }] });
       }
       return new Promise((resolve, reject) => options.signal.addEventListener("abort", () => {
         const error = new Error("aborted");
@@ -400,7 +592,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 42, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 52, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

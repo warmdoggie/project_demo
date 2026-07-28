@@ -71,8 +71,12 @@ function imagePartsFromResponse(response) {
 
 function imageOutputFromBase64(base64Image, mimeType, index) {
   const extension = mimeType === "image/jpeg" ? "jpg" : "png";
-  const buffer = Buffer.from(base64Image, "base64");
   const maxBytes = numberFromEnv("GENERATED_IMAGE_MAX_BYTES", 30 * 1024 * 1024);
+  const normalizedBase64 = String(base64Image || "").replace(/\s/g, "");
+  const padding = normalizedBase64.endsWith("==") ? 2 : normalizedBase64.endsWith("=") ? 1 : 0;
+  const estimatedBytes = Math.max(0, Math.floor(normalizedBase64.length * 3 / 4) - padding);
+  if (estimatedBytes > maxBytes) throw new Error("Gemini generated image exceeds the size limit");
+  const buffer = Buffer.from(normalizedBase64, "base64");
   if (buffer.length > maxBytes) throw new Error("Gemini generated image exceeds the size limit");
 
   return {
@@ -143,7 +147,8 @@ async function generate(input) {
     throw new Error("Gemini returned no generated images");
   }
 
-  const requestedCount = Math.max(1, Number(input.requestedCount) || 1);
+  const maxOutputCount = Math.min(6, numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6));
+  const requestedCount = Math.min(maxOutputCount, Math.max(1, Number(input.requestedCount) || 1));
   const outputs = imageParts.slice(0, requestedCount).map((part, index) => {
     const mimeType = part.mimeType || part.mime_type || "image/png";
     const image = imageOutputFromBase64(part.data, mimeType, index);

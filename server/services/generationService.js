@@ -469,6 +469,13 @@ async function persistGeneratedOutput({ job, slot, output }) {
   };
 }
 
+function completedSlotResult(db, job, slot) {
+  if (!slot?.assetId || !slot?.versionId) return null;
+  const asset = db.assets.find((item) => item.id === slot.assetId);
+  const version = db.generatedVersions.find((item) => item.id === slot.versionId);
+  return asset && version ? { job, asset, version } : null;
+}
+
 async function completeSlot(jobId, slotId, output) {
   const initialDb = await readDatabase();
   const initialJob = initialDb.generationJobs.find((item) => item.id === jobId);
@@ -477,14 +484,25 @@ async function completeSlot(jobId, slotId, output) {
   if (!initialJob || !initialSlot || !initialTask) {
     throw createHttpError(404, "NOT_FOUND", "Generation slot context was not found");
   }
+  const existingResult = completedSlotResult(initialDb, initialJob, initialSlot);
+  if (existingResult) return existingResult;
+  if (initialSlot.status !== "saving" || initialSlot.assetId || initialSlot.versionId) {
+    throw createHttpError(409, "GENERATION_SLOT_NOT_SAVING", "Generation slot is not ready to persist output");
+  }
   const persisted = await persistGeneratedOutput({ job: initialJob, slot: initialSlot, output });
   let result;
+  let lostRaceResult;
   try {
     await updateDatabase((db) => {
       const job = db.generationJobs.find((item) => item.id === jobId);
       const slot = job?.slots.find((item) => item.id === slotId);
       const task = db.tasks.find((item) => item.id === job?.taskId);
       if (!job || !slot || !task) throw createHttpError(404, "NOT_FOUND", "Generation slot context was not found");
+      if (slot.status !== "saving" || slot.assetId || slot.versionId) {
+        lostRaceResult = completedSlotResult(db, job, slot);
+        if (lostRaceResult) return db;
+        throw createHttpError(409, "GENERATION_SLOT_NOT_SAVING", "Generation slot is not ready to persist output");
+      }
       const now = new Date().toISOString();
       const asset = {
         ...persisted.assetFields,
@@ -543,6 +561,10 @@ async function completeSlot(jobId, slotId, output) {
       console.error("Generated object rollback failed", { key: persisted.assetFields.objectKey, error, originalError });
     }
     throw originalError;
+  }
+  if (lostRaceResult) {
+    await objectStorage.deleteObject({ key: persisted.assetFields.objectKey });
+    return lostRaceResult;
   }
   if (result.version.promptOptimizationItemId) {
     result = { ...result, ...await finishPromptVerification(jobId, slotId, result.version.id, result.asset.id) };

@@ -20,7 +20,7 @@ function baseDatabase() {
   };
 }
 
-function loadGenerationService({ objectStorage, database, failDatabaseWrite = false }) {
+function loadGenerationService({ objectStorage, database, failDatabaseWrite = false, allocatedIds }) {
   const storageRepositoryPath = require.resolve("../repositories/storageRepository");
   const objectStoragePath = require.resolve("../storage/objectStorage");
   const idsPath = require.resolve("../utils/ids");
@@ -36,15 +36,20 @@ function loadGenerationService({ objectStorage, database, failDatabaseWrite = fa
   };
   let current = database;
   let updateCalls = 0;
-  const allocated = ["asset_1", "version_1"];
+  const allocated = allocatedIds || ["asset_1", "version_1"];
+  let mutationTail = Promise.resolve();
 
   storageRepository.readDatabase = async () => current;
-  storageRepository.updateDatabase = async (updater) => {
+  storageRepository.updateDatabase = (updater) => {
     updateCalls += 1;
-    const next = await updater(current);
-    if (failDatabaseWrite) throw new Error("forced database write failure");
-    current = next;
-    return current;
+    const mutation = mutationTail.then(async () => {
+      const next = await updater(current);
+      if (failDatabaseWrite) throw new Error("forced database write failure");
+      current = next;
+      return current;
+    });
+    mutationTail = mutation.catch(() => undefined);
+    return mutation;
   };
   objectStorageModule.createObjectStorage = () => objectStorage;
   ids.createId = () => allocated.shift();
@@ -66,17 +71,21 @@ function loadGenerationService({ objectStorage, database, failDatabaseWrite = fa
 function fakeObjectStorage({ failPut = false } = {}) {
   const putCalls = [];
   const deleteCalls = [];
+  const objects = new Map();
   return {
     putCalls,
     deleteCalls,
+    objects,
     storage: {
       async putObject(input) {
         putCalls.push(input);
         if (failPut) throw new Error("object already exists");
+        objects.set(input.key, Buffer.from(input.body));
         return { key: input.key, size: input.body.length };
       },
       async deleteObject(input) {
         deleteCalls.push(input);
+        objects.delete(input.key);
       }
     }
   };
@@ -113,7 +122,7 @@ async function main() {
   });
   try {
     const descriptorResult = await descriptor.generationService.completeSlot("job_1", "slot_1", {
-      downloadUrl: "https://provider.example.test/temporary.png",
+      downloadUrl: "https://93.184.216.34/temporary.png",
       fileName: "temporary.png",
       mimeType: "image/png",
       metadata: { provider: "apimart" }
@@ -124,6 +133,28 @@ async function main() {
   } finally {
     global.fetch = originalFetch;
   }
+
+  const concurrentObjects = fakeObjectStorage();
+  const concurrent = loadGenerationService({
+    objectStorage: concurrentObjects.storage,
+    database: baseDatabase(),
+    allocatedIds: ["asset_1", "version_1", "asset_2", "version_2"]
+  });
+  const concurrentResults = await Promise.all([
+    concurrent.generationService.completeSlot("job_1", "slot_1", {
+      body: Buffer.from("candidate-one"), fileName: "one.png", mimeType: "image/png"
+    }),
+    concurrent.generationService.completeSlot("job_1", "slot_1", {
+      body: Buffer.from("candidate-two"), fileName: "two.png", mimeType: "image/png"
+    })
+  ]);
+  assert.equal(concurrent.database().assets.length, 1, "Concurrent completion must persist one asset");
+  assert.equal(concurrent.database().generatedVersions.length, 1, "Concurrent completion must persist one version");
+  assert.equal(concurrentObjects.putCalls.length, 2, "Both contenders may create their unique immutable object before CAS");
+  assert.equal(concurrentObjects.deleteCalls.length, 1, "The CAS loser must delete only its own object");
+  assert.equal(concurrentObjects.objects.size, 1, "Only the winning generated object may survive");
+  assert.equal(concurrentResults[0].asset.id, concurrentResults[1].asset.id, "Concurrent callers must converge on the winning asset");
+  assert.equal(concurrentResults[0].version.id, concurrentResults[1].version.id, "Concurrent callers must converge on the winning version");
 
   const collisionObjects = fakeObjectStorage({ failPut: true });
   const collision = loadGenerationService({ objectStorage: collisionObjects.storage, database: baseDatabase() });
@@ -153,7 +184,7 @@ async function main() {
   assert.deepEqual(rollbackObjects.deleteCalls, [{ key: rollbackObjects.putCalls[0].key }]);
   assert.equal(rollback.database().generatedVersions.length, 0);
 
-  console.log(JSON.stringify({ ok: true, cases: 4 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 5 }, null, 2));
 }
 
 main().catch((error) => {

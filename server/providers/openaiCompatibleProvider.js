@@ -1,5 +1,7 @@
 const fs = require("fs/promises");
 const path = require("path");
+const dns = require("dns").promises;
+const net = require("net");
 const OpenAI = require("openai");
 const { ProxyAgent, setGlobalDispatcher } = require("undici");
 const { uploadsDir } = require("../config/storagePaths");
@@ -10,6 +12,22 @@ const {
 } = require("./providerTransport");
 
 let proxyConfigured = false;
+const blockedDownloadAddresses = new net.BlockList();
+
+for (const [address, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+  ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
+  ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4]
+]) {
+  blockedDownloadAddresses.addSubnet(address, prefix, "ipv4");
+}
+for (const [address, prefix] of [
+  ["::", 128], ["::1", 128], ["64:ff9b:1::", 48],
+  ["100::", 64], ["2001:db8::", 32], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]
+]) {
+  blockedDownloadAddresses.addSubnet(address, prefix, "ipv6");
+}
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -662,8 +680,12 @@ async function resolveAsyncImageTask(response, config, input = {}) {
 }
 
 function imageOutputFromBase64(base64Image, index, prefix = "openai", mimeType = "image/png") {
-  const buffer = Buffer.from(base64Image, "base64");
   const maxBytes = numberFromEnv("GENERATED_IMAGE_MAX_BYTES", 30 * 1024 * 1024);
+  const normalizedBase64 = String(base64Image || "").replace(/\s/g, "");
+  const padding = normalizedBase64.endsWith("==") ? 2 : normalizedBase64.endsWith("=") ? 1 : 0;
+  const estimatedBytes = Math.max(0, Math.floor(normalizedBase64.length * 3 / 4) - padding);
+  if (estimatedBytes > maxBytes) throw new Error("generated image exceeds the size limit");
+  const buffer = Buffer.from(normalizedBase64, "base64");
   if (buffer.length > maxBytes) throw new Error("generated image exceeds the size limit");
 
   return {
@@ -701,6 +723,56 @@ async function responseBodyWithinLimit(response, maxBytes) {
   return Buffer.concat(chunks, total);
 }
 
+function isPublicAddress(address) {
+  const family = net.isIP(address);
+  if (!family) return false;
+  if (family === 6 && address.toLowerCase().startsWith("::ffff:")) return false;
+  return !blockedDownloadAddresses.check(address, family === 4 ? "ipv4" : "ipv6");
+}
+
+async function validatePublicDownloadTarget(value, lookup = dns.lookup) {
+  let target;
+  try {
+    target = new URL(value);
+  } catch {
+    throw new Error("generated image download URL is invalid");
+  }
+  if (target.protocol !== "https:") throw new Error("generated image download URL must use HTTPS");
+  if (target.username || target.password) throw new Error("generated image download URL must not contain credentials");
+
+  const hostname = target.hostname.replace(/^\[|\]$/g, "");
+  const literalFamily = net.isIP(hostname);
+  const resolved = literalFamily
+    ? [{ address: hostname, family: literalFamily }]
+    : await lookup(hostname, { all: true, verbatim: true });
+  const addresses = Array.isArray(resolved) ? resolved : [resolved];
+  if (!addresses.length || addresses.some((item) => !isPublicAddress(String(item?.address || "")))) {
+    throw new Error("generated image download target must resolve only to public IP addresses");
+  }
+  return target;
+}
+
+async function fetchGeneratedImage(target, options) {
+  const maxRedirectsValue = Number(options.maxRedirects ?? process.env.GENERATED_IMAGE_MAX_REDIRECTS ?? 3);
+  const maxRedirects = Number.isInteger(maxRedirectsValue) && maxRedirectsValue >= 0
+    ? Math.min(maxRedirectsValue, 10)
+    : 3;
+  let current = target;
+  for (let hop = 0; ; hop += 1) {
+    const validated = await validatePublicDownloadTarget(current, options.lookup || dns.lookup);
+    const response = await options.fetchImpl(validated.href, {
+      redirect: "manual",
+      signal: options.signal,
+      headers: options.headers
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    if (hop >= maxRedirects) throw new Error("generated image download exceeded the redirect limit");
+    const location = response.headers.get("location");
+    if (!location) throw new Error("generated image download redirect is missing Location");
+    current = new URL(location, validated);
+  }
+}
+
 async function downloadGeneratedImage(url, options = {}) {
   configureProxy(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL);
   const fetchImpl = options.fetchImpl || fetch;
@@ -710,7 +782,10 @@ async function downloadGeneratedImage(url, options = {}) {
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   try {
-    response = await fetchImpl(url, {
+    response = await fetchGeneratedImage(url, {
+      fetchImpl,
+      lookup: options.lookup,
+      maxRedirects: options.maxRedirects,
       signal: controller.signal,
       headers: {
         Accept: "image/jpeg,image/png,image/webp,image/gif",
@@ -843,8 +918,12 @@ async function buildImageRequestBody(input, model, count, config) {
 async function generateWithConfig(input, config = {}) {
   const providerLabel = config.providerLabel || "openai";
   const model = normalizeImageModel(input.modelConfig?.model || config.imageModel);
-  const requestedCount = Number(input.requestedCount) || 1;
-  const batchSize = Math.max(1, Number(config.maxImagesPerRequest) || requestedCount);
+  const configuredOutputLimit = Number(config.maxOutputCount ?? process.env.GENERATED_IMAGE_MAX_OUTPUTS);
+  const maxOutputCount = Number.isInteger(configuredOutputLimit) && configuredOutputLimit > 0
+    ? Math.min(configuredOutputLimit, 6)
+    : 6;
+  const requestedCount = Math.min(maxOutputCount, Math.max(1, Number(input.requestedCount) || 1));
+  const batchSize = Math.min(requestedCount, Math.max(1, Number(config.maxImagesPerRequest) || requestedCount));
   const requests = [];
 
   for (let remaining = requestedCount; remaining > 0; remaining -= batchSize) {
@@ -861,7 +940,7 @@ async function generateWithConfig(input, config = {}) {
     const resumeTaskId = String(input.upstreamTaskId || "").trim();
     if (resumeTaskId) {
       response = { task_id: resumeTaskId, status: "submitted" };
-      images.push(...(await resolveAsyncImageTask(response, config, input)));
+      images.push(...(await resolveAsyncImageTask(response, config, input)).slice(0, requestedCount));
     } else {
       for (const count of requests) {
         const body = await buildImageRequestBody(input, model, count, config);
@@ -871,7 +950,9 @@ async function generateWithConfig(input, config = {}) {
         response = config.useFetch
           ? await fetchImageGeneration(config, body)
           : await client.images.generate(body);
-        images.push(...(await resolveAsyncImageTask(response, config, input)));
+        const remaining = requestedCount - images.length;
+        images.push(...(await resolveAsyncImageTask(response, config, input)).slice(0, remaining));
+        if (images.length >= requestedCount) break;
       }
     }
   } catch (error) {
@@ -894,7 +975,7 @@ async function generateWithConfig(input, config = {}) {
     });
   }
 
-  const outputs = await Promise.all(images.map(async (image, index) => {
+  const outputs = await Promise.all(images.slice(0, requestedCount).map(async (image, index) => {
     const payload = imagePayloadFromItem(image);
 
     if (payload?.type === "base64") {
