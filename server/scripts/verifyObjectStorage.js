@@ -7,6 +7,13 @@ const { createObjectStorage } = require("../storage/objectStorage");
 const { createLocalObjectStorage } = require("../storage/localObjectStorage");
 const { createOssObjectStorage } = require("../storage/ossObjectStorage");
 
+async function pathExists(targetPath) {
+  return fs.access(targetPath).then(() => true, (error) => {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  });
+}
+
 async function verifyLocalStorage() {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-object-storage-"));
 
@@ -56,6 +63,8 @@ async function verifyDefaultLocalStorageIsolation() {
   const legacyMetadataDir = path.join(projectRoot, "server", "storage", "objects", ".metadata", "frame", "tasks", "storage_dir_probe");
 
   try {
+    assert.equal(await pathExists(legacyProbeDir), false, "refuse to run when the legacy object probe path already exists");
+    assert.equal(await pathExists(legacyMetadataDir), false, "refuse to run when the legacy metadata probe path already exists");
     const result = spawnSync(process.execPath, ["-e", [
       "const { createLocalObjectStorage } = require('./server/storage/localObjectStorage');",
       `createLocalObjectStorage().putObject({ key: '${key}', body: Buffer.from('probe') })`,
@@ -71,10 +80,10 @@ async function verifyDefaultLocalStorageIsolation() {
       "probe",
       "default local object storage must remain inside STORAGE_DIR"
     );
+    assert.equal(await pathExists(legacyProbeDir), false, "default local storage must not create the legacy object probe path");
+    assert.equal(await pathExists(legacyMetadataDir), false, "default local storage must not create the legacy metadata probe path");
   } finally {
     await fs.rm(storageDir, { recursive: true, force: true });
-    await fs.rm(legacyProbeDir, { recursive: true, force: true });
-    await fs.rm(legacyMetadataDir, { recursive: true, force: true });
   }
 }
 
