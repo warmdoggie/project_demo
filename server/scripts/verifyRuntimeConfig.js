@@ -67,9 +67,59 @@ function verify() {
     FIDELITY_MODEL: "vision-model",
     SESSION_SECRET: "a-long-random-production-secret",
     ALLOWED_ORIGINS: "https://frame.example.com",
-    AUTH_REQUIRED: "true"
+    AUTH_REQUIRED: "true",
+    OBJECT_STORAGE_DRIVER: "oss",
+    OSS_REGION: "oss-cn-heyuan",
+    OSS_ENDPOINT: "https://oss-cn-heyuan-internal.aliyuncs.com",
+    OSS_PUBLIC_ENDPOINT: "https://oss-cn-heyuan.aliyuncs.com",
+    OSS_BUCKET: "heci-002",
+    OSS_PREFIX: "frame/",
+    SESSION_TTL_MS: "28800000",
+    BACKGROUND_REMOVAL_ENABLED: "false"
   });
   expect(validProduction.errors.length === 0, `Expected valid production config: ${validProduction.errors.join(", ")}`);
+
+  const productionBase = {
+    NODE_ENV: "production",
+    STORAGE_DRIVER: "postgres",
+    DATABASE_URL: "postgresql://frame:secret@postgres:5432/frame",
+    AUTH_REQUIRED: "true",
+    SESSION_SECRET: "a-production-secret-longer-than-thirty-two-characters",
+    ALLOWED_ORIGINS: "https://frame.heciai.net",
+    OBJECT_STORAGE_DRIVER: "oss",
+    OSS_REGION: "oss-cn-heyuan",
+    OSS_ENDPOINT: "https://oss-cn-heyuan-internal.aliyuncs.com",
+    OSS_PUBLIC_ENDPOINT: "https://oss-cn-heyuan.aliyuncs.com",
+    OSS_BUCKET: "heci-002",
+    OSS_PREFIX: "frame/",
+    SESSION_TTL_MS: "28800000",
+    BACKGROUND_REMOVAL_ENABLED: "false"
+  };
+  expect(validateRuntimeConfig(productionBase).errors.length === 0, "valid production configuration should pass");
+  expect(validateRuntimeConfig({ ...productionBase, OBJECT_STORAGE_DRIVER: "local" }).errors.includes(
+    "OBJECT_STORAGE_DRIVER=oss is required in production"
+  ), "production should reject local object storage");
+  expect(validateRuntimeConfig({ ...productionBase, OSS_BUCKET: "other-bucket" }).errors.includes(
+    "OSS_BUCKET=heci-002 is required in production"
+  ), "production should reject a missing required OSS bucket");
+  expect(validateRuntimeConfig({ ...productionBase, OSS_ENDPOINT: "https://oss-cn-shanghai.aliyuncs.com" }).errors.includes(
+    "OSS_ENDPOINT must use the Heyuan internal endpoint in production"
+  ), "production should reject an external or wrong-region OSS endpoint");
+  expect(validateRuntimeConfig({ ...productionBase, OSS_PUBLIC_ENDPOINT: "https://oss-cn-heyuan-internal.aliyuncs.com" }).errors.includes(
+    "OSS_PUBLIC_ENDPOINT must use the browser-reachable Heyuan endpoint in production"
+  ), "production should reject a non-public OSS endpoint");
+  expect(validateRuntimeConfig({ ...productionBase, OSS_PREFIX: "uploads/" }).errors.includes(
+    "OSS_PREFIX=frame/ is required in production"
+  ), "production should reject a different OSS prefix");
+  expect(validateRuntimeConfig({ ...productionBase, SESSION_TTL_MS: "3600000" }).errors.includes(
+    "SESSION_TTL_MS must be 28800000 in production"
+  ), "production should reject a non-eight-hour session TTL");
+  expect(validateRuntimeConfig({ ...productionBase, BACKGROUND_REMOVAL_ENABLED: "true" }).errors.includes(
+    "BACKGROUND_REMOVAL_ENABLED=false is required for this production release"
+  ), "production should reject the deferred Python service");
+  expect(validateRuntimeConfigRaw({ ...productionBase, STORAGE_DRIVER: "json" }).errors.some((message) => message.includes(
+    "STORAGE_DRIVER must be one of: postgres"
+  )), "production should reject non-PostgreSQL sessions");
 
   const validApimartEnv = {
     NODE_ENV: "development",

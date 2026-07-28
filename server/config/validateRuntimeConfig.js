@@ -27,6 +27,7 @@ function validateRuntimeConfig(env = process.env) {
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
   const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
   const backgroundRemovalEnabled = isTrue(env.BACKGROUND_REMOVAL_ENABLED);
+  const objectStorageDriver = env.OBJECT_STORAGE_DRIVER || "local";
 
   for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
     if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
@@ -136,6 +137,17 @@ function validateRuntimeConfig(env = process.env) {
     }
     if (!env.ALLOWED_ORIGINS) errors.push("ALLOWED_ORIGINS is required in production");
     if (!isTrue(env.AUTH_REQUIRED)) errors.push("AUTH_REQUIRED=true is required in production");
+    if (objectStorageDriver !== "oss") errors.push("OBJECT_STORAGE_DRIVER=oss is required in production");
+    if (env.OSS_BUCKET !== "heci-002") errors.push("OSS_BUCKET=heci-002 is required in production");
+    if (!/^https:\/\/oss-cn-heyuan-internal\.aliyuncs\.com\/?$/.test(String(env.OSS_ENDPOINT || ""))) {
+      errors.push("OSS_ENDPOINT must use the Heyuan internal endpoint in production");
+    }
+    if (!/^https:\/\/oss-cn-heyuan\.aliyuncs\.com\/?$/.test(String(env.OSS_PUBLIC_ENDPOINT || ""))) {
+      errors.push("OSS_PUBLIC_ENDPOINT must use the browser-reachable Heyuan endpoint in production");
+    }
+    if (String(env.OSS_PREFIX || "") !== "frame/") errors.push("OSS_PREFIX=frame/ is required in production");
+    if (Number(env.SESSION_TTL_MS || 28800000) !== 28800000) errors.push("SESSION_TTL_MS must be 28800000 in production");
+    if (backgroundRemovalEnabled) errors.push("BACKGROUND_REMOVAL_ENABLED=false is required for this production release");
     if (backgroundRemovalEnabled && !env.BACKGROUND_REMOVAL_SERVICE_TOKEN) {
       errors.push("BACKGROUND_REMOVAL_SERVICE_TOKEN is required when background removal is enabled in production");
     }
