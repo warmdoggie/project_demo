@@ -90,6 +90,7 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
   const objectStorage = options.objectStorage || defaultObjectStorage;
   let deleted;
   let isStillReferenced = false;
+  let needsPhysicalDelete = false;
 
   await updateDatabase((db) => {
     deleted = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
@@ -105,6 +106,18 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
       ))
       : remainingAssets.some((asset) => asset.url === deleted.url);
 
+    const hasPhysicalFile = Boolean(deletedObjectKey || localUploadPath(deleted.url));
+    needsPhysicalDelete = !isStillReferenced && hasPhysicalFile;
+
+    if (needsPhysicalDelete) {
+      return {
+        ...db,
+        referenceAssets: (db.referenceAssets || []).map((asset) => (
+          asset.id === normalizedId ? { ...asset, deletionPending: true } : asset
+        ))
+      };
+    }
+
     return appendAuditLog({
       ...db,
       referenceAssets: remainingReferences
@@ -119,18 +132,38 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
   });
 
   const objectKey = normalizeString(deleted.objectKey);
-  if (objectKey && !isStillReferenced) {
+  if (objectKey && needsPhysicalDelete) {
     await objectStorage.deleteObject({ key: objectKey });
   }
 
   const filePath = localUploadPath(deleted.url);
-  if (!objectKey && filePath && !isStillReferenced) {
+  if (!objectKey && filePath && needsPhysicalDelete) {
     await fs.unlink(filePath).catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });
   }
 
-  return { ...deleted, retainedFile: isStillReferenced };
+  if (needsPhysicalDelete) {
+    await updateDatabase((db) => {
+      const pending = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
+      if (!pending) return db;
+      return appendAuditLog({
+        ...db,
+        referenceAssets: (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId)
+      }, {
+        actorId: normalizeString(actorId),
+        action: "reference_asset.deleted",
+        entityType: "referenceAsset",
+        entityId: deleted.id,
+        metadata: { retainedFile: false },
+        createdAt: new Date().toISOString()
+      });
+    });
+  }
+
+  const result = { ...deleted, retainedFile: isStillReferenced };
+  delete result.deletionPending;
+  return result;
 }
 
 module.exports = {

@@ -9,6 +9,7 @@ const CREDENTIAL_SENTINELS = [
   "ACCESS_KEY_ID_PRIVATE_TEST",
   "ACCESS_KEY_SECRET_PRIVATE_TEST"
 ];
+const SIGNED_URL_SENTINEL = "https://heci-002.oss-cn-heyuan.aliyuncs.com/private.png?OSSAccessKeyId=ACCESS_KEY_ID_PRIVATE_TEST&security-token=RAM_TOKEN_PRIVATE_TEST&Signature=ACCESS_KEY_SECRET_PRIVATE_TEST";
 
 function request(baseUrl, route, options = {}) {
   return fetch(`${baseUrl}${route}`, { redirect: "manual", ...options }).then(async (response) => ({
@@ -29,6 +30,10 @@ async function main() {
   const signCalls = [];
   const deleteCalls = [];
   const loggedErrors = [];
+  const originalConsoleError = console.error;
+  let deleteError;
+  let resolutionError;
+  let signingError;
   let server;
 
   Object.assign(process.env, {
@@ -56,10 +61,12 @@ async function main() {
     },
     async createSignedReadUrl(input) {
       signCalls.push(input);
+      if (signingError) throw signingError;
       return `https://heci-002.oss-cn-heyuan.aliyuncs.com/${input.key}?Expires=${input.expiresSeconds}&Signature=test`;
     },
     async deleteObject(input) {
       deleteCalls.push(input);
+      if (deleteError) throw deleteError;
     },
     async putObject() {
       throw new Error("Private-object HTTP verification must not upload objects");
@@ -81,7 +88,10 @@ async function main() {
       const { resolveStoredRecord } = require("../services/storedImageService");
       storedObjectRoutes = createStoredObjectRouter({
         objectStorage: fakeObjectStorage,
-        resolveStoredRecord
+        resolveStoredRecord(input) {
+          if (resolutionError) throw resolutionError;
+          return resolveStoredRecord(input);
+        }
       });
     } catch (error) {
       const missingRoute = error.code === "MODULE_NOT_FOUND" && error.message.includes("routes/storedObjects");
@@ -107,7 +117,14 @@ async function main() {
     app.use((error, req, res, next) => {
       void req;
       void next;
-      loggedErrors.push({ status: error.status, code: error.code, message: error.message });
+      console.error("API error", {
+        status: error.status,
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        cause: error.cause?.message,
+        stack: error.stack
+      });
       sendError(res, error.status || 500, error.code || "INTERNAL_ERROR", error.message || "Unexpected server error");
     });
 
@@ -177,12 +194,18 @@ async function main() {
         bucket: "",
         objectKey: "",
         url: "/uploads/legacy-unique.png"
+      }, {
+        id: "reference_retry_delete",
+        bucket: "heci-002",
+        objectKey: "frame/reference-assets/retry-delete/source.png",
+        url: "/api/stored-objects/reference-assets/reference_retry_delete"
       }]
     });
 
     server = await new Promise((resolve) => {
       const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
     });
+    console.error = (...args) => loggedErrors.push(args);
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
     const anonymous = await request(baseUrl, "/api/stored-objects/assets/asset_private");
@@ -219,6 +242,7 @@ async function main() {
       authenticated.response.headers.get("location") || "",
       /^https:\/\/heci-002\.oss-cn-heyuan\.aliyuncs\.com\//
     );
+    assert.equal(authenticated.response.headers.get("cache-control"), "private, no-store");
     assert.equal(signCalls[0].expiresSeconds, 300);
     assert.equal(signCalls[0].key, "frame/tasks/task_1/sources/asset_private.png");
 
@@ -241,10 +265,33 @@ async function main() {
     assert.equal(JSON.parse(legacy.text).error.code, "OBJECT_NOT_MIGRATED");
     assert.equal(signCalls.length, 2, "missing and unmigrated records must not reach the signer");
 
+    signingError = new Error(`OSS signing failed: ${SIGNED_URL_SENTINEL}`, {
+      cause: new Error(`credential refresh failed: ${SIGNED_URL_SENTINEL}`)
+    });
+    signingError.details = { signedUrl: SIGNED_URL_SENTINEL };
+    const signingFailure = await request(baseUrl, "/api/stored-objects/assets/asset_private", {
+      headers: { Cookie: cookie }
+    });
+    signingError = null;
+    assert.equal(signingFailure.response.status, 503);
+    const signingFailureBody = JSON.parse(signingFailure.text);
+    assert.equal(signingFailureBody.error.code, "PRIVATE_OBJECT_UNAVAILABLE");
+    assert.equal(signingFailureBody.error.details, undefined);
+
+    resolutionError = new Error(`Database read failed: ${SIGNED_URL_SENTINEL}`);
+    const resolutionFailure = await request(baseUrl, "/api/stored-objects/assets/asset_private", {
+      headers: { Cookie: cookie }
+    });
+    resolutionError = null;
+    assert.equal(resolutionFailure.response.status, 503);
+    assert.equal(JSON.parse(resolutionFailure.text).error.code, "PRIVATE_OBJECT_UNAVAILABLE");
+
     for (const [label, value] of [
       ["anonymous JSON", anonymous.text],
       ["missing JSON", missing.text],
       ["legacy JSON", legacy.text],
+      ["signing failure JSON", signingFailure.text],
+      ["resolution failure JSON", resolutionFailure.text],
       ["redirect URL", authenticated.response.headers.get("location")],
       ["API logs", JSON.stringify(loggedErrors)]
     ]) {
@@ -254,6 +301,11 @@ async function main() {
       [anonymous.text, missing.text, legacy.text, JSON.stringify(loggedErrors)].join("\n"),
       /accessKey(Id|Secret)|securityToken|RAM[_ ]token/i,
       "JSON responses and API logs must not expose credential fields"
+    );
+    assert.equal(
+      [signingFailure.text, resolutionFailure.text, JSON.stringify(loggedErrors)].join("\n").includes(SIGNED_URL_SENTINEL),
+      false,
+      "signing failures must not expose the signed URL in JSON or console logs"
     );
 
     const { deleteReferenceAsset } = require("../services/referenceAssetService");
@@ -281,23 +333,68 @@ async function main() {
     assert.equal(retainedByReference.retainedFile, true, "a remaining reference with the same object identity must retain the object");
     assert.equal(deleteCalls.length, 1);
 
+    deleteCalls.length = 0;
+    const storageDeleteError = new Error("OSS delete unavailable");
+    deleteError = storageDeleteError;
+    await assert.rejects(
+      deleteReferenceAsset("reference_retry_delete", "user_private", { objectStorage: fakeObjectStorage }),
+      (error) => error === storageDeleteError
+    );
+    deleteError = null;
+    const afterFailedDelete = await readDatabase();
+    const pendingDelete = afterFailedDelete.referenceAssets.find((asset) => asset.id === "reference_retry_delete");
+    assert.equal(pendingDelete?.deletionPending, true, "failed object deletion must preserve a retryable record");
+    assert.equal(
+      afterFailedDelete.auditLogs.filter((entry) => (
+        entry.action === "reference_asset.deleted" && entry.entityId === "reference_retry_delete"
+      )).length,
+      0,
+      "failed object deletion must not write a final deletion audit"
+    );
+    assert.deepEqual(deleteCalls, [{ key: "frame/reference-assets/retry-delete/source.png" }]);
+
+    const retriedDelete = await deleteReferenceAsset(
+      "reference_retry_delete",
+      "user_private",
+      { objectStorage: fakeObjectStorage }
+    );
+    assert.equal(retriedDelete.retainedFile, false);
+    assert.deepEqual(deleteCalls, [
+      { key: "frame/reference-assets/retry-delete/source.png" },
+      { key: "frame/reference-assets/retry-delete/source.png" }
+    ]);
+    const afterRetriedDelete = await readDatabase();
+    assert.equal(
+      afterRetriedDelete.referenceAssets.some((asset) => asset.id === "reference_retry_delete"),
+      false,
+      "a successful retry must finally remove the reference record"
+    );
+    assert.equal(
+      afterRetriedDelete.auditLogs.filter((entry) => (
+        entry.action === "reference_asset.deleted" && entry.entityId === "reference_retry_delete"
+      )).length,
+      1,
+      "a successful retry must write exactly one final deletion audit"
+    );
+
     const retainedLegacy = await deleteReferenceAsset(
       "legacy_shared_a",
       "user_private",
       { objectStorage: fakeObjectStorage }
     );
     assert.equal(retainedLegacy.retainedFile, true, "legacy uploads must retain URL-based reference counting until migration");
-    assert.equal(deleteCalls.length, 1, "legacy uploads must not call object storage deletion");
+    assert.equal(deleteCalls.length, 2, "legacy uploads must not call object storage deletion");
 
     const legacyFile = path.join(storageDir, "uploads", "legacy-unique.png");
     await fs.mkdir(path.dirname(legacyFile), { recursive: true });
     await fs.writeFile(legacyFile, "legacy");
     await deleteReferenceAsset("legacy_unique", "user_private", { objectStorage: fakeObjectStorage });
     await assert.rejects(fs.access(legacyFile), { code: "ENOENT" });
-    assert.equal(deleteCalls.length, 1, "legacy file deletion must remain on the filesystem branch");
+    assert.equal(deleteCalls.length, 2, "legacy file deletion must remain on the filesystem branch");
 
-    console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
   } finally {
+    console.error = originalConsoleError;
     if (server) {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }

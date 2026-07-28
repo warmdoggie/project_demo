@@ -1,6 +1,11 @@
 const express = require("express");
 const { requireAuthAlways } = require("../middleware/auth");
 const storedImageService = require("../services/storedImageService");
+const { createHttpError } = require("../utils/errors");
+
+function privateObjectUnavailable() {
+  return createHttpError(503, "PRIVATE_OBJECT_UNAVAILABLE", "Private object is temporarily unavailable");
+}
 
 function createStoredObjectRouter(options = {}) {
   const router = express.Router();
@@ -13,12 +18,22 @@ function createStoredObjectRouter(options = {}) {
     : options.createSignedReadUrl || storedImageService.createSignedReadUrl;
 
   async function redirectStoredObject(kind, req, res, next) {
+    let record;
     try {
-      const record = await resolveStoredRecord({ kind, id: req.params.id });
-      const location = await createSignedReadUrl({ ...record, expiresSeconds: 300 });
-      res.redirect(302, location);
+      record = await resolveStoredRecord({ kind, id: req.params.id });
     } catch (error) {
-      next(error);
+      const expectedError = (error.status === 404 && error.code === "NOT_FOUND")
+        || (error.status === 409 && error.code === "OBJECT_NOT_MIGRATED");
+      next(expectedError ? error : privateObjectUnavailable());
+      return;
+    }
+
+    try {
+      const location = await createSignedReadUrl({ ...record, expiresSeconds: 300 });
+      res.set("Cache-Control", "private, no-store");
+      res.redirect(302, location);
+    } catch (_) {
+      next(privateObjectUnavailable());
     }
   }
 
