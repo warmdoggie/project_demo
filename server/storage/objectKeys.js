@@ -1,5 +1,6 @@
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const SAFE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/;
+const IMAGE_EXTENSIONS = new Set(["jpg", "png", "webp", "gif"]);
 
 function safeSegment(value, label) {
   const normalized = String(value || "");
@@ -8,7 +9,9 @@ function safeSegment(value, label) {
 }
 
 function safeExtension(value) {
-  return safeSegment(value, "extension");
+  const extension = safeSegment(value, "extension");
+  if (!IMAGE_EXTENSIONS.has(extension)) throw new Error("UNSUPPORTED_IMAGE_TYPE");
+  return extension;
 }
 
 function safeFileName(value) {

@@ -24,6 +24,7 @@ assert.equal(keys.extensionForMimeType("image/png"), "png");
 assert.equal(keys.extensionForMimeType("image/webp"), "webp");
 assert.equal(keys.extensionForMimeType("image/gif"), "gif");
 assert.throws(() => keys.extensionForMimeType("image/svg+xml"), /UNSUPPORTED_IMAGE_TYPE/);
+assert.throws(() => keys.taskSourceKey({ taskId: "task_1", assetId: "asset_1", extension: "svg" }), /UNSUPPORTED_IMAGE_TYPE/);
 assert.throws(() => keys.taskSourceKey({ taskId: "../escape", assetId: "asset_1", extension: "png" }), /safe path segment/);
 assert.throws(() => keys.temporaryKey({ executionId: "run_1", fileName: "../secret" }), /safe file name/);
 assert.throws(() => keys.taskSourceKey({ taskId: "task\\one", assetId: "asset_1", extension: "png" }), /safe path segment/);
