@@ -6,12 +6,24 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function verifyScriptIndexes(script, names) {
+  return names.map((name) => script.indexOf(`npm run ${name}`));
+}
+
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+
+expect(
+  verifyScriptIndexes("npm run verify:product-retouch-compiler", [
+    "verify:product-retouch-policy",
+    "verify:product-retouch-compiler"
+  ]).includes(-1),
+  "Verify ordering detects a missing required script"
+);
 
 for (const id of [
   "singleAssistSkill",
@@ -102,6 +114,7 @@ expect(styles.includes(".single-retouch-grid"), "Retouch controls include a resp
 for (const text of [
   "项目内 Skill ID `product-image-retouching`，不是 Codex 全局 Skill",
   "单品白底、保留背景、多图逐张白底、通用商业精修",
+  "通用商业精修的背景遵循用户要求或原图，默认保持身份锁定，并允许商业光影和质感优化",
   "RGB 255,255,255",
   "形状、结构、比例、颜色、材质、Logo、包装文字、SKU",
   "重新构图只解除位置、角度、尺寸占比",
@@ -131,11 +144,15 @@ const verifyOrder = [
   "verify:single-prompt-draft",
   "verify:product-retouch-ui"
 ];
-for (let index = 1; index < verifyOrder.length; index += 1) {
+const verifyIndexes = verifyScriptIndexes(verifyScript, verifyOrder);
+for (let index = 0; index < verifyOrder.length; index += 1) {
+  expect(verifyIndexes[index] >= 0, `verify includes ${verifyOrder[index]}`);
+}
+for (let index = 1; index < verifyIndexes.length; index += 1) {
   expect(
-    verifyScript.indexOf(`npm run ${verifyOrder[index - 1]}`) < verifyScript.indexOf(`npm run ${verifyOrder[index]}`),
+    verifyIndexes[index - 1] < verifyIndexes[index],
     `verify runs ${verifyOrder[index - 1]} before ${verifyOrder[index]}`
   );
 }
 
-console.log(JSON.stringify({ ok: true, cases: 54 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 57 }, null, 2));

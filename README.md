@@ -334,6 +334,7 @@ Invoke-RestMethod -Uri http://localhost:3000/api/history
 在“AI 单张制作”中，将“生成辅助”选为“产品图精修”，再选择精修任务、是否允许重新构图和是否为普通材质商品。项目内 Skill ID `product-image-retouching`，不是 Codex 全局 Skill；普通生图不会发送精修参数。API 可选字段为 `assistSkill`、`outputMode` 和 `retouch`；`retouch` 包含 `taskType`、`allowRecompose`、`ordinaryMaterial`、`inputAssets`，批量任务另含 `assetBindings`。
 
 - 四类任务：单品白底、保留背景、多图逐张白底、通用商业精修。白底使用 RGB 255,255,255；保留背景时不得替换原始背景。
+- 通用商业精修的背景遵循用户要求或原图，默认保持身份锁定，并允许商业光影和质感优化。
 - 产品身份锁定：形状、结构、比例、颜色、材质、Logo、包装文字、SKU。允许重新构图只解除位置、角度、尺寸占比；留白锁定和身份锁定不解除。
 - 多图必须使用已保存素材资产 ID 建立显式绑定；批量白底至少选择两张已保存素材，并逐张绑定。
 - 缺身份图、模糊包装文字、未验证结构修复进入人工审核；生成前仍需勾选提示词审核，不能自动通过。
