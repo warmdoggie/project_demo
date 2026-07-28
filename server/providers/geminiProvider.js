@@ -1,8 +1,4 @@
-const fs = require("fs/promises");
-const path = require("path");
 const { ProxyAgent, setGlobalDispatcher } = require("undici");
-const { uploadsDir } = require("../config/storagePaths");
-const { createId } = require("../utils/ids");
 
 let proxyConfigured = false;
 
@@ -73,20 +69,17 @@ function imagePartsFromResponse(response) {
   });
 }
 
-async function writeImageFile(base64Image, mimeType, index) {
-  await fs.mkdir(uploadsDir, { recursive: true });
-
+function imageOutputFromBase64(base64Image, mimeType, index) {
   const extension = mimeType === "image/jpeg" ? "jpg" : "png";
-  const fileName = `${createId("gemini")}-${index + 1}.${extension}`;
-  const filePath = path.join(uploadsDir, fileName);
   const buffer = Buffer.from(base64Image, "base64");
-
-  await fs.writeFile(filePath, buffer);
+  const maxBytes = numberFromEnv("GENERATED_IMAGE_MAX_BYTES", 30 * 1024 * 1024);
+  if (buffer.length > maxBytes) throw new Error("Gemini generated image exceeds the size limit");
 
   return {
-    fileName,
-    size: buffer.length,
-    url: `/uploads/${fileName}`
+    body: buffer,
+    fileName: `gemini-generated-${index + 1}.${extension}`,
+    mimeType,
+    size: buffer.length
   };
 }
 
@@ -151,24 +144,19 @@ async function generate(input) {
   }
 
   const requestedCount = Math.max(1, Number(input.requestedCount) || 1);
-  const outputs = await Promise.all(imageParts.slice(0, requestedCount).map(async (part, index) => {
+  const outputs = imageParts.slice(0, requestedCount).map((part, index) => {
     const mimeType = part.mimeType || part.mime_type || "image/png";
-    const saved = await writeImageFile(part.data, mimeType, index);
+    const image = imageOutputFromBase64(part.data, mimeType, index);
 
     return {
-      fileName: saved.fileName,
-      mimeType,
-      size: saved.size,
-      storageType: "local",
-      url: saved.url,
-      thumbnailUrl: saved.url,
+      ...image,
       metadata: {
         provider: "gemini",
         model,
         imageType: input.imageType
       }
     };
-  }));
+  });
 
   return { outputs };
 }

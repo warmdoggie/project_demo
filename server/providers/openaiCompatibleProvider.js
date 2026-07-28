@@ -3,7 +3,6 @@ const path = require("path");
 const OpenAI = require("openai");
 const { ProxyAgent, setGlobalDispatcher } = require("undici");
 const { uploadsDir } = require("../config/storagePaths");
-const { createId } = require("../utils/ids");
 const {
   assertLocalProxyAvailable,
   classifyTransportError,
@@ -221,6 +220,7 @@ function buildPrompt(input) {
 function mimeExtension(mimeType) {
   if (mimeType === "image/jpeg") return "jpg";
   if (mimeType === "image/webp") return "webp";
+  if (mimeType === "image/gif") return "gif";
   return "png";
 }
 
@@ -661,50 +661,81 @@ async function resolveAsyncImageTask(response, config, input = {}) {
   });
 }
 
-async function writeImageFile(base64Image, index, prefix = "openai", mimeType = "image/png") {
-  await fs.mkdir(uploadsDir, { recursive: true });
-
-  const fileName = `${createId(prefix)}-${index + 1}.${mimeExtension(mimeType)}`;
-  const filePath = path.join(uploadsDir, fileName);
+function imageOutputFromBase64(base64Image, index, prefix = "openai", mimeType = "image/png") {
   const buffer = Buffer.from(base64Image, "base64");
-
-  await fs.writeFile(filePath, buffer);
+  const maxBytes = numberFromEnv("GENERATED_IMAGE_MAX_BYTES", 30 * 1024 * 1024);
+  if (buffer.length > maxBytes) throw new Error("generated image exceeds the size limit");
 
   return {
-    fileName,
+    body: buffer,
+    fileName: `${prefix}-generated-${index + 1}.${mimeExtension(mimeType)}`,
+    mimeType,
     size: buffer.length,
-    url: `/uploads/${fileName}`
   };
 }
 
-async function downloadImageFile(url, index, prefix = "openai") {
-  configureProxy(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL);
-
-  const response = await fetch(url, {
-    headers: {
-      Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-      "User-Agent": "Mozilla/5.0 FrameAIImageDownloader/1.0"
-    }
-  });
-  if (!response.ok) {
-    throw new Error(`failed to download generated image: ${response.status}`);
+async function responseBodyWithinLimit(response, maxBytes) {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error("generated image download exceeds the size limit");
+  }
+  if (!response.body?.getReader) {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > maxBytes) throw new Error("generated image download exceeds the size limit");
+    return buffer;
   }
 
-  const mimeType = response.headers.get("content-type")?.split(";")[0] || "image/png";
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-  await fs.mkdir(uploadsDir, { recursive: true });
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("generated image download exceeds the size limit");
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
+}
 
-  const fileName = `${createId(prefix)}-${index + 1}.${mimeExtension(mimeType)}`;
-  const filePath = path.join(uploadsDir, fileName);
-  await fs.writeFile(filePath, buffer);
+async function downloadGeneratedImage(url, options = {}) {
+  configureProxy(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL);
+  const fetchImpl = options.fetchImpl || fetch;
+  const maxBytes = Math.max(1, Number(options.maxBytes ?? process.env.GENERATED_IMAGE_MAX_BYTES) || 30 * 1024 * 1024);
+  const timeoutMs = Math.max(1, Number(options.timeoutMs ?? process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS) || 120_000);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: "image/jpeg,image/png,image/webp,image/gif",
+        "User-Agent": "FrameAIImageDownloader/1.0"
+      }
+    });
+    if (!response.ok) throw new Error(`failed to download generated image: ${response.status}`);
 
-  return {
-    fileName,
-    mimeType,
-    size: buffer.length,
-    url: `/uploads/${fileName}`
-  };
+    const mimeType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]).has(mimeType)) {
+      throw new Error("generated image download returned an unsupported MIME type");
+    }
+    const body = await responseBodyWithinLimit(response, maxBytes);
+    return {
+      body,
+      fileName: `${options.prefix || "generated"}-generated-${Number(options.index || 0) + 1}.${mimeExtension(mimeType)}`,
+      mimeType,
+      size: body.length
+    };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("generated image download timed out");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function isSupportedImageAsset(asset) {
@@ -867,19 +898,14 @@ async function generateWithConfig(input, config = {}) {
     const payload = imagePayloadFromItem(image);
 
     if (payload?.type === "base64") {
-      const saved = await writeImageFile(
+      const image = imageOutputFromBase64(
         payload.base64,
         index,
         config.filePrefix || providerLabel,
         payload.mimeType || "image/png"
       );
       return {
-        fileName: saved.fileName,
-        mimeType: payload.mimeType || "image/png",
-        size: saved.size,
-        storageType: "local",
-        url: saved.url,
-        thumbnailUrl: saved.url,
+        ...image,
         metadata: {
           provider: providerLabel,
           sourceProvider: providerLabel,
@@ -892,51 +918,26 @@ async function generateWithConfig(input, config = {}) {
 
     if (payload?.type === "url") {
       if (config.downloadExternalImages) {
-        try {
-          const saved = await downloadImageFile(payload.url, index, config.filePrefix || providerLabel);
-          return {
-            fileName: saved.fileName,
-            mimeType: saved.mimeType,
-            size: saved.size,
-            storageType: "local",
-            url: saved.url,
-            thumbnailUrl: saved.url,
-            metadata: {
-              provider: providerLabel,
-              sourceProvider: providerLabel,
-              model,
-              imageType: input.imageType,
-              referenceImageCount,
-              sourceUrl: payload.url
-            }
-          };
-        } catch (error) {
-          return {
-            fileName: `external-generated-${index + 1}.png`,
-            mimeType: "image/png",
-            size: 0,
-            storageType: "external",
-            url: payload.url,
-            thumbnailUrl: payload.url,
-            metadata: {
-              provider: providerLabel,
-              sourceProvider: providerLabel,
-              model,
-              imageType: input.imageType,
-              referenceImageCount,
-              downloadError: error.message
-            }
-          };
-        }
+        const image = await downloadGeneratedImage(payload.url, {
+          index,
+          prefix: config.filePrefix || providerLabel
+        });
+        return {
+          ...image,
+          metadata: {
+            provider: providerLabel,
+            sourceProvider: providerLabel,
+            model,
+            imageType: input.imageType,
+            referenceImageCount
+          }
+        };
       }
 
       return {
         fileName: `${providerLabel}-generated-${index + 1}.png`,
         mimeType: "image/png",
-        size: 0,
-        storageType: "external",
-        url: payload.url,
-        thumbnailUrl: payload.url,
+        downloadUrl: payload.url,
         metadata: {
           provider: providerLabel,
           sourceProvider: providerLabel,
@@ -957,5 +958,6 @@ async function generateWithConfig(input, config = {}) {
 }
 
 module.exports = {
+  downloadGeneratedImage,
   generateWithConfig
 };

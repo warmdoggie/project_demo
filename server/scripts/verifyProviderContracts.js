@@ -106,7 +106,8 @@ async function main() {
     });
     expect(geminiRequest.url.includes("contract-image-model:generateContent"), "Gemini should address the selected model");
     expect(geminiRequest.body.contents[0].parts[0].text.includes("Contract Product"), "Gemini prompt should include product context");
-    expect(geminiResult.outputs[0].storageType === "local", "Gemini base64 output should be persisted locally");
+    expect(Buffer.isBuffer(geminiResult.outputs[0].body), "Gemini base64 output should return bytes to the persistence layer");
+    expect(geminiResult.outputs[0].url === undefined, "Gemini must not return a permanent /uploads URL");
 
     let apimartRequest;
     process.env.APIMART_API_KEY = "contract-key";
@@ -151,9 +152,100 @@ async function main() {
     expect(apimartRequest.body.prompt.includes("不得修改 Logo"), "Structured negative text should reach Gemini");
     expect(!apimartRequest.body.prompt.includes("asset_product_private"), "Provider prompt must exclude internal asset IDs");
     expect(!apimartRequest.body.prompt.includes("private-product.png"), "Provider prompt must exclude internal filenames");
-    expect(apimartResult.outputs[0].storageType === "external", "APIMart URL output should remain external when downloads are disabled");
+    expect(apimartResult.outputs[0].downloadUrl === "https://cdn.example.test/generated.png", "APIMart should return a controlled download descriptor when eager downloads are disabled");
+    expect(apimartResult.outputs[0].url === undefined, "Temporary APIMart URLs must not look like durable asset URLs");
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
     expect(apimartResult.outputs[0].metadata.model === "gemini-3-pro-image-preview", "APIMart output metadata should retain the configured gateway model");
+
+    global.fetch = async () => jsonResponse({
+      data: [{ b64_json: Buffer.from("openai-compatible-image").toString("base64"), mime_type: "image/png" }]
+    });
+    const compatibleBase64 = await apimartProvider.generate({
+      prompt: { userPrompt: "return base64" }, modelConfig: {}, requestedCount: 1
+    });
+    expect(Buffer.isBuffer(compatibleBase64.outputs[0].body), "OpenAI-compatible base64 output should return bytes");
+    expect(compatibleBase64.outputs[0].url === undefined, "OpenAI-compatible base64 output must not return an /uploads URL");
+
+    process.env.APIMART_DOWNLOAD_IMAGES = "true";
+    process.env.GENERATED_IMAGE_MAX_BYTES = "4";
+    global.fetch = async (url, options) => {
+      if (String(url).includes("/images/generations")) {
+        apimartRequest = { url, options, body: JSON.parse(options.body) };
+        return jsonResponse({ data: [{ url: "https://cdn.example.test/bounded.png" }] });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : name.toLowerCase() === "content-length" ? "3" : null },
+        arrayBuffer: async () => Buffer.from("png")
+      };
+    };
+    const downloadedResult = await apimartProvider.generate({
+      prompt: { userPrompt: "download bytes" }, modelConfig: {}, requestedCount: 1
+    });
+    expect(Buffer.isBuffer(downloadedResult.outputs[0].body), "Downloaded provider output should return bytes");
+    expect(downloadedResult.outputs[0].body.toString() === "png", "Downloaded bytes should be preserved");
+    expect(downloadedResult.outputs[0].url === undefined, "Downloaded provider output must not create /uploads records");
+
+    global.fetch = async (url, options) => {
+      if (String(url).includes("/images/generations")) {
+        return jsonResponse({ data: [{ url: "https://cdn.example.test/oversize.png" }] });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : name.toLowerCase() === "content-length" ? "5" : null },
+        arrayBuffer: async () => Buffer.from("large")
+      };
+    };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject oversize" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Oversized generated downloads should fail"); },
+      (error) => expect(error.message.includes("size limit"), "Generated downloads should enforce GENERATED_IMAGE_MAX_BYTES")
+    );
+
+    global.fetch = async (url) => String(url).includes("/images/generations")
+      ? jsonResponse({ data: [{ url: "https://cdn.example.test/not-image" }] })
+      : {
+          ok: true,
+          status: 200,
+          headers: { get: (name) => name.toLowerCase() === "content-type" ? "text/html" : null },
+          arrayBuffer: async () => Buffer.from("html")
+        };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject MIME" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Non-image generated downloads should fail"); },
+      (error) => expect(error.message.includes("MIME type"), "Generated downloads should reject non-image MIME types")
+    );
+
+    global.fetch = async (url) => String(url).includes("/images/generations")
+      ? jsonResponse({ data: [{ url: "https://cdn.example.test/status-failure.png" }] })
+      : { ok: false, status: 502, headers: { get: () => null } };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject status" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Failed generated downloads should fail"); },
+      (error) => expect(error.message.includes("502"), "Generated downloads should reject unsuccessful HTTP status")
+    );
+
+    process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS = "5";
+    global.fetch = async (url, options) => {
+      if (String(url).includes("/images/generations")) {
+        return jsonResponse({ data: [{ url: "https://cdn.example.test/timeout.png" }] });
+      }
+      return new Promise((resolve, reject) => options.signal.addEventListener("abort", () => {
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        reject(error);
+      }, { once: true }));
+    };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject timeout" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Timed out generated downloads should fail"); },
+      (error) => expect(error.message.includes("timed out"), "Generated downloads should enforce a timeout")
+    );
+    delete process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS;
+    process.env.GENERATED_IMAGE_MAX_BYTES = "31457280";
+    process.env.APIMART_DOWNLOAD_IMAGES = "false";
+    global.fetch = async (url, options) => {
+      apimartRequest = { url, options, body: JSON.parse(options.body) };
+      return jsonResponse({ data: [{ url: "https://cdn.example.test/generated.png" }] });
+    };
 
     await apimartProvider.generate({
       prompt: { userPrompt: "final role model" }, modelConfig: { quality: "final" }, requestedCount: 1
@@ -302,7 +394,13 @@ async function main() {
     expect(recoveryFailure.upstreamTaskId === "task_network_recovery", "Recovery error should retain the accepted task ID");
     expect(recoveryFailure.recoveryPending === true, "Polling retry exhaustion should request durable recovery");
 
-    console.log(JSON.stringify({ ok: true, cases: 29, storageDir: process.env.STORAGE_DIR }, null, 2));
+    const providerUploadFiles = await fs.readdir(path.join(process.env.STORAGE_DIR, "uploads")).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
+
+    console.log(JSON.stringify({ ok: true, cases: 42, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

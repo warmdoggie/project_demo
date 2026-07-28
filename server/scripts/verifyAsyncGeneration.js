@@ -219,7 +219,7 @@ async function main() {
         throw error;
       }
       durableResumes += 1;
-      return { outputs: [{ storageType: "external", fileName: "resumed.png", mimeType: "image/png", url: "https://cdn.example.test/resumed.png" }] };
+      return { outputs: [{ body: Buffer.from("resumed-image"), fileName: "resumed.png", mimeType: "image/png" }] };
     };
     const durableTask = await taskService.createTask({
       title: "Durable APIMart recovery",
@@ -266,7 +266,7 @@ async function main() {
         });
         throw error;
       }
-      return { outputs: [{ storageType: "external", fileName: "replenished.png", mimeType: "image/png", url: "https://cdn.example.test/replenished.png" }] };
+      return { outputs: [{ body: Buffer.from("replenished-image"), fileName: "replenished.png", mimeType: "image/png" }] };
     };
     const replenishmentTask = await taskService.createTask({
       title: "Definitive upstream replenishment",

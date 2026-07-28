@@ -132,9 +132,9 @@ async function main() {
   await generationService.markSlotRunning(exact.job.id, exact.job.slots[0].id);
   await generationService.markSlotSaving(exact.job.id, exact.job.slots[0].id);
   const completed = await generationService.completeSlot(exact.job.id, exact.job.slots[0].id, {
+    body: Buffer.from("exact-edit-image"),
     fileName: "exact-v2.png",
     mimeType: "image/png",
-    url: "/uploads/exact-v2.png",
     metadata: {
       provider: "apimart",
       model: "wan2.7-image",
@@ -142,7 +142,6 @@ async function main() {
       editMode: "guided_edit",
       upstreamTaskId: "task_precision_fixture",
       providerLatencyMs: 42,
-      storageType: "external",
       authorization: "Bearer must-not-persist",
       precisionFidelityChecks: [
         { key: "source_preservation", state: "match", score: 0.99, reason: "Locked regions match" },
@@ -160,7 +159,7 @@ async function main() {
     editMode: "guided_edit",
     upstreamTaskId: "task_precision_fixture",
     providerLatencyMs: 42,
-    storageType: "external"
+    storageType: "local"
   });
   assert.equal(completed.version.providerDiagnostics.authorization, undefined);
   const verificationReport = await precisionFidelityService.getPrecisionVerificationReport(completed.version.id);

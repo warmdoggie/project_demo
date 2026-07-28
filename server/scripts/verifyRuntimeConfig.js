@@ -75,7 +75,8 @@ function verify() {
     OSS_BUCKET: "heci-002",
     OSS_PREFIX: "frame/",
     SESSION_TTL_MS: "28800000",
-    BACKGROUND_REMOVAL_ENABLED: "false"
+    BACKGROUND_REMOVAL_ENABLED: "false",
+    APIMART_DOWNLOAD_IMAGES: "true"
   });
   expect(validProduction.errors.length === 0, `Expected valid production config: ${validProduction.errors.join(", ")}`);
 
@@ -93,9 +94,13 @@ function verify() {
     OSS_BUCKET: "heci-002",
     OSS_PREFIX: "frame/",
     SESSION_TTL_MS: "28800000",
-    BACKGROUND_REMOVAL_ENABLED: "false"
+    BACKGROUND_REMOVAL_ENABLED: "false",
+    APIMART_DOWNLOAD_IMAGES: "true"
   };
   expect(validateRuntimeConfig(productionBase).errors.length === 0, "valid production configuration should pass");
+  expect(validateRuntimeConfig({ ...productionBase, APIMART_DOWNLOAD_IMAGES: "false" }).errors.includes(
+    "APIMART_DOWNLOAD_IMAGES=true is required in production"
+  ), "production must persist APIMart bytes instead of temporary external URLs");
   expect(validateRuntimeConfig({ ...productionBase, ALLOWED_ORIGINS: "https://frame.example.com" }).errors.includes(
     "ALLOWED_ORIGINS=https://frame.heciai.net is required in production"
   ), "production should reject a different allowed origin");
@@ -276,7 +281,7 @@ function verify() {
     BACKGROUND_REMOVAL_CONCURRENCY: "1", BACKGROUND_REMOVAL_RESULT_MAX_BYTES: "31457280"
   }).errors.length === 0, "Valid local background removal configuration passes");
 
-  console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 33 }, null, 2));
 }
 
 verify();

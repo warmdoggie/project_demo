@@ -29,6 +29,9 @@ function validateRuntimeConfig(env = process.env) {
   const backgroundRemovalEnabled = isTrue(env.BACKGROUND_REMOVAL_ENABLED);
   const objectStorageDriver = env.OBJECT_STORAGE_DRIVER || "local";
 
+  const generatedImageMaxBytesError = positiveInteger(env, "GENERATED_IMAGE_MAX_BYTES", 31457280, 1);
+  if (generatedImageMaxBytesError) errors.push(generatedImageMaxBytesError);
+
   for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
     if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
   }
@@ -149,6 +152,7 @@ function validateRuntimeConfig(env = process.env) {
     if (String(env.OSS_PREFIX || "") !== "frame/") errors.push("OSS_PREFIX=frame/ is required in production");
     if (Number(env.SESSION_TTL_MS || 28800000) !== 28800000) errors.push("SESSION_TTL_MS must be 28800000 in production");
     if (backgroundRemovalEnabled) errors.push("BACKGROUND_REMOVAL_ENABLED=false is required for this production release");
+    if (!isTrue(env.APIMART_DOWNLOAD_IMAGES)) errors.push("APIMART_DOWNLOAD_IMAGES=true is required in production");
     if (backgroundRemovalEnabled && !env.BACKGROUND_REMOVAL_SERVICE_TOKEN) {
       errors.push("BACKGROUND_REMOVAL_SERVICE_TOKEN is required when background removal is enabled in production");
     }
