@@ -66,7 +66,7 @@ function verify() {
     FIDELITY_PROVIDER: "apimart",
     FIDELITY_MODEL: "vision-model",
     SESSION_SECRET: "a-long-random-production-secret",
-    ALLOWED_ORIGINS: "https://frame.example.com",
+    ALLOWED_ORIGINS: "https://frame.heciai.net",
     AUTH_REQUIRED: "true",
     OBJECT_STORAGE_DRIVER: "oss",
     OSS_REGION: "oss-cn-heyuan",
@@ -96,9 +96,18 @@ function verify() {
     BACKGROUND_REMOVAL_ENABLED: "false"
   };
   expect(validateRuntimeConfig(productionBase).errors.length === 0, "valid production configuration should pass");
+  expect(validateRuntimeConfig({ ...productionBase, ALLOWED_ORIGINS: "https://frame.example.com" }).errors.includes(
+    "ALLOWED_ORIGINS=https://frame.heciai.net is required in production"
+  ), "production should reject a different allowed origin");
   expect(validateRuntimeConfig({ ...productionBase, OBJECT_STORAGE_DRIVER: "local" }).errors.includes(
     "OBJECT_STORAGE_DRIVER=oss is required in production"
   ), "production should reject local object storage");
+  expect(validateRuntimeConfig({ ...productionBase, OSS_REGION: "oss-cn-shanghai" }).errors.includes(
+    "OSS_REGION=oss-cn-heyuan is required in production"
+  ), "production should reject a different OSS region");
+  expect(validateRuntimeConfig({ ...productionBase, OSS_REGION: "" }).errors.includes(
+    "OSS_REGION=oss-cn-heyuan is required in production"
+  ), "production should reject a missing OSS region");
   expect(validateRuntimeConfig({ ...productionBase, OSS_BUCKET: "other-bucket" }).errors.includes(
     "OSS_BUCKET=heci-002 is required in production"
   ), "production should reject a missing required OSS bucket");

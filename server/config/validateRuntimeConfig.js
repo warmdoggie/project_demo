@@ -135,9 +135,10 @@ function validateRuntimeConfig(env = process.env) {
     if (!env.SESSION_SECRET || env.SESSION_SECRET === "dev-session-secret-change-me" || env.SESSION_SECRET === "change-this-session-secret") {
       errors.push("SESSION_SECRET must be set to a non-default value in production");
     }
-    if (!env.ALLOWED_ORIGINS) errors.push("ALLOWED_ORIGINS is required in production");
+    if (env.ALLOWED_ORIGINS !== "https://frame.heciai.net") errors.push("ALLOWED_ORIGINS=https://frame.heciai.net is required in production");
     if (!isTrue(env.AUTH_REQUIRED)) errors.push("AUTH_REQUIRED=true is required in production");
     if (objectStorageDriver !== "oss") errors.push("OBJECT_STORAGE_DRIVER=oss is required in production");
+    if (env.OSS_REGION !== "oss-cn-heyuan") errors.push("OSS_REGION=oss-cn-heyuan is required in production");
     if (env.OSS_BUCKET !== "heci-002") errors.push("OSS_BUCKET=heci-002 is required in production");
     if (!/^https:\/\/oss-cn-heyuan-internal\.aliyuncs\.com\/?$/.test(String(env.OSS_ENDPOINT || ""))) {
       errors.push("OSS_ENDPOINT must use the Heyuan internal endpoint in production");
