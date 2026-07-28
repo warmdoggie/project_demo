@@ -10,6 +10,13 @@ function createLocalObjectStorage(options = {}) {
   function resolveKey(key) {
     const normalizedKey = String(key || "");
     if (!normalizedKey.startsWith(prefix)) throw new Error(`Object key must start with ${prefix} frame prefix`);
+    if (path.posix.isAbsolute(normalizedKey) || path.win32.isAbsolute(normalizedKey)) {
+      throw new Error("Object key must not be an absolute path");
+    }
+    if (normalizedKey.includes("\\")) throw new Error("Object key must not contain backslashes");
+    if (normalizedKey.split("/").some((segment) => segment === "." || segment === "..")) {
+      throw new Error("Object key must not contain relative path segments");
+    }
 
     const resolved = path.resolve(rootDir, ...normalizedKey.split("/"));
     if (!resolved.startsWith(`${rootDir}${path.sep}`)) throw new Error("Object key must stay within the local storage root directory");
@@ -18,6 +25,26 @@ function createLocalObjectStorage(options = {}) {
 
   function metadataPath(key) {
     return `${path.resolve(rootDir, ".metadata", ...String(key).split("/"))}.json`;
+  }
+
+  async function rejectLinkedPath(targetPath) {
+    const relative = path.relative(rootDir, targetPath);
+    let current = rootDir;
+
+    for (const segment of relative.split(path.sep)) {
+      current = path.join(current, segment);
+      try {
+        const stats = await fs.lstat(current);
+        if (stats.isSymbolicLink()) throw new Error("Object path must not contain a symbolic link or junction");
+      } catch (error) {
+        if (error.code === "ENOENT") return;
+        throw error;
+      }
+    }
+  }
+
+  function rejectLinkedPaths(objectPath, detailsPath) {
+    return Promise.all([rejectLinkedPath(objectPath), rejectLinkedPath(detailsPath)]);
   }
 
   function putObject({ key, body, contentType, metadata }) {
@@ -33,6 +60,7 @@ function createLocalObjectStorage(options = {}) {
 
     return (async () => {
       const detailsPath = metadataPath(key);
+      await rejectLinkedPaths(objectPath, detailsPath);
       await fs.mkdir(path.dirname(objectPath), { recursive: true });
       await fs.mkdir(path.dirname(detailsPath), { recursive: true });
       await fs.writeFile(objectPath, buffer);
@@ -45,9 +73,11 @@ function createLocalObjectStorage(options = {}) {
     const objectPath = resolveKey(key);
 
     return (async () => {
+      const detailsPath = metadataPath(key);
+      await rejectLinkedPaths(objectPath, detailsPath);
       const [body, details] = await Promise.all([
         fs.readFile(objectPath),
-        fs.readFile(metadataPath(key), "utf8").then(JSON.parse)
+        fs.readFile(detailsPath, "utf8").then(JSON.parse)
       ]);
       return { body, contentType: details.contentType, etag: details.etag };
     })();
@@ -55,10 +85,11 @@ function createLocalObjectStorage(options = {}) {
 
   function deleteObject({ key }) {
     const objectPath = resolveKey(key);
-    return Promise.all([
+    const detailsPath = metadataPath(key);
+    return rejectLinkedPaths(objectPath, detailsPath).then(() => Promise.all([
       fs.rm(objectPath, { force: true }),
-      fs.rm(metadataPath(key), { force: true })
-    ]).then(() => undefined);
+      fs.rm(detailsPath, { force: true })
+    ])).then(() => undefined);
   }
 
   function createSignedReadUrl({ key }) {
@@ -68,7 +99,7 @@ function createLocalObjectStorage(options = {}) {
 
   function exists({ key }) {
     const objectPath = resolveKey(key);
-    return fs.access(objectPath).then(() => true, (error) => {
+    return rejectLinkedPath(objectPath).then(() => fs.access(objectPath)).then(() => true, (error) => {
       if (error.code === "ENOENT") return false;
       throw error;
     });

@@ -1,4 +1,5 @@
 const OSS = require("ali-oss");
+const path = require("path");
 const Credentials = require("@alicloud/credentials").default;
 const { ECSRAMRoleCredentialsProvider } = require("@alicloud/credentials");
 
@@ -23,6 +24,13 @@ function createOssObjectStorage(options = {}) {
   function validateKey(key) {
     const normalizedKey = String(key || "");
     if (!normalizedKey.startsWith(prefix)) throw new Error(`Object key must start with ${prefix} frame prefix`);
+    if (path.posix.isAbsolute(normalizedKey) || path.win32.isAbsolute(normalizedKey)) {
+      throw new Error("Object key must not be an absolute path");
+    }
+    if (normalizedKey.includes("\\")) throw new Error("Object key must not contain backslashes");
+    if (normalizedKey.split("/").some((segment) => segment === "." || segment === "..")) {
+      throw new Error("Object key must not contain relative path segments");
+    }
     return normalizedKey;
   }
 

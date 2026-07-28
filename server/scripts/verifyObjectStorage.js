@@ -11,6 +11,10 @@ async function verifyLocalStorage() {
 
   try {
     const storage = createLocalObjectStorage({ rootDir, publicBasePath: "/local-objects" });
+    await assert.rejects(async () => storage.putObject({ key: "frame/../outside", body: Buffer.from("bad") }), /path segments/);
+    await assert.rejects(async () => storage.putObject({ key: "frame/..\\outside", body: Buffer.from("bad") }), /backslashes/);
+    assert.deepEqual(await fs.readdir(rootDir), []);
+
     const key = "frame/tasks/task_1/sources/asset_1.png";
     const stored = await storage.putObject({
       key,
@@ -33,13 +37,35 @@ async function verifyLocalStorage() {
       "/local-objects/frame/tasks/task_1/sources/asset_1.png"
     );
     assert.throws(() => storage.getObject({ key: "../outside" }), /frame prefix/);
-    assert.throws(() => storage.putObject({ key: "frame/../../outside", body: Buffer.from("bad") }), /root directory/);
+    assert.throws(() => storage.putObject({ key: "frame/../../outside", body: Buffer.from("bad") }), /path segments/);
 
     await storage.deleteObject({ key });
     await storage.deleteObject({ key });
     assert.equal(await storage.exists({ key }), false);
   } finally {
     await fs.rm(rootDir, { recursive: true, force: true });
+  }
+}
+
+async function verifyLocalLinkContainment() {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-object-storage-link-root-"));
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-object-storage-link-outside-"));
+  const frameLink = path.join(rootDir, "frame");
+
+  try {
+    await fs.symlink(outsideDir, frameLink, "junction");
+    const storage = createLocalObjectStorage({ rootDir });
+    await assert.rejects(
+      storage.putObject({ key: "frame/tasks/task_1/sources/asset_1.png", body: Buffer.from("escape") }),
+      /symbolic link or junction/
+    );
+    assert.deepEqual(await fs.readdir(outsideDir), []);
+  } finally {
+    await fs.unlink(frameLink).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    await fs.rm(rootDir, { recursive: true, force: true });
+    await fs.rm(outsideDir, { recursive: true, force: true });
   }
 }
 
@@ -123,6 +149,22 @@ async function verifyOssStorage() {
   const callsBeforeInvalidKey = calls.length;
   await assert.rejects(storage.putObject({ key: "other/file.png", body: Buffer.from("bad") }), /frame prefix/);
   assert.equal(calls.length, callsBeforeInvalidKey);
+
+  const invalidKeys = ["frame/../../outside", "frame/..\\outside"];
+  const invalidOperations = [
+    (invalidKey) => storage.putObject({ key: invalidKey, body: Buffer.from("bad"), contentType: "image/png" }),
+    (invalidKey) => storage.getObject({ key: invalidKey }),
+    (invalidKey) => storage.deleteObject({ key: invalidKey }),
+    (invalidKey) => storage.exists({ key: invalidKey }),
+    (invalidKey) => storage.createSignedReadUrl({ key: invalidKey, expiresSeconds: 300 })
+  ];
+  for (const invalidKey of invalidKeys) {
+    for (const operation of invalidOperations) {
+      const before = calls.length;
+      await assert.rejects(operation(invalidKey), /path segments|backslashes/);
+      assert.equal(calls.length, before);
+    }
+  }
 }
 
 async function verifyDriverSelection() {
@@ -139,6 +181,7 @@ async function verifyDriverSelection() {
 
 async function main() {
   await verifyLocalStorage();
+  await verifyLocalLinkContainment();
   await verifyOssStorage();
   await verifyDriverSelection();
   console.log("Object storage verification PASS");
