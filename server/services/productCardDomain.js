@@ -98,9 +98,13 @@ function effectiveSkuFacts(card, sku) {
 
 function resolveProductSelection(card, skus, images, selectedSkuIds, selectedImageIds) {
   if (!card || card.status !== "active") throw validation("Product card must be active");
-  const selectedSkuIdSet = new Set(Array.isArray(selectedSkuIds) ? selectedSkuIds : []);
+  const requestedSkuIds = Array.isArray(selectedSkuIds) ? selectedSkuIds : [];
+  const selectedSkuIdSet = new Set(requestedSkuIds);
+  if (selectedSkuIdSet.size !== requestedSkuIds.length) {
+    throw validation("Selected SKU ids must not contain duplicates");
+  }
   const byId = new Map((Array.isArray(skus) ? skus : []).map((sku) => [sku.id, sku]));
-  const selectedSkus = (Array.isArray(selectedSkuIds) ? selectedSkuIds : []).map((id) => {
+  const selectedSkus = requestedSkuIds.map((id) => {
     const sku = byId.get(id);
     if (!sku || sku.status !== "active" || sku.productCardId !== card.id) {
       throw validation("Selected SKU must be active and belong to the product card");

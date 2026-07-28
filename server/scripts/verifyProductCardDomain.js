@@ -50,6 +50,13 @@ assert.equal(selection.productFacts.productName, "RippleGlow Glass Lip Oil");
 assert.deepEqual(selection.productFacts.skus.map((sku) => sku.id), ["03", "00"]);
 assert.equal(selection.skuFacts.length, 2);
 assert.deepEqual(selection.productImageIds, ["img_03", "img_detail"]);
+assert.throws(() => resolveProductSelection(
+  { id: "card_1", ...card },
+  [{ id: "sku_03", ...coral }],
+  [],
+  ["sku_03", "sku_03"],
+  []
+), /duplicate/i);
 
 const snapshot = normalizeProductFacts({
   ...selection.productFacts,
@@ -57,4 +64,4 @@ const snapshot = normalizeProductFacts({
   skuFacts: selection.skuFacts
 });
 assert.equal(snapshot.skuFacts[0].facts.claims[0], "Coral tint");
-console.log(JSON.stringify({ ok: true, cases: 10 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
