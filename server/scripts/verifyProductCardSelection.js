@@ -102,6 +102,34 @@ async function main() {
   assert.equal(staleController.getState().phase, "reviewing");
   assert.equal(staleController.getState().fillPlan.direct.brand, "Updated RippleGlow", "the stale review is rebuilt from the fresh server selection");
 
+  let refreshedResolved = resolved({ productFacts: { brand: "A" } });
+  const refreshController = createController({
+    getCard: async () => detail(),
+    resolveSelection: async () => refreshedResolved
+  });
+  await refreshController.open("card_1");
+  refreshController.buildFillPlan({ brand: "" });
+  refreshedResolved = resolved({
+    card: { id: "card_1", updatedAt: "2026-07-28T00:45:00.000Z" },
+    productFacts: { brand: "B" }
+  });
+  await refreshController.refresh();
+  assert.equal(refreshController.getState().phase, "reviewing", "refresh returns a changed plan to review");
+  assert.equal(refreshController.getState().fillPlan.direct.brand, "B", "refresh replaces the old direct value with the new server fact");
+  assert.equal((await refreshController.confirm({ brand: "" })).fieldValues.brand, "B", "the old server fact cannot be confirmed after refresh");
+
+  const fieldController = createController({
+    getCard: async () => detail(),
+    resolveSelection: async () => resolved()
+  });
+  await fieldController.open("card_1");
+  fieldController.buildFillPlan({ brand: "" });
+  assert.equal(await fieldController.confirm({ brand: "Manual" }), null, "changed local fields return to review instead of applying an old direct value");
+  assert.equal(fieldController.getState().phase, "reviewing");
+  assert.equal(fieldController.getState().fillPlan.direct.brand, undefined);
+  assert.equal(fieldController.getState().fillPlan.conflicts.brand.current, "Manual");
+  assert.equal(fieldController.getState().fillPlan.conflicts.brand.incoming, "RippleGlow");
+
   currentResolved = resolved({
     card: { id: "card_1", updatedAt: "2026-07-28T01:00:00.000Z" }
   });
@@ -115,7 +143,7 @@ async function main() {
   assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "archived SKU-owned image selections are removed");
   assert.match(controller.getState().message, /archived/i, "archived selections produce a user-facing message");
 
-  console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 27 }, null, 2));
 }
 
 main().catch((error) => {

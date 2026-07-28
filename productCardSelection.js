@@ -37,6 +37,11 @@
       : normalizedLeft === normalizedRight;
   }
 
+  function sameFields(left = {}, right = {}) {
+    const fields = new Set([...Object.keys(left), ...Object.keys(right)]);
+    return [...fields].every((field) => sameValue(left[field], right[field]));
+  }
+
   function fingerprint(resolved) {
     const itemValues = (items) => (Array.isArray(items) ? items : [])
       .map((item) => `${item.id || ""}:${item.updatedAt || ""}`)
@@ -185,13 +190,17 @@
       try {
         const card = await options.getCard(state.card.id);
         if (!card || card.status !== "active") {
-          setState({ ...state, card: card || null, selectedSkuIds: [], selectedImageIds: [], phase: "selecting", message: "The product card was archived and selections were removed." });
+          reviewedFingerprint = "";
+          reviewedConflicts = new Set();
+          lastFields = null;
+          setState({ ...state, card: card || null, selectedSkuIds: [], selectedImageIds: [], resolved: null, fillPlan: null, conflictChoices: {}, phase: "selecting", message: "The product card was archived and selections were removed." });
           return getState();
         }
         const cleaned = removeArchivedSelections(card);
         setState({ ...state, card, selectedSkuIds: cleaned.selectedSkuIds, selectedImageIds: cleaned.selectedImageIds });
         const resolved = await resolveCurrentSelection();
         const changed = reviewedFingerprint && reviewedFingerprint !== fingerprint(resolved);
+        const rebuildPlan = state.fillPlan && (changed || cleaned.removed);
         reviewedFingerprint = fingerprint(resolved);
         setState({
           ...state,
@@ -201,6 +210,12 @@
             ? "Archived selections were removed."
             : changed ? "Product card data changed. Please review the fill plan." : ""
         });
+        if (rebuildPlan) {
+          buildFillPlan(lastFields || {});
+          setState({ ...state, message: cleaned.removed
+            ? "Archived selections were removed."
+            : "Product card data changed. Please review the fill plan." });
+        }
         return getState();
       } catch (error) {
         setState({ ...state, phase: "failed", message: error.message || "Unable to refresh product card" });
@@ -218,6 +233,11 @@
     async function confirm(currentFields = lastFields || {}) {
       if (!state.fillPlan) throw new Error("Build a fill plan before confirming");
       const fields = { ...currentFields };
+      if (!sameFields(fields, lastFields || {})) {
+        buildFillPlan(fields);
+        setState({ ...state, message: "Current fields changed. Please review the fill plan." });
+        return null;
+      }
       const unresolved = Object.keys(state.fillPlan.conflicts).filter((field) => !reviewedConflicts.has(field));
       if (unresolved.length) throw new Error("Resolve every conflict before confirming");
       setState({ ...state, phase: "confirming", message: "" });
