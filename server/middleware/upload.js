@@ -37,7 +37,12 @@ const storage = multer.diskStorage({
 
 function fileFilter(req, file, callback) {
   if (!allowedMimeTypes.has(file.mimetype)) {
-    callback(createHttpError(400, "VALIDATION_ERROR", "Only png, jpg, webp and gif images are supported"));
+    callback(createHttpError(
+      400,
+      "VALIDATION_ERROR",
+      "Only png, jpg, webp and gif images are supported",
+      { fileName: file.originalname || null }
+    ));
     return;
   }
   callback(null, true);

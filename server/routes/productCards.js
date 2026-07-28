@@ -24,7 +24,7 @@ async function removeUploadedFiles(files) {
 function parseMetadata(raw, files) {
   try {
     const metadata = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (!Array.isArray(metadata) || metadata.length > files.length) throw new Error("invalid metadata");
+    if (!Array.isArray(metadata) || metadata.length !== files.length) throw new Error("invalid metadata");
     return metadata;
   } catch (error) {
     throw createHttpError(400, "VALIDATION_ERROR", "metadata must be a JSON array aligned with files", {

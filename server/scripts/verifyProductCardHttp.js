@@ -182,6 +182,44 @@ async function main() {
     assert.equal(unexpectedUpload.payload.error.message, "Unexpected server error");
     assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBeforeUnexpectedFailure);
 
+    const beforeShortMetadata = await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    });
+    const filesBeforeShortMetadata = await fs.readdir(uploadsDir).catch(() => []);
+    const shortMetadataUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
+      method: "POST",
+      headers: { Cookie: designerCookie },
+      body: imageForm([
+        { name: "short-metadata-primary.png" },
+        { name: "short-metadata-angle.png" }
+      ], [
+        { productSkuId: sku.id, role: "primary" }
+      ])
+    });
+    assert.equal(shortMetadataUpload.response.status, 400, "short metadata arrays are rejected before image creation");
+    const afterShortMetadata = await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    });
+    assert.equal(
+      afterShortMetadata.payload.data.productCard.images.length,
+      beforeShortMetadata.payload.data.productCard.images.length,
+      "short metadata arrays create no product image records"
+    );
+    assert.deepEqual(
+      await fs.readdir(uploadsDir).catch(() => []),
+      filesBeforeShortMetadata,
+      "short metadata arrays remove every file written by the request"
+    );
+
+    const filesBeforeEmptyMetadata = await fs.readdir(uploadsDir).catch(() => []);
+    const emptyMetadataUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
+      method: "POST",
+      headers: { Cookie: designerCookie },
+      body: imageForm([{ name: "empty-metadata.png" }], [])
+    });
+    assert.equal(emptyMetadataUpload.response.status, 400, "empty metadata arrays are rejected for uploaded files");
+    assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBeforeEmptyMetadata);
+
     const upload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
       method: "POST",
       headers: { Cookie: designerCookie },
@@ -235,6 +273,23 @@ async function main() {
       filesBeforeInvalidMetadata,
       "fatal metadata errors remove all files written by that request"
     );
+
+    const filesBeforeMulterRejection = await fs.readdir(uploadsDir);
+    const unsupportedForm = new FormData();
+    unsupportedForm.append("files", new Blob(["not-an-image"], { type: "text/plain" }), "unsupported-source.txt");
+    unsupportedForm.append("metadata", JSON.stringify([{ productSkuId: sku.id, role: "primary" }]));
+    const multerRejected = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
+      method: "POST",
+      headers: { Cookie: designerCookie },
+      body: unsupportedForm
+    });
+    assert.equal(multerRejected.response.status, 400, "unsupported MIME types are rejected by Multer");
+    assert.equal(
+      multerRejected.payload.error.details?.fileName,
+      "unsupported-source.txt",
+      "Multer fileFilter errors identify the original filename"
+    );
+    assert.deepEqual(await fs.readdir(uploadsDir), filesBeforeMulterRejection);
 
     const updatedImageResult = await request(baseUrl, `/api/product-images/${primary.id}`, jsonOptions("PATCH", {
       fileName: "03-primary-approved.png",
@@ -404,7 +459,7 @@ async function main() {
 
     console.log(JSON.stringify({
       ok: true,
-      cases: 48,
+      cases: 56,
       storageDir: process.env.STORAGE_DIR
     }, null, 2));
   } finally {
