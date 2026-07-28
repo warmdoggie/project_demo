@@ -94,6 +94,7 @@ const productLibraryState = {
 productLibraryState.unsavedDraft = null;
 productLibraryState.openToken = 0;
 productLibraryState.listToken = 0;
+productLibraryState.editorGeneration = 0;
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 const WORKFLOW_STORAGE_KEY = "frame-workflow-data-v1";
@@ -741,18 +742,29 @@ function renderProductCardDetail(detail, draft = null) {
   renderProductCardList();
 }
 
-async function openProductCard(id, { draft = null } = {}) {
-  const token = ++productLibraryState.openToken;
+function beginProductEditorGeneration() {
+  productLibraryState.openToken += 1;
+  productLibraryState.editorGeneration += 1;
+  return {
+    openToken: productLibraryState.openToken,
+    editorGeneration: productLibraryState.editorGeneration
+  };
+}
+
+async function openProductCard(id) {
+  const navigation = beginProductEditorGeneration();
   setProductCardFeedback("正在加载商品详情…");
   try {
     const result = await apiRequest(`/api/product-cards/${encodeURIComponent(id)}`);
-    if (token !== productLibraryState.openToken) return;
+    if (navigation.openToken !== productLibraryState.openToken
+      || navigation.editorGeneration !== productLibraryState.editorGeneration) return;
     productLibraryState.detail = result.productCard;
-    productLibraryState.unsavedDraft = draft;
-    renderProductCardDetail(result.productCard, draft);
+    productLibraryState.unsavedDraft = null;
+    renderProductCardDetail(result.productCard);
     setProductCardFeedback("");
   } catch (error) {
-    if (token !== productLibraryState.openToken) return;
+    if (navigation.openToken !== productLibraryState.openToken
+      || navigation.editorGeneration !== productLibraryState.editorGeneration) return;
     setProductLibraryStatus(`商品详情加载失败：${error.message}`, "error");
   }
 }
@@ -781,20 +793,43 @@ function captureProductLibraryDraft() {
   };
 }
 
-async function handleProductLibraryStale(draft) {
+function captureProductMutationContext() {
+  return {
+    originatingCardId: productLibraryState.detail?.id || null,
+    editorGeneration: productLibraryState.editorGeneration
+  };
+}
+
+function productMutationContextIsCurrent(mutationContext) {
+  return mutationContext.editorGeneration === productLibraryState.editorGeneration
+    && mutationContext.originatingCardId === (productLibraryState.detail?.id || null);
+}
+
+async function refreshProductCardForMutation(mutationContext, draft, targetCardId = mutationContext.originatingCardId) {
+  if (!productMutationContextIsCurrent(mutationContext) || !targetCardId) return false;
+  const result = await apiRequest(`/api/product-cards/${encodeURIComponent(targetCardId)}`);
+  if (!productMutationContextIsCurrent(mutationContext)) return false;
+  productLibraryState.detail = result.productCard;
   productLibraryState.unsavedDraft = draft;
-  const id = productLibraryState.detail?.id;
-  if (!id) return;
+  renderProductCardDetail(result.productCard, draft);
+  return true;
+}
+
+async function handleProductLibraryStale(mutationContext, draft) {
+  if (!productMutationContextIsCurrent(mutationContext)) return false;
+  productLibraryState.unsavedDraft = draft;
   try {
-    const result = await apiRequest(`/api/product-cards/${encodeURIComponent(id)}`);
-    productLibraryState.detail = result.productCard;
-    renderProductCardDetail(result.productCard, draft);
+    const refreshed = await refreshProductCardForMutation(mutationContext, draft);
+    if (!refreshed) return false;
     setProductCardFeedback(
-      `检测到其他人已更新服务器版本（${result.productCard.updatedAt}）。你的未保存值已保留，请对照后再次保存；系统未自动重试。`,
+      `检测到其他人已更新服务器版本（${productLibraryState.detail.updatedAt}）。你的未保存值已保留，请对照后再次保存；系统未自动重试。`,
       "conflict"
     );
+    return true;
   } catch (error) {
+    if (!productMutationContextIsCurrent(mutationContext)) return false;
     setProductCardFeedback(`冲突后刷新失败：${error.message}。你的未保存值仍保留在内存中。`, "error");
+    return false;
   }
 }
 
@@ -803,6 +838,7 @@ async function saveProductCard() {
   const form = document.querySelector("#productCardForm");
   if (!form.reportValidity()) return;
   const current = productLibraryState.detail;
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   const body = productLibraryValues(form);
   const button = document.querySelector("#saveProductCardButton");
@@ -815,13 +851,14 @@ async function saveProductCard() {
       method: current.id ? "PATCH" : "POST",
       body
     });
-    productLibraryState.detail = { ...result.productCard, skus: current.skus || [], images: current.images || [] };
     await loadProductCards();
-    await openProductCard(result.productCard.id, { draft });
-    setProductCardFeedback("商品已保存。");
+    const refreshed = await refreshProductCardForMutation(mutationContext, draft, result.productCard.id);
+    if (refreshed) setProductCardFeedback("商品已保存。");
   } catch (error) {
-    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
-    else setProductCardFeedback(`商品保存失败：${error.message}`, "error");
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
+    else if (productMutationContextIsCurrent(mutationContext)) {
+      setProductCardFeedback(`商品保存失败：${error.message}`, "error");
+    }
   } finally {
     productLibraryState.saving = false;
     button.disabled = false;
@@ -831,42 +868,51 @@ async function saveProductCard() {
 async function archiveProductCard() {
   const detail = productLibraryState.detail;
   if (!detail?.id || !window.confirm(`归档商品“${detail.productName}”？关联 SKU 与图片也会归档。`)) return;
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   try {
     await apiRequest(`/api/product-cards/${encodeURIComponent(detail.id)}/archive`, {
       method: "POST",
       body: { expectedUpdatedAt: detail.updatedAt }
     });
-    productLibraryState.detail = null;
-    document.querySelector("#productCardDetail").hidden = true;
-    document.querySelector("#productCardEmpty").hidden = false;
+    if (productMutationContextIsCurrent(mutationContext)) {
+      beginProductEditorGeneration();
+      productLibraryState.detail = null;
+      document.querySelector("#productCardDetail").hidden = true;
+      document.querySelector("#productCardEmpty").hidden = false;
+    }
     await loadProductCards();
   } catch (error) {
-    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
-    else setProductCardFeedback(`商品归档失败：${error.message}`, "error");
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
+    else if (productMutationContextIsCurrent(mutationContext)) {
+      setProductCardFeedback(`商品归档失败：${error.message}`, "error");
+    }
   }
 }
 
 async function saveProductSku(form) {
   if (!form.reportValidity()) return;
   const id = form.dataset.skuId;
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   const body = Object.fromEntries(new FormData(form).entries());
   const submit = form.querySelector('[type="submit"]');
   submit.disabled = true;
   try {
     if (id) body.expectedUpdatedAt = form.dataset.skuUpdatedAt;
-    await apiRequest(id ? `/api/product-skus/${encodeURIComponent(id)}` : `/api/product-cards/${encodeURIComponent(productLibraryState.detail.id)}/skus`, {
+    await apiRequest(id ? `/api/product-skus/${encodeURIComponent(id)}` : `/api/product-cards/${encodeURIComponent(mutationContext.originatingCardId)}/skus`, {
       method: id ? "PATCH" : "POST",
       body
     });
     if (!id) draft.skus = draft.skus.filter((sku) => sku.id);
-    await openProductCard(productLibraryState.detail.id, { draft });
     await loadProductCards();
-    setProductCardFeedback("SKU 已保存。");
+    const refreshed = await refreshProductCardForMutation(mutationContext, draft);
+    if (refreshed) setProductCardFeedback("SKU 已保存。");
   } catch (error) {
-    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
-    else setProductCardFeedback(`SKU 保存失败：${error.message}`, "error");
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
+    else if (productMutationContextIsCurrent(mutationContext)) {
+      setProductCardFeedback(`SKU 保存失败：${error.message}`, "error");
+    }
   } finally {
     submit.disabled = false;
   }
@@ -874,6 +920,7 @@ async function saveProductSku(form) {
 
 async function archiveProductSku(form) {
   if (!window.confirm(`归档 SKU“${form.elements.namedItem("skuCode").value}”？`)) return;
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   try {
     await apiRequest(`/api/product-skus/${encodeURIComponent(form.dataset.skuId)}/archive`, {
@@ -881,11 +928,13 @@ async function archiveProductSku(form) {
       body: { expectedUpdatedAt: form.dataset.skuUpdatedAt }
     });
     const refreshDraft = { ...draft, skus: draft.skus.filter((sku) => sku.id !== form.dataset.skuId) };
-    await openProductCard(productLibraryState.detail.id, { draft: refreshDraft });
     await loadProductCards();
+    await refreshProductCardForMutation(mutationContext, refreshDraft);
   } catch (error) {
-    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
-    else setProductCardFeedback(`SKU 归档失败：${error.message}`, "error");
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
+    else if (productMutationContextIsCurrent(mutationContext)) {
+      setProductCardFeedback(`SKU 归档失败：${error.message}`, "error");
+    }
   }
 }
 
@@ -907,6 +956,7 @@ async function uploadProductImages() {
   const input = document.querySelector("#productImageUpload");
   const files = [...input.files];
   const rows = [...document.querySelectorAll(".product-image-upload-draft")];
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   const metadata = rows.map((row) => ({
     role: row.querySelector("[data-upload-role]").value,
@@ -925,11 +975,12 @@ async function uploadProductImages() {
   const button = document.querySelector("#uploadProductImagesButton");
   button.disabled = true;
   try {
-    const result = await apiRequest(`/api/product-cards/${encodeURIComponent(productLibraryState.detail.id)}/images`, {
+    const result = await apiRequest(`/api/product-cards/${encodeURIComponent(mutationContext.originatingCardId)}/images`, {
       method: "POST",
       body: formData
     });
-    await openProductCard(productLibraryState.detail.id, { draft });
+    const refreshed = await refreshProductCardForMutation(mutationContext, draft);
+    if (!refreshed) return;
     const failuresByName = new Map(result.failures.map((failure) => [failure.fileName, failure]));
     const resultRows = [...document.querySelectorAll(".product-image-upload-draft")];
     resultRows.forEach((row, index) => {
@@ -948,12 +999,15 @@ async function uploadProductImages() {
       document.querySelector("#productImageUploadStatus").textContent = `已上传 ${result.images.length} 个图片。`;
     }
   } catch (error) {
-    document.querySelector("#productImageUploadStatus").textContent = `上传失败：${error.message}`;
-    button.disabled = false;
+    if (productMutationContextIsCurrent(mutationContext)) {
+      document.querySelector("#productImageUploadStatus").textContent = `上传失败：${error.message}`;
+      button.disabled = false;
+    }
   }
 }
 
 async function updateProductImageRole(card) {
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   const owner = card.querySelector("[data-image-owner]").value;
   try {
@@ -965,31 +1019,37 @@ async function updateProductImageRole(card) {
         expectedUpdatedAt: card.dataset.imageUpdatedAt
       }
     });
-    await openProductCard(productLibraryState.detail.id, { draft });
-    setProductCardFeedback("图片分类已保存。");
+    const refreshed = await refreshProductCardForMutation(mutationContext, draft);
+    if (refreshed) setProductCardFeedback("图片分类已保存。");
   } catch (error) {
-    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
-    else setProductCardFeedback(`图片分类保存失败：${error.message}`, "error");
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
+    else if (productMutationContextIsCurrent(mutationContext)) {
+      setProductCardFeedback(`图片分类保存失败：${error.message}`, "error");
+    }
   }
 }
 
 async function setDefaultProductImage(card) {
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   try {
     await apiRequest(`/api/product-images/${encodeURIComponent(card.dataset.imageId)}/default`, {
       method: "POST",
       body: { expectedUpdatedAt: card.dataset.imageUpdatedAt }
     });
-    await openProductCard(productLibraryState.detail.id, { draft });
-    setProductCardFeedback("默认图片已更新。");
+    const refreshed = await refreshProductCardForMutation(mutationContext, draft);
+    if (refreshed) setProductCardFeedback("默认图片已更新。");
   } catch (error) {
-    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
-    else setProductCardFeedback(`默认图片更新失败：${error.message}`, "error");
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
+    else if (productMutationContextIsCurrent(mutationContext)) {
+      setProductCardFeedback(`默认图片更新失败：${error.message}`, "error");
+    }
   }
 }
 
 async function archiveProductImage(card) {
   if (!window.confirm("归档这张商品图片？")) return;
+  const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
   try {
     await apiRequest(`/api/product-images/${encodeURIComponent(card.dataset.imageId)}/archive`, {
@@ -997,10 +1057,12 @@ async function archiveProductImage(card) {
       body: { expectedUpdatedAt: card.dataset.imageUpdatedAt }
     });
     const refreshDraft = { ...draft, images: draft.images.filter((image) => image.id !== card.dataset.imageId) };
-    await openProductCard(productLibraryState.detail.id, { draft: refreshDraft });
+    await refreshProductCardForMutation(mutationContext, refreshDraft);
   } catch (error) {
-    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
-    else setProductCardFeedback(`图片归档失败：${error.message}`, "error");
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
+    else if (productMutationContextIsCurrent(mutationContext)) {
+      setProductCardFeedback(`图片归档失败：${error.message}`, "error");
+    }
   }
 }
 
@@ -1012,7 +1074,7 @@ function initProductLibrary() {
     searchTimer = window.setTimeout(() => loadProductCards(), 250);
   });
   document.querySelector("#productCardArchived").addEventListener("change", (event) => {
-    productLibraryState.openToken += 1;
+    beginProductEditorGeneration();
     productLibraryState.includeArchived = event.target.checked;
     productLibraryState.detail = null;
     document.querySelector("#productCardDetail").hidden = true;
@@ -1028,7 +1090,7 @@ function initProductLibrary() {
     loadProductCards({ append: true });
   });
   document.querySelector("#newProductCard").addEventListener("click", () => {
-    productLibraryState.openToken += 1;
+    beginProductEditorGeneration();
     productLibraryState.detail = { id: null, status: "active", skus: [], images: [] };
     renderProductCardDetail(productLibraryState.detail);
     setProductCardFeedback("填写商品事实后保存，再添加 SKU 与图片。");
