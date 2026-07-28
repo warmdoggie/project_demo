@@ -5,6 +5,7 @@ const { ProxyAgent } = require("undici");
 const { selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
 const { assertLocalProxyAvailable } = require("../providers/providerTransport");
 const { runProductRetouchSkill } = require("../skills/product-image-retouching");
+const { resolveProductRetouchAssets } = require("./productRetouchAssetResolver");
 
 const SINGLE_PROMPT_SYSTEM_POLICY = Object.freeze([
   "你是电商单图提示词规划器。",
@@ -45,7 +46,7 @@ function buildFallbackPrompt(input) {
   ].join("\n\n");
 }
 
-async function generateSinglePromptDraft(rawInput = {}) {
+async function generateSinglePromptDraft(rawInput = {}, actorId) {
   const safe = sanitizePromptInput(rawInput, { maxStringLength: 4000, maxTotalLength: 20000 });
   const productFacts = safe.productFacts && typeof safe.productFacts === "object" ? safe.productFacts : {};
   if (!text(productFacts.productName)) throw createHttpError(400, "VALIDATION_ERROR", "产品名是生成提示词的必填事实");
@@ -58,9 +59,13 @@ async function generateSinglePromptDraft(rawInput = {}) {
     if (safe.assistSkill !== "product-image-retouching") {
       throw createHttpError(400, "VALIDATION_ERROR", "Unknown prompt draft assist skill", { assistSkill: safe.assistSkill });
     }
+    const retouch = await resolveProductRetouchAssets({
+      ...(safe.retouch && typeof safe.retouch === "object" ? safe.retouch : {}),
+      userDirection: input.creativeDirection
+    }, actorId);
     const result = runProductRetouchSkill({
       productFacts: input.productFacts,
-      retouch: safe.retouch,
+      retouch,
       outputMode: safe.outputMode
     });
     if (result.outputMode === "prompt_and_generate") {

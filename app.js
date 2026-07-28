@@ -19,6 +19,14 @@ const singleRetouchUi = Object.freeze((() => {
     return { blocked, message: blocked ? BATCH_HELP : "", savedAssetIds: ids };
   }
 
+  function generationGate({ assistSkill, taskType } = {}) {
+    const blocked = assistSkill === "product-image-retouching" && taskType === "white_background_batch";
+    return {
+      blocked,
+      message: blocked ? "批量精修暂不支持直接生图，请仅生成并导出提示词。" : ""
+    };
+  }
+
   function collectRequest({
     assistSkill,
     taskType,
@@ -50,7 +58,7 @@ const singleRetouchUi = Object.freeze((() => {
     return `审核提示：${readable.join("；")}；需人工核对，系统不会自动勾选审核确认。`;
   }
 
-  return { batchGate, collectRequest, reviewMessage };
+  return { batchGate, collectRequest, generationGate, reviewMessage };
 })());
 /* product-retouch-ui:end */
 
@@ -2569,12 +2577,12 @@ function updateSingleRetouchUi(resetOptions = false) {
     taskType: taskType.value,
     savedAssetIds: selectedSavedRetouchAssetIds()
   });
+  const generationGate = singleRetouchUi.generationGate({ assistSkill, taskType: taskType.value });
   generateButton.disabled = singlePromptDraftPending || gate.blocked;
-  hint.textContent = gate.blocked
-    ? gate.message
-    : enabled
-      ? `将使用 ${gate.savedAssetIds.length} 个已保存素材 ID；单图模板允许暂不选择。`
-      : "普通生图不会发送精修参数。";
+  if (gate.blocked) hint.textContent = gate.message;
+  else if (generationGate.blocked) hint.textContent = `${generationGate.message} 已选择 ${gate.savedAssetIds.length} 个已保存素材 ID。`;
+  else if (enabled) hint.textContent = `将使用 ${gate.savedAssetIds.length} 个已保存素材 ID；单图模板允许暂不选择。`;
+  else hint.textContent = "普通生图不会发送精修参数。";
 }
 
 document.querySelector("#singleAssistSkill").addEventListener("change", () => updateSingleRetouchUi(true));
@@ -2658,6 +2666,14 @@ document.querySelector("#singleFidelityReport").addEventListener("click", async 
 });
 
 async function generateSingle() {
+  const retouchGenerationGate = singleRetouchUi.generationGate({
+    assistSkill: document.querySelector("#singleAssistSkill").value,
+    taskType: document.querySelector("#singleRetouchTaskType").value
+  });
+  if (retouchGenerationGate.blocked) {
+    setSingleFeedback(retouchGenerationGate.message);
+    return;
+  }
   const prompt = document.querySelector("#singlePrompt").value.trim();
   const generateButton = document.querySelector("#generateSingle");
   if (!prompt) {

@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fixtures = require("../fixtures/product-retouch-golden-set.json");
 const {
+  NEGATIVE_TEXT_BY_CODE,
   PRODUCT_RETOUCH_POLICY_VERSION,
   normalizeProductRetouchRequest
 } = require("../services/productRetouchPolicy");
@@ -42,6 +43,33 @@ function compileFixture(fixture) {
 
 expect(fixtures.length === 7, "Golden set contains exactly seven structured samples");
 
+const requiredRetouchNegativeCodes = [
+  "product_deformation",
+  "composition_drift",
+  "color_shift",
+  "material_drift",
+  "incorrect_logo",
+  "incorrect_packaging_text",
+  "unregistered_detail",
+  "plastic_ai_texture",
+  "remaining_surface_defect",
+  "harsh_reflection",
+  "dirty_background",
+  "extra_product",
+  "extra_person_or_hand",
+  "watermark_or_border"
+];
+const mappedNegatives = compileFixture(fixtures[0]);
+for (const code of requiredRetouchNegativeCodes) {
+  const expectedText = NEGATIVE_TEXT_BY_CODE[code];
+  expect(typeof expectedText === "string" && /[\u4e00-\u9fff]/.test(expectedText), `${code}: has a shared Chinese mapping`);
+  expect(
+    mappedNegatives.negativeInstructions.some((instruction) => instruction.code === code && instruction.text === expectedText),
+    `${code}: compiles from the shared mapping`
+  );
+  expect(!mappedNegatives.promptText.includes(code), `${code}: never leaks its internal code into the prompt`);
+}
+
 for (const fixture of fixtures) {
   if (fixture.expectedErrorCode) {
     cases += 1;
@@ -56,9 +84,10 @@ for (const fixture of fixtures) {
   const result = compileFixture(fixture);
   expect(result.policyVersion === PRODUCT_RETOUCH_POLICY_VERSION, `${fixture.id}: preserves the policy version`);
   expect(
-    ["promptText", "negativePrompt", "negativeInstructions", "policyVersion", "requiresHumanReview", "reviewReasons"].every((key) => Object.hasOwn(result, key)),
+    ["promptText", "negativePrompt", "negativeInstructions", "policyVersion", "inputFingerprint", "requiresHumanReview", "reviewReasons"].every((key) => Object.hasOwn(result, key)),
     `${fixture.id}: returns the complete compiler contract`
   );
+  expect(/^[a-f0-9]{64}$/.test(result.inputFingerprint), `${fixture.id}: exposes a SHA-256 input fingerprint`);
   expect(Array.isArray(result.negativeInstructions), `${fixture.id}: exposes structured negative instructions`);
   expect(
     result.negativePrompt === result.negativeInstructions.map((instruction) => instruction.text).join("，"),
@@ -94,6 +123,13 @@ for (const fixture of fixtures) {
     constraints: reverseObjectKeys(normalizeProductRetouchRequest(fixture.input.request))
   });
   expect(result.promptText === reordered.promptText, `${fixture.id}: is deterministic across object-key ordering`);
+  expect(result.inputFingerprint === reordered.inputFingerprint, `${fixture.id}: fingerprint is stable across object-key ordering`);
+
+  const changed = compileProductRetouchPrompt({
+    productFacts: { ...fixture.input.productFacts, productName: `${fixture.input.productFacts.productName}-changed` },
+    constraints: normalizeProductRetouchRequest(fixture.input.request)
+  });
+  expect(result.inputFingerprint !== changed.inputFingerprint, `${fixture.id}: fingerprint changes with input content`);
 }
 
 console.log(JSON.stringify({ ok: true, cases }, null, 2));

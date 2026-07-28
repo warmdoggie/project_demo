@@ -104,6 +104,16 @@ expect(singleRetouchUi.batchGate({
   savedAssetIds: ["asset_saved_1", "asset_saved_2"]
 }).blocked === false, "Batch retouch enables prompt generation once every saved input can be bound");
 
+const generationBlocked = singleRetouchUi.generationGate({
+  assistSkill: "product-image-retouching",
+  taskType: "white_background_batch"
+});
+expect(generationBlocked.blocked === true, "Batch retouch cannot enter the single-image generation path");
+expect(
+  generationBlocked.message === "批量精修暂不支持直接生图，请仅生成并导出提示词。",
+  "Batch retouch explains that only prompt generation is currently supported"
+);
+
 const reviewMessage = singleRetouchUi.reviewMessage(["missing_product_identity_asset", "uncertain_packaging_text"]);
 expect(reviewMessage.includes("缺少已保存的产品身份素材"), "Review reasons are translated into readable Chinese");
 expect(reviewMessage.includes("需人工核对"), "Review reason feedback explicitly requires human checking");
@@ -119,6 +129,8 @@ const draftHandler = app.slice(app.indexOf('document.querySelector("#generateSin
 expect(draftHandler.includes("resetSinglePromptReview();"), "AI retouch drafts reset the manual review gate");
 expect(!draftHandler.includes('singlePromptReviewed").checked = true'), "AI retouch drafts never auto-approve the manual review checkbox");
 expect(draftHandler.includes("data.reviewReasons"), "AI retouch drafts display returned review reasons");
+const singleGenerationHandler = app.slice(app.indexOf("async function generateSingle()"), app.indexOf('document.querySelector("#generateSingle").addEventListener'));
+expect(singleGenerationHandler.includes("singleRetouchUi.generationGate"), "Final single-image generation enforces the batch task gate");
 expect(styles.includes(".single-retouch-options"), "Retouch controls have a focused visual treatment");
 expect(styles.includes(".single-retouch-grid"), "Retouch controls include a responsive layout hook");
 

@@ -19,6 +19,18 @@ const COMMON_PRODUCT_IDENTITY_LOCKS = Object.freeze([
   "sku"
 ]);
 const NEGATIVE_TEXT_BY_CODE = Object.freeze({
+  product_deformation: "不得造成产品变形、结构错位或比例失真",
+  composition_drift: "未经允许不得改变产品位置、角度、尺寸占比或留白关系",
+  color_shift: "不得造成产品颜色、色号或色温偏移",
+  material_drift: "不得改变真实材质属性与表面层次",
+  unregistered_detail: "不得新增未经确认的结构、纹理、配件或细节",
+  plastic_ai_texture: "不得出现塑料化、蜡感或明显 AI 涂抹质感",
+  remaining_surface_defect: "不得残留灰尘、指纹、污渍、划痕或膏体残留",
+  harsh_reflection: "不得出现刺眼高光、异常反射或死白区域",
+  dirty_background: "不得保留背景脏点、杂影或边缘噪点",
+  extra_product: "不得添加额外商品主体",
+  extra_person_or_hand: "未经明确要求不得添加人物、手部或肢体",
+  watermark_or_border: "不得添加水印、边框、角标或外部贴纸",
   additional_product: "不得添加额外商品主体",
   unregistered_accessory: "不得添加未登记的配件或赠品",
   altered_packaging: "不得改变包装结构、材质或标签位置",
@@ -29,9 +41,31 @@ const NEGATIVE_TEXT_BY_CODE = Object.freeze({
   altered_packaging_text: "不得改写、翻译、增删或拼错产品包装文字",
   incorrect_sku: "不得改变、混淆或虚构产品 SKU"
 });
+const PRODUCT_RETOUCH_NEGATIVE_CODES = Object.freeze([
+  "product_deformation",
+  "composition_drift",
+  "color_shift",
+  "material_drift",
+  "incorrect_logo",
+  "incorrect_packaging_text",
+  "unregistered_detail",
+  "plastic_ai_texture",
+  "remaining_surface_defect",
+  "harsh_reflection",
+  "dirty_background",
+  "extra_product",
+  "extra_person_or_hand",
+  "watermark_or_border"
+]);
 const COMPOSITION_LOCKS = Object.freeze(["position", "angle", "scale", "negative_space"]);
 const RECOMPOSABLE_LOCKS = Object.freeze(["position", "angle", "scale"]);
 const IDENTITY_ASSET_ROLE = "product_identity";
+const ORDINARY_MATERIAL_MODIFIERS = Object.freeze([
+  "抑制镜面化",
+  "抑制塑料化",
+  "避免过度磨皮",
+  "避免不真实高光"
+]);
 
 function deepFreeze(value) {
   if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
@@ -57,14 +91,14 @@ function template(overrides) {
     language: "zh-CN",
     inputAssets: [],
     generationIntent: "product_retouch",
-    productLocks: [...COMMON_PRODUCT_IDENTITY_LOCKS],
+    productLocks: [...COMMON_PRODUCT_IDENTITY_LOCKS, ...COMPOSITION_LOCKS],
     allowedAdjustments: ["remove_minor_defects", "adjust_lighting", "color_correction"],
     retouchRequirements: ["preserve_product_identity", "preserve_registered_text"],
     cameraLighting: { preserveReference: true, allow: ["exposure", "white_balance", "shadow_cleanup"] },
-    composition: { lockToReference: false, lockedFields: [], assetBindings: [] },
+    composition: { lockToReference: true, lockedFields: [...COMPOSITION_LOCKS], assetBindings: [] },
     background: { mode: "source_or_directed", rgb: null },
     qualityTargets: ["clean_edges", "natural_texture", "high_resolution"],
-    negativeElements: ["additional_product", "altered_logo", "altered_packaging_text", "incorrect_sku"],
+    negativeElements: [...PRODUCT_RETOUCH_NEGATIVE_CODES],
     imageLayout: { mode: "single_image", count: 1 },
     requiresHumanReview: false,
     reviewReasons: [],
@@ -91,7 +125,7 @@ const PRODUCT_RETOUCH_TEMPLATES = deepFreeze({
     taskType: "white_background_batch",
     allowedAdjustments: ["set_pure_white_background", "remove_minor_defects", "adjust_lighting", "color_correction"],
     retouchRequirements: ["preserve_product_identity", "preserve_registered_text", "isolate_product_on_white"],
-    composition: { lockToReference: true, lockedFields: [], assetBindings: [] },
+    composition: { lockToReference: true, lockedFields: [...COMPOSITION_LOCKS], assetBindings: [] },
     background: { mode: "pure_white", rgb: "255,255,255" },
     imageLayout: { mode: "batch", count: null }
   }),
@@ -110,7 +144,8 @@ function normalizeInputAssets(inputAssets) {
   return inputAssets.map((asset, index) => ({
     assetId: String(asset?.assetId || "").trim(),
     role: String(asset?.role || "").trim(),
-    order: Number.isInteger(asset?.order) ? asset.order : index
+    order: Number.isInteger(asset?.order) ? asset.order : index,
+    verifiedForStructureRepair: asset?.verifiedForStructureRepair === true
   }));
 }
 
@@ -163,23 +198,25 @@ function normalizeProductRetouchRequest(input = {}) {
   }
 
   constraints.inputAssets = inputAssets;
+  constraints.userDirection = String(source.userDirection || "").trim();
   const reviewReasons = [...constraints.reviewReasons];
   if (!inputAssets.some((asset) => asset.role === IDENTITY_ASSET_ROLE && asset.assetId)) {
     reviewReasons.push("missing_product_identity_asset");
   }
 
   const allowRecompose = source.allowRecompose === true;
-  if (taskType === "white_background_single") {
-    if (allowRecompose) {
-      constraints.productLocks = constraints.productLocks.filter((lock) => !RECOMPOSABLE_LOCKS.includes(lock));
-      constraints.composition.lockToReference = false;
-      constraints.composition.lockedFields = ["negative_space"];
-    }
+  if (allowRecompose) {
+    constraints.productLocks = constraints.productLocks.filter((lock) => !RECOMPOSABLE_LOCKS.includes(lock));
+    constraints.composition.lockToReference = false;
+    constraints.composition.lockedFields = ["negative_space"];
   }
   if (taskType === "white_background_batch") {
     constraints.composition.assetBindings = normalizeBatchBindings(inputAssets, source.assetBindings, allowRecompose);
     constraints.imageLayout.count = inputAssets.length;
-    if (allowRecompose) constraints.composition.lockToReference = false;
+  }
+
+  if (source.ordinaryMaterial === true) {
+    constraints.retouchRequirements.push(...ORDINARY_MATERIAL_MODIFIERS);
   }
 
   if (source.repairMissingStructure === true) {
@@ -187,6 +224,13 @@ function normalizeProductRetouchRequest(input = {}) {
       ? source.verifiedRepairAssetIds.map((assetId) => String(assetId).trim()).filter(Boolean)
       : [];
     if (verifiedRepairAssetIds.length) {
+      const verifiedInputs = new Map(inputAssets.map((asset) => [asset.assetId, asset]));
+      if (verifiedRepairAssetIds.some((assetId) => (
+        verifiedInputs.get(assetId)?.role !== IDENTITY_ASSET_ROLE
+        || verifiedInputs.get(assetId)?.verifiedForStructureRepair !== true
+      ))) {
+        throw validationError("Verified repair assets must be trusted product identity assets in inputAssets");
+      }
       constraints.allowedAdjustments.push("repair_structure");
     } else {
       reviewReasons.push("unverified_structure_repair");
@@ -201,7 +245,9 @@ function normalizeProductRetouchRequest(input = {}) {
 module.exports = {
   COMMON_PRODUCT_IDENTITY_LOCKS,
   NEGATIVE_TEXT_BY_CODE,
+  ORDINARY_MATERIAL_MODIFIERS,
   PRODUCT_RETOUCH_POLICY_VERSION,
+  PRODUCT_RETOUCH_NEGATIVE_CODES,
   PRODUCT_RETOUCH_TASK_TYPES,
   getProductRetouchTemplate,
   normalizeProductRetouchRequest

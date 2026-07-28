@@ -67,6 +67,29 @@ for (const taskType of PRODUCT_RETOUCH_TASK_TYPES) {
   expect(Object.isFrozen(template.background), `${taskType} nested template values are frozen`);
 }
 
+const requiredRetouchNegativeCodes = [
+  "product_deformation",
+  "composition_drift",
+  "color_shift",
+  "material_drift",
+  "incorrect_logo",
+  "incorrect_packaging_text",
+  "unregistered_detail",
+  "plastic_ai_texture",
+  "remaining_surface_defect",
+  "harsh_reflection",
+  "dirty_background",
+  "extra_product",
+  "extra_person_or_hand",
+  "watermark_or_border"
+];
+expect(
+  PRODUCT_RETOUCH_TASK_TYPES.every((taskType) => requiredRetouchNegativeCodes.every((code) => (
+    getProductRetouchTemplate(taskType).negativeElements.includes(code)
+  ))),
+  "Every retouch task includes the complete designed negative rule set"
+);
+
 const white = normalizeProductRetouchRequest({
   taskType: "white_background_single",
   inputAssets: [{ assetId: "asset_1", role: "product_identity", order: 0 }]
@@ -151,9 +174,42 @@ expect(
 
 const commercial = normalizeProductRetouchRequest({ taskType: "commercial_retouch_general" });
 expect(
-  commercial.productLocks.join(",") === "shape,structure,proportions,color,material,logo,packaging_text,sku",
-  "Common product locks are exact"
+  commercial.productLocks.join(",") === "shape,structure,proportions,color,material,logo,packaging_text,sku,position,angle,scale,negative_space",
+  "Commercial retouch defaults to identity and composition locks"
 );
+
+function requestForTask(taskType, allowRecompose = false) {
+  const inputAssets = [{ assetId: `asset_${taskType}`, role: "product_identity", order: 0 }];
+  return {
+    taskType,
+    allowRecompose,
+    inputAssets,
+    ...(taskType === "white_background_batch" ? {
+      assetBindings: [{ assetId: inputAssets[0].assetId, composition: { position: "center" } }]
+    } : {})
+  };
+}
+
+for (const taskType of PRODUCT_RETOUCH_TASK_TYPES) {
+  const locked = normalizeProductRetouchRequest(requestForTask(taskType));
+  expect(locked.composition.lockToReference === true, `${taskType} locks composition by default`);
+  expect(
+    ["position", "angle", "scale", "negative_space"].every((field) => locked.composition.lockedFields.includes(field)),
+    `${taskType} exposes every default composition lock`
+  );
+
+  const unlocked = normalizeProductRetouchRequest(requestForTask(taskType, true));
+  expect(unlocked.composition.lockToReference === false, `${taskType} honors allowRecompose`);
+  expect(
+    unlocked.composition.lockedFields.join(",") === "negative_space",
+    `${taskType} allowRecompose keeps only the negative-space composition lock`
+  );
+  expect(
+    ["position", "angle", "scale"].every((field) => !unlocked.productLocks.includes(field))
+      && unlocked.productLocks.includes("negative_space"),
+    `${taskType} allowRecompose unlocks position, angle, and scale only`
+  );
+}
 
 const unverifiedRepair = normalizeProductRetouchRequest({
   taskType: "commercial_retouch_general",
@@ -170,9 +226,29 @@ expect(
 
 const verifiedRepair = normalizeProductRetouchRequest({
   taskType: "commercial_retouch_general",
+  inputAssets: [{
+    assetId: "asset_repair_1",
+    role: "product_identity",
+    order: 0,
+    verifiedForStructureRepair: true
+  }],
   repairMissingStructure: true,
   verifiedRepairAssetIds: ["asset_repair_1"]
 });
 expect(verifiedRepair.allowedAdjustments.includes("repair_structure"), "Verified structure repair is allowed");
+expectValidationError(
+  () => normalizeProductRetouchRequest({
+    taskType: "commercial_retouch_general",
+    inputAssets: [{
+      assetId: "asset_identity_1",
+      role: "product_identity",
+      order: 0,
+      verifiedForStructureRepair: true
+    }],
+    repairMissingStructure: true,
+    verifiedRepairAssetIds: ["asset_repair_1"]
+  }),
+  "Verified structure repair assets must belong to the resolved input set"
+);
 
 console.log(JSON.stringify({ ok: true, cases }, null, 2));
