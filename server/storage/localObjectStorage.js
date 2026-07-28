@@ -1,9 +1,10 @@
 const crypto = require("crypto");
 const fs = require("fs/promises");
 const path = require("path");
+const { storageDir } = require("../config/storagePaths");
 
 function createLocalObjectStorage(options = {}) {
-  const rootDir = path.resolve(options.rootDir || path.join(__dirname, "objects"));
+  const rootDir = path.resolve(options.rootDir || path.join(storageDir, "objects"));
   const publicBasePath = String(options.publicBasePath || "/local-objects").replace(/\/$/, "");
   const prefix = String(options.prefix || "frame/");
 

@@ -2,6 +2,7 @@ const assert = require("assert/strict");
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const { spawnSync } = require("child_process");
 const { createObjectStorage } = require("../storage/objectStorage");
 const { createLocalObjectStorage } = require("../storage/localObjectStorage");
 const { createOssObjectStorage } = require("../storage/ossObjectStorage");
@@ -44,6 +45,36 @@ async function verifyLocalStorage() {
     assert.equal(await storage.exists({ key }), false);
   } finally {
     await fs.rm(rootDir, { recursive: true, force: true });
+  }
+}
+
+async function verifyDefaultLocalStorageIsolation() {
+  const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-object-storage-default-"));
+  const projectRoot = path.join(__dirname, "..", "..");
+  const key = "frame/tasks/storage_dir_probe/sources/asset.png";
+  const legacyProbeDir = path.join(projectRoot, "server", "storage", "objects", "frame", "tasks", "storage_dir_probe");
+  const legacyMetadataDir = path.join(projectRoot, "server", "storage", "objects", ".metadata", "frame", "tasks", "storage_dir_probe");
+
+  try {
+    const result = spawnSync(process.execPath, ["-e", [
+      "const { createLocalObjectStorage } = require('./server/storage/localObjectStorage');",
+      `createLocalObjectStorage().putObject({ key: '${key}', body: Buffer.from('probe') })`,
+      ".catch((error) => { console.error(error); process.exit(1); });"
+    ].join("\n")], {
+      cwd: projectRoot,
+      env: { ...process.env, STORAGE_DIR: storageDir },
+      encoding: "utf8"
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      await fs.readFile(path.join(storageDir, "objects", ...key.split("/")), "utf8"),
+      "probe",
+      "default local object storage must remain inside STORAGE_DIR"
+    );
+  } finally {
+    await fs.rm(storageDir, { recursive: true, force: true });
+    await fs.rm(legacyProbeDir, { recursive: true, force: true });
+    await fs.rm(legacyMetadataDir, { recursive: true, force: true });
   }
 }
 
@@ -209,6 +240,7 @@ async function verifyDriverSelection() {
 
 async function main() {
   await verifyLocalStorage();
+  await verifyDefaultLocalStorageIsolation();
   await verifyLocalLinkContainment();
   await verifyLocalMetadataLinkContainment();
   await verifyOssStorage();
