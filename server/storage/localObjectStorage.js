@@ -93,8 +93,8 @@ function createLocalObjectStorage(options = {}) {
   }
 
   function createSignedReadUrl({ key }) {
-    resolveKey(key);
-    return Promise.resolve(`${publicBasePath}/${key}`);
+    const objectPath = resolveKey(key);
+    return rejectLinkedPath(objectPath).then(() => `${publicBasePath}/${key}`);
   }
 
   function exists({ key }) {

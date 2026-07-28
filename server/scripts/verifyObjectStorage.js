@@ -56,12 +56,40 @@ async function verifyLocalLinkContainment() {
     await fs.symlink(outsideDir, frameLink, "junction");
     const storage = createLocalObjectStorage({ rootDir });
     await assert.rejects(
+      storage.createSignedReadUrl({ key: "frame/item.png", expiresSeconds: 300 }),
+      /symbolic link or junction/
+    );
+    await assert.rejects(
       storage.putObject({ key: "frame/tasks/task_1/sources/asset_1.png", body: Buffer.from("escape") }),
       /symbolic link or junction/
     );
     assert.deepEqual(await fs.readdir(outsideDir), []);
   } finally {
     await fs.unlink(frameLink).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    await fs.rm(rootDir, { recursive: true, force: true });
+    await fs.rm(outsideDir, { recursive: true, force: true });
+  }
+}
+
+async function verifyLocalMetadataLinkContainment() {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-object-storage-meta-root-"));
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-object-storage-meta-outside-"));
+  const metadataRoot = path.join(rootDir, ".metadata");
+  const metadataLink = path.join(metadataRoot, "frame");
+
+  try {
+    await fs.mkdir(metadataRoot);
+    await fs.symlink(outsideDir, metadataLink, "junction");
+    const storage = createLocalObjectStorage({ rootDir });
+    await assert.rejects(
+      storage.putObject({ key: "frame/tasks/task_1/sources/asset_1.png", body: Buffer.from("escape") }),
+      /symbolic link or junction/
+    );
+    assert.deepEqual(await fs.readdir(outsideDir), []);
+  } finally {
+    await fs.unlink(metadataLink).catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });
     await fs.rm(rootDir, { recursive: true, force: true });
@@ -182,6 +210,7 @@ async function verifyDriverSelection() {
 async function main() {
   await verifyLocalStorage();
   await verifyLocalLinkContainment();
+  await verifyLocalMetadataLinkContainment();
   await verifyOssStorage();
   await verifyDriverSelection();
   console.log("Object storage verification PASS");
