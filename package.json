@@ -52,6 +52,7 @@
     "verify:object-keys": "node server/scripts/verifyObjectKeys.js",
     "verify:object-storage": "node server/scripts/verifyObjectStorage.js",
     "verify:stored-image-upload": "node server/scripts/verifyStoredImageUpload.js",
+    "verify:private-object-http": "node server/scripts/verifyPrivateObjectHttp.js",
     "verify:http": "node server/scripts/verifyHttpApi.js",
     "smoke:provider-live": "node server/scripts/smokeProviderLive.js",
     "smoke:precision-provider-live": "node server/scripts/smokePrecisionProviderLive.js",

@@ -5,6 +5,9 @@ const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { uploadsDir } = require("../config/storagePaths");
+const { createObjectStorage } = require("../storage/objectStorage");
+
+const defaultObjectStorage = createObjectStorage();
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -82,8 +85,9 @@ function localUploadPath(url) {
   return path.join(uploadsDir, path.basename(url));
 }
 
-async function deleteReferenceAsset(id, actorId) {
+async function deleteReferenceAsset(id, actorId, options = {}) {
   const normalizedId = normalizeString(id);
+  const objectStorage = options.objectStorage || defaultObjectStorage;
   let deleted;
   let isStillReferenced = false;
 
@@ -92,8 +96,14 @@ async function deleteReferenceAsset(id, actorId) {
     if (!deleted) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
 
     const remainingReferences = (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
-    isStillReferenced = [...remainingReferences, ...(db.assets || [])]
-      .some((asset) => asset.url === deleted.url);
+    const remainingAssets = [...remainingReferences, ...(db.assets || [])];
+    const deletedObjectKey = normalizeString(deleted.objectKey);
+    isStillReferenced = deletedObjectKey
+      ? remainingAssets.some((asset) => (
+        normalizeString(asset.bucket) === normalizeString(deleted.bucket)
+          && normalizeString(asset.objectKey) === deletedObjectKey
+      ))
+      : remainingAssets.some((asset) => asset.url === deleted.url);
 
     return appendAuditLog({
       ...db,
@@ -108,8 +118,13 @@ async function deleteReferenceAsset(id, actorId) {
     });
   });
 
+  const objectKey = normalizeString(deleted.objectKey);
+  if (objectKey && !isStillReferenced) {
+    await objectStorage.deleteObject({ key: objectKey });
+  }
+
   const filePath = localUploadPath(deleted.url);
-  if (filePath && !isStillReferenced) {
+  if (!objectKey && filePath && !isStillReferenced) {
     await fs.unlink(filePath).catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });

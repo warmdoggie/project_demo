@@ -2,15 +2,18 @@ const { validateImageFile } = require("../middleware/validateImageUpload");
 const { createObjectStorage } = require("../storage/objectStorage");
 const { referenceSourceKey, taskSourceKey } = require("../storage/objectKeys");
 const { storedAssetUrl, storedReferenceUrl } = require("../storage/storedObjectUrls");
+const { readDatabase } = require("../repositories/storageRepository");
 const assetService = require("./assetService");
 const referenceAssetService = require("./referenceAssetService");
 const { createId } = require("../utils/ids");
+const { createHttpError } = require("../utils/errors");
 
 function createStoredImageService(options = {}) {
   const objectStorage = options.objectStorage || createObjectStorage();
   const allocateId = options.createId || createId;
   const writeAsset = options.createAsset || assetService.createAsset;
   const writeReference = options.createReferenceAsset || referenceAssetService.createReferenceAsset;
+  const readRecords = options.readDatabase || readDatabase;
   const storageType = options.storageType || String(process.env.OBJECT_STORAGE_DRIVER || "local").toLowerCase();
   const bucket = options.bucket || process.env.OSS_BUCKET || (storageType === "local" ? "local" : "");
   const logger = options.logger || console;
@@ -94,13 +97,46 @@ function createStoredImageService(options = {}) {
     });
   }
 
-  return { persistTaskUpload, persistReferenceUpload };
+  async function resolveStoredRecord({ kind, id }) {
+    const collection = kind === "assets"
+      ? "assets"
+      : kind === "reference-assets" ? "referenceAssets" : null;
+    const db = await readRecords();
+    const record = collection
+      ? (db[collection] || []).find((item) => item.id === String(id || ""))
+      : null;
+
+    if (!record) throw createHttpError(404, "NOT_FOUND", "Stored object was not found");
+
+    const objectKey = String(record.objectKey || "").trim();
+    if (!objectKey) {
+      throw createHttpError(409, "OBJECT_NOT_MIGRATED", "Stored object has not been migrated");
+    }
+
+    return {
+      bucket: String(record.bucket || "").trim(),
+      objectKey
+    };
+  }
+
+  function createSignedReadUrl({ objectKey, expiresSeconds }) {
+    return objectStorage.createSignedReadUrl({ key: objectKey, expiresSeconds });
+  }
+
+  return {
+    createSignedReadUrl,
+    persistTaskUpload,
+    persistReferenceUpload,
+    resolveStoredRecord
+  };
 }
 
 const defaultService = createStoredImageService();
 
 module.exports = {
+  createSignedReadUrl: defaultService.createSignedReadUrl,
   createStoredImageService,
   persistTaskUpload: defaultService.persistTaskUpload,
-  persistReferenceUpload: defaultService.persistReferenceUpload
+  persistReferenceUpload: defaultService.persistReferenceUpload,
+  resolveStoredRecord: defaultService.resolveStoredRecord
 };
