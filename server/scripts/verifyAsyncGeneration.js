@@ -30,6 +30,7 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
+  const { readDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
 
   expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
@@ -54,6 +55,21 @@ async function main() {
     rejectedTooManyCandidates = error.code === "VALIDATION_ERROR";
   }
   expect(rejectedTooManyCandidates, "Suite generation should reject requests above six candidates");
+
+  const jobsBeforeInvalidCounts = (await readDatabase()).generationJobs.length;
+  const invalidServiceCounts = [];
+  for (const requestedCount of [0, 1.5, "invalid"]) {
+    const error = await generationService.createGenerationJob(task.id, {
+      requestedCount,
+      imageType: "main",
+      prompt: { userPrompt: "Reject an explicit invalid count" },
+      modelConfig: { provider: "mock" }
+    }).then(() => null, (failure) => failure);
+    if (error?.status !== 400 || error?.code !== "VALIDATION_ERROR") invalidServiceCounts.push(requestedCount);
+  }
+  const jobsAfterInvalidCounts = (await readDatabase()).generationJobs.length;
+  expect(invalidServiceCounts.length === 0 && jobsAfterInvalidCounts === jobsBeforeInvalidCounts,
+    `Service should reject invalid requestedCount values before persistence: ${invalidServiceCounts.join(", ")}`);
 
   const started = Date.now();
   const created = await generationService.createGenerationJob(task.id, {
@@ -430,7 +446,7 @@ async function main() {
   expect(resumedVerification.job.slots[0].status === "manual_review_required", "Unclear fidelity evidence must not count as a successful slot");
   expect(resumedVerification.job.progress === 100, "Recovered verification should finish the generation job");
 
-  console.log(JSON.stringify({ ok: true, cases: 44 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 47 }, null, 2));
 }
 
 main().catch((error) => {

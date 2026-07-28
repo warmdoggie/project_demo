@@ -1,10 +1,19 @@
 const { ProxyAgent, setGlobalDispatcher } = require("undici");
+const { createHttpError } = require("../utils/errors");
 
 let proxyConfigured = false;
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function validatedRequestedCount(value, maxOutputCount) {
+  const requestedCount = Number(value === undefined ? 1 : value);
+  if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > maxOutputCount) {
+    throw createHttpError(400, "VALIDATION_ERROR", `requestedCount must be an integer from 1 to ${maxOutputCount}`);
+  }
+  return requestedCount;
 }
 
 function resolveGeminiImageModel(input = {}, env = process.env) {
@@ -139,6 +148,8 @@ async function callGemini(model, prompt) {
 }
 
 async function generate(input) {
+  const maxOutputCount = Math.min(6, numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6));
+  const requestedCount = validatedRequestedCount(input.requestedCount, maxOutputCount);
   const model = resolveGeminiImageModel(input);
   const response = await callGemini(model, buildPrompt(input));
   const imageParts = imagePartsFromResponse(response);
@@ -147,8 +158,6 @@ async function generate(input) {
     throw new Error("Gemini returned no generated images");
   }
 
-  const maxOutputCount = Math.min(6, numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6));
-  const requestedCount = Math.min(maxOutputCount, Math.max(1, Number(input.requestedCount) || 1));
   const outputs = imageParts.slice(0, requestedCount).map((part, index) => {
     const mimeType = part.mimeType || part.mime_type || "image/png";
     const image = imageOutputFromBase64(part.data, mimeType, index);

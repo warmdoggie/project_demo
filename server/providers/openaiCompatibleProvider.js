@@ -3,8 +3,9 @@ const path = require("path");
 const dns = require("dns").promises;
 const net = require("net");
 const OpenAI = require("openai");
-const { ProxyAgent, setGlobalDispatcher } = require("undici");
+const { Agent, ProxyAgent, setGlobalDispatcher } = require("undici");
 const { uploadsDir } = require("../config/storagePaths");
+const { createHttpError } = require("../utils/errors");
 const {
   assertLocalProxyAvailable,
   classifyTransportError,
@@ -24,7 +25,7 @@ for (const [address, prefix] of [
 }
 for (const [address, prefix] of [
   ["::", 128], ["::1", 128], ["64:ff9b:1::", 48],
-  ["100::", 64], ["2001:db8::", 32], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]
+  ["100::", 64], ["2001:db8::", 32], ["fc00::", 7], ["fec0::", 10], ["fe80::", 10], ["ff00::", 8]
 ]) {
   blockedDownloadAddresses.addSubnet(address, prefix, "ipv6");
 }
@@ -32,6 +33,14 @@ for (const [address, prefix] of [
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function validatedRequestedCount(value, maxOutputCount) {
+  const requestedCount = Number(value === undefined ? 1 : value);
+  if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > maxOutputCount) {
+    throw createHttpError(400, "VALIDATION_ERROR", `requestedCount must be an integer from 1 to ${maxOutputCount}`);
+  }
+  return requestedCount;
 }
 
 function failureCategoryFromStatus(statusCode) {
@@ -745,11 +754,45 @@ async function validatePublicDownloadTarget(value, lookup = dns.lookup) {
   const resolved = literalFamily
     ? [{ address: hostname, family: literalFamily }]
     : await lookup(hostname, { all: true, verbatim: true });
-  const addresses = Array.isArray(resolved) ? resolved : [resolved];
-  if (!addresses.length || addresses.some((item) => !isPublicAddress(String(item?.address || "")))) {
+  const addresses = (Array.isArray(resolved) ? resolved : [resolved]).map((item) => ({
+    address: String(item?.address || ""),
+    family: net.isIP(String(item?.address || ""))
+  }));
+  if (!addresses.length || addresses.some((item) => !isPublicAddress(item.address))) {
     throw new Error("generated image download target must resolve only to public IP addresses");
   }
-  return target;
+  return { target, hostname, addresses };
+}
+
+function pinnedLookupFor(hostname, addresses) {
+  return (requestedHostname, options, callback) => {
+    if (String(requestedHostname).toLowerCase() !== hostname.toLowerCase()) {
+      const error = new Error("Pinned generated image dispatcher rejected an unexpected hostname");
+      error.code = "ENOTFOUND";
+      callback(error);
+      return;
+    }
+    const requestedFamily = Number(options?.family) || 0;
+    const candidates = requestedFamily
+      ? addresses.filter((item) => item.family === requestedFamily)
+      : addresses;
+    if (!candidates.length) {
+      const error = new Error("Pinned generated image dispatcher has no validated address for the requested family");
+      error.code = "ENETUNREACH";
+      callback(error);
+      return;
+    }
+    if (options?.all) callback(null, candidates.map((item) => ({ ...item })));
+    else callback(null, candidates[0].address, candidates[0].family);
+  };
+}
+
+function createPinnedDispatcher({ lookup }) {
+  return new Agent({ connect: { lookup } });
+}
+
+async function closeDispatcher(dispatcher) {
+  if (dispatcher?.close) await dispatcher.close();
 }
 
 async function fetchGeneratedImage(target, options) {
@@ -760,30 +803,52 @@ async function fetchGeneratedImage(target, options) {
   let current = target;
   for (let hop = 0; ; hop += 1) {
     const validated = await validatePublicDownloadTarget(current, options.lookup || dns.lookup);
-    const response = await options.fetchImpl(validated.href, {
-      redirect: "manual",
-      signal: options.signal,
-      headers: options.headers
+    const pinnedLookup = pinnedLookupFor(validated.hostname, validated.addresses);
+    const dispatcher = (options.dispatcherFactory || createPinnedDispatcher)({
+      hostname: validated.hostname,
+      addresses: validated.addresses,
+      lookup: pinnedLookup
     });
-    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
-    if (hop >= maxRedirects) throw new Error("generated image download exceeded the redirect limit");
-    const location = response.headers.get("location");
-    if (!location) throw new Error("generated image download redirect is missing Location");
-    current = new URL(location, validated);
+    let response;
+    try {
+      response = await options.fetchImpl(validated.target.href, {
+        dispatcher,
+        redirect: "manual",
+        signal: options.signal,
+        headers: options.headers
+      });
+    } catch (error) {
+      await closeDispatcher(dispatcher);
+      throw error;
+    }
+    if (![301, 302, 303, 307, 308].includes(response.status)) return { response, dispatcher };
+    try {
+      if (hop >= maxRedirects) throw new Error("generated image download exceeded the redirect limit");
+      const location = response.headers.get("location");
+      if (!location) throw new Error("generated image download redirect is missing Location");
+      current = new URL(location, validated.target);
+    } finally {
+      await response.body?.cancel?.().catch(() => undefined);
+      await closeDispatcher(dispatcher);
+    }
   }
 }
 
 async function downloadGeneratedImage(url, options = {}) {
-  configureProxy(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL);
+  if (String(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL || "").trim()) {
+    throw new Error("generated image download cannot guarantee DNS pinning while a proxy is configured");
+  }
   const fetchImpl = options.fetchImpl || fetch;
   const maxBytes = Math.max(1, Number(options.maxBytes ?? process.env.GENERATED_IMAGE_MAX_BYTES) || 30 * 1024 * 1024);
   const timeoutMs = Math.max(1, Number(options.timeoutMs ?? process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS) || 120_000);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response;
+  let dispatcher;
   try {
-    response = await fetchGeneratedImage(url, {
+    const fetched = await fetchGeneratedImage(url, {
       fetchImpl,
+      dispatcherFactory: options.dispatcherFactory,
       lookup: options.lookup,
       maxRedirects: options.maxRedirects,
       signal: controller.signal,
@@ -792,6 +857,8 @@ async function downloadGeneratedImage(url, options = {}) {
         "User-Agent": "FrameAIImageDownloader/1.0"
       }
     });
+    response = fetched.response;
+    dispatcher = fetched.dispatcher;
     if (!response.ok) throw new Error(`failed to download generated image: ${response.status}`);
 
     const mimeType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
@@ -810,6 +877,7 @@ async function downloadGeneratedImage(url, options = {}) {
     throw error;
   } finally {
     clearTimeout(timeout);
+    await closeDispatcher(dispatcher);
   }
 }
 
@@ -922,7 +990,7 @@ async function generateWithConfig(input, config = {}) {
   const maxOutputCount = Number.isInteger(configuredOutputLimit) && configuredOutputLimit > 0
     ? Math.min(configuredOutputLimit, 6)
     : 6;
-  const requestedCount = Math.min(maxOutputCount, Math.max(1, Number(input.requestedCount) || 1));
+  const requestedCount = validatedRequestedCount(input.requestedCount, maxOutputCount);
   const batchSize = Math.min(requestedCount, Math.max(1, Number(config.maxImagesPerRequest) || requestedCount));
   const requests = [];
 
@@ -1040,5 +1108,6 @@ async function generateWithConfig(input, config = {}) {
 
 module.exports = {
   downloadGeneratedImage,
-  generateWithConfig
+  generateWithConfig,
+  validatedRequestedCount
 };

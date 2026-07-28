@@ -73,7 +73,9 @@ function normalizeAssetManifest(value) {
 function normalizeInput(task, input = {}) {
   const imageType = normalizeString(input.imageType) || task.imageTypes?.[0] || "main";
   if (!IMAGE_TYPES.has(imageType)) throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
-  const requestedCount = Number(input.requestedCount || (task.workflowType === "suite" ? 6 : 1));
+  const requestedCount = Number(input.requestedCount === undefined
+    ? (task.workflowType === "suite" ? 6 : 1)
+    : input.requestedCount);
   if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > 6) {
     throw createHttpError(400, "VALIDATION_ERROR", "requestedCount must be an integer from 1 to 6");
   }

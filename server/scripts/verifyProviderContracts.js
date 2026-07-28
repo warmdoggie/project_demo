@@ -115,6 +115,72 @@ async function main() {
       ssrfFailures.push("IPv6 local address was not rejected before fetch");
     }
 
+    let ipv6SiteLocalFetchCalls = 0;
+    const ipv6SiteLocalError = await captureError(downloadGeneratedImage("https://[fec0::1]/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => { ipv6SiteLocalFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!ipv6SiteLocalError?.message.includes("public") || ipv6SiteLocalFetchCalls !== 0) {
+      ssrfFailures.push("IPv6 site-local address was not rejected before fetch");
+    }
+
+    let pinnedDispatcherInput;
+    let pinnedDispatcherSeen;
+    let pinnedLookupAnswers;
+    let pinnedCloseCalls = 0;
+    const pinnedDispatcher = { close: async () => { pinnedCloseCalls += 1; } };
+    const pinnedResult = await downloadGeneratedImage("https://pinned.example.test/result.png", {
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      dispatcherFactory(input) {
+        pinnedDispatcherInput = input;
+        input.lookup("pinned.example.test", { all: true }, (error, answers) => {
+          if (error) throw error;
+          pinnedLookupAnswers = answers;
+        });
+        return pinnedDispatcher;
+      },
+      fetchImpl: async (url, options) => {
+        pinnedDispatcherSeen = options.dispatcher;
+        return imageDownloadResponse();
+      }
+    }).then((value) => value, (error) => error);
+    if (pinnedResult instanceof Error
+      || pinnedDispatcherInput?.hostname !== "pinned.example.test"
+      || JSON.stringify(pinnedLookupAnswers) !== JSON.stringify([{ address: "93.184.216.34", family: 4 }])
+      || pinnedDispatcherSeen !== pinnedDispatcher
+      || pinnedCloseCalls !== 1) {
+      ssrfFailures.push("Validated DNS addresses were not pinned to the fetch dispatcher and closed after consumption");
+    }
+
+    let failedBodyCloseCalls = 0;
+    const failedBodyError = await captureError(downloadGeneratedImage("https://body-failure.example.test/result.png", {
+      lookup: publicLookup,
+      dispatcherFactory: () => ({ close: async () => { failedBodyCloseCalls += 1; } }),
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : null },
+        arrayBuffer: async () => { throw new Error("forced response body failure"); }
+      })
+    }));
+    if (!failedBodyError?.message.includes("body failure") || failedBodyCloseCalls !== 1) {
+      ssrfFailures.push("Pinned dispatcher was not closed after response body failure");
+    }
+
+    const proxyBeforePinning = process.env.APIMART_PROXY_URL;
+    let proxyFetchCalls = 0;
+    process.env.APIMART_PROXY_URL = "http://127.0.0.1:7897";
+    const proxyPinningError = await captureError(downloadGeneratedImage("https://proxy.example.test/result.png", {
+      lookup: publicLookup,
+      dispatcherFactory: () => pinnedDispatcher,
+      fetchImpl: async () => { proxyFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (proxyBeforePinning === undefined) delete process.env.APIMART_PROXY_URL;
+    else process.env.APIMART_PROXY_URL = proxyBeforePinning;
+    if (!proxyPinningError?.message.includes("proxy") || proxyFetchCalls !== 0) {
+      ssrfFailures.push("Configured proxy did not fail closed before an unpinned fetch");
+    }
+
     const redirectFetchUrls = [];
     const redirectError = await captureError(downloadGeneratedImage("https://public.example.test/result.png", {
       lookup: async (hostname) => [{
@@ -155,7 +221,7 @@ async function main() {
         return imageDownloadResponse();
       };
       const limitedOutputs = await generateWithConfig({
-        prompt: { userPrompt: "limit upstream extras" }, modelConfig: {}, requestedCount: 20
+        prompt: { userPrompt: "limit upstream extras" }, modelConfig: {}, requestedCount: 2
       }, {
         apiKey: "contract-key",
         baseURL: "https://api.example.test/v1",
@@ -218,6 +284,57 @@ async function main() {
       else process.env.GENERATED_IMAGE_MAX_BYTES = maxBytesBeforeOutputLimit;
     }
     expect(outputLimitFailures.length === 0, outputLimitFailures.join("; "));
+
+    const invalidCountFetchBefore = global.fetch;
+    const invalidCountEnvKeys = [
+      "GEMINI_API_KEY", "GEMINI_BASE_URL", "APIMART_API_KEY", "APIMART_BASE_URL",
+      "APIMART_IMAGE_MODEL", "APIMART_DOWNLOAD_IMAGES", "APIMART_PROXY_URL", "OPENAI_PROXY_URL"
+    ];
+    const invalidCountEnv = Object.fromEntries(invalidCountEnvKeys.map((key) => [key, process.env[key]]));
+    const invalidProviderCounts = [];
+    let invalidCountUpstreamCalls = 0;
+    try {
+      process.env.GEMINI_API_KEY = "contract-key";
+      process.env.GEMINI_BASE_URL = "https://gemini.example.test/v1beta";
+      process.env.APIMART_API_KEY = "contract-key";
+      process.env.APIMART_BASE_URL = "https://api.example.test/v1";
+      process.env.APIMART_IMAGE_MODEL = "contract-image-model";
+      process.env.APIMART_DOWNLOAD_IMAGES = "true";
+      delete process.env.APIMART_PROXY_URL;
+      delete process.env.OPENAI_PROXY_URL;
+      global.fetch = async (url) => {
+        invalidCountUpstreamCalls += 1;
+        return String(url).includes(":generateContent")
+          ? jsonResponse({ candidates: [{ content: { parts: [{ inlineData: {
+              mimeType: "image/png", data: Buffer.from("png").toString("base64")
+            } }] } }] })
+          : jsonResponse({ data: [{ b64_json: Buffer.from("png").toString("base64"), mime_type: "image/png" }] });
+      };
+      for (const requestedCount of [0, 1.5, "invalid"]) {
+        const checks = [
+          ["gemini", () => geminiProvider.generate({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount })],
+          ["openai-compatible", () => generateWithConfig({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount }, {
+            apiKey: "contract-key", baseURL: "https://api.example.test/v1", imageModel: "contract-image-model",
+            imageGenerationPath: "/images/generations", providerLabel: "invalid-count-contract", useFetch: true
+          })],
+          ["apimart", () => apimartProvider.generate({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount })]
+        ];
+        for (const [name, invoke] of checks) {
+          const error = await captureError(invoke());
+          if (error?.status !== 400 || error?.code !== "VALIDATION_ERROR") {
+            invalidProviderCounts.push(`${name}:${requestedCount}`);
+          }
+        }
+      }
+    } finally {
+      global.fetch = invalidCountFetchBefore;
+      for (const key of invalidCountEnvKeys) {
+        if (invalidCountEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = invalidCountEnv[key];
+      }
+    }
+    expect(invalidProviderCounts.length === 0 && invalidCountUpstreamCalls === 0,
+      `Providers should reject invalid requestedCount before upstream calls: ${invalidProviderCounts.join(", ")}; calls=${invalidCountUpstreamCalls}`);
 
     process.env.AI_PROVIDER = "mock";
     const mockResult = await generationProvider.generate({
@@ -294,7 +411,7 @@ async function main() {
     const limitedGeminiResult = await geminiProvider.generate({
       prompt: { userPrompt: "limit extra Gemini images" },
       modelConfig: { model: "contract-image-model" },
-      requestedCount: 20
+      requestedCount: 2
     });
     if (geminiMaxOutputsBeforeLimit === undefined) delete process.env.GENERATED_IMAGE_MAX_OUTPUTS;
     else process.env.GENERATED_IMAGE_MAX_OUTPUTS = geminiMaxOutputsBeforeLimit;
@@ -592,7 +709,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 52, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 60, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {
