@@ -181,6 +181,42 @@ async function main() {
       ssrfFailures.push("Configured proxy did not fail closed before an unpinned fetch");
     }
 
+    for (const mappedPublicAddress of ["::ffff:93.184.216.34", "::ffff:5db8:d822"]) {
+      let mappedPublicFetchCalls = 0;
+      let mappedPublicPinnedAnswers;
+      const mappedPublicResult = await downloadGeneratedImage("https://mapped-public.example.test/result.png", {
+        lookup: async () => [{ address: mappedPublicAddress, family: 6 }],
+        dispatcherFactory(input) {
+          input.lookup("mapped-public.example.test", { all: true }, (error, answers) => {
+            if (error) throw error;
+            mappedPublicPinnedAnswers = answers;
+          });
+          return { close: async () => {} };
+        },
+        fetchImpl: async () => { mappedPublicFetchCalls += 1; return imageDownloadResponse(); }
+      }).then((value) => value, (error) => error);
+      if (mappedPublicResult instanceof Error
+        || mappedPublicFetchCalls !== 1
+        || JSON.stringify(mappedPublicPinnedAnswers) !== JSON.stringify([{ address: mappedPublicAddress, family: 6 }])) {
+        ssrfFailures.push(`Mapped public IPv4 address was not allowed and pinned: ${mappedPublicAddress}`);
+      }
+    }
+
+    for (const mappedPrivateAddress of [
+      "::ffff:10.0.0.7", "::ffff:127.0.0.1", "::ffff:169.254.1.1",
+      "::ffff:100.100.100.200", "::ffff:a00:7"
+    ]) {
+      let mappedPrivateFetchCalls = 0;
+      const mappedPrivateError = await captureError(downloadGeneratedImage("https://mapped-private.example.test/result.png", {
+        lookup: async () => [{ address: mappedPrivateAddress, family: 6 }],
+        dispatcherFactory: () => ({ close: async () => {} }),
+        fetchImpl: async () => { mappedPrivateFetchCalls += 1; return imageDownloadResponse(); }
+      }));
+      if (!mappedPrivateError?.message.includes("public") || mappedPrivateFetchCalls !== 0) {
+        ssrfFailures.push(`Mapped private IPv4 address was not rejected before fetch: ${mappedPrivateAddress}`);
+      }
+    }
+
     const redirectFetchUrls = [];
     const redirectError = await captureError(downloadGeneratedImage("https://public.example.test/result.png", {
       lookup: async (hostname) => [{
@@ -310,7 +346,7 @@ async function main() {
             } }] } }] })
           : jsonResponse({ data: [{ b64_json: Buffer.from("png").toString("base64"), mime_type: "image/png" }] });
       };
-      for (const requestedCount of [0, 1.5, "invalid"]) {
+      for (const requestedCount of [0, 1.5, "invalid", true, [2], {}, "2"]) {
         const checks = [
           ["gemini", () => geminiProvider.generate({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount })],
           ["openai-compatible", () => generateWithConfig({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount }, {
@@ -709,7 +745,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 60, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 67, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

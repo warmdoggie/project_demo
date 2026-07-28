@@ -36,8 +36,11 @@ function numberFromEnv(name, fallback) {
 }
 
 function validatedRequestedCount(value, maxOutputCount) {
-  const requestedCount = Number(value === undefined ? 1 : value);
-  if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > maxOutputCount) {
+  const requestedCount = value === undefined ? 1 : value;
+  if (typeof requestedCount !== "number"
+    || !Number.isInteger(requestedCount)
+    || requestedCount < 1
+    || requestedCount > maxOutputCount) {
     throw createHttpError(400, "VALIDATION_ERROR", `requestedCount must be an integer from 1 to ${maxOutputCount}`);
   }
   return requestedCount;
@@ -732,10 +735,24 @@ async function responseBodyWithinLimit(response, maxBytes) {
   return Buffer.concat(chunks, total);
 }
 
+function mappedIpv4Address(address) {
+  const normalized = String(address || "").toLowerCase();
+  const dotted = normalized.match(/^(?:::ffff:|(?:0:){5}ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (dotted && net.isIP(dotted[1]) === 4) return dotted[1];
+  const hexadecimal = normalized.match(/^(?:::ffff:|(?:0:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (!hexadecimal) return null;
+  const high = Number.parseInt(hexadecimal[1], 16);
+  const low = Number.parseInt(hexadecimal[2], 16);
+  return `${high >>> 8}.${high & 255}.${low >>> 8}.${low & 255}`;
+}
+
 function isPublicAddress(address) {
   const family = net.isIP(address);
   if (!family) return false;
-  if (family === 6 && address.toLowerCase().startsWith("::ffff:")) return false;
+  if (family === 6) {
+    const mapped = mappedIpv4Address(address);
+    if (mapped) return isPublicAddress(mapped);
+  }
   return !blockedDownloadAddresses.check(address, family === 4 ? "ipv4" : "ipv6");
 }
 

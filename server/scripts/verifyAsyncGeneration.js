@@ -58,7 +58,7 @@ async function main() {
 
   const jobsBeforeInvalidCounts = (await readDatabase()).generationJobs.length;
   const invalidServiceCounts = [];
-  for (const requestedCount of [0, 1.5, "invalid"]) {
+  for (const requestedCount of [0, 1.5, "invalid", true, [2], {}, "2"]) {
     const error = await generationService.createGenerationJob(task.id, {
       requestedCount,
       imageType: "main",
@@ -446,7 +446,7 @@ async function main() {
   expect(resumedVerification.job.slots[0].status === "manual_review_required", "Unclear fidelity evidence must not count as a successful slot");
   expect(resumedVerification.job.progress === 100, "Recovered verification should finish the generation job");
 
-  console.log(JSON.stringify({ ok: true, cases: 47 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 51 }, null, 2));
 }
 
 main().catch((error) => {

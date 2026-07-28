@@ -9,8 +9,11 @@ function numberFromEnv(name, fallback) {
 }
 
 function validatedRequestedCount(value, maxOutputCount) {
-  const requestedCount = Number(value === undefined ? 1 : value);
-  if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > maxOutputCount) {
+  const requestedCount = value === undefined ? 1 : value;
+  if (typeof requestedCount !== "number"
+    || !Number.isInteger(requestedCount)
+    || requestedCount < 1
+    || requestedCount > maxOutputCount) {
     throw createHttpError(400, "VALIDATION_ERROR", `requestedCount must be an integer from 1 to ${maxOutputCount}`);
   }
   return requestedCount;
