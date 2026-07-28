@@ -49,6 +49,32 @@ async function main() {
   assert.equal(detailView.images.find((image) => image.id === primary.id).isDefault, false);
   assert.equal(detailView.skus[0].defaultImageId, secondPrimary.id);
 
+  const rose = await productCardService.createProductSku(card.id, { skuCode: "04", label: "Rose" }, "designer_1");
+  const rosePrimary = (await productImageService.createProductImages(card.id, {
+    images: [{ productSkuId: rose.id, role: "primary", fileName: "04.png", url: "/uploads/04.png" }]
+  }, "designer_1"))[0];
+  await productImageService.setDefaultProductImage(rosePrimary.id, {
+    expectedUpdatedAt: rosePrimary.updatedAt
+  }, "designer_1");
+  await assert.rejects(
+    () => productImageService.updateProductImage(secondPrimary.id, {
+      status: "archived",
+      expectedUpdatedAt: defaulted.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "VALIDATION_ERROR"
+  );
+  await assert.rejects(
+    () => productImageService.updateProductImage(secondPrimary.id, {
+      productSkuId: rose.id,
+      expectedUpdatedAt: defaulted.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "VALIDATION_ERROR"
+  );
+  detailView = await productCardService.getProductCardDetail(card.id);
+  assert.equal(detailView.images.find((image) => image.id === secondPrimary.id).status, "active");
+  assert.equal(detailView.skus.find((sku) => sku.id === coral.id).defaultImageId, secondPrimary.id);
+  assert.equal(detailView.skus.find((sku) => sku.id === rose.id).defaultImageId, rosePrimary.id);
+
   const otherCard = await productCardService.createProductCard({ productName: "Brow Gel", brand: "OTHER" }, "designer_1");
   const otherSku = await productCardService.createProductSku(otherCard.id, { skuCode: "B01", label: "Brown" }, "designer_1");
   const otherImage = (await productImageService.createProductImages(otherCard.id, {
@@ -116,6 +142,10 @@ async function main() {
   }, "designer_1");
   assert.equal(archivedThird.status, "archived");
   assert.equal((await productCardService.listProductCards()).items.some((item) => item.id === thirdCard.id), false);
+  assert.deepEqual(
+    (await productCardService.listProductCards({ status: "archived", query: "M01" })).items.map((item) => item.id),
+    [thirdCard.id]
+  );
   const archivedDb = await readDatabase();
   assert.equal(archivedDb.productSkus.find((item) => item.id === thirdSku.id).status, "archived");
   assert.equal(archivedDb.productImages.find((item) => item.id === thirdImage.id).status, "archived");
@@ -134,7 +164,7 @@ async function main() {
   ];
   assert.ok(expectedActions.every((action) => db.auditLogs.some((item) => item.action === action)));
 
-  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 28 }, null, 2));
+  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 31 }, null, 2));
 }
 
 main().catch((error) => {

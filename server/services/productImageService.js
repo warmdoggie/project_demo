@@ -86,6 +86,11 @@ async function updateProductImage(id, input, actorId) {
         : current.productSkuId,
       isDefault: current.isDefault
     });
+    if (current.isDefault && (normalized.status !== current.status
+      || normalized.role !== current.role
+      || normalized.productSkuId !== current.productSkuId)) {
+      throw createHttpError(400, "VALIDATION_ERROR", "Set another default image before changing this image");
+    }
     validateCardAndSku(db, current.productCardId, normalized.productSkuId);
     const now = new Date().toISOString();
     updated = { ...current, ...normalized, updatedAt: now };

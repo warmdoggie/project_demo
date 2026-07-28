@@ -58,7 +58,7 @@ async function listProductCards(filters = {}) {
   const status = text(filters.status) || "active";
   const limit = Math.min(Math.max(Number(filters.limit) || 30, 1), 200);
   const matchingSkuCardIds = new Set((db.productSkus || [])
-    .filter((sku) => sku.status === "active")
+    .filter((sku) => sku.status === status)
     .filter((sku) => `${text(sku.skuCode)} ${text(sku.label)}`.toLowerCase().includes(query))
     .map((sku) => sku.productCardId));
   const items = (db.productCards || [])
