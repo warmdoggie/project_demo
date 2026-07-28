@@ -129,15 +129,22 @@ function resolveProductSelection(card, skus, images, selectedSkuIds, selectedIma
     facts: effectiveSkuFacts(card, sku)
   }));
   const imageById = new Map((Array.isArray(images) ? images : []).map((image) => [image.id, image]));
-  const productImageIds = (Array.isArray(selectedImageIds) ? selectedImageIds : []).map((id) => {
+  const selectedImages = (Array.isArray(selectedImageIds) ? selectedImageIds : []).map((id) => {
     const image = imageById.get(id);
     if (!image || image.status !== "active" || image.productCardId !== card.id
       || (image.productSkuId && !selectedSkuIdSet.has(image.productSkuId))) {
       throw validation("Selected image must be active and belong to the product card or selected SKU");
     }
-    return image.id;
+    return image;
   });
-  return { productFacts, skuFacts, productImageIds };
+  return {
+    productFacts,
+    skuFacts,
+    productImageIds: selectedImages.map((image) => image.id),
+    card: { id: card.id, updatedAt: card.updatedAt },
+    skus: selectedSkus.map((sku) => ({ id: sku.id, updatedAt: sku.updatedAt })),
+    images: selectedImages.map((image) => ({ id: image.id, updatedAt: image.updatedAt }))
+  };
 }
 
 module.exports = {

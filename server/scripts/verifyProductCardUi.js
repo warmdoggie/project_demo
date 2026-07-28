@@ -6,6 +6,7 @@ const projectRoot = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
+const promptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 
 for (const required of [
   'data-view="productLibrary"', 'id="productLibraryView"', 'id="productCardSearch"',
@@ -62,4 +63,33 @@ assert.ok(app.includes('formData.append("metadata"'), "Image uploads should send
 assert.ok(app.includes('formData.append("files"'), "Image uploads should send each selected file");
 assert.ok(app.includes("result.failures"), "Partial upload failures should remain visible per file");
 
-console.log(JSON.stringify({ ok: true, cases: 50 }, null, 2));
+for (const required of [
+  'data-product-card-workflow="promptOptimization"',
+  'data-product-card-workflow="single"',
+  'id="productCardChooserModal"',
+  'id="productCardChooserSearch"',
+  'id="productCardChooserSkus"',
+  'id="productCardChooserImages"',
+  'id="productCardConflictList"',
+  'id="productCardChooserConfirm"'
+]) assert.ok(html.includes(required), `Missing chooser contract ${required}`);
+const promptOptimizationView = html.slice(html.indexOf('id="promptOptimizationView"'), html.indexOf('id="legacySuiteWorkspace"'));
+const singleView = html.slice(html.indexOf('id="singleView"'), html.indexOf('id="precisionView"'));
+assert.ok(promptOptimizationView.includes('data-product-card-workflow="promptOptimization"'), "The suite chooser entry belongs to the TEMU facts workflow");
+assert.ok(singleView.includes('data-product-card-workflow="single"'), "The single chooser entry belongs to the single-image facts workflow");
+for (const required of [
+  "openProductCardChooser", "applyProductCardFill", "productCardAssetsForWorkflow",
+  "productCardSource"
+]) assert.ok(app.includes(required), `Missing chooser integration ${required}`);
+assert.ok(html.includes('<script src="productCardSelection.js"></script>'), "The shared chooser loads its controller before app.js");
+assert.ok(css.includes(".product-card-chooser-modal"), "The shared chooser has a visible modal layer");
+assert.ok(app.includes("const PRODUCT_FACT_FIELD_MAPS ="), "Workflow fields use explicit adapters");
+assert.ok(app.includes('detail: "product_angle"'), "Detail images use the backend-supported product-card task asset type");
+assert.ok(app.includes("let productCardChooserOpenToken = 0;"), "Chooser focus is guarded against close/open races");
+assert.ok(app.includes("token !== productCardChooserOpenToken"), "A closed chooser cannot steal focus after search completes");
+assert.ok(app.includes("8 - productCardAssets.length"), "Selected product-card images are not silently truncated by the manual-asset limit");
+assert.ok(app.includes('/assets/from-product-card'), "Task asset creation copies selected product-card images");
+assert.ok(promptWorkspace.includes("prepareProductCardSubmission"), "TEMU task creation performs a fresh product-card resolve");
+assert.ok(promptWorkspace.includes("createBackendTask"), "TEMU task creation persists the shared source snapshot");
+
+console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));

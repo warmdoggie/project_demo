@@ -230,6 +230,10 @@
             <section data-temu-stage-panel="facts">
               <section class="temu-input-panel">
             <div class="temu-section-heading"><span>01</span><div><h3>产品事实与参考素材</h3><p>标准产品图是保真验证的唯一视觉基准。</p></div></div>
+            <div class="product-card-fill-tools">
+              <button type="button" class="secondary-button" data-product-card-workflow="promptOptimization">从商品卡填充</button>
+              <span class="product-card-source-badge" id="promptOptimizationProductCardSource" hidden></span>
+            </div>
             <div class="temu-field-grid">
               <label class="temu-field temu-field-wide"><span>产品名 *</span><input id="temuProductName" placeholder="例如：丝绒哑光唇蜜 03 Rose"></label>
               <label class="temu-field"><span>品牌</span><input id="temuBrand" placeholder="包装上的品牌名"></label>
@@ -487,6 +491,10 @@
             </div>
 
             <div class="inspector-scroll">
+              <div class="product-card-fill-tools compact">
+                <button type="button" class="secondary-button small" data-product-card-workflow="single">从商品卡填充</button>
+                <span class="product-card-source-badge" id="singleProductCardSource" hidden></span>
+              </div>
               <label class="suite-field">
                 <span>产品名 *</span>
                 <input id="singleProduct" value="雾感丝绒唇釉 · LIP-024">
@@ -1023,6 +1031,38 @@
     </main>
   </div>
 
+  <div class="product-card-chooser-modal" id="productCardChooserModal" hidden>
+    <div class="product-card-chooser-dialog" role="dialog" aria-modal="true" aria-labelledby="productCardChooserTitle" tabindex="-1">
+      <header class="product-card-chooser-head">
+        <div><p>PRODUCT CARD</p><h2 id="productCardChooserTitle">从商品卡填充</h2></div>
+        <button type="button" class="product-card-chooser-close" id="productCardChooserClose" aria-label="关闭商品卡选择器">×</button>
+      </header>
+      <div class="product-card-chooser-status" id="productCardChooserStatus" role="status" aria-live="polite"></div>
+      <section class="product-card-chooser-step" data-product-card-step="search">
+        <label class="product-card-chooser-search"><span>搜索商品</span><input id="productCardChooserSearch" type="search" placeholder="商品名、品牌或 SKU"></label>
+        <div class="product-card-chooser-cards" id="productCardChooserCards"></div>
+      </section>
+      <section class="product-card-chooser-step" data-product-card-step="skus" hidden>
+        <h3>选择 SKU</h3>
+        <p>选择 SKU 时会自动勾选该 SKU 的默认主图。</p>
+        <div id="productCardChooserSkus" class="product-card-chooser-options"></div>
+        <div class="product-card-chooser-actions"><button type="button" class="secondary-button" data-product-card-back="search">返回搜索</button><button type="button" class="primary-button" id="productCardChooserToImages">继续选择图片</button></div>
+      </section>
+      <section class="product-card-chooser-step" data-product-card-step="images" hidden>
+        <h3>选择商品图</h3>
+        <p>主图、角度图和详情图会复制为任务素材；每张图都标明角色和所属 SKU。</p>
+        <div id="productCardChooserImages" class="product-card-chooser-images"></div>
+        <div class="product-card-chooser-actions"><button type="button" class="secondary-button" data-product-card-back="skus">返回 SKU</button><button type="button" class="primary-button" id="productCardChooserToReview">审核填充内容</button></div>
+      </section>
+      <section class="product-card-chooser-step" data-product-card-step="review" hidden>
+        <h3>审核填充与冲突</h3>
+        <p>空字段会直接填入；已有内容与商品卡不同时，请逐项选择保留当前值或使用商品卡值。</p>
+        <div id="productCardConflictList" class="product-card-conflict-list"></div>
+        <div class="product-card-chooser-actions"><button type="button" class="secondary-button" data-product-card-back="images">返回图片</button><button type="button" class="primary-button" id="productCardChooserConfirm">确认填充</button></div>
+      </section>
+    </div>
+  </div>
+
   <div class="auth-modal" id="authModal" hidden>
     <div class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="authTitle">
       <button type="button" class="auth-close" id="authClose" aria-label="关闭登录面板">×</button>
@@ -1090,6 +1130,7 @@
   <script src="assetLibrarySelection.js"></script>
   <script src="generationLifecycle.js"></script>
   <script src="productImageStandardization.js"></script>
+  <script src="productCardSelection.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionWorkspace.js"></script>

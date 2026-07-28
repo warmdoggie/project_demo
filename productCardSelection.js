@@ -120,7 +120,6 @@
       const conflicts = {};
       const incomingFields = resolved?.productFacts || {};
       Object.keys(incomingFields).forEach((field) => {
-        if (field === "skus") return;
         const current = currentFields[field];
         const incoming = incomingFields[field];
         if (isBlank(current) && !isBlank(incoming)) direct[field] = incoming;

@@ -143,6 +143,16 @@ async function main() {
   assert.equal(arrayController.getState().fillPlan.direct.claims, undefined);
   assert.deepEqual(arrayController.getState().fillPlan.conflicts.claims.current, ["Manual claim"]);
 
+  const skuLineController = createController({
+    getCard: async () => detail(),
+    resolveSelection: async () => resolved({
+      productFacts: { skus: ["03 | 03 Rose"] }
+    })
+  });
+  await skuLineController.open("card_1");
+  const skuLinePlan = skuLineController.buildFillPlan({ skus: [] });
+  assert.deepEqual(skuLinePlan.direct.skus, ["03 | 03 Rose"], "serialized SKU identity lines fill a blank workflow field");
+
   currentResolved = resolved({
     card: { id: "card_1", updatedAt: "2026-07-28T01:00:00.000Z" }
   });
@@ -156,7 +166,7 @@ async function main() {
   assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "archived SKU-owned image selections are removed");
   assert.match(controller.getState().message, /archived/i, "archived selections produce a user-facing message");
 
-  console.log(JSON.stringify({ ok: true, cases: 31 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
 }
 
 main().catch((error) => {

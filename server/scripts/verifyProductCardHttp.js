@@ -2,6 +2,7 @@ const assert = require("assert/strict");
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const { createController } = require("../../productCardSelection");
 
 async function request(baseUrl, route, options = {}) {
   const response = await fetch(`${baseUrl}${route}`, options);
@@ -133,7 +134,7 @@ async function main() {
       color: "Rose"
     }, designerCookie));
     assert.equal(createdSku.response.status, 201, "designer creates a product SKU");
-    const sku = createdSku.payload.data.productSku;
+    let sku = createdSku.payload.data.productSku;
 
     const secondSkuResult = await request(baseUrl, `/api/product-cards/${card.id}/skus`, jsonOptions("POST", {
       skuCode: "04",
@@ -253,7 +254,7 @@ async function main() {
     assert.equal(partialUpload.payload.data.images.length, 1);
     assert.equal(partialUpload.payload.data.failures.length, 1);
     assert.equal(partialUpload.payload.data.failures[0].fileName, "bad-role.png", "failure identifies its filename");
-    const angle = partialUpload.payload.data.images[0];
+    let angle = partialUpload.payload.data.images[0];
     assert.equal(
       (await fs.readdir(uploadsDir)).length,
       filesBeforePartialUpload.length + 1,
@@ -304,6 +305,10 @@ async function main() {
     assert.equal(defaultedResult.response.status, 200, "designer sets the default product image");
     primary = defaultedResult.payload.data.productImage;
     assert.equal(primary.isDefault, true);
+    const chooserDetailResult = await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    });
+    angle = chooserDetailResult.payload.data.productCard.images.find((image) => image.id === angle.id);
 
     const initiallyResolved = await request(baseUrl, `/api/product-cards/${card.id}/resolve-selection`, jsonOptions("POST", {
       productSkuIds: [sku.id],
@@ -311,6 +316,12 @@ async function main() {
     }, designerCookie));
     assert.equal(initiallyResolved.response.status, 200, "active modal selection resolves");
     assert.deepEqual(initiallyResolved.payload.data.productImageIds, [primary.id, detail.id, angle.id]);
+    assert.deepEqual(initiallyResolved.payload.data.card, { id: card.id, updatedAt: currentCard.updatedAt });
+    assert.deepEqual(initiallyResolved.payload.data.skus, [{ id: sku.id, updatedAt: sku.updatedAt }]);
+    assert.deepEqual(initiallyResolved.payload.data.images, [primary, detail, angle].map((image) => ({
+      id: image.id,
+      updatedAt: image.updatedAt
+    })));
     const reviewerResolved = await request(
       baseUrl,
       `/api/product-cards/${card.id}/resolve-selection`,
@@ -320,6 +331,66 @@ async function main() {
       }, reviewerCookie)
     );
     assert.equal(reviewerResolved.response.status, 200, "reviewer resolves a read-only product selection");
+
+    async function buildHttpController() {
+      const controller = createController({
+        getCard: async (productCardId) => {
+          const result = await request(baseUrl, `/api/product-cards/${productCardId}`, {
+            headers: { Cookie: designerCookie }
+          });
+          assert.equal(result.response.status, 200);
+          return result.payload.data.productCard;
+        },
+        resolveSelection: async (productCardId, selection) => {
+          const result = await request(
+            baseUrl,
+            `/api/product-cards/${productCardId}/resolve-selection`,
+            jsonOptions("POST", selection, designerCookie)
+          );
+          assert.equal(result.response.status, 200);
+          return result.payload.data;
+        }
+      });
+      await controller.open(card.id);
+      controller.toggleSku(sku.id);
+      controller.toggleImage(angle.id);
+      await controller.refresh();
+      controller.buildFillPlan({});
+      return controller;
+    }
+
+    const cardVersionController = await buildHttpController();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const cardVersionChange = await request(baseUrl, `/api/product-cards/${card.id}`, jsonOptions("PATCH", {
+      claims: ["Card fingerprint change"],
+      expectedUpdatedAt: currentCard.updatedAt
+    }, designerCookie));
+    assert.equal(cardVersionChange.response.status, 200);
+    currentCard = cardVersionChange.payload.data.productCard;
+    assert.equal(await cardVersionController.confirm({}), null, "card-only updatedAt changes return the controller to review");
+    assert.equal(cardVersionController.getState().phase, "reviewing");
+
+    const skuVersionController = await buildHttpController();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const skuVersionChange = await request(baseUrl, `/api/product-skus/${sku.id}`, jsonOptions("PATCH", {
+      color: "Dusty Rose",
+      expectedUpdatedAt: sku.updatedAt
+    }, designerCookie));
+    assert.equal(skuVersionChange.response.status, 200);
+    sku = skuVersionChange.payload.data.productSku;
+    assert.equal(await skuVersionController.confirm({}), null, "SKU-only updatedAt changes return the controller to review");
+    assert.equal(skuVersionController.getState().phase, "reviewing");
+
+    const imageVersionController = await buildHttpController();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const imageVersionChange = await request(baseUrl, `/api/product-images/${angle.id}`, jsonOptions("PATCH", {
+      fileName: "usable-angle-reviewed.png",
+      expectedUpdatedAt: angle.updatedAt
+    }, designerCookie));
+    assert.equal(imageVersionChange.response.status, 200);
+    angle = imageVersionChange.payload.data.productImage;
+    assert.equal(await imageVersionController.confirm({}), null, "image-only updatedAt changes return the controller to review");
+    assert.equal(imageVersionController.getState().phase, "reviewing");
 
     const archivedImageResult = await request(baseUrl, `/api/product-images/${detail.id}/archive`, jsonOptions("POST", {
       expectedUpdatedAt: detail.updatedAt
@@ -392,6 +463,37 @@ async function main() {
       }
     ]);
 
+    const createdSuiteTask = await request(baseUrl, "/api/tasks", jsonOptions("POST", {
+      title: "Product card snapshot suite task",
+      productName: "Velvet Lip Gloss",
+      workflowType: "suite",
+      brief: {
+        productCardSource: task.brief.productCardSource,
+        productFacts: approvedFacts
+      }
+    }, designerCookie));
+    assert.equal(createdSuiteTask.response.status, 201, "the same card creates a suite task snapshot");
+    const suiteTask = createdSuiteTask.payload.data.task;
+    assert.deepEqual(suiteTask.brief.productCardSource, task.brief.productCardSource);
+    assert.deepEqual(suiteTask.brief.productFacts, approvedFacts);
+    const copiedSuiteAssetsResult = await request(
+      baseUrl,
+      `/api/tasks/${suiteTask.id}/assets/from-product-card`,
+      jsonOptions("POST", task.brief.productCardSource, designerCookie)
+    );
+    assert.equal(copiedSuiteAssetsResult.response.status, 201, "suite product images become task assets");
+    const copiedSuiteAssets = copiedSuiteAssetsResult.payload.data.assets;
+    assert.deepEqual(
+      copiedSuiteAssets.map((asset) => asset.metadata.productImageId),
+      [primary.id, angle.id],
+      "suite task assets retain productImageId metadata"
+    );
+    assert.deepEqual(
+      copiedSuiteAssets.map((asset) => asset.url),
+      copiedAssets.map((asset) => asset.url),
+      "suite and single tasks snapshot the same selected image URLs"
+    );
+
     const invalidBatch = await request(
       baseUrl,
       `/api/tasks/${task.id}/assets/from-product-card`,
@@ -455,11 +557,23 @@ async function main() {
     assert.deepEqual(taskAfterCardChanges.payload.data.task.brief.productFacts, approvedFacts);
     assert.deepEqual(taskAfterCardChanges.payload.data.task.brief.productCardSource, task.brief.productCardSource);
     assert.deepEqual(taskAfterCardChanges.payload.data.assets, copiedAssets);
+    const suiteTaskAfterCardChanges = await request(baseUrl, `/api/tasks/${suiteTask.id}`, {
+      headers: { Cookie: reviewerCookie }
+    });
+    assert.equal(suiteTaskAfterCardChanges.response.status, 200, "reviewer reads the suite task snapshot");
+    assert.deepEqual(suiteTaskAfterCardChanges.payload.data.task.brief.productFacts, approvedFacts);
+    assert.deepEqual(suiteTaskAfterCardChanges.payload.data.task.brief.productCardSource, suiteTask.brief.productCardSource);
+    assert.deepEqual(suiteTaskAfterCardChanges.payload.data.assets, copiedSuiteAssets);
+    assert.deepEqual(
+      suiteTaskAfterCardChanges.payload.data.assets.map((asset) => asset.url),
+      copiedAssets.map((asset) => asset.url),
+      "archiving the card does not change either task's copied asset URLs"
+    );
     await fs.access(path.join(uploadsDir, path.basename(primary.url)));
 
     console.log(JSON.stringify({
       ok: true,
-      cases: 56,
+      cases: 74,
       storageDir: process.env.STORAGE_DIR
     }, null, 2));
   } finally {

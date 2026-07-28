@@ -136,11 +136,12 @@
     const productName = value("temuProductName");
     const standardFiles = [...document.querySelector("#temuStandardFiles").files];
     const standardLibraryAssets = window.FrameAssetLibrary?.get("temuStandardFiles") || [];
+    const productCardAssets = window.FrameProductCardChooser?.productCardAssetsForWorkflow("promptOptimization") || [];
     const styleLibraryAssets = window.FrameAssetLibrary?.get("temuStyleReferenceFiles") || [];
     const suiteSlots = collectSuiteSlots();
     const slots = suiteSlots.map((slot) => slot.slotType);
     if (!productName) throw new Error("请填写产品名。");
-    if (!standardFiles.length && !standardLibraryAssets.length) throw new Error("请至少上传或从素材库选择一张清晰的产品标准图。");
+    if (!standardFiles.length && !standardLibraryAssets.length && !productCardAssets.length) throw new Error("请至少上传、从素材库选择或从商品卡选取一张清晰的产品标准图。");
     if (!slots.length) throw new Error("请至少选择一个套图用途。");
     if (slots.includes("model") && !value("temuModelProfile")) throw new Error("选择模特图后，请填写模特要求。");
     if (slots.some((slot) => ["dimensions", "specification_table"].includes(slot)) && !value("temuDimensions")) {
@@ -162,6 +163,7 @@
       productName,
       standardFiles,
       standardLibraryAssets,
+      productCardAssets,
       styleFiles: [...document.querySelector("#temuStyleReferenceFiles").files],
       styleLibraryAssets,
       suiteSlots,
@@ -412,26 +414,43 @@
     try {
       button.disabled = true;
       setFormStatus("正在上传素材并分析商品与风格…", "working");
-      const input = collectPromptOptimizationInput();
-      const taskData = await apiRequest("/api/tasks", {
-        method: "POST",
-        body: {
-          title: `${input.productName} · TEMU Prompt 优化`,
+      let input = collectPromptOptimizationInput();
+      const productCardSubmission = await window.FrameProductCardChooser.prepareProductCardSubmission("promptOptimization", () => {
+        input = collectPromptOptimizationInput();
+        return {
           productName: input.productName,
-          platform: "TEMU",
-          workflowType: "suite",
-          imageTypes: input.suiteSlots.map((slot) => slot.slotType),
-          brief: { visualStyle: input.visualStyle, sellingPoints: input.claims.join("；") }
-        }
+          brand: input.brand,
+          dimensions: input.dimensions,
+          packageText: input.packageText,
+          skus: input.skus,
+          claims: input.claims,
+          ingredients: input.ingredients,
+          accessories: input.accessories,
+          craft: input.craft,
+          usageAdvice: input.usageAdvice,
+          afterSales: input.afterSales
+        };
       });
-      state.task = taskData.task;
+      state.task = await window.FrameProductCardChooser.createBackendTask("suite", {
+        title: `${input.productName} · TEMU Prompt 优化`,
+        productName: input.productName,
+        imageTypes: input.suiteSlots.map((slot) => slot.slotType),
+        visualStyle: input.visualStyle,
+        sellingPoints: input.claims.join("；"),
+        productFacts: productCardSubmission.productFacts,
+        productCardSource: productCardSubmission.productCardSource
+      });
+      const productCardAssets = await window.FrameProductCardChooser.createBackendAssets(
+        state.task.id,
+        input.productCardAssets
+      );
       const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
         uploadAssets(state.task.id, input.standardFiles, "product_standard"),
         reuseAssets(state.task.id, input.standardLibraryAssets, "product_standard"),
         uploadAssets(state.task.id, input.styleFiles, "reference_layout"),
         reuseAssets(state.task.id, input.styleLibraryAssets, "reference_layout")
       ]);
-      state.standardAssets = [...uploadedStandards, ...reusedStandards];
+      state.standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
       state.styleAssets = [...uploadedStyles, ...reusedStyles];
       const created = await apiRequest("/api/prompt-optimizations", {
         method: "POST",
