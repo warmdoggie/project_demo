@@ -52,6 +52,7 @@ async function main() {
   require("../config/validateRuntimeConfig").assertRuntimeConfig = () => ({ warnings: [] });
   const { app, ready } = require("../index");
   const { uploadsDir } = require("../config/storagePaths");
+  const { readDatabase } = require("../repositories/storageRepository");
   await ready;
   const server = await new Promise((resolve) => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
@@ -385,12 +386,20 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, 2));
     const imageVersionChange = await request(baseUrl, `/api/product-images/${angle.id}`, jsonOptions("PATCH", {
       fileName: "usable-angle-reviewed.png",
+      role: "detail",
+      thumbnailUrl: "/uploads/usable-angle-reviewed-thumb.png",
       expectedUpdatedAt: angle.updatedAt
     }, designerCookie));
     assert.equal(imageVersionChange.response.status, 200);
     angle = imageVersionChange.payload.data.productImage;
     assert.equal(await imageVersionController.confirm({}), null, "image-only updatedAt changes return the controller to review");
     assert.equal(imageVersionController.getState().phase, "reviewing");
+    const imageReview = imageVersionController.getState().card.images.find((image) => image.id === angle.id);
+    assert.equal(imageReview.role, "detail", "image re-review displays the fresh role");
+    assert.equal(imageReview.thumbnailUrl, "/uploads/usable-angle-reviewed-thumb.png", "image re-review displays the fresh thumbnail");
+    assert.equal(imageReview.updatedAt, angle.updatedAt, "image re-review displays the fresh version");
+    const imageVersionResult = await imageVersionController.confirm({});
+    assert.equal(imageVersionResult.images.find((image) => image.id === angle.id).role, "detail", "second confirm returns the fresh image object");
 
     const archivedImageResult = await request(baseUrl, `/api/product-images/${detail.id}/archive`, jsonOptions("POST", {
       expectedUpdatedAt: detail.updatedAt
@@ -413,20 +422,172 @@ async function main() {
       claims: ["User-approved high shine copy"],
       skuFacts: freshSelection.payload.data.skuFacts
     };
-    const createdTask = await request(baseUrl, "/api/tasks", jsonOptions("POST", {
-      title: "Product card snapshot task",
-      productName: "Velvet Lip Gloss",
-      workflowType: "single",
-      brief: {
-        productCardSource: {
-          productCardId: card.id,
-          productSkuIds: [sku.id],
-          productImageIds: [primary.id, angle.id]
+    function atomicTaskPayload(title, workflowType, source, expectedSelection) {
+      return {
+        task: {
+          title,
+          productName: "Velvet Lip Gloss",
+          workflowType,
+          brief: { productCardSource: source, productFacts: approvedFacts }
         },
-        productFacts: approvedFacts
-      }
+        expectedSelection
+      };
+    }
+    const tasksBeforeArchivedSelection = await request(baseUrl, "/api/tasks?limit=100", {
+      headers: { Cookie: designerCookie }
+    });
+    const assetsBeforeArchivedSelection = (await readDatabase()).assets.length;
+    const archivedSelectionSource = {
+      productCardId: card.id,
+      productSkuIds: [sku.id],
+      productImageIds: [primary.id, detail.id, angle.id]
+    };
+    const archivedAtomicTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
+      atomicTaskPayload("Archived selection must not create", "single", archivedSelectionSource, {
+        card: initiallyResolved.payload.data.card,
+        skus: initiallyResolved.payload.data.skus,
+        images: initiallyResolved.payload.data.images
+      }), designerCookie));
+    assert.equal(archivedAtomicTask.response.status, 409, "an image archived after review rejects atomic task creation");
+    const tasksAfterArchivedSelection = await request(baseUrl, "/api/tasks?limit=100", {
+      headers: { Cookie: designerCookie }
+    });
+    assert.equal(
+      tasksAfterArchivedSelection.payload.data.tasks.length,
+      tasksBeforeArchivedSelection.payload.data.tasks.length,
+      "an archived atomic selection creates zero tasks"
+    );
+    assert.equal((await readDatabase()).assets.length, assetsBeforeArchivedSelection, "an archived atomic selection creates zero assets");
+    const productCardSource = {
+      productCardId: card.id,
+      productSkuIds: [sku.id],
+      productImageIds: [primary.id, angle.id]
+    };
+    const tasksBeforeUpdatedSelection = await request(baseUrl, "/api/tasks?limit=100", {
+      headers: { Cookie: designerCookie }
+    });
+    const assetsBeforeUpdatedSelection = (await readDatabase()).assets.length;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const atomicRaceImageUpdate = await request(baseUrl, `/api/product-images/${angle.id}`, jsonOptions("PATCH", {
+      fileName: "usable-angle-atomic.png",
+      expectedUpdatedAt: angle.updatedAt
     }, designerCookie));
-    assert.equal(createdTask.response.status, 201, "designer creates a task with approved facts");
+    assert.equal(atomicRaceImageUpdate.response.status, 200);
+    angle = atomicRaceImageUpdate.payload.data.productImage;
+    const updatedAtomicTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
+      atomicTaskPayload("Updated selection must not create", "single", productCardSource, {
+        card: freshSelection.payload.data.card,
+        skus: freshSelection.payload.data.skus,
+        images: freshSelection.payload.data.images
+      }), designerCookie));
+    assert.equal(updatedAtomicTask.response.status, 409, "an image updated after review rejects atomic task creation");
+    const tasksAfterUpdatedSelection = await request(baseUrl, "/api/tasks?limit=100", {
+      headers: { Cookie: designerCookie }
+    });
+    assert.equal(
+      tasksAfterUpdatedSelection.payload.data.tasks.length,
+      tasksBeforeUpdatedSelection.payload.data.tasks.length,
+      "an updated atomic selection creates zero tasks"
+    );
+    assert.equal((await readDatabase()).assets.length, assetsBeforeUpdatedSelection, "an updated atomic selection creates zero assets");
+    const atomicFreshSelection = await request(baseUrl, `/api/product-cards/${card.id}/resolve-selection`, jsonOptions("POST", {
+      productSkuIds: [sku.id],
+      productImageIds: [primary.id, angle.id]
+    }, designerCookie));
+    assert.equal(atomicFreshSelection.response.status, 200);
+    async function assertAtomicVersionRejection(expectedSelection, label) {
+      const before = await readDatabase();
+      const rejected = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
+        atomicTaskPayload(`${label} must not create`, "single", productCardSource, expectedSelection), designerCookie));
+      assert.equal(rejected.response.status, 409, `${label} rejects atomic task creation`);
+      const after = await readDatabase();
+      assert.equal(after.tasks.length, before.tasks.length, `${label} creates zero tasks`);
+      assert.equal(after.assets.length, before.assets.length, `${label} creates zero assets`);
+    }
+    await assertAtomicVersionRejection({
+      ...atomicFreshSelection.payload.data,
+      card: { ...atomicFreshSelection.payload.data.card, updatedAt: "stale-card-version" }
+    }, "a stale card version");
+    await assertAtomicVersionRejection({
+      ...atomicFreshSelection.payload.data,
+      skus: atomicFreshSelection.payload.data.skus.map((item) => ({
+        ...item,
+        updatedAt: "stale-sku-version"
+      }))
+    }, "a stale SKU version");
+    const sourceBCardResult = await request(baseUrl, "/api/product-cards", jsonOptions("POST", {
+      productName: "Source B Product"
+    }, designerCookie));
+    const sourceBCard = sourceBCardResult.payload.data.productCard;
+    const sourceBSkuResult = await request(baseUrl, `/api/product-cards/${sourceBCard.id}/skus`, jsonOptions("POST", {
+      skuCode: "B-01",
+      label: "Source B"
+    }, designerCookie));
+    const sourceBSku = sourceBSkuResult.payload.data.productSku;
+    const sourceBUpload = await request(baseUrl, `/api/product-cards/${sourceBCard.id}/images`, {
+      method: "POST",
+      headers: { Cookie: designerCookie },
+      body: imageForm([{ name: "source-b-primary.png" }], [
+        { productSkuId: sourceBSku.id, role: "primary" }
+      ])
+    });
+    let sourceBImage = sourceBUpload.payload.data.images[0];
+    const invalidSourceBImageResult = await request(baseUrl, `/api/product-images/${sourceBImage.id}`, jsonOptions("PATCH", {
+      fileName: "",
+      expectedUpdatedAt: sourceBImage.updatedAt
+    }, designerCookie));
+    assert.equal(invalidSourceBImageResult.response.status, 200, "product image records can retain legacy-invalid asset fields");
+    sourceBImage = invalidSourceBImageResult.payload.data.productImage;
+    const invalidSourceBSelection = await request(baseUrl, `/api/product-cards/${sourceBCard.id}/resolve-selection`, jsonOptions("POST", {
+      productSkuIds: [sourceBSku.id],
+      productImageIds: [sourceBImage.id]
+    }, designerCookie));
+    assert.equal(invalidSourceBSelection.response.status, 200);
+    const databaseBeforeInvalidSource = await readDatabase();
+    const invalidSourceTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
+      atomicTaskPayload("Invalid source image must not create", "single", {
+        productCardId: sourceBCard.id,
+        productSkuIds: [sourceBSku.id],
+        productImageIds: [sourceBImage.id]
+      }, {
+        card: invalidSourceBSelection.payload.data.card,
+        skus: invalidSourceBSelection.payload.data.skus,
+        images: invalidSourceBSelection.payload.data.images
+      }), designerCookie));
+    assert.equal(invalidSourceTask.response.status, 400, "atomic creation preserves legacy asset validation");
+    const databaseAfterInvalidSource = await readDatabase();
+    assert.equal(databaseAfterInvalidSource.tasks.length, databaseBeforeInvalidSource.tasks.length, "an invalid source image creates zero tasks");
+    assert.equal(databaseAfterInvalidSource.assets.length, databaseBeforeInvalidSource.assets.length, "an invalid source image creates zero assets");
+    const tasksBeforeSourceMismatch = await request(baseUrl, "/api/tasks?limit=100", {
+      headers: { Cookie: designerCookie }
+    });
+    const assetsBeforeSourceMismatch = (await readDatabase()).assets.length;
+    const sourceMismatchTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
+      atomicTaskPayload("Source A cannot copy B", "single", {
+        ...productCardSource,
+        productImageIds: [sourceBImage.id]
+      }, {
+        card: atomicFreshSelection.payload.data.card,
+        skus: atomicFreshSelection.payload.data.skus,
+        images: [{ id: sourceBImage.id, updatedAt: sourceBImage.updatedAt }]
+      }), designerCookie));
+    assert.equal(sourceMismatchTask.response.status, 409, "a source-A task cannot atomically copy a source-B image");
+    const tasksAfterSourceMismatch = await request(baseUrl, "/api/tasks?limit=100", {
+      headers: { Cookie: designerCookie }
+    });
+    assert.equal(
+      tasksAfterSourceMismatch.payload.data.tasks.length,
+      tasksBeforeSourceMismatch.payload.data.tasks.length,
+      "a mismatched atomic source creates zero tasks"
+    );
+    assert.equal((await readDatabase()).assets.length, assetsBeforeSourceMismatch, "a mismatched atomic source creates zero assets");
+    const createdTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
+      atomicTaskPayload("Product card snapshot task", "single", productCardSource, {
+        card: atomicFreshSelection.payload.data.card,
+        skus: atomicFreshSelection.payload.data.skus,
+        images: atomicFreshSelection.payload.data.images
+      }), designerCookie));
+    assert.equal(createdTask.response.status, 201, "designer atomically creates a product-card task and assets");
     const task = createdTask.payload.data.task;
     assert.deepEqual(task.brief.productCardSource, {
       productCardId: card.id,
@@ -435,18 +596,7 @@ async function main() {
     });
     assert.deepEqual(task.brief.productFacts.skuFacts, freshSelection.payload.data.skuFacts);
     assert.deepEqual(task.brief.productFacts.claims, ["User-approved high shine copy"]);
-
-    const copiedAssetsResult = await request(
-      baseUrl,
-      `/api/tasks/${task.id}/assets/from-product-card`,
-      jsonOptions("POST", {
-        productCardId: card.id,
-        productSkuIds: [sku.id],
-        productImageIds: [primary.id, angle.id]
-      }, designerCookie)
-    );
-    assert.equal(copiedAssetsResult.response.status, 201, "selected product images become task assets");
-    const copiedAssets = copiedAssetsResult.payload.data.assets;
+    const copiedAssets = createdTask.payload.data.assets;
     assert.deepEqual(copiedAssets.map((asset) => asset.type), ["product_white_bg", "product_angle"]);
     assert.deepEqual(copiedAssets.map((asset) => asset.metadata), [
       {
@@ -459,30 +609,21 @@ async function main() {
         productCardId: card.id,
         productSkuId: sku.id,
         productImageId: angle.id,
-        productImageRole: "angle"
+        productImageRole: "detail"
       }
     ]);
 
-    const createdSuiteTask = await request(baseUrl, "/api/tasks", jsonOptions("POST", {
-      title: "Product card snapshot suite task",
-      productName: "Velvet Lip Gloss",
-      workflowType: "suite",
-      brief: {
-        productCardSource: task.brief.productCardSource,
-        productFacts: approvedFacts
-      }
-    }, designerCookie));
-    assert.equal(createdSuiteTask.response.status, 201, "the same card creates a suite task snapshot");
+    const createdSuiteTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
+      atomicTaskPayload("Product card snapshot suite task", "suite", productCardSource, {
+        card: atomicFreshSelection.payload.data.card,
+        skus: atomicFreshSelection.payload.data.skus,
+        images: atomicFreshSelection.payload.data.images
+      }), designerCookie));
+    assert.equal(createdSuiteTask.response.status, 201, "the same card atomically creates a suite task snapshot");
     const suiteTask = createdSuiteTask.payload.data.task;
     assert.deepEqual(suiteTask.brief.productCardSource, task.brief.productCardSource);
     assert.deepEqual(suiteTask.brief.productFacts, approvedFacts);
-    const copiedSuiteAssetsResult = await request(
-      baseUrl,
-      `/api/tasks/${suiteTask.id}/assets/from-product-card`,
-      jsonOptions("POST", task.brief.productCardSource, designerCookie)
-    );
-    assert.equal(copiedSuiteAssetsResult.response.status, 201, "suite product images become task assets");
-    const copiedSuiteAssets = copiedSuiteAssetsResult.payload.data.assets;
+    const copiedSuiteAssets = createdSuiteTask.payload.data.assets;
     assert.deepEqual(
       copiedSuiteAssets.map((asset) => asset.metadata.productImageId),
       [primary.id, angle.id],
@@ -573,7 +714,7 @@ async function main() {
 
     console.log(JSON.stringify({
       ok: true,
-      cases: 74,
+      cases: 90,
       storageDir: process.env.STORAGE_DIR
     }, null, 2));
   } finally {

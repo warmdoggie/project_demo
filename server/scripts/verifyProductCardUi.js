@@ -1,6 +1,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 
 const projectRoot = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
@@ -87,9 +88,60 @@ assert.ok(app.includes("const PRODUCT_FACT_FIELD_MAPS ="), "Workflow fields use 
 assert.ok(app.includes('detail: "product_angle"'), "Detail images use the backend-supported product-card task asset type");
 assert.ok(app.includes("let productCardChooserOpenToken = 0;"), "Chooser focus is guarded against close/open races");
 assert.ok(app.includes("token !== productCardChooserOpenToken"), "A closed chooser cannot steal focus after search completes");
+assert.ok(app.includes("function productCardChooserRequestIsCurrent"), "Detail loads share one chooser ownership guard");
+const chooserOwnershipBody = app.slice(
+  app.indexOf("function productCardChooserRequestIsCurrent"),
+  app.indexOf("async function openProductCardChooserCard")
+);
+assert.ok(chooserOwnershipBody.includes("!modal.hidden"), "Closing during a detail load invalidates its callback");
+assert.ok(chooserOwnershipBody.includes("workflow === productCardChooserWorkflow"), "Switching workflow A to B invalidates A's callback");
+assert.ok(chooserOwnershipBody.includes("controller === productCardChooserController"), "A newer card controller invalidates the older card callback");
+const requestController = {};
+function chooserOwnershipResult({
+  requestToken = 7,
+  currentToken = 7,
+  requestWorkflow = "single",
+  currentWorkflow = "single",
+  currentController = requestController,
+  hidden = false
+} = {}) {
+  const sandbox = {
+    document: { querySelector: () => ({ hidden }) },
+    productCardChooserOpenToken: currentToken,
+    productCardChooserWorkflow: currentWorkflow,
+    productCardChooserController: currentController,
+    requestToken,
+    requestWorkflow,
+    requestController,
+    result: null
+  };
+  vm.runInNewContext(`${chooserOwnershipBody}\nresult = productCardChooserRequestIsCurrent(requestToken, requestWorkflow, requestController);`, sandbox);
+  return sandbox.result;
+}
+assert.equal(chooserOwnershipResult(), true, "the active detail request retains ownership");
+assert.equal(chooserOwnershipResult({ hidden: true }), false, "closing during detail load releases ownership");
+assert.equal(chooserOwnershipResult({ currentToken: 8 }), false, "reopening the modal invalidates the old token");
+assert.equal(chooserOwnershipResult({ currentWorkflow: "promptOptimization" }), false, "switching workflow A to B releases A's ownership");
+assert.equal(chooserOwnershipResult({ currentController: {} }), false, "an overlapping card load releases the older controller's ownership");
+const chooserCardOpenBody = app.slice(
+  app.indexOf("async function openProductCardChooserCard"),
+  app.indexOf("function initProductCardChooser")
+);
+assert.ok(chooserCardOpenBody.includes("const token = productCardChooserOpenToken"), "Card detail loads capture the modal generation");
+assert.ok(chooserCardOpenBody.includes("const workflow = productCardChooserWorkflow"), "Card detail loads capture their workflow");
+assert.ok((chooserCardOpenBody.match(/productCardChooserRequestIsCurrent\(token, workflow, controller\)/g) || []).length >= 2, "Stale detail success and errors both exit silently");
 assert.ok(app.includes("8 - productCardAssets.length"), "Selected product-card images are not silently truncated by the manual-asset limit");
-assert.ok(app.includes('/assets/from-product-card'), "Task asset creation copies selected product-card images");
+assert.ok(app.includes('/api/tasks/from-product-card'), "Product-card task creation uses the atomic task-and-assets endpoint");
+assert.ok(app.includes("Object.freeze"), "The reviewed product-card submission is frozen before task creation");
+const backendAssetsBody = app.slice(app.indexOf("async function createBackendAssets"), app.indexOf("async function reuseLibraryAssets"));
+assert.ok(!backendAssetsBody.includes("productImageId"), "Post-task asset creation handles only non-product-card assets");
+const singleGenerationBody = app.slice(
+  app.indexOf("async function generateSingle"),
+  app.indexOf('document.querySelector("#generateSingle").addEventListener')
+);
+assert.ok(singleGenerationBody.includes("createBackendProductCardTask"), "Single-image product-card tasks use atomic creation");
+assert.ok(singleGenerationBody.includes('workflowAssets("single", { includeProductCard: false })'), "Single-image follow-up assets cannot reread chooser product images");
 assert.ok(promptWorkspace.includes("prepareProductCardSubmission"), "TEMU task creation performs a fresh product-card resolve");
-assert.ok(promptWorkspace.includes("createBackendTask"), "TEMU task creation persists the shared source snapshot");
+assert.ok(promptWorkspace.includes("createBackendProductCardTask"), "TEMU product-card tasks use atomic creation");
 
-console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 92 }, null, 2));

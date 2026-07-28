@@ -431,19 +431,27 @@
           afterSales: input.afterSales
         };
       });
-      state.task = await window.FrameProductCardChooser.createBackendTask("suite", {
+      const taskInput = {
         title: `${input.productName} · TEMU Prompt 优化`,
         productName: input.productName,
         imageTypes: input.suiteSlots.map((slot) => slot.slotType),
         visualStyle: input.visualStyle,
-        sellingPoints: input.claims.join("；"),
-        productFacts: productCardSubmission.productFacts,
-        productCardSource: productCardSubmission.productCardSource
-      });
-      const productCardAssets = await window.FrameProductCardChooser.createBackendAssets(
-        state.task.id,
-        input.productCardAssets
-      );
+        sellingPoints: input.claims.join("；")
+      };
+      let productCardAssets = [];
+      if (productCardSubmission.productCardSource) {
+        const atomic = await window.FrameProductCardChooser.createBackendProductCardTask(
+          "suite", taskInput, productCardSubmission
+        );
+        state.task = atomic.task;
+        productCardAssets = atomic.assets;
+      } else {
+        state.task = await window.FrameProductCardChooser.createBackendTask("suite", {
+          ...taskInput,
+          productFacts: productCardSubmission.productFacts,
+          productCardSource: null
+        });
+      }
       const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
         uploadAssets(state.task.id, input.standardFiles, "product_standard"),
         reuseAssets(state.task.id, input.standardLibraryAssets, "product_standard"),

@@ -365,5 +365,6 @@ module.exports = {
   createAsset,
   createAssetsFromProductCard,
   createAssetsFromReferenceLibrary,
-  listAssetsForTask
+  listAssetsForTask,
+  normalizeAssetInput
 };

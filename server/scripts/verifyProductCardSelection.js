@@ -102,6 +102,69 @@ async function main() {
   assert.equal(staleController.getState().phase, "reviewing");
   assert.equal(staleController.getState().fillPlan.direct.brand, "Updated RippleGlow", "the stale review is rebuilt from the fresh server selection");
 
+  const oldImage = {
+    id: "img_primary",
+    productSkuId: "sku_03",
+    status: "active",
+    role: "angle",
+    thumbnailUrl: "/old-angle.png",
+    updatedAt: "2026-07-28T00:00:00.000Z"
+  };
+  const newImage = {
+    ...oldImage,
+    role: "detail",
+    thumbnailUrl: "/new-detail.png",
+    updatedAt: "2026-07-28T00:05:00.000Z"
+  };
+  let imageDetail = detail({ images: [oldImage] });
+  let imageResolved = resolved({
+    images: [{ id: oldImage.id, updatedAt: oldImage.updatedAt }],
+    productImageIds: [oldImage.id]
+  });
+  const imageReviewController = createController({
+    getCard: async () => imageDetail,
+    resolveSelection: async () => imageResolved
+  });
+  await imageReviewController.open("card_1");
+  imageReviewController.toggleSku("sku_03");
+  imageReviewController.buildFillPlan({});
+  imageDetail = detail({ images: [newImage] });
+  imageResolved = resolved({
+    images: [{ id: newImage.id, updatedAt: newImage.updatedAt }],
+    productImageIds: [newImage.id]
+  });
+  assert.equal(await imageReviewController.confirm({}), null, "an image-only version change requires a second review");
+  const reviewedImage = imageReviewController.getState().card.images[0];
+  assert.equal(reviewedImage.role, "detail", "the second review displays the fresh image role");
+  assert.equal(reviewedImage.thumbnailUrl, "/new-detail.png", "the second review displays the fresh thumbnail");
+  assert.equal(reviewedImage.updatedAt, newImage.updatedAt, "the second review displays the fresh image version");
+  const imageReviewResult = await imageReviewController.confirm({});
+  assert.notStrictEqual(imageReviewResult.images[0], oldImage, "the second confirmation returns a fresh image object");
+  assert.deepEqual(imageReviewResult.images[0], newImage);
+
+  let refreshDetailCalls = 0;
+  let refreshImageResolved = resolved({
+    images: [{ id: oldImage.id, updatedAt: oldImage.updatedAt }],
+    productImageIds: [oldImage.id]
+  });
+  const refreshImageController = createController({
+    getCard: async () => {
+      refreshDetailCalls += 1;
+      return detail({ images: [refreshDetailCalls < 3 ? oldImage : newImage] });
+    },
+    resolveSelection: async () => refreshImageResolved
+  });
+  await refreshImageController.open("card_1");
+  refreshImageController.toggleSku("sku_03");
+  refreshImageController.buildFillPlan({});
+  refreshImageResolved = resolved({
+    images: [{ id: newImage.id, updatedAt: newImage.updatedAt }],
+    productImageIds: [newImage.id]
+  });
+  await refreshImageController.refresh();
+  assert.equal(refreshImageController.getState().card.images[0].thumbnailUrl, "/new-detail.png", "changed refresh resynchronizes the latest image view");
+  assert.equal(refreshDetailCalls, 3, "changed refresh fetches card detail again after the version fingerprint changes");
+
   let refreshedResolved = resolved({ productFacts: { brand: "A" } });
   const refreshController = createController({
     getCard: async () => detail(),
@@ -166,7 +229,7 @@ async function main() {
   assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "archived SKU-owned image selections are removed");
   assert.match(controller.getState().message, /archived/i, "archived selections produce a user-facing message");
 
-  console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 40 }, null, 2));
 }
 
 main().catch((error) => {

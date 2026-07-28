@@ -1382,13 +1382,25 @@ function showProductCardReview(workflow, message) {
   }
 }
 
+function freezeProductCardSubmission(value) {
+  if (Array.isArray(value)) return Object.freeze(value.map(freezeProductCardSubmission));
+  if (!value || typeof value !== "object") return value;
+  return Object.freeze(Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, freezeProductCardSubmission(entry)])
+  ));
+}
+
 async function prepareProductCardSubmission(workflow, currentProductFacts) {
   const selection = productCardWorkflowState[workflow];
   const collectCurrentFacts = () => typeof currentProductFacts === "function"
     ? currentProductFacts()
     : currentProductFacts;
   if (!selection?.result || !selection.controller) {
-    return { productFacts: collectCurrentFacts(), productCardSource: null };
+    return freezeProductCardSubmission({
+      productFacts: collectCurrentFacts(),
+      productCardSource: null,
+      expectedSelection: null
+    });
   }
   if (selection.needsReview) {
     showProductCardReview(workflow, "商品卡内容已变化，请重新审核后再创建任务。");
@@ -1400,10 +1412,15 @@ async function prepareProductCardSubmission(workflow, currentProductFacts) {
     showProductCardReview(workflow, refreshed.message || "商品卡选择已失效，请重新选择。");
     throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
   }
-  return {
+  return freezeProductCardSubmission({
     productFacts: { ...collectCurrentFacts(), skuFacts: selection.result.skuFacts },
-    productCardSource: selection.result.productCardSource
-  };
+    productCardSource: selection.result.productCardSource,
+    expectedSelection: {
+      card: refreshed.resolved.card,
+      skus: refreshed.resolved.skus,
+      images: refreshed.resolved.images
+    }
+  });
 }
 
 function closeProductCardChooser() {
@@ -1432,16 +1449,29 @@ async function openProductCardChooser(workflow, trigger) {
   document.querySelector("#productCardChooserSearch").focus();
 }
 
+function productCardChooserRequestIsCurrent(token, workflow, controller) {
+  const modal = document.querySelector("#productCardChooserModal");
+  return token === productCardChooserOpenToken
+    && !modal.hidden
+    && workflow === productCardChooserWorkflow
+    && controller === productCardChooserController;
+}
+
 async function openProductCardChooserCard(productCardId) {
+  const token = productCardChooserOpenToken;
+  const workflow = productCardChooserWorkflow;
+  const controller = createProductCardChooserController();
+  productCardChooserController = controller;
   productCardChooserStatus("正在读取商品卡…");
   try {
-    productCardChooserController = createProductCardChooserController();
-    await productCardChooserController.open(productCardId);
+    await controller.open(productCardId);
+    if (!productCardChooserRequestIsCurrent(token, workflow, controller)) return;
     renderProductCardChooserSkus();
     setProductCardChooserStep("skus");
     productCardChooserStatus("请选择需要填充的 SKU。");
     document.querySelector("#productCardChooserSkus input")?.focus();
   } catch (error) {
+    if (!productCardChooserRequestIsCurrent(token, workflow, controller)) return;
     productCardChooserController = null;
     productCardChooserStatus(`商品卡读取失败：${error.message}`, "error");
   }
@@ -1561,6 +1591,7 @@ function initProductCardChooser() {
 
 window.FrameProductCardChooser = {
   createBackendAssets: (...args) => createBackendAssets(...args),
+  createBackendProductCardTask: (...args) => createBackendProductCardTask(...args),
   createBackendTask: (...args) => createBackendTask(...args),
   prepareProductCardSubmission,
   productCardAssetsForWorkflow
@@ -1947,7 +1978,7 @@ function initAuthControls() {
   loadCurrentUser();
 }
 
-function workflowAssets(workflowType) {
+function workflowAssets(workflowType, { includeProductCard = true } = {}) {
   const fileEntries = new Map();
   uploadAssetFiles.forEach((entries) => {
     entries.forEach((file, assetId) => fileEntries.set(assetId, file));
@@ -1976,39 +2007,66 @@ function workflowAssets(workflowType) {
       localFile: null
     })));
   const chooserWorkflow = workflowType === "suite" ? "promptOptimization" : workflowType;
-  const productCardAssets = productCardAssetsForWorkflow(chooserWorkflow);
+  const productCardAssets = includeProductCard ? productCardAssetsForWorkflow(chooserWorkflow) : [];
   const otherAssets = [...uploadedAssets, ...libraryAssets]
     .slice(0, Math.max(0, 8 - productCardAssets.length));
   return [...productCardAssets, ...otherAssets];
 }
 
-async function createBackendTask(workflowType, input) {
+function backendTaskInput(workflowType, input) {
   const productName = input.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
+  return {
+    title: input.title || productName,
+    productName,
+    sku: input.sku || "",
+    platform: "TEMU",
+    workflowType,
+    imageTypes: input.imageTypes || ["main"],
+    brief: {
+      sellingPoints: input.sellingPoints || "",
+      targetAudience: input.targetAudience || "",
+      visualStyle: input.visualStyle || "",
+      layoutRequirement: input.layoutRequirement || "none",
+      promptText: input.prompt || "",
+      notes: input.notes || "",
+      productFacts: input.productFacts || null,
+      productCardSource: input.productCardSource || null,
+      promptSource: input.promptSource || "manual",
+      promptReviewed: Boolean(input.promptReviewed)
+    },
+    constraints: input.constraints || ["product_shape", "product_color", "logo_text"]
+  };
+}
+
+async function createBackendTask(workflowType, input) {
   const data = await apiRequest("/api/tasks", {
     method: "POST",
-    body: {
-      title: input.title || productName,
-      productName,
-      sku: input.sku || "",
-      platform: "TEMU",
-      workflowType,
-      imageTypes: input.imageTypes || ["main"],
-      brief: {
-        sellingPoints: input.sellingPoints || "",
-        targetAudience: input.targetAudience || "",
-        visualStyle: input.visualStyle || "",
-        layoutRequirement: input.layoutRequirement || "none",
-        promptText: input.prompt || "",
-        notes: input.notes || "",
-        productFacts: input.productFacts || null,
-        productCardSource: input.productCardSource || null,
-        promptSource: input.promptSource || "manual",
-        promptReviewed: Boolean(input.promptReviewed)
-      },
-      constraints: input.constraints || ["product_shape", "product_color", "logo_text"]
-    }
+    body: backendTaskInput(workflowType, input)
   });
   return data.task;
+}
+
+async function createBackendProductCardTask(workflowType, input, submission) {
+  try {
+    return await apiRequest("/api/tasks/from-product-card", {
+      method: "POST",
+      body: {
+        task: backendTaskInput(workflowType, {
+          ...input,
+          productFacts: submission.productFacts,
+          productCardSource: submission.productCardSource
+        }),
+        expectedSelection: submission.expectedSelection
+      }
+    });
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_SELECTION_STALE") {
+      const workflow = workflowType === "suite" ? "promptOptimization" : workflowType;
+      productCardWorkflowState[workflow].needsReview = true;
+      showProductCardReview(workflow, "商品卡内容已变化，请重新审核后再创建任务。");
+    }
+    throw error;
+  }
 }
 
 async function reconcileWorkflowLibraryAssets(assets) {
@@ -2036,20 +2094,6 @@ async function reconcileWorkflowLibraryAssets(assets) {
 
 async function createBackendAssets(taskId, assets) {
   const createdAssets = [];
-  const productCardAssets = assets.filter((asset) => asset.productImageId);
-  if (productCardAssets.length) {
-    const source = productCardAssets[0].productCardSource;
-    const data = await apiRequest(`/api/tasks/${taskId}/assets/from-product-card`, {
-      method: "POST",
-      body: {
-        productCardId: source.productCardId,
-        productSkuIds: source.productSkuIds,
-        productImageIds: productCardAssets.map((asset) => asset.productImageId)
-      }
-    });
-    createdAssets.push(...(data.assets || []));
-  }
-  assets = assets.filter((asset) => !asset.productImageId);
   const reconciledAssets = await reconcileWorkflowLibraryAssets(assets);
   for (const asset of reconciledAssets) {
     if (asset.libraryAssetId) {
@@ -3665,21 +3709,35 @@ async function generateSingle() {
     const finalProductFacts = productCardSubmission.productFacts;
     const productName = finalProductFacts.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
     const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
-    const task = await createBackendTask("single", {
+    const taskInput = {
       title: `${productName} \u00b7 ${imageType}`,
       productName,
       platform: "TEMU",
       prompt,
-      productFacts: finalProductFacts,
-      productCardSource: productCardSubmission.productCardSource,
       promptSource: selectedSinglePromptSource(),
       promptReviewed: true,
       sellingPoints: finalProductFacts.claims.join("\n"),
       targetAudience: finalProductFacts.modelProfile,
       imageTypes: [imageType],
       layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
-    });
-    const assets = await createBackendAssets(task.id, workflowAssets("single"));
+    };
+    let task;
+    let assets = [];
+    if (productCardSubmission.productCardSource) {
+      const atomic = await createBackendProductCardTask("single", taskInput, productCardSubmission);
+      task = atomic.task;
+      assets = [...atomic.assets];
+    } else {
+      task = await createBackendTask("single", {
+        ...taskInput,
+        productFacts: finalProductFacts,
+        productCardSource: null
+      });
+    }
+    assets.push(...await createBackendAssets(
+      task.id,
+      workflowAssets("single", { includeProductCard: false })
+    ));
     const generation = await createBackendGeneration(task, assets, {
       prompt,
       requestedCount: 1,

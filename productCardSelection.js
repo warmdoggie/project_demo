@@ -194,7 +194,7 @@
     async function refresh() {
       if (!state.card) return getState();
       try {
-        const card = await options.getCard(state.card.id);
+        let card = await options.getCard(state.card.id);
         if (!card || card.status !== "active") {
           reviewedFingerprint = "";
           reviewedConflicts = new Set();
@@ -202,10 +202,28 @@
           setState({ ...state, card: card || null, selectedSkuIds: [], selectedImageIds: [], resolved: null, fillPlan: null, conflictChoices: {}, phase: "selecting", message: "The product card was archived and selections were removed." });
           return getState();
         }
-        const cleaned = removeArchivedSelections(card);
+        let cleaned = removeArchivedSelections(card);
         setState({ ...state, card, selectedSkuIds: cleaned.selectedSkuIds, selectedImageIds: cleaned.selectedImageIds });
-        const resolved = await resolveCurrentSelection();
+        let resolved = await resolveCurrentSelection();
         const changed = reviewedFingerprint && reviewedFingerprint !== fingerprint(resolved);
+        if (changed) {
+          card = await options.getCard(state.card.id);
+          if (!card || card.status !== "active") {
+            reviewedFingerprint = "";
+            reviewedConflicts = new Set();
+            lastFields = null;
+            setState({ ...state, card: card || null, selectedSkuIds: [], selectedImageIds: [], resolved: null, fillPlan: null, conflictChoices: {}, phase: "selecting", message: "The product card was archived and selections were removed." });
+            return getState();
+          }
+          const latestCleaned = removeArchivedSelections(card);
+          cleaned = {
+            selectedSkuIds: latestCleaned.selectedSkuIds,
+            selectedImageIds: latestCleaned.selectedImageIds,
+            removed: cleaned.removed || latestCleaned.removed
+          };
+          setState({ ...state, card, selectedSkuIds: cleaned.selectedSkuIds, selectedImageIds: cleaned.selectedImageIds });
+          resolved = await resolveCurrentSelection();
+        }
         const rebuildPlan = state.fillPlan && (changed || cleaned.removed);
         reviewedFingerprint = fingerprint(resolved);
         setState({
@@ -250,10 +268,42 @@
       try {
         const resolved = await resolveCurrentSelection();
         if (reviewedFingerprint !== fingerprint(resolved)) {
-          reviewedFingerprint = fingerprint(resolved);
-          state = { ...state, resolved };
+          const card = await options.getCard(state.card.id);
+          if (!card || card.status !== "active") {
+            reviewedFingerprint = "";
+            reviewedConflicts = new Set();
+            lastFields = null;
+            setState({
+              ...state,
+              card: card || null,
+              selectedSkuIds: [],
+              selectedImageIds: [],
+              resolved: null,
+              fillPlan: null,
+              conflictChoices: {},
+              phase: "selecting",
+              message: "The product card was archived and selections were removed."
+            });
+            return null;
+          }
+          const cleaned = removeArchivedSelections(card);
+          state = {
+            ...state,
+            card,
+            selectedSkuIds: cleaned.selectedSkuIds,
+            selectedImageIds: cleaned.selectedImageIds,
+            resolved
+          };
+          const reviewedResolved = cleaned.removed ? await resolveCurrentSelection() : resolved;
+          reviewedFingerprint = fingerprint(reviewedResolved);
+          state = { ...state, resolved: reviewedResolved };
           buildFillPlan(fields);
-          setState({ ...state, message: "Product card data changed. Please review the fill plan." });
+          setState({
+            ...state,
+            message: cleaned.removed
+              ? "Archived selections were removed."
+              : "Product card data changed. Please review the fill plan."
+          });
           return null;
         }
         const fieldValues = { ...fields, ...state.fillPlan.direct };

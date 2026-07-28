@@ -5,6 +5,15 @@ const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 
+router.post("/from-product-card", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    const result = await taskService.createTaskFromProductCard(req.body, req.currentUser?.id || req.body?.createdBy);
+    sendSuccess(res, result, 201);
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
     const task = await taskService.createTask({
