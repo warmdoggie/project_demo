@@ -19,6 +19,11 @@ const views = {
     eyebrow: "精确制作",
     title: "精确需求制作 + AI 辅助"
   },
+  productLibrary: {
+    el: document.querySelector("#productLibraryView"),
+    eyebrow: "商品资料",
+    title: "商品库管理"
+  },
   history: {
     el: document.querySelector("#historyView"),
     eyebrow: "保存历史",
@@ -78,6 +83,17 @@ let referenceLibraryAssets = [];
 let referenceLibrarySelectedIds = new Set();
 let productStandardizationController = null;
 let productStandardizationTrigger = null;
+const productLibraryState = {
+  query: "",
+  includeArchived: false,
+  cards: [],
+  nextCursor: null,
+  detail: null,
+  saving: false
+};
+productLibraryState.unsavedDraft = null;
+productLibraryState.openToken = 0;
+productLibraryState.listToken = 0;
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 const WORKFLOW_STORAGE_KEY = "frame-workflow-data-v1";
@@ -161,6 +177,7 @@ function showView(requestedName) {
   document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "precision");
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
+  if (name === "productLibrary") loadProductCards();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -505,6 +522,545 @@ async function apiRequest(path, options = {}) {
     throw error;
   }
   return payload.data;
+}
+
+const productLibraryArrayFields = [
+  "packageText", "claims", "ingredients", "accessories", "craft", "usageAdvice", "afterSales"
+];
+
+function productLibraryLines(value) {
+  return Array.isArray(value) ? value.join("\n") : "";
+}
+
+function productLibraryValues(form) {
+  const values = Object.fromEntries(new FormData(form).entries());
+  for (const field of productLibraryArrayFields) {
+    if (Object.prototype.hasOwnProperty.call(values, field)) {
+      values[field] = String(values[field]).split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+    }
+  }
+  return values;
+}
+
+function setProductLibraryStatus(message, tone = "") {
+  const status = document.querySelector("#productLibraryStatus");
+  status.textContent = message;
+  status.dataset.tone = tone;
+}
+
+function setProductCardFeedback(message, tone = "") {
+  const feedback = document.querySelector("#productCardFeedback");
+  feedback.textContent = message;
+  feedback.dataset.tone = tone;
+}
+
+function renderProductCardList() {
+  const list = document.querySelector("#productCardList");
+  list.innerHTML = productLibraryState.cards.length
+    ? productLibraryState.cards.map((card) => `
+      <button type="button" class="product-card-list-item${productLibraryState.detail?.id === card.id ? " active" : ""}" data-product-card-id="${escapeHtml(card.id)}">
+        <strong>${escapeHtml(card.productName)}</strong>
+        <span>${escapeHtml(card.brand || "未填写品牌")}</span>
+        <small>${Number(card.skuCount || 0)} 个 SKU</small>
+      </button>`).join("")
+    : '<div class="product-library-empty compact">没有匹配的商品。</div>';
+  const loadMore = document.querySelector("#productCardLoadMore");
+  loadMore.hidden = !productLibraryState.nextCursor;
+  loadMore.disabled = false;
+}
+
+async function loadProductCards({ append = false } = {}) {
+  const token = ++productLibraryState.listToken;
+  const status = document.querySelector("#productLibraryStatus");
+  status.textContent = "正在加载商品…";
+  const params = new URLSearchParams({
+    query: productLibraryState.query,
+    status: productLibraryState.includeArchived ? "archived" : "active",
+    limit: "30",
+    cursor: append ? productLibraryState.nextCursor || "" : ""
+  });
+  try {
+    const result = await apiRequest(`/api/product-cards?${params}`);
+    const cards = await Promise.all(result.productCards.map(async (card) => {
+      try {
+        const detailResult = await apiRequest(`/api/product-cards/${encodeURIComponent(card.id)}`);
+        return { ...card, skuCount: detailResult.productCard.skus.length };
+      } catch (error) {
+        return { ...card, skuCount: 0 };
+      }
+    }));
+    if (token !== productLibraryState.listToken) return;
+    productLibraryState.cards = append ? [...productLibraryState.cards, ...cards] : cards;
+    productLibraryState.nextCursor = result.nextCursor;
+    renderProductCardList();
+    setProductLibraryStatus(`已加载 ${productLibraryState.cards.length} 个商品。`);
+  } catch (error) {
+    if (token !== productLibraryState.listToken) return;
+    setProductLibraryStatus(`商品加载失败：${error.message}`, "error");
+  }
+}
+
+function fillProductCardForm(detail, draft) {
+  const form = document.querySelector("#productCardForm");
+  for (const field of ["productName", "brand", "category", "dimensions", ...productLibraryArrayFields]) {
+    const control = form.elements.namedItem(field);
+    const serverValue = productLibraryArrayFields.includes(field) ? productLibraryLines(detail[field]) : detail[field] || "";
+    control.value = draft?.card?.[field] ?? serverValue;
+  }
+}
+
+function skuFormMarkup(sku = {}) {
+  const formId = sku.id || "new";
+  return `<form class="product-sku-card" data-sku-id="${escapeHtml(sku.id || "")}" data-sku-updated-at="${escapeHtml(sku.updatedAt || "")}">
+    <div class="product-sku-fields">
+      <label><span>SKU 编码</span><input name="skuCode" value="${escapeHtml(sku.skuCode || "")}" required></label>
+      <label><span>SKU 名称</span><input name="label" value="${escapeHtml(sku.label || "")}"></label>
+      <label><span>颜色</span><input name="color" value="${escapeHtml(sku.color || "")}"></label>
+      <label><span>规格</span><input name="specification" value="${escapeHtml(sku.specification || "")}"></label>
+    </div>
+    <div class="product-sku-actions">
+      <span id="productSkuStatus-${escapeHtml(formId)}" aria-live="polite"></span>
+      ${sku.id ? '<button type="button" class="danger-button" data-archive-sku>归档</button>' : '<button type="button" class="secondary-button" data-cancel-sku>取消</button>'}
+      <button type="submit" class="primary-button">保存 SKU</button>
+    </div>
+  </form>`;
+}
+
+function renderProductSkus(detail, draft) {
+  const list = document.querySelector("#productSkuList");
+  list.innerHTML = detail.skus.length
+    ? detail.skus.map((sku) => skuFormMarkup(sku)).join("")
+    : '<div class="product-library-empty compact">尚未添加 SKU。</div>';
+  for (const skuDraft of draft?.skus || []) {
+    let form = [...list.querySelectorAll(".product-sku-card")]
+      .find((item) => item.dataset.skuId === skuDraft.id);
+    if (!form && !skuDraft.id) {
+      if (!detail.skus.length) list.innerHTML = "";
+      list.insertAdjacentHTML("afterbegin", skuFormMarkup());
+      form = list.querySelector('.product-sku-card[data-sku-id=""]');
+    }
+    if (!form && skuDraft.id) {
+      const values = skuDraft.values || {};
+      list.insertAdjacentHTML("beforeend", skuFormMarkup({
+        id: skuDraft.id,
+        updatedAt: skuDraft.updatedAt,
+        skuCode: values.skuCode,
+        label: values.label,
+        color: values.color,
+        specification: values.specification
+      }));
+      form = [...list.querySelectorAll(".product-sku-card")]
+        .find((item) => item.dataset.skuId === skuDraft.id);
+      form.dataset.conflictOrphan = "sku";
+      form.classList.add("conflict-orphan");
+      form.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+      form.querySelector("[aria-live]").textContent = "服务器已归档；草稿仅保留供对照。";
+    }
+    if (!form) continue;
+    for (const [field, value] of Object.entries(skuDraft.values)) {
+      if (form.elements.namedItem(field)) form.elements.namedItem(field).value = value;
+    }
+  }
+}
+
+function imageRoleOptions(selected) {
+  return [["primary", "主图"], ["angle", "角度图"], ["detail", "细节图"]]
+    .map(([value, label]) => `<option value="${value}"${selected === value ? " selected" : ""}>${label}</option>`).join("");
+}
+
+function imageOwnerOptions(detail, selected) {
+  return [`<option value="card"${!selected ? " selected" : ""}>商品共有</option>`, ...detail.skus.map((sku) =>
+    `<option value="${escapeHtml(sku.id)}"${selected === sku.id ? " selected" : ""}>SKU · ${escapeHtml(sku.skuCode)}</option>`
+  )].join("");
+}
+
+function renderProductImages(detail) {
+  const grid = document.querySelector("#productImageGrid");
+  grid.innerHTML = detail.images.length ? detail.images.map((image) => {
+    const canDefault = image.role === "primary" && image.productSkuId;
+    return `<article class="product-image-card" data-image-id="${escapeHtml(image.id)}" data-image-updated-at="${escapeHtml(image.updatedAt)}">
+      <img src="${escapeHtml(image.thumbnailUrl || image.url)}" alt="${escapeHtml(image.fileName || "商品图片")}">
+      <div class="product-image-fields">
+        <label><span>图片角色</span><select data-image-role>${imageRoleOptions(image.role)}</select></label>
+        <label><span>图片归属</span><select data-image-owner>${imageOwnerOptions(detail, image.productSkuId)}</select></label>
+      </div>
+      <small>${escapeHtml(image.fileName || "未命名图片")}${image.isDefault ? " · 默认图" : ""}</small>
+      <div class="product-image-actions">
+        <button type="button" class="secondary-button small" data-update-image>保存分类</button>
+        ${canDefault && !image.isDefault ? '<button type="button" class="secondary-button small" data-default-image>设为默认</button>' : ""}
+        <button type="button" class="danger-button" data-archive-image>归档</button>
+      </div>
+    </article>`;
+  }).join("") : '<div class="product-library-empty compact">尚未上传商品图片。</div>';
+}
+
+function restoreProductSelectValue(select, value) {
+  if (value && ![...select.options].some((option) => option.value === value)) {
+    select.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(value)}">已归档 SKU · 草稿归属</option>`);
+  }
+  select.value = value;
+}
+
+function renderProductCardDetail(detail, draft = null) {
+  document.querySelector("#productCardEmpty").hidden = true;
+  document.querySelector("#productCardDetail").hidden = false;
+  document.querySelector("#productCardEditorTitle").textContent = detail.id ? detail.productName : "新建商品";
+  document.querySelector("#archiveProductCard").hidden = !detail.id || detail.status === "archived";
+  document.querySelector("#newProductSku").disabled = !detail.id || detail.status === "archived";
+  document.querySelector("#productImageUpload").disabled = !detail.id || detail.status === "archived";
+  fillProductCardForm(detail, draft);
+  renderProductSkus(detail, draft);
+  renderProductImages(detail);
+  renderProductImageUploadDrafts();
+  for (const imageDraft of draft?.images || []) {
+    let card = [...document.querySelectorAll(".product-image-card")]
+      .find((item) => item.dataset.imageId === imageDraft.id);
+    if (!card) {
+      const grid = document.querySelector("#productImageGrid");
+      if (!detail.images.length) grid.innerHTML = "";
+      grid.insertAdjacentHTML("beforeend", `<article class="product-image-card conflict-orphan" data-image-id="${escapeHtml(imageDraft.id)}" data-conflict-orphan="image">
+        <img src="${escapeHtml(imageDraft.src || "")}" alt="${escapeHtml(imageDraft.fileName || "商品图片草稿")}">
+        <div class="product-image-fields">
+          <label><span>图片角色</span><select data-image-role>${imageRoleOptions(imageDraft.role)}</select></label>
+          <label><span>图片归属</span><select data-image-owner>${imageOwnerOptions(detail, imageDraft.owner === "card" ? null : imageDraft.owner)}</select></label>
+        </div>
+        <small>${escapeHtml(imageDraft.fileName || "商品图片草稿")} · 服务器已归档，草稿仅保留供对照</small>
+      </article>`);
+      card = [...grid.querySelectorAll(".product-image-card")]
+        .find((item) => item.dataset.imageId === imageDraft.id);
+    }
+    card.querySelector("[data-image-role]").value = imageDraft.role;
+    restoreProductSelectValue(card.querySelector("[data-image-owner]"), imageDraft.owner);
+  }
+  for (const uploadDraft of draft?.uploads || []) {
+    const row = document.querySelector(`.product-image-upload-draft[data-upload-index="${uploadDraft.index}"]`);
+    if (!row) continue;
+    row.querySelector("[data-upload-role]").value = uploadDraft.role;
+    restoreProductSelectValue(row.querySelector("[data-upload-owner]"), uploadDraft.owner);
+  }
+  renderProductCardList();
+}
+
+async function openProductCard(id, { draft = null } = {}) {
+  const token = ++productLibraryState.openToken;
+  setProductCardFeedback("正在加载商品详情…");
+  try {
+    const result = await apiRequest(`/api/product-cards/${encodeURIComponent(id)}`);
+    if (token !== productLibraryState.openToken) return;
+    productLibraryState.detail = result.productCard;
+    productLibraryState.unsavedDraft = draft;
+    renderProductCardDetail(result.productCard, draft);
+    setProductCardFeedback("");
+  } catch (error) {
+    if (token !== productLibraryState.openToken) return;
+    setProductLibraryStatus(`商品详情加载失败：${error.message}`, "error");
+  }
+}
+
+function captureProductLibraryDraft() {
+  const form = document.querySelector("#productCardForm");
+  return {
+    card: Object.fromEntries(new FormData(form).entries()),
+    skus: [...document.querySelectorAll(".product-sku-card")].map((skuForm) => ({
+      id: skuForm.dataset.skuId,
+      updatedAt: skuForm.dataset.skuUpdatedAt,
+      values: Object.fromEntries(new FormData(skuForm).entries())
+    })),
+    images: [...document.querySelectorAll(".product-image-card")].map((card) => ({
+      id: card.dataset.imageId,
+      role: card.querySelector("[data-image-role]").value,
+      owner: card.querySelector("[data-image-owner]").value,
+      src: card.querySelector("img").src,
+      fileName: card.querySelector("img").alt
+    })),
+    uploads: [...document.querySelectorAll(".product-image-upload-draft")].map((row) => ({
+      index: row.dataset.uploadIndex,
+      role: row.querySelector("[data-upload-role]").value,
+      owner: row.querySelector("[data-upload-owner]").value
+    }))
+  };
+}
+
+async function handleProductLibraryStale(draft) {
+  productLibraryState.unsavedDraft = draft;
+  const id = productLibraryState.detail?.id;
+  if (!id) return;
+  try {
+    const result = await apiRequest(`/api/product-cards/${encodeURIComponent(id)}`);
+    productLibraryState.detail = result.productCard;
+    renderProductCardDetail(result.productCard, draft);
+    setProductCardFeedback(
+      `检测到其他人已更新服务器版本（${result.productCard.updatedAt}）。你的未保存值已保留，请对照后再次保存；系统未自动重试。`,
+      "conflict"
+    );
+  } catch (error) {
+    setProductCardFeedback(`冲突后刷新失败：${error.message}。你的未保存值仍保留在内存中。`, "error");
+  }
+}
+
+async function saveProductCard() {
+  if (productLibraryState.saving) return;
+  const form = document.querySelector("#productCardForm");
+  if (!form.reportValidity()) return;
+  const current = productLibraryState.detail;
+  const draft = captureProductLibraryDraft();
+  const body = productLibraryValues(form);
+  const button = document.querySelector("#saveProductCardButton");
+  productLibraryState.saving = true;
+  button.disabled = true;
+  setProductCardFeedback("正在保存商品…");
+  try {
+    if (current.id) body.expectedUpdatedAt = current.updatedAt;
+    const result = await apiRequest(current.id ? `/api/product-cards/${encodeURIComponent(current.id)}` : "/api/product-cards", {
+      method: current.id ? "PATCH" : "POST",
+      body
+    });
+    productLibraryState.detail = { ...result.productCard, skus: current.skus || [], images: current.images || [] };
+    await loadProductCards();
+    await openProductCard(result.productCard.id, { draft });
+    setProductCardFeedback("商品已保存。");
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
+    else setProductCardFeedback(`商品保存失败：${error.message}`, "error");
+  } finally {
+    productLibraryState.saving = false;
+    button.disabled = false;
+  }
+}
+
+async function archiveProductCard() {
+  const detail = productLibraryState.detail;
+  if (!detail?.id || !window.confirm(`归档商品“${detail.productName}”？关联 SKU 与图片也会归档。`)) return;
+  const draft = captureProductLibraryDraft();
+  try {
+    await apiRequest(`/api/product-cards/${encodeURIComponent(detail.id)}/archive`, {
+      method: "POST",
+      body: { expectedUpdatedAt: detail.updatedAt }
+    });
+    productLibraryState.detail = null;
+    document.querySelector("#productCardDetail").hidden = true;
+    document.querySelector("#productCardEmpty").hidden = false;
+    await loadProductCards();
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
+    else setProductCardFeedback(`商品归档失败：${error.message}`, "error");
+  }
+}
+
+async function saveProductSku(form) {
+  if (!form.reportValidity()) return;
+  const id = form.dataset.skuId;
+  const draft = captureProductLibraryDraft();
+  const body = Object.fromEntries(new FormData(form).entries());
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    if (id) body.expectedUpdatedAt = form.dataset.skuUpdatedAt;
+    await apiRequest(id ? `/api/product-skus/${encodeURIComponent(id)}` : `/api/product-cards/${encodeURIComponent(productLibraryState.detail.id)}/skus`, {
+      method: id ? "PATCH" : "POST",
+      body
+    });
+    if (!id) draft.skus = draft.skus.filter((sku) => sku.id);
+    await openProductCard(productLibraryState.detail.id, { draft });
+    await loadProductCards();
+    setProductCardFeedback("SKU 已保存。");
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
+    else setProductCardFeedback(`SKU 保存失败：${error.message}`, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function archiveProductSku(form) {
+  if (!window.confirm(`归档 SKU“${form.elements.namedItem("skuCode").value}”？`)) return;
+  const draft = captureProductLibraryDraft();
+  try {
+    await apiRequest(`/api/product-skus/${encodeURIComponent(form.dataset.skuId)}/archive`, {
+      method: "POST",
+      body: { expectedUpdatedAt: form.dataset.skuUpdatedAt }
+    });
+    const refreshDraft = { ...draft, skus: draft.skus.filter((sku) => sku.id !== form.dataset.skuId) };
+    await openProductCard(productLibraryState.detail.id, { draft: refreshDraft });
+    await loadProductCards();
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
+    else setProductCardFeedback(`SKU 归档失败：${error.message}`, "error");
+  }
+}
+
+function renderProductImageUploadDrafts() {
+  const files = [...(document.querySelector("#productImageUpload").files || [])];
+  const drafts = document.querySelector("#productImageUploadDrafts");
+  const detail = productLibraryState.detail;
+  drafts.innerHTML = files.map((file, index) => `<article class="product-image-upload-draft" data-upload-index="${index}">
+    <strong>${escapeHtml(file.name)}</strong>
+    <label><span>图片角色</span><select data-upload-role required><option value="">请选择角色</option>${imageRoleOptions("")}</select></label>
+    <label><span>图片归属</span><select data-upload-owner required><option value="">请选择归属</option><option value="card">商品共有</option>${(detail?.skus || []).map((sku) => `<option value="${escapeHtml(sku.id)}">SKU · ${escapeHtml(sku.skuCode)}</option>`).join("")}</select></label>
+    <small data-upload-result></small>
+  </article>`).join("");
+  document.querySelector("#uploadProductImagesButton").disabled = !files.length;
+  document.querySelector("#productImageUploadStatus").textContent = files.length ? `待分类 ${files.length} 个文件。` : "";
+}
+
+async function uploadProductImages() {
+  const input = document.querySelector("#productImageUpload");
+  const files = [...input.files];
+  const rows = [...document.querySelectorAll(".product-image-upload-draft")];
+  const draft = captureProductLibraryDraft();
+  const metadata = rows.map((row) => ({
+    role: row.querySelector("[data-upload-role]").value,
+    owner: row.querySelector("[data-upload-owner]").value
+  }));
+  if (!files.length || metadata.length !== files.length || metadata.some((item) => !item.role || !item.owner)) {
+    document.querySelector("#productImageUploadStatus").textContent = "请为每个文件选择图片角色与归属。";
+    return;
+  }
+  const formData = new FormData();
+  files.forEach((file) => formData.append("files", file));
+  formData.append("metadata", JSON.stringify(metadata.map((item) => ({
+    role: item.role,
+    productSkuId: item.owner === "card" ? null : item.owner
+  }))));
+  const button = document.querySelector("#uploadProductImagesButton");
+  button.disabled = true;
+  try {
+    const result = await apiRequest(`/api/product-cards/${encodeURIComponent(productLibraryState.detail.id)}/images`, {
+      method: "POST",
+      body: formData
+    });
+    await openProductCard(productLibraryState.detail.id, { draft });
+    const failuresByName = new Map(result.failures.map((failure) => [failure.fileName, failure]));
+    const resultRows = [...document.querySelectorAll(".product-image-upload-draft")];
+    resultRows.forEach((row, index) => {
+      const failure = failuresByName.get(files[index].name);
+      row.querySelector("[data-upload-role]").value = metadata[index].role;
+      row.querySelector("[data-upload-owner]").value = metadata[index].owner;
+      row.classList.add(failure ? "failed" : "succeeded");
+      row.querySelector("[data-upload-result]").textContent = failure ? `上传失败：${failure.message}` : "上传成功，已加入图片库。";
+    });
+    if (result.failures.length) {
+      document.querySelector("#productImageUploadStatus").textContent = `${result.images.length} 个成功，${result.failures.length} 个失败；成功图片已保留。`;
+      button.disabled = true;
+    } else {
+      input.value = "";
+      renderProductImageUploadDrafts();
+      document.querySelector("#productImageUploadStatus").textContent = `已上传 ${result.images.length} 个图片。`;
+    }
+  } catch (error) {
+    document.querySelector("#productImageUploadStatus").textContent = `上传失败：${error.message}`;
+    button.disabled = false;
+  }
+}
+
+async function updateProductImageRole(card) {
+  const draft = captureProductLibraryDraft();
+  const owner = card.querySelector("[data-image-owner]").value;
+  try {
+    await apiRequest(`/api/product-images/${encodeURIComponent(card.dataset.imageId)}`, {
+      method: "PATCH",
+      body: {
+        role: card.querySelector("[data-image-role]").value,
+        productSkuId: owner === "card" ? null : owner,
+        expectedUpdatedAt: card.dataset.imageUpdatedAt
+      }
+    });
+    await openProductCard(productLibraryState.detail.id, { draft });
+    setProductCardFeedback("图片分类已保存。");
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
+    else setProductCardFeedback(`图片分类保存失败：${error.message}`, "error");
+  }
+}
+
+async function setDefaultProductImage(card) {
+  const draft = captureProductLibraryDraft();
+  try {
+    await apiRequest(`/api/product-images/${encodeURIComponent(card.dataset.imageId)}/default`, {
+      method: "POST",
+      body: { expectedUpdatedAt: card.dataset.imageUpdatedAt }
+    });
+    await openProductCard(productLibraryState.detail.id, { draft });
+    setProductCardFeedback("默认图片已更新。");
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
+    else setProductCardFeedback(`默认图片更新失败：${error.message}`, "error");
+  }
+}
+
+async function archiveProductImage(card) {
+  if (!window.confirm("归档这张商品图片？")) return;
+  const draft = captureProductLibraryDraft();
+  try {
+    await apiRequest(`/api/product-images/${encodeURIComponent(card.dataset.imageId)}/archive`, {
+      method: "POST",
+      body: { expectedUpdatedAt: card.dataset.imageUpdatedAt }
+    });
+    const refreshDraft = { ...draft, images: draft.images.filter((image) => image.id !== card.dataset.imageId) };
+    await openProductCard(productLibraryState.detail.id, { draft: refreshDraft });
+  } catch (error) {
+    if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(draft);
+    else setProductCardFeedback(`图片归档失败：${error.message}`, "error");
+  }
+}
+
+function initProductLibrary() {
+  let searchTimer = null;
+  document.querySelector("#productCardSearch").addEventListener("input", (event) => {
+    productLibraryState.query = event.target.value.trim();
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => loadProductCards(), 250);
+  });
+  document.querySelector("#productCardArchived").addEventListener("change", (event) => {
+    productLibraryState.openToken += 1;
+    productLibraryState.includeArchived = event.target.checked;
+    productLibraryState.detail = null;
+    document.querySelector("#productCardDetail").hidden = true;
+    document.querySelector("#productCardEmpty").hidden = false;
+    loadProductCards();
+  });
+  document.querySelector("#productCardList").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-product-card-id]");
+    if (button) openProductCard(button.dataset.productCardId);
+  });
+  document.querySelector("#productCardLoadMore").addEventListener("click", (event) => {
+    event.currentTarget.disabled = true;
+    loadProductCards({ append: true });
+  });
+  document.querySelector("#newProductCard").addEventListener("click", () => {
+    productLibraryState.openToken += 1;
+    productLibraryState.detail = { id: null, status: "active", skus: [], images: [] };
+    renderProductCardDetail(productLibraryState.detail);
+    setProductCardFeedback("填写商品事实后保存，再添加 SKU 与图片。");
+  });
+  document.querySelector("#productCardForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveProductCard();
+  });
+  document.querySelector("#archiveProductCard").addEventListener("click", archiveProductCard);
+  document.querySelector("#newProductSku").addEventListener("click", () => {
+    const list = document.querySelector("#productSkuList");
+    if (list.querySelector('.product-sku-card[data-sku-id=""]')) return;
+    list.insertAdjacentHTML("afterbegin", skuFormMarkup());
+  });
+  document.querySelector("#productSkuList").addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveProductSku(event.target);
+  });
+  document.querySelector("#productSkuList").addEventListener("click", (event) => {
+    const form = event.target.closest(".product-sku-card");
+    if (event.target.closest("[data-cancel-sku]")) form.remove();
+    if (event.target.closest("[data-archive-sku]")) archiveProductSku(form);
+  });
+  document.querySelector("#productImageUpload").addEventListener("change", renderProductImageUploadDrafts);
+  document.querySelector("#uploadProductImagesButton").addEventListener("click", uploadProductImages);
+  document.querySelector("#productImageGrid").addEventListener("click", (event) => {
+    const card = event.target.closest(".product-image-card");
+    if (!card) return;
+    if (event.target.closest("[data-update-image]")) updateProductImageRole(card);
+    if (event.target.closest("[data-default-image]")) setDefaultProductImage(card);
+    if (event.target.closest("[data-archive-image]")) archiveProductImage(card);
+  });
 }
 
 function librarySelectionForInput(inputId) {
@@ -3030,6 +3586,7 @@ document.querySelectorAll("[data-decision]").forEach((button) => {
 
 renderResult(collectFormData(), workflowDefinitions.method2);
 initAuthControls();
+initProductLibrary();
 
 const requestedView = new URLSearchParams(window.location.search).get("view");
 if (requestedView && views[requestedView]) {

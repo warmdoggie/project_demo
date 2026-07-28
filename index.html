@@ -37,6 +37,7 @@
         <button class="nav-item" data-view="precision">
           <span>⌖</span>精确需求制作
         </button>
+        <button class="nav-item" data-view="productLibrary"><span>▦</span>商品库</button>
         <button class="nav-item" data-view="history">
           <span>◷</span>保存历史
         </button>
@@ -885,6 +886,71 @@
         <div class="form-actions">
           <button type="button" class="secondary-button" data-back="request">← 修改需求</button>
           <button type="button" class="primary-button" id="confirmWorkflow">确认并进入工作台 <b>→</b></button>
+        </div>
+      </section>
+
+      <section class="view product-library-view" id="productLibraryView">
+        <header class="product-library-head">
+          <div>
+            <p class="eyebrow">PRODUCT LIBRARY</p>
+            <h2>商品库管理</h2>
+            <p>集中维护商品事实、SKU 与已分类图片。</p>
+          </div>
+          <div class="product-library-filters">
+            <label class="product-library-search"><span>搜索商品</span><input id="productCardSearch" type="search" placeholder="商品名、品牌或 SKU"></label>
+            <label class="product-library-toggle"><input id="productCardArchived" type="checkbox"><span>查看已归档</span></label>
+            <button type="button" class="primary-button" id="newProductCard">新建商品</button>
+          </div>
+        </header>
+
+        <div class="product-library-status" id="productLibraryStatus" aria-live="polite"></div>
+        <div class="product-library-layout">
+          <aside class="product-card-browser" aria-label="商品列表">
+            <div id="productCardList" class="product-card-list"></div>
+            <button type="button" class="secondary-button small" id="productCardLoadMore" hidden>加载更多</button>
+          </aside>
+
+          <section class="product-card-editor" id="productCardEditor">
+            <div class="product-library-empty" id="productCardEmpty">从左侧选择商品，或新建商品卡。</div>
+            <div id="productCardDetail" hidden>
+              <form id="productCardForm">
+                <header class="product-editor-heading">
+                  <div><p class="eyebrow">PRODUCT FACTS</p><h3 id="productCardEditorTitle">商品事实</h3></div>
+                  <div class="product-editor-actions">
+                    <button type="button" class="danger-button" id="archiveProductCard">归档商品</button>
+                    <button type="submit" class="primary-button" id="saveProductCardButton">保存商品</button>
+                  </div>
+                </header>
+                <div class="product-library-feedback" id="productCardFeedback" aria-live="polite"></div>
+                <div class="product-facts-grid">
+                  <label><span>商品名称</span><input name="productName" required></label>
+                  <label><span>品牌</span><input name="brand"></label>
+                  <label><span>类目</span><input name="category"></label>
+                  <label><span>尺寸</span><input name="dimensions"></label>
+                  <label class="wide"><span>包装文字（每行一项）</span><textarea name="packageText" rows="3"></textarea></label>
+                  <label class="wide"><span>商品声明（每行一项）</span><textarea name="claims" rows="3"></textarea></label>
+                  <label><span>成分（每行一项）</span><textarea name="ingredients" rows="3"></textarea></label>
+                  <label><span>配件（每行一项）</span><textarea name="accessories" rows="3"></textarea></label>
+                  <label><span>工艺（每行一项）</span><textarea name="craft" rows="3"></textarea></label>
+                  <label><span>使用建议（每行一项）</span><textarea name="usageAdvice" rows="3"></textarea></label>
+                  <label class="wide"><span>售后说明（每行一项）</span><textarea name="afterSales" rows="3"></textarea></label>
+                </div>
+              </form>
+
+              <section class="product-editor-section" aria-labelledby="productSkuTitle">
+                <header><div><h3 id="productSkuTitle">SKU</h3><p>维护色号、规格与 SKU 专属事实。</p></div><button type="button" class="secondary-button small" id="newProductSku">添加 SKU</button></header>
+                <div id="productSkuList" class="product-sku-list"></div>
+              </section>
+
+              <section class="product-editor-section" aria-labelledby="productImageTitle">
+                <header><div><h3 id="productImageTitle">商品图片</h3><p>上传前逐张选择图片角色与商品/SKU 归属。</p></div></header>
+                <label class="product-image-upload"><span>选择商品图片</span><input id="productImageUpload" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple></label>
+                <div id="productImageUploadDrafts" class="product-image-upload-drafts"></div>
+                <div class="product-image-upload-actions"><span id="productImageUploadStatus" aria-live="polite"></span><button type="button" class="primary-button" id="uploadProductImagesButton" disabled>上传已分类图片</button></div>
+                <div id="productImageGrid" class="product-image-grid"></div>
+              </section>
+            </div>
+          </section>
         </div>
       </section>
 
