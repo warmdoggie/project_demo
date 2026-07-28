@@ -1,14 +1,17 @@
 const { createHttpError } = require("../utils/errors");
 const { buildAssetManifest, createExecutionPackage } = require("./promptExecutionPackage");
 const { adaptPromptSections } = require("./promptProviderAdapter");
+const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
 
-const NEGATIVE_TEXT = Object.freeze({
-  additional_product: "不得添加额外商品主体",
-  unregistered_accessory: "不得添加未登记的配件或赠品",
-  altered_packaging: "不得改变包装结构、材质或标签位置",
-  unregistered_claim: "不得新增、暗示或夸大未经批准的功效与承诺",
-  incorrect_logo: "不得改写、变形或替换品牌 Logo",
-  incorrect_packaging_text: "不得改写、翻译、增删或拼错包装文字"
+const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
+  shape: "产品形状",
+  structure: "结构",
+  proportions: "比例",
+  color: "颜色",
+  material: "材质",
+  logo: "Logo",
+  packaging_text: "包装文字",
+  sku: "SKU"
 });
 
 const NO_SUITE_CONTACT_SHEET = Object.freeze({
@@ -117,6 +120,11 @@ function productIdentityLines(productVisualIr) {
   ].filter(Boolean);
 }
 
+function productIdentityPolicyLine() {
+  const labels = COMMON_PRODUCT_IDENTITY_LOCKS.map((code) => PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE[code] || code);
+  return `${labels.slice(0, -1).join("、")}和 ${labels.at(-1)} 必须保持；产品自带 Logo 和包装文字必须保留。`;
+}
+
 function styleReferenceLines(styleIr) {
   if (!styleIr) return [];
   return [
@@ -169,7 +177,7 @@ function compilePromptItem(input = {}) {
   }
 
   const negativeInstructions = [
-    ...skill.negativeElements.map((code) => ({ code, text: NEGATIVE_TEXT[code] || `避免 ${code}` })),
+    ...skill.negativeElements.map((code) => ({ code, text: NEGATIVE_TEXT_BY_CODE[code] || `避免 ${code}` })),
     NO_SUITE_CONTACT_SHEET
   ];
   const sections = {
@@ -184,7 +192,7 @@ function compilePromptItem(input = {}) {
       "不要展示整套套图或其他图位；保留当前任务明确要求的拼接、对比、多色上脸和多角度构图"
     ]),
     productFacts: linesSection("产品事实", renderFactLines(registry)),
-    productIdentity: linesSection("产品保真要求", ["将用户提供的产品标准图作为唯一产品身份参考，严格保持外观、结构、比例、Logo、包装文字、颜色、材质和 SKU 一致。", ...productIdentityLines(constraints.productVisualIr)]),
+    productIdentity: linesSection("产品保真要求", [productIdentityPolicyLine(), "将用户提供的产品标准图作为唯一产品身份参考。", ...productIdentityLines(constraints.productVisualIr)]),
     subject: linesSection("主体、人物、动作与场景", [
       creativeIr?.creativeDirection || `围绕${cn(skill.slotId)}建立明确的主体叙事`,
       creativeIr ? `画面包含 ${creativeIr.composition.productCount} 个商品主体；${cn(creativeIr.composition.layoutType)}必须服务于本张销售目的` : "按已登记商品事实展示主体",

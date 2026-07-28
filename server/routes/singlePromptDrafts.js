@@ -7,7 +7,7 @@ const router = express.Router();
 
 router.post("/single-prompt-drafts", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    sendSuccess(res, await generateSinglePromptDraft(req.body), 201);
+    sendSuccess(res, await generateSinglePromptDraft(req.body, req.currentUser?.id), 201);
   } catch (error) {
     next(error);
   }

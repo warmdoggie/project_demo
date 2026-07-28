@@ -1,9 +1,33 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+process.env.STORAGE_DRIVER = "json";
 process.env.PROMPT_AGENT_PROVIDER = "mock";
-const { generateSinglePromptDraft } = require("../services/singlePromptDraftService");
 
 async function verify() {
-  const result = await generateSinglePromptDraft({
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-single-prompt-draft-"));
+  const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
+  const { generateSinglePromptDraft } = require("../services/singlePromptDraftService");
+  await ensureDatabase();
+  await updateDatabase((db) => ({
+    ...db,
+    users: [
+      { id: "designer_1", role: "designer" },
+      { id: "designer_2", role: "designer" }
+    ],
+    tasks: [
+      { id: "task_owned", workflowType: "single", createdBy: "designer_1" },
+      { id: "task_foreign", workflowType: "single", createdBy: "designer_2" }
+    ],
+    assets: [
+      { id: "asset_identity", taskId: "task_owned", type: "product_standard", createdBy: "designer_1" },
+      { id: "asset_repair", taskId: "task_owned", type: "product_standard", createdBy: "designer_1" },
+      { id: "asset_style", taskId: "task_owned", type: "reference_layout", createdBy: "designer_1" },
+      { id: "asset_foreign", taskId: "task_foreign", type: "product_standard", createdBy: "designer_2" }
+    ]
+  }));
+  const normal = await generateSinglePromptDraft({
     imageType: "selling_point",
     creativeDirection: "玫瑰金背景，单一产品主体",
     productFacts: {
@@ -15,12 +39,149 @@ async function verify() {
       claims: ["镜面亮泽"]
     }
   });
-  assert.equal(result.requiresHumanReview, true);
-  assert.match(result.promptText, /只生成 1 张/);
-  assert.match(result.promptText, /唯一产品身份基准/);
-  assert.match(result.promptText, /LIP BALM STICK/);
+  assert.equal(normal.source, "mock");
+  assert.equal(normal.requiresHumanReview, true);
+  assert.match(normal.promptText, /只生成 1 张/);
+  assert.match(normal.promptText, /唯一产品身份基准/);
+  assert.match(normal.promptText, /LIP BALM STICK/);
+
+  const retouch = await generateSinglePromptDraft({
+    assistSkill: "product-image-retouching",
+    retouch: {
+      taskType: "white_background_single",
+      inputAssets: [{ assetId: "asset_identity", role: "product_identity" }]
+    },
+    productFacts: {
+      productName: "Shimmer Tinted Lip Balm",
+      packageText: ["LIP BALM STICK"],
+      skus: ["04 | Berry"],
+      claims: ["镜面亮泽"]
+    }
+  }, "designer_1");
+  assert.equal(retouch.assistSkill, "product-image-retouching");
+  assert.match(retouch.promptText, /【产品保真锁定】/);
+  assert.match(retouch.promptText, /RGB 255,255,255/);
+  assert.match(retouch.negativePrompt, /不得改变产品形状/);
+  assert.equal(retouch.skillVersion, "product-image-retouching-v1");
+  assert.equal(retouch.policyVersion, "product-retouch-policy-v1");
+  assert.equal(retouch.requiresHumanReview, false);
+  assert.match(retouch.promptText, /SKU：04 \| Berry/);
+  assert.match(retouch.promptText, /已确认卖点：镜面亮泽/);
+
+  await assert.rejects(
+    () => generateSinglePromptDraft({
+      assistSkill: "product-image-retouching",
+      retouch: {
+        taskType: "white_background_single",
+        inputAssets: [{ assetId: "asset_missing", role: "product_identity" }]
+      },
+      productFacts: { productName: "Shimmer Tinted Lip Balm" }
+    }, "designer_1"),
+    (error) => error?.code === "NOT_FOUND"
+  );
+  await assert.rejects(
+    () => generateSinglePromptDraft({
+      assistSkill: "product-image-retouching",
+      retouch: {
+        taskType: "white_background_single",
+        inputAssets: [{ assetId: "asset_foreign", role: "product_identity" }]
+      },
+      productFacts: { productName: "Shimmer Tinted Lip Balm" }
+    }, "designer_1"),
+    (error) => error?.code === "FORBIDDEN"
+  );
+  await assert.rejects(
+    () => generateSinglePromptDraft({
+      assistSkill: "product-image-retouching",
+      retouch: {
+        taskType: "white_background_single",
+        inputAssets: [{ assetId: "asset_style", role: "product_identity" }]
+      },
+      productFacts: { productName: "Shimmer Tinted Lip Balm" }
+    }, "designer_1"),
+    (error) => error?.code === "VALIDATION_ERROR"
+  );
+  await assert.rejects(
+    () => generateSinglePromptDraft({
+      assistSkill: "product-image-retouching",
+      retouch: {
+        taskType: "commercial_retouch_general",
+        inputAssets: [{ assetId: "asset_identity", role: "product_identity" }],
+        repairMissingStructure: true,
+        verifiedRepairAssetIds: ["asset_repair"]
+      },
+      productFacts: { productName: "Shimmer Tinted Lip Balm" }
+    }, "designer_1"),
+    (error) => error?.code === "VALIDATION_ERROR"
+  );
+
+  const repaired = await generateSinglePromptDraft({
+    assistSkill: "product-image-retouching",
+    retouch: {
+      taskType: "commercial_retouch_general",
+      inputAssets: [{ assetId: "asset_repair", role: "product_identity" }],
+      repairMissingStructure: true,
+      verifiedRepairAssetIds: ["asset_repair"]
+    },
+    productFacts: { productName: "Shimmer Tinted Lip Balm" }
+  }, "designer_1");
+  assert.match(repaired.promptText, /repair_structure/);
+
+  const ordinaryMaterial = await generateSinglePromptDraft({
+    assistSkill: "product-image-retouching",
+    retouch: { taskType: "commercial_retouch_general", ordinaryMaterial: true },
+    productFacts: { productName: "Shimmer Tinted Lip Balm" }
+  });
+  for (const guard of ["抑制镜面化", "抑制塑料化", "避免过度磨皮", "避免不真实高光"]) {
+    assert.match(ordinaryMaterial.promptText, new RegExp(guard));
+  }
+
+  const directedRetouch = await generateSinglePromptDraft({
+    assistSkill: "product-image-retouching",
+    creativeDirection: "保持深蓝背景，使用柔和侧逆光",
+    retouch: { taskType: "commercial_retouch_general" },
+    productFacts: { productName: "Shimmer Tinted Lip Balm" }
+  });
+  assert.match(directedRetouch.promptText, /用户明确方向（优先于模板默认值）：保持深蓝背景，使用柔和侧逆光/);
+  assert.match(directedRetouch.promptText, /锁定：形状、结构、比例、颜色、材质、Logo、包装原文、SKU/);
+
+  const promptAndGenerate = await generateSinglePromptDraft({
+    assistSkill: "product-image-retouching",
+    outputMode: "prompt_and_generate",
+    retouch: { taskType: "commercial_retouch_general" },
+    productFacts: { productName: "Shimmer Tinted Lip Balm" }
+  });
+  assert.equal(promptAndGenerate.outputMode, "prompt_and_generate");
+  assert.equal(promptAndGenerate.requiresHumanReview, true);
+  assert.equal("generationJob" in promptAndGenerate, false);
+
+  await assert.rejects(
+    () => generateSinglePromptDraft({
+      assistSkill: "unknown-skill",
+      productFacts: { productName: "Shimmer Tinted Lip Balm" }
+    }),
+    (error) => error?.code === "VALIDATION_ERROR"
+  );
+  await assert.rejects(
+    () => generateSinglePromptDraft({
+      assistSkill: "",
+      productFacts: { productName: "Shimmer Tinted Lip Balm" }
+    }),
+    (error) => error?.code === "VALIDATION_ERROR"
+  );
+  await assert.rejects(
+    () => generateSinglePromptDraft({
+      assistSkill: "product-image-retouching",
+      retouch: { taskType: "commercial_retouch_general" },
+      productFacts: { productName: "x".repeat(4001) }
+    }),
+    (error) => error?.code === "INPUT_TOO_LARGE"
+  );
   await assert.rejects(() => generateSinglePromptDraft({ productFacts: {} }), /产品名/);
-  console.log(JSON.stringify({ ok: true, cases: 5 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 33 }, null, 2));
 }
 
-verify();
+verify().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

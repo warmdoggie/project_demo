@@ -4,6 +4,18 @@ const { createHttpError } = require("../utils/errors");
 const { ProxyAgent } = require("undici");
 const { selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
 const { assertLocalProxyAvailable } = require("../providers/providerTransport");
+const { runProductRetouchSkill } = require("../skills/product-image-retouching");
+const { resolveProductRetouchAssets } = require("./productRetouchAssetResolver");
+
+const SINGLE_PROMPT_SYSTEM_POLICY = Object.freeze([
+  "你是电商单图提示词规划器。",
+  "只返回可直接用于生图的一段中文提示词。",
+  "只能使用用户提供的产品事实，必须锁定产品身份，不得虚构文字、功效、成分、配件、数字或认证；只规划一张图，不得输出套图。",
+  "产品身份参考图优先于其他参考资产。",
+  "风格参考图只能贡献构图、光线、配色和氛围，不得贡献商品身份、Logo、包装文字、SKU 或卖点。",
+  "不得补齐模糊或不确定的包装文字。",
+  "产品自身 Logo 与包装文字不得删除、遮盖或改写。"
+]);
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -34,7 +46,7 @@ function buildFallbackPrompt(input) {
   ].join("\n\n");
 }
 
-async function generateSinglePromptDraft(rawInput = {}) {
+async function generateSinglePromptDraft(rawInput = {}, actorId) {
   const safe = sanitizePromptInput(rawInput, { maxStringLength: 4000, maxTotalLength: 20000 });
   const productFacts = safe.productFacts && typeof safe.productFacts === "object" ? safe.productFacts : {};
   if (!text(productFacts.productName)) throw createHttpError(400, "VALIDATION_ERROR", "产品名是生成提示词的必填事实");
@@ -43,6 +55,28 @@ async function generateSinglePromptDraft(rawInput = {}) {
     creativeDirection: text(safe.creativeDirection),
     productFacts: { ...productFacts, productName: text(productFacts.productName) }
   };
+  if (safe.assistSkill !== undefined && safe.assistSkill !== null) {
+    if (safe.assistSkill !== "product-image-retouching") {
+      throw createHttpError(400, "VALIDATION_ERROR", "Unknown prompt draft assist skill", { assistSkill: safe.assistSkill });
+    }
+    const retouch = await resolveProductRetouchAssets({
+      ...(safe.retouch && typeof safe.retouch === "object" ? safe.retouch : {}),
+      userDirection: input.creativeDirection
+    }, actorId);
+    const result = runProductRetouchSkill({
+      productFacts: input.productFacts,
+      retouch,
+      outputMode: safe.outputMode
+    });
+    if (result.outputMode === "prompt_and_generate") {
+      return {
+        ...result,
+        requiresHumanReview: true,
+        reviewReasons: [...new Set([...result.reviewReasons, "generation_requires_human_confirmation"])]
+      };
+    }
+    return result;
+  }
   const config = assertPromptRoleReady("creative_planner");
   if (config.provider === "mock") return { promptText: buildFallbackPrompt(input), source: "mock", requiresHumanReview: true };
 
@@ -58,7 +92,7 @@ async function generateSinglePromptDraft(rawInput = {}) {
       temperature: 0.2,
       max_tokens: 1800,
       messages: [
-        { role: "system", content: "你是电商单图提示词规划器。只返回可直接用于生图的一段中文提示词。只能使用用户提供的产品事实，必须锁定产品身份，不得虚构文字、功效、成分、配件、数字或认证；只规划一张图，不得输出套图。" },
+        { role: "system", content: SINGLE_PROMPT_SYSTEM_POLICY.join("") },
         { role: "user", content: JSON.stringify(input) }
       ]
     }),
@@ -72,4 +106,4 @@ async function generateSinglePromptDraft(rawInput = {}) {
   return { promptText, source: "ai", requiresHumanReview: true };
 }
 
-module.exports = { buildFallbackPrompt, generateSinglePromptDraft };
+module.exports = { SINGLE_PROMPT_SYSTEM_POLICY, buildFallbackPrompt, generateSinglePromptDraft };

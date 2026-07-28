@@ -1,0 +1,146 @@
+[
+  {
+    "id": "single-white-background",
+    "input": {
+      "request": {
+        "taskType": "white_background_single",
+        "inputAssets": [{ "assetId": "asset_white_1", "role": "product_identity", "order": 0 }]
+      },
+      "productFacts": {
+        "productName": "晨光保温杯",
+        "brand": "山岚",
+        "dimensions": "500ml",
+        "packageText": ["MORNING CUP"],
+        "skus": [{ "id": "MC-500", "label": "晨雾蓝", "color": "蓝色", "specification": "500ml" }],
+        "confirmedSellingPoints": ["双层真空杯体"]
+      }
+    },
+    "requiredText": ["RGB 255,255,255", "晨光保温杯", "山岚", "MORNING CUP", "MC-500", "双层真空杯体"],
+    "forbiddenText": ["8K", "2048×2048", "2048x2048"],
+    "expectedReviewReasons": []
+  },
+  {
+    "id": "preserve-background",
+    "input": {
+      "request": {
+        "taskType": "preserve_background_single",
+        "inputAssets": [{ "assetId": "asset_preserve_1", "role": "product_identity", "order": 0 }]
+      },
+      "productFacts": {
+        "productName": "手作陶瓷盘",
+        "brand": "青瓦工房",
+        "dimensions": "直径 20cm",
+        "packageText": ["QINGWA"],
+        "skus": [],
+        "confirmedSellingPoints": ["保留釉面自然纹理"]
+      }
+    },
+    "requiredText": ["保留原始背景", "手作陶瓷盘", "QINGWA"],
+    "forbiddenText": ["替换背景", "8K", "2048×2048"],
+    "expectedReviewReasons": []
+  },
+  {
+    "id": "batch-white-background",
+    "input": {
+      "request": {
+        "taskType": "white_background_batch",
+        "inputAssets": [
+          { "assetId": "asset_batch_1", "role": "product_identity", "order": 0 },
+          { "assetId": "asset_batch_2", "role": "product_identity", "order": 1 }
+        ],
+        "assetBindings": [
+          { "assetId": "asset_batch_1", "composition": { "position": "居中", "angle": "正面", "scale": "65%", "negative_space": "均衡" } },
+          { "assetId": "asset_batch_2", "composition": { "position": "居中", "angle": "正面", "scale": "65%", "negative_space": "均衡" } }
+        ]
+      },
+      "productFacts": {
+        "productName": "果香护手霜套组",
+        "brand": "柔光",
+        "dimensions": "30ml × 2",
+        "packageText": ["SOFT GLOW"],
+        "skus": [{ "id": "SG-01", "label": "无花果", "color": "紫色", "specification": "30ml" }],
+        "confirmedSellingPoints": ["两件套装"]
+      }
+    },
+    "requiredText": ["RGB 255,255,255", "批量", "asset_batch_1", "asset_batch_2"],
+    "forbiddenText": ["8K", "2048×2048"],
+    "expectedReviewReasons": []
+  },
+  {
+    "id": "general-material-retouch",
+    "input": {
+      "request": {
+        "taskType": "commercial_retouch_general",
+        "inputAssets": [{ "assetId": "asset_material_1", "role": "product_identity", "order": 0 }]
+      },
+      "productFacts": {
+        "productName": "磨砂玻璃精华瓶",
+        "brand": "澄见",
+        "dimensions": "30ml",
+        "packageText": ["CLEAR VIEW"],
+        "skus": [],
+        "confirmedSellingPoints": ["磨砂玻璃材质"],
+        "retouchModifiers": ["抑制镜面化", "抑制塑料化", "避免过度磨皮", "避免不真实高光"]
+      }
+    },
+    "requiredText": ["抑制镜面化", "抑制塑料化", "避免过度磨皮", "避免不真实高光"],
+    "forbiddenText": ["8K", "2048×2048"],
+    "expectedReviewReasons": []
+  },
+  {
+    "id": "white-preserve-conflict",
+    "input": {
+      "request": {
+        "taskType": "white_background_single",
+        "backgroundMode": "preserve",
+        "inputAssets": [{ "assetId": "asset_conflict_1", "role": "product_identity", "order": 0 }]
+      },
+      "productFacts": { "productName": "冲突样品" }
+    },
+    "requiredText": [],
+    "forbiddenText": [],
+    "expectedReviewReasons": [],
+    "expectedErrorCode": "VALIDATION_ERROR"
+  },
+  {
+    "id": "uncertain-packaging-text",
+    "input": {
+      "request": {
+        "taskType": "commercial_retouch_general",
+        "inputAssets": [{ "assetId": "asset_uncertain_1", "role": "product_identity", "order": 0 }]
+      },
+      "productFacts": {
+        "productName": "旅行洗漱瓶",
+        "brand": "轻途",
+        "packageText": ["LIGHT PATH"],
+        "uncertainPackageText": "模糊的未知包装文字",
+        "skus": [],
+        "confirmedSellingPoints": []
+      }
+    },
+    "requiredText": ["LIGHT PATH"],
+    "forbiddenText": ["模糊的未知包装文字", "8K", "2048×2048"],
+    "expectedReviewReasons": ["uncertain_packaging_text"]
+  },
+  {
+    "id": "allowed-recompose",
+    "input": {
+      "request": {
+        "taskType": "white_background_single",
+        "allowRecompose": true,
+        "inputAssets": [{ "assetId": "asset_recompose_1", "role": "product_identity", "order": 0 }]
+      },
+      "productFacts": {
+        "productName": "折叠收纳篮",
+        "brand": "居序",
+        "dimensions": "40 × 30 × 25cm",
+        "packageText": ["HOME ORDER"],
+        "skus": [{ "id": "HO-40", "label": "米白", "color": "米白色", "specification": "大号" }],
+        "confirmedSellingPoints": ["允许重新构图"]
+      }
+    },
+    "requiredText": ["允许重新构图", "负空间", "RGB 255,255,255"],
+    "forbiddenText": ["8K", "2048×2048"],
+    "expectedReviewReasons": []
+  }
+]

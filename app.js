@@ -1,3 +1,67 @@
+/* product-retouch-ui:start */
+const singleRetouchUi = Object.freeze((() => {
+  const BATCH_HELP = "请先将多张产品图保存到素材库并逐一选择";
+  const reviewReasonLabels = Object.freeze({
+    missing_product_identity_asset: "缺少已保存的产品身份素材",
+    uncertain_packaging_text: "包装文字存在不确定内容",
+    generation_requires_human_confirmation: "生成前需要人工确认"
+  });
+
+  function savedAssetIds(values = []) {
+    return [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
+  }
+
+  function batchGate({ assistSkill, taskType, savedAssetIds: values = [] } = {}) {
+    const ids = savedAssetIds(values);
+    const blocked = assistSkill === "product-image-retouching"
+      && taskType === "white_background_batch"
+      && ids.length < 2;
+    return { blocked, message: blocked ? BATCH_HELP : "", savedAssetIds: ids };
+  }
+
+  function generationGate({ assistSkill, taskType } = {}) {
+    const blocked = assistSkill === "product-image-retouching" && taskType === "white_background_batch";
+    return {
+      blocked,
+      message: blocked ? "批量精修暂不支持直接生图，请仅生成并导出提示词。" : ""
+    };
+  }
+
+  function collectRequest({
+    assistSkill,
+    taskType,
+    allowRecompose = false,
+    ordinaryMaterial = false,
+    savedAssetIds: values = []
+  } = {}) {
+    if (assistSkill !== "product-image-retouching") return null;
+    const ids = savedAssetIds(values);
+    const inputAssets = ids.map((assetId, order) => ({ assetId, role: "product_identity", order }));
+    const retouch = {
+      taskType,
+      allowRecompose: Boolean(allowRecompose),
+      ordinaryMaterial: Boolean(ordinaryMaterial),
+      inputAssets
+    };
+    if (taskType === "white_background_batch") {
+      retouch.assetBindings = ids.map((assetId) => ({
+        assetId,
+        composition: { preserveReference: true }
+      }));
+    }
+    return { assistSkill, outputMode: "prompt_only", retouch };
+  }
+
+  function reviewMessage(reasons = []) {
+    const readable = [...new Set(reasons)]
+      .map((reason) => reviewReasonLabels[reason] || "存在未分类审核项");
+    return `审核提示：${readable.join("；")}；需人工核对，系统不会自动勾选审核确认。`;
+  }
+
+  return { batchGate, collectRequest, generationGate, reviewMessage };
+})());
+/* product-retouch-ui:end */
+
 const views = {
   request: {
     el: document.querySelector("#requestView"),
@@ -65,6 +129,7 @@ const suiteUi = Object.freeze({
 let singleGenerated = false;
 let currentSingleGeneration = null;
 let selectedSingleTargets = new Set();
+let singlePromptDraftPending = false;
 const suiteRevisionDrafts = new Map();
 let currentHistoryFilter = "all";
 const uploadPreviewUrls = new Map();
@@ -536,6 +601,10 @@ function renderLibrarySelectionSummary(inputId) {
   }
   if (inputId === "singleReferenceFile") {
     document.querySelector("#singleReferencePreview small").textContent = count ? `${count} 个素材库参考图已选` : "支持排版图、风格图和品牌参考";
+  }
+  if (inputId === "singleProductFile") {
+    document.querySelector("#singleProductFileLabel").textContent = count ? `${count} 个已保存产品素材已选` : "建议使用已完成 AI 修图的产品图";
+    updateSingleRetouchUi();
   }
   if (inputId === "temuStandardFiles") {
     renderTemuLibrarySelectionSummary(inputId, "temuStandardLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");
@@ -2469,6 +2538,63 @@ function resetSinglePromptReview() {
   document.querySelector("#singlePromptReviewed").checked = false;
 }
 
+function selectedSavedRetouchAssetIds() {
+  return librarySelectionForInput("singleProductFile").map((asset) => asset.id);
+}
+
+function collectSingleRetouchRequest() {
+  return singleRetouchUi.collectRequest({
+    assistSkill: document.querySelector("#singleAssistSkill").value,
+    taskType: document.querySelector("#singleRetouchTaskType").value,
+    allowRecompose: document.querySelector("#singleAllowRecompose").checked,
+    ordinaryMaterial: document.querySelector("#singleOrdinaryMaterial").checked,
+    savedAssetIds: selectedSavedRetouchAssetIds()
+  });
+}
+
+function updateSingleRetouchUi(resetOptions = false) {
+  const assistSkill = document.querySelector("#singleAssistSkill").value;
+  const options = document.querySelector("#singleRetouchOptions");
+  const taskType = document.querySelector("#singleRetouchTaskType");
+  const generateButton = document.querySelector("#generateSinglePromptDraft");
+  const hint = document.querySelector("#singleRetouchHint");
+  const enabled = assistSkill === "product-image-retouching";
+
+  if (!enabled && resetOptions) {
+    taskType.value = "white_background_single";
+    document.querySelector("#singleAllowRecompose").checked = false;
+    document.querySelector("#singleOrdinaryMaterial").checked = false;
+    resetSinglePromptReview();
+  }
+  options.hidden = !enabled;
+  options.disabled = !enabled;
+  options.querySelectorAll("input, select").forEach((control) => {
+    control.disabled = !enabled;
+  });
+
+  const gate = singleRetouchUi.batchGate({
+    assistSkill,
+    taskType: taskType.value,
+    savedAssetIds: selectedSavedRetouchAssetIds()
+  });
+  const generationGate = singleRetouchUi.generationGate({ assistSkill, taskType: taskType.value });
+  generateButton.disabled = singlePromptDraftPending || gate.blocked;
+  if (gate.blocked) hint.textContent = gate.message;
+  else if (generationGate.blocked) hint.textContent = `${generationGate.message} 已选择 ${gate.savedAssetIds.length} 个已保存素材 ID。`;
+  else if (enabled) hint.textContent = `将使用 ${gate.savedAssetIds.length} 个已保存素材 ID；单图模板允许暂不选择。`;
+  else hint.textContent = "普通生图不会发送精修参数。";
+}
+
+document.querySelector("#singleAssistSkill").addEventListener("change", () => updateSingleRetouchUi(true));
+document.querySelector("#singleRetouchTaskType").addEventListener("change", () => {
+  resetSinglePromptReview();
+  updateSingleRetouchUi();
+});
+document.querySelectorAll("#singleAllowRecompose, #singleOrdinaryMaterial").forEach((input) => {
+  input.addEventListener("change", resetSinglePromptReview);
+});
+updateSingleRetouchUi();
+
 document.querySelector("#generateSinglePromptDraft").addEventListener("click", async () => {
   const button = document.querySelector("#generateSinglePromptDraft");
   const productFacts = collectSingleProductFacts();
@@ -2477,26 +2603,33 @@ document.querySelector("#generateSinglePromptDraft").addEventListener("click", a
     document.querySelector("#singleProduct").focus();
     return;
   }
+  singlePromptDraftPending = true;
   button.disabled = true;
   button.textContent = "AI 正在生成…";
   try {
     document.querySelector('input[name="singlePromptSource"][value="ai"]').checked = true;
+    const assist = collectSingleRetouchRequest();
+    const body = {
+      productFacts,
+      imageType: document.querySelector("#singleImageType").value,
+      creativeDirection: document.querySelector("#singlePrompt").value.trim(),
+      ...(assist || {})
+    };
     const data = await apiRequest("/api/single-prompt-drafts", {
       method: "POST",
-      body: {
-        productFacts,
-        imageType: document.querySelector("#singleImageType").value,
-        creativeDirection: document.querySelector("#singlePrompt").value.trim()
-      }
+      body
     });
     document.querySelector("#singlePrompt").value = data.promptText;
     resetSinglePromptReview();
-    setSingleFeedback("AI 提示词草稿已生成。请逐项核对产品事实并人工修改，确认后才能生成图片。");
+    setSingleFeedback(Array.isArray(data.reviewReasons) && data.reviewReasons.length
+      ? `AI 提示词草稿已生成。${singleRetouchUi.reviewMessage(data.reviewReasons)}`
+      : "AI 提示词草稿已生成。请逐项核对产品事实并人工修改，确认后才能生成图片。");
   } catch (error) {
     setSingleFeedback(`AI 提示词生成失败：${error.message}`);
   } finally {
-    button.disabled = false;
+    singlePromptDraftPending = false;
     button.textContent = "AI 生成提示词";
+    updateSingleRetouchUi();
   }
 });
 
@@ -2533,6 +2666,14 @@ document.querySelector("#singleFidelityReport").addEventListener("click", async 
 });
 
 async function generateSingle() {
+  const retouchGenerationGate = singleRetouchUi.generationGate({
+    assistSkill: document.querySelector("#singleAssistSkill").value,
+    taskType: document.querySelector("#singleRetouchTaskType").value
+  });
+  if (retouchGenerationGate.blocked) {
+    setSingleFeedback(retouchGenerationGate.message);
+    return;
+  }
   const prompt = document.querySelector("#singlePrompt").value.trim();
   const generateButton = document.querySelector("#generateSingle");
   if (!prompt) {

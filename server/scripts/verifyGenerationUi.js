@@ -142,6 +142,12 @@ expect(html.includes('name="singlePromptSource"') && html.includes('id="generate
 expect(html.includes('id="singlePromptReviewed"'), "Single AI prompt requires explicit human review");
 expect(app.includes('if (!document.querySelector("#singlePromptReviewed").checked)'), "Single generation blocks unreviewed prompts");
 expect(app.includes('requestedCount: 1'), "Single workflow always requests exactly one image");
+const singleDraftSection = app.slice(app.indexOf('document.querySelector("#generateSinglePromptDraft").addEventListener'), app.indexOf('function currentSingleVersion()'));
+expect(singleDraftSection.includes('input[name="singlePromptSource"][value="ai"]'), "The existing AI draft action still selects the AI prompt source");
+expect(singleDraftSection.includes('apiRequest("/api/single-prompt-drafts"'), "The existing AI draft action still uses the prompt draft API");
+const singleGenerationSection = app.slice(app.indexOf("async function generateSingle()"), app.indexOf('document.querySelector("#generateSingle").addEventListener'));
+expect(singleGenerationSection.indexOf("singlePromptReviewed") < singleGenerationSection.indexOf("createBackendTask"), "Manual review remains ahead of single task creation");
+expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
 expect(app.includes('version?.verificationStatus === "passed"'), "Single save requires a passed fidelity result");
 expect(html.includes('id="singleFidelityReport"'), "Single workflow exposes its fidelity report");
 expect(
@@ -157,4 +163,4 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 62 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 66 }, null, 2));
