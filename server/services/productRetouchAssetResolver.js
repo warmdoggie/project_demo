@@ -49,12 +49,12 @@ function resolveStoredAsset(db, requested, actorId) {
     if (!task || !canAccessTask(db, task, actorId)) {
       throw createHttpError(403, "FORBIDDEN", "Product retouch asset is not accessible", { assetId });
     }
-  } else if (actor?.role !== "admin" && stored.createdBy !== actorId) {
+  } else if (!referenceAsset && actor?.role !== "admin" && stored.createdBy !== actorId) {
     throw createHttpError(403, "FORBIDDEN", "Product retouch asset is not accessible", { assetId });
   }
 
   const confirmedJob = confirmedStandardizationJob(db, assetId, stored);
-  const role = resolvedRole(stored, Boolean(confirmedJob));
+  const role = referenceAsset ? "product_identity" : resolvedRole(stored, Boolean(confirmedJob));
   const requestedRole = text(requested?.role);
   if (requestedRole && requestedRole !== role) {
     throw createHttpError(400, "VALIDATION_ERROR", "Product retouch asset role does not match the persisted asset", {
@@ -73,10 +73,9 @@ function resolveStoredAsset(db, requested, actorId) {
 }
 
 async function resolveProductRetouchAssets(input = {}, actorIdInput) {
-  const actorId = text(actorIdInput);
+  const actorId = text(actorIdInput) || "local-user";
   const requestedAssets = Array.isArray(input?.inputAssets) ? input.inputAssets : [];
   if (!requestedAssets.length) return { ...input, inputAssets: [] };
-  if (!actorId) throw createHttpError(401, "UNAUTHORIZED", "Login is required to use saved retouch assets");
 
   const db = await readDatabase();
   const inputAssets = requestedAssets.map((asset, index) => ({
