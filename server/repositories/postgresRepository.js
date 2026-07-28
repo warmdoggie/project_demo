@@ -1,6 +1,4 @@
-const fs = require("fs");
 const { Pool } = require("pg");
-const { uploadsDir } = require("../config/storagePaths");
 const { emptyDatabase } = require("./jsonRepository");
 
 const collections = Object.keys(emptyDatabase);
@@ -34,7 +32,6 @@ function normalizeDatabase(data = {}) {
 async function ensureDatabase() {
   if (!databaseReady) {
     databaseReady = (async () => {
-      fs.mkdirSync(uploadsDir, { recursive: true });
       await getPool().query(`
         CREATE TABLE IF NOT EXISTS records (
           collection TEXT NOT NULL,
