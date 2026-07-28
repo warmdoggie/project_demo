@@ -10,6 +10,8 @@ const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 
 for (const id of [
   "singleAssistSkill",
@@ -97,4 +99,43 @@ expect(draftHandler.includes("data.reviewReasons"), "AI retouch drafts display r
 expect(styles.includes(".single-retouch-options"), "Retouch controls have a focused visual treatment");
 expect(styles.includes(".single-retouch-grid"), "Retouch controls include a responsive layout hook");
 
-console.log(JSON.stringify({ ok: true, cases: 35 }, null, 2));
+for (const text of [
+  "项目内 Skill ID `product-image-retouching`，不是 Codex 全局 Skill",
+  "单品白底、保留背景、多图逐张白底、通用商业精修",
+  "RGB 255,255,255",
+  "形状、结构、比例、颜色、材质、Logo、包装文字、SKU",
+  "重新构图只解除位置、角度、尺寸占比",
+  "多图必须使用已保存素材资产 ID 建立显式绑定",
+  "缺身份图、模糊包装文字、未验证结构修复进入人工审核",
+  "`prompt.md` 是业务来源材料，不是运行时配置或依赖",
+  "在“AI 单张制作”中，将“生成辅助”选为“产品图精修”",
+  "API 可选字段为 `assistSkill`、`outputMode` 和 `retouch`"
+]) {
+  expect(readme.includes(text), `README documents ${text}`);
+}
+
+const retouchScripts = {
+  "verify:product-retouch-policy": "node server/scripts/verifyProductRetouchPolicy.js",
+  "verify:product-retouch-compiler": "node server/scripts/verifyProductRetouchPromptCompiler.js",
+  "verify:product-retouch-skill": "node server/scripts/verifyProductRetouchSkill.js",
+  "verify:product-retouch-ui": "node server/scripts/verifyProductRetouchUi.js"
+};
+for (const [name, command] of Object.entries(retouchScripts)) {
+  expect(packageJson.scripts[name] === command, `${name} points to its exact verifier`);
+}
+const verifyScript = packageJson.scripts.verify;
+const verifyOrder = [
+  "verify:product-retouch-policy",
+  "verify:product-retouch-compiler",
+  "verify:product-retouch-skill",
+  "verify:single-prompt-draft",
+  "verify:product-retouch-ui"
+];
+for (let index = 1; index < verifyOrder.length; index += 1) {
+  expect(
+    verifyScript.indexOf(`npm run ${verifyOrder[index - 1]}`) < verifyScript.indexOf(`npm run ${verifyOrder[index]}`),
+    `verify runs ${verifyOrder[index - 1]} before ${verifyOrder[index]}`
+  );
+}
+
+console.log(JSON.stringify({ ok: true, cases: 54 }, null, 2));
