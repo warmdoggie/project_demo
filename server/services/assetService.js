@@ -2,6 +2,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { storedAssetUrl } = require("../storage/storedObjectUrls");
 
 const ALLOWED_STORAGE_TYPES = new Set(["local", "s3", "oss", "supabase", "external"]);
 const ALLOWED_ASSET_TYPES = new Set([
@@ -66,6 +67,9 @@ function normalizeAssetInput(input) {
   return {
     type,
     storageType,
+    bucket: normalizeString(input?.bucket),
+    objectKey: normalizeString(input?.objectKey),
+    sha256: normalizeString(input?.sha256),
     fileName,
     mimeType: normalizeString(input?.mimeType) || "application/octet-stream",
     size: normalizeNumber(input?.size),
@@ -78,8 +82,9 @@ function normalizeAssetInput(input) {
   };
 }
 
-async function createAsset(taskId, input) {
+async function createAsset(taskId, input, options = {}) {
   const normalizedInput = normalizeAssetInput(input);
+  const preallocatedId = options.allowPreallocatedId ? normalizeString(input?.id) : "";
   const now = new Date().toISOString();
   let createdAsset;
 
@@ -88,6 +93,10 @@ async function createAsset(taskId, input) {
 
     if (!task) {
       throw createHttpError(404, "NOT_FOUND", "Task was not found");
+    }
+
+    if (preallocatedId && db.assets.some((asset) => asset.id === preallocatedId)) {
+      throw createHttpError(409, "CONFLICT", "Asset ID already exists");
     }
 
     if (PRECISION_ASSET_TYPES.has(normalizedInput.type)) {
@@ -108,7 +117,7 @@ async function createAsset(taskId, input) {
     }
 
     createdAsset = {
-      id: createId("asset"),
+      id: preallocatedId || createId("asset"),
       taskId,
       ...normalizedInput,
       createdBy: normalizeString(input?.createdBy),
@@ -183,6 +192,11 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
       url: reference.url,
       thumbnailUrl: reference.thumbnailUrl,
       storageType: reference.storageType,
+      bucket: reference.bucket,
+      objectKey: reference.objectKey,
+      sha256: reference.sha256,
+      width: reference.width,
+      height: reference.height,
       sortOrder: normalizeNumber(input?.sortOrder) + index,
       metadata: { ...baseMetadata, referenceAssetId: reference.id }
     }));
@@ -207,13 +221,19 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
     }
 
     const now = new Date().toISOString();
-    createdAssets = normalized.map((asset) => ({
-      id: createId("asset"),
-      taskId,
-      ...asset,
-      createdBy: normalizeString(actorId),
-      createdAt: now
-    }));
+    createdAssets = normalized.map((asset) => {
+      const id = createId("asset");
+      const url = asset.objectKey ? storedAssetUrl(id) : asset.url;
+      return {
+        id,
+        taskId,
+        ...asset,
+        url,
+        thumbnailUrl: asset.objectKey ? url : asset.thumbnailUrl,
+        createdBy: normalizeString(actorId),
+        createdAt: now
+      };
+    });
     let next = {
       ...db,
       tasks: db.tasks.map((item) => item.id === taskId

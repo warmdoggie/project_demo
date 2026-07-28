@@ -1,8 +1,9 @@
 const express = require("express");
-const path = require("path");
 const assetService = require("../services/assetService");
+const storedImageService = require("../services/storedImageService");
 const { requireRole } = require("../middleware/auth");
 const { uploadImages } = require("../middleware/upload");
+const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router({ mergeParams: true });
@@ -19,18 +20,13 @@ router.post("/upload", requireRole(["admin", "operator", "designer"]), uploadIma
     const createdAssets = [];
 
     for (const [index, file] of files.entries()) {
-      const url = `/uploads/${path.basename(file.filename)}`;
-      const asset = await assetService.createAsset(req.params.taskId, {
+      const asset = await storedImageService.persistTaskUpload({
+        taskId: req.params.taskId,
         type,
-        fileName: file.originalname || file.filename,
-        mimeType: file.mimetype,
-        size: file.size,
-        url,
-        thumbnailUrl: url,
-        storageType: "local",
-        sortOrder: baseSortOrder + index,
+        file,
+        actorId: req.currentUser?.id || req.body?.createdBy,
         metadata,
-        createdBy: req.currentUser?.id || req.body?.createdBy
+        sortOrder: baseSortOrder + index,
       });
       createdAssets.push(asset);
     }
@@ -59,6 +55,9 @@ router.post("/from-reference-library", requireRole(["admin", "operator", "design
 
 router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
+    if (process.env.NODE_ENV === "production") {
+      throw createHttpError(400, "VALIDATION_ERROR", "Production image records must be created from a validated upload");
+    }
     const asset = await assetService.createAsset(req.params.taskId, {
       ...req.body,
       createdBy: req.currentUser?.id || req.body?.createdBy

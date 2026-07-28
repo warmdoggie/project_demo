@@ -76,12 +76,13 @@ function createOssObjectStorage(options = {}) {
     return clients;
   }
 
-  async function putObject({ key, body, contentType, metadata }) {
+  async function putObject({ key, body, contentType, metadata, ifAbsent = false }) {
     const validKey = validateKey(key);
     const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
     const headers = {
       "x-oss-server-side-encryption": "AES256",
       "Content-Type": contentType,
+      ...(ifAbsent ? { "x-oss-forbid-overwrite": "true" } : {}),
       ...Object.fromEntries(Object.entries(metadata || {}).map(([name, value]) => [`x-oss-meta-${name}`, String(value)]))
     };
     const { dataClient } = await resolveClients();

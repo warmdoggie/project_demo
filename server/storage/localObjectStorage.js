@@ -47,7 +47,7 @@ function createLocalObjectStorage(options = {}) {
     return Promise.all([rejectLinkedPath(objectPath), rejectLinkedPath(detailsPath)]);
   }
 
-  function putObject({ key, body, contentType, metadata }) {
+  function putObject({ key, body, contentType, metadata, ifAbsent = false }) {
     const objectPath = resolveKey(key);
     const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
     const etag = crypto.createHash("sha256").update(buffer).digest("hex");
@@ -63,8 +63,29 @@ function createLocalObjectStorage(options = {}) {
       await rejectLinkedPaths(objectPath, detailsPath);
       await fs.mkdir(path.dirname(objectPath), { recursive: true });
       await fs.mkdir(path.dirname(detailsPath), { recursive: true });
-      await fs.writeFile(objectPath, buffer);
-      await fs.writeFile(detailsPath, JSON.stringify(details));
+      let createdObject = false;
+      try {
+        if (ifAbsent) {
+          const handle = await fs.open(objectPath, "wx");
+          createdObject = true;
+          try {
+            await handle.writeFile(buffer);
+          } finally {
+            await handle.close();
+          }
+        } else {
+          await fs.writeFile(objectPath, buffer);
+        }
+        await fs.writeFile(detailsPath, JSON.stringify(details));
+      } catch (error) {
+        if (createdObject) {
+          await Promise.all([
+            fs.rm(objectPath, { force: true }),
+            fs.rm(detailsPath, { force: true })
+          ]).catch(() => undefined);
+        }
+        throw error;
+      }
       return { key, etag, size: buffer.length };
     })();
   }

@@ -29,30 +29,41 @@ function normalizeReferenceAssetInput(input) {
     mimeType: normalizeString(input?.mimeType) || "application/octet-stream",
     size: normalizeSize(input?.size),
     storageType: normalizeString(input?.storageType) || "local",
+    bucket: normalizeString(input?.bucket),
+    objectKey: normalizeString(input?.objectKey),
+    sha256: normalizeString(input?.sha256),
+    width: normalizeSize(input?.width),
+    height: normalizeSize(input?.height),
     createdBy: normalizeString(input?.createdBy)
   };
 }
 
-async function createReferenceAsset(input) {
+async function createReferenceAsset(input, options = {}) {
   const normalized = normalizeReferenceAssetInput(input);
+  const preallocatedId = options.allowPreallocatedId ? normalizeString(input?.id) : "";
   const now = new Date().toISOString();
   const asset = {
-    id: createId("reference"),
+    id: preallocatedId || createId("reference"),
     ...normalized,
     createdAt: now
   };
 
-  await updateDatabase((db) => appendAuditLog({
-    ...db,
-    referenceAssets: [asset, ...(db.referenceAssets || [])]
-  }, {
+  await updateDatabase((db) => {
+    if (preallocatedId && (db.referenceAssets || []).some((item) => item.id === preallocatedId)) {
+      throw createHttpError(409, "CONFLICT", "Reference asset ID already exists");
+    }
+    return appendAuditLog({
+      ...db,
+      referenceAssets: [asset, ...(db.referenceAssets || [])]
+    }, {
     actorId: asset.createdBy,
     action: "reference_asset.created",
     entityType: "referenceAsset",
     entityId: asset.id,
     metadata: { storageType: asset.storageType, mimeType: asset.mimeType },
     createdAt: now
-  }));
+    });
+  });
 
   return asset;
 }

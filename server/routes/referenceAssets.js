@@ -1,6 +1,6 @@
 const express = require("express");
-const path = require("path");
 const referenceAssetService = require("../services/referenceAssetService");
+const storedImageService = require("../services/storedImageService");
 const { requireRole } = require("../middleware/auth");
 const { uploadImages } = require("../middleware/upload");
 const { sendSuccess } = require("../utils/response");
@@ -21,15 +21,9 @@ router.post("/upload", requireRole(writeRoles), uploadImages.array("files", 8), 
   try {
     const assets = [];
     for (const file of req.files || []) {
-      const url = `/uploads/${path.basename(file.filename)}`;
-      assets.push(await referenceAssetService.createReferenceAsset({
-        fileName: file.originalname || file.filename,
-        mimeType: file.mimetype,
-        size: file.size,
-        url,
-        thumbnailUrl: url,
-        storageType: "local",
-        createdBy: req.currentUser?.id
+      assets.push(await storedImageService.persistReferenceUpload({
+        file,
+        actorId: req.currentUser?.id
       }));
     }
     sendSuccess(res, { assets }, 201);
