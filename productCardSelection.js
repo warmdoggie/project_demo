@@ -42,6 +42,13 @@
     return [...fields].every((field) => sameValue(left[field], right[field]));
   }
 
+  function copyFields(fields = {}) {
+    return Object.keys(fields).reduce((copy, field) => ({
+      ...copy,
+      [field]: Array.isArray(fields[field]) ? [...fields[field]] : fields[field]
+    }), {});
+  }
+
   function fingerprint(resolved) {
     const itemValues = (items) => (Array.isArray(items) ? items : [])
       .map((item) => `${item.id || ""}:${item.updatedAt || ""}`)
@@ -125,7 +132,7 @@
     }
 
     function buildFillPlan(currentFields = {}) {
-      const fields = { ...currentFields };
+      const fields = copyFields(currentFields);
       const fillPlan = makeFillPlan(fields);
       const conflictChoices = Object.keys(fillPlan.conflicts).reduce((choices, field) => ({ ...choices, [field]: "current" }), {});
       lastFields = fields;
@@ -232,7 +239,7 @@
 
     async function confirm(currentFields = lastFields || {}) {
       if (!state.fillPlan) throw new Error("Build a fill plan before confirming");
-      const fields = { ...currentFields };
+      const fields = copyFields(currentFields);
       if (!sameFields(fields, lastFields || {})) {
         buildFillPlan(fields);
         setState({ ...state, message: "Current fields changed. Please review the fill plan." });

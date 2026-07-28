@@ -130,6 +130,19 @@ async function main() {
   assert.equal(fieldController.getState().fillPlan.conflicts.brand.current, "Manual");
   assert.equal(fieldController.getState().fillPlan.conflicts.brand.incoming, "RippleGlow");
 
+  const mutableFields = { claims: [] };
+  const arrayController = createController({
+    getCard: async () => detail(),
+    resolveSelection: async () => resolved()
+  });
+  await arrayController.open("card_1");
+  arrayController.buildFillPlan(mutableFields);
+  mutableFields.claims.push("Manual claim");
+  assert.equal(await arrayController.confirm(mutableFields), null, "an in-place array edit returns to review instead of applying the old direct value");
+  assert.equal(arrayController.getState().phase, "reviewing");
+  assert.equal(arrayController.getState().fillPlan.direct.claims, undefined);
+  assert.deepEqual(arrayController.getState().fillPlan.conflicts.claims.current, ["Manual claim"]);
+
   currentResolved = resolved({
     card: { id: "card_1", updatedAt: "2026-07-28T01:00:00.000Z" }
   });
@@ -143,7 +156,7 @@ async function main() {
   assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "archived SKU-owned image selections are removed");
   assert.match(controller.getState().message, /archived/i, "archived selections produce a user-facing message");
 
-  console.log(JSON.stringify({ ok: true, cases: 27 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 31 }, null, 2));
 }
 
 main().catch((error) => {
