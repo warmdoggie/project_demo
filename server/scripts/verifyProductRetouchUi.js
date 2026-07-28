@@ -2,12 +2,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+let cases = 0;
+
 function expect(condition, message) {
+  cases += 1;
   if (!condition) throw new Error(message);
 }
 
 function verifyScriptIndexes(script, names) {
-  return names.map((name) => script.indexOf(`npm run ${name}`));
+  const commands = script.split("&&").map((command) => command.trim());
+  return names.map((name) => commands.indexOf(`npm run ${name}`));
 }
 
 const root = path.join(__dirname, "..", "..");
@@ -23,6 +27,13 @@ expect(
     "verify:product-retouch-compiler"
   ]).includes(-1),
   "Verify ordering detects a missing required script"
+);
+expect(
+  verifyScriptIndexes(
+    "npm run verify:product-retouch-policy-extra && npm run verify:product-retouch-compiler",
+    ["verify:product-retouch-policy", "verify:product-retouch-compiler"]
+  ).includes(-1),
+  "Verify ordering rejects a suffixed required script"
 );
 
 for (const id of [
@@ -155,4 +166,4 @@ for (let index = 1; index < verifyIndexes.length; index += 1) {
   );
 }
 
-console.log(JSON.stringify({ ok: true, cases: 57 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases }, null, 2));
