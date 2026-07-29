@@ -137,8 +137,8 @@
 
     function selectionInput() {
       return {
-        productSkuIds: state.selectedSkuIds,
-        productImageIds: state.selectedImageIds
+        productSkuIds: [...state.selectedSkuIds],
+        productImageIds: [...state.selectedImageIds]
       };
     }
 
@@ -208,6 +208,7 @@
     }
 
     function toggleSku(skuId) {
+      if (state.phase === "confirming") return getState();
       const sku = (state.card?.skus || []).find((item) => item.id === skuId && item.status === "active");
       if (!sku) return getState();
       if (state.selectedSkuIds.includes(skuId)) {
@@ -229,6 +230,7 @@
     }
 
     function toggleImage(imageId) {
+      if (state.phase === "confirming") return getState();
       const image = (state.card?.images || []).find((item) => item.id === imageId && item.status === "active");
       if (!image || (image.productSkuId && !state.selectedSkuIds.includes(image.productSkuId))) return getState();
       const selectedImageIds = state.selectedImageIds.includes(imageId)
@@ -330,9 +332,10 @@
       }
       const unresolved = Object.keys(state.fillPlan.conflicts).filter((field) => !reviewedConflicts.has(field));
       if (unresolved.length) throw new Error("Resolve every conflict before confirming");
+      const confirmedSelection = selectionInput();
       setState({ ...state, phase: "confirming", message: "" });
       try {
-        const resolved = await resolveCurrentSelection();
+        const resolved = await options.resolveSelection(state.card.id, confirmedSelection);
         if (reviewedFingerprint !== fingerprint(resolved)) {
           const card = await options.getCard(state.card.id);
           if (!card || card.status !== "active") {
@@ -384,8 +387,8 @@
         });
         const productCardSource = {
           productCardId: state.card.id,
-          productSkuIds: [...state.selectedSkuIds],
-          productImageIds: [...state.selectedImageIds]
+          productSkuIds: confirmedSelection.productSkuIds,
+          productImageIds: confirmedSelection.productImageIds
         };
         const result = {
           productFacts: state.fillPlan.incomingFacts,

@@ -950,13 +950,13 @@ async function saveProductCard() {
       }),
       onCommitted: (result) => {
         if (!productMutationContextIsCurrent(mutationContext)) return;
-        productLibraryState.detail = result.productCard;
+        productLibraryState.detail = FrameProductCardUiAdapters.mergeCommittedProductCardDetail(current, result.productCard);
         productLibraryState.unsavedDraft = draft;
         refreshContext = {
           ...mutationContext,
           originatingCardId: result.productCard.id
         };
-        renderProductCardDetail(result.productCard, draft);
+        renderProductCardDetail(productLibraryState.detail, draft);
       },
       refresh: async (result) => {
         if (!productMutationContextIsCurrent(refreshContext)) return false;
@@ -1663,6 +1663,9 @@ async function openProductCardChooserCard(productCardId) {
   const token = productCardChooserOpenToken;
   const workflow = productCardChooserWorkflow;
   const controller = createProductCardChooserController();
+  FrameProductCardUiAdapters.resetChooserOperationControls(document.querySelectorAll(
+    "#productCardChooserToReview, #productCardChooserConfirm"
+  ));
   productCardChooserController = controller;
   productCardChooserStatus("正在读取商品卡…");
   try {

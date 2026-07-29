@@ -143,11 +143,11 @@
     if (!productName) throw new Error("请填写产品名。");
     if (!standardFiles.length && !standardLibraryAssets.length && !productCardAssets.length) throw new Error("请至少上传、从素材库选择或从商品卡选取一张清晰的产品标准图。");
     if (!slots.length) throw new Error("请至少选择一个套图用途。");
-    if (slots.includes("model") && !value("temuModelProfile")) throw new Error("选择模特图后，请填写模特要求。");
-    if (slots.some((slot) => ["dimensions", "specification_table"].includes(slot)) && !value("temuDimensions")) {
+    if (!productCardAssets.length && slots.includes("model") && !value("temuModelProfile")) throw new Error("选择模特图后，请填写模特要求。");
+    if (!productCardAssets.length && slots.some((slot) => ["dimensions", "specification_table"].includes(slot)) && !value("temuDimensions")) {
       throw new Error("尺寸图或规格参数表需要填写尺寸/规格。");
     }
-    if (slots.includes("sku_series") && !parseSkus().length) throw new Error("系列展示图需要填写 SKU / 色号。");
+    if (!productCardAssets.length && slots.includes("sku_series") && !parseSkus().length) throw new Error("系列展示图需要填写 SKU / 色号。");
     const requiredInputs = [
       [["core_selling_point", "comparison"], "temuClaims", "核心卖点图或对比图需要填写可证明的卖点。"],
       [["ingredients"], "temuIngredients", "成分图需要填写已确认成分或材质。"],
@@ -157,7 +157,7 @@
       [["after_sales"], "temuAfterSales", "售后保障图需要填写真实售后政策。"]
     ];
     for (const [slotIds, fieldId, message] of requiredInputs) {
-      if (slots.some((slot) => slotIds.includes(slot)) && !lines(fieldId).length) throw new Error(message);
+      if (!productCardAssets.length && slots.some((slot) => slotIds.includes(slot)) && !lines(fieldId).length) throw new Error(message);
     }
     return {
       productName,
@@ -460,15 +460,17 @@
       ]);
       state.standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
       state.styleAssets = [...uploadedStyles, ...reusedStyles];
+      const productFacts = window.FrameProductCardUiAdapters.buildPromptOptimizationFacts(
+        input,
+        productCardSubmission,
+        state.standardAssets.map((asset) => asset.id)
+      );
+      window.FrameProductCardUiAdapters.validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
       const created = await apiRequest("/api/prompt-optimizations", {
         method: "POST",
         body: {
           taskId: state.task.id,
-          productFacts: window.FrameProductCardUiAdapters.buildPromptOptimizationFacts(
-            input,
-            productCardSubmission,
-            state.standardAssets.map((asset) => asset.id)
-          ),
+          productFacts,
           suiteSlots: input.suiteSlots,
           styleReferenceAssetIds: state.styleAssets.map((asset) => asset.id),
           visualStyle: input.visualStyle

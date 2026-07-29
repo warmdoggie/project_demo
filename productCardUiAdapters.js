@@ -140,6 +140,42 @@
     };
   }
 
+  function validatePromptOptimizationRequiredFacts(slotIds = [], facts = {}) {
+    const requiredBySlot = {
+      core_selling_point: "claims",
+      comparison: "claims",
+      dimensions: "dimensions",
+      specification_table: "dimensions",
+      ingredients: "ingredients",
+      accessories: "accessories",
+      craft: "craft",
+      usage_advice: "usageAdvice",
+      after_sales: "afterSales",
+      sku_series: "skus",
+      model: "modelProfile"
+    };
+    const hasValue = (value) => Array.isArray(value) ? value.length > 0 : Boolean(text(value));
+    for (const slotId of slotIds) {
+      const field = requiredBySlot[slotId];
+      if (!field) continue;
+      const grouped = (facts.skuFacts || []).some((entry) => hasValue(entry?.facts?.[field]));
+      if (!hasValue(facts[field]) && !grouped) throw new Error(`${slotId} requires ${field}`);
+    }
+  }
+
+  function mergeCommittedProductCardDetail(current, committed = {}) {
+    return {
+      ...(current || {}),
+      ...committed,
+      skus: Array.isArray(committed.skus) ? committed.skus : (current?.skus || []),
+      images: Array.isArray(committed.images) ? committed.images : (current?.images || [])
+    };
+  }
+
+  function resetChooserOperationControls(controls = []) {
+    for (const control of controls) control.disabled = false;
+  }
+
   function buildReviewedSubmissionFacts(facts = {}, result = null) {
     const reviewed = Object.fromEntries(Object.entries(facts || {}).map(([field, value]) => [
       field,
@@ -291,11 +327,14 @@
     buildUploadFeedback,
     chooserOwnerIsCurrent,
     formatSkuFactGroups,
+    mergeCommittedProductCardDetail,
+    resetChooserOperationControls,
     reviewStepAfterRefresh,
     runCommittedMutation,
     runOwnedChooserConfirm,
     runOwnedChooserReview,
     serializeSkuFormEntries,
+    validatePromptOptimizationRequiredFacts,
     withReviewedSkuFacts
   };
 }));

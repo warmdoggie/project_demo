@@ -26,13 +26,34 @@ function cookieFrom(result) {
 }
 
 function pngBytes() {
-  const buffer = Buffer.alloc(24);
-  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(buffer, 0);
-  buffer.writeUInt32BE(13, 8);
-  buffer.write("IHDR", 12, "ascii");
-  buffer.writeUInt32BE(1, 16);
-  buffer.writeUInt32BE(1, 20);
-  return buffer;
+  return Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+}
+
+function truncatedImageFixtures() {
+  const png = Buffer.alloc(24);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(png, 0);
+  png.writeUInt32BE(13, 8);
+  png.write("IHDR", 12, "ascii");
+  png.writeUInt32BE(1, 16);
+  png.writeUInt32BE(1, 20);
+
+  const gif = Buffer.alloc(10);
+  gif.write("GIF89a", 0, "ascii");
+  gif.writeUInt16LE(1, 6);
+  gif.writeUInt16LE(1, 8);
+
+  const webp = Buffer.alloc(16);
+  webp.write("RIFF", 0, "ascii");
+  webp.writeUInt32LE(8, 4);
+  webp.write("WEBP", 8, "ascii");
+  webp.write("VP8 ", 12, "ascii");
+
+  return [
+    { name: "truncated.png", type: "image/png", content: png },
+    { name: "truncated.jpg", type: "image/jpeg", content: Buffer.from([0xff, 0xd8, 0xff, 0xe0]) },
+    { name: "truncated.gif", type: "image/gif", content: gif },
+    { name: "truncated.webp", type: "image/webp", content: webp }
+  ];
 }
 
 function imageForm(files, metadata) {
@@ -258,6 +279,24 @@ async function main() {
     assert.equal(emptyMetadataUpload.response.status, 400, "empty metadata arrays are rejected for uploaded files");
     assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBeforeEmptyMetadata);
 
+    const filesBeforeTruncatedUploads = await fs.readdir(uploadsDir).catch(() => []);
+    const imagesBeforeTruncatedUploads = (await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    })).payload.data.productCard.images.length;
+    for (const fixture of truncatedImageFixtures()) {
+      const truncatedUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
+        method: "POST",
+        headers: { Cookie: designerCookie },
+        body: imageForm([fixture], [{ productSkuId: sku.id, role: "angle" }])
+      });
+      assert.equal(truncatedUpload.response.status, 400, `${fixture.name} is rejected instead of trusting a partial signature`);
+      assert.equal(truncatedUpload.payload.error.details?.fileName, fixture.name, `${fixture.name} rejection identifies the client file`);
+    }
+    assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBeforeTruncatedUploads, "corrupt image rejection leaves no upload files");
+    assert.equal((await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    })).payload.data.productCard.images.length, imagesBeforeTruncatedUploads, "corrupt image rejection creates no image records");
+
     const upload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
       method: "POST",
       headers: { Cookie: designerCookie },
@@ -276,6 +315,7 @@ async function main() {
     const detail = upload.payload.data.images.find((image) => image.role === "detail");
     assert.equal(primary.mimeType, "image/png", "stored image MIME is derived from bytes rather than the original extension");
     assert.match(primary.url, /\.png$/, "stored image extension is derived from the detected format");
+    assert.equal(primary.fileName, "03-primary.png", "stored display filename uses the extension derived from image bytes");
 
     const filesBeforePartialUpload = await fs.readdir(uploadsDir);
     const partialUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {

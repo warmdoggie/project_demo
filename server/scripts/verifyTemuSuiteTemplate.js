@@ -42,6 +42,18 @@ const directed = normalizeTemuSuiteSlots({ suiteSlots: [
 ] }, facts);
 expect(directed[0].userDirection === "同一模特、同一角度的使用前后对比", "Per-slot user direction must be trimmed and preserved");
 
+const groupedFacts = {
+  productName: "Lip color",
+  claims: [],
+  dimensions: "",
+  skuFacts: [
+    { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { claims: ["Rose shine"], dimensions: "5 ml" } },
+    { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { claims: ["Coral shine"], dimensions: "6 ml" } }
+  ]
+};
+const groupedDefaults = normalizeTemuSuiteSlots({ suiteSlots: defaults }, groupedFacts);
+expect(groupedDefaults.length === 6, "Default required slots accept reviewed facts that differ by SKU");
+
 let oversizedDirection = false;
 try {
   normalizeTemuSuiteSlots({ suiteSlots: [

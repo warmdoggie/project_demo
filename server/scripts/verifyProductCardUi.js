@@ -8,11 +8,14 @@ const {
   buildSkuReviewRows,
   buildPromptOptimizationFacts,
   chooserOwnerIsCurrent,
+  mergeCommittedProductCardDetail,
+  resetChooserOperationControls,
   reviewStepAfterRefresh,
   runCommittedMutation,
   runOwnedChooserConfirm,
   runOwnedChooserReview,
-  serializeSkuFormEntries
+  serializeSkuFormEntries,
+  validatePromptOptimizationRequiredFacts
 } = require("../../productCardUiAdapters");
 const { buildFallbackPrompt } = require("../services/singlePromptDraftService");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
@@ -63,6 +66,7 @@ assert.ok(app.includes("FrameProductCardUiAdapters.runOwnedChooserReview"), "The
 assert.ok(app.includes("FrameProductCardUiAdapters.runOwnedChooserConfirm"), "The confirm handler delegates its asynchronous ownership boundary");
 assert.ok(app.includes("FrameProductCardUiAdapters.appendSkuFactsToPrompt"), "Single generation is wired to the behavior-tested grouped-fact formatter");
 assert.ok(promptWorkspace.includes("FrameProductCardUiAdapters.buildPromptOptimizationFacts"), "TEMU planning is wired to the behavior-tested grouped-fact adapter");
+assert.ok(promptWorkspace.includes("FrameProductCardUiAdapters.validatePromptOptimizationRequiredFacts"), "TEMU preflight delegates grouped-fact validation to the behavior-tested adapter");
 
 const serializedSku = serializeSkuFormEntries({
   skuCode: "03",
@@ -162,6 +166,21 @@ const optimizationFacts = buildPromptOptimizationFacts({
 }, { productFacts: { ...reviewedSubmissionFacts, skuFacts: differingSkuFacts } }, ["asset_primary"]);
 assert.deepEqual(optimizationFacts.skuFacts, differingSkuFacts, "TEMU planning input carries reviewed grouped SKU facts");
 assert.deepEqual(optimizationFacts.claims, [], "TEMU planning uses reviewed common facts instead of recollecting a stale differing field");
+assert.doesNotThrow(() => validatePromptOptimizationRequiredFacts(
+  ["core_selling_point", "comparison", "dimensions"],
+  {
+    ...optimizationFacts,
+    dimensions: "",
+    skuFacts: differingSkuFacts.map((entry, index) => ({
+      ...entry,
+      facts: { ...entry.facts, dimensions: index ? "6 ml" : "5 ml" }
+    }))
+  }
+), "TEMU client preflight accepts required facts that remain grouped by reviewed SKU");
+assert.throws(() => validatePromptOptimizationRequiredFacts(
+  ["core_selling_point"],
+  { claims: [], skuFacts: differingSkuFacts.map((entry) => ({ ...entry, facts: { ...entry.facts, claims: [] } })) }
+), /卖点|claims/i, "TEMU client preflight still rejects a slot when neither common nor grouped facts supply its requirement");
 const registryValues = buildFactRegistry(optimizationFacts).facts.map((entry) => entry.value);
 assert.ok(registryValues.some((value) => value.includes("03") && value.includes("Rose shine")), "TEMU compiler registry receives the first SKU claim group");
 assert.ok(registryValues.some((value) => value.includes("04") && value.includes("CORAL BOX")), "TEMU compiler registry receives the second SKU packaging group");
@@ -188,6 +207,40 @@ assert.match(
   /SKU 03 \| Clear.*claims: explicitly empty/,
   "single draft fallback preserves a differing explicit-empty SKU fact"
 );
+
+const existingDetail = {
+  id: "card_1",
+  productName: "Before",
+  updatedAt: "v1",
+  skus: [{ id: "sku_1" }],
+  images: [{ id: "img_1" }]
+};
+assert.deepEqual(mergeCommittedProductCardDetail(existingDetail, {
+  id: "card_1",
+  productName: "After",
+  updatedAt: "v2"
+}), {
+  id: "card_1",
+  productName: "After",
+  updatedAt: "v2",
+  skus: [{ id: "sku_1" }],
+  images: [{ id: "img_1" }]
+}, "a committed card update preserves hydrated child collections before refresh");
+assert.deepEqual(mergeCommittedProductCardDetail(null, {
+  id: "card_new",
+  productName: "Created",
+  updatedAt: "v1"
+}), {
+  id: "card_new",
+  productName: "Created",
+  updatedAt: "v1",
+  skus: [],
+  images: []
+}, "a committed card create supplies empty hydrated child collections before refresh");
+
+const chooserControls = [{ disabled: true }, { disabled: true }];
+resetChooserOperationControls(chooserControls);
+assert.deepEqual(chooserControls.map((control) => control.disabled), [false, false], "changing chooser ownership restores shared operation controls");
 
 function deferred() {
   let resolve;

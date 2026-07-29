@@ -73,6 +73,14 @@ function twoSkuResolved(selectedSkuIds = []) {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 async function main() {
   let zeroSkuResolveCalls = 0;
   const zeroSkuController = createController({
@@ -355,6 +363,60 @@ async function main() {
   assert.deepEqual(multiSkuResult.fieldValues.claims, [], "confirming grouped SKU claims clears a stale ambiguous common field");
   assert.deepEqual(multiSkuResult.skuFacts, twoSkuResolved(["sku_03", "sku_04"]).skuFacts, "confirmed output carries the reviewed SKU groups");
   assert.deepEqual(multiSkuResult.differingFields, ["packageText", "claims"], "confirmed output carries the reviewed difference boundary");
+
+  const confirmGate = deferred();
+  const deferredDetail = twoSkuDetail();
+  deferredDetail.images = [
+    { id: "img_detail", productSkuId: null, status: "active", updatedAt: "2026-07-28T00:00:00.000Z" }
+  ];
+  let deferredResolveCalls = 0;
+  let deferredSelection = null;
+  const deferredController = createController({
+    getCard: async () => deferredDetail,
+    resolveSelection: async (cardId, selection) => {
+      deferredResolveCalls += 1;
+      const snapshot = {
+        productSkuIds: [...selection.productSkuIds],
+        productImageIds: [...selection.productImageIds]
+      };
+      const value = {
+        ...twoSkuResolved(snapshot.productSkuIds),
+        images: snapshot.productImageIds.map((id) => ({ id, updatedAt: "2026-07-28T00:00:00.000Z" })),
+        productImageIds: snapshot.productImageIds
+      };
+      if (deferredResolveCalls === 1) return value;
+      deferredSelection = snapshot;
+      await confirmGate.promise;
+      return value;
+    }
+  });
+  await deferredController.open("card_1");
+  deferredController.toggleSku("sku_03");
+  deferredController.toggleImage("img_detail");
+  await deferredController.refresh();
+  deferredController.buildFillPlan({ dimensions: "", packageText: [], claims: [] });
+  const pendingConfirmation = deferredController.confirm({ dimensions: "", packageText: [], claims: [] });
+  deferredController.toggleSku("sku_04");
+  deferredController.toggleImage("img_detail");
+  assert.deepEqual(
+    deferredController.getState().selectedSkuIds,
+    ["sku_03"],
+    "SKU selection cannot mutate while confirmation owns a deferred resolve"
+  );
+  assert.deepEqual(
+    deferredController.getState().selectedImageIds,
+    ["img_detail"],
+    "image selection cannot mutate while confirmation owns a deferred resolve"
+  );
+  confirmGate.resolve();
+  const deferredResult = await pendingConfirmation;
+  assert.deepEqual(deferredSelection, {
+    productSkuIds: ["sku_03"],
+    productImageIds: ["img_detail"]
+  }, "confirmation resolves one immutable selection snapshot");
+  assert.deepEqual(deferredResult.productCardSource.productSkuIds, ["sku_03"]);
+  assert.deepEqual(deferredResult.productCardSource.productImageIds, ["img_detail"]);
+  assert.deepEqual(deferredResult.skuFacts.map((entry) => entry.skuId), ["sku_03"], "source IDs and grouped facts cannot diverge");
 
   console.log(JSON.stringify({ ok: true }, null, 2));
 }
