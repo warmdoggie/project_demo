@@ -52,9 +52,9 @@ assert.ok(
   newProductIndex >= 0 && newProductIndex < searchIndex && searchIndex < archivedIndex,
   "Product-library controls follow the approved new, search, archived order"
 );
-assert.ok(
-  productLibraryHeader.includes('data-product-library-search-icon')
-    && productLibraryHeader.includes('aria-hidden="true"'),
+assert.match(
+  productLibraryHeader,
+  /<svg\b(?=[^>]*\bdata-product-library-search-icon\b)(?=[^>]*\baria-hidden="true")[^>]*>/,
   "Product search exposes a decorative magnifying-glass cue"
 );
 assert.ok(productLibraryHeader.includes("已归档商品"), "The archived-product filter has an explicit label");
