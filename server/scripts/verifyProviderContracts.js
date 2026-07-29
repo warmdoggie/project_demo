@@ -22,6 +22,15 @@ function jsonResponse(payload, status = 200) {
 
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-provider-contracts-"));
+  process.env.OBJECT_STORAGE_DRIVER = "local";
+  const objectStorage = require("../storage/objectStorage").createObjectStorage();
+  for (const name of ["product", "style", "source", "replacement"]) {
+    await objectStorage.putObject({
+      key: `frame/tasks/provider-contracts/sources/${name}.png`,
+      body: Buffer.from(name),
+      contentType: "image/png"
+    });
+  }
   const originalFetch = global.fetch;
   const originalEnv = { ...process.env };
 
@@ -469,8 +478,8 @@ async function main() {
     const apimartResult = await apimartProvider.generate({
       task: { productName: "Contract Product" },
       assets: [
-        { id: "asset_product_private", type: "product", fileName: "private-product.png", mimeType: "image/png", url: "https://cdn.example.test/product.png" },
-        { id: "asset_style_private", type: "reference", fileName: "private-style.png", mimeType: "image/png", url: "https://cdn.example.test/style.png" }
+        { id: "asset_product_private", type: "product", fileName: "private-product.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/product.png" },
+        { id: "asset_style_private", type: "reference", fileName: "private-style.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/style.png" }
       ],
       imageType: "main",
       requestedCount: 1,
@@ -492,7 +501,7 @@ async function main() {
     expect(apimartRequest.body.model === "gemini-3-pro-image-preview", "APIMart generation should use APIMART_IMAGE_MODEL without role remapping");
     expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
     expect(apimartRequest.body.image_urls.length === 2, "APIMart should resolve every Manifest reference image");
-    expect(apimartRequest.body.image_urls[0].includes("product.png"), "Product identity image should be first");
+    expect(apimartRequest.body.image_urls[0] === "data:image/png;base64,cHJvZHVjdA==", "Product identity image bytes should be first");
     expect(apimartRequest.body.prompt.includes("【必须避免】"), "Compiled negatives should be merged into the Gemini prompt");
     expect(apimartRequest.body.prompt.includes("不得修改 Logo"), "Structured negative text should reach Gemini");
     expect(!apimartRequest.body.prompt.includes("asset_product_private"), "Provider prompt must exclude internal asset IDs");
@@ -612,8 +621,8 @@ async function main() {
       task: { productName: "Precision fixture", workflowType: "precision" },
       operationMode: "exact_edit",
       assets: [
-        { id: "asset_source_private", type: "source_image", fileName: "source.png", mimeType: "image/png", url: "https://cdn.example.test/source.png", metadata: { width: 1000, height: 800 } },
-        { id: "asset_replacement_private", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", url: "https://cdn.example.test/replacement.png" }
+        { id: "asset_source_private", type: "source_image", fileName: "source.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/source.png", metadata: { width: 1000, height: 800 } },
+        { id: "asset_replacement_private", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/replacement.png" }
       ],
       assetRoles: { sourceImageId: "asset_source_private", replacementReferenceIds: ["asset_replacement_private"], referenceIds: [] },
       editRegion: { x: 0.5, y: 0.25, width: 0.2, height: 0.5 },
@@ -624,8 +633,8 @@ async function main() {
       prompt: { userPrompt: "Replace only the selected object" },
       modelConfig: { size: "1:1" }
     });
-    expect(apimartRequest.body.image_urls[0].includes("source.png"), "Precision source image must be first");
-    expect(apimartRequest.body.image_urls[1].includes("replacement.png"), "Replacement reference must be second");
+    expect(apimartRequest.body.image_urls[0] === "data:image/png;base64,c291cmNl", "Precision source image bytes must be first");
+    expect(apimartRequest.body.image_urls[1] === "data:image/png;base64,cmVwbGFjZW1lbnQ=", "Replacement reference bytes must be second");
     expect(apimartRequest.body.n === 1, "Precision edits must request exactly one output");
     expect(apimartRequest.body.size === "2K" && apimartRequest.body.aspect_ratio === undefined, "Wan precision edits use the documented 2K size field instead of Gemini aspect_ratio");
     expect(apimartRequest.body.bbox_list.length === 2, "Each precision reference needs a bbox entry");
@@ -644,8 +653,8 @@ async function main() {
       task: { productName: "Guided fixture", workflowType: "precision" },
       operationMode: "guided_edit",
       assets: [
-        { id: "guided_source", type: "source_image", fileName: "source.png", mimeType: "image/png", url: "https://cdn.example.test/source.png" },
-        { id: "guided_replacement", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", url: "https://cdn.example.test/replacement.png" }
+        { id: "guided_source", type: "source_image", fileName: "source.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/source.png" },
+        { id: "guided_replacement", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/replacement.png" }
       ],
       assetRoles: { sourceImageId: "guided_source", replacementReferenceIds: ["guided_replacement"], referenceIds: [] },
       editRegion: { x: 0.35, y: 0.3, width: 0.3, height: 0.4 },

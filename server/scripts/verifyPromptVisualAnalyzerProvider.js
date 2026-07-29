@@ -33,11 +33,26 @@ async function main() {
   process.env.STORAGE_DIR = storageDir;
   const uploadsDir = path.join(storageDir, "uploads");
   await fs.mkdir(uploadsDir, { recursive: true });
-  await fs.writeFile(path.join(uploadsDir, "pixel.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  const objectStorage = require("../storage/objectStorage").createObjectStorage();
+  await objectStorage.putObject({
+    key: "frame/tasks/prompt-visual/sources/product.png",
+    body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    contentType: "image/png"
+  });
+  await objectStorage.putObject({
+    key: "frame/tasks/prompt-visual/sources/style.png",
+    body: Buffer.from("style"),
+    contentType: "image/png"
+  });
 
   const { assetImageBlock } = require("../services/promptAssetContent");
   const { analyzeProductWithConfig, analyzeStyleWithConfig } = require("../agents/apimartPromptVisualAnalyzer");
-  const localAsset = { id: "asset_product", url: "/uploads/pixel.png", mimeType: "image/png" };
+  const localAsset = {
+    id: "asset_product",
+    storageType: "local",
+    objectKey: "frame/tasks/prompt-visual/sources/product.png",
+    mimeType: "image/png"
+  };
   let captured;
   const product = {
     productCount: 1,
@@ -83,8 +98,14 @@ async function main() {
   expect(forbiddenCalls === 1 && forbidden.failureCategory === "authentication", "Authorization failure bypasses schema repair");
 
   await expectReject(() => assetImageBlock({ id: "asset_bad", url: "/uploads/../secret", mimeType: "image/png" }), "VALIDATION_ERROR", "Traversal URL is rejected");
-  const external = await assetImageBlock({ id: "asset_external", url: "https://cdn.example.com/style.png", mimeType: "image/png" });
-  expect(external.image_url.url === "https://cdn.example.com/style.png", "External HTTPS image remains a URL");
+  const styleAsset = {
+    id: "asset_style",
+    storageType: "local",
+    objectKey: "frame/tasks/prompt-visual/sources/style.png",
+    mimeType: "image/png"
+  };
+  const storedStyle = await assetImageBlock(styleAsset);
+  expect(storedStyle.image_url.url === "data:image/png;base64,c3R5bGU=", "Stored style image is encoded from object bytes");
 
   let styleCaptured;
   const style = {
@@ -97,7 +118,7 @@ async function main() {
     graphicMotifs: [], sourceAssetIds: ["asset_style"],
     excludedIdentity: ["reference product", "reference logo", "reference package text"]
   };
-  await analyzeStyleWithConfig({ assets: [{ id: "asset_style", url: "https://cdn.example.com/style.png", mimeType: "image/png" }] }, {
+  await analyzeStyleWithConfig({ assets: [styleAsset] }, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async (url, options) => {
       styleCaptured = JSON.parse(options.body);
@@ -105,7 +126,7 @@ async function main() {
     }
   });
   expect(styleCaptured.messages[0].content.includes("Never copy or describe the reference product identity"), "Style policy excludes reference identity");
-  expect(styleCaptured.messages[1].content[1].image_url.url === "https://cdn.example.com/style.png", "Style image is sent without server download");
+  expect(styleCaptured.messages[1].content[1].image_url.url === "data:image/png;base64,c3R5bGU=", "Style image uses stored object bytes");
 
   console.log(JSON.stringify({ ok: true, cases: 18, storageDir }, null, 2));
 }

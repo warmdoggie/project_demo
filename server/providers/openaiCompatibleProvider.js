@@ -1,11 +1,9 @@
-const fs = require("fs/promises");
-const path = require("path");
 const dns = require("dns").promises;
 const net = require("net");
 const OpenAI = require("openai");
 const { Agent, ProxyAgent, setGlobalDispatcher } = require("undici");
-const { uploadsDir } = require("../config/storagePaths");
 const { createHttpError } = require("../utils/errors");
+const { assetToDataUrl } = require("../services/imageContentService");
 const {
   assertLocalProxyAvailable,
   classifyTransportError,
@@ -914,41 +912,10 @@ function referenceAssetPriority(asset) {
   return 2;
 }
 
-function localUploadPathFromUrl(url) {
-  const normalizedUrl = String(url || "").trim();
-
-  if (!normalizedUrl.startsWith("/uploads/")) return null;
-  return path.join(uploadsDir, path.basename(normalizedUrl));
-}
-
 async function assetToReferenceImageUrl(asset, config) {
   if (!isSupportedImageAsset(asset)) return null;
-
-  const url = String(asset.url || "").trim();
-  if (!url) return null;
-
-  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(url)) return url;
-  if (/^https?:\/\//i.test(url)) return url;
-
-  const localPath = localUploadPathFromUrl(url);
-  if (!localPath) return null;
-
-  const stat = await fs.stat(localPath).catch(() => null);
-  if (!stat) {
-    throw new Error(`reference image file was not found: ${asset.fileName || url}`);
-  }
-
   const maxBytes = Number(config.maxReferenceImageBytes) || 10 * 1024 * 1024;
-  if (stat.size > maxBytes) {
-    throw new Error(`reference image is larger than ${Math.round(maxBytes / 1024 / 1024)} MB: ${asset.fileName || url}`);
-  }
-
-  const mimeType = String(asset.mimeType || "").startsWith("image/")
-    ? asset.mimeType
-    : "image/png";
-  const buffer = await fs.readFile(localPath);
-
-  return `data:${mimeType};base64,${buffer.toString("base64")}`;
+  return assetToDataUrl(asset, { maxBytes });
 }
 
 async function buildReferenceImageUrls(input, config) {

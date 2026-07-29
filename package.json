@@ -53,6 +53,7 @@
     "verify:object-storage": "node server/scripts/verifyObjectStorage.js",
     "verify:stored-image-upload": "node server/scripts/verifyStoredImageUpload.js",
     "verify:private-object-http": "node server/scripts/verifyPrivateObjectHttp.js",
+    "verify:private-image-consumers": "node server/scripts/verifyPrivateImageConsumers.js",
     "verify:generated-object-persistence": "node server/scripts/verifyGeneratedObjectPersistence.js",
     "verify:http": "node server/scripts/verifyHttpApi.js",
     "smoke:provider-live": "node server/scripts/smokeProviderLive.js",
