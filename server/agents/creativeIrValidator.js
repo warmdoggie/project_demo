@@ -47,8 +47,17 @@ function exactKeys(value, allowed, field) {
 
 function text(value, field, maxLength = 500, nullable = false) {
   if (nullable && value === null) return null;
-  if (typeof value !== "string" || !value.trim() || value.length > maxLength) {
+  if (typeof value !== "string" || !value.trim()) {
     fail(`${field} must be a non-empty string`, { field, maxLength });
+  }
+  if (value.length > maxLength) {
+    fail(`${field} must be at most ${maxLength} characters`, {
+      field,
+      maxLength,
+      actualLength: value.length,
+      repairable: true,
+      issues: [{ field, issueType: "max_length", expected: maxLength, actual: value.length }]
+    });
   }
   return value.trim();
 }

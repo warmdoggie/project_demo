@@ -200,6 +200,7 @@ async function main() {
   expect(captured.body.messages[0].content.includes("Product-owned logos and packaging text must be preserved"), "Captured planner system policy must preserve product-owned logos and packaging text");
   expect(captured.body.messages[0].content.includes("Style references must not contribute product identity"), "Captured planner system policy must prevent style references from contributing product identity");
   expect(captured.body.messages[0].content.includes("must exactly copy an ID from allowedFactIds"), "Planner policy forbids invented fact id prefixes");
+  expect(captured.body.messages[0].content.includes("creativeDirection must be at most 500 characters"), "Planner policy states the Creative IR text limit explicitly");
   expect(captured.body.messages[0].content.includes("creative_ir.v1"), "Planner request sends the versioned Creative IR contract");
   expect(captured.body.messages[0].content.includes('"slotId":"hero"') && !captured.body.messages[0].content.includes("requested slot id"), "Planner contract demonstrates the actual requested slot");
   expect(captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner contract demonstrates the resolved strategy");
@@ -402,6 +403,22 @@ async function main() {
   expect(repaired.meta.attempts.every((attempt) => attempt.providerRequestId === "request-test-001"), "Each repair attempt retains its provider request id");
   expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Planner repair request contains schema differences");
 
+  const lengthRepairBodies = [];
+  const lengthRepairPayloads = [
+    { items: [creativeItem({ creativeDirection: "x".repeat(501) })] },
+    { items: [creativeItem({ creativeDirection: "concise commercial hero direction" })] }
+  ];
+  const lengthRepaired = await planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      lengthRepairBodies.push(JSON.parse(options.body));
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify(lengthRepairPayloads.shift()) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(lengthRepairBodies.length === 2, "An overlong creativeDirection triggers exactly one repair call");
+  expect(lengthRepaired.items[0].creativeDirection === "concise commercial hero direction", "Length repair keeps the strict Creative IR contract");
+  expect(lengthRepaired.meta.attempts[0].validationIssues.some((issue) => issue.issueType === "max_length"), "Length failure records an accurate validation issue");
+
   const topLevel = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
     fetchImpl: async () => response({
@@ -488,7 +505,7 @@ async function main() {
     "APIMart planner contract retains ordered slot-instance identities"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 50 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 54 }, null, 2));
 }
 
 main().catch((error) => {

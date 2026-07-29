@@ -306,6 +306,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Product-owned logos and packaging text must be preserved.",
     "Style references must not contribute product identity.",
     "Return strict JSON only, with exactly one Creative IR item per selected slot and in the requested order.",
+    "Each objective and creativeDirection must be at most 500 characters.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
     "Treat each non-empty userDirection as a binding visual requirement unless it conflicts with verified facts.",
