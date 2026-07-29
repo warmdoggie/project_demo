@@ -8293,6 +8293,10 @@ html[data-theme="day"] .user-card {
 /* Method 03 uses the same creator shell, controls, color and glass system as methods 01/02. */
 .precision-creator-shell { grid-template-columns:minmax(238px,.78fr) minmax(540px,2fr) minmax(260px,.88fr); height:calc(100vh - 40px); min-height:680px; }
 .precision-creator-shell > * { min-height:0; }
+.precision-source-delivery { display:flex; flex-direction:column; gap:4px; border:1px solid var(--line); border-radius:var(--control-radius); padding:12px 14px; background:rgba(255,255,255,.42); }
+.precision-source-delivery > span { color:var(--muted); font-size:12px; }
+.precision-source-delivery > strong { color:var(--ink); font-size:15px; }
+.precision-source-delivery > small { color:var(--muted); font-size:11px; line-height:1.45; }
 .precision-more-assets { border:1px solid var(--line); border-radius:16px; padding:11px; background:rgba(255,255,255,.25); }
 .precision-more-assets summary { color:var(--muted); cursor:pointer; font-size:12px; font-weight:800; }
 .precision-more-assets[open] summary { margin-bottom:10px; }

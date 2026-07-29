@@ -31,6 +31,14 @@ for (const required of [
   'id="productCardList"', 'id="productCardEditor"', 'id="productSkuList"',
   'id="productImageUpload"', 'id="productImageGrid"'
 ]) assert.ok(html.includes(required), `Missing ${required}`);
+assert.ok(
+  html.includes("新建商品请先保存商品，保存后才能添加 SKU 和图片。"),
+  "The product editor explains that SKU and image actions require a saved product"
+);
+assert.ok(
+  html.includes("按住 Ctrl 可选择多张图片，单次最多 8 张。"),
+  "The product image picker explains multi-selection and the batch limit"
+);
 for (const required of [
   "loadProductCards", "openProductCard", "saveProductCard", "saveProductSku",
   "uploadProductImages", "setDefaultProductImage"

@@ -683,10 +683,10 @@
               <div><strong>精确制作单</strong><small>PRECISION BRIEF</small></div>
             </div>
             <div class="inspector-scroll">
-              <label class="suite-field"><span>制作项名称</span><input id="precisionTitle" value="主图精修 · 指定产品替换"></label>
-              <div class="suite-field-row">
-                <label class="suite-field"><span>图片类型</span><select id="precisionImageType"><option value="main">主图</option><option value="selling_point">卖点图</option><option value="scene">场景图</option><option value="model">模特图</option><option value="detail">详情页图</option></select></label>
-                <label class="suite-field"><span>交付尺寸</span><input id="precisionOutputSize" value="1500 × 1500"></label>
+              <div class="precision-source-delivery" aria-live="polite">
+                <span>交付尺寸</span>
+                <strong id="precisionDeliverySize">随原稿</strong>
+                <small>按原稿像素尺寸记录，不强制 1:1</small>
               </div>
               <label class="suite-field"><span>完整排版要求</span><textarea id="precisionLayout">严格保持现有构图、模特位置和文案区不变。</textarea></label>
               <label class="suite-field"><span>风格与人群</span><textarea id="precisionStyle">高级商业摄影；欧美 25–35 岁女性，真实自然。</textarea></label>
@@ -950,12 +950,12 @@
               </form>
 
               <section class="product-editor-section" aria-labelledby="productSkuTitle">
-                <header><div><h3 id="productSkuTitle">SKU</h3><p>维护色号、规格与 SKU 专属事实。</p></div><button type="button" class="secondary-button small" id="newProductSku">添加 SKU</button></header>
+                <header><div><h3 id="productSkuTitle">SKU</h3><p>维护色号、规格与 SKU 专属事实。新建商品请先保存商品，保存后才能添加 SKU 和图片。</p></div><button type="button" class="secondary-button small" id="newProductSku">添加 SKU</button></header>
                 <div id="productSkuList" class="product-sku-list"></div>
               </section>
 
               <section class="product-editor-section" aria-labelledby="productImageTitle">
-                <header><div><h3 id="productImageTitle">商品图片</h3><p>上传前逐张选择图片角色与商品/SKU 归属。</p></div></header>
+                <header><div><h3 id="productImageTitle">商品图片</h3><p>上传前逐张选择图片角色与商品/SKU 归属。按住 Ctrl 可选择多张图片，单次最多 8 张。</p></div></header>
                 <label class="product-image-upload"><span>选择商品图片</span><input id="productImageUpload" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple></label>
                 <div id="productImageUploadDrafts" class="product-image-upload-drafts"></div>
                 <div class="product-image-upload-actions"><span id="productImageUploadStatus" aria-live="polite"></span><button type="button" class="primary-button" id="uploadProductImagesButton" disabled>上传已分类图片</button></div>
@@ -1139,6 +1139,7 @@
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionRegionSelection.js"></script>
+  <script src="precisionSourceMetadata.js"></script>
   <script src="precisionWorkspace.js"></script>
 </body>
 </html>

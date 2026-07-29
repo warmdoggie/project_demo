@@ -53,5 +53,23 @@ expect(workspace.includes('addEventListener("pointerdown"'), "Current-result can
 expect(workspace.includes("setPointerCapture"), "Pointer selection remains active outside the initial point");
 expect(workspace.includes("editRegion: state.editRegion"), "Rendered and submitted regions share state");
 expect(styles.includes(".precision-selection-hint"), "Custom selection hint has scoped styling");
+expect(!html.includes('id="precisionTitle"'), "Precision item name is generated internally");
+expect(!html.includes('id="precisionImageType"'), "Precision image type is not a user-facing choice");
+expect(!html.includes('id="precisionOutputSize"'), "Precision delivery size is not user editable");
+expect(html.includes('id="precisionDeliverySize">随原稿</strong>'), "Precision delivery defaults to the source image");
+expect(
+  html.indexOf('<script src="precisionSourceMetadata.js"></script>') < html.indexOf('<script src="precisionWorkspace.js"></script>'),
+  "Precision source metadata loads before the workspace"
+);
+const briefSection = workspace.slice(workspace.indexOf("function brief()"), workspace.indexOf("async function ensureWorkspace()"));
+expect(briefSection.includes("PrecisionSourceMetadata.automaticBrief"), "Precision brief derives internal fields from source metadata");
+const registerSourceSection = workspace.slice(workspace.indexOf("async function registerSource"), workspace.indexOf("async function registerReferences"));
+expect(
+  registerSourceSection.indexOf("readSourceDimensions(input.files[0])") < registerSourceSection.indexOf("uploadRoleFiles(input)"),
+  "Local source dimensions are read before workspace creation"
+);
+expect(workspace.includes("updateSourceDimensions(assets[0])"), "Library source selection updates the delivery summary");
+const openSection = workspace.slice(workspace.indexOf("async function open("), workspace.indexOf("function reset()"));
+expect(!openSection.includes("await ensureWorkspace()"), "Opening precision waits for a source before creating the workspace");
 
-console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 35 }, null, 2));

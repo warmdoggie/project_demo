@@ -12,6 +12,7 @@
     replacementAssets: [],
     referenceAssets: [],
     manualAsset: null,
+    sourceDimensions: null,
     libraryTaskAssets: new Map(),
     editRegion: { x: 0.3, y: 0.25, width: 0.4, height: 0.5 },
     customRegion: null,
@@ -39,6 +40,55 @@
   const byId = (id) => document.getElementById(id);
   const list = (value) => String(value || "").split(/[，,、\n]/).map((item) => item.trim()).filter(Boolean);
   const assetUrl = (asset) => asset?.url?.startsWith("http") ? asset.url : `${window.location.origin}${asset?.url || ""}`;
+
+  function updateDeliverySummary(dimensions, failed = false) {
+    byId("precisionDeliverySize").textContent = failed
+      ? "尺寸读取失败 · 交付仍随原稿"
+      : window.PrecisionSourceMetadata.deliveryLabel(dimensions);
+  }
+
+  function dimensionsFromAsset(asset) {
+    const width = Number(asset?.width ?? asset?.metadata?.width);
+    const height = Number(asset?.height ?? asset?.metadata?.height);
+    return Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0
+      ? { width: Math.round(width), height: Math.round(height) }
+      : null;
+  }
+
+  async function readSourceDimensions(source) {
+    const stored = dimensionsFromAsset(source);
+    if (stored) return stored;
+    if (!source) return null;
+    const temporaryUrl = typeof Blob !== "undefined" && source instanceof Blob;
+    const url = temporaryUrl ? URL.createObjectURL(source) : typeof source === "string" ? source : assetUrl(source);
+    if (!url) return null;
+    try {
+      return await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+        image.onerror = () => reject(new Error("无法读取原稿尺寸"));
+        image.src = url;
+      });
+    } finally {
+      if (temporaryUrl) URL.revokeObjectURL(url);
+    }
+  }
+
+  async function updateSourceDimensions(source) {
+    if (!source) {
+      state.sourceDimensions = null;
+      updateDeliverySummary(null);
+      return null;
+    }
+    try {
+      state.sourceDimensions = await readSourceDimensions(source);
+      updateDeliverySummary(state.sourceDimensions, !state.sourceDimensions);
+    } catch (_) {
+      state.sourceDimensions = null;
+      updateDeliverySummary(null, true);
+    }
+    return state.sourceDimensions;
+  }
 
   function feedback(message, type = "") {
     const element = byId("precisionFeedback");
@@ -70,10 +120,13 @@
   }
 
   function brief() {
+    const automatic = window.PrecisionSourceMetadata.automaticBrief({
+      itemNumber: 1,
+      operationType: byId("precisionOperationType").value,
+      dimensions: state.sourceDimensions
+    });
     return {
-      title: byId("precisionTitle").value.trim(),
-      imageType: byId("precisionImageType").value,
-      outputSize: byId("precisionOutputSize").value.trim(),
+      ...automatic,
       productionGoal: [
         byId("precisionLayout").value,
         byId("precisionStyle").value,
@@ -138,6 +191,8 @@
   }
 
   async function resolveLibrarySelections() {
+    const selectedSource = window.FrameAssetLibrary?.get("precisionSourceFile")?.[0];
+    if (selectedSource) await updateSourceDimensions(selectedSource);
     await ensureWorkspace();
     for (const [inputId, role] of Object.entries(precisionLibraryRoles)) {
       const selected = window.FrameAssetLibrary?.get(inputId) || [];
@@ -309,6 +364,7 @@
   }
 
   async function registerSource(input) {
+    await updateSourceDimensions(input.files[0]);
     const assets = await uploadRoleFiles(input);
     if (!assets[0]) return;
     state.sourceAsset = assets[0];
@@ -452,12 +508,13 @@
     window.addEventListener("resize", renderRegion);
     byId("precisionRunEdit").addEventListener("click", runEdit);
     byId("precisionRegisterManual").addEventListener("click", registerManualVersion);
-    byId("precisionAddItem").addEventListener("click", () => feedback("请从左侧修改制作项名称和要求；保存当前项后即可继续新增。"));
+    byId("precisionAddItem").addEventListener("click", () => feedback("保存当前制作项后即可继续新增。"));
     window.FrameAssetLibrary?.subscribe((inputId, assets) => {
       if (!precisionLibraryRoles[inputId]) return;
       if (inputId === "precisionSourceFile") {
         byId("precisionSourceLabel").textContent = assets[0]?.fileName || "已有版本或外部成稿，作为 V1";
         if (assets[0]) showPreview("precisionSourcePreview", "precisionSourceEmpty", assets[0]);
+        updateSourceDimensions(assets[0]);
       }
       if (inputId === "precisionReplacementFile") {
         byId("precisionReplacementLabel").textContent = assets.length ? `已从素材库选择 ${assets.length} 张替换参照` : "例如必须一模一样的苹果图";
@@ -482,12 +539,14 @@
         state.replacementAssets = state.workspace.assets.filter((asset) => asset.type === "replacement_reference" && asset.metadata?.precisionItemId === state.itemId);
         state.referenceAssets = state.workspace.assets.filter((asset) => ["product_angle", "layout_reference", "style_reference", "model_reference"].includes(asset.type) && asset.metadata?.precisionItemId === state.itemId);
         state.sourceVersion = state.workspace.versions.find((version) => version.precisionItemId === state.itemId && version.sourceType === "external") || null;
-        if (state.sourceAsset) showPreview("precisionSourcePreview", "precisionSourceEmpty", state.sourceAsset);
+        if (state.sourceAsset) {
+          showPreview("precisionSourcePreview", "precisionSourceEmpty", state.sourceAsset);
+          await updateSourceDimensions(state.sourceAsset);
+        }
         await refreshWorkspace();
       }
       return state.workspace;
     }
-    if (!state.itemId) await ensureWorkspace().catch(() => undefined);
     return state.workspace;
   }
 
@@ -497,9 +556,10 @@
     Object.assign(state, {
       taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,
       currentAsset: null, currentVersion: null, replacementAssets: [], referenceAssets: [], manualAsset: null,
-      libraryTaskAssets: new Map(), editRegion: { ...regionPresets.center }, customRegion: null, regionKey: "center"
+      sourceDimensions: null, libraryTaskAssets: new Map(), editRegion: { ...regionPresets.center }, customRegion: null, regionKey: "center"
     });
     byId("precisionRegion").value = "center";
+    updateDeliverySummary(null);
   }
 
   window.PrecisionWorkspace = {
