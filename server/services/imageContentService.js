@@ -53,6 +53,13 @@ function isMissingObjectError(error) {
     || error?.code === "ENOENT";
 }
 
+function isExternalNotFoundError(error) {
+  return error?.status === 404
+    || error?.statusCode === 404
+    || error?.code === "IMAGE_ASSET_UNAVAILABLE"
+    || error?.code === "EXTERNAL_IMAGE_NOT_FOUND";
+}
+
 function tooLargeError(asset) {
   return createHttpError(413, "IMAGE_ASSET_TOO_LARGE", "Image asset exceeds the size limit", safeDetails(asset));
 }
@@ -113,6 +120,8 @@ function createImageContentService(options = {}) {
       throw validationError(asset, "Image asset URL is not supported");
     }
     let handle;
+    let result;
+    let primaryError;
     try {
       const before = await fsOps.lstat(filePath);
       if (!before.isFile() || before.isSymbolicLink()) {
@@ -122,26 +131,43 @@ function createImageContentService(options = {}) {
       handle = await fsOps.open(filePath, fsConstants.O_RDONLY | noFollow);
       const handleStats = await handle.stat();
       const after = await fsOps.lstat(filePath);
-      const sameFile = (left, right) => left.isFile()
-        && right.isFile()
-        && !left.isSymbolicLink()
-        && !right.isSymbolicLink()
-        && left.dev === right.dev
-        && left.ino === right.ino;
+      if (![handleStats, after].every((stats) => stats.isFile() && !stats.isSymbolicLink())) {
+        throw validationError(asset, "Image asset path is not a regular file");
+      }
+      const hasSafeIdentity = (stats) => Number.isSafeInteger(stats.dev)
+        && stats.dev > 0
+        && Number.isSafeInteger(stats.ino)
+        && stats.ino > 0;
+      if (![before, handleStats, after].every(hasSafeIdentity)) throw storageUnavailableError(asset);
+      const sameFile = (left, right) => left.dev === right.dev && left.ino === right.ino;
       if (!sameFile(before, handleStats) || !sameFile(before, after)) {
         throw validationError(asset, "Image asset path changed while being opened");
       }
       if (handleStats.size > maxBytesFor(readOptions)) throw tooLargeError(asset);
       const body = await handle.readFile();
-      return checkedImage(body, asset.mimeType, "", asset, readOptions);
+      result = checkedImage(body, asset.mimeType, "", asset, readOptions);
     } catch (error) {
-      if (["VALIDATION_ERROR", "IMAGE_ASSET_TOO_LARGE", "IMAGE_ASSET_UNAVAILABLE"].includes(error?.code)) throw error;
-      if (error?.code === "ENOENT") throw unavailableError(asset);
-      if (error?.code === "ELOOP") throw validationError(asset, "Image asset path is not a regular file");
-      throw storageUnavailableError(asset);
-    } finally {
-      await handle?.close?.().catch(() => undefined);
+      if (["VALIDATION_ERROR", "IMAGE_ASSET_TOO_LARGE", "IMAGE_ASSET_UNAVAILABLE", "IMAGE_STORAGE_UNAVAILABLE"].includes(error?.code)) {
+        primaryError = error;
+      } else if (error?.code === "ENOENT") {
+        primaryError = unavailableError(asset);
+      } else if (error?.code === "ELOOP") {
+        primaryError = validationError(asset, "Image asset path is not a regular file");
+      } else {
+        primaryError = storageUnavailableError(asset);
+      }
     }
+    let closeError;
+    if (handle) {
+      try {
+        await handle.close();
+      } catch {
+        closeError = storageUnavailableError(asset);
+      }
+    }
+    if (primaryError) throw primaryError;
+    if (closeError) throw closeError;
+    return result;
   }
 
   function readDataUrl(asset, url, readOptions) {
@@ -174,7 +200,7 @@ function createImageContentService(options = {}) {
         prefix: "reference"
       });
     } catch (error) {
-      if (isMissingObjectError(error)) throw unavailableError(asset);
+      if (isExternalNotFoundError(error)) throw unavailableError(asset);
       if (error?.code === "VALIDATION_ERROR") {
         throw validationError(asset, "External image is not valid");
       }

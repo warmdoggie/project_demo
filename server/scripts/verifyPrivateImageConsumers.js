@@ -141,8 +141,30 @@ async function main() {
   }
   assert.equal(decodeCalls, 0);
 
+  const safeIdentityStats = (stats, dev, ino) => ({
+    dev,
+    ino,
+    size: stats.size,
+    isFile: () => stats.isFile(),
+    isSymbolicLink: () => stats.isSymbolicLink()
+  });
+  const legacyFileService = createImageContentService({
+    objectStorage: fakeObjectStorage,
+    uploadsDir,
+    fsOps: {
+      lstat: async (target) => safeIdentityStats(await fs.lstat(target), 11, 12),
+      open: async (target, flags) => {
+        const handle = await fs.open(target, flags);
+        return {
+          stat: async () => safeIdentityStats(await handle.stat(), 11, 12),
+          readFile: (...args) => handle.readFile(...args),
+          close: () => handle.close()
+        };
+      }
+    }
+  });
   assert.equal(
-    await fakeService.assetToDataUrl({ id: "legacy", url: "/uploads/legacy.png", mimeType: "image/png" }),
+    await legacyFileService.assetToDataUrl({ id: "legacy", url: "/uploads/legacy.png", mimeType: "image/png" }),
     "data:image/png;base64,bGVnYWN5"
   );
   for (const url of ["/uploads/../secret.png", "/uploads/nested/secret.png", "/uploads/"]) {
@@ -169,7 +191,10 @@ async function main() {
   let swapped = false;
   let raceReadCalls = 0;
   const raceFs = {
-    lstat: (...args) => fs.lstat(...args),
+    async lstat(target) {
+      const stats = await fs.lstat(target);
+      return safeIdentityStats(stats, swapped ? 21 : 11, swapped ? 22 : 12);
+    },
     async open(target, flags) {
       if (!swapped && target === raceUpload) {
         swapped = true;
@@ -178,7 +203,7 @@ async function main() {
       }
       const handle = await fs.open(target, flags);
       return {
-        stat: (...args) => handle.stat(...args),
+        stat: async () => safeIdentityStats(await handle.stat(), 21, 22),
         readFile: (...args) => {
           raceReadCalls += 1;
           return handle.readFile(...args);
@@ -195,6 +220,63 @@ async function main() {
   }));
   assert.equal(raceError.code, "VALIDATION_ERROR");
   assert.equal(raceReadCalls, 0);
+
+  const injectedStats = (dev, ino, size = 6) => ({
+    dev,
+    ino,
+    size,
+    isFile: () => true,
+    isSymbolicLink: () => false
+  });
+  let zeroIdentityReadCalls = 0;
+  const zeroIdentityService = createImageContentService({
+    objectStorage: fakeObjectStorage,
+    uploadsDir,
+    fsOps: {
+      lstat: async () => injectedStats(0, 0),
+      open: async () => ({
+        stat: async () => injectedStats(0, 0),
+        readFile: async () => { zeroIdentityReadCalls += 1; return Buffer.from("secret"); },
+        close: async () => {}
+      })
+    }
+  });
+  const zeroIdentityError = await captureError(() => zeroIdentityService.readImageAsset({
+    id: "legacy_zero_identity",
+    url: "/uploads/zero.png",
+    mimeType: "image/png"
+  }));
+  assert.equal(zeroIdentityError.code, "IMAGE_STORAGE_UNAVAILABLE");
+  assert.equal(zeroIdentityError.status, 503);
+  assert.equal(zeroIdentityReadCalls, 0);
+
+  const closeFailureService = (mismatch = false) => createImageContentService({
+    objectStorage: fakeObjectStorage,
+    uploadsDir,
+    fsOps: {
+      lstat: async () => injectedStats(41, 42),
+      open: async () => ({
+        stat: async () => injectedStats(mismatch ? 43 : 41, mismatch ? 44 : 42),
+        readFile: async () => Buffer.from("legacy"),
+        close: async () => { throw Object.assign(new Error("close EIO sentinel"), { code: "EIO" }); }
+      })
+    }
+  });
+  const closeError = await captureError(() => closeFailureService().readImageAsset({
+    id: "legacy_close_failure",
+    url: "/uploads/close.png",
+    mimeType: "image/png"
+  }));
+  assert.equal(closeError.code, "IMAGE_STORAGE_UNAVAILABLE");
+  assert.equal(closeError.status, 503);
+  assert(!JSON.stringify({ message: closeError.message, details: closeError.details, stack: closeError.stack }).includes("sentinel"));
+  const primaryError = await captureError(() => closeFailureService(true).readImageAsset({
+    id: "legacy_primary_failure",
+    url: "/uploads/primary.png",
+    mimeType: "image/png"
+  }));
+  assert.equal(primaryError.code, "VALIDATION_ERROR");
+  assert(!JSON.stringify({ message: primaryError.message, details: primaryError.details, stack: primaryError.stack }).includes("sentinel"));
 
   const legacyFailure = (error) => createImageContentService({
     objectStorage: fakeObjectStorage,
@@ -257,6 +339,7 @@ async function main() {
     [Object.assign(new Error("validation url sentinel"), { code: "VALIDATION_ERROR" }), "VALIDATION_ERROR", 400],
     [Object.assign(new Error("large url sentinel"), { code: "IMAGE_ASSET_TOO_LARGE" }), "IMAGE_ASSET_TOO_LARGE", 413],
     [Object.assign(new Error("dns url sentinel"), { code: "ENOTFOUND" }), "IMAGE_STORAGE_UNAVAILABLE", 503],
+    [Object.assign(new Error("filesystem url sentinel"), { code: "ENOENT" }), "IMAGE_STORAGE_UNAVAILABLE", 503],
     [Object.assign(new Error("upstream url sentinel"), { statusCode: 500 }), "IMAGE_STORAGE_UNAVAILABLE", 503]
   ];
   for (const [sourceError, expectedCode, expectedStatus] of externalFailures) {
@@ -336,7 +419,7 @@ async function main() {
   assert.deepEqual(generationRequest.image_urls, ["data:image/png;base64,cmVmZXJlbmNl"]);
 
   assert.equal(await assetToDataUrl(asset("reference", records[1][0])), "data:image/png;base64,cmVmZXJlbmNl");
-  console.log(JSON.stringify({ ok: true, cases: 31, storageDir }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 35, storageDir }, null, 2));
 }
 
 main().catch((error) => {
