@@ -41,6 +41,25 @@ assert.ok(css.includes(".product-sku-card"));
 assert.ok(app.includes("FrameProductCardUiAdapters.runCommittedMutation"), "Product mutations delegate commit/refresh separation to the behavior-tested adapter");
 assert.ok(html.includes('id="reloadProductCardAfterRefreshFailure"'), "The management page offers a refresh-only recovery action");
 
+const productLibraryHeader = html.slice(
+  html.indexOf('<header class="product-library-head">'),
+  html.indexOf('<div class="product-library-status"')
+);
+const newProductIndex = productLibraryHeader.indexOf('id="newProductCard"');
+const searchIndex = productLibraryHeader.indexOf('id="productCardSearch"');
+const archivedIndex = productLibraryHeader.indexOf('id="productCardArchived"');
+assert.ok(
+  newProductIndex >= 0 && newProductIndex < searchIndex && searchIndex < archivedIndex,
+  "Product-library controls follow the approved new, search, archived order"
+);
+assert.match(
+  productLibraryHeader,
+  /<svg\b(?=[^>]*\bdata-product-library-search-icon\b)(?=[^>]*\baria-hidden="true")[^>]*>/,
+  "Product search exposes a decorative magnifying-glass cue"
+);
+assert.ok(productLibraryHeader.includes("已归档商品"), "The archived-product filter has an explicit label");
+assert.ok(!productLibraryHeader.includes("查看已归档"), "The ambiguous archived filter label is removed");
+
 for (const required of [
   'data-product-card-workflow="promptOptimization"',
   'data-product-card-workflow="single"',

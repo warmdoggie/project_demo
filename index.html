@@ -899,9 +899,18 @@
             <p>集中维护商品事实、SKU 与已分类图片。</p>
           </div>
           <div class="product-library-filters">
-            <label class="product-library-search"><span>搜索商品</span><input id="productCardSearch" type="search" placeholder="商品名、品牌或 SKU"></label>
-            <label class="product-library-toggle"><input id="productCardArchived" type="checkbox"><span>查看已归档</span></label>
             <button type="button" class="primary-button" id="newProductCard">新建商品</button>
+            <label class="product-library-search">
+              <span class="product-library-search-label">搜索商品</span>
+              <span class="product-library-search-control">
+                <svg data-product-library-search-icon aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                  <circle cx="11" cy="11" r="6.5"></circle>
+                  <path d="m16 16 4 4"></path>
+                </svg>
+                <input id="productCardSearch" type="search" placeholder="商品名、品牌或 SKU">
+              </span>
+            </label>
+            <label class="product-library-toggle"><input id="productCardArchived" type="checkbox"><span>已归档商品</span></label>
           </div>
         </header>
 
