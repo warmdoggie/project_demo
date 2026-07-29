@@ -419,9 +419,12 @@ async function planSlotsWithConfig(input, config = {}) {
       },
       repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
         const semanticRepair = issues.some((issue) => issue.issueType === "semantic");
+        const lengthRepair = issues.some((issue) => issue.issueType === "max_length");
         const repairPolicy = semanticRepair
           ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references, asset references and userDirection unchanged."
-          : "Repair JSON structure only; do not change creative facts.";
+          : lengthRepair
+            ? "Shorten only the listed fields to their supplied maximum lengths. Preserve their meaning, product facts, approved copy references, asset references and userDirection."
+            : "Repair JSON structure only; do not change creative facts.";
         const repaired = await requestCompletion([
           { role: "system", content: `${plannerPolicy} ${repairPolicy} ${instruction}` },
           { role: "user", content: JSON.stringify({

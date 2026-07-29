@@ -418,6 +418,12 @@ async function main() {
   expect(lengthRepairBodies.length === 2, "An overlong creativeDirection triggers exactly one repair call");
   expect(lengthRepaired.items[0].creativeDirection === "concise commercial hero direction", "Length repair keeps the strict Creative IR contract");
   expect(lengthRepaired.meta.attempts[0].validationIssues.some((issue) => issue.issueType === "max_length"), "Length failure records an accurate validation issue");
+  expect(lengthRepairBodies[1].messages[0].content.includes("Shorten only the listed fields"), "Length repair receives a focused compression policy");
+  const lengthRepairRequest = JSON.parse(lengthRepairBodies[1].messages.at(-1).content);
+  expect(
+    lengthRepairRequest.issues.some((issue) => issue.field === "hero.creativeDirection" && issue.issueType === "max_length" && issue.expected === "500" && issue.actual === "501"),
+    "Length repair receives the field, limit and actual length"
+  );
 
   const topLevel = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
@@ -505,7 +511,7 @@ async function main() {
     "APIMart planner contract retains ordered slot-instance identities"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 54 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 56 }, null, 2));
 }
 
 main().catch((error) => {
