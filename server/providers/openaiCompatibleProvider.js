@@ -107,7 +107,7 @@ function normalizeImageQuality(quality) {
 function normalizeImageModel(model) {
   const value = String(model || "").trim();
 
-  if (!value || value === "gpt-image-2") return "gpt-image-1";
+  if (!value) return "gpt-image-1";
   return value;
 }
 

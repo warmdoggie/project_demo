@@ -165,6 +165,17 @@ async function main() {
     });
     expect(apimartRequest.body.model === "gemini-explicit-image-model", "An explicit APIMart image model should override the role model");
 
+    process.env.APIMART_IMAGE_MODEL = "gpt-image-2";
+    process.env.APIMART_IMAGE_SIZE_PARAMETER = "size";
+    await apimartProvider.generate({
+      prompt: { userPrompt: "configurable default model" },
+      modelConfig: { size: "16:9" },
+      requestedCount: 1
+    });
+    expect(apimartRequest.body.model === "gpt-image-2", "APIMart should pass the configured image model through unchanged");
+    expect(apimartRequest.body.size === "1536x1024", "APIMart should use the configured size parameter");
+    expect(apimartRequest.body.aspect_ratio === undefined, "APIMart should not send an unconfigured aspect_ratio parameter");
+
     process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
     process.env.APIMART_EXACT_EDIT_ENABLED = "true";
     global.fetch = async (url, options) => {
@@ -302,7 +313,7 @@ async function main() {
     expect(recoveryFailure.upstreamTaskId === "task_network_recovery", "Recovery error should retain the accepted task ID");
     expect(recoveryFailure.recoveryPending === true, "Polling retry exhaustion should request durable recovery");
 
-    console.log(JSON.stringify({ ok: true, cases: 29, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 32, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {
