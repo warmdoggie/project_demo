@@ -35,6 +35,15 @@ function requiredFactValues(slot, facts = {}) {
   return [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
 }
 
+function hasRequiredFact(facts, field) {
+  const common = facts?.[field];
+  if (Array.isArray(common) ? common.length > 0 : Boolean(common)) return true;
+  return (facts?.skuFacts || []).some((entry) => {
+    const value = entry?.facts?.[field];
+    return Array.isArray(value) ? value.length > 0 : Boolean(value);
+  });
+}
+
 function validateSelectedSlots(slotIds, facts = {}) {
   if (!Array.isArray(slotIds) || slotIds.length === 0) throw validation("At least one slot is required");
   if (new Set(slotIds).size !== slotIds.length) throw validation("Slot ids must be unique");
@@ -44,8 +53,7 @@ function validateSelectedSlots(slotIds, facts = {}) {
   for (const slot of slots) {
     if (slot.requiresModelProfile && !facts.modelProfile) throw validation(`${slot.id} requires modelProfile`);
     for (const field of slot.requiredFacts || []) {
-      const value = facts[field];
-      if (!value || (Array.isArray(value) && value.length === 0)) throw validation(`${slot.id} requires ${field}`);
+      if (!hasRequiredFact(facts, field)) throw validation(`${slot.id} requires ${field}`);
     }
   }
   return slots;

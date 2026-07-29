@@ -1,9 +1,18 @@
 const express = require("express");
 const taskService = require("../services/taskService");
-const { requireRole } = require("../middleware/auth");
+const { requireAuth, requireRole } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
+
+router.post("/from-product-card", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    const result = await taskService.createTaskFromProductCard(req.body, req.currentUser?.id || req.body?.createdBy);
+    sendSuccess(res, result, 201);
+  } catch (error) {
+    next(error);
+  }
+});
 
 router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
@@ -17,7 +26,7 @@ router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res
   }
 });
 
-router.get("/", async (req, res, next) => {
+router.get("/", requireAuth, async (req, res, next) => {
   try {
     const tasks = await taskService.listTasks(req.query);
     sendSuccess(res, { tasks });
@@ -26,7 +35,7 @@ router.get("/", async (req, res, next) => {
   }
 });
 
-router.get("/:id", async (req, res, next) => {
+router.get("/:id", requireAuth, async (req, res, next) => {
   try {
     const detail = await taskService.getTaskDetail(req.params.id);
     sendSuccess(res, detail);

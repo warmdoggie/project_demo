@@ -122,6 +122,10 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     preserve: safeInput.preserve,
     forbid: safeInput.forbid
   });
+  const groupedClaimCandidates = (factsSnapshot.skuFacts || []).flatMap((sku) => {
+    const identity = [sku?.skuCode, sku?.label].map(text).filter(Boolean).join(" | ") || text(sku?.skuId);
+    return (sku?.facts?.claims || []).map((claim) => `SKU ${identity} · claims: ${text(claim)}`).filter((claim) => !claim.endsWith(": "));
+  });
   const plan = {
     id: createId("prompt_plan"),
     taskId,
@@ -132,7 +136,7 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     styleReferenceAssetIds,
     visualStyle: text(safeInput.visualStyle),
     brief,
-    claimRegistry: createClaimRegistry(brief.claimCandidates),
+    claimRegistry: createClaimRegistry([...brief.claimCandidates, ...groupedClaimCandidates]),
     productVisualIr: null,
     styleIr: null,
     analysisRun: null,

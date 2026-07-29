@@ -13,7 +13,6 @@ const PRECISION_ASSET_TYPES = new Set([
   "source_image", "product_angle", "layout_reference",
   "style_reference", "model_reference", "replacement_reference", "manual_delivery"
 ]);
-
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -250,5 +249,6 @@ module.exports = {
   PRECISION_ASSET_TYPES,
   createAsset,
   createAssetsFromReferenceLibrary,
-  listAssetsForTask
+  listAssetsForTask,
+  normalizeAssetInput
 };

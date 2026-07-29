@@ -202,10 +202,44 @@ async function main() {
   expect(approved.renderedPromptText.includes("风格参考"), "Style reference is explicit and separate");
   expect(approved.renderedPromptText.includes("high shine finish"), "Referenced verified claim reaches the approved selling-point section");
   expect(!approved.renderedPromptText.includes("clinically proven"), "Unapproved claims never reach the rendered prompt");
+  const groupedClaims = compilePromptItem({
+    ...base,
+    facts: {
+      ...base.facts,
+      claims: [],
+      skuFacts: [
+        { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { claims: ["Rose shine"] } },
+        { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { claims: ["Coral shine"] } }
+      ]
+    },
+    registry: buildFactRegistry({
+      ...base.facts,
+      claims: [],
+      skuFacts: [
+        { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { claims: ["Rose shine"] } },
+        { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { claims: ["Coral shine"] } }
+      ]
+    }),
+    skill: getSlotSkill("core_selling_point"),
+    creativeIr: {
+      ...creativeIr(),
+      slotId: "core_selling_point",
+      copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: [], claimRefs: [] }
+    },
+    constraints: {
+      ...base.constraints,
+      claimRegistry: [
+        { claimId: "claim_rose", value: "SKU 03 | Rose · claims: Rose shine", status: "verified", source: "user_verified", copyCandidates: [] },
+        { claimId: "claim_coral", value: "SKU 04 | Coral · claims: Coral shine", status: "verified", source: "user_verified", copyCandidates: [] }
+      ]
+    }
+  });
+  expect(groupedClaims.renderedPromptText.includes("SKU 03 | Rose · claims: Rose shine"), "A verified SKU claim reaches a restricted selling-point prompt with its identity");
+  expect(groupedClaims.renderedPromptText.includes("SKU 04 | Coral · claims: Coral shine"), "Every verified grouped claim reaches the restricted selling-point prompt");
   const changedStyle = compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });
   expect(changedStyle.inputFingerprint !== first.inputFingerprint, "Style IR changes the execution fingerprint");
 
-  console.log(JSON.stringify({ ok: true, cases: 39 }, null, 2));
+  console.log(JSON.stringify({ ok: true }, null, 2));
 }
 
 main().catch((error) => {

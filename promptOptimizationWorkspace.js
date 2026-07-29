@@ -136,17 +136,18 @@
     const productName = value("temuProductName");
     const standardFiles = [...document.querySelector("#temuStandardFiles").files];
     const standardLibraryAssets = window.FrameAssetLibrary?.get("temuStandardFiles") || [];
+    const productCardAssets = window.FrameProductCardChooser?.productCardAssetsForWorkflow("promptOptimization") || [];
     const styleLibraryAssets = window.FrameAssetLibrary?.get("temuStyleReferenceFiles") || [];
     const suiteSlots = collectSuiteSlots();
     const slots = suiteSlots.map((slot) => slot.slotType);
     if (!productName) throw new Error("请填写产品名。");
-    if (!standardFiles.length && !standardLibraryAssets.length) throw new Error("请至少上传或从素材库选择一张清晰的产品标准图。");
+    if (!standardFiles.length && !standardLibraryAssets.length && !productCardAssets.length) throw new Error("请至少上传、从素材库选择或从商品卡选取一张清晰的产品标准图。");
     if (!slots.length) throw new Error("请至少选择一个套图用途。");
-    if (slots.includes("model") && !value("temuModelProfile")) throw new Error("选择模特图后，请填写模特要求。");
-    if (slots.some((slot) => ["dimensions", "specification_table"].includes(slot)) && !value("temuDimensions")) {
+    if (!productCardAssets.length && slots.includes("model") && !value("temuModelProfile")) throw new Error("选择模特图后，请填写模特要求。");
+    if (!productCardAssets.length && slots.some((slot) => ["dimensions", "specification_table"].includes(slot)) && !value("temuDimensions")) {
       throw new Error("尺寸图或规格参数表需要填写尺寸/规格。");
     }
-    if (slots.includes("sku_series") && !parseSkus().length) throw new Error("系列展示图需要填写 SKU / 色号。");
+    if (!productCardAssets.length && slots.includes("sku_series") && !parseSkus().length) throw new Error("系列展示图需要填写 SKU / 色号。");
     const requiredInputs = [
       [["core_selling_point", "comparison"], "temuClaims", "核心卖点图或对比图需要填写可证明的卖点。"],
       [["ingredients"], "temuIngredients", "成分图需要填写已确认成分或材质。"],
@@ -156,12 +157,13 @@
       [["after_sales"], "temuAfterSales", "售后保障图需要填写真实售后政策。"]
     ];
     for (const [slotIds, fieldId, message] of requiredInputs) {
-      if (slots.some((slot) => slotIds.includes(slot)) && !lines(fieldId).length) throw new Error(message);
+      if (!productCardAssets.length && slots.some((slot) => slotIds.includes(slot)) && !lines(fieldId).length) throw new Error(message);
     }
     return {
       productName,
       standardFiles,
       standardLibraryAssets,
+      productCardAssets,
       styleFiles: [...document.querySelector("#temuStyleReferenceFiles").files],
       styleLibraryAssets,
       suiteSlots,
@@ -412,46 +414,63 @@
     try {
       button.disabled = true;
       setFormStatus("正在上传素材并分析商品与风格…", "working");
-      const input = collectPromptOptimizationInput();
-      const taskData = await apiRequest("/api/tasks", {
-        method: "POST",
-        body: {
-          title: `${input.productName} · TEMU Prompt 优化`,
+      let input = collectPromptOptimizationInput();
+      const productCardSubmission = await window.FrameProductCardChooser.prepareProductCardSubmission("promptOptimization", () => {
+        input = collectPromptOptimizationInput();
+        return {
           productName: input.productName,
-          platform: "TEMU",
-          workflowType: "suite",
-          imageTypes: input.suiteSlots.map((slot) => slot.slotType),
-          brief: { visualStyle: input.visualStyle, sellingPoints: input.claims.join("；") }
-        }
+          brand: input.brand,
+          dimensions: input.dimensions,
+          packageText: input.packageText,
+          skus: input.skus,
+          claims: input.claims,
+          ingredients: input.ingredients,
+          accessories: input.accessories,
+          craft: input.craft,
+          usageAdvice: input.usageAdvice,
+          afterSales: input.afterSales
+        };
       });
-      state.task = taskData.task;
+      const taskInput = {
+        title: `${input.productName} · TEMU Prompt 优化`,
+        productName: input.productName,
+        imageTypes: input.suiteSlots.map((slot) => slot.slotType),
+        visualStyle: input.visualStyle,
+        sellingPoints: input.claims.join("；")
+      };
+      let productCardAssets = [];
+      if (productCardSubmission.productCardSource) {
+        const atomic = await window.FrameProductCardChooser.createBackendProductCardTask(
+          "suite", taskInput, productCardSubmission
+        );
+        state.task = atomic.task;
+        productCardAssets = atomic.assets;
+      } else {
+        state.task = await window.FrameProductCardChooser.createBackendTask("suite", {
+          ...taskInput,
+          productFacts: productCardSubmission.productFacts,
+          productCardSource: null
+        });
+      }
       const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
         uploadAssets(state.task.id, input.standardFiles, "product_standard"),
         reuseAssets(state.task.id, input.standardLibraryAssets, "product_standard"),
         uploadAssets(state.task.id, input.styleFiles, "reference_layout"),
         reuseAssets(state.task.id, input.styleLibraryAssets, "reference_layout")
       ]);
-      state.standardAssets = [...uploadedStandards, ...reusedStandards];
+      state.standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
       state.styleAssets = [...uploadedStyles, ...reusedStyles];
+      const productFacts = window.FrameProductCardUiAdapters.buildPromptOptimizationFacts(
+        input,
+        productCardSubmission,
+        state.standardAssets.map((asset) => asset.id)
+      );
+      window.FrameProductCardUiAdapters.validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
       const created = await apiRequest("/api/prompt-optimizations", {
         method: "POST",
         body: {
           taskId: state.task.id,
-          productFacts: {
-            productName: input.productName,
-            brand: input.brand,
-            packageText: input.packageText,
-            skus: input.skus,
-            dimensions: input.dimensions,
-            claims: input.claims,
-            ingredients: input.ingredients,
-            accessories: input.accessories,
-            craft: input.craft,
-            usageAdvice: input.usageAdvice,
-            afterSales: input.afterSales,
-            modelProfile: input.modelProfile,
-            sourceAssetIds: state.standardAssets.map((asset) => asset.id)
-          },
+          productFacts,
           suiteSlots: input.suiteSlots,
           styleReferenceAssetIds: state.styleAssets.map((asset) => asset.id),
           visualStyle: input.visualStyle

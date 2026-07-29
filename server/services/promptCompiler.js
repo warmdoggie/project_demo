@@ -138,9 +138,13 @@ function styleReferenceLines(styleIr) {
   ].filter(Boolean);
 }
 
-function approvedClaimLines(creativeIr, constraints) {
+function approvedClaimLines(skill, creativeIr, constraints) {
   const claims = Object.fromEntries((constraints?.claimRegistry || []).map((claim) => [claim.claimId, claim]));
-  return (creativeIr?.copy?.claimRefs || []).map((claimId) => claims[claimId])
+  const referenced = (creativeIr?.copy?.claimRefs || []).map((claimId) => claims[claimId]);
+  const grouped = ["core_selling_point", "comparison"].includes(skill.slotId)
+    ? (constraints?.claimRegistry || []).filter((claim) => String(claim.value || "").startsWith("SKU "))
+    : [];
+  return [...new Map([...referenced, ...grouped].filter(Boolean).map((claim) => [claim.claimId, claim])).values()]
     .filter((claim) => claim && ["verified", "approved"].includes(claim.status))
     .map((claim) => `已核验卖点：${claim.value}`);
 }
@@ -202,7 +206,7 @@ function compilePromptItem(input = {}) {
     camera: linesSection("镜头、景别、角度与景深", compositionLines(skill, creativeIr).slice(4)),
     styleReference: linesSection("风格参考", styleReferenceLines(constraints.styleIr)),
     atmosphere: linesSection("光线、背景、配色与材质", atmosphereLines(creativeIr, constraints)),
-    copy: linesSection("英文广告文案与排版", [...copyLines(skill, creativeIr, constraints), ...approvedClaimLines(creativeIr, constraints)]),
+    copy: linesSection("英文广告文案与排版", [...copyLines(skill, creativeIr, constraints), ...approvedClaimLines(skill, creativeIr, constraints)]),
     negatives: linesSection("本图专属禁止事项", negativeInstructions.map((item) => item.text)),
     productConsistency: linesSection("产品一致性", ["严格依据产品标准参考图保持产品外观、包装结构、Logo、标签位置、颜色和材质一致。", "风格参考图只用于构图、光线和氛围，不得复制其中的商品主体。"]),
     consistency: linesSection("全套统一视觉规则", ["全套统一品牌配色、字体体系、材质表现和整体调性，但每张图的构图、主体位置、镜头、人物动作和背景必须按定位形成明显差异。"])

@@ -1,10 +1,19 @@
+const fs = require("fs/promises");
+const path = require("path");
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { normalizeAssetInput } = require("./assetService");
 const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
+const { uploadsDir } = require("../config/storagePaths");
 
 const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
+const PRODUCT_IMAGE_ASSET_TYPES = {
+  primary: "product_white_bg",
+  angle: "product_angle",
+  detail: "product_angle"
+};
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -14,6 +23,58 @@ function normalizeStringArray(value) {
   return Array.isArray(value)
     ? value.map(normalizeString).filter(Boolean)
     : [];
+}
+
+function productCardSelectionStale() {
+  return createHttpError(409, "PRODUCT_CARD_SELECTION_STALE", "Reviewed product card selection has changed");
+}
+
+function productImageUnavailable(image) {
+  return createHttpError(409, "PRODUCT_IMAGE_UNAVAILABLE", "A selected product image file is unavailable", {
+    productImageId: image?.id || null
+  });
+}
+
+async function requireProductImageAvailable(image) {
+  if ((normalizeString(image?.storageType) || "local") !== "local") {
+    if (!/^https:\/\//i.test(normalizeString(image?.url))) throw productImageUnavailable(image);
+    return;
+  }
+  const url = normalizeString(image?.url);
+  if (!url.startsWith("/uploads/")) throw productImageUnavailable(image);
+  let fileName;
+  try {
+    fileName = decodeURIComponent(url.slice("/uploads/".length));
+  } catch {
+    throw productImageUnavailable(image);
+  }
+  if (!fileName || fileName !== path.basename(fileName) || /[\\/]/.test(fileName)) {
+    throw productImageUnavailable(image);
+  }
+  const candidate = path.resolve(uploadsDir, fileName);
+  if (path.dirname(candidate) !== path.resolve(uploadsDir)) throw productImageUnavailable(image);
+  let handle;
+  try {
+    handle = await fs.open(candidate, "r");
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw productImageUnavailable(image);
+  } catch (error) {
+    if (error.code === "PRODUCT_IMAGE_UNAVAILABLE") throw error;
+    throw productImageUnavailable(image);
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+function versionMap(items) {
+  return new Map((Array.isArray(items) ? items : []).map((item) => [
+    normalizeString(item?.id),
+    normalizeString(item?.updatedAt)
+  ]));
+}
+
+function versionIdsMatch(ids, versions) {
+  return versions.size === ids.length && ids.every((id) => versions.has(id));
 }
 
 function normalizeBrief(value) {
@@ -33,6 +94,13 @@ function normalizeBrief(value) {
     deliveryDeadline: normalizeString(brief.deliveryDeadline),
     promptText: normalizeString(brief.promptText),
     notes: normalizeString(brief.notes),
+    productCardSource: brief.productCardSource && typeof brief.productCardSource === "object"
+      ? {
+          productCardId: normalizeString(brief.productCardSource.productCardId),
+          productSkuIds: normalizeStringArray(brief.productCardSource.productSkuIds),
+          productImageIds: normalizeStringArray(brief.productCardSource.productImageIds)
+        }
+      : null,
     productFacts: brief.productFacts && typeof brief.productFacts === "object" ? brief.productFacts : null,
     promptSource: ["manual", "ai"].includes(normalizeString(brief.promptSource)) ? normalizeString(brief.promptSource) : "manual",
     promptReviewed: brief.promptReviewed === true
@@ -68,6 +136,9 @@ function normalizeTaskInput(input) {
 
 async function createTask(input) {
   const normalizedInput = normalizeTaskInput(input);
+  if (normalizedInput.brief.productCardSource) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Use the atomic product-card task endpoint for sourced tasks");
+  }
   const now = new Date().toISOString();
   const task = {
     id: createId("task"),
@@ -93,6 +164,117 @@ async function createTask(input) {
   }));
 
   return task;
+}
+
+async function createTaskFromProductCard(input, actorId) {
+  const normalizedInput = normalizeTaskInput({
+    ...(input?.task || {}),
+    createdBy: actorId || input?.task?.createdBy
+  });
+  const source = normalizedInput.brief.productCardSource;
+  if (!source?.productCardId) {
+    throw createHttpError(400, "VALIDATION_ERROR", "task.brief.productCardSource is required");
+  }
+  if (!source.productSkuIds.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", "task.brief.productCardSource requires at least one SKU");
+  }
+
+  let createdTask;
+  let createdAssets = [];
+  await updateDatabase(async (db) => {
+    const expectedCard = input?.expectedSelection?.card || {};
+    const expectedSkusById = versionMap(input?.expectedSelection?.skus);
+    const expectedImagesById = versionMap(input?.expectedSelection?.images);
+    const card = (db.productCards || []).find((item) => item.id === source.productCardId);
+    if (!card || card.status !== "active"
+      || normalizeString(expectedCard.id) !== card.id
+      || normalizeString(expectedCard.updatedAt) !== card.updatedAt
+      || !versionIdsMatch(source.productSkuIds, expectedSkusById)
+      || !versionIdsMatch(source.productImageIds, expectedImagesById)) {
+      throw productCardSelectionStale();
+    }
+    const skusById = new Map((db.productSkus || []).map((sku) => [sku.id, sku]));
+    const selectedSkuIds = new Set(source.productSkuIds);
+    source.productSkuIds.forEach((id) => {
+      const sku = skusById.get(id);
+      if (!sku || sku.status !== "active" || sku.productCardId !== card.id
+        || expectedSkusById.get(id) !== sku.updatedAt) {
+        throw productCardSelectionStale();
+      }
+    });
+    const imagesById = new Map((db.productImages || []).map((image) => [image.id, image]));
+    const images = source.productImageIds.map((id) => {
+      const image = imagesById.get(id);
+      if (!image || image.status !== "active" || image.productCardId !== card.id
+        || (image.productSkuId && !selectedSkuIds.has(image.productSkuId))
+        || expectedImagesById.get(id) !== image.updatedAt) {
+        throw productCardSelectionStale();
+      }
+      return image;
+    });
+    await Promise.all(images.map(requireProductImageAvailable));
+    const normalizedAssets = images.map((image, index) => normalizeAssetInput({
+      type: PRODUCT_IMAGE_ASSET_TYPES[image.role],
+      storageType: image.storageType || "local",
+      fileName: image.fileName,
+      mimeType: image.mimeType,
+      size: image.size,
+      url: image.url,
+      thumbnailUrl: image.thumbnailUrl,
+      sortOrder: index,
+      metadata: {
+        productCardId: source.productCardId,
+        productSkuId: image.productSkuId || null,
+        productImageId: image.id,
+        productImageRole: image.role
+      }
+    }));
+    const now = new Date().toISOString();
+    createdTask = {
+      id: createId("task"),
+      ...normalizedInput,
+      status: images.length ? "asset_uploaded" : "draft",
+      createdAt: now,
+      updatedAt: now
+    };
+    createdAssets = normalizedAssets.map((asset) => ({
+      id: createId("asset"),
+      taskId: createdTask.id,
+      ...asset,
+      createdBy: normalizedInput.createdBy,
+      createdAt: now
+    }));
+    let next = appendAuditLog({
+      ...db,
+      tasks: [createdTask, ...db.tasks],
+      assets: [...createdAssets, ...db.assets]
+    }, {
+      actorId: createdTask.createdBy,
+      action: "task.created",
+      entityType: "task",
+      entityId: createdTask.id,
+      metadata: { workflowType: createdTask.workflowType, productName: createdTask.productName },
+      createdAt: now
+    });
+    createdAssets.forEach((asset) => {
+      next = appendAuditLog(next, {
+        actorId: asset.createdBy,
+        action: "asset.created",
+        entityType: "asset",
+        entityId: asset.id,
+        metadata: {
+          taskId: createdTask.id,
+          type: asset.type,
+          storageType: asset.storageType,
+          productCardId: source.productCardId,
+          productImageId: asset.metadata.productImageId
+        },
+        createdAt: now
+      });
+    });
+    return next;
+  });
+  return { task: createdTask, assets: createdAssets };
 }
 
 async function listTasks(filters = {}) {
@@ -155,6 +337,7 @@ async function getTaskById(id) {
 
 module.exports = {
   createTask,
+  createTaskFromProductCard,
   getTaskById,
   getTaskDetail,
   listTasks

@@ -37,6 +37,7 @@
         <button class="nav-item" data-view="precision">
           <span>⌖</span>精确需求制作
         </button>
+        <button class="nav-item" data-view="productLibrary"><span>▦</span>商品库</button>
         <button class="nav-item" data-view="history">
           <span>◷</span>保存历史
         </button>
@@ -229,6 +230,10 @@
             <section data-temu-stage-panel="facts">
               <section class="temu-input-panel">
             <div class="temu-section-heading"><span>01</span><div><h3>产品事实与参考素材</h3><p>标准产品图是保真验证的唯一视觉基准。</p></div></div>
+            <div class="product-card-fill-tools">
+              <button type="button" class="secondary-button" data-product-card-workflow="promptOptimization">从商品卡填充</button>
+              <span class="product-card-source-badge" id="promptOptimizationProductCardSource" hidden></span>
+            </div>
             <div class="temu-field-grid">
               <label class="temu-field temu-field-wide"><span>产品名 *</span><input id="temuProductName" placeholder="例如：丝绒哑光唇蜜 03 Rose"></label>
               <label class="temu-field"><span>品牌</span><input id="temuBrand" placeholder="包装上的品牌名"></label>
@@ -486,6 +491,10 @@
             </div>
 
             <div class="inspector-scroll">
+              <div class="product-card-fill-tools compact">
+                <button type="button" class="secondary-button small" data-product-card-workflow="single">从商品卡填充</button>
+                <span class="product-card-source-badge" id="singleProductCardSource" hidden></span>
+              </div>
               <label class="suite-field">
                 <span>产品名 *</span>
                 <input id="singleProduct" value="雾感丝绒唇釉 · LIP-024">
@@ -882,6 +891,72 @@
         </div>
       </section>
 
+      <section class="view product-library-view" id="productLibraryView">
+        <header class="product-library-head">
+          <div>
+            <p class="eyebrow">PRODUCT LIBRARY</p>
+            <h2>商品库管理</h2>
+            <p>集中维护商品事实、SKU 与已分类图片。</p>
+          </div>
+          <div class="product-library-filters">
+            <label class="product-library-search"><span>搜索商品</span><input id="productCardSearch" type="search" placeholder="商品名、品牌或 SKU"></label>
+            <label class="product-library-toggle"><input id="productCardArchived" type="checkbox"><span>查看已归档</span></label>
+            <button type="button" class="primary-button" id="newProductCard">新建商品</button>
+          </div>
+        </header>
+
+        <div class="product-library-status" id="productLibraryStatus" aria-live="polite"></div>
+        <div class="product-library-layout">
+          <aside class="product-card-browser" aria-label="商品列表">
+            <div id="productCardList" class="product-card-list"></div>
+            <button type="button" class="secondary-button small" id="productCardLoadMore" hidden>加载更多</button>
+          </aside>
+
+          <section class="product-card-editor" id="productCardEditor">
+            <div class="product-library-empty" id="productCardEmpty">从左侧选择商品，或新建商品卡。</div>
+            <div id="productCardDetail" hidden>
+              <form id="productCardForm">
+                <header class="product-editor-heading">
+                  <div><p class="eyebrow">PRODUCT FACTS</p><h3 id="productCardEditorTitle">商品事实</h3></div>
+                  <div class="product-editor-actions">
+                    <button type="button" class="danger-button" id="archiveProductCard">归档商品</button>
+                    <button type="submit" class="primary-button" id="saveProductCardButton">保存商品</button>
+                  </div>
+                </header>
+                <div class="product-library-feedback" id="productCardFeedback" aria-live="polite"></div>
+                <button type="button" class="secondary-button small" id="reloadProductCardAfterRefreshFailure" hidden>重新加载已保存详情</button>
+                <div class="product-facts-grid">
+                  <label><span>商品名称</span><input name="productName" required></label>
+                  <label><span>品牌</span><input name="brand"></label>
+                  <label><span>类目</span><input name="category"></label>
+                  <label><span>尺寸</span><input name="dimensions"></label>
+                  <label class="wide"><span>包装文字（每行一项）</span><textarea name="packageText" rows="3"></textarea></label>
+                  <label class="wide"><span>商品声明（每行一项）</span><textarea name="claims" rows="3"></textarea></label>
+                  <label><span>成分（每行一项）</span><textarea name="ingredients" rows="3"></textarea></label>
+                  <label><span>配件（每行一项）</span><textarea name="accessories" rows="3"></textarea></label>
+                  <label><span>工艺（每行一项）</span><textarea name="craft" rows="3"></textarea></label>
+                  <label><span>使用建议（每行一项）</span><textarea name="usageAdvice" rows="3"></textarea></label>
+                  <label class="wide"><span>售后说明（每行一项）</span><textarea name="afterSales" rows="3"></textarea></label>
+                </div>
+              </form>
+
+              <section class="product-editor-section" aria-labelledby="productSkuTitle">
+                <header><div><h3 id="productSkuTitle">SKU</h3><p>维护色号、规格与 SKU 专属事实。</p></div><button type="button" class="secondary-button small" id="newProductSku">添加 SKU</button></header>
+                <div id="productSkuList" class="product-sku-list"></div>
+              </section>
+
+              <section class="product-editor-section" aria-labelledby="productImageTitle">
+                <header><div><h3 id="productImageTitle">商品图片</h3><p>上传前逐张选择图片角色与商品/SKU 归属。</p></div></header>
+                <label class="product-image-upload"><span>选择商品图片</span><input id="productImageUpload" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple></label>
+                <div id="productImageUploadDrafts" class="product-image-upload-drafts"></div>
+                <div class="product-image-upload-actions"><span id="productImageUploadStatus" aria-live="polite"></span><button type="button" class="primary-button" id="uploadProductImagesButton" disabled>上传已分类图片</button></div>
+                <div id="productImageGrid" class="product-image-grid"></div>
+              </section>
+            </div>
+          </section>
+        </div>
+      </section>
+
       <section class="view" id="workspaceView">
         <div class="stats-grid">
           <article><span class="stat-icon coral">▦</span><div><small>后端任务</small><strong id="workspaceTaskCount">0</strong></div><em id="workspaceTaskHint">等待同步</em></article>
@@ -951,6 +1026,38 @@
     </main>
   </div>
 
+  <div class="product-card-chooser-modal" id="productCardChooserModal" hidden>
+    <div class="product-card-chooser-dialog" role="dialog" aria-modal="true" aria-labelledby="productCardChooserTitle" tabindex="-1">
+      <header class="product-card-chooser-head">
+        <div><p>PRODUCT CARD</p><h2 id="productCardChooserTitle">从商品卡填充</h2></div>
+        <button type="button" class="product-card-chooser-close" id="productCardChooserClose" aria-label="关闭商品卡选择器">×</button>
+      </header>
+      <div class="product-card-chooser-status" id="productCardChooserStatus" role="status" aria-live="polite"></div>
+      <section class="product-card-chooser-step" data-product-card-step="search">
+        <label class="product-card-chooser-search"><span>搜索商品</span><input id="productCardChooserSearch" type="search" placeholder="商品名、品牌或 SKU"></label>
+        <div class="product-card-chooser-cards" id="productCardChooserCards"></div>
+      </section>
+      <section class="product-card-chooser-step" data-product-card-step="skus" hidden>
+        <h3>选择 SKU</h3>
+        <p>选择 SKU 时会自动勾选该 SKU 的默认主图。</p>
+        <div id="productCardChooserSkus" class="product-card-chooser-options"></div>
+        <div class="product-card-chooser-actions"><button type="button" class="secondary-button" data-product-card-back="search">返回搜索</button><button type="button" class="primary-button" id="productCardChooserToImages">继续选择图片</button></div>
+      </section>
+      <section class="product-card-chooser-step" data-product-card-step="images" hidden>
+        <h3>选择商品图</h3>
+        <p>主图、角度图和详情图会复制为任务素材；每张图都标明角色和所属 SKU。</p>
+        <div id="productCardChooserImages" class="product-card-chooser-images"></div>
+        <div class="product-card-chooser-actions"><button type="button" class="secondary-button" data-product-card-back="skus">返回 SKU</button><button type="button" class="primary-button" id="productCardChooserToReview">审核填充内容</button></div>
+      </section>
+      <section class="product-card-chooser-step" data-product-card-step="review" hidden>
+        <h3>审核填充与冲突</h3>
+        <p>空字段会直接填入；已有内容与商品卡不同时，请逐项选择保留当前值或使用商品卡值。</p>
+        <div id="productCardConflictList" class="product-card-conflict-list"></div>
+        <div class="product-card-chooser-actions"><button type="button" class="secondary-button" data-product-card-back="images">返回图片</button><button type="button" class="primary-button" id="productCardChooserConfirm">确认填充</button></div>
+      </section>
+    </div>
+  </div>
+
   <div class="auth-modal" id="authModal" hidden>
     <div class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="authTitle">
       <button type="button" class="auth-close" id="authClose" aria-label="关闭登录面板">×</button>
@@ -1018,6 +1125,8 @@
   <script src="assetLibrarySelection.js"></script>
   <script src="generationLifecycle.js"></script>
   <script src="productImageStandardization.js"></script>
+  <script src="productCardSelection.js"></script>
+  <script src="productCardUiAdapters.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionRegionSelection.js"></script>

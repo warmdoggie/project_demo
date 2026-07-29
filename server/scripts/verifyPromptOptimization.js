@@ -310,6 +310,64 @@ async function main() {
   const regenerated = await startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1");
   expect(regenerated.job.id !== generated.job.id, "Explicit regeneration creates a new attempt");
 
+  const groupedCreated = await createPromptOptimization({
+    taskId: "task_temugloss",
+    productFacts: {
+      productName: "Velvet Lip Gloss",
+      brand: "FRAME",
+      packageText: [],
+      skus: [
+        { id: "03", label: "Rose" },
+        { id: "04", label: "Coral" }
+      ],
+      claims: [],
+      dimensions: "",
+      skuFacts: [
+        {
+          skuId: "sku_03", skuCode: "03", label: "Rose",
+          facts: { dimensions: "5 ml", packageText: [], claims: ["Rose shine"] }
+        },
+        {
+          skuId: "sku_04", skuCode: "04", label: "Coral",
+          facts: { dimensions: "6 ml", packageText: ["CORAL BOX"], claims: ["Coral shine"] }
+        }
+      ],
+      sourceAssetIds: ["asset_standard"]
+    },
+    suiteSlots: [
+      { slotInstanceId: "grouped_slot_01", slotIndex: 1, slotType: "core_selling_point" },
+      { slotInstanceId: "grouped_slot_02", slotIndex: 2, slotType: "comparison" },
+      { slotInstanceId: "grouped_slot_03", slotIndex: 3, slotType: "dimensions" }
+    ],
+    visualStyle: "clean premium beauty"
+  }, "designer_1");
+  const groupedAnalyzed = await analyzePromptOptimization(groupedCreated.plan.id, "designer_1");
+  expect(
+    groupedAnalyzed.plan.claimRegistry.some((claim) => claim.value.includes("SKU 03 | Rose") && claim.value.includes("Rose shine")),
+    "The claim-review lifecycle receives the first SKU claim with its identity"
+  );
+  expect(
+    groupedAnalyzed.plan.claimRegistry.some((claim) => claim.value.includes("SKU 04 | Coral") && claim.value.includes("Coral shine")),
+    "The claim-review lifecycle receives the second SKU claim with its identity"
+  );
+  const groupedReviewInput = {
+    verifiedClaimIds: groupedAnalyzed.plan.claimRegistry.map((claim) => claim.claimId),
+    approvedCopies: groupedAnalyzed.plan.claimRegistry.map((claim, index) => ({
+      claimId: claim.claimId,
+      copyId: `grouped_copy_${index + 1}`,
+      text: index ? "CORAL SHINE" : "ROSE SHINE"
+    }))
+  };
+  await reviewPromptOptimization(groupedCreated.plan.id, groupedReviewInput, "designer_1");
+  const groupedPlanned = await generatePlanItems(groupedCreated.plan.id, "designer_1");
+  const groupedSellingPoint = groupedPlanned.items.find((item) => item.slotId === "core_selling_point");
+  expect(groupedSellingPoint.renderedPromptText.includes("SKU 03 | Rose") && groupedSellingPoint.renderedPromptText.includes("Rose shine"), "The first approved grouped claim reaches the final compiled prompt");
+  expect(groupedSellingPoint.renderedPromptText.includes("SKU 04 | Coral") && groupedSellingPoint.renderedPromptText.includes("Coral shine"), "The second approved grouped claim reaches the final compiled prompt");
+  expect(groupedSellingPoint.renderedPromptText.includes("package: explicitly empty"), "A reviewed explicit-empty SKU fact reaches the final compiled prompt");
+  await confirmPlan(groupedCreated.plan.id, "designer_1");
+  const groupedGeneration = await startItemGeneration(groupedSellingPoint.id, {}, "designer_1");
+  expect(groupedGeneration.job.prompt.userPrompt.includes("SKU 03 | Rose") && groupedGeneration.job.prompt.userPrompt.includes("Rose shine"), "The image generation job receives the compiled grouped claim");
+
   const reorderedVersions = Object.fromEntries(Object.entries(planned.items[1].versions).reverse());
   await updateDatabase((db) => ({
     ...db,
@@ -343,14 +401,14 @@ async function main() {
   await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Changed facts invalidate the compiled plan");
 
   const database = await readDatabase();
-  expect(database.promptOptimizationPlans.length === 5, "Plans are persisted");
-  expect(database.promptOptimizationItems.length === 4, "Compiled items are persisted");
+  expect(database.promptOptimizationPlans.length === 6, "Plans are persisted");
+  expect(database.promptOptimizationItems.length === 7, "Compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_execution.started"), "Prompt execution starts are audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");
   expect(!JSON.stringify(database.auditLogs).includes("Bearer hidden"), "Global prompt audit metadata contains no authorization values");
 
-  console.log(JSON.stringify({ ok: true, cases: 58, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

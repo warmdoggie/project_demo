@@ -11,13 +11,14 @@ const historyRoutes = require("./routes/history");
 const imageProcessingJobRoutes = require("./routes/imageProcessingJobs");
 const referenceAssetRoutes = require("./routes/referenceAssets");
 const promptOptimizationRoutes = require("./routes/promptOptimizations");
+const productCardRoutes = require("./routes/productCards");
 const singlePromptDraftRoutes = require("./routes/singlePromptDrafts");
 const precisionWorkflowRoutes = require("./routes/precisionWorkflows");
 const revisionBatchRoutes = require("./routes/revisionBatches");
 const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
 const verificationReportRoutes = require("./routes/verificationReports");
-const { attachCurrentUser } = require("./middleware/auth");
+const { attachCurrentUser, requireAuth } = require("./middleware/auth");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
@@ -79,7 +80,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use("/uploads", express.static(uploadsDir));
+app.use("/uploads", requireAuth, express.static(uploadsDir));
 function sendMockGeneratedImage(req, res) {
   const index = String(req.params.index || "1").replace(/[^\d]/g, "") || "1";
   const label = `Mock ${index}`;
@@ -107,6 +108,7 @@ app.use("/api/history", historyRoutes);
 app.use("/api", imageProcessingJobRoutes);
 app.use("/api/reference-assets", referenceAssetRoutes);
 app.use("/api", promptOptimizationRoutes);
+app.use("/api", productCardRoutes);
 app.use("/api", precisionWorkflowRoutes);
 app.use("/api/revision-batches", revisionBatchRoutes);
 app.use("/api/versions", versionRoutes);
@@ -116,7 +118,7 @@ app.use("/api", generationJobRoutes);
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/productImageStandardization.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/productImageStandardization.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

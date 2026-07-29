@@ -28,13 +28,36 @@ function lines(value) {
 
 function buildFallbackPrompt(input) {
   const facts = input.productFacts;
+  const skuFacts = Array.isArray(facts.skuFacts) ? facts.skuFacts : [];
+  const skuFactFields = [
+    ["dimensions", "dimensions"], ["packageText", "package"], ["claims", "claims"],
+    ["ingredients", "ingredients"], ["accessories", "accessories"], ["craft", "craft"],
+    ["usageAdvice", "usage"], ["afterSales", "after-sales"]
+  ];
+  const explicitEmptyFields = new Set(skuFactFields.map(([field]) => field).filter((field) => {
+    const values = skuFacts.map((sku) => Array.isArray(sku?.facts?.[field])
+      ? lines(sku.facts[field]).join("; ")
+      : text(sku?.facts?.[field]));
+    return values.some(Boolean) && values.some((value) => !value);
+  }));
+  const skuFactLines = skuFacts.map((sku) => {
+    const identity = [text(sku?.skuCode), text(sku?.label)].filter(Boolean).join(" | ") || text(sku?.skuId);
+    const values = skuFactFields.flatMap(([field, label]) => {
+      const rawValue = sku?.facts?.[field];
+      const rendered = Array.isArray(rawValue) ? lines(rawValue).join("; ") : text(rawValue);
+      if (rendered) return [`${label}: ${rendered}`];
+      return explicitEmptyFields.has(field) ? [`${label}: explicitly empty`] : [];
+    });
+    return values.length ? `SKU ${identity} — ${values.join("; ")}` : "";
+  }).filter(Boolean);
   const factLines = [
     `产品：${facts.productName}`,
     facts.brand && `品牌：${facts.brand}`,
     facts.dimensions && `规格：${facts.dimensions}`,
     lines(facts.packageText).length && `包装原文：${lines(facts.packageText).join("；")}`,
     lines(facts.skus).length && `SKU：${lines(facts.skus).join("；")}`,
-    lines(facts.claims).length && `已确认卖点：${lines(facts.claims).join("；")}`
+    lines(facts.claims).length && `已确认卖点：${lines(facts.claims).join("；")}`,
+    ...skuFactLines
   ].filter(Boolean).join("\n");
   return [
     `只生成 1 张 TEMU ${input.imageType || "商品"}图。`,

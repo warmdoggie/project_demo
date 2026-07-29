@@ -1,7 +1,7 @@
 const express = require("express");
 const path = require("path");
 const assetService = require("../services/assetService");
-const { requireRole } = require("../middleware/auth");
+const { requireAuth, requireRole } = require("../middleware/auth");
 const { uploadImages } = require("../middleware/upload");
 const { sendSuccess } = require("../utils/response");
 
@@ -69,7 +69,7 @@ router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res
   }
 });
 
-router.get("/", async (req, res, next) => {
+router.get("/", requireAuth, async (req, res, next) => {
   try {
     const assets = await assetService.listAssetsForTask(req.params.taskId);
     sendSuccess(res, { assets });
