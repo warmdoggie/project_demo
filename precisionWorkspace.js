@@ -12,8 +12,13 @@
     replacementAssets: [],
     referenceAssets: [],
     manualAsset: null,
-    libraryTaskAssets: new Map()
+    libraryTaskAssets: new Map(),
+    editRegion: { x: 0.3, y: 0.25, width: 0.4, height: 0.5 },
+    customRegion: null,
+    regionKey: "center"
   };
+
+  let pointerSelection = null;
 
   const precisionLibraryRoles = {
     precisionSourceFile: "source_image",
@@ -179,15 +184,92 @@
     image.src = typeof source === "string" ? source : assetUrl(source);
     image.hidden = false;
     byId(emptyId).hidden = true;
+    if (imageId === "precisionCurrentPreview" && image.complete) renderRegion();
   }
 
   function renderRegion() {
-    const region = regionPresets[byId("precisionRegion").value];
     const overlay = byId("precisionRegionOverlay");
-    overlay.style.left = `${region.x * 100}%`;
-    overlay.style.top = `${region.y * 100}%`;
-    overlay.style.width = `${region.width * 100}%`;
-    overlay.style.height = `${region.height * 100}%`;
+    const frame = overlay.parentElement;
+    const image = byId("precisionCurrentPreview");
+    const hint = byId("precisionSelectionHint");
+    const hasImage = !image.hidden && image.naturalWidth && image.naturalHeight;
+    frame.classList.toggle("has-image", Boolean(hasImage));
+    hint.hidden = !hasImage || Boolean(state.customRegion);
+    overlay.hidden = !hasImage;
+    if (!hasImage) return;
+
+    const frameRect = frame.getBoundingClientRect();
+    const imageRect = window.PrecisionRegionSelection.getContainedImageRect(
+      image.getBoundingClientRect(),
+      image.naturalWidth,
+      image.naturalHeight
+    );
+    overlay.style.left = `${imageRect.left - frameRect.left + state.editRegion.x * imageRect.width}px`;
+    overlay.style.top = `${imageRect.top - frameRect.top + state.editRegion.y * imageRect.height}px`;
+    overlay.style.width = `${state.editRegion.width * imageRect.width}px`;
+    overlay.style.height = `${state.editRegion.height * imageRect.height}px`;
+  }
+
+  function regionFromPointerEvent(event) {
+    const frame = byId("precisionRegionOverlay").parentElement;
+    const image = byId("precisionCurrentPreview");
+    const imageRect = window.PrecisionRegionSelection.getContainedImageRect(
+      image.getBoundingClientRect(),
+      image.naturalWidth,
+      image.naturalHeight
+    );
+    return window.PrecisionRegionSelection.selectionFromPointers(imageRect, pointerSelection.start, event);
+  }
+
+  function startRegionSelection(event) {
+    const frame = event.currentTarget;
+    const image = byId("precisionCurrentPreview");
+    if (image.hidden || !image.naturalWidth || event.button !== 0) return;
+    const imageRect = window.PrecisionRegionSelection.getContainedImageRect(
+      image.getBoundingClientRect(),
+      image.naturalWidth,
+      image.naturalHeight
+    );
+    const insideImage = event.clientX >= imageRect.left && event.clientX <= imageRect.left + imageRect.width
+      && event.clientY >= imageRect.top && event.clientY <= imageRect.top + imageRect.height;
+    if (!insideImage) return;
+
+    pointerSelection = {
+      pointerId: event.pointerId,
+      start: { clientX: event.clientX, clientY: event.clientY },
+      previousRegion: state.editRegion
+    };
+    frame.setPointerCapture(event.pointerId);
+    frame.classList.add("is-selecting");
+    event.preventDefault();
+  }
+
+  function updateRegionSelection(event) {
+    if (!pointerSelection || event.pointerId !== pointerSelection.pointerId) return;
+    const draft = regionFromPointerEvent(event);
+    if (draft) {
+      state.editRegion = draft;
+      renderRegion();
+    }
+    event.preventDefault();
+  }
+
+  function finishRegionSelection(event, cancelled = false) {
+    if (!pointerSelection || event.pointerId !== pointerSelection.pointerId) return;
+    const frame = event.currentTarget;
+    const region = cancelled ? null : regionFromPointerEvent(event);
+    if (region) {
+      state.editRegion = region;
+      state.customRegion = region;
+      state.regionKey = "custom";
+      byId("precisionRegion").value = "custom";
+    } else {
+      state.editRegion = pointerSelection.previousRegion;
+    }
+    pointerSelection = null;
+    frame.classList.remove("is-selecting");
+    renderRegion();
+    event.preventDefault();
   }
 
   function renderVersions() {
@@ -270,7 +352,7 @@
       instruction: byId("precisionInstruction").value.trim(),
       lockedElements: list(byId("precisionLockedElements").value),
       allowedChanges: list(byId("precisionAllowedChanges").value),
-      editRegion: regionPresets[byId("precisionRegion").value]
+      editRegion: state.editRegion
     };
     return apiRequest(`/api/precision-items/${state.itemId}/exact-edits`, { method: "POST", body: input });
   }
@@ -348,7 +430,26 @@
       byId("precisionManualLabel").textContent = event.target.files[0]?.name || "登记为新的交付版本";
       byId("precisionRegisterManual").disabled = !event.target.files.length;
     });
-    byId("precisionRegion").addEventListener("change", renderRegion);
+    byId("precisionRegion").addEventListener("change", (event) => {
+      const key = event.target.value;
+      if (regionPresets[key]) {
+        state.editRegion = { ...regionPresets[key] };
+        state.regionKey = key;
+      } else if (state.customRegion) {
+        state.editRegion = state.customRegion;
+        state.regionKey = "custom";
+      } else {
+        event.target.value = state.regionKey;
+      }
+      renderRegion();
+    });
+    const currentFrame = byId("precisionRegionOverlay").parentElement;
+    byId("precisionCurrentPreview").addEventListener("load", renderRegion);
+    currentFrame.addEventListener("pointerdown", startRegionSelection);
+    currentFrame.addEventListener("pointermove", updateRegionSelection);
+    currentFrame.addEventListener("pointerup", (event) => finishRegionSelection(event));
+    currentFrame.addEventListener("pointercancel", (event) => finishRegionSelection(event, true));
+    window.addEventListener("resize", renderRegion);
     byId("precisionRunEdit").addEventListener("click", runEdit);
     byId("precisionRegisterManual").addEventListener("click", registerManualVersion);
     byId("precisionAddItem").addEventListener("click", () => feedback("请从左侧修改制作项名称和要求；保存当前项后即可继续新增。"));
@@ -391,11 +492,14 @@
   }
 
   function reset() {
+    pointerSelection = null;
+    byId("precisionRegionOverlay").parentElement.classList.remove("is-selecting");
     Object.assign(state, {
       taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,
       currentAsset: null, currentVersion: null, replacementAssets: [], referenceAssets: [], manualAsset: null,
-      libraryTaskAssets: new Map()
+      libraryTaskAssets: new Map(), editRegion: { ...regionPresets.center }, customRegion: null, regionKey: "center"
     });
+    byId("precisionRegion").value = "center";
   }
 
   window.PrecisionWorkspace = {

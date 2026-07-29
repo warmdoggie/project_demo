@@ -58,5 +58,9 @@ const loginUserSection = appJs.slice(
 expect(!authControlsSection.includes('document.querySelector("#authModal")'), "Auth controls should not bind backdrop dismissal");
 expect(authControlsSection.includes('close?.addEventListener("click", hideAuthModal)'), "Auth close button should remain the manual dismissal control");
 expect(loginUserSection.includes("hideAuthModal();"), "Successful login should still dismiss the auth modal");
+expect(
+  /body\[data-view="single"\]\s*\{[^}]*overflow-y:\s*auto;[^}]*\}[\s\S]*?body\[data-view="single"\]\s+\.main\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*visible;[^}]*\}[\s\S]*?body\[data-view="single"\]\s+#singleView\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*visible;[^}]*\}[\s\S]*?body\[data-view="single"\]\s+\.single-creator-shell,[\s\S]*?height:\s*calc\(100vh\s*-\s*40px\);[^}]*min-height:\s*680px;/.test(css),
+  "Single-image workspace should allow page-level wheel scrolling while keeping a bounded three-pane shell"
+);
 
-console.log(JSON.stringify({ ok: true, cases: 36 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));

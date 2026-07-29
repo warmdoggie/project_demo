@@ -138,15 +138,23 @@ expect(/id="singleAssistantMessage"[^>]*\bhidden\b/.test(html), "Single assistan
 expect(/id="singleAssistantActions"(?![^>]*\bhidden\b)/.test(html), "Single save action must remain visible before generation");
 expect(html.includes('id="singlePackageText"') && html.includes('id="singleSkus"') && html.includes('id="singleIngredients"'), "Single workflow collects product facts before generation");
 expect(!html.includes('id="singleAssistScopes"') && !html.includes("需要 AI 辅助的部分"), "Single workflow should not expose the redundant AI assist scope controls");
-expect(html.includes('name="singlePromptSource"') && html.includes('id="generateSinglePromptDraft"'), "Single prompt can be written manually or drafted by AI");
-expect(html.includes('id="singlePromptReviewed"'), "Single AI prompt requires explicit human review");
-expect(app.includes('if (!document.querySelector("#singlePromptReviewed").checked)'), "Single generation blocks unreviewed prompts");
+expect(!html.includes('name="singlePromptSource"'), "Single prompt source is inferred without redundant radio controls");
+expect(!html.includes('id="singlePromptReviewed"'), "Generating the current image implicitly confirms the edited prompt");
+expect(html.includes('class="single-prompt-toolbar"') && html.includes('id="generateSinglePromptDraft">AI 优化提示词</button>'), "Single prompt editor exposes one lightweight AI optimization action");
+expect(/id="singlePrompt"[^>]*placeholder="输入简单想法或完整提示词/.test(html), "Single prompt editor explains that AI can expand a simple description");
+expect(!app.includes('document.querySelector("#singlePromptReviewed")'), "Single generation has no redundant manual-review checkbox dependency");
 expect(app.includes('requestedCount: 1'), "Single workflow always requests exactly one image");
 const singleDraftSection = app.slice(app.indexOf('document.querySelector("#generateSinglePromptDraft").addEventListener'), app.indexOf('function currentSingleVersion()'));
-expect(singleDraftSection.includes('input[name="singlePromptSource"][value="ai"]'), "The existing AI draft action still selects the AI prompt source");
+expect(
+  singleDraftSection.includes('const creativeDirection = document.querySelector("#singlePrompt").value.trim()')
+    && /body:\s*\{[\s\S]*?creativeDirection[\s\S]*?\}/.test(singleDraftSection),
+  "AI optimization uses the user's current description as its creative direction"
+);
+expect(singleDraftSection.includes('singlePromptSource = "ai"'), "AI optimization records the inferred AI prompt source");
 expect(singleDraftSection.includes('apiRequest("/api/single-prompt-drafts"'), "The existing AI draft action still uses the prompt draft API");
 const singleGenerationSection = app.slice(app.indexOf("async function generateSingle()"), app.indexOf('document.querySelector("#generateSingle").addEventListener'));
-expect(singleGenerationSection.indexOf("singlePromptReviewed") < singleGenerationSection.indexOf("createBackendTask"), "Manual review remains ahead of single task creation");
+expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
+expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
 expect(app.includes('version?.verificationStatus === "passed"'), "Single save requires a passed fidelity result");
 expect(html.includes('id="singleFidelityReport"'), "Single workflow exposes its fidelity report");
@@ -163,4 +171,4 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 66 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 70 }, null, 2));

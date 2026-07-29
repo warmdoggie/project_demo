@@ -43,5 +43,15 @@ expect(workspace.includes("registerManualVersion"), "Precision workspace registe
 expect(styles.includes(".precision-creator-shell"), "Precision workspace has scoped layout styling");
 expect(styles.includes(".precision-compare-stage"), "Source and current versions have comparison styling");
 expect(!styles.includes("--precision-accent"), "Method 03 does not introduce a separate visual theme");
+expect(html.includes('<option value="custom">自定义框选</option>'), "Precision region supports custom selection");
+expect(html.includes('id="precisionSelectionHint"'), "Current-result canvas explains drag selection");
+expect(
+  html.indexOf('<script src="precisionRegionSelection.js"></script>') < html.indexOf('<script src="precisionWorkspace.js"></script>'),
+  "Precision region geometry loads before the workspace"
+);
+expect(workspace.includes('addEventListener("pointerdown"'), "Current-result canvas starts pointer selection");
+expect(workspace.includes("setPointerCapture"), "Pointer selection remains active outside the initial point");
+expect(workspace.includes("editRegion: state.editRegion"), "Rendered and submitted regions share state");
+expect(styles.includes(".precision-selection-hint"), "Custom selection hint has scoped styling");
 
-console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
