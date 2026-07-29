@@ -99,6 +99,7 @@ function effectiveSkuFacts(card, sku) {
 function resolveProductSelection(card, skus, images, selectedSkuIds, selectedImageIds) {
   if (!card || card.status !== "active") throw validation("Product card must be active");
   const requestedSkuIds = Array.isArray(selectedSkuIds) ? selectedSkuIds : [];
+  if (!requestedSkuIds.length) throw validation("Select at least one active SKU");
   const selectedSkuIdSet = new Set(requestedSkuIds);
   if (selectedSkuIdSet.size !== requestedSkuIds.length) {
     throw validation("Selected SKU ids must not contain duplicates");
@@ -126,6 +127,8 @@ function resolveProductSelection(card, skus, images, selectedSkuIds, selectedIma
     label: text(sku.label),
     color: text(sku.color),
     specification: text(sku.specification),
+    overrideFields: [...ARRAY_FACT_FIELDS, ...TEXT_FACT_FIELDS]
+      .filter((field) => Object.prototype.hasOwnProperty.call(sku, field)),
     facts: effectiveSkuFacts(card, sku)
   }));
   const imageById = new Map((Array.isArray(images) ? images : []).map((image) => [image.id, image]));

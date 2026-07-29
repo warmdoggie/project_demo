@@ -25,10 +25,20 @@ function cookieFrom(result) {
   return result.response.headers.get("set-cookie")?.split(";")[0] || "";
 }
 
+function pngBytes() {
+  const buffer = Buffer.alloc(24);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(buffer, 0);
+  buffer.writeUInt32BE(13, 8);
+  buffer.write("IHDR", 12, "ascii");
+  buffer.writeUInt32BE(1, 16);
+  buffer.writeUInt32BE(1, 20);
+  return buffer;
+}
+
 function imageForm(files, metadata) {
   const form = new FormData();
-  files.forEach(({ name, content = name }) => {
-    form.append("files", new Blob([content], { type: "image/png" }), name);
+  files.forEach(({ name, content = pngBytes(), type = "image/png" }) => {
+    form.append("files", new Blob([content], { type }), name);
   });
   form.append("metadata", JSON.stringify(metadata));
   return form;
@@ -121,6 +131,11 @@ async function main() {
       expectedUpdatedAt: "2000-01-01T00:00:00.000Z"
     }, designerCookie));
     assert.equal(staleCard.response.status, 409, "stale product card PATCH is rejected");
+    const statusCardPatch = await request(baseUrl, `/api/product-cards/${card.id}`, jsonOptions("PATCH", {
+      status: "archived",
+      expectedUpdatedAt: card.updatedAt
+    }, designerCookie));
+    assert.equal(statusCardPatch.response.status, 400, "ordinary card PATCH rejects lifecycle fields");
 
     const updatedCardResult = await request(baseUrl, `/api/product-cards/${card.id}`, jsonOptions("PATCH", {
       category: "beauty",
@@ -132,7 +147,9 @@ async function main() {
     const createdSku = await request(baseUrl, `/api/product-cards/${card.id}/skus`, jsonOptions("POST", {
       skuCode: "03",
       label: "03 Rose",
-      color: "Rose"
+      color: "Rose",
+      packageText: ["ROSE BOX"],
+      claims: ["Rose shine"]
     }, designerCookie));
     assert.equal(createdSku.response.status, 201, "designer creates a product SKU");
     let sku = createdSku.payload.data.productSku;
@@ -150,12 +167,31 @@ async function main() {
     }, designerCookie));
     assert.equal(updatedSkuResult.response.status, 200, "designer edits a product SKU");
     const updatedSecondSku = updatedSkuResult.payload.data.productSku;
+    const statusSkuPatch = await request(baseUrl, `/api/product-skus/${secondSku.id}`, jsonOptions("PATCH", {
+      status: "archived",
+      expectedUpdatedAt: updatedSecondSku.updatedAt
+    }, designerCookie));
+    assert.equal(statusSkuPatch.response.status, 400, "ordinary SKU PATCH rejects lifecycle fields");
 
     const archivedSkuResult = await request(baseUrl, `/api/product-skus/${secondSku.id}/archive`, jsonOptions("POST", {
       expectedUpdatedAt: updatedSecondSku.updatedAt
     }, designerCookie));
     assert.equal(archivedSkuResult.response.status, 200, "designer archives a product SKU");
     assert.equal(archivedSkuResult.payload.data.productSku.status, "archived");
+    const archivedSkuPatch = await request(baseUrl, `/api/product-skus/${secondSku.id}`, jsonOptions("PATCH", {
+      label: "Restored through PATCH",
+      expectedUpdatedAt: archivedSkuResult.payload.data.productSku.updatedAt
+    }, designerCookie));
+    assert.equal(archivedSkuPatch.response.status, 409, "archived SKU records reject ordinary edits");
+
+    const groupedSkuResult = await request(baseUrl, `/api/product-cards/${card.id}/skus`, jsonOptions("POST", {
+      skuCode: "05",
+      label: "05 Coral",
+      packageText: ["CORAL BOX"],
+      claims: ["Coral shine"]
+    }, designerCookie));
+    assert.equal(groupedSkuResult.response.status, 201, "designer creates a second active SKU with different effective facts");
+    const groupedSku = groupedSkuResult.payload.data.productSku;
 
     const productImageService = require("../services/productImageService");
     const createProductImages = productImageService.createProductImages;
@@ -226,7 +262,7 @@ async function main() {
       method: "POST",
       headers: { Cookie: designerCookie },
       body: imageForm([
-        { name: "03-primary.png" },
+        { name: "03-primary.jpg" },
         { name: "shared-detail.png" }
       ], [
         { productSkuId: sku.id, role: "primary" },
@@ -238,6 +274,8 @@ async function main() {
     assert.equal(upload.payload.data.images.length, 2);
     let primary = upload.payload.data.images.find((image) => image.role === "primary");
     const detail = upload.payload.data.images.find((image) => image.role === "detail");
+    assert.equal(primary.mimeType, "image/png", "stored image MIME is derived from bytes rather than the original extension");
+    assert.match(primary.url, /\.png$/, "stored image extension is derived from the detected format");
 
     const filesBeforePartialUpload = await fs.readdir(uploadsDir);
     const partialUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
@@ -278,27 +316,53 @@ async function main() {
 
     const filesBeforeMulterRejection = await fs.readdir(uploadsDir);
     const unsupportedForm = new FormData();
-    unsupportedForm.append("files", new Blob(["not-an-image"], { type: "text/plain" }), "unsupported-source.txt");
+    unsupportedForm.append("files", new Blob(["not-an-image"], { type: "image/png" }), "spoofed-source.jpg");
     unsupportedForm.append("metadata", JSON.stringify([{ productSkuId: sku.id, role: "primary" }]));
     const multerRejected = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
       method: "POST",
       headers: { Cookie: designerCookie },
       body: unsupportedForm
     });
-    assert.equal(multerRejected.response.status, 400, "unsupported MIME types are rejected by Multer");
+    assert.equal(multerRejected.response.status, 400, "a spoofed image MIME type is rejected by byte inspection");
     assert.equal(
       multerRejected.payload.error.details?.fileName,
-      "unsupported-source.txt",
-      "Multer fileFilter errors identify the original filename"
+      "spoofed-source.jpg",
+      "byte validation identifies the original filename"
     );
     assert.deepEqual(await fs.readdir(uploadsDir), filesBeforeMulterRejection);
 
-    const updatedImageResult = await request(baseUrl, `/api/product-images/${primary.id}`, jsonOptions("PATCH", {
+    const filesBeforeMixedMagic = await fs.readdir(uploadsDir);
+    const imagesBeforeMixedMagic = (await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    })).payload.data.productCard.images.length;
+    const mixedMagicUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
+      method: "POST",
+      headers: { Cookie: designerCookie },
+      body: imageForm([
+        { name: "first-valid.png" },
+        { name: "second-spoofed.png", content: Buffer.from("not-an-image") }
+      ], [
+        { productSkuId: sku.id, role: "angle" },
+        { productSkuId: sku.id, role: "angle" }
+      ])
+    });
+    assert.equal(mixedMagicUpload.response.status, 400, "a later spoofed file rejects the whole untrusted byte batch");
+    assert.deepEqual(await fs.readdir(uploadsDir), filesBeforeMixedMagic, "mixed-format rejection removes every file written by the request");
+    assert.equal((await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    })).payload.data.productCard.images.length, imagesBeforeMixedMagic, "mixed-format rejection creates no image records");
+
+    const immutableImagePatch = await request(baseUrl, `/api/product-images/${primary.id}`, jsonOptions("PATCH", {
       fileName: "03-primary-approved.png",
+      url: "/uploads/redirected.png",
       expectedUpdatedAt: primary.updatedAt
     }, designerCookie));
-    assert.equal(updatedImageResult.response.status, 200, "designer edits product image metadata");
-    primary = updatedImageResult.payload.data.productImage;
+    assert.equal(immutableImagePatch.response.status, 400, "image PATCH rejects immutable uploaded-file identity fields");
+    const primaryAfterImmutablePatch = await request(baseUrl, `/api/product-cards/${card.id}`, {
+      headers: { Cookie: designerCookie }
+    });
+    primary = primaryAfterImmutablePatch.payload.data.productCard.images.find((image) => image.id === primary.id);
+    assert.notEqual(primary.url, "/uploads/redirected.png", "rejected image identity changes are not persisted");
 
     const defaultedResult = await request(baseUrl, `/api/product-images/${primary.id}/default`, jsonOptions("POST", {
       expectedUpdatedAt: primary.updatedAt
@@ -332,6 +396,44 @@ async function main() {
       }, reviewerCookie)
     );
     assert.equal(reviewerResolved.response.status, 200, "reviewer resolves a read-only product selection");
+    const zeroSkuSelection = await request(baseUrl, `/api/product-cards/${card.id}/resolve-selection`, jsonOptions("POST", {
+      productSkuIds: [],
+      productImageIds: []
+    }, designerCookie));
+    assert.equal(zeroSkuSelection.response.status, 400, "production selection requires at least one active SKU");
+    const groupedResolved = await request(baseUrl, `/api/product-cards/${card.id}/resolve-selection`, jsonOptions("POST", {
+      productSkuIds: [sku.id, groupedSku.id],
+      productImageIds: [primary.id, detail.id]
+    }, designerCookie));
+    assert.equal(groupedResolved.response.status, 200, "two SKUs with differing packaging and claims resolve through HTTP");
+    assert.deepEqual(groupedResolved.payload.data.skuFacts.map((entry) => ({
+      skuId: entry.skuId,
+      packageText: entry.facts.packageText,
+      claims: entry.facts.claims
+    })), [
+      { skuId: sku.id, packageText: ["ROSE BOX"], claims: ["Rose shine"] },
+      { skuId: groupedSku.id, packageText: ["CORAL BOX"], claims: ["Coral shine"] }
+    ], "HTTP resolution keeps each SKU's effective facts grouped");
+    const zeroSkuAtomicTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST", {
+      task: {
+        title: "Atomic source requires a SKU",
+        workflowType: "single",
+        brief: {
+          productCardSource: {
+            productCardId: card.id,
+            productSkuIds: [],
+            productImageIds: []
+          },
+          productFacts: { productName: "Velvet Lip Gloss", skuFacts: [] }
+        }
+      },
+      expectedSelection: {
+        card: groupedResolved.payload.data.card,
+        skus: [],
+        images: []
+      }
+    }, designerCookie));
+    assert.equal(zeroSkuAtomicTask.response.status, 400, "the atomic task endpoint also requires at least one selected SKU");
 
     async function buildHttpController() {
       const controller = createController({
@@ -385,9 +487,7 @@ async function main() {
     const imageVersionController = await buildHttpController();
     await new Promise((resolve) => setTimeout(resolve, 2));
     const imageVersionChange = await request(baseUrl, `/api/product-images/${angle.id}`, jsonOptions("PATCH", {
-      fileName: "usable-angle-reviewed.png",
       role: "detail",
-      thumbnailUrl: "/uploads/usable-angle-reviewed-thumb.png",
       expectedUpdatedAt: angle.updatedAt
     }, designerCookie));
     assert.equal(imageVersionChange.response.status, 200);
@@ -396,7 +496,7 @@ async function main() {
     assert.equal(imageVersionController.getState().phase, "reviewing");
     const imageReview = imageVersionController.getState().card.images.find((image) => image.id === angle.id);
     assert.equal(imageReview.role, "detail", "image re-review displays the fresh role");
-    assert.equal(imageReview.thumbnailUrl, "/uploads/usable-angle-reviewed-thumb.png", "image re-review displays the fresh thumbnail");
+    assert.equal(imageReview.thumbnailUrl, angle.thumbnailUrl, "image re-review displays the fresh thumbnail");
     assert.equal(imageReview.updatedAt, angle.updatedAt, "image re-review displays the fresh version");
     const imageVersionResult = await imageVersionController.confirm({});
     assert.equal(imageVersionResult.images.find((image) => image.id === angle.id).role, "detail", "second confirm returns the fresh image object");
@@ -405,6 +505,11 @@ async function main() {
       expectedUpdatedAt: detail.updatedAt
     }, designerCookie));
     assert.equal(archivedImageResult.response.status, 200, "designer archives a product image");
+    const archivedImagePatch = await request(baseUrl, `/api/product-images/${detail.id}`, jsonOptions("PATCH", {
+      role: "angle",
+      expectedUpdatedAt: archivedImageResult.payload.data.productImage.updatedAt
+    }, designerCookie));
+    assert.equal(archivedImagePatch.response.status, 409, "archived product images reject ordinary edits");
 
     const staleSelection = await request(baseUrl, `/api/product-cards/${card.id}/resolve-selection`, jsonOptions("POST", {
       productSkuIds: [sku.id],
@@ -463,13 +568,25 @@ async function main() {
       productSkuIds: [sku.id],
       productImageIds: [primary.id, angle.id]
     };
+    const ordinarySourceTask = await request(baseUrl, "/api/tasks", jsonOptions("POST", {
+      title: "Ordinary route cannot claim a product card source",
+      workflowType: "single",
+      brief: { productCardSource, productFacts: approvedFacts }
+    }, designerCookie));
+    assert.equal(ordinarySourceTask.response.status, 400, "ordinary task creation rejects productCardSource");
+    const ordinaryManualTask = await request(baseUrl, "/api/tasks", jsonOptions("POST", {
+      title: "Manual task remains supported",
+      workflowType: "single",
+      brief: { productFacts: approvedFacts }
+    }, designerCookie));
+    assert.equal(ordinaryManualTask.response.status, 201, "ordinary manual task creation remains supported without a product-card source");
     const tasksBeforeUpdatedSelection = await request(baseUrl, "/api/tasks?limit=100", {
       headers: { Cookie: designerCookie }
     });
     const assetsBeforeUpdatedSelection = (await readDatabase()).assets.length;
     await new Promise((resolve) => setTimeout(resolve, 2));
     const atomicRaceImageUpdate = await request(baseUrl, `/api/product-images/${angle.id}`, jsonOptions("PATCH", {
-      fileName: "usable-angle-atomic.png",
+      role: "angle",
       expectedUpdatedAt: angle.updatedAt
     }, designerCookie));
     assert.equal(atomicRaceImageUpdate.response.status, 200);
@@ -495,6 +612,37 @@ async function main() {
       productImageIds: [primary.id, angle.id]
     }, designerCookie));
     assert.equal(atomicFreshSelection.response.status, 200);
+    const groupedAtomicSelection = await request(baseUrl, `/api/product-cards/${card.id}/resolve-selection`, jsonOptions("POST", {
+      productSkuIds: [sku.id, groupedSku.id],
+      productImageIds: [primary.id, angle.id]
+    }, designerCookie));
+    assert.equal(groupedAtomicSelection.response.status, 200);
+    const groupedSource = {
+      productCardId: card.id,
+      productSkuIds: [sku.id, groupedSku.id],
+      productImageIds: [primary.id, angle.id]
+    };
+    const groupedFacts = {
+      ...groupedAtomicSelection.payload.data.productFacts,
+      packageText: [],
+      claims: [],
+      skuFacts: groupedAtomicSelection.payload.data.skuFacts
+    };
+    const groupedTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST", {
+      task: {
+        title: "Two SKU grouped snapshot",
+        productName: "Velvet Lip Gloss",
+        workflowType: "suite",
+        brief: { productCardSource: groupedSource, productFacts: groupedFacts }
+      },
+      expectedSelection: {
+        card: groupedAtomicSelection.payload.data.card,
+        skus: groupedAtomicSelection.payload.data.skus,
+        images: groupedAtomicSelection.payload.data.images
+      }
+    }, designerCookie));
+    assert.equal(groupedTask.response.status, 201, "atomic HTTP creation accepts the reviewed two-SKU selection");
+    assert.deepEqual(groupedTask.payload.data.task.brief.productFacts.skuFacts, groupedFacts.skuFacts, "the atomic task snapshot preserves both SKU fact groups");
     async function assertAtomicVersionRejection(expectedSelection, label) {
       const before = await readDatabase();
       const rejected = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
@@ -531,13 +679,8 @@ async function main() {
         { productSkuId: sourceBSku.id, role: "primary" }
       ])
     });
-    let sourceBImage = sourceBUpload.payload.data.images[0];
-    const invalidSourceBImageResult = await request(baseUrl, `/api/product-images/${sourceBImage.id}`, jsonOptions("PATCH", {
-      fileName: "",
-      expectedUpdatedAt: sourceBImage.updatedAt
-    }, designerCookie));
-    assert.equal(invalidSourceBImageResult.response.status, 200, "product image records can retain legacy-invalid asset fields");
-    sourceBImage = invalidSourceBImageResult.payload.data.productImage;
+    const sourceBImage = sourceBUpload.payload.data.images[0];
+    await fs.unlink(path.join(uploadsDir, path.basename(sourceBImage.url)));
     const invalidSourceBSelection = await request(baseUrl, `/api/product-cards/${sourceBCard.id}/resolve-selection`, jsonOptions("POST", {
       productSkuIds: [sourceBSku.id],
       productImageIds: [sourceBImage.id]
@@ -554,7 +697,8 @@ async function main() {
         skus: invalidSourceBSelection.payload.data.skus,
         images: invalidSourceBSelection.payload.data.images
       }), designerCookie));
-    assert.equal(invalidSourceTask.response.status, 400, "atomic creation preserves legacy asset validation");
+    assert.equal(invalidSourceTask.response.status, 409, "atomic creation rejects a selected local image whose file is unavailable");
+    assert.equal(invalidSourceTask.payload.error.code, "PRODUCT_IMAGE_UNAVAILABLE");
     const databaseAfterInvalidSource = await readDatabase();
     assert.equal(databaseAfterInvalidSource.tasks.length, databaseBeforeInvalidSource.tasks.length, "an invalid source image creates zero tasks");
     assert.equal(databaseAfterInvalidSource.assets.length, databaseBeforeInvalidSource.assets.length, "an invalid source image creates zero assets");
@@ -609,9 +753,33 @@ async function main() {
         productCardId: card.id,
         productSkuId: sku.id,
         productImageId: angle.id,
-        productImageRole: "detail"
+        productImageRole: "angle"
       }
     ]);
+    const anonymousTasks = await request(baseUrl, "/api/tasks?limit=100");
+    assert.equal(anonymousTasks.response.status, 401, "task lists require authentication when AUTH_REQUIRED is enabled");
+    const anonymousTask = await request(baseUrl, `/api/tasks/${task.id}`);
+    assert.equal(anonymousTask.response.status, 401, "task snapshots require authentication when AUTH_REQUIRED is enabled");
+    const anonymousAssets = await request(baseUrl, `/api/tasks/${task.id}/assets`);
+    assert.equal(anonymousAssets.response.status, 401, "task asset reads require authentication when AUTH_REQUIRED is enabled");
+    const anonymousReferenceAssets = await request(baseUrl, "/api/reference-assets");
+    assert.equal(anonymousReferenceAssets.response.status, 401, "reference asset reads require authentication when AUTH_REQUIRED is enabled");
+    const anonymousUpload = await request(baseUrl, primary.url);
+    assert.equal(anonymousUpload.response.status, 401, "local uploads require authentication when AUTH_REQUIRED is enabled");
+    const reviewerAssets = await request(baseUrl, `/api/tasks/${task.id}/assets`, { headers: { Cookie: reviewerCookie } });
+    assert.equal(reviewerAssets.response.status, 200, "authenticated reviewers can read task assets");
+    const reviewerReferenceAssets = await request(baseUrl, "/api/reference-assets", { headers: { Cookie: reviewerCookie } });
+    assert.equal(reviewerReferenceAssets.response.status, 200, "authenticated reviewers can read reference assets");
+    const reviewerUpload = await request(baseUrl, primary.url, { headers: { Cookie: reviewerCookie } });
+    assert.equal(reviewerUpload.response.status, 200, "authenticated reviewers can read protected local uploads");
+    process.env.AUTH_REQUIRED = "false";
+    try {
+      assert.equal((await request(baseUrl, `/api/tasks/${task.id}`)).response.status, 200, "local demo task reads remain available when auth is disabled");
+      assert.equal((await request(baseUrl, "/api/reference-assets")).response.status, 200, "local demo reference reads remain available when auth is disabled");
+      assert.equal((await request(baseUrl, primary.url)).response.status, 200, "local demo uploads remain available when auth is disabled");
+    } finally {
+      process.env.AUTH_REQUIRED = "true";
+    }
 
     const createdSuiteTask = await request(baseUrl, "/api/tasks/from-product-card", jsonOptions("POST",
       atomicTaskPayload("Product card snapshot suite task", "suite", productCardSource, {
@@ -635,45 +803,20 @@ async function main() {
       "suite and single tasks snapshot the same selected image URLs"
     );
 
-    const invalidBatch = await request(
+    const legacyProductCardCopy = await request(
       baseUrl,
       `/api/tasks/${task.id}/assets/from-product-card`,
       jsonOptions("POST", {
         productCardId: card.id,
         productSkuIds: [sku.id],
-        productImageIds: [primary.id, "missing-product-image"]
-      }, designerCookie)
-    );
-    assert.equal(invalidBatch.response.status, 400, "invalid product image batches are rejected before creation");
-    const unchangedAfterInvalid = await request(baseUrl, `/api/tasks/${task.id}`, {
-      headers: { Cookie: designerCookie }
-    });
-    assert.equal(unchangedAfterInvalid.payload.data.assets.length, copiedAssets.length);
-
-    const blankIdBatch = await request(
-      baseUrl,
-      `/api/tasks/${task.id}/assets/from-product-card`,
-      jsonOptions("POST", {
-        productCardId: card.id,
-        productSkuIds: [sku.id, " "],
         productImageIds: [primary.id]
       }, designerCookie)
     );
-    assert.equal(blankIdBatch.response.status, 400, "blank selection IDs are rejected without filtering");
-    const duplicateImageBatch = await request(
-      baseUrl,
-      `/api/tasks/${task.id}/assets/from-product-card`,
-      jsonOptions("POST", {
-        productCardId: card.id,
-        productSkuIds: [sku.id],
-        productImageIds: [primary.id, primary.id]
-      }, designerCookie)
-    );
-    assert.equal(duplicateImageBatch.response.status, 400, "duplicate product image IDs are rejected");
-    const unchangedAfterMalformed = await request(baseUrl, `/api/tasks/${task.id}`, {
+    assert.equal(legacyProductCardCopy.response.status, 404, "the legacy post-task product-card copy endpoint is retired");
+    const unchangedAfterLegacyCopy = await request(baseUrl, `/api/tasks/${task.id}`, {
       headers: { Cookie: designerCookie }
     });
-    assert.equal(unchangedAfterMalformed.payload.data.assets.length, copiedAssets.length);
+    assert.equal(unchangedAfterLegacyCopy.payload.data.assets.length, copiedAssets.length, "retired legacy copy cannot change the frozen task assets");
 
     const cardEditAfterSnapshot = await request(baseUrl, `/api/product-cards/${card.id}`, jsonOptions("PATCH", {
       claims: ["Changed after task approval"],
@@ -690,6 +833,11 @@ async function main() {
       expectedUpdatedAt: currentCard.updatedAt
     }, designerCookie));
     assert.equal(archiveCard.response.status, 200, "designer archives the product card");
+    const archivedCardPatch = await request(baseUrl, `/api/product-cards/${card.id}`, jsonOptions("PATCH", {
+      productName: "Restored through PATCH",
+      expectedUpdatedAt: archiveCard.payload.data.productCard.updatedAt
+    }, designerCookie));
+    assert.equal(archivedCardPatch.response.status, 409, "archived product cards reject ordinary edits");
 
     const taskAfterCardChanges = await request(baseUrl, `/api/tasks/${task.id}`, {
       headers: { Cookie: reviewerCookie }
@@ -714,7 +862,6 @@ async function main() {
 
     console.log(JSON.stringify({
       ok: true,
-      cases: 90,
       storageDir: process.env.STORAGE_DIR
     }, null, 2));
   } finally {

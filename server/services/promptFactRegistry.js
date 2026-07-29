@@ -51,6 +51,44 @@ function buildFactRegistry(facts = {}) {
     );
   }
 
+  const skuFactLabels = {
+    dimensions: "dimensions",
+    packageText: "package",
+    claims: "claims",
+    ingredients: "ingredients",
+    accessories: "accessories",
+    craft: "craft",
+    usageAdvice: "usage",
+    afterSales: "after-sales"
+  };
+  const skuFacts = Array.isArray(facts.skuFacts) ? facts.skuFacts : [];
+  const explicitEmptyFields = new Set(Object.keys(skuFactLabels).filter((field) => {
+    const values = skuFacts.map((sku) => {
+      const value = sku?.facts?.[field];
+      return Array.isArray(value)
+        ? value.map(normalizedText).filter(Boolean).join("; ")
+        : normalizedText(value);
+    });
+    return values.some(Boolean) && values.some((value) => !value);
+  }));
+  for (const [skuIndex, sku] of skuFacts.entries()) {
+    const identity = [sku.skuCode, sku.label].map(normalizedText).filter(Boolean).join(" | ") || normalizedText(sku.skuId);
+    for (const [fieldIndex, [field, label]] of Object.entries(skuFactLabels).entries()) {
+      const rawValue = sku?.facts?.[field];
+      let rendered = Array.isArray(rawValue)
+        ? rawValue.map(normalizedText).filter(Boolean).join("; ")
+        : normalizedText(rawValue);
+      if (!rendered && explicitEmptyFields.has(field)) rendered = "explicitly empty";
+      if (!rendered) continue;
+      entries.push(fact(
+        `sku_fact_${String(skuIndex + 1).padStart(3, "0")}_${String(fieldIndex + 1).padStart(3, "0")}`,
+        "sku_specific_fact",
+        `SKU ${identity} · ${label}: ${rendered}`,
+        field === "claims" ? "reference_only" : "exact"
+      ));
+    }
+  }
+
   const compact = entries.filter(Boolean);
   return {
     facts: compact,

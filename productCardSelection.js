@@ -60,6 +60,46 @@
     });
   }
 
+  function fillModel(resolved) {
+    const productFacts = resolved?.productFacts || {};
+    const skuFacts = Array.isArray(resolved?.skuFacts) ? resolved.skuFacts : [];
+    if (skuFacts.length === 1) {
+      const sku = skuFacts[0];
+      const explicitEmptyFields = (Array.isArray(sku.overrideFields) ? sku.overrideFields : [])
+        .filter((field) => isBlank(sku.facts?.[field]));
+      return {
+        incomingFacts: { ...productFacts, ...(sku.facts || {}), skus: productFacts.skus || [] },
+        skuGroups: [],
+        differingFields: [],
+        explicitEmptyFields
+      };
+    }
+    if (skuFacts.length < 2) {
+      return { incomingFacts: { ...productFacts }, skuGroups: [], differingFields: [], explicitEmptyFields: [] };
+    }
+
+    const factFields = [...new Set(skuFacts.flatMap((entry) => Object.keys(entry.facts || {})))];
+    const incomingFacts = { ...productFacts };
+    factFields.forEach((field) => { delete incomingFacts[field]; });
+    const differingFields = [];
+    factFields.forEach((field) => {
+      const values = skuFacts.map((entry) => entry.facts?.[field]);
+      if (values.every((value) => sameValue(value, values[0]))) incomingFacts[field] = values[0];
+      else differingFields.push(field);
+    });
+    incomingFacts.skus = productFacts.skus || [];
+    const skuGroups = skuFacts.map((entry) => ({
+      skuId: entry.skuId,
+      skuCode: entry.skuCode,
+      label: entry.label,
+      facts: Object.fromEntries(differingFields.map((field) => [field, entry.facts?.[field]]))
+    }));
+    const explicitEmptyFields = factFields.filter((field) => Object.prototype.hasOwnProperty.call(incomingFacts, field)
+      && isBlank(incomingFacts[field])
+      && skuFacts.some((entry) => (entry.overrideFields || []).includes(field)));
+    return { incomingFacts, skuGroups, differingFields, explicitEmptyFields };
+  }
+
   function createController(options = {}) {
     if (typeof options.resolveSelection !== "function" || typeof options.getCard !== "function") {
       throw new Error("resolveSelection and getCard are required");
@@ -118,16 +158,25 @@
     function makeFillPlan(currentFields, resolved = state.resolved) {
       const direct = {};
       const conflicts = {};
-      const incomingFields = resolved?.productFacts || {};
+      const model = fillModel(resolved);
+      const incomingFields = model.incomingFacts;
       Object.keys(incomingFields).forEach((field) => {
         const current = currentFields[field];
         const incoming = incomingFields[field];
         if (isBlank(current) && !isBlank(incoming)) direct[field] = incoming;
-        if (!isBlank(current) && !isBlank(incoming) && !sameValue(current, incoming)) {
+        if (!isBlank(current)
+          && (!isBlank(incoming) || model.explicitEmptyFields.includes(field))
+          && !sameValue(current, incoming)) {
           conflicts[field] = { current, incoming };
         }
       });
-      return { direct, conflicts };
+      return {
+        direct,
+        conflicts,
+        skuGroups: model.skuGroups,
+        incomingFacts: model.incomingFacts,
+        differingFields: model.differingFields
+      };
     }
 
     function buildFillPlan(currentFields = {}) {
@@ -149,10 +198,8 @@
       try {
         const card = await options.getCard(cardId);
         if (!card || card.status !== "active") throw new Error("Product card is archived");
-        setState({ ...state, card, phase: "loading" });
-        const resolved = await resolveCurrentSelection();
-        reviewedFingerprint = fingerprint(resolved);
-        setState({ ...state, resolved, phase: "selecting" });
+        reviewedFingerprint = "";
+        setState({ ...state, card, resolved: null, phase: "selecting" });
         return getState();
       } catch (error) {
         setState({ ...state, phase: "failed", message: error.message || "Unable to open product card" });
@@ -204,6 +251,25 @@
         }
         let cleaned = removeArchivedSelections(card);
         setState({ ...state, card, selectedSkuIds: cleaned.selectedSkuIds, selectedImageIds: cleaned.selectedImageIds });
+        if (!cleaned.selectedSkuIds.length) {
+          reviewedFingerprint = "";
+          reviewedConflicts = new Set();
+          lastFields = null;
+          setState({
+            ...state,
+            card,
+            selectedSkuIds: [],
+            selectedImageIds: cleaned.selectedImageIds,
+            resolved: null,
+            fillPlan: null,
+            conflictChoices: {},
+            phase: "selecting",
+            message: cleaned.removed
+              ? "Archived selections were removed. Select at least one SKU before review."
+              : "Select at least one SKU before review."
+          });
+          return getState();
+        }
         let resolved = await resolveCurrentSelection();
         const changed = reviewedFingerprint && reviewedFingerprint !== fingerprint(resolved);
         if (changed) {
@@ -312,14 +378,19 @@
             ? state.fillPlan.conflicts[field].incoming
             : state.fillPlan.conflicts[field].current;
         });
+        state.fillPlan.differingFields.forEach((field) => {
+          const values = state.fillPlan.skuGroups.map((group) => group.facts?.[field]);
+          fieldValues[field] = values.some(Array.isArray) ? [] : "";
+        });
         const productCardSource = {
           productCardId: state.card.id,
           productSkuIds: [...state.selectedSkuIds],
           productImageIds: [...state.selectedImageIds]
         };
         const result = {
-          productFacts: resolved.productFacts,
+          productFacts: state.fillPlan.incomingFacts,
           skuFacts: resolved.skuFacts,
+          differingFields: [...state.fillPlan.differingFields],
           productCardSource,
           images: selectedImages(),
           fieldValues

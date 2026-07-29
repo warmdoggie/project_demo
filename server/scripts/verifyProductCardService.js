@@ -18,6 +18,17 @@ async function main() {
     (error) => error.code === "PRODUCT_SKU_DUPLICATE"
   );
 
+  const explicitEmptySku = await productCardService.createProductSku(card.id, {
+    skuCode: "EMPTY",
+    claims: []
+  }, "designer_1");
+  assert.equal(Object.prototype.hasOwnProperty.call(explicitEmptySku, "claims"), true, "create preserves an explicit empty override");
+  const inheritedAgainSku = await productCardService.updateProductSku(explicitEmptySku.id, {
+    inheritFields: ["claims"],
+    expectedUpdatedAt: explicitEmptySku.updatedAt
+  }, "designer_1");
+  assert.equal(Object.prototype.hasOwnProperty.call(inheritedAgainSku, "claims"), false, "update can remove an override and restore inheritance");
+
   const [primary, detail] = await productImageService.createProductImages(card.id, {
     images: [
       { productSkuId: coral.id, role: "primary", fileName: "03.png", url: "/uploads/03.png", mimeType: "image/png" },
@@ -26,7 +37,7 @@ async function main() {
   }, "designer_1");
   await productImageService.setDefaultProductImage(primary.id, { expectedUpdatedAt: primary.updatedAt }, "designer_1");
   let detailView = await productCardService.getProductCardDetail(card.id);
-  assert.equal(detailView.skus[0].defaultImageId, primary.id);
+  assert.equal(detailView.skus.find((item) => item.id === coral.id).defaultImageId, primary.id);
   assert.equal(detailView.images.length, 2);
   await assert.rejects(
     () => productCardService.updateProductCard(card.id, { productName: "Stale", expectedUpdatedAt: "2000-01-01T00:00:00.000Z" }, "designer_1"),
@@ -47,7 +58,7 @@ async function main() {
   detailView = await productCardService.getProductCardDetail(card.id);
   assert.equal(defaulted.isDefault, true);
   assert.equal(detailView.images.find((image) => image.id === primary.id).isDefault, false);
-  assert.equal(detailView.skus[0].defaultImageId, secondPrimary.id);
+  assert.equal(detailView.skus.find((item) => item.id === coral.id).defaultImageId, secondPrimary.id);
 
   const rose = await productCardService.createProductSku(card.id, { skuCode: "04", label: "Rose" }, "designer_1");
   const rosePrimary = (await productImageService.createProductImages(card.id, {
@@ -116,23 +127,60 @@ async function main() {
     label: "Ash Brown",
     expectedUpdatedAt: otherSku.updatedAt
   }, "designer_1");
+  await assert.rejects(
+    () => productCardService.updateProductSku(otherSku.id, {
+      status: "archived",
+      expectedUpdatedAt: updatedOtherSku.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "VALIDATION_ERROR",
+    "ordinary SKU PATCH cannot transition lifecycle status"
+  );
   const archivedOtherSku = await productCardService.archiveProductSku(otherSku.id, {
     expectedUpdatedAt: updatedOtherSku.updatedAt
   }, "designer_1");
   assert.equal(archivedOtherSku.status, "archived");
+  await assert.rejects(
+    () => productCardService.updateProductSku(otherSku.id, {
+      label: "Restored through PATCH",
+      expectedUpdatedAt: archivedOtherSku.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "PRODUCT_CARD_ARCHIVED",
+    "archived SKUs reject ordinary edits"
+  );
   assert.equal((await productCardService.getProductCardDetail(otherCard.id)).skus.length, 0);
   assert.equal((await readDatabase()).productImages.find((image) => image.id === otherImage.id).status, "archived");
 
-  const archivedDetail = await productImageService.archiveProductImage(detail.id, {
+  const updatedDetail = await productImageService.updateProductImage(detail.id, {
+    role: "angle",
     expectedUpdatedAt: detail.updatedAt
   }, "designer_1");
+  assert.equal(updatedDetail.role, "angle", "image PATCH permits classification changes");
+  const archivedDetail = await productImageService.archiveProductImage(detail.id, {
+    expectedUpdatedAt: updatedDetail.updatedAt
+  }, "designer_1");
   assert.equal(archivedDetail.status, "archived");
+  await assert.rejects(
+    () => productImageService.updateProductImage(detail.id, {
+      role: "angle",
+      expectedUpdatedAt: archivedDetail.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "PRODUCT_CARD_ARCHIVED",
+    "archived images reject ordinary edits"
+  );
   assert.equal((await productCardService.getProductCardDetail(card.id)).images.some((image) => image.id === detail.id), false);
 
   const updatedThird = await productCardService.updateProductCard(thirdCard.id, {
     category: "eyes",
     expectedUpdatedAt: thirdCard.updatedAt
   }, "designer_1");
+  await assert.rejects(
+    () => productCardService.updateProductCard(thirdCard.id, {
+      status: "archived",
+      expectedUpdatedAt: updatedThird.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "VALIDATION_ERROR",
+    "ordinary card PATCH cannot transition lifecycle status"
+  );
   const thirdSku = await productCardService.createProductSku(thirdCard.id, { skuCode: "M01" }, "designer_1");
   const thirdImage = (await productImageService.createProductImages(thirdCard.id, {
     images: [{ productSkuId: thirdSku.id, role: "primary", fileName: "m01.png", url: "/uploads/m01.png" }]
@@ -141,6 +189,14 @@ async function main() {
     expectedUpdatedAt: updatedThird.updatedAt
   }, "designer_1");
   assert.equal(archivedThird.status, "archived");
+  await assert.rejects(
+    () => productCardService.updateProductCard(thirdCard.id, {
+      productName: "Restored through PATCH",
+      expectedUpdatedAt: archivedThird.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "PRODUCT_CARD_ARCHIVED",
+    "archived cards reject ordinary edits"
+  );
   assert.equal((await productCardService.listProductCards()).items.some((item) => item.id === thirdCard.id), false);
   assert.deepEqual(
     (await productCardService.listProductCards({ status: "archived", query: "M01" })).items.map((item) => item.id),
@@ -150,11 +206,17 @@ async function main() {
   assert.equal(archivedDb.productSkus.find((item) => item.id === thirdSku.id).status, "archived");
   assert.equal(archivedDb.productImages.find((item) => item.id === thirdImage.id).status, "archived");
 
-  const updatedPrimary = await productImageService.updateProductImage(primary.id, {
-    fileName: "03-renamed.png",
-    expectedUpdatedAt: detailView.images.find((image) => image.id === primary.id).updatedAt
-  }, "designer_1");
-  assert.equal(updatedPrimary.fileName, "03-renamed.png");
+  const primaryBeforeImmutablePatch = detailView.images.find((image) => image.id === primary.id);
+  await assert.rejects(
+    () => productImageService.updateProductImage(primary.id, {
+      fileName: "03-renamed.png",
+      url: "/uploads/redirected.png",
+      expectedUpdatedAt: primaryBeforeImmutablePatch.updatedAt
+    }, "designer_1"),
+    (error) => error.code === "VALIDATION_ERROR",
+    "image PATCH cannot rewrite uploaded-file identity"
+  );
+  assert.equal((await readDatabase()).productImages.find((image) => image.id === primary.id).fileName, primaryBeforeImmutablePatch.fileName);
 
   const db = await readDatabase();
   const expectedActions = [
@@ -164,7 +226,7 @@ async function main() {
   ];
   assert.ok(expectedActions.every((action) => db.auditLogs.some((item) => item.action === action)));
 
-  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 31 }, null, 2));
+  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

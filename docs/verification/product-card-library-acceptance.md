@@ -1,50 +1,35 @@
-# 商品库验收记录
+# 商品卡库验收记录
 
-- 日期：2026-07-28
-- 状态：**NOT RUN（本地 PostgreSQL / 真实浏览器环境不可用）**
-- 环境证据：`DATABASE_URL` 未设置；`docker compose ps` 无法连接 Docker engine。`npm.cmd run verify` 在 `verify:image-processing-postgres-claim` 以 `Error: DATABASE_URL is required for PostgreSQL HTTP verification` 停止（exit code 1）。
+- 日期：2026-07-29
+- 自动化状态：离线商品卡与既有前端回归已通过
+- 环境验收状态：**NOT RUN**（缺少 `DATABASE_URL`，且本轮没有真实浏览器人工验收环境）
 
-本记录不把离线自动化检查当作真实浏览器人工验收。下列每项均未在浏览器、真实 PostgreSQL 持久化和登录会话中执行；任务 ID、source ID 和 task asset ID 均未生成。
+本记录严格区分可执行自动化、真实 PostgreSQL 和真实浏览器证据。自动化使用隔离的临时 JSON 存储；临时 task/source/asset ID 不作为人工验收 ID 记录。脚本不再打印无法随新增断言同步的硬编码 case 数。
 
-| 人工验收项 | 结果 | 未执行原因 | 已有自动化覆盖（不替代人工验收） |
-| --- | --- | --- | --- |
-| 新建带公开事实的系列，并建立两个包装/卖点覆盖不同的 SKU | NOT RUN | 无可启动 PostgreSQL 服务，无法建立可保留的人工验收数据 | `verify:product-card-domain`（11 cases）、`verify:product-card-service`（31 cases）和 `verify:product-card-http`（90 cases）覆盖商品卡、SKU 与事实解析/写入契约。 |
-| 上传两张主图、一张角度图和一张系列详情图，并设置两个 SKU 默认主图 | NOT RUN | 同上 | `verify:product-card-http` 覆盖图片上传元数据、所有权、图片角色和默认主图的 HTTP/服务端约束。 |
-| 在 TEMU 选择器选择两个 SKU，确认默认图、添加详情图，并验证 SKU 事实仍按 SKU 分组 | NOT RUN | 同上 | `verify:product-card-selection`（40 cases）覆盖 SKU 自动带入默认图、选择和事实填充；`verify:product-card-ui`（92 cases）验证 TEMU 入口、SKU/图片/冲突审核契约及详情图资产角色；HTTP 检查覆盖 suite 任务快照。 |
-| 在事实字段保留手工文本，重新打开选择器，确认冲突默认保留当前内容 | NOT RUN | 同上 | `verify:product-card-selection` 明确覆盖冲突阻止确认，以及选择 `current` 后保留手工字段。 |
-| 创建 TEMU 任务并记录任务 ID、来源 ID、事实快照和任务资产 ID | NOT RUN；无 ID 可记录 | 同上 | `verify:product-card-http` 覆盖 `/api/tasks/from-product-card` 的原子创建、`productCardSource`、`productFacts`、`skuFacts` 与复制资产元数据快照。 |
-| 对一个 SKU 重复单图工作流 | NOT RUN | 同上 | `verify:product-card-http` 覆盖单图任务快照；`verify:product-card-ui` 验证单图选择器入口和原子创建调用链。 |
-| 编辑后归档商品卡，并验证两张历史任务页仍显示原事实/图片 | NOT RUN | 同上 | `verify:product-card-http` 覆盖编辑、图片/商品卡归档后，reviewer 读取 single 与 suite 历史任务快照且事实、来源和资产不变。 |
-| 以 reviewer 登录，验证可读且写入被拒绝 | NOT RUN | 同上 | `verify:product-card-http` 覆盖 reviewer 解析只读选择、读取历史任务，以及未授权/无写权限路径（401/403）。 |
-| 键盘操作、Escape 关闭、焦点返回，以及小于 900px 的管理布局堆叠 | NOT RUN | 同上；离线检查不能观察真实浏览器焦点、键盘和响应式布局 | `verify:product-card-ui` 仅静态/控制器层检查 chooser 的 Escape、关闭后的焦点返回、防止过期回调夺取焦点，以及相关标记；没有真实浏览器布局或键盘结果。 |
+## 自动化实际覆盖
 
-## 自动化执行结果
+| 检查 | 已执行的真实行为 |
+| --- | --- |
+| `verify:product-card-domain` | SKU 缺省字段继承系列值；显式空数组覆盖系列值；零 SKU 解析被拒绝；多 SKU 有效事实保持分组。 |
+| `verify:product-card-service` | SKU 显式空与恢复继承；Card/SKU/Image PATCH allowlist；归档记录拒绝普通编辑；上传文件身份不可由 PATCH 重写。 |
+| `verify:product-card-http` | 两个 SKU 的包装/卖点差异经 HTTP 解析并进入原子 task snapshot；普通 task 来源声明和 legacy post-task copy 被拒绝；magic bytes 决定 MIME/扩展名；缺失本地文件在最终原子写入前失败且零 task/asset 写入；`AUTH_REQUIRED=true` 时 task、task asset、reference asset、uploads 匿名读取被拒绝，reviewer 可读；`AUTH_REQUIRED=false` 本地读取仍兼容。 |
+| `verify:product-card-selection` | 单 SKU 使用该 SKU 的 effective facts，显式空会与陈旧非空表单值形成可审核冲突；多 SKU 只提升共同值，差异包装/卖点进入逐 SKU 组并清除歧义公共字段；至少一个 SKU；陈旧版本、归档选择和图片版本变化阻止陈旧确认。 |
+| `verify:product-card-ui` | SKU 编辑 DTO 区分继承与显式空；逐 SKU 审核 view-model 保留显式空；延迟 Promise 覆盖关闭、A→B 工作流切换、同工作流换卡；刷新后按 search/SKU/image/review 回退并保留警告；Card/SKU/upload 写成功后详情 GET 失败仍保持 committed，并且 reload 只重试 GET；TEMU registry、单图 draft 和最终单图 prompt 均收到分组 SKU facts，差异字段不会从旧表单重新进入公共生成事实。 |
+| Task 6 六项回归 | `verify:product-card-selection`、`verify:product-card-ui`、`verify:product-card-http`、`verify:prompt-optimization-ui`、`verify:single-prompt-draft`、`verify:generation-ui`。 |
+| 横向回归 | `verify:reference-library`、`verify:ui-v2`、`encoding:check` 已通过。 |
 
-```text
-$ npm.cmd run verify:product-card-domain
-{ "ok": true, "cases": 11 }
-exit code: 0
+## 尚未执行的环境验收
 
-$ npm.cmd run verify:product-card-service
-{ "ok": true, "storageDir": "<temporary directory>", "cases": 31 }
-exit code: 0
+以下项目仍为 **NOT RUN**，不能由适配器/HTTP 自动化替代：
 
-$ npm.cmd run verify:product-card-http
-{ "ok": true, "cases": 90, "storageDir": "<temporary directory>" }
-exit code: 0
+1. 使用真实 PostgreSQL 创建系列、两个差异 SKU、两张主图、角度图和系列详情图。
+2. 在真实浏览器中完成 TEMU 与单图选择、逐 SKU 审核、冲突选择、生成和历史任务查看。
+3. 验证真实键盘操作、Escape、焦点返回、屏幕阅读器播报及小于 900px 的堆叠布局。
+4. 记录持久化环境中的 task ID、source ID、task asset ID，并在编辑/归档来源卡后复核历史快照。
 
-$ npm.cmd run verify:product-card-selection
-{ "ok": true, "cases": 40 }
-exit code: 0
+## 环境阻塞证据
 
-$ npm.cmd run verify:product-card-ui
-{ "ok": true, "cases": 92 }
-exit code: 0
+- `npm.cmd run verify:http`：在建立 PostgreSQL HTTP 测试库前停止，错误为 `DATABASE_URL is required for PostgreSQL HTTP verification`。
+- `npm.cmd run verify`：同样会在 PostgreSQL 专项步骤停止；这不是自动化通过，也不是代码失败，应在具备 `DATABASE_URL` 后重跑完整链。
 
-$ npm.cmd run verify
-... verify:image-processing-postgres-claim
-Error: DATABASE_URL is required for PostgreSQL HTTP verification
-exit code: 1
-```
-
-重新执行人工验收前，需要配置可访问的 `DATABASE_URL`、启动 PostgreSQL，并在真实浏览器中以设计师与 reviewer 两种角色逐项复测本表。
+在配置可访问的 `DATABASE_URL` 并具备真实浏览器后，必须逐项补做上述环境验收，不能把本记录中的离线 PASS 改写为人工验收 PASS。

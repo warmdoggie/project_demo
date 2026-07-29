@@ -3,6 +3,8 @@ const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const {
+  ARRAY_FACT_FIELDS,
+  TEXT_FACT_FIELDS,
   normalizeProductCard,
   normalizeProductSku,
   resolveProductSelection
@@ -19,6 +21,25 @@ function notFound(entity) {
 function stale() {
   return createHttpError(409, "PRODUCT_CARD_STALE", "Product card data has changed");
 }
+
+function archived(entity) {
+  return createHttpError(409, "PRODUCT_CARD_ARCHIVED", `${entity} is archived`);
+}
+
+function assertPatchFields(input, allowedFields) {
+  const unsupported = Object.keys(input || {}).filter((field) => !allowedFields.has(field));
+  if (unsupported.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", `Unsupported PATCH fields: ${unsupported.join(", ")}`);
+  }
+}
+
+const CARD_PATCH_FIELDS = new Set([
+  "productName", "brand", "category", ...ARRAY_FACT_FIELDS, ...TEXT_FACT_FIELDS, "expectedUpdatedAt"
+]);
+const SKU_PATCH_FIELDS = new Set([
+  "skuCode", "label", "color", "specification", ...ARRAY_FACT_FIELDS, ...TEXT_FACT_FIELDS,
+  "inheritFields", "expectedUpdatedAt"
+]);
 
 function requireExpectedUpdatedAt(target, input) {
   if (!text(input?.expectedUpdatedAt) || input.expectedUpdatedAt !== target.updatedAt) throw stale();
@@ -96,6 +117,8 @@ async function updateProductCard(id, input, actorId) {
   await updateDatabase((db) => {
     const current = (db.productCards || []).find((card) => card.id === text(id));
     if (!current) throw notFound("Product card");
+    if (current.status !== "active") throw archived("Product card");
+    assertPatchFields(input, CARD_PATCH_FIELDS);
     requireExpectedUpdatedAt(current, input);
     const now = new Date().toISOString();
     updated = { ...current, ...normalizeProductCard({ ...current, ...input }), updatedAt: now };
@@ -175,15 +198,26 @@ async function updateProductSku(id, input, actorId) {
   await updateDatabase((db) => {
     const current = (db.productSkus || []).find((sku) => sku.id === text(id));
     if (!current) throw notFound("Product SKU");
+    if (current.status !== "active") throw archived("Product SKU");
+    const parent = (db.productCards || []).find((card) => card.id === current.productCardId);
+    if (!parent || parent.status !== "active") throw archived("Product card");
+    assertPatchFields(input, SKU_PATCH_FIELDS);
     requireExpectedUpdatedAt(current, input);
-    const normalized = normalizeProductSku({ ...current, ...input, productCardId: current.productCardId });
+    const factFields = [...ARRAY_FACT_FIELDS, ...TEXT_FACT_FIELDS];
+    const inheritedFields = new Set((Array.isArray(input?.inheritFields) ? input.inheritFields : [])
+      .filter((field) => factFields.includes(field)));
+    const candidate = { ...current, ...input, productCardId: current.productCardId };
+    inheritedFields.forEach((field) => { delete candidate[field]; });
+    const normalized = normalizeProductSku(candidate);
     if (db.productSkus.some((sku) => sku.id !== current.id
       && sku.productCardId === current.productCardId
       && text(sku.skuCode).toLowerCase() === normalized.skuCode.toLowerCase())) {
       throw createHttpError(409, "PRODUCT_SKU_DUPLICATE", "SKU code already exists for this product card");
     }
     const now = new Date().toISOString();
-    updated = { ...current, ...normalized, updatedAt: now };
+    const base = { ...current };
+    factFields.forEach((field) => { delete base[field]; });
+    updated = { ...base, ...normalized, updatedAt: now };
     return audit({ ...db, productSkus: db.productSkus.map((sku) => sku.id === current.id ? updated : sku) }, {
       actorId,
       action: "product_sku.updated",

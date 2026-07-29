@@ -34,7 +34,59 @@ function resolved(overrides = {}) {
   };
 }
 
+function twoSkuDetail() {
+  return detail({
+    skus: [
+      { id: "sku_03", skuCode: "03", label: "Rose", status: "active", updatedAt: "2026-07-28T00:00:00.000Z" },
+      { id: "sku_04", skuCode: "04", label: "Coral", status: "active", updatedAt: "2026-07-28T00:00:00.000Z" }
+    ],
+    images: []
+  });
+}
+
+function twoSkuResolved(selectedSkuIds = []) {
+  const allSkuFacts = [
+    {
+      skuId: "sku_03", skuCode: "03", label: "Rose",
+      facts: { productName: "Lip Oil", brand: "FRAME", dimensions: "5 ml", packageText: ["ROSE BOX"], claims: ["Rose shine"] }
+    },
+    {
+      skuId: "sku_04", skuCode: "04", label: "Coral",
+      facts: { productName: "Lip Oil", brand: "FRAME", dimensions: "5 ml", packageText: ["CORAL BOX"], claims: ["Coral shine"] }
+    }
+  ];
+  const skuFacts = allSkuFacts.filter((entry) => selectedSkuIds.includes(entry.skuId));
+  return {
+    card: { id: "card_1", updatedAt: "2026-07-28T00:00:00.000Z" },
+    skus: skuFacts.map((entry) => ({ id: entry.skuId, updatedAt: "2026-07-28T00:00:00.000Z" })),
+    images: [],
+    productFacts: {
+      productName: "Lip Oil",
+      brand: "FRAME",
+      dimensions: "5 ml",
+      packageText: ["SERIES BOX"],
+      claims: ["Series shine"],
+      skus: skuFacts.map((entry) => `${entry.skuCode} | ${entry.label}`)
+    },
+    skuFacts,
+    productImageIds: []
+  };
+}
+
 async function main() {
+  let zeroSkuResolveCalls = 0;
+  const zeroSkuController = createController({
+    getCard: async () => twoSkuDetail(),
+    resolveSelection: async () => {
+      zeroSkuResolveCalls += 1;
+      return twoSkuResolved([]);
+    }
+  });
+  await zeroSkuController.open("card_1");
+  const zeroSkuRefresh = await zeroSkuController.refresh();
+  assert.equal(zeroSkuResolveCalls, 0, "the controller does not send an invalid zero-SKU production selection");
+  assert.match(zeroSkuRefresh.message, /at least one SKU/i, "the controller tells the user to select a SKU before review");
+
   let currentDetail = detail();
   let currentResolved = resolved();
   const controller = createController({
@@ -50,6 +102,7 @@ async function main() {
   assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "deselecting a SKU removes its SKU-owned images");
   assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "common images remain optional");
   controller.toggleSku("sku_03");
+  await controller.refresh();
 
   const plan = controller.buildFillPlan({
     brand: "Manual Brand",
@@ -74,7 +127,7 @@ async function main() {
     dimensions: "",
     claims: ["Hydrating", "Glass-like shine"]
   });
-  assert.deepEqual(Object.keys(result).sort(), ["fieldValues", "images", "productCardSource", "productFacts", "skuFacts"]);
+  assert.deepEqual(Object.keys(result).sort(), ["differingFields", "fieldValues", "images", "productCardSource", "productFacts", "skuFacts"]);
   assert.equal(result.fieldValues.brand, "Manual Brand");
   assert.equal(result.fieldValues.dimensions, "5 ml");
   assert.deepEqual(result.productCardSource, {
@@ -97,6 +150,8 @@ async function main() {
     }
   });
   await staleController.open("card_1");
+  staleController.toggleSku("sku_03");
+  await staleController.refresh();
   staleController.buildFillPlan({ brand: "" });
   assert.equal(await staleController.confirm({ brand: "" }), null, "a changed server selection returns to review instead of confirming stale data");
   assert.equal(staleController.getState().phase, "reviewing");
@@ -127,6 +182,7 @@ async function main() {
   });
   await imageReviewController.open("card_1");
   imageReviewController.toggleSku("sku_03");
+  await imageReviewController.refresh();
   imageReviewController.buildFillPlan({});
   imageDetail = detail({ images: [newImage] });
   imageResolved = resolved({
@@ -156,6 +212,7 @@ async function main() {
   });
   await refreshImageController.open("card_1");
   refreshImageController.toggleSku("sku_03");
+  await refreshImageController.refresh();
   refreshImageController.buildFillPlan({});
   refreshImageResolved = resolved({
     images: [{ id: newImage.id, updatedAt: newImage.updatedAt }],
@@ -163,7 +220,7 @@ async function main() {
   });
   await refreshImageController.refresh();
   assert.equal(refreshImageController.getState().card.images[0].thumbnailUrl, "/new-detail.png", "changed refresh resynchronizes the latest image view");
-  assert.equal(refreshDetailCalls, 3, "changed refresh fetches card detail again after the version fingerprint changes");
+  assert.equal(refreshDetailCalls, 4, "changed refresh fetches card detail again after the version fingerprint changes");
 
   let refreshedResolved = resolved({ productFacts: { brand: "A" } });
   const refreshController = createController({
@@ -171,6 +228,8 @@ async function main() {
     resolveSelection: async () => refreshedResolved
   });
   await refreshController.open("card_1");
+  refreshController.toggleSku("sku_03");
+  await refreshController.refresh();
   refreshController.buildFillPlan({ brand: "" });
   refreshedResolved = resolved({
     card: { id: "card_1", updatedAt: "2026-07-28T00:45:00.000Z" },
@@ -186,6 +245,8 @@ async function main() {
     resolveSelection: async () => resolved()
   });
   await fieldController.open("card_1");
+  fieldController.toggleSku("sku_03");
+  await fieldController.refresh();
   fieldController.buildFillPlan({ brand: "" });
   assert.equal(await fieldController.confirm({ brand: "Manual" }), null, "changed local fields return to review instead of applying an old direct value");
   assert.equal(fieldController.getState().phase, "reviewing");
@@ -199,6 +260,8 @@ async function main() {
     resolveSelection: async () => resolved()
   });
   await arrayController.open("card_1");
+  arrayController.toggleSku("sku_03");
+  await arrayController.refresh();
   arrayController.buildFillPlan(mutableFields);
   mutableFields.claims.push("Manual claim");
   assert.equal(await arrayController.confirm(mutableFields), null, "an in-place array edit returns to review instead of applying the old direct value");
@@ -213,6 +276,8 @@ async function main() {
     })
   });
   await skuLineController.open("card_1");
+  skuLineController.toggleSku("sku_03");
+  await skuLineController.refresh();
   const skuLinePlan = skuLineController.buildFillPlan({ skus: [] });
   assert.deepEqual(skuLinePlan.direct.skus, ["03 | 03 Rose"], "serialized SKU identity lines fill a blank workflow field");
 
@@ -229,7 +294,69 @@ async function main() {
   assert.deepEqual(controller.getState().selectedImageIds, ["img_detail"], "archived SKU-owned image selections are removed");
   assert.match(controller.getState().message, /archived/i, "archived selections produce a user-facing message");
 
-  console.log(JSON.stringify({ ok: true, cases: 40 }, null, 2));
+  const singleSkuController = createController({
+    getCard: async () => twoSkuDetail(),
+    resolveSelection: async (cardId, selection) => twoSkuResolved(selection.productSkuIds)
+  });
+  await singleSkuController.open("card_1");
+  singleSkuController.toggleSku("sku_03");
+  await singleSkuController.refresh();
+  const singleSkuPlan = singleSkuController.buildFillPlan({ dimensions: "", packageText: [], claims: [] });
+  assert.deepEqual(singleSkuPlan.direct.packageText, ["ROSE BOX"], "one selected SKU fills its effective packaging override");
+  assert.deepEqual(singleSkuPlan.direct.claims, ["Rose shine"], "one selected SKU fills its effective claim override");
+
+  const explicitEmptyController = createController({
+    getCard: async () => twoSkuDetail(),
+    resolveSelection: async () => ({
+      ...twoSkuResolved(["sku_03"]),
+      skuFacts: [{
+        skuId: "sku_03",
+        skuCode: "03",
+        label: "Rose",
+        overrideFields: ["claims"],
+        facts: { productName: "Lip Oil", brand: "FRAME", dimensions: "5 ml", packageText: ["SERIES BOX"], claims: [] }
+      }]
+    })
+  });
+  await explicitEmptyController.open("card_1");
+  explicitEmptyController.toggleSku("sku_03");
+  await explicitEmptyController.refresh();
+  const explicitEmptyPlan = explicitEmptyController.buildFillPlan({ claims: ["Stale series claim"] });
+  assert.deepEqual(explicitEmptyPlan.conflicts.claims.incoming, [], "an explicit empty SKU override conflicts with stale nonempty form content");
+  explicitEmptyController.resolveConflict("claims", "incoming");
+  const explicitEmptyResult = await explicitEmptyController.confirm({ claims: ["Stale series claim"] });
+  assert.deepEqual(explicitEmptyResult.fieldValues.claims, [], "choosing the SKU's explicit empty override clears the workflow field");
+
+  const multiSkuController = createController({
+    getCard: async () => twoSkuDetail(),
+    resolveSelection: async (cardId, selection) => twoSkuResolved(selection.productSkuIds)
+  });
+  await multiSkuController.open("card_1");
+  multiSkuController.toggleSku("sku_03");
+  multiSkuController.toggleSku("sku_04");
+  await multiSkuController.refresh();
+  const multiSkuCurrentFields = {
+    dimensions: "",
+    packageText: ["STALE SERIES BOX"],
+    claims: ["Stale series claim"]
+  };
+  const multiSkuPlan = multiSkuController.buildFillPlan(multiSkuCurrentFields);
+  assert.equal(multiSkuPlan.direct.dimensions, "5 ml", "values shared by every selected SKU are promoted to the common fill");
+  assert.equal(multiSkuPlan.direct.packageText, undefined, "different SKU packaging is never flattened into a common field");
+  assert.equal(multiSkuPlan.direct.claims, undefined, "different SKU claims are never flattened into a common field");
+  assert.deepEqual(multiSkuPlan.skuGroups, [
+    { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { packageText: ["ROSE BOX"], claims: ["Rose shine"] } },
+    { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { packageText: ["CORAL BOX"], claims: ["Coral shine"] } }
+  ], "different facts remain in explicit per-SKU review groups");
+  assert.deepEqual(multiSkuPlan.differingFields, ["packageText", "claims"], "the plan identifies fields that must stay out of common submission facts");
+  const multiSkuResult = await multiSkuController.confirm(multiSkuCurrentFields);
+  assert.equal(multiSkuResult.productFacts.packageText, undefined, "confirmed common facts do not reintroduce series packaging for differing SKUs");
+  assert.deepEqual(multiSkuResult.fieldValues.packageText, [], "confirming grouped SKU packaging clears a stale ambiguous common field");
+  assert.deepEqual(multiSkuResult.fieldValues.claims, [], "confirming grouped SKU claims clears a stale ambiguous common field");
+  assert.deepEqual(multiSkuResult.skuFacts, twoSkuResolved(["sku_03", "sku_04"]).skuFacts, "confirmed output carries the reviewed SKU groups");
+  assert.deepEqual(multiSkuResult.differingFields, ["packageText", "claims"], "confirmed output carries the reviewed difference boundary");
+
+  console.log(JSON.stringify({ ok: true }, null, 2));
 }
 
 main().catch((error) => {

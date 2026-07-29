@@ -89,7 +89,8 @@ const productLibraryState = {
   cards: [],
   nextCursor: null,
   detail: null,
-  saving: false
+  saving: false,
+  refreshRetry: null
 };
 productLibraryState.unsavedDraft = null;
 productLibraryState.openToken = 0;
@@ -589,6 +590,40 @@ function productLibraryValues(form) {
   return values;
 }
 
+const productSkuFactLabels = {
+  dimensions: "尺寸 / 规格",
+  packageText: "包装与标签原文",
+  claims: "已确认卖点",
+  ingredients: "成分 / 材质",
+  accessories: "包装内物品 / 配件",
+  craft: "工艺事实",
+  usageAdvice: "使用方法与注意事项",
+  afterSales: "售后政策"
+};
+
+function skuOverrideValue(sku, field) {
+  const value = sku[field];
+  return FrameProductCardUiAdapters.ARRAY_FACT_FIELDS.includes(field)
+    ? productLibraryLines(value)
+    : String(value || "");
+}
+
+function skuOverrideMarkup(sku, field) {
+  const draftMode = sku[`${field}__mode`];
+  const mode = draftMode || (Object.prototype.hasOwnProperty.call(sku, field) ? "override" : "inherit");
+  const control = FrameProductCardUiAdapters.ARRAY_FACT_FIELDS.includes(field)
+    ? `<textarea name="${field}" rows="2">${escapeHtml(skuOverrideValue(sku, field))}</textarea>`
+    : `<input name="${field}" value="${escapeHtml(skuOverrideValue(sku, field))}">`;
+  return `<fieldset class="product-sku-override" data-sku-override="${field}">
+    <legend>${escapeHtml(productSkuFactLabels[field] || field)}</legend>
+    <label><span>取值方式</span><select name="${field}__mode" data-sku-override-mode>
+      <option value="inherit"${mode === "inherit" ? " selected" : ""}>继承系列值</option>
+      <option value="override"${mode === "override" ? " selected" : ""}>使用 SKU 覆盖（留空表示显式清空）</option>
+    </select></label>
+    <label><span>SKU 覆盖值</span>${control}</label>
+  </fieldset>`;
+}
+
 function setProductLibraryStatus(message, tone = "") {
   const status = document.querySelector("#productLibraryStatus");
   status.textContent = message;
@@ -599,6 +634,18 @@ function setProductCardFeedback(message, tone = "") {
   const feedback = document.querySelector("#productCardFeedback");
   feedback.textContent = message;
   feedback.dataset.tone = tone;
+}
+
+function clearProductCardRefreshRetry() {
+  productLibraryState.refreshRetry = null;
+  document.querySelector("#reloadProductCardAfterRefreshFailure").hidden = true;
+}
+
+function reportCommittedRefreshFailure(label, outcome, mutationContext) {
+  if (!productMutationContextIsCurrent(mutationContext)) return;
+  productLibraryState.refreshRetry = outcome.reload;
+  document.querySelector("#reloadProductCardAfterRefreshFailure").hidden = false;
+  setProductCardFeedback(`${label}已保存；详情刷新失败：${outcome.refreshError.message}。可只重新加载详情，不会再次提交保存。`, "warning");
 }
 
 function renderProductCardList() {
@@ -665,6 +712,10 @@ function skuFormMarkup(sku = {}) {
       <label><span>颜色</span><input name="color" value="${escapeHtml(sku.color || "")}"></label>
       <label><span>规格</span><input name="specification" value="${escapeHtml(sku.specification || "")}"></label>
     </div>
+    <div class="product-sku-overrides">
+      ${[...FrameProductCardUiAdapters.TEXT_FACT_FIELDS, ...FrameProductCardUiAdapters.ARRAY_FACT_FIELDS]
+        .map((field) => skuOverrideMarkup(sku, field)).join("")}
+    </div>
     <div class="product-sku-actions">
       <span id="productSkuStatus-${escapeHtml(formId)}" aria-live="polite"></span>
       ${sku.id ? '<button type="button" class="danger-button" data-archive-sku>归档</button>' : '<button type="button" class="secondary-button" data-cancel-sku>取消</button>'}
@@ -691,10 +742,7 @@ function renderProductSkus(detail, draft) {
       list.insertAdjacentHTML("beforeend", skuFormMarkup({
         id: skuDraft.id,
         updatedAt: skuDraft.updatedAt,
-        skuCode: values.skuCode,
-        label: values.label,
-        color: values.color,
-        specification: values.specification
+        ...values
       }));
       form = [...list.querySelectorAll(".product-sku-card")]
         .find((item) => item.dataset.skuId === skuDraft.id);
@@ -890,16 +938,39 @@ async function saveProductCard() {
   const button = document.querySelector("#saveProductCardButton");
   productLibraryState.saving = true;
   button.disabled = true;
+  clearProductCardRefreshRetry();
   setProductCardFeedback("正在保存商品…");
   try {
     if (current.id) body.expectedUpdatedAt = current.updatedAt;
-    const result = await apiRequest(current.id ? `/api/product-cards/${encodeURIComponent(current.id)}` : "/api/product-cards", {
-      method: current.id ? "PATCH" : "POST",
-      body
+    let refreshContext = mutationContext;
+    const outcome = await FrameProductCardUiAdapters.runCommittedMutation({
+      mutate: () => apiRequest(current.id ? `/api/product-cards/${encodeURIComponent(current.id)}` : "/api/product-cards", {
+        method: current.id ? "PATCH" : "POST",
+        body
+      }),
+      onCommitted: (result) => {
+        if (!productMutationContextIsCurrent(mutationContext)) return;
+        productLibraryState.detail = result.productCard;
+        productLibraryState.unsavedDraft = draft;
+        refreshContext = {
+          ...mutationContext,
+          originatingCardId: result.productCard.id
+        };
+        renderProductCardDetail(result.productCard, draft);
+      },
+      refresh: async (result) => {
+        if (!productMutationContextIsCurrent(refreshContext)) return false;
+        await loadProductCards();
+        return refreshProductCardForMutation(refreshContext, draft, result.productCard.id);
+      }
     });
-    await loadProductCards();
-    const refreshed = await refreshProductCardForMutation(mutationContext, draft, result.productCard.id);
-    if (refreshed) setProductCardFeedback("商品已保存。");
+    if (!productMutationContextIsCurrent(refreshContext)) return;
+    if (outcome.refreshed) {
+      clearProductCardRefreshRetry();
+      setProductCardFeedback("商品已保存。");
+    } else if (outcome.refreshError) {
+      reportCommittedRefreshFailure("商品", outcome, refreshContext);
+    }
   } catch (error) {
     if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
     else if (productMutationContextIsCurrent(mutationContext)) {
@@ -941,19 +1012,46 @@ async function saveProductSku(form) {
   const id = form.dataset.skuId;
   const mutationContext = captureProductMutationContext();
   const draft = captureProductLibraryDraft();
-  const body = Object.fromEntries(new FormData(form).entries());
+  const body = FrameProductCardUiAdapters.serializeSkuFormEntries(Object.fromEntries(new FormData(form).entries()));
   const submit = form.querySelector('[type="submit"]');
   submit.disabled = true;
+  clearProductCardRefreshRetry();
   try {
     if (id) body.expectedUpdatedAt = form.dataset.skuUpdatedAt;
-    await apiRequest(id ? `/api/product-skus/${encodeURIComponent(id)}` : `/api/product-cards/${encodeURIComponent(mutationContext.originatingCardId)}/skus`, {
-      method: id ? "PATCH" : "POST",
-      body
+    let committedDraft = draft;
+    const outcome = await FrameProductCardUiAdapters.runCommittedMutation({
+      mutate: () => apiRequest(id ? `/api/product-skus/${encodeURIComponent(id)}` : `/api/product-cards/${encodeURIComponent(mutationContext.originatingCardId)}/skus`, {
+        method: id ? "PATCH" : "POST",
+        body
+      }),
+      onCommitted: (result) => {
+        if (!productMutationContextIsCurrent(mutationContext)) return;
+        const savedSku = result.productSku;
+        const existingSkus = productLibraryState.detail?.skus || [];
+        const skus = existingSkus.some((sku) => sku.id === savedSku.id)
+          ? existingSkus.map((sku) => sku.id === savedSku.id ? savedSku : sku)
+          : [savedSku, ...existingSkus];
+        committedDraft = {
+          ...draft,
+          skus: draft.skus.filter((skuDraft) => skuDraft.id && skuDraft.id !== savedSku.id)
+        };
+        productLibraryState.detail = { ...productLibraryState.detail, skus };
+        productLibraryState.unsavedDraft = committedDraft;
+        renderProductCardDetail(productLibraryState.detail, committedDraft);
+      },
+      refresh: async () => {
+        if (!productMutationContextIsCurrent(mutationContext)) return false;
+        await loadProductCards();
+        return refreshProductCardForMutation(mutationContext, committedDraft);
+      }
     });
-    if (!id) draft.skus = draft.skus.filter((sku) => sku.id);
-    await loadProductCards();
-    const refreshed = await refreshProductCardForMutation(mutationContext, draft);
-    if (refreshed) setProductCardFeedback("SKU 已保存。");
+    if (!productMutationContextIsCurrent(mutationContext)) return;
+    if (outcome.refreshed) {
+      clearProductCardRefreshRetry();
+      setProductCardFeedback("SKU 已保存。");
+    } else if (outcome.refreshError) {
+      reportCommittedRefreshFailure("SKU", outcome, mutationContext);
+    }
   } catch (error) {
     if (error.code === "PRODUCT_CARD_STALE") await handleProductLibraryStale(mutationContext, draft);
     else if (productMutationContextIsCurrent(mutationContext)) {
@@ -1019,30 +1117,52 @@ async function uploadProductImages() {
     productSkuId: item.owner === "card" ? null : item.owner
   }))));
   const button = document.querySelector("#uploadProductImagesButton");
-  button.disabled = true;
-  try {
-    const result = await apiRequest(`/api/product-cards/${encodeURIComponent(mutationContext.originatingCardId)}/images`, {
-      method: "POST",
-      body: formData
-    });
-    const refreshed = await refreshProductCardForMutation(mutationContext, draft);
-    if (!refreshed) return;
-    const failuresByName = new Map(result.failures.map((failure) => [failure.fileName, failure]));
-    const resultRows = [...document.querySelectorAll(".product-image-upload-draft")];
-    resultRows.forEach((row, index) => {
-      const failure = failuresByName.get(files[index].name);
-      row.querySelector("[data-upload-role]").value = metadata[index].role;
-      row.querySelector("[data-upload-owner]").value = metadata[index].owner;
-      row.classList.add(failure ? "failed" : "succeeded");
-      row.querySelector("[data-upload-result]").textContent = failure ? `上传失败：${failure.message}` : "上传成功，已加入图片库。";
-    });
-    if (result.failures.length) {
-      document.querySelector("#productImageUploadStatus").textContent = `${result.images.length} 个成功，${result.failures.length} 个失败；成功图片已保留。`;
-      button.disabled = true;
-    } else {
+  const renderCommittedUploadFeedback = (result) => {
+    const feedback = FrameProductCardUiAdapters.buildUploadFeedback(result, files.map((file) => file.name));
+    if (feedback.clearInput) {
       input.value = "";
       renderProductImageUploadDrafts();
-      document.querySelector("#productImageUploadStatus").textContent = `已上传 ${result.images.length} 个图片。`;
+    }
+    const resultRows = [...document.querySelectorAll(".product-image-upload-draft")];
+    feedback.rows.forEach((rowResult, index) => {
+      const row = resultRows[index];
+      if (!row) return;
+      row.querySelector("[data-upload-role]").value = metadata[index].role;
+      row.querySelector("[data-upload-owner]").value = metadata[index].owner;
+      row.classList.add(rowResult.status);
+      row.querySelector("[data-upload-result]").textContent = rowResult.message;
+    });
+    document.querySelector("#productImageUploadStatus").textContent = feedback.summary;
+    button.disabled = feedback.disableSubmit;
+  };
+  button.disabled = true;
+  clearProductCardRefreshRetry();
+  try {
+    const outcome = await FrameProductCardUiAdapters.runCommittedMutation({
+      mutate: () => apiRequest(`/api/product-cards/${encodeURIComponent(mutationContext.originatingCardId)}/images`, {
+        method: "POST",
+        body: formData
+      }),
+      onCommitted: (result) => {
+        if (!productMutationContextIsCurrent(mutationContext)) return;
+        productLibraryState.detail = {
+          ...productLibraryState.detail,
+          images: [...(result.images || []), ...(productLibraryState.detail?.images || [])]
+        };
+        renderProductImages(productLibraryState.detail);
+        renderCommittedUploadFeedback(result);
+      },
+      refresh: async () => {
+        if (!productMutationContextIsCurrent(mutationContext)) return false;
+        await loadProductCards();
+        return refreshProductCardForMutation(mutationContext, draft);
+      }
+    });
+    if (!productMutationContextIsCurrent(mutationContext)) return;
+    if (outcome.refreshed) {
+      renderCommittedUploadFeedback(outcome.value);
+    } else if (outcome.refreshError) {
+      reportCommittedRefreshFailure("图片", outcome, mutationContext);
     }
   } catch (error) {
     if (productMutationContextIsCurrent(mutationContext)) {
@@ -1114,6 +1234,22 @@ async function archiveProductImage(card) {
 
 function initProductLibrary() {
   let searchTimer = null;
+  document.querySelector("#reloadProductCardAfterRefreshFailure").addEventListener("click", async (event) => {
+    const retry = productLibraryState.refreshRetry;
+    if (!retry) return;
+    event.currentTarget.disabled = true;
+    try {
+      const refreshed = await retry();
+      if (refreshed !== false) {
+        clearProductCardRefreshRetry();
+        setProductCardFeedback("已重新加载服务器中的已保存详情。");
+      }
+    } catch (error) {
+      setProductCardFeedback(`详情重新加载失败：${error.message}。保存操作不会重复提交。`, "warning");
+    } finally {
+      event.currentTarget.disabled = false;
+    }
+  });
   document.querySelector("#productCardSearch").addEventListener("input", (event) => {
     productLibraryState.query = event.target.value.trim();
     window.clearTimeout(searchTimer);
@@ -1261,7 +1397,7 @@ function renderProductCardChooserSkus() {
       <input type="checkbox" data-product-card-chooser-sku="${escapeHtml(sku.id)}"${state.selectedSkuIds.includes(sku.id) ? " checked" : ""}>
       <span><strong>${escapeHtml(sku.skuCode)}</strong><br><small>${escapeHtml(sku.label || "未填写标签")}</small></span>
     </label>
-  `).join("") : '<div class="product-library-empty compact">此商品卡没有可用 SKU；仍可使用通用商品事实和图片。</div>';
+  `).join("") : '<div class="product-library-empty compact">此商品卡没有可用 SKU；请先在商品库添加至少一个可用 SKU。</div>';
 }
 
 function renderProductCardChooserImages() {
@@ -1314,7 +1450,21 @@ function renderProductCardConflictReview() {
         <label><input type="radio" name="product-card-conflict-${escapeHtml(field)}" value="incoming" data-product-card-conflict-field="${escapeHtml(field)}"><span><small>使用商品卡值</small><br><code>${escapeHtml(productCardValueText(values.incoming))}</code></span></label>
       </div>
     </article>`).join("");
-  target.innerHTML = directMarkup + conflictMarkup
+  const skuReviewRows = FrameProductCardUiAdapters.buildSkuReviewRows(plan.skuGroups);
+  const skuGroupMarkup = skuReviewRows.length ? `<section class="product-card-sku-review-groups">
+    <h4>SKU 差异事实（不会合并到公共字段）</h4>
+    ${skuReviewRows.map((group) => `<article class="product-card-sku-review-group">
+      <strong>${escapeHtml(group.identity)}</strong>
+      ${group.fields.map((entry) => `<div><small>${escapeHtml(labels[entry.field] || entry.field)}</small><code>${escapeHtml(entry.displayValue)}</code></div>`).join("")}
+    </article>`).join("")}
+  </section>` : "";
+  const selectedImageIds = new Set(state?.selectedImageIds || []);
+  const imageReviewMarkup = `<section class="product-card-image-review">
+    <h4>本次复制的商品图片</h4>
+    ${(state?.card?.images || []).filter((image) => selectedImageIds.has(image.id)).map((image) => `
+      <article><img src="${escapeHtml(image.thumbnailUrl || image.url)}" alt="${escapeHtml(image.fileName || image.role)}"><span>${escapeHtml(image.role)} · ${escapeHtml(image.fileName || image.id)}</span></article>`).join("") || "<p>未选择图片</p>"}
+  </section>`;
+  target.innerHTML = directMarkup + conflictMarkup + skuGroupMarkup + imageReviewMarkup
     || '<div class="product-library-empty compact">当前字段已经与商品卡一致；可以直接确认图片与来源快照。</div>';
 }
 
@@ -1363,18 +1513,22 @@ function productCardAssetsForWorkflow(workflow) {
   }));
 }
 
-function showProductCardReview(workflow, message) {
+function showProductCardReview(workflow, message, requestedStep = null) {
   const selection = productCardWorkflowState[workflow];
   productCardChooserWorkflow = workflow;
   productCardChooserController = selection.controller;
   productCardChooserTrigger = document.querySelector(`[data-product-card-workflow="${workflow}"]`);
   productCardChooserOpenToken += 1;
   document.querySelector("#productCardChooserModal").hidden = false;
-  renderProductCardConflictReview();
-  const step = selection.controller?.getState().fillPlan ? "review" : "search";
+  const step = requestedStep || (selection.controller?.getState().fillPlan ? "review" : "search");
+  if (step === "review") renderProductCardConflictReview();
+  if (step === "skus") renderProductCardChooserSkus();
+  if (step === "images") renderProductCardChooserImages();
   setProductCardChooserStep(step);
   productCardChooserStatus(message, "error");
   if (step === "review") document.querySelector("#productCardChooserConfirm")?.focus();
+  else if (step === "skus") document.querySelector("#productCardChooserSkus input")?.focus();
+  else if (step === "images") document.querySelector("#productCardChooserImages input")?.focus();
   else {
     document.querySelector("#productCardChooserSearch").value = "";
     searchProductCardChooser();
@@ -1406,14 +1560,31 @@ async function prepareProductCardSubmission(workflow, currentProductFacts) {
     showProductCardReview(workflow, "商品卡内容已变化，请重新审核后再创建任务。");
     throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
   }
-  const refreshed = await selection.controller.refresh();
-  if (refreshed.message || !refreshed.fillPlan) {
+  const beforeRefresh = selection.controller.getState();
+  let refreshed;
+  try {
+    refreshed = await selection.controller.refresh();
+  } catch (error) {
+    if (!["NOT_FOUND", "PRODUCT_CARD_ARCHIVED"].includes(error?.code)) throw error;
     selection.needsReview = true;
-    showProductCardReview(workflow, refreshed.message || "商品卡选择已失效，请重新选择。");
+    showProductCardReview(workflow, error.message || "商品卡选择已失效，请重新选择。", "search");
+    throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
+  }
+  const transition = FrameProductCardUiAdapters.reviewStepAfterRefresh(beforeRefresh, refreshed);
+  if (refreshed.message || !refreshed.fillPlan || transition.step !== "review") {
+    selection.needsReview = true;
+    showProductCardReview(
+      workflow,
+      transition.message || refreshed.message || "商品卡选择已失效，请重新选择。",
+      transition.step
+    );
     throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
   }
   return freezeProductCardSubmission({
-    productFacts: { ...collectCurrentFacts(), skuFacts: selection.result.skuFacts },
+    productFacts: FrameProductCardUiAdapters.buildReviewedSubmissionFacts(
+      collectCurrentFacts(),
+      selection.result
+    ),
     productCardSource: selection.result.productCardSource,
     expectedSelection: {
       card: refreshed.resolved.card,
@@ -1426,6 +1597,8 @@ async function prepareProductCardSubmission(workflow, currentProductFacts) {
 function closeProductCardChooser() {
   const modal = document.querySelector("#productCardChooserModal");
   modal.hidden = true;
+  document.querySelector("#productCardChooserToReview").disabled = false;
+  document.querySelector("#productCardChooserConfirm").disabled = false;
   productCardChooserOpenToken += 1;
   productCardChooserController = null;
   productCardChooserWorkflow = null;
@@ -1443,6 +1616,8 @@ async function openProductCardChooser(workflow, trigger) {
   document.querySelector("#productCardChooserModal").hidden = false;
   document.querySelector("#productCardChooserSearch").value = "";
   document.querySelector("#productCardChooserCards").innerHTML = "";
+  document.querySelector("#productCardChooserToReview").disabled = false;
+  document.querySelector("#productCardChooserConfirm").disabled = false;
   setProductCardChooserStep("search");
   await searchProductCardChooser();
   if (token !== productCardChooserOpenToken || document.querySelector("#productCardChooserModal").hidden) return;
@@ -1451,10 +1626,37 @@ async function openProductCardChooser(workflow, trigger) {
 
 function productCardChooserRequestIsCurrent(token, workflow, controller) {
   const modal = document.querySelector("#productCardChooserModal");
-  return token === productCardChooserOpenToken
-    && !modal.hidden
-    && workflow === productCardChooserWorkflow
-    && controller === productCardChooserController;
+  return FrameProductCardUiAdapters.chooserOwnerIsCurrent(
+    { token, workflow, controller },
+    {
+      token: productCardChooserOpenToken,
+      workflow: productCardChooserWorkflow,
+      controller: productCardChooserController,
+      visible: !modal.hidden
+    }
+  );
+}
+
+function productCardChooserOwnerIsCurrent(owner) {
+  return productCardChooserRequestIsCurrent(owner.token, owner.workflow, owner.controller);
+}
+
+function showProductCardChooserRefreshFallback(outcome) {
+  if (outcome.step === "search") {
+    productCardChooserController = null;
+    setProductCardChooserStep("search");
+    searchProductCardChooser();
+    document.querySelector("#productCardChooserSearch").focus();
+  } else if (outcome.step === "skus") {
+    renderProductCardChooserSkus();
+    setProductCardChooserStep("skus");
+    document.querySelector("#productCardChooserSkus input")?.focus();
+  } else {
+    renderProductCardChooserImages();
+    setProductCardChooserStep("images");
+    document.querySelector("#productCardChooserImages input")?.focus();
+  }
+  productCardChooserStatus(outcome.message, "error");
 }
 
 async function openProductCardChooserCard(productCardId) {
@@ -1512,18 +1714,32 @@ function initProductCardChooser() {
   document.querySelector("#productCardChooserToReview").addEventListener("click", async () => {
     if (!productCardChooserController) return;
     const button = document.querySelector("#productCardChooserToReview");
+    const owner = {
+      token: productCardChooserOpenToken,
+      workflow: productCardChooserWorkflow,
+      controller: productCardChooserController
+    };
     button.disabled = true;
     try {
-      await productCardChooserController.refresh();
-      productCardChooserController.buildFillPlan(collectProductCardFieldValues(productCardChooserWorkflow));
-      renderProductCardConflictReview();
-      setProductCardChooserStep("review");
-      productCardChooserStatus("请审核所有冲突后确认填充。");
-      document.querySelector("#productCardChooserConfirm").focus();
+      await FrameProductCardUiAdapters.runOwnedChooserReview({
+        owner,
+        isCurrent: productCardChooserOwnerIsCurrent,
+        controller: owner.controller,
+        currentFields: collectProductCardFieldValues(owner.workflow),
+        onFallback: showProductCardChooserRefreshFallback,
+        onReview: (outcome) => {
+          renderProductCardConflictReview();
+          setProductCardChooserStep("review");
+          productCardChooserStatus(outcome.message || "请审核所有冲突后确认填充。", outcome.message ? "error" : "");
+          document.querySelector("#productCardChooserConfirm").focus();
+        }
+      });
     } catch (error) {
-      productCardChooserStatus(`选择解析失败：${error.message}`, "error");
+      if (productCardChooserOwnerIsCurrent(owner)) {
+        productCardChooserStatus(`选择解析失败：${error.message}`, "error");
+      }
     } finally {
-      button.disabled = false;
+      if (productCardChooserOwnerIsCurrent(owner)) button.disabled = false;
     }
   });
   document.querySelector("#productCardConflictList").addEventListener("change", (event) => {
@@ -1534,25 +1750,38 @@ function initProductCardChooser() {
   document.querySelector("#productCardChooserConfirm").addEventListener("click", async () => {
     if (!productCardChooserController || !productCardChooserWorkflow) return;
     const button = document.querySelector("#productCardChooserConfirm");
+    const owner = {
+      token: productCardChooserOpenToken,
+      workflow: productCardChooserWorkflow,
+      controller: productCardChooserController
+    };
     button.disabled = true;
     try {
-      const result = await productCardChooserController.confirm(collectProductCardFieldValues(productCardChooserWorkflow));
-      if (!result) {
-        renderProductCardConflictReview();
-        productCardChooserStatus(productCardChooserController.getState().message || "内容已变化，请重新审核。", "error");
-        return;
-      }
-      productCardWorkflowState[productCardChooserWorkflow] = {
-        controller: productCardChooserController,
-        result,
-        needsReview: false
-      };
-      applyProductCardFill(productCardChooserWorkflow, result);
-      closeProductCardChooser();
+      await FrameProductCardUiAdapters.runOwnedChooserConfirm({
+        owner,
+        isCurrent: productCardChooserOwnerIsCurrent,
+        controller: owner.controller,
+        currentFields: collectProductCardFieldValues(owner.workflow),
+        onFallback: showProductCardChooserRefreshFallback,
+        onReview: (outcome) => {
+          renderProductCardConflictReview();
+          setProductCardChooserStep("review");
+          productCardChooserStatus(outcome.message, "error");
+        },
+        onConfirmed: (result) => {
+          productCardWorkflowState[owner.workflow] = {
+            controller: owner.controller,
+            result,
+            needsReview: false
+          };
+          applyProductCardFill(owner.workflow, result);
+          closeProductCardChooser();
+        }
+      });
     } catch (error) {
-      productCardChooserStatus(error.message, "error");
+      if (productCardChooserOwnerIsCurrent(owner)) productCardChooserStatus(error.message, "error");
     } finally {
-      button.disabled = false;
+      if (productCardChooserOwnerIsCurrent(owner)) button.disabled = false;
     }
   });
   document.querySelectorAll("[data-product-card-back]").forEach((button) => {
@@ -3593,7 +3822,10 @@ function resetSinglePromptReview() {
 
 document.querySelector("#generateSinglePromptDraft").addEventListener("click", async () => {
   const button = document.querySelector("#generateSinglePromptDraft");
-  const productFacts = collectSingleProductFacts();
+  const productFacts = FrameProductCardUiAdapters.withReviewedSkuFacts(
+    collectSingleProductFacts(),
+    productCardWorkflowState.single.result
+  );
   if (!productFacts.productName) {
     setSingleFeedback("请先填写产品名并上传标准产品图。");
     document.querySelector("#singleProduct").focus();
@@ -3707,16 +3939,17 @@ async function generateSingle() {
   try {
     const productCardSubmission = await prepareProductCardSubmission("single", collectSingleProductFacts);
     const finalProductFacts = productCardSubmission.productFacts;
+    const generationPrompt = FrameProductCardUiAdapters.appendSkuFactsToPrompt(prompt, finalProductFacts.skuFacts);
     const productName = finalProductFacts.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
     const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
     const taskInput = {
       title: `${productName} \u00b7 ${imageType}`,
       productName,
       platform: "TEMU",
-      prompt,
+      prompt: generationPrompt,
       promptSource: selectedSinglePromptSource(),
       promptReviewed: true,
-      sellingPoints: finalProductFacts.claims.join("\n"),
+      sellingPoints: (finalProductFacts.claims || []).join("\n"),
       targetAudience: finalProductFacts.modelProfile,
       imageTypes: [imageType],
       layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
@@ -3739,7 +3972,7 @@ async function generateSingle() {
       workflowAssets("single", { includeProductCard: false })
     ));
     const generation = await createBackendGeneration(task, assets, {
-      prompt,
+      prompt: generationPrompt,
       requestedCount: 1,
       imageType,
       size: "1:1"

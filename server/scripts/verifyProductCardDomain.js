@@ -28,11 +28,14 @@ const clear = normalizeProductSku({
   productCardId: "card_1",
   skuCode: "00",
   label: "Clear Wave",
+  packageText: [],
   status: "active"
 });
 
 assert.deepEqual(effectiveSkuFacts(card, coral).claims, ["Coral tint"]);
 assert.deepEqual(effectiveSkuFacts(card, clear).claims, ["Glass-like shine"]);
+assert.deepEqual(effectiveSkuFacts(card, clear).packageText, [], "an explicit empty SKU array overrides the card instead of inheriting it");
+assert.equal(Object.prototype.hasOwnProperty.call(coral, "packageText"), false, "an omitted SKU field remains absent for inheritance");
 assert.throws(() => normalizeProductImage({ role: "detail", isDefault: true }), /default/i);
 assert.ok(["productCards", "productSkus", "productImages"].every((key) => Array.isArray(emptyDatabase[key])));
 
@@ -49,6 +52,8 @@ const selection = resolveProductSelection(
 assert.equal(selection.productFacts.productName, "RippleGlow Glass Lip Oil");
 assert.deepEqual(selection.productFacts.skus.map((sku) => sku.id), ["03", "00"]);
 assert.equal(selection.skuFacts.length, 2);
+assert.deepEqual(selection.skuFacts[1].facts.packageText, [], "resolved SKU facts preserve an explicit empty override");
+assert.deepEqual(selection.skuFacts[1].overrideFields, ["packageText"], "resolved SKU facts retain which fields were explicitly overridden");
 assert.deepEqual(selection.productImageIds, ["img_03", "img_detail"]);
 assert.throws(() => resolveProductSelection(
   { id: "card_1", ...card },
@@ -57,6 +62,13 @@ assert.throws(() => resolveProductSelection(
   ["sku_03", "sku_03"],
   []
 ), /duplicate/i);
+assert.throws(() => resolveProductSelection(
+  { id: "card_1", ...card },
+  [{ id: "sku_03", ...coral }],
+  [],
+  [],
+  []
+), /at least one/i, "production selection requires at least one active SKU");
 
 const snapshot = normalizeProductFacts({
   ...selection.productFacts,
@@ -64,4 +76,4 @@ const snapshot = normalizeProductFacts({
   skuFacts: selection.skuFacts
 });
 assert.equal(snapshot.skuFacts[0].facts.claims[0], "Coral tint");
-console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+console.log(JSON.stringify({ ok: true }, null, 2));

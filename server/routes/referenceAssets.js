@@ -1,14 +1,14 @@
 const express = require("express");
 const path = require("path");
 const referenceAssetService = require("../services/referenceAssetService");
-const { requireRole } = require("../middleware/auth");
+const { requireAuth, requireRole } = require("../middleware/auth");
 const { uploadImages } = require("../middleware/upload");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 const writeRoles = ["admin", "operator", "designer"];
 
-router.get("/", async (req, res, next) => {
+router.get("/", requireAuth, async (req, res, next) => {
   try {
     const assets = await referenceAssetService.listReferenceAssets({ limit: req.query.limit });
     sendSuccess(res, { assets });

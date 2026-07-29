@@ -464,21 +464,11 @@
         method: "POST",
         body: {
           taskId: state.task.id,
-          productFacts: {
-            productName: input.productName,
-            brand: input.brand,
-            packageText: input.packageText,
-            skus: input.skus,
-            dimensions: input.dimensions,
-            claims: input.claims,
-            ingredients: input.ingredients,
-            accessories: input.accessories,
-            craft: input.craft,
-            usageAdvice: input.usageAdvice,
-            afterSales: input.afterSales,
-            modelProfile: input.modelProfile,
-            sourceAssetIds: state.standardAssets.map((asset) => asset.id)
-          },
+          productFacts: window.FrameProductCardUiAdapters.buildPromptOptimizationFacts(
+            input,
+            productCardSubmission,
+            state.standardAssets.map((asset) => asset.id)
+          ),
           suiteSlots: input.suiteSlots,
           styleReferenceAssetIds: state.styleAssets.map((asset) => asset.id),
           visualStyle: input.visualStyle

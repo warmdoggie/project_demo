@@ -1,9 +1,12 @@
+const fs = require("fs/promises");
+const path = require("path");
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { normalizeAssetInput } = require("./assetService");
 const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
+const { uploadsDir } = require("../config/storagePaths");
 
 const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
 const PRODUCT_IMAGE_ASSET_TYPES = {
@@ -24,6 +27,43 @@ function normalizeStringArray(value) {
 
 function productCardSelectionStale() {
   return createHttpError(409, "PRODUCT_CARD_SELECTION_STALE", "Reviewed product card selection has changed");
+}
+
+function productImageUnavailable(image) {
+  return createHttpError(409, "PRODUCT_IMAGE_UNAVAILABLE", "A selected product image file is unavailable", {
+    productImageId: image?.id || null
+  });
+}
+
+async function requireProductImageAvailable(image) {
+  if ((normalizeString(image?.storageType) || "local") !== "local") {
+    if (!/^https:\/\//i.test(normalizeString(image?.url))) throw productImageUnavailable(image);
+    return;
+  }
+  const url = normalizeString(image?.url);
+  if (!url.startsWith("/uploads/")) throw productImageUnavailable(image);
+  let fileName;
+  try {
+    fileName = decodeURIComponent(url.slice("/uploads/".length));
+  } catch {
+    throw productImageUnavailable(image);
+  }
+  if (!fileName || fileName !== path.basename(fileName) || /[\\/]/.test(fileName)) {
+    throw productImageUnavailable(image);
+  }
+  const candidate = path.resolve(uploadsDir, fileName);
+  if (path.dirname(candidate) !== path.resolve(uploadsDir)) throw productImageUnavailable(image);
+  let handle;
+  try {
+    handle = await fs.open(candidate, "r");
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw productImageUnavailable(image);
+  } catch (error) {
+    if (error.code === "PRODUCT_IMAGE_UNAVAILABLE") throw error;
+    throw productImageUnavailable(image);
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
 }
 
 function versionMap(items) {
@@ -96,6 +136,9 @@ function normalizeTaskInput(input) {
 
 async function createTask(input) {
   const normalizedInput = normalizeTaskInput(input);
+  if (normalizedInput.brief.productCardSource) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Use the atomic product-card task endpoint for sourced tasks");
+  }
   const now = new Date().toISOString();
   const task = {
     id: createId("task"),
@@ -132,10 +175,13 @@ async function createTaskFromProductCard(input, actorId) {
   if (!source?.productCardId) {
     throw createHttpError(400, "VALIDATION_ERROR", "task.brief.productCardSource is required");
   }
+  if (!source.productSkuIds.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", "task.brief.productCardSource requires at least one SKU");
+  }
 
   let createdTask;
   let createdAssets = [];
-  await updateDatabase((db) => {
+  await updateDatabase(async (db) => {
     const expectedCard = input?.expectedSelection?.card || {};
     const expectedSkusById = versionMap(input?.expectedSelection?.skus);
     const expectedImagesById = versionMap(input?.expectedSelection?.images);
@@ -166,6 +212,7 @@ async function createTaskFromProductCard(input, actorId) {
       }
       return image;
     });
+    await Promise.all(images.map(requireProductImageAvailable));
     const normalizedAssets = images.map((image, index) => normalizeAssetInput({
       type: PRODUCT_IMAGE_ASSET_TYPES[image.role],
       storageType: image.storageType || "local",

@@ -16,6 +16,18 @@ function stale() {
   return createHttpError(409, "PRODUCT_CARD_STALE", "Product card data has changed");
 }
 
+function archived() {
+  return createHttpError(409, "PRODUCT_CARD_ARCHIVED", "Product image is archived");
+}
+
+function assertPatchFields(input) {
+  const allowed = new Set(["role", "productSkuId", "expectedUpdatedAt"]);
+  const unsupported = Object.keys(input || {}).filter((field) => !allowed.has(field));
+  if (unsupported.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", `Unsupported PATCH fields: ${unsupported.join(", ")}`);
+  }
+}
+
 function requireExpectedUpdatedAt(target, input) {
   if (!text(input?.expectedUpdatedAt) || input.expectedUpdatedAt !== target.updatedAt) throw stale();
 }
@@ -76,6 +88,8 @@ async function updateProductImage(id, input, actorId) {
   await updateDatabase((db) => {
     const current = (db.productImages || []).find((image) => image.id === text(id));
     if (!current) throw notFound();
+    if (current.status !== "active") throw archived();
+    assertPatchFields(input);
     requireExpectedUpdatedAt(current, input);
     const normalized = normalizeProductImage({
       ...current,
