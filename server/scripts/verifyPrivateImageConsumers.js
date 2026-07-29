@@ -164,6 +164,10 @@ async function main() {
     }
   });
   assert.equal(
+    await fakeService.assetToDataUrl({ id: "legacy_ntfs", url: "/uploads/legacy.png", mimeType: "image/png" }),
+    "data:image/png;base64,bGVnYWN5"
+  );
+  assert.equal(
     await legacyFileService.assetToDataUrl({ id: "legacy", url: "/uploads/legacy.png", mimeType: "image/png" }),
     "data:image/png;base64,bGVnYWN5"
   );
@@ -233,9 +237,9 @@ async function main() {
     objectStorage: fakeObjectStorage,
     uploadsDir,
     fsOps: {
-      lstat: async () => injectedStats(0, 0),
+      lstat: async () => injectedStats(0n, 0n),
       open: async () => ({
-        stat: async () => injectedStats(0, 0),
+        stat: async () => injectedStats(0n, 0n),
         readFile: async () => { zeroIdentityReadCalls += 1; return Buffer.from("secret"); },
         close: async () => {}
       })
@@ -249,6 +253,46 @@ async function main() {
   assert.equal(zeroIdentityError.code, "IMAGE_STORAGE_UNAVAILABLE");
   assert.equal(zeroIdentityError.status, 503);
   assert.equal(zeroIdentityReadCalls, 0);
+
+  const largeIdentity = 9_007_199_254_740_993n;
+  const largeIdentityService = createImageContentService({
+    objectStorage: fakeObjectStorage,
+    uploadsDir,
+    fsOps: {
+      lstat: async () => injectedStats(largeIdentity, largeIdentity + 1n, 6n),
+      open: async () => ({
+        stat: async () => injectedStats(largeIdentity, largeIdentity + 1n, 6n),
+        readFile: async () => Buffer.from("legacy"),
+        close: async () => {}
+      })
+    }
+  });
+  assert.equal(
+    await largeIdentityService.assetToDataUrl({ id: "legacy_bigint", url: "/uploads/bigint.png", mimeType: "image/png" }),
+    "data:image/png;base64,bGVnYWN5"
+  );
+
+  let unsafeIdentityReadCalls = 0;
+  const unsafeIdentityService = createImageContentService({
+    objectStorage: fakeObjectStorage,
+    uploadsDir,
+    fsOps: {
+      lstat: async () => injectedStats(Number.MAX_SAFE_INTEGER + 1, 52),
+      open: async () => ({
+        stat: async () => injectedStats(Number.MAX_SAFE_INTEGER + 1, 52),
+        readFile: async () => { unsafeIdentityReadCalls += 1; return Buffer.from("secret"); },
+        close: async () => {}
+      })
+    }
+  });
+  const unsafeIdentityError = await captureError(() => unsafeIdentityService.readImageAsset({
+    id: "legacy_unsafe_identity",
+    url: "/uploads/unsafe.png",
+    mimeType: "image/png"
+  }));
+  assert.equal(unsafeIdentityError.code, "IMAGE_STORAGE_UNAVAILABLE");
+  assert.equal(unsafeIdentityError.status, 503);
+  assert.equal(unsafeIdentityReadCalls, 0);
 
   const closeFailureService = (mismatch = false) => createImageContentService({
     objectStorage: fakeObjectStorage,
@@ -419,7 +463,7 @@ async function main() {
   assert.deepEqual(generationRequest.image_urls, ["data:image/png;base64,cmVmZXJlbmNl"]);
 
   assert.equal(await assetToDataUrl(asset("reference", records[1][0])), "data:image/png;base64,cmVmZXJlbmNl");
-  console.log(JSON.stringify({ ok: true, cases: 35, storageDir }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 38, storageDir }, null, 2));
 }
 
 main().catch((error) => {

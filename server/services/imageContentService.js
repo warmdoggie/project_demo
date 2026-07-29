@@ -123,27 +123,38 @@ function createImageContentService(options = {}) {
     let result;
     let primaryError;
     try {
-      const before = await fsOps.lstat(filePath);
+      const before = await fsOps.lstat(filePath, { bigint: true });
       if (!before.isFile() || before.isSymbolicLink()) {
         throw validationError(asset, "Image asset path is not a regular file");
       }
       const noFollow = Number.isInteger(fsConstants.O_NOFOLLOW) ? fsConstants.O_NOFOLLOW : 0;
       handle = await fsOps.open(filePath, fsConstants.O_RDONLY | noFollow);
-      const handleStats = await handle.stat();
-      const after = await fsOps.lstat(filePath);
+      const handleStats = await handle.stat({ bigint: true });
+      const after = await fsOps.lstat(filePath, { bigint: true });
       if (![handleStats, after].every((stats) => stats.isFile() && !stats.isSymbolicLink())) {
         throw validationError(asset, "Image asset path is not a regular file");
       }
-      const hasSafeIdentity = (stats) => Number.isSafeInteger(stats.dev)
-        && stats.dev > 0
-        && Number.isSafeInteger(stats.ino)
-        && stats.ino > 0;
-      if (![before, handleStats, after].every(hasSafeIdentity)) throw storageUnavailableError(asset);
+      const normalizeIdentityValue = (value) => {
+        if (typeof value === "bigint") return value > 0n ? value : null;
+        if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return BigInt(value);
+        return null;
+      };
+      const identity = (stats) => {
+        const dev = normalizeIdentityValue(stats.dev);
+        const ino = normalizeIdentityValue(stats.ino);
+        return dev === null || ino === null ? null : { dev, ino };
+      };
+      const [beforeIdentity, handleIdentity, afterIdentity] = [before, handleStats, after].map(identity);
+      if (!beforeIdentity || !handleIdentity || !afterIdentity) throw storageUnavailableError(asset);
       const sameFile = (left, right) => left.dev === right.dev && left.ino === right.ino;
-      if (!sameFile(before, handleStats) || !sameFile(before, after)) {
+      if (!sameFile(beforeIdentity, handleIdentity) || !sameFile(beforeIdentity, afterIdentity)) {
         throw validationError(asset, "Image asset path changed while being opened");
       }
-      if (handleStats.size > maxBytesFor(readOptions)) throw tooLargeError(asset);
+      const normalizedSize = typeof handleStats.size === "bigint"
+        ? (handleStats.size >= 0n ? handleStats.size : null)
+        : (Number.isSafeInteger(handleStats.size) && handleStats.size >= 0 ? BigInt(handleStats.size) : null);
+      if (normalizedSize === null) throw storageUnavailableError(asset);
+      if (normalizedSize > BigInt(Math.floor(maxBytesFor(readOptions)))) throw tooLargeError(asset);
       const body = await handle.readFile();
       result = checkedImage(body, asset.mimeType, "", asset, readOptions);
     } catch (error) {
