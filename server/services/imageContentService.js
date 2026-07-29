@@ -1,4 +1,5 @@
 const fs = require("fs/promises");
+const { constants: fsConstants } = require("fs");
 const path = require("path");
 const { uploadsDir: defaultUploadsDir } = require("../config/storagePaths");
 const { createObjectStorage } = require("../storage/objectStorage");
@@ -6,9 +7,27 @@ const { createHttpError } = require("../utils/errors");
 
 const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
+const MAX_DATA_URL_PREFIX_LENGTH = 64;
 
 function normalizedMimeType(value) {
   return String(value || "").split(";")[0].trim().toLowerCase();
+}
+
+function hasDataScheme(value) {
+  return value.length >= 5
+    && (value.charCodeAt(0) | 32) === 100
+    && (value.charCodeAt(1) | 32) === 97
+    && (value.charCodeAt(2) | 32) === 116
+    && (value.charCodeAt(3) | 32) === 97
+    && value.charCodeAt(4) === 58;
+}
+
+function base64Value(character) {
+  const code = character.charCodeAt(0);
+  if (code >= 65 && code <= 90) return code - 65;
+  if (code >= 97 && code <= 122) return code - 71;
+  if (code >= 48 && code <= 57) return code + 4;
+  return character === "+" ? 62 : 63;
 }
 
 function safeDetails(asset) {
@@ -40,6 +59,8 @@ function tooLargeError(asset) {
 
 function createImageContentService(options = {}) {
   const objectStorage = options.objectStorage || createObjectStorage();
+  const fsOps = options.fsOps || fs;
+  const decodeBase64 = options.decodeBase64 || ((value) => Buffer.from(value, "base64"));
   const uploadsDir = path.resolve(options.uploadsDir || defaultUploadsDir);
   const configuredMaxBytes = Number(options.maxBytes ?? process.env.PRIVATE_IMAGE_MAX_BYTES);
   const defaultMaxBytes = Number.isFinite(configuredMaxBytes) && configuredMaxBytes > 0
@@ -91,23 +112,55 @@ function createImageContentService(options = {}) {
     if (path.dirname(filePath) !== uploadsDir) {
       throw validationError(asset, "Image asset URL is not supported");
     }
+    let handle;
     try {
-      const stats = await fs.lstat(filePath);
-      if (!stats.isFile() || stats.isSymbolicLink()) throw unavailableError(asset);
-      if (stats.size > maxBytesFor(readOptions)) throw tooLargeError(asset);
-      const body = await fs.readFile(filePath);
+      const before = await fsOps.lstat(filePath);
+      if (!before.isFile() || before.isSymbolicLink()) {
+        throw validationError(asset, "Image asset path is not a regular file");
+      }
+      const noFollow = Number.isInteger(fsConstants.O_NOFOLLOW) ? fsConstants.O_NOFOLLOW : 0;
+      handle = await fsOps.open(filePath, fsConstants.O_RDONLY | noFollow);
+      const handleStats = await handle.stat();
+      const after = await fsOps.lstat(filePath);
+      const sameFile = (left, right) => left.isFile()
+        && right.isFile()
+        && !left.isSymbolicLink()
+        && !right.isSymbolicLink()
+        && left.dev === right.dev
+        && left.ino === right.ino;
+      if (!sameFile(before, handleStats) || !sameFile(before, after)) {
+        throw validationError(asset, "Image asset path changed while being opened");
+      }
+      if (handleStats.size > maxBytesFor(readOptions)) throw tooLargeError(asset);
+      const body = await handle.readFile();
       return checkedImage(body, asset.mimeType, "", asset, readOptions);
     } catch (error) {
       if (["VALIDATION_ERROR", "IMAGE_ASSET_TOO_LARGE", "IMAGE_ASSET_UNAVAILABLE"].includes(error?.code)) throw error;
-      throw unavailableError(asset);
+      if (error?.code === "ENOENT") throw unavailableError(asset);
+      if (error?.code === "ELOOP") throw validationError(asset, "Image asset path is not a regular file");
+      throw storageUnavailableError(asset);
+    } finally {
+      await handle?.close?.().catch(() => undefined);
     }
   }
 
-  function readDataUrl(asset, readOptions) {
-    const url = String(asset?.url || "").trim();
-    const match = url.match(/^data:([^;,]+);base64,([a-z0-9+/=\s]+)$/i);
+  function readDataUrl(asset, url, readOptions) {
+    const maxBytes = maxBytesFor(readOptions);
+    const maxEncodedLength = 4 * Math.ceil(maxBytes / 3);
+    if (url.length > maxEncodedLength + MAX_DATA_URL_PREFIX_LENGTH) throw tooLargeError(asset);
+    const match = url.match(/^data:([^;,]+);base64,([a-z0-9+/]*={0,2})$/i);
     if (!match) throw validationError(asset, "Image asset data URL is not supported");
-    return checkedImage(Buffer.from(match[2].replace(/\s/g, ""), "base64"), asset.mimeType, match[1], asset, readOptions);
+    const encoded = match[2];
+    if (encoded.length > maxEncodedLength) throw tooLargeError(asset);
+    if (encoded.length % 4 !== 0) throw validationError(asset, "Image asset data URL is not supported");
+    const paddingLength = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+    if ((paddingLength === 2 && (base64Value(encoded.at(-3)) & 15) !== 0)
+      || (paddingLength === 1 && (base64Value(encoded.at(-2)) & 3) !== 0)) {
+      throw validationError(asset, "Image asset data URL is not supported");
+    }
+    const decodedLength = (encoded.length / 4) * 3 - paddingLength;
+    if (decodedLength > maxBytes) throw tooLargeError(asset);
+    return checkedImage(decodeBase64(encoded), asset.mimeType, match[1], asset, readOptions);
   }
 
   async function readExternalAsset(asset, readOptions) {
@@ -120,17 +173,23 @@ function createImageContentService(options = {}) {
         maxBytes: maxBytesFor(readOptions),
         prefix: "reference"
       });
-    } catch {
-      throw unavailableError(asset);
+    } catch (error) {
+      if (isMissingObjectError(error)) throw unavailableError(asset);
+      if (error?.code === "VALIDATION_ERROR") {
+        throw validationError(asset, "External image is not valid");
+      }
+      if (error?.code === "IMAGE_ASSET_TOO_LARGE") throw tooLargeError(asset);
+      throw storageUnavailableError(asset);
     }
     return checkedImage(downloaded?.body, asset.mimeType, downloaded?.mimeType, asset, readOptions);
   }
 
   async function readImageAsset(asset, readOptions = {}) {
     if (String(asset?.objectKey || "").trim()) return readObjectAsset(asset, readOptions);
-    const url = String(asset?.url || "").trim();
+    const rawUrl = String(asset?.url || "");
+    if (hasDataScheme(rawUrl)) return readDataUrl(asset, rawUrl, readOptions);
+    const url = rawUrl.trim();
     if (url.startsWith("/uploads/")) return readLegacyUpload(asset, readOptions);
-    if (/^data:/i.test(url)) return readDataUrl(asset, readOptions);
     if (/^https:\/\//i.test(url) && String(asset?.storageType || "").toLowerCase() === "external") {
       return readExternalAsset(asset, readOptions);
     }

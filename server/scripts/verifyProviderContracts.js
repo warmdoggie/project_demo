@@ -90,7 +90,7 @@ async function main() {
       lookup: publicLookup,
       fetchImpl: async () => { httpFetchCalls += 1; return imageDownloadResponse(); }
     }));
-    if (!httpError?.message.includes("HTTPS") || httpFetchCalls !== 0) {
+    if (!httpError?.message.includes("HTTPS") || httpError?.code !== "VALIDATION_ERROR" || httpFetchCalls !== 0) {
       ssrfFailures.push("HTTP download target was not rejected before fetch");
     }
 
@@ -99,7 +99,7 @@ async function main() {
       lookup: publicLookup,
       fetchImpl: async () => { metadataFetchCalls += 1; return imageDownloadResponse(); }
     }));
-    if (!metadataError?.message.includes("public") || metadataFetchCalls !== 0) {
+    if (!metadataError?.message.includes("public") || metadataError?.code !== "VALIDATION_ERROR" || metadataFetchCalls !== 0) {
       ssrfFailures.push("Alibaba metadata address was not rejected before fetch");
     }
 
@@ -247,6 +247,33 @@ async function main() {
       ssrfFailures.push("Redirect to a private hostname was not rejected before the private fetch");
     }
     expect(ssrfFailures.length === 0, ssrfFailures.join("; "));
+
+    const missingDownloadError = await captureError(downloadGeneratedImage("https://missing.example.test/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => ({ ok: false, status: 404, headers: { get: () => null } })
+    }));
+    expect(missingDownloadError?.statusCode === 404, "Downloader should classify an explicit upstream 404");
+    const invalidMimeError = await captureError(downloadGeneratedImage("https://mime.example.test/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "text/html" : null },
+        arrayBuffer: async () => Buffer.from("html")
+      })
+    }));
+    expect(invalidMimeError?.code === "VALIDATION_ERROR", "Downloader should classify unsupported image MIME as validation");
+    const oversizedDownloadError = await captureError(downloadGeneratedImage("https://large.example.test/result.png", {
+      lookup: publicLookup,
+      maxBytes: 4,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : name.toLowerCase() === "content-length" ? "5" : null },
+        arrayBuffer: async () => Buffer.from("large")
+      })
+    }));
+    expect(oversizedDownloadError?.code === "IMAGE_ASSET_TOO_LARGE", "Downloader should classify bounded image overflow");
 
     const outputLimitFailures = [];
     const fetchBeforeOutputLimit = global.fetch;
@@ -754,7 +781,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 67, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 70, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

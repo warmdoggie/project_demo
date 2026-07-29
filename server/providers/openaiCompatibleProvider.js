@@ -60,6 +60,13 @@ function providerError(message, details = {}) {
   return error;
 }
 
+function classifiedDownloadError(message, details = {}) {
+  const error = new Error(message);
+  if (details.code) error.code = details.code;
+  if (details.statusCode) error.statusCode = details.statusCode;
+  return error;
+}
+
 function configureProxy(proxyUrl) {
   const normalizedProxyUrl = String(proxyUrl || "").trim();
 
@@ -709,11 +716,13 @@ function imageOutputFromBase64(base64Image, index, prefix = "openai", mimeType =
 async function responseBodyWithinLimit(response, maxBytes) {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    throw new Error("generated image download exceeds the size limit");
+    throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
   }
   if (!response.body?.getReader) {
     const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length > maxBytes) throw new Error("generated image download exceeds the size limit");
+    if (buffer.length > maxBytes) {
+      throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
+    }
     return buffer;
   }
 
@@ -726,7 +735,7 @@ async function responseBodyWithinLimit(response, maxBytes) {
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel().catch(() => undefined);
-      throw new Error("generated image download exceeds the size limit");
+      throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
     }
     chunks.push(Buffer.from(value));
   }
@@ -759,10 +768,14 @@ async function validatePublicDownloadTarget(value, lookup = dns.lookup) {
   try {
     target = new URL(value);
   } catch {
-    throw new Error("generated image download URL is invalid");
+    throw classifiedDownloadError("generated image download URL is invalid", { code: "VALIDATION_ERROR" });
   }
-  if (target.protocol !== "https:") throw new Error("generated image download URL must use HTTPS");
-  if (target.username || target.password) throw new Error("generated image download URL must not contain credentials");
+  if (target.protocol !== "https:") {
+    throw classifiedDownloadError("generated image download URL must use HTTPS", { code: "VALIDATION_ERROR" });
+  }
+  if (target.username || target.password) {
+    throw classifiedDownloadError("generated image download URL must not contain credentials", { code: "VALIDATION_ERROR" });
+  }
 
   const hostname = target.hostname.replace(/^\[|\]$/g, "");
   const literalFamily = net.isIP(hostname);
@@ -774,7 +787,7 @@ async function validatePublicDownloadTarget(value, lookup = dns.lookup) {
     family: net.isIP(String(item?.address || ""))
   }));
   if (!addresses.length || addresses.some((item) => !isPublicAddress(item.address))) {
-    throw new Error("generated image download target must resolve only to public IP addresses");
+    throw classifiedDownloadError("generated image download target must resolve only to public IP addresses", { code: "VALIDATION_ERROR" });
   }
   return { target, hostname, addresses };
 }
@@ -874,11 +887,13 @@ async function downloadGeneratedImage(url, options = {}) {
     });
     response = fetched.response;
     dispatcher = fetched.dispatcher;
-    if (!response.ok) throw new Error(`failed to download generated image: ${response.status}`);
+    if (!response.ok) {
+      throw classifiedDownloadError(`failed to download generated image: ${response.status}`, { statusCode: response.status });
+    }
 
     const mimeType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     if (!new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]).has(mimeType)) {
-      throw new Error("generated image download returned an unsupported MIME type");
+      throw classifiedDownloadError("generated image download returned an unsupported MIME type", { code: "VALIDATION_ERROR" });
     }
     const body = await responseBodyWithinLimit(response, maxBytes);
     return {
