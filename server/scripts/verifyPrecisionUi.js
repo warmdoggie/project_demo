@@ -72,4 +72,19 @@ expect(workspace.includes("updateSourceDimensions(assets[0])"), "Library source 
 const openSection = workspace.slice(workspace.indexOf("async function open("), workspace.indexOf("function reset()"));
 expect(!openSection.includes("await ensureWorkspace()"), "Opening precision waits for a source before creating the workspace");
 
-console.log(JSON.stringify({ ok: true, cases: 35 }, null, 2));
+expect(
+  !html.includes("Prompt 使用中文，图片广告文案使用英文。包装、Logo、色号与标签文字进入不可改写的保真检查。"),
+  "TEMU workspace removes the redundant Prompt and fidelity explanation"
+);
+expect(
+  !html.includes("严格执行需求 · 指定素材替换 · 人工审美把关"),
+  "Precision workspace removes the redundant subtitle"
+);
+expect(
+  !html.includes('id="precisionItemStrip"') && !html.includes('id="precisionAddItem"'),
+  "Precision workspace removes the item strip and add-item capability"
+);
+expect(!styles.includes(".precision-item-strip"), "Deleted precision item strip leaves no dead CSS");
+expect(styles.includes(".precision-version-rail button"), "Precision version rail styling remains available");
+
+console.log(JSON.stringify({ ok: true, cases: 40 }, null, 2));

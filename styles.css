@@ -8300,13 +8300,7 @@ html[data-theme="day"] .user-card {
 .precision-more-assets[open] summary { margin-bottom:10px; }
 .precision-more-assets .mini-upload + .mini-upload { margin-top:8px; }
 .precision-workspace { grid-template-rows:auto auto minmax(390px,1fr) auto; min-height:690px; }
-.precision-item-strip { display:flex; gap:8px; padding:10px 14px 0; overflow-x:auto; }
-.precision-item-strip button,.precision-version-rail button { border:1px solid var(--line); border-radius:12px; background:rgba(255,255,255,.35); color:var(--ink); cursor:pointer; }
-.precision-item-strip button { align-items:center; display:grid; grid-template-columns:auto auto; gap:1px 9px; min-width:145px; padding:9px 12px; text-align:left; }
-.precision-item-strip button b { grid-row:1 / 3; color:var(--violet); font-size:16px; }
-.precision-item-strip button span { font-size:12px; font-weight:800; }
-.precision-item-strip button small { color:var(--muted); font-size:10px; }
-.precision-item-strip button.active { border-color:rgba(123,106,255,.45); background:rgba(123,106,255,.09); }
+.precision-version-rail button { border:1px solid var(--line); border-radius:12px; background:rgba(255,255,255,.35); color:var(--ink); cursor:pointer; }
 .precision-compare-stage { align-items:center; display:grid; flex:1; gap:10px; grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr); min-height:390px; padding:14px; }
 .precision-frame { aspect-ratio:1 / 1; border:1px solid var(--line); border-radius:18px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.25); overflow:hidden; position:relative; }
 .precision-frame.source-frame { background:linear-gradient(145deg,rgba(255,255,255,.6),rgba(230,235,247,.42)); }
