@@ -1,16 +1,38 @@
 const express = require("express");
-const historyService = require("../services/historyService");
+const defaultHistoryService = require("../services/historyService");
+const defaultHistoryDownloadService = require("../services/historyDownloadService");
+const { requireAuth } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 
-const router = express.Router();
+function createHistoryRouter(dependencies = {}) {
+  const historyService = dependencies.historyService || defaultHistoryService;
+  const historyDownloadService = dependencies.historyDownloadService || defaultHistoryDownloadService;
+  const router = express.Router();
 
-router.get("/", async (req, res, next) => {
-  try {
-    const items = await historyService.listHistory(req.query);
-    sendSuccess(res, { items });
-  } catch (error) {
-    next(error);
-  }
-});
+  router.get("/:versionId/download", requireAuth, async (req, res, next) => {
+    try {
+      const result = await historyDownloadService.getDownload(req.params.versionId);
+      res.status(200);
+      res.type(result.mimeType);
+      res.attachment(result.fileName);
+      res.send(result.bytes);
+    } catch (error) {
+      next(error);
+    }
+  });
 
+  router.get("/", async (req, res, next) => {
+    try {
+      const items = await historyService.listHistory(req.query);
+      sendSuccess(res, { items });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}
+
+const router = createHistoryRouter();
 module.exports = router;
+module.exports.createHistoryRouter = createHistoryRouter;

@@ -1,4 +1,5 @@
 const { readDatabase } = require("../repositories/storageRepository");
+const { createHttpError } = require("../utils/errors");
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -34,8 +35,27 @@ function buildHistoryItem(version, db) {
     url: asset?.url || "",
     thumbnailUrl: asset?.thumbnailUrl || asset?.url || "",
     storageType: asset?.storageType || "",
+    fileName: asset?.fileName || "",
+    mimeType: asset?.mimeType || "application/octet-stream",
     createdAt: version.createdAt
   };
+}
+
+async function getSavedHistoryItem(versionId) {
+  const normalizedId = normalizeString(versionId);
+  const db = await readDatabase();
+  const version = db.generatedVersions.find((item) => item.id === normalizedId);
+
+  if (!version || version.status === "deleted" || version.isSaved === false) {
+    throw createHttpError(404, "NOT_FOUND", "Saved history item was not found");
+  }
+
+  const item = buildHistoryItem(version, db);
+  if (!item.assetId || !item.url) {
+    throw createHttpError(404, "NOT_FOUND", "Saved history image was not found");
+  }
+
+  return item;
 }
 
 async function listHistory(filters = {}) {
@@ -57,5 +77,6 @@ async function listHistory(filters = {}) {
 }
 
 module.exports = {
+  getSavedHistoryItem,
   listHistory
 };

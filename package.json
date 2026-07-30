@@ -28,6 +28,8 @@
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
     "verify:history-selection": "node server/scripts/verifyHistorySelection.js",
+    "verify:history-download": "node server/scripts/verifyHistoryDownload.js",
+    "verify:history-download-route": "node server/scripts/verifyHistoryDownloadRoute.js",
     "verify:single-prompt-draft": "node server/scripts/verifySinglePromptDraft.js",
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:asset-library-selection": "node server/scripts/verifyAssetLibrarySelection.js",
