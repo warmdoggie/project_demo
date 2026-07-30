@@ -30,6 +30,7 @@
     "verify:history-selection": "node server/scripts/verifyHistorySelection.js",
     "verify:history-download": "node server/scripts/verifyHistoryDownload.js",
     "verify:history-download-route": "node server/scripts/verifyHistoryDownloadRoute.js",
+    "verify:history-ui": "node server/scripts/verifyHistoryUi.js",
     "verify:single-prompt-draft": "node server/scripts/verifySinglePromptDraft.js",
     "verify:reference-library": "node server/scripts/verifyReferenceLibrary.js",
     "verify:asset-library-selection": "node server/scripts/verifyAssetLibrarySelection.js",

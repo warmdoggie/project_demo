@@ -22,6 +22,7 @@ const { attachCurrentUser, requireAuth } = require("./middleware/auth");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
+const { sendMockGeneratedImage } = require("./services/mockGeneratedImage");
 const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
@@ -81,21 +82,6 @@ app.use((req, res, next) => {
 });
 
 app.use("/uploads", requireAuth, express.static(uploadsDir));
-function sendMockGeneratedImage(req, res) {
-  const index = String(req.params.index || "1").replace(/[^\d]/g, "") || "1";
-  const label = `Mock ${index}`;
-  const svg = [
-    '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">',
-    '<rect width="800" height="800" fill="#f5f7f8"/>',
-    '<rect x="80" y="80" width="640" height="640" rx="24" fill="#ffffff" stroke="#d8dee4" stroke-width="2"/>',
-    `<text x="400" y="380" text-anchor="middle" font-family="Arial, sans-serif" font-size="52" font-weight="700" fill="#24313f">${label}</text>`,
-    '<text x="400" y="440" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" fill="#65758b">generated preview placeholder</text>',
-    "</svg>"
-  ].join("");
-
-  res.type("image/svg+xml").send(svg);
-}
-
 app.get("/mock/generated-:index.svg", sendMockGeneratedImage);
 app.get("/mock/generated-:index.png", sendMockGeneratedImage);
 app.use("/api/auth", authRoutes);
@@ -118,7 +104,7 @@ app.use("/api", generationJobRoutes);
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/productImageStandardization.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/historySelection.js", "/productImageStandardization.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

@@ -73,6 +73,10 @@ let selectedSingleTargets = new Set();
 let singlePromptSource = "manual";
 const suiteRevisionDrafts = new Map();
 let currentHistoryFilter = "all";
+const historySelectionState = window.HistorySelection.createState();
+let currentHistoryRecords = new Map();
+let visibleHistoryRecords = [];
+let historyDownloadInProgress = false;
 const uploadPreviewUrls = new Map();
 const uploadAssetUrls = new Map();
 const uploadAssetFiles = new Map();
@@ -3382,13 +3386,39 @@ async function deleteHistoryRecord(id, isRemote = false) {
   data.revisions = data.revisions.filter((revision) => revision.versionId !== id && revision.resultVersionId !== id);
   data.reviews = data.reviews.filter((review) => review.versionId !== id);
   persistWorkflowData(data);
-  renderHistory();
+  await renderHistory();
 }
 
 function historyLabel(mode) {
   if (mode === "suite") return "AI 套图";
   if (mode === "single") return "单张制作";
   return "修改版本";
+}
+
+function updateHistorySelectionControls() {
+  const selectedIds = historySelectionState.selectedIds;
+  const visibleDownloadable = visibleHistoryRecords.filter((record) => record.imageUrl);
+  const selectedVisibleCount = visibleDownloadable.filter((record) => selectedIds.has(record.id)).length;
+  const selectVisible = document.querySelector("#historySelectVisible");
+  const selectedCount = document.querySelector("#historySelectedCount");
+  const downloadButton = document.querySelector("#historyDownloadSelected");
+
+  selectVisible.checked = visibleDownloadable.length > 0 && selectedVisibleCount === visibleDownloadable.length;
+  selectVisible.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleDownloadable.length;
+  selectVisible.disabled = historyDownloadInProgress || visibleDownloadable.length === 0;
+  selectedCount.textContent = `已选 ${selectedIds.size} 张`;
+  downloadButton.disabled = historyDownloadInProgress || selectedIds.size === 0;
+  downloadButton.textContent = historyDownloadInProgress ? `正在保存 ${selectedIds.size} 张` : "保存到本地";
+
+  document.querySelectorAll("[data-history-id]").forEach((card) => {
+    const selected = selectedIds.has(card.dataset.historyId);
+    card.classList.toggle("is-selected", selected);
+    const checkbox = card.querySelector("[data-select-history]");
+    if (checkbox) {
+      checkbox.checked = selected;
+      checkbox.disabled = historyDownloadInProgress || checkbox.dataset.downloadable !== "true";
+    }
+  });
 }
 
 async function renderHistory() {
@@ -3404,6 +3434,9 @@ async function renderHistory() {
   const records = currentHistoryFilter === "all"
     ? allRecords
     : allRecords.filter((record) => record.mode === currentHistoryFilter);
+  currentHistoryRecords = new Map(allRecords.map((record) => [record.id, record]));
+  visibleHistoryRecords = records;
+  historySelectionState.reconcile(allRecords);
   const grid = document.querySelector("#historyGrid");
   const empty = document.querySelector("#historyEmpty");
   const allowedArtClasses = new Set([
@@ -3424,9 +3457,8 @@ async function renderHistory() {
   grid.innerHTML = records.map((record) => {
     const artClass = allowedArtClasses.has(record.artClass) ? record.artClass : "artboard-a";
     const previewClass = record.previewType === "single" ? "single" : artClass;
-    const openMode = record.sourceMode === "suite" || record.sourceMode === "single"
-      ? record.sourceMode
-      : record.mode === "suite" ? "suite" : "single";
+    const selected = historySelectionState.selectedIds.has(record.id);
+    const downloadable = Boolean(record.imageUrl);
     const date = new Date(record.createdAt).toLocaleString("zh-CN", {
       month: "2-digit",
       day: "2-digit",
@@ -3434,14 +3466,20 @@ async function renderHistory() {
       minute: "2-digit"
     });
     const deleteControl = `<button type="button" class="history-delete" data-delete-history="${escapeHtml(record.id)}" data-delete-remote="${record.isRemote ? "true" : "false"}" aria-label="\u5220\u9664\u5386\u53f2\u8bb0\u5f55">\u5220\u9664</button>`;
+    const selectControl = `
+      <label class="history-select-control" title="${downloadable ? "选择图片" : "暂无可下载原图"}">
+        <input type="checkbox" data-select-history="${escapeHtml(record.id)}" data-downloadable="${downloadable ? "true" : "false"}" aria-label="选择 ${escapeHtml(record.title || "生成结果")}"${selected ? " checked" : ""}${downloadable ? "" : " disabled"}>
+        <span>${downloadable ? "选择" : "不可下载"}</span>
+      </label>`;
     const imagePreview = record.imageUrl
       ? `<img src="${escapeHtml(backendAssetUrl(record.imageUrl))}" alt="${escapeHtml(record.title || "\u751f\u6210\u7ed3\u679c")}">`
       : "";
 
     return `
-      <article class="history-card">
+      <article class="history-card${selected ? " is-selected" : ""}" data-history-id="${escapeHtml(record.id)}">
+        ${selectControl}
         ${deleteControl}
-        <div class="history-thumb ${previewClass}${record.imageUrl ? " remote" : ""}">
+        <div class="history-thumb ${previewClass}${record.imageUrl ? " remote" : ""}"${record.imageUrl ? ` data-preview-history="${escapeHtml(record.id)}"` : ""}>
           ${imagePreview}
           <span class="history-version">${escapeHtml(record.version || "V1")}</span>
         </div>
@@ -3452,11 +3490,11 @@ async function renderHistory() {
           </div>
           <h3>${escapeHtml(record.title || "\u672a\u547d\u540d\u7ed3\u679c")}</h3>
           <p>${escapeHtml(record.prompt || "\u672a\u8bb0\u5f55 Prompt")}</p>
-          <button type="button" data-open-history="${openMode}">\u56de\u5230\u5bf9\u5e94\u753b\u5e03</button>
         </div>
       </article>
     `;
   }).join("");
+  updateHistorySelectionControls();
 }
 
 document.querySelectorAll("[data-history-filter]").forEach((button) => {
@@ -3469,12 +3507,23 @@ document.querySelectorAll("[data-history-filter]").forEach((button) => {
 });
 
 document.querySelector("#historyGrid").addEventListener("click", async (event) => {
+  const selectInput = event.target.closest("[data-select-history]");
+  if (selectInput) {
+    if (!selectInput.disabled && !historyDownloadInProgress) {
+      historySelectionState.toggle(selectInput.dataset.selectHistory);
+      updateHistorySelectionControls();
+    }
+    return;
+  }
+
   const deleteButton = event.target.closest("[data-delete-history]");
   if (deleteButton) {
     deleteButton.disabled = true;
     deleteButton.textContent = "\u5220\u9664\u4e2d";
     try {
       await deleteHistoryRecord(deleteButton.dataset.deleteHistory, deleteButton.dataset.deleteRemote === "true");
+      historySelectionState.remove(deleteButton.dataset.deleteHistory);
+      updateHistorySelectionControls();
     } catch (error) {
       deleteButton.disabled = false;
       deleteButton.textContent = "\u5220\u9664";
@@ -3482,8 +3531,96 @@ document.querySelector("#historyGrid").addEventListener("click", async (event) =
     }
     return;
   }
-  const button = event.target.closest("[data-open-history]");
-  if (button) showView(button.dataset.openHistory);
+
+  const preview = event.target.closest("[data-preview-history]");
+  if (preview) {
+    const record = currentHistoryRecords.get(preview.dataset.previewHistory);
+    if (record?.imageUrl) showImageLightbox(backendAssetUrl(record.imageUrl), record.title || "生成结果");
+  }
+});
+
+document.querySelector("#historySelectVisible").addEventListener("change", () => {
+  if (historyDownloadInProgress) return;
+  historySelectionState.toggleVisible(visibleHistoryRecords);
+  updateHistorySelectionControls();
+});
+
+function setHistoryDownloadFeedback(message) {
+  document.querySelector("#historyDownloadFeedback").textContent = message;
+}
+
+function historyDownloadFileName(response, record) {
+  const disposition = response.headers.get("content-disposition") || "";
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const plain = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      // Fall through to the plain or generated filename.
+    }
+  }
+  return plain || `${record.title || "generated-image"}.png`;
+}
+
+async function fetchHistoryDownload(record) {
+  const response = await fetch(`${API_BASE_URL}/api/history/${encodeURIComponent(record.id)}/download`, {
+    credentials: "include"
+  });
+  if (!response.ok) {
+    const error = new Error(response.status === 401 ? "登录已失效，请重新登录" : `图片下载失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
+  }
+  return {
+    blob: await response.blob(),
+    fileName: historyDownloadFileName(response, record)
+  };
+}
+
+async function saveHistoryBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+document.querySelector("#historyDownloadSelected").addEventListener("click", async () => {
+  if (historyDownloadInProgress) return;
+  const records = historySelectionState.snapshot()
+    .map((id) => currentHistoryRecords.get(id))
+    .filter((record) => record?.imageUrl);
+  if (!records.length) return;
+
+  historyDownloadInProgress = true;
+  setHistoryDownloadFeedback(`正在保存 ${records.length} 张图片…`);
+  updateHistorySelectionControls();
+
+  try {
+    const result = await window.HistorySelection.downloadSequential(records, {
+      fetchDownload: fetchHistoryDownload,
+      saveBlob: saveHistoryBlob,
+      wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+    });
+    result.succeeded.forEach((id) => historySelectionState.remove(id));
+
+    if (result.unauthorized) {
+      setHistoryDownloadFeedback("登录已失效，未完成的图片仍保持选中。");
+    } else if (result.failed.length) {
+      setHistoryDownloadFeedback(`已保存 ${result.succeeded.length} 张，${result.failed.length} 张失败，可再次重试。`);
+    } else {
+      setHistoryDownloadFeedback(`已保存 ${result.succeeded.length} 张图片。`);
+    }
+  } catch (error) {
+    setHistoryDownloadFeedback(`保存失败：${error.message}`);
+  } finally {
+    historyDownloadInProgress = false;
+    updateHistorySelectionControls();
+  }
 });
 
 function setSuiteFeedback(message) {

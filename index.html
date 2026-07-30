@@ -784,6 +784,12 @@
           <span id="historySourceLabel">后端数据 · Demo</span>
         </div>
 
+        <div class="history-download-actions">
+          <label class="history-select-visible"><input id="historySelectVisible" type="checkbox"> <span>全选当前结果</span></label>
+          <span id="historySelectedCount">已选 0 张</span>
+          <button type="button" class="primary-button" id="historyDownloadSelected" disabled>保存到本地</button>
+        </div>
+        <div class="history-download-feedback" id="historyDownloadFeedback" role="status" aria-live="polite"></div>
         <div class="history-grid" id="historyGrid"></div>
         <div class="history-empty" id="historyEmpty">
           <span>◷</span>
@@ -1136,6 +1142,7 @@
   <script src="productImageStandardization.js"></script>
   <script src="productCardSelection.js"></script>
   <script src="productCardUiAdapters.js"></script>
+  <script src="historySelection.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionRegionSelection.js"></script>

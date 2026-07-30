@@ -57,6 +57,7 @@ async function main() {
     assets: [
       baseAsset,
       { ...baseAsset, id: "asset_traversal", url: "/uploads/../secret.png" },
+      { ...baseAsset, id: "asset_mock", fileName: "mock-generated-2.svg", mimeType: "image/svg+xml", url: "/mock/generated-2.svg?size=1%3A1" },
       { ...baseAsset, id: "asset_external", storageType: "external", url: "https://cdn.example.test/result.png" }
     ],
     generatedVersions: [
@@ -64,6 +65,7 @@ async function main() {
       { ...baseVersion, id: "version_deleted", status: "deleted" },
       { ...baseVersion, id: "version_unsaved", isSaved: false },
       { ...baseVersion, id: "version_traversal", assetId: "asset_traversal" },
+      { ...baseVersion, id: "version_mock", assetId: "asset_mock", candidateIndex: 2 },
       { ...baseVersion, id: "version_external", assetId: "asset_external" }
     ]
   }));
@@ -75,6 +77,9 @@ async function main() {
     download.fileName.endsWith(".png") && !/[\\/:*?"<>|]/.test(download.fileName),
     "Attachment name is safe"
   );
+  const mockDownload = await historyDownloadService.getDownload("version_mock");
+  expect(mockDownload.bytes.toString().includes("Mock 2"), "Mock history image can be downloaded in local demos");
+  expect(mockDownload.mimeType === "image/svg+xml", "Mock history download retains its SVG MIME type");
 
   await expectError(() => historyDownloadService.getDownload("version_missing"), 404, "Missing version is rejected");
   await expectError(() => historyDownloadService.getDownload("version_deleted"), 404, "Deleted version is rejected");
@@ -86,7 +91,7 @@ async function main() {
     "Unapproved external host is rejected"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 10 }, null, 2));
 }
 
 main().catch((error) => {

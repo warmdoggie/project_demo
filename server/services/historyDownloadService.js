@@ -3,6 +3,7 @@ const path = require("path");
 const { uploadsDir } = require("../config/storagePaths");
 const { createHttpError } = require("../utils/errors");
 const historyService = require("./historyService");
+const { renderMockGeneratedImage } = require("./mockGeneratedImage");
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 const MIME_EXTENSIONS = new Map([
@@ -98,15 +99,18 @@ async function readExternal(item, options) {
 
 async function getDownload(versionId, options = {}) {
   const item = await historyService.getSavedHistoryItem(versionId);
-  const bytes = item.storageType === "external"
-    ? await readExternal(item, options)
-    : await fs.readFile(localAssetPath(item.url)).catch((error) => {
+  const mockMatch = String(item.url || "").match(/^\/mock\/generated-(\d+)\.(?:svg|png)(?:\?|$)/);
+  const bytes = mockMatch
+    ? Buffer.from(renderMockGeneratedImage(mockMatch[1]))
+    : item.storageType === "external"
+      ? await readExternal(item, options)
+      : await fs.readFile(localAssetPath(item.url)).catch((error) => {
       if (error.status) throw error;
       if (error.code === "ENOENT") {
         throw createHttpError(404, "NOT_FOUND", "Saved history image was not found");
       }
       throw createHttpError(500, "DOWNLOAD_READ_FAILED", "Saved history image could not be read");
-    });
+      });
 
   return {
     bytes,
