@@ -64,8 +64,33 @@ expect(
 const briefSection = workspace.slice(workspace.indexOf("function brief()"), workspace.indexOf("async function ensureWorkspace()"));
 expect(briefSection.includes("PrecisionSourceMetadata.automaticBrief"), "Precision brief derives internal fields from source metadata");
 const registerSourceSection = workspace.slice(workspace.indexOf("async function registerSource"), workspace.indexOf("async function registerReferences"));
+const localPreviewCall = registerSourceSection.indexOf("showLocalSourcePreview(file)");
+const firstRegistrationAwait = registerSourceSection.indexOf("await ");
 expect(
-  registerSourceSection.indexOf("readSourceDimensions(input.files[0])") < registerSourceSection.indexOf("uploadRoleFiles(input)"),
+  localPreviewCall >= 0 && firstRegistrationAwait >= 0 && localPreviewCall < firstRegistrationAwait,
+  "Local source preview is visible before registration performs network work"
+);
+expect(
+  workspace.includes("let localSourcePreviewUrl = null") &&
+    workspace.includes("URL.revokeObjectURL(localSourcePreviewUrl)"),
+  "Precision source preview owns and revokes one local object URL"
+);
+expect(
+  registerSourceSection.includes('precisionCanvasStatus").textContent = "本地预览 · 正在登记"') &&
+    registerSourceSection.includes('precisionCanvasStatus").textContent = "登记失败 · 尚未保存"'),
+  "Source registration exposes pending and failed states"
+);
+expect(
+  registerSourceSection.includes('precisionRunEdit").disabled = true') &&
+    registerSourceSection.includes('precisionRunEdit").disabled = false'),
+  "Strict editing remains gated until source registration succeeds"
+);
+expect(
+  !workspace.includes("precisionItemStrip") && !workspace.includes("precisionAddItem"),
+  "Removed precision item navigation has no JavaScript references"
+);
+expect(
+  registerSourceSection.indexOf("updateSourceDimensions(file)") < registerSourceSection.indexOf("uploadRoleFiles(input)"),
   "Local source dimensions are read before workspace creation"
 );
 expect(workspace.includes("updateSourceDimensions(assets[0])"), "Library source selection updates the delivery summary");
@@ -87,4 +112,4 @@ expect(
 expect(!styles.includes(".precision-item-strip"), "Deleted precision item strip leaves no dead CSS");
 expect(styles.includes(".precision-version-rail button"), "Precision version rail styling remains available");
 
-console.log(JSON.stringify({ ok: true, cases: 40 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 45 }, null, 2));

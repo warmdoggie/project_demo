@@ -20,6 +20,20 @@
   };
 
   let pointerSelection = null;
+  let localSourcePreviewUrl = null;
+
+  function clearLocalSourcePreview() {
+    if (!localSourcePreviewUrl) return;
+    URL.revokeObjectURL(localSourcePreviewUrl);
+    localSourcePreviewUrl = null;
+  }
+
+  function showLocalSourcePreview(file) {
+    clearLocalSourcePreview();
+    localSourcePreviewUrl = URL.createObjectURL(file);
+    showPreview("precisionSourcePreview", "precisionSourceEmpty", localSourcePreviewUrl);
+    showPreview("precisionCurrentPreview", "precisionCurrentEmpty", localSourcePreviewUrl);
+  }
 
   const precisionLibraryRoles = {
     precisionSourceFile: "source_image",
@@ -168,7 +182,6 @@
         body: { ...input, operationType: byId("precisionOperationType").value }
       });
       state.itemId = itemData.item.id;
-      byId("precisionItemStrip").querySelector("small").textContent = "等待素材";
       feedback("制作单已建立，请上传待精修原稿。", "success");
     } catch (error) {
       feedback(`无法建立制作单：${error.message}`, "error");
@@ -364,23 +377,37 @@
   }
 
   async function registerSource(input) {
-    await updateSourceDimensions(input.files[0]);
-    const assets = await uploadRoleFiles(input);
-    if (!assets[0]) return;
-    state.sourceAsset = assets[0];
-    const data = await apiRequest(`/api/precision-items/${state.itemId}/source-versions`, {
-      method: "POST", body: { assetId: state.sourceAsset.id, title: "外部原稿 V1" }
-    });
-    state.sourceVersion = data.version;
-    state.currentVersion = data.version;
-    state.currentAsset = state.sourceAsset;
-    showPreview("precisionSourcePreview", "precisionSourceEmpty", URL.createObjectURL(input.files[0]));
-    showPreview("precisionCurrentPreview", "precisionCurrentEmpty", URL.createObjectURL(input.files[0]));
-    byId("precisionSourceLabel").textContent = input.files[0].name;
-    byId("precisionCanvasStatus").textContent = "原稿已锁定 · 可开始精修";
-    byId("precisionItemStrip").querySelector("small").textContent = "可精修";
-    await refreshWorkspace();
-    feedback("原稿已登记为 V1，未允许修改的内容将默认保持不变。", "success");
+    const file = input.files[0];
+    if (!file) return;
+
+    showLocalSourcePreview(file);
+    byId("precisionSourceLabel").textContent = file.name;
+    byId("precisionCanvasStatus").textContent = "本地预览 · 正在登记";
+    byId("precisionRunEdit").disabled = true;
+    feedback("正在登记原稿，预览已可查看……");
+
+    try {
+      await updateSourceDimensions(file);
+      const assets = await uploadRoleFiles(input);
+      if (!assets[0]) throw new Error("原稿上传未返回可用素材");
+      state.sourceAsset = assets[0];
+      const data = await apiRequest(`/api/precision-items/${state.itemId}/source-versions`, {
+        method: "POST",
+        body: { assetId: state.sourceAsset.id, title: "外部原稿 V1" }
+      });
+      state.sourceVersion = data.version;
+      state.currentVersion = data.version;
+      state.currentAsset = state.sourceAsset;
+      await refreshWorkspace();
+      byId("precisionCanvasStatus").textContent = "原稿已锁定 · 可开始精修";
+      byId("precisionRunEdit").disabled = false;
+      feedback("原稿已登记为 V1，未允许修改的内容将默认保持不变。", "success");
+    } catch (error) {
+      byId("precisionCanvasStatus").textContent = "登记失败 · 尚未保存";
+      byId("precisionRunEdit").disabled = true;
+      feedback(`原稿登记失败：${error.message}`, "error");
+      throw error;
+    }
   }
 
   async function registerReferences(input) {
@@ -478,7 +505,9 @@
   }
 
   function bind() {
-    byId("precisionSourceFile").addEventListener("change", (event) => registerSource(event.target).catch((error) => feedback(error.message, "error")));
+    byId("precisionSourceFile").addEventListener("change", (event) => {
+      registerSource(event.target).catch(() => {});
+    });
     ["precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"].forEach((id) => {
       byId(id).addEventListener("change", (event) => registerReferences(event.target).catch((error) => feedback(error.message, "error")));
     });
@@ -508,12 +537,13 @@
     window.addEventListener("resize", renderRegion);
     byId("precisionRunEdit").addEventListener("click", runEdit);
     byId("precisionRegisterManual").addEventListener("click", registerManualVersion);
-    byId("precisionAddItem").addEventListener("click", () => feedback("保存当前制作项后即可继续新增。"));
+    byId("precisionRunEdit").disabled = true;
     window.FrameAssetLibrary?.subscribe((inputId, assets) => {
       if (!precisionLibraryRoles[inputId]) return;
       if (inputId === "precisionSourceFile") {
         byId("precisionSourceLabel").textContent = assets[0]?.fileName || "已有版本或外部成稿，作为 V1";
         if (assets[0]) showPreview("precisionSourcePreview", "precisionSourceEmpty", assets[0]);
+        byId("precisionRunEdit").disabled = !assets[0];
         updateSourceDimensions(assets[0]);
       }
       if (inputId === "precisionReplacementFile") {
@@ -542,6 +572,7 @@
         if (state.sourceAsset) {
           showPreview("precisionSourcePreview", "precisionSourceEmpty", state.sourceAsset);
           await updateSourceDimensions(state.sourceAsset);
+          byId("precisionRunEdit").disabled = false;
         }
         await refreshWorkspace();
       }
@@ -552,6 +583,7 @@
 
   function reset() {
     pointerSelection = null;
+    clearLocalSourcePreview();
     byId("precisionRegionOverlay").parentElement.classList.remove("is-selecting");
     Object.assign(state, {
       taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,
@@ -559,6 +591,7 @@
       sourceDimensions: null, libraryTaskAssets: new Map(), editRegion: { ...regionPresets.center }, customRegion: null, regionKey: "center"
     });
     byId("precisionRegion").value = "center";
+    byId("precisionRunEdit").disabled = true;
     updateDeliverySummary(null);
   }
 
