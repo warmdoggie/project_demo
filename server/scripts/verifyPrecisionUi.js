@@ -42,6 +42,25 @@ expect(!workspace.includes('FrameAssetLibrary.get("precisionManualFile")'), "Man
 expect(workspace.includes("registerManualVersion"), "Precision workspace registers manual delivery versions");
 expect(styles.includes(".precision-creator-shell"), "Precision workspace has scoped layout styling");
 expect(styles.includes(".precision-compare-stage"), "Source and current versions have comparison styling");
+expect(
+  styles.includes("--creator-left-column: clamp(270px, 15vw, 300px)") &&
+    styles.includes("--creator-right-column: clamp(310px, 18vw, 340px)"),
+  "Single and precision creators share desktop column tokens"
+);
+expect(
+  styles.includes("grid-template-columns: var(--creator-left-column) minmax(0, 1fr) var(--creator-right-column)"),
+  "Creator workspaces consume the shared three-column scale"
+);
+expect(
+  styles.includes("grid-template-rows:auto auto auto") &&
+    styles.includes("height:clamp(420px,58vh,620px)") &&
+    !styles.includes("grid-template-rows:auto auto minmax(390px,1fr) auto"),
+  "Precision comparison height is content-driven and the version rail follows it"
+);
+expect(
+  styles.includes("width:min(100%,520px)") && styles.includes("justify-self:center"),
+  "Precision source and result frames remain equal and centered"
+);
 expect(!styles.includes("--precision-accent"), "Method 03 does not introduce a separate visual theme");
 expect(html.includes('<option value="custom">自定义框选</option>'), "Precision region supports custom selection");
 expect(html.includes('id="precisionSelectionHint"'), "Current-result canvas explains drag selection");
@@ -112,4 +131,4 @@ expect(
 expect(!styles.includes(".precision-item-strip"), "Deleted precision item strip leaves no dead CSS");
 expect(styles.includes(".precision-version-rail button"), "Precision version rail styling remains available");
 
-console.log(JSON.stringify({ ok: true, cases: 45 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));
