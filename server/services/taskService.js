@@ -9,7 +9,7 @@ const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
 const { uploadsDir } = require("../config/storagePaths");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 
-const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
+const WORKFLOW_TYPES = new Set(["suite", "single", "precision", "sku_image"]);
 const PRODUCT_IMAGE_ASSET_TYPES = {
   primary: "product_white_bg",
   angle: "product_angle",
@@ -118,7 +118,7 @@ function normalizeTaskInput(input) {
   }
 
   if (!WORKFLOW_TYPES.has(workflowType)) {
-    throw createHttpError(400, "VALIDATION_ERROR", "workflowType must be suite, single, or precision");
+    throw createHttpError(400, "VALIDATION_ERROR", "workflowType must be suite, single, precision, or sku_image");
   }
 
   return {
