@@ -75,7 +75,9 @@ async function main() {
   process.env.DEFAULT_ADMIN_PASSWORD = "ProductCardAdmin-2026!";
   process.env.DEFAULT_ADMIN_NAME = "Product Card Admin";
   process.env.AI_PROVIDER = "mock";
-  process.env.PROMPT_AGENT_PROVIDER = "mock";
+  process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+  process.env.CREATIVE_PLANNER_PROVIDER = "mock";
+  process.env.COPY_AGENT_PROVIDER = "mock";
   process.env.FIDELITY_PROVIDER = "mock";
 
   // The runtime remains PostgreSQL-only. This verification imports the exported app

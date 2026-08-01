@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { createId } = require("../utils/ids");
+const { getPromptRoleConfig } = require("../config/promptModelRoles");
 
 function safeUsage(usage) {
   return usage?.available ? {
@@ -53,13 +54,14 @@ function readyPlanningRun({ meta, items, startedAt, completedAt }) {
 
 function failedPlanningRun({ error, stage = "planning", startedAt, completedAt }) {
   const statusByStage = { schema: "schema_invalid", compile: "compile_failed", quality: "quality_failed" };
+  const config = getPromptRoleConfig("creative_planner");
   return {
     id: createId("prompt_run"),
     status: statusByStage[stage] || "failed",
     startedAt,
     completedAt,
-    provider: String(process.env.PROMPT_AGENT_PROVIDER || "mock"),
-    requestedModel: String(process.env.CREATIVE_PLANNER_MODEL || (process.env.PROMPT_AGENT_PROVIDER === "mock" ? "mock" : "unknown")),
+    provider: String(error?.provider || config.provider || "unknown"),
+    requestedModel: String(error?.model || config.model || (config.provider === "mock" ? "mock" : "unknown")),
     resolvedModel: null,
     providerLatencyMs: null,
     usage: safeUsage(null),

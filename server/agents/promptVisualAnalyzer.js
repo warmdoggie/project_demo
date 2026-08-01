@@ -1,16 +1,10 @@
 const mockAnalyzer = require("./mockPromptVisualAnalyzer");
-const apimartAnalyzer = require("./apimartPromptVisualAnalyzer");
+const openaiCompatibleAnalyzer = require("./openaiCompatiblePromptVisualAnalyzer");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
-const { createHttpError } = require("../utils/errors");
 
 function getPromptVisualAnalyzer() {
-  const provider = String(process.env.PROMPT_AGENT_PROVIDER || "mock").trim().toLowerCase();
-  if (provider === "mock") return mockAnalyzer;
-  if (provider === "apimart") {
-    assertPromptRoleReady("visual_analyzer");
-    return apimartAnalyzer;
-  }
-  throw createHttpError(500, "CONFIGURATION_ERROR", `Unsupported prompt visual analyzer provider: ${provider}`);
+  const config = assertPromptRoleReady("visual_analyzer");
+  return config.provider === "mock" ? mockAnalyzer : openaiCompatibleAnalyzer;
 }
 
 function analyzeProduct(input) {

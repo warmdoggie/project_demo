@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 process.env.STORAGE_DRIVER = "json";
-process.env.PROMPT_AGENT_PROVIDER = "mock";
+process.env.CREATIVE_PLANNER_PROVIDER = "mock";
 
 async function verify() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-single-prompt-draft-"));

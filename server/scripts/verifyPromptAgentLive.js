@@ -1,6 +1,6 @@
-const { assertPromptAgentReady } = require("../config/providerReadiness");
+const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { ProxyAgent } = require("undici");
-const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
+const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { hashRawResponse, sanitizeResponsePreview } = require("../services/promptModelDiagnostics");
 
@@ -8,16 +8,13 @@ function endpoint(baseUrl, requestPath) {
   return `${String(baseUrl).replace(/\/$/, "")}/${String(requestPath || "/chat/completions").replace(/^\//, "")}`;
 }
 
-function config() {
+function config(role = assertPromptRoleReady("creative_planner")) {
   return {
-    baseUrl: process.env.PROMPT_AGENT_BASE_URL,
-    apiKey: process.env.PROMPT_AGENT_API_KEY,
-    model: process.env.CREATIVE_PLANNER_MODEL,
-    path: process.env.PROMPT_AGENT_PATH || "/chat/completions",
+    ...role,
     timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS || 120000,
     temperature: process.env.PROMPT_AGENT_TEMPERATURE || 0.3,
     maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS || 4000,
-    proxyUrl: process.env.PROMPT_AGENT_PROXY_URL || process.env.APIMART_PROXY_URL
+    proxyUrl: role.proxyUrl
   };
 }
 
@@ -54,7 +51,7 @@ async function preflight(options) {
   return {
     ok: true,
     mode: "preflight",
-    provider: "apimart",
+    provider: options.provider,
     requestedModel: options.model,
     resolvedModel: data.model || options.model,
     providerLatencyMs: Date.now() - startedAt,
@@ -95,10 +92,9 @@ async function plannerSmoke(options) {
 
 async function main() {
   require("../config/env");
-  const readiness = assertPromptAgentReady();
-  if (readiness.provider !== "apimart") throw new Error("PROMPT_AGENT_PROVIDER must be apimart for live verification");
+  const options = config();
   const mode = String(process.env.PROMPT_AGENT_LIVE_MODE || "preflight").trim().toLowerCase();
-  const report = mode === "planner" ? await plannerSmoke(config()) : await preflight(config());
+  const report = mode === "planner" ? await plannerSmoke(options) : await preflight(options);
   console.log(JSON.stringify(report, null, 2));
 }
 

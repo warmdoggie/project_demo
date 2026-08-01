@@ -19,7 +19,9 @@ async function expectReject(action, code, message) {
 async function main() {
   process.env.STORAGE_DRIVER = "json";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-prompt-optimization-"));
-  process.env.PROMPT_AGENT_PROVIDER = "mock";
+  process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+  process.env.CREATIVE_PLANNER_PROVIDER = "mock";
+  process.env.COPY_AGENT_PROVIDER = "mock";
 
   const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const promptAgent = require("../agents/temuPromptAgent");

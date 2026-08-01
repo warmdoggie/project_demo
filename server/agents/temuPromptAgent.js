@@ -1,16 +1,10 @@
 const mockAgent = require("./mockTemuPromptAgent");
-const apimartAgent = require("./apimartTemuPromptAgent");
-const { createHttpError } = require("../utils/errors");
-const { assertPromptAgentReady } = require("../config/providerReadiness");
+const openaiCompatibleAgent = require("./openaiCompatibleTemuPromptAgent");
+const { assertPromptRoleReady } = require("../config/promptModelRoles");
 
 function getPromptAgent() {
-  const provider = String(process.env.PROMPT_AGENT_PROVIDER || "mock").trim().toLowerCase();
-  if (provider === "mock") return mockAgent;
-  if (provider === "apimart") {
-    assertPromptAgentReady();
-    return apimartAgent;
-  }
-  throw createHttpError(500, "CONFIGURATION_ERROR", `Unsupported prompt agent provider: ${provider}`);
+  const config = assertPromptRoleReady("creative_planner");
+  return config.provider === "mock" ? mockAgent : openaiCompatibleAgent;
 }
 
 async function planSlots(input) {

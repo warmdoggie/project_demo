@@ -97,7 +97,7 @@ expectCode(
     facts,
     slotIds: ["hero"],
     standardAssets: [{ id: "asset_standard" }],
-    providerReadiness: { status: "MISCONFIGURED", missing: ["PROMPT_AGENT_API_KEY"] }
+    providerReadiness: { status: "MISCONFIGURED", missing: ["CREATIVE_PLANNER_PROVIDER"] }
   }),
   "PROMPT_AGENT_CONFIGURATION_ERROR",
   "prompt planning rejects a misconfigured provider before billing"

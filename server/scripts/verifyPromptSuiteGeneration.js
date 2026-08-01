@@ -21,7 +21,9 @@ async function expectReject(action, code, message) {
 async function main() {
   process.env.STORAGE_DRIVER = "json";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-prompt-suite-generation-"));
-  process.env.PROMPT_AGENT_PROVIDER = "mock";
+  process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+  process.env.CREATIVE_PLANNER_PROVIDER = "mock";
+  process.env.COPY_AGENT_PROVIDER = "mock";
   process.env.AI_PROVIDER = "mock";
 
   const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
