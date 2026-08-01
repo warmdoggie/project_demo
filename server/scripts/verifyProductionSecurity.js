@@ -62,6 +62,37 @@ async function verifyAccountLockAndAudit(database) {
     ? authModule.createAuthService(dependencies)
     : authModule;
 
+  await expectLoginFailure(auth.login({
+    email: "",
+    password: "missing-email-password-must-not-be-audited"
+  }, { ip: "192.0.2.44" }));
+  await expectLoginFailure(auth.login({
+    email: "owner@example.com",
+    password: ""
+  }, { ip: "192.0.2.44" }));
+  const missingFieldAudits = database.current.auditLogs.slice(0, 2);
+  assert.equal(missingFieldAudits.length, 2);
+  assert(missingFieldAudits.every((entry) => entry.action === "auth.login_failed"));
+  assert(missingFieldAudits.some((entry) => entry.metadata.email === "anonymous"));
+  assert(missingFieldAudits.some((entry) => entry.metadata.email === "owner@example.com"));
+  for (const entry of missingFieldAudits) {
+    assert.deepEqual(Object.keys(entry.metadata).sort(), ["email", "ip", "result"]);
+    assert.equal(entry.metadata.ip, "192.0.2.44");
+    assert.equal(entry.metadata.result, "failure");
+  }
+  assert(!JSON.stringify(missingFieldAudits).includes("missing-email-password-must-not-be-audited"));
+
+  const storageFailure = new Error("audit storage unavailable");
+  const failingAuth = authModule.createAuthService({
+    clock: dependencies.clock,
+    updateDatabase: async () => { throw storageFailure; }
+  });
+  await assert.rejects(
+    failingAuth.login({ email: "", password: "not-audited" }, { ip: "192.0.2.45" }),
+    (error) => error === storageFailure,
+    "A failed audit write must propagate instead of reporting an authentication result"
+  );
+
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     await expectLoginFailure(auth.login({
       email: "owner@example.com",
@@ -106,7 +137,9 @@ async function verifyAccountLockAndAudit(database) {
   assert.notEqual(database.current.users[0].failedLoginWindowStartedAt, firstWindow);
   assert.equal(database.current.users[0].lockedUntil, null);
 
-  const loginAudits = database.current.auditLogs.filter((entry) => entry.action.startsWith("auth.login_"));
+  const loginAudits = database.current.auditLogs.filter((entry) => (
+    entry.action.startsWith("auth.login_") && entry.metadata.ip === "203.0.113.8"
+  ));
   assert(loginAudits.some((entry) => entry.action === "auth.login_succeeded"));
   assert(loginAudits.some((entry) => entry.action === "auth.login_failed"));
   for (const entry of loginAudits) {
@@ -145,6 +178,48 @@ async function verifyIpRateLimit() {
   assert.equal(blocked?.message, "Invalid email or password");
   now += FIFTEEN_MINUTES_MS;
   assert.equal(await attempt(), null, "The IP window expires after fifteen minutes");
+
+  const boundedBuckets = new Map();
+  const boundedLimiter = createLoginRateLimit({
+    buckets: boundedBuckets,
+    clock: () => now,
+    maxBuckets: 2
+  });
+  const boundedAttempt = (ip) => new Promise((resolve) => {
+    boundedLimiter({ ip }, {}, (error) => resolve(error || null));
+  });
+  for (let index = 0; index < 20; index += 1) {
+    assert.equal(await boundedAttempt("198.51.100.20"), null);
+  }
+  assert.equal(await boundedAttempt("198.51.100.21"), null);
+  assert.equal(await boundedAttempt("198.51.100.22"), null);
+  assert.equal(boundedBuckets.size, 2, "The configured global bucket capacity is a hard bound");
+  assert.equal(boundedBuckets.has("198.51.100.20"), false);
+  assert.equal(
+    await boundedAttempt("198.51.100.20"),
+    null,
+    "Deterministic capacity eviction removes the oldest IP bucket"
+  );
+
+  const buckets = new Map();
+  let cleanupNow = Date.parse("2026-08-01T03:00:00.000Z");
+  const cleanupLimiter = createLoginRateLimit({
+    buckets,
+    clock: () => cleanupNow,
+    maxBuckets: 3
+  });
+  const cleanupAttempt = (ip) => new Promise((resolve) => {
+    cleanupLimiter({ ip }, {}, (error) => resolve(error || null));
+  });
+  await cleanupAttempt("203.0.113.10");
+  cleanupNow += 10 * 60 * 1000;
+  await cleanupAttempt("203.0.113.11");
+  cleanupNow += 6 * 60 * 1000;
+  await cleanupAttempt("203.0.113.12");
+  assert.equal(buckets.has("203.0.113.10"), false, "Expired buckets are removed across multiple IPs");
+  assert.equal(buckets.has("203.0.113.11"), true, "Unexpired buckets survive cleanup");
+  assert.equal(buckets.has("203.0.113.12"), true);
+  assert.equal(buckets.size, 2);
 }
 
 async function verifyHttpSecurity() {
@@ -179,6 +254,19 @@ async function verifyHttpSecurity() {
     }
     assert.equal(health.headers["x-content-type-options"], "nosniff");
     assert.equal(health.headers["x-powered-by"], undefined);
+    const contentSecurityPolicy = health.headers["content-security-policy"];
+    const imageDirective = contentSecurityPolicy
+      .split(";")
+      .map((directive) => directive.trim().split(/\s+/))
+      .find(([name]) => name === "img-src");
+    assert.deepEqual(imageDirective, [
+      "img-src",
+      "'self'",
+      "data:",
+      "https://heci-002.oss-cn-heyuan.aliyuncs.com"
+    ]);
+    assert(!contentSecurityPolicy.includes("*"), "CSP must not use a wildcard source");
+    assert(!contentSecurityPolicy.includes("oss-cn-heyuan-internal.aliyuncs.com"));
 
     for (const pathname of ["/api/tasks", "/api/history", "/api/reference-assets"]) {
       const response = await request(server, pathname);
@@ -215,7 +303,7 @@ async function main() {
   await verifyAccountLockAndAudit(database);
   await verifyIpRateLimit();
   await verifyHttpSecurity();
-  console.log(JSON.stringify({ ok: true, cases: 48 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 69 }, null, 2));
 }
 
 main().catch((error) => {

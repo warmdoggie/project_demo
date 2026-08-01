@@ -88,15 +88,15 @@ function createAuthService({
       const email = normalizeString(input?.email).toLowerCase();
       const password = String(input?.password || "");
       const ip = normalizeString(context.ip) || "unknown";
-
-      if (!email || !password) {
-        throw createHttpError(400, "VALIDATION_ERROR", "email and password are required");
-      }
+      const auditEmail = email || "anonymous";
 
       let authenticatedUser = null;
       await update(async (db) => {
         const nowDate = clockDate(clock);
         const now = nowDate.toISOString();
+        if (!email || !password) {
+          return loginAudit(db, { email: auditEmail, ip, result: "failure", now });
+        }
         const user = db.users.find((item) => normalizeString(item.email).toLowerCase() === email);
 
         if (!user || user.status !== "active") {
