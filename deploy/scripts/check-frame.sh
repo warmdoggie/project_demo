@@ -14,8 +14,8 @@ notify_unexpected() {
   local unexpected_exit_code="$1"
   local failed_line="$2"
   trap - ERR
-  printf '{"service":"frame-health","status":"error","summary":"unexpected health check failure","line":%s}\n' "$failed_line" >&2
   /srv/frame/app/notify-ops.sh frame-health "unexpected health check failure at line ${failed_line}" || true
+  printf '{"service":"frame-health","status":"error","summary":"unexpected health check failure","line":%s}\n' "$failed_line" >&2 || true
   exit "$unexpected_exit_code"
 }
 
@@ -23,8 +23,8 @@ fail_check() {
   local summary="$1"
   local exit_code="${2:-1}"
   trap - ERR
-  printf '{"service":"frame-health","status":"error","summary":"%s"}\n' "$summary" >&2
   /srv/frame/app/notify-ops.sh frame-health "$summary" || true
+  printf '{"service":"frame-health","status":"error","summary":"%s"}\n' "$summary" >&2 || true
   exit "$exit_code"
 }
 
@@ -83,5 +83,4 @@ if (( NOW_EPOCH - BACKUP_SUCCESS_EPOCH > BACKUP_MAX_AGE_SECONDS )); then
   fail_check "last successful backup is older than 36 hours"
 fi
 
-trap - ERR
 printf '{"service":"frame-health","status":"ok","diskPercent":%s,"backupAgeSeconds":%s}\n' "$DISK_PERCENT" "$((NOW_EPOCH - BACKUP_SUCCESS_EPOCH))"

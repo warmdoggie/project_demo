@@ -3,6 +3,7 @@ const fs = require("fs");
 const fsPromises = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const { spawnSync } = require("child_process");
 const { Readable } = require("stream");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -12,6 +13,26 @@ function readRequired(relativePath) {
   const absolutePath = path.join(projectRoot, relativePath);
   assert(fs.existsSync(absolutePath), `${relativePath} must exist`);
   return fs.readFileSync(absolutePath, "utf8");
+}
+
+function extractShellFunction(source, name) {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = source.match(new RegExp(`^${escapedName}\\(\\) \\{\\r?\\n[\\s\\S]*?^\\}`, "m"));
+  assert(match, `Shell script must define ${name}()`);
+  return match[0];
+}
+
+function bashCommand() {
+  const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+  return process.platform === "win32" && fs.existsSync(gitBash) ? gitBash : "bash";
+}
+
+function runBashHarness(source) {
+  return spawnSync(bashCommand(), ["-c", source], {
+    cwd: projectRoot,
+    encoding: "utf8",
+    env: process.env
+  });
 }
 
 function shellTokens(line) {
@@ -327,6 +348,111 @@ function verifyChildProcessInjection(verifierModule) {
   );
 }
 
+function verifyRestoreMetaCommandRuntime() {
+  const restoreSource = readRequired("deploy/scripts/restore-postgres.sh");
+  const guard = extractShellFunction(restoreSource, "scan_dump_forbidden_meta_commands");
+  const disableErrexit = guard.indexOf("set +e");
+  const captureStatuses = guard.indexOf("PIPESTATUS");
+  const restoreErrexit = guard.indexOf("set -e");
+  assert(disableErrexit !== -1 && disableErrexit < captureStatuses && captureStatuses < restoreErrexit,
+    "Restore scan must capture PIPESTATUS immediately between disabling and restoring errexit");
+
+  for (const testCase of [
+    { gzipStatus: 0, grepStatus: 1, allowed: true },
+    { gzipStatus: 1, grepStatus: 1, allowed: false },
+    { gzipStatus: 0, grepStatus: 2, allowed: false },
+    { gzipStatus: 0, grepStatus: 0, allowed: false }
+  ]) {
+    const result = runBashHarness(`
+set -Eeuo pipefail
+BACKUP_FILE=/unused/backup.sql.gz
+GZIP_STATUS=${testCase.gzipStatus}
+GREP_STATUS=${testCase.grepStatus}
+gzip() { return "$GZIP_STATUS"; }
+grep() { return "$GREP_STATUS"; }
+notify_failure() { printf 'NOTIFIED\\n' >&2; exit "$1"; }
+${guard}
+scan_dump_forbidden_meta_commands
+printf 'PSQL_RAN\\n'
+`);
+    assert.equal(result.error, undefined, "Git Bash must be available for restore guard runtime verification");
+    if (testCase.allowed) {
+      assert.equal(result.status, 0, `gzip=${testCase.gzipStatus}, grep=${testCase.grepStatus} must be the safe no-match result: ${result.stderr}`);
+      assert.equal(result.stdout, "PSQL_RAN\n", "Only the safe no-match result may continue toward psql");
+      assert.doesNotMatch(result.stderr, /NOTIFIED/, "Safe no-match result must not notify");
+    } else {
+      assert.notEqual(result.status, 0, `gzip=${testCase.gzipStatus}, grep=${testCase.grepStatus} must fail closed`);
+      assert.match(result.stderr, /NOTIFIED/, "Every forbidden or scan-error result must notify");
+      assert.doesNotMatch(result.stdout, /PSQL_RAN/, "Forbidden or scan-error results must not continue toward psql");
+    }
+  }
+}
+
+function withStubbedNotificationHook(functionSource) {
+  const stubbed = functionSource.replace("/srv/frame/app/notify-ops.sh", "notify_ops");
+  assert.notEqual(stubbed, functionSource, "Health failure handler must call the fixed notification hook");
+  return stubbed;
+}
+
+function verifyHealthFailureRuntime() {
+  const healthSource = readRequired("deploy/scripts/check-frame.sh");
+  for (const testCase of [
+    { name: "notify_unexpected", call: "notify_unexpected 7 42", exitCode: 7 },
+    { name: "fail_check", call: "fail_check 'disk command failed' 2", exitCode: 2 }
+  ]) {
+    const handler = withStubbedNotificationHook(extractShellFunction(healthSource, testCase.name));
+    const ordered = runBashHarness(`
+set -Eeuo pipefail
+notify_ops() { printf 'NOTIFY:%s:%s\\n' "$1" "$2" >&2; }
+${handler}
+${testCase.call}
+`);
+    assert.equal(ordered.error, undefined, "Git Bash must be available for health handler runtime verification");
+    assert.equal(ordered.status, testCase.exitCode, `${testCase.name} must preserve its requested exit status`);
+    assert.match(ordered.stderr, /^NOTIFY:/, `${testCase.name} must notify before writing its journal summary`);
+
+    const brokenJournal = runBashHarness(`
+set -Eeuo pipefail
+notify_ops() { printf 'NOTIFIED_BEFORE_BROKEN_JOURNAL\\n'; }
+${handler}
+exec 2>/dev/full
+${testCase.call}
+`);
+    assert.equal(brokenJournal.error, undefined, "Git Bash must be available for broken-journal verification");
+    assert.equal(brokenJournal.status, testCase.exitCode, `${testCase.name} must exit as requested even when journal output fails`);
+    assert.equal(brokenJournal.stdout, "NOTIFIED_BEFORE_BROKEN_JOURNAL\n", `${testCase.name} must notify even when its later journal write fails`);
+  }
+}
+
+function verifyHealthFinalOutputRuntime() {
+  const healthSource = readRequired("deploy/scripts/check-frame.sh");
+  const lines = healthSource.split(/\r?\n/);
+  const trapInstall = lines.find((line) => line === "trap 'notify_unexpected \"$?\" \"$LINENO\"' ERR");
+  const finalOutputIndex = lines.findIndex((line) => line.includes('"status":"ok","diskPercent"'));
+  assert(trapInstall, "Health must install its unexpected-failure ERR trap");
+  assert.notEqual(finalOutputIndex, -1, "Health must write its final success journal summary");
+  const lastCompletedCheck = lines.slice(0, finalOutputIndex).lastIndexOf("fi");
+  const finalPrelude = lines.slice(lastCompletedCheck + 1, finalOutputIndex).filter(Boolean).join("\n");
+  const finalOutput = lines[finalOutputIndex];
+  const handler = withStubbedNotificationHook(extractShellFunction(healthSource, "notify_unexpected"));
+  const result = runBashHarness(`
+set -Eeuo pipefail
+notify_ops() { printf 'FINAL_OUTPUT_NOTIFY\\n' >&2; }
+${handler}
+${trapInstall}
+DISK_PERCENT=10
+NOW_EPOCH=200
+BACKUP_SUCCESS_EPOCH=100
+${finalPrelude}
+exec 1>/dev/full
+${finalOutput}
+`);
+  assert.equal(result.error, undefined, "Git Bash must be available for final-output runtime verification");
+  assert.notEqual(result.status, 0, "A failed final health journal write must remain a health failure");
+  assert.match(result.stderr, /^FINAL_OUTPUT_NOTIFY/m, "A failed final health journal write must notify through the ERR handler");
+  assert.doesNotMatch(finalPrelude, /trap\s+-\s+ERR/, "Health must keep the ERR trap active through final success output");
+}
+
 function verifyShellArtifacts() {
   const relativePaths = [
     "deploy/scripts/backup-postgres.sh",
@@ -416,7 +542,7 @@ function verifyShellArtifacts() {
     .filter(({ tokens }) => hasSequence(tokens, ["trap", "-", "ERR"]))
     .map(({ index }) => index);
   assert(trapDisables.some((index) => index < unexpectedNotify), "Unexpected failure handler must disable ERR recursion before notifying");
-  assert(trapDisables.some((index) => index > firstProbe), "Successful health completion must disable the ERR trap");
+  assert.equal(trapDisables.some((index) => index > firstProbe), false, "Health must keep the ERR trap active through final success output");
   requireStatement(health, ["docker", "inspect", "--format"], "Health must inspect exact container health state");
   requireStatement(health, ["frame-app", "frame-postgres"], "Health must require exactly the two production containers");
   requireStatement(health, ["df", "-P", "/srv/frame"], "Health must measure the production volume");
@@ -517,6 +643,9 @@ async function main() {
     await verifyUploadBehavior(uploadModule, temporaryRoot);
     await verifyDownloadBehavior(downloadModule, temporaryRoot);
     verifyChildProcessInjection(module.exports);
+    verifyRestoreMetaCommandRuntime();
+    verifyHealthFailureRuntime();
+    verifyHealthFinalOutputRuntime();
     verifyShellArtifacts();
     verifySystemdArtifacts();
     verifyLogrotateArtifact();

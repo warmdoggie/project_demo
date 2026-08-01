@@ -38,6 +38,34 @@ cleanup_drill() {
   docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame exec -T postgres sh -Eeuc 'exec psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set ON_ERROR_STOP=on --command "DROP ROLE IF EXISTS frame_restore_runner;"'
 }
 
+scan_dump_forbidden_meta_commands() {
+  local pipeline_statuses
+  local gzip_status
+  local grep_status
+
+  trap - ERR
+  set +e
+  gzip -dc "$BACKUP_FILE" | grep -aE '^[[:space:]]*\\(connect|c|!|copy)([[:space:]]|$)' >/dev/null
+  pipeline_statuses=("${PIPESTATUS[@]}")
+  set -e
+  trap 'notify_failure "$?" "$LINENO"' ERR
+
+  gzip_status="${pipeline_statuses[0]}"
+  grep_status="${pipeline_statuses[1]}"
+  if (( gzip_status != 0 )); then
+    printf '{"service":"frame-restore-drill","status":"error","summary":"dump could not be read for psql meta-command scan"}\n' >&2
+    notify_failure 1 "$LINENO"
+  fi
+  if (( grep_status == 0 )); then
+    printf '{"service":"frame-restore-drill","status":"error","summary":"dump contains a forbidden psql meta-command"}\n' >&2
+    notify_failure 1 "$LINENO"
+  fi
+  if (( grep_status != 1 )); then
+    printf '{"service":"frame-restore-drill","status":"error","summary":"psql meta-command scan failed"}\n' >&2
+    notify_failure 1 "$LINENO"
+  fi
+}
+
 if [[ "$#" -lt 2 || "$#" -gt 3 ]]; then
   printf 'Usage: restore-postgres.sh <object-key> <expected-sha256> [--confirm-drop]\n' >&2
   exit 2
@@ -83,10 +111,7 @@ if [[ "$SHA256" != "$EXPECTED_SHA256" ]]; then
   notify_failure 1 "$LINENO"
 fi
 
-if gzip -dc "$BACKUP_FILE" | grep -aE '^[[:space:]]*\\(connect|c|!|copy)([[:space:]]|$)' >/dev/null; then
-  printf '{"service":"frame-restore-drill","status":"error","summary":"dump contains a forbidden psql meta-command"}\n' >&2
-  notify_failure 1 "$LINENO"
-fi
+scan_dump_forbidden_meta_commands
 
 DATABASE_EXISTS="$(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame exec -T postgres sh -Eeuc 'exec psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set ON_ERROR_STOP=on --tuples-only --no-align --command "$1"' -- "SELECT 1 FROM pg_database WHERE datname = 'frame_restore_drill';")"
 ROLE_EXISTS="$(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame exec -T postgres sh -Eeuc 'exec psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set ON_ERROR_STOP=on --tuples-only --no-align --command "$1"' -- "SELECT 1 FROM pg_roles WHERE rolname = 'frame_restore_runner';")"
