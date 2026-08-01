@@ -189,12 +189,126 @@ function verifyProductionEnvironment() {
   assert.equal(environment.APIMART_DOWNLOAD_IMAGES, "true", "Production runtime configuration must download APIMart images into managed storage");
 }
 
+function parseNginx(source) {
+  const tokens = source
+    .replace(/#.*/g, "")
+    .match(/"(?:\\.|[^"\\])*"|[^\s{};]+|[{};]/g) || [];
+  const root = { header: [], directives: [], blocks: [] };
+  const stack = [root];
+  let statement = [];
+
+  for (const token of tokens) {
+    if (token === ";") {
+      assert(statement.length, "Nginx directive must have a name");
+      stack.at(-1).directives.push({ name: statement[0], args: statement.slice(1) });
+      statement = [];
+    } else if (token === "{") {
+      assert(statement.length, "Nginx block must have a header");
+      const block = { header: statement, directives: [], blocks: [] };
+      stack.at(-1).blocks.push(block);
+      stack.push(block);
+      statement = [];
+    } else if (token === "}") {
+      assert.equal(statement.length, 0, "Nginx block cannot end mid-directive");
+      assert(stack.length > 1, "Nginx configuration has an unmatched closing brace");
+      stack.pop();
+    } else {
+      statement.push(token.replace(/^"|"$/g, ""));
+    }
+  }
+
+  assert.equal(statement.length, 0, "Nginx configuration cannot end mid-directive");
+  assert.equal(stack.length, 1, "Nginx configuration has an unclosed block");
+  return root;
+}
+
+function directiveValues(block, name) {
+  return block.directives
+    .filter((directive) => directive.name === name)
+    .map((directive) => directive.args.join(" "));
+}
+
+function requireDirective(block, name, value, message) {
+  assert(directiveValues(block, name).includes(value), message);
+}
+
+function findBlocks(block, name) {
+  return block.blocks.filter((child) => child.header[0] === name);
+}
+
+function findLocation(server, modifier, uri) {
+  return findBlocks(server, "location").find((location) =>
+    location.header.slice(1).join(" ") === `${modifier} ${uri}`.trim()
+  );
+}
+
+function effectiveDirectives(server, location, name) {
+  return [...directiveValues(server, name), ...directiveValues(location, name)];
+}
+
+function verifyNginx() {
+  const source = readRequired("deploy/nginx/frame.heciai.net.conf");
+  const nginx = parseNginx(source);
+  const servers = findBlocks(nginx, "server");
+  const http = servers.find((server) => directiveValues(server, "listen").includes("80"));
+  const https = servers.find((server) => directiveValues(server, "listen").includes("443 ssl http2"));
+
+  assert.equal(servers.length, 2, "Nginx artifact must define only HTTP and HTTPS servers");
+  assert(http, "Nginx artifact must define an HTTP server on port 80");
+  assert(https, "Nginx artifact must define an HTTPS server on port 443 with SSL");
+  for (const server of servers) {
+    assert.deepEqual(directiveValues(server, "server_name"), ["frame.heciai.net"], "Each Nginx server must use only frame.heciai.net");
+  }
+
+  const challenge = findLocation(http, "^~", "/.well-known/acme-challenge/");
+  const redirect = findLocation(http, "", "/");
+  assert(challenge, "HTTP server must reserve the ACME challenge location");
+  requireDirective(challenge, "root", "/var/www/certbot", "ACME challenge must use the dedicated Certbot webroot");
+  requireDirective(challenge, "try_files", "$uri =404", "ACME challenge must serve only existing challenge files");
+  assert.equal(directiveValues(challenge, "return").length, 0, "ACME challenge must not redirect");
+  assert.equal(directiveValues(challenge, "proxy_pass").length, 0, "ACME challenge must not proxy to the app");
+  assert(redirect, "HTTP server must define the catch-all redirect location");
+  requireDirective(redirect, "return", "301 https://$host$request_uri", "HTTP requests outside ACME must redirect to HTTPS");
+
+  requireDirective(https, "ssl_certificate", "/etc/letsencrypt/live/frame.heciai.net/fullchain.pem", "HTTPS server must use the Certbot full chain");
+  requireDirective(https, "ssl_certificate_key", "/etc/letsencrypt/live/frame.heciai.net/privkey.pem", "HTTPS server must use the Certbot private key");
+  requireDirective(https, "include", "/etc/letsencrypt/options-ssl-nginx.conf", "HTTPS server must include Certbot TLS options");
+  requireDirective(https, "ssl_dhparam", "/etc/letsencrypt/ssl-dhparams.pem", "HTTPS server must use Certbot DH parameters");
+  requireDirective(https, "access_log", "/var/log/nginx/frame.heciai.net.access.log", "HTTPS server must use a dedicated access log");
+  requireDirective(https, "error_log", "/var/log/nginx/frame.heciai.net.error.log warn", "HTTPS server must use a dedicated error log");
+  requireDirective(https, "client_max_body_size", "90m", "HTTPS server must allow 90 MiB request bodies");
+  requireDirective(https, "proxy_connect_timeout", "10s", "HTTPS server must bound upstream connection time");
+  requireDirective(https, "proxy_send_timeout", "360s", "HTTPS server must allow long upstream sends");
+  requireDirective(https, "proxy_read_timeout", "360s", "HTTPS server must allow long provider responses");
+  requireDirective(https, "proxy_hide_header", "Strict-Transport-Security", "Nginx must own the single HSTS response header");
+  requireDirective(https, "add_header", "Strict-Transport-Security max-age=31536000; includeSubDomains always", "HTTPS server must set HSTS");
+
+  const app = findLocation(https, "", "/");
+  const login = findLocation(https, "=", "/api/auth/login");
+  assert(app, "HTTPS server must proxy the application location");
+  assert(login, "HTTPS server must isolate the login location for rate limiting");
+  for (const location of [app, login]) {
+    assert(effectiveDirectives(https, location, "proxy_pass").includes("http://127.0.0.1:3000"), "HTTPS app locations must proxy only to loopback port 3000");
+    assert(effectiveDirectives(https, location, "proxy_set_header").includes("Host $host"), "HTTPS app locations must forward Host");
+    assert(effectiveDirectives(https, location, "proxy_set_header").includes("X-Real-IP $remote_addr"), "HTTPS app locations must forward the client IP");
+    assert(effectiveDirectives(https, location, "proxy_set_header").includes("X-Forwarded-For $proxy_add_x_forwarded_for"), "HTTPS app locations must forward the proxy chain");
+    assert(effectiveDirectives(https, location, "proxy_set_header").includes("X-Forwarded-Proto $scheme"), "HTTPS app locations must forward the original protocol");
+  }
+  requireDirective(login, "limit_req", "zone=frame_login burst=5 nodelay", "Login must use the dedicated rate-limit zone");
+  requireDirective(nginx, "limit_req_zone", "$binary_remote_addr zone=frame_login:10m rate=10r/m", "Rate-limit zone must be defined at Nginx HTTP scope");
+  assert.equal(servers.flatMap((server) => directiveValues(server, "limit_req_zone")).length, 0, "Rate-limit zone must not be declared inside a server block");
+  assert(!/(?:password|api[_-]?key|access[_-]?key|secret)/i.test(source), "Nginx artifact must not contain secrets");
+  assert(!/(?:\b10\.|\b172\.(?:1[6-9]|2\d|3[01])\.|\b192\.168\.)/.test(source), "Nginx artifact must not contain RFC1918 addresses");
+  assert(!/proxy_pass\s+https?:\/\/(?!127\.0\.0\.1:3000\b)/.test(source), "Nginx artifact must not proxy to a non-loopback upstream");
+}
+
 function main() {
   verifyDockerfile();
   verifyDockerignore();
   verifyCompose();
   verifyProductionEnvironment();
-  console.log(JSON.stringify({ ok: true, checks: 38 }, null, 2));
+  verifyNginx();
+  console.log(JSON.stringify({ ok: true, checks: 59 }, null, 2));
 }
 
 main();

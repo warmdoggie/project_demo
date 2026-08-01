@@ -48,3 +48,58 @@ Use this procedure to move legacy `/uploads/` image records to private object st
 Only after the backup, count reconciliation, integrity query, and five-image sample all pass, move—not delete—the legacy uploads to `/srv/frame/backups/legacy-uploads-<date>/`. Keep that backup unchanged for 30 days.
 
 During the 30-day window, restore the database backup and legacy uploads if integrity checks or application reads fail. Do not remove the Task 7 legacy-read compatibility branch or delete the backup as part of this migration command. After 30 days, removal requires a separate approved change and a fresh verified backup.
+
+## Public Nginx and HTTPS boundary
+
+This procedure is for an Ubuntu 24.04 staging or production ECS only. Do not run these host commands from this repository's Windows workstation. The known address `172.26.52.217` is RFC1918 private space, not a DNS target; obtain the ECS **public IPv4 address** from the Alibaba Cloud console immediately before the DNS change and keep it out of repository files.
+
+1. In Alibaba Cloud DNS, create or update the `A` record with host `frame` and the public IPv4 address confirmed above. Do not use the known private address. Wait until the following command returns exactly that same public address:
+
+   ```sh
+   dig +short frame.heciai.net
+   ```
+
+2. Before any configuration references certificate files, enable this HTTP-only bootstrap site. It keeps the ACME path reachable and deliberately does not define a TLS listener, so `nginx -t` cannot fail because certificates do not yet exist.
+
+   ```sh
+   sudo install -d -m 0755 /var/www/certbot
+   sudo tee /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf >/dev/null <<'EOF'
+   server {
+       listen 80;
+       server_name frame.heciai.net;
+
+       location ^~ /.well-known/acme-challenge/ {
+           root /var/www/certbot;
+           try_files $uri =404;
+       }
+
+       location / {
+           return 404;
+       }
+   }
+   EOF
+   sudo ln -s /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
+   sudo nginx -t
+   sudo systemctl reload nginx
+   ```
+
+3. Request the certificate only after DNS resolves to the confirmed public address and the bootstrap site is serving port 80:
+
+   ```sh
+   sudo certbot --nginx -d frame.heciai.net
+   sudo certbot renew --dry-run
+   ```
+
+   Confirm that `/etc/letsencrypt/live/frame.heciai.net/fullchain.pem`, `/etc/letsencrypt/live/frame.heciai.net/privkey.pem`, `/etc/letsencrypt/options-ssl-nginx.conf`, and `/etc/letsencrypt/ssl-dhparams.pem` exist. Certbot may edit the bootstrap site; it is temporary and must not remain enabled with the final site.
+
+4. Enable the final site only after the certificate and dry-run succeed. The final file uses Ubuntu 24.04 Nginx's supported `listen 443 ssl http2` form. Debian/Ubuntu includes `sites-enabled/*` from Nginx's `http {}` context, so the top-level `limit_req_zone` in this file is valid; do not move that directive into either `server {}` block.
+
+   ```sh
+   sudo install -m 0644 /srv/frame/app/deploy/nginx/frame.heciai.net.conf /etc/nginx/sites-available/frame.heciai.net.conf
+   sudo rm /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
+   sudo ln -s /etc/nginx/sites-available/frame.heciai.net.conf /etc/nginx/sites-enabled/frame.heciai.net.conf
+   sudo nginx -t
+   sudo systemctl reload nginx
+   ```
+
+5. Verify that HTTP redirects except for `/.well-known/acme-challenge/`, HTTPS serves the application, and `/api/auth/login` is rate-limited. The final Nginx configuration proxies only to `127.0.0.1:3000`; Compose binds that port to loopback and does not publish PostgreSQL. Keep only 80 and 443 publicly reachable in the ECS security group (with SSH restricted to approved administrator addresses); do not expose 3000 or 5432. Nginx owns the single HSTS header after suppressing Helmet's upstream copy, while Helmet continues to manage the other application security headers. No WebSocket upgrade directives are configured because the current application has no WebSocket endpoint.
