@@ -351,6 +351,7 @@ async function main() {
   }
 
   const previousFidelityEnabled = process.env.FIDELITY_VERIFICATION_ENABLED;
+  let pausedPromptVersionId;
   for (const [configuredValue, label] of [[undefined, "missing"], ["false", "false"]]) {
     if (configuredValue === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
     else process.env.FIDELITY_VERIFICATION_ENABLED = configuredValue;
@@ -376,7 +377,18 @@ async function main() {
     expect(paused.job.slots[0].status === "succeeded", `Paused prompt fidelity (${label}) must finish the slot immediately`);
     expect(paused.version.verificationStatus === "not_required", `Paused prompt fidelity (${label}) must mark the version not required`);
     expect(reportsAfter === reportsBefore, `Paused prompt fidelity (${label}) must not create a report`);
+    if (label === "false") pausedPromptVersionId = paused.version.id;
   }
+  process.env.FIDELITY_VERIFICATION_ENABLED = "false";
+  expect((await versionService.selectVersion(pausedPromptVersionId)).version.isSelected === true, "Paused fidelity must allow selecting a not-required version");
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
+  let enabledNotRequiredError;
+  try {
+    await versionService.selectVersion(pausedPromptVersionId);
+  } catch (error) {
+    enabledNotRequiredError = error;
+  }
+  expect(enabledNotRequiredError?.code === "FIDELITY_NOT_PASSED", "Enabled fidelity must reject a historical not-required version");
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
@@ -510,7 +522,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 58 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 60 }, null, 2));
 }
 
 main().catch((error) => {

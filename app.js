@@ -3999,9 +3999,10 @@ function updateSingleSaveButton() {
   const button = document.querySelector("#approveSingle");
   const version = currentSingleVersion();
   const isSaved = Boolean(version?.isSaved || version?.isSelected);
-  const fidelityPassed = version?.verificationStatus === "passed";
-  button.disabled = !singleGenerated || !version || !fidelityPassed || isSaved;
-  button.textContent = isSaved ? "已保存到保存历史" : fidelityPassed ? "保存当前单张" : "保真未通过，暂不可保存";
+  const fidelityAccepted = ["passed", "not_required"].includes(version?.verificationStatus);
+  button.disabled = !singleGenerated || !version || !fidelityAccepted || isSaved;
+  button.textContent = isSaved ? "已保存到保存历史" : fidelityAccepted ? "保存当前单张" : "保真未通过，暂不可保存";
+  document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId;
 }
 
 document.querySelector("#singleFidelityReport").addEventListener("click", async () => {
@@ -4123,11 +4124,18 @@ async function generateSingle() {
     document.querySelector("#singleGeneratedArt").hidden = false;
     document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
     const version = currentSingleVersion();
-    const fidelityPassed = version?.verificationStatus === "passed";
-    document.querySelector("#singleCanvasStatus").textContent = fidelityPassed ? "V1 已生成 · 保真通过" : "V1 已生成 · 等待人工保真复核";
-    document.querySelector("#singleAssistantTitle").textContent = fidelityPassed ? "单张图已通过产品保真检查" : "单张图需要人工保真复核";
-    document.querySelector("#singleAssistantText").textContent = fidelityPassed ? "当前单张已自动保存；仍建议人工检查包装文字和 SKU。" : "当前结果已自动保存，请查看保真报告；存在不一致时，可修改提示词后重新生成。";
-    document.querySelector("#singleFidelityReport").hidden = false;
+    const fidelityAccepted = ["passed", "not_required"].includes(version?.verificationStatus);
+    const fidelitySkipped = version?.verificationStatus === "not_required";
+    document.querySelector("#singleCanvasStatus").textContent = fidelitySkipped
+      ? "V1 已生成 · 自动保真已暂停"
+      : fidelityAccepted ? "V1 已生成 · 保真通过" : "V1 已生成 · 等待人工保真复核";
+    document.querySelector("#singleAssistantTitle").textContent = fidelitySkipped
+      ? "单张图已生成"
+      : fidelityAccepted ? "单张图已通过产品保真检查" : "单张图需要人工保真复核";
+    document.querySelector("#singleAssistantText").textContent = fidelitySkipped
+      ? "当前单张已自动保存；自动保真校验已暂停，请人工检查商品、包装文字和 SKU。"
+      : fidelityAccepted ? "当前单张已自动保存；仍建议人工检查包装文字和 SKU。" : "当前结果已自动保存，请查看保真报告；存在不一致时，可修改提示词后重新生成。";
+    document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId;
     document.querySelector(".single-creator-shell").classList.add("revision-open");
     document.querySelector("#singleResultMeta").hidden = false;
     document.querySelector("#singleRevisionPrompt").disabled = false;

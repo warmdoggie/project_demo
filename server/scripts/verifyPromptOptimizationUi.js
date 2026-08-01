@@ -71,6 +71,9 @@ expect(workspace.includes("data-temu-english-copy") && !workspace.includes('data
 expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt save persists English ad copy");
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
+const renderSuiteJobSection = app.slice(app.indexOf("function renderSuiteJob(detail)"), app.indexOf("function renderPromptSuite"));
+expect(renderSuiteJobSection.includes('selector.disabled = slot.status !== "succeeded"'), "Succeeded suite slots remain immediately selectable");
+expect(renderSuiteJobSection.includes('if (slot.status === "manual_review_required")'), "Manual-review controls are limited to the manual-review status");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
 expect(html.includes('id="temuPromptRunLog"'), "Workspace contains prompt run log");
 expect(html.includes('id="temuAnalysisReview"'), "Analysis review region exists");
@@ -129,4 +132,4 @@ expect(
   "A started job switches to explicit regeneration before opening the result pane"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 75 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 77 }, null, 2));

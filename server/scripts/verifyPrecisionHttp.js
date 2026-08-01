@@ -13,6 +13,7 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-http-"));
   process.env.AUTH_REQUIRED = "false";
   process.env.SESSION_SECRET = "precision-http-session-secret";
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
   // Keep a local .env from overriding the Provider selected by each test request.
   process.env.AI_PROVIDER = "";
 

@@ -156,7 +156,9 @@ const singleGenerationSection = app.slice(app.indexOf("async function generateSi
 expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
 expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
-expect(app.includes('version?.verificationStatus === "passed"'), "Single save requires a passed fidelity result");
+expect(app.includes('["passed", "not_required"].includes(version?.verificationStatus)'), "Single save accepts passed and not-required fidelity states");
+expect(app.includes('const fidelitySkipped = version?.verificationStatus === "not_required"'), "Single result copy distinguishes paused fidelity");
+expect(app.includes('document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId'), "Single fidelity report is hidden when no report exists");
 expect(html.includes('id="singleFidelityReport"'), "Single workflow exposes its fidelity report");
 expect(
   app.includes('asset.type === "product_white_bg" || asset.type === "product_standard"'),
@@ -171,4 +173,4 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 70 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 72 }, null, 2));
