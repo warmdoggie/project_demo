@@ -1,0 +1,465 @@
+const assert = require("assert/strict");
+const fs = require("fs");
+const fsPromises = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+const projectRoot = path.join(__dirname, "..", "..");
+const backupKey = "frame/backups/postgres/2026/08/2026-08-01-023000.sql.gz";
+
+function readRequired(relativePath) {
+  const absolutePath = path.join(projectRoot, relativePath);
+  assert(fs.existsSync(absolutePath), `${relativePath} must exist`);
+  return fs.readFileSync(absolutePath, "utf8");
+}
+
+function shellTokens(line) {
+  const tokens = [];
+  let token = "";
+  let quote = "";
+  let escaped = false;
+
+  function flush() {
+    if (token) tokens.push(token);
+    token = "";
+  }
+
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (escaped) {
+      token += character;
+      escaped = false;
+    } else if (character === "\\" && quote !== "'") {
+      escaped = true;
+    } else if (quote) {
+      if (character === quote) quote = "";
+      else token += character;
+    } else if (character === "'" || character === '"') {
+      quote = character;
+    } else if (/\s/.test(character)) {
+      flush();
+    } else if ("|;&<>()".includes(character)) {
+      flush();
+      const pair = `${character}${line[index + 1] || ""}`;
+      if (["||", "&&", ">>", "<<"].includes(pair)) {
+        tokens.push(pair);
+        index += 1;
+      } else {
+        tokens.push(character);
+      }
+    } else if (character === "#" && !token) {
+      break;
+    } else {
+      token += character;
+    }
+  }
+  assert.equal(quote, "", `Unclosed shell quote in: ${line}`);
+  assert.equal(escaped, false, `Trailing shell escape in: ${line}`);
+  flush();
+  return tokens;
+}
+
+function parseShell(source) {
+  const logicalLines = source.replace(/\\\r?\n\s*/g, " ").split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  return logicalLines.map((line) => ({ line, tokens: shellTokens(line) }));
+}
+
+function hasSequence(tokens, sequence) {
+  let cursor = 0;
+  for (const token of tokens) {
+    if (token === sequence[cursor]) cursor += 1;
+    if (cursor === sequence.length) return true;
+  }
+  return false;
+}
+
+function requireStatement(statements, sequence, message) {
+  const index = statements.findIndex(({ tokens }) => {
+    const structuralTokens = tokens.flatMap((token) => token.includes("$(") ? shellTokens(token) : [token]);
+    return hasSequence(structuralTokens, sequence);
+  });
+  assert.notEqual(index, -1, message);
+  return index;
+}
+
+function assignmentValue(statements, name) {
+  const prefix = `${name}=`;
+  const statement = statements.find(({ tokens }) => tokens.some((token) => token.startsWith(prefix)));
+  return statement?.tokens.find((token) => token.startsWith(prefix))?.slice(prefix.length);
+}
+
+function parseIni(source) {
+  const result = {};
+  let section;
+  for (const rawLine of source.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const sectionMatch = line.match(/^\[([^\]]+)\]$/);
+    if (sectionMatch) {
+      section = sectionMatch[1];
+      result[section] ||= {};
+      continue;
+    }
+    assert(section, `INI assignment outside a section: ${line}`);
+    const separator = line.indexOf("=");
+    assert(separator > 0, `Invalid INI assignment: ${line}`);
+    const key = line.slice(0, separator).trim();
+    const value = line.slice(separator + 1).trim();
+    result[section][key] ||= [];
+    result[section][key].push(value);
+  }
+  return result;
+}
+
+function iniValue(parsed, section, key) {
+  const values = parsed[section]?.[key];
+  assert(values, `[${section}] ${key} must be set`);
+  assert.equal(values.length, 1, `[${section}] ${key} must be set once`);
+  return values[0];
+}
+
+function parseLogrotate(source) {
+  const lines = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  assert(lines[0].endsWith("{"), "Logrotate must start with a path block");
+  assert.equal(lines.at(-1), "}", "Logrotate path block must close");
+  const block = { path: lines[0].slice(0, -1).trim(), directives: new Map(), postrotate: [] };
+  let inPostrotate = false;
+  for (const line of lines.slice(1, -1)) {
+    if (line === "postrotate") {
+      assert.equal(inPostrotate, false, "Nested postrotate blocks are invalid");
+      inPostrotate = true;
+    } else if (line === "endscript") {
+      assert.equal(inPostrotate, true, "endscript requires postrotate");
+      inPostrotate = false;
+    } else if (inPostrotate) {
+      block.postrotate.push(shellTokens(line));
+    } else {
+      const [name, ...values] = shellTokens(line);
+      assert(name, `Invalid logrotate directive: ${line}`);
+      block.directives.set(name, values);
+    }
+  }
+  assert.equal(inPostrotate, false, "postrotate must end with endscript");
+  return block;
+}
+
+async function verifyUploadBehavior(uploadModule, temporaryRoot) {
+  const sourcePath = path.join(temporaryRoot, "source.sql.gz");
+  const source = Buffer.from("compressed-postgres-backup");
+  await fsPromises.writeFile(sourcePath, source);
+  const events = [];
+  let stored;
+  const objectStorage = {
+    async putObject(input) {
+      events.push("putObject");
+      stored = Buffer.from(input.body);
+      return { key: input.key, size: stored.length };
+    },
+    async exists() {
+      events.push("exists");
+      return true;
+    },
+    async getObject() {
+      events.push("getObject");
+      return { body: stored };
+    }
+  };
+  const result = await uploadModule.uploadPostgresBackup(
+    { sourcePath, objectKey: backupKey },
+    { objectStorage, fs: fsPromises }
+  );
+  assert.deepEqual(events, ["putObject", "exists", "getObject"], "Upload must put, check existence, then verify downloaded bytes");
+  assert.deepEqual(stored, source, "Upload must store the complete backup bytes");
+  assert.match(result.sha256, /^[a-f0-9]{64}$/, "Upload must report a SHA-256 digest");
+
+  const failedSource = path.join(temporaryRoot, "failed.sql.gz");
+  await fsPromises.writeFile(failedSource, source);
+  const falseVerificationStorage = {
+    async putObject() {},
+    async exists() { return false; },
+    async getObject() { throw new Error("must not read an object that does not exist"); }
+  };
+  await assert.rejects(
+    uploadModule.uploadPostgresBackup(
+      { sourcePath: failedSource, objectKey: backupKey },
+      { objectStorage: falseVerificationStorage, fs: fsPromises }
+    ),
+    /verification/i
+  );
+  assert.equal(await fsPromises.readFile(failedSource, "utf8"), source.toString(), "A failed upload must preserve the local backup");
+
+  const tamperedStorage = {
+    async putObject() {},
+    async exists() { return true; },
+    async getObject() { return { body: Buffer.from("tampered") }; }
+  };
+  await assert.rejects(
+    uploadModule.uploadPostgresBackup(
+      { sourcePath, objectKey: backupKey },
+      { objectStorage: tamperedStorage, fs: fsPromises }
+    ),
+    /digest|bytes|verification/i
+  );
+  await assert.rejects(
+    uploadModule.uploadPostgresBackup(
+      { sourcePath, objectKey: "frame/backups/postgres/../../secret.sql.gz" },
+      { objectStorage, fs: fsPromises }
+    ),
+    /backup key/i
+  );
+  await assert.rejects(
+    uploadModule.uploadPostgresBackup(
+      { sourcePath: "relative.sql.gz", objectKey: backupKey },
+      { objectStorage, fs: fsPromises }
+    ),
+    /absolute/i
+  );
+
+  const exitCode = await uploadModule.main(
+    ["node", "uploadPostgresBackup.js", failedSource, backupKey],
+    { objectStorage: falseVerificationStorage, fs: fsPromises, log() {}, error() {} }
+  );
+  assert.equal(exitCode, 1, "Upload CLI must return nonzero when verification fails");
+}
+
+async function verifyDownloadBehavior(downloadModule, temporaryRoot) {
+  const destinationPath = path.join(temporaryRoot, "restore", "backup.sql.gz");
+  const source = Buffer.from("downloaded-postgres-backup");
+  let reads = 0;
+  const objectStorage = {
+    async getObject({ key }) {
+      reads += 1;
+      assert.equal(key, backupKey);
+      return { body: source };
+    }
+  };
+  const result = await downloadModule.downloadPostgresBackup(
+    { objectKey: backupKey, destinationPath, production: false },
+    { objectStorage, fs: fsPromises, randomBytes: () => Buffer.from("a1b2c3", "hex") }
+  );
+  assert.equal(reads, 1, "Download must fetch exactly the approved object");
+  assert.deepEqual(await fsPromises.readFile(destinationPath), source, "Download must atomically publish the complete object");
+  assert.equal(result.bytes, source.length, "Download must report the published byte count");
+
+  await assert.rejects(
+    downloadModule.downloadPostgresBackup(
+      { objectKey: backupKey, destinationPath, production: false },
+      { objectStorage, fs: fsPromises, randomBytes: () => Buffer.from("d4e5f6", "hex") }
+    ),
+    /exist|overwrite/i
+  );
+  assert.deepEqual(await fsPromises.readFile(destinationPath), source, "Download must never overwrite an existing destination");
+
+  const outsidePath = path.join(temporaryRoot, "outside.sql.gz");
+  await assert.rejects(
+    downloadModule.downloadPostgresBackup(
+      { objectKey: backupKey, destinationPath: outsidePath, production: true },
+      { objectStorage, fs: fsPromises }
+    ),
+    /restore directory/i
+  );
+  assert.equal(reads, 1, "Invalid or existing destinations must be rejected before object storage is read");
+  await assert.rejects(
+    downloadModule.downloadPostgresBackup(
+      { objectKey: "frame/tasks/not-a-backup.sql.gz", destinationPath: path.join(temporaryRoot, "bad.sql.gz"), production: false },
+      { objectStorage, fs: fsPromises }
+    ),
+    /backup key/i
+  );
+
+  await assert.rejects(
+    downloadModule.downloadPostgresBackup(
+      { objectKey: backupKey, destinationPath: "/var/backups/frame/restore/config-check.sql.gz", production: true },
+      {
+        objectStorage,
+        fs: fsPromises,
+        env: { NODE_ENV: "production", OBJECT_STORAGE_DRIVER: "local", OSS_BUCKET: "other", OSS_PREFIX: "other/" }
+      }
+    ),
+    /private object storage configuration/i,
+    "Production download must reject non-approved object storage before touching the destination"
+  );
+}
+
+function verifyChildProcessInjection(verifierModule) {
+  const calls = [];
+  verifierModule.verifyBashSyntax(["first.sh", "second.sh"], (command, args) => {
+    calls.push({ command, args });
+    return { status: 0, stderr: "" };
+  });
+  assert.deepEqual(calls, [
+    { command: "bash", args: ["-n", "first.sh"] },
+    { command: "bash", args: ["-n", "second.sh"] }
+  ], "Shell syntax verification must parse every artifact without executing it");
+  assert.throws(
+    () => verifierModule.verifyBashSyntax(["broken.sh"], () => ({ status: 2, stderr: "syntax error" })),
+    /broken\.sh.*syntax error/i,
+    "Shell syntax failures must fail the verifier"
+  );
+}
+
+function verifyShellArtifacts() {
+  const relativePaths = [
+    "deploy/scripts/backup-postgres.sh",
+    "deploy/scripts/restore-postgres.sh",
+    "deploy/scripts/check-frame.sh"
+  ];
+  const parsed = Object.fromEntries(relativePaths.map((relativePath) => {
+    const source = readRequired(relativePath);
+    assert(source.startsWith("#!/usr/bin/env bash\n") || source.startsWith("#!/usr/bin/env bash\r\n"), `${relativePath} must use bash`);
+    assert(!/(?:AccessKeyId|AccessKeySecret|OPS_ALERT_WEBHOOK_URL)/.test(source), `${relativePath} must not handle or log secret values`);
+    const statements = parseShell(source);
+    assert.deepEqual(statements[0].tokens, ["set", "-Eeuo", "pipefail"], `${relativePath} must enable strict shell mode first`);
+    return [relativePath, statements];
+  }));
+
+  const backup = parsed[relativePaths[0]];
+  assert.equal(assignmentValue(backup, "COMPOSE_FILE"), "/srv/frame/app/deploy/docker-compose.production.yml");
+  assert.equal(assignmentValue(backup, "ENV_FILE"), "/srv/frame/app/production.env");
+  assert.equal(assignmentValue(backup, "STAGING_DIR"), "/srv/frame/backups/staging");
+  assert.equal(assignmentValue(backup, "VERIFIED_DIR"), "/srv/frame/backups/verified");
+  const dump = requireStatement(backup, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "exec", "-T", "postgres", "pg_dump", "--format=plain", "--no-owner", "--no-acl", "|", "gzip", "-9"], "Backup must dump PostgreSQL through the exact production Compose context and gzip -9");
+  const checksum = requireStatement(backup, ["sha256sum", "$BACKUP_FILE"], "Backup must calculate SHA-256 after atomic publication");
+  const upload = requireStatement(backup, ["exec", "-T", "--user", "0", "app", "node", "server/scripts/uploadPostgresBackup.js", "$CONTAINER_BACKUP_FILE", "$OBJECT_KEY"], "Backup must upload through the running app container");
+  const publish = requireStatement(backup, ["mv", "--", "$BACKUP_FILE", "$VERIFIED_FILE"], "Backup must move the verified local copy only after upload verification");
+  const rotate = requireStatement(backup, ["find", "$VERIFIED_DIR", "-type", "f", "-mtime", "+7", "-delete"], "Backup must delete only verified files older than seven days");
+  assert(dump < checksum && checksum < upload && upload < publish && publish < rotate, "Backup operations must occur in dump, checksum, upload, publish, rotation order");
+  requireStatement(backup, ["mv", "--", "$TEMP_BACKUP", "$BACKUP_FILE"], "Backup staging must use an atomic temporary-file rename");
+  requireStatement(backup, ["/srv/frame/app/notify-ops.sh", "frame-backup"], "Backup failures must call the root-owned notification hook with a safe service name");
+  requireStatement(backup, ["mv", "--", "$SUCCESS_TEMP", "$SUCCESS_MARKER"], "Backup success marker must be atomically published");
+
+  const restore = parsed[relativePaths[1]];
+  assert.equal(assignmentValue(restore, "DRILL_DATABASE"), "frame_restore_drill", "Restore database must be the literal drill database");
+  assert.equal(assignmentValue(restore, "RESTORE_DIR"), "/srv/frame/backups/restore");
+  const download = requireStatement(restore, ["server/scripts/downloadPostgresBackup.js", "$OBJECT_KEY", "$CONTAINER_BACKUP_FILE"], "Restore must download the explicit requested backup key");
+  const gzipTest = requireStatement(restore, ["gzip", "-t", "$BACKUP_FILE"], "Restore must test gzip integrity before database creation");
+  const create = requireStatement(restore, ["createdb", "$DRILL_DATABASE"], "Restore must create only the drill database");
+  const restoreData = requireStatement(restore, ["gzip", "-dc", "$BACKUP_FILE", "|", "docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "exec", "-T", "postgres", "psql", "--set", "ON_ERROR_STOP=on", "--dbname", "$DRILL_DATABASE"], "Restore must fail on SQL errors in the isolated drill database");
+  const recordQuery = requireStatement(restore, ["--command", "SELECT", "COUNT", "(", "*", ")", "FROM", "records", ";"], "Restore must query the restored record count");
+  const adminQuery = requireStatement(restore, ["--command", "SELECT", "COUNT", "(", "*", ")", "FROM", "records", "WHERE", "collection", "=", "users", "AND", "data-", ">>", "role", "=", "admin", ";"], "Restore must query restored administrators");
+  const success = requireStatement(restore, ["mv", "--", "$SUCCESS_TEMP", "$SUCCESS_MARKER"], "Restore success marker must be atomically published");
+  const literalCheck = requireStatement(restore, ["if", "[[", "$DRILL_DATABASE", "!=", "frame_restore_drill", "]]"], "Restore must validate the literal drill database before any drop");
+  const drop = requireStatement(restore, ["dropdb", "--if-exists", "$DRILL_DATABASE"], "Restore may drop only the validated drill database");
+  assert(download < gzipTest && gzipTest < create && create < restoreData && restoreData < recordQuery && recordQuery < adminQuery && adminQuery < success && success < literalCheck && literalCheck < drop, "Restore drill operations must preserve validation and evidence ordering");
+  assert(restore.some(({ tokens }) => tokens.includes("--confirm-drop")), "Restore cleanup must require a non-interactive explicit confirmation flag");
+  for (const { tokens } of restore) {
+    const dropIndex = tokens.indexOf("dropdb");
+    if (dropIndex !== -1) {
+      assert.equal(tokens.at(-1), "$DRILL_DATABASE", "Drop command must target only the validated drill database variable");
+      assert.equal(hasSequence(tokens.slice(dropIndex), ["--dbname", "frame"]), false, "Restore must never target the production frame database");
+    }
+  }
+  requireStatement(restore, ["/srv/frame/app/notify-ops.sh", "frame-restore-drill"], "Restore failures must notify with a safe service name");
+
+  const health = parsed[relativePaths[2]];
+  assert.equal(assignmentValue(health, "WARNING_DISK_PERCENT"), "70");
+  assert.equal(assignmentValue(health, "CRITICAL_DISK_PERCENT"), "85");
+  assert.equal(assignmentValue(health, "CERTIFICATE_WARNING_SECONDS"), "1209600");
+  assert.equal(assignmentValue(health, "BACKUP_MAX_AGE_SECONDS"), "129600");
+  requireStatement(health, ["curl", "--fail", "--silent", "--show-error", "--max-time", "10", "--output", "/dev/null", "https://frame.heciai.net/api/health"], "Health must make a bounded HTTPS request without logging its body");
+  requireStatement(health, ["docker", "inspect", "--format"], "Health must inspect exact container health state");
+  requireStatement(health, ["frame-app", "frame-postgres"], "Health must require exactly the two production containers");
+  requireStatement(health, ["df", "-P", "/srv/frame"], "Health must measure the production volume");
+  const certificateGuard = health.find(({ tokens }) => tokens.includes("$CERTIFICATE_PATH") && tokens.includes("-f"));
+  assert(certificateGuard, "Health must require the resolved Let's Encrypt certificate file");
+  assert.equal(certificateGuard.tokens.includes("-L"), false, "Health must accept Let's Encrypt's normal live-directory certificate symlink");
+  requireStatement(health, ["openssl", "x509", "-checkend", "$CERTIFICATE_WARNING_SECONDS", "-noout", "-in", "$CERTIFICATE_PATH"], "Health must fail for a certificate with 14 days or less remaining");
+  requireStatement(health, ["stat", "-c", "%Y", "$BACKUP_SUCCESS_MARKER"], "Health must read the successful-backup marker time");
+  requireStatement(health, ["fail_check", "disk usage is critical", "2"], "Critical disk status must use the distinct nonzero critical exit");
+  requireStatement(health, ["fail_check", "disk usage is warning"], "Warning disk status must fail the health service");
+  assert.equal(assignmentValue(health, "exit_code"), "${2:-1}", "Ordinary health failures must default to a nonzero exit");
+  requireStatement(health, ["exit", "$exit_code"], "Health failures must return their nonzero status");
+  requireStatement(health, ["/srv/frame/app/notify-ops.sh", "frame-health"], "Health failures must notify with a safe service name");
+}
+
+function verifySystemdArtifacts() {
+  const backupService = parseIni(readRequired("deploy/systemd/frame-backup.service"));
+  const backupTimer = parseIni(readRequired("deploy/systemd/frame-backup.timer"));
+  const healthService = parseIni(readRequired("deploy/systemd/frame-health.service"));
+  const healthTimer = parseIni(readRequired("deploy/systemd/frame-health.timer"));
+
+  for (const [name, unit, executable] of [
+    ["backup", backupService, "/srv/frame/app/deploy/scripts/backup-postgres.sh"],
+    ["health", healthService, "/srv/frame/app/deploy/scripts/check-frame.sh"]
+  ]) {
+    assert.equal(iniValue(unit, "Service", "Type"), "oneshot", `${name} must be a oneshot service`);
+    assert.equal(iniValue(unit, "Service", "User"), "root", `${name} requires root for Docker and host health boundaries`);
+    assert.equal(iniValue(unit, "Service", "Group"), "root");
+    assert.equal(iniValue(unit, "Service", "WorkingDirectory"), "/srv/frame/app");
+    assert.equal(iniValue(unit, "Service", "UMask"), "0077");
+    assert.equal(iniValue(unit, "Service", "ExecStart"), `/usr/bin/bash ${executable}`);
+  }
+  assert.equal(iniValue(backupTimer, "Timer", "OnCalendar"), "*-*-* 02:30:00 Asia/Shanghai", "Backup must run daily at 02:30 Asia/Shanghai");
+  assert.equal(iniValue(backupTimer, "Timer", "Persistent"), "true");
+  assert.equal(iniValue(backupTimer, "Timer", "RandomizedDelaySec"), "0", "Backup timer must not drift outside the exact window");
+  assert.equal(iniValue(healthTimer, "Timer", "OnCalendar"), "*-*-* *:00/5:00", "Health must run every five minutes");
+  assert.equal(iniValue(healthTimer, "Timer", "Persistent"), "true");
+  assert.equal(iniValue(healthTimer, "Timer", "RandomizedDelaySec"), "0");
+  assert.equal(iniValue(backupTimer, "Install", "WantedBy"), "timers.target");
+  assert.equal(iniValue(healthTimer, "Install", "WantedBy"), "timers.target");
+}
+
+function verifyLogrotateArtifact() {
+  const config = parseLogrotate(readRequired("deploy/logrotate/frame-nginx"));
+  assert.equal(config.path, "/var/log/nginx/frame.heciai.net.access.log /var/log/nginx/frame.heciai.net.error.log");
+  for (const directive of ["daily", "compress", "missingok", "notifempty", "sharedscripts"]) {
+    assert(config.directives.has(directive), `Logrotate must enable ${directive}`);
+  }
+  assert.deepEqual(config.directives.get("rotate"), ["14"], "Logrotate must retain 14 rotations");
+  assert(config.postrotate.some((tokens) => hasSequence(tokens, ["kill", "-USR1"])), "Logrotate must signal Nginx to reopen log files");
+  assert(config.postrotate.some((tokens) => tokens.includes("/run/nginx.pid")), "Logrotate must use the Nginx PID file");
+}
+
+function verifyPackageScript() {
+  const packageJson = JSON.parse(readRequired("package.json"));
+  assert.equal(packageJson.scripts["verify:operations-artifacts"], "node server/scripts/verifyOperationsArtifacts.js");
+}
+
+function verifyBashSyntax(relativePaths, runCommand) {
+  for (const relativePath of relativePaths) {
+    const result = runCommand("bash", ["-n", relativePath]);
+    assert.equal(result.status, 0, `${relativePath} failed bash syntax verification: ${String(result.stderr || "").trim()}`);
+  }
+}
+
+async function main() {
+  for (const relativePath of [
+    "server/scripts/uploadPostgresBackup.js",
+    "server/scripts/downloadPostgresBackup.js",
+    "deploy/scripts/backup-postgres.sh",
+    "deploy/scripts/restore-postgres.sh",
+    "deploy/scripts/check-frame.sh",
+    "deploy/systemd/frame-backup.service",
+    "deploy/systemd/frame-backup.timer",
+    "deploy/systemd/frame-health.service",
+    "deploy/systemd/frame-health.timer",
+    "deploy/logrotate/frame-nginx"
+  ]) readRequired(relativePath);
+
+  const temporaryRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), "frame-operations-"));
+  try {
+    const uploadModule = require("./uploadPostgresBackup");
+    const downloadModule = require("./downloadPostgresBackup");
+    await verifyUploadBehavior(uploadModule, temporaryRoot);
+    await verifyDownloadBehavior(downloadModule, temporaryRoot);
+    verifyChildProcessInjection(module.exports);
+    verifyShellArtifacts();
+    verifySystemdArtifacts();
+    verifyLogrotateArtifact();
+    verifyPackageScript();
+  } finally {
+    await fsPromises.rm(temporaryRoot, { recursive: true, force: true });
+  }
+  console.log(JSON.stringify({ ok: true, checks: 74 }, null, 2));
+}
+
+module.exports = { parseShell, parseIni, parseLogrotate, verifyBashSyntax };
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.stack || error.message);
+    process.exitCode = 1;
+  });
+}

@@ -1,0 +1,21 @@
+[Unit]
+Description=Frame production health checks
+Requires=docker.service
+After=docker.service nginx.service network-online.target
+Wants=nginx.service network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/srv/frame/app
+UMask=0077
+EnvironmentFile=/srv/frame/app/production.env
+ExecStart=/usr/bin/bash /srv/frame/app/deploy/scripts/check-frame.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=frame-health
+TimeoutStartSec=1min
+
+[Install]
+WantedBy=multi-user.target

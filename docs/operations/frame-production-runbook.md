@@ -103,3 +103,35 @@ This procedure is for an Ubuntu 24.04 staging or production ECS only. Do not run
    ```
 
 5. Verify that HTTP redirects except for `/.well-known/acme-challenge/`, HTTPS serves the application, and `/api/auth/login` is rate-limited. The final Nginx configuration proxies only to `127.0.0.1:3000`; Compose binds that port to loopback and does not publish PostgreSQL. Keep only 80 and 443 publicly reachable in the ECS security group (with SSH restricted to approved administrator addresses); do not expose 3000 or 5432. Nginx owns the single HSTS header after suppressing Helmet's upstream copy, while Helmet continues to manage the other application security headers. No WebSocket upgrade directives are configured because the current application has no WebSocket endpoint.
+
+## Backup and health failure notification
+
+Install the notification hook locally on the ECS as a root-owned file; do not add the company webhook value or the installed hook to the repository. Put `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` in the root-owned `/srv/frame/app/production.env`. The systemd services pass only a fixed service name and a short allow-listed summary. The hook adds the hostname and timestamp and does not send command output, object keys, URLs, credentials, environment values, or backup contents.
+
+```sh
+sudo install -o root -g root -m 0700 /dev/stdin /srv/frame/app/notify-ops.sh <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+service="${1:-}"
+summary="${2:-}"
+if [[ ! "$service" =~ ^[A-Za-z0-9._-]{1,64}$ || ! "$summary" =~ ^[A-Za-z0-9._\ -]{1,160}$ ]]; then
+  exit 2
+fi
+if [[ ! "${OPS_ALERT_WEBHOOK_URL:-}" =~ ^https://[A-Za-z0-9._~:/?\&=%+-]+$ ]]; then
+  exit 2
+fi
+
+hostname="$(hostname --fqdn)"
+if [[ ! "$hostname" =~ ^[A-Za-z0-9.-]{1,253}$ ]]; then
+  exit 2
+fi
+timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+payload="$(printf '{"hostname":"%s","service":"%s","timestamp":"%s","error_summary":"%s"}' "$hostname" "$service" "$timestamp" "$summary")"
+printf 'url = "%s"\n' "$OPS_ALERT_WEBHOOK_URL" \
+  | curl --config - --fail --silent --show-error --max-time 10 --output /dev/null \
+      --header 'Content-Type: application/json' --data-binary "$payload"
+EOF
+```
+
+After installing the repository artifacts, copy the systemd units and logrotate file as root, run `systemd-analyze verify` on all four units, enable both timers, and inspect their next trigger times. Do not run a restore against `frame`. A restore drill always downloads one explicit approved backup key into `/srv/frame/backups/restore/`, creates only `frame_restore_drill`, validates record and administrator counts, and writes `last-success.json`. By default it preserves the drill database for separate administrator review and cleanup. For an approved unattended drill, pass `--confirm-drop` at the start so that a successful run automatically drops only the literal drill database; failed runs always retain their database and downloaded evidence.

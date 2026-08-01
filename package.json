@@ -23,6 +23,7 @@
     "verify:product-standardization-ui": "node server/scripts/verifyProductImageStandardizationUi.js",
     "verify:production-security": "node server/scripts/verifyProductionSecurity.js",
     "verify:production-artifacts": "node server/scripts/verifyProductionArtifacts.js",
+    "verify:operations-artifacts": "node server/scripts/verifyOperationsArtifacts.js",
     "verify:async-generation": "node server/scripts/verifyAsyncGeneration.js",
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
