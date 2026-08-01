@@ -472,14 +472,10 @@ async function planSlotsWithConfig(input, config = {}) {
 async function planSlots(input) {
   const role = getPromptRoleConfig("creative_planner");
   return planSlotsWithConfig(input, {
-    baseUrl: role.baseUrl,
-    apiKey: role.apiKey,
-    model: role.model,
-    path: role.path,
+    ...role,
     timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS,
     temperature: process.env.PROMPT_AGENT_TEMPERATURE,
     maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS,
-    proxyUrl: role.proxyUrl
   });
 }
 

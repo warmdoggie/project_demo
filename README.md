@@ -405,15 +405,17 @@ OPERATIONS_RUNBOOK.md            运维、备份和恢复流程（阶段 3 创�
 本地无费用验证使用：
 
 ```text
-PROMPT_AGENT_PROVIDER=mock
+VISUAL_ANALYZER_PROVIDER=mock
+CREATIVE_PLANNER_PROVIDER=mock
+COPY_AGENT_PROVIDER=mock
 FIDELITY_PROVIDER=mock
 ```
 
-启用真实策划和视觉验真时，需要显式配置 `.env.example` 中的 Prompt Agent 与 Fidelity 变量。真实模型调用可能产生费用；系统不会在真实 Provider 配置失败时静默回退到 mock。
+启用真实策划和视觉验真时，需要显式配置 `.env.example` 中每个生文角色的 `*_PROVIDER`、`*_MODEL`，以及对应的 `PROMPT_PROVIDER_<供应商>_*` 档案。真实模型调用可能产生费用；系统不会在真实 Provider 配置失败时静默回退到 mock。
 
-Prompt Agent 与生图 Provider 完全分离：`PROMPT_AGENT_API_KEY` 只供 APIMart `qwen3.6-flash` 生成结构化 Creative IR，`APIMART_API_KEY` 只供 Gemini 生图。两者不会互相回退或复用。服务端再将 Creative IR、锁定事实和 17 个图位 Skill 确定性编译为最终提示词。
+三个生文角色可以分别选择 APIMart、千问官方或其他 OpenAI Chat Completions 兼容供应商。供应商档案中的 API Key 只用于生文，生图仍使用 `APIMART_API_KEY` 等生图配置；两条链路不会互相回退或复用。服务端再将 Creative IR、锁定事实和 17 个图位 Skill 确定性编译为最终提示词。
 
-如本机访问 APIMart 需要代理，可设置 `PROMPT_AGENT_PROXY_URL`；未单独设置时，Prompt Agent 会复用 `APIMART_PROXY_URL`。代理地址可以共享，但生文 Key 与生图 Key 仍保持独立。
+如某个生文供应商需要代理，请填写其 `PROMPT_PROVIDER_<供应商>_PROXY_URL`。供应商档案不会自动复用生图代理或生图 Key。
 
 真实 Prompt Agent 联调必须手动执行，且可能产生一次生文费用。先运行最小连通性检查：
 

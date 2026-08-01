@@ -1,4 +1,7 @@
-const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
+const { spawn } = require("child_process");
+const http = require("http");
+const path = require("path");
+const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { normalizeCreativeIrFactReferences } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
@@ -142,6 +145,33 @@ function input() {
 
 function response(payload, status = 200) {
   return { ok: status >= 200 && status < 300, status, headers: { get: (name) => name === "x-request-id" ? "request-test-001" : null }, json: async () => payload };
+}
+
+async function liveFailureReport() {
+  const server = http.createServer((request, response) => {
+    response.writeHead(401, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: { message: "authentication failed" } }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const child = spawn(process.execPath, [path.join(__dirname, "verifyPromptAgentLive.js")], {
+    env: {
+      ...process.env,
+      CREATIVE_PLANNER_PROVIDER: "qwen",
+      CREATIVE_PLANNER_MODEL: "qwen-live-test",
+      PROMPT_PROVIDER_QWEN_BASE_URL: `http://127.0.0.1:${port}/v1`,
+      PROMPT_PROVIDER_QWEN_API_KEY: "live-test-secret",
+      PROMPT_AGENT_LIVE_MODE: "preflight"
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  const exitCode = await new Promise((resolve) => child.on("close", resolve));
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return { exitCode, stdout, report: JSON.parse(stderr) };
 }
 
 async function main() {
@@ -514,7 +544,39 @@ async function main() {
     "APIMart planner contract retains ordered slot-instance identities"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 56 }, null, 2));
+  const originalFetch = globalThis.fetch;
+  const originalPlannerEnv = {
+    CREATIVE_PLANNER_PROVIDER: process.env.CREATIVE_PLANNER_PROVIDER,
+    CREATIVE_PLANNER_MODEL: process.env.CREATIVE_PLANNER_MODEL,
+    PROMPT_PROVIDER_QWEN_BASE_URL: process.env.PROMPT_PROVIDER_QWEN_BASE_URL,
+    PROMPT_PROVIDER_QWEN_API_KEY: process.env.PROMPT_PROVIDER_QWEN_API_KEY
+  };
+  process.env.CREATIVE_PLANNER_PROVIDER = "qwen";
+  process.env.CREATIVE_PLANNER_MODEL = "qwen-runtime-model";
+  process.env.PROMPT_PROVIDER_QWEN_BASE_URL = "https://qwen.example.test/v1";
+  process.env.PROMPT_PROVIDER_QWEN_API_KEY = "runtime-secret";
+  globalThis.fetch = async () => response({
+    model: "qwen-runtime-resolved",
+    choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }]
+  });
+  try {
+    const runtimeResult = await planSlots(input());
+    expect(runtimeResult.meta.provider === "qwen", "Runtime planner retains its configured provider identity");
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalPlannerEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
+  const liveFailure = await liveFailureReport();
+  expect(liveFailure.exitCode === 1 && !liveFailure.stdout, "Failed live preflight exits once without a success report");
+  expect(liveFailure.report.provider === "qwen", "Failed live preflight retains the configured provider");
+  expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
+  expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
+
+  console.log(JSON.stringify({ ok: true, cases: 61 }, null, 2));
 }
 
 main().catch((error) => {

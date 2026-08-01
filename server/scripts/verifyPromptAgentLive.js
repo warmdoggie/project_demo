@@ -43,6 +43,9 @@ async function preflight(options) {
     const classification = classifyPromptProviderFailure(response.status, message);
     const error = new Error(`${classification.code}: prompt provider preflight failed`);
     error.code = classification.code;
+    error.failureCategory = classification.failureCategory;
+    error.provider = options.provider;
+    error.model = options.model;
     throw error;
   }
   const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
@@ -90,17 +93,21 @@ async function plannerSmoke(options) {
   };
 }
 
+let liveOptions;
+
 async function main() {
   require("../config/env");
-  const options = config();
+  liveOptions = config();
   const mode = String(process.env.PROMPT_AGENT_LIVE_MODE || "preflight").trim().toLowerCase();
-  const report = mode === "planner" ? await plannerSmoke(options) : await preflight(options);
+  const report = mode === "planner" ? await plannerSmoke(liveOptions) : await preflight(liveOptions);
   console.log(JSON.stringify(report, null, 2));
 }
 
 main().catch((error) => {
   console.error(JSON.stringify({
     ok: false,
+    provider: error.provider || liveOptions?.provider || "unknown",
+    requestedModel: error.model || liveOptions?.model || "unknown",
     code: error.code || "LIVE_PREFLIGHT_FAILED",
     failureCategory: error.failureCategory || "unknown",
     message: sanitizeResponsePreview(error.message || "Live preflight failed", 200)

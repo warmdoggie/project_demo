@@ -70,11 +70,12 @@ npm run smoke:provider-live
 
 ## 6. 本次联调记录
 
-### Prompt Agent（APIMart qwen3.6-flash）
+### Prompt Agent（按角色选择兼容供应商）
 
-- `PROMPT_AGENT_API_KEY` 必须与生图用的 `APIMART_API_KEY` 分开配置，不允许回退复用。
+- `VISUAL_ANALYZER_PROVIDER`、`CREATIVE_PLANNER_PROVIDER`、`COPY_AGENT_PROVIDER` 分别选择供应商；模型由对应的 `*_MODEL` 配置。
+- 生文连接信息使用 `PROMPT_PROVIDER_<供应商>_BASE_URL`、`API_KEY`、`PATH` 和 `PROXY_URL`，不得回退复用生图的 `APIMART_API_KEY` 或代理。
 - 离线门禁：`npm run verify:prompt-agent-provider`，不访问外部服务、不计费。
-- 真实预检：`npm run verify:prompt-agent-live`，仅在获得一次可能计费调用的明确批准后执行，不自动重试。
+- 真实预检使用 `creative_planner` 当前选择的供应商档案：`npm run verify:prompt-agent-live`。仅在获得一次可能计费调用的明确批准后执行，不自动重试。
 - 预检成功后，设置 `PROMPT_AGENT_LIVE_MODE=planner` 可再验证一次单 `hero` Creative IR；该步骤只生文，不生图。
 - 401、402、模型无权限、模型不存在分别归类为 `INVALID_API_KEY`、`INSUFFICIENT_BALANCE`、`MODEL_NOT_AUTHORIZED`、`MODEL_NOT_FOUND`。
 - 输出禁止包含 Key、Authorization、完整请求、Base64 图片或原始失败响应。
