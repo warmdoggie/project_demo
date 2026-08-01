@@ -221,11 +221,8 @@ record_release() {
 
 postgres_directory_is_new() {
   [[ -d "$POSTGRES_DIR" && ! -L "$POSTGRES_DIR" ]] || return 1
-  if [[ -e "$POSTGRES_DIR/lost+found" || -L "$POSTGRES_DIR/lost+found" ]]; then
-    [[ -d "$POSTGRES_DIR/lost+found" && ! -L "$POSTGRES_DIR/lost+found" ]] || return 1
-  fi
   local unexpected_entry
-  unexpected_entry="$(find "$POSTGRES_DIR" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" || return 1
+  unexpected_entry="$(find "$POSTGRES_DIR" -mindepth 1 -maxdepth 1 -print -quit)" || return 1
   [[ -z "$unexpected_entry" ]]
 }
 
@@ -254,7 +251,11 @@ fail_after_activation() {
       die "$summary; previous app recovery failed, APP_VERSION restoration was attempted, and app stop was attempted"
     fi
   else
-    if ! restore_original_app_version || ! stop_unpublished_app "$failed_sha"; then
+    local restore_status=0
+    local stop_status=0
+    restore_original_app_version || restore_status="$?"
+    stop_unpublished_app "$failed_sha" || stop_status="$?"
+    if (( restore_status != 0 || stop_status != 0 )); then
       die "$summary; APP_VERSION restore or unpublished app stop failed"
     fi
   fi

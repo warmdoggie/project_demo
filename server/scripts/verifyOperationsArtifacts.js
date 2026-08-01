@@ -471,7 +471,8 @@ function verifyBootstrapArtifact() {
   assert(keyring < dockerKey && dockerKey < dockerRepository && dockerRepository < packages, "Docker key and repository must be configured before Docker packages are installed");
   requireStatement(statements, ["useradd", "--system", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "frame-deploy"], "Bootstrap must create a non-login deployment account");
   requireStatement(statements, ["install", "-d", "-o", "frame-deploy", "-g", "frame-deploy", "-m", "0750", "/srv/frame/app"], "Bootstrap must assign the checkout to the non-login deployment account");
-  requireStatement(statements, ["find", "/srv/frame/app", "-xdev", "-path", "/srv/frame/app/production.env", "-prune", "-o", "-exec", "chown", "frame-deploy:frame-deploy", "{}", "+"], "Bootstrap reruns must repair checkout ownership without changing production.env ownership");
+  const ownershipRepair = requireStatement(statements, ["find", "/srv/frame/app", "-xdev", "-path", "/srv/frame/app/production.env", "-prune", "-o", "-exec", "chown", "-h", "frame-deploy:frame-deploy", "{}", "+"], "Bootstrap reruns must repair checkout ownership without dereferencing links or changing production.env ownership");
+  assert.equal(statements[ownershipRepair].tokens.includes("-L"), false, "Checkout ownership repair must not make find follow symlinks");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0700", "/srv/frame/backups", "/srv/frame/logs", "/srv/frame/releases"], "Bootstrap must restrict operational data directories");
   requireStatement(statements, ["chown", "root:root", "/srv/frame/app/production.env"], "Bootstrap must keep production.env root-owned");
   requireStatement(statements, ["chmod", "0600", "/srv/frame/app/production.env"], "Bootstrap must keep production.env root-readable only");
@@ -479,6 +480,38 @@ function verifyBootstrapArtifact() {
   assert.equal(statements.some(({ tokens }) => tokens.some((token) => ["ufw", "iptables", "ip6tables", "firewall-cmd"].includes(token))), false, "Bootstrap must not change host or cloud firewall policy");
   assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["git", "clone"])), false, "Bootstrap must not clone a repository");
   assert.doesNotMatch(source, /AccessKey(?:Id|Secret)/, "Bootstrap must not create long-lived cloud credentials");
+}
+
+function verifyBootstrapOwnershipRuntime(temporaryRoot) {
+  const source = readRequired("deploy/scripts/bootstrap-ubuntu.sh");
+  const ownershipLine = source.split(/\r?\n/).find((line) => line.startsWith("find /srv/frame/app "));
+  assert(ownershipLine, "Bootstrap ownership repair command must exist");
+  const root = path.join(temporaryRoot, "bootstrap-ownership");
+  const appDir = path.join(root, "app");
+  const externalDir = path.join(root, "external");
+  const stubDir = path.join(root, "stub-bin");
+  const eventFile = path.join(root, "chown.events");
+  const externalMarker = path.join(externalDir, "must-not-be-traversed");
+  fs.mkdirSync(appDir, { recursive: true });
+  fs.mkdirSync(externalDir, { recursive: true });
+  fs.mkdirSync(stubDir, { recursive: true });
+  fs.writeFileSync(path.join(appDir, "production.env"), "secret-placeholder\n");
+  fs.writeFileSync(externalMarker, "outside\n");
+  fs.symlinkSync(externalDir, path.join(appDir, "outside-link"), process.platform === "win32" ? "junction" : "dir");
+  fs.writeFileSync(path.join(stubDir, "chown"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$CHOWN_EVENT_FILE"\n[[ "$1" == "-h" ]] || exit 41\n[[ "$*" != *"$EXTERNAL_MARKER"* ]] || exit 42\n`, { mode: 0o700 });
+  const rewrittenOwnership = ownershipLine.replaceAll("/srv/frame/app", bashPath(appDir));
+  const result = runBashHarness(`
+set -Eeuo pipefail
+export PATH='${bashPath(stubDir)}':"$PATH"
+export CHOWN_EVENT_FILE='${bashPath(eventFile)}'
+export EXTERNAL_MARKER='${bashPath(externalMarker)}'
+${rewrittenOwnership}
+`);
+  assert.equal(result.status, 0, `Checkout ownership repair must use link-safe chown: ${result.stderr}`);
+  const events = fs.readFileSync(eventFile, "utf8");
+  assert.match(events, /^-h frame-deploy:frame-deploy /m, "Ownership repair must invoke chown with no-dereference mode");
+  assert.doesNotMatch(events, /must-not-be-traversed/, "Ownership repair must not traverse the external symlink target");
+  assert.equal(fs.readFileSync(externalMarker, "utf8"), "outside\n", "External symlink target must remain untouched by ownership repair");
 }
 
 function verifyBootstrapNginxRuntime(temporaryRoot) {
@@ -618,6 +651,9 @@ STATE_FAIL=${options.stateFail ? "true" : "false"}
 STATE_OWNERSHIP=${options.stateOwnership || "root:root"}
 STATE_MODE=${options.stateMode || "600"}
 FIND_FAIL=${options.findFails ? "true" : "false"}
+RESTORE_FAIL=${options.restoreFails ? "true" : "false"}
+STOP_FAIL=${options.stopFails ? "true" : "false"}
+ENV_MOVE_COUNT=0
 RUNNING_SHA="$OLD_SHA"
 ${approvedSha ? `export APPROVED_RELEASE_SHA=${approvedSha}` : "unset APPROVED_RELEASE_SHA"}
 git() {
@@ -638,6 +674,10 @@ docker() {
   printf 'docker:%s:IMAGE_TAG=%s\\n' "$*" "\${IMAGE_TAG:-}" >> "$EVENT_FILE"
   if [[ "$1 $2" == "ps -a" ]]; then printf '%s\\n' "$EXISTING_CONTAINERS"; return; fi
   if [[ "$1 $2" == "image inspect" ]]; then printf '%s\\n' "\${*: -1}" | sed 's/^frame-app://'; return; fi
+  if [[ "$1" == compose && "$*" == *" stop app"* ]]; then
+    if [[ "$STOP_FAIL" == true ]]; then printf 'stop-failed\\n' >> "$EVENT_FILE"; return 1; fi
+    return 0
+  fi
   if [[ "$1" == compose && "$*" == *" up -d app"* ]]; then RUNNING_SHA="$IMAGE_TAG"; return; fi
   if [[ "$1" == inspect && "$*" == *State.Health* ]]; then
     if [[ "$FAIL_HEALTH" == all || ( "$FAIL_HEALTH" == new && "$RUNNING_SHA" == "$EXPECTED_SHA" ) ]]; then printf 'unhealthy\\n'; else printf 'healthy\\n'; fi
@@ -666,7 +706,14 @@ stat() {
 install() { :; }
 chown() { :; }
 chmod() { :; }
-mv() { if [[ "$STATE_FAIL" == true && "\${*: -1}" == */state ]]; then printf 'state-publish-failed\\n' >> "$EVENT_FILE"; return 1; fi; command mv "$@"; }
+mv() {
+  if [[ "\${*: -1}" == */production.env ]]; then
+    ENV_MOVE_COUNT=$((ENV_MOVE_COUNT + 1))
+    if [[ "$RESTORE_FAIL" == true && "$ENV_MOVE_COUNT" -ge 2 ]]; then printf 'env-restore-failed\\n' >> "$EVENT_FILE"; return 1; fi
+  fi
+  if [[ "$STATE_FAIL" == true && "\${*: -1}" == */state ]]; then printf 'state-publish-failed\\n' >> "$EVENT_FILE"; return 1; fi
+  command mv "$@"
+}
 ${rewritten}
 `;
 }
@@ -740,8 +787,9 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert.notEqual(hiddenPostgres.result.status, 0, "A hidden PostgreSQL-directory entry must make first release fail closed");
   assert.doesNotMatch(hiddenPostgres.events, /backup|docker:build|up -d app/, "Hidden PostgreSQL content must be rejected before activation side effects");
 
-  const lostFound = scenario("first-lost-found", { state: false, postgresLostFound: true, backupRequiresApp: true, args: [NEW_SHA] });
-  assert.equal(lostFound.result.status, 0, `A filesystem-owned lost+found directory alone must still count as a new PostgreSQL volume: ${lostFound.result.stderr}`);
+  const lostFound = scenario("first-lost-found", { state: false, postgresLostFound: true, args: [NEW_SHA] });
+  assert.notEqual(lostFound.result.status, 0, "Any lost+found entry must make the Compose-mounted PostgreSQL data directory nonempty");
+  assert.doesNotMatch(lostFound.events, /backup|docker:build|up -d app/, "lost+found must be rejected before build or container activation");
 
   for (const [name, options] of [
     ["first-lost-found-file", { postgresLostFoundFile: true }],
@@ -769,6 +817,20 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert.equal(fs.existsSync(path.join(baselineFailure.releasesDir, "state")), false, "Failed baseline backup must not publish release state");
   assert.match(baselineFailure.events, / stop app/, "Failed first release must stop the unpublished app");
   assert.match(fs.readFileSync(path.join(baselineFailure.appDir, "production.env"), "utf8"), new RegExp(`APP_VERSION=${OLD_SHA}`), "Failed first release must restore the original APP_VERSION");
+
+  for (const stopFails of [false, true]) {
+    const cleanupFailure = scenario(`first-cleanup-restore-fail-stop-${stopFails ? "fail" : "success"}`, { state: false, backupFails: true, restoreFails: true, stopFails, args: [NEW_SHA] });
+    assert.notEqual(cleanupFailure.result.status, 0, "Failed APP_VERSION restoration must keep first-release cleanup nonzero");
+    assert.match(cleanupFailure.events, /env-restore-failed/, "The isolated harness must inject an APP_VERSION restoration failure");
+    assert.match(cleanupFailure.events, / stop app/, "First-release cleanup must attempt app stop even when APP_VERSION restoration fails");
+    if (stopFails) assert.match(cleanupFailure.events, /stop-failed/, "The isolated harness must inject the requested app-stop failure");
+    else assert.doesNotMatch(cleanupFailure.events, /stop-failed/, "The isolated harness must retain the successful app-stop branch");
+  }
+
+  const stopOnlyFailure = scenario("first-cleanup-stop-only-fail", { state: false, backupFails: true, stopFails: true, args: [NEW_SHA] });
+  assert.notEqual(stopOnlyFailure.result.status, 0, "Failed app stop alone must keep first-release cleanup nonzero");
+  assert.doesNotMatch(stopOnlyFailure.events, /env-restore-failed/, "Stop-only failure must retain successful APP_VERSION restoration");
+  assert.match(stopOnlyFailure.events, /stop-failed/, "Stop-only failure must exercise the injected nonzero stop status");
 
   const firstStateFailure = scenario("first-state-failure", { state: false, stateFail: true, args: [NEW_SHA] });
   assert.notEqual(firstStateFailure.result.status, 0, "First-release state publication failure must fail the release");
@@ -1029,6 +1091,7 @@ async function main() {
     verifyHealthFailureRuntime();
     verifyHealthFinalOutputRuntime();
     verifyBootstrapArtifact();
+    verifyBootstrapOwnershipRuntime(temporaryRoot);
     verifyBootstrapNginxRuntime(temporaryRoot);
     verifyReleaseArtifact();
     verifyReleaseRuntime(temporaryRoot);

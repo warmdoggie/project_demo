@@ -97,7 +97,7 @@ install -d -o root -g root -m 0755 /srv/frame
 install -d -o frame-deploy -g frame-deploy -m 0750 /srv/frame/app
 install -d -o 70 -g 70 -m 0700 /srv/frame/postgres
 install -d -o root -g root -m 0700 /srv/frame/backups /srv/frame/logs /srv/frame/releases
-find /srv/frame/app -xdev -path /srv/frame/app/production.env -prune -o -exec chown frame-deploy:frame-deploy {} +
+find /srv/frame/app -xdev -path /srv/frame/app/production.env -prune -o -exec chown -h frame-deploy:frame-deploy {} +
 
 if [[ -L /srv/frame/app/production.env || ( -e /srv/frame/app/production.env && ! -f /srv/frame/app/production.env ) ]]; then
   printf '/srv/frame/app/production.env must be a regular file, not a link\n' >&2
