@@ -1,6 +1,9 @@
 const crypto = require("crypto");
+const fsSync = require("fs");
 const fsPromises = require("fs/promises");
 const path = require("path");
+const { Transform } = require("stream");
+const { pipeline } = require("stream/promises");
 const { validateBackupKey, assertProductionStorageConfiguration } = require("./uploadPostgresBackup");
 
 const PRODUCTION_RESTORE_ROOT = "/var/backups/frame/restore";
@@ -54,9 +57,11 @@ async function downloadPostgresBackup(input, dependencies = {}) {
   const fileSystem = dependencies.fs || fsPromises;
   const objectKey = validateBackupKey(input?.objectKey);
   const destinationPath = String(input?.destinationPath || "");
+  const expectedSha256 = String(input?.expectedSha256 || "");
   const production = input?.production === true;
   if (!path.isAbsolute(destinationPath)) throw new Error("Restore destination path must be absolute");
   if (!destinationPath.endsWith(".sql.gz")) throw new Error("Restore destination path must end with .sql.gz");
+  if (!/^[a-f0-9]{64}$/.test(expectedSha256)) throw new Error("A trusted SHA-256 checksum is required");
   if (production) {
     assertProductionStorageConfiguration(dependencies.env || process.env);
   }
@@ -65,49 +70,56 @@ async function downloadPostgresBackup(input, dependencies = {}) {
   await assertDestinationAvailable(fileSystem, destinationPath);
   const objectStorage = dependencies.objectStorage
     || require("../storage/objectStorage").createObjectStorage();
-  const downloaded = await objectStorage.getObject({ key: objectKey });
-  const body = Buffer.from(downloaded.body);
-  if (!body.length) throw new Error("Downloaded PostgreSQL backup must not be empty");
+  const downloaded = await objectStorage.getObjectStream({ key: objectKey });
 
   const randomBytes = dependencies.randomBytes || crypto.randomBytes;
   const temporaryPath = `${destinationPath}.${randomBytes(12).toString("hex")}.tmp`;
   let handle;
+  let bytes = 0;
+  const hash = crypto.createHash("sha256");
   try {
-    handle = await fileSystem.open(temporaryPath, "wx", 0o600);
-    await handle.writeFile(body);
+    const digestingStream = new Transform({
+      transform(chunk, _encoding, callback) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        bytes += buffer.length;
+        hash.update(buffer);
+        callback(null, buffer);
+      }
+    });
+    const createWriteStream = dependencies.createWriteStream || fsSync.createWriteStream;
+    await pipeline(downloaded.body, digestingStream, createWriteStream(temporaryPath, { flags: "wx", mode: 0o600 }));
+    handle = await fileSystem.open(temporaryPath, "r+");
     await handle.sync();
     await handle.close();
     handle = undefined;
+    if (!bytes) throw new Error("Downloaded PostgreSQL backup must not be empty");
+    const sha256 = hash.digest("hex");
+    if (sha256 !== expectedSha256) throw new Error("Downloaded PostgreSQL backup does not match the trusted SHA-256 checksum");
     await assertDestinationAvailable(fileSystem, destinationPath);
     await fileSystem.link(temporaryPath, destinationPath);
     await fileSystem.unlink(temporaryPath);
+    return { objectKey, destinationPath, bytes, sha256 };
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await fileSystem.unlink(temporaryPath).catch(() => undefined);
     if (error?.code === "EEXIST") throw new Error("Restore destination already exists; refusing to overwrite it");
     throw error;
   }
-
-  return {
-    objectKey,
-    destinationPath,
-    bytes: body.length,
-    sha256: crypto.createHash("sha256").update(body).digest("hex")
-  };
 }
 
 async function main(argv = process.argv, dependencies = {}) {
   const log = dependencies.log || console.log;
   const error = dependencies.error || console.error;
-  const [, , objectKey, destinationPath, ...extra] = argv;
-  if (!objectKey || !destinationPath || extra.length) {
-    error("Usage: downloadPostgresBackup.js <object-key> <absolute-path>");
+  const [, , objectKey, destinationPath, expectedSha256, ...extra] = argv;
+  if (!objectKey || !destinationPath || !expectedSha256 || extra.length) {
+    error("Usage: downloadPostgresBackup.js <object-key> <absolute-path> <expected-sha256>");
     return 2;
   }
   try {
     const result = await downloadPostgresBackup({
       objectKey,
       destinationPath,
+      expectedSha256,
       production: (dependencies.env || process.env).NODE_ENV === "production"
     }, dependencies);
     log(JSON.stringify({ service: "postgres-backup-download", status: "ok", bytes: result.bytes, sha256: result.sha256 }));

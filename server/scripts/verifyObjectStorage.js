@@ -2,6 +2,7 @@ const assert = require("assert/strict");
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const { Readable } = require("stream");
 const { spawnSync } = require("child_process");
 const { createObjectStorage } = require("../storage/objectStorage");
 const { createLocalObjectStorage } = require("../storage/localObjectStorage");
@@ -12,6 +13,12 @@ async function pathExists(targetPath) {
     if (error.code === "ENOENT") return false;
     throw error;
   });
+}
+
+async function readStream(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
 }
 
 async function verifyLocalStorage() {
@@ -40,6 +47,13 @@ async function verifyLocalStorage() {
       etag: stored.etag
     });
     assert.equal(await storage.exists({ key }), true);
+    const filePath = path.join(rootDir, "stream-source.bin");
+    await fs.writeFile(filePath, "streamed-image");
+    const streamKey = "frame/tasks/task_1/sources/streamed.png";
+    const streamed = await storage.putFile({ key: streamKey, filePath, contentType: "image/png", metadata: { sha256: "stream-digest" }, ifAbsent: true });
+    const streamedRead = await storage.getObjectStream({ key: streamKey });
+    assert.equal((await readStream(streamedRead.body)).toString(), "streamed-image", "Local adapter must expose bounded stream I/O");
+    assert.equal(streamed.size, 14);
     assert.equal(
       await storage.createSignedReadUrl({ key, expiresSeconds: 300 }),
       "/local-objects/frame/tasks/task_1/sources/asset_1.png"
@@ -152,6 +166,13 @@ async function verifyOssStorage() {
         res: { headers: { "content-type": "image/png", etag: '"oss-etag"' } }
       };
     },
+    async getStream(...args) {
+      calls.push(["data.getStream", ...args]);
+      return {
+        stream: Readable.from([Buffer.from("streamed-"), Buffer.from("image")]),
+        res: { headers: { "content-type": "image/png", "content-length": "14", etag: '"stream-etag"' } }
+      };
+    },
     async head(...args) {
       calls.push(["data.head", ...args]);
       return { status: 200 };
@@ -169,6 +190,9 @@ async function verifyOssStorage() {
   };
   const storage = createOssObjectStorage({ dataClient, signingClient, prefix: "frame/" });
 
+  const streamFile = path.join(os.tmpdir(), `frame-oss-stream-${process.pid}.bin`);
+  await fs.writeFile(streamFile, "streamed-image");
+
   assert.deepEqual(await storage.putObject({
     key,
     body: Buffer.from("image"),
@@ -180,6 +204,9 @@ async function verifyOssStorage() {
     contentType: "image/png",
     etag: '"oss-etag"'
   });
+  assert.deepEqual(await storage.putFile({ key, filePath: streamFile, contentType: "image/png", metadata: { sha256: "stream-digest" }, ifAbsent: true }), { key, etag: '"oss-etag"', size: 14 });
+  const ossStream = await storage.getObjectStream({ key });
+  assert.equal((await readStream(ossStream.body)).toString(), "streamed-image", "OSS adapter must expose the SDK response stream");
   assert.equal(await storage.exists({ key }), true);
   assert.equal(await storage.createSignedReadUrl({ key, expiresSeconds: 300 }), "https://heci-002.oss-cn-heyuan.aliyuncs.com/signed");
   await storage.deleteObject({ key });
@@ -192,10 +219,18 @@ async function verifyOssStorage() {
       "x-oss-meta-attempt": "2"
     } }],
     ["data.get", key],
+    ["data.put", key, streamFile, { headers: {
+      "x-oss-server-side-encryption": "AES256",
+      "Content-Type": "image/png",
+      "x-oss-forbid-overwrite": "true",
+      "x-oss-meta-sha256": "stream-digest"
+    } }],
+    ["data.getStream", key],
     ["data.head", key],
     ["signing.signatureUrl", key, { expires: 300 }],
     ["data.delete", key]
   ]);
+  await fs.rm(streamFile, { force: true });
 
   const missingClient = {
     ...dataClient,

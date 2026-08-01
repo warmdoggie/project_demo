@@ -1,4 +1,5 @@
 const OSS = require("ali-oss");
+const fs = require("fs/promises");
 const path = require("path");
 const Credentials = require("@alicloud/credentials").default;
 const { ECSRAMRoleCredentialsProvider } = require("@alicloud/credentials");
@@ -90,6 +91,21 @@ function createOssObjectStorage(options = {}) {
     return { key: validKey, etag: result.res?.headers?.etag, size: buffer.length };
   }
 
+  async function putFile({ key, filePath, contentType, metadata, ifAbsent = false }) {
+    const validKey = validateKey(key);
+    const sourceStats = await fs.lstat(filePath);
+    if (!sourceStats.isFile() || sourceStats.isSymbolicLink()) throw new Error("Object source must be a regular file");
+    const headers = {
+      "x-oss-server-side-encryption": "AES256",
+      "Content-Type": contentType,
+      ...(ifAbsent ? { "x-oss-forbid-overwrite": "true" } : {}),
+      ...Object.fromEntries(Object.entries(metadata || {}).map(([name, value]) => [`x-oss-meta-${name}`, String(value)]))
+    };
+    const { dataClient } = await resolveClients();
+    const result = await dataClient.put(validKey, filePath, { headers });
+    return { key: validKey, etag: result.res?.headers?.etag, size: sourceStats.size };
+  }
+
   async function getObject({ key }) {
     const validKey = validateKey(key);
     const { dataClient } = await resolveClients();
@@ -98,6 +114,18 @@ function createOssObjectStorage(options = {}) {
       body: Buffer.from(result.content),
       contentType: result.res?.headers?.["content-type"],
       etag: result.res?.headers?.etag
+    };
+  }
+
+  async function getObjectStream({ key }) {
+    const validKey = validateKey(key);
+    const { dataClient } = await resolveClients();
+    const result = await dataClient.getStream(validKey);
+    return {
+      body: result.stream,
+      contentType: result.res?.headers?.["content-type"],
+      etag: result.res?.headers?.etag,
+      size: Number(result.res?.headers?.["content-length"]) || undefined
     };
   }
 
@@ -129,7 +157,7 @@ function createOssObjectStorage(options = {}) {
     }
   }
 
-  return { putObject, getObject, deleteObject, createSignedReadUrl, exists };
+  return { putObject, putFile, getObject, getObjectStream, deleteObject, createSignedReadUrl, exists };
 }
 
 module.exports = { createOssObjectStorage };

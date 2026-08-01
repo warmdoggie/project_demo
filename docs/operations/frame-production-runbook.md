@@ -106,6 +106,20 @@ This procedure is for an Ubuntu 24.04 staging or production ECS only. Do not run
 
 ## Backup and health failure notification
 
+Before enabling either timer, restrict the root-owned production environment and verify every path component. The application directory is not writable by group or other users, and the environment file is readable only by root:
+
+```sh
+sudo chown root:root /srv/frame /srv/frame/app
+sudo chmod 0755 /srv/frame
+sudo chown root:root /srv/frame/app/production.env
+sudo chmod 0600 /srv/frame/app/production.env
+sudo chmod 0750 /srv/frame/app
+sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
+sudo namei -l /srv/frame/app/production.env
+```
+
+The `stat` result must be exactly `root:root 600 /srv/frame/app/production.env`. Review the `namei` output and remove group/other write access from every parent before proceeding. Deployment automation that needs the application directory must use an explicitly approved group or root-mediated install step; never weaken `production.env` itself.
+
 Install the notification hook locally on the ECS as a root-owned file; do not add the company webhook value or the installed hook to the repository. Put `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` in the root-owned `/srv/frame/app/production.env`. The systemd services pass only a fixed service name and a short allow-listed summary. The hook adds the hostname and timestamp and does not send command output, object keys, URLs, credentials, environment values, or backup contents.
 
 ```sh
@@ -134,4 +148,15 @@ printf 'url = "%s"\n' "$OPS_ALERT_WEBHOOK_URL" \
 EOF
 ```
 
-After installing the repository artifacts, copy the systemd units and logrotate file as root, run `systemd-analyze verify` on all four units, enable both timers, and inspect their next trigger times. Do not run a restore against `frame`. A restore drill always downloads one explicit approved backup key into `/srv/frame/backups/restore/`, creates only `frame_restore_drill`, validates record and administrator counts, and writes `last-success.json`. By default it preserves the drill database for separate administrator review and cleanup. For an approved unattended drill, pass `--confirm-drop` at the start so that a successful run automatically drops only the literal drill database; failed runs always retain their database and downloaded evidence.
+After installing the repository artifacts, copy the systemd units and logrotate file as root, run `systemd-analyze verify` on all four units, enable both timers, and inspect their next trigger times.
+
+Each successful backup records its trusted SHA-256 in the root-owned `/srv/frame/backups/last-success.json` and in the matching file under `/srv/frame/backups/verified/*.sql.gz.sha256`. Record that checksum and object key in the operator evidence before beginning a restore drill. Supply that independently recorded checksum to restore; never calculate the expected value from the newly downloaded object:
+
+```sh
+sudo /usr/bin/bash /srv/frame/app/deploy/scripts/restore-postgres.sh \
+  frame/backups/postgres/YYYY/MM/YYYY-MM-DD-HHmmss.sql.gz \
+  0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+  --confirm-drop
+```
+
+Do not run a restore against `frame`. A restore drill downloads one explicit approved backup key into `/srv/frame/backups/restore/`, requires the trusted 64-character checksum before publication, rejects dangerous client-side psql meta-commands, and restores only as the fixed `frame_restore_runner` role with `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, and `NOINHERIT`. The role owns only the literal `frame_restore_drill` database and receives no production database object privileges. The drill validates a positive record count and at least one active administrator before writing `last-success.json`. By default it preserves the drill database for separate administrator review and cleanup. For an approved unattended drill, pass `--confirm-drop` at the start so an existing literal drill is safely cleared before the new run and a successful run removes the drill database and role before publishing success; failed runs retain their database, role, and downloaded evidence.

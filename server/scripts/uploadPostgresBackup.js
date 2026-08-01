@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const fsSync = require("fs");
 const fsPromises = require("fs/promises");
 const path = require("path");
 const { backupKey } = require("../storage/objectKeys");
@@ -27,6 +28,17 @@ function assertProductionStorageConfiguration(environment) {
   }
 }
 
+async function digestStream(stream) {
+  const hash = crypto.createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of stream) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.length;
+    hash.update(buffer);
+  }
+  return { bytes, sha256: hash.digest("hex") };
+}
+
 async function uploadPostgresBackup(input, dependencies = {}) {
   const fileSystem = dependencies.fs || fsPromises;
   const environment = dependencies.env || process.env;
@@ -40,14 +52,16 @@ async function uploadPostgresBackup(input, dependencies = {}) {
   if (!sourceStats.isFile() || sourceStats.isSymbolicLink()) {
     throw new Error("Backup source path must be an existing regular file");
   }
-  const body = await fileSystem.readFile(sourcePath);
-  const sha256 = crypto.createHash("sha256").update(body).digest("hex");
+  const createReadStream = dependencies.createReadStream || fsSync.createReadStream;
+  const sourceDigest = await digestStream(createReadStream(sourcePath));
+  if (sourceDigest.bytes !== sourceStats.size) throw new Error("Backup source changed while hashing");
+  const { sha256 } = sourceDigest;
   const objectStorage = dependencies.objectStorage
     || require("../storage/objectStorage").createObjectStorage();
 
-  await objectStorage.putObject({
+  await objectStorage.putFile({
     key: objectKey,
-    body,
+    filePath: sourcePath,
     contentType: "application/gzip",
     metadata: { sha256 },
     ifAbsent: true
@@ -55,13 +69,12 @@ async function uploadPostgresBackup(input, dependencies = {}) {
   if (!await objectStorage.exists({ key: objectKey })) {
     throw new Error("PostgreSQL backup upload verification failed");
   }
-  const verified = await objectStorage.getObject({ key: objectKey });
-  const verifiedBody = Buffer.from(verified.body);
-  const verifiedSha256 = crypto.createHash("sha256").update(verifiedBody).digest("hex");
-  if (verifiedBody.length !== body.length || verifiedSha256 !== sha256) {
+  const verified = await objectStorage.getObjectStream({ key: objectKey });
+  const verifiedDigest = await digestStream(verified.body);
+  if (verifiedDigest.bytes !== sourceStats.size || verifiedDigest.sha256 !== sha256) {
     throw new Error("PostgreSQL backup bytes failed digest verification");
   }
-  return { objectKey, bytes: body.length, sha256 };
+  return { objectKey, bytes: sourceStats.size, sha256 };
 }
 
 async function main(argv = process.argv, dependencies = {}) {

@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const fsSync = require("fs");
 const fs = require("fs/promises");
 const path = require("path");
 const { storageDir } = require("../config/storagePaths");
@@ -91,6 +92,45 @@ function createLocalObjectStorage(options = {}) {
     })();
   }
 
+  function putFile({ key, filePath, contentType, metadata, ifAbsent = false }) {
+    const objectPath = resolveKey(key);
+
+    return (async () => {
+      const sourceStats = await fs.lstat(filePath);
+      if (!sourceStats.isFile() || sourceStats.isSymbolicLink()) throw new Error("Object source must be a regular file");
+      const hash = crypto.createHash("sha256");
+      for await (const chunk of fsSync.createReadStream(filePath)) hash.update(chunk);
+      const etag = hash.digest("hex");
+      const detailsPath = metadataPath(key);
+      const temporaryPath = `${objectPath}.${crypto.randomUUID()}.tmp`;
+      const details = {
+        contentType: contentType || "application/octet-stream",
+        etag,
+        metadata: metadata || {},
+        size: sourceStats.size
+      };
+      await rejectLinkedPaths(objectPath, detailsPath);
+      await fs.mkdir(path.dirname(objectPath), { recursive: true });
+      await fs.mkdir(path.dirname(detailsPath), { recursive: true });
+      let published = false;
+      try {
+        await fs.copyFile(filePath, temporaryPath, fsSync.constants.COPYFILE_EXCL);
+        if (ifAbsent) await fs.link(temporaryPath, objectPath);
+        else await fs.rename(temporaryPath, objectPath);
+        published = true;
+        await fs.rm(temporaryPath, { force: true });
+        await fs.writeFile(detailsPath, JSON.stringify(details));
+      } catch (error) {
+        await fs.rm(temporaryPath, { force: true }).catch(() => undefined);
+        if (published) {
+          await Promise.all([fs.rm(objectPath, { force: true }), fs.rm(detailsPath, { force: true })]).catch(() => undefined);
+        }
+        throw error;
+      }
+      return { key, etag, size: sourceStats.size };
+    })();
+  }
+
   function getObject({ key }) {
     const objectPath = resolveKey(key);
 
@@ -102,6 +142,23 @@ function createLocalObjectStorage(options = {}) {
         fs.readFile(detailsPath, "utf8").then(JSON.parse)
       ]);
       return { body, contentType: details.contentType, etag: details.etag };
+    })();
+  }
+
+  function getObjectStream({ key }) {
+    const objectPath = resolveKey(key);
+
+    return (async () => {
+      const detailsPath = metadataPath(key);
+      await rejectLinkedPaths(objectPath, detailsPath);
+      const details = await fs.readFile(detailsPath, "utf8").then(JSON.parse);
+      return {
+        body: fsSync.createReadStream(objectPath),
+        contentType: details.contentType,
+        etag: details.etag,
+        metadata: details.metadata,
+        size: details.size
+      };
     })();
   }
 
@@ -127,7 +184,7 @@ function createLocalObjectStorage(options = {}) {
     });
   }
 
-  return { putObject, getObject, deleteObject, createSignedReadUrl, exists };
+  return { putObject, putFile, getObject, getObjectStream, deleteObject, createSignedReadUrl, exists };
 }
 
 module.exports = { createLocalObjectStorage };
