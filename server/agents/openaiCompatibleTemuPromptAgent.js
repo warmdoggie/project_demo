@@ -184,7 +184,7 @@ function failedProviderAttempt(attemptNumber, payload, providerRequestId, provid
   };
 }
 
-function mergePlannerBatchResults(results, startedAt, requestedModel) {
+function mergePlannerBatchResults(results, startedAt, requestedModel, provider) {
   const metas = results.map((result) => result.meta || {});
   const usageFields = ["promptTokens", "completionTokens", "totalTokens"];
   const usage = { available: metas.some((meta) => meta.usage?.available) };
@@ -200,7 +200,7 @@ function mergePlannerBatchResults(results, startedAt, requestedModel) {
   return {
     items: results.flatMap((result) => result.items || []),
     meta: {
-      provider: metas[0]?.provider || "apimart",
+      provider: metas[0]?.provider || provider,
       requestedModel,
       resolvedModel: metas.find((meta) => meta.resolvedModel)?.resolvedModel || requestedModel,
       providerLatencyMs: Date.now() - startedAt,
@@ -228,6 +228,7 @@ function creativeSummary(item) {
 }
 
 async function planSlotsWithConfig(input, config = {}) {
+  const provider = String(config.provider || "openai-compatible").trim().toLowerCase();
   const sourceSlots = Array.isArray(input?.slots) ? input.slots : [];
   const diversityBlueprint = input.diversityBlueprint || buildSuiteDiversityBlueprint(sourceSlots);
   const slots = sourceSlots.map((slot) => ({
@@ -249,7 +250,7 @@ async function planSlotsWithConfig(input, config = {}) {
         { ...config, disableSlotBatching: true }
       ));
     }
-    const merged = mergePlannerBatchResults(results, startedAt, config.model);
+    const merged = mergePlannerBatchResults(results, startedAt, config.model, provider);
     try {
       validatePromptSuiteDiversity(merged.items, input.slots);
       return merged;
@@ -280,7 +281,7 @@ async function planSlotsWithConfig(input, config = {}) {
         (item.slotInstanceId || item.slotId) === targetSlotInstanceId ? repairedItem : item
       ));
       validatePromptSuiteDiversity(repairedItems, input.slots);
-      const finalResult = mergePlannerBatchResults([...results, repaired], startedAt, config.model);
+      const finalResult = mergePlannerBatchResults([...results, repaired], startedAt, config.model, provider);
       return {
         ...finalResult,
         items: repairedItems,
@@ -345,7 +346,7 @@ async function planSlotsWithConfig(input, config = {}) {
       } catch (error) {
         const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
         throw providerError(`Prompt agent request failed: ${diagnostic.userMessage}`, {
-          provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
+          provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
         });
       }
 
@@ -355,7 +356,7 @@ async function planSlotsWithConfig(input, config = {}) {
         const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Prompt agent returned ${response.status}`;
         const classification = classifyPromptProviderFailure(response.status, providerMessage);
         throw providerError(providerMessage, {
-          provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt, ...classification
+          provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt, ...classification
         });
       }
       data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
@@ -370,7 +371,7 @@ async function planSlotsWithConfig(input, config = {}) {
     }
     if (!choice) {
       const error = providerError("Prompt agent returned no completion choice after retry", {
-        provider: "apimart", model: config.model, failureCategory: "invalid_response", providerRequestId,
+        provider, model: config.model, failureCategory: "invalid_response", providerRequestId,
         providerLatencyMs: failedAttempts.reduce((total, attempt) => total + (attempt.providerLatencyMs || 0), 0),
         promptAttempts: failedAttempts
       });
@@ -379,12 +380,12 @@ async function planSlotsWithConfig(input, config = {}) {
     }
     if (choice.finish_reason !== "stop") {
       throw providerError("Prompt agent response was incomplete", {
-        provider: "apimart", model: config.model, code: "INCOMPLETE_RESPONSE",
+        provider, model: config.model, code: "INCOMPLETE_RESPONSE",
         failureCategory: "INCOMPLETE_RESPONSE", finishReason: choice.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt
       });
     }
     const meta = {
-      provider: "apimart",
+      provider,
       requestedModel: config.model,
       resolvedModel: data?.model || config.model,
       providerLatencyMs: Date.now() - startedAt,
@@ -441,7 +442,7 @@ async function planSlotsWithConfig(input, config = {}) {
       }
     });
   } catch (error) {
-    error.provider = error.provider || "apimart";
+    error.provider = error.provider || provider;
     error.model = error.model || config.model;
     error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
     error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({

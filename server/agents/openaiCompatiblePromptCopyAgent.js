@@ -2,7 +2,7 @@ const { ProxyAgent } = require("undici");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { createHttpError } = require("../utils/errors");
 const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
-const { classifyPromptProviderFailure, selectPromptFetch } = require("./apimartTemuPromptAgent");
+const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 
@@ -85,6 +85,7 @@ function providerError(message, details) {
 }
 
 async function suggestCopiesWithConfig(input, config) {
+  const provider = String(config.provider || "openai-compatible").trim().toLowerCase();
   const claims = Array.isArray(input?.claims) ? input.claims : [];
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   const contractName = "copy_suggestions";
@@ -115,7 +116,7 @@ async function suggestCopiesWithConfig(input, config) {
     } catch (error) {
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
       throw providerError(`Prompt copy request failed: ${diagnostic.userMessage}`, {
-        provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
+        provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
       });
     }
     const payload = await response.json().catch(() => null);
@@ -123,7 +124,7 @@ async function suggestCopiesWithConfig(input, config) {
     if (!response.ok) {
       const message = payload?.error?.message || payload?.data?.error?.message || `Prompt copy agent returned ${response.status}`;
       throw providerError(message, {
-        provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
+        provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
         ...classifyPromptProviderFailure(response.status, message)
       });
     }
@@ -131,12 +132,12 @@ async function suggestCopiesWithConfig(input, config) {
     const choice = data?.choices?.[0];
     if (!choice || choice.finish_reason !== "stop") {
       throw providerError("Prompt copy response was incomplete", {
-        provider: "apimart", model: config.model, code: "INCOMPLETE_RESPONSE",
+        provider, model: config.model, code: "INCOMPLETE_RESPONSE",
         failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt
       });
     }
     const meta = {
-      provider: "apimart", requestedModel: config.model, resolvedModel: data?.model || config.model,
+      provider, requestedModel: config.model, resolvedModel: data?.model || config.model,
       providerLatencyMs: Date.now() - startedAt, finishReason: choice.finish_reason, providerRequestId
     };
     providerMetas.push(meta);
@@ -170,7 +171,7 @@ async function suggestCopiesWithConfig(input, config) {
       }
     });
   } catch (error) {
-    error.provider = error.provider || "apimart";
+    error.provider = error.provider || provider;
     error.model = error.model || config.model;
     error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
     error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({

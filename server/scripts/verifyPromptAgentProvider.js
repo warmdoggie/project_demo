@@ -1,4 +1,4 @@
-const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/apimartTemuPromptAgent");
+const { classifyPromptProviderFailure, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { normalizeCreativeIrFactReferences } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
@@ -165,6 +165,7 @@ async function main() {
   let proxyPreflightUrl;
   const fakeDispatcher = { name: "test-proxy-dispatcher" };
   const result = await planSlotsWithConfig(input(), {
+    provider: "qwen",
     baseUrl: "https://example.com/v1",
     apiKey: "secret-test-key",
     model: "qwen3.6-flash",
@@ -216,6 +217,7 @@ async function main() {
   expect(result.meta.resolvedModel === "qwen-resolved", "APIMart wrapped resolved model should be retained");
   expect(result.meta.usage.available && result.meta.usage.totalTokens === 25, "APIMart wrapped usage should be normalized");
   expect(result.meta.providerLatencyMs >= 0, "Provider latency should be recorded");
+  expect(result.meta.provider === "qwen", "Planner metadata retains the configured provider");
   expect(result.meta.contractVersion === "creative_ir.v1" && result.meta.attempts.length === 1, "Planner result retains contract provenance");
   expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
 
@@ -470,10 +472,11 @@ async function main() {
 
   let authCalls = 0;
   const authError = await expectReject(() => planSlotsWithConfig(input(), {
-    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    provider: "qwen", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
     fetchImpl: async () => { authCalls += 1; return response({ error: { message: "authentication failed" } }, 401); }
   }), "authentication", "Authentication failure should remain classified");
   expect(authCalls === 1 && !authError.message.includes("secret"), "Provider authentication failure bypasses repair and hides API key");
+  expect(authError.provider === "qwen", "Planner errors retain the configured provider");
 
   const repeatedTypeInput = input();
   repeatedTypeInput.slots = [

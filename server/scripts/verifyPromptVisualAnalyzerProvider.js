@@ -36,7 +36,7 @@ async function main() {
   await fs.writeFile(path.join(uploadsDir, "pixel.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
   const { assetImageBlock } = require("../services/promptAssetContent");
-  const { analyzeProductWithConfig, analyzeStyleWithConfig } = require("../agents/apimartPromptVisualAnalyzer");
+  const { analyzeProductWithConfig, analyzeStyleWithConfig } = require("../agents/openaiCompatiblePromptVisualAnalyzer");
   const localAsset = { id: "asset_product", url: "/uploads/pixel.png", mimeType: "image/png" };
   let captured;
   const product = {
@@ -45,7 +45,7 @@ async function main() {
     materials: ["clear glass"], colors: [], identityAnchors: [], uncertainties: []
   };
   const result = await analyzeProductWithConfig({ assets: [localAsset] }, {
-    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    provider: "qwen", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async (url, options) => {
       captured = { url, options, body: JSON.parse(options.body) };
       return response(product);
@@ -60,6 +60,7 @@ async function main() {
   expect(captured.body.messages[0].content.includes("product_visual_ir.v1"), "Visual request sends the versioned Product IR contract");
   expect(!captured.body.messages[0].content.includes("style reference may define product identity"), "Style cannot donate identity");
   expect(result.data.productCount === 1 && result.meta.resolvedModel === "qwen-visual-resolved", "Product response is validated with provenance");
+  expect(result.meta.provider === "qwen", "Visual metadata retains the configured provider");
   expect(result.meta.contractVersion === "product_visual_ir.v1" && result.meta.attempts.length === 1, "Visual result retains contract and attempt provenance");
 
   const repairBodies = [];
@@ -77,10 +78,11 @@ async function main() {
 
   let forbiddenCalls = 0;
   const forbidden = await expectReject(() => analyzeProductWithConfig({ assets: [localAsset] }, {
-    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    provider: "qwen", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async () => { forbiddenCalls += 1; return errorResponse("model access denied", 403); }
   }), "MODEL_NOT_AUTHORIZED", "Provider authorization failure is classified");
   expect(forbiddenCalls === 1 && forbidden.failureCategory === "authentication", "Authorization failure bypasses schema repair");
+  expect(forbidden.provider === "qwen", "Visual errors retain the configured provider");
 
   await expectReject(() => assetImageBlock({ id: "asset_bad", url: "/uploads/../secret", mimeType: "image/png" }), "VALIDATION_ERROR", "Traversal URL is rejected");
   const external = await assetImageBlock({ id: "asset_external", url: "https://cdn.example.com/style.png", mimeType: "image/png" });

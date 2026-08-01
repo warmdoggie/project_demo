@@ -3,7 +3,7 @@ const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { assetImageBlock } = require("../services/promptAssetContent");
 const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
 const { validateProductVisualIr, validateStyleIr } = require("./visualIrValidator");
-const { classifyPromptProviderFailure, selectPromptFetch } = require("./apimartTemuPromptAgent");
+const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 
@@ -39,6 +39,7 @@ function usageMeta(usage) {
 }
 
 async function requestVisualAnalysis(kind, input, config) {
+  const provider = String(config.provider || "openai-compatible").trim().toLowerCase();
   const assets = Array.isArray(input?.assets) ? input.assets : [];
   if (!assets.length) throw providerError("Visual analysis requires at least one asset", { code: "VALIDATION_ERROR", failureCategory: "validation" });
   const imageBlocks = await Promise.all(assets.map(assetImageBlock));
@@ -73,7 +74,7 @@ async function requestVisualAnalysis(kind, input, config) {
       if (error?.code === "VALIDATION_ERROR") throw error;
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
       throw providerError(`Visual analyzer request failed: ${diagnostic.userMessage}`, {
-        provider: "apimart", model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
+        provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
       });
     }
 
@@ -82,7 +83,7 @@ async function requestVisualAnalysis(kind, input, config) {
     if (!response.ok) {
       const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Visual analyzer returned ${response.status}`;
       throw providerError(providerMessage, {
-        provider: "apimart", model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
+        provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
         ...classifyPromptProviderFailure(response.status, providerMessage)
       });
     }
@@ -90,12 +91,12 @@ async function requestVisualAnalysis(kind, input, config) {
     const choice = data?.choices?.[0];
     if (!choice || choice.finish_reason !== "stop") {
       throw providerError("Visual analyzer response was incomplete", {
-        provider: "apimart", model: config.model, code: "INCOMPLETE_RESPONSE",
+        provider, model: config.model, code: "INCOMPLETE_RESPONSE",
         failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt
       });
     }
     const meta = {
-      provider: "apimart",
+      provider,
       requestedModel: config.model,
       resolvedModel: data?.model || config.model,
       providerLatencyMs: Date.now() - startedAt,
@@ -132,7 +133,7 @@ async function requestVisualAnalysis(kind, input, config) {
       }
     });
   } catch (error) {
-    error.provider = error.provider || "apimart";
+    error.provider = error.provider || provider;
     error.model = error.model || config.model;
     error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
     error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({

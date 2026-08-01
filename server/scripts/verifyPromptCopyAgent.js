@@ -1,4 +1,4 @@
-const { suggestCopiesWithConfig, validateCopySuggestions } = require("../agents/apimartPromptCopyAgent");
+const { suggestCopiesWithConfig, validateCopySuggestions } = require("../agents/openaiCompatiblePromptCopyAgent");
 const mockCopyAgent = require("../agents/mockPromptCopyAgent");
 
 function expect(condition, message) {
@@ -28,7 +28,7 @@ async function main() {
 
   let captured;
   const result = await suggestCopiesWithConfig({ claims, slots }, {
-    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
+    provider: "apimart", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
     fetchImpl: async (url, options) => {
       captured = JSON.parse(options.body);
       return {
@@ -51,6 +51,7 @@ async function main() {
   expect(captured.messages[0].content.includes("Suggestions remain unapproved"), "Copy policy preserves manual approval");
   expect(captured.messages[0].content.includes("copy_suggestions.v1"), "Copy request sends the versioned output contract");
   expect(result.meta.resolvedModel === "qwen-copy-resolved", "Copy model provenance is retained");
+  expect(result.meta.provider === "apimart", "Copy metadata retains the configured provider");
   expect(result.meta.contractVersion === "copy_suggestions.v1" && result.meta.attempts.length === 1, "Copy result retains contract provenance");
 
   const validItems = result.items;
@@ -95,10 +96,11 @@ async function main() {
 
   let forbiddenCalls = 0;
   const forbidden = await expectReject(() => suggestCopiesWithConfig({ claims, slots }, {
-    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    provider: "apimart", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async () => { forbiddenCalls += 1; return { ok: false, status: 403, json: async () => ({ error: { message: "model access denied" } }) }; }
   }), "MODEL_NOT_AUTHORIZED", "Copy model authorization failure is classified");
   expect(forbiddenCalls === 1 && forbidden.failureCategory === "authentication", "Copy authorization failure bypasses repair");
+  expect(forbidden.provider === "apimart", "Copy errors retain the configured provider");
 
   await expectReject(() => Promise.resolve(validateCopySuggestions({ items: [
     { claimId: "claim_001", copyId: "copy_bad", text: "CLINICALLY PROVEN SHINE" },

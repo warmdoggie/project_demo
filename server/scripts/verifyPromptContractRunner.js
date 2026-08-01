@@ -1,6 +1,6 @@
 const { runPromptContract } = require("../agents/promptContractRunner");
 const { validateProductVisualIr } = require("../agents/visualIrValidator");
-const { validateCopySuggestions } = require("../agents/apimartPromptCopyAgent");
+const { validateCopySuggestions } = require("../agents/openaiCompatiblePromptCopyAgent");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
