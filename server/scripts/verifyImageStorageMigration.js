@@ -37,6 +37,32 @@ function sharedFixture() {
   };
 }
 
+function generatedFixture() {
+  return {
+    tasks: [{ id: "task_generated", title: "Generated" }],
+    assets: [{
+      id: "asset_generated",
+      taskId: "task_generated",
+      type: "generated_output",
+      fileName: "generated.png",
+      mimeType: "image/png",
+      url: "/uploads/generated.png"
+    }],
+    generatedVersions: [{
+      id: "version_generated",
+      taskId: "task_generated",
+      jobId: "job_generated",
+      slotId: "slot_generated",
+      assetId: "asset_generated"
+    }],
+    generationJobs: [{
+      id: "job_generated",
+      taskId: "task_generated",
+      slots: [{ id: "slot_generated", assetId: "asset_generated", versionId: "version_generated" }]
+    }]
+  };
+}
+
 function fakeObjectStorage(initial = new Map(), options = {}) {
   const objects = new Map([...initial].map(([key, body]) => [key, Buffer.from(body)]));
   const calls = { put: [], get: [], exists: [], delete: [] };
@@ -107,18 +133,264 @@ async function main() {
   let cases = 0;
 
   try {
-    testDatabase = await createTemporaryPostgresDatabase(baseDatabaseUrl, "frame_image_migration");
     await Promise.all([
       fs.mkdir(uploadsDir, { recursive: true }),
       fs.mkdir(checkpointDir, { recursive: true })
     ]);
+    for (const [name, objectStorageDriver, bucket, prefix] of [
+      ["missing-driver", "", "heci-002", "frame/"],
+      ["wrong-bucket", "oss", "other-bucket", "frame/"],
+      ["wrong-prefix", "oss", "heci-002", "other/"],
+      ["padded-driver", " oss ", "heci-002", "frame/"],
+      ["padded-bucket", "oss", " heci-002 ", "frame/"],
+      ["padded-prefix", "oss", "heci-002", " frame/ "]
+    ]) {
+      const rejectedCheckpoint = path.join(checkpointDir, `${name}.jsonl`);
+      const rejected = runCli(["--apply", "--checkpoint", rejectedCheckpoint], {
+        STORAGE_DRIVER: "postgres",
+        OBJECT_STORAGE_DRIVER: objectStorageDriver,
+        OSS_BUCKET: bucket,
+        OSS_PREFIX: prefix
+      });
+      assert.notEqual(rejected.status, 0);
+      assert.match(
+        rejected.stderr,
+        /requires OBJECT_STORAGE_DRIVER=oss, OSS_BUCKET=heci-002, and OSS_PREFIX=frame\//i
+      );
+      await assert.rejects(fs.access(rejectedCheckpoint));
+    }
+    cases += 1;
+
+    ({ migrateLocalImages, createPostgresPatchRecords } = require("./migrateLocalImagesToObjectStorage"));
+    const targetObjectKey = "frame/tasks/task_target/sources/asset_target.png";
+    const targetSha256 = "a".repeat(64);
+    const targetDescriptor = {
+      collection: "assets",
+      id: "asset_target",
+      sourceUrl: "/uploads/target.png",
+      record: { id: "asset_target", taskId: "task_target", url: "/uploads/target.png" }
+    };
+    const completeTargetState = {
+      storageType: "oss",
+      bucket: "heci-002",
+      objectKey: targetObjectKey,
+      sha256: targetSha256,
+      size: png.length,
+      mimeType: "image/png",
+      width: 1,
+      height: 1,
+      url: "/api/stored-objects/assets/asset_target",
+      thumbnailUrl: "/api/stored-objects/assets/asset_target"
+    };
+    for (const missingField of ["url", "thumbnailUrl", "bucket", "storageType"]) {
+      const incompleteTargetState = { ...completeTargetState };
+      delete incompleteTargetState[missingField];
+      const queryLog = [];
+      const partialTargetClient = {
+        async query(sql) {
+          queryLog.push(sql);
+          if (String(sql).includes("UPDATE records")) return { rowCount: 0 };
+          if (String(sql).includes("SELECT data FROM records")) {
+            return { rows: [{ data: incompleteTargetState }] };
+          }
+          return { rowCount: 0, rows: [] };
+        },
+        release() {}
+      };
+      const rejectPartialTarget = createPostgresPatchRecords({
+        async connect() { return partialTargetClient; }
+      });
+      await assert.rejects(() => rejectPartialTarget({
+        group: {
+          records: [targetDescriptor],
+          objectKey: targetObjectKey,
+          sha256: targetSha256,
+          body: png,
+          image: { mimeType: "image/png", width: 1, height: 1 }
+        },
+        storageType: "oss",
+        bucket: "heci-002"
+      }), /record changed during migration/i);
+      assert.equal(queryLog.some((sql) => String(sql) === "COMMIT"), false);
+    }
+    cases += 1;
+
+    await fs.writeFile(path.join(uploadsDir, "shared.png"), png);
+    const partialCommitLegacy = {
+      referenceAssets: [{
+        id: "reference_partial_commit",
+        fileName: "shared.png",
+        mimeType: "image/png",
+        url: "/uploads/shared.png"
+      }]
+    };
+    const partialCommitObjectKey = "frame/reference-assets/reference_partial_commit/source.png";
+    const partialCommitSha256 = require("crypto").createHash("sha256").update(png).digest("hex");
+    let partialCommitReads = 0;
+    const partialCommitStorage = fakeObjectStorage();
+    const partialCommitCheckpoint = path.join(checkpointDir, "partial-commit.jsonl");
+    await assert.rejects(() => migrateLocalImages({
+      mode: "apply",
+      checkpointPath: partialCommitCheckpoint,
+      readDatabase: async () => {
+        partialCommitReads += 1;
+        if (partialCommitReads === 1) return partialCommitLegacy;
+        return {
+          referenceAssets: [{
+            ...partialCommitLegacy.referenceAssets[0],
+            storageType: "local",
+            bucket: "local",
+            objectKey: partialCommitObjectKey,
+            sha256: partialCommitSha256,
+            size: png.length,
+            mimeType: "image/png",
+            width: 1,
+            height: 1,
+            url: "/api/stored-objects/reference-assets/reference_partial_commit"
+          }]
+        };
+      },
+      patchRecords: async () => { throw new Error("commit acknowledgement lost"); },
+      objectStorage: partialCommitStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
+    }), (error) => error?.code === "MIGRATION_COMMIT_UNCERTAIN");
+    assert.equal(partialCommitStorage.calls.delete.length, 0);
+    assert.equal(partialCommitStorage.objects.has(partialCommitObjectKey), true);
+    const partialCommitEntries = await readCheckpoint(partialCommitCheckpoint);
+    assert.equal(partialCommitEntries.filter((entry) => entry.status === "commit_uncertain").length, 1);
+    assert.equal(partialCommitEntries.some((entry) => entry.status === "migrated"), false);
+    cases += 1;
+
+    let legacyCommitReads = 0;
+    const legacyCommitStorage = fakeObjectStorage();
+    const legacyCommitCheckpoint = path.join(checkpointDir, "legacy-commit.jsonl");
+    await assert.rejects(() => migrateLocalImages({
+      mode: "apply",
+      checkpointPath: legacyCommitCheckpoint,
+      readDatabase: async () => {
+        legacyCommitReads += 1;
+        return partialCommitLegacy;
+      },
+      patchRecords: async () => { throw new Error("commit acknowledgement lost"); },
+      objectStorage: legacyCommitStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
+    }), /commit acknowledgement lost/);
+    assert.equal(legacyCommitReads, 2);
+    assert.deepEqual(legacyCommitStorage.calls.delete, [{ key: partialCommitObjectKey }]);
+    assert.equal(legacyCommitStorage.objects.has(partialCommitObjectKey), false);
+    const legacyCommitEntries = await readCheckpoint(legacyCommitCheckpoint);
+    assert.equal(legacyCommitEntries.filter((entry) => entry.status === "rolled_back").length, 1);
+    assert.equal(legacyCommitEntries.some((entry) => entry.status === "migrated"), false);
+
+    const mixedCommitLegacy = sharedFixture();
+    const sharedObjectKey = "frame/reference-assets/reference_shared/source.png";
+    let mixedCommitReads = 0;
+    const mixedCommitStorage = fakeObjectStorage();
+    const mixedCommitCheckpoint = path.join(checkpointDir, "mixed-commit.jsonl");
+    await assert.rejects(() => migrateLocalImages({
+      mode: "apply",
+      checkpointPath: mixedCommitCheckpoint,
+      readDatabase: async () => {
+        mixedCommitReads += 1;
+        if (mixedCommitReads === 1) return mixedCommitLegacy;
+        return {
+          ...mixedCommitLegacy,
+          referenceAssets: [{
+            ...mixedCommitLegacy.referenceAssets[0],
+            storageType: "local",
+            bucket: "local",
+            objectKey: sharedObjectKey,
+            sha256: partialCommitSha256,
+            size: png.length,
+            mimeType: "image/png",
+            width: 1,
+            height: 1,
+            url: "/api/stored-objects/reference-assets/reference_shared",
+            thumbnailUrl: "/api/stored-objects/reference-assets/reference_shared"
+          }]
+        };
+      },
+      patchRecords: async () => { throw new Error("commit acknowledgement lost"); },
+      objectStorage: mixedCommitStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
+    }), (error) => error?.code === "MIGRATION_COMMIT_UNCERTAIN");
+    assert.equal(mixedCommitStorage.calls.delete.length, 0);
+    assert.equal(mixedCommitStorage.objects.has(sharedObjectKey), true);
+    const mixedCommitEntries = await readCheckpoint(mixedCommitCheckpoint);
+    assert.equal(mixedCommitEntries.filter((entry) => entry.status === "commit_uncertain").length, 2);
+    assert.equal(mixedCommitEntries.some((entry) => entry.status === "migrated"), false);
+
+    let failedCommitReads = 0;
+    const failedCommitStorage = fakeObjectStorage();
+    const failedCommitCheckpoint = path.join(checkpointDir, "failed-commit-reread.jsonl");
+    await assert.rejects(() => migrateLocalImages({
+      mode: "apply",
+      checkpointPath: failedCommitCheckpoint,
+      readDatabase: async () => {
+        failedCommitReads += 1;
+        if (failedCommitReads === 1) return partialCommitLegacy;
+        throw new Error("database reread failed");
+      },
+      patchRecords: async () => { throw new Error("commit acknowledgement lost"); },
+      objectStorage: failedCommitStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
+    }), (error) => error?.code === "MIGRATION_COMMIT_UNCERTAIN");
+    assert.equal(failedCommitStorage.calls.delete.length, 0);
+    assert.equal(failedCommitStorage.objects.has(partialCommitObjectKey), true);
+    const failedCommitEntries = await readCheckpoint(failedCommitCheckpoint);
+    assert.equal(failedCommitEntries.filter((entry) => entry.status === "commit_uncertain").length, 1);
+    assert.equal(failedCommitEntries.some((entry) => entry.status === "migrated"), false);
+    cases += 3;
+
+    await fs.writeFile(path.join(uploadsDir, "generated.png"), png);
+    const missingVersionTaskId = generatedFixture();
+    delete missingVersionTaskId.generatedVersions[0].taskId;
+    const missingVersionTaskStorage = fakeObjectStorage();
+    await assert.rejects(() => migrateLocalImages({
+      mode: "apply",
+      checkpointPath: path.join(checkpointDir, "missing-version-task.jsonl"),
+      readDatabase: async () => missingVersionTaskId,
+      patchRecords: async () => undefined,
+      objectStorage: missingVersionTaskStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
+    }), /generated relationship/i);
+    assert.equal(missingVersionTaskStorage.calls.put.length, 0);
+    cases += 1;
+
+    const conflictingCanvasSlot = generatedFixture();
+    conflictingCanvasSlot.generationJobs[0].canvasSlotId = "slot_generated";
+    conflictingCanvasSlot.generationJobs[0].slots[0].id = "different_slot";
+    const conflictingCanvasSlotStorage = fakeObjectStorage();
+    await assert.rejects(() => migrateLocalImages({
+      mode: "apply",
+      checkpointPath: path.join(checkpointDir, "conflicting-canvas-slot.jsonl"),
+      readDatabase: async () => conflictingCanvasSlot,
+      patchRecords: async () => undefined,
+      objectStorage: conflictingCanvasSlotStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
+    }), /generated relationship/i);
+    assert.equal(conflictingCanvasSlotStorage.calls.put.length, 0);
+    cases += 1;
+
+    testDatabase = await createTemporaryPostgresDatabase(baseDatabaseUrl, "frame_image_migration");
     process.env.STORAGE_DRIVER = "postgres";
     process.env.DATABASE_URL = testDatabase.connectionString;
     process.env.STORAGE_DIR = temporaryRoot;
     process.env.OBJECT_STORAGE_DRIVER = "local";
     delete process.env.OSS_BUCKET;
     repository = require("../repositories/postgresRepository");
-    ({ migrateLocalImages, createPostgresPatchRecords } = require("./migrateLocalImagesToObjectStorage"));
     assert.match(testDatabase.databaseName, /^frame_image_migration_/);
     assert.equal(new URL(testDatabase.connectionString).pathname, `/${testDatabase.databaseName}`);
 
@@ -139,7 +411,6 @@ async function main() {
     cases += 1;
 
     await repository.ensureDatabase();
-    await fs.writeFile(path.join(uploadsDir, "shared.png"), png);
     await repository.writeDatabase(sharedFixture());
 
     const original = await repository.readDatabase();
@@ -171,14 +442,18 @@ async function main() {
     }
     cases += 1;
 
-    const applied = runCli(["--apply", "--checkpoint", checkpointPath], {
-      DATABASE_URL: testDatabase.connectionString,
-      STORAGE_DRIVER: "postgres",
-      STORAGE_DIR: temporaryRoot,
-      OBJECT_STORAGE_DRIVER: "local"
+    const patchRecords = createPostgresPatchRecords(repository.getPool());
+    const appliedStorage = fakeObjectStorage();
+    const appliedSummary = await migrateLocalImages({
+      mode: "apply",
+      checkpointPath,
+      readDatabase: repository.readDatabase,
+      patchRecords,
+      objectStorage: appliedStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
     });
-    assert.equal(applied.status, 0, applied.stderr);
-    const appliedSummary = JSON.parse(applied.stdout);
     assert.equal(appliedSummary.uploadedObjects, 1);
     assert.equal(appliedSummary.patchedRecords, 2);
     const migrated = await repository.readDatabase();
@@ -191,21 +466,23 @@ async function main() {
     assert.equal(asset.referenceAssetId, "reference_shared");
     assert.equal(asset.createdBy, "user_asset");
     assert.equal(reference.createdBy, "user_reference");
-    assert.deepEqual(await fs.readFile(path.join(temporaryRoot, "objects", ...reference.objectKey.split("/"))), png);
+    assert.deepEqual(appliedStorage.objects.get(reference.objectKey), png);
     assert.deepEqual(await fs.readFile(path.join(uploadsDir, "shared.png")), png);
     const checkpointAfterApply = await fs.readFile(checkpointPath, "utf8");
     const entries = await readCheckpoint(checkpointPath);
     assert.equal(entries.filter((entry) => entry.status === "migrated").length, 2);
     assert(entries.every((entry) => path.isAbsolute(entry.sourcePath)));
 
-    const repeated = runCli(["--apply", "--checkpoint", checkpointPath], {
-      DATABASE_URL: testDatabase.connectionString,
-      STORAGE_DRIVER: "postgres",
-      STORAGE_DIR: temporaryRoot,
-      OBJECT_STORAGE_DRIVER: "local"
+    const repeatedSummary = await migrateLocalImages({
+      mode: "apply",
+      checkpointPath,
+      readDatabase: repository.readDatabase,
+      patchRecords,
+      objectStorage: appliedStorage.storage,
+      uploadsDir,
+      storageType: "local",
+      bucket: "local"
     });
-    assert.equal(repeated.status, 0, repeated.stderr);
-    const repeatedSummary = JSON.parse(repeated.stdout);
     assert.equal(repeatedSummary.uploadedObjects, 0);
     assert.equal(repeatedSummary.patchedRecords, 0);
     assert.equal(await fs.readFile(checkpointPath, "utf8"), checkpointAfterApply);
@@ -216,7 +493,6 @@ async function main() {
     const fake = fakeObjectStorage(new Map(), {
       beforePut: () => fs.access(directCheckpoint)
     });
-    const patchRecords = createPostgresPatchRecords(repository.getPool());
     const dryRun = await migrateLocalImages({
       mode: "dry-run",
       readDatabase: repository.readDatabase,
@@ -252,31 +528,7 @@ async function main() {
     assert((await repository.readDatabase()).auditLogs.some((entry) => entry.id === "audit_concurrent"));
     cases += 2;
 
-    const generatedFixture = {
-      tasks: [{ id: "task_generated", title: "Generated" }],
-      assets: [{
-        id: "asset_generated",
-        taskId: "task_generated",
-        type: "generated_output",
-        fileName: "generated.png",
-        mimeType: "image/png",
-        url: "/uploads/generated.png"
-      }],
-      generatedVersions: [{
-        id: "version_generated",
-        taskId: "task_generated",
-        jobId: "job_generated",
-        slotId: "slot_generated",
-        assetId: "asset_generated"
-      }],
-      generationJobs: [{
-        id: "job_generated",
-        taskId: "task_generated",
-        slots: [{ id: "slot_generated", assetId: "asset_generated", versionId: "version_generated" }]
-      }]
-    };
-    await fs.writeFile(path.join(uploadsDir, "generated.png"), png);
-    await repository.writeDatabase(generatedFixture);
+    await repository.writeDatabase(generatedFixture());
     const generatedStorage = fakeObjectStorage();
     await migrateLocalImages({
       mode: "apply",

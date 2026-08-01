@@ -3,7 +3,6 @@ const fs = require("fs/promises");
 const { constants: fsConstants } = require("fs");
 const path = require("path");
 const { validateImageFile } = require("../middleware/validateImageUpload");
-const { createImageContentService } = require("../services/imageContentService");
 const {
   generationVersionKey,
   referenceSourceKey,
@@ -45,17 +44,14 @@ function generatedDescriptor(record, database) {
 
   const version = versions[0];
   const job = (database.generationJobs || []).find((candidate) => candidate.id === version.jobId);
-  const taskId = String(version.taskId || record.taskId || "").trim();
+  const taskId = String(version.taskId || "").trim();
   const slotId = String(version.slotId || "").trim();
   const matchingSlots = (job?.slots || []).filter((slot) => (
-    slot.versionId === version.id && slot.assetId === record.id
+    slot.id === slotId && slot.versionId === version.id && slot.assetId === record.id
   ));
   const taskExists = (database.tasks || []).some((task) => task.id === taskId);
-  const matchedSlot = matchingSlots[0];
-  const relationshipSlotId = job?.canvasSlotId || matchedSlot?.id;
   if (!job || !taskExists || !taskId || !slotId || !version.id
-    || job.taskId !== taskId || record.taskId !== taskId || matchingSlots.length !== 1
-    || relationshipSlotId !== slotId) {
+    || job.taskId !== taskId || record.taskId !== taskId || matchingSlots.length !== 1) {
     throw migrationError("MIGRATION_RELATIONSHIP_ERROR", `Cannot determine generated relationship for assets/${record.id}`);
   }
 
@@ -92,6 +88,7 @@ function canonicalDescriptor(records) {
 }
 
 async function scanMigrationPlan({ database, objectStorage, uploadsDir }) {
+  const { createImageContentService } = require("../services/imageContentService");
   const imageReader = createImageContentService({ objectStorage, uploadsDir });
   const records = [];
 
@@ -357,6 +354,12 @@ function migrationPatch(descriptor, group, storageType, bucket) {
   };
 }
 
+function isTargetMigrationState(record, descriptor, group, storageType, bucket) {
+  if (!record) return false;
+  return Object.entries(migrationPatch(descriptor, group, storageType, bucket))
+    .every(([field, value]) => record[field] === value);
+}
+
 function createPostgresPatchRecords(pool) {
   return async function patchRecords({ group, storageType, bucket }) {
     const client = await pool.connect();
@@ -386,7 +389,7 @@ function createPostgresPatchRecords(pool) {
           [descriptor.collection, descriptor.id]
         );
         const record = current.rows[0]?.data;
-        if (record?.objectKey === group.objectKey && record?.sha256 === group.sha256) continue;
+        if (isTargetMigrationState(record, descriptor, group, storageType, bucket)) continue;
         throw migrationError(
           "MIGRATION_RECORD_CONFLICT",
           `Record changed during migration: ${descriptor.collection}/${descriptor.id}`
@@ -466,10 +469,10 @@ async function reconcilePendingCheckpoint({ checkpointPath, latest, database, ob
   return recoveredRecords;
 }
 
-function patchOutcome(database, group) {
+function patchOutcome(database, group, storageType, bucket) {
   const states = group.records.map((descriptor) => {
     const record = (database[descriptor.collection] || []).find((candidate) => candidate.id === descriptor.id);
-    if (record?.objectKey === group.objectKey && record?.sha256 === group.sha256) return "migrated";
+    if (isTargetMigrationState(record, descriptor, group, storageType, bucket)) return "migrated";
     if (record && !String(record.objectKey || "").trim()
       && String(record.url || "").trim() === descriptor.sourceUrl) return "legacy";
     return "conflict";
@@ -479,9 +482,9 @@ function patchOutcome(database, group) {
   return "uncertain";
 }
 
-async function resolvePatchOutcome(readDatabase, group) {
+async function resolvePatchOutcome(readDatabase, group, storageType, bucket) {
   try {
-    return patchOutcome(await readDatabase(), group);
+    return patchOutcome(await readDatabase(), group, storageType, bucket);
   } catch {
     return "uncertain";
   }
@@ -594,7 +597,7 @@ async function migrateLocalImages(options) {
     try {
       await patchGroup({ patchRecords, group, storageType, bucket });
     } catch (patchError) {
-      const outcome = await resolvePatchOutcome(readDatabase, group);
+      const outcome = await resolvePatchOutcome(readDatabase, group, storageType, bucket);
       if (outcome === "committed") {
         // The COMMIT reached PostgreSQL even though its acknowledgement did not reach this process.
       } else if (outcome === "not_committed") {
@@ -660,6 +663,16 @@ function parseArguments(argv) {
 
 async function runCli(argv = process.argv.slice(2)) {
   const parsed = parseArguments(argv);
+  const configuredStorageType = String(process.env.OBJECT_STORAGE_DRIVER || "");
+  const configuredBucket = String(process.env.OSS_BUCKET || "");
+  const configuredPrefix = String(process.env.OSS_PREFIX || "");
+  if (parsed.mode === "apply" && (configuredStorageType !== "oss"
+    || configuredBucket !== "heci-002" || configuredPrefix !== "frame/")) {
+    throw migrationError(
+      "MIGRATION_CONFIGURATION_ERROR",
+      "Apply requires OBJECT_STORAGE_DRIVER=oss, OSS_BUCKET=heci-002, and OSS_PREFIX=frame/"
+    );
+  }
   const storageRepository = require("../repositories/storageRepository");
   if (storageRepository.getStorageDriverName() !== "postgres") {
     throw migrationError("MIGRATION_CONFIGURATION_ERROR", "Image migration requires PostgreSQL storage");
@@ -668,8 +681,8 @@ async function runCli(argv = process.argv.slice(2)) {
   const pool = repository.getPool();
   const { uploadsDir } = require("../config/storagePaths");
   const { createObjectStorage } = require("../storage/objectStorage");
-  const storageType = String(process.env.OBJECT_STORAGE_DRIVER || "local").trim().toLowerCase();
-  const bucket = String(process.env.OSS_BUCKET || (storageType === "local" ? "local" : "")).trim();
+  const storageType = configuredStorageType || "local";
+  const bucket = configuredBucket || (storageType === "local" ? "local" : "");
   try {
     return await migrateLocalImages({
       ...parsed,
