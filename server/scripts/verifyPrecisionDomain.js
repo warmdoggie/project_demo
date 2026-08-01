@@ -131,6 +131,7 @@ async function main() {
   }, "designer-1");
   await generationService.markSlotRunning(exact.job.id, exact.job.slots[0].id);
   await generationService.markSlotSaving(exact.job.id, exact.job.slots[0].id);
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
   const completed = await generationService.completeSlot(exact.job.id, exact.job.slots[0].id, {
     fileName: "exact-v2.png",
     mimeType: "image/png",
@@ -167,6 +168,32 @@ async function main() {
   assert.deepEqual(verificationReport.checks.map((check) => check.key), [
     "source_preservation", "product_facts", "replacement_match", "local_blend"
   ]);
+
+  const pausedExact = await precisionWorkflowService.createExactEditOperation(item.id, {
+    sourceImageId: sourceAsset.id,
+    replacementReferenceIds: [replacementAsset.id],
+    instruction: "暂停保真时只替换苹果",
+    editRegion: { x: 0.5, y: 0.4, width: 0.2, height: 0.3 },
+    lockedElements: ["人物", "手势", "背景"],
+    allowedChanges: ["苹果", "苹果边缘光影"],
+    modelConfig: { provider: "mock" }
+  }, "designer-1");
+  await generationService.markSlotRunning(pausedExact.job.id, pausedExact.job.slots[0].id);
+  await generationService.markSlotSaving(pausedExact.job.id, pausedExact.job.slots[0].id);
+  process.env.FIDELITY_VERIFICATION_ENABLED = "false";
+  const reportsBeforePausedExact = (await storageRepository.readDatabase()).verificationReports.length;
+  const pausedCompleted = await generationService.completeSlot(pausedExact.job.id, pausedExact.job.slots[0].id, {
+    fileName: "exact-paused.png",
+    mimeType: "image/png",
+    url: "/uploads/exact-paused.png",
+    metadata: { provider: "apimart", model: "wan2.7-image", upstreamTaskId: "task_precision_paused" }
+  });
+  const reportsAfterPausedExact = (await storageRepository.readDatabase()).verificationReports.length;
+  assert.equal(pausedCompleted.job.status, "succeeded");
+  assert.equal(pausedCompleted.job.slots[0].status, "succeeded");
+  assert.equal(pausedCompleted.version.verificationStatus, "not_required");
+  assert.equal(reportsAfterPausedExact, reportsBeforePausedExact);
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
   assert.equal((await versionService.selectVersion(completed.version.id)).version.isSelected, true);
   const approved = await versionService.createReview(completed.version.id, {
     decision: "approve",
@@ -179,8 +206,8 @@ async function main() {
   const workspace = await precisionWorkflowService.getPrecisionWorkspace(task.id);
   assert.equal(workspace.task.id, task.id);
   assert.equal(workspace.items[0].id, item.id);
-  assert.equal(workspace.assets.length, 4);
-  assert.equal(workspace.versions.length, 3);
+  assert.equal(workspace.assets.length, 5);
+  assert.equal(workspace.versions.length, 4);
 
   const database = await storageRepository.readDatabase();
   assert.ok(Array.isArray(database.precisionItems));
@@ -189,7 +216,7 @@ async function main() {
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.created"));
   assert.ok(database.auditLogs.some((entry) => entry.action === "precision_item.updated"));
 
-  console.log(JSON.stringify({ ok: true, cases: 43, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 47, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {
