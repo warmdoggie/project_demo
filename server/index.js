@@ -54,7 +54,7 @@ app.use(session(createSessionOptions({
   env: process.env,
   store: createSessionStore({
     pool: getPool(),
-    tableName: process.env.SESSION_TABLE_NAME || "user_sessions"
+    tableName: process.env.SESSION_TABLE_NAME
   })
 })));
 app.use(attachCurrentUser);

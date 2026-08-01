@@ -107,31 +107,39 @@ async function verifyCurrentUserResolution() {
 }
 
 async function verifyInvalidationQuery() {
-  const calls = [];
-  const invalidate = createSessionInvalidator({
-    tableName: "user_sessions",
-    pool: {
-      async query(text, values) {
-        calls.push({ text, values });
-        if (text === "SELECT to_regclass($1) AS name") {
-          return { rows: [{ name: "user_sessions" }] };
-        }
-        return { rowCount: 2, rows: [] };
-      }
-    }
-  });
+  const cases = [
+    { label: "schema-qualified", tableName: "tenant.user_sessions", qualifiedName: `"tenant"."user_sessions"` },
+    { label: "custom unqualified", tableName: "custom_sessions", qualifiedName: `"custom_sessions"` },
+    { label: "default", tableName: undefined, qualifiedName: `"user_sessions"` }
+  ];
 
-  await invalidate("user-42");
-  assert.deepEqual(calls, [
-    {
-      text: "SELECT to_regclass($1) AS name",
-      values: [`"user_sessions"`]
-    },
-    {
-      text: `DELETE FROM "user_sessions" WHERE sess->>'userId' = $1`,
-      values: ["user-42"]
-    }
-  ], "session invalidation must delete only sessions belonging to the requested user");
+  for (const testCase of cases) {
+    const calls = [];
+    const invalidate = createSessionInvalidator({
+      tableName: testCase.tableName,
+      pool: {
+        async query(text, values) {
+          calls.push({ text, values });
+          if (text === "SELECT to_regclass($1) AS name") {
+            return { rows: [{ name: testCase.qualifiedName }] };
+          }
+          return { rowCount: 2, rows: [] };
+        }
+      }
+    });
+
+    await invalidate("user-42");
+    assert.deepEqual(calls, [
+      {
+        text: "SELECT to_regclass($1) AS name",
+        values: [testCase.qualifiedName]
+      },
+      {
+        text: `DELETE FROM ${testCase.qualifiedName} WHERE sess->>'userId' = $1`,
+        values: ["user-42"]
+      }
+    ], `${testCase.label} session invalidation must target the parsed relation`);
+  }
 
   const invalidateBeforeFirstLogin = createSessionInvalidator({
     tableName: "user_sessions",
@@ -143,34 +151,61 @@ async function verifyInvalidationQuery() {
     }
   });
   await invalidateBeforeFirstLogin("user-without-sessions");
+
+  for (const tableName of ["", ".user_sessions", "tenant.", "a.b.c", "tenant;drop_table.user_sessions"]) {
+    assert.throws(
+      () => createSessionInvalidator({ pool: { query() {} }, tableName }),
+      /SESSION_TABLE_NAME/,
+      `invalid session relation ${JSON.stringify(tableName)} must be rejected before SQL is built`
+    );
+  }
 }
 
 async function verifyPostgresStoreConfiguration() {
-  const calls = [];
-  const pool = {
-    async query(text, values) {
-      calls.push({ text, values });
-      if (text === "SELECT to_regclass($1::text)") return { rows: [{ to_regclass: null }] };
-      if (text.startsWith("INSERT INTO")) return { rows: [{ sid: values[2] }] };
-      return { rows: [] };
-    }
-  };
-  const store = createSessionStore({ pool, tableName: "user_sessions" });
+  const cases = [
+    { label: "schema-qualified", tableName: "tenant.user_sessions", qualifiedName: `"tenant"."user_sessions"` },
+    { label: "custom unqualified", tableName: "custom_sessions", qualifiedName: `"custom_sessions"` },
+    { label: "default", tableName: undefined, qualifiedName: `"user_sessions"` }
+  ];
 
-  try {
-    await new Promise((resolve, reject) => {
-      store.set("session-1", {
-        cookie: { maxAge: 28800000 },
-        userId: "store-user",
-        sessionVersion: 1
-      }, (error) => error ? reject(error) : resolve());
-    });
-    assert.ok(calls.some(({ text }) => text.includes('CREATE TABLE "user_sessions"')), "the PostgreSQL store must create user_sessions when it is missing");
-    const insert = calls.find(({ text }) => text.startsWith('INSERT INTO "user_sessions"'));
-    assert.ok(insert, "the configured shared pool must persist the session in user_sessions");
-    assert.deepEqual(Object.keys(insert.values[0]).sort(), ["cookie", "sessionVersion", "userId"], "persisted session data must not contain a user snapshot");
-  } finally {
-    await store.close();
+  for (const testCase of cases) {
+    const calls = [];
+    const pool = {
+      async query(text, values) {
+        calls.push({ text, values });
+        if (text === "SELECT to_regclass($1::text)") return { rows: [{ to_regclass: null }] };
+        if (text.startsWith("INSERT INTO")) return { rows: [{ sid: values[2] }] };
+        return { rows: [] };
+      }
+    };
+    const store = createSessionStore({ pool, tableName: testCase.tableName });
+
+    try {
+      await new Promise((resolve, reject) => {
+        store.set("session-1", {
+          cookie: { maxAge: 28800000 },
+          userId: "store-user",
+          sessionVersion: 1
+        }, (error) => error ? reject(error) : resolve());
+      });
+      assert.ok(
+        calls.some(({ text }) => text.includes(`CREATE TABLE ${testCase.qualifiedName}`)),
+        `${testCase.label} PostgreSQL store must create the parsed relation`
+      );
+      const insert = calls.find(({ text }) => text.startsWith(`INSERT INTO ${testCase.qualifiedName}`));
+      assert.ok(insert, `${testCase.label} PostgreSQL store must persist into the parsed relation`);
+      assert.deepEqual(Object.keys(insert.values[0]).sort(), ["cookie", "sessionVersion", "userId"], "persisted session data must not contain a user snapshot");
+    } finally {
+      await store.close();
+    }
+  }
+
+  for (const tableName of ["", ".user_sessions", "tenant.", "a.b.c", "tenant;drop_table.user_sessions"]) {
+    assert.throws(
+      () => createSessionStore({ pool: { query() {} }, tableName }),
+      /SESSION_TABLE_NAME/,
+      `invalid session relation ${JSON.stringify(tableName)} must be rejected before store creation`
+    );
   }
 }
 
@@ -210,6 +245,23 @@ async function verifySecureCookieBehindProxy() {
   } finally {
     await closeServer(server);
   }
+
+  assert.throws(
+    () => createSessionOptions({
+      env: { ...env, SESSION_TTL_MS: "3600000" },
+      store: new session.MemoryStore()
+    }),
+    /SESSION_TTL_MS.*28800000/,
+    "production sessions must reject a lifetime other than exactly eight hours"
+  );
+  assert.equal(
+    createSessionOptions({
+      env: { NODE_ENV: "development", SESSION_SECRET: "dev-secret", SESSION_TTL_MS: "3600000" },
+      store: new session.MemoryStore()
+    }).cookie.maxAge,
+    3600000,
+    "development session lifetime overrides must remain supported"
+  );
 }
 
 function startApp({ databaseUrl, email, password, port }) {
@@ -411,11 +463,11 @@ async function main() {
   await verifyInvalidationQuery();
   await verifySecureCookieBehindProxy();
   if (process.argv.includes("--unit")) {
-    console.log(JSON.stringify({ ok: true, cases: 12, database: "not requested" }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 28, database: "not requested" }, null, 2));
     return;
   }
   await verifyPostgresRestartAndInvalidation();
-  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 39 }, null, 2));
 }
 
 main().catch((error) => {
