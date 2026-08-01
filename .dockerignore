@@ -1,0 +1,10 @@
+.git
+.worktrees
+node_modules
+.env
+.env.*
+a.md
+baozhen.md
+prompt.md
+.superpowers
+services/background-removal
