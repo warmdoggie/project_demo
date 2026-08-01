@@ -1,13 +1,15 @@
 const express = require("express");
 const authService = require("../services/authService");
 const { requireAuthAlways, requireRoleAlways } = require("../middleware/auth");
+const { createLoginRateLimit } = require("../middleware/loginRateLimit");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
+const loginRateLimit = createLoginRateLimit();
 
-router.post("/login", async (req, res, next) => {
+router.post("/login", loginRateLimit, async (req, res, next) => {
   try {
-    const authenticatedUser = await authService.login(req.body);
+    const authenticatedUser = await authService.login(req.body, { ip: req.ip });
     req.session.userId = authenticatedUser.id;
     req.session.sessionVersion = authenticatedUser.sessionVersion;
     const user = authService.publicUser(authenticatedUser);

@@ -6,6 +6,9 @@ const { createHttpError } = require("../utils/errors");
 const { invalidateUserSessions, sessionVersionOf } = require("./sessionService");
 
 const ROLES = new Set(["admin", "operator", "designer", "reviewer"]);
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const LOGIN_FAILURE_LIMIT = 5;
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -59,31 +62,107 @@ async function ensureDefaultUser() {
   return publicUser(user);
 }
 
-async function login(input) {
-  const email = normalizeString(input?.email).toLowerCase();
-  const password = String(input?.password || "");
+function clockDate(clock) {
+  const value = clock();
+  return value instanceof Date ? new Date(value.getTime()) : new Date(value);
+}
 
-  if (!email || !password) {
-    throw createHttpError(400, "VALIDATION_ERROR", "email and password are required");
-  }
+function loginAudit(db, { user, email, ip, result, now }) {
+  return appendAuditLog(db, {
+    actorId: user?.id || email || "anonymous",
+    action: result === "success" ? "auth.login_succeeded" : "auth.login_failed",
+    entityType: "auth",
+    entityId: user?.id || email,
+    metadata: { email, ip, result },
+    createdAt: now
+  });
+}
 
-  const db = await readDatabase();
-  const user = db.users.find((item) => normalizeString(item.email).toLowerCase() === email);
-
-  if (!user || user.status !== "active") {
-    throw createHttpError(401, "UNAUTHORIZED", "Invalid email or password");
-  }
-
-  const passwordMatches = await bcrypt.compare(password, user.passwordHash || "");
-
-  if (!passwordMatches) {
-    throw createHttpError(401, "UNAUTHORIZED", "Invalid email or password");
-  }
-
+function createAuthService({
+  updateDatabase: update = updateDatabase,
+  comparePassword = bcrypt.compare,
+  clock = () => new Date()
+} = {}) {
   return {
-    ...publicUser(user),
-    sessionVersion: sessionVersionOf(user)
+    async login(input, context = {}) {
+      const email = normalizeString(input?.email).toLowerCase();
+      const password = String(input?.password || "");
+      const ip = normalizeString(context.ip) || "unknown";
+
+      if (!email || !password) {
+        throw createHttpError(400, "VALIDATION_ERROR", "email and password are required");
+      }
+
+      let authenticatedUser = null;
+      await update(async (db) => {
+        const nowDate = clockDate(clock);
+        const now = nowDate.toISOString();
+        const user = db.users.find((item) => normalizeString(item.email).toLowerCase() === email);
+
+        if (!user || user.status !== "active") {
+          return loginAudit(db, { user, email, ip, result: "failure", now });
+        }
+
+        const lockedUntilMs = Date.parse(user.lockedUntil || "");
+        if (Number.isFinite(lockedUntilMs) && lockedUntilMs > nowDate.getTime()) {
+          return loginAudit(db, { user, email, ip, result: "failure", now });
+        }
+
+        const passwordMatches = await comparePassword(password, user.passwordHash || "");
+        if (!passwordMatches) {
+          const windowStartedAtMs = Date.parse(user.failedLoginWindowStartedAt || "");
+          const isCurrentWindow = Number.isFinite(windowStartedAtMs)
+            && nowDate.getTime() >= windowStartedAtMs
+            && nowDate.getTime() - windowStartedAtMs < LOGIN_WINDOW_MS;
+          const failedLoginCount = isCurrentWindow
+            ? Math.max(0, Number(user.failedLoginCount) || 0) + 1
+            : 1;
+          const updatedUser = {
+            ...user,
+            failedLoginCount,
+            failedLoginWindowStartedAt: isCurrentWindow ? user.failedLoginWindowStartedAt : now,
+            lockedUntil: failedLoginCount >= LOGIN_FAILURE_LIMIT
+              ? new Date(nowDate.getTime() + LOGIN_LOCK_MS).toISOString()
+              : null,
+            updatedAt: now
+          };
+          const nextDb = {
+            ...db,
+            users: db.users.map((item) => item.id === user.id ? updatedUser : item)
+          };
+          return loginAudit(nextDb, { user: updatedUser, email, ip, result: "failure", now });
+        }
+
+        authenticatedUser = {
+          ...user,
+          failedLoginCount: 0,
+          failedLoginWindowStartedAt: null,
+          lockedUntil: null,
+          updatedAt: now
+        };
+        const nextDb = {
+          ...db,
+          users: db.users.map((item) => item.id === user.id ? authenticatedUser : item)
+        };
+        return loginAudit(nextDb, { user: authenticatedUser, email, ip, result: "success", now });
+      });
+
+      if (!authenticatedUser) {
+        throw createHttpError(401, "UNAUTHORIZED", "Invalid email or password");
+      }
+
+      return {
+        ...publicUser(authenticatedUser),
+        sessionVersion: sessionVersionOf(authenticatedUser)
+      };
+    }
   };
+}
+
+const configuredAuthService = createAuthService();
+
+async function login(input, context) {
+  return configuredAuthService.login(input, context);
 }
 
 async function createUser(input) {
@@ -226,6 +305,7 @@ async function resetDefaultAdminPassword() {
 }
 
 module.exports = {
+  createAuthService,
   createUser,
   ensureDefaultUser,
   findUserById,

@@ -1,3 +1,48 @@
+const PRODUCT_STANDARDIZATION_UNAVAILABLE = "\u5546\u54c1\u56fe\u6807\u51c6\u5316\u6682\u672a\u5f00\u653e";
+
+function createProductStandardizationAvailability({ request, statusElement, open }) {
+  const triggers = new Set();
+  let enabled = false;
+
+  function render() {
+    for (const trigger of triggers) trigger.hidden = !enabled;
+    statusElement.hidden = enabled;
+    statusElement.textContent = enabled ? "" : PRODUCT_STANDARDIZATION_UNAVAILABLE;
+  }
+
+  render();
+
+  return {
+    registerTrigger(trigger) {
+      triggers.add(trigger);
+      trigger.hidden = !enabled;
+    },
+    async initialize() {
+      try {
+        const availability = await request("/api/image-processing/availability", { method: "GET" });
+        enabled = availability?.enabled === true;
+      } catch {
+        enabled = false;
+      }
+      render();
+      return enabled;
+    },
+    async tryOpen(asset, trigger) {
+      if (!enabled) {
+        render();
+        return false;
+      }
+      await open(asset, trigger);
+      return true;
+    }
+  };
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { createProductStandardizationAvailability };
+}
+
+if (typeof document !== "undefined") {
 const views = {
   request: {
     el: document.querySelector("#requestView"),
@@ -78,6 +123,7 @@ let referenceLibraryAssets = [];
 let referenceLibrarySelectedIds = new Set();
 let productStandardizationController = null;
 let productStandardizationTrigger = null;
+let productStandardizationAvailability = null;
 
 const HISTORY_STORAGE_KEY = "frame-generation-history-v1";
 const WORKFLOW_STORAGE_KEY = "frame-workflow-data-v1";
@@ -618,6 +664,12 @@ async function openProductStandardization(asset, trigger) {
   await productStandardizationController.start(asset.id);
 }
 
+productStandardizationAvailability = createProductStandardizationAvailability({
+  request: apiRequest,
+  statusElement: document.querySelector("#productStandardizationAvailabilityStatus"),
+  open: openProductStandardization
+});
+
 function renderReferenceLibrary() {
   const grid = document.querySelector("#referenceLibraryGrid");
   grid.innerHTML = "";
@@ -628,7 +680,9 @@ function renderReferenceLibrary() {
     const card = document.createElement("article");
     card.className = "reference-library-card";
     card.classList.toggle("selected", referenceLibrarySelectedIds.has(asset.id));
-    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></button><button type="button" class="reference-library-standardize" data-standardize-asset="${escapeHtml(asset.id)}">产品图标准化</button><button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`;
+    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></button><button type="button" class="reference-library-standardize" data-standardize-asset="${escapeHtml(asset.id)}" hidden>产品图标准化</button><button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`;
+    const standardizationTrigger = card.querySelector(".reference-library-standardize");
+    productStandardizationAvailability.registerTrigger(standardizationTrigger);
     card.querySelector(".reference-library-select").addEventListener("click", () => {
       if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
       else {
@@ -648,9 +702,9 @@ function renderReferenceLibrary() {
       removeReferenceAssetFromSelections(asset.id);
       await refreshReferenceLibrary();
     });
-    card.querySelector(".reference-library-standardize").addEventListener("click", async (event) => {
+    standardizationTrigger.addEventListener("click", async (event) => {
       event.stopPropagation();
-      await openProductStandardization(asset, event.currentTarget);
+      await productStandardizationAvailability.tryOpen(asset, event.currentTarget);
     });
     grid.append(card);
   });
@@ -3030,8 +3084,10 @@ document.querySelectorAll("[data-decision]").forEach((button) => {
 
 renderResult(collectFormData(), workflowDefinitions.method2);
 initAuthControls();
+productStandardizationAvailability.initialize();
 
 const requestedView = new URLSearchParams(window.location.search).get("view");
 if (requestedView && views[requestedView]) {
   showView(requestedView);
+}
 }

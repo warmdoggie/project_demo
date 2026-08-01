@@ -1,5 +1,6 @@
 require("./config/env");
 const express = require("express");
+const helmet = require("helmet");
 const session = require("express-session");
 const path = require("path");
 const auditLogRoutes = require("./routes/auditLogs");
@@ -18,7 +19,7 @@ const revisionBatchRoutes = require("./routes/revisionBatches");
 const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
 const verificationReportRoutes = require("./routes/verificationReports");
-const { attachCurrentUser, requireAuth } = require("./middleware/auth");
+const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
@@ -49,6 +50,8 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
   .filter(Boolean);
 
 app.set("trust proxy", trustProxyHops(process.env));
+app.disable("x-powered-by");
+app.use(helmet());
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
 app.use(session(createSessionOptions({
   env: process.env,
@@ -102,7 +105,7 @@ app.get("/mock/generated-:index.svg", sendMockGeneratedImage);
 app.get("/mock/generated-:index.png", sendMockGeneratedImage);
 app.use("/api/auth", authRoutes);
 app.use("/api/health", healthRoutes);
-app.use("/api", requireAuth);
+app.use("/api", isProduction ? requireAuthAlways : requireAuth);
 app.use("/api/stored-objects", storedObjectRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api", singlePromptDraftRoutes);
