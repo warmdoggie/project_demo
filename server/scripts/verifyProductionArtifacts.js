@@ -319,6 +319,33 @@ function splitAggregateCommands(source) {
   return source.split(/\s*&&\s*/).map((command) => command.trim()).filter(Boolean);
 }
 
+function npmScriptReferences(command) {
+  return [...command.matchAll(/\bnpm(?:\.cmd)?\s+run\s+([A-Za-z0-9:_-]+)/g)].map((match) => match[1]);
+}
+
+function verifyScriptGraph(scripts, entryName) {
+  const visited = new Set();
+  const visiting = [];
+
+  function visit(name) {
+    if (visiting.includes(name)) {
+      throw new assert.AssertionError({ message: `npm script graph cycle: ${[...visiting, name].join(" -> ")}` });
+    }
+    if (visited.has(name)) return;
+    const command = scripts[name];
+    assert.equal(typeof command, "string", `Referenced npm script ${name} must exist`);
+    assert(!/(?:smoke|provider)-[^&\s]*live|verifyPromptAgentLive|smokeProviderLive|smokePrecisionProviderLive/i.test(command), `${name} must not run a live provider smoke test`);
+    assert(!/(?:better-sqlite3|migrateSqlite|verifyPostgresStorage|verify:postgres\b)/i.test(command), `${name} must not introduce the legacy SQLite migration verifier`);
+
+    visiting.push(name);
+    for (const reference of npmScriptReferences(command)) visit(reference);
+    visiting.pop();
+    visited.add(name);
+  }
+
+  visit(entryName);
+}
+
 function verifyProductionAggregate() {
   const packageJson = JSON.parse(readRequired("package.json"));
   const scripts = packageJson.scripts || {};
@@ -343,11 +370,31 @@ function verifyProductionAggregate() {
     expectedCommands,
     "verify:production must run every non-billed production verification in the approved order"
   );
-  for (const [name, command] of Object.entries({ verify: scripts.verify, "verify:production": scripts["verify:production"] })) {
-    assert.equal(typeof command, "string", `${name} must be a script command`);
-    assert(!/(?:smoke|provider)-[^&\s]*live|verifyPromptAgentLive|smokeProviderLive|smokePrecisionProviderLive/i.test(command), `${name} must not run a live provider smoke test`);
-    assert(!/(?:better-sqlite3|migrateSqlite|verifyPostgresStorage|verify:postgres\b)/i.test(command), `${name} must not introduce the legacy SQLite migration verifier`);
-  }
+  verifyScriptGraph(scripts, "verify:production");
+  const indirectLiveMutation = { ...scripts, "verify:providers": "npm run verify:prompt-agent-live" };
+  assert.throws(
+    () => verifyScriptGraph(indirectLiveMutation, "verify:production"),
+    /live provider smoke test/,
+    "Production script graph must reject an indirect live-provider command"
+  );
+  const indirectLegacyMutation = { ...scripts, "verify:providers": "npm run verify:postgres" };
+  assert.throws(
+    () => verifyScriptGraph(indirectLegacyMutation, "verify:production"),
+    /legacy SQLite migration verifier/,
+    "Production script graph must reject an indirect verify:postgres command"
+  );
+  const indirectDependencyMutation = { ...scripts, "verify:providers": "node -e better-sqlite3" };
+  assert.throws(
+    () => verifyScriptGraph(indirectDependencyMutation, "verify:production"),
+    /legacy SQLite migration verifier/,
+    "Production script graph must reject an indirect better-sqlite3 command"
+  );
+  const cycleMutation = { ...scripts, "verify:providers": "npm run verify" };
+  assert.throws(
+    () => verifyScriptGraph(cycleMutation, "verify:production"),
+    /npm script graph cycle/,
+    "Production script graph must reject cycles"
+  );
   assert.equal(Object.hasOwn(packageJson.dependencies || {}, "better-sqlite3"), false, "Production dependencies must remain PostgreSQL-only");
 }
 
@@ -366,11 +413,32 @@ function parseChecklistTable(source) {
   }));
 }
 
-function verifyAcceptanceChecklist() {
-  const source = readRequired("docs/operations/frame-acceptance-checklist.md");
+function checklistMetadata(source, label, allowedValues) {
+  const match = source.match(new RegExp("^- " + label + ": `([^`]+)`$", "m"));
+  assert(match, `Checklist must record ${label}`);
+  assert(allowedValues.includes(match[1]), `Checklist ${label} must be one of ${allowedValues.join(", ")}`);
+  return match[1];
+}
+
+function updateChecklistRow(source, id, updates) {
+  return source.split(/\r?\n/).map((line) => {
+    if (!line.startsWith(`| ${id} |`)) return line;
+    const cells = line.slice(1, -1).split("|").map((cell) => cell.trim());
+    const indexes = { status: 2, releaseSha: 3, tester: 4, timestamp: 5, evidence: 6 };
+    for (const [field, value] of Object.entries(updates)) cells[indexes[field]] = value;
+    return `| ${cells.join(" | ")} |`;
+  }).join("\n");
+}
+
+function verifyAcceptanceChecklistSource(source) {
   assert.match(source, /This record does not claim that staging, public rollout, or pilot acceptance is complete\./, "Checklist must disclaim deployment completion");
-  assert.match(source, /Acceptance authority:\s*`NOT GRANTED`/, "Checklist must record that remote acceptance is not authorized");
   assert.match(source, /\| ID \| Acceptance criterion \| Status \| Release SHA \| Tester \| Timestamp \(UTC\) \| Evidence \/ prerequisite \|/, "Checklist must define the executable evidence columns");
+  assert.match(source, /frame_image_migration_38520_1785576972576.*cleanup completed/i, "Checklist must disclose the cleaned-up image-migration loopback database");
+  assert.match(source, /frame_image_http_<process-id>_<timestamp>.*finally cleanup completed/i, "Checklist must disclose the image-HTTP loopback database cleanup");
+
+  const authority = checklistMetadata(source, "Acceptance authority", ["NOT GRANTED", "GRANTED"]);
+  const candidateReleaseSha = checklistMetadata(source, "Candidate release SHA", ["UNASSIGNED", ...[...source.matchAll(/\b[0-9a-f]{40}\b/g)].map((match) => match[0])]);
+  const closureStatus = checklistMetadata(source, "Closure status", ["OPEN", "CLOSED"]);
 
   const requiredCriteria = new Map([
     ["FG-01", /container label.*\/api\/health.*immutable Git SHA/i],
@@ -414,8 +482,56 @@ function verifyAcceptanceChecklist() {
       assert.match(row.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, `${row.id} PASS must use an ISO UTC timestamp`);
       assert(!/(?:placeholder|example|not run|not collected|tbd|todo|fake|simulated)/i.test(row.evidence), `${row.id} PASS must cite real evidence`);
     }
-    assert.equal(row.status, "NOT RUN", `${row.id} must remain NOT RUN while acceptance authority is NOT GRANTED`);
   }
+
+  if (authority === "NOT GRANTED") {
+    assert.equal(candidateReleaseSha, "UNASSIGNED", "Unauthorized acceptance must not claim a candidate release SHA");
+    for (const row of rows) {
+      assert.equal(row.status, "NOT RUN", `${row.id} must remain NOT RUN while acceptance authority is NOT GRANTED`);
+      assert.equal(row.releaseSha, "UNASSIGNED", `${row.id} must not claim a release SHA before a candidate is selected`);
+    }
+  } else {
+    assert.match(candidateReleaseSha, /^[0-9a-f]{40}$/, "Authorized acceptance must identify one full candidate release SHA");
+    for (const row of rows) {
+      assert.equal(row.releaseSha, candidateReleaseSha, `${row.id} must use the authorized candidate release SHA`);
+    }
+  }
+
+  if (closureStatus === "CLOSED") {
+    assert.equal(authority, "GRANTED", "Acceptance cannot close without granted authority");
+    assert(rows.every((row) => row.status === "PASS"), "Acceptance can close only when all rows PASS");
+  }
+}
+
+function verifyAcceptanceChecklist() {
+  const source = readRequired("docs/operations/frame-acceptance-checklist.md");
+  verifyAcceptanceChecklistSource(source);
+
+  const testSha = "1234567890abcdef1234567890abcdef12345678";
+  let inProgress = source
+    .replace("Acceptance authority: `NOT GRANTED`", "Acceptance authority: `GRANTED`")
+    .replace("Candidate release SHA: `UNASSIGNED`", `Candidate release SHA: \`${testSha}\``)
+    .replace(/\| NOT RUN \| UNASSIGNED \|/g, `| NOT RUN | ${testSha} |`);
+  inProgress = updateChecklistRow(inProgress, "FG-01", {
+    status: "FAIL",
+    tester: "acceptance-runner",
+    timestamp: "2026-08-01T08:00:00Z",
+    evidence: "evidence/fg-01.txt"
+  });
+  assert.doesNotThrow(
+    () => verifyAcceptanceChecklistSource(inProgress),
+    "Authorized acceptance must allow an evidence-backed intermediate FAIL"
+  );
+  assert.throws(
+    () => verifyAcceptanceChecklistSource(inProgress.replace("Closure status: `OPEN`", "Closure status: `CLOSED`")),
+    /only when all rows PASS/,
+    "Acceptance must not close with an intermediate failure"
+  );
+  assert.throws(
+    () => verifyAcceptanceChecklistSource(updateChecklistRow(inProgress, "FG-02", { releaseSha: "abcdef1234567890abcdef1234567890abcdef12" })),
+    /authorized candidate release SHA/,
+    "Authorized acceptance must use one immutable release SHA"
+  );
 }
 
 function main() {
