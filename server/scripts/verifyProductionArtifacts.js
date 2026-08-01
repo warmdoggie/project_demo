@@ -10,6 +10,17 @@ function readRequired(relativePath) {
   return fs.readFileSync(absolutePath, "utf8");
 }
 
+function parseEnvironmentFile(source) {
+  return Object.fromEntries(source.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => {
+      const separator = line.indexOf("=");
+      assert(separator > 0, `Invalid environment assignment: ${line}`);
+      return [line.slice(0, separator), line.slice(separator + 1)];
+    }));
+}
+
 function parseScalar(value) {
   const trimmed = value.trim();
   if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
@@ -125,10 +136,10 @@ function verifyDockerignore() {
   const rules = readRequired(".dockerignore").split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"));
-  for (const requiredFile of ["package.json", "package-lock.json", "index.html", "app.js", "server/index.js"]) {
+  for (const requiredFile of ["package.json", "package-lock.json", "index.html", "app.js", "server/index.js", "deploy/docker-compose.production.yml", "deploy/env/production.env.example", "server/storage/uploads/.gitkeep"]) {
     assert.equal(isIgnored(requiredFile, rules), false, `.dockerignore must include ${requiredFile} in the image build context`);
   }
-  for (const excludedFile of [".git/config", ".worktrees/example", "node_modules/express/index.js", ".env", ".env.production", "a.md", "baozhen.md", "prompt.md", ".superpowers/scratch.md", "services/background-removal/Dockerfile"]) {
+  for (const excludedFile of [".git/config", ".worktrees/example", "node_modules/express/index.js", ".env", ".env.production", "a.md", "baozhen.md", "prompt.md", ".superpowers/scratch.md", "services/background-removal/Dockerfile", ".planning/notes.md", "server/storage/uploads/asset.png", "server/storage/app.sqlite", "server/storage/app.sqlite-wal", "server/storage/db.json", "logs/app.log", "backups/postgres.sql.gz", "checkpoints/run.json"]) {
     assert.equal(isIgnored(excludedFile, rules), true, `.dockerignore must exclude ${excludedFile}`);
   }
 }
@@ -148,12 +159,16 @@ function verifyCompose() {
   assert.equal(Object.hasOwn(postgres, "ports"), false, "Postgres must not publish a host port");
   assert.equal(postgres.image, "postgres:16-alpine", "Postgres image must be postgres:16-alpine");
   assert.equal(app.env_file, "/srv/frame/app/production.env", "App must read the production environment file");
+  assert.equal(postgres.env_file, "/srv/frame/app/production.env", "Postgres must read the root-owned production environment file");
+  assert.equal(Object.hasOwn(postgres, "environment"), false, "Postgres credentials must not be embedded in Compose");
   assert.deepEqual(app.volumes, ["/srv/frame/backups:/var/backups/frame"], "App must persist backup files");
   assert.deepEqual(postgres.volumes, ["/srv/frame/postgres:/var/lib/postgresql/data"], "Postgres must persist its data directory");
   assert.equal(app.depends_on.postgres.condition, "service_healthy", "App must wait for a healthy database");
-  assert.equal(postgres.healthcheck.test, "pg_isready -U frame -d frame", "Postgres health check must target the production database");
+  assert.equal(postgres.healthcheck.test, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"', "Postgres health check must use the configured database credentials");
   assert.equal(compose.networks.frame.internal, true, "Production network must be internal");
-  assert.deepEqual(app.networks, ["frame"], "App must use the private frame network");
+  assert(Object.hasOwn(compose.networks, "egress"), "Production Compose must define an outbound egress network");
+  assert.equal(compose.networks.egress.internal, false, "Application egress network must allow outbound connections");
+  assert.deepEqual(app.networks, ["frame", "egress"], "App must use the private database network and outbound egress network");
   assert.deepEqual(postgres.networks, ["frame"], "Postgres must use the private frame network");
   for (const service of [app, postgres]) {
     assert.equal(service.logging.driver, "json-file", "Containers must use JSON logs");
@@ -164,10 +179,21 @@ function verifyCompose() {
   assert(!JSON.stringify(compose).toLowerCase().includes("python"), "Production Compose must exclude Python services");
 }
 
+function verifyProductionEnvironment() {
+  const environment = parseEnvironmentFile(readRequired("deploy/env/production.env.example"));
+  assert.equal(environment.POSTGRES_USER, "frame", "Production Postgres user must be frame");
+  assert.equal(environment.POSTGRES_DB, "frame", "Production Postgres database must be frame");
+  assert.equal(environment.POSTGRES_PASSWORD, "<set-on-ecs>", "Production Postgres password must be a deployment-time secret placeholder");
+  assert.equal(environment.DATABASE_URL, "postgresql://frame:<set-on-ecs>@postgres:5432/frame", "Application DATABASE_URL must match the Postgres user, password placeholder, host, and database");
+  assert.equal(environment.POSTGRES_PASSWORD.includes("password"), false, "Production environment example must not contain a plaintext Postgres password");
+  assert.equal(environment.APIMART_DOWNLOAD_IMAGES, "true", "Production runtime configuration must download APIMart images into managed storage");
+}
+
 function main() {
   verifyDockerfile();
   verifyDockerignore();
   verifyCompose();
+  verifyProductionEnvironment();
   console.log(JSON.stringify({ ok: true, checks: 38 }, null, 2));
 }
 

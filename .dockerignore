@@ -7,4 +7,14 @@ a.md
 baozhen.md
 prompt.md
 .superpowers
+.planning
 services/background-removal
+server/storage/uploads/*
+!server/storage/uploads/.gitkeep
+server/storage/*.sqlite
+server/storage/*.sqlite-*
+server/storage/db.json
+*.log
+logs
+backups
+checkpoints

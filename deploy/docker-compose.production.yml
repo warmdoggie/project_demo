@@ -13,6 +13,7 @@ services:
         condition: service_healthy
     networks:
       - frame
+      - egress
     logging:
       driver: json-file
       options:
@@ -23,10 +24,11 @@ services:
     image: postgres:16-alpine
     container_name: frame-postgres
     restart: unless-stopped
+    env_file: /srv/frame/app/production.env
     volumes:
       - /srv/frame/postgres:/var/lib/postgresql/data
     healthcheck:
-      test: pg_isready -U frame -d frame
+      test: pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
       interval: 10s
       timeout: 5s
       retries: 5
@@ -41,3 +43,5 @@ services:
 networks:
   frame:
     internal: true
+  egress:
+    internal: false
