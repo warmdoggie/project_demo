@@ -3,6 +3,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { invalidateUserSessions, sessionVersionOf } = require("./sessionService");
 
 const ROLES = new Set(["admin", "operator", "designer", "reviewer"]);
 
@@ -22,6 +23,15 @@ function publicUser(user) {
   };
 }
 
+function nextSessionVersion(user) {
+  return sessionVersionOf(user) + 1;
+}
+
+async function findUserById(userId) {
+  const db = await readDatabase();
+  return db.users.find((user) => user.id === userId) || null;
+}
+
 async function ensureDefaultUser() {
   const db = await readDatabase();
 
@@ -36,6 +46,7 @@ async function ensureDefaultUser() {
     passwordHash: await bcrypt.hash(password, 10),
     role: "admin",
     status: "active",
+    sessionVersion: 1,
     createdAt: now,
     updatedAt: now
   };
@@ -69,7 +80,10 @@ async function login(input) {
     throw createHttpError(401, "UNAUTHORIZED", "Invalid email or password");
   }
 
-  return publicUser(user);
+  return {
+    ...publicUser(user),
+    sessionVersion: sessionVersionOf(user)
+  };
 }
 
 async function createUser(input) {
@@ -100,6 +114,7 @@ async function createUser(input) {
       passwordHash: await bcrypt.hash(password, 10),
       role,
       status: "active",
+      sessionVersion: 1,
       createdAt: now,
       updatedAt: now
     };
@@ -123,6 +138,46 @@ async function createUser(input) {
   return publicUser(createdUser);
 }
 
+async function updateUserStatus(userId, status, actorId) {
+  if (!new Set(["active", "disabled"]).has(status)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "status must be active or disabled");
+  }
+
+  let updatedUser;
+  await updateDatabase((db) => {
+    const now = new Date().toISOString();
+    const users = db.users.map((user) => {
+      if (user.id !== userId) return user;
+      updatedUser = {
+        ...user,
+        status,
+        sessionVersion: status === "disabled" ? nextSessionVersion(user) : sessionVersionOf(user),
+        updatedAt: now
+      };
+      return updatedUser;
+    });
+
+    if (!updatedUser) {
+      throw createHttpError(404, "NOT_FOUND", `User not found: ${userId}`);
+    }
+
+    return appendAuditLog({
+      ...db,
+      users
+    }, {
+      actorId,
+      action: "user.status_updated",
+      entityType: "user",
+      entityId: updatedUser.id,
+      metadata: { status },
+      createdAt: now
+    });
+  });
+
+  if (status === "disabled") await invalidateUserSessions(updatedUser.id);
+  return publicUser(updatedUser);
+}
+
 async function resetDefaultAdminPassword() {
   const email = normalizeString(process.env.DEFAULT_ADMIN_EMAIL || "admin@example.com").toLowerCase();
   const password = String(process.env.DEFAULT_ADMIN_PASSWORD || "");
@@ -140,6 +195,7 @@ async function resetDefaultAdminPassword() {
       updatedUser = {
         ...user,
         passwordHash: await bcrypt.hash(password, 10),
+        sessionVersion: nextSessionVersion(user),
         updatedAt: now
       };
       return updatedUser;
@@ -164,13 +220,18 @@ async function resetDefaultAdminPassword() {
     });
   });
 
+  await invalidateUserSessions(updatedUser.id);
+
   return publicUser(updatedUser);
 }
 
 module.exports = {
   createUser,
   ensureDefaultUser,
+  findUserById,
   login,
+  nextSessionVersion,
   publicUser,
-  resetDefaultAdminPassword
+  resetDefaultAdminPassword,
+  updateUserStatus
 };

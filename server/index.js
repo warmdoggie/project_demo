@@ -27,6 +27,12 @@ const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
 const imageProcessingRunner = require("./services/imageProcessingRunner");
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
+const { getPool } = require("./repositories/postgresRepository");
+const {
+  createSessionOptions,
+  createSessionStore,
+  trustProxyHops
+} = require("./services/sessionService");
 
 const runtimeConfig = assertRuntimeConfig();
 for (const warning of runtimeConfig.warnings) {
@@ -42,19 +48,15 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+app.set("trust proxy", trustProxyHops(process.env));
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
-app.use(session({
-  name: "frame.sid",
-  secret: process.env.SESSION_SECRET || "dev-session-secret-change-me",
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    sameSite: isProduction ? "strict" : "lax",
-    secure: isProduction,
-    maxAge: 1000 * 60 * 60 * 8
-  }
-}));
+app.use(session(createSessionOptions({
+  env: process.env,
+  store: createSessionStore({
+    pool: getPool(),
+    tableName: process.env.SESSION_TABLE_NAME || "user_sessions"
+  })
+})));
 app.use(attachCurrentUser);
 
 app.use((req, res, next) => {
