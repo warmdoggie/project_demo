@@ -315,13 +315,118 @@ function verifyNginx() {
   assert(!/proxy_pass\s+https?:\/\/(?!127\.0\.0\.1:3000\b)/.test(source), "Nginx artifact must not proxy to a non-loopback upstream");
 }
 
+function splitAggregateCommands(source) {
+  return source.split(/\s*&&\s*/).map((command) => command.trim()).filter(Boolean);
+}
+
+function verifyProductionAggregate() {
+  const packageJson = JSON.parse(readRequired("package.json"));
+  const scripts = packageJson.scripts || {};
+  const expectedCommands = [
+    "npm run verify",
+    "node server/scripts/verifyObjectKeys.js",
+    "node server/scripts/verifyObjectStorage.js",
+    "node server/scripts/verifyStoredImageUpload.js",
+    "node server/scripts/verifyPrivateObjectHttp.js",
+    "node server/scripts/verifyGeneratedObjectPersistence.js",
+    "node server/scripts/verifyPrivateImageConsumers.js",
+    "node server/scripts/verifyImageStorageMigration.js",
+    "node server/scripts/verifyPostgresSessions.js",
+    "node server/scripts/verifyProductionSecurity.js",
+    "node server/scripts/verifyProductionArtifacts.js",
+    "node server/scripts/verifyOperationsArtifacts.js"
+  ];
+
+  assert.equal(typeof scripts["verify:production"], "string", "package.json must define verify:production");
+  assert.deepEqual(
+    splitAggregateCommands(scripts["verify:production"]),
+    expectedCommands,
+    "verify:production must run every non-billed production verification in the approved order"
+  );
+  for (const [name, command] of Object.entries({ verify: scripts.verify, "verify:production": scripts["verify:production"] })) {
+    assert.equal(typeof command, "string", `${name} must be a script command`);
+    assert(!/(?:smoke|provider)-[^&\s]*live|verifyPromptAgentLive|smokeProviderLive|smokePrecisionProviderLive/i.test(command), `${name} must not run a live provider smoke test`);
+    assert(!/(?:better-sqlite3|migrateSqlite|verifyPostgresStorage|verify:postgres\b)/i.test(command), `${name} must not introduce the legacy SQLite migration verifier`);
+  }
+  assert.equal(Object.hasOwn(packageJson.dependencies || {}, "better-sqlite3"), false, "Production dependencies must remain PostgreSQL-only");
+}
+
+function parseChecklistTable(source) {
+  const rows = source.split(/\r?\n/)
+    .filter((line) => /^\|\s*[A-Z]{2}-\d{2}\s*\|/.test(line))
+    .map((line) => line.slice(1, -1).split("|").map((cell) => cell.trim()));
+  return rows.map(([id, criterion, status, releaseSha, tester, timestamp, evidence]) => ({
+    id,
+    criterion,
+    status,
+    releaseSha,
+    tester,
+    timestamp,
+    evidence
+  }));
+}
+
+function verifyAcceptanceChecklist() {
+  const source = readRequired("docs/operations/frame-acceptance-checklist.md");
+  assert.match(source, /This record does not claim that staging, public rollout, or pilot acceptance is complete\./, "Checklist must disclaim deployment completion");
+  assert.match(source, /Acceptance authority:\s*`NOT GRANTED`/, "Checklist must record that remote acceptance is not authorized");
+  assert.match(source, /\| ID \| Acceptance criterion \| Status \| Release SHA \| Tester \| Timestamp \(UTC\) \| Evidence \/ prerequisite \|/, "Checklist must define the executable evidence columns");
+
+  const requiredCriteria = new Map([
+    ["FG-01", /container label.*\/api\/health.*immutable Git SHA/i],
+    ["FG-02", /valid HTTPS.*HTTP redirects/i],
+    ["FG-03", /3000.*5432.*unreachable publicly/i],
+    ["FG-04", /storageType=oss.*bucket=heci-002.*immutable `frame\/` ObjectKey/i],
+    ["FG-05", /authenticated application URLs.*signed URLs expire within 300 seconds/i],
+    ["FG-06", /PostgreSQL.*session.*restart.*password-reset invalidation/i],
+    ["FG-07", /database backup.*OSS.*isolated restore/i],
+    ["FG-08", /Docker.*Nginx log rotation.*disk alerts.*certificate checks.*backup-failure notification/i],
+    ["FG-09", /background-removal.*Python.*product-standardization/i],
+    ["FG-10", /administrator.*designer.*reviewer.*pilot/i],
+    ["TA-01", /source upload.*private OSS/i],
+    ["TA-02", /suite.*distinct job\/slot\/version keys/i],
+    ["TA-03", /generated result.*history.*prompt analysis.*fidelity image/i],
+    ["TA-04", /unauthorized private image.*401/i],
+    ["TA-05", /expired signed URL.*fails/i],
+    ["PL-01", /2.*3 day pilot.*administrator.*first/i],
+    ["PL-02", /designer.*uploads sources.*multi-slot suite.*revises one result.*reopens history/i],
+    ["PL-03", /reviewer.*completes review/i],
+    ["PL-04", /docker stats.*disk.*Nginx 5xx.*resource peaks/i],
+    ["PL-05", /duplicate billing\/job incidents.*blocking defects/i],
+    ["PL-06", /remaining accounts.*no data-loss\/security blocker.*backup\/restore evidence/i]
+  ]);
+  const rows = parseChecklistTable(source);
+  assert.equal(rows.length, requiredCriteria.size, "Checklist must contain each required final, technical, and pilot gate exactly once");
+  assert.equal(new Set(rows.map(({ id }) => id)).size, rows.length, "Checklist IDs must be unique");
+
+  for (const row of rows) {
+    const criterionPattern = requiredCriteria.get(row.id);
+    assert(criterionPattern, `Unexpected checklist item ${row.id}`);
+    assert.match(row.criterion, criterionPattern, `${row.id} must describe its complete acceptance criterion`);
+    assert(["NOT RUN", "PASS", "FAIL", "BLOCKED"].includes(row.status), `${row.id} must use the status enum`);
+    for (const field of ["releaseSha", "tester", "timestamp", "evidence"]) {
+      assert(row[field], `${row.id} must record ${field}`);
+    }
+
+    if (row.status === "PASS") {
+      assert.match(row.releaseSha, /^[0-9a-f]{40}$/, `${row.id} PASS must identify a full release SHA`);
+      assert(!/^(?:UNASSIGNED|NOT RUN|N\/A|TBD|TODO)$/i.test(row.tester), `${row.id} PASS must identify the tester`);
+      assert.match(row.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, `${row.id} PASS must use an ISO UTC timestamp`);
+      assert(!/(?:placeholder|example|not run|not collected|tbd|todo|fake|simulated)/i.test(row.evidence), `${row.id} PASS must cite real evidence`);
+    }
+    assert.equal(row.status, "NOT RUN", `${row.id} must remain NOT RUN while acceptance authority is NOT GRANTED`);
+  }
+}
+
 function main() {
   verifyDockerfile();
   verifyDockerignore();
   verifyCompose();
   verifyProductionEnvironment();
   verifyNginx();
-  console.log(JSON.stringify({ ok: true, checks: 59 }, null, 2));
+  verifyProductionAggregate();
+  verifyAcceptanceChecklist();
+  console.log(JSON.stringify({ ok: true, checks: 59, contracts: 2 }, null, 2));
 }
 
 main();

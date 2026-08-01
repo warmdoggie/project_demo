@@ -74,7 +74,8 @@ async function main() {
     assert.equal(reusedSource.body.data.assets[0].metadata.role, "source_image");
 
     const sourceForm = new FormData();
-    sourceForm.append("files", new Blob(["precision-source"], { type: "image/png" }), "source.png");
+    const pngFixture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    sourceForm.append("files", new Blob([pngFixture], { type: "image/png" }), "source.png");
     sourceForm.append("type", "source_image");
     sourceForm.append("metadata", JSON.stringify({ precisionItemId: itemId }));
     const sourceResponse = await fetch(`${baseUrl}/api/tasks/${taskId}/assets/upload`, { method: "POST", body: sourceForm });

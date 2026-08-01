@@ -215,7 +215,7 @@ async function main() {
     const publicHealth = await request(baseUrl, "/api/health");
     assert.equal(publicHealth.response.status, 200, "health must remain public when production API auth is enabled");
     const publicAuth = await request(baseUrl, "/api/auth/me");
-    assert.equal(publicAuth.response.status, 200, "auth endpoints must remain public when production API auth is enabled");
+    assert.equal(publicAuth.response.status, 401, "anonymous session introspection must require authentication");
     const protectedBusinessApi = await request(baseUrl, "/api/tasks");
     assert.equal(protectedBusinessApi.response.status, 401, "business APIs must share the production auth gate");
 
