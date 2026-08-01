@@ -1,11 +1,9 @@
 const { createHttpError } = require("../utils/errors");
 
 const ROLE_SPECS = Object.freeze({
-  visual_analyzer: Object.freeze({ modelKey: "VISUAL_ANALYZER_MODEL", requiresImages: true, structuredOutput: true }),
-  creative_planner: Object.freeze({ modelKey: "CREATIVE_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
-  copy_agent: Object.freeze({ modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true }),
-  patch_agent: Object.freeze({ modelKey: "PATCH_MODEL", requiresImages: false, structuredOutput: true }),
-  evaluator: Object.freeze({ modelKey: "EVALUATOR_MODEL", requiresImages: true, structuredOutput: true })
+  visual_analyzer: Object.freeze({ providerKey: "VISUAL_ANALYZER_PROVIDER", modelKey: "VISUAL_ANALYZER_MODEL", requiresImages: true, structuredOutput: true }),
+  creative_planner: Object.freeze({ providerKey: "CREATIVE_PLANNER_PROVIDER", modelKey: "CREATIVE_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
+  copy_agent: Object.freeze({ providerKey: "COPY_AGENT_PROVIDER", modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true })
 });
 
 function value(env, key) {
@@ -18,17 +16,29 @@ function spec(role) {
   return resolved;
 }
 
+function isValidPromptProviderId(provider) {
+  return /^[a-z0-9_-]+$/i.test(String(provider || ""));
+}
+
+function providerEnvPrefix(provider) {
+  if (!isValidPromptProviderId(provider)) return null;
+  return `PROMPT_PROVIDER_${String(provider).toUpperCase().replace(/-/g, "_")}`;
+}
+
 function getPromptRoleConfig(role, env = process.env) {
   const roleSpec = spec(role);
+  const provider = value(env, roleSpec.providerKey).toLowerCase();
+  const prefix = providerEnvPrefix(provider);
   return {
     role,
-    provider: value(env, "PROMPT_AGENT_PROVIDER").toLowerCase() || "mock",
-    baseUrl: value(env, "PROMPT_AGENT_BASE_URL"),
-    apiKey: value(env, "PROMPT_AGENT_API_KEY"),
+    provider,
+    providerKey: roleSpec.providerKey,
+    baseUrl: prefix ? value(env, `${prefix}_BASE_URL`) : "",
+    apiKey: prefix ? value(env, `${prefix}_API_KEY`) : "",
     model: value(env, roleSpec.modelKey),
     modelKey: roleSpec.modelKey,
-    path: value(env, "PROMPT_AGENT_PATH") || "/chat/completions",
-    proxyUrl: value(env, "PROMPT_AGENT_PROXY_URL") || value(env, "APIMART_PROXY_URL"),
+    path: prefix ? value(env, `${prefix}_PATH`) || "/chat/completions" : "/chat/completions",
+    proxyUrl: prefix ? value(env, `${prefix}_PROXY_URL`) : "",
     requiresImages: roleSpec.requiresImages,
     structuredOutput: roleSpec.structuredOutput
   };
@@ -36,10 +46,23 @@ function getPromptRoleConfig(role, env = process.env) {
 
 function getPromptRoleReadiness(role, env = process.env) {
   const config = getPromptRoleConfig(role, env);
-  if (config.provider === "mock") return { status: "MOCK", role, provider: "mock", missing: [] };
-  const missing = ["PROMPT_AGENT_BASE_URL", "PROMPT_AGENT_API_KEY", config.modelKey]
-    .filter((key) => !value(env, key));
-  return { status: missing.length ? "MISCONFIGURED" : "READY", role, provider: config.provider, missing };
+  if (!config.provider) {
+    return { status: "MISCONFIGURED", role, provider: "", missing: [config.providerKey], invalid: [] };
+  }
+  if (!isValidPromptProviderId(config.provider)) {
+    return { status: "MISCONFIGURED", role, provider: config.provider, missing: [], invalid: [config.providerKey] };
+  }
+  if (config.provider === "mock") {
+    return { status: "MOCK", role, provider: "mock", missing: [], invalid: [] };
+  }
+  const prefix = providerEnvPrefix(config.provider);
+  const required = [
+    [config.modelKey, config.model],
+    [`${prefix}_BASE_URL`, config.baseUrl],
+    [`${prefix}_API_KEY`, config.apiKey]
+  ];
+  const missing = required.filter(([, configured]) => !configured).map(([key]) => key);
+  return { status: missing.length ? "MISCONFIGURED" : "READY", role, provider: config.provider, missing, invalid: [] };
 }
 
 function assertPromptRoleReady(role, env = process.env) {
@@ -50,4 +73,11 @@ function assertPromptRoleReady(role, env = process.env) {
   return getPromptRoleConfig(role, env);
 }
 
-module.exports = { ROLE_SPECS, assertPromptRoleReady, getPromptRoleConfig, getPromptRoleReadiness };
+module.exports = {
+  ROLE_SPECS,
+  assertPromptRoleReady,
+  getPromptRoleConfig,
+  getPromptRoleReadiness,
+  isValidPromptProviderId,
+  providerEnvPrefix
+};

@@ -1,9 +1,9 @@
 const SUPPORTED_STORAGE_DRIVERS = new Set(["postgres"]);
 const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
-const SUPPORTED_PROMPT_AGENT_PROVIDERS = new Set(["mock", "apimart"]);
 const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
 const RETIRED_IMAGE_MODELS = new Set(["gemini-2.5-flash-image-preview", "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"]);
 const { resolveModelContract } = require("../providers/apimartPrecisionContract");
+const { ROLE_SPECS, isValidPromptProviderId } = require("./promptModelRoles");
 
 function isTrue(value) {
   return String(value || "").toLowerCase() === "true";
@@ -23,7 +23,6 @@ function validateRuntimeConfig(env = process.env) {
   const isProduction = env.NODE_ENV === "production";
   const storageDriver = env.STORAGE_DRIVER || "postgres";
   const aiProvider = env.AI_PROVIDER || "mock";
-  const promptAgentProvider = env.PROMPT_AGENT_PROVIDER || "mock";
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
   const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
   const backgroundRemovalEnabled = isTrue(env.BACKGROUND_REMOVAL_ENABLED);
@@ -41,8 +40,11 @@ function validateRuntimeConfig(env = process.env) {
   if (!SUPPORTED_AI_PROVIDERS.has(aiProvider)) {
     errors.push(`AI_PROVIDER must be one of: ${[...SUPPORTED_AI_PROVIDERS].join(", ")}`);
   }
-  if (!SUPPORTED_PROMPT_AGENT_PROVIDERS.has(promptAgentProvider)) {
-    errors.push(`PROMPT_AGENT_PROVIDER must be one of: ${[...SUPPORTED_PROMPT_AGENT_PROVIDERS].join(", ")}`);
+  for (const roleSpec of Object.values(ROLE_SPECS)) {
+    const provider = String(env[roleSpec.providerKey] || "").trim();
+    if (provider && !isValidPromptProviderId(provider)) {
+      errors.push(`${roleSpec.providerKey} must contain only letters, digits, underscores, or hyphens`);
+    }
   }
   if (!SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
     errors.push(`FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
@@ -143,7 +145,7 @@ function validateRuntimeConfig(env = process.env) {
     warnings.push("Local uploads require a shared volume, backup policy, or object storage before multi-instance deployment");
   }
 
-  return { errors, warnings, storageDriver, aiProvider, promptAgentProvider, fidelityProvider, precisionFidelityProvider };
+  return { errors, warnings, storageDriver, aiProvider, fidelityProvider, precisionFidelityProvider };
 }
 
 function assertRuntimeConfig(env = process.env) {

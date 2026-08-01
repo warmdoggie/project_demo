@@ -110,49 +110,83 @@ function verify() {
   expect(supportedPrecisionModel.errors.length === 0, `Expected valid precision model config: ${supportedPrecisionModel.errors.join(", ")}`);
 
   const missingPromptAgent = validateRuntimeConfig({
-    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_AGENT_PROVIDER: "apimart"
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock"
   });
-  expect(!missingPromptAgent.errors.some((item) => item.includes("PROMPT_AGENT_")), "Prompt configuration must not stop unrelated modules at startup");
-  const promptReadiness = getPromptAgentReadiness({ PROMPT_AGENT_PROVIDER: "apimart" });
-  expect(promptReadiness.status === "MISCONFIGURED", "Incomplete prompt provider should be module-locally misconfigured");
-  expect(promptReadiness.missing.includes("PROMPT_AGENT_API_KEY"), "Readiness should name missing prompt API key without exposing a value");
+  expect(!missingPromptAgent.errors.some((item) => item.includes("PROMPT_PROVIDER_")), "Prompt configuration must not stop unrelated modules at startup");
+  const promptReadiness = getPromptAgentReadiness({});
+  expect(promptReadiness.status === "MISCONFIGURED", "An empty planner role should be module-locally misconfigured");
+  expect(promptReadiness.missing.includes("CREATIVE_PLANNER_PROVIDER"), "Readiness should name the missing role provider");
   let readinessError;
   try {
-    assertPromptAgentReady({ PROMPT_AGENT_PROVIDER: "apimart" });
+    assertPromptAgentReady({});
   } catch (error) {
     readinessError = error;
   }
   expect(readinessError?.code === "PROMPT_AGENT_CONFIGURATION_ERROR", "Prompt use should reject incomplete provider configuration");
-  const configurablePromptModel = getPromptAgentReadiness({
-    PROMPT_AGENT_PROVIDER: "apimart", PROMPT_AGENT_BASE_URL: "https://example.test/v1",
-    PROMPT_AGENT_API_KEY: "secret", CREATIVE_PLANNER_MODEL: "some-other-model"
-  });
-  expect(configurablePromptModel.status === "READY", "Prompt provider accepts the configured planner model");
 
-  const visual = getPromptRoleConfig("visual_analyzer", {
-    PROMPT_AGENT_PROVIDER: "apimart",
-    PROMPT_AGENT_BASE_URL: "https://example.com/v1",
-    PROMPT_AGENT_API_KEY: "secret",
-    VISUAL_ANALYZER_MODEL: "qwen3.7-plus"
-  });
-  expect(visual.model === "qwen3.7-plus", "Visual analyzer uses its role model");
+  const mixedPromptEnv = {
+    VISUAL_ANALYZER_PROVIDER: "apimart",
+    VISUAL_ANALYZER_MODEL: "apimart-vision-model",
+    CREATIVE_PLANNER_PROVIDER: "qwen",
+    CREATIVE_PLANNER_MODEL: "qwen-planner-model",
+    COPY_AGENT_PROVIDER: "mock",
+    PROMPT_PROVIDER_APIMART_BASE_URL: "https://apimart.example.test/v1",
+    PROMPT_PROVIDER_APIMART_API_KEY: "apimart-secret",
+    PROMPT_PROVIDER_QWEN_BASE_URL: "https://qwen.example.test/v1",
+    PROMPT_PROVIDER_QWEN_API_KEY: "qwen-secret"
+  };
+  const visual = getPromptRoleConfig("visual_analyzer", mixedPromptEnv);
+  expect(visual.provider === "apimart", "Visual analyzer selects APIMart independently");
+  expect(visual.baseUrl === mixedPromptEnv.PROMPT_PROVIDER_APIMART_BASE_URL, "Visual analyzer resolves the APIMart profile");
+  expect(visual.model === "apimart-vision-model", "Visual analyzer uses its role model");
   expect(visual.requiresImages === true, "Visual analyzer declares image capability");
 
-  const planner = getPromptRoleConfig("creative_planner", {
-    PROMPT_AGENT_PROVIDER: "apimart",
-    PROMPT_AGENT_BASE_URL: "https://example.com/v1",
-    PROMPT_AGENT_API_KEY: "secret",
-    CREATIVE_PLANNER_MODEL: "qwen3.6-flash"
+  const planner = getPromptRoleConfig("creative_planner", mixedPromptEnv);
+  expect(planner.provider === "qwen", "Creative planner selects Qwen independently");
+  expect(planner.baseUrl === mixedPromptEnv.PROMPT_PROVIDER_QWEN_BASE_URL, "Creative planner resolves the Qwen profile");
+  expect(planner.model === "qwen-planner-model", "Planner uses its role model");
+  expect(getPromptAgentReadiness(mixedPromptEnv).status === "READY", "Configured planner profile is ready");
+
+  const custom = getPromptRoleConfig("creative_planner", {
+    CREATIVE_PLANNER_PROVIDER: "future-gateway",
+    CREATIVE_PLANNER_MODEL: "future-model",
+    PROMPT_PROVIDER_FUTURE_GATEWAY_BASE_URL: "https://future.example.test/v1",
+    PROMPT_PROVIDER_FUTURE_GATEWAY_API_KEY: "future-secret"
   });
-  expect(planner.model === "qwen3.6-flash", "Planner uses its role model");
+  expect(custom.provider === "future-gateway", "A future compatible provider needs no code registration");
+  expect(custom.baseUrl === "https://future.example.test/v1", "A hyphenated provider resolves its environment prefix");
+  expect(custom.path === "/chat/completions", "Compatible profiles default the chat path");
+
+  const mockCopy = getPromptRoleReadiness("copy_agent", { COPY_AGENT_PROVIDER: "mock" });
+  expect(mockCopy.status === "MOCK" && mockCopy.missing.length === 0, "Mock copy needs no profile or model");
 
   const missingVisual = getPromptRoleReadiness("visual_analyzer", {
-    PROMPT_AGENT_PROVIDER: "apimart",
-    PROMPT_AGENT_BASE_URL: "https://example.com/v1",
-    PROMPT_AGENT_API_KEY: "secret"
+    VISUAL_ANALYZER_PROVIDER: "apimart",
+    PROMPT_PROVIDER_APIMART_BASE_URL: "https://example.com/v1",
+    PROMPT_PROVIDER_APIMART_API_KEY: "secret"
   });
   expect(missingVisual.status === "MISCONFIGURED", "Missing role model is rejected");
   expect(missingVisual.missing.includes("VISUAL_ANALYZER_MODEL"), "Readiness names the missing role key");
+
+  const missingQwenKey = getPromptRoleReadiness("creative_planner", {
+    CREATIVE_PLANNER_PROVIDER: "qwen",
+    CREATIVE_PLANNER_MODEL: "qwen-planner-model",
+    PROMPT_PROVIDER_QWEN_BASE_URL: "https://qwen.example.test/v1"
+  });
+  expect(missingQwenKey.missing.includes("PROMPT_PROVIDER_QWEN_API_KEY"), "Readiness names the resolved profile key");
+
+  const invalidProvider = getPromptRoleReadiness("creative_planner", {
+    CREATIVE_PLANNER_PROVIDER: "qwen official"
+  });
+  expect(invalidProvider.invalid.includes("CREATIVE_PLANNER_PROVIDER"), "Invalid provider identifiers are rejected");
+
+  let removedRoleError;
+  try {
+    getPromptRoleConfig("patch_agent", {});
+  } catch (error) {
+    removedRoleError = error;
+  }
+  expect(removedRoleError?.code === "CONFIGURATION_ERROR", "Unused patch role is removed");
 
   const retired = validateRuntimeConfig({
     STORAGE_DRIVER: "json",

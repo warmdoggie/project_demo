@@ -1,6 +1,5 @@
 const { assertPromptRoleReady, getPromptRoleReadiness } = require("./promptModelRoles");
 
-const PROMPT_AGENT_REQUIRED_KEYS = Object.freeze(["PROMPT_AGENT_BASE_URL", "PROMPT_AGENT_API_KEY", "CREATIVE_PLANNER_MODEL"]);
 const FIDELITY_REQUIRED_KEYS = Object.freeze(["FIDELITY_BASE_URL", "FIDELITY_API_KEY", "FIDELITY_MODEL"]);
 
 function getPromptAgentReadiness(env = process.env) {
@@ -40,7 +39,6 @@ function assertFidelityReady(env = process.env) {
 
 module.exports = {
   FIDELITY_REQUIRED_KEYS,
-  PROMPT_AGENT_REQUIRED_KEYS,
   assertFidelityReady,
   assertPromptAgentReady,
   getFidelityReadiness,
