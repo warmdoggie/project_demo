@@ -6,15 +6,19 @@ umask 077
 REPO_DIR="/srv/frame/app"
 COMPOSE_FILE="/srv/frame/app/deploy/docker-compose.production.yml"
 ENV_FILE="/srv/frame/app/production.env"
+POSTGRES_DIR="/srv/frame/postgres"
 RELEASES_DIR="/srv/frame/releases"
-CURRENT_FILE="/srv/frame/releases/current"
-PREVIOUS_FILE="/srv/frame/releases/previous"
+STATE_FILE="/srv/frame/releases/state"
 LOCK_FILE="/run/lock/frame-release.lock"
 PUBLIC_HEALTH_URL="https://frame.heciai.net/api/health"
 LOOPBACK_HEALTH_URL="http://127.0.0.1:3000/api/health"
 HEALTH_ATTEMPTS="30"
 HEALTH_DELAY_SECONDS="2"
 TEMP_FILES=()
+CURRENT_SHA=""
+PREVIOUS_SHA=""
+ORIGINAL_APP_VERSION=""
+ORIGINAL_APP_VERSION_PRESENT="false"
 
 cleanup() {
   local exit_code="$?"
@@ -45,6 +49,10 @@ validate_tag() {
   [[ "$tag" != */ && "$tag" != *. && "$tag" != *.lock ]]
 }
 
+run_git() {
+  sudo -u frame-deploy -- git -C "$REPO_DIR" "$@"
+}
+
 require_release_arguments() {
   if [[ "$#" -eq 2 && "$1" == "--rollback" ]]; then
     is_full_sha "$2" || die "rollback requires one full lowercase 40-character Git SHA"
@@ -59,6 +67,9 @@ require_release_arguments() {
   if ! is_full_sha "$1" && ! validate_tag "$1"; then
     die "release target must be a safe Git tag or full lowercase 40-character SHA"
   fi
+  if ! is_full_sha "$1" && ! is_full_sha "${APPROVED_RELEASE_SHA:-}"; then
+    die "tag release requires APPROVED_RELEASE_SHA as independent full-SHA evidence"
+  fi
   MODE="release"
   TARGET="$1"
 }
@@ -67,22 +78,45 @@ require_checkout_and_environment() {
   [[ -d "$REPO_DIR/.git" ]] || die "$REPO_DIR must already be a private Git checkout"
   [[ -f "$COMPOSE_FILE" && ! -L "$COMPOSE_FILE" ]] || die "production Compose file is missing or linked"
   [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] || die "production.env is missing or linked"
-  local ownership mode
+  local ownership mode checkout_ownership
   ownership="$(stat -c '%U:%G' "$ENV_FILE")" || die "cannot inspect production.env ownership"
   mode="$(stat -c '%a' "$ENV_FILE")" || die "cannot inspect production.env mode"
+  checkout_ownership="$(stat -c '%U:%G' "$REPO_DIR")" || die "cannot inspect checkout ownership"
   [[ "$ownership" == "root:root" && "$mode" == "600" ]] || die "production.env must be root:root mode 600"
+  [[ "$checkout_ownership" == "frame-deploy:frame-deploy" ]] || die "checkout must be owned by frame-deploy"
 }
 
-read_recorded_sha() {
-  local file="$1"
-  local value=""
-  if [[ -f "$file" && ! -L "$file" ]]; then
-    IFS= read -r value < "$file" || true
+read_release_state() {
+  CURRENT_SHA=""
+  PREVIOUS_SHA=""
+  if [[ ! -e "$STATE_FILE" ]]; then
+    return
   fi
-  if [[ -n "$value" ]] && ! is_full_sha "$value"; then
-    die "$file contains an invalid release SHA"
+  [[ -f "$STATE_FILE" && ! -L "$STATE_FILE" ]] || die "release state must be a regular file"
+  local ownership mode line_count
+  local -a state_lines=()
+  ownership="$(stat -c '%U:%G' "$STATE_FILE")" || die "cannot inspect release state ownership"
+  mode="$(stat -c '%a' "$STATE_FILE")" || die "cannot inspect release state mode"
+  [[ "$ownership" == "root:root" && "$mode" == "600" ]] || die "release state must be root:root mode 600"
+  line_count="$(wc -l < "$STATE_FILE")" || die "cannot count release state lines"
+  mapfile -t state_lines < "$STATE_FILE" || die "cannot read release state"
+  [[ "$line_count" == "2" && "${#state_lines[@]}" == "2" ]] || die "release state must contain exactly two newline-terminated lines"
+  CURRENT_SHA="${state_lines[0]}"
+  PREVIOUS_SHA="${state_lines[1]}"
+  is_full_sha "$CURRENT_SHA" || die "release state current SHA is invalid"
+  if [[ -n "$PREVIOUS_SHA" ]] && ! is_full_sha "$PREVIOUS_SHA"; then
+    die "release state previous SHA is invalid"
   fi
-  printf '%s' "$value"
+}
+
+capture_original_app_version() {
+  local count
+  count="$(awk -F= '$1 == "APP_VERSION" { count += 1 } END { print count + 0 }' "$ENV_FILE")" || return 1
+  [[ "$count" == "0" || "$count" == "1" ]] || return 1
+  if [[ "$count" == "1" ]]; then
+    ORIGINAL_APP_VERSION="$(awk -F= '$1 == "APP_VERSION" { sub(/^[^=]*=/, ""); print; exit }' "$ENV_FILE")" || return 1
+    ORIGINAL_APP_VERSION_PRESENT="true"
+  fi
 }
 
 write_app_version() {
@@ -91,6 +125,20 @@ write_app_version() {
   temporary="$(mktemp "$REPO_DIR/.production.env.XXXXXX.tmp")" || return 1
   TEMP_FILES+=("$temporary")
   awk -v version="$sha" 'BEGIN { replaced = 0 } /^APP_VERSION=/ { if (!replaced) print "APP_VERSION=" version; replaced = 1; next } { print } END { if (!replaced) print "APP_VERSION=" version }' "$ENV_FILE" > "$temporary" || return 1
+  chown root:root "$temporary" || return 1
+  chmod 0600 "$temporary" || return 1
+  mv -- "$temporary" "$ENV_FILE" || return 1
+}
+
+restore_original_app_version() {
+  local temporary
+  temporary="$(mktemp "$REPO_DIR/.production.env.XXXXXX.tmp")" || return 1
+  TEMP_FILES+=("$temporary")
+  if [[ "$ORIGINAL_APP_VERSION_PRESENT" == "true" ]]; then
+    awk -v version="$ORIGINAL_APP_VERSION" 'BEGIN { replaced = 0 } /^APP_VERSION=/ { if (!replaced) print "APP_VERSION=" version; replaced = 1; next } { print } END { if (!replaced) print "APP_VERSION=" version }' "$ENV_FILE" > "$temporary" || return 1
+  else
+    awk '!/^APP_VERSION=/' "$ENV_FILE" > "$temporary" || return 1
+  fi
   chown root:root "$temporary" || return 1
   chmod 0600 "$temporary" || return 1
   mv -- "$temporary" "$ENV_FILE" || return 1
@@ -154,75 +202,126 @@ activate_image() {
   verify_running_release "$sha" || return 1
 }
 
+stop_unpublished_app() {
+  local sha="$1"
+  export IMAGE_TAG="$sha"
+  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame stop app || return 1
+}
+
 record_release() {
   local new_sha="$1"
   local old_sha="$2"
-  local current_temp previous_temp
-  current_temp="$(mktemp "$RELEASES_DIR/.current.XXXXXX.tmp")" || return 1
-  TEMP_FILES+=("$current_temp")
-  printf '%s\n' "$new_sha" > "$current_temp" || return 1
-  chmod 0600 "$current_temp" || return 1
-  if [[ -n "$old_sha" ]]; then
-    previous_temp="$(mktemp "$RELEASES_DIR/.previous.XXXXXX.tmp")" || return 1
-    TEMP_FILES+=("$previous_temp")
-    printf '%s\n' "$old_sha" > "$previous_temp" || return 1
-    chmod 0600 "$previous_temp" || return 1
-    mv -- "$previous_temp" "$PREVIOUS_FILE" || return 1
-  fi
-  mv -- "$current_temp" "$CURRENT_FILE" || return 1
+  STATE_TEMP="$(mktemp "$RELEASES_DIR/.state.XXXXXX.tmp")" || return 1
+  TEMP_FILES+=("$STATE_TEMP")
+  printf '%s\n%s\n' "$new_sha" "$old_sha" > "$STATE_TEMP" || return 1
+  chown root:root "$STATE_TEMP" || return 1
+  chmod 0600 "$STATE_TEMP" || return 1
+  mv -- "$STATE_TEMP" "$STATE_FILE" || return 1
 }
 
-rollback_failed_release() {
-  local previous_sha="$1"
-  [[ -n "$previous_sha" ]] || return 1
-  activate_image "$previous_sha" || return 1
-  printf 'release failed; previous application image %s was restarted; no database restore was attempted\n' "$previous_sha" >&2
+postgres_directory_is_new() {
+  [[ -d "$POSTGRES_DIR" && ! -L "$POSTGRES_DIR" ]] || return 1
+  if [[ -e "$POSTGRES_DIR/lost+found" || -L "$POSTGRES_DIR/lost+found" ]]; then
+    [[ -d "$POSTGRES_DIR/lost+found" && ! -L "$POSTGRES_DIR/lost+found" ]] || return 1
+  fi
+  local unexpected_entry
+  unexpected_entry="$(find "$POSTGRES_DIR" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" || return 1
+  [[ -z "$unexpected_entry" ]]
+}
+
+production_containers_absent() {
+  local containers
+  containers="$(docker ps -a --format '{{.Names}}')" || return 1
+  ! grep -Eq '^(frame-app|frame-postgres)$' <<< "$containers"
+}
+
+recover_recorded_application() {
+  local recorded_sha="$1"
+  if [[ -n "$recorded_sha" ]] && activate_image "$recorded_sha"; then
+    return 0
+  fi
+  restore_original_app_version || true
+  stop_unpublished_app "$recorded_sha" || true
+  return 1
+}
+
+fail_after_activation() {
+  local failed_sha="$1"
+  local recorded_sha="$2"
+  local summary="$3"
+  if [[ -n "$recorded_sha" ]]; then
+    if ! recover_recorded_application "$recorded_sha"; then
+      die "$summary; previous app recovery failed, APP_VERSION restoration was attempted, and app stop was attempted"
+    fi
+  else
+    if ! restore_original_app_version || ! stop_unpublished_app "$failed_sha"; then
+      die "$summary; APP_VERSION restore or unpublished app stop failed"
+    fi
+  fi
+  die "$summary; authoritative release state was not changed"
 }
 
 perform_rollback() {
   local rollback_sha="$1"
-  local old_sha
-  old_sha="$(read_recorded_sha "$CURRENT_FILE")"
+  local old_sha="$CURRENT_SHA"
+  capture_original_app_version || die "cannot capture APP_VERSION before rollback"
   if ! activate_image "$rollback_sha"; then
-    if [[ -n "$old_sha" && "$old_sha" != "$rollback_sha" ]]; then
-      activate_image "$old_sha" || true
-    fi
-    die "rollback image failed health verification; no database restore was attempted"
+    fail_after_activation "$rollback_sha" "$old_sha" "rollback image failed health verification"
   fi
-  record_release "$rollback_sha" "$old_sha" || die "rollback was healthy but release state could not be recorded"
+  if ! record_release "$rollback_sha" "$old_sha"; then
+    fail_after_activation "$rollback_sha" "$old_sha" "rollback state publication failed"
+  fi
   printf 'rollback complete: %s; database state was not changed\n' "$rollback_sha"
+}
+
+resolve_release_sha() {
+  local target="$1"
+  local fetch_ref
+  if is_full_sha "$target"; then
+    fetch_ref="$target"
+  else
+    run_git check-ref-format "refs/tags/$target" >/dev/null || die "release tag is not a valid Git tag"
+    fetch_ref="refs/tags/$target"
+  fi
+  run_git fetch --no-tags origin "$fetch_ref" || die "exact release ref fetch failed"
+  RELEASE_SHA="$(run_git rev-parse --verify 'FETCH_HEAD^{commit}')" || die "fetched ref does not resolve to a commit"
+  is_full_sha "$RELEASE_SHA" || die "resolved release is not a full lowercase SHA"
+  if ! is_full_sha "$target" && [[ "$RELEASE_SHA" != "$APPROVED_RELEASE_SHA" ]]; then
+    die "fetched tag commit does not match APPROVED_RELEASE_SHA"
+  fi
 }
 
 perform_release() {
   local target="$1"
-  local dirty release_sha previous_sha fetch_ref
-  dirty="$(git -C "$REPO_DIR" status --porcelain --untracked-files=normal)" || die "cannot inspect checkout state"
+  local dirty first_release="false"
+  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot inspect checkout state"
   [[ -z "$dirty" ]] || die "release refuses a dirty checkout"
-
-  if is_full_sha "$target"; then
-    fetch_ref="$target"
-  else
-    git check-ref-format "refs/tags/$target" >/dev/null || die "release tag is not a valid Git tag"
-    fetch_ref="refs/tags/$target"
-  fi
-  git -C "$REPO_DIR" fetch --no-tags origin "$fetch_ref" || die "exact release ref fetch failed"
-  release_sha="$(git -C "$REPO_DIR" rev-parse --verify 'FETCH_HEAD^{commit}')" || die "fetched ref does not resolve to a commit"
-  is_full_sha "$release_sha" || die "resolved release is not a full lowercase SHA"
-  RELEASE_SHA="$release_sha"
-  git -C "$REPO_DIR" checkout --detach "$RELEASE_SHA" || die "detached checkout failed"
-
-  dirty="$(git -C "$REPO_DIR" status --porcelain --untracked-files=normal)" || die "cannot verify detached checkout state"
+  resolve_release_sha "$target"
+  run_git checkout --detach "$RELEASE_SHA" || die "detached checkout failed"
+  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot verify detached checkout state"
   [[ -z "$dirty" ]] || die "detached checkout is dirty"
-  previous_sha="$(read_recorded_sha "$CURRENT_FILE")"
-  PREVIOUS_SHA="$previous_sha"
 
-  /srv/frame/app/deploy/scripts/backup-postgres.sh || die "verified backup failed; release stopped before service replacement"
+  if [[ -z "$CURRENT_SHA" ]]; then
+    postgres_directory_is_new || die "first release requires a provably empty/new PostgreSQL data directory"
+    production_containers_absent || die "first release requires no existing production containers"
+    first_release="true"
+  else
+    /srv/frame/app/deploy/scripts/backup-postgres.sh || die "verified backup failed; release stopped before build or service replacement"
+  fi
+
+  capture_original_app_version || die "cannot capture APP_VERSION before activation"
   docker build --build-arg "APP_VERSION=$RELEASE_SHA" --tag "frame-app:$RELEASE_SHA" "$REPO_DIR" || die "image build failed"
   if ! activate_image "$RELEASE_SHA"; then
-    rollback_failed_release "$previous_sha" || true
-    die "release health verification failed; no database restore was attempted"
+    fail_after_activation "$RELEASE_SHA" "$CURRENT_SHA" "release health verification failed; no database restore was attempted"
   fi
-  record_release "$RELEASE_SHA" "$PREVIOUS_SHA" || die "healthy release state could not be recorded"
+  if [[ "$first_release" == "true" ]]; then
+    if ! /srv/frame/app/deploy/scripts/backup-postgres.sh; then
+      fail_after_activation "$RELEASE_SHA" "" "first-release baseline backup failed; no database restore was attempted"
+    fi
+  fi
+  if ! record_release "$RELEASE_SHA" "$CURRENT_SHA"; then
+    fail_after_activation "$RELEASE_SHA" "$CURRENT_SHA" "healthy release state publication failed"
+  fi
   printf 'release complete: %s\n' "$RELEASE_SHA"
 }
 
@@ -232,7 +331,9 @@ main() {
   install -d -o root -g root -m 0700 "$RELEASES_DIR"
   exec 9>"$LOCK_FILE"
   flock -n 9 || die "another release or rollback is active"
+  read_release_state
   if [[ "$MODE" == "rollback" ]]; then
+    [[ -n "$CURRENT_SHA" ]] || die "rollback requires an authoritative recorded current release"
     perform_rollback "$TARGET"
   else
     perform_release "$TARGET"

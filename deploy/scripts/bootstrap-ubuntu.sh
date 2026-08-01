@@ -24,6 +24,12 @@ DOCKER_KEYRING="/etc/apt/keyrings/docker.gpg"
 DOCKER_SOURCE="/etc/apt/sources.list.d/docker.list"
 KEY_TEMP=""
 SOURCE_TEMP=""
+FINAL_SITE_AVAILABLE="/etc/nginx/sites-available/frame.heciai.net.conf"
+FINAL_SITE_LINK="/etc/nginx/sites-enabled/frame.heciai.net.conf"
+BOOTSTRAP_SITE_AVAILABLE="/etc/nginx/sites-available/frame.heciai.net.bootstrap.conf"
+BOOTSTRAP_SITE_LINK="/etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf"
+CERTIFICATE_PATH="/etc/letsencrypt/live/frame.heciai.net/fullchain.pem"
+PRIVATE_KEY_PATH="/etc/letsencrypt/live/frame.heciai.net/privkey.pem"
 
 cleanup() {
   local exit_code="$?"
@@ -37,6 +43,29 @@ cleanup() {
   exit "$exit_code"
 }
 trap cleanup EXIT
+
+configure_nginx_site() {
+  local certificate_present="false"
+  local private_key_present="false"
+  [[ -f "$CERTIFICATE_PATH" ]] && certificate_present="true"
+  [[ -f "$PRIVATE_KEY_PATH" ]] && private_key_present="true"
+
+  if [[ "$certificate_present" != "$private_key_present" ]]; then
+    printf 'TLS certificate and private key must either both exist or both be absent\n' >&2
+    return 1
+  fi
+  if [[ "$certificate_present" == "true" ]]; then
+    [[ ! -d "$FINAL_SITE_LINK" || -L "$FINAL_SITE_LINK" ]] || return 1
+    rm -f -- "$BOOTSTRAP_SITE_LINK"
+    ln -sfn "$FINAL_SITE_AVAILABLE" "$FINAL_SITE_LINK"
+    return
+  fi
+  if [[ -e "$FINAL_SITE_LINK" || -L "$FINAL_SITE_LINK" ]]; then
+    printf 'final TLS site is enabled but TLS material is absent\n' >&2
+    return 1
+  fi
+  ln -sfn "$BOOTSTRAP_SITE_AVAILABLE" "$BOOTSTRAP_SITE_LINK"
+}
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -57,7 +86,7 @@ mv -- "$SOURCE_TEMP" "$DOCKER_SOURCE"
 SOURCE_TEMP=""
 
 apt-get update
-apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin nginx certbot python3-certbot-nginx logrotate curl ca-certificates openssl dnsutils
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin nginx certbot python3-certbot-nginx logrotate curl ca-certificates openssl dnsutils sudo
 
 if ! id -u frame-deploy >/dev/null 2>&1; then
   useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin frame-deploy
@@ -65,9 +94,10 @@ fi
 usermod --lock --home /nonexistent --shell /usr/sbin/nologin frame-deploy
 
 install -d -o root -g root -m 0755 /srv/frame
-install -d -o root -g root -m 0750 /srv/frame/app
+install -d -o frame-deploy -g frame-deploy -m 0750 /srv/frame/app
 install -d -o 70 -g 70 -m 0700 /srv/frame/postgres
 install -d -o root -g root -m 0700 /srv/frame/backups /srv/frame/logs /srv/frame/releases
+find /srv/frame/app -xdev -path /srv/frame/app/production.env -prune -o -exec chown frame-deploy:frame-deploy {} +
 
 if [[ -L /srv/frame/app/production.env || ( -e /srv/frame/app/production.env && ! -f /srv/frame/app/production.env ) ]]; then
   printf '/srv/frame/app/production.env must be a regular file, not a link\n' >&2
@@ -86,10 +116,10 @@ for unit in frame-backup.service frame-backup.timer frame-health.service frame-h
   install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/systemd/$unit" "/etc/systemd/system/$unit"
 done
 install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/logrotate/frame-nginx" /etc/logrotate.d/frame-nginx
-install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/nginx/frame.heciai.net.conf" /etc/nginx/sites-available/frame.heciai.net.conf
+install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/nginx/frame.heciai.net.conf" "$FINAL_SITE_AVAILABLE"
 
 install -d -o root -g root -m 0755 /var/www/certbot
-install -o root -g root -m 0644 /dev/stdin /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf <<'EOF'
+install -o root -g root -m 0644 /dev/stdin "$BOOTSTRAP_SITE_AVAILABLE" <<'EOF'
 server {
     listen 80;
     server_name frame.heciai.net;
@@ -105,8 +135,7 @@ server {
 }
 EOF
 rm -f -- /etc/nginx/sites-enabled/default
-ln -sfn /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
-rm -f -- /etc/nginx/sites-enabled/frame.heciai.net.conf
+configure_nginx_site
 
 systemctl daemon-reload
 nginx -t

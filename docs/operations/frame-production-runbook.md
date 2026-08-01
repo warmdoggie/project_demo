@@ -109,8 +109,9 @@ This procedure is for an Ubuntu 24.04 staging or production ECS only. Do not run
 Before enabling either timer, restrict the root-owned production environment and verify every path component. The application directory is not writable by group or other users, and the environment file is readable only by root:
 
 ```sh
-sudo chown root:root /srv/frame /srv/frame/app
+sudo chown root:root /srv/frame
 sudo chmod 0755 /srv/frame
+sudo chown frame-deploy:frame-deploy /srv/frame/app
 sudo chown root:root /srv/frame/app/production.env
 sudo chmod 0600 /srv/frame/app/production.env
 sudo chmod 0750 /srv/frame/app
@@ -118,7 +119,7 @@ sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
 sudo namei -l /srv/frame/app/production.env
 ```
 
-The `stat` result must be exactly `root:root 600 /srv/frame/app/production.env`. Review the `namei` output and remove group/other write access from every parent before proceeding. Deployment automation that needs the application directory must use an explicitly approved group or root-mediated install step; never weaken `production.env` itself.
+The `stat` result must be exactly `root:root 600 /srv/frame/app/production.env`. Review the `namei` output and remove group/other write access from every parent before proceeding. The non-login `frame-deploy` account owns only the checkout so it can run Git; it has no sudo, Docker-group, secret-read, or cloud-key access. Never weaken `production.env` itself.
 
 Install the notification hook locally on the ECS as a root-owned file; do not add the company webhook value or the installed hook to the repository. Put `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` in the root-owned `/srv/frame/app/production.env`. The systemd services pass only a fixed service name and a short allow-listed summary. The hook adds the hostname and timestamp and does not send command output, object keys, URLs, credentials, environment values, or backup contents.
 
@@ -183,14 +184,14 @@ Place the approved private GitLab checkout at `/srv/frame/app` through the organ
 ```sh
 cd /srv/frame/app
 sudo /usr/bin/bash deploy/scripts/bootstrap-ubuntu.sh
-sudo git -C /srv/frame/app check-ignore -q production.env
+sudo -u frame-deploy git -C /srv/frame/app check-ignore -q production.env
 sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
 sudo namei -l /srv/frame/app/production.env
 ```
 
-The expected `stat` result is exactly `root:root 600 /srv/frame/app/production.env`. Bootstrap is idempotent: it configures Docker's official APT repository, installs Docker Engine and the Compose plugin, Nginx, Certbot with `python3-certbot-nginx`, logrotate, curl, and supporting tools, and creates the locked non-login `frame-deploy` account. It installs but does not enable the Frame timers or the final certificate-dependent Nginx site. It enables Docker, Nginx, and the HTTP-only ACME bootstrap site. Do not add `frame-deploy` to the Docker group.
+The expected `stat` result is exactly `root:root 600 /srv/frame/app/production.env`. Bootstrap is idempotent: it configures Docker's official APT repository, installs Docker Engine and the Compose plugin, Nginx, Certbot with `python3-certbot-nginx`, logrotate, curl, `sudo`, and supporting tools, and creates the locked non-login `frame-deploy` account. It assigns the checkout (but not `production.env`) to that account and gives it no Docker or sudo privilege; root uses `sudo -u frame-deploy -- git ...` only to execute Git with that account's filesystem identity. Before certificates exist it enables the HTTP-only ACME bootstrap site. When both certificate and key exist, a rerun enables the exact final TLS site and removes bootstrap HTTP; partial TLS material or a final TLS link without its material fails closed without changing activation state. Frame timers remain disabled pending acceptance.
 
-Edit `/srv/frame/app/production.env` only in a protected root session. Populate every value from `deploy/env/production.env.example`, plus unique initial `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_NAME`, and `DEFAULT_ADMIN_PASSWORD` values. Use the approved secret source and do not paste values into tickets or evidence. Re-run the ownership and parent-directory checks above after editing. Confirm `git status --short` is empty; the local `.git/info/exclude` must ignore only `/production.env`, never source files.
+Edit `/srv/frame/app/production.env` only in a protected root session. Populate every value from `deploy/env/production.env.example`, plus unique initial `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_NAME`, and `DEFAULT_ADMIN_PASSWORD` values. Use the approved secret source and do not paste values into tickets or evidence. Re-run the ownership and parent-directory checks above after editing. Confirm `sudo -u frame-deploy git -C /srv/frame/app status --short` is empty; the local `.git/info/exclude` must ignore only `/production.env`, never source files. Use `sudo -u frame-deploy` for approved Git fetch/maintenance and the organization's non-persistent private-Git credential helper; never grant the account Docker, broad sudo, or a stored token.
 
 Complete the earlier **Public Nginx and HTTPS boundary** procedure before the first release: DNS must match, Certbot must succeed, `certbot renew --dry-run` must pass, and only then may the final Nginx site replace the HTTP bootstrap site. On the target host, verify installed units without enabling them yet:
 
@@ -204,13 +205,13 @@ sudo logrotate --debug /etc/logrotate.d/frame-nginx
 
 ### 3. Release an exact ref
 
-Approve either one exact Git tag or one full lowercase 40-character commit SHA. Never use `latest`, a branch name, an option, or shell syntax. The checkout must be clean. The script fetches only that ref, resolves and checks out its exact commit detached, completes a verified backup before building or replacing a service, builds `frame-app:<full-sha>` with `APP_VERSION=<full-sha>`, waits for actual PostgreSQL and app container health, polls loopback and public HTTPS with fixed bounds, checks the running APP_VERSION and OCI labels, and only then atomically records current/previous state.
+Approve either one exact Git tag plus its independently recorded full SHA, or one full lowercase 40-character commit SHA. Never use `latest`, a branch name, an option, or shell syntax. For a tag, the fetched commit must equal `APPROVED_RELEASE_SHA` before checkout, backup, or build. The script runs Git as `frame-deploy`. An existing installation completes a verified backup before building or replacing a service. Only when no authoritative state exists, `/srv/frame/postgres` is provably empty, and neither production container exists does the first-release path build/start first; it requires an immediate verified baseline backup after health and before publishing state.
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh v1.2.3
+sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh v1.2.3
 ```
 
-For a commit approval, replace `v1.2.3` with the full SHA. Save the resolved SHA, backup object key and trusted SHA-256, health evidence, and `/srv/frame/releases/current` value. A failed backup stops before service replacement. A failed new app may restart the recorded previous app image, but it does not and must not automatically undo a database migration or restore a database.
+The environment SHA above is approval evidence, not a value derived after fetch. For a commit approval, omit `APPROVED_RELEASE_SHA` and pass the full SHA as the only argument. Save the resolved SHA, backup object key and trusted SHA-256, health evidence, and both lines of root-owned mode-600 `/srv/frame/releases/state` (`current`, then optional `previous`). That single file is authoritative and is published by one atomic rename only after required health and backup. A first-release baseline-backup failure stops the unpublished app, restores the prior APP_VERSION, and leaves no state; an existing-release failure preserves the prior state and recovers the recorded app or stops explicitly. No path performs a database restore.
 
 This repository has no general production schema-migration command in the release path. Database changes included with a release must be additive and backward-compatible with the previous app image. A destructive migration, database rollback, or restore is a separate change window with explicit data-owner approval and a verified backup; never infer one from an app rollback.
 
@@ -238,7 +239,7 @@ Roll out in gates: administrator only first; then one designer plus one reviewer
 
 ### 5. Roll back only the application image
 
-Choose a full SHA already present locally as `frame-app:<sha>`. Rollback verifies both OCI labels, does not fetch, build, or run a database restore, switches Compose to that local image, repeats health checks, and atomically updates current/previous only after success:
+Choose a full SHA already present locally as `frame-app:<sha>`. Rollback verifies both OCI labels, does not fetch, build, or run a database restore, switches Compose to that local image, repeats health checks, and atomically publishes the single state artifact only after success. Activation, recovery, or state-publication failure restores APP_VERSION to the recorded/original value; if recovery cannot be proven, it stops the app and returns an explicit error without changing authoritative state:
 
 ```sh
 sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh --rollback 0123456789abcdef0123456789abcdef01234567
