@@ -7,6 +7,7 @@ const { createHttpError } = require("../utils/errors");
 const { normalizeAssetInput } = require("./assetService");
 const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
 const { uploadsDir } = require("../config/storagePaths");
+const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 
 const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
 const PRODUCT_IMAGE_ASSET_TYPES = {
@@ -326,7 +327,8 @@ async function getTaskDetail(id) {
     assets: db.assets.filter((asset) => asset.taskId === id),
     jobs,
     versions,
-    promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions })
+    promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions }),
+    fidelityVerificationEnabled: isFidelityVerificationEnabled()
   };
 }
 

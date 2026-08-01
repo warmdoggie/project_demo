@@ -48,6 +48,17 @@ function inspectTargets(db, targetJobIds = TARGET_JOB_IDS) {
   if (new Set(targets.map((target) => target.item.id)).size !== TARGET_JOB_IDS.length) {
     fail("6 个目标 Job 未对应 6 个独立套图条目");
   }
+  const currentView = buildPromptSuiteTaskView({
+    jobs: db.generationJobs.filter((job) => job.taskId === task.id),
+    items: db.promptOptimizationItems.filter((item) => item.taskId === task.id),
+    versions: db.generatedVersions.filter((version) => version.taskId === task.id)
+  });
+  const currentJobIds = currentView?.entries?.map((entry) => entry.jobId) || [];
+  if (currentJobIds.length !== TARGET_JOB_IDS.length
+    || currentJobIds.some((id) => !TARGET_JOB_IDS.includes(id))
+    || TARGET_JOB_IDS.some((id) => !currentJobIds.includes(id))) {
+    fail("目标 Job 已不是当前套图的完整最新结果");
+  }
   return { task, targets };
 }
 
@@ -67,7 +78,7 @@ function repairTargets(db, inspection, now = new Date().toISOString()) {
     }));
     return { ...job, slots, ...summarizeSlots(slots) };
   });
-  return {
+  const repaired = {
     ...db,
     tasks: db.tasks.map((task) => task.id === inspection.task.id
       ? { ...task, status: "generated", updatedAt: now }
@@ -77,6 +88,13 @@ function repairTargets(db, inspection, now = new Date().toISOString()) {
       ? { ...version, verificationStatus: "not_required" }
       : version)
   };
+  if (repaired.assets !== db.assets
+    || repaired.verificationReports !== db.verificationReports
+    || repaired.auditLogs !== db.auditLogs) {
+    fail("修复不得改写 Asset、保真报告或审计记录");
+  }
+  assertPromptSuiteProjection(repaired, inspection.task.id);
+  return repaired;
 }
 
 function assertPromptSuiteProjection(db, taskId) {
@@ -85,9 +103,11 @@ function assertPromptSuiteProjection(db, taskId) {
     items: db.promptOptimizationItems.filter((item) => item.taskId === taskId),
     versions: db.generatedVersions.filter((version) => version.taskId === taskId)
   });
-  const targetEntries = view?.entries?.filter((entry) => TARGET_JOB_IDS.includes(entry.jobId)) || [];
-  if (targetEntries.length !== TARGET_JOB_IDS.length
-    || targetEntries.some((entry) => entry.status !== "succeeded" || entry.verificationStatus !== "not_required")) {
+  const entries = view?.entries || [];
+  if (entries.length !== TARGET_JOB_IDS.length
+    || entries.some((entry) => !TARGET_JOB_IDS.includes(entry.jobId)
+      || entry.status !== "succeeded"
+      || entry.verificationStatus !== "not_required")) {
     fail("修复后的套图投影状态不完整");
   }
 }
@@ -120,34 +140,26 @@ async function main() {
     console.log(JSON.stringify(summary(inspection, "dry-run"), null, 2));
     return;
   }
-  const preserved = {
-    assets: JSON.stringify(before.assets),
-    reports: JSON.stringify(before.verificationReports),
-    audits: JSON.stringify(before.auditLogs)
-  };
+  let appliedSummary;
   await updateDatabase((current) => {
     const currentInspection = inspectTargets(current);
     const repaired = repairTargets(current, currentInspection);
-    assertPromptSuiteProjection(repaired, currentInspection.task.id);
+    const repairedInspection = {
+      task: repaired.tasks.find((task) => task.id === currentInspection.task.id),
+      targets: currentInspection.targets.map((target) => {
+        const job = repaired.generationJobs.find((candidate) => candidate.id === target.job.id);
+        return {
+          job,
+          slot: job.slots[0],
+          version: repaired.generatedVersions.find((version) => version.id === target.version.id),
+          asset: target.asset
+        };
+      })
+    };
+    appliedSummary = summary(repairedInspection, "applied");
     return repaired;
   });
-  const after = await readDatabase();
-  if (JSON.stringify(after.assets) !== preserved.assets
-    || JSON.stringify(after.verificationReports) !== preserved.reports
-    || JSON.stringify(after.auditLogs) !== preserved.audits) {
-    fail("修复修改了必须保留的 Asset、报告或审计记录");
-  }
-  assertPromptSuiteProjection(after, inspection.task.id);
-  const repairedInspection = {
-    task: after.tasks.find((task) => task.id === inspection.task.id),
-    targets: inspection.targets.map((target) => ({
-      job: after.generationJobs.find((job) => job.id === target.job.id),
-      slot: after.generationJobs.find((job) => job.id === target.job.id).slots[0],
-      version: after.generatedVersions.find((version) => version.id === target.version.id),
-      asset: after.assets.find((asset) => asset.id === target.asset.id)
-    }))
-  };
-  console.log(JSON.stringify(summary(repairedInspection, "applied"), null, 2));
+  console.log(JSON.stringify(appliedSummary, null, 2));
 }
 
 if (require.main === module) {

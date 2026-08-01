@@ -527,7 +527,12 @@ async function getGenerationJob(id) {
   const job = db.generationJobs.find((item) => item.id === id);
   if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
   const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
-  return { job, versions, assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)) };
+  return {
+    job,
+    versions,
+    assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)),
+    fidelityVerificationEnabled: isFidelityVerificationEnabled()
+  };
 }
 
 module.exports = {

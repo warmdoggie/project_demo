@@ -351,6 +351,8 @@ async function main() {
   }
 
   const previousFidelityEnabled = process.env.FIDELITY_VERIFICATION_ENABLED;
+  let pausedPromptTaskId;
+  let pausedPromptJobId;
   let pausedPromptVersionId;
   for (const [configuredValue, label] of [[undefined, "missing"], ["false", "false"]]) {
     if (configuredValue === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
@@ -377,11 +379,19 @@ async function main() {
     expect(paused.job.slots[0].status === "succeeded", `Paused prompt fidelity (${label}) must finish the slot immediately`);
     expect(paused.version.verificationStatus === "not_required", `Paused prompt fidelity (${label}) must mark the version not required`);
     expect(reportsAfter === reportsBefore, `Paused prompt fidelity (${label}) must not create a report`);
-    if (label === "false") pausedPromptVersionId = paused.version.id;
+    if (label === "false") {
+      pausedPromptTaskId = pausedTask.id;
+      pausedPromptJobId = paused.job.id;
+      pausedPromptVersionId = paused.version.id;
+    }
   }
   process.env.FIDELITY_VERIFICATION_ENABLED = "false";
+  expect((await generationService.getGenerationJob(pausedPromptJobId)).fidelityVerificationEnabled === false, "Generation detail must expose paused fidelity state");
+  expect((await taskService.getTaskDetail(pausedPromptTaskId)).fidelityVerificationEnabled === false, "Task detail must expose paused fidelity state");
   expect((await versionService.selectVersion(pausedPromptVersionId)).version.isSelected === true, "Paused fidelity must allow selecting a not-required version");
   process.env.FIDELITY_VERIFICATION_ENABLED = "true";
+  expect((await generationService.getGenerationJob(pausedPromptJobId)).fidelityVerificationEnabled === true, "Generation detail must expose re-enabled fidelity state");
+  expect((await taskService.getTaskDetail(pausedPromptTaskId)).fidelityVerificationEnabled === true, "Task detail must expose re-enabled fidelity state");
   let enabledNotRequiredError;
   try {
     await versionService.selectVersion(pausedPromptVersionId);
@@ -522,7 +532,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 60 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 64 }, null, 2));
 }
 
 main().catch((error) => {

@@ -89,6 +89,9 @@ assert.equal(repaired.generatedVersions.filter((version) => TARGET_JOB_IDS.inclu
 assert.deepEqual(repaired.assets, original.assets);
 assert.deepEqual(repaired.verificationReports, original.verificationReports);
 assert.deepEqual(repaired.auditLogs, original.auditLogs);
+assert.equal(repaired.assets, original.assets);
+assert.equal(repaired.verificationReports, original.verificationReports);
+assert.equal(repaired.auditLogs, original.auditLogs);
 assert.equal(repaired.tasks[0].status, "generated");
 const promptSuite = buildPromptSuiteTaskView({
   jobs: repaired.generationJobs,
@@ -117,4 +120,14 @@ for (const mutate of invalidFixtures) {
   assert.deepEqual(invalid, snapshot, "Failed inspection must not mutate data");
 }
 
-console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
+const rerun = fixture();
+rerun.generationJobs.push({
+  ...rerun.generationJobs[0],
+  id: "job_newer_rerun",
+  status: "running",
+  createdAt: "2026-08-01T09:00:00.000Z",
+  slots: [{ ...rerun.generationJobs[0].slots[0], id: "slot_newer_rerun", status: "running" }]
+});
+assert.throws(() => inspectTargets(rerun, TARGET_JOB_IDS), /当前套图/);
+
+console.log(JSON.stringify({ ok: true, cases: 10 }, null, 2));
