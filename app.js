@@ -2452,12 +2452,17 @@ function renderSuiteJob(detail) {
     artboard.dataset.verificationStatus = slot.verificationStatus || "";
     const selector = artboard.querySelector(".slot-select");
     if (selector) {
-      selector.disabled = slot.status !== "succeeded";
-      selector.title = slot.status === "succeeded" ? "选择此图" : "产品保真通过后才能选择";
+      selector.disabled = true;
+      selector.title = "产品保真通过后才能选择";
     }
     const version = GenerationLifecycle.versionForSlot(detail.versions || [], slot);
     const asset = version ? assetsById.get(version.assetId) : null;
     if (!asset || !version) return;
+    const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled);
+    if (selector) {
+      selector.disabled = slot.status !== "succeeded" || !fidelityAccepted;
+      selector.title = selector.disabled ? "产品保真通过后才能选择" : "选择此图";
+    }
     const url = imageUrlFromAsset(asset);
     artboard.dataset.versionId = version.id;
     artboard.dataset.assetId = asset.id;
@@ -2588,7 +2593,8 @@ function promptSuiteDetail(detail) {
       prompt: jobsById.get(entries[0]?.jobId)?.prompt || {}
     },
     versions: (detail.versions || []).filter((version) => versionIds.has(version.id) && version.status !== "deleted"),
-    assets: detail.assets || []
+    assets: detail.assets || [],
+    fidelityVerificationEnabled: detail.fidelityVerificationEnabled
   };
 }
 
@@ -3100,7 +3106,9 @@ async function openTask(taskId) {
     : jobs[0];
   if (task.workflowType === "suite") {
     const promptSuite = promptSuiteDetail(detail);
-    const suiteDetail = promptSuite || { job: latestJob, versions, assets };
+    const suiteDetail = promptSuite || {
+      job: latestJob, versions, assets, fidelityVerificationEnabled: detail.fidelityVerificationEnabled
+    };
     const suiteJob = suiteDetail.job;
     resetSuiteSelection();
     setSuiteArtboardCount(Number(suiteJob?.requestedCount || 6));
@@ -3150,7 +3158,9 @@ async function openTask(taskId) {
   restoreSingleProductFacts(task.brief?.productFacts || {});
   singlePromptSource = task.brief?.promptSource === "ai" ? "ai" : "manual";
   showView("single");
-  currentSingleGeneration = { task, job: latestJob, versions, assets };
+  currentSingleGeneration = {
+    task, job: latestJob, versions, assets, fidelityVerificationEnabled: detail.fidelityVerificationEnabled
+  };
   if (versions.length) {
     const version = currentSingleVersion();
     renderSingleGeneratedImage(assets.filter((asset) => asset.id === version?.assetId));
@@ -3999,9 +4009,10 @@ function updateSingleSaveButton() {
   const button = document.querySelector("#approveSingle");
   const version = currentSingleVersion();
   const isSaved = Boolean(version?.isSaved || version?.isSelected);
-  const fidelityPassed = version?.verificationStatus === "passed";
-  button.disabled = !singleGenerated || !version || !fidelityPassed || isSaved;
-  button.textContent = isSaved ? "已保存到保存历史" : fidelityPassed ? "保存当前单张" : "保真未通过，暂不可保存";
+  const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, currentSingleGeneration?.fidelityVerificationEnabled);
+  button.disabled = !singleGenerated || !version || !fidelityAccepted || isSaved;
+  button.textContent = isSaved ? "已保存到保存历史" : fidelityAccepted ? "保存当前单张" : "保真未通过，暂不可保存";
+  document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId;
 }
 
 document.querySelector("#singleFidelityReport").addEventListener("click", async () => {
@@ -4123,11 +4134,20 @@ async function generateSingle() {
     document.querySelector("#singleGeneratedArt").hidden = false;
     document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
     const version = currentSingleVersion();
-    const fidelityPassed = version?.verificationStatus === "passed";
-    document.querySelector("#singleCanvasStatus").textContent = fidelityPassed ? "V1 已生成 · 保真通过" : "V1 已生成 · 等待人工保真复核";
-    document.querySelector("#singleAssistantTitle").textContent = fidelityPassed ? "单张图已通过产品保真检查" : "单张图需要人工保真复核";
-    document.querySelector("#singleAssistantText").textContent = fidelityPassed ? "当前单张已自动保存；仍建议人工检查包装文字和 SKU。" : "当前结果已自动保存，请查看保真报告；存在不一致时，可修改提示词后重新生成。";
-    document.querySelector("#singleFidelityReport").hidden = false;
+    const fidelityVerificationPaused = currentSingleGeneration?.fidelityVerificationEnabled === false;
+    const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, currentSingleGeneration?.fidelityVerificationEnabled);
+    const fidelitySkipped = version?.verificationStatus === "not_required" && fidelityVerificationPaused;
+    const fidelityReenabled = version?.verificationStatus === "not_required" && !fidelityVerificationPaused;
+    document.querySelector("#singleCanvasStatus").textContent = fidelitySkipped
+      ? "V1 已生成 · 自动保真已暂停"
+      : fidelityReenabled ? "V1 已生成 · 自动保真已重新开启" : fidelityAccepted ? "V1 已生成 · 保真通过" : "V1 已生成 · 等待人工保真复核";
+    document.querySelector("#singleAssistantTitle").textContent = fidelitySkipped
+      ? "单张图已生成"
+      : fidelityReenabled ? "当前版本暂不可保存" : fidelityAccepted ? "单张图已通过产品保真检查" : "单张图需要人工保真复核";
+    document.querySelector("#singleAssistantText").textContent = fidelitySkipped
+      ? "当前单张已自动保存；自动保真校验已暂停，请人工检查商品、包装文字和 SKU。"
+      : fidelityReenabled ? "自动保真校验已重新开启，请重新生成并完成校验后再保存。" : fidelityAccepted ? "当前单张已自动保存；仍建议人工检查包装文字和 SKU。" : "当前结果已自动保存，请查看保真报告；存在不一致时，可修改提示词后重新生成。";
+    document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId;
     document.querySelector(".single-creator-shell").classList.add("revision-open");
     document.querySelector("#singleResultMeta").hidden = false;
     document.querySelector("#singleRevisionPrompt").disabled = false;

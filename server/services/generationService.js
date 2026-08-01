@@ -4,6 +4,7 @@ const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 const { verifyGeneratedVersion } = require("./productFidelityService");
 const { verifyPrecisionVersion } = require("./precisionFidelityService");
 
@@ -384,12 +385,55 @@ async function finishPrecisionVerification(jobId, slotId, versionId, assetId) {
   return { job: finalJob, version: verification.version, verification };
 }
 
+async function finishWithoutVerification(jobId, slotId) {
+  let result;
+  await updateDatabase((db) => {
+    const job = db.generationJobs.find((candidate) => candidate.id === jobId);
+    const slot = job?.slots.find((candidate) => candidate.id === slotId);
+    const version = db.generatedVersions.find((candidate) => candidate.id === slot?.versionId);
+    const asset = db.assets.find((candidate) => candidate.id === slot?.assetId);
+    if (!job || !slot || slot.status !== "verifying" || !version || !asset) {
+      throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
+    }
+    const completedAt = new Date().toISOString();
+    const slots = patchSlot(job.slots, slotId, {
+      status: "succeeded",
+      verificationStatus: "not_required",
+      failureCategory: undefined,
+      errorMessage: undefined,
+      lastErrorMessage: undefined,
+      completedAt
+    });
+    const updatedJob = withSummary(job, slots);
+    const updatedVersion = { ...version, verificationStatus: "not_required" };
+    const nextDb = syncRevisionState({
+      ...db,
+      tasks: db.tasks.map((item) => item.id === job.taskId
+        ? { ...item, status: taskStatusFor(updatedJob), updatedAt: completedAt }
+        : item),
+      generatedVersions: db.generatedVersions.map((candidate) => candidate.id === version.id ? updatedVersion : candidate),
+      generationJobs: db.generationJobs.map((candidate) => candidate.id === jobId ? updatedJob : candidate)
+    }, jobId, "done", version.id);
+    result = { job: updatedJob, version: updatedVersion, asset };
+    return appendAuditLog(nextDb, {
+      actorId: job.createdBy,
+      action: "generation.succeeded",
+      entityType: "generationJob",
+      entityId: jobId,
+      metadata: { taskId: job.taskId, verificationStatus: "not_required" },
+      createdAt: completedAt
+    });
+  });
+  return result;
+}
+
 async function resumeSlotVerification(jobId, slotId) {
   const detail = await getGenerationJob(jobId);
   const slot = detail.job.slots.find((candidate) => candidate.id === slotId);
   if (!slot || slot.status !== "verifying" || !slot.versionId || !slot.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
   }
+  if (!isFidelityVerificationEnabled()) return finishWithoutVerification(jobId, slotId);
   return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
 }
 
@@ -409,6 +453,7 @@ async function retryPromptVerification(versionId) {
 
 async function completeSlot(jobId, slotId, output) {
   let result;
+  let shouldVerify = false;
   await updateDatabase((db) => {
     const job = db.generationJobs.find((item) => item.id === jobId);
     const slot = job?.slots.find((item) => item.id === slotId);
@@ -423,6 +468,8 @@ async function completeSlot(jobId, slotId, output) {
       width: output.width, height: output.height, sortOrder: slot.index - 1,
       metadata: output.metadata || {}, createdAt: now
     };
+    const requiresVerification = Boolean(job.promptOptimizationItemId || job.precisionOperationId);
+    shouldVerify = requiresVerification && isFidelityVerificationEnabled();
     const version = {
       id: createId("version"), taskId: job.taskId, jobId, slotId: job.canvasSlotId || slotId,
       parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
@@ -436,10 +483,10 @@ async function completeSlot(jobId, slotId, output) {
       providerDiagnostics: job.precisionOperationId
         ? pickProviderDiagnostics(output.metadata, output.storageType)
         : undefined,
-      verificationStatus: job.promptOptimizationItemId || job.precisionOperationId ? "pending" : undefined,
+      verificationStatus: requiresVerification ? shouldVerify ? "pending" : "not_required" : undefined,
       createdAt: now
     };
-    const completionStatus = job.promptOptimizationItemId || job.precisionOperationId ? "verifying" : "succeeded";
+    const completionStatus = shouldVerify ? "verifying" : "succeeded";
     const slots = patchSlot(job.slots, slotId, {
       status: completionStatus,
       assetId: asset.id,
@@ -466,10 +513,10 @@ async function completeSlot(jobId, slotId, output) {
       createdAt: now
     });
   });
-  if (result.version.promptOptimizationItemId) {
+  if (shouldVerify && result.version.promptOptimizationItemId) {
     result = { ...result, ...await finishPromptVerification(jobId, slotId, result.version.id, result.asset.id) };
   }
-  if (result.version.precisionOperationId) {
+  if (shouldVerify && result.version.precisionOperationId) {
     result = { ...result, ...await finishPrecisionVerification(jobId, slotId, result.version.id, result.asset.id) };
   }
   return result;
@@ -480,7 +527,12 @@ async function getGenerationJob(id) {
   const job = db.generationJobs.find((item) => item.id === id);
   if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
   const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
-  return { job, versions, assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)) };
+  return {
+    job,
+    versions,
+    assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)),
+    fidelityVerificationEnabled: isFidelityVerificationEnabled()
+  };
 }
 
 module.exports = {

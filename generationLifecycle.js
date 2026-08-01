@@ -48,6 +48,12 @@
       : count === 1 ? "正在编辑 1 张图片" : "请选择需要修改的图片";
   }
 
+  function fidelityAcceptedForVersion(version, fidelityVerificationEnabled) {
+    if (!version?.verificationStatus) return true;
+    return version.verificationStatus === "passed"
+      || (version.verificationStatus === "not_required" && fidelityVerificationEnabled === false);
+  }
+
   function latestVersionsBySlot(versions = []) {
     return versions.reduce((latest, version) => {
       const current = latest.get(version.slotId);
@@ -111,6 +117,7 @@
   }
 
   return {
+    fidelityAcceptedForVersion,
     jobProgressCopy,
     latestVersionsBySlot,
     versionForSlot,

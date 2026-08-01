@@ -3,6 +3,7 @@ const generationService = require("./generationService");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 
 const REVIEW_DECISIONS = new Set(["approve", "minor_revision", "redo", "reject"]);
 
@@ -36,8 +37,10 @@ function reviewStatusFromDecision(decision) {
 }
 
 function assertFidelityPassed(version) {
+  const fidelityAccepted = version.verificationStatus === "passed"
+    || (version.verificationStatus === "not_required" && !isFidelityVerificationEnabled());
   if ((version.promptOptimizationItemId || version.precisionItemId || version.precisionOperationId)
-    && version.verificationStatus !== "passed") {
+    && !fidelityAccepted) {
     throw createHttpError(409, "FIDELITY_NOT_PASSED", "Product fidelity verification must pass before adoption", {
       versionId: version.id,
       verificationStatus: version.verificationStatus || "pending"

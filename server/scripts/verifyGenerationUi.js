@@ -22,6 +22,10 @@ expect(
   lifecycle.slotStatusCopy({ status: "failed", failureCategory: "proxy_unavailable" }).includes("代理未启动"),
   "Proxy failures should be actionable"
 );
+expect(lifecycle.fidelityAcceptedForVersion({ verificationStatus: "passed" }, true), "Passed fidelity remains adoptable when verification is enabled");
+expect(lifecycle.fidelityAcceptedForVersion({ verificationStatus: "not_required" }, false), "Not-required fidelity is adoptable while verification is paused");
+expect(!lifecycle.fidelityAcceptedForVersion({ verificationStatus: "not_required" }, true), "Not-required fidelity is blocked after verification is re-enabled");
+expect(!lifecycle.fidelityAcceptedForVersion({ verificationStatus: "manual_review_required" }, false), "Manual review remains blocked while automatic verification is paused");
 expect(
   lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 2, failedCount: 4, terminalCount: 6, progress: 100 }).includes("仍缺少 4 张"),
   "Terminal partial failure should state the missing count"
@@ -97,7 +101,7 @@ expect(app.includes("GenerationLifecycle.pollPromptSuiteTask"), "Prompt suite ca
 expect(app.includes("verificationStatus: entry.verificationStatus"), "Prompt suite canvas should retain projected fidelity state");
 expect(app.includes("fidelity-review-action"), "Manual review slots expose a review action");
 expect(app.includes("fidelity-retry-action"), "Failed fidelity slots should expose a targeted regeneration action");
-expect(app.includes("slot.status === \"succeeded\""), "Only fidelity-passed slots should become selectable candidates");
+expect(app.includes('selector.disabled = slot.status !== "succeeded" || !fidelityAccepted'), "Only policy-accepted succeeded slots should become selectable candidates");
 expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");
 expect(app.includes("/assets/from-reference-library"), "Generation should reuse library files without uploading them again");
 expect(app.includes("suiteOpenToken"), "Suite polling should ignore stale task updates");
@@ -109,7 +113,7 @@ expect(app.includes("selectedSuiteImages"), "Suite repair should support selecti
 expect(app.includes("slot-select"), "Suite cards should expose a separate selection control");
 expect(html.includes("slot-preview"), "Suite cards should keep preview separate from selection");
 expect(app.includes("imageLightboxScale"), "Image preview should support zoom state");
-expect(app.includes("currentSingleGeneration = { task, job: latestJob, versions, assets }"), "Reopened single tasks should restore their editable persisted version");
+expect(app.includes("task, job: latestJob, versions, assets, fidelityVerificationEnabled: detail.fidelityVerificationEnabled"), "Reopened single tasks should restore their persisted version and fidelity policy");
 expect(!html.includes("前端交互演示 · 暂未调用真实模型"), "Suite page should not claim the real task flow is only a front-end demo");
 expect(!html.includes("在线 · 前端模拟"), "AI assistant should not claim revisions are simulated");
 expect(!app.includes('button.textContent = isSaved ? "已保存" : "保存"'), "Adoption control should not revert to save terminology");
@@ -156,7 +160,11 @@ const singleGenerationSection = app.slice(app.indexOf("async function generateSi
 expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
 expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
-expect(app.includes('version?.verificationStatus === "passed"'), "Single save requires a passed fidelity result");
+expect(app.includes('currentSingleGeneration?.fidelityVerificationEnabled === false'), "Single save accepts not-required versions only while fidelity remains paused");
+expect(app.includes('version?.verificationStatus === "not_required" && fidelityVerificationPaused'), "Single result copy distinguishes currently paused fidelity");
+expect(app.includes('document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId'), "Single fidelity report is hidden when no report exists");
+expect(app.includes('GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled)'), "Suite selection uses the current backend fidelity policy");
+expect(app.includes('fidelityVerificationEnabled: detail.fidelityVerificationEnabled'), "Prompt-suite and task reopen adapters retain the backend fidelity policy");
 expect(html.includes('id="singleFidelityReport"'), "Single workflow exposes its fidelity report");
 expect(
   app.includes('asset.type === "product_white_bg" || asset.type === "product_standard"'),
@@ -171,4 +179,4 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 70 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 78 }, null, 2));

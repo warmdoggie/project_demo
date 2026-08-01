@@ -3,6 +3,7 @@ const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
 const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
 const RETIRED_IMAGE_MODELS = new Set(["gemini-2.5-flash-image-preview", "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"]);
 const { resolveModelContract } = require("../providers/apimartPrecisionContract");
+const { isFidelityVerificationEnabled } = require("./fidelityVerificationPolicy");
 const { ROLE_SPECS, isValidPromptProviderId } = require("./promptModelRoles");
 
 function isTrue(value) {
@@ -25,6 +26,7 @@ function validateRuntimeConfig(env = process.env) {
   const aiProvider = env.AI_PROVIDER || "mock";
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
   const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
+  const fidelityVerificationEnabled = isFidelityVerificationEnabled(env);
   const backgroundRemovalEnabled = isTrue(env.BACKGROUND_REMOVAL_ENABLED);
 
   for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
@@ -46,13 +48,13 @@ function validateRuntimeConfig(env = process.env) {
       errors.push(`${roleSpec.providerKey} must contain only letters, digits, underscores, or hyphens`);
     }
   }
-  if (!SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
+  if (fidelityVerificationEnabled && !SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
     errors.push(`FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
   }
-  if (aiProvider === "apimart" && fidelityProvider === "mock") {
+  if (fidelityVerificationEnabled && aiProvider === "apimart" && fidelityProvider === "mock") {
     errors.push("FIDELITY_PROVIDER must use a real vision provider when AI_PROVIDER=apimart");
   }
-  if (!SUPPORTED_FIDELITY_PROVIDERS.has(precisionFidelityProvider)) {
+  if (fidelityVerificationEnabled && !SUPPORTED_FIDELITY_PROVIDERS.has(precisionFidelityProvider)) {
     errors.push(`PRECISION_FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
   }
   const promptTemperature = Number(env.PROMPT_AGENT_TEMPERATURE ?? 0.3);
@@ -70,7 +72,7 @@ function validateRuntimeConfig(env = process.env) {
   if (!Number.isInteger(promptRepairAttempts) || promptRepairAttempts !== 1) {
     errors.push("PROMPT_SCHEMA_REPAIR_ATTEMPTS must equal 1");
   }
-  if (["apimart", "openai-compatible"].includes(fidelityProvider)) {
+  if (fidelityVerificationEnabled && ["apimart", "openai-compatible"].includes(fidelityProvider)) {
     const fidelityRequirements = [
       ["FIDELITY_BASE_URL", env.FIDELITY_BASE_URL || env.APIMART_BASE_URL],
       ["FIDELITY_API_KEY", env.FIDELITY_API_KEY || env.APIMART_API_KEY],
@@ -81,7 +83,7 @@ function validateRuntimeConfig(env = process.env) {
     }
   }
   const fidelityThreshold = Number(env.FIDELITY_SCORE_THRESHOLD ?? 0.85);
-  if (!Number.isFinite(fidelityThreshold) || fidelityThreshold < 0 || fidelityThreshold > 1) {
+  if (fidelityVerificationEnabled && (!Number.isFinite(fidelityThreshold) || fidelityThreshold < 0 || fidelityThreshold > 1)) {
     errors.push("FIDELITY_SCORE_THRESHOLD must be a number between 0 and 1");
   }
   if (backgroundRemovalEnabled) {

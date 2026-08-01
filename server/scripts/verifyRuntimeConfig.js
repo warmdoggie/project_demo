@@ -63,6 +63,7 @@ function verify() {
     APIMART_API_KEY: "test-key",
     APIMART_BASE_URL: "https://example.com/v1",
     APIMART_IMAGE_MODEL: "test-model",
+    FIDELITY_VERIFICATION_ENABLED: "true",
     FIDELITY_PROVIDER: "apimart",
     FIDELITY_MODEL: "vision-model",
     SESSION_SECRET: "a-long-random-production-secret",
@@ -78,20 +79,36 @@ function verify() {
     APIMART_API_KEY: "test-key",
     APIMART_BASE_URL: "https://example.com/v1",
     APIMART_IMAGE_MODEL: "test-model",
+    FIDELITY_VERIFICATION_ENABLED: "true",
     FIDELITY_PROVIDER: "apimart",
     FIDELITY_MODEL: "vision-model"
   };
   const paidWithoutFidelity = validateRuntimeConfig({
     NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart",
-    APIMART_API_KEY: "test-key", APIMART_BASE_URL: "https://example.com/v1", APIMART_IMAGE_MODEL: "test-model"
+    APIMART_API_KEY: "test-key", APIMART_BASE_URL: "https://example.com/v1", APIMART_IMAGE_MODEL: "test-model",
+    FIDELITY_VERIFICATION_ENABLED: "true"
   });
   expect(paidWithoutFidelity.errors.some((item) => item.includes("FIDELITY_PROVIDER")), "Paid APIMart generation must reject missing fidelity configuration");
   const paidWithMockFidelity = validateRuntimeConfig({
     NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart",
     APIMART_API_KEY: "test-key", APIMART_BASE_URL: "https://example.com/v1", APIMART_IMAGE_MODEL: "test-model",
-    FIDELITY_PROVIDER: "mock"
+    FIDELITY_VERIFICATION_ENABLED: "true", FIDELITY_PROVIDER: "mock"
   });
   expect(paidWithMockFidelity.errors.some((item) => item.includes("FIDELITY_PROVIDER")), "Paid APIMart generation must reject Mock fidelity");
+  for (const value of [undefined, "", "false", "yes"]) {
+    const pausedPaidGeneration = validateRuntimeConfig({
+      NODE_ENV: "development", AI_PROVIDER: "apimart",
+      APIMART_API_KEY: "test-key", APIMART_BASE_URL: "https://example.com/v1", APIMART_IMAGE_MODEL: "test-model",
+      FIDELITY_VERIFICATION_ENABLED: value
+    });
+    expect(!pausedPaidGeneration.errors.some((item) => item.includes("FIDELITY_")), `Paused fidelity value ${String(value)} must not require a fidelity provider`);
+  }
+  const normalizedEnabledFidelity = validateRuntimeConfig({
+    NODE_ENV: "development", AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "test-key", APIMART_BASE_URL: "https://example.com/v1", APIMART_IMAGE_MODEL: "test-model",
+    FIDELITY_VERIFICATION_ENABLED: " TRUE "
+  });
+  expect(normalizedEnabledFidelity.errors.some((item) => item.includes("FIDELITY_PROVIDER")), "Trimmed true must enable fidelity validation");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_SUBMIT_MAX_ATTEMPTS: "0" }).errors.some((item) => item.includes("APIMART_SUBMIT_MAX_ATTEMPTS")), "Submit attempts must be positive");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_POLL_ERROR_RETRIES: "abc" }).errors.some((item) => item.includes("APIMART_POLL_ERROR_RETRIES")), "Poll retry count must be numeric");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_TASK_RECOVERY_WINDOW_MS: "30000" }).errors.some((item) => item.includes("APIMART_TASK_RECOVERY_WINDOW_MS")), "Recovery window must be at least one minute");
@@ -212,7 +229,7 @@ function verify() {
 
   const invalidFidelity = validateRuntimeConfig({
     NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",
-    FIDELITY_PROVIDER: "mock", FIDELITY_SCORE_THRESHOLD: "1.2"
+    FIDELITY_VERIFICATION_ENABLED: "true", FIDELITY_PROVIDER: "mock", FIDELITY_SCORE_THRESHOLD: "1.2"
   });
   expect(invalidFidelity.errors.some((item) => item.includes("FIDELITY_SCORE_THRESHOLD")), "Fidelity threshold must stay between zero and one");
 
@@ -251,7 +268,7 @@ function verify() {
     BACKGROUND_REMOVAL_CONCURRENCY: "1", BACKGROUND_REMOVAL_RESULT_MAX_BYTES: "31457280"
   }).errors.length === 0, "Valid local background removal configuration passes");
 
-  console.log(JSON.stringify({ ok: true, cases: 32 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));
 }
 
 verify();

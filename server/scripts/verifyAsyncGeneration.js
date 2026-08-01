@@ -105,7 +105,7 @@ async function main() {
   expect(restored.version.status === "generated" && !restored.version.deletedAt, "Saving a deleted version again should restore it");
   expect((await historyService.listHistory({ taskId: task.id })).length === 6, "A restored version should return to saved history");
 
-  const { updateDatabase } = require("../repositories/storageRepository");
+  const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const legacyVersion = { ...complete.versions[2], id: "version_legacy_saved", isSelected: false };
   delete legacyVersion.isSaved;
   await updateDatabase((db) => ({ ...db, generatedVersions: [legacyVersion, ...db.generatedVersions] }));
@@ -350,6 +350,58 @@ async function main() {
     else process.env.APIMART_TASK_RECOVERY_WINDOW_MS = previousRecoveryWindow;
   }
 
+  const previousFidelityEnabled = process.env.FIDELITY_VERIFICATION_ENABLED;
+  let pausedPromptTaskId;
+  let pausedPromptJobId;
+  let pausedPromptVersionId;
+  for (const [configuredValue, label] of [[undefined, "missing"], ["false", "false"]]) {
+    if (configuredValue === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
+    else process.env.FIDELITY_VERIFICATION_ENABLED = configuredValue;
+    const pausedTask = await taskService.createTask({
+      title: `Paused prompt fidelity (${label})`, workflowType: "single", imageTypes: ["hero"]
+    });
+    const pausedJob = await generationService.createGenerationJob(pausedTask.id, {
+      requestedCount: 1,
+      imageType: "hero",
+      prompt: { userPrompt: "Save without automatic fidelity verification" },
+      modelConfig: { provider: "mock" },
+      promptOptimizationItemId: `prompt_item_paused_${label}`
+    });
+    const pausedSlotId = pausedJob.job.slots[0].id;
+    await generationService.markSlotRunning(pausedJob.job.id, pausedSlotId);
+    await generationService.markSlotSaving(pausedJob.job.id, pausedSlotId);
+    const reportsBefore = (await readDatabase()).verificationReports.length;
+    const paused = await generationService.completeSlot(pausedJob.job.id, pausedSlotId, {
+      fileName: `paused-${label}.png`, mimeType: "image/png", url: `/mock/paused-${label}.png`
+    });
+    const reportsAfter = (await readDatabase()).verificationReports.length;
+    expect(paused.job.status === "succeeded", `Paused prompt fidelity (${label}) must finish the job immediately`);
+    expect(paused.job.slots[0].status === "succeeded", `Paused prompt fidelity (${label}) must finish the slot immediately`);
+    expect(paused.version.verificationStatus === "not_required", `Paused prompt fidelity (${label}) must mark the version not required`);
+    expect(reportsAfter === reportsBefore, `Paused prompt fidelity (${label}) must not create a report`);
+    if (label === "false") {
+      pausedPromptTaskId = pausedTask.id;
+      pausedPromptJobId = paused.job.id;
+      pausedPromptVersionId = paused.version.id;
+    }
+  }
+  process.env.FIDELITY_VERIFICATION_ENABLED = "false";
+  expect((await generationService.getGenerationJob(pausedPromptJobId)).fidelityVerificationEnabled === false, "Generation detail must expose paused fidelity state");
+  expect((await taskService.getTaskDetail(pausedPromptTaskId)).fidelityVerificationEnabled === false, "Task detail must expose paused fidelity state");
+  expect((await versionService.selectVersion(pausedPromptVersionId)).version.isSelected === true, "Paused fidelity must allow selecting a not-required version");
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
+  expect((await generationService.getGenerationJob(pausedPromptJobId)).fidelityVerificationEnabled === true, "Generation detail must expose re-enabled fidelity state");
+  expect((await taskService.getTaskDetail(pausedPromptTaskId)).fidelityVerificationEnabled === true, "Task detail must expose re-enabled fidelity state");
+  let enabledNotRequiredError;
+  try {
+    await versionService.selectVersion(pausedPromptVersionId);
+  } catch (error) {
+    enabledNotRequiredError = error;
+  }
+  expect(enabledNotRequiredError?.code === "FIDELITY_NOT_PASSED", "Enabled fidelity must reject a historical not-required version");
+  if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
+  else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
+
   const interruptedTask = await taskService.createTask({
     title: "Interrupted single",
     workflowType: "single",
@@ -421,6 +473,7 @@ async function main() {
       } : slot)
     } : job)
   }));
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
   await generationRunner.recoverInterruptedJobs();
   const resumedVerification = await waitFor(async () => {
     const detail = await generationService.getGenerationJob(verifyingJob.job.id);
@@ -430,7 +483,56 @@ async function main() {
   expect(resumedVerification.job.slots[0].status === "manual_review_required", "Unclear fidelity evidence must not count as a successful slot");
   expect(resumedVerification.job.progress === 100, "Recovered verification should finish the generation job");
 
-  console.log(JSON.stringify({ ok: true, cases: 44 }, null, 2));
+  process.env.FIDELITY_VERIFICATION_ENABLED = "false";
+  const pausedRecoveryTask = await taskService.createTask({ title: "Paused fidelity recovery", workflowType: "single", imageTypes: ["hero"] });
+  const pausedRecoveryJob = await generationService.createGenerationJob(pausedRecoveryTask.id, {
+    requestedCount: 1,
+    imageType: "hero",
+    prompt: { userPrompt: "Finish stored output without fidelity verification" },
+    modelConfig: { provider: "mock" },
+    promptOptimizationItemId: "prompt_item_paused_recovery"
+  });
+  const pausedRecoverySlotId = pausedRecoveryJob.job.slots[0].id;
+  await generationService.markSlotRunning(pausedRecoveryJob.job.id, pausedRecoverySlotId);
+  await generationService.markSlotSaving(pausedRecoveryJob.job.id, pausedRecoverySlotId);
+  await updateDatabase((db) => ({
+    ...db,
+    assets: [
+      { id: "asset_paused_recovery", taskId: pausedRecoveryTask.id, url: "/mock/paused-recovery.png", metadata: {} },
+      ...db.assets
+    ],
+    generatedVersions: [{
+      id: "version_paused_recovery", taskId: pausedRecoveryTask.id, jobId: pausedRecoveryJob.job.id,
+      assetId: "asset_paused_recovery", promptOptimizationItemId: "prompt_item_paused_recovery", verificationStatus: "pending"
+    }, ...db.generatedVersions],
+    generationJobs: db.generationJobs.map((job) => job.id === pausedRecoveryJob.job.id ? {
+      ...job,
+      slots: job.slots.map((slot) => slot.id === pausedRecoverySlotId ? {
+        ...slot,
+        status: "verifying",
+        assetId: "asset_paused_recovery",
+        versionId: "version_paused_recovery",
+        upstreamTaskId: "upstream_paused_recovery"
+      } : slot)
+    } : job)
+  }));
+  const reportsBeforePausedRecovery = (await readDatabase()).verificationReports.length;
+  await generationRunner.recoverInterruptedJobs();
+  const resumedWithoutVerification = await waitFor(async () => {
+    const detail = await generationService.getGenerationJob(pausedRecoveryJob.job.id);
+    return detail.job.status === "succeeded" ? detail : null;
+  });
+  const reportsAfterPausedRecovery = (await readDatabase()).verificationReports.length;
+  expect(resumedWithoutVerification.versions[0].verificationStatus === "not_required", "Paused recovery must mark verification not required");
+  expect(resumedWithoutVerification.job.slots[0].status === "succeeded", "Paused recovery must finish the slot");
+  expect(resumedWithoutVerification.job.slots[0].assetId === "asset_paused_recovery", "Paused recovery must retain the asset ID");
+  expect(resumedWithoutVerification.job.slots[0].versionId === "version_paused_recovery", "Paused recovery must retain the version ID");
+  expect(resumedWithoutVerification.job.slots[0].upstreamTaskId === "upstream_paused_recovery", "Paused recovery must retain the upstream task ID");
+  expect(reportsAfterPausedRecovery === reportsBeforePausedRecovery, "Paused recovery must not create a report");
+  if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
+  else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
+
+  console.log(JSON.stringify({ ok: true, cases: 64 }, null, 2));
 }
 
 main().catch((error) => {

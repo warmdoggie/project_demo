@@ -61,6 +61,7 @@ async function main() {
       VISUAL_ANALYZER_PROVIDER: "mock",
       CREATIVE_PLANNER_PROVIDER: "mock",
       COPY_AGENT_PROVIDER: "mock",
+      FIDELITY_VERIFICATION_ENABLED: "true",
       FIDELITY_PROVIDER: "mock",
       SESSION_SECRET: "http-contract-session-secret",
       DEFAULT_ADMIN_EMAIL: email,
