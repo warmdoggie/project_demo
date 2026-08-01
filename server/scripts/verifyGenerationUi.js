@@ -45,10 +45,9 @@ expect(!html.includes('data-view="suite"'), "Standalone suite navigation is remo
 expect(!html.includes('id="suiteView"'), "Standalone suite view is removed");
 expect(app.includes('requestedName === "suite" ? "promptOptimization" : requestedName'), "Legacy suite navigation redirects to the unified workspace");
 expect(html.includes('id="temuSuiteRevisionPrompt"'), "Unified result stage exposes revision input");
-expect(html.includes('id="temuSaveSelectedSuite"'), "Unified result stage exposes explicit save action");
+expect(!html.includes('id="temuSaveSelectedSuite"'), "Auto-saved suite results do not expose a redundant save button");
 expect(app.includes('revisionPrompt: "#temuSuiteRevisionPrompt"'), "Suite interactions use the unified revision control");
-expect(app.includes('saveSelection: "#temuSaveSelectedSuite"'), "Suite interactions use the unified save control");
-expect(app.includes("currentSuiteGeneration?.task?.productName"), "Saved history derives product identity from the persisted task");
+expect(!app.includes('saveSelection: "#temuSaveSelectedSuite"'), "Suite UI config no longer references the removed save button");
 expect(!html.includes('id="suiteCandidateCount"'), "Suite UI must not describe six outputs as candidates");
 expect(!html.includes('id="suitePlatform"') && !html.includes('id="singlePlatform"') && !html.includes('id="platform"'), "Platform selectors must be removed");
 expect(app.includes('method === "suite" ? "promptOptimization"'), "Primary suite entry must open the TEMU workbench");
@@ -60,7 +59,7 @@ expect(!html.includes("<span>72%</span>"), "The hard-coded 72 percent must be re
 expect(!/generated:\s*85/.test(app), "Generated tasks must not be fixed at 85 percent");
 expect((html.match(/class="suite-artboard generation-slot/g) || []).length === 6, "Suite canvas should contain six pending generation slots");
 expect(html.includes("data-slot-status=\"idle\""), "Generation slots should expose a truthful status state");
-expect(html.includes("保存选中图片") && html.includes("保存当前单张"), "Only explicit save actions should persist generated images");
+expect(html.includes("保存当前单张"), "Single-image save action remains available");
 expect(app.includes("data-task-id"), "Workspace actions should carry a task ID");
 expect(app.includes("async function openTask(taskId)"), "Workspace should open a specific persisted task");
 expect(app.includes("function promptSuiteDetail"), "Suite canvas should adapt independent Prompt jobs into its render contract");
@@ -73,6 +72,13 @@ const suiteRenderSection = app.slice(app.indexOf("function renderSuiteJob"), app
 expect(suiteRenderSection.includes("artboard.dataset.slotInstanceId"), "Rendered suite slots retain Prompt slot identity");
 expect(suiteRenderSection.includes("GenerationLifecycle.versionForSlot"), "Suite rendering resolves output versions by persistent slot identity");
 expect(!suiteRenderSection.includes("candidateIndex === slot.index"), "Suite rendering must not collapse independent jobs through their local candidate index");
+const suiteClickSection = app.slice(
+  app.indexOf('artboard.addEventListener("click"'),
+  app.indexOf('artboard.addEventListener("dblclick"')
+);
+expect(suiteClickSection.includes("showImageLightbox(url, suiteArtboardTitle(artboard))"), "Single-clicking a suite image opens the zoomable lightbox");
+expect(!suiteClickSection.includes("openFidelityReview"), "Single-clicking a suite image does not request a fidelity report");
+expect(suiteRenderSection.includes("openFidelityReview"), "Manual-review action still opens the fidelity report");
 expect(app.includes("window.FrameSuiteWorkspace"), "Suite canvas should expose a narrow task-opening bridge");
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");
 expect(typeof lifecycle.pollPromptSuiteTask === "function", "Prompt suites should expose task-level polling");
@@ -113,6 +119,8 @@ expect(app.includes("selectedSuiteImages"), "Suite repair should support selecti
 expect(app.includes("slot-select"), "Suite cards should expose a separate selection control");
 expect(html.includes("slot-preview"), "Suite cards should keep preview separate from selection");
 expect(app.includes("imageLightboxScale"), "Image preview should support zoom state");
+expect(app.includes('document.querySelector("#imageLightboxImage")?.addEventListener("wheel"'), "Image preview keeps wheel zoom");
+expect(app.includes('event.target.id === "imageLightbox"'), "Image preview keeps backdrop close");
 expect(app.includes("task, job: latestJob, versions, assets, fidelityVerificationEnabled: detail.fidelityVerificationEnabled"), "Reopened single tasks should restore their persisted version and fidelity policy");
 expect(!html.includes("前端交互演示 · 暂未调用真实模型"), "Suite page should not claim the real task flow is only a front-end demo");
 expect(!html.includes("在线 · 前端模拟"), "AI assistant should not claim revisions are simulated");
@@ -128,12 +136,8 @@ expect(!app.includes('document.querySelector("#saveSuiteDraft")'), "Suite draft-
 expect(!app.includes('document.querySelector("#saveSingleDraft")'), "Single draft-save handler must be removed");
 expect(/id="assistantActions"(?![^>]*\bhidden\b)/.test(html), "Suite save action must remain visible before a candidate is selected");
 expect(!app.includes('document.querySelector("#assistantActions").hidden'), "Suite save action must not be hidden by generation state");
-expect(app.includes("function selectedUnsavedSuiteArtboards()"), "Suite save state should derive from the full multi-selection");
-expect(app.includes("const targets = selectedUnsavedSuiteArtboards();"), "Suite save handler should collect every selected unsaved candidate");
-expect(app.includes('apiRequest("/api/versions/selection"'), "Suite save handler should use the batch selection API");
-expect(app.includes("body: { versionIds: targets.map"), "Suite save request should include every selected version ID");
-expect(app.includes("targets.forEach((artboard) =>"), "Suite save handler should mark every saved candidate");
-expect(app.includes("resetSuiteSelection();"), "Suite save success should reset the selected count");
+expect(!app.includes("function selectedUnsavedSuiteArtboards()"), "Removed suite save state has no orphan helper");
+expect(!app.includes('apiRequest("/api/versions/selection"'), "Removed suite save control has no click request");
 expect(html.includes("保存历史"), "Navigation should name the page saved history");
 expect(!html.includes("生成历史"), "Navigation and page copy should no longer call saved results generation history");
 expect(app.includes('eyebrow: "保存历史"') && app.includes('title: "保存历史"'), "History page metadata should use saved history");

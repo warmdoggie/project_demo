@@ -3087,8 +3087,7 @@ textarea {
   cursor: zoom-in;
 }
 
-.generated-preview-action,
-.saved-generated-badge {
+.generated-preview-action {
   position: absolute;
   z-index: 5;
   left: 10px;
@@ -3100,17 +3099,6 @@ textarea {
   font-size: 12px;
   line-height: 1;
   pointer-events: none;
-}
-
-.saved-generated-badge {
-  left: auto;
-  right: 10px;
-  color: #141414;
-  background: var(--accent);
-}
-
-.suite-artboard.saved-generated-preview {
-  border-color: rgba(231,255,98,.62);
 }
 
 .suite-artboard.has-generated-preview .mock-product,

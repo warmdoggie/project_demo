@@ -54,15 +54,12 @@ let currentPromptTab = "model";
 let selectedSuiteImage = null;
 const selectedSuiteImages = new Set();
 let suiteGenerated = false;
-let suiteSaved = false;
-const savedSuiteVersionIds = new Set();
 let currentSuiteGeneration = null;
 let suiteOpenToken = 0;
 let suiteTaskPollController = null;
 const suiteUi = Object.freeze({
   revisionPrompt: "#temuSuiteRevisionPrompt",
   applyRevision: "#temuApplySuiteRevision",
-  saveSelection: "#temuSaveSelectedSuite",
   feedback: "#temuSuiteFeedback",
   selectedCount: "#temuSelectedCount",
   resultStatus: "#temuResultStatus"
@@ -2670,47 +2667,15 @@ function clearGeneratedPreview(container) {
   container?.querySelectorAll(".generated-preview-image").forEach((image) => image.remove());
   container?.querySelectorAll(".generated-preview-action").forEach((item) => item.remove());
   container?.querySelectorAll(".generated-missing").forEach((item) => item.remove());
-  container?.querySelectorAll(".saved-generated-badge").forEach((item) => item.remove());
   container?.querySelectorAll(".fidelity-retry-action").forEach((item) => item.remove());
   container?.querySelectorAll(".suite-fidelity-badge").forEach((item) => item.remove());
   container?.querySelectorAll(".fidelity-review-action").forEach((item) => item.remove());
   container?.querySelectorAll(".generated-delete-action").forEach((item) => item.remove());
-  container?.classList.remove("has-generated-preview", "missing-generated-preview", "saved-generated-preview");
-  if (container?.dataset) delete container.dataset.saved;
+  container?.classList.remove("has-generated-preview", "missing-generated-preview");
 }
 
 function suiteArtboardTitle(artboard) {
   return artboard?.querySelector(".artboard-order")?.textContent?.trim() || "候选图";
-}
-
-function selectedUnsavedSuiteArtboards() {
-  return [...selectedSuiteImages].filter((artboard) => {
-    const versionId = artboard.dataset.versionId;
-    return versionId && !savedSuiteVersionIds.has(versionId);
-  });
-}
-
-function updateSuiteSaveButton() {
-  const button = document.querySelector(suiteUi.saveSelection);
-  if (!button) return;
-
-  const targets = selectedUnsavedSuiteArtboards();
-  button.disabled = targets.length === 0;
-  button.textContent = targets.length ? `保存选中图片（${targets.length}）` : "保存选中图片";
-}
-
-function markSuiteArtboardSaved(artboard) {
-  if (!artboard) return;
-
-  artboard.classList.add("saved-generated-preview");
-  artboard.dataset.saved = "true";
-
-  if (!artboard.querySelector(".saved-generated-badge")) {
-    const badge = document.createElement("span");
-    badge.className = "saved-generated-badge";
-    badge.textContent = "已采用";
-    artboard.prepend(badge);
-  }
 }
 
 function renderSuiteGeneratedImages(assets = [], versions = []) {
@@ -2748,7 +2713,6 @@ function renderSuiteGeneratedImages(assets = [], versions = []) {
 }
 
 function resetSuiteGeneratedPreviews() {
-  savedSuiteVersionIds.clear();
   document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     clearGeneratedPreview(artboard);
     artboard.dataset.slotStatus = "idle";
@@ -2759,7 +2723,6 @@ function resetSuiteGeneratedPreviews() {
     delete artboard.dataset.imageUrl;
   });
   currentSuiteGeneration = null;
-  updateSuiteSaveButton();
 }
 
 function renderSingleGeneratedImage(assets = []) {
@@ -3652,7 +3615,6 @@ function resetSuiteSelection() {
   document.querySelector(suiteUi.revisionPrompt).value = "";
   document.querySelector(suiteUi.revisionPrompt).disabled = true;
   document.querySelector(suiteUi.applyRevision).disabled = true;
-  updateSuiteSaveButton();
 }
 
 async function generateSuite() {
@@ -3714,7 +3676,6 @@ async function generateSuite() {
     });
 
     suiteGenerated = completed.job.completedCount > 0;
-    suiteSaved = false;
     document.querySelector("#canvasLoading").hidden = true;
     document.querySelector("#suiteArtboards").hidden = false;
     document.querySelector("#canvasStatus").textContent = GenerationLifecycle.jobProgressCopy(completed.job);
@@ -3760,13 +3721,6 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
         window.TemuPromptOptimization?.focusPromptItem?.(artboard.dataset.slotInstanceId);
         return;
       }
-      if (promptWorkspace?.dataset.temuStage === "results" && artboard.dataset.versionId) {
-        window.TemuPromptOptimization?.openFidelityReview?.({
-          versionId: artboard.dataset.versionId,
-          slotInstanceId: artboard.dataset.slotInstanceId
-        });
-        return;
-      }
       const url = artboard.dataset.imageUrl;
       if (url) showImageLightbox(url, suiteArtboardTitle(artboard));
       return;
@@ -3788,7 +3742,6 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     document.querySelector(suiteUi.revisionPrompt).disabled = selectedSuiteImages.size === 0;
     document.querySelector(suiteUi.applyRevision).disabled = selectedSuiteImages.size === 0;
     document.querySelector(suiteUi.feedback).classList.remove("show");
-    updateSuiteSaveButton();
 
   });
 
@@ -3845,74 +3798,7 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
   } finally {
     button.disabled = false;
     button.textContent = "继续修改选中图片";
-    updateSuiteSaveButton();
   }
-});
-
-document.querySelector(suiteUi.saveSelection).addEventListener("click", async () => {
-  if (!suiteGenerated) {
-    setSuiteFeedback("\u8bf7\u5148\u751f\u6210\u5957\u56fe\uff0c\u518d\u4fdd\u5b58\u5230\u5386\u53f2\u3002");
-    return;
-  }
-
-  const targets = selectedUnsavedSuiteArtboards();
-  if (!targets.length) {
-    setSuiteFeedback("\u8bf7\u5148\u9009\u4e2d\u81f3\u5c11\u4e00\u5f20\u5019\u9009\u56fe\uff0c\u518d\u70b9\u51fb\u4fdd\u5b58\u3002");
-    return;
-  }
-
-  const button = document.querySelector(suiteUi.saveSelection);
-  button.disabled = true;
-  button.textContent = `正在保存 ${targets.length} 张`;
-
-  try {
-    await apiRequest("/api/versions/selection", {
-      method: "PATCH",
-      body: { versionIds: targets.map((artboard) => artboard.dataset.versionId) }
-    });
-  } catch (error) {
-    button.disabled = false;
-    updateSuiteSaveButton();
-    setSuiteFeedback(`保存失败：${error.message}`);
-    return;
-  }
-
-  const prompt = currentSuiteGeneration?.job?.prompt?.userPrompt
-    || currentSuiteGeneration?.task?.brief?.promptText
-    || "";
-  const product = currentSuiteGeneration?.task?.productName
-    || currentSuiteGeneration?.task?.title
-    || "\u672a\u547d\u540d\u4ea7\u54c1";
-  const historyEntries = targets.map((artboard) => {
-    const artClass = [...artboard.classList].find((className) => className.startsWith("artboard-"));
-    const version = artboard.querySelector(".artboard-version").textContent.trim() || "V1";
-    const revisionInstruction = artboard.dataset.revisionInstruction || suiteRevisionDrafts.get(artboard.dataset.imageIndex) || "";
-    return {
-      mode: version.includes("V2") ? "revision" : "suite",
-      sourceMode: "suite",
-      previewType: "suite",
-      artClass,
-      version,
-      title: `${product} · ${artboard.querySelector(".artboard-order").textContent}`,
-      prompt,
-      revisionInstruction,
-      targetScopes: revisionInstruction ? ["local_effect"] : []
-    };
-  });
-
-  addHistoryRecords(historyEntries);
-  targets.forEach((artboard) => {
-    savedSuiteVersionIds.add(artboard.dataset.versionId);
-    markSuiteArtboardSaved(artboard);
-  });
-
-  const totalGenerated = (currentSuiteGeneration?.versions || []).filter((version) => version.id).length || 1;
-  const savedNow = targets.length;
-  suiteSaved = savedSuiteVersionIds.size >= totalGenerated;
-  document.querySelector(suiteUi.resultStatus).textContent = `\u5df2\u4fdd\u5b58 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20`;
-  setSuiteFeedback(`${savedNow} \u5f20\u56fe\u7247\u5df2\u4fdd\u5b58\u3002\u672a\u9009\u4e2d\u7684\u56fe\u7247\u4e0d\u4f1a\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002`);
-  resetSuiteSelection();
-  setSuiteFeedback(`\u4fdd\u5b58\u6210\u529f\uff1a\u672c\u6b21\u4fdd\u5b58 ${savedNow} \u5f20\uff0c\u7d2f\u8ba1 ${savedSuiteVersionIds.size}/${totalGenerated} \u5f20\u3002`);
 });
 
 function setSingleFeedback(message) {
