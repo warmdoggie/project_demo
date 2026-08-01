@@ -242,6 +242,12 @@ function findLocation(server, modifier, uri) {
   );
 }
 
+function matchesRegexLocation(location, requestPath) {
+  const [, modifier, pattern] = location.header;
+  assert.equal(modifier, "~*", "Login rate limit must use a case-insensitive regex location");
+  return new RegExp(pattern, "i").test(requestPath);
+}
+
 function effectiveDirectives(server, location, name) {
   return [...directiveValues(server, name), ...directiveValues(location, name)];
 }
@@ -284,9 +290,16 @@ function verifyNginx() {
   requireDirective(https, "add_header", "Strict-Transport-Security max-age=31536000; includeSubDomains always", "HTTPS server must set HSTS");
 
   const app = findLocation(https, "", "/");
-  const login = findLocation(https, "=", "/api/auth/login");
+  const login = findLocation(https, "~*", "^/api/auth/login/?$");
   assert(app, "HTTPS server must proxy the application location");
-  assert(login, "HTTPS server must isolate the login location for rate limiting");
+  assert(login, "HTTPS server must isolate canonical, trailing-slash, and case-variant logins for rate limiting");
+  assert.equal(findLocation(https, "=", "/api/auth/login"), undefined, "Login rate limit must not use the bypassable exact-match location");
+  assert.deepEqual(
+    ["/api/auth/login", "/api/auth/login/", "/api/auth/Login", "/api/Auth/LOGIN/"].map((requestPath) => matchesRegexLocation(login, requestPath)),
+    [true, true, true, true],
+    "Login rate-limit regex must cover Express case and optional-trailing-slash variants"
+  );
+  assert.equal(matchesRegexLocation(login, "/api/auth/login/extra"), false, "Login rate-limit regex must not capture additional paths");
   for (const location of [app, login]) {
     assert(effectiveDirectives(https, location, "proxy_pass").includes("http://127.0.0.1:3000"), "HTTPS app locations must proxy only to loopback port 3000");
     assert(effectiveDirectives(https, location, "proxy_set_header").includes("Host $host"), "HTTPS app locations must forward Host");
