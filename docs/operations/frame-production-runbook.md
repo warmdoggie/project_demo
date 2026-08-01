@@ -160,3 +160,88 @@ sudo /usr/bin/bash /srv/frame/app/deploy/scripts/restore-postgres.sh \
 ```
 
 Do not run a restore against `frame`. A restore drill downloads one explicit approved backup key into `/srv/frame/backups/restore/`, requires the trusted 64-character checksum before publication, rejects dangerous client-side psql meta-commands, and restores only as the fixed `frame_restore_runner` role with `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, and `NOINHERIT`. The role owns only the literal `frame_restore_drill` database and receives no production database object privileges. The drill validates a positive record count and at least one active administrator before writing `last-success.json`. By default it preserves the drill database for separate administrator review and cleanup. For an approved unattended drill, pass `--confirm-drop` at the start so an existing literal drill is safely cleared before the new run and a successful run removes the drill database and role before publishing success; failed runs retain their database, role, and downloaded evidence.
+
+## Production bootstrap and release checklist
+
+These checks are mandatory for the single Ubuntu 24.04 ECS deployment. Run host commands only on that ECS, never on a developer workstation. Keep the ECS public IP, GitLab credentials, production secrets, webhook URL, and RAM credentials out of this repository and shell transcripts. The ECS must use an attached RAM instance role; do not create an AccessKey for a browser, a repository, or this deployment.
+
+### 1. Verify the Alibaba Cloud boundary
+
+Record console screenshots or exported policy evidence for every item before bootstrap:
+
+1. In the ECS console, record the instance's current public IPv4 address. In its security group, allow TCP 80 and 443 from the public Internet, allow TCP 22 only from the approved company or administrator fixed IP CIDR, and confirm there is no inbound rule for 3000 or 5432. If IPv6 is enabled, apply the same 80/443 and fixed-source SSH policy there. Host bootstrap does not change UFW, iptables, a security group, or any port rule.
+2. In Alibaba Cloud DNS, verify the `A` record host is exactly `frame` and its target is that recorded ECS public IPv4 address. Confirm `dig +short frame.heciai.net` returns the same address; never commit it.
+3. In OSS, verify bucket `heci-002` is private and Block Public Access is enabled. Default server-side encryption must be `AES256`, and versioning must be enabled. Lifecycle rules must expire current objects under `frame/tmp/` after 7 days, current backup objects under `frame/backups/` after 30 days, and non-current versions under `frame/` after 30 days. The only production CORS origin is `https://frame.heciai.net`; methods are exactly `GET` and `HEAD`, and credentials and wildcard origins are not allowed.
+4. Verify the attached RAM instance role is least privilege. Object actions are `oss:GetObject`, `oss:PutObject`, and `oss:DeleteObject` only on `acs:oss:*:*:heci-002/frame/*`. Bucket-list access is limited to `oss:ListObjects` on `acs:oss:*:*:heci-002` with an `oss:Prefix` condition restricted to `frame/*`; object metadata/HEAD is covered by the same prefix-scoped read permission. There must be no permission outside this bucket and prefix and no user AccessKey.
+
+Stop if any console state differs. Security-group, DNS, OSS, and RAM corrections require their normal Alibaba Cloud approval; the repository scripts do not make those changes.
+
+### 2. Bootstrap Ubuntu 24.04
+
+Place the approved private GitLab checkout at `/srv/frame/app` through the organization's credential-managed provisioning process before running bootstrap. Do not put a personal token in a clone URL, script, environment file, or shell history. From that checkout, compare the intended commit with the approved release evidence, then run:
+
+```sh
+cd /srv/frame/app
+sudo /usr/bin/bash deploy/scripts/bootstrap-ubuntu.sh
+sudo git -C /srv/frame/app check-ignore -q production.env
+sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
+sudo namei -l /srv/frame/app/production.env
+```
+
+The expected `stat` result is exactly `root:root 600 /srv/frame/app/production.env`. Bootstrap is idempotent: it configures Docker's official APT repository, installs Docker Engine and the Compose plugin, Nginx, Certbot with `python3-certbot-nginx`, logrotate, curl, and supporting tools, and creates the locked non-login `frame-deploy` account. It installs but does not enable the Frame timers or the final certificate-dependent Nginx site. It enables Docker, Nginx, and the HTTP-only ACME bootstrap site. Do not add `frame-deploy` to the Docker group.
+
+Edit `/srv/frame/app/production.env` only in a protected root session. Populate every value from `deploy/env/production.env.example`, plus unique initial `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_NAME`, and `DEFAULT_ADMIN_PASSWORD` values. Use the approved secret source and do not paste values into tickets or evidence. Re-run the ownership and parent-directory checks above after editing. Confirm `git status --short` is empty; the local `.git/info/exclude` must ignore only `/production.env`, never source files.
+
+Complete the earlier **Public Nginx and HTTPS boundary** procedure before the first release: DNS must match, Certbot must succeed, `certbot renew --dry-run` must pass, and only then may the final Nginx site replace the HTTP bootstrap site. On the target host, verify installed units without enabling them yet:
+
+```sh
+sudo systemd-analyze verify /etc/systemd/system/frame-backup.service /etc/systemd/system/frame-backup.timer /etc/systemd/system/frame-health.service /etc/systemd/system/frame-health.timer
+sudo nginx -t
+sudo logrotate --debug /etc/logrotate.d/frame-nginx
+```
+
+`systemd-analyze` is a target-host check; do not treat a developer workstation result as evidence.
+
+### 3. Release an exact ref
+
+Approve either one exact Git tag or one full lowercase 40-character commit SHA. Never use `latest`, a branch name, an option, or shell syntax. The checkout must be clean. The script fetches only that ref, resolves and checks out its exact commit detached, completes a verified backup before building or replacing a service, builds `frame-app:<full-sha>` with `APP_VERSION=<full-sha>`, waits for actual PostgreSQL and app container health, polls loopback and public HTTPS with fixed bounds, checks the running APP_VERSION and OCI labels, and only then atomically records current/previous state.
+
+```sh
+sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh v1.2.3
+```
+
+For a commit approval, replace `v1.2.3` with the full SHA. Save the resolved SHA, backup object key and trusted SHA-256, health evidence, and `/srv/frame/releases/current` value. A failed backup stops before service replacement. A failed new app may restart the recorded previous app image, but it does not and must not automatically undo a database migration or restore a database.
+
+This repository has no general production schema-migration command in the release path. Database changes included with a release must be additive and backward-compatible with the previous app image. A destructive migration, database rollback, or restore is a separate change window with explicit data-owner approval and a verified backup; never infer one from an app rollback.
+
+### 4. First-release acceptance and rollout
+
+Before inviting users:
+
+1. Sign in with the initial administrator created from the protected `DEFAULT_ADMIN_*` values. Immediately rotate the temporary password through the approved administrator process, verify the old password no longer works, and remove any temporary secret copy from the operator session.
+2. Upload a test image through the application. Record its non-secret ObjectKey, confirm the object is under `heci-002/frame/`, read it back through the application, and verify the application returns a short-lived redirect or signed read while direct anonymous OSS access remains denied. Delete the test through the application and confirm the ObjectKey is no longer readable.
+3. Run and verify one backup, recording its object key and independently recorded checksum:
+
+   ```sh
+   sudo /usr/bin/bash /srv/frame/app/deploy/scripts/backup-postgres.sh
+   ```
+
+4. Complete one restore drill using that explicit key and trusted checksum with the command in **Backup and health failure notification**. Inspect the restored record count and active administrator evidence. A production-database restore is forbidden in this drill.
+5. Only after release, object, backup, and restore evidence pass, enable the timers and inspect their next runs:
+
+   ```sh
+   sudo systemctl enable --now frame-backup.timer frame-health.timer
+   sudo systemctl list-timers frame-backup.timer frame-health.timer
+   ```
+
+Roll out in gates: administrator only first; then one designer plus one reviewer for 2–3 days; then at most ten total accounts. At each gate, review health, authentication, object read/write/delete, backup freshness, disk, certificate, and operator feedback. Stop expansion on any unexplained failure.
+
+### 5. Roll back only the application image
+
+Choose a full SHA already present locally as `frame-app:<sha>`. Rollback verifies both OCI labels, does not fetch, build, or run a database restore, switches Compose to that local image, repeats health checks, and atomically updates current/previous only after success:
+
+```sh
+sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh --rollback 0123456789abcdef0123456789abcdef01234567
+```
+
+If the incident requires database restoration, stop after isolating traffic and obtain separate data-owner approval. Select one explicit verified backup key and its independently recorded SHA-256, document the expected data loss window, and perform the restore procedure as its own change. Never combine database restore approval with the application rollback command.

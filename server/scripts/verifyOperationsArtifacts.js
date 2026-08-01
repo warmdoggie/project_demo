@@ -27,11 +27,12 @@ function bashCommand() {
   return process.platform === "win32" && fs.existsSync(gitBash) ? gitBash : "bash";
 }
 
-function runBashHarness(source) {
-  return spawnSync(bashCommand(), ["-c", source], {
+function runBashHarness(source, args = []) {
+  return spawnSync(bashCommand(), ["-s", "--", ...args], {
     cwd: projectRoot,
     encoding: "utf8",
-    env: process.env
+    env: process.env,
+    input: source
   });
 }
 
@@ -175,6 +176,10 @@ function parseLogrotate(source) {
   }
   assert.equal(inPostrotate, false, "postrotate must end with endscript");
   return block;
+}
+
+function bashPath(absolutePath) {
+  return absolutePath.replace(/\\/g, "/").replace(/^([A-Za-z]):\//, (_match, drive) => `/${drive.toLowerCase()}/`);
 }
 
 async function verifyUploadBehavior(uploadModule, temporaryRoot) {
@@ -453,6 +458,141 @@ ${finalOutput}
   assert.doesNotMatch(finalPrelude, /trap\s+-\s+ERR/, "Health must keep the ERR trap active through final success output");
 }
 
+function verifyBootstrapArtifact() {
+  const source = readRequired("deploy/scripts/bootstrap-ubuntu.sh");
+  const statements = parseShell(source);
+  assert.deepEqual(statements[0].tokens, ["set", "-Eeuo", "pipefail"], "Bootstrap must enable strict shell mode first");
+  requireStatement(statements, ["${VERSION_ID:-}", "!=", "24.04"], "Bootstrap must refuse non-Ubuntu-24.04 hosts");
+  const keyring = requireStatement(statements, ["install", "-m", "0755", "-d", "/etc/apt/keyrings"], "Bootstrap must create the official APT keyring directory");
+  const dockerKey = requireStatement(statements, ["curl", "-fsSL", "https://download.docker.com/linux/ubuntu/gpg", "|", "gpg", "--dearmor"], "Bootstrap must install Docker's official signing key");
+  const dockerRepository = requireStatement(statements, ["https://download.docker.com/linux/ubuntu"], "Bootstrap must configure Docker's official Ubuntu repository");
+  assert.match(statements[dockerRepository].line, /\bstable\\n/, "Docker's official repository must use the stable channel");
+  const packages = requireStatement(statements, ["apt-get", "install", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", "nginx", "certbot", "python3-certbot-nginx", "logrotate", "curl"], "Bootstrap must install the required production packages");
+  assert(keyring < dockerKey && dockerKey < dockerRepository && dockerRepository < packages, "Docker key and repository must be configured before Docker packages are installed");
+  requireStatement(statements, ["useradd", "--system", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "frame-deploy"], "Bootstrap must create a non-login deployment account");
+  requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0750", "/srv/frame/app"], "Bootstrap must restrict the application checkout");
+  requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0700", "/srv/frame/backups", "/srv/frame/logs", "/srv/frame/releases"], "Bootstrap must restrict operational data directories");
+  requireStatement(statements, ["chown", "root:root", "/srv/frame/app/production.env"], "Bootstrap must keep production.env root-owned");
+  requireStatement(statements, ["chmod", "0600", "/srv/frame/app/production.env"], "Bootstrap must keep production.env root-readable only");
+  requireStatement(statements, ["systemctl", "enable", "--now", "docker", "nginx"], "Bootstrap must enable Docker and Nginx");
+  assert.equal(statements.some(({ tokens }) => tokens.some((token) => ["ufw", "iptables", "ip6tables", "firewall-cmd"].includes(token))), false, "Bootstrap must not change host or cloud firewall policy");
+  assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["git", "clone"])), false, "Bootstrap must not clone a repository");
+  assert.doesNotMatch(source, /AccessKey(?:Id|Secret)/, "Bootstrap must not create long-lived cloud credentials");
+}
+
+function verifyReleaseArtifact() {
+  const source = readRequired("deploy/scripts/release.sh");
+  const statements = parseShell(source);
+  assert.deepEqual(statements[0].tokens, ["set", "-Eeuo", "pipefail"], "Release must enable strict shell mode first");
+  assert.equal(assignmentValue(statements, "REPO_DIR"), "/srv/frame/app");
+  assert.equal(assignmentValue(statements, "COMPOSE_FILE"), "/srv/frame/app/deploy/docker-compose.production.yml");
+  assert.equal(assignmentValue(statements, "ENV_FILE"), "/srv/frame/app/production.env");
+  assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["git", "pull"])), false, "Release must never use git pull");
+  assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["git", "clone"])), false, "Release must use the existing private checkout");
+
+  const clean = requireStatement(statements, ["git", "-C", "$REPO_DIR", "status", "--porcelain"], "Release must reject a dirty checkout");
+  const fetch = requireStatement(statements, ["git", "-C", "$REPO_DIR", "fetch", "--no-tags", "origin"], "Release must fetch only the requested ref");
+  const commit = requireStatement(statements, ["git", "-C", "$REPO_DIR", "rev-parse", "--verify"], "Release must resolve the requested commit");
+  const checkout = requireStatement(statements, ["git", "-C", "$REPO_DIR", "checkout", "--detach", "$RELEASE_SHA"], "Release must use an exact detached commit");
+  const backup = requireStatement(statements, ["/srv/frame/app/deploy/scripts/backup-postgres.sh"], "Release must complete a backup before replacement");
+  const build = requireStatement(statements, ["docker", "build", "--build-arg", "APP_VERSION=$RELEASE_SHA", "--tag", "frame-app:$RELEASE_SHA", "$REPO_DIR"], "Release must build the immutable SHA with APP_VERSION");
+  const postgres = requireStatement(statements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "postgres"], "Release must start PostgreSQL in the exact production Compose context");
+  const app = requireStatement(statements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "app"], "Release must start the app in the exact production Compose context");
+  requireStatement(statements, ["curl", "--fail", "--silent", "--show-error", "--max-time", "$timeout", "$url"], "Release health polls must use bounded curl calls");
+  assert.equal(assignmentValue(statements, "LOOPBACK_HEALTH_URL"), "http://127.0.0.1:3000/api/health");
+  assert.equal(assignmentValue(statements, "PUBLIC_HEALTH_URL"), "https://frame.heciai.net/api/health");
+  const loopback = requireStatement(statements, ["poll_health_url", "$LOOPBACK_HEALTH_URL", "5"], "Release must poll loopback health");
+  const publicHealth = requireStatement(statements, ["poll_health_url", "$PUBLIC_HEALTH_URL", "10"], "Release must poll public HTTPS health");
+  const record = requireStatement(statements, ["record_release", "$RELEASE_SHA", "$PREVIOUS_SHA"], "Release must record state only after health succeeds");
+  assert(clean < fetch && fetch < commit && commit < checkout && checkout < backup && backup < build && build < record, "Release must preserve checkout, backup, build, and record order");
+  assert(postgres < app && app < loopback && loopback < publicHealth, "Release activation must preserve database, app, loopback, and public health order");
+  requireStatement(statements, ["docker", "image", "inspect", "--format"], "Rollback must inspect an existing local image");
+  requireStatement(statements, ["org.opencontainers.image.revision"], "Release must verify the immutable image revision label");
+  requireStatement(statements, ["docker", "exec", "frame-app", "printenv", "APP_VERSION"], "Release must compare the running APP_VERSION with the SHA");
+  assert.equal(statements.some(({ tokens }) => tokens.some((token) => token === "frame-app:latest" || token === "IMAGE_TAG=latest")), false, "Release must never select the latest tag");
+}
+
+function releaseHarnessSource(source, frameRoot, eventFile, gitMode = "clean") {
+  const rewritten = source
+    .replaceAll("/srv/frame", bashPath(frameRoot))
+    .replaceAll("/run/lock/frame-release.lock", `${bashPath(frameRoot)}/releases/frame-release.lock`);
+  const escapedEventFile = bashPath(eventFile).replaceAll("'", "'\\''");
+  return `
+EVENT_FILE='${escapedEventFile}'
+EXPECTED_SHA=0123456789abcdef0123456789abcdef01234567
+GIT_MODE=${gitMode}
+git() {
+  printf 'git:%s\\n' "$*" >> "$EVENT_FILE"
+  case "$*" in
+    *" status --porcelain"*) [[ "$GIT_MODE" == clean ]] ;;
+    *" rev-parse --verify"*) printf '%s\\n' "$EXPECTED_SHA" ;;
+    *) return 0 ;;
+  esac
+}
+docker() {
+  printf 'docker:%s:IMAGE_TAG=%s\\n' "$*" "\${IMAGE_TAG:-}" >> "$EVENT_FILE"
+  if [[ "$1 $2" == "image inspect" ]]; then printf '%s\\n' "$EXPECTED_SHA"; fi
+  if [[ "$1" == inspect && "$*" == *State.Health* ]]; then printf 'healthy\\n'; fi
+  if [[ "$1" == inspect && "$*" == *frame-app* && "$*" != *State.Health* ]]; then printf '%s\\n' "$EXPECTED_SHA"; fi
+  if [[ "$1 $2 $3 $4" == "exec frame-app printenv APP_VERSION" ]]; then printf '%s\\n' "$EXPECTED_SHA"; fi
+}
+curl() { printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"; printf '{"success":true,"data":{"status":"ok"}}\\n'; }
+sleep() { :; }
+flock() { return 0; }
+stat() { if [[ "$*" == *"%U:%G"* ]]; then printf 'root:root\\n'; else printf '600\\n'; fi; }
+install() { :; }
+chown() { :; }
+chmod() { :; }
+${rewritten}
+`;
+}
+
+function verifyReleaseRuntime(temporaryRoot) {
+  const source = readRequired("deploy/scripts/release.sh");
+  const frameRoot = path.join(temporaryRoot, "srv", "frame");
+  const appDir = path.join(frameRoot, "app");
+  const releasesDir = path.join(frameRoot, "releases");
+  fs.mkdirSync(path.join(appDir, "deploy", "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(appDir, ".git"), { recursive: true });
+  fs.mkdirSync(releasesDir, { recursive: true });
+  fs.writeFileSync(path.join(appDir, "deploy", "docker-compose.production.yml"), "services: {}\n");
+  fs.writeFileSync(path.join(appDir, "production.env"), "APP_VERSION=old\\n", { mode: 0o600 });
+  fs.writeFileSync(path.join(appDir, "deploy", "scripts", "backup-postgres.sh"), `#!/usr/bin/env bash\nprintf 'backup\\n' >> '${bashPath(path.join(temporaryRoot, "release.events"))}'\n`, { mode: 0o700 });
+
+  const eventFile = path.join(temporaryRoot, "release.events");
+  const release = runBashHarness(`${releaseHarnessSource(source, frameRoot, eventFile)}\n`, ["v1.2.3"]);
+  assert.equal(release.error, undefined, "Git Bash must be available for release runtime verification");
+  assert.equal(release.status, 0, `A clean exact release must succeed against isolated stubs: ${release.stderr}`);
+  const events = fs.readFileSync(eventFile, "utf8").trim().split(/\r?\n/);
+  const eventIndex = (fragment) => events.findIndex((entry) => entry.includes(fragment));
+  assert(eventIndex("status --porcelain") < eventIndex("fetch --no-tags origin refs/tags/v1.2.3"), "Dirty-check must precede the exact tag fetch");
+  assert(eventIndex("checkout --detach 0123456789abcdef0123456789abcdef01234567") < eventIndex("backup"), "Detached checkout must precede backup");
+  assert(eventIndex("backup") < eventIndex("docker:build"), "Backup must precede image build and service replacement");
+  assert(eventIndex("docker:build") < eventIndex("up -d postgres") && eventIndex("up -d postgres") < eventIndex("up -d app"), "PostgreSQL must be healthy before app replacement");
+  assert(eventIndex("http://127.0.0.1:3000/api/health") < eventIndex("https://frame.heciai.net/api/health"), "Loopback health must precede public HTTPS health");
+  assert.equal(fs.readFileSync(path.join(releasesDir, "current"), "utf8").trim(), "0123456789abcdef0123456789abcdef01234567", "Successful health must atomically publish current SHA");
+
+  for (const invalid of ["", "latest", "--help", "v1;touch-pwned", "refs/heads/main"] ) {
+    fs.writeFileSync(eventFile, "");
+    const args = invalid ? [invalid] : [];
+    const result = runBashHarness(`${releaseHarnessSource(source, frameRoot, eventFile)}\n`, args);
+    assert.notEqual(result.status, 0, `Release must reject unsafe target ${JSON.stringify(invalid)}`);
+    assert.equal(fs.readFileSync(eventFile, "utf8"), "", "Invalid release input must fail before Git, Docker, backup, or health calls");
+  }
+
+  fs.writeFileSync(eventFile, "");
+  const dirty = runBashHarness(`${releaseHarnessSource(source, frameRoot, eventFile, "dirty")}\n`, ["v1.2.3"]);
+  assert.notEqual(dirty.status, 0, "A dirty checkout must be rejected");
+  assert.doesNotMatch(fs.readFileSync(eventFile, "utf8"), /fetch|docker:|curl:|backup/, "Dirty checkout rejection must occur before fetch or service side effects");
+
+  fs.writeFileSync(eventFile, "");
+  const rollback = runBashHarness(`${releaseHarnessSource(source, frameRoot, eventFile)}\n`, ["--rollback", "0123456789abcdef0123456789abcdef01234567"]);
+  assert.equal(rollback.status, 0, `Rollback to a verified local image must succeed: ${rollback.stderr}`);
+  const rollbackEvents = fs.readFileSync(eventFile, "utf8");
+  assert.match(rollbackEvents, /docker:image inspect/, "Rollback must inspect the local image");
+  assert.doesNotMatch(rollbackEvents, /git:|docker:build|backup/, "Rollback must not fetch, checkout, build, or back up");
+}
+
 function verifyShellArtifacts() {
   const relativePaths = [
     "deploy/scripts/backup-postgres.sh",
@@ -623,7 +763,7 @@ function verifyBashSyntax(relativePaths, runCommand) {
 }
 
 async function main() {
-  for (const relativePath of [
+  const requiredPaths = [
     "server/scripts/uploadPostgresBackup.js",
     "server/scripts/downloadPostgresBackup.js",
     "deploy/scripts/backup-postgres.sh",
@@ -633,8 +773,13 @@ async function main() {
     "deploy/systemd/frame-backup.timer",
     "deploy/systemd/frame-health.service",
     "deploy/systemd/frame-health.timer",
-    "deploy/logrotate/frame-nginx"
-  ]) readRequired(relativePath);
+    "deploy/logrotate/frame-nginx",
+    "deploy/scripts/bootstrap-ubuntu.sh",
+    "deploy/scripts/release.sh"
+  ];
+  const missingPaths = requiredPaths.filter((relativePath) => !fs.existsSync(path.join(projectRoot, relativePath)));
+  assert.deepEqual(missingPaths, [], `Required operations artifacts are missing: ${missingPaths.join(", ")}`);
+  for (const relativePath of requiredPaths) readRequired(relativePath);
 
   const temporaryRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), "frame-operations-"));
   try {
@@ -646,15 +791,25 @@ async function main() {
     verifyRestoreMetaCommandRuntime();
     verifyHealthFailureRuntime();
     verifyHealthFinalOutputRuntime();
+    verifyBootstrapArtifact();
+    verifyReleaseArtifact();
+    verifyReleaseRuntime(temporaryRoot);
     verifyShellArtifacts();
     verifySystemdArtifacts();
     verifyLogrotateArtifact();
     verifyPackageScript();
     verifyRunbookPermissions();
+    verifyBashSyntax([
+      "deploy/scripts/backup-postgres.sh",
+      "deploy/scripts/restore-postgres.sh",
+      "deploy/scripts/check-frame.sh",
+      "deploy/scripts/bootstrap-ubuntu.sh",
+      "deploy/scripts/release.sh"
+    ], (_command, args) => spawnSync(bashCommand(), args, { cwd: projectRoot, encoding: "utf8" }));
   } finally {
     await fsPromises.rm(temporaryRoot, { recursive: true, force: true });
   }
-  console.log(JSON.stringify({ ok: true, checks: 74 }, null, 2));
+  console.log(JSON.stringify({ ok: true, checks: 101 }, null, 2));
 }
 
 module.exports = { parseShell, parseIni, parseLogrotate, verifyBashSyntax };
