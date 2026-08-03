@@ -43,6 +43,21 @@ function buildRatings(matrix, values) {
   }));
 }
 
+function hasCompleteArmBlocks(arms) {
+  const splitIndex = arms.findIndex((arm) => arm !== arms[0]);
+  return splitIndex > 0 && splitIndex < arms.length
+    && arms.slice(0, splitIndex).every((arm) => arm === arms[0])
+    && arms.slice(splitIndex).every((arm) => arm !== arms[0]);
+}
+
+function publicArmsByTask(blindedMatrix, taskId) {
+  const mappingByLabel = new Map(blindedMatrix.privateMatrix.privateMapping.map((entry) => [entry.label, entry]));
+  return blindedMatrix.publicMatrix.cells
+    .map((cell) => mappingByLabel.get(cell.label))
+    .filter((entry) => entry.taskId === taskId)
+    .map((entry) => entry.arm);
+}
+
 const matrix = buildExperimentMatrix(tasks, options);
 expect(matrix.cells.length === 36, "Six tasks, two arms, and three candidates must create 36 private cells");
 expect(matrix.cells.filter((cell) => cell.arm === "baseline").length === 18, "Private cells must retain baseline allocation");
@@ -80,12 +95,13 @@ const otherIdentityOrder = otherSecretBlind.publicMatrix.cells.map((cell) => {
 }).join(",");
 expect(otherIdentityOrder !== publicIdentityOrder, "Changing the supplied secret must change the public permutation, not only the labels");
 for (const task of tasks) {
-  const armsInPublicOrder = publicMatrix.cells
-    .map((cell) => mappingByLabel.get(cell.label))
-    .filter((entry) => entry.taskId === task.taskId)
-    .map((entry) => entry.arm)
-    .join(",");
-  expect(armsInPublicOrder !== "baseline,baseline,baseline,optimized,optimized,optimized", `Public order for ${task.taskId} must not reveal its baseline-first allocation`);
+  expect(!hasCompleteArmBlocks(publicArmsByTask(blinded, task.taskId)), `Public order for ${task.taskId} must not reveal complete arm blocks`);
+}
+const reviewSecretBlind = blindExperimentMatrix(matrix, "review-secret-2");
+expect(!hasCompleteArmBlocks(publicArmsByTask(reviewSecretBlind, "task_06")), "review-secret-2 must not expose task_06 in reverse complete arm blocks");
+for (const permutationSecret of ["pilot-secret", "different-pilot-secret", "review-secret-2", "secret-a", "secret-b"]) {
+  const permutationBlind = blindExperimentMatrix(matrix, permutationSecret);
+  expect(tasks.every((task) => !hasCompleteArmBlocks(publicArmsByTask(permutationBlind, task.taskId))), `${permutationSecret} must not expose any task as two complete arm blocks`);
 }
 
 const expand = calculateExperimentOutcome(privateMatrix, buildRatings(privateMatrix, {
@@ -132,6 +148,9 @@ expectThrowsWithCode(() => buildExperimentMatrix([...tasks.slice(0, 5), { ...tas
 expectThrowsWithCode(() => buildExperimentMatrix(tasks, { candidatesPerArm: 2 }), "VISUAL_PILOT_OPTIONS_INVALID", "Each arm must have at least three candidates");
 expectThrowsWithCode(() => blindExperimentMatrix(buildExperimentMatrix(tasks, options), { secret }), "VISUAL_PILOT_SECRET_INVALID", "The secret must be primitive");
 expectThrowsWithCode(() => blindExperimentMatrix(buildExperimentMatrix(tasks, options), ""), "VISUAL_PILOT_SECRET_INVALID", "Blinding must require an explicit non-empty secret");
+expectThrowsWithCode(() => blindExperimentMatrix(buildExperimentMatrix(tasks, options), 1), "VISUAL_PILOT_SECRET_INVALID", "Numeric secrets must be rejected instead of being coerced to strings");
+expectThrowsWithCode(() => blindExperimentMatrix(buildExperimentMatrix(tasks, options), true), "VISUAL_PILOT_SECRET_INVALID", "Boolean secrets must be rejected instead of being coerced to strings");
+expect(blindExperimentMatrix(buildExperimentMatrix(tasks, options), "1").publicMatrix.cells.length === 36, "The non-empty string secret \"1\" must remain valid");
 expectThrowsWithCode(() => calculateExperimentOutcome(privateMatrix, [...buildRatings(privateMatrix, {
   baseline: { preferred: false, criticalErrors: 0, taskCompletion: 0.7 },
   optimized: { preferred: true, criticalErrors: 0, taskCompletion: 0.9 }

@@ -144,20 +144,27 @@ function validateMatrix(matrix, requireMapping) {
   return cells;
 }
 
-function requirePrimitiveSecret(secret) {
-  if (!["string", "number", "boolean", "bigint"].includes(typeof secret) || (typeof secret === "string" && !secret.trim())) {
-    fail(ERROR_CODES.SECRET, "secret must be a non-empty primitive value");
+function requireSecret(secret) {
+  if (typeof secret !== "string" || !secret.trim()) {
+    fail(ERROR_CODES.SECRET, "secret must be a non-empty primitive string");
   }
   return secret;
 }
 
+function completeArmBlockSplit(arms) {
+  const splitIndex = arms.findIndex((arm) => arm !== arms[0]);
+  if (splitIndex <= 0 || splitIndex === arms.length) return -1;
+  return arms.slice(0, splitIndex).every((arm) => arm === arms[0])
+    && arms.slice(splitIndex).every((arm) => arm !== arms[0]) ? splitIndex : -1;
+}
+
 function blindExperimentMatrix(matrix, secret) {
   const cells = validateMatrix(matrix, false);
-  const validSecret = requirePrimitiveSecret(secret);
+  const validSecret = requireSecret(secret);
   const labels = new Set();
   const privateMapping = cells.map((cell) => {
     const label = crypto.createHash("sha256")
-      .update(`${String(validSecret)}:${cell.taskId}:${cell.arm}:${cell.candidateIndex}`)
+      .update(`${validSecret}:${cell.taskId}:${cell.arm}:${cell.candidateIndex}`)
       .digest("hex")
       .slice(0, 16);
     if (labels.has(label)) fail(ERROR_CODES.MATRIX, "Public-label collision detected");
@@ -168,18 +175,17 @@ function blindExperimentMatrix(matrix, secret) {
     label,
     taskId,
     arm,
-    orderHash: crypto.createHash("sha256").update(`${String(validSecret)}:order:${label}`).digest("hex")
+    orderHash: crypto.createHash("sha256").update(`${validSecret}:order:${label}`).digest("hex")
   })).sort((left, right) => left.orderHash.localeCompare(right.orderHash));
   for (const taskId of new Set(privateMapping.map((entry) => entry.taskId))) {
     const publicIndexes = orderedEntries.reduce((indexes, entry, index) => {
       if (entry.taskId === taskId) indexes.push(index);
       return indexes;
     }, []);
-    const sourceArms = privateMapping.filter((entry) => entry.taskId === taskId).map((entry) => entry.arm);
     const orderedArms = publicIndexes.map((index) => orderedEntries[index].arm);
-    if (sourceArms.every((arm, index) => arm === orderedArms[index])) {
-      const firstOptimizedIndex = sourceArms.findIndex((arm) => arm === "optimized");
-      [orderedEntries[publicIndexes[0]], orderedEntries[publicIndexes[firstOptimizedIndex]]] = [orderedEntries[publicIndexes[firstOptimizedIndex]], orderedEntries[publicIndexes[0]]];
+    const blockSplitIndex = completeArmBlockSplit(orderedArms);
+    if (blockSplitIndex !== -1) {
+      [orderedEntries[publicIndexes[1]], orderedEntries[publicIndexes[blockSplitIndex]]] = [orderedEntries[publicIndexes[blockSplitIndex]], orderedEntries[publicIndexes[1]]];
     }
   }
   const publicCells = orderedEntries.map(({ label }) => ({ label }));
