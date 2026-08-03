@@ -16,6 +16,7 @@
     "verify:visual-pattern-catalog": "node server/scripts/verifyVisualPatternCatalog.js",
     "verify:visual-constraint-compiler": "node server/scripts/verifyVisualConstraintCompiler.js",
     "verify:prompt-visual-constraints": "node server/scripts/verifyPromptVisualConstraints.js",
+    "verify:visual-pilot-evaluator": "node server/scripts/verifyVisualPilotEvaluator.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
