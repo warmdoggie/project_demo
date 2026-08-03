@@ -19,7 +19,7 @@ The manifest input is `{ "manifest": { "version": "...", "samples": [] }, "split
 
 ## Scope and corpus
 
-Plan **35-70 single images**, drawn from **12-20 listings** and **4-6 categories**. Include cosmetics plus at least three comparison categories. Cover single images and suites, person/no-person, copy/no-copy, and simple/complex backgrounds. Preserve listing-level partitions so a listing never crosses discovery, validation, and golden splits.
+Plan **30-60 images**, drawn from **12-20 listings** and **4-6 categories**. Include cosmetics plus at least three comparison categories. Cover single images and suites, person/no-person, copy/no-copy, and simple/complex backgrounds. Each image is expected to activate **35-70 applicable ontology fields**; this field range is not the sample-count range. Preserve listing-level partitions so a listing never crosses discovery, validation, and golden splits.
 
 The supplied PPT is a methodological `curated_reference`. Embedded competitor images are not automatically copied into the dataset. Any extracted asset approved for internal use needs its own manifest provenance row and an explicit rights decision before use.
 
@@ -27,7 +27,7 @@ The supplied PPT is a methodological `curated_reference`. Embedded competitor im
 
 ### Gate 1 - manifest and provenance approval
 
-The user reviews and approves the 35-70-image manifest, provenance, rights decisions, categories, listings, and split assignments. Do not annotate or compile tasks before approval.
+The user reviews and approves the 30-60-image manifest, provenance, rights decisions, categories, listings, and split assignments. Do not annotate or compile tasks before approval.
 
 ### Gate 2 - independent annotation and adjudication
 

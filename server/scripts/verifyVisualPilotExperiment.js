@@ -125,6 +125,23 @@ try {
   expect(wrongType.status === 1 && wrongType.stderr.includes("PILOT_JSON_TYPE_INVALID"), "Runner must return a stable JSON-type error");
   const overwrite = runPilot(["agreement", "--left", leftPath, "--right", rightPath, "--out", leftPath]);
   expect(overwrite.status === 1 && overwrite.stderr.includes("PILOT_OUTPUT_OVERWRITE_FORBIDDEN"), "Runner must refuse input/output overwrite");
+  if (process.platform !== "win32") throw new Error("The required Windows case-alias output-safety test must run on Windows");
+  const caseAlias = path.join(path.dirname(matrixPath), path.basename(matrixPath).toUpperCase());
+  expect(caseAlias !== matrixPath && fs.existsSync(caseAlias), "Case-alias test requires an existing Windows case-insensitive input alias");
+  const caseOverwrite = runPilot(["report", "--matrix", matrixPath, "--ratings", ratingsPath, "--out", caseAlias]);
+  expect(caseOverwrite.status === 1 && caseOverwrite.stderr.includes("PILOT_OUTPUT_OVERWRITE_FORBIDDEN"), "Runner must refuse Windows case aliases of input files");
+
+  const escapedDir = path.join(tempRoot, "escaped-output");
+  const junctionOut = path.join(tempRoot, "junction-output");
+  fs.mkdirSync(escapedDir);
+  try {
+    fs.symlinkSync(escapedDir, junctionOut, "junction");
+  } catch (error) {
+    throw new Error(`The required junction output-safety test could not create a Windows junction: ${error.message}`);
+  }
+  const junctionEscape = runPilot(["prepare", "--manifest", manifestPath, "--out", junctionOut]);
+  expect(junctionEscape.status === 1 && junctionEscape.stderr.includes("PILOT_OUTPUT_PATH_SYMLINK_FORBIDDEN"), "Runner must refuse output paths routed through a junction");
+  expect(fs.existsSync(path.join(escapedDir, "prepared-manifest.json")) === false, "Refused junction output must not write outside the explicit output root");
 } finally {
   if (safeTempRoot.startsWith(path.resolve(os.tmpdir()) + path.sep) && path.basename(safeTempRoot).startsWith("visual-pilot-")) {
     fs.rmSync(safeTempRoot, { recursive: true, force: true });

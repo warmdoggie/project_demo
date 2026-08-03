@@ -80,6 +80,29 @@ function resolveInput(rawPath) {
   return path.resolve(rawPath);
 }
 
+function comparePath(pathValue) {
+  return process.platform === "win32" ? pathValue.toLowerCase() : pathValue;
+}
+
+function existingPathComponents(filePath) {
+  const parsed = path.parse(filePath);
+  const components = [parsed.root];
+  let current = parsed.root;
+  filePath.slice(parsed.root.length).split(path.sep).filter(Boolean).forEach((part) => {
+    current = path.join(current, part);
+    components.push(current);
+  });
+  return components;
+}
+
+function nativeRealpath(filePath, code, message) {
+  try {
+    return comparePath(fs.realpathSync.native(filePath));
+  } catch {
+    fail(code, message);
+  }
+}
+
 function readJson(rawPath) {
   const filePath = resolveInput(rawPath);
   let text;
@@ -94,20 +117,50 @@ function readJson(rawPath) {
   } catch {
     fail("PILOT_JSON_PARSE_INVALID", `Invalid JSON input: ${filePath}`);
   }
-  return { filePath, value, sha256: crypto.createHash("sha256").update(text).digest("hex") };
+  return {
+    filePath,
+    canonicalPath: nativeRealpath(filePath, "PILOT_JSON_READ_INVALID", `Cannot resolve JSON input: ${filePath}`),
+    value,
+    sha256: crypto.createHash("sha256").update(text).digest("hex")
+  };
+}
+
+function assertSafeOutputPath(filePath, inputs) {
+  existingPathComponents(filePath).forEach((component) => {
+    let status;
+    try {
+      status = fs.lstatSync(component);
+    } catch (error) {
+      if (error && error.code === "ENOENT") return;
+      fail("PILOT_OUTPUT_PATH_INVALID", `Cannot inspect output path: ${component}`);
+    }
+    if (status.isSymbolicLink()) fail("PILOT_OUTPUT_PATH_SYMLINK_FORBIDDEN", `Output path must not contain a symbolic link or junction: ${component}`);
+  });
+  if (fs.existsSync(filePath)) {
+    const canonicalTarget = nativeRealpath(filePath, "PILOT_OUTPUT_PATH_INVALID", `Cannot resolve output path: ${filePath}`);
+    if (inputs.some((input) => input.canonicalPath === canonicalTarget)) {
+      fail("PILOT_OUTPUT_OVERWRITE_FORBIDDEN", "Output file must not overwrite an input file");
+    }
+  }
 }
 
 function outputFile(command, rawOut, inputs) {
   const outputPath = path.resolve(rawOut);
   const target = DIRECTORY_OUTPUTS.has(command) ? path.resolve(outputPath, OUTPUT_FILES[command]) : outputPath;
-  if (inputs.some((input) => input.filePath === target)) fail("PILOT_OUTPUT_OVERWRITE_FORBIDDEN", "Output file must not overwrite an input file");
-  if (DIRECTORY_OUTPUTS.has(command) && path.relative(outputPath, target).startsWith("..")) fail("PILOT_OUTPUT_PATH_INVALID", "Directory output must contain its generated file");
+  if (DIRECTORY_OUTPUTS.has(command)) {
+    const relativeTarget = path.relative(outputPath, target);
+    if (relativeTarget === ".." || relativeTarget.startsWith(`..${path.sep}`) || path.isAbsolute(relativeTarget)) {
+      fail("PILOT_OUTPUT_PATH_INVALID", "Directory output must contain its generated file");
+    }
+  }
+  assertSafeOutputPath(target, inputs);
   return target;
 }
 
-function writeJsonAtomic(filePath, value) {
+function writeJsonAtomic(filePath, value, inputs) {
   const parent = path.dirname(filePath);
   fs.mkdirSync(parent, { recursive: true });
+  assertSafeOutputPath(filePath, inputs);
   const temporaryPath = path.join(parent, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`);
   try {
     fs.writeFileSync(temporaryPath, JSON.stringify(value, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
@@ -137,7 +190,7 @@ function prepare(flags) {
     partitions: partitionByListing(manifest, source.splitAssignments)
   });
   const target = outputFile("prepare", flags.out, [manifestInput]);
-  writeJsonAtomic(target, output);
+  writeJsonAtomic(target, output, [manifestInput]);
   return target;
 }
 
@@ -148,7 +201,7 @@ function agreement(flags) {
   const report = compareAnnotationPair(left.value, right.value);
   const output = withMetadata([left, right], { report, summary: summarizeAgreement([report]) });
   const target = outputFile("agreement", flags.out, [left, right]);
-  writeJsonAtomic(target, output);
+  writeJsonAtomic(target, output, [left, right]);
   return target;
 }
 
@@ -159,7 +212,7 @@ function compile(flags) {
   const pack = compileVisualConstraintPack(source.input);
   const output = withMetadata([task], { taskId: source.taskId, patternId: source.input.pattern.patternId, pack });
   const target = outputFile("compile", flags.out, [task]);
-  writeJsonAtomic(target, output);
+  writeJsonAtomic(target, output, [task]);
   return target;
 }
 
@@ -169,7 +222,7 @@ function report(flags) {
   if (!isPlainObject(matrix.value) || !Array.isArray(ratings.value)) fail("PILOT_JSON_TYPE_INVALID", "Report requires a matrix object and ratings array");
   const output = withMetadata([matrix, ratings], { outcome: calculateExperimentOutcome(matrix.value, ratings.value) });
   const target = outputFile("report", flags.out, [matrix, ratings]);
-  writeJsonAtomic(target, output);
+  writeJsonAtomic(target, output, [matrix, ratings]);
   return target;
 }
 
