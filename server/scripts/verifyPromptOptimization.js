@@ -26,16 +26,17 @@ async function main() {
   const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const { succeedPromptStage } = require("../services/promptExecutionRun");
-  const {
-    analyzePromptOptimization,
-    confirmPlan,
-    createPromptOptimization,
-    generatePlanItems,
-    getPromptOptimization,
-    reviewPromptOptimization,
-    savePlanItemPrompt,
-    startItemGeneration
-  } = require("../services/promptOptimizationService");
+  const promptOptimizationService = require("../services/promptOptimizationService");
+  const actor = { id: "designer_1", role: "designer" };
+  const asActor = (method, arity) => (...input) => promptOptimizationService[method](...input.slice(0, arity), actor);
+  const analyzePromptOptimization = asActor("analyzePromptOptimization", 1);
+  const confirmPlan = asActor("confirmPlan", 1);
+  const createPromptOptimization = asActor("createPromptOptimization", 1);
+  const generatePlanItems = asActor("generatePlanItems", 1);
+  const getPromptOptimization = asActor("getPromptOptimization", 1);
+  const reviewPromptOptimization = asActor("reviewPromptOptimization", 2);
+  const savePlanItemPrompt = asActor("savePlanItemPrompt", 2);
+  const startItemGeneration = asActor("startItemGeneration", 2);
 
   await ensureDatabase();
   const batchedStage = succeedPromptStage({
@@ -50,7 +51,7 @@ async function main() {
   expect(batchedStage.attempts.length === 3, "A three-batch planner run retains all provider attempts");
   await updateDatabase((db) => ({
     ...db,
-    tasks: [{ id: "task_temugloss", title: "Velvet Lip Gloss", workflowType: "suite", imageTypes: ["main"] }],
+    tasks: [{ id: "task_temugloss", title: "Velvet Lip Gloss", workflowType: "suite", imageTypes: ["main"], ownerUserId: actor.id, ownershipState: "owned" }],
     assets: [
       { id: "asset_standard", taskId: "task_temugloss", type: "product_standard", url: "/mock/standard.png" },
       { id: "asset_style", taskId: "task_temugloss", type: "reference_layout", url: "/mock/style.png" }

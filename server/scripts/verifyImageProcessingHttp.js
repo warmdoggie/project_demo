@@ -119,6 +119,7 @@ async function main() {
   process.env.STORAGE_DRIVER = "postgres";
   process.env.DATABASE_URL = testDatabase.connectionString;
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-image-http-"));
+  process.env.OBJECT_STORAGE_DRIVER = "local";
   process.env.AUTH_REQUIRED = "true";
   process.env.SESSION_SECRET = "image-http-session-secret";
   process.env.DEFAULT_ADMIN_EMAIL = "image-admin@example.com";
@@ -203,7 +204,7 @@ async function main() {
       designerCookie,
       ["awaiting_confirmation", "failed"]
     );
-    expect(completed.job.status === "awaiting_confirmation", "Successful inference awaits confirmation");
+    expect(completed.job.status === "awaiting_confirmation", `Successful inference awaits confirmation: ${JSON.stringify(completed.job)}`);
     expect(completed.outputAssets.length === 3, "Polling returns all three derivatives");
     expect(completed.outputAssets.every((asset) => asset.url.startsWith("/uploads/")), "Derivatives use public upload URLs");
 
@@ -219,7 +220,8 @@ async function main() {
     expect(confirmedAgain.response.ok && confirmedAgain.payload.data.job.confirmedAt === confirmed.payload.data.job.confirmedAt, "Confirmation is idempotent");
 
     const gifForm = new FormData();
-    gifForm.append("files", new Blob([Buffer.from("GIF89a")], { type: "image/gif" }), "animated.gif");
+    const gifFixture = Buffer.from("R0lGODlhAgACAIAAAExpcf8AACH5BAUAAAAALAAAAAACAAIAAAICjFMAIfkEBQAAAAAsAAAAAAIAAgCATGlxAAD/AgKMUwA7", "base64");
+    gifForm.append("files", new Blob([gifFixture], { type: "image/gif" }), "animated.gif");
     const gifUpload = await request(baseUrl, "/api/reference-assets/upload", {
       method: "POST",
       headers: { Cookie: designerCookie },
@@ -244,10 +246,11 @@ async function main() {
     const imageProcessingService = require("../services/imageProcessingService");
     const imageProcessingRunner = require("../services/imageProcessingRunner");
     const repository = require("../repositories/storageRepository");
+    const designerActor = { id: source.ownerUserId, role: "designer" };
     const stale = await imageProcessingService.createJob(source.id, {
       actorId: "user_designer",
       idempotencyKey: "image-stale-recovery"
-    });
+    }, designerActor);
     await imageProcessingService.claimJob(stale.id, "dead-worker", 30_000);
     await repository.updateDatabase((db) => ({
       ...db,

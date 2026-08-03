@@ -9,6 +9,11 @@ async function main() {
 
   const repository = require("../repositories/storageRepository");
   const service = require("../services/imageProcessingService");
+  const actor = { id: "user_designer", role: "designer" };
+  for (const [method, arity] of Object.entries({ createJob: 2, getJob: 1, confirmJob: 1 })) {
+    const original = service[method];
+    service[method] = (...input) => original(...input.slice(0, arity), actor);
+  }
   await repository.ensureDatabase();
   await repository.updateDatabase((db) => ({
     ...db,
@@ -21,6 +26,8 @@ async function main() {
         url: "/uploads/product.png",
         thumbnailUrl: "/uploads/product.png",
         storageType: "local",
+        ownerUserId: actor.id,
+        ownershipState: "owned",
         createdBy: "user_designer",
         createdAt: "2026-07-27T00:00:00.000Z"
       },
@@ -31,6 +38,8 @@ async function main() {
         size: 64,
         url: "/uploads/animated.gif",
         storageType: "local",
+        ownerUserId: actor.id,
+        ownershipState: "owned",
         createdBy: "user_designer",
         createdAt: "2026-07-27T00:00:00.000Z"
       }

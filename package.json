@@ -15,6 +15,7 @@
     "verify:workspace-roots": "node server/scripts/verifyWorkspaceRoots.js",
     "verify:workspace-reads": "node server/scripts/verifyWorkspaceReads.js",
     "verify:workspace-writes": "node server/scripts/verifyWorkspaceWrites.js",
+    "verify:workspace-secondary": "node server/scripts/verifyWorkspaceSecondaryFlows.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
     "verify:precision-provider": "node server/scripts/verifyPrecisionProvider.js",
     "verify:postgres": "node server/scripts/verifyPostgresStorage.js",

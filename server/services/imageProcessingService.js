@@ -5,6 +5,12 @@ const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { uploadsDir } = require("../config/storagePaths");
+const {
+  findReferenceForAccess,
+  findTaskForAccess,
+  normalizeActor,
+  ownershipInconsistent
+} = require("./workspaceAccessService");
 
 const SUPPORTED_SOURCE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const ACTIVE_STATUSES = new Set(["queued", "processing"]);
@@ -19,6 +25,33 @@ function findSource(db, sourceId) {
   const referenceAsset = db.referenceAssets.find((item) => item.id === sourceId);
   if (referenceAsset) return { source: referenceAsset, collection: "referenceAssets" };
   throw createHttpError(404, "NOT_FOUND", "Source asset was not found");
+}
+
+function authorizeSource(db, source, collection, actor, mode) {
+  if (collection === "referenceAssets") return findReferenceForAccess(db, source.id, actor, mode);
+  if (!source.taskId) ownershipInconsistent(actor, "Image source parent task is missing");
+  return findTaskForAccess(db, source.taskId, actor, mode);
+}
+
+function jobForAccess(db, jobId, actor, mode) {
+  const job = db.imageProcessingJobs.find((item) => item.id === normalizeString(jobId));
+  if (!job) throw createHttpError(404, "NOT_FOUND", "Image processing job was not found");
+  let source;
+  try {
+    source = findSource(db, job.requestedSourceAssetId);
+  } catch (_) {
+    ownershipInconsistent(actor, "Image processing source is missing");
+  }
+  authorizeSource(db, source.source, source.collection, actor, mode);
+  return job;
+}
+
+function jobDetail(db, job) {
+  return {
+    job,
+    sourceAsset: db.assets.find((asset) => asset.id === job.sourceAssetId) || null,
+    outputAssets: db.assets.filter((asset) => job.outputAssetIds.includes(asset.id))
+  };
 }
 
 function validateSource(source) {
@@ -48,6 +81,8 @@ function sourceSnapshot(db, source, collection, actorId, now) {
     url: source.url,
     thumbnailUrl: source.thumbnailUrl || source.url,
     storageType: source.storageType || "local",
+    bucket: source.bucket,
+    objectKey: source.objectKey,
     metadata: {
       sourceCollection: collection,
       sourceRecordId: source.id,
@@ -58,15 +93,17 @@ function sourceSnapshot(db, source, collection, actorId, now) {
   };
 }
 
-async function createJob(sourceId, input = {}) {
+async function createJob(sourceId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const normalizedSourceId = normalizeString(sourceId);
-  const actorId = normalizeString(input.actorId) || "system";
+  const actorId = actor.id;
   const idempotencyKey = normalizeString(input.idempotencyKey);
   const modelName = normalizeString(input.modelName) || "u2net";
   let created;
 
   await updateDatabase((db) => {
     const { source, collection } = findSource(db, normalizedSourceId);
+    authorizeSource(db, source, collection, actor, "write");
     validateSource(source);
     const existing = db.imageProcessingJobs.find((job) => (
       job.requestedSourceAssetId === normalizedSourceId
@@ -125,15 +162,20 @@ async function createJob(sourceId, input = {}) {
   return created;
 }
 
-async function getJob(jobId) {
+async function getJob(jobId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const job = jobForAccess(db, jobId, actor, "read");
+  return jobDetail(db, job);
+}
+
+async function getJobForWorker(jobId) {
   const db = await readDatabase();
   const job = db.imageProcessingJobs.find((item) => item.id === normalizeString(jobId));
   if (!job) throw createHttpError(404, "NOT_FOUND", "Image processing job was not found");
-  return {
-    job,
-    sourceAsset: db.assets.find((asset) => asset.id === job.sourceAssetId) || null,
-    outputAssets: db.assets.filter((asset) => job.outputAssetIds.includes(asset.id))
-  };
+  const sourceAsset = db.assets.find((asset) => asset.id === job.sourceAssetId);
+  if (!sourceAsset) throw createHttpError(409, "OWNERSHIP_INCONSISTENT", "Image processing source is missing");
+  return jobDetail(db, job);
 }
 
 async function claimJob(jobId, workerId, leaseMs) {
@@ -211,7 +253,10 @@ async function markFailed(jobId, failure = {}) {
 }
 
 async function persistResult(jobId, result = {}) {
-  const detail = await getJob(jobId);
+  const db = await readDatabase();
+  const job = db.imageProcessingJobs.find((item) => item.id === normalizeString(jobId));
+  if (!job) throw createHttpError(404, "NOT_FOUND", "Image processing job was not found");
+  const detail = jobDetail(db, job);
   if (detail.job.status !== "processing") {
     throw createHttpError(409, "IMAGE_PROCESSING_STATE_CONFLICT", `Cannot persist result from ${detail.job.status}`);
   }
@@ -309,13 +354,16 @@ async function persistResult(jobId, result = {}) {
   }
 }
 
-async function confirmJob(jobId, actorId) {
-  const detail = await getJob(jobId);
+async function confirmJob(jobId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const job = jobForAccess(db, jobId, actor, "write");
+  const detail = jobDetail(db, job);
   if (detail.job.status === "confirmed") return detail.job;
   return updateJob(jobId, new Set(["awaiting_confirmation"]), (job, now) => ({
     ...job,
     status: "confirmed",
-    confirmedBy: normalizeString(actorId) || "system",
+    confirmedBy: actor.id,
     confirmedAt: now,
     updatedAt: now
   }), (job, now) => ({
@@ -374,6 +422,7 @@ module.exports = {
   confirmJob,
   createJob,
   getJob,
+  getJobForWorker,
   listQueuedJobs,
   markAwaitingConfirmation,
   markFailed,

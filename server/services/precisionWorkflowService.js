@@ -55,27 +55,27 @@ function normalizeItemInput(input = {}) {
   return normalized;
 }
 
-async function precisionTask(db, taskId) {
-  const task = db.tasks.find((candidate) => candidate.id === taskId);
-  if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+async function precisionTask(db, taskId, actor, mode = "write") {
+  const task = findTaskForAccess(db, taskId, actor, mode);
   if (task.workflowType !== "precision") {
     throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", "Task is not a precision workflow");
   }
   return task;
 }
 
-async function createPrecisionItem(taskId, input = {}, actorId = "local-user") {
-  const normalized = normalizeItemInput(input);
+async function createPrecisionItem(taskId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const now = new Date().toISOString();
   let created;
   await updateDatabase(async (db) => {
-    await precisionTask(db, taskId);
+    await precisionTask(db, taskId, actor, "write");
+    const normalized = normalizeItemInput(input);
     created = {
       id: createId("precision_item"),
       taskId,
       ...normalized,
       status: "awaiting_assets",
-      createdBy: text(actorId) || "local-user",
+      createdBy: actor.id,
       createdAt: now,
       updatedAt: now
     };
@@ -95,12 +95,14 @@ async function createPrecisionItem(taskId, input = {}, actorId = "local-user") {
   return created;
 }
 
-async function updatePrecisionItem(itemId, patch = {}, actorId = "local-user") {
+async function updatePrecisionItem(itemId, patch = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const now = new Date().toISOString();
   let updated;
   await updateDatabase((db) => {
     const current = db.precisionItems.find((candidate) => candidate.id === itemId);
     if (!current) throw createHttpError(404, "NOT_FOUND", "Precision item was not found");
+    findTaskForAccess(db, current.taskId, actor, "write");
     const status = text(patch.status) || current.status;
     if (!ITEM_STATES.has(status)) {
       throw createHttpError(400, "VALIDATION_ERROR", "Precision item status is not supported");
@@ -118,7 +120,7 @@ async function updatePrecisionItem(itemId, patch = {}, actorId = "local-user") {
       ...db,
       precisionItems: db.precisionItems.map((candidate) => candidate.id === itemId ? updated : candidate)
     }, {
-      actorId: text(actorId) || "local-user",
+      actorId: actor.id,
       action: "precision_item.updated",
       entityType: "precisionItem",
       entityId: itemId,
@@ -155,12 +157,14 @@ function nextItemVersionNumber(db, itemId) {
     .map((version) => Number(version.versionNumber) || 0)) + 1;
 }
 
-async function registerVersion(itemId, input, actorId, options) {
+async function registerVersion(itemId, input, actorInput, options) {
+  const actor = normalizeActor(actorInput);
   const now = new Date().toISOString();
   let created;
   await updateDatabase((db) => {
     const item = db.precisionItems.find((candidate) => candidate.id === itemId);
     if (!item) throw createHttpError(404, "NOT_FOUND", "Precision item was not found");
+    findTaskForAccess(db, item.taskId, actor, "write");
     const asset = db.assets.find((candidate) => candidate.id === text(input.assetId) && candidate.taskId === item.taskId);
     if (!asset || asset.type !== options.assetType || asset.metadata?.precisionItemId !== itemId) {
       throw createHttpError(400, "VALIDATION_ERROR", `${options.assetType} asset is required`);
@@ -190,7 +194,7 @@ async function registerVersion(itemId, input, actorId, options) {
       isSaved: true,
       verificationStatus: options.verificationStatus,
       title: text(input.title) || `${item.title} V${nextItemVersionNumber(db, itemId)}`,
-      createdBy: text(actorId) || "local-user",
+      createdBy: actor.id,
       createdAt: now
     };
     return appendAuditLog({
@@ -211,8 +215,8 @@ async function registerVersion(itemId, input, actorId, options) {
   return created;
 }
 
-function registerSourceVersion(itemId, input = {}, actorId = "local-user") {
-  return registerVersion(itemId, input, actorId, {
+function registerSourceVersion(itemId, input = {}, actorInput) {
+  return registerVersion(itemId, input, actorInput, {
     assetType: "source_image",
     sourceType: "external",
     verificationStatus: "manual_review_required",
@@ -222,8 +226,8 @@ function registerSourceVersion(itemId, input = {}, actorId = "local-user") {
   });
 }
 
-function registerManualVersion(itemId, input = {}, actorId = "local-user") {
-  return registerVersion(itemId, input, actorId, {
+function registerManualVersion(itemId, input = {}, actorInput) {
+  return registerVersion(itemId, input, actorInput, {
     assetType: "manual_delivery",
     sourceType: "manual",
     verificationStatus: "manual_review_required",
@@ -233,13 +237,15 @@ function registerManualVersion(itemId, input = {}, actorId = "local-user") {
   });
 }
 
-async function recordPerformanceFeedback(itemId, input = {}, actorId = "local-user") {
+async function recordPerformanceFeedback(itemId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const now = new Date().toISOString();
   let feedback;
   let branch = null;
   await updateDatabase((db) => {
     const item = db.precisionItems.find((candidate) => candidate.id === itemId);
     if (!item) throw createHttpError(404, "NOT_FOUND", "Precision item was not found");
+    findTaskForAccess(db, item.taskId, actor, "write");
     const version = db.generatedVersions.find((candidate) => candidate.id === text(input.versionId) && candidate.precisionItemId === itemId);
     if (!version) throw createHttpError(400, "VALIDATION_ERROR", "Feedback version must belong to the precision item");
     const action = text(input.action) || "keep";
@@ -253,7 +259,7 @@ async function recordPerformanceFeedback(itemId, input = {}, actorId = "local-us
       inquiryResult: text(input.inquiryResult),
       conclusion: text(input.conclusion),
       action,
-      createdBy: text(actorId) || "local-user",
+      createdBy: actor.id,
       createdAt: now
     };
     if (action === "change_expression") {
@@ -286,10 +292,12 @@ async function recordPerformanceFeedback(itemId, input = {}, actorId = "local-us
   return { feedback, branch };
 }
 
-async function createExactEditOperation(itemId, input = {}, actorId = "local-user") {
+async function createExactEditOperation(itemId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const item = db.precisionItems.find((candidate) => candidate.id === itemId);
   if (!item) throw createHttpError(404, "NOT_FOUND", "Precision item was not found");
+  findTaskForAccess(db, item.taskId, actor, "write");
   const instruction = text(input.instruction);
   const sourceImageId = text(input.sourceImageId);
   const replacementReferenceIds = strings(input.replacementReferenceIds);
@@ -330,7 +338,7 @@ async function createExactEditOperation(itemId, input = {}, actorId = "local-use
     editRegion: normalizedRegion,
     lockedElements,
     allowedChanges,
-    createdBy: text(actorId) || "local-user",
+    createdBy: actor.id,
     createdAt: now
   };
   await updateDatabase((current) => appendAuditLog({
@@ -362,7 +370,7 @@ async function createExactEditOperation(itemId, input = {}, actorId = "local-use
       modelConfig,
       idempotencyKey: `precision-operation:${operation.id}`,
       createdBy: operation.createdBy
-    });
+    }, actor);
     return { operation, job: created.job };
   } catch (error) {
     await updateDatabase((current) => ({

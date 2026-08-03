@@ -14,6 +14,17 @@ async function main() {
   const generationService = require("../services/generationService");
   const versionService = require("../services/versionService");
   const storageRepository = require("../repositories/storageRepository");
+  const actor = { id: "designer-1", role: "designer" };
+  const wrapActor = (service, methods) => Object.entries(methods).forEach(([method, arity]) => {
+    const original = service[method];
+    service[method] = (...input) => original(...input.slice(0, arity), actor);
+  });
+  wrapActor(taskService, { createTask: 1 });
+  wrapActor(precisionWorkflowService, { createPrecisionItem: 2, updatePrecisionItem: 2, getPrecisionWorkspace: 1, registerSourceVersion: 2, registerManualVersion: 2, createExactEditOperation: 2 });
+  wrapActor(versionService, { createReview: 2, selectVersion: 1 });
+  wrapActor(precisionFidelityService, { getPrecisionVerificationReport: 1 });
+  const createAsset = assetService.createAsset;
+  assetService.createAsset = (taskId, input, options = {}) => createAsset(taskId, input, { ...options, actor });
 
   const task = await taskService.createTask({
     title: "LIP-024 精确详情图",

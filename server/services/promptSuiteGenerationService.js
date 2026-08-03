@@ -1,11 +1,14 @@
 const { readDatabase } = require("../repositories/storageRepository");
 const { createHttpError } = require("../utils/errors");
 const promptOptimizationService = require("./promptOptimizationService");
+const { findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
 
-async function startPromptSuiteGeneration(planId, input = {}, actorId = "local-user") {
+async function startPromptSuiteGeneration(planId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const plan = db.promptOptimizationPlans.find((entry) => entry.id === planId);
   if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+  findTaskForAccess(db, plan.taskId, actor, "write");
   if (plan.status !== "confirmed") {
     throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before suite generation");
   }
@@ -47,7 +50,7 @@ async function startPromptSuiteGeneration(planId, input = {}, actorId = "local-u
       : await promptOptimizationService.startItemGeneration(item.id, {
           modelConfig: input.modelConfig,
           regenerate: explicitlyRequested || retryPersistedFailure
-        }, actorId);
+        }, actor);
     jobs.push({
       slotInstanceId: item.slotInstanceId || item.slotId,
       slotIndex: Number(item.slotIndex || 1),
