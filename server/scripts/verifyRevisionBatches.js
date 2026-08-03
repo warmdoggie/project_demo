@@ -79,14 +79,14 @@ async function main() {
   const precisionItem = await precisionWorkflowService.createPrecisionItem(precisionTask.id, {
     title: "Apple replacement", imageType: "main", outputSize: "1500x1500",
     productionGoal: "Replace only the apple", operationType: "object_replacement"
-  }, "designer-1");
+  }, actor);
   const precisionSource = await assetService.createAsset(precisionTask.id, {
     type: "source_image", fileName: "source.png", url: "/uploads/source.png",
     metadata: { precisionItemId: precisionItem.id }
   }, { actor });
   const precisionVersion = await precisionWorkflowService.registerSourceVersion(precisionItem.id, {
     assetId: precisionSource.id, title: "Source V1"
-  }, "designer-1");
+  }, actor);
   const appleReference = await assetService.createAsset(precisionTask.id, {
     type: "replacement_reference", fileName: "apple.png", url: "/uploads/apple.png",
     metadata: { precisionItemId: precisionItem.id }

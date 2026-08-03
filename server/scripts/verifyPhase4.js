@@ -33,7 +33,7 @@ async function main() {
     brief: {
       promptText: "Create a SQLite-backed demo image"
     }
-  });
+  }, admin);
 
   const asset = await assetService.createAsset(task.id, {
     type: "reference_layout",
@@ -42,7 +42,7 @@ async function main() {
     size: 10,
     url: "/uploads/reference.png",
     createdBy: admin.id
-  });
+  }, { actor: admin });
 
   const generation = await generationService.createGenerationJob(task.id, {
     inputAssetIds: [asset.id],
@@ -55,12 +55,12 @@ async function main() {
     modelConfig: {
       provider: "mock"
     }
-  });
+  }, admin);
 
   generationRunner.enqueueGenerationJob(generation.job.id);
   let completedGeneration;
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const detail = await generationService.getGenerationJob(generation.job.id);
+    const detail = await generationService.getGenerationJob(generation.job.id, admin);
     if (detail.job.status === "succeeded") {
       completedGeneration = detail;
       break;

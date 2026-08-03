@@ -101,6 +101,7 @@ async function main() {
   });
 
   try {
+    const actor = { id: "user_designer", role: "designer" };
     const provider = createBackgroundRemovalProvider({
       baseUrl: successServer.baseUrl,
       token: "node-service-token",
@@ -130,14 +131,15 @@ async function main() {
         size: 24,
         url: "/uploads/product.png",
         storageType: "local",
-        createdBy: "user_designer",
+        ownerUserId: actor.id,
+        ownershipState: "owned",
+        createdBy: actor.id,
         createdAt: new Date().toISOString()
       }]
     }));
     const job = await imageProcessingService.createJob("reference_provider_source", {
-      actorId: "user_designer",
       idempotencyKey: "provider-persist"
-    });
+    }, actor);
     await imageProcessingService.claimJob(job.id, "worker-provider", 30_000);
     const persisted = await imageProcessingService.persistResult(job.id, result);
     assert.equal(persisted.job.status, "awaiting_confirmation");

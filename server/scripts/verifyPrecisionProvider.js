@@ -105,31 +105,32 @@ async function main() {
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
+  const actor = { id: "designer-1", role: "designer" };
   const task = await taskService.createTask({
     title: "苹果精确替换",
     workflowType: "precision",
     imageTypes: ["main"],
     brief: { layoutRequirement: "exact", outputSize: "1500x1500" }
-  });
+  }, actor);
   const item = await precisionWorkflowService.createPrecisionItem(task.id, {
     title: "模特主图",
     imageType: "main",
     outputSize: "1500x1500",
     productionGoal: "只替换模特手中的苹果",
     operationType: "object_replacement"
-  }, "designer-1");
+  }, actor);
   const source = await assetService.createAsset(task.id, {
     type: "source_image",
     fileName: "model-apple.png",
     url: "/uploads/model-apple.png",
     metadata: { precisionItemId: item.id }
-  });
+  }, { actor });
   const apple = await assetService.createAsset(task.id, {
     type: "replacement_reference",
     fileName: "target-apple.png",
     url: "/uploads/target-apple.png",
     metadata: { precisionItemId: item.id }
-  });
+  }, { actor });
 
   const guided = await precisionWorkflowService.createExactEditOperation(item.id, {
     editMode: "guided_edit",
@@ -140,7 +141,7 @@ async function main() {
     lockedElements: ["background", "layout"],
     allowedChanges: ["selected object"],
     modelConfig: { provider: "apimart", size: "1:1" }
-  }, "designer-1");
+  }, actor);
   assert.equal(guided.job.operationMode, "guided_edit");
 
   await assert.rejects(
@@ -151,7 +152,7 @@ async function main() {
       lockedElements: ["模特"],
       allowedChanges: ["苹果"],
       modelConfig: { provider: "mock" }
-    }, "designer-1"),
+    }, actor),
     (error) => error.code === "VALIDATION_ERROR"
   );
 
@@ -163,7 +164,7 @@ async function main() {
     lockedElements: ["模特身份", "脸部", "手势", "服装", "背景", "构图"],
     allowedChanges: ["右手中的苹果", "苹果边缘", "苹果环境光影"],
     modelConfig: { provider: "mock", size: "1:1" }
-  }, "designer-1");
+  }, actor);
   assert.deepEqual(exact.job.inputAssetIds, [source.id, apple.id]);
   assert.equal(exact.job.operationMode, "exact_edit");
   assert.equal(exact.job.assetRoles.sourceImageId, source.id);

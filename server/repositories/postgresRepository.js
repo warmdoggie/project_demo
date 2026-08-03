@@ -59,10 +59,12 @@ function recordId(record) {
 async function readDatabase() {
   await ensureDatabase();
   const normalized = normalizeDatabase();
-
-  for (const collection of collections) {
-    const result = await getPool().query("SELECT data FROM records WHERE collection = $1", [collection]);
-    normalized[collection] = result.rows.map((row) => row.data);
+  const result = await getPool().query(
+    "SELECT collection, data FROM records WHERE collection = ANY($1::text[])",
+    [collections]
+  );
+  for (const row of result.rows) {
+    if (Array.isArray(normalized[row.collection])) normalized[row.collection].push(row.data);
   }
 
   return normalized;
