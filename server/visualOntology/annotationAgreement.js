@@ -2,6 +2,9 @@ const { isDeepStrictEqual } = require("node:util");
 const { getOntologyCatalog } = require("./ontologyCatalog");
 
 const RATIO_TOLERANCE = 0.05;
+const STATES = new Set(["observed", "not_applicable", "not_observable", "unknown"]);
+const DATA_TYPES = new Set(["enum", "string", "array", "number"]);
+const REASONS = new Set(["state_mismatch", "value_mismatch", "numeric_tolerance_exceeded", "numeric_value_not_finite"]);
 
 function fail(code, message) {
   const error = new Error(message);
@@ -13,13 +16,18 @@ function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function isPlainObject(value) {
+  return !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+}
+
 function indexValues(values) {
   if (!Array.isArray(values)) fail("VISUAL_ANNOTATION_AGREEMENT_VALUES_INVALID", "Annotation values must be an array");
   const indexed = new Map();
   values.forEach((entry) => {
-    if (!entry || typeof entry !== "object" || !isNonEmptyString(entry.fieldId) || typeof entry.state !== "string") {
-      fail("VISUAL_ANNOTATION_AGREEMENT_VALUES_INVALID", "Annotation values must contain fieldId and state");
-    }
+    if (!isPlainObject(entry) || !Object.hasOwn(entry, "fieldId") || !isNonEmptyString(entry.fieldId)) fail("VISUAL_ANNOTATION_AGREEMENT_VALUES_INVALID", "Annotation values must contain a non-empty fieldId");
+    if (!Object.hasOwn(entry, "state") || !STATES.has(entry.state)) fail("VISUAL_ANNOTATION_AGREEMENT_STATE_INVALID", "Annotation value state is invalid");
+    if (entry.state === "observed" && (!Object.hasOwn(entry, "value") || entry.value === null)) fail("VISUAL_ANNOTATION_AGREEMENT_VALUE_REQUIRED", "Observed annotation values must be non-null");
+    if (entry.state !== "observed" && entry.value !== null) fail("VISUAL_ANNOTATION_AGREEMENT_VALUE_FORBIDDEN", "Missing-state annotation values must be null");
     if (indexed.has(entry.fieldId)) fail("VISUAL_ANNOTATION_AGREEMENT_FIELD_SET_INVALID", "Annotation field IDs must be unique");
     indexed.set(entry.fieldId, entry);
   });
@@ -51,8 +59,14 @@ function compareAnnotationPair(left, right, catalog = getOntologyCatalog()) {
   if (leftById.size !== rightById.size || [...leftById].some(([fieldId]) => !rightById.has(fieldId))) {
     fail("VISUAL_ANNOTATION_AGREEMENT_FIELD_SET_INVALID", "Annotation pairs must contain the same field IDs");
   }
-  if (!catalog || !Array.isArray(catalog.fields)) fail("VISUAL_ANNOTATION_AGREEMENT_CATALOG_INVALID", "Ontology catalog must contain fields");
-  const fieldsById = new Map(catalog.fields.map((field) => [field.fieldId, field]));
+  if (!isPlainObject(catalog) || !Array.isArray(catalog.fields)) fail("VISUAL_ANNOTATION_AGREEMENT_CATALOG_INVALID", "Ontology catalog must contain fields");
+  const fieldsById = new Map();
+  catalog.fields.forEach((field) => {
+    if (!isPlainObject(field) || !isNonEmptyString(field.fieldId) || !DATA_TYPES.has(field.dataType) || fieldsById.has(field.fieldId)) {
+      fail("VISUAL_ANNOTATION_AGREEMENT_CATALOG_INVALID", "Ontology catalog fields must have unique IDs and supported data types");
+    }
+    fieldsById.set(field.fieldId, field);
+  });
   const comparisons = [...leftById.keys()].sort().map((fieldId) => {
     const field = fieldsById.get(fieldId);
     if (!field) fail("VISUAL_ANNOTATION_AGREEMENT_FIELD_UNKNOWN", `Ontology field is unknown: ${fieldId}`);
@@ -86,16 +100,30 @@ function compareAnnotationPair(left, right, catalog = getOntologyCatalog()) {
 }
 
 function validateReport(report) {
-  if (!report || typeof report !== "object" || !isNonEmptyString(report.sampleId) || !Array.isArray(report.comparisons)) {
+  if (!isPlainObject(report) || !isNonEmptyString(report.sampleId) || !Array.isArray(report.comparisons)) {
     fail("VISUAL_ANNOTATION_AGREEMENT_REPORT_INVALID", "Agreement report must contain a sampleId and comparisons array");
   }
+  const fieldIds = new Set();
   report.comparisons.forEach((comparison) => {
-    if (!comparison || typeof comparison !== "object" || !isNonEmptyString(comparison.fieldId)
+    if (!isPlainObject(comparison) || !isNonEmptyString(comparison.fieldId) || fieldIds.has(comparison.fieldId)
       || typeof comparison.numeric !== "boolean" || typeof comparison.stateMatch !== "boolean"
       || typeof comparison.valueComparable !== "boolean" || ![true, false, null].includes(comparison.valueMatch)
-      || (comparison.reason !== null && typeof comparison.reason !== "string")
+      || !REASONS.has(comparison.reason) && comparison.reason !== null
+      || !STATES.has(comparison.leftState) || !STATES.has(comparison.rightState)
       || typeof comparison.requiresAdjudication !== "boolean") {
       fail("VISUAL_ANNOTATION_AGREEMENT_REPORT_INVALID", "Agreement report comparison is invalid");
+    }
+    fieldIds.add(comparison.fieldId);
+    const observedTogether = comparison.stateMatch && comparison.leftState === "observed";
+    if (comparison.stateMatch !== (comparison.leftState === comparison.rightState)
+      || !comparison.stateMatch && (comparison.valueComparable || comparison.valueMatch !== null || comparison.reason !== "state_mismatch")
+      || comparison.stateMatch && !observedTogether && (comparison.valueComparable || comparison.valueMatch !== null || comparison.reason !== null)
+      || observedTogether && comparison.numeric && !comparison.valueComparable && (comparison.valueMatch !== null || comparison.reason !== "numeric_value_not_finite")
+      || observedTogether && !comparison.numeric && !comparison.valueComparable
+      || comparison.valueComparable && typeof comparison.valueMatch !== "boolean"
+      || comparison.valueComparable && comparison.valueMatch && comparison.reason !== null
+      || comparison.valueComparable && !comparison.valueMatch && comparison.reason !== (comparison.numeric ? "numeric_tolerance_exceeded" : "value_mismatch")) {
+      fail("VISUAL_ANNOTATION_AGREEMENT_REPORT_INVALID", "Agreement report comparison invariants are invalid");
     }
   });
 }

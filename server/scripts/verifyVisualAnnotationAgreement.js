@@ -22,6 +22,7 @@ const right = { sampleId: "sample_001", values: [
   { fieldId: "D08.F058", state: "observed", value: "studio_solid" }
 ] };
 const summary = summarizeAgreement([compareAnnotationPair(left, right, catalog)]);
+expect(compareAnnotationPair(left, right).comparisons.length === 2, "Omitted catalog must use the validated ontology catalog");
 expect(summary.categoricalAgreement === 1, "Matching enums must agree");
 expect(summary.numericToleranceAgreement === 1, "Product area ratios within 0.05 must agree");
 expect(summary.stateAgreement === 1, "Matching states must agree");
@@ -58,7 +59,16 @@ expectError(() => compareAnnotationPair({ sampleId: "", values: [] }, { sampleId
 expectError(() => compareAnnotationPair({ sampleId: "sample_004", values: {} }, { sampleId: "sample_004", values: [] }, catalog), "VISUAL_ANNOTATION_AGREEMENT_VALUES_INVALID");
 expectError(() => compareAnnotationPair({ sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "observed", value: 0.5 }] }, { sampleId: "sample_004", values: [] }, catalog), "VISUAL_ANNOTATION_AGREEMENT_FIELD_SET_INVALID");
 expectError(() => compareAnnotationPair({ sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "observed", value: 0.5 }, { fieldId: "D03.F019", state: "observed", value: 0.5 }] }, { sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "observed", value: 0.5 }] }, catalog), "VISUAL_ANNOTATION_AGREEMENT_FIELD_SET_INVALID");
+expectError(() => compareAnnotationPair({ sampleId: "sample_004", values: [{ fieldId: "D03.F019", value: 0.5 }] }, { sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "observed", value: 0.5 }] }, catalog), "VISUAL_ANNOTATION_AGREEMENT_STATE_INVALID");
+expectError(() => compareAnnotationPair({ sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "invalid", value: 0.5 }] }, { sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "observed", value: 0.5 }] }, catalog), "VISUAL_ANNOTATION_AGREEMENT_STATE_INVALID");
+expectError(() => compareAnnotationPair({ sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "observed", value: null }] }, { sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "observed", value: 0.5 }] }, catalog), "VISUAL_ANNOTATION_AGREEMENT_VALUE_REQUIRED");
+expectError(() => compareAnnotationPair({ sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "not_observable", value: 0.5 }] }, { sampleId: "sample_004", values: [{ fieldId: "D03.F019", state: "not_observable", value: 0.5 }] }, catalog), "VISUAL_ANNOTATION_AGREEMENT_VALUE_FORBIDDEN");
+expectError(() => compareAnnotationPair(left, right, { fields: [{ dataType: "number" }] }), "VISUAL_ANNOTATION_AGREEMENT_CATALOG_INVALID");
+expectError(() => compareAnnotationPair(left, right, { fields: [{ fieldId: "D03.F019", dataType: "number" }, { fieldId: "D03.F019", dataType: "number" }] }), "VISUAL_ANNOTATION_AGREEMENT_CATALOG_INVALID");
+expectError(() => compareAnnotationPair(left, right, { fields: [{ fieldId: "D03.F019", dataType: "number" }, { fieldId: "D08.F058", dataType: "unsupported" }] }), "VISUAL_ANNOTATION_AGREEMENT_CATALOG_INVALID");
+expectError(() => compareAnnotationPair(left, right, { fields: [{ fieldId: "D03.F019", dataType: "number" }] }), "VISUAL_ANNOTATION_AGREEMENT_FIELD_UNKNOWN");
 expectError(() => summarizeAgreement({}), "VISUAL_ANNOTATION_AGREEMENT_REPORTS_INVALID");
 expectError(() => summarizeAgreement([{}]), "VISUAL_ANNOTATION_AGREEMENT_REPORT_INVALID");
+expectError(() => summarizeAgreement([{ sampleId: "sample_005", comparisons: [{ fieldId: "D03.F019", numeric: true, stateMatch: false, valueComparable: false, valueMatch: null, reason: null, leftState: "observed", rightState: "not_observable", requiresAdjudication: false }] }]), "VISUAL_ANNOTATION_AGREEMENT_REPORT_INVALID");
 
 console.log(JSON.stringify({ ok: true, summary, changedEnum: changedSummary.fieldDisagreements[0], adjudicationQueue: queueSummary.adjudicationQueue }, null, 2));
