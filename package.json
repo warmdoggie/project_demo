@@ -14,6 +14,7 @@
     "verify:visual-sample-manifest": "node server/scripts/verifyVisualSampleManifest.js",
     "verify:visual-annotation-agreement": "node server/scripts/verifyVisualAnnotationAgreement.js",
     "verify:visual-pattern-catalog": "node server/scripts/verifyVisualPatternCatalog.js",
+    "verify:visual-constraint-compiler": "node server/scripts/verifyVisualConstraintCompiler.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
