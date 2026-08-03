@@ -60,12 +60,12 @@ function validateFacts(facts) {
 
 function validateFabe(entry) {
   requirePlain(entry, "VISUAL_CONSTRAINT_FABE_INVALID", "FABE entries must be plain objects");
-  if (!hasExactKeys(entry, ["claimId", "feature", "advantage", "benefit", "evidence", "claimType", "priority", "status"], ["source"])) fail("VISUAL_CONSTRAINT_FABE_INVALID", "FABE entry has invalid keys");
-  if (![entry.claimId, entry.feature, entry.advantage, entry.benefit, entry.claimType, entry.priority, entry.status].every(text) || !Array.isArray(entry.evidence) || !entry.evidence.length) {
+  if (!hasExactKeys(entry, ["claimId", "feature", "advantage", "benefit", "evidence", "claimType", "priority", "status", "source"])) fail("VISUAL_CONSTRAINT_FABE_INVALID", "FABE entry has invalid keys");
+  if (![entry.claimId, entry.feature, entry.advantage, entry.benefit, entry.claimType, entry.priority, entry.status, entry.source].every(text) || !Array.isArray(entry.evidence) || !entry.evidence.length) {
     fail("VISUAL_CONSTRAINT_FABE_INVALID", "FABE entry has invalid fields", { claimId: entry.claimId });
   }
   if (entry.evidence.some((evidence) => !isPlainObject(evidence) || !hasExactKeys(evidence, ["type", "ref"]) || !text(evidence.type) || !text(evidence.ref))) fail("VISUAL_CONSTRAINT_FABE_INVALID", "FABE evidence must be traceable", { claimId: entry.claimId });
-  if (entry.status === "approved" && entry.source !== undefined && entry.source !== "user_verified") fail("VISUAL_CONSTRAINT_FABE_INVALID", "Approved FABE provenance must be user verified", { claimId: entry.claimId });
+  if ((entry.status === "approved" && entry.source !== "user_verified") || (entry.status === "pending" && entry.source !== "user_submitted") || !["approved", "pending"].includes(entry.status)) fail("VISUAL_CONSTRAINT_FABE_INVALID", "FABE status and provenance are invalid", { claimId: entry.claimId });
 }
 
 function validateObservation(observation) {
@@ -117,7 +117,7 @@ function createCandidates(input, skill) {
     candidate("compositionTargets", "slot", { code: "slot_layout", text: `Use one of: ${composition.allowedLayoutTypes.join(", ")}`, strength: "target", priority: PRIORITY.slot, sourceRef: `slot:${input.slotId}`, fieldId: "slot.layout", operator: "includes", value: composition.allowedLayoutTypes }),
     candidate("compositionTargets", "slot", { code: "slot_anchor", text: `Use one of: ${composition.allowedProductAnchors.join(", ")}`, strength: "target", priority: PRIORITY.slot, sourceRef: `slot:${input.slotId}`, fieldId: "slot.anchor", operator: "includes", value: composition.allowedProductAnchors }),
     candidate("compositionTargets", "slot", { code: "slot_scale", text: `Keep product scale ${composition.productScaleRange.min}-${composition.productScaleRange.max}%`, strength: "target", priority: PRIORITY.slot, sourceRef: `slot:${input.slotId}`, fieldId: "slot.scale", operator: "range", value: [composition.productScaleRange.min, composition.productScaleRange.max] }),
-    candidate("compositionTargets", "slot", { code: "slot_count", text: `Show ${composition.productCount.min}-${composition.productCount.max} product(s)`, strength: "target", priority: PRIORITY.slot, sourceRef: `slot:${input.slotId}`, fieldId: "slot.count", operator: "range", value: [composition.productCount.min, composition.productCount.max] })
+    candidate("compositionTargets", "slot", { code: "slot_count", text: `Show ${composition.productCount.min}-${composition.productCount.max} product(s)`, strength: "target", priority: PRIORITY.slot, sourceRef: `slot:${input.slotId}`, fieldId: "slot.count", operator: composition.productCount.min === composition.productCount.max ? "equals" : "range", value: composition.productCount.min === composition.productCount.max ? composition.productCount.min : [composition.productCount.min, composition.productCount.max] })
   );
   candidates.push(
     candidate("evaluationRules", "evaluation", { code: "evaluate_identity_preserved", text: "Verify product identity is preserved", strength: "evaluation", priority: PRIORITY.slot, sourceRef: `slot:${input.slotId}`, fieldId: null }),
@@ -164,8 +164,11 @@ function detectConflicts(candidates) {
 }
 
 function rulesConflict(left, right) {
-  return (left.operator === "equals" && right.operator === "equals" && left.value !== right.value)
-    || (left.operator === "range" && right.operator === "range" && (left.value[1] < right.value[0] || right.value[1] < left.value[0]));
+  if (left.operator === "equals" && right.operator === "equals") return left.value !== right.value;
+  if (left.operator === "range" && right.operator === "range") return left.value[1] < right.value[0] || right.value[1] < left.value[0];
+  if (left.operator === "equals" && right.operator === "range") return typeof left.value !== "number" || left.value < right.value[0] || left.value > right.value[1];
+  if (left.operator === "range" && right.operator === "equals") return typeof right.value !== "number" || right.value < left.value[0] || right.value > left.value[1];
+  return false;
 }
 
 function dedupeAndSelect(candidates) {
@@ -189,7 +192,26 @@ function dedupeAndSelect(candidates) {
       precedenceFiltered.push(rule);
     }
   });
-  const selected = precedenceFiltered.slice(0, 30);
+  const mandatory = precedenceFiltered.filter((rule) => (
+    rule.section === "identityLocks"
+    || (rule.section === "negativeConstraints" && (rule.sourceKind === "slot" || rule.sourceKind === "negative"))
+  ));
+  if (mandatory.length > 30) fail("VISUAL_CONSTRAINT_MANDATORY_OVERFLOW", "Mandatory visual constraints exceed the 30-rule limit", { ruleCount: mandatory.length });
+  const selected = [...mandatory];
+  const selectedCodes = new Set(selected.map((rule) => rule.code));
+  ["compositionTargets", "evaluationRules"].forEach((section) => {
+    const coverageRule = precedenceFiltered.find((rule) => rule.section === section && !selectedCodes.has(rule.code));
+    if (coverageRule) {
+      selected.push(coverageRule);
+      selectedCodes.add(coverageRule.code);
+    }
+  });
+  precedenceFiltered.forEach((rule) => {
+    if (selected.length < 30 && !selectedCodes.has(rule.code)) {
+      selected.push(rule);
+      selectedCodes.add(rule.code);
+    }
+  });
   const hasRequiredCoverage = selected.some((rule) => rule.section === "identityLocks")
     && selected.some((rule) => rule.sourceKind === "slot")
     && selected.some((rule) => rule.section === "compositionTargets")
@@ -208,6 +230,10 @@ function compileVisualConstraintPack(input) {
   const pack = Object.fromEntries(SECTION_KEYS.map((section) => [section, []]));
   selected.forEach((rule) => {
     const { section, sourceKind, operator, value, ...normalized } = rule;
+    if (operator) {
+      normalized.operator = operator;
+      normalized.value = Array.isArray(value) ? [...value] : value;
+    }
     pack[section].push(normalized);
   });
   SECTION_KEYS.forEach((section) => pack[section].sort((left, right) => right.priority - left.priority || left.code.localeCompare(right.code)));
@@ -232,12 +258,16 @@ function validateVisualConstraintPack(pack) {
   const codes = new Map();
   rules.forEach((rule) => {
     requirePlain(rule, "VISUAL_CONSTRAINT_PACK_INVALID", "Rules must be plain objects");
-    if (!hasExactKeys(rule, ["code", "text", "strength", "priority", "sourceRef", "fieldId"]) || !text(rule.code) || !text(rule.text) || !STRENGTHS.has(rule.strength) || !Object.values(PRIORITY).includes(rule.priority) || !text(rule.sourceRef) || (rule.fieldId !== null && !text(rule.fieldId))) fail("VISUAL_CONSTRAINT_PACK_INVALID", "Normalized rule is invalid", { code: rule.code });
-    const priorText = codes.get(rule.code);
-    if (priorText !== undefined && priorText !== rule.text) fail("VISUAL_CONSTRAINT_DUPLICATE_CODE", "Duplicate constraint codes have different text", { code: rule.code });
-    codes.set(rule.code, rule.text);
+    if (!hasExactKeys(rule, ["code", "text", "strength", "priority", "sourceRef", "fieldId"], ["operator", "value"]) || !text(rule.code) || !text(rule.text) || !STRENGTHS.has(rule.strength) || !Object.values(PRIORITY).includes(rule.priority) || !text(rule.sourceRef) || (rule.fieldId !== null && !text(rule.fieldId))) fail("VISUAL_CONSTRAINT_PACK_INVALID", "Normalized rule is invalid", { code: rule.code });
+    const hasOperator = Object.prototype.hasOwnProperty.call(rule, "operator");
+    const hasValue = Object.prototype.hasOwnProperty.call(rule, "value");
+    if (hasOperator !== hasValue || (hasOperator && (!text(rule.fieldId) || !OPERATORS.has(rule.operator)))) fail("VISUAL_CONSTRAINT_PACK_INVALID", "Normalized rule operator is invalid", { code: rule.code });
+    if (hasOperator) validateOperatorValue(rule, "VISUAL_CONSTRAINT_PACK_INVALID");
+    if (codes.has(rule.code)) fail("VISUAL_CONSTRAINT_DUPLICATE_CODE", "Constraint pack contains duplicate code", { code: rule.code });
+    codes.set(rule.code, true);
   });
   if (rules.length < 15 || rules.length > 30) fail("VISUAL_CONSTRAINT_RULE_COUNT_INVALID", "Constraint pack must have 15-30 rules", { ruleCount: rules.length });
+  detectConflicts(rules);
   const refs = new Set();
   pack.provenance.forEach((record) => {
     requirePlain(record, "VISUAL_CONSTRAINT_PACK_INVALID", "Provenance records must be plain objects");
