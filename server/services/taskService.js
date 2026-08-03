@@ -3,6 +3,12 @@ const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
+const {
+  filterTasksForRead,
+  findTaskForAccess,
+  normalizeActor,
+  ownerSummary
+} = require("./workspaceAccessService");
 
 const WORKFLOW_TYPES = new Set(["suite", "single", "precision"]);
 
@@ -66,12 +72,15 @@ function normalizeTaskInput(input) {
   };
 }
 
-async function createTask(input) {
-  const normalizedInput = normalizeTaskInput(input);
+async function createTask(input, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const normalizedInput = normalizeTaskInput({ ...input, createdBy: actor.id });
   const now = new Date().toISOString();
   const task = {
     id: createId("task"),
     ...normalizedInput,
+    ownerUserId: actor.id,
+    ownershipState: "owned",
     status: "draft",
     createdAt: now,
     updatedAt: now
@@ -95,32 +104,35 @@ async function createTask(input) {
   return task;
 }
 
-async function listTasks(filters = {}) {
+async function listTasks(filters = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const status = normalizeString(filters.status);
   const workflowType = normalizeString(filters.workflowType);
   const limit = Math.min(Number(filters.limit) || 50, 100);
 
-  return db.tasks
+  return filterTasksForRead(db.tasks, actor)
     .filter((task) => !status || task.status === status)
     .filter((task) => !workflowType || task.workflowType === workflowType)
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     .slice(0, limit)
-    .map((task) => ({
-      ...task,
-      latestJob: db.generationJobs
+    .map((task) => {
+      const result = {
+        ...task,
+        latestJob: db.generationJobs
         .filter((job) => job.taskId === task.id)
         .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]
-    }));
+      };
+      const owner = ownerSummary(db, task.ownerUserId, actor);
+      return owner === undefined ? result : { ...result, owner };
+    });
 }
 
-async function getTaskDetail(id) {
+async function getTaskDetail(id, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
-  const task = db.tasks.find((item) => item.id === id);
-
-  if (!task) {
-    throw createHttpError(404, "NOT_FOUND", "Task was not found");
-  }
+  const task = findTaskForAccess(db, id, actor, "read");
+  const owner = ownerSummary(db, task.ownerUserId, actor);
 
   const jobs = db.generationJobs
     .filter((job) => job.taskId === id)
@@ -140,7 +152,7 @@ async function getTaskDetail(id) {
   const promptItems = db.promptOptimizationItems.filter((item) => item.taskId === id);
 
   return {
-    task,
+    task: owner === undefined ? task : { ...task, owner },
     assets: db.assets.filter((asset) => asset.taskId === id),
     jobs,
     versions,

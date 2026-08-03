@@ -22,6 +22,7 @@ async function main() {
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const { uploadsDir } = require("../config/storagePaths");
+  const actor = { id: "user-a", role: "designer" };
 
   await ensureDatabase();
   await fs.mkdir(uploadsDir, { recursive: true });
@@ -36,7 +37,7 @@ async function main() {
     url: `/uploads/${firstFile}`,
     thumbnailUrl: `/uploads/${firstFile}`,
     createdBy: "user-a"
-  });
+  }, { actor });
 
   const second = await referenceAssetService.createReferenceAsset({
     fileName: "reference-b.png",
@@ -45,15 +46,15 @@ async function main() {
     url: "https://example.test/reference-b.png",
     thumbnailUrl: "https://example.test/reference-b.png",
     createdBy: "user-b"
-  });
+  }, { actor });
 
-  const listed = await referenceAssetService.listReferenceAssets();
+  const listed = await referenceAssetService.listReferenceAssets({}, actor);
   if (listed.length !== 2 || listed[0].id !== second.id) {
     throw new Error("Expected reference assets to be listed newest first");
   }
 
-  await referenceAssetService.deleteReferenceAsset(second.id, "user-a");
-  if ((await referenceAssetService.listReferenceAssets()).length !== 1) {
+  await referenceAssetService.deleteReferenceAsset(second.id, actor);
+  if ((await referenceAssetService.listReferenceAssets({}, actor)).length !== 1) {
     throw new Error("Expected deleted library record to disappear");
   }
 
@@ -62,7 +63,7 @@ async function main() {
     productName: "Demo product",
     workflowType: "single",
     createdBy: "user-a"
-  });
+  }, actor);
   const third = await referenceAssetService.createReferenceAsset({
     fileName: "reference-c.png",
     mimeType: "image/png",
@@ -70,7 +71,7 @@ async function main() {
     url: "https://example.test/reference-c.png",
     thumbnailUrl: "https://example.test/reference-c.png",
     createdBy: "user-a"
-  });
+  }, { actor });
   const reused = await assetService.createAssetsFromReferenceLibrary(task.id, {
     referenceAssetIds: [first.id, third.id, first.id],
     type: "product_white_bg",
@@ -101,7 +102,7 @@ async function main() {
     createdBy: "user-a"
   });
 
-  await referenceAssetService.deleteReferenceAsset(first.id, "user-a");
+  await referenceAssetService.deleteReferenceAsset(first.id, actor);
   await fs.access(firstPath);
   const db = await readDatabase();
   if (db.referenceAssets.some((asset) => asset.id === first.id) || !db.assets.some((asset) => asset.url === first.url)) {
@@ -109,7 +110,7 @@ async function main() {
   }
 
   await expectRejects(
-    () => referenceAssetService.deleteReferenceAsset("missing-reference", "user-a"),
+    () => referenceAssetService.deleteReferenceAsset("missing-reference", actor),
     "NOT_FOUND"
   );
 

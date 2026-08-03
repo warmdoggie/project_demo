@@ -112,6 +112,7 @@ function createFakes(options = {}) {
 
 async function persistenceCases() {
   const { createStoredImageService } = require("../services/storedImageService");
+  const actor = { id: "user_1", role: "designer" };
   const taskFakes = createFakes();
   const taskService = createStoredImageService({
     objectStorage: taskFakes.objectStorage,
@@ -168,11 +169,12 @@ async function persistenceCases() {
     createId: () => "reference_1",
     createReferenceAsset: async (input, options) => {
       assert.equal(options.allowPreallocatedId, true);
+      assert.deepEqual(options.actor, actor);
       return input;
     },
     logger: referenceFakes.logger
   });
-  const reference = await referenceService.persistReferenceUpload({ file: imageFile(), actorId: "user_1" });
+  const reference = await referenceService.persistReferenceUpload({ file: imageFile(), actor });
   assert.equal(reference.objectKey, "frame/reference-assets/reference_1/source.png");
   assert.equal(reference.url, "/api/stored-objects/reference-assets/reference_1");
   assert.equal(reference.thumbnailUrl, reference.url);
@@ -252,8 +254,9 @@ async function internalIdCases() {
   const { createAsset } = require("../services/assetService");
   const { createAssetsFromReferenceLibrary } = require("../services/assetService");
   const { createReferenceAsset } = require("../services/referenceAssetService");
+  const actor = { id: "user_1", role: "designer" };
   await ensureDatabase();
-  const task = await createTask({ title: "ID boundary", productName: "Demo", workflowType: "single" });
+  const task = await createTask({ title: "ID boundary", productName: "Demo", workflowType: "single" }, actor);
   const fields = {
     type: "reference_layout",
     fileName: "pixel.png",
@@ -275,9 +278,9 @@ async function internalIdCases() {
     sha256: "a".repeat(64),
     width: 1,
     height: 1
-  }, { allowPreallocatedId: true });
+  }, { allowPreallocatedId: true, actor });
   assert.equal(internalReference.id, "internal_reference");
-  const publicReference = await createReferenceAsset({ ...fields, id: internalReference.id });
+  const publicReference = await createReferenceAsset({ ...fields, id: internalReference.id }, { actor });
   assert.notEqual(publicReference.id, internalReference.id, "public reference input must not choose an existing ID");
   const [reused] = await createAssetsFromReferenceLibrary(task.id, {
     referenceAssetIds: [internalReference.id],
@@ -356,6 +359,11 @@ async function routeCases() {
   delete require.cache[require.resolve("../routes/referenceAssets")];
   const app = express();
   app.use(express.json());
+  app.use((req, res, next) => {
+    void res;
+    req.currentUser = { id: "user_1", role: "designer" };
+    next();
+  });
   app.use("/api/tasks/:taskId/assets", require("../routes/assets"));
   app.use("/api/reference-assets", require("../routes/referenceAssets"));
   app.use((error, req, res, next) => {

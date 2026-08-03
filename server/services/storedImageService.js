@@ -70,7 +70,7 @@ function createStoredImageService(options = {}) {
     });
   }
 
-  async function persistReferenceUpload({ file, actorId }) {
+  async function persistReferenceUpload({ file, actor }) {
     const image = await validateImageFile(file, limits);
     const id = allocateId("reference");
     const objectKey = referenceSourceKey({ assetId: id, extension: image.extension });
@@ -92,8 +92,7 @@ function createStoredImageService(options = {}) {
         height: image.height,
         url,
         thumbnailUrl: url,
-        createdBy: actorId
-      }, { allowPreallocatedId: true })
+      }, { allowPreallocatedId: true, actor })
     });
   }
 

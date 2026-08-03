@@ -6,6 +6,12 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { uploadsDir } = require("../config/storagePaths");
 const { createObjectStorage } = require("../storage/objectStorage");
+const {
+  filterReferencesForRead,
+  findReferenceForAccess,
+  normalizeActor,
+  ownerSummary
+} = require("./workspaceAccessService");
 
 const defaultObjectStorage = createObjectStorage();
 
@@ -42,12 +48,15 @@ function normalizeReferenceAssetInput(input) {
 }
 
 async function createReferenceAsset(input, options = {}) {
-  const normalized = normalizeReferenceAssetInput(input);
+  const actor = normalizeActor(options.actor);
+  const normalized = normalizeReferenceAssetInput({ ...input, createdBy: actor.id });
   const preallocatedId = options.allowPreallocatedId ? normalizeString(input?.id) : "";
   const now = new Date().toISOString();
   const asset = {
     id: preallocatedId || createId("reference"),
     ...normalized,
+    ownerUserId: actor.id,
+    ownershipState: "owned",
     createdAt: now
   };
 
@@ -71,14 +80,19 @@ async function createReferenceAsset(input, options = {}) {
   return asset;
 }
 
-async function listReferenceAssets(filters = {}) {
+async function listReferenceAssets(filters = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 200);
 
-  return (db.referenceAssets || [])
+  return filterReferencesForRead(db.referenceAssets, actor)
     .filter((asset) => asset.deletionPending !== true)
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    .slice(0, limit);
+    .slice(0, limit)
+    .map((asset) => {
+      const owner = ownerSummary(db, asset.ownerUserId, actor);
+      return owner === undefined ? asset : { ...asset, owner };
+    });
 }
 
 function localUploadPath(url) {
@@ -97,7 +111,8 @@ function isReferencedBy(deleted, assets) {
   return assets.some((asset) => asset.url === deleted.url);
 }
 
-async function deleteReferenceAsset(id, actorId, options = {}) {
+async function deleteReferenceAsset(id, actorInput, options = {}) {
+  const actor = normalizeActor(actorInput);
   const normalizedId = normalizeString(id);
   const objectStorage = options.objectStorage || defaultObjectStorage;
   let deleted;
@@ -106,8 +121,7 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
   let markedPending = false;
 
   await updateDatabase((db) => {
-    deleted = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
-    if (!deleted) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
+    deleted = findReferenceForAccess(db, normalizedId, actor, "write");
 
     const remainingReferences = (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
     const remainingAssets = [...remainingReferences, ...(db.assets || [])];
@@ -131,7 +145,7 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
       ...db,
       referenceAssets: remainingReferences
     }, {
-      actorId: normalizeString(actorId),
+      actorId: actor.id,
       action: "reference_asset.deleted",
       entityType: "referenceAsset",
       entityId: deleted.id,
@@ -169,7 +183,7 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
         ...db,
         referenceAssets: (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId)
       }, {
-        actorId: normalizeString(actorId),
+        actorId: actor.id,
         action: "reference_asset.deleted",
         entityType: "referenceAsset",
         entityId: deleted.id,

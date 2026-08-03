@@ -12,6 +12,7 @@
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:workspace-policy": "node server/scripts/verifyWorkspaceAccessPolicy.js",
+    "verify:workspace-roots": "node server/scripts/verifyWorkspaceRoots.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
     "verify:precision-provider": "node server/scripts/verifyPrecisionProvider.js",
     "verify:postgres": "node server/scripts/verifyPostgresStorage.js",
