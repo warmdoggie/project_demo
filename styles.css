@@ -5192,31 +5192,78 @@ textarea {
 }
 
 #singleView .single-canvas-area {
-  grid-template-columns: minmax(190px, 240px) minmax(560px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(560px, 1fr);
   align-items: stretch;
 }
 
-#singleView .reference-frame {
-  justify-content: stretch;
+.single-materials-frame {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
 }
 
-#singleView .reference-visual {
-  min-height: 560px;
+.single-material-pickers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.single-material-picker-wrap {
+  min-width: 0;
+  display: flex;
+}
+
+.single-material-picker {
+  width: 100%;
   height: 100%;
-  aspect-ratio: auto;
-  padding: 16px;
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--control-radius);
+  color: var(--text-soft);
+  background: var(--surface-soft);
+  text-align: left;
 }
 
-#singleView .reference-visual.has-file {
-  align-items: stretch;
-  justify-content: flex-start;
+.single-material-picker:hover,
+.single-material-picker:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
-#singleView .reference-visual.has-file > #singleReferenceImage,
-#singleView .reference-visual.has-file > span,
-#singleView .reference-visual.has-file > strong,
-#singleView .reference-visual.has-file > small {
-  display: none;
+.single-material-picker > span:first-child {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.single-material-picker > span:last-child,
+.single-material-picker strong,
+.single-material-picker small {
+  min-width: 0;
+  display: block;
+}
+
+.single-material-picker strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.single-material-picker small {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reference-thumb-stack {
@@ -5287,7 +5334,6 @@ textarea {
 .upload-preview-grid::-webkit-scrollbar { height: 5px; }
 .upload-preview-grid::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(99, 127, 221, .5); }
 
-.reference-visual.has-upload-preview > #singleReferenceImage,
 .reference-visual.has-upload-preview > span {
   display: none;
 }
@@ -5600,10 +5646,21 @@ body[data-view="single"] .single-workspace {
 body[data-view="single"] .single-canvas-area,
 body[data-view="single"] #singleView .single-canvas-area {
   min-height: 0;
-  grid-template-columns: minmax(170px, 220px) minmax(520px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(360px, 1fr);
   gap: 24px;
   padding: 24px 28px;
   overflow: auto;
+}
+
+body[data-view="single"] .single-material-picker {
+  font-size: 16px;
+}
+
+@media (max-width: 760px) {
+  .single-material-pickers {
+    grid-template-columns: 1fr;
+  }
 }
 
 body[data-view="single"] .reference-visual,
@@ -6556,7 +6613,7 @@ html[data-theme="day"] #promptOutput {
   width: min(980px, 100%);
   max-height: min(780px, 92vh);
   display: grid;
-  grid-template-rows: auto auto auto minmax(160px, 1fr) auto;
+  grid-template-rows: auto auto auto auto minmax(160px, 1fr) auto;
   gap: 16px;
   padding: 24px;
   overflow: hidden;
@@ -6631,6 +6688,13 @@ html[data-theme="day"] #promptOutput {
 .reference-library-upload span {
   color: var(--accent);
   font-size: 20px;
+}
+
+.reference-library-upload-feedback {
+  min-height: 20px;
+  margin: -8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .reference-library-grid {

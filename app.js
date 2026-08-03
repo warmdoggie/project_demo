@@ -442,19 +442,12 @@ function updateUploadLabel(input, files, feedback = "") {
 
   const labels = {
     suiteProductFile: ["#productFileLabel", "白底图、细节图、不同角度"],
-    suiteReferenceFile: ["#referenceFileLabel", "参考图、排版或品牌规范"],
-    singleProductFile: ["#singleProductFileLabel", "建议使用已完成 AI 修图的产品图"]
+    suiteReferenceFile: ["#referenceFileLabel", "参考图、排版或品牌规范"]
   };
   const config = labels[input.id];
   if (config) {
     document.querySelector(config[0]).textContent = labelText || config[1];
     return;
-  }
-
-  if (input.id === "singleReferenceFile") {
-    const zone = document.querySelector("#singleReferencePreview");
-    zone.querySelector("strong").textContent = files.length ? `已选择 ${files.length} 张参考图` : "点击上传参考图";
-    zone.querySelector("small").textContent = labelText || "支持排版图、风格图和品牌参考";
   }
 }
 
@@ -529,15 +522,10 @@ function setupMiniUpload(inputId) {
 
 setupMiniUpload("#suiteProductFile");
 setupMiniUpload("#suiteReferenceFile");
-setupMiniUpload("#singleProductFile");
 
 const requestReferenceInput = document.querySelector("#referenceFile");
 requestReferenceInput.addEventListener("change", () => {
   handleUploadSelection(requestReferenceInput, document.querySelector("#uploadBox"), [...requestReferenceInput.files]);
-});
-
-document.querySelector("#singleReferenceFile").addEventListener("change", (event) => {
-  handleUploadSelection(event.target, document.querySelector("#singleReferencePreview"), [...event.target.files]);
 });
 
 document.querySelectorAll("[data-save-upload]").forEach((button) => {
@@ -1870,10 +1858,14 @@ function renderLibrarySelectionSummary(inputId) {
     document.querySelector("#referenceFileLabel").textContent = count ? `${count} 个素材库参考图已选` : "参考图、排版或品牌规范";
   }
   if (inputId === "singleReferenceFile") {
-    document.querySelector("#singleReferencePreview small").textContent = count ? `${count} 个素材库参考图已选` : "支持排版图、风格图和品牌参考";
+    document.querySelector("#singleReferenceFileLabel").textContent = count
+      ? `已从素材库选择 ${count} 张`
+      : "从素材库选择";
   }
   if (inputId === "singleProductFile") {
-    document.querySelector("#singleProductFileLabel").textContent = count ? `${count} 个已保存产品素材已选` : "建议使用已完成 AI 修图的产品图";
+    document.querySelector("#singleProductFileLabel").textContent = count
+      ? `已从素材库选择 ${count} 张`
+      : "从素材库选择";
   }
   if (inputId === "temuStandardFiles") {
     renderTemuLibrarySelectionSummary(inputId, "temuStandardLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");
@@ -1960,7 +1952,7 @@ function renderReferenceLibrary() {
   const grid = document.querySelector("#referenceLibraryGrid");
   grid.innerHTML = "";
   if (!referenceLibraryAssets.length) {
-    grid.innerHTML = '<p class="reference-library-empty">还没有素材。上传产品图、排版参考或品牌视觉后，可在任何制图方式中复用。</p>';
+    grid.innerHTML = '<p class="reference-library-empty">素材库还是空的。点击上方“上传图片”添加第一张素材。</p>';
   }
   referenceLibraryAssets.forEach((asset) => {
     const card = document.createElement("article");
@@ -2066,11 +2058,18 @@ document.addEventListener("keydown", (event) => {
 document.querySelector("#referenceLibraryUpload").addEventListener("change", async (event) => {
   const files = [...event.target.files];
   if (!files.length) return;
+  const feedback = document.querySelector("#referenceLibraryUploadFeedback");
   const formData = new FormData();
   files.forEach((file) => formData.append("files", file));
-  await apiRequest("/api/reference-assets/upload", { method: "POST", body: formData });
   event.target.value = "";
-  await refreshReferenceLibrary();
+  feedback.textContent = "正在上传…";
+  try {
+    await apiRequest("/api/reference-assets/upload", { method: "POST", body: formData });
+    await refreshReferenceLibrary();
+    feedback.textContent = `已上传 ${files.length} 张图片，可直接选择使用`;
+  } catch (error) {
+    feedback.textContent = error.message || "上传失败，请重试";
+  }
 });
 
 window.FrameAssetLibrary = {
