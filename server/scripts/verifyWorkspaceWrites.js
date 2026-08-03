@@ -11,6 +11,10 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 function fixture() {
   const db = baseWorkspaceDatabase();
   db.tasks = db.tasks.map((task) => ({ ...task, workflowType: "single", imageTypes: ["main"], status: "generated" }));
+  db.tasks.push({
+    id: "task_admin", title: "Admin Task", workflowType: "single", imageTypes: ["main"], status: "generated",
+    ownerUserId: "user_admin", ownershipState: "owned", createdBy: "user_admin"
+  });
   db.referenceAssets = db.referenceAssets.map((asset) => ({
     ...asset, fileName: `${asset.id}.png`, mimeType: "image/png", size: 1,
     storageType: "oss", bucket: "heci-002", objectKey: `frame/reference-assets/${asset.id}/source.png`,
@@ -85,6 +89,7 @@ async function main() {
     reset();
     await verify(() => unchanged(() => assetService.createAssetsFromReferenceLibrary("task_b", { referenceAssetIds: ["reference_b"], type: "product_standard" }, userA), 404, "NOT_FOUND"));
     await verify(() => unchanged(() => assetService.createAssetsFromReferenceLibrary("task_a", { referenceAssetIds: ["reference_b"], type: "product_standard" }, userA), 404, "NOT_FOUND"));
+    await verify(() => unchanged(() => assetService.createAssetsFromReferenceLibrary("task_admin", { referenceAssetIds: ["reference_b"], type: "product_standard" }, admin), 403, "READ_ONLY_ADMIN_ACCESS"));
     await verify(async () => assert.equal((await assetService.createAssetsFromReferenceLibrary("task_a", { referenceAssetIds: ["reference_a"], type: "product_standard" }, userA))[0].createdBy, "user_a"));
 
     reset();
@@ -168,7 +173,7 @@ async function main() {
       assert.equal(actorIds.includes("user_a"), true);
     });
 
-    assert.equal(cases, 38);
+    assert.equal(cases, 39);
     console.log(JSON.stringify({ ok: true, cases }, null, 2));
   } finally {
     restore();

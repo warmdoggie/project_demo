@@ -737,18 +737,20 @@ function renderReferenceLibrary(assets = referenceLibraryAssets) {
     const deleteControl = canMutate
       ? `<button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`
       : "";
-    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span>${ownerLabel}${readOnlyBadge}</button>${standardizeControl}${deleteControl}`;
+    card.innerHTML = `<button type="button" class="reference-library-select"${canMutate ? "" : " disabled"}><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span>${ownerLabel}${readOnlyBadge}</button>${standardizeControl}${deleteControl}`;
     const standardizationTrigger = card.querySelector(".reference-library-standardize");
     if (standardizationTrigger) productStandardizationAvailability.registerTrigger(standardizationTrigger);
-    card.querySelector(".reference-library-select").addEventListener("click", () => {
-      if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
-      else {
-        const input = document.getElementById(referenceLibraryTargetId);
-        if (input && !input.multiple) referenceLibrarySelectedIds.clear();
-        referenceLibrarySelectedIds.add(asset.id);
-      }
-      renderReferenceLibrary();
-    });
+    if (canMutate) {
+      card.querySelector(".reference-library-select").addEventListener("click", () => {
+        if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
+        else {
+          const input = document.getElementById(referenceLibraryTargetId);
+          if (input && !input.multiple) referenceLibrarySelectedIds.clear();
+          referenceLibrarySelectedIds.add(asset.id);
+        }
+        renderReferenceLibrary();
+      });
+    }
     card.querySelector(".reference-library-delete")?.addEventListener("click", async () => {
       if (!window.confirm(`从素材库删除“${asset.fileName}”？已用于历史任务的文件会保留。`)) return;
       try {

@@ -38,6 +38,10 @@ verify("rejects a missing actor", () => {
 });
 verify("allows an owner to read", () => assert.equal(policy.canReadOwner(userA, "user_a"), true));
 verify("allows an owner to write", () => assert.equal(policy.canWriteOwner(userA, "user_a"), true));
+verify("does not normalize malformed stored owner IDs into ownership", () => {
+  assert.equal(policy.canReadOwner(userA, " user_a "), false);
+  assert.equal(policy.canWriteOwner(userA, " user_a "), false);
+});
 verify("denies a foreign user read", () => assert.equal(policy.canReadOwner(userA, "user_b"), false));
 verify("denies a foreign user write", () => assert.equal(policy.canWriteOwner(userA, "user_b"), false));
 verify("allows an administrator to read a foreign owner", () => assert.equal(policy.canReadOwner(admin, "user_b"), true));
@@ -93,4 +97,5 @@ verify("returns owner summaries only to administrators", () => {
   });
 });
 
+assert.equal(cases, 21);
 console.log(JSON.stringify({ ok: true, cases }, null, 2));

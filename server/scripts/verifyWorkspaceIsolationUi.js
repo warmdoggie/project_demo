@@ -145,6 +145,7 @@ async function main() {
   check(() => assert.match(foreignCard.innerHTML, /B User/));
   check(() => assert.equal(foreignCard.querySelector(".reference-library-delete"), null));
   check(() => assert.equal(foreignCard.querySelector(".reference-library-standardize"), null));
+  check(() => assert.match(foreignCard.innerHTML, /reference-library-select[^>]*disabled/));
   ui.renderReferenceLibrary([{ ...foreignReference, id: "reference_admin", ownerUserId: "user_admin" }]);
   const ownCard = elements.get("#referenceLibraryGrid").children[0];
   check(() => assert.notEqual(ownCard.querySelector(".reference-library-delete"), null));
@@ -176,7 +177,7 @@ async function main() {
   precision.setReadOnly(false);
   check(() => assert.equal(precision.isReadOnly(), false));
 
-  assert.equal(cases, 27);
+  assert.equal(cases, 28);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

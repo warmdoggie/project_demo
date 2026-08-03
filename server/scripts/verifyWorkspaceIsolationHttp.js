@@ -178,6 +178,21 @@ async function main() {
     return { status: response.status, headers: response.headers, body: payload };
   }
 
+  async function requestMultipart(cookie, route, fields) {
+    const body = new FormData();
+    for (const [key, value] of Object.entries(fields)) body.append(key, value);
+    const response = await fetch(`${baseUrl}${route}`, {
+      method: "POST",
+      redirect: "manual",
+      headers: cookie ? { Cookie: cookie } : {},
+      body
+    });
+    const text = await response.text();
+    let payload = null;
+    try { payload = text ? JSON.parse(text) : null; } catch { payload = text; }
+    return { status: response.status, headers: response.headers, body: payload };
+  }
+
   async function login(email) {
     const response = await request("", "POST", "/api/auth/login", { email, password: TEST_PASSWORD });
     assert.equal(response.status, 200, `Login failed for ${email}: ${JSON.stringify(response.body)}`);
@@ -339,6 +354,17 @@ async function main() {
       ["deletedBy"],
       "/versions/version_a"
     ));
+    await verify(async () => {
+      const beforeBusiness = businessSnapshot(database);
+      const writesBefore = effects.databaseWrites;
+      const response = await requestMultipart(userA.cookie, "/api/tasks/task_a/assets/upload", { createdBy: "user_b" });
+      expectError(response, 400, "WORKSPACE_IDENTITY_OVERRIDE_FORBIDDEN");
+      assert.deepEqual(businessSnapshot(database), beforeBusiness);
+      assert.equal(effects.databaseWrites, writesBefore + 1);
+      const audit = database.current.auditLogs[0];
+      assert.deepEqual(audit.metadata, { fields: ["createdBy"], method: "POST" });
+      assert.equal(JSON.stringify(audit).includes("user_b"), false);
+    });
 
     await verify(async () => {
       const writesBefore = effects.databaseWrites;
@@ -378,6 +404,7 @@ async function main() {
       assert.equal(response.body.data.auditLogs.some((entry) => entry.action === "workspace.identity_override_rejected"), true);
     });
 
+    assert.equal(cases, 57);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
   } finally {
     await close(server);

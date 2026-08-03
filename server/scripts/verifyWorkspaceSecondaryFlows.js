@@ -104,10 +104,16 @@ async function main() {
       await expectError(() => prompt.savePlanItemPrompt("prompt_inconsistent", {}, userA), 404, "NOT_FOUND");
       database.current.promptOptimizationItems = database.current.promptOptimizationItems.filter((item) => item.id !== "prompt_inconsistent");
     });
+    await check(async () => {
+      database.current.promptOptimizationItems.push({ ...database.current.promptOptimizationItems[1], id: "prompt_read_inconsistent", planId: "plan_a" });
+      await expectError(() => prompt.getPromptOptimization("plan_a", userA), 404, "NOT_FOUND");
+      await expectError(() => prompt.getPromptOptimization("plan_a", admin), 409, "OWNERSHIP_INCONSISTENT");
+      database.current.promptOptimizationItems = database.current.promptOptimizationItems.filter((item) => item.id !== "prompt_read_inconsistent");
+    });
     await check(() => expectError(() => precision.createPrecisionItem("task_a", {}), 401, "UNAUTHORIZED"));
     await check(() => expectError(() => image.createJob("asset_a", {}), 401, "UNAUTHORIZED"));
 
-    assert.equal(cases, 42);
+    assert.equal(cases, 43);
     console.log(JSON.stringify({ ok: true, cases }, null, 2));
   } finally {
     restore();

@@ -3,12 +3,13 @@ const assetService = require("../services/assetService");
 const storedImageService = require("../services/storedImageService");
 const { requireRole } = require("../middleware/auth");
 const { uploadImages } = require("../middleware/upload");
+const rejectWorkspaceIdentityOverride = require("../middleware/rejectWorkspaceIdentityOverride");
 const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router({ mergeParams: true });
 
-router.post("/upload", requireRole(["admin", "operator", "designer"]), uploadImages.array("files", 8), async (req, res, next) => {
+router.post("/upload", requireRole(["admin", "operator", "designer"]), uploadImages.array("files", 8), rejectWorkspaceIdentityOverride, async (req, res, next) => {
   try {
     const files = req.files || [];
     const type = req.body.type || "reference_layout";

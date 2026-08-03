@@ -385,7 +385,7 @@ async function routeCases() {
     const taskUpload = multipartRequest([
       { name: "first.png", buffer: ONE_PIXEL_PNG },
       { name: "second.png", buffer: ONE_PIXEL_PNG }
-    ], { type: "reference_layout", sortOrder: "4", createdBy: "user_1" });
+    ], { type: "reference_layout", sortOrder: "4" });
     const taskResponse = await fetch(`${baseUrl}/api/tasks/task_1/assets/upload`, {
       method: "POST",
       headers: { "Content-Type": taskUpload.contentType },

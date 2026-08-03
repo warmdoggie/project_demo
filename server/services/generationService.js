@@ -606,6 +606,15 @@ async function getGenerationJob(id, actorInput) {
   const task = db.tasks.find((item) => item.id === job.taskId);
   if (!task) ownershipInconsistent(actor, "Generation job parent task is missing");
   requireOwnerRead(actor, task.ownerUserId);
+  if (detail.versions.some((version) => version.taskId !== job.taskId)) {
+    ownershipInconsistent(actor, "Generation job version relationship is inconsistent");
+  }
+  if (detail.versions.some((version) => {
+    const asset = db.assets.find((item) => item.id === version.assetId);
+    return !asset || asset.taskId !== job.taskId;
+  })) {
+    ownershipInconsistent(actor, "Generation job asset relationship is inconsistent");
+  }
   return detail;
 }
 

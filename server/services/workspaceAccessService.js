@@ -13,12 +13,12 @@ function normalizeActor(user) {
 
 function canReadOwner(user, ownerUserId) {
   const actor = normalizeActor(user);
-  return actor.role === "admin" || Boolean(text(ownerUserId) && text(ownerUserId) === actor.id);
+  return actor.role === "admin" || Boolean(typeof ownerUserId === "string" && ownerUserId && ownerUserId === actor.id);
 }
 
 function canWriteOwner(user, ownerUserId) {
   const actor = normalizeActor(user);
-  return Boolean(text(ownerUserId) && text(ownerUserId) === actor.id);
+  return Boolean(typeof ownerUserId === "string" && ownerUserId && ownerUserId === actor.id);
 }
 
 function requireOwnerRead(actor, ownerUserId) {

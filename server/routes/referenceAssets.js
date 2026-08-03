@@ -3,6 +3,7 @@ const referenceAssetService = require("../services/referenceAssetService");
 const storedImageService = require("../services/storedImageService");
 const { requireRole } = require("../middleware/auth");
 const { uploadImages } = require("../middleware/upload");
+const rejectWorkspaceIdentityOverride = require("../middleware/rejectWorkspaceIdentityOverride");
 const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
@@ -17,7 +18,7 @@ router.get("/", async (req, res, next) => {
   }
 });
 
-router.post("/upload", requireRole(writeRoles), uploadImages.array("files", 8), async (req, res, next) => {
+router.post("/upload", requireRole(writeRoles), uploadImages.array("files", 8), rejectWorkspaceIdentityOverride, async (req, res, next) => {
   try {
     const assets = [];
     for (const file of req.files || []) {

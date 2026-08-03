@@ -113,6 +113,14 @@ async function main() {
     await verify(async () => assert.equal((await generationService.getGenerationJob("job_b", admin)).job.id, "job_b"));
     await verify(async () => expectAccessError(() => generationService.getGenerationJob("job_orphan", userA), 404, "NOT_FOUND"));
     await verify(async () => expectAccessError(() => generationService.getGenerationJob("job_orphan", admin), 409, "OWNERSHIP_INCONSISTENT"));
+    await verify(async () => {
+      database.current.generatedVersions.push({
+        id: "version_job_conflict", taskId: "task_b", jobId: "job_a", assetId: "asset_b", candidateIndex: 3
+      });
+      await expectAccessError(() => generationService.getGenerationJob("job_a", userA), 404, "NOT_FOUND");
+      await expectAccessError(() => generationService.getGenerationJob("job_a", admin), 409, "OWNERSHIP_INCONSISTENT");
+      database.current.generatedVersions = database.current.generatedVersions.filter((version) => version.id !== "version_job_conflict");
+    });
 
     await verify(async () => assert.equal((await precisionWorkflowService.getPrecisionWorkspace("task_a", userA)).task.id, "task_a"));
     await verify(async () => expectAccessError(() => precisionWorkflowService.getPrecisionWorkspace("task_b", userA), 404, "NOT_FOUND"));
@@ -193,7 +201,7 @@ async function main() {
       }
     });
 
-    assert.equal(cases, 31);
+    assert.equal(cases, 32);
     console.log(JSON.stringify({ ok: true, cases }, null, 2));
   } finally {
     restoreStorage();

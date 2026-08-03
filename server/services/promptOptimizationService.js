@@ -722,6 +722,9 @@ async function getPromptOptimization(planId, actorInput) {
   const db = await readDatabase();
   const plan = planForAccess(db, planId, actor, "read");
   const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
+  if (items.some((item) => item.taskId !== plan.taskId)) {
+    ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
+  }
   const itemIds = new Set(items.map((item) => item.id));
   return {
     plan,
