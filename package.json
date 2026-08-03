@@ -8,6 +8,7 @@
     "db:down": "docker compose down",
     "hooks:install": "git config core.hooksPath .githooks",
     "verify:phase4": "node server/scripts/verifyPhase4.js",
+    "verify:visual-ontology-catalog": "node server/scripts/verifyVisualOntologyCatalog.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
