@@ -54,10 +54,23 @@ async function main() {
   assert.equal(controller.getState().facts.colorDescription, "watermelon red");
   assert.equal(requests.find((item) => item.url.endsWith("/assets/upload")).body.entries.filter(([name]) => name === "files").length, 2);
 
+  controller.setFiles([{ name: "replacement.png" }]);
+  assert.equal(controller.getState().taskId, null);
+  assert.deepEqual(controller.getState().assets, []);
+  await assert.rejects(controller.generate(), /确认/);
+  await controller.prepare();
+  assert.equal(controller.getState().factsConfirmed, false);
+
   await assert.rejects(controller.generate(), /确认/);
   controller.setField("productType", "唇釉");
   controller.setField("skuName", "04 Watermelon");
+  controller.setField("colorDescription", "confirmed mauve");
   controller.setField("textureType", "水润镜面");
+  controller.confirmFacts();
+  await controller.prepare();
+  assert.equal(controller.getState().facts.colorDescription, "watermelon red");
+  assert.equal(controller.getState().factsConfirmed, false);
+  await assert.rejects(controller.generate(), /确认/);
   controller.confirmFacts();
   controller.setIncludeModel(true);
   await controller.generate();
@@ -72,21 +85,28 @@ async function main() {
   await controller.save();
   assert.deepEqual(requests.at(-1).body.versionIds, ["texture_v2", "model_v1"]);
 
+  failSave = true;
+  await assert.rejects(controller.save(), /save failed/);
+  assert.deepEqual(controller.getState().selected, { texture: "texture_v2", model: "model_v1" });
+  failSave = false;
+
+  const modelVersions = controller.getState().groups.model.versions;
   await controller.regenerate("texture");
   assert.deepEqual(requests.find((item) => item.url.endsWith("/generations") && item.body.kinds.length === 1).body.kinds, ["texture"]);
+  assert.equal(controller.getState().selected.texture, null);
+  assert.equal(controller.getState().selected.model, "model_v1");
+  assert.deepEqual(controller.getState().groups.model.versions, modelVersions);
+  assert.throws(() => controller.select("texture", "missing_version"), /current group/);
   const textureVersions = controller.getState().groups.texture.versions;
   failModelPoll = true;
   await controller.regenerate("model");
   assert.deepEqual(controller.getState().groups.texture.versions, textureVersions);
   assert.equal(controller.getState().groups.model.phase, "failed");
 
-  failSave = true;
-  await assert.rejects(controller.save(), /save failed/);
-  assert.deepEqual(controller.getState().selected, { texture: "texture_v2", model: "model_v1" });
   controller.setField("colorDescription", "changed red");
   assert.equal(controller.getState().factsConfirmed, false);
 
-  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
 }
 
 main().catch((error) => {

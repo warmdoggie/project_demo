@@ -37,7 +37,7 @@
 
     function setFiles(next) {
       files = [...(next || [])].slice(0, 2);
-      update({ factsConfirmed: false });
+      update({ taskId: null, assets: [], factsConfirmed: false, phase: "idle" });
     }
 
     function setField(key, value) {
@@ -56,7 +56,7 @@
 
     async function prepare() {
       if (!files.length) throw new Error("请上传产品白底图");
-      update({ phase: "preparing", message: "" });
+      update({ phase: "preparing", message: "", factsConfirmed: false });
       const created = await request("/api/tasks", {
         method: "POST",
         body: { title: state.facts.skuName || "AI SKU 图草稿", workflowType: "sku_image", imageTypes: ["sku", "model"] }
@@ -75,13 +75,18 @@
         taskId: created.task.id,
         assets: uploaded.assets,
         facts: { ...state.facts, ...Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value)) },
-        phase: "ready"
+        phase: "ready",
+        factsConfirmed: false
       });
     }
 
     async function runKinds(kinds) {
       if (!state.taskId || !state.factsConfirmed) throw new Error("请先上传图片并确认颜色与质地资料");
-      update({ phase: "generating", message: "" });
+      update({
+        phase: "generating",
+        message: "",
+        selected: { ...state.selected, ...Object.fromEntries(kinds.map((kind) => [kind, null])) }
+      });
       kinds.forEach((kind) => updateGroup(kind, { phase: "generating", error: "" }));
       const result = await request(`/api/sku-images/${state.taskId}/generations`, {
         method: "POST",
@@ -126,6 +131,9 @@
 
     function select(kind, versionId) {
       if (!Object.hasOwn(state.selected, kind)) throw new Error("Unknown SKU image group");
+      if (!state.groups[kind].versions.some((version) => version.id === versionId)) {
+        throw new Error("Version does not belong to the current group");
+      }
       update({ selected: { ...state.selected, [kind]: versionId } });
     }
 
