@@ -6608,7 +6608,7 @@ html[data-theme="day"] #promptOutput {
   width: min(980px, 100%);
   max-height: min(780px, 92vh);
   display: grid;
-  grid-template-rows: auto auto auto minmax(160px, 1fr) auto;
+  grid-template-rows: auto auto auto auto minmax(160px, 1fr) auto;
   gap: 16px;
   padding: 24px;
   overflow: hidden;
@@ -6683,6 +6683,13 @@ html[data-theme="day"] #promptOutput {
 .reference-library-upload span {
   color: var(--accent);
   font-size: 20px;
+}
+
+.reference-library-upload-feedback {
+  min-height: 20px;
+  margin: -8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .reference-library-grid {

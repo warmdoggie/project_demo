@@ -77,4 +77,8 @@ for (const inputId of reusableInputIds) {
   assert(html.includes(`data-reference-library-target="${inputId}"`), `${inputId} should reuse library assets`);
 }
 assert(!html.includes('data-reference-library-target="precisionManualFile"'), "manual precision delivery should remain upload-only");
-console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
+assert(/id="referenceLibraryUpload"[^>]*multiple/.test(html), "asset library should accept multiple image uploads");
+assert(html.includes("上传图片"), "asset library should expose a concise upload action");
+assert(html.includes('id="referenceLibraryUploadFeedback"'), "asset library should expose upload feedback");
+assert(app.includes('document.querySelector("#referenceLibraryUploadFeedback")'), "library uploads should update modal-local feedback");
+console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));
