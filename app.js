@@ -134,6 +134,46 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || localStorage.getItem("frame-api-base-url")
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
+const FrameWorkspaceAccess = {
+  canMutate(ownerUserId) {
+    return Boolean(currentUser?.id && ownerUserId && currentUser.id === ownerUserId);
+  },
+  isForeignAdmin(ownerUserId) {
+    return Boolean(
+      currentUser?.role === "admin"
+      && ownerUserId
+      && ownerUserId !== currentUser.id
+    );
+  }
+};
+window.FrameWorkspaceAccess = FrameWorkspaceAccess;
+let activeGenerationReadOnly = false;
+const generationMutationControlIds = [
+  "temuSuiteRevisionPrompt", "temuApplySuiteRevision", "temuSaveSelectedSuite",
+  "singleProduct", "singleBrand", "singleDimensions", "singlePackageText", "singleSkus",
+  "singleImageType", "singleSellingPoint", "singleIngredients", "singleAccessories",
+  "singleCraft", "singleUsageAdvice", "singleAfterSales", "singleModelProfile", "singleAudience",
+  "singleProductFile", "singleReferenceFile", "generateSinglePromptDraft", "singlePrompt",
+  "singlePromptReviewed", "generateSingle", "singleRevisionPrompt", "applySingleRevision", "approveSingle"
+];
+
+function setGenerationReadOnly(ownerUserId) {
+  activeGenerationReadOnly = !FrameWorkspaceAccess.canMutate(ownerUserId);
+  generationMutationControlIds
+    .map((id) => document.querySelector(`#${id}`))
+    .filter(Boolean)
+    .forEach((control) => {
+      if (activeGenerationReadOnly) {
+        if (control.dataset.workspacePreviousDisabled === undefined) {
+          control.dataset.workspacePreviousDisabled = control.disabled ? "true" : "false";
+        }
+        control.disabled = true;
+      } else if (control.dataset.workspacePreviousDisabled !== undefined) {
+        control.disabled = control.dataset.workspacePreviousDisabled === "true";
+        delete control.dataset.workspacePreviousDisabled;
+      }
+    });
+}
 const appShell = document.querySelector(".app-shell");
 const sidebarToggle = document.querySelector("#sidebarToggle");
 
@@ -673,20 +713,33 @@ productStandardizationAvailability = createProductStandardizationAvailability({
   open: openProductStandardization
 });
 
-function renderReferenceLibrary() {
+function renderReferenceLibrary(assets = referenceLibraryAssets) {
   const grid = document.querySelector("#referenceLibraryGrid");
   productStandardizationAvailability.clearTriggers();
   grid.innerHTML = "";
-  if (!referenceLibraryAssets.length) {
+  if (!assets.length) {
     grid.innerHTML = '<p class="reference-library-empty">还没有素材。上传产品图、排版参考或品牌视觉后，可在任何制图方式中复用。</p>';
   }
-  referenceLibraryAssets.forEach((asset) => {
+  assets.forEach((asset) => {
     const card = document.createElement("article");
     card.className = "reference-library-card";
     card.classList.toggle("selected", referenceLibrarySelectedIds.has(asset.id));
-    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></button><button type="button" class="reference-library-standardize" data-standardize-asset="${escapeHtml(asset.id)}" hidden>产品图标准化</button><button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`;
+    const canMutate = FrameWorkspaceAccess.canMutate(asset.ownerUserId);
+    const ownerLabel = currentUser?.role === "admin" && asset.owner
+      ? `<small class="workspace-owner">${escapeHtml(asset.owner.name || asset.owner.email || asset.owner.id)}${asset.owner.email ? ` · ${escapeHtml(asset.owner.email)}` : ""}</small>`
+      : "";
+    const readOnlyBadge = currentUser?.role === "admin" && !FrameWorkspaceAccess.canMutate(asset.ownerUserId)
+      ? '<span class="workspace-read-only">\u53ea\u8bfb</span>'
+      : "";
+    const standardizeControl = canMutate
+      ? `<button type="button" class="reference-library-standardize" data-standardize-asset="${escapeHtml(asset.id)}" hidden>产品图标准化</button>`
+      : "";
+    const deleteControl = canMutate
+      ? `<button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`
+      : "";
+    card.innerHTML = `<button type="button" class="reference-library-select"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span>${ownerLabel}${readOnlyBadge}</button>${standardizeControl}${deleteControl}`;
     const standardizationTrigger = card.querySelector(".reference-library-standardize");
-    productStandardizationAvailability.registerTrigger(standardizationTrigger);
+    if (standardizationTrigger) productStandardizationAvailability.registerTrigger(standardizationTrigger);
     card.querySelector(".reference-library-select").addEventListener("click", () => {
       if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
       else {
@@ -696,7 +749,7 @@ function renderReferenceLibrary() {
       }
       renderReferenceLibrary();
     });
-    card.querySelector(".reference-library-delete").addEventListener("click", async () => {
+    card.querySelector(".reference-library-delete")?.addEventListener("click", async () => {
       if (!window.confirm(`从素材库删除“${asset.fileName}”？已用于历史任务的文件会保留。`)) return;
       try {
         await apiRequest(`/api/reference-assets/${asset.id}`, { method: "DELETE" });
@@ -706,7 +759,7 @@ function renderReferenceLibrary() {
       removeReferenceAssetFromSelections(asset.id);
       await refreshReferenceLibrary();
     });
-    standardizationTrigger.addEventListener("click", async (event) => {
+    standardizationTrigger?.addEventListener("click", async (event) => {
       event.stopPropagation();
       await productStandardizationAvailability.tryOpen(asset, event.currentTarget);
     });
@@ -1132,6 +1185,9 @@ function setSuiteArtboardCount(count) {
 
 function renderSuiteJob(detail) {
   const job = detail.job;
+  const readOnly = detail.task
+    ? !FrameWorkspaceAccess.canMutate(detail.task.ownerUserId)
+    : activeGenerationReadOnly;
   setSuiteArtboardCount(Number(job.requestedCount || job.slots?.length || 0));
   const assetsById = new Map((detail.assets || []).map((asset) => [asset.id, asset]));
   document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {
@@ -1148,7 +1204,7 @@ function renderSuiteJob(detail) {
     artboard.dataset.verificationStatus = slot.verificationStatus || "";
     const selector = artboard.querySelector(".slot-select");
     if (selector) {
-      selector.disabled = slot.status !== "succeeded";
+      selector.disabled = readOnly || slot.status !== "succeeded";
       selector.title = slot.status === "succeeded" ? "选择此图" : "产品保真通过后才能选择";
     }
     const version = GenerationLifecycle.versionForSlot(detail.versions || [], slot);
@@ -1165,6 +1221,7 @@ function renderSuiteJob(detail) {
     image.alt = `Generated candidate ${slot.index}`;
     artboard.prepend(image);
     artboard.classList.add("has-generated-preview");
+    if (!readOnly) {
     const deleteAction = document.createElement("button");
     deleteAction.type = "button";
     deleteAction.className = "generated-delete-action";
@@ -1187,6 +1244,7 @@ function renderSuiteJob(detail) {
       }
     });
     artboard.append(deleteAction);
+    }
     if (slot.status === "manual_review_required") {
       const badge = document.createElement("span");
       badge.className = "suite-fidelity-badge";
@@ -1206,7 +1264,7 @@ function renderSuiteJob(detail) {
       });
       artboard.append(review);
     }
-    if (slot.status === "failed" && slot.promptOptimizationItemId) {
+    if (!readOnly && slot.status === "failed" && slot.promptOptimizationItemId) {
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "fidelity-retry-action";
@@ -1383,6 +1441,10 @@ function selectedUnsavedSuiteArtboards() {
 function updateSuiteSaveButton() {
   const button = document.querySelector(suiteUi.saveSelection);
   if (!button) return;
+  if (activeGenerationReadOnly) {
+    button.disabled = true;
+    return;
+  }
 
   const targets = selectedUnsavedSuiteArtboards();
   button.disabled = targets.length === 0;
@@ -1647,7 +1709,9 @@ function backendHistoryItemToRecord(item) {
     title: item.title || item.productName || "Untitled result",
     prompt: item.prompt || "",
     imageUrl: item.thumbnailUrl || item.url || "",
-    isRemote: true
+    isRemote: true,
+    ownerUserId: item.ownerUserId,
+    owner: item.owner
   };
 }
 
@@ -1749,6 +1813,12 @@ function renderTaskRows(tasks) {
 
   list.innerHTML = tasks.map((task, index) => {
     const progress = taskProgress(task);
+    const ownerLabel = currentUser?.role === "admin" && task.owner
+      ? `<small class="workspace-owner">${escapeHtml(task.owner.name || task.owner.email || task.owner.id)}${task.owner.email ? ` · ${escapeHtml(task.owner.email)}` : ""}</small>`
+      : "";
+    const readOnlyBadge = currentUser?.role === "admin" && !FrameWorkspaceAccess.canMutate(task.ownerUserId)
+      ? '<span class="workspace-read-only">\u53ea\u8bfb</span>'
+      : "";
     const imageTypes = Array.isArray(task.imageTypes) && task.imageTypes.length
       ? task.imageTypes.join(" / ")
       : "未指定图片类型";
@@ -1766,7 +1836,9 @@ function renderTaskRows(tasks) {
         <div class="task-main">
           <div>
             <span class="tag ${taskTagClass(task.status)}">${escapeHtml(taskStatusLabel(task.status))}</span>
+            ${readOnlyBadge}
             <small>${escapeHtml(task.platform || "未指定平台")} · ${escapeHtml(imageTypes)} · ${escapeHtml(date)}</small>
+            ${ownerLabel}
           </div>
           <h3>${escapeHtml(task.productName || task.title || "未命名任务")}</h3>
           <p class="task-description">${escapeHtml(workflowLabel(task.workflowType))} · ${escapeHtml(task.brief?.promptText || task.title || "未记录 Prompt")}</p>
@@ -1791,6 +1863,7 @@ async function openTask(taskId) {
   const openToken = ++suiteOpenToken;
   const detail = await apiRequest(`/api/tasks/${taskId}`, { method: "GET" });
   const { task, jobs = [], versions = [], assets = [] } = detail;
+  setGenerationReadOnly(task.ownerUserId);
   const latestJob = task.workflowType === "suite"
     ? jobs.find((job) => !job.parentVersionId && Number(job.requestedCount) > 1) || jobs[0]
     : jobs[0];
@@ -1806,7 +1879,7 @@ async function openTask(taskId) {
     document.querySelector("#suiteArtboards").hidden = false;
     currentSuiteGeneration = { task, ...suiteDetail };
     suiteGenerated = suiteDetail.versions.length > 0;
-    renderSuiteJob(suiteDetail);
+    renderSuiteJob({ ...suiteDetail, task });
     if (promptSuite && !GenerationLifecycle.promptSuiteIsTerminal(detail)) {
       suiteTaskPollController = new AbortController();
       GenerationLifecycle.pollPromptSuiteTask({
@@ -1820,7 +1893,7 @@ async function openTask(taskId) {
           if (!refreshedSuite) return;
           currentSuiteGeneration = { task: taskDetail.task, ...refreshedSuite };
           suiteGenerated = refreshedSuite.versions.length > 0;
-          renderSuiteJob(refreshedSuite);
+          renderSuiteJob({ ...refreshedSuite, task: taskDetail.task });
         }
       }).catch((error) => {
         if (error.name !== "AbortError") setSuiteFeedback(`同步失败：${error.message}`);
@@ -1835,7 +1908,7 @@ async function openTask(taskId) {
           if (openToken !== suiteOpenToken) return;
           currentSuiteGeneration = { task, ...jobDetail };
           suiteGenerated = jobDetail.versions.length > 0;
-          renderSuiteJob(jobDetail);
+          renderSuiteJob({ ...jobDetail, task });
         }
       }).catch((error) => setSuiteFeedback(`同步失败：${error.message}`));
     }
@@ -1867,6 +1940,7 @@ async function openTask(taskId) {
     document.querySelector("#applySingleRevision").disabled = false;
     updateSingleSaveButton();
   }
+  setGenerationReadOnly(task.ownerUserId);
 }
 
 window.FrameSuiteWorkspace = { openTask };
@@ -2103,6 +2177,10 @@ async function renderHistory() {
     historySource = "local";
   }
 
+  renderHistoryRecords(allRecords, historySource);
+}
+
+function renderHistoryRecords(allRecords, historySource = "backend") {
   const records = currentHistoryFilter === "all"
     ? allRecords
     : allRecords.filter((record) => record.mode === currentHistoryFilter);
@@ -2135,7 +2213,16 @@ async function renderHistory() {
       hour: "2-digit",
       minute: "2-digit"
     });
-    const deleteControl = `<button type="button" class="history-delete" data-delete-history="${escapeHtml(record.id)}" data-delete-remote="${record.isRemote ? "true" : "false"}" aria-label="\u5220\u9664\u5386\u53f2\u8bb0\u5f55">\u5220\u9664</button>`;
+    const canDelete = historySource === "local" || FrameWorkspaceAccess.canMutate(record.ownerUserId);
+    const deleteControl = canDelete
+      ? `<button type="button" class="history-delete" data-delete-history="${escapeHtml(record.id)}" data-delete-remote="${record.isRemote ? "true" : "false"}" aria-label="\u5220\u9664\u5386\u53f2\u8bb0\u5f55">\u5220\u9664</button>`
+      : "";
+    const ownerLabel = currentUser?.role === "admin" && record.owner
+      ? `<small class="workspace-owner">${escapeHtml(record.owner.name || record.owner.email || record.owner.id)}${record.owner.email ? ` · ${escapeHtml(record.owner.email)}` : ""}</small>`
+      : "";
+    const readOnlyBadge = currentUser?.role === "admin" && !FrameWorkspaceAccess.canMutate(record.ownerUserId)
+      ? '<span class="workspace-read-only">\u53ea\u8bfb</span>'
+      : "";
     const imagePreview = record.imageUrl
       ? `<img src="${escapeHtml(backendAssetUrl(record.imageUrl))}" alt="${escapeHtml(record.title || "\u751f\u6210\u7ed3\u679c")}">`
       : "";
@@ -2152,6 +2239,7 @@ async function renderHistory() {
             <span>${historyLabel(record.mode)}</span>
             <time>${date}</time>
           </div>
+          ${ownerLabel}${readOnlyBadge}
           <h3>${escapeHtml(record.title || "\u672a\u547d\u540d\u7ed3\u679c")}</h3>
           <p>${escapeHtml(record.prompt || "\u672a\u8bb0\u5f55 Prompt")}</p>
           <button type="button" data-open-history="${openMode}">\u56de\u5230\u5bf9\u5e94\u753b\u5e03</button>
@@ -2160,6 +2248,14 @@ async function renderHistory() {
     `;
   }).join("");
 }
+
+window.FrameWorkspaceUi = {
+  renderHistoryRecords,
+  renderReferenceLibrary,
+  renderTaskRows,
+  setGenerationReadOnly,
+  setCurrentUser: updateAuthUI
+};
 
 document.querySelectorAll("[data-history-filter]").forEach((button) => {
   button.addEventListener("click", () => {
@@ -2357,6 +2453,7 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
 });
 
 document.querySelector(suiteUi.applyRevision).addEventListener("click", async () => {
+  if (activeGenerationReadOnly) return;
   const revision = document.querySelector(suiteUi.revisionPrompt).value.trim();
   const button = document.querySelector(suiteUi.applyRevision);
   const targets = [...selectedSuiteImages].filter((artboard) => artboard.dataset.versionId);
@@ -2405,6 +2502,7 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
 });
 
 document.querySelector(suiteUi.saveSelection).addEventListener("click", async () => {
+  if (activeGenerationReadOnly) return;
   if (!suiteGenerated) {
     setSuiteFeedback("\u8bf7\u5148\u751f\u6210\u5957\u56fe\uff0c\u518d\u4fdd\u5b58\u5230\u5386\u53f2\u3002");
     return;
@@ -2528,6 +2626,7 @@ function resetSinglePromptReview() {
 }
 
 document.querySelector("#generateSinglePromptDraft").addEventListener("click", async () => {
+  if (activeGenerationReadOnly) return;
   const button = document.querySelector("#generateSinglePromptDraft");
   const productFacts = collectSingleProductFacts();
   if (!productFacts.productName) {
@@ -2568,6 +2667,10 @@ function currentSingleVersion() {
 
 function updateSingleSaveButton() {
   const button = document.querySelector("#approveSingle");
+  if (activeGenerationReadOnly) {
+    button.disabled = true;
+    return;
+  }
   const version = currentSingleVersion();
   const isSaved = Boolean(version?.isSaved || version?.isSelected);
   const fidelityPassed = version?.verificationStatus === "passed";
@@ -2591,6 +2694,7 @@ document.querySelector("#singleFidelityReport").addEventListener("click", async 
 });
 
 async function generateSingle() {
+  if (activeGenerationReadOnly) return;
   const prompt = document.querySelector("#singlePrompt").value.trim();
   const generateButton = document.querySelector("#generateSingle");
   if (!prompt) {
@@ -2730,6 +2834,7 @@ document.querySelectorAll("[data-revision-target]").forEach((button) => {
 });
 
 document.querySelector("#applySingleRevision").addEventListener("click", async () => {
+  if (activeGenerationReadOnly) return;
   const revision = document.querySelector("#singleRevisionPrompt").value.trim();
   const button = document.querySelector("#applySingleRevision");
   if (!singleGenerated) return;
@@ -2813,6 +2918,7 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
 });
 
 document.querySelector("#approveSingle").addEventListener("click", async () => {
+  if (activeGenerationReadOnly) return;
   const button = document.querySelector("#approveSingle");
   const version = currentSingleVersion();
   if (!version) return setSingleFeedback("当前没有可保存的版本。");

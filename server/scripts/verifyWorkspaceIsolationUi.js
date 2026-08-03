@@ -1,0 +1,183 @@
+const assert = require("assert/strict");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+class Element {
+  constructor(id = "") {
+    this.id = id;
+    this.children = [];
+    this.dataset = {};
+    this.style = {};
+    this.hidden = false;
+    this.disabled = false;
+    this.value = "";
+    this.checked = false;
+    this.files = [];
+    this.textContent = "";
+    this._innerHTML = "";
+    this.classList = { add() {}, remove() {}, toggle() { return true; }, contains() { return false; } };
+  }
+  set innerHTML(value) { this._innerHTML = String(value); this.children = []; }
+  get innerHTML() { return this._innerHTML; }
+  addEventListener() {}
+  setAttribute(name, value) { this[name] = value; }
+  getAttribute(name) { return this[name]; }
+  append(child) { this.children.push(child); child.parentElement = this; }
+  appendChild(child) { this.append(child); }
+  closest() { return null; }
+  matches() { return false; }
+  getContext() { return { clearRect() {}, drawImage() {}, fillRect() {} }; }
+  querySelector(selector) {
+    if (selector.startsWith(".")) {
+      const name = selector.slice(1);
+      if (!this._innerHTML.includes(name)) return null;
+    }
+    if (selector.startsWith("[") && !this._innerHTML.includes(selector.slice(1, -1).split("=")[0])) return null;
+    return new Element(selector);
+  }
+  querySelectorAll() { return []; }
+}
+
+function createDom() {
+  const elements = new Map();
+  const get = (key) => {
+    if (!elements.has(key)) elements.set(key, new Element(key));
+    return elements.get(key);
+  };
+  return {
+    elements,
+    document: {
+      body: get("body"),
+      createElement: () => new Element(),
+      getElementById: (id) => get(`#${id}`),
+      querySelector: (selector) => get(selector),
+      querySelectorAll: () => [],
+      addEventListener() {}
+    }
+  };
+}
+
+function loadScripts() {
+  const { document, elements } = createDom();
+  const storage = new Map();
+  const context = {
+    console,
+    document,
+    localStorage: { getItem: (key) => storage.get(key) || null, setItem: (key, value) => storage.set(key, String(value)), removeItem: (key) => storage.delete(key) },
+    location: { protocol: "http:", origin: "http://example.test", search: "" },
+    navigator: { clipboard: { writeText: async () => undefined } },
+    fetch: async () => ({ ok: false, status: 401, json: async () => ({ success: false, error: { message: "unauthorized" } }) }),
+    FormData,
+    Blob,
+    URL,
+    URLSearchParams,
+    AbortController,
+    setTimeout: () => 0,
+    clearTimeout() {},
+    setInterval: () => 0,
+    clearInterval() {},
+    requestAnimationFrame: (callback) => callback(),
+    alert() {},
+    confirm: () => false,
+    Image: class {},
+    crypto: { randomUUID: () => "uuid" }
+  };
+  context.FrameAssetLibrarySelection = {
+    createSelectionStore: () => ({
+      add() {}, clear() {}, getSelected: () => [], removeAsset: () => [], subscribe: () => () => undefined
+    })
+  };
+  context.FrameProductImageStandardization = {
+    createStandardizationController: () => ({ subscribe() {}, start: async () => undefined })
+  };
+  context.window = context;
+  context.window.addEventListener = () => undefined;
+  context.window.scrollTo = () => undefined;
+  context.window.location = context.location;
+  vm.createContext(context);
+  for (const file of ["generationLifecycle.js", "app.js", "promptOptimizationWorkspace.js", "precisionWorkspace.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8"), context, { filename: file });
+  }
+  return { context, elements };
+}
+
+async function main() {
+  const { context, elements } = loadScripts();
+  const access = context.FrameWorkspaceAccess;
+  const ui = context.FrameWorkspaceUi;
+  let cases = 0;
+  const check = (action) => { action(); cases += 1; };
+  const admin = { id: "user_admin", role: "admin", name: "Admin" };
+  const userA = { id: "user_a", role: "designer", name: "A" };
+
+  check(() => assert.equal(typeof access?.canMutate, "function"));
+  ui.setCurrentUser(admin);
+  check(() => assert.equal(access.canMutate("user_admin"), true));
+  check(() => assert.equal(access.canMutate("user_b"), false));
+  check(() => assert.equal(access.isForeignAdmin("user_b"), true));
+  check(() => assert.equal(access.isForeignAdmin("user_admin"), false));
+  check(() => {
+    ui.setGenerationReadOnly("user_b");
+    assert.equal(elements.get("#temuApplySuiteRevision").disabled, true);
+    assert.equal(elements.get("#temuSaveSelectedSuite").disabled, true);
+    assert.equal(elements.get("#generateSingle").disabled, true);
+    assert.equal(elements.get("#applySingleRevision").disabled, true);
+  });
+  ui.setCurrentUser(userA);
+  check(() => assert.equal(access.canMutate("user_b"), false));
+
+  ui.setCurrentUser(admin);
+  ui.renderTaskRows([{ id: "task_b", title: "B Task", ownerUserId: "user_b", owner: { id: "user_b", name: "B User", email: "b@example.com" } }]);
+  const taskMarkup = elements.get("#taskList").innerHTML;
+  check(() => assert.match(taskMarkup, /B User/));
+  check(() => {
+    assert.match(taskMarkup, /只读/);
+    ui.renderTaskRows([{ id: "task_legacy", title: "Legacy", ownerUserId: null, owner: { name: "Legacy" } }]);
+    assert.match(elements.get("#taskList").innerHTML, /只读/);
+  });
+  ui.renderTaskRows([{ id: "task_admin", title: "Own", ownerUserId: "user_admin", owner: { id: "user_admin", name: "Admin", email: "admin@example.com" } }]);
+  check(() => assert.doesNotMatch(elements.get("#taskList").innerHTML, /只读/));
+
+  const foreignReference = { id: "reference_b", fileName: "b.png", url: "/b.png", ownerUserId: "user_b", owner: { id: "user_b", name: "B User", email: "b@example.com" } };
+  ui.renderReferenceLibrary([foreignReference]);
+  const foreignCard = elements.get("#referenceLibraryGrid").children[0];
+  check(() => assert.match(foreignCard.innerHTML, /B User/));
+  check(() => assert.equal(foreignCard.querySelector(".reference-library-delete"), null));
+  check(() => assert.equal(foreignCard.querySelector(".reference-library-standardize"), null));
+  ui.renderReferenceLibrary([{ ...foreignReference, id: "reference_admin", ownerUserId: "user_admin" }]);
+  const ownCard = elements.get("#referenceLibraryGrid").children[0];
+  check(() => assert.notEqual(ownCard.querySelector(".reference-library-delete"), null));
+
+  ui.renderHistoryRecords([{ id: "version_b", mode: "single", sourceMode: "single", isRemote: true, createdAt: "2026-08-03T00:00:00.000Z", ownerUserId: "user_b", owner: { name: "B User", email: "b@example.com" } }]);
+  const historyMarkup = elements.get("#historyGrid").innerHTML;
+  check(() => assert.match(historyMarkup, /B User/));
+  check(() => assert.doesNotMatch(historyMarkup, /data-delete-history/));
+  ui.renderHistoryRecords([{ id: "version_admin", mode: "single", sourceMode: "single", isRemote: true, createdAt: "2026-08-03T00:00:00.000Z", ownerUserId: "user_admin" }]);
+  check(() => assert.match(elements.get("#historyGrid").innerHTML, /data-delete-history/));
+
+  const prompt = context.TemuPromptOptimization;
+  prompt.openTask({ task: { id: "task_legacy", ownerUserId: null } });
+  check(() => assert.equal(prompt.isReadOnly(), true));
+  check(() => assert.equal(elements.get("#temuCreatePlan").disabled, true));
+  check(() => assert.equal(elements.get("#temuGenerateSuite").disabled, true));
+  const verification = new Element("#verification");
+  prompt.renderVerificationReport(verification, { status: "manual_review_required", checks: [] }, {});
+  check(() => assert.doesNotMatch(verification.innerHTML, /fidelity-manual-approve/));
+  prompt.setReadOnly(false);
+  check(() => assert.equal(prompt.isReadOnly(), false));
+
+  const precision = context.PrecisionWorkspace;
+  precision.setReadOnly(true);
+  check(() => assert.equal(precision.isReadOnly(), true));
+  check(() => assert.equal(elements.get("#precisionRunEdit").disabled, true));
+  check(() => assert.equal(elements.get("#precisionRegisterManual").disabled, true));
+  check(() => assert.equal(elements.get("#precisionSourceFile").disabled, true));
+  precision.setReadOnly(false);
+  check(() => assert.equal(precision.isReadOnly(), false));
+
+  assert.equal(cases, 27);
+  console.log(JSON.stringify({ ok: true, cases }, null, 2));
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });

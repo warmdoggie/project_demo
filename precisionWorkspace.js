@@ -12,8 +12,37 @@
     replacementAssets: [],
     referenceAssets: [],
     manualAsset: null,
-    libraryTaskAssets: new Map()
+    libraryTaskAssets: new Map(),
+    readOnly: false
   };
+
+  const readOnlyControlIds = [
+    "precisionTitle", "precisionImageType", "precisionOutputSize", "precisionLayout",
+    "precisionStyle", "precisionModelProfile", "precisionCopyPlacement", "precisionProductAngle",
+    "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile",
+    "precisionOperationType", "precisionRegion", "precisionLockedElements", "precisionAllowedChanges",
+    "precisionInstruction", "precisionRunEdit", "precisionManualFile", "precisionRegisterManual",
+    "precisionAddItem"
+  ];
+
+  function setReadOnly(value) {
+    state.readOnly = Boolean(value);
+    readOnlyControlIds.map(byId).filter(Boolean).forEach((control) => {
+      if (state.readOnly) {
+        if (control.dataset.workspacePreviousDisabled === undefined) {
+          control.dataset.workspacePreviousDisabled = control.disabled ? "true" : "false";
+        }
+        control.disabled = true;
+      } else if (control.dataset.workspacePreviousDisabled !== undefined) {
+        control.disabled = control.dataset.workspacePreviousDisabled === "true";
+        delete control.dataset.workspacePreviousDisabled;
+      }
+    });
+  }
+
+  function isReadOnly() {
+    return state.readOnly;
+  }
 
   const precisionLibraryRoles = {
     precisionSourceFile: "source_image",
@@ -227,6 +256,7 @@
   }
 
   async function registerSource(input) {
+    if (state.readOnly) return;
     const assets = await uploadRoleFiles(input);
     if (!assets[0]) return;
     state.sourceAsset = assets[0];
@@ -246,6 +276,7 @@
   }
 
   async function registerReferences(input) {
+    if (state.readOnly) return;
     const assets = await uploadRoleFiles(input);
     if (input.dataset.precisionRole === "replacement_reference") {
       state.replacementAssets.push(...assets);
@@ -258,6 +289,7 @@
   }
 
   async function createExactEdit() {
+    if (state.readOnly) return null;
     if (!state.sourceAsset) throw new Error("请先上传待精修原稿");
     if (byId("precisionOperationType").value === "object_replacement" && !state.replacementAssets.length) {
       throw new Error("指定物体替换必须上传准确替换参照");
@@ -276,6 +308,7 @@
   }
 
   async function runEdit() {
+    if (state.readOnly) return;
     const button = byId("precisionRunEdit");
     setBusy(button, true, "正在严格精修……");
     feedback("正在检查原稿、指定参照、修改区域和锁定项……");
@@ -319,6 +352,7 @@
   }
 
   async function registerManualVersion() {
+    if (state.readOnly) return;
     const input = byId("precisionManualFile");
     if (!input.files.length || !state.currentVersion) return;
     const button = byId("precisionRegisterManual");
@@ -375,6 +409,10 @@
       state.opened = true;
       state.taskId = taskId;
       state.workspace = await apiRequest(`/api/tasks/${taskId}/precision-workspace`, { method: "GET" });
+      setReadOnly(Boolean(
+        state.workspace?.readOnly
+        || (state.workspace?.task && !window.FrameWorkspaceAccess?.canMutate(state.workspace.task.ownerUserId))
+      ));
       state.itemId = itemId || state.workspace.items[0]?.id || null;
       if (state.itemId) {
         state.sourceAsset = state.workspace.assets.find((asset) => asset.type === "source_image" && asset.metadata?.precisionItemId === state.itemId) || null;
@@ -402,6 +440,8 @@
     open,
     refresh: refreshWorkspace,
     reset,
+    setReadOnly,
+    isReadOnly,
     createExactEdit,
     registerManualVersion
   };
