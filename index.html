@@ -714,22 +714,6 @@
               <label class="suite-field"><span>文案位置</span><input id="precisionCopyPlacement" value="左上区域，位置和字号不变"></label>
               <label class="suite-field"><span>产品角度要求</span><input id="precisionProductAngle" value="沿用原稿角度；替换物朝向必须一致"></label>
 
-              <label class="mini-upload precision-upload">
-                <input type="file" id="precisionSourceFile" accept="image/*" data-precision-role="source_image">
-                <span>＋</span><div class="upload-copy"><strong>上传待精修原稿</strong><small id="precisionSourceLabel">已有版本或外部成稿，作为 V1</small></div>
-              </label>
-              <button type="button" class="reference-library-button compact" data-reference-library-target="precisionSourceFile">从素材库选择原稿</button>
-              <label class="mini-upload precision-upload">
-                <input type="file" id="precisionReplacementFile" accept="image/*" multiple data-precision-role="replacement_reference">
-                <span>＋</span><div class="upload-copy"><strong>上传指定替换参照</strong><small id="precisionReplacementLabel">例如必须一模一样的苹果图</small></div>
-              </label>
-              <button type="button" class="reference-library-button compact" data-reference-library-target="precisionReplacementFile">从素材库选择替换参照</button>
-              <details class="precision-more-assets"><summary>更多精确素材</summary>
-                <label class="mini-upload"><input type="file" id="precisionAngleFile" accept="image/*" multiple data-precision-role="product_angle"><span>＋</span><div class="upload-copy"><strong>产品角度图</strong><small>按要求拍摄的真实角度</small></div></label>
-                <button type="button" class="reference-library-button compact" data-reference-library-target="precisionAngleFile">从素材库选择角度图</button>
-                <label class="mini-upload"><input type="file" id="precisionLayoutFile" accept="image/*" multiple data-precision-role="layout_reference"><span>＋</span><div class="upload-copy"><strong>排版参考图</strong><small>版式、卡位和文案区域</small></div></label>
-                <button type="button" class="reference-library-button compact" data-reference-library-target="precisionLayoutFile">从素材库选择排版图</button>
-              </details>
             </div>
           </aside>
 
@@ -738,6 +722,35 @@
               <div><span class="canvas-dot"></span><strong>精修对照画布</strong><small id="precisionCanvasStatus">等待上传原稿</small></div>
               <div class="canvas-tools"><button type="button">−</button><span>68%</span><button type="button">＋</button><i></i><button type="button">⌗</button></div>
             </div>
+            <section class="precision-materials-bar">
+              <div class="frame-label"><span>MATERIALS</span><b>精修素材</b></div>
+              <div class="precision-material-pickers">
+                <div class="precision-material-picker-wrap">
+                  <input type="file" id="precisionSourceFile" accept="image/*" data-precision-role="source_image" hidden>
+                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionSourceFile">
+                    <span>＋</span><span><strong>待精修原稿</strong><small id="precisionSourceLabel">从素材库选择 · 必选</small></span>
+                  </button>
+                </div>
+                <div class="precision-material-picker-wrap">
+                  <input type="file" id="precisionReplacementFile" accept="image/*" multiple data-precision-role="replacement_reference" hidden>
+                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionReplacementFile">
+                    <span>＋</span><span><strong>指定替换参照</strong><small id="precisionReplacementLabel">从素材库选择</small></span>
+                  </button>
+                </div>
+                <div class="precision-material-picker-wrap">
+                  <input type="file" id="precisionAngleFile" accept="image/*" multiple data-precision-role="product_angle" hidden>
+                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionAngleFile">
+                    <span>＋</span><span><strong>产品角度图</strong><small id="precisionAngleLabel">从素材库选择</small></span>
+                  </button>
+                </div>
+                <div class="precision-material-picker-wrap">
+                  <input type="file" id="precisionLayoutFile" accept="image/*" multiple data-precision-role="layout_reference" hidden>
+                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionLayoutFile">
+                    <span>＋</span><span><strong>排版参考图</strong><small id="precisionLayoutLabel">从素材库选择</small></span>
+                  </button>
+                </div>
+              </div>
+            </section>
             <div class="precision-compare-stage">
               <section class="precision-frame source-frame">
                 <div class="frame-label"><span>SOURCE · V1</span><b>原始版本</b></div>

@@ -16,8 +16,30 @@ expect(html.includes('class="creator-shell precision-creator-shell"'), "Precisio
 expect(!html.includes("precision-process-strip"), "Precision workspace omits the redundant numbered process strip");
 expect(html.includes('data-method="precision"'), "Method 03 remains available from the method picker");
 expect(html.includes('data-view="precision"'), "Sidebar exposes method 03 directly");
-expect(html.includes('data-precision-role="source_image"'), "Source image upload is role-aware");
-expect(html.includes('data-precision-role="replacement_reference"'), "Replacement reference upload is role-aware");
+const precisionInspector = html.slice(
+  html.indexOf('<aside class="brief-inspector">', html.indexOf('id="precisionView"')),
+  html.indexOf('<section class="canvas-workspace precision-workspace">')
+);
+const precisionWorkspaceHtml = html.slice(
+  html.indexOf('<section class="canvas-workspace precision-workspace">'),
+  html.indexOf('<aside class="ai-assistant precision-assistant">')
+);
+const precisionInputs = [
+  ["precisionSourceFile", "source_image", false],
+  ["precisionReplacementFile", "replacement_reference", true],
+  ["precisionAngleFile", "product_angle", true],
+  ["precisionLayoutFile", "layout_reference", true]
+];
+expect(!precisionInspector.includes("precision-upload"), "Precision inspector should not retain direct material uploads");
+expect(!precisionInspector.includes('class="precision-more-assets"'), "Precision inspector should not retain the more-assets disclosure");
+expect(precisionWorkspaceHtml.includes('class="precision-material-pickers"'), "Precision workspace should expose the compact material row");
+for (const [inputId, role, multiple] of precisionInputs) {
+  expect(!precisionInspector.includes(`id="${inputId}"`), `${inputId} should leave the precision inspector`);
+  expect(precisionWorkspaceHtml.includes(`id="${inputId}"`), `${inputId} should remain in the precision workspace`);
+  expect(precisionWorkspaceHtml.includes(`data-precision-role="${role}"`), `${inputId} should preserve ${role}`);
+  expect(precisionWorkspaceHtml.includes(`data-reference-library-target="${inputId}"`), `${inputId} should open the asset library`);
+  expect(new RegExp(`id="${inputId}"[^>]*${multiple ? "multiple[^>]*hidden" : "hidden"}`).test(precisionWorkspaceHtml), `${inputId} should preserve its selection cardinality and remain hidden`);
+}
 expect(html.includes('id="precisionLockedElements"') && html.includes('id="precisionAllowedChanges"'), "Exact edit constraints are visible");
 expect(html.includes('id="precisionManualFile"'), "Manual delivery is supported");
 for (const inputId of ["precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"]) {
@@ -52,11 +74,14 @@ expect(
   "Creator workspaces consume the shared three-column scale"
 );
 expect(
-  styles.includes("grid-template-rows:auto auto auto") &&
+  styles.includes("grid-template-rows:auto auto auto auto") &&
     styles.includes("height:clamp(420px,58vh,620px)") &&
     !styles.includes("grid-template-rows:auto auto minmax(390px,1fr) auto"),
   "Precision comparison height is content-driven and the version rail follows it"
 );
+expect(/\.precision-material-pickers\s*\{[\s\S]*?grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/.test(styles), "Precision material row should use four desktop columns");
+expect(/@media \(max-width:1180px\)[\s\S]*?\.precision-material-pickers\s*\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(styles), "Precision material row should collapse to two columns");
+expect(/@media \(max-width:640px\)[\s\S]*?\.precision-material-pickers\s*\{[^}]*grid-template-columns:1fr/.test(styles), "Precision material row should collapse to one column");
 expect(
   styles.includes("width:min(100%,520px)") && styles.includes("justify-self:center"),
   "Precision source and result frames remain equal and centered"
@@ -131,4 +156,4 @@ expect(
 expect(!styles.includes(".precision-item-strip"), "Deleted precision item strip leaves no dead CSS");
 expect(styles.includes(".precision-version-rail button"), "Precision version rail styling remains available");
 
-console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 66 }, null, 2));
