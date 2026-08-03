@@ -12,7 +12,7 @@
         "suiteId": "suite_cosmetics_lip_001",
         "evidenceLevel": "verified_performance",
         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "perceptualHash": "phash-cosmetics-hero-001"
+        "perceptualHash": "0123456789abcdef"
       },
       {
         "sampleId": "sample_cosmetics_lip_detail_001",
@@ -24,7 +24,7 @@
         "suiteId": "suite_cosmetics_lip_001",
         "evidenceLevel": "platform_signal",
         "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "perceptualHash": "phash-cosmetics-detail-001"
+        "perceptualHash": "0123456789abcde0"
       },
       {
         "sampleId": "sample_home_lifestyle_001",
@@ -35,7 +35,7 @@
         "slot": "lifestyle",
         "evidenceLevel": "curated_reference",
         "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "perceptualHash": "phash-home-lifestyle-001"
+        "perceptualHash": "fedcba9876543210"
       },
       {
         "sampleId": "sample_electronics_feature_001",
@@ -46,7 +46,7 @@
         "slot": "feature_detail",
         "evidenceLevel": "ordinary_competitor",
         "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "perceptualHash": "phash-electronics-feature-001"
+        "perceptualHash": "aaaaaaaaaaaaaaaa"
       },
       {
         "sampleId": "sample_apparel_model_001",
@@ -57,7 +57,7 @@
         "slot": "model",
         "evidenceLevel": "own_product",
         "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-        "perceptualHash": "phash-apparel-model-001"
+        "perceptualHash": "5555555555555555"
       },
       {
         "sampleId": "sample_generated_candidate_001",
@@ -68,7 +68,7 @@
         "slot": "hero",
         "evidenceLevel": "generated_candidate",
         "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-        "perceptualHash": "phash-generated-candidate-001"
+        "perceptualHash": "f0f0f0f0f0f0f0f0"
       }
     ]
   },

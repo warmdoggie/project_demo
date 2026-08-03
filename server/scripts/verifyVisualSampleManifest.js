@@ -21,6 +21,10 @@ function copy(value) {
 
 const fixtureBeforeSummary = JSON.stringify(fixtures.manifest);
 const manifest = validateSampleManifest(fixtures.manifest);
+const arrayHash = copy(fixtures.manifest);
+arrayHash.samples[0].sha256 = [fixtures.manifest.samples[0].sha256];
+expectError(() => validateSampleManifest(arrayHash), "SAMPLE_HASH_INVALID");
+
 const partitions = partitionByListing(manifest, fixtures.splitAssignments);
 const listingSplits = new Map();
 for (const [split, samples] of Object.entries(partitions)) {
@@ -38,7 +42,15 @@ expect(summary.categoryCounts.cosmetics === 2 && summary.categoryCounts.home ===
 expect(summary.slotCounts.hero === 2 && summary.slotCounts.model === 1, "Summary counts slots");
 expect(summary.singleSuiteCounts.single === 4 && summary.singleSuiteCounts.suite === 2, "Summary counts single and suite samples");
 expect(Object.values(summary.evidenceLevelCounts).every((count) => count === 1), "Fixtures cover each evidence level exactly once");
-expect(summary.nearDuplicateGroups.length === 0, "Unique perceptual hashes have no near-duplicate group");
+expect(summary.nearDuplicateGroups.length === 1, "Near perceptual hashes form one near-duplicate group");
+expect(
+  summary.nearDuplicateGroups[0].sampleIds.join(",") === "sample_cosmetics_lip_detail_001,sample_cosmetics_lip_hero_001",
+  "Near perceptual hashes group the expected samples deterministically"
+);
+expect(
+  !summary.nearDuplicateGroups.some((group) => group.sampleIds.includes("sample_home_lifestyle_001")),
+  "Distant perceptual hashes do not join a near-duplicate group"
+);
 
 const duplicateId = copy(fixtures.manifest);
 duplicateId.samples.push({ ...duplicateId.samples[0] });
@@ -51,6 +63,10 @@ expectError(() => validateSampleManifest(invalidEvidence), "SAMPLE_EVIDENCE_INVA
 const invalidHash = copy(fixtures.manifest);
 invalidHash.samples[0].sha256 = "not-a-sha256";
 expectError(() => validateSampleManifest(invalidHash), "SAMPLE_HASH_INVALID");
+
+const invalidPerceptualHash = copy(fixtures.manifest);
+invalidPerceptualHash.samples[0].perceptualHash = "0123456789ABCDEf";
+expectError(() => validateSampleManifest(invalidPerceptualHash), "SAMPLE_PERCEPTUAL_HASH_INVALID");
 
 const invalidManifest = copy(fixtures.manifest);
 invalidManifest.samples = {};
@@ -69,7 +85,7 @@ const undeclaredDuplicate = copy(fixtures.manifest);
 undeclaredDuplicate.samples.push({
   ...undeclaredDuplicate.samples[0],
   sampleId: "sample_cosmetics_lip_hero_copy_001",
-  perceptualHash: "phash-cosmetics-hero-copy-001"
+  perceptualHash: "1111111111111111"
 });
 expectError(() => validateSampleManifest(undeclaredDuplicate), "SAMPLE_SHA256_DUPLICATE_UNDECLARED");
 
@@ -95,10 +111,10 @@ duplicateManifest.samples.push({
   ...duplicateManifest.samples[0],
   sampleId: "sample_cosmetics_lip_hero_copy_001",
   duplicateOf: "sample_cosmetics_lip_hero_001",
-  perceptualHash: "phash-cosmetics-hero-001"
+  perceptualHash: "0123456789abcdef"
 });
 const duplicateSummary = summarizeManifest(duplicateManifest);
-expect(duplicateSummary.nearDuplicateGroups.length === 1 && duplicateSummary.nearDuplicateGroups[0].sampleIds.length === 2, "Perceptual matches form near-duplicate groups");
+expect(duplicateSummary.nearDuplicateGroups.some((group) => group.sampleIds.includes("sample_cosmetics_lip_hero_001") && group.sampleIds.includes("sample_cosmetics_lip_hero_copy_001")), "Exact perceptual matches form near-duplicate groups");
 
 const missingSplit = { ...fixtures.splitAssignments };
 delete missingSplit.listing_home_storage_001;

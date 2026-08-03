@@ -10,6 +10,9 @@ const EVIDENCE_LEVELS = new Set([
 ]);
 const SPLITS = new Set(["discovery", "validation", "golden"]);
 const REQUIRED_STRING_FIELDS = ["sampleId", "listingId", "normalizedCategory", "sourceType", "assetRef", "slot", "perceptualHash"];
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const PERCEPTUAL_HASH_PATTERN = /^[a-f0-9]{16}$/;
+const NEAR_DUPLICATE_DISTANCE = 8;
 
 function isPlainObject(value) {
   return !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
@@ -32,7 +35,8 @@ function validateSampleManifest(manifest) {
     const missingField = REQUIRED_STRING_FIELDS.find((field) => !nonEmptyString(sample[field]));
     if (missingField) invalid("SAMPLE_METADATA_REQUIRED", "Sample identifiers must be non-empty strings", { index, field: missingField });
     if (!EVIDENCE_LEVELS.has(sample.evidenceLevel)) invalid("SAMPLE_EVIDENCE_INVALID", "Evidence level is invalid", { sampleId: sample.sampleId });
-    if (!/^[a-f0-9]{64}$/.test(sample.sha256)) invalid("SAMPLE_HASH_INVALID", "SHA-256 is invalid", { sampleId: sample.sampleId });
+    if (typeof sample.sha256 !== "string" || !SHA256_PATTERN.test(sample.sha256)) invalid("SAMPLE_HASH_INVALID", "SHA-256 is invalid", { sampleId: sample.sampleId });
+    if (typeof sample.perceptualHash !== "string" || !PERCEPTUAL_HASH_PATTERN.test(sample.perceptualHash)) invalid("SAMPLE_PERCEPTUAL_HASH_INVALID", "Perceptual hash must be a 64-bit lowercase hexadecimal string", { sampleId: sample.sampleId });
     if (sample.suiteId !== undefined && !nonEmptyString(sample.suiteId)) invalid("SAMPLE_SUITE_INVALID", "Suite id must be a non-empty string", { sampleId: sample.sampleId });
     if (sample.duplicateOf !== undefined && !nonEmptyString(sample.duplicateOf)) invalid("SAMPLE_DUPLICATE_REFERENCE_INVALID", "Duplicate reference must be a non-empty string", { sampleId: sample.sampleId });
     return {
@@ -87,20 +91,69 @@ function increment(counts, key) {
   counts[key] = (counts[key] || 0) + 1;
 }
 
+function compareStrings(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function perceptualHashDistance(left, right) {
+  let distance = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    let difference = parseInt(left[index], 16) ^ parseInt(right[index], 16);
+    while (difference > 0) {
+      distance += 1;
+      difference &= difference - 1;
+    }
+  }
+  return distance;
+}
+
+function nearDuplicateGroups(samples) {
+  const orderedSamples = [...samples].sort((left, right) => compareStrings(left.sampleId, right.sampleId));
+  const visited = new Set();
+  const groups = [];
+
+  for (let start = 0; start < orderedSamples.length; start += 1) {
+    if (visited.has(start)) continue;
+    const component = [];
+    const stack = [start];
+    visited.add(start);
+
+    while (stack.length > 0) {
+      const index = stack.pop();
+      const sample = orderedSamples[index];
+      component.push(sample);
+      for (let candidate = 0; candidate < orderedSamples.length; candidate += 1) {
+        if (visited.has(candidate)) continue;
+        if (perceptualHashDistance(sample.perceptualHash, orderedSamples[candidate].perceptualHash) <= NEAR_DUPLICATE_DISTANCE) {
+          visited.add(candidate);
+          stack.push(candidate);
+        }
+      }
+    }
+
+    if (component.length > 1) {
+      component.sort((left, right) => compareStrings(left.sampleId, right.sampleId));
+      groups.push({
+        perceptualHash: component[0].perceptualHash,
+        sampleIds: component.map((sample) => sample.sampleId)
+      });
+    }
+  }
+
+  return groups.sort((left, right) => compareStrings(left.sampleIds[0], right.sampleIds[0]));
+}
+
 function summarizeManifest(manifest) {
   const normalized = validateSampleManifest(manifest);
   const categoryCounts = {};
   const slotCounts = {};
   const evidenceLevelCounts = {};
-  const perceptualGroups = new Map();
 
   for (const sample of normalized.samples) {
     increment(categoryCounts, sample.normalizedCategory);
     increment(slotCounts, sample.slot);
     increment(evidenceLevelCounts, sample.evidenceLevel);
-    const group = perceptualGroups.get(sample.perceptualHash) || [];
-    group.push(sample.sampleId);
-    perceptualGroups.set(sample.perceptualHash, group);
   }
 
   return {
@@ -111,9 +164,7 @@ function summarizeManifest(manifest) {
       suite: normalized.samples.filter((sample) => sample.suiteId !== undefined).length
     },
     evidenceLevelCounts,
-    nearDuplicateGroups: [...perceptualGroups.entries()]
-      .filter(([, sampleIds]) => sampleIds.length > 1)
-      .map(([perceptualHash, sampleIds]) => ({ perceptualHash, sampleIds }))
+    nearDuplicateGroups: nearDuplicateGroups(normalized.samples)
   };
 }
 
