@@ -17,6 +17,8 @@
     "verify:workspace-writes": "node server/scripts/verifyWorkspaceWrites.js",
     "verify:workspace-secondary": "node server/scripts/verifyWorkspaceSecondaryFlows.js",
     "verify:workspace-ui": "node server/scripts/verifyWorkspaceIsolationUi.js",
+    "db:migrate:workspace-ownership": "node server/scripts/migrateWorkspaceOwnership.js",
+    "verify:workspace-migration": "node server/scripts/verifyWorkspaceOwnershipMigration.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
     "verify:precision-provider": "node server/scripts/verifyPrecisionProvider.js",
     "verify:postgres": "node server/scripts/verifyPostgresStorage.js",

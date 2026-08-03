@@ -1,6 +1,6 @@
-# Frame Production Image Migration Runbook
+# Frame Production Migration Runbook
 
-Use this procedure to move legacy `/uploads/` image records to private object storage. The migration preserves record IDs and business relationships and does not delete local files.
+This runbook covers the separately authorized legacy image and workspace-ownership migrations. Both preserve record IDs and business relationships and neither deletes local files, existing images, or OSS objects.
 
 ## Before the maintenance window
 
@@ -90,6 +90,79 @@ Use this procedure to move legacy `/uploads/` image records to private object st
 Only after the backup, count reconciliation, integrity query, and five-image sample all pass, move—not delete—the legacy uploads to `/srv/frame/backups/legacy-uploads-<date>/`. Keep that backup unchanged for 30 days.
 
 During the 30-day window, restore the database backup and legacy uploads if integrity checks or application reads fail. Do not remove the Task 7 legacy-read compatibility branch or delete the backup as part of this migration command. After 30 days, removal requires a separate approved change and a fresh verified backup.
+
+## Workspace ownership migration (separate authorization required)
+
+This is a separate maintenance window from the image migration above. A real dry-run or apply against business PostgreSQL requires explicit data-owner authorization for that exact step; repository verification is not authorization. The migration never deletes records, local images, OSS objects, IDs, URLs, or ObjectKeys. It only assigns exact existing user IDs to task/reference roots or quarantines unmatched roots as `legacy-unowned`.
+
+Use this fixed order: approved backup -> stop app while PostgreSQL remains healthy -> exact-SHA one-off dry-run -> reconcile matched/quarantined/orphan counts -> separately approved apply with a checkpoint under `/var/backups/frame/migrations` -> integrity query -> maintenance-only A/B/admin access probes -> restart the same SHA.
+
+1. Complete an approved PostgreSQL backup and independently record its object key and trusted SHA-256. Set the approved release SHA, validate it, verify both OCI labels equal it, then stop only the application. Do not continue unless `frame-app` is stopped and `frame-postgres` is healthy.
+
+   ```sh
+   OWNERSHIP_SHA='<approved-full-sha>'
+   if [[ ! "$OWNERSHIP_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+     printf 'OWNERSHIP_SHA must be one approved full lowercase Git SHA\n' >&2
+     exit 2
+   fi
+   sudo docker image inspect frame-app:"$OWNERSHIP_SHA" \
+     --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }}'
+   sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame stop app
+   sudo docker inspect --format '{{.State.Running}}' frame-app
+   sudo docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-postgres
+   ```
+
+2. After authorization for the real dry-run, execute it from the exact approved image. Keep the app stopped. The command prints the complete deterministic entry list and summary but performs no database or checkpoint write.
+
+   ```sh
+   sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame \
+     run --rm --no-deps --user 0 \
+     --volume /srv/frame/backups:/var/backups/frame \
+     --workdir /app app \
+     node server/scripts/migrateWorkspaceOwnership.js --dry-run
+   ```
+
+3. Reconcile every `matched`, `quarantined`, `unchanged`, `inherited`, `orphans`, and `ownerChanges` count against the approved database inventory. Exact `createdBy` user IDs may match; names and email addresses must remain quarantined. Resolve unexpected owners or orphans before apply, keep the app stopped, and obtain separate apply authorization tied to the same backup and SHA.
+
+4. Apply once with a new absolute container-visible checkpoint path. The command creates the checkpoint exclusively and fsyncs all planned entries before the single PostgreSQL update. Never reuse, edit, replace, or symlink a checkpoint path.
+
+   ```sh
+   sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame \
+     run --rm --no-deps --user 0 \
+     --volume /srv/frame/backups:/var/backups/frame \
+     --workdir /app app \
+     node server/scripts/migrateWorkspaceOwnership.js \
+     --apply --checkpoint /var/backups/frame/migrations/workspace-ownership-YYYYMMDD-HHMMSS.jsonl
+   ```
+
+5. Reconcile the checkpoint's planned and committed entries, then run the integrity query while the app remains stopped. The root total must equal `owned + legacy_unowned`, every owned root must reference an existing user ID, and descendants must retain their original IDs, task IDs, URLs, and ObjectKeys.
+
+   ```sql
+   SELECT collection,
+          COUNT(*) AS root_total,
+          COUNT(*) FILTER (WHERE NULLIF(data->>'ownerUserId', '') IS NOT NULL) AS owned,
+          COUNT(*) FILTER (WHERE data->>'ownershipState' = 'legacy-unowned') AS legacy_unowned
+   FROM records
+   WHERE collection IN ('tasks', 'referenceAssets')
+   GROUP BY collection
+   ORDER BY collection;
+   ```
+
+6. Before reopening public traffic, use a maintenance-only one-off container from the same `OWNERSHIP_SHA`, bound to an alternate loopback port that Nginx does not proxy, and run approved A/B/admin probes. User A must not list/read/write B data; B must not list/read/write A data; the administrator must read A, B, and `legacy-unowned` data while every foreign business write returns `READ_ONLY_ADMIN_ACCESS` with no database, object-storage, or queue side effect. Remove the one-off container after recording non-secret evidence. Do not put test passwords, cookies, public IPs, or business records in this repository or the checkpoint.
+
+7. Only after the backup, counts, checkpoint, integrity query, and maintenance probes reconcile, restart the same exact SHA and require loopback/public health identity to equal it. If any check fails, keep public traffic blocked and preserve PostgreSQL, images, checkpoint, containers, and logs for incident review; do not rerun apply with a new checkpoint or restore without separate approval.
+
+   ```sh
+   sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame up -d app
+   ```
 
 ## Public Nginx and HTTPS boundary
 
