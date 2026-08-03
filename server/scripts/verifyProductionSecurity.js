@@ -222,6 +222,35 @@ async function verifyIpRateLimit() {
   assert.equal(buckets.size, 2);
 }
 
+async function verifyProductionBootstrapAdmin(database) {
+  const originalDatabase = clone(database.current);
+  const originalEnvironment = Object.fromEntries(
+    ["NODE_ENV", "DEFAULT_ADMIN_EMAIL", "DEFAULT_ADMIN_NAME", "DEFAULT_ADMIN_PASSWORD"]
+      .map((key) => [key, process.env[key]])
+  );
+  database.current = { ...clone(require("../repositories/jsonRepository").emptyDatabase), users: [] };
+  process.env.NODE_ENV = "production";
+  delete process.env.DEFAULT_ADMIN_EMAIL;
+  delete process.env.DEFAULT_ADMIN_NAME;
+  delete process.env.DEFAULT_ADMIN_PASSWORD;
+
+  try {
+    const { ensureDefaultUser } = require("../services/authService");
+    await assert.rejects(
+      ensureDefaultUser(),
+      /DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_NAME, and DEFAULT_ADMIN_PASSWORD are required in production/,
+      "Production bootstrap must fail closed instead of creating the admin123 fallback account"
+    );
+    assert.equal(database.current.users.length, 0, "Failed production bootstrap must not create a user");
+  } finally {
+    database.current = originalDatabase;
+    for (const [key, value] of Object.entries(originalEnvironment)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 async function verifyHttpSecurity() {
   process.env.NODE_ENV = "production";
   process.env.STORAGE_DRIVER = "postgres";
@@ -235,6 +264,17 @@ async function verifyHttpSecurity() {
   process.env.OSS_ENDPOINT = "https://oss-cn-heyuan-internal.aliyuncs.com";
   process.env.OSS_PUBLIC_ENDPOINT = "https://oss-cn-heyuan.aliyuncs.com";
   process.env.OSS_PREFIX = "frame/";
+  process.env.OSS_SIGNED_URL_TTL_SECONDS = "300";
+  process.env.UPLOAD_MAX_SIZE = "10485760";
+  process.env.UPLOAD_MAX_FILES = "8";
+  process.env.UPLOAD_MAX_PIXELS = "40000000";
+  process.env.SESSION_TTL_MS = "28800000";
+  process.env.SESSION_TABLE_NAME = "user_sessions";
+  process.env.TRUST_PROXY_HOPS = "1";
+  process.env.APP_VERSION = "0123456789abcdef0123456789abcdef01234567";
+  process.env.DEFAULT_ADMIN_EMAIL = "security-admin@frame.heciai.net";
+  process.env.DEFAULT_ADMIN_NAME = "Security Admin";
+  process.env.DEFAULT_ADMIN_PASSWORD = "Security-Admin-Password-2026!";
   process.env.APIMART_DOWNLOAD_IMAGES = "true";
   process.env.APIMART_API_KEY = "task-10-provider-secret-not-for-audits";
   process.env.BACKGROUND_REMOVAL_ENABLED = "false";
@@ -252,6 +292,10 @@ async function verifyHttpSecurity() {
     for (const secret of [process.env.SESSION_SECRET, process.env.APIMART_API_KEY, "unused"]) {
       assert(!health.body.includes(secret), "Health must not expose configured secrets");
     }
+    const healthPayload = JSON.parse(health.body);
+    assert.equal(healthPayload.success, true);
+    assert.equal(healthPayload.data.status, "ok");
+    assert.equal(healthPayload.data.version, process.env.APP_VERSION, "Health must expose the immutable release SHA");
     assert.equal(health.headers["x-content-type-options"], "nosniff");
     assert.equal(health.headers["x-powered-by"], undefined);
     const contentSecurityPolicy = health.headers["content-security-policy"];
@@ -263,8 +307,16 @@ async function verifyHttpSecurity() {
       "img-src",
       "'self'",
       "data:",
+      "blob:",
       "https://heci-002.oss-cn-heyuan.aliyuncs.com"
     ]);
+    const previewUrl = URL.createObjectURL(new Blob([Buffer.from("preview")], { type: "image/png" }));
+    try {
+      assert.equal(new URL(previewUrl).protocol, "blob:");
+      assert(imageDirective.includes(new URL(previewUrl).protocol), "Production CSP must render real object-URL previews");
+    } finally {
+      URL.revokeObjectURL(previewUrl);
+    }
     assert(!contentSecurityPolicy.includes("*"), "CSP must not use a wildcard source");
     assert(!contentSecurityPolicy.includes("oss-cn-heyuan-internal.aliyuncs.com"));
 
@@ -302,6 +354,7 @@ async function main() {
 
   await verifyAccountLockAndAudit(database);
   await verifyIpRateLimit();
+  await verifyProductionBootstrapAdmin(database);
   await verifyHttpSecurity();
   console.log(JSON.stringify({ ok: true, cases: 69 }, null, 2));
 }

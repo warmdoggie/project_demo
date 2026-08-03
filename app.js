@@ -13,6 +13,9 @@ function createProductStandardizationAvailability({ request, statusElement, open
   render();
 
   return {
+    clearTriggers() {
+      triggers.clear();
+    },
     registerTrigger(trigger) {
       triggers.add(trigger);
       trigger.hidden = !enabled;
@@ -672,6 +675,7 @@ productStandardizationAvailability = createProductStandardizationAvailability({
 
 function renderReferenceLibrary() {
   const grid = document.querySelector("#referenceLibraryGrid");
+  productStandardizationAvailability.clearTriggers();
   grid.innerHTML = "";
   if (!referenceLibraryAssets.length) {
     grid.innerHTML = '<p class="reference-library-empty">还没有素材。上传产品图、排版参考或品牌视觉后，可在任何制图方式中复用。</p>';

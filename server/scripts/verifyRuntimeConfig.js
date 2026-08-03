@@ -74,7 +74,17 @@ function verify() {
     OSS_PUBLIC_ENDPOINT: "https://oss-cn-heyuan.aliyuncs.com",
     OSS_BUCKET: "heci-002",
     OSS_PREFIX: "frame/",
+    OSS_SIGNED_URL_TTL_SECONDS: "300",
+    UPLOAD_MAX_SIZE: "10485760",
+    UPLOAD_MAX_FILES: "8",
+    UPLOAD_MAX_PIXELS: "40000000",
     SESSION_TTL_MS: "28800000",
+    SESSION_TABLE_NAME: "user_sessions",
+    TRUST_PROXY_HOPS: "1",
+    APP_VERSION: "0123456789abcdef0123456789abcdef01234567",
+    DEFAULT_ADMIN_EMAIL: "release-admin@frame.heciai.net",
+    DEFAULT_ADMIN_NAME: "Frame Release Admin",
+    DEFAULT_ADMIN_PASSWORD: "Initial-Frame-Admin-2026!",
     BACKGROUND_REMOVAL_ENABLED: "false",
     APIMART_DOWNLOAD_IMAGES: "true"
   });
@@ -93,7 +103,17 @@ function verify() {
     OSS_PUBLIC_ENDPOINT: "https://oss-cn-heyuan.aliyuncs.com",
     OSS_BUCKET: "heci-002",
     OSS_PREFIX: "frame/",
+    OSS_SIGNED_URL_TTL_SECONDS: "300",
+    UPLOAD_MAX_SIZE: "10485760",
+    UPLOAD_MAX_FILES: "8",
+    UPLOAD_MAX_PIXELS: "40000000",
     SESSION_TTL_MS: "28800000",
+    SESSION_TABLE_NAME: "user_sessions",
+    TRUST_PROXY_HOPS: "1",
+    APP_VERSION: "0123456789abcdef0123456789abcdef01234567",
+    DEFAULT_ADMIN_EMAIL: "release-admin@frame.heciai.net",
+    DEFAULT_ADMIN_NAME: "Frame Release Admin",
+    DEFAULT_ADMIN_PASSWORD: "Initial-Frame-Admin-2026!",
     BACKGROUND_REMOVAL_ENABLED: "false",
     APIMART_DOWNLOAD_IMAGES: "true"
   };
@@ -128,6 +148,39 @@ function verify() {
   expect(validateRuntimeConfig({ ...productionBase, SESSION_TTL_MS: "3600000" }).errors.includes(
     "SESSION_TTL_MS must be 28800000 in production"
   ), "production should reject a non-eight-hour session TTL");
+  for (const key of ["DEFAULT_ADMIN_EMAIL", "DEFAULT_ADMIN_NAME", "DEFAULT_ADMIN_PASSWORD"]) {
+    expect(validateRuntimeConfig({ ...productionBase, [key]: "" }).errors.includes(
+      `${key} is required in production`
+    ), `production should reject missing ${key}`);
+  }
+  for (const password of ["admin123", "short-password", "<set-on-ecs>"]) {
+    expect(validateRuntimeConfig({ ...productionBase, DEFAULT_ADMIN_PASSWORD: password }).errors.includes(
+      "DEFAULT_ADMIN_PASSWORD must be at least 16 characters and must not use a known default in production"
+    ), `production should reject weak or placeholder bootstrap password ${password}`);
+  }
+  expect(validateRuntimeConfig({ ...productionBase, TRUST_PROXY_HOPS: "2" }).errors.includes(
+    "TRUST_PROXY_HOPS must be 1 in production"
+  ), "production should reject any proxy chain other than the single host Nginx hop");
+  for (const [key, value] of [
+    ["UPLOAD_MAX_SIZE", "0"],
+    ["UPLOAD_MAX_FILES", "not-a-number"],
+    ["UPLOAD_MAX_PIXELS", "40000001"]
+  ]) {
+    expect(validateRuntimeConfig({ ...productionBase, [key]: value }).errors.some((message) => message.startsWith(`${key} `)),
+      `production should reject unsafe ${key}`);
+  }
+  expect(validateRuntimeConfig({ ...productionBase, OSS_SIGNED_URL_TTL_SECONDS: "301" }).errors.includes(
+    "OSS_SIGNED_URL_TTL_SECONDS must be an integer between 1 and 300 in production"
+  ), "production should cap signed read URLs at five minutes");
+  expect(validateRuntimeConfig({ ...productionBase, APP_VERSION: "release-tag" }).errors.includes(
+    "APP_VERSION must be a full lowercase 40-character Git SHA in production"
+  ), "production should reject a non-SHA release identity");
+  expect(validateRuntimeConfig({ ...productionBase, APP_VERSION: "" }).errors.includes(
+    "APP_VERSION must be a full lowercase 40-character Git SHA in production"
+  ), "production should require a release identity");
+  expect(validateRuntimeConfig({ ...productionBase, SESSION_TABLE_NAME: "public.user_sessions;drop" }).errors.includes(
+    "SESSION_TABLE_NAME must be a safe table name or schema.table name in production"
+  ), "production should reject an unsafe session relation");
   expect(validateRuntimeConfig({ ...productionBase, BACKGROUND_REMOVAL_ENABLED: "true" }).errors.includes(
     "BACKGROUND_REMOVAL_ENABLED=false is required for this production release"
   ), "production should reject the deferred Python service");

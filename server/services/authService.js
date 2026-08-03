@@ -40,12 +40,24 @@ async function ensureDefaultUser() {
 
   if (db.users.length) return null;
 
+  const configuredEmail = normalizeString(process.env.DEFAULT_ADMIN_EMAIL);
+  const configuredName = normalizeString(process.env.DEFAULT_ADMIN_NAME);
+  const configuredPassword = String(process.env.DEFAULT_ADMIN_PASSWORD || "");
+  if (process.env.NODE_ENV === "production") {
+    if (!configuredEmail || !configuredName || !configuredPassword) {
+      throw new Error("DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_NAME, and DEFAULT_ADMIN_PASSWORD are required in production");
+    }
+    if (configuredPassword.length < 16 || new Set(["admin123", "frameadmin-2026!", "<set-on-ecs>", "change-me"]).has(configuredPassword.toLowerCase())) {
+      throw new Error("DEFAULT_ADMIN_PASSWORD must be at least 16 characters and must not use a known default in production");
+    }
+  }
+
   const now = new Date().toISOString();
-  const password = process.env.DEFAULT_ADMIN_PASSWORD || "admin123";
+  const password = configuredPassword || "admin123";
   const user = {
     id: createId("user"),
-    name: process.env.DEFAULT_ADMIN_NAME || "Admin",
-    email: normalizeString(process.env.DEFAULT_ADMIN_EMAIL) || "admin@example.com",
+    name: configuredName || "Admin",
+    email: configuredEmail || "admin@example.com",
     passwordHash: await bcrypt.hash(password, 10),
     role: "admin",
     status: "active",

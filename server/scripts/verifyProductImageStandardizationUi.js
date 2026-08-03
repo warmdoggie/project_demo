@@ -161,7 +161,22 @@ async function main() {
   assert.equal(await enabledAvailability.tryOpen({ id: "reference_2" }, enabledTrigger), true);
   assert.equal(enabledOpenCount, 1);
 
-  console.log(JSON.stringify({ ok: true, cases: 41 }, null, 2));
+  const detachedTrigger = { hidden: false };
+  const rerenderedTrigger = { hidden: false };
+  const rerenderAvailability = createProductStandardizationAvailability({
+    request: async () => ({ enabled: true }),
+    statusElement: { hidden: false, textContent: "" },
+    open: async () => {}
+  });
+  rerenderAvailability.registerTrigger(detachedTrigger);
+  assert.equal(detachedTrigger.hidden, true);
+  rerenderAvailability.clearTriggers();
+  rerenderAvailability.registerTrigger(rerenderedTrigger);
+  await rerenderAvailability.initialize();
+  assert.equal(rerenderedTrigger.hidden, false, "The current render receives availability state");
+  assert.equal(detachedTrigger.hidden, true, "A detached trigger must be released before the next render");
+
+  console.log(JSON.stringify({ ok: true, cases: 42 }, null, 2));
 }
 
 main().catch((error) => {

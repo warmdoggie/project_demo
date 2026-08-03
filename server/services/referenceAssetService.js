@@ -76,6 +76,7 @@ async function listReferenceAssets(filters = {}) {
   const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 200);
 
   return (db.referenceAssets || [])
+    .filter((asset) => asset.deletionPending !== true)
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     .slice(0, limit);
 }
@@ -85,12 +86,24 @@ function localUploadPath(url) {
   return path.join(uploadsDir, path.basename(url));
 }
 
+function isReferencedBy(deleted, assets) {
+  const deletedObjectKey = normalizeString(deleted.objectKey);
+  if (deletedObjectKey) {
+    return assets.some((asset) => (
+      normalizeString(asset.bucket) === normalizeString(deleted.bucket)
+        && normalizeString(asset.objectKey) === deletedObjectKey
+    ));
+  }
+  return assets.some((asset) => asset.url === deleted.url);
+}
+
 async function deleteReferenceAsset(id, actorId, options = {}) {
   const normalizedId = normalizeString(id);
   const objectStorage = options.objectStorage || defaultObjectStorage;
   let deleted;
   let isStillReferenced = false;
   let needsPhysicalDelete = false;
+  let markedPending = false;
 
   await updateDatabase((db) => {
     deleted = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
@@ -99,17 +112,13 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
     const remainingReferences = (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
     const remainingAssets = [...remainingReferences, ...(db.assets || [])];
     const deletedObjectKey = normalizeString(deleted.objectKey);
-    isStillReferenced = deletedObjectKey
-      ? remainingAssets.some((asset) => (
-        normalizeString(asset.bucket) === normalizeString(deleted.bucket)
-          && normalizeString(asset.objectKey) === deletedObjectKey
-      ))
-      : remainingAssets.some((asset) => asset.url === deleted.url);
+    isStillReferenced = isReferencedBy(deleted, remainingAssets);
 
     const hasPhysicalFile = Boolean(deletedObjectKey || localUploadPath(deleted.url));
     needsPhysicalDelete = !isStillReferenced && hasPhysicalFile;
 
     if (needsPhysicalDelete) {
+      markedPending = true;
       return {
         ...db,
         referenceAssets: (db.referenceAssets || []).map((asset) => (
@@ -131,6 +140,15 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
     });
   });
 
+  if (markedPending) {
+    const latest = await readDatabase();
+    const latestReferences = (latest.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
+    if (isReferencedBy(deleted, [...latestReferences, ...(latest.assets || [])])) {
+      isStillReferenced = true;
+      needsPhysicalDelete = false;
+    }
+  }
+
   const objectKey = normalizeString(deleted.objectKey);
   if (objectKey && needsPhysicalDelete) {
     await objectStorage.deleteObject({ key: objectKey });
@@ -143,7 +161,7 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
     });
   }
 
-  if (needsPhysicalDelete) {
+  if (markedPending) {
     await updateDatabase((db) => {
       const pending = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
       if (!pending) return db;
@@ -155,7 +173,7 @@ async function deleteReferenceAsset(id, actorId, options = {}) {
         action: "reference_asset.deleted",
         entityType: "referenceAsset",
         entityId: deleted.id,
-        metadata: { retainedFile: false },
+        metadata: { retainedFile: isStillReferenced },
         createdAt: new Date().toISOString()
       });
     });

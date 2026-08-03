@@ -3,6 +3,7 @@
 node_modules
 .env
 .env.*
+/production.env
 a.md
 baozhen.md
 prompt.md

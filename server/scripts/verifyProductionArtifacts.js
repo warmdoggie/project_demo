@@ -91,13 +91,15 @@ function isIgnored(relativePath, rules) {
   let ignored = false;
   for (const rawRule of rules) {
     const negated = rawRule.startsWith("!");
-    const rule = (negated ? rawRule.slice(1) : rawRule).replace(/^\/+|\/+$/g, "");
+    const originalRule = negated ? rawRule.slice(1) : rawRule;
+    const anchored = originalRule.startsWith("/");
+    const rule = originalRule.replace(/^\/+|\/+$/g, "");
     const expression = rule
       .replace(/[.+^${}()|[\]\\]/g, "\\$&")
       .replace(/\*\*/g, ".*")
       .replace(/\*/g, "[^/]*")
       .replace(/\?/g, "[^/]");
-    const matches = rule.includes("/")
+    const matches = anchored || rule.includes("/")
       ? new RegExp(`^${expression}(?:/|$)`).test(relativePath)
       : new RegExp(`(?:^|/)${expression}(?:/|$)`).test(relativePath);
     if (matches) ignored = !negated;
@@ -136,10 +138,10 @@ function verifyDockerignore() {
   const rules = readRequired(".dockerignore").split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"));
-  for (const requiredFile of ["package.json", "package-lock.json", "index.html", "app.js", "server/index.js", "deploy/docker-compose.production.yml", "deploy/env/production.env.example", "server/storage/uploads/.gitkeep"]) {
+  for (const requiredFile of ["package.json", "package-lock.json", "index.html", "app.js", "server/index.js", "deploy/docker-compose.production.yml", "deploy/env/production.env.example", "server/storage/uploads/.gitkeep", "fixtures/production.env"]) {
     assert.equal(isIgnored(requiredFile, rules), false, `.dockerignore must include ${requiredFile} in the image build context`);
   }
-  for (const excludedFile of [".git/config", ".worktrees/example", "node_modules/express/index.js", ".env", ".env.production", "a.md", "baozhen.md", "prompt.md", ".superpowers/scratch.md", "services/background-removal/Dockerfile", ".planning/notes.md", "server/storage/uploads/asset.png", "server/storage/app.sqlite", "server/storage/app.sqlite-wal", "server/storage/db.json", "logs/app.log", "backups/postgres.sql.gz", "checkpoints/run.json"]) {
+  for (const excludedFile of [".git/config", ".worktrees/example", "node_modules/express/index.js", ".env", ".env.production", "production.env", "a.md", "baozhen.md", "prompt.md", ".superpowers/scratch.md", "services/background-removal/Dockerfile", ".planning/notes.md", "server/storage/uploads/asset.png", "server/storage/app.sqlite", "server/storage/app.sqlite-wal", "server/storage/db.json", "logs/app.log", "backups/postgres.sql.gz", "checkpoints/run.json"]) {
     assert.equal(isIgnored(excludedFile, rules), true, `.dockerignore must exclude ${excludedFile}`);
   }
 }
@@ -159,8 +161,11 @@ function verifyCompose() {
   assert.equal(Object.hasOwn(postgres, "ports"), false, "Postgres must not publish a host port");
   assert.equal(postgres.image, "postgres:16-alpine", "Postgres image must be postgres:16-alpine");
   assert.equal(app.env_file, "/srv/frame/app/production.env", "App must read the production environment file");
-  assert.equal(postgres.env_file, "/srv/frame/app/production.env", "Postgres must read the root-owned production environment file");
-  assert.equal(Object.hasOwn(postgres, "environment"), false, "Postgres credentials must not be embedded in Compose");
+  assert.equal(Object.hasOwn(postgres, "env_file"), false, "Postgres must not receive the application secret environment file");
+  assert.deepEqual(Object.keys(postgres.environment || {}).sort(), ["POSTGRES_DB", "POSTGRES_PASSWORD", "POSTGRES_USER"], "Postgres must receive only its three bootstrap values");
+  assert.equal(postgres.environment.POSTGRES_USER, "${POSTGRES_USER:?POSTGRES_USER must be set}");
+  assert.equal(postgres.environment.POSTGRES_DB, "${POSTGRES_DB:?POSTGRES_DB must be set}");
+  assert.equal(postgres.environment.POSTGRES_PASSWORD, "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}");
   assert.deepEqual(app.volumes, ["/srv/frame/backups:/var/backups/frame"], "App must persist backup files");
   assert.deepEqual(postgres.volumes, ["/srv/frame/postgres:/var/lib/postgresql/data"], "Postgres must persist its data directory");
   assert.equal(app.depends_on.postgres.condition, "service_healthy", "App must wait for a healthy database");
@@ -187,6 +192,9 @@ function verifyProductionEnvironment() {
   assert.equal(environment.DATABASE_URL, "postgresql://frame:<set-on-ecs>@postgres:5432/frame", "Application DATABASE_URL must match the Postgres user, password placeholder, host, and database");
   assert.equal(environment.POSTGRES_PASSWORD.includes("password"), false, "Production environment example must not contain a plaintext Postgres password");
   assert.equal(environment.APIMART_DOWNLOAD_IMAGES, "true", "Production runtime configuration must download APIMart images into managed storage");
+  for (const key of ["DEFAULT_ADMIN_EMAIL", "DEFAULT_ADMIN_NAME", "DEFAULT_ADMIN_PASSWORD"]) {
+    assert.equal(environment[key], "<set-on-ecs>", `${key} must be an explicit deployment-time bootstrap placeholder`);
+  }
 }
 
 function parseNginx(source) {
@@ -256,15 +264,20 @@ function verifyNginx() {
   const source = readRequired("deploy/nginx/frame.heciai.net.conf");
   const nginx = parseNginx(source);
   const servers = findBlocks(nginx, "server");
-  const http = servers.find((server) => directiveValues(server, "listen").includes("80"));
-  const https = servers.find((server) => directiveValues(server, "listen").includes("443 ssl http2"));
+  const http = servers.find((server) => directiveValues(server, "listen").includes("80") && directiveValues(server, "server_name").includes("frame.heciai.net"));
+  const https = servers.find((server) => directiveValues(server, "listen").includes("443 ssl http2") && directiveValues(server, "server_name").includes("frame.heciai.net"));
+  const defaultHttp = servers.find((server) => directiveValues(server, "listen").includes("80 default_server"));
+  const defaultHttps = servers.find((server) => directiveValues(server, "listen").includes("443 ssl http2 default_server"));
 
-  assert.equal(servers.length, 2, "Nginx artifact must define only HTTP and HTTPS servers");
+  assert.equal(servers.length, 4, "Nginx artifact must define named and rejecting default HTTP/HTTPS servers");
   assert(http, "Nginx artifact must define an HTTP server on port 80");
   assert(https, "Nginx artifact must define an HTTPS server on port 443 with SSL");
-  for (const server of servers) {
-    assert.deepEqual(directiveValues(server, "server_name"), ["frame.heciai.net"], "Each Nginx server must use only frame.heciai.net");
-  }
+  assert(defaultHttp, "Nginx must reject unknown HTTP hosts in an explicit default server");
+  assert(defaultHttps, "Nginx must reject unknown HTTPS hosts before proxying");
+  assert.deepEqual(directiveValues(defaultHttp, "server_name"), ["_"]);
+  requireDirective(defaultHttp, "return", "444", "Unknown HTTP hosts must be dropped");
+  assert.deepEqual(directiveValues(defaultHttps, "server_name"), ["_"]);
+  requireDirective(defaultHttps, "ssl_reject_handshake", "on", "Unknown HTTPS hosts must reject the TLS handshake");
 
   const challenge = findLocation(http, "^~", "/.well-known/acme-challenge/");
   const redirect = findLocation(http, "", "/");
@@ -274,7 +287,7 @@ function verifyNginx() {
   assert.equal(directiveValues(challenge, "return").length, 0, "ACME challenge must not redirect");
   assert.equal(directiveValues(challenge, "proxy_pass").length, 0, "ACME challenge must not proxy to the app");
   assert(redirect, "HTTP server must define the catch-all redirect location");
-  requireDirective(redirect, "return", "301 https://$host$request_uri", "HTTP requests outside ACME must redirect to HTTPS");
+  requireDirective(redirect, "return", "301 https://frame.heciai.net$request_uri", "HTTP requests outside ACME must redirect only to the approved hostname");
 
   requireDirective(https, "ssl_certificate", "/etc/letsencrypt/live/frame.heciai.net/fullchain.pem", "HTTPS server must use the Certbot full chain");
   requireDirective(https, "ssl_certificate_key", "/etc/letsencrypt/live/frame.heciai.net/privkey.pem", "HTTPS server must use the Certbot private key");

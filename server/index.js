@@ -54,7 +54,7 @@ app.disable("x-powered-by");
 app.use(isProduction ? helmet({
   contentSecurityPolicy: {
     directives: {
-      imgSrc: ["'self'", "data:", "https://heci-002.oss-cn-heyuan.aliyuncs.com"]
+      imgSrc: ["'self'", "data:", "blob:", "https://heci-002.oss-cn-heyuan.aliyuncs.com"]
     }
   }
 }) : helmet());

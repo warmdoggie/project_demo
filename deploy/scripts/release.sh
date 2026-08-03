@@ -54,6 +54,12 @@ run_git() {
 }
 
 require_release_arguments() {
+  if [[ "$#" -eq 2 && "$1" == "--resume-first" ]]; then
+    is_full_sha "$2" || die "first-release recovery requires one full lowercase 40-character Git SHA"
+    MODE="resume-first"
+    TARGET="$2"
+    return
+  fi
   if [[ "$#" -eq 2 && "$1" == "--rollback" ]]; then
     is_full_sha "$2" || die "rollback requires one full lowercase 40-character Git SHA"
     MODE="rollback"
@@ -61,7 +67,7 @@ require_release_arguments() {
     return
   fi
   if [[ "$#" -ne 1 ]]; then
-    die "usage: release.sh <git-tag-or-sha> | release.sh --rollback <full-sha>"
+    die "usage: release.sh <git-tag-or-sha> | release.sh --resume-first <full-sha> | release.sh --rollback <full-sha>"
   fi
   [[ "$1" != -* ]] || die "release target must not be an option"
   if ! is_full_sha "$1" && ! validate_tag "$1"; then
@@ -165,13 +171,20 @@ wait_container_health() {
   return 1
 }
 
+health_payload_matches() {
+  local response="$1"
+  local expected_sha="$2"
+  printf '%s' "$response" | docker exec -i frame-app node -e 'const expectedSha=process.argv[1];let input="";process.stdin.setEncoding("utf8");process.stdin.on("data",chunk=>{input+=chunk;});process.stdin.on("end",()=>{try{const payload=JSON.parse(input);if(payload?.success!==true||payload?.data?.status!=="ok"||payload?.data?.version!==expectedSha)process.exitCode=1;}catch{process.exitCode=1;}});' "$expected_sha"
+}
+
 poll_health_url() {
   local url="$1"
   local timeout="$2"
+  local expected_sha="$3"
   local attempt response
   for (( attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt += 1 )); do
     response="$(curl --fail --silent --show-error --max-time "$timeout" "$url" 2>/dev/null)" || response=""
-    if [[ "$response" == *'"status":"ok"'* ]]; then
+    if health_payload_matches "$response" "$expected_sha"; then
       return 0
     fi
     sleep "$HEALTH_DELAY_SECONDS"
@@ -197,8 +210,8 @@ activate_image() {
   wait_container_health frame-postgres || return 1
   docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame up -d app || return 1
   wait_container_health frame-app || return 1
-  poll_health_url "$LOOPBACK_HEALTH_URL" 5 || return 1
-  poll_health_url "$PUBLIC_HEALTH_URL" 10 || return 1
+  poll_health_url "$LOOPBACK_HEALTH_URL" 5 "$sha" || return 1
+  poll_health_url "$PUBLIC_HEALTH_URL" 10 "$sha" || return 1
   verify_running_release "$sha" || return 1
 }
 
@@ -226,10 +239,30 @@ postgres_directory_is_new() {
   [[ -z "$unexpected_entry" ]]
 }
 
+postgres_directory_is_initialized() {
+  [[ -d "$POSTGRES_DIR" && ! -L "$POSTGRES_DIR" ]] || return 1
+  [[ -f "$POSTGRES_DIR/PG_VERSION" && ! -L "$POSTGRES_DIR/PG_VERSION" ]] || return 1
+  local major_version
+  IFS= read -r major_version < "$POSTGRES_DIR/PG_VERSION" || return 1
+  [[ "$major_version" == "16" ]]
+}
+
 production_containers_absent() {
   local containers
   containers="$(docker ps -a --format '{{.Names}}')" || return 1
   ! grep -Eq '^(frame-app|frame-postgres)$' <<< "$containers"
+}
+
+production_containers_match_unpublished_release() {
+  local sha="$1"
+  local containers revision version
+  local -a frame_containers=()
+  containers="$(docker ps -a --format '{{.Names}}')" || return 1
+  mapfile -t frame_containers < <(printf '%s\n' "$containers" | awk '/^frame-/' | sort)
+  [[ "${#frame_containers[@]}" -eq 2 && "${frame_containers[0]}" == "frame-app" && "${frame_containers[1]}" == "frame-postgres" ]] || return 1
+  revision="$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' frame-app)" || return 1
+  version="$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' frame-app)" || return 1
+  [[ "$revision" == "$sha" && "$version" == "$sha" ]]
 }
 
 recover_recorded_application() {
@@ -273,6 +306,30 @@ perform_rollback() {
     fail_after_activation "$rollback_sha" "$old_sha" "rollback state publication failed"
   fi
   printf 'rollback complete: %s; database state was not changed\n' "$rollback_sha"
+}
+
+resume_first_release() {
+  local sha="$1"
+  local dirty checkout_sha
+  [[ -z "$CURRENT_SHA" && ! -e "$STATE_FILE" ]] || die "first-release recovery requires absent authoritative state"
+  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot inspect recovery checkout state"
+  [[ -z "$dirty" ]] || die "first-release recovery refuses a dirty checkout"
+  checkout_sha="$(run_git rev-parse --verify 'HEAD^{commit}')" || die "cannot resolve recovery checkout SHA"
+  [[ "$checkout_sha" == "$sha" ]] || die "first-release recovery SHA must equal the checked-out unpublished release"
+  postgres_directory_is_initialized || die "first-release recovery requires initialized PostgreSQL 16 data"
+  production_containers_match_unpublished_release "$sha" || die "first-release recovery requires the exact unpublished app and PostgreSQL containers"
+  inspect_local_image "$sha" || die "first-release recovery requires the exact local image labels"
+  capture_original_app_version || die "cannot capture APP_VERSION before first-release recovery"
+  if ! activate_image "$sha"; then
+    fail_after_activation "$sha" "" "first-release recovery health verification failed; no database restore was attempted"
+  fi
+  if ! /srv/frame/app/deploy/scripts/backup-postgres.sh; then
+    fail_after_activation "$sha" "" "first-release recovery baseline backup failed; no database restore was attempted"
+  fi
+  if ! record_release "$sha" ""; then
+    fail_after_activation "$sha" "" "first-release recovery state publication failed"
+  fi
+  printf 'first-release recovery complete: %s\n' "$sha"
 }
 
 resolve_release_sha() {
@@ -336,6 +393,9 @@ main() {
   if [[ "$MODE" == "rollback" ]]; then
     [[ -n "$CURRENT_SHA" ]] || die "rollback requires an authoritative recorded current release"
     perform_rollback "$TARGET"
+  elif [[ "$MODE" == "resume-first" ]]; then
+    [[ -z "$CURRENT_SHA" ]] || die "first-release recovery is forbidden when authoritative state exists"
+    resume_first_release "$TARGET"
   else
     perform_release "$TARGET"
   fi

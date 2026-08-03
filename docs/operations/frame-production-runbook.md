@@ -4,27 +4,61 @@ Use this procedure to move legacy `/uploads/` image records to private object st
 
 ## Before the maintenance window
 
-1. Confirm the application is healthy and the configured PostgreSQL and private object-storage targets are the intended production resources.
+1. Confirm the application is healthy and the configured PostgreSQL and private object-storage targets are the intended production resources. Announce a maintenance window; no user may write data from the stop command below until the exact-SHA app restart after reconciliation.
 2. Create and verify a PostgreSQL backup. Record its location and checksum before continuing.
 3. Confirm `/srv/frame/backups/migrations/` exists as a real, administrator-controlled directory. The migration refuses a relative checkpoint path or a linked checkpoint directory.
 4. Keep the legacy uploads directory unchanged throughout migration and verification.
 
-## Migrate
+## Enter maintenance and migrate
 
-1. Run the default read-only preview:
-
-   ```sh
-   npm run db:migrate:local-images -- --dry-run
-   ```
-
-2. Reconcile the reported record count, planned object count, and existing-object count with the database and uploads inventory. Resolve every missing file, invalid image, ambiguous generated-image relationship, and object collision before continuing.
-3. Apply with a new absolute JSONL checkpoint path:
+1. Set the independently approved full lowercase Git SHA, validate it, confirm both local image labels equal it, then stop only the application service. PostgreSQL must remain healthy. Do not continue if the image, container set, or database health differs.
 
    ```sh
-   npm run db:migrate:local-images -- --apply --checkpoint /srv/frame/backups/migrations/local-images-YYYYMMDD-HHMMSS.jsonl
+   MIGRATION_SHA='<approved-full-sha>'
+   if [[ ! "$MIGRATION_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+     printf 'MIGRATION_SHA must be one approved full lowercase Git SHA\n' >&2
+     exit 2
+   fi
+   sudo docker image inspect frame-app:"$MIGRATION_SHA" \
+     --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }}'
+   sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame stop app
+   sudo docker inspect --format '{{.State.Running}}' frame-app
+   sudo docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-postgres
    ```
 
-4. If the command is interrupted, rerun the same apply command with the same checkpoint. Do not edit completed checkpoint entries. The command verifies existing object size and SHA-256 before reusing it and resumes unfinished records idempotently.
+   The two image labels printed on the first line must both equal `MIGRATION_SHA`; the app running state must be `false`; PostgreSQL health must be `healthy`. Stopping the app is the serialization boundary for this migration: never run either one-off command while the application accepts business traffic.
+
+2. Run the read-only preview in a one-off container based on that exact image. Compose supplies the root-owned production environment and the service's private-database plus egress networks; the added mounts expose legacy bytes read-only and checkpoints at the container path expected by the migration.
+
+   ```sh
+   sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame \
+     run --rm --no-deps --user 0 \
+     --volume /srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro \
+     --volume /srv/frame/backups:/var/backups/frame \
+     --workdir /app app \
+     node server/scripts/migrateLocalImagesToObjectStorage.js --dry-run
+   ```
+
+3. Reconcile the reported record count, planned object count, and existing-object count with the database and uploads inventory. Resolve every missing file, invalid image, ambiguous generated-image relationship, and object collision before continuing. Keep the app stopped.
+4. Apply from the same exact image with a new container-visible absolute JSONL checkpoint path:
+
+   ```sh
+   sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame \
+     run --rm --no-deps --user 0 \
+     --volume /srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro \
+     --volume /srv/frame/backups:/var/backups/frame \
+     --workdir /app app \
+     node server/scripts/migrateLocalImagesToObjectStorage.js \
+     --apply --checkpoint /var/backups/frame/migrations/local-images-YYYYMMDD-HHMMSS.jsonl
+   ```
+
+5. If the command is interrupted, keep the app stopped and rerun the same apply command with the same checkpoint. Do not edit completed checkpoint entries. The command verifies existing object size and SHA-256 before reusing it and resumes unfinished records idempotently.
 
 ## Verify before changing legacy files
 
@@ -40,8 +74,16 @@ Use this procedure to move legacy `/uploads/` image records to private object st
    ORDER BY collection;
    ```
 
-2. Randomly select at least five migrated images across reference, task-source, and generated records. Open them through the application, compare them with their legacy files, and record the sampled IDs and result.
-3. Confirm shared reference/task records resolve to the same bucket and ObjectKey and that generated keys retain their task/job/slot/version path.
+2. Reconcile the successful checkpoint entries against PostgreSQL and OSS while the app remains stopped. Confirm shared reference/task records resolve to the same bucket and ObjectKey and that generated keys retain their task/job/slot/version path.
+3. Only after the checkpoint/database/OSS reconciliation passes, restart the exact approved application image and require its health version to equal `MIGRATION_SHA`:
+
+   ```sh
+   sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
+     -f /srv/frame/app/deploy/docker-compose.production.yml \
+     --env-file /srv/frame/app/production.env -p frame up -d app
+   ```
+
+4. Randomly select at least five migrated images across reference, task-source, and generated records. Open them through the application, compare them with their legacy files, and record the sampled IDs and result. If reconciliation or restart fails, keep business traffic blocked; do not fabricate a checkpoint, edit release state, or move legacy files.
 
 ## Recovery window
 
@@ -121,10 +163,10 @@ sudo namei -l /srv/frame/app/production.env
 
 The `stat` result must be exactly `root:root 600 /srv/frame/app/production.env`. Review the `namei` output and remove group/other write access from every parent before proceeding. The non-login `frame-deploy` account owns only the checkout so it can run Git; it has no sudo, Docker-group, secret-read, or cloud-key access. Never weaken `production.env` itself.
 
-Install the notification hook locally on the ECS as a root-owned file; do not add the company webhook value or the installed hook to the repository. Put `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` in the root-owned `/srv/frame/app/production.env`. The systemd services pass only a fixed service name and a short allow-listed summary. The hook adds the hostname and timestamp and does not send command output, object keys, URLs, credentials, environment values, or backup contents.
+Install the notification hook locally on the ECS as a root-owned file outside the Git checkout; do not add the company webhook value or the installed hook to the repository. Put `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` in the root-owned `/srv/frame/app/production.env`. The systemd services pass only a fixed service name and a short allow-listed summary. The hook adds the hostname and timestamp and does not send command output, object keys, URLs, credentials, environment values, or backup contents. Bootstrap ownership repair is limited to `/srv/frame/app`, so reruns cannot change this hook's root ownership or dirty release Git status.
 
 ```sh
-sudo install -o root -g root -m 0700 /dev/stdin /srv/frame/app/notify-ops.sh <<'EOF'
+sudo install -o root -g root -m 0700 /dev/stdin /usr/local/sbin/frame-notify-ops <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -151,7 +193,7 @@ EOF
 
 After installing the repository artifacts, copy the systemd units and logrotate file as root, run `systemd-analyze verify` on all four units, enable both timers, and inspect their next trigger times.
 
-Each successful backup records its trusted SHA-256 in the root-owned `/srv/frame/backups/last-success.json` and in the matching file under `/srv/frame/backups/verified/*.sql.gz.sha256`. Record that checksum and object key in the operator evidence before beginning a restore drill. Supply that independently recorded checksum to restore; never calculate the expected value from the newly downloaded object:
+Each successful backup records its trusted SHA-256 in the root-owned `/srv/frame/backups/last-success.json` and in the matching file under `/srv/frame/backups/verified/*.sql.gz.sha256`. The health check fails when this marker is older than 36 hours or more than five minutes in the future; the five-minute allowance is only for clock skew and never extends backup freshness. Record that checksum and object key in the operator evidence before beginning a restore drill. Supply that independently recorded checksum to restore; never calculate the expected value from the newly downloaded object:
 
 ```sh
 sudo /usr/bin/bash /srv/frame/app/deploy/scripts/restore-postgres.sh \
@@ -211,7 +253,20 @@ Approve either one exact Git tag plus its independently recorded full SHA, or on
 sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh v1.2.3
 ```
 
-The environment SHA above is approval evidence, not a value derived after fetch. For a commit approval, omit `APPROVED_RELEASE_SHA` and pass the full SHA as the only argument. Save the resolved SHA, backup object key and trusted SHA-256, health evidence, and both lines of root-owned mode-600 `/srv/frame/releases/state` (`current`, then optional `previous`). That single file is authoritative and is published by one atomic rename only after required health and backup. A first-release baseline-backup failure stops the unpublished app, restores the prior APP_VERSION, and leaves no state; an existing-release failure preserves the prior state and recovers the recorded app or stops explicitly. No path performs a database restore.
+The environment SHA above is approval evidence, not a value derived after fetch. For a commit approval, omit `APPROVED_RELEASE_SHA` and pass the full SHA as the only argument. Save the resolved SHA, backup object key and trusted SHA-256, health evidence, and both lines of root-owned mode-600 `/srv/frame/releases/state` (`current`, then optional `previous`). That single file is authoritative and is published by one atomic rename only after required health and backup. A first-release baseline-backup or state-publication failure stops the unpublished app, restores the prior APP_VERSION, leaves PostgreSQL and the exact stopped app container intact, and leaves no state; an existing-release failure preserves the prior state and recovers the recorded app or stops explicitly. No path performs a database restore.
+
+When `/srv/frame/releases/state` is absent, use this decision tree; never create or edit release state manually and never delete initialized PostgreSQL to force the normal first-release path:
+
+1. If `/srv/frame/postgres` is provably empty and neither production container exists, run the normal exact-ref release command above.
+2. If PostgreSQL has `PG_VERSION` exactly `16`, the only `frame-*` containers are `frame-app` and `frame-postgres`, the stopped app container's two OCI labels equal the approved unpublished SHA, and the checkout is clean at that same SHA, resume safely:
+
+   ```sh
+   sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh \
+     --resume-first 0123456789abcdef0123456789abcdef01234567
+   ```
+
+   Recovery does not fetch, checkout, build, restore, or delete data. It starts that exact image, requires matching loopback/public health identity, reruns the verified baseline backup, and atomically publishes state. Another health, backup, or publication failure stops the app and remains eligible for the same exact recovery command.
+3. If neither state matches exactly, stop. Preserve PostgreSQL, containers, images, environment, and logs for incident review; do not improvise state or remove data.
 
 This repository has no general production schema-migration command in the release path. Database changes included with a release must be additive and backward-compatible with the previous app image. A destructive migration, database rollback, or restore is a separate change window with explicit data-owner approval and a verified backup; never infer one from an app rollback.
 

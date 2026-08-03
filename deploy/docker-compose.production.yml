@@ -24,7 +24,10 @@ services:
     image: postgres:16-alpine
     container_name: frame-postgres
     restart: unless-stopped
-    env_file: /srv/frame/app/production.env
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER must be set}"
+      POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB must be set}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"
     volumes:
       - /srv/frame/postgres:/var/lib/postgresql/data
     healthcheck:

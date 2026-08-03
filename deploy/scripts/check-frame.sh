@@ -7,14 +7,16 @@ WARNING_DISK_PERCENT="70"
 CRITICAL_DISK_PERCENT="85"
 CERTIFICATE_WARNING_SECONDS="1209600"
 BACKUP_MAX_AGE_SECONDS="129600"
+BACKUP_FUTURE_SKEW_SECONDS="300"
 CERTIFICATE_PATH="/etc/letsencrypt/live/frame.heciai.net/fullchain.pem"
 BACKUP_SUCCESS_MARKER="/srv/frame/backups/last-success.json"
+NOTIFY_HOOK="/usr/local/sbin/frame-notify-ops"
 
 notify_unexpected() {
   local unexpected_exit_code="$1"
   local failed_line="$2"
   trap - ERR
-  /srv/frame/app/notify-ops.sh frame-health "unexpected health check failure at line ${failed_line}" || true
+  "$NOTIFY_HOOK" frame-health "unexpected health check failure at line ${failed_line}" || true
   printf '{"service":"frame-health","status":"error","summary":"unexpected health check failure","line":%s}\n' "$failed_line" >&2 || true
   exit "$unexpected_exit_code"
 }
@@ -23,9 +25,26 @@ fail_check() {
   local summary="$1"
   local exit_code="${2:-1}"
   trap - ERR
-  /srv/frame/app/notify-ops.sh frame-health "$summary" || true
+  "$NOTIFY_HOOK" frame-health "$summary" || true
   printf '{"service":"frame-health","status":"error","summary":"%s"}\n' "$summary" >&2 || true
   exit "$exit_code"
+}
+
+backup_age_seconds() {
+  local backup_epoch="$1"
+  local now_epoch="$2"
+  local age
+  if (( backup_epoch > now_epoch + BACKUP_FUTURE_SKEW_SECONDS )); then
+    return 2
+  fi
+  age=$((now_epoch - backup_epoch))
+  if (( age > BACKUP_MAX_AGE_SECONDS )); then
+    return 3
+  fi
+  if (( age < 0 )); then
+    age=0
+  fi
+  printf '%s\n' "$age"
 }
 
 trap 'notify_unexpected "$?" "$LINENO"' ERR
@@ -79,8 +98,16 @@ fi
 if [[ ! "$BACKUP_SUCCESS_EPOCH" =~ ^[0-9]+$ || ! "$NOW_EPOCH" =~ ^[0-9]+$ ]]; then
   fail_check "successful backup marker time is invalid"
 fi
-if (( NOW_EPOCH - BACKUP_SUCCESS_EPOCH > BACKUP_MAX_AGE_SECONDS )); then
+BACKUP_AGE_STATUS=0
+BACKUP_AGE_SECONDS="$(backup_age_seconds "$BACKUP_SUCCESS_EPOCH" "$NOW_EPOCH")" || BACKUP_AGE_STATUS="$?"
+if [[ "$BACKUP_AGE_STATUS" == "2" ]]; then
+  fail_check "successful backup marker is more than 5 minutes in the future"
+fi
+if [[ "$BACKUP_AGE_STATUS" == "3" ]]; then
   fail_check "last successful backup is older than 36 hours"
 fi
+if [[ "$BACKUP_AGE_STATUS" != "0" ]]; then
+  fail_check "successful backup marker age could not be validated"
+fi
 
-printf '{"service":"frame-health","status":"ok","diskPercent":%s,"backupAgeSeconds":%s}\n' "$DISK_PERCENT" "$((NOW_EPOCH - BACKUP_SUCCESS_EPOCH))"
+printf '{"service":"frame-health","status":"ok","diskPercent":%s,"backupAgeSeconds":%s}\n' "$DISK_PERCENT" "$BACKUP_AGE_SECONDS"

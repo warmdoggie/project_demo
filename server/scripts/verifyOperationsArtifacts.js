@@ -393,8 +393,33 @@ printf 'PSQL_RAN\\n'
   }
 }
 
+function verifyRestoreLockRuntime() {
+  const restoreSource = readRequired("deploy/scripts/restore-postgres.sh");
+  const acquireLock = extractShellFunction(restoreSource, "acquire_restore_lock");
+  for (const testCase of [
+    { name: "available", flockStatus: 0, expectedStatus: 0, continued: true },
+    { name: "competing-process", flockStatus: 1, expectedStatus: 75, continued: false }
+  ]) {
+    const result = runBashHarness(`
+set -Eeuo pipefail
+LOCK_FILE="$1/${testCase.name}.lock"
+flock() { return ${testCase.flockStatus}; }
+notify_failure() { printf 'LOCKED\\n' >&2; exit "$1"; }
+${acquireLock}
+acquire_restore_lock
+printf 'CONTINUED\\n'
+`, [bashPath(os.tmpdir())]);
+    assert.equal(result.error, undefined, "Git Bash must be available for restore lock verification");
+    assert.equal(result.status, testCase.expectedStatus, `${testCase.name} restore lock result must be deterministic`);
+    assert.equal(result.stdout.includes("CONTINUED"), testCase.continued, "Only the lock owner may continue toward restore side effects");
+    if (!testCase.continued) assert.match(result.stderr, /LOCKED/, "A competing restore must fail through the notification boundary");
+  }
+}
+
 function withStubbedNotificationHook(functionSource) {
-  const stubbed = functionSource.replace("/srv/frame/app/notify-ops.sh", "notify_ops");
+  const stubbed = functionSource
+    .replace("/srv/frame/app/notify-ops.sh", "notify_ops")
+    .replace("$NOTIFY_HOOK", "notify_ops");
   assert.notEqual(stubbed, functionSource, "Health failure handler must call the fixed notification hook");
   return stubbed;
 }
@@ -445,9 +470,10 @@ set -Eeuo pipefail
 notify_ops() { printf 'FINAL_OUTPUT_NOTIFY\\n' >&2; }
 ${handler}
 ${trapInstall}
-DISK_PERCENT=10
-NOW_EPOCH=200
-BACKUP_SUCCESS_EPOCH=100
+  DISK_PERCENT=10
+  NOW_EPOCH=200
+  BACKUP_SUCCESS_EPOCH=100
+  BACKUP_AGE_SECONDS=100
 ${finalPrelude}
 exec 1>/dev/full
 ${finalOutput}
@@ -456,6 +482,106 @@ ${finalOutput}
   assert.notEqual(result.status, 0, "A failed final health journal write must remain a health failure");
   assert.match(result.stderr, /^FINAL_OUTPUT_NOTIFY/m, "A failed final health journal write must notify through the ERR handler");
   assert.doesNotMatch(finalPrelude, /trap\s+-\s+ERR/, "Health must keep the ERR trap active through final success output");
+}
+
+function verifyBackupMarkerAgeRuntime() {
+  const healthSource = readRequired("deploy/scripts/check-frame.sh");
+  const ageFunction = extractShellFunction(healthSource, "backup_age_seconds");
+  for (const testCase of [
+    { name: "exact-36-hours", now: 200000, backup: 70400, expectedStatus: 0, expectedAge: "129600" },
+    { name: "just-over-36-hours", now: 200000, backup: 70399, expectedStatus: 3 },
+    { name: "future-at-tolerance", now: 200000, backup: 200300, expectedStatus: 0, expectedAge: "0" },
+    { name: "future-beyond-tolerance", now: 200000, backup: 200301, expectedStatus: 2 }
+  ]) {
+    const result = runBashHarness(`
+set -Eeuo pipefail
+BACKUP_MAX_AGE_SECONDS=129600
+BACKUP_FUTURE_SKEW_SECONDS=300
+${ageFunction}
+backup_age_seconds ${testCase.backup} ${testCase.now}
+`);
+    assert.equal(result.error, undefined, "Git Bash must be available for backup marker age verification");
+    assert.equal(result.status, testCase.expectedStatus, `${testCase.name} must use the documented age boundary`);
+    if (testCase.expectedAge !== undefined) assert.equal(result.stdout.trim(), testCase.expectedAge);
+  }
+}
+
+function verifyReleaseHealthPayloadRuntime() {
+  const releaseSource = readRequired("deploy/scripts/release.sh");
+  const containerFunction = extractShellFunction(releaseSource, "health_payload_matches");
+  const localFunction = containerFunction.replace("docker exec -i frame-app node", "node");
+  assert.notEqual(localFunction, containerFunction, "Release health parsing must run inside the existing app container");
+  const expectedSha = "0123456789abcdef0123456789abcdef01234567";
+  for (const testCase of [
+    { name: "exact", payload: { success: true, data: { status: "ok", version: expectedSha } }, accepted: true },
+    { name: "wrong-version", payload: { success: true, data: { status: "ok", version: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }, accepted: false },
+    { name: "wrong-status", payload: { success: true, data: { status: "starting", version: expectedSha } }, accepted: false },
+    { name: "false-success", payload: { success: false, data: { status: "ok", version: expectedSha } }, accepted: false },
+    { name: "substring-only", raw: '{"message":"\\\"status\\\":\\\"ok\\\"","version":"' + expectedSha + '"}', accepted: false },
+    { name: "malformed", raw: '{"success":true', accepted: false }
+  ]) {
+    const payload = testCase.raw || JSON.stringify(testCase.payload);
+    const result = runBashHarness(`
+set -Eeuo pipefail
+${localFunction}
+health_payload_matches '${payload}' '${expectedSha}'
+`);
+    assert.equal(result.error, undefined, "Git Bash and Node must be available for release health parsing verification");
+    assert.equal(result.status === 0, testCase.accepted, `${testCase.name} health payload acceptance must be structural and SHA-bound`);
+  }
+}
+
+function verifyBackupRetentionRuntime(temporaryRoot) {
+  const backupSource = readRequired("deploy/scripts/backup-postgres.sh");
+  const retentionLine = backupSource.split(/\r?\n/).find((line) => line.startsWith("find \"$VERIFIED_DIR\""));
+  assert(retentionLine, "Backup must define one verified-file retention command");
+  const verifiedDir = path.join(temporaryRoot, "retention", "verified");
+  fs.mkdirSync(verifiedDir, { recursive: true });
+  const withinBoundary = path.join(verifiedDir, "within-seven-days.sql.gz");
+  const expiredBackup = path.join(verifiedDir, "expired.sql.gz");
+  const recentChecksum = path.join(verifiedDir, "recent.sql.gz.sha256");
+  const unrelated = path.join(verifiedDir, "incident-note.txt");
+  for (const file of [withinBoundary, expiredBackup, recentChecksum, unrelated]) fs.writeFileSync(file, "fixture\n");
+  const nowSeconds = Date.now() / 1000;
+  fs.utimesSync(withinBoundary, nowSeconds - 10079 * 60, nowSeconds - 10079 * 60);
+  fs.utimesSync(expiredBackup, nowSeconds - 10082 * 60, nowSeconds - 10082 * 60);
+  fs.utimesSync(recentChecksum, nowSeconds - 60, nowSeconds - 60);
+  fs.utimesSync(unrelated, nowSeconds - 20000 * 60, nowSeconds - 20000 * 60);
+  const rewritten = retentionLine.replace("$VERIFIED_DIR", bashPath(verifiedDir));
+  const result = runBashHarness(`set -Eeuo pipefail\n${rewritten}\n`);
+  assert.equal(result.error, undefined, "Git Bash must be available for retention boundary verification");
+  assert.equal(result.status, 0, `Retention command must execute against isolated files: ${result.stderr}`);
+  assert.equal(fs.existsSync(withinBoundary), true, "Verified files within the final seven-day minute must be retained");
+  assert.equal(fs.existsSync(expiredBackup), false, "Verified backups older than seven days must be deleted without an extra day bucket");
+  assert.equal(fs.existsSync(recentChecksum), true, "Recent checksums must be retained");
+  assert.equal(fs.existsSync(unrelated), true, "Retention must not delete unrelated incident evidence");
+}
+
+function verifyBackupTemporaryCleanupRuntime(temporaryRoot) {
+  const backupSource = readRequired("deploy/scripts/backup-postgres.sh");
+  const cleanupFunction = extractShellFunction(backupSource, "cleanup_unpublished_temporaries");
+  const cleanupRoot = path.join(temporaryRoot, "backup-cleanup");
+  fs.mkdirSync(cleanupRoot, { recursive: true });
+  const temporaryBackup = path.join(cleanupRoot, ".backup.tmp");
+  const temporaryChecksum = path.join(cleanupRoot, ".checksum.tmp");
+  const completedStaging = path.join(cleanupRoot, "2026-08-01-023000.sql.gz");
+  const unrelatedHiddenEvidence = path.join(cleanupRoot, ".operator-evidence.tmp");
+  for (const file of [temporaryBackup, temporaryChecksum, completedStaging, unrelatedHiddenEvidence]) fs.writeFileSync(file, "fixture\n");
+  const result = runBashHarness(`
+set -Eeuo pipefail
+TEMP_BACKUP='${bashPath(temporaryBackup)}'
+TEMP_CHECKSUM='${bashPath(temporaryChecksum)}'
+SUCCESS_TEMP=''
+${cleanupFunction}
+trap cleanup_unpublished_temporaries EXIT
+exit 17
+`);
+  assert.equal(result.error, undefined, "Git Bash must be available for backup cleanup verification");
+  assert.equal(result.status, 17, "Temporary cleanup must preserve the original backup failure status");
+  assert.equal(fs.existsSync(temporaryBackup), false, "Unpublished hidden backup temporary must be removed");
+  assert.equal(fs.existsSync(temporaryChecksum), false, "Unpublished hidden checksum temporary must be removed");
+  assert.equal(fs.existsSync(completedStaging), true, "Completed named staging backup must survive a later upload failure");
+  assert.equal(fs.existsSync(unrelatedHiddenEvidence), true, "Cleanup must not remove untracked incident evidence");
 }
 
 function verifyBootstrapArtifact() {
@@ -492,11 +618,14 @@ function verifyBootstrapOwnershipRuntime(temporaryRoot) {
   const stubDir = path.join(root, "stub-bin");
   const eventFile = path.join(root, "chown.events");
   const externalMarker = path.join(externalDir, "must-not-be-traversed");
+  const notificationHook = path.join(root, "usr-local-sbin", "frame-notify-ops");
   fs.mkdirSync(appDir, { recursive: true });
   fs.mkdirSync(externalDir, { recursive: true });
   fs.mkdirSync(stubDir, { recursive: true });
+  fs.mkdirSync(path.dirname(notificationHook), { recursive: true });
   fs.writeFileSync(path.join(appDir, "production.env"), "secret-placeholder\n");
   fs.writeFileSync(externalMarker, "outside\n");
+  fs.writeFileSync(notificationHook, "root-owned-hook\n");
   fs.symlinkSync(externalDir, path.join(appDir, "outside-link"), process.platform === "win32" ? "junction" : "dir");
   fs.writeFileSync(path.join(stubDir, "chown"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$CHOWN_EVENT_FILE"\n[[ "$1" == "-h" ]] || exit 41\n[[ "$*" != *"$EXTERNAL_MARKER"* ]] || exit 42\n`, { mode: 0o700 });
   const rewrittenOwnership = ownershipLine.replaceAll("/srv/frame/app", bashPath(appDir));
@@ -512,6 +641,8 @@ ${rewrittenOwnership}
   assert.match(events, /^-h frame-deploy:frame-deploy /m, "Ownership repair must invoke chown with no-dereference mode");
   assert.doesNotMatch(events, /must-not-be-traversed/, "Ownership repair must not traverse the external symlink target");
   assert.equal(fs.readFileSync(externalMarker, "utf8"), "outside\n", "External symlink target must remain untouched by ownership repair");
+  assert.equal(fs.readFileSync(notificationHook, "utf8"), "root-owned-hook\n", "Bootstrap checkout ownership repair must not touch the external notification hook");
+  assert.doesNotMatch(events, /frame-notify-ops/, "Bootstrap reruns must not chown the root-owned notification hook");
 }
 
 function verifyBootstrapNginxRuntime(temporaryRoot) {
@@ -600,21 +731,26 @@ function verifyReleaseArtifact() {
   assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["git", "clone"])), false, "Release must use the existing private checkout");
   requireStatement(statements, ["sudo", "-u", "frame-deploy", "--", "git"], "Release must run checkout Git operations as frame-deploy without Docker or sudo membership");
   requireStatement(statements, ["${APPROVED_RELEASE_SHA:-}"], "Tag releases must require independent approval-time SHA evidence");
+  requireStatement(statements, ["--resume-first"], "Release must expose an explicit first-release recovery mode");
 
-  const clean = requireStatement(statements, ["run_git", "status", "--porcelain"], "Release must reject a dirty checkout");
-  const fetch = requireStatement(statements, ["run_git", "fetch", "--no-tags", "origin"], "Release must fetch only the requested ref");
-  const commit = requireStatement(statements, ["run_git", "rev-parse", "--verify"], "Release must resolve the requested commit");
-  const checkout = requireStatement(statements, ["run_git", "checkout", "--detach", "$RELEASE_SHA"], "Release must use an exact detached commit");
-  const backup = requireStatement(statements, ["/srv/frame/app/deploy/scripts/backup-postgres.sh"], "Release must complete a backup before replacement");
-  const build = requireStatement(statements, ["docker", "build", "--build-arg", "APP_VERSION=$RELEASE_SHA", "--tag", "frame-app:$RELEASE_SHA", "$REPO_DIR"], "Release must build the immutable SHA with APP_VERSION");
-  const postgres = requireStatement(statements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "postgres"], "Release must start PostgreSQL in the exact production Compose context");
-  const app = requireStatement(statements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "app"], "Release must start the app in the exact production Compose context");
+  const resolveStatements = parseShell(extractShellFunction(source, "resolve_release_sha"));
+  const fetch = requireStatement(resolveStatements, ["run_git", "fetch", "--no-tags", "origin"], "Release must fetch only the requested ref");
+  const commit = requireStatement(resolveStatements, ["run_git", "rev-parse", "--verify", "FETCH_HEAD^{commit}"], "Release must resolve the fetched requested commit");
+  const releaseStatements = parseShell(extractShellFunction(source, "perform_release"));
+  const clean = requireStatement(releaseStatements, ["run_git", "status", "--porcelain"], "Release must reject a dirty checkout");
+  const checkout = requireStatement(releaseStatements, ["run_git", "checkout", "--detach", "$RELEASE_SHA"], "Release must use an exact detached commit");
+  const backup = requireStatement(releaseStatements, ["/srv/frame/app/deploy/scripts/backup-postgres.sh"], "Release must complete a backup before replacement");
+  const build = requireStatement(releaseStatements, ["docker", "build", "--build-arg", "APP_VERSION=$RELEASE_SHA", "--tag", "frame-app:$RELEASE_SHA", "$REPO_DIR"], "Release must build the immutable SHA with APP_VERSION");
+  const record = requireStatement(releaseStatements, ["record_release", "$RELEASE_SHA", "$CURRENT_SHA"], "Release must record state only after health succeeds");
+  const activationStatements = parseShell(extractShellFunction(source, "activate_image"));
+  const postgres = requireStatement(activationStatements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "postgres"], "Release must start PostgreSQL in the exact production Compose context");
+  const app = requireStatement(activationStatements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "app"], "Release must start the app in the exact production Compose context");
   requireStatement(statements, ["curl", "--fail", "--silent", "--show-error", "--max-time", "$timeout", "$url"], "Release health polls must use bounded curl calls");
   assert.equal(assignmentValue(statements, "LOOPBACK_HEALTH_URL"), "http://127.0.0.1:3000/api/health");
   assert.equal(assignmentValue(statements, "PUBLIC_HEALTH_URL"), "https://frame.heciai.net/api/health");
-  const loopback = requireStatement(statements, ["poll_health_url", "$LOOPBACK_HEALTH_URL", "5"], "Release must poll loopback health");
-  const publicHealth = requireStatement(statements, ["poll_health_url", "$PUBLIC_HEALTH_URL", "10"], "Release must poll public HTTPS health");
-  const record = requireStatement(statements, ["record_release", "$RELEASE_SHA", "$CURRENT_SHA"], "Release must record state only after health succeeds");
+  requireStatement(statements, ["health_payload_matches", "$response", "$expected_sha"], "Release health polls must parse the complete JSON identity contract");
+  const loopback = requireStatement(activationStatements, ["poll_health_url", "$LOOPBACK_HEALTH_URL", "5", "$sha"], "Release must poll loopback health for the expected SHA");
+  const publicHealth = requireStatement(activationStatements, ["poll_health_url", "$PUBLIC_HEALTH_URL", "10", "$sha"], "Release must poll public HTTPS health for the expected SHA");
   assert(fetch < commit, "Exact fetch must resolve before release activation");
   assert(clean < checkout && checkout < backup && backup < build && build < record, "Release must preserve clean-check, checkout, backup, build, and record order");
   assert(postgres < app && app < loopback && loopback < publicHealth, "Release activation must preserve database, app, loopback, and public health order");
@@ -627,6 +763,9 @@ function verifyReleaseArtifact() {
   requireStatement(statements, ["chmod", "0600", "$STATE_TEMP"], "Atomic release state must be mode 600 before publication");
   requireStatement(statements, ["postgres_directory_is_new"], "First release must prove the PostgreSQL data directory is empty/new");
   requireStatement(statements, ["production_containers_absent"], "First release must prove no production containers exist");
+  requireStatement(statements, ["postgres_directory_is_initialized"], "First-release recovery must recognize only an initialized PostgreSQL directory");
+  requireStatement(statements, ["production_containers_match_unpublished_release", "$sha"], "First-release recovery must bind existing containers to the exact unpublished SHA");
+  requireStatement(statements, ["resume_first_release", "$TARGET"], "First-release recovery must use its dedicated fail-closed path");
   requireStatement(statements, ["restore_original_app_version"], "Every failed activation must restore the prior APP_VERSION");
   requireStatement(statements, ["stop_unpublished_app"], "An unsafe unpublished app must be stopped explicitly");
   assert.equal(statements.some(({ tokens }) => tokens.some((token) => token === "frame-app:latest" || token === "IMAGE_TAG=latest")), false, "Release must never select the latest tag");
@@ -654,7 +793,7 @@ FIND_FAIL=${options.findFails ? "true" : "false"}
 RESTORE_FAIL=${options.restoreFails ? "true" : "false"}
 STOP_FAIL=${options.stopFails ? "true" : "false"}
 ENV_MOVE_COUNT=0
-RUNNING_SHA="$OLD_SHA"
+  RUNNING_SHA=${options.initialRunningSha || "$OLD_SHA"}
 ${approvedSha ? `export APPROVED_RELEASE_SHA=${approvedSha}` : "unset APPROVED_RELEASE_SHA"}
 git() {
   printf 'git:%s\\n' "$*" >> "$EVENT_FILE"
@@ -684,9 +823,10 @@ docker() {
     return
   fi
   if [[ "$1" == inspect && "$*" == *frame-app* ]]; then printf '%s\\n' "$RUNNING_SHA"; return; fi
+  if [[ "\${1:-} \${2:-} \${3:-} \${4:-} \${5:-}" == "exec -i frame-app node -e" ]]; then command node -e "$6" "$7"; return; fi
   if [[ "$1 $2 $3 $4" == "exec frame-app printenv APP_VERSION" ]]; then printf '%s\\n' "$RUNNING_SHA"; return; fi
 }
-curl() { printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"; printf '{"success":true,"data":{"status":"ok"}}\\n'; }
+curl() { printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"; printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$RUNNING_SHA"; }
 sleep() { :; }
 flock() { return 0; }
 find() { if [[ "$FIND_FAIL" == true ]]; then return 1; fi; command find "$@"; }
@@ -838,6 +978,43 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert.match(fs.readFileSync(path.join(firstStateFailure.appDir, "production.env"), "utf8"), new RegExp(`APP_VERSION=${OLD_SHA}`), "First-release state publication failure must restore original APP_VERSION");
   assert.match(firstStateFailure.events, / stop app/, "First-release state publication failure must stop the unpublished app");
 
+  const resumedFirst = scenario("resume-first-success", {
+    state: false,
+    postgresNonempty: true,
+    existingContainers: "frame-app\nframe-postgres",
+    initialRunningSha: NEW_SHA,
+    backupRequiresApp: true,
+    args: ["--resume-first", NEW_SHA]
+  });
+  assert.equal(resumedFirst.result.status, 0, `Exact first-release recovery must succeed without deleting initialized data: ${resumedFirst.result.stderr}`);
+  assert.equal(fs.readFileSync(path.join(resumedFirst.releasesDir, "state"), "utf8"), `${NEW_SHA}\n\n`, "Recovered first release must publish the exact SHA only after backup");
+  assert.doesNotMatch(resumedFirst.events, /git:.*fetch|git:.*checkout|docker:build/, "First-release recovery must not fetch, checkout, or rebuild");
+  const resumeEvents = resumedFirst.events.trim().split(/\r?\n/);
+  assert(resumeEvents.findIndex((entry) => entry.includes("up -d app")) < resumeEvents.indexOf("backup"), "Recovery must re-run app health before its verified baseline backup");
+
+  for (const [name, options] of [
+    ["resume-with-state", { postgresNonempty: true, existingContainers: "frame-app\nframe-postgres", initialRunningSha: NEW_SHA }],
+    ["resume-empty-postgres", { state: false, existingContainers: "frame-app\nframe-postgres", initialRunningSha: NEW_SHA }],
+    ["resume-wrong-app-sha", { state: false, postgresNonempty: true, existingContainers: "frame-app\nframe-postgres", initialRunningSha: OLD_SHA }],
+    ["resume-missing-postgres-container", { state: false, postgresNonempty: true, existingContainers: "frame-app", initialRunningSha: NEW_SHA }]
+  ]) {
+    const unsafeResume = scenario(name, { ...options, args: ["--resume-first", NEW_SHA] });
+    assert.notEqual(unsafeResume.result.status, 0, `${name} must fail before first-release recovery side effects`);
+    assert.doesNotMatch(unsafeResume.events, /backup|up -d app|docker:build/, `${name} must not activate, back up, or rebuild`);
+  }
+
+  const resumedBackupFailure = scenario("resume-first-backup-failure", {
+    state: false,
+    postgresNonempty: true,
+    existingContainers: "frame-app\nframe-postgres",
+    initialRunningSha: NEW_SHA,
+    backupFails: true,
+    args: ["--resume-first", NEW_SHA]
+  });
+  assert.notEqual(resumedBackupFailure.result.status, 0, "Recovered first release must remain unpublished when baseline backup fails");
+  assert.equal(fs.existsSync(path.join(resumedBackupFailure.releasesDir, "state")), false);
+  assert.match(resumedBackupFailure.events, / stop app/, "Failed recovery backup must stop the unpublished app for another supported retry");
+
   const missingApproval = scenario("tag-missing-approval", { approvedSha: "" });
   assert.notEqual(missingApproval.result.status, 0, "Tag release must reject missing approval-time SHA");
   assert.doesNotMatch(missingApproval.events, /git:|docker:|backup/, "Missing tag approval must fail before Git, Docker, backup, or health side effects");
@@ -913,18 +1090,24 @@ function verifyShellArtifacts() {
   assert.equal(assignmentValue(backup, "VERIFIED_DIR"), "/srv/frame/backups/verified");
   assert.equal(assignmentValue(backup, "LOCK_FILE"), "/run/lock/frame-backup.lock", "Backup must use one host-global lock");
   const lock = requireStatement(backup, ["flock", "-n", "9"], "Backup must acquire its global lock without waiting");
+  requireStatement(backup, ["trap", "cleanup_unpublished_temporaries", "EXIT"], "Backup must clean tracked unpublished temporaries on every exit");
   const dump = requireStatement(backup, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "exec", "-T", "postgres", "sh", "-Eeuc", "exec", "pg_dump", "--username", "$POSTGRES_USER", "--dbname", "$POSTGRES_DB", "--format=plain", "--no-owner", "--no-acl", "|", "gzip", "-9"], "Backup must use the container's configured PostgreSQL identity and database through the exact production Compose context");
   const checksum = requireStatement(backup, ["sha256sum", "$BACKUP_FILE"], "Backup must calculate SHA-256 after atomic publication");
   const upload = requireStatement(backup, ["exec", "-T", "--user", "0", "app", "node", "server/scripts/uploadPostgresBackup.js", "$CONTAINER_BACKUP_FILE", "$OBJECT_KEY"], "Backup must upload through the running app container");
   const publish = requireStatement(backup, ["ln", "--", "$BACKUP_FILE", "$VERIFIED_FILE"], "Verified backup publication must fail closed on a name collision");
-  const rotate = requireStatement(backup, ["find", "$VERIFIED_DIR", "-maxdepth", "1", "-type", "f", "(", "-name", "*.sql.gz", "-o", "-name", "*.sql.gz.sha256", ")", "-mtime", "+7", "-delete"], "Retention must stay at verified root and match only approved backup/checksum files");
+  const rotate = requireStatement(backup, ["find", "$VERIFIED_DIR", "-maxdepth", "1", "-type", "f", "(", "-name", "*.sql.gz", "-o", "-name", "*.sql.gz.sha256", ")", "-mmin", "+10080", "-delete"], "Retention must use the exact seven-day minute boundary and match only approved backup/checksum files");
   assert(lock < dump && dump < checksum && checksum < upload && upload < publish && publish < rotate, "Backup must lock before dump and preserve dump, verify, publish, rotation order");
   requireStatement(backup, ["ln", "--", "$TEMP_BACKUP", "$BACKUP_FILE"], "Backup staging publication must be atomic and no-clobber");
   requireStatement(backup, ["ln", "--", "$TEMP_CHECKSUM", "$CHECKSUM_FILE"], "Checksum publication must fail closed on a name collision");
-  requireStatement(backup, ["/srv/frame/app/notify-ops.sh", "frame-backup"], "Backup failures must call the root-owned notification hook with a safe service name");
+  assert.equal(assignmentValue(backup, "NOTIFY_HOOK"), "/usr/local/sbin/frame-notify-ops", "Backup notification hook must live outside the checkout");
+  requireStatement(backup, ["$NOTIFY_HOOK", "frame-backup"], "Backup failures must call the external root-owned notification hook with a safe service name");
   requireStatement(backup, ["mv", "--", "$SUCCESS_TEMP", "$SUCCESS_MARKER"], "Backup success marker must be atomically published");
 
   const restore = parsed[relativePaths[1]];
+  assert.equal(assignmentValue(restore, "LOCK_FILE"), "/run/lock/frame-restore.lock", "Restore drills must use one host-global lock");
+  const restoreLock = requireStatement(restore, ["flock", "-n", "9"], "Restore must acquire its lock without waiting");
+  const restoreLockCall = restore.findIndex(({ tokens }) => tokens.length === 1 && tokens[0] === "acquire_restore_lock");
+  assert.notEqual(restoreLockCall, -1, "Restore must invoke its host-global lock before side effects");
   assert.equal(assignmentValue(restore, "DRILL_DATABASE"), "frame_restore_drill", "Restore database must be the literal drill database");
   assert.equal(assignmentValue(restore, "RESTORE_ROLE"), "frame_restore_runner", "Restore must use the fixed least-privilege role");
   assert.equal(assignmentValue(restore, "RESTORE_DIR"), "/srv/frame/backups/restore");
@@ -960,22 +1143,25 @@ function verifyShellArtifacts() {
     .filter(({ tokens }) => tokens.length === 1 && tokens[0] === "cleanup_drill")
     .map(({ index }) => index);
   assert.equal(cleanupCalls.length, 2, "Confirmed runs must clean a prior drill before creation and clean the successful drill before marking success");
-  assert(download < gzipTest && gzipTest < databaseExists && databaseExists <= roleExists && roleExists < cleanupCalls[0] && cleanupCalls[0] < create && create < restoreData && restoreData < recordQuery && recordQuery < adminQuery && adminQuery < cleanupCalls[1] && cleanupCalls[1] < success, "Restore must safely re-enter, validate, complete required cleanup, then publish success");
+  assert(restoreLock < restoreLockCall && restoreLockCall < download && download < gzipTest && gzipTest < databaseExists && databaseExists <= roleExists && roleExists < cleanupCalls[0] && cleanupCalls[0] < create && create < restoreData && restoreData < recordQuery && recordQuery < adminQuery && adminQuery < cleanupCalls[1] && cleanupCalls[1] < success, "Restore must lock before download, safely re-enter, validate, complete required cleanup, then publish success");
   assert(restore.some(({ tokens }) => tokens.some((token) => token.startsWith("existing drill database or role requires --confirm-drop"))), "Default restore must fail clearly instead of destroying existing evidence");
   assert(restore.some(({ tokens }) => tokens.includes("--confirm-drop")), "Restore cleanup must require a non-interactive explicit confirmation flag");
   assert.equal(restore.filter(({ line }) => /\bdropdb\b/.test(line)).length, 1, "Restore must have one guarded database cleanup command");
   assert.equal(restore.filter(({ line }) => /\bDROP\s+ROLE\b/.test(line)).length, 1, "Restore must have one guarded role cleanup command");
-  requireStatement(restore, ["/srv/frame/app/notify-ops.sh", "frame-restore-drill"], "Restore failures must notify with a safe service name");
+  assert.equal(assignmentValue(restore, "NOTIFY_HOOK"), "/usr/local/sbin/frame-notify-ops", "Restore notification hook must live outside the checkout");
+  requireStatement(restore, ["$NOTIFY_HOOK", "frame-restore-drill"], "Restore failures must notify with a safe service name");
 
   const health = parsed[relativePaths[2]];
+  assert.equal(assignmentValue(health, "NOTIFY_HOOK"), "/usr/local/sbin/frame-notify-ops", "Health notification hook must live outside the checkout");
   assert.equal(assignmentValue(health, "WARNING_DISK_PERCENT"), "70");
   assert.equal(assignmentValue(health, "CRITICAL_DISK_PERCENT"), "85");
   assert.equal(assignmentValue(health, "CERTIFICATE_WARNING_SECONDS"), "1209600");
   assert.equal(assignmentValue(health, "BACKUP_MAX_AGE_SECONDS"), "129600");
+  assert.equal(assignmentValue(health, "BACKUP_FUTURE_SKEW_SECONDS"), "300", "Backup markers may be at most five minutes in the future");
   const unexpectedTrap = requireStatement(health, ["trap", "notify_unexpected \"$?\" \"$LINENO\"", "ERR"], "Health must notify on command failures outside explicit checks");
   const firstProbe = requireStatement(health, ["curl", "--fail", "--silent", "--show-error", "--max-time", "10", "--output", "/dev/null", "https://frame.heciai.net/api/health"], "Health must make a bounded HTTPS request without logging its body");
   assert(unexpectedTrap < firstProbe, "Unexpected-failure notification trap must be active before health probes");
-  const unexpectedNotify = requireStatement(health, ["/srv/frame/app/notify-ops.sh", "frame-health", "unexpected health check failure at line ${failed_line}"], "Unexpected command failures must send only a fixed safe summary");
+  const unexpectedNotify = requireStatement(health, ["$NOTIFY_HOOK", "frame-health", "unexpected health check failure at line ${failed_line}"], "Unexpected command failures must send only a fixed safe summary");
   const trapDisables = health.map(({ tokens }, index) => ({ tokens, index }))
     .filter(({ tokens }) => hasSequence(tokens, ["trap", "-", "ERR"]))
     .map(({ index }) => index);
@@ -993,7 +1179,7 @@ function verifyShellArtifacts() {
   requireStatement(health, ["fail_check", "disk usage is warning"], "Warning disk status must fail the health service");
   assert.equal(assignmentValue(health, "exit_code"), "${2:-1}", "Ordinary health failures must default to a nonzero exit");
   requireStatement(health, ["exit", "$exit_code"], "Health failures must return their nonzero status");
-  requireStatement(health, ["/srv/frame/app/notify-ops.sh", "frame-health"], "Health failures must notify with a safe service name");
+  requireStatement(health, ["$NOTIFY_HOOK", "frame-health"], "Health failures must notify with a safe service name");
 }
 
 function verifySystemdArtifacts() {
@@ -1042,7 +1228,7 @@ function verifyPackageScript() {
 function verifyRunbookPermissions() {
   const runbook = readRequired("docs/operations/frame-production-runbook.md");
   const shellBlocks = [...runbook.matchAll(/```sh\r?\n([\s\S]*?)```/g)].map((match) => parseShell(match[1]));
-  const permissions = shellBlocks.find((statements) => statements.some(({ tokens }) => tokens.includes("/srv/frame/app/production.env")))
+  const permissions = shellBlocks.find((statements) => statements.some(({ tokens }) => hasSequence(tokens, ["chown", "root:root", "/srv/frame/app/production.env"])))
     || [];
   requireStatement(permissions, ["chown", "root:root", "/srv/frame/app/production.env"], "Runbook must make production.env root-owned");
   requireStatement(permissions, ["chown", "root:root", "/srv/frame"], "Runbook must keep the deployment root administrator-owned");
@@ -1052,6 +1238,39 @@ function verifyRunbookPermissions() {
   requireStatement(permissions, ["chmod", "0750", "/srv/frame/app"], "Runbook must restrict the environment file's parent directory");
   requireStatement(permissions, ["stat", "-c", "%U:%G %a %n", "/srv/frame/app/production.env"], "Runbook must verify secret ownership and mode");
   requireStatement(permissions, ["namei", "-l", "/srv/frame/app/production.env"], "Runbook must verify every parent-directory permission");
+}
+
+function verifyMigrationRunbook() {
+  const runbook = readRequired("docs/operations/frame-production-runbook.md");
+  const migrationSection = runbook.split("## Public Nginx and HTTPS boundary")[0];
+  assert.doesNotMatch(migrationSection, /\bnpm(?:\.cmd)?\s+run\s+db:migrate:local-images\b/, "Production migration must not depend on host Node or repository dependencies");
+  const statements = [...migrationSection.matchAll(/```sh\r?\n([\s\S]*?)```/g)]
+    .flatMap((match) => parseShell(match[1]));
+  requireStatement(statements, ["$MIGRATION_SHA", "=~", "^[a-f0-9]{40}$"], "Migration must validate one approved full SHA before Docker side effects");
+  const stop = requireStatement(statements, ["sudo", "env", "IMAGE_TAG=$MIGRATION_SHA", "docker", "compose", "-f", "/srv/frame/app/deploy/docker-compose.production.yml", "--env-file", "/srv/frame/app/production.env", "-p", "frame", "stop", "app"], "Migration maintenance must stop the live app while leaving PostgreSQL available");
+  const dryRun = requireStatement(statements, ["sudo", "env", "IMAGE_TAG=$MIGRATION_SHA", "docker", "compose", "-f", "/srv/frame/app/deploy/docker-compose.production.yml", "--env-file", "/srv/frame/app/production.env", "-p", "frame", "run", "--rm", "--no-deps", "--user", "0", "--volume", "/srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro", "--volume", "/srv/frame/backups:/var/backups/frame", "--workdir", "/app", "app", "node", "server/scripts/migrateLocalImagesToObjectStorage.js", "--dry-run"], "Dry-run migration must use the approved app image with exact mounts and working directory");
+  const apply = requireStatement(statements, ["sudo", "env", "IMAGE_TAG=$MIGRATION_SHA", "docker", "compose", "-f", "/srv/frame/app/deploy/docker-compose.production.yml", "--env-file", "/srv/frame/app/production.env", "-p", "frame", "run", "--rm", "--no-deps", "--user", "0", "--volume", "/srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro", "--volume", "/srv/frame/backups:/var/backups/frame", "--workdir", "/app", "app", "node", "server/scripts/migrateLocalImagesToObjectStorage.js", "--apply", "--checkpoint", "/var/backups/frame/migrations/local-images-YYYYMMDD-HHMMSS.jsonl"], "Apply migration must persist its checkpoint through the production backup mount");
+  const restart = requireStatement(statements, ["sudo", "env", "IMAGE_TAG=$MIGRATION_SHA", "docker", "compose", "-f", "/srv/frame/app/deploy/docker-compose.production.yml", "--env-file", "/srv/frame/app/production.env", "-p", "frame", "up", "-d", "app"], "Migration must restart the same exact app SHA only after reconciliation");
+  assert(stop < dryRun && dryRun < apply && apply < restart, "Migration must keep application writes quiesced across dry-run, apply, and reconciliation");
+
+  const expanded = runBashHarness(`
+set -Eeuo pipefail
+MIGRATION_SHA=0123456789abcdef0123456789abcdef01234567
+sudo() { printf '%s\\n' "$*"; }
+${statements[dryRun].line}
+`);
+  assert.equal(expanded.status, 0, `Migration one-off command must be shell-runnable: ${expanded.stderr}`);
+  assert.match(expanded.stdout, /IMAGE_TAG=0123456789abcdef0123456789abcdef01234567 docker compose/);
+  assert.match(expanded.stdout, /server\/storage\/uploads:\/app\/server\/storage\/uploads:ro/);
+  assert.match(expanded.stdout, /\/srv\/frame\/backups:\/var\/backups\/frame/);
+}
+
+function verifyNotificationHookRunbook() {
+  const runbook = readRequired("docs/operations/frame-production-runbook.md");
+  assert.doesNotMatch(runbook, /\/srv\/frame\/app\/notify-ops\.sh/, "The root-owned notification hook must never dirty the release checkout");
+  const shellBlocks = [...runbook.matchAll(/```sh\r?\n([\s\S]*?)```/g)].map((match) => parseShell(match[1]));
+  const installation = shellBlocks.find((statements) => statements.some(({ tokens }) => hasSequence(tokens, ["install", "-o", "root", "-g", "root", "-m", "0700", "/dev/stdin", "/usr/local/sbin/frame-notify-ops"]))) || [];
+  requireStatement(installation, ["sudo", "install", "-o", "root", "-g", "root", "-m", "0700", "/dev/stdin", "/usr/local/sbin/frame-notify-ops"], "Runbook must install the notification hook root-owned outside the checkout");
 }
 
 function verifyBashSyntax(relativePaths, runCommand) {
@@ -1088,18 +1307,25 @@ async function main() {
     await verifyDownloadBehavior(downloadModule, temporaryRoot);
     verifyChildProcessInjection(module.exports);
     verifyRestoreMetaCommandRuntime();
+    verifyRestoreLockRuntime();
     verifyHealthFailureRuntime();
     verifyHealthFinalOutputRuntime();
+    verifyBackupMarkerAgeRuntime();
+    verifyReleaseHealthPayloadRuntime();
     verifyBootstrapArtifact();
     verifyBootstrapOwnershipRuntime(temporaryRoot);
     verifyBootstrapNginxRuntime(temporaryRoot);
     verifyReleaseArtifact();
     verifyReleaseRuntime(temporaryRoot);
+    verifyBackupRetentionRuntime(temporaryRoot);
+    verifyBackupTemporaryCleanupRuntime(temporaryRoot);
     verifyShellArtifacts();
     verifySystemdArtifacts();
     verifyLogrotateArtifact();
     verifyPackageScript();
     verifyRunbookPermissions();
+    verifyMigrationRunbook();
+    verifyNotificationHookRunbook();
     verifyBashSyntax([
       "deploy/scripts/backup-postgres.sh",
       "deploy/scripts/restore-postgres.sh",

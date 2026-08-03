@@ -17,6 +17,13 @@ function positiveInteger(env, key, fallback, minimum = 1) {
     : `${key} must be an integer greater than or equal to ${minimum}`;
 }
 
+function boundedProductionInteger(env, key, fallback, maximum) {
+  const value = Number(env[key] ?? String(fallback));
+  return Number.isInteger(value) && value >= 1 && value <= maximum
+    ? null
+    : `${key} must be an integer between 1 and ${maximum} in production`;
+}
+
 function validateRuntimeConfig(env = process.env) {
   const errors = [];
   const warnings = [];
@@ -151,6 +158,32 @@ function validateRuntimeConfig(env = process.env) {
     }
     if (String(env.OSS_PREFIX || "") !== "frame/") errors.push("OSS_PREFIX=frame/ is required in production");
     if (Number(env.SESSION_TTL_MS || 28800000) !== 28800000) errors.push("SESSION_TTL_MS must be 28800000 in production");
+    if (String(env.TRUST_PROXY_HOPS || "") !== "1") errors.push("TRUST_PROXY_HOPS must be 1 in production");
+    for (const [key, fallback, maximum] of [
+      ["UPLOAD_MAX_SIZE", 10485760, 10485760],
+      ["UPLOAD_MAX_FILES", 8, 8],
+      ["UPLOAD_MAX_PIXELS", 40000000, 40000000],
+      ["OSS_SIGNED_URL_TTL_SECONDS", 300, 300]
+    ]) {
+      const error = boundedProductionInteger(env, key, fallback, maximum);
+      if (error) errors.push(error);
+    }
+    if (!/^[a-f0-9]{40}$/.test(String(env.APP_VERSION || ""))) {
+      errors.push("APP_VERSION must be a full lowercase 40-character Git SHA in production");
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(String(env.SESSION_TABLE_NAME || "user_sessions"))) {
+      errors.push("SESSION_TABLE_NAME must be a safe table name or schema.table name in production");
+    }
+    for (const key of ["DEFAULT_ADMIN_EMAIL", "DEFAULT_ADMIN_NAME", "DEFAULT_ADMIN_PASSWORD"]) {
+      if (!String(env[key] || "").trim()) errors.push(`${key} is required in production`);
+    }
+    const defaultAdminPassword = String(env.DEFAULT_ADMIN_PASSWORD || "");
+    if (defaultAdminPassword && (
+      defaultAdminPassword.length < 16
+        || new Set(["admin123", "frameadmin-2026!", "<set-on-ecs>", "change-me"]).has(defaultAdminPassword.toLowerCase())
+    )) {
+      errors.push("DEFAULT_ADMIN_PASSWORD must be at least 16 characters and must not use a known default in production");
+    }
     if (backgroundRemovalEnabled) errors.push("BACKGROUND_REMOVAL_ENABLED=false is required for this production release");
     if (!isTrue(env.APIMART_DOWNLOAD_IMAGES)) errors.push("APIMART_DOWNLOAD_IMAGES=true is required in production");
     if (backgroundRemovalEnabled && !env.BACKGROUND_REMOVAL_SERVICE_TOKEN) {

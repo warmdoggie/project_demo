@@ -175,7 +175,9 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
     const task = db.tasks.find((item) => item.id === taskId);
     if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
 
-    const referencesById = new Map((db.referenceAssets || []).map((asset) => [asset.id, asset]));
+    const referencesById = new Map((db.referenceAssets || [])
+      .filter((asset) => asset.deletionPending !== true)
+      .map((asset) => [asset.id, asset]));
     const references = referenceAssetIds.map((id) => {
       const reference = referencesById.get(id);
       if (!reference) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");

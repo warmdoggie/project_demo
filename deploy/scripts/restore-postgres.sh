@@ -9,17 +9,24 @@ RESTORE_DIR="/srv/frame/backups/restore"
 SUCCESS_MARKER="${RESTORE_DIR}/last-success.json"
 DRILL_DATABASE="frame_restore_drill"
 RESTORE_ROLE="frame_restore_runner"
+LOCK_FILE="/run/lock/frame-restore.lock"
+NOTIFY_HOOK="/usr/local/sbin/frame-notify-ops"
 
 notify_failure() {
   local exit_code="$1"
   local failed_line="$2"
   trap - ERR
-  /srv/frame/app/notify-ops.sh frame-restore-drill "restore drill failed at line ${failed_line}" || true
+  "$NOTIFY_HOOK" frame-restore-drill "restore drill failed at line ${failed_line}" || true
   printf '{"service":"frame-restore-drill","status":"error","summary":"restore drill failed","line":%s}\n' "$failed_line" >&2
   exit "$exit_code"
 }
 
 trap 'notify_failure "$?" "$LINENO"' ERR
+
+acquire_restore_lock() {
+  exec 9>"$LOCK_FILE"
+  flock -n 9 || notify_failure 75 "$LINENO"
+}
 
 assert_cleanup_literals() {
   if [[ "$DRILL_DATABASE" != "frame_restore_drill" ]]; then
@@ -90,6 +97,7 @@ if [[ ! "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
   exit 2
 fi
 
+acquire_restore_lock
 install -d -m 0700 "$RESTORE_DIR"
 IMAGE_TAG="$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' frame-app)"
 if [[ ! "$IMAGE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ || "$IMAGE_TAG" == "latest" ]]; then

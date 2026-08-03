@@ -32,6 +32,7 @@ async function main() {
   const loggedErrors = [];
   const originalConsoleError = console.error;
   let deleteError;
+  let deleteGate;
   let resolutionError;
   let signingError;
   let server;
@@ -67,6 +68,10 @@ async function main() {
     async deleteObject(input) {
       deleteCalls.push(input);
       if (deleteError) throw deleteError;
+      if (deleteGate) {
+        deleteGate.markStarted();
+        await deleteGate.waitForRelease;
+      }
     },
     async putObject() {
       throw new Error("Private-object HTTP verification must not upload objects");
@@ -199,6 +204,16 @@ async function main() {
         bucket: "heci-002",
         objectKey: "frame/reference-assets/retry-delete/source.png",
         url: "/api/stored-objects/reference-assets/reference_retry_delete"
+      }, {
+        id: "reference_concurrent_delete",
+        fileName: "concurrent-delete.png",
+        mimeType: "image/png",
+        size: 128,
+        storageType: "oss",
+        bucket: "heci-002",
+        objectKey: "frame/reference-assets/concurrent-delete/source.png",
+        url: "/api/stored-objects/reference-assets/reference_concurrent_delete",
+        thumbnailUrl: "/api/stored-objects/reference-assets/reference_concurrent_delete"
       }]
     });
 
@@ -377,22 +392,76 @@ async function main() {
       "a successful retry must write exactly one final deletion audit"
     );
 
+    const taskService = require("../services/taskService");
+    const assetService = require("../services/assetService");
+    const referenceAssetService = require("../services/referenceAssetService");
+    const concurrentTask = await taskService.createTask({
+      title: "Pending reference race",
+      productName: "Race fixture",
+      workflowType: "single",
+      createdBy: "user_private"
+    });
+    let markDeleteStarted;
+    let releaseDelete;
+    const deleteStarted = new Promise((resolve) => { markDeleteStarted = resolve; });
+    const waitForRelease = new Promise((resolve) => { releaseDelete = resolve; });
+    deleteGate = { markStarted: markDeleteStarted, waitForRelease };
+    const concurrentDeletion = deleteReferenceAsset(
+      "reference_concurrent_delete",
+      "user_private",
+      { objectStorage: fakeObjectStorage }
+    );
+    await deleteStarted;
+    try {
+      await assert.rejects(
+        assetService.createAssetsFromReferenceLibrary(concurrentTask.id, {
+          referenceAssetIds: ["reference_concurrent_delete"],
+          type: "product_white_bg",
+          selectionMode: "single"
+        }, "user_private"),
+        (error) => error?.code === "NOT_FOUND",
+        "A pending reference must be unselectable while its object is being deleted"
+      );
+      const visibleReferences = await referenceAssetService.listReferenceAssets();
+      assert.equal(
+        visibleReferences.some((asset) => asset.id === "reference_concurrent_delete"),
+        false,
+        "A pending reference must be invisible to every library consumer"
+      );
+    } finally {
+      releaseDelete();
+      await concurrentDeletion;
+      deleteGate = null;
+    }
+    const afterConcurrentDelete = await readDatabase();
+    assert.equal(
+      afterConcurrentDelete.assets.some((asset) => asset.metadata?.referenceAssetId === "reference_concurrent_delete"),
+      false,
+      "Reference deletion must not orphan a newly copied task asset"
+    );
+    assert.equal(
+      afterConcurrentDelete.referenceAssets.some((asset) => asset.id === "reference_concurrent_delete"),
+      false,
+      "Successful pending deletion must remove the library record"
+    );
+
+    const objectDeletesBeforeLegacy = deleteCalls.length;
     const retainedLegacy = await deleteReferenceAsset(
       "legacy_shared_a",
       "user_private",
       { objectStorage: fakeObjectStorage }
     );
     assert.equal(retainedLegacy.retainedFile, true, "legacy uploads must retain URL-based reference counting until migration");
-    assert.equal(deleteCalls.length, 2, "legacy uploads must not call object storage deletion");
+    assert.equal(deleteCalls.length, objectDeletesBeforeLegacy, "legacy uploads must not call object storage deletion");
 
     const legacyFile = path.join(storageDir, "uploads", "legacy-unique.png");
     await fs.mkdir(path.dirname(legacyFile), { recursive: true });
     await fs.writeFile(legacyFile, "legacy");
     await deleteReferenceAsset("legacy_unique", "user_private", { objectStorage: fakeObjectStorage });
     await assert.rejects(fs.access(legacyFile), { code: "ENOENT" });
-    assert.equal(deleteCalls.length, 2, "legacy file deletion must remain on the filesystem branch");
+    assert.equal(deleteCalls.length, objectDeletesBeforeLegacy, "legacy file deletion must remain on the filesystem branch");
 
-    console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
   } finally {
     console.error = originalConsoleError;
     if (server) {

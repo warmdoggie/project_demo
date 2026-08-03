@@ -13,6 +13,7 @@ router.get("/", async (req, res, next) => {
 
     sendSuccess(res, {
       status: "ok",
+      version: String(process.env.APP_VERSION || "development"),
       authRequired: isAuthRequired(),
       providers: {
         promptAgent: getPromptAgentReadiness(),
