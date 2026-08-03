@@ -10,6 +10,7 @@
     "verify:phase4": "node server/scripts/verifyPhase4.js",
     "verify:visual-ontology-catalog": "node server/scripts/verifyVisualOntologyCatalog.js",
     "verify:visual-annotation-schema": "node server/scripts/verifyVisualAnnotationSchema.js",
+    "verify:visual-fabe-registry": "node server/scripts/verifyVisualFabeRegistry.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
     "verify:providers": "node server/scripts/verifyProviderContracts.js",
