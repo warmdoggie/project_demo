@@ -137,7 +137,7 @@ async function main() {
     assert.equal(exactVersion.verificationStatus, "passed");
 
     const exactReview = await request(`/api/versions/${exactVersion.id}/reviews`, "POST", {
-      decision: "approve", reviewerId: "reviewer-http", note: "指定苹果一致，其余区域保持"
+      decision: "approve", note: "指定苹果一致，其余区域保持"
     });
     assert.equal(exactReview.status, 201);
 
@@ -155,7 +155,7 @@ async function main() {
     assert.equal(manualVersion.body.data.version.parentVersionId, exactVersion.id);
 
     const manualReview = await request(`/api/versions/${manualVersion.body.data.version.id}/reviews`, "POST", {
-      decision: "approve", reviewerId: "reviewer-http", note: "人工稿逐项审核通过"
+      decision: "approve", note: "人工稿逐项审核通过"
     });
     assert.equal(manualReview.status, 201);
 

@@ -23,6 +23,12 @@ Keep an item `NOT RUN` until its prerequisite is available and the check is actu
 | FG-08 | Docker and Nginx log rotation, disk alerts, certificate checks, and backup-failure notification are active. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | Requires authorized ECS/systemd/logrotate/Nginx inspection and a notification test destination. |
 | FG-09 | No `background-removal` or Python container runs, and the product-standardization action is unavailable in the production UI. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | Requires authorized container inspection and production UI access. |
 | FG-10 | The administrator, one designer, and one reviewer complete the pilot before remaining users are created. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | Requires approval to create disposable pilot accounts and begin the 2–3 day pilot. |
+| WS-01 | A cannot list or read B tasks, history, assets, references, jobs, versions, or private images. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | UNASSIGNED |
+| WS-02 | B cannot list or read A workspace data. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | UNASSIGNED |
+| WS-03 | A/B cross-owner writes, retries, deletes, and guessed IDs fail with no side effects. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | UNASSIGNED |
+| WS-04 | Admin reads A/B and legacy-unowned data, but all foreign business writes fail with READ_ONLY_ADMIN_ACCESS. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | UNASSIGNED |
+| WS-05 | Ownership migration counts and checkpoint reconcile to the exact candidate SHA. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | UNASSIGNED |
+| WS-06 | Simultaneous A/B generation produces distinct task/job/slot/version ObjectKeys with no cross-overwrite. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | UNASSIGNED |
 | TA-01 | A source upload lands in private OSS. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | Requires an authorized acceptance image and private OSS write/read access. |
 | TA-02 | One suite creates distinct job/slot/version keys. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | Requires an authorized staging suite run with database and private OSS access. |
 | TA-03 | Generated result, history, prompt analysis, and fidelity image reads work. | NOT RUN | UNASSIGNED | UNASSIGNED | NOT RUN | Requires an authorized completed staging workflow and acceptance-owned records. |

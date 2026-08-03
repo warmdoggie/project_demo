@@ -362,8 +362,19 @@ function verifyScriptGraph(scripts, entryName) {
 function verifyProductionAggregate() {
   const packageJson = JSON.parse(readRequired("package.json"));
   const scripts = packageJson.scripts || {};
+  const workspaceCommands = [
+    "npm run verify:workspace-policy",
+    "npm run verify:workspace-roots",
+    "npm run verify:workspace-reads",
+    "npm run verify:workspace-writes",
+    "npm run verify:workspace-secondary",
+    "npm run verify:workspace-ui",
+    "npm run verify:workspace-migration",
+    "npm run verify:workspace-http"
+  ];
   const expectedCommands = [
     "npm run verify",
+    "npm run verify:workspace-isolation",
     "node server/scripts/verifyObjectKeys.js",
     "node server/scripts/verifyObjectStorage.js",
     "node server/scripts/verifyStoredImageUpload.js",
@@ -377,6 +388,10 @@ function verifyProductionAggregate() {
     "node server/scripts/verifyOperationsArtifacts.js"
   ];
 
+  assert.equal(scripts["verify:workspace-http"], "node server/scripts/verifyWorkspaceIsolationHttp.js");
+  assert.equal(typeof scripts["verify:workspace-isolation"], "string", "package.json must define verify:workspace-isolation");
+  assert.deepEqual(splitAggregateCommands(scripts["verify:workspace-isolation"]), workspaceCommands);
+  assert(splitAggregateCommands(scripts.verify).includes("npm run verify:workspace-isolation"), "verify must include the workspace isolation aggregate");
   assert.equal(typeof scripts["verify:production"], "string", "package.json must define verify:production");
   assert.deepEqual(
     splitAggregateCommands(scripts["verify:production"]),
@@ -464,6 +479,12 @@ function verifyAcceptanceChecklistSource(source) {
     ["FG-08", /Docker.*Nginx log rotation.*disk alerts.*certificate checks.*backup-failure notification/i],
     ["FG-09", /background-removal.*Python.*product-standardization/i],
     ["FG-10", /administrator.*designer.*reviewer.*pilot/i],
+    ["WS-01", /A cannot.*list.*read.*B.*tasks.*history.*assets.*references.*jobs.*versions.*private images/i],
+    ["WS-02", /B cannot.*list.*read.*A.*workspace data/i],
+    ["WS-03", /A\/B cross-owner writes.*retries.*deletes.*guessed IDs.*no side effects/i],
+    ["WS-04", /admin reads A\/B.*legacy-unowned.*foreign business writes.*READ_ONLY_ADMIN_ACCESS/i],
+    ["WS-05", /ownership migration counts.*checkpoint.*exact candidate SHA/i],
+    ["WS-06", /simultaneous A\/B generation.*distinct task\/job\/slot\/version ObjectKeys.*no cross-overwrite/i],
     ["TA-01", /source upload.*private OSS/i],
     ["TA-02", /suite.*distinct job\/slot\/version keys/i],
     ["TA-03", /generated result.*history.*prompt analysis.*fidelity image/i],
@@ -479,6 +500,9 @@ function verifyAcceptanceChecklistSource(source) {
   const rows = parseChecklistTable(source);
   assert.equal(rows.length, requiredCriteria.size, "Checklist must contain each required final, technical, and pilot gate exactly once");
   assert.equal(new Set(rows.map(({ id }) => id)).size, rows.length, "Checklist IDs must be unique");
+  const fg01 = rows.find((row) => row.id === "FG-01");
+  const workspaceRows = rows.filter((row) => row.id.startsWith("WS-"));
+  assert.equal(workspaceRows.length, 6, "Checklist must define WS-01 through WS-06 exactly once");
 
   for (const row of rows) {
     const criterionPattern = requiredCriteria.get(row.id);
@@ -497,11 +521,20 @@ function verifyAcceptanceChecklistSource(source) {
     }
   }
 
+  for (const row of workspaceRows) {
+    assert.equal(row.releaseSha, fg01.releaseSha, `${row.id} must use the same candidate SHA as FG-01`);
+  }
+
   if (authority === "NOT GRANTED") {
     assert.equal(candidateReleaseSha, "UNASSIGNED", "Unauthorized acceptance must not claim a candidate release SHA");
     for (const row of rows) {
       assert.equal(row.status, "NOT RUN", `${row.id} must remain NOT RUN while acceptance authority is NOT GRANTED`);
       assert.equal(row.releaseSha, "UNASSIGNED", `${row.id} must not claim a release SHA before a candidate is selected`);
+    }
+    for (const row of workspaceRows) {
+      assert.equal(row.tester, "UNASSIGNED", `${row.id} tester must remain UNASSIGNED before authorization`);
+      assert.equal(row.timestamp, "NOT RUN", `${row.id} timestamp must remain NOT RUN before authorization`);
+      assert.equal(row.evidence, "UNASSIGNED", `${row.id} evidence must remain UNASSIGNED before authorization`);
     }
   } else {
     assert.match(candidateReleaseSha, /^[0-9a-f]{40}$/, "Authorized acceptance must identify one full candidate release SHA");
