@@ -9083,6 +9083,19 @@ html[data-theme="day"] .history-select-visible {
   gap: 12px;
 }
 
+.sku-image-skeleton {
+  aspect-ratio: 1 / 1;
+  border-radius: var(--control-radius);
+  background: linear-gradient(110deg, var(--surface-soft) 25%, color-mix(in srgb, var(--surface-soft) 55%, white) 50%, var(--surface-soft) 75%);
+  background-size: 200% 100%;
+  animation: sku-image-skeleton-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes sku-image-skeleton-pulse {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
 .sku-image-candidate {
   position: relative;
   overflow: hidden;
@@ -9099,6 +9112,29 @@ html[data-theme="day"] .history-select-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
+.sku-image-candidate-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent);
+  opacity: 0;
+  transform: scale(.8);
+  transition: opacity .16s ease, transform .16s ease;
+}
+
+.sku-image-candidate.is-selected .sku-image-candidate-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
 .sku-image-candidate img {
   width: 100%;
   aspect-ratio: 1 / 1;
@@ -9106,7 +9142,7 @@ html[data-theme="day"] .history-select-visible {
   background: #fff;
 }
 
-.sku-image-candidate span {
+.sku-image-candidate-label {
   display: block;
   padding: 10px 12px;
   font-size: 12px;

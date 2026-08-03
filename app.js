@@ -2926,15 +2926,17 @@ function persistWorkflowData(data) {
 function versionToHistoryRecord(version, data) {
   const task = data.tasks.find((item) => item.id === version.taskId);
   const prompt = version.promptSnapshot?.userPrompt || task?.brief?.promptText || "";
+  const workflowType = task?.workflowType || version.sourceMode || "single";
   return {
     id: version.id,
     taskId: version.taskId,
     jobId: version.jobId,
     versionId: version.id,
     createdAt: version.createdAt,
-    mode: version.mode || (task?.workflowType === "suite" ? "suite" : "single"),
-    sourceMode: version.sourceMode || task?.workflowType || "single",
-    previewType: version.previewType || (task?.workflowType === "single" ? "single" : "artboard"),
+    mode: workflowType === "sku_image" ? "sku_image" : version.mode || (workflowType === "suite" ? "suite" : "single"),
+    sourceMode: workflowType === "sku_image" ? "sku_image" : version.sourceMode || workflowType,
+    imageType: version.imageType,
+    previewType: version.previewType || (["single", "sku_image"].includes(workflowType) ? "single" : "artboard"),
     artClass: version.artClass,
     version: version.versionLabel || `V${version.versionNumber || 1}`,
     title: version.title || task?.title || "Untitled result",
@@ -2950,7 +2952,9 @@ function loadHistoryRecords() {
 }
 
 function backendHistoryItemToRecord(item) {
-  const workflowType = item.workflowType === "suite" ? "suite" : "single";
+  const workflowType = item.workflowType === "sku_image"
+    ? "sku_image"
+    : item.workflowType === "suite" ? "suite" : "single";
   const isRevision = Boolean(item.parentVersionId);
   const candidateIndex = item.candidateIndex || 1;
   const artIndex = ((candidateIndex - 1) % 6) + 1;
@@ -2962,7 +2966,8 @@ function backendHistoryItemToRecord(item) {
     createdAt: item.createdAt,
     mode: isRevision ? "revision" : workflowType,
     sourceMode: workflowType,
-    previewType: workflowType === "single" ? "single" : "artboard",
+    imageType: item.imageType,
+    previewType: ["single", "sku_image"].includes(workflowType) ? "single" : "artboard",
     artClass: `artboard-${String.fromCharCode(96 + artIndex)}`,
     version: `V${item.versionNumber || 1}-${candidateIndex}`,
     title: item.title || item.productName || "Untitled result",
@@ -3411,9 +3416,12 @@ async function deleteHistoryRecord(id, isRemote = false) {
   await renderHistory();
 }
 
-function historyLabel(mode) {
+function historyLabel(mode, imageType) {
   if (mode === "suite") return "AI 套图";
   if (mode === "single") return "单张制作";
+  if (mode === "sku_image" && imageType === "sku") return "AI SKU 图 · 产品质地";
+  if (mode === "sku_image" && imageType === "model") return "AI SKU 图 · 模特妆效";
+  if (mode === "sku_image") return "AI SKU 图";
   return "修改版本";
 }
 
@@ -3507,7 +3515,7 @@ async function renderHistory() {
         </div>
         <div class="history-card-body">
           <div class="history-card-meta">
-            <span>${historyLabel(record.mode)}</span>
+            <span>${historyLabel(record.mode, record.imageType)}</span>
             <time>${date}</time>
           </div>
           <h3>${escapeHtml(record.title || "\u672a\u547d\u540d\u7ed3\u679c")}</h3>

@@ -10,6 +10,14 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 const serverIndex = fs.readFileSync(path.join(root, "server", "index.js"), "utf8");
+const localHistoryNormalizer = app.slice(
+  app.indexOf("function versionToHistoryRecord"),
+  app.indexOf("function loadHistoryRecords")
+);
+const backendHistoryNormalizer = app.slice(
+  app.indexOf("function backendHistoryItemToRecord"),
+  app.indexOf("async function loadBackendHistoryRecords")
+);
 
 expect(html.includes('id="historySelectVisible"'), "History exposes select-visible control");
 expect(html.includes('id="historySelectedCount"'), "History exposes selected count");
@@ -35,5 +43,23 @@ expect(
   "Single mode no longer changes card media ratio"
 );
 expect(serverIndex.includes('"/historySelection.js"'), "Server exposes the browser helper");
+expect(
+  backendHistoryNormalizer.includes('item.workflowType === "sku_image"'),
+  "Backend history keeps the sku_image workflow instead of coercing it to single"
+);
+expect(
+  backendHistoryNormalizer.includes("imageType: item.imageType"),
+  "Backend history keeps the SKU result image type"
+);
+expect(
+  localHistoryNormalizer.includes("imageType: version.imageType"),
+  "Local history keeps the SKU result image type"
+);
+expect(app.includes('return "AI SKU 图 · 产品质地"'), "SKU texture history uses the product-texture label");
+expect(app.includes('return "AI SKU 图 · 模特妆效"'), "SKU model history uses the model-effect label");
+expect(
+  app.includes("historyLabel(record.mode, record.imageType)"),
+  "History rendering passes the result image type into its label"
+);
 
-console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));

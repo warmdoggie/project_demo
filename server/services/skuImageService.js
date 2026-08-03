@@ -12,6 +12,18 @@ function fail(status, code, message, details) {
   throw createHttpError(status, code, message, details);
 }
 
+function latestGenerationJob(jobs, taskId, imageType) {
+  return jobs
+    .filter((job) => job.taskId === taskId && job.imageType === imageType)
+    .sort((left, right) => {
+      const createdDifference = String(right.createdAt || "").localeCompare(String(left.createdAt || ""));
+      if (createdDifference) return createdDifference;
+      const idTimeDifference = (Number(String(right.id).split("_")[1]) || 0) - (Number(String(left.id).split("_")[1]) || 0);
+      if (idTimeDifference) return idTimeDifference;
+      return (Number(right.versionNumber) || 0) - (Number(left.versionNumber) || 0);
+    })[0];
+}
+
 async function context(taskId, assetIds) {
   const db = await readDatabase();
   const task = db.tasks.find((item) => item.id === taskId);
@@ -82,6 +94,16 @@ async function selectSkuImageResults(taskId, versionIds) {
   if (texture.length !== 1 || model.length > 1 || texture.length + model.length !== versions.length) {
     fail(400, "VALIDATION_ERROR", "Select exactly one texture result and at most one model result");
   }
+  versions.forEach((version) => {
+    const latestJob = latestGenerationJob(db.generationJobs, taskId, version.imageType);
+    if (!latestJob || version.jobId !== latestJob.id) {
+      fail(400, "VALIDATION_ERROR", "Selections must belong to the latest generation job for each image type");
+    }
+    const currentVersions = db.generatedVersions.filter((item) => item.jobId === latestJob.id && item.status !== "deleted");
+    if (latestJob.status !== "succeeded" || latestJob.requestedCount !== 2 || currentVersions.length !== 2) {
+      fail(400, "VALIDATION_ERROR", "Selections require a complete generation group with exactly two versions");
+    }
+  });
   return versionService.selectVersions(ids);
 }
 

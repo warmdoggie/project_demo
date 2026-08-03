@@ -14,6 +14,7 @@ async function main() {
   const generationService = require("../services/generationService");
   const historyService = require("../services/historyService");
   const skuImageService = require("../services/skuImageService");
+  const { updateDatabase } = require("../repositories/storageRepository");
 
   const task = await taskService.createTask({ title: "04 Watermelon", sku: "04", workflowType: "sku_image", imageTypes: ["sku", "model"] });
   const asset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "04.png", mimeType: "image/png", url: "/uploads/04.png" });
@@ -59,7 +60,60 @@ async function main() {
   assert.equal(selected.versions.length, 2);
   assert.deepEqual((await historyService.listHistory({ workflowType: "sku_image" })).map((item) => item.imageType).sort(), ["model", "sku"]);
   await assert.rejects(() => skuImageService.selectSkuImageResults(task.id, [details[0].versions[0].id, details[0].versions[1].id]), /one texture/i);
-  console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
+
+  const latestTask = await taskService.createTask({ title: "Latest texture", workflowType: "sku_image", imageTypes: ["sku"] });
+  const latestAsset = await assetService.createAsset(latestTask.id, { type: "product_white_bg", fileName: "latest.png", mimeType: "image/png", url: "/uploads/latest.png" });
+  const older = await skuImageService.generateSkuImages(latestTask.id, {
+    facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "older-texture"
+  }, "designer_1");
+  generationRunner.enqueueGenerationJob(older.jobs[0].job.id);
+  let olderDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    olderDetail = await generationService.getGenerationJob(older.jobs[0].job.id);
+    if (["succeeded", "partial_failed", "failed"].includes(olderDetail.job.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const newer = await skuImageService.generateSkuImages(latestTask.id, {
+    facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "newer-texture"
+  }, "designer_1");
+  await assert.rejects(
+    () => skuImageService.selectSkuImageResults(latestTask.id, [olderDetail.versions[0].id]),
+    /latest generation/i
+  );
+  generationRunner.enqueueGenerationJob(newer.jobs[0].job.id);
+  let newerDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    newerDetail = await generationService.getGenerationJob(newer.jobs[0].job.id);
+    if (["succeeded", "partial_failed", "failed"].includes(newerDetail.job.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const textureOnly = await skuImageService.selectSkuImageResults(latestTask.id, [newerDetail.versions[0].id]);
+  assert.equal(textureOnly.versions.length, 1);
+  assert.equal(textureOnly.versions[0].imageType, "sku");
+
+  const partialTask = await taskService.createTask({ title: "Partial texture", workflowType: "sku_image", imageTypes: ["sku"] });
+  const partialAsset = await assetService.createAsset(partialTask.id, { type: "product_white_bg", fileName: "partial.png", mimeType: "image/png", url: "/uploads/partial.png" });
+  const partial = await skuImageService.generateSkuImages(partialTask.id, {
+    facts, assetIds: [partialAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "partial-texture"
+  }, "designer_1");
+  generationRunner.enqueueGenerationJob(partial.jobs[0].job.id);
+  let partialDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    partialDetail = await generationService.getGenerationJob(partial.jobs[0].job.id);
+    if (["succeeded", "partial_failed", "failed"].includes(partialDetail.job.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => job.id === partial.jobs[0].job.id ? { ...job, status: "partial_failed" } : job),
+    generatedVersions: db.generatedVersions.filter((version) => version.id !== partialDetail.versions[1].id)
+  }));
+  await assert.rejects(
+    () => skuImageService.selectSkuImageResults(partialTask.id, [partialDetail.versions[0].id]),
+    /complete generation group/i
+  );
+
+  console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });
