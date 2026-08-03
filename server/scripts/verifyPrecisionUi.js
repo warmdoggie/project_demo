@@ -156,4 +156,18 @@ expect(
 expect(!styles.includes(".precision-item-strip"), "Deleted precision item strip leaves no dead CSS");
 expect(styles.includes(".precision-version-rail button"), "Precision version rail styling remains available");
 
-console.log(JSON.stringify({ ok: true, cases: 66 }, null, 2));
+const librarySubscription = workspace.slice(
+  workspace.indexOf("window.FrameAssetLibrary?.subscribe"),
+  workspace.indexOf("renderRegion();", workspace.indexOf("window.FrameAssetLibrary?.subscribe"))
+);
+for (const [inputId, labelId] of [
+  ["precisionSourceFile", "precisionSourceLabel"],
+  ["precisionReplacementFile", "precisionReplacementLabel"],
+  ["precisionAngleFile", "precisionAngleLabel"],
+  ["precisionLayoutFile", "precisionLayoutLabel"]
+]) {
+  expect(librarySubscription.includes(`inputId === "${inputId}"`), `${inputId} should have a summary branch`);
+  expect(librarySubscription.includes(`"${labelId}"`), `${inputId} should update ${labelId}`);
+}
+
+console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));

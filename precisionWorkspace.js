@@ -540,15 +540,18 @@
     byId("precisionRunEdit").disabled = true;
     window.FrameAssetLibrary?.subscribe((inputId, assets) => {
       if (!precisionLibraryRoles[inputId]) return;
+      const countCopy = assets.length ? `已从素材库选择 ${assets.length} 张` : "从素材库选择";
       if (inputId === "precisionSourceFile") {
-        byId("precisionSourceLabel").textContent = assets[0]?.fileName || "已有版本或外部成稿，作为 V1";
+        byId("precisionSourceLabel").textContent = assets[0]?.fileName || "从素材库选择 · 必选";
         if (assets[0]) showPreview("precisionSourcePreview", "precisionSourceEmpty", assets[0]);
         byId("precisionRunEdit").disabled = !assets[0];
         updateSourceDimensions(assets[0]);
       }
       if (inputId === "precisionReplacementFile") {
-        byId("precisionReplacementLabel").textContent = assets.length ? `已从素材库选择 ${assets.length} 张替换参照` : "例如必须一模一样的苹果图";
+        byId("precisionReplacementLabel").textContent = countCopy;
       }
+      if (inputId === "precisionAngleFile") byId("precisionAngleLabel").textContent = countCopy;
+      if (inputId === "precisionLayoutFile") byId("precisionLayoutLabel").textContent = countCopy;
     });
     renderRegion();
   }
