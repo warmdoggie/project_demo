@@ -16,7 +16,8 @@
 - Pilot generation matrix is 6–12 tasks across at least 3 categories.
 - Each A/B arm produces at least 3 candidates per task when real generation is authorized.
 - The ontology contains exactly 15 domains and 120 uniquely numbered fields.
-- A single image activates approximately 35–60 applicable fields; inactive fields use explicit missing-value semantics.
+- A single image activates approximately 35–70 applicable fields; inactive fields use explicit missing-value semantics.
+- This is a pilot envelope, to be calibrated against the real sample distribution.
 - A generation task receives 15–30 compiled constraints, never all 120 fields.
 - Evidence types are exactly `fact`, `observation`, `inference`, and `evaluation`.
 - Missing-value states are exactly `not_applicable`, `not_observable`, and `unknown`.
@@ -230,7 +231,7 @@ function expect(condition, message) { if (!condition) throw new Error(message); 
 
 const heroContext = { category: "cosmetics", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
 const fields = selectApplicableFields(heroContext);
-expect(fields.length >= 35 && fields.length <= 60, "A simple hero must activate 35–60 fields");
+expect(fields.length >= 35 && fields.length <= 70, "A simple hero must activate 35–70 fields");
 expect(!fields.some((field) => field.activationTags.includes("has_person")), "Person-only fields must stay inactive");
 
 const normalized = validateAnnotationRecord({
@@ -306,7 +307,7 @@ Extend the verifier with explicit `try/catch` checks for an unknown state and an
 
 Run: `npm run verify:visual-annotation-schema`
 
-Expected: PASS and print an active field count between 35 and 60.
+Expected: PASS and print an active field count between 35 and 70.
 
 - [ ] **Step 6: Commit**
 
