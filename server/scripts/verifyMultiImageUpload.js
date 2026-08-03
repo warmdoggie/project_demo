@@ -43,7 +43,23 @@ assert(/\.upload-preview-grid\s*\{[\s\S]*?display:\s*flex;/.test(css), "previews
 assert(/overflow-x:\s*auto/.test(css), "the preview rail should scroll horizontally");
 assert(/flex:\s*0\s+0\s+66px/.test(css), "preview items should stay 66 pixels wide");
 assert(/\.mini-upload\s*>\s*\.upload-copy/.test(css), "upload header styles should not match the preview rail");
-assert.strictEqual((html.match(/data-save-upload=/g) || []).length, 5, "all five upload entries should offer manual library saving");
+const singleInspector = html.slice(
+  html.indexOf('<aside class="brief-inspector single-inspector">'),
+  html.indexOf('<section class="canvas-workspace single-workspace">')
+);
+const singleWorkspace = html.slice(
+  html.indexOf('<section class="canvas-workspace single-workspace">'),
+  html.indexOf('<aside class="ai-assistant single-assistant">')
+);
+assert(!singleInspector.includes('id="singleProductFile"'), "single product selection should leave the inspector");
+assert(singleWorkspace.includes('class="single-material-pickers"'), "single canvas should expose a compact material picker row");
+for (const inputId of ["singleProductFile", "singleReferenceFile"]) {
+  assert(singleWorkspace.includes(`id="${inputId}"`), `${inputId} should remain a canvas-scoped library anchor`);
+  assert(singleWorkspace.includes(`data-reference-library-target="${inputId}"`), `${inputId} should open the library from the canvas`);
+}
+assert(!singleWorkspace.includes('data-save-upload="singleProductFile"'), "single product selection should not expose a save row");
+assert(!singleWorkspace.includes('data-save-upload="singleReferenceFile"'), "single reference selection should not expose a save row");
+assert.strictEqual((html.match(/data-save-upload=/g) || []).length, 3, "only non-single direct uploads should keep manual library saving");
 assert(/const savedLibraryFileIdentities = new Map\(\)/.test(app), "the app should track files saved in this session");
 assert(/filesPendingLibrarySave/.test(app), "library saves should exclude files already saved in this session");
 assert(/apiRequest\("\/api\/reference-assets\/upload"/.test(app), "manual save should use the reference library upload API");
@@ -61,4 +77,4 @@ for (const inputId of reusableInputIds) {
   assert(html.includes(`data-reference-library-target="${inputId}"`), `${inputId} should reuse library assets`);
 }
 assert(!html.includes('data-reference-library-target="precisionManualFile"'), "manual precision delivery should remain upload-only");
-console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
