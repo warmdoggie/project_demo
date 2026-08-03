@@ -60,6 +60,13 @@ for (const inputId of ["singleProductFile", "singleReferenceFile"]) {
 assert(!singleWorkspace.includes('data-save-upload="singleProductFile"'), "single product selection should not expose a save row");
 assert(!singleWorkspace.includes('data-save-upload="singleReferenceFile"'), "single reference selection should not expose a save row");
 assert.strictEqual((html.match(/data-save-upload=/g) || []).length, 3, "only non-single direct uploads should keep manual library saving");
+const fittedSingleCanvasCss = css.slice(
+  css.indexOf('body[data-view="single"] .single-canvas-area'),
+  css.indexOf('body[data-view="single"] .reference-visual')
+);
+assert(/grid-template-rows:\s*auto minmax\(360px, 1fr\)/.test(fittedSingleCanvasCss), "single output canvas should retain visible height");
+assert(/\.single-material-picker-wrap\s*\{[\s\S]*?display:\s*flex;/.test(css), "single material cards should stretch to equal height");
+assert(/\.single-material-picker\s*\{[\s\S]*?height:\s*100%;/.test(css), "single material buttons should fill their card row");
 assert(/const savedLibraryFileIdentities = new Map\(\)/.test(app), "the app should track files saved in this session");
 assert(/filesPendingLibrarySave/.test(app), "library saves should exclude files already saved in this session");
 assert(/apiRequest\("\/api\/reference-assets\/upload"/.test(app), "manual save should use the reference library upload API");
@@ -81,4 +88,4 @@ assert(/id="referenceLibraryUpload"[^>]*multiple/.test(html), "asset library sho
 assert(html.includes("上传图片"), "asset library should expose a concise upload action");
 assert(html.includes('id="referenceLibraryUploadFeedback"'), "asset library should expose upload feedback");
 assert(app.includes('document.querySelector("#referenceLibraryUploadFeedback")'), "library uploads should update modal-local feedback");
-console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));
