@@ -1,6 +1,7 @@
 const source = require("../fixtures/visual-patterns-cosmetics-v0.1.json");
 const { getOntologyCatalog } = require("./ontologyCatalog");
 const { createHttpError } = require("../utils/errors");
+const { validatePreparedManifestArtifact } = require("./sampleManifest");
 
 const VISUAL_PATTERN_VERSION = "visual-patterns-cosmetics-v0.1";
 const EVIDENCE_STRENGTHS = new Set(["verified_performance", "platform_signal", "curated_reference", "ordinary_competitor", "own_product", "generated_candidate"]);
@@ -9,6 +10,7 @@ const CARD_KEYS = ["patternId", "categoryScope", "slotScope", "sampleRefs", "sta
 const OPTIONAL_CARD_KEYS = new Set(["businessEvidenceRef"]);
 const PROVENANCE_KEYS = ["refId", "sourceDocument", "slideNumber", "evidenceKind"];
 const REQUIRED_FORBIDDEN_ELEMENTS = ["competitor_identity", "unverified_claim", "incorrect_sku"];
+const NO_PATTERN_CONTROL_VERSION = "no-pattern-control-v1";
 
 function fail(code, message, details) {
   throw createHttpError(500, code, message, details);
@@ -123,4 +125,44 @@ function getPattern(patternId) {
   return clone(pattern);
 }
 
-module.exports = { VISUAL_PATTERN_VERSION, getPattern, listPatterns, validatePatternCard };
+function createNoPatternControl(input) {
+  const keys = ["category", "slotId", "provenanceRef", "knownBiases"];
+  if (!isPlainObject(input) || !hasExactKeys(input, keys) || ![input.category, input.slotId, input.provenanceRef].every(isNonEmptyString) || !isStringArray(input.knownBiases)
+    || listPatterns({ category: input.category, slotId: input.slotId }).length > 0) {
+    throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "No-pattern control requires an unsupported category-slot with provenance and known bias", { category: input?.category, slotId: input?.slotId });
+  }
+  return freeze({
+    mode: "no_pattern_control",
+    version: NO_PATTERN_CONTROL_VERSION,
+    category: input.category.trim(),
+    slotId: input.slotId.trim(),
+    provenanceRef: input.provenanceRef.trim(),
+    knownBiases: [...input.knownBiases].map((value) => value.trim()).sort()
+  });
+}
+
+function createPatternControl(patternId) {
+  return freeze({ mode: "pattern", card: getPattern(patternId) });
+}
+
+function validatePatternControl(control, context) {
+  if (!isPlainObject(context) || !isNonEmptyString(context.category) || !isNonEmptyString(context.slotId)) throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "Pattern control validation requires category and slot");
+  const prepared = validatePreparedManifestArtifact(context.preparedManifest);
+  if (control?.mode === "no_pattern_control") {
+    const normalized = createNoPatternControl({ category: control.category, slotId: control.slotId, provenanceRef: control.provenanceRef, knownBiases: control.knownBiases });
+    if (normalized.category !== context.category || normalized.slotId !== context.slotId || normalized.version !== control.version) throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "No-pattern control does not match compile task");
+    return normalized;
+  }
+  if (!isPlainObject(control) || !hasExactKeys(control, ["mode", "card"]) || control.mode !== "pattern") throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "Pattern control must select an approved card or explicit no-pattern control");
+  validatePatternCard(control.card);
+  if (!control.card.categoryScope.includes(context.category) || !control.card.slotScope.includes(context.slotId)) throw createHttpError(400, "VISUAL_PATTERN_SCOPE_INVALID", "Pattern card category or slot does not match compile task", { patternId: control.card.patternId });
+  const approvedRefs = new Set([
+    ...prepared.samples.filter((sample) => ["approved_internal_research", "owned"].includes(sample.rightsStatus) && sample.reviewStatus === "approved").map((sample) => sample.sampleId),
+    ...prepared.provenanceRecords.filter((record) => ["approved_internal_research", "owned"].includes(record.rightsStatus) && record.reviewStatus === "approved").map((record) => record.refId)
+  ]);
+  const unresolved = control.card.sampleRefs.filter((refId) => !approvedRefs.has(refId));
+  if (unresolved.length) throw createHttpError(400, "VISUAL_PATTERN_SAMPLE_UNRESOLVED", "Pattern sample references must resolve to rights-approved prepared provenance", { patternId: control.card.patternId, sampleRefs: unresolved });
+  return freeze({ mode: "pattern", card: clone(control.card) });
+}
+
+module.exports = { NO_PATTERN_CONTROL_VERSION, VISUAL_PATTERN_VERSION, createNoPatternControl, createPatternControl, getPattern, listPatterns, validatePatternCard, validatePatternControl };

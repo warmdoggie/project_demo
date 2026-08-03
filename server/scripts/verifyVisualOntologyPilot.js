@@ -11,7 +11,8 @@ const commands = [
   "verify:visual-constraint-compiler",
   "verify:prompt-visual-constraints",
   "verify:visual-pilot-evaluator",
-  "verify:visual-pilot-experiment"
+  "verify:visual-pilot-experiment",
+  "verify:visual-ontology-integration"
 ];
 
 const root = path.resolve(__dirname, "..", "..");

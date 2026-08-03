@@ -1226,6 +1226,8 @@ git commit -m "test: gate visual ontology pilot readiness"
 
 ### Task 13: Execute the real small-sample experiment
 
+**Final-review executable contract correction:** Task 13 uses the hardened cross-task interfaces delivered by the final fix wave. `prepare` accepts only a rights-reviewed 30–60-image real envelope; the six-record fixture remains unit-only. `agreement` consumes two `visual-annotation-batch-v1` artifacts. `compile` consumes one `visual-pilot-task-batch-v1` with 6–12 tasks and emits real baseline/optimized `compilePromptItem` packages. Each task uses either a rights-resolved approved pattern card or explicit `no_pattern_control`. `report` consumes `visual-pilot-ratings-v1` with digest-bound evaluator vectors and explicit pairwise preferences/ties; legacy self-reported critical counts/task completion are invalid.
+
 **Files:**
 - Create outside source control or in an approved internal-data root: `visual-pilot/pilot-2026-08-01/manifest.json`
 - Create: `visual-pilot/pilot-2026-08-01/annotations/annotator-a.json`
@@ -1271,17 +1273,17 @@ Expected readiness gate: approximately 90% important-information coverage, appro
 
 - [ ] **Step 4: Approve pattern cards and 6–12 generation tasks**
 
-Every task contains exact product facts, one approved FABE set, one slot, one selected pattern card, baseline compiler input, and optimized compiler input. Cover at least three categories. Verify baseline and optimized inputs differ only by the visual constraint pack.
+Every task contains the canonical prompt fact registry, digest-approved FABE artifact, one schema-validated annotation record, category, slot, prepared-manifest digest, and either one rights-resolved approved pattern card or explicit `no_pattern_control`. Cover at least three categories. The runner creates baseline and optimized inputs and verifies they differ only by the visual constraint pack.
 
 - [ ] **Step 5: Compile baseline and optimized prompts**
 
-Run once per task:
+Run once for the versioned 6–12 task batch:
 
 ```powershell
 npm run visual-pilot -- compile --task visual-pilot/pilot-2026-08-01/experiment/tasks.json --out visual-pilot/pilot-2026-08-01/experiment/compiled
 ```
 
-Expected: each optimized pack contains 15–30 constraints, all product facts trace to the fact registry, all FABE entries are approved, and no unresolved conflict remains.
+Expected: every task emits baseline and optimized prompt execution packages; each optimized pack contains 15–30 constraints, all product facts use the real `{ facts, byId }` registry, all FABE artifacts and input digests revalidate, all pattern refs resolve to rights-approved prepared provenance, and no unresolved conflict remains. Compile output contains no private arm mapping.
 
 - [ ] **Step 6: Obtain explicit approval before real paid generation**
 
@@ -1293,7 +1295,7 @@ Use identical product assets, provider, model, image size, and task settings for
 
 - [ ] **Step 8: Build blinded review and collect ratings**
 
-Keep `matrix-private.json` inaccessible to raters. Raters score fidelity findings, task completion, visual quality, commercial readiness, reference-pattern match, and suite consistency where applicable. They also choose pairwise preference without knowing A/B identity.
+Keep `matrix-private.json` inaccessible to raters. Each public label receives one digest-bound evaluator vector containing fidelity gate, component scores, critical evidence, and failure locations. Raters also submit exactly one explicit `left`, `right`, or `tie` preference per blind pair. They never submit critical-error counts or task completion as unbound rating fields.
 
 - [ ] **Step 9: Calculate the decision**
 

@@ -1,5 +1,6 @@
 const catalog = require("../fixtures/visual-ontology-v0.1.json");
 const { createHttpError } = require("../utils/errors");
+const { deepFreeze } = require("./artifactSchema");
 
 const VERSION = "visual-ontology-v0.1";
 const REQUIRED_FIELD_KEYS = ["fieldId", "ordinal", "domainId", "nameZh", "definition", "evidenceType", "dataType", "allowedValues", "applicableCategories", "applicableSlots", "activationTags", "notApplicableTags", "generationMapping", "constraintStrength", "evaluationMethod", "errorSeverity", "version"];
@@ -15,6 +16,7 @@ function validateOntologyCatalog(value) {
   if (!value || typeof value !== "object") fail("Ontology must be an object");
   if (value.version !== VERSION || value.platform !== "TEMU") fail("Unexpected ontology root contract");
   if (!Array.isArray(value.missingValueStates) || value.missingValueStates.length !== MISSING_VALUE_STATES.length || MISSING_VALUE_STATES.some((state, index) => value.missingValueStates[index] !== state)) fail("Missing-value states are invalid");
+  if (!Array.isArray(value.applicabilityProfiles)) fail("Applicability profiles are invalid");
   if (!Array.isArray(value.domains) || !Array.isArray(value.fields) || value.domains.length !== 15 || value.fields.length !== 120) fail("Ontology cardinality is invalid");
   const domainIds = value.domains.map((domain) => domain.domainId);
   if (new Set(domainIds).size !== 15 || value.domains.some((domain) => !isNonEmptyString(domain.domainId) || !isNonEmptyString(domain.nameZh) || !Array.isArray(domain.fieldOrdinals))) fail("Ontology domains are invalid");
@@ -31,11 +33,21 @@ function validateOntologyCatalog(value) {
     const actual = value.fields.filter((field) => field.domainId === domain.domainId).map((field) => field.ordinal);
     if (domain.fieldOrdinals.length !== actual.length || domain.fieldOrdinals.some((ordinal, index) => ordinal !== actual[index])) fail("Domain field ordinals are invalid", { domainId: domain.domainId });
   });
+  const profileIds = new Set();
+  value.applicabilityProfiles.forEach((profile) => {
+    const keys = ["profileId", "categories", "slots", "whenAll", "excludeFieldIds"];
+    if (!profile || typeof profile !== "object" || Object.keys(profile).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(profile, key))
+      || !isNonEmptyString(profile.profileId) || profileIds.has(profile.profileId) || !isStringArray(profile.categories) || !isStringArray(profile.slots)
+      || !Array.isArray(profile.whenAll) || !profile.whenAll.length || !profile.whenAll.every(isNonEmptyString) || !isStringArray(profile.excludeFieldIds)
+      || profile.excludeFieldIds.some((fieldId) => !ids.has(fieldId))) fail("Applicability profile metadata is invalid", { profileId: profile?.profileId });
+    profileIds.add(profile.profileId);
+  });
   return true;
 }
 
 validateOntologyCatalog(catalog);
-const byId = Object.freeze(Object.fromEntries(catalog.fields.map((field) => [field.fieldId, Object.freeze(field)])));
+deepFreeze(catalog);
+const byId = deepFreeze(Object.fromEntries(catalog.fields.map((field) => [field.fieldId, field])));
 function getOntologyCatalog() { return catalog; }
 function getFieldDefinition(fieldId) { const field = byId[fieldId]; if (!field) fail("Unknown ontology field", { fieldId }); return field; }
 module.exports = { VISUAL_ONTOLOGY_VERSION: catalog.version, getFieldDefinition, getOntologyCatalog, validateOntologyCatalog };

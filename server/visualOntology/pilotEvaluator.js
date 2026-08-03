@@ -1,3 +1,6 @@
+const { contentDigest, deepFreeze } = require("./artifactSchema");
+
+const EVALUATION_VECTOR_SCHEMA_VERSION = "visual-evaluation-vector-v1";
 const COMPONENT_FIELDS = [
   "taskCompletion",
   "visualQuality",
@@ -7,6 +10,8 @@ const COMPONENT_FIELDS = [
 ];
 
 const VECTOR_KEYS = [
+  "schemaVersion",
+  "candidateId",
   "fidelityGate",
   "taskCompletion",
   "visualQuality",
@@ -14,7 +19,9 @@ const VECTOR_KEYS = [
   "referencePatternMatch",
   "suiteConsistency",
   "criticalErrors",
-  "evidence"
+  "evidence",
+  "failureLocations",
+  "vectorDigest"
 ];
 
 const GATES = new Set(["passed", "manual_review", "failed"]);
@@ -24,8 +31,10 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
 }
 
-function fail(message) {
-  throw new Error(message);
+function fail(message, code) {
+  const error = new Error(message);
+  if (code) error.code = code;
+  throw error;
 }
 
 function requirePlainObject(value, field) {
@@ -98,10 +107,11 @@ function requireScores(value) {
 
 function validateCandidateInput(input) {
   requirePlainObject(input, "input");
-  if (!Object.hasOwn(input, "fidelityFindings") || !Object.hasOwn(input, "scores") || !Object.hasOwn(input, "evidence")) {
-    fail("input must include fidelityFindings, scores, and evidence");
+  if (!Object.hasOwn(input, "candidateId") || typeof input.candidateId !== "string" || !input.candidateId.trim() || !Object.hasOwn(input, "fidelityFindings") || !Object.hasOwn(input, "scores") || !Object.hasOwn(input, "evidence")) {
+    fail("input must include candidateId, fidelityFindings, scores, and evidence");
   }
   return {
+    candidateId: input.candidateId.trim(),
     findings: requireFindings(input.fidelityFindings, "fidelityFindings"),
     scores: requireScores(input.scores),
     evidence: requireEvidenceList(input.evidence, "evidence")
@@ -109,11 +119,13 @@ function validateCandidateInput(input) {
 }
 
 function evaluateCandidate(input) {
-  const { findings, scores, evidence } = validateCandidateInput(input);
+  const { candidateId, findings, scores, evidence } = validateCandidateInput(input);
   const criticalErrors = findings.filter((finding) => finding.severity === "critical");
   const hasManualReview = findings.some((finding) => finding.severity === "manual_review");
 
-  return {
+  const payload = {
+    schemaVersion: EVALUATION_VECTOR_SCHEMA_VERSION,
+    candidateId,
     fidelityGate: criticalErrors.length ? "failed" : hasManualReview ? "manual_review" : "passed",
     taskCompletion: scores.taskCompletion,
     visualQuality: scores.visualQuality,
@@ -121,14 +133,19 @@ function evaluateCandidate(input) {
     referencePatternMatch: scores.referencePatternMatch,
     suiteConsistency: scores.suiteConsistency === null ? "not_applicable" : scores.suiteConsistency,
     criticalErrors,
-    evidence
+    evidence,
+    failureLocations: [...new Set(findings.map((finding) => (
+      typeof finding.evidence === "string" ? finding.evidence : finding.evidence.failureLocation || finding.evidence.region || finding.evidence.source
+    )).filter((value) => typeof value === "string" && value.trim()))].sort()
   };
+  return deepFreeze({ ...payload, vectorDigest: contentDigest(payload) });
 }
 
-function validateExternalVector(vector, index) {
+function validateEvaluationVector(vector, index = 0) {
   const field = `vectors[${index}]`;
   requirePlainObject(vector, field);
   if (!hasExactKeys(vector, VECTOR_KEYS)) fail(`${field} must contain exactly the EvaluationVector keys`);
+  if (vector.schemaVersion !== EVALUATION_VECTOR_SCHEMA_VERSION || typeof vector.candidateId !== "string" || !vector.candidateId.trim()) fail(`${field} identity is invalid`);
   if (typeof vector.fidelityGate !== "string" || !GATES.has(vector.fidelityGate)) fail(`${field}.fidelityGate is invalid`);
   for (const component of COMPONENT_FIELDS.slice(0, -1)) requireScore(vector[component], `${field}.${component}`);
   if (vector.suiteConsistency !== "not_applicable") requireScore(vector.suiteConsistency, `${field}.suiteConsistency`);
@@ -136,6 +153,9 @@ function validateExternalVector(vector, index) {
   if (criticalErrors.some((finding) => finding.severity !== "critical")) fail(`${field}.criticalErrors must contain only critical findings`);
   if ((vector.fidelityGate === "failed") !== (criticalErrors.length > 0)) fail(`${field}.fidelityGate must reflect critical findings`);
   requireEvidenceList(vector.evidence, `${field}.evidence`);
+  if (!Array.isArray(vector.failureLocations) || vector.failureLocations.some((location) => typeof location !== "string" || !location.trim())) fail(`${field}.failureLocations is invalid`);
+  const { vectorDigest, ...payload } = vector;
+  if (typeof vectorDigest !== "string" || vectorDigest !== contentDigest(payload)) fail(`${field}.vectorDigest does not match evaluator content`, "VISUAL_EVALUATION_VECTOR_DIGEST_INVALID");
   return vector;
 }
 
@@ -151,7 +171,7 @@ function componentStatistics(values) {
 
 function summarizeCandidateEvaluations(vectors) {
   if (!Array.isArray(vectors)) fail("vectors must be an array");
-  const validVectors = vectors.map(validateExternalVector);
+  const validVectors = vectors.map(validateEvaluationVector);
   const gateCounts = { passed: 0, manual_review: 0, failed: 0 };
   const valuesByComponent = Object.fromEntries(COMPONENT_FIELDS.map((field) => [field, []]));
   const criticalCodes = {};
@@ -181,11 +201,13 @@ function summarizeCandidateEvaluations(vectors) {
       codes: criticalCodes
     },
     failedCandidates: gateCounts.failed,
-    evidence: validVectors.map((vector, candidateIndex) => ({ candidateIndex, evidence: vector.evidence }))
+    evidence: validVectors.map((vector) => ({ candidateId: vector.candidateId, evidence: vector.evidence, failureLocations: vector.failureLocations }))
   };
 }
 
 module.exports = {
+  EVALUATION_VECTOR_SCHEMA_VERSION,
   evaluateCandidate,
-  summarizeCandidateEvaluations
+  summarizeCandidateEvaluations,
+  validateEvaluationVector
 };

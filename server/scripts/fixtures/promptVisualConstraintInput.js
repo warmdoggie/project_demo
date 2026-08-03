@@ -1,30 +1,82 @@
 const { buildFactRegistry } = require("../../services/promptFactRegistry");
 const { getSlotSkill } = require("../../services/temuSlotSkills");
 const { compileVisualConstraintPack } = require("../../visualOntology/constraintCompiler");
-const { getPattern } = require("../../visualOntology/patternCatalog");
+const crypto = require("node:crypto");
+const { approveFabeEntries, createFabeRegistry } = require("../../visualOntology/fabeRegistry");
+const { selectApplicableFields } = require("../../visualOntology/annotationSchema");
+const { createNoPatternControl, createPatternControl } = require("../../visualOntology/patternCatalog");
+const { createPreparedManifestArtifact } = require("../../visualOntology/sampleManifest");
 
 function copy(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function visualConstraintInput() {
+function buildRealManifestInput() {
+  const categories = ["cosmetics", "home", "electronics", "apparel"];
+  const samples = Array.from({ length: 30 }, (_, index) => {
+    const listingIndex = index % 12;
+    const sampleId = `real_sample_${String(index + 1).padStart(3, "0")}`;
+    return {
+      sampleId,
+      listingId: `real_listing_${String(listingIndex + 1).padStart(3, "0")}`,
+      productFamilyId: `real_family_${String(listingIndex + 1).padStart(3, "0")}`,
+      normalizedCategory: categories[listingIndex % categories.length],
+      sourceType: "internal_research",
+      sourceUrlOrInternalSource: `internal://visual-pilot/${sampleId}.png`,
+      assetRef: `local://visual-pilot/${sampleId}.png`,
+      slot: "hero",
+      evidenceLevel: "curated_reference",
+      sha256: crypto.createHash("sha256").update(`sha:${sampleId}`).digest("hex"),
+      perceptualHash: crypto.createHash("sha256").update(`phash:${sampleId}`).digest("hex").slice(0, 16),
+      capturedAt: "2026-08-01T00:00:00.000Z",
+      width: 1200,
+      height: 1200,
+      reviewStatus: "approved",
+      rightsStatus: "approved_internal_research",
+      rightsReviewedBy: "fixture_reviewer",
+      rightsReviewedAt: "2026-08-02T00:00:00.000Z"
+    };
+  });
+  const manifest = {
+    schemaVersion: "visual-pilot-manifest-v1",
+    datasetVersion: "fixture-dataset-v1",
+    platform: "TEMU",
+    provenanceRecords: [{ refId: "reference_ppt_slide_12", source: "internal://reviewed_cosmetics_patterns.pptx#slide=12", rightsStatus: "approved_internal_research", reviewStatus: "approved", reviewedBy: "fixture_reviewer", reviewedAt: "2026-08-02T00:00:00.000Z" }],
+    samples
+  };
+  const splitAssignments = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`real_listing_${String(index + 1).padStart(3, "0")}`, ["discovery", "validation", "golden"][index % 3]]));
+  return { manifest, splitAssignments };
+}
+
+function buildPreparedManifest() {
+  const { manifest, splitAssignments } = buildRealManifestInput();
+  return createPreparedManifestArtifact(manifest, splitAssignments);
+}
+
+function visualConstraintInput({ category = "cosmetics", pattern = true } = {}) {
+  const facts = { productName: "NOVA Lip Gloss", brand: "NOVA", packageText: ["NOVA"], skus: [{ id: "03", label: "03 Rose", color: "silver", specification: "5 ml" }] };
+  const factRegistry = buildFactRegistry(facts);
+  const fabeEntries = approveFabeEntries(createFabeRegistry([{
+    claimId: "fabe_001", feature: "Silicone applicator", advantage: "precise lip edge", benefit: "controlled application",
+    evidence: [{ type: "product_fact", ref: "product_name" }], claimType: "unique", priority: "primary"
+  }]), { approvedClaimIds: ["fabe_001"], reviewId: "fixture_review", reviewer: "fixture_reviewer", reviewedAt: "2026-08-03T00:00:00.000Z" });
+  const annotationContext = { category, slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
+  const annotationRecord = {
+    sampleId: "real_sample_001",
+    ontologyVersion: "visual-ontology-v0.1",
+    values: selectApplicableFields(annotationContext).map((field) => field.fieldId === "D03.F019"
+      ? { fieldId: field.fieldId, state: "observed", value: 0.68, confidence: 0.92, evidenceRegions: [{ x: 0.1, y: 0.1, width: 0.5, height: 0.5 }], note: "" }
+      : { fieldId: field.fieldId, state: "not_observable", value: null, confidence: 0, evidenceRegions: [], note: "" })
+  };
   return {
-    factRegistry: {
-      facts: [
-        { factId: "product_name", type: "product_name", value: "NOVA Lip Gloss", sourceRole: "product_identity", sourceRef: "product_name" },
-        { factId: "brand_name", type: "brand", value: "NOVA", sourceRole: "product_brand", sourceRef: "brand_name" },
-        { factId: "package_text_001", type: "package_text", value: "NOVA", sourceRole: "product_copy", sourceRef: "package_text_001" },
-        { factId: "color_001", type: "color", value: "silver", sourceRole: "product_identity", sourceRef: "color_001", fieldId: "D03.F019" },
-        { factId: "sku_001", type: "registered_sku", value: "03 Rose", sourceRole: "product_sku", sourceRef: "sku_001" }
-      ]
-    },
-    fabeEntries: [{
-      claimId: "fabe_001", feature: "Silicone applicator", advantage: "precise lip edge", benefit: "controlled application",
-      evidence: [{ type: "product_fact", ref: "product_name" }], claimType: "unique", priority: "primary", status: "approved", source: "user_verified"
-    }],
-    observations: [{ observationId: "obs_001", fieldId: "D03.F019", operator: "equals", value: "silver", confidence: 0.92, sourceRef: "observation:obs_001", affects: "identity" }],
-    pattern: getPattern("cosmetics.hero.product_effect.v0"),
-    slotId: "hero"
+    factRegistry,
+    fabeEntries,
+    annotationRecord,
+    annotationContext,
+    patternControl: pattern ? createPatternControl("cosmetics.hero.product_effect.v0") : createNoPatternControl({ category, slotId: "hero", provenanceRef: `pilot:no-pattern:${category}:hero`, knownBiases: [`no-approved-${category}-pattern`] }),
+    category,
+    slotId: "hero",
+    preparedManifest: buildPreparedManifest()
   };
 }
 
@@ -103,4 +155,4 @@ function createPromptVisualConstraintInputs() {
   return { baselineInput: copy(baselineInput), optimizedInput: copy(optimizedInput) };
 }
 
-module.exports = { createPromptVisualConstraintInputs };
+module.exports = { buildPreparedManifest, buildRealManifestInput, createPromptVisualConstraintInputs, promptInput, visualConstraintInput };

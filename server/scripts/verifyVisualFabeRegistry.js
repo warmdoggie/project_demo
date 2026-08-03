@@ -27,7 +27,8 @@ const strategy = {
 const pending = createFabeRegistry(entries);
 expect(selectApprovedFabe(pending).length === 0, "Pending FABE entries must not compile");
 expect(pending.every((entry) => entry.status === "pending" && entry.source === "user_submitted"), "New FABE entries must await user review");
-const approved = approveFabeEntries(pending, { approvedClaimIds: ["fabe_001", "fabe_002"] });
+const review = (approvedClaimIds) => ({ approvedClaimIds, reviewId: "review_001", reviewer: "operator_001", reviewedAt: "2026-08-03T00:00:00.000Z" });
+const approved = approveFabeEntries(pending, review(["fabe_001", "fabe_002"]));
 expect(selectApprovedFabe(approved).length === 2, "Reviewed FABE entries must compile");
 expect(approved.every((entry) => entry.status === "approved" && entry.source === "user_verified"), "Approval must mark reviewed entries as user verified");
 
@@ -39,16 +40,16 @@ expectError(() => createFabeRegistry([{ ...entries[0], claimId: "fabe_003" }, { 
 expectError(() => createFabeRegistry([entries[0], { ...entries[1], claimId: "fabe_001" }]), "FABE_CLAIM_ID_DUPLICATE");
 expectError(() => approveFabeEntries(pending, "approved"), "FABE_REVIEW_INVALID");
 expectError(() => approveFabeEntries(pending, { approvedClaimIds: "fabe_001" }), "FABE_REVIEW_INVALID");
-expectError(() => approveFabeEntries(pending, { approvedClaimIds: ["unknown"] }), "FABE_APPROVED_CLAIM_UNKNOWN");
-expectError(() => approveFabeEntries(pending, { approvedClaimIds: ["fabe_001", "fabe_001"] }), "FABE_REVIEW_DUPLICATE");
+expectError(() => approveFabeEntries(pending, review(["unknown"])), "FABE_APPROVED_CLAIM_UNKNOWN");
+expectError(() => approveFabeEntries(pending, review(["fabe_001", "fabe_001"])), "FABE_REVIEW_DUPLICATE");
 expectError(() => approveFabeEntries(pending, { approvedClaimIds: [], reviewer: "operator" }), "FABE_REVIEW_INVALID");
 expectError(() => approveFabeEntries(pending, { approvedClaimIds: [""] }), "FABE_REVIEW_INVALID");
 expectError(() => approveFabeEntries(pending, { approvedClaimIds: [1] }), "FABE_REVIEW_INVALID");
-expectError(() => approveFabeEntries([pending[0], { ...pending[0] }], { approvedClaimIds: ["fabe_001"] }), "FABE_CLAIM_ID_DUPLICATE");
-expectError(() => approveFabeEntries([{ ...pending[0], status: "approved", source: "user_verified" }], { approvedClaimIds: ["fabe_001"] }), "FABE_REGISTRY_STATE_INVALID");
+expectError(() => approveFabeEntries([pending[0], { ...pending[0] }], review(["fabe_001"])), "FABE_CLAIM_ID_DUPLICATE");
+expectError(() => approveFabeEntries([{ ...pending[0], status: "approved", source: "user_verified" }], review(["fabe_001"])), "FABE_REGISTRY_STATE_INVALID");
 expectError(() => selectApprovedFabe([{ ...pending[0], status: "approved" }]), "FABE_REGISTRY_STATE_INVALID");
 expectError(() => selectApprovedFabe([{ ...approved[0], evidence: [] }]), "FABE_EVIDENCE_REQUIRED");
-expectError(() => selectApprovedFabe([{ ...approved[0] }]), "FABE_REGISTRY_ENTRY_UNCONTROLLED");
+expectError(() => selectApprovedFabe([{ ...approved[0], approvalArtifact: undefined }]), "FABE_APPROVAL_ARTIFACT_REQUIRED");
 
 const callerStatus = createFabeRegistry([{ ...entries[0], status: "approved", source: "user_verified" }]);
 expect(callerStatus[0].status === "pending" && callerStatus[0].source === "user_submitted", "Callers cannot bypass FABE review state");

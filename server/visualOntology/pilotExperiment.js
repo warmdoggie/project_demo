@@ -1,5 +1,8 @@
 const crypto = require("node:crypto");
 const { createHttpError } = require("../utils/errors");
+const { validateEvaluationVector } = require("./pilotEvaluator");
+
+const RATINGS_SCHEMA_VERSION = "visual-pilot-ratings-v1";
 
 const ARMS = ["baseline", "optimized"];
 const ERROR_CODES = {
@@ -83,7 +86,7 @@ function buildExperimentMatrix(tasks, options) {
       }
     }
   }
-  return { cells, privateMapping: [] };
+  return { cells, privateMapping: [], pairs: [] };
 }
 
 function validatePrivateCells(cells) {
@@ -122,24 +125,41 @@ function validatePrivateCells(cells) {
 }
 
 function validateMatrix(matrix, requireMapping) {
-  requireExactObject(matrix, ["cells", "privateMapping"], "matrix", ERROR_CODES.MATRIX);
+  requireExactObject(matrix, ["cells", "privateMapping", "pairs"], "matrix", ERROR_CODES.MATRIX);
   const cells = validatePrivateCells(matrix.cells);
-  if (!Array.isArray(matrix.privateMapping)) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must be an array");
-  if (!requireMapping && matrix.privateMapping.length !== 0) fail(ERROR_CODES.MATRIX, "matrix is already blinded");
+  if (!Array.isArray(matrix.privateMapping) || !Array.isArray(matrix.pairs)) fail(ERROR_CODES.MATRIX, "matrix mapping and pairs must be arrays");
+  if (!requireMapping && (matrix.privateMapping.length !== 0 || matrix.pairs.length !== 0)) fail(ERROR_CODES.MATRIX, "matrix is already blinded");
   if (!requireMapping) return cells;
   if (matrix.privateMapping.length !== cells.length) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must cover every cell");
   const cellIds = new Set(cells.map((cell) => `${cell.taskId}\u0000${cell.arm}\u0000${cell.candidateIndex}`));
   const labels = new Set();
+  const mappedCellIds = new Set();
   matrix.privateMapping.forEach((entry, index) => {
     requireExactObject(entry, ["label", "taskId", "category", "slotId", "arm", "candidateIndex"], `matrix.privateMapping[${index}]`, ERROR_CODES.MATRIX);
     requireNonEmptyString(entry.label, `matrix.privateMapping[${index}].label`, ERROR_CODES.MATRIX);
     if (!/^[a-f0-9]{16}$/.test(entry.label)) fail(ERROR_CODES.MATRIX, "matrix.privateMapping labels must be 16 lowercase hexadecimal characters");
     if (!ARMS.includes(entry.arm) || !Number.isInteger(entry.candidateIndex) || entry.candidateIndex < 0) fail(ERROR_CODES.MATRIX, "matrix.privateMapping entry is invalid");
     const cellId = `${entry.taskId}\u0000${entry.arm}\u0000${entry.candidateIndex}`;
-    if (!cellIds.has(cellId) || labels.has(entry.label)) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must contain one unique label per cell");
+    if (!cellIds.has(cellId) || labels.has(entry.label) || mappedCellIds.has(cellId)) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must be an exact bijection with one unique label per cell");
     const cell = cells.find((candidate) => `${candidate.taskId}\u0000${candidate.arm}\u0000${candidate.candidateIndex}` === cellId);
     if (cell.category !== entry.category || cell.slotId !== entry.slotId) fail(ERROR_CODES.MATRIX, "matrix.privateMapping metadata must match its cell");
     labels.add(entry.label);
+    mappedCellIds.add(cellId);
+  });
+  if (mappedCellIds.size !== cellIds.size || [...cellIds].some((cellId) => !mappedCellIds.has(cellId))) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must cover every cell exactly once");
+  const mappedLabels = new Set(matrix.privateMapping.map((entry) => entry.label));
+  const pairedLabels = new Set();
+  const pairIds = new Set();
+  if (matrix.pairs.length * 2 !== mappedLabels.size) fail(ERROR_CODES.MATRIX, "matrix pairs must compare every mapped cell exactly once");
+  matrix.pairs.forEach((pair, index) => {
+    requireExactObject(pair, ["pairId", "taskId", "category", "candidateIndex", "leftLabel", "rightLabel"], `matrix.pairs[${index}]`, ERROR_CODES.MATRIX);
+    if (![pair.pairId, pair.taskId, pair.category, pair.leftLabel, pair.rightLabel].every((value) => typeof value === "string" && value.trim()) || !Number.isInteger(pair.candidateIndex)
+      || pairIds.has(pair.pairId) || pair.leftLabel === pair.rightLabel || !mappedLabels.has(pair.leftLabel) || !mappedLabels.has(pair.rightLabel) || pairedLabels.has(pair.leftLabel) || pairedLabels.has(pair.rightLabel)) fail(ERROR_CODES.MATRIX, "matrix pairs must uniquely bind mapped labels");
+    const entries = [pair.leftLabel, pair.rightLabel].map((label) => matrix.privateMapping.find((entry) => entry.label === label));
+    if (entries.some((entry) => entry.taskId !== pair.taskId || entry.category !== pair.category || entry.candidateIndex !== pair.candidateIndex) || new Set(entries.map((entry) => entry.arm)).size !== 2) fail(ERROR_CODES.MATRIX, "matrix pair metadata must bind opposite arms of one task candidate");
+    pairIds.add(pair.pairId);
+    pairedLabels.add(pair.leftLabel);
+    pairedLabels.add(pair.rightLabel);
   });
   return cells;
 }
@@ -189,83 +209,114 @@ function blindExperimentMatrix(matrix, secret) {
     }
   }
   const publicCells = orderedEntries.map(({ label }) => ({ label }));
+  const privateByCell = new Map(privateMapping.map((entry) => [`${entry.taskId}\u0000${entry.arm}\u0000${entry.candidateIndex}`, entry]));
+  const pairs = [];
+  for (const taskId of new Set(privateMapping.map((entry) => entry.taskId))) {
+    const candidateIndexes = [...new Set(privateMapping.filter((entry) => entry.taskId === taskId).map((entry) => entry.candidateIndex))].sort((a, b) => a - b);
+    candidateIndexes.forEach((candidateIndex) => {
+      const baseline = privateByCell.get(`${taskId}\u0000baseline\u0000${candidateIndex}`);
+      const optimized = privateByCell.get(`${taskId}\u0000optimized\u0000${candidateIndex}`);
+      const pairId = crypto.createHash("sha256").update(`${validSecret}:pair:${taskId}:${candidateIndex}`).digest("hex").slice(0, 16);
+      const optimizedLeft = crypto.createHash("sha256").update(`${validSecret}:side:${pairId}`).digest()[0] % 2 === 0;
+      pairs.push({ pairId, taskId, category: baseline.category, candidateIndex, leftLabel: optimizedLeft ? optimized.label : baseline.label, rightLabel: optimizedLeft ? baseline.label : optimized.label });
+    });
+  }
   return {
-    publicMatrix: { cells: publicCells },
+    publicMatrix: { cells: publicCells, pairs: pairs.map((pair) => ({ ...pair })) },
     privateMatrix: {
       cells: cells.map((cell) => ({ ...cell })),
-      privateMapping: privateMapping.map((entry) => ({ ...entry }))
+      privateMapping: privateMapping.map((entry) => ({ ...entry })),
+      pairs: pairs.map((pair) => ({ ...pair }))
     }
   };
 }
 
-function validateRatings(ratings, privateMapping) {
-  if (!Array.isArray(ratings) || ratings.length !== privateMapping.length) {
-    fail(ERROR_CODES.RATINGS, "ratings must contain exactly one entry per public label");
-  }
-  const labels = new Set(privateMapping.map((entry) => entry.label));
-  const ratingsByLabel = new Map();
-  ratings.forEach((rating, index) => {
-    requireExactObject(rating, ["label", "preferred", "criticalErrors", "taskCompletion"], `ratings[${index}]`, ERROR_CODES.RATINGS);
-    requireNonEmptyString(rating.label, `ratings[${index}].label`, ERROR_CODES.RATINGS);
-    if (!labels.has(rating.label) || ratingsByLabel.has(rating.label)) fail(ERROR_CODES.RATINGS, "ratings labels must be unique public labels from the matrix");
-    if (typeof rating.preferred !== "boolean") fail(ERROR_CODES.RATINGS, `ratings[${index}].preferred must be a primitive boolean`);
-    if (!Number.isInteger(rating.criticalErrors) || rating.criticalErrors < 0) fail(ERROR_CODES.RATINGS, `ratings[${index}].criticalErrors must be a nonnegative integer`);
-    if (typeof rating.taskCompletion !== "number" || !Number.isFinite(rating.taskCompletion) || rating.taskCompletion < 0 || rating.taskCompletion > 1) {
-      fail(ERROR_CODES.RATINGS, `ratings[${index}].taskCompletion must be a finite number from 0 to 1`);
-    }
-    ratingsByLabel.set(rating.label, rating);
+function validateRatings(ratings, matrix) {
+  requireExactObject(ratings, ["schemaVersion", "evaluatorVectors", "pairwisePreferences"], "ratings", ERROR_CODES.RATINGS);
+  if (ratings.schemaVersion !== RATINGS_SCHEMA_VERSION || !Array.isArray(ratings.evaluatorVectors) || !Array.isArray(ratings.pairwisePreferences)) fail(ERROR_CODES.RATINGS, "ratings artifact schema is invalid");
+  const labels = new Set(matrix.privateMapping.map((entry) => entry.label));
+  if (ratings.evaluatorVectors.length !== labels.size) fail(ERROR_CODES.RATINGS, "ratings must bind exactly one evaluator vector to every public label");
+  const vectorsByLabel = new Map();
+  ratings.evaluatorVectors.forEach((vector) => {
+    let valid;
+    try { valid = validateEvaluationVector(vector); } catch { fail(ERROR_CODES.RATINGS, "ratings contain an invalid or digest-tampered evaluator vector"); }
+    if (!labels.has(valid.candidateId) || vectorsByLabel.has(valid.candidateId)) fail(ERROR_CODES.RATINGS, "evaluator vectors must bind unique public labels");
+    vectorsByLabel.set(valid.candidateId, valid);
   });
-  return ratingsByLabel;
-}
-
-function average(entries, field) {
-  return entries.reduce((sum, entry) => sum + entry[field], 0) / entries.length;
-}
-
-function preferenceRate(entries) {
-  return entries.filter((entry) => entry.preferred).length / entries.length;
+  if (ratings.pairwisePreferences.length !== matrix.pairs.length) fail(ERROR_CODES.RATINGS, "ratings must contain exactly one preference per pair");
+  const pairsById = new Map(matrix.pairs.map((pair) => [pair.pairId, pair]));
+  const preferencesByPair = new Map();
+  ratings.pairwisePreferences.forEach((preference, index) => {
+    requireExactObject(preference, ["pairId", "preference"], `ratings.pairwisePreferences[${index}]`, ERROR_CODES.RATINGS);
+    if (!pairsById.has(preference.pairId) || preferencesByPair.has(preference.pairId) || !["left", "right", "tie"].includes(preference.preference)) fail(ERROR_CODES.RATINGS, "pairwise preferences must uniquely bind known pairs with an explicit tie option");
+    preferencesByPair.set(preference.pairId, preference.preference);
+  });
+  return { vectorsByLabel, preferencesByPair };
 }
 
 function calculateExperimentOutcome(matrix, ratings) {
   validateMatrix(matrix, true);
-  const ratingsByLabel = validateRatings(ratings, matrix.privateMapping);
+  const { vectorsByLabel, preferencesByPair } = validateRatings(ratings, matrix);
   const grouped = { baseline: [], optimized: [] };
   matrix.privateMapping.forEach((entry) => {
-    grouped[entry.arm].push({ ...entry, ...ratingsByLabel.get(entry.label) });
+    grouped[entry.arm].push({ ...entry, vector: vectorsByLabel.get(entry.label) });
+  });
+  const mappingByLabel = new Map(matrix.privateMapping.map((entry) => [entry.label, entry]));
+  const pairResults = matrix.pairs.map((pair) => {
+    const preference = preferencesByPair.get(pair.pairId);
+    const preferredLabel = preference === "left" ? pair.leftLabel : preference === "right" ? pair.rightLabel : null;
+    return { ...pair, preference, preferredArm: preferredLabel ? mappingByLabel.get(preferredLabel).arm : "tie" };
   });
   const categoryTrends = [...new Set(matrix.privateMapping.map((entry) => entry.category))].sort().map((category) => {
-    const baseline = grouped.baseline.filter((entry) => entry.category === category);
-    const optimized = grouped.optimized.filter((entry) => entry.category === category);
-    const preferenceDelta = preferenceRate(optimized) - preferenceRate(baseline);
+    const pairs = pairResults.filter((pair) => pair.category === category);
+    const optimizedWins = pairs.filter((pair) => pair.preferredArm === "optimized").length;
+    const baselineWins = pairs.filter((pair) => pair.preferredArm === "baseline").length;
+    const preferenceDelta = (optimizedWins - baselineWins) / pairs.length;
     return {
       category,
-      baselinePreferenceRate: preferenceRate(baseline),
-      optimizedPreferenceRate: preferenceRate(optimized),
+      optimizedWins,
+      baselineWins,
+      ties: pairs.length - optimizedWins - baselineWins,
       preferenceDelta,
       direction: preferenceDelta > 0 ? "positive" : preferenceDelta < 0 ? "negative" : "neutral"
     };
   });
-  const optimizedPreferenceRate = preferenceRate(grouped.optimized);
-  const criticalErrorDelta = average(grouped.optimized, "criticalErrors") - average(grouped.baseline, "criticalErrors");
-  const taskCompletionDelta = average(grouped.optimized, "taskCompletion") - average(grouped.baseline, "taskCompletion");
+  const optimizedWins = pairResults.filter((pair) => pair.preferredArm === "optimized").length;
+  const baselineWins = pairResults.filter((pair) => pair.preferredArm === "baseline").length;
+  const ties = pairResults.length - optimizedWins - baselineWins;
+  const decidedPairs = optimizedWins + baselineWins;
+  const optimizedPreferenceRate = decidedPairs ? optimizedWins / decidedPairs : 0;
+  const criticalAverage = (entries) => entries.reduce((sum, entry) => sum + entry.vector.criticalErrors.length, 0) / entries.length;
+  const failedCount = (entries) => entries.filter((entry) => entry.vector.fidelityGate === "failed").length;
+  const completionAverage = (entries) => entries.reduce((sum, entry) => sum + entry.vector.taskCompletion, 0) / entries.length;
+  const criticalErrorDelta = criticalAverage(grouped.optimized) - criticalAverage(grouped.baseline);
+  const failedCandidateDelta = failedCount(grouped.optimized) - failedCount(grouped.baseline);
+  const taskCompletionDelta = completionAverage(grouped.optimized) - completionAverage(grouped.baseline);
   const positiveCategories = categoryTrends.filter((trend) => trend.direction === "positive").length;
-  const decision = criticalErrorDelta > 0 ? "stop"
+  const decision = criticalErrorDelta > 0 || failedCandidateDelta > 0 ? "stop"
     : optimizedPreferenceRate >= 0.65 && taskCompletionDelta > 0 && positiveCategories >= 3 ? "expand"
       : "revise";
   return {
     optimizedPreferenceRate,
     criticalErrorDelta,
+    failedCandidateDelta,
     categoryTrends,
     taskCompletionDelta,
     decision,
     denominators: {
-      baseline: grouped.baseline.length,
-      optimized: grouped.optimized.length
-    }
+      baselineCandidates: grouped.baseline.length,
+      optimizedCandidates: grouped.optimized.length,
+      pairs: pairResults.length,
+      decidedPairs,
+      ties
+    },
+    componentDeltas: { taskCompletion: taskCompletionDelta },
+    failureLocations: grouped.optimized.flatMap((entry) => entry.vector.failureLocations.map((location) => ({ label: entry.label, location })))
   };
 }
 
 module.exports = {
+  RATINGS_SCHEMA_VERSION,
   buildExperimentMatrix,
   blindExperimentMatrix,
   calculateExperimentOutcome

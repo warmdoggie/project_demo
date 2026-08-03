@@ -1,12 +1,14 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { validateSampleManifest, summarizeManifest, partitionByListing } = require("../visualOntology/sampleManifest");
-const { compareAnnotationPair, summarizeAgreement } = require("../visualOntology/annotationAgreement");
-const { compileVisualConstraintPack } = require("../visualOntology/constraintCompiler");
+const { createPreparedManifestArtifact, validatePreparedManifestArtifact, validateRealPilotManifest, summarizeManifest, partitionByListing } = require("../visualOntology/sampleManifest");
+const { compareAnnotationBatches } = require("../visualOntology/annotationAgreement");
+const { VISUAL_CONSTRAINT_COMPILER_VERSION, VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION, compileVisualConstraintPack } = require("../visualOntology/constraintCompiler");
 const { calculateExperimentOutcome } = require("../visualOntology/pilotExperiment");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { VISUAL_PATTERN_VERSION } = require("../visualOntology/patternCatalog");
+const { compilePromptItem } = require("../services/promptCompiler");
+const { PROMPT_COMPILER_VERSION, stableValue } = require("../services/promptExecutionPackage");
 
 const COMMAND_FLAGS = {
   prepare: ["manifest", "out"],
@@ -19,7 +21,9 @@ const OUTPUT_FILES = { prepare: "prepared-manifest.json", compile: "compiled-con
 const VERSIONS = Object.freeze({
   ontology: VISUAL_ONTOLOGY_VERSION,
   pattern: VISUAL_PATTERN_VERSION,
-  promptCompiler: "visual-constraint-compiler-v0.1",
+  promptCompiler: PROMPT_COMPILER_VERSION,
+  visualConstraintCompiler: VISUAL_CONSTRAINT_COMPILER_VERSION,
+  visualConstraintSchema: VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION,
   datasetPilot: "visual-ontology-pilot-v0.1"
 });
 const HELP = [
@@ -238,12 +242,57 @@ function withMetadata(inputs, body) {
   return { versions: { ...VERSIONS }, provenance: provenance(inputs), ...body };
 }
 
+function compileTaskBatch(batch) {
+  const keys = ["schemaVersion", "preparedManifest", "tasks"];
+  if (!isPlainObject(batch) || Object.keys(batch).length !== keys.length || keys.some((key) => !Object.hasOwn(batch, key)) || batch.schemaVersion !== "visual-pilot-task-batch-v1"
+    || !Array.isArray(batch.tasks) || batch.tasks.length < 6 || batch.tasks.length > 12) fail("VISUAL_PILOT_TASK_BATCH_INVALID", "Compile requires a versioned batch of 6-12 tasks");
+  const preparedManifest = validatePreparedManifestArtifact(batch.preparedManifest);
+  const taskIds = new Set();
+  const categories = new Set();
+  const results = batch.tasks.map((task, index) => {
+    const taskKeys = ["taskId", "category", "slotId", "promptInput", "constraintInput"];
+    if (!isPlainObject(task) || Object.keys(task).length !== taskKeys.length || taskKeys.some((key) => !Object.hasOwn(task, key)) || ![task.taskId, task.category, task.slotId].every((value) => typeof value === "string" && value.trim())
+      || taskIds.has(task.taskId) || !isPlainObject(task.promptInput) || !isPlainObject(task.constraintInput)) fail("VISUAL_PILOT_TASK_BATCH_INVALID", `Task ${index} is invalid or duplicated`);
+    taskIds.add(task.taskId);
+    categories.add(task.category);
+    if (task.constraintInput.category !== task.category || task.constraintInput.slotId !== task.slotId || task.constraintInput.preparedManifest?.contentDigest !== preparedManifest.contentDigest
+      || task.promptInput.skill?.slotId !== task.slotId || task.promptInput.constraints?.category !== task.category || task.promptInput.constraints?.visualConstraintPack !== undefined
+      || contentHash(task.promptInput.registry) !== contentHash(task.constraintInput.factRegistry)) fail("VISUAL_PILOT_TASK_BATCH_INVALID", `Task ${task.taskId} compiler inputs do not share category, slot, manifest, and canonical facts`);
+    const pack = compileVisualConstraintPack(task.constraintInput);
+    const baselineInput = copyJson(task.promptInput);
+    const optimizedInput = copyJson(task.promptInput);
+    optimizedInput.constraints.visualConstraintPack = pack;
+    const optimizedWithoutPack = copyJson(optimizedInput);
+    delete optimizedWithoutPack.constraints.visualConstraintPack;
+    if (JSON.stringify(stableValue(baselineInput)) !== JSON.stringify(stableValue(optimizedWithoutPack))) fail("VISUAL_PILOT_PROMPT_INVARIANT_INVALID", `Task ${task.taskId} arms differ outside visualConstraintPack`);
+    const baseline = compilePromptItem(baselineInput);
+    const optimized = compilePromptItem(optimizedInput);
+    return {
+      taskId: task.taskId,
+      category: task.category,
+      slotId: task.slotId,
+      manifestDigest: preparedManifest.contentDigest,
+      patternControlDigest: pack.inputDigests.patternControl,
+      taskInputDigest: contentHash(task),
+      pack,
+      baseline,
+      optimized
+    };
+  });
+  if (categories.size < 3) fail("VISUAL_PILOT_TASK_BATCH_INVALID", "Compile task batch must span at least three categories");
+  return { schemaVersion: "visual-pilot-compiled-batch-v1", preparedManifestDigest: preparedManifest.contentDigest, taskCount: results.length, categories: [...categories].sort(), tasks: results };
+}
+
+function copyJson(value) { return JSON.parse(JSON.stringify(value)); }
+function contentHash(value) { return crypto.createHash("sha256").update(JSON.stringify(stableValue(value))).digest("hex"); }
+
 function prepare(flags, options) {
   const manifestInput = readJson(flags.manifest);
   const source = requireExactKeys(manifestInput.value, ["manifest", "splitAssignments"], "Prepare input");
-  const manifest = validateSampleManifest(source.manifest);
+  const manifest = validateRealPilotManifest(source.manifest);
+  const preparedManifest = createPreparedManifestArtifact(manifest, source.splitAssignments);
   const output = withMetadata([manifestInput], {
-    manifest,
+    preparedManifest,
     summary: summarizeManifest(manifest),
     partitions: partitionByListing(manifest, source.splitAssignments)
   });
@@ -255,18 +304,16 @@ function agreement(flags, options) {
   const left = readJson(flags.left);
   const right = readJson(flags.right);
   if (!isPlainObject(left.value) || !isPlainObject(right.value)) fail("PILOT_JSON_TYPE_INVALID", "Agreement inputs must be plain objects");
-  const report = compareAnnotationPair(left.value, right.value);
-  const output = withMetadata([left, right], { report, summary: summarizeAgreement([report]) });
+  const agreementResult = compareAnnotationBatches(left.value, right.value);
+  const output = withMetadata([left, right], agreementResult);
   const target = outputFile("agreement", flags.out, [left, right]);
   return writeJsonAtomic(target, output, options);
 }
 
 function compile(flags, options) {
   const task = readJson(flags.task);
-  const source = requireExactKeys(task.value, ["taskId", "input"], "Compile task");
-  if (typeof source.taskId !== "string" || !source.taskId.trim()) fail("PILOT_JSON_TYPE_INVALID", "Compile taskId must be a non-empty string");
-  const pack = compileVisualConstraintPack(source.input);
-  const output = withMetadata([task], { taskId: source.taskId, patternId: source.input.pattern.patternId, pack });
+  const compiledBatch = compileTaskBatch(task.value);
+  const output = withMetadata([task], compiledBatch);
   const target = outputFile("compile", flags.out, [task]);
   return writeJsonAtomic(target, output, options);
 }
@@ -274,7 +321,7 @@ function compile(flags, options) {
 function report(flags, options) {
   const matrix = readJson(flags.matrix);
   const ratings = readJson(flags.ratings);
-  if (!isPlainObject(matrix.value) || !Array.isArray(ratings.value)) fail("PILOT_JSON_TYPE_INVALID", "Report requires a matrix object and ratings array");
+  if (!isPlainObject(matrix.value) || !isPlainObject(ratings.value)) fail("PILOT_JSON_TYPE_INVALID", "Report requires a private matrix and versioned ratings artifact");
   const output = withMetadata([matrix, ratings], { outcome: calculateExperimentOutcome(matrix.value, ratings.value) });
   const target = outputFile("report", flags.out, [matrix, ratings]);
   return writeJsonAtomic(target, output, options);
@@ -306,4 +353,4 @@ function main(argv = process.argv.slice(2), io = { stdout: process.stdout, stder
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { HELP, main, parseArguments };
+module.exports = { HELP, compileTaskBatch, main, parseArguments };

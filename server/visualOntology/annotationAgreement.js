@@ -1,5 +1,7 @@
 const { isDeepStrictEqual } = require("node:util");
 const { getOntologyCatalog } = require("./ontologyCatalog");
+const { validateAnnotationBatch } = require("./annotationSchema");
+const { deepFreeze } = require("./artifactSchema");
 
 const RATIO_TOLERANCE = 0.05;
 const STATES = new Set(["observed", "not_applicable", "not_observable", "unknown"]);
@@ -93,7 +95,9 @@ function compareAnnotationPair(left, right, catalog = getOntologyCatalog()) {
       reason,
       leftState: leftValue.state,
       rightState: rightValue.state,
-      requiresAdjudication: requiresAdjudication(field)
+      requiresAdjudication: requiresAdjudication(field),
+      left: { state: leftValue.state, value: leftValue.value, confidence: leftValue.confidence ?? null, evidenceRegions: leftValue.evidenceRegions || [] },
+      right: { state: rightValue.state, value: rightValue.value, confidence: rightValue.confidence ?? null, evidenceRegions: rightValue.evidenceRegions || [] }
     };
   });
   return { sampleId: left.sampleId, comparisons };
@@ -159,7 +163,9 @@ function summarizeAgreement(reports) {
         reason: comparison.reason,
         leftState: comparison.leftState,
         rightState: comparison.rightState,
-        requiresAdjudication: comparison.requiresAdjudication
+        requiresAdjudication: comparison.requiresAdjudication,
+        left: comparison.left,
+        right: comparison.right
       });
     }
   }));
@@ -175,4 +181,36 @@ function summarizeAgreement(reports) {
   };
 }
 
-module.exports = { RATIO_TOLERANCE, compareAnnotationPair, summarizeAgreement };
+function median(values) {
+  const ordered = [...values].sort((left, right) => left - right);
+  if (!ordered.length) return null;
+  const middle = Math.floor(ordered.length / 2);
+  return ordered.length % 2 ? ordered[middle] : (ordered[middle - 1] + ordered[middle]) / 2;
+}
+
+function compareAnnotationBatches(leftInput, rightInput) {
+  const left = validateAnnotationBatch(leftInput);
+  const right = validateAnnotationBatch(rightInput);
+  if (left.ontologyVersion !== right.ontologyVersion || left.mode !== right.mode) fail("VISUAL_ANNOTATION_BATCH_PAIR_INVALID", "Annotation batches must share ontology version and mode");
+  const leftById = new Map(left.records.map((record) => [record.sampleId, record]));
+  const rightById = new Map(right.records.map((record) => [record.sampleId, record]));
+  if (leftById.size !== rightById.size || [...leftById.keys()].some((sampleId) => !rightById.has(sampleId))) fail("VISUAL_ANNOTATION_BATCH_SAMPLE_SET_INVALID", "Annotation batches must contain exactly paired sample sets");
+  const reports = [...leftById.keys()].sort().map((sampleId) => compareAnnotationPair(leftById.get(sampleId), rightById.get(sampleId)));
+  const summary = summarizeAgreement(reports);
+  const coverage = (records) => {
+    const values = records.flatMap((record) => record.values);
+    return values.length ? values.filter((entry) => entry.state === "observed").length / values.length : 0;
+  };
+  const durations = (records) => records.map((record) => (Date.parse(record.completedAt) - Date.parse(record.startedAt)) / 60000);
+  return deepFreeze({
+    reports,
+    summary: {
+      ...summary,
+      sampleCoverage: reports.length / new Set([...leftById.keys(), ...rightById.keys()]).size,
+      annotationCoverage: { left: coverage(left.records), right: coverage(right.records) },
+      medianReviewMinutes: { left: median(durations(left.records)), right: median(durations(right.records)), combined: median([...durations(left.records), ...durations(right.records)]) }
+    }
+  });
+}
+
+module.exports = { RATIO_TOLERANCE, compareAnnotationBatches, compareAnnotationPair, summarizeAgreement };

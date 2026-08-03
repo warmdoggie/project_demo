@@ -18,6 +18,7 @@
     "verify:prompt-visual-constraints": "node server/scripts/verifyPromptVisualConstraints.js",
     "verify:visual-pilot-evaluator": "node server/scripts/verifyVisualPilotEvaluator.js",
     "verify:visual-pilot-experiment": "node server/scripts/verifyVisualPilotExperiment.js",
+    "verify:visual-ontology-integration": "node server/scripts/verifyVisualOntologyIntegration.js",
     "verify:visual-ontology-pilot": "node server/scripts/verifyVisualOntologyPilot.js",
     "visual-pilot": "node server/scripts/runVisualOntologyPilot.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",

@@ -90,12 +90,37 @@ function buildFactRegistry(facts = {}) {
   }
 
   const compact = entries.filter(Boolean);
-  return {
+  return deepFreeze({
     facts: compact,
     byId: Object.fromEntries(compact.map((item) => [item.factId, item]))
-  };
+  });
+}
+
+function validateFactRegistry(registry) {
+  if (!registry || typeof registry !== "object" || Array.isArray(registry) || !Array.isArray(registry.facts) || !registry.byId || typeof registry.byId !== "object" || Array.isArray(registry.byId)) {
+    throw new Error("Fact registry must contain canonical facts and byId metadata");
+  }
+  const ids = new Set();
+  registry.facts.forEach((entry) => {
+    const required = ["factId", "type", "value", "lockLevel", "source"];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || required.some((key) => typeof entry[key] !== "string" || !entry[key].trim()) || ids.has(entry.factId)
+      || !["exact", "reference_only"].includes(entry.lockLevel) || entry.source !== "manual_verified") {
+      throw new Error("Fact registry contains invalid authoritative metadata");
+    }
+    ids.add(entry.factId);
+    if (!Object.prototype.hasOwnProperty.call(registry.byId, entry.factId) || !isDeepStrictEqual(registry.byId[entry.factId], entry)) {
+      throw new Error("Fact registry byId metadata must match facts");
+    }
+  });
+  if (Object.keys(registry.byId).length !== ids.size || Object.keys(registry.byId).some((factId) => !ids.has(factId))) {
+    throw new Error("Fact registry byId metadata must be bijective");
+  }
+  return true;
 }
 
 module.exports = {
-  buildFactRegistry
+  buildFactRegistry,
+  validateFactRegistry
 };
+const { isDeepStrictEqual } = require("node:util");
+const { deepFreeze } = require("../visualOntology/artifactSchema");

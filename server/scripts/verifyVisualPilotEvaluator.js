@@ -17,8 +17,11 @@ function expectThrows(action, message) {
   expect(threw, message);
 }
 
+let candidateSequence = 0;
 function candidate({ findings = [], suiteConsistency = null, evidence = [{ source: "reviewer_1" }] } = {}) {
+  candidateSequence += 1;
   return {
+    candidateId: `candidate_${candidateSequence}`,
     fidelityFindings: findings,
     scores: {
       taskCompletion: 5,
@@ -50,12 +53,16 @@ expect(manualReview.fidelityGate === "manual_review", "Manual-review findings wi
 for (const vector of [failed, passed, manualReview]) {
   expect(Object.keys(vector).sort().join(",") === [
     "commercialReadiness",
+    "candidateId",
     "criticalErrors",
     "evidence",
+    "failureLocations",
     "fidelityGate",
     "referencePatternMatch",
+    "schemaVersion",
     "suiteConsistency",
     "taskCompletion",
+    "vectorDigest",
     "visualQuality"
   ].sort().join(","), "Evaluation vectors must expose exactly the contract keys");
   expect(!Object.hasOwn(vector, "overallScore") && !Object.hasOwn(vector, "weightedScore") && !Object.hasOwn(vector, "totalScore"), "Evaluation vectors must not contain aggregate scores");
@@ -67,11 +74,13 @@ expectThrows(() => evaluateCandidate(candidate({ findings: [{ severity: "critica
 expectThrows(() => evaluateCandidate(candidate({ findings: [{ code: "x", severity: "critical" }] })), "Critical findings require evidence");
 expectThrows(() => evaluateCandidate({
   fidelityFindings: [],
+  candidateId: "invalid_score",
   scores: { taskCompletion: "5", visualQuality: 5, commercialReadiness: 5, referencePatternMatch: 5, suiteConsistency: null },
   evidence: []
 }), "String scores must not be coerced");
 expectThrows(() => evaluateCandidate({
   fidelityFindings: [],
+  candidateId: "invalid_evidence",
   scores: { taskCompletion: 5, visualQuality: 5, commercialReadiness: 5, referencePatternMatch: 5, suiteConsistency: null },
   evidence: [{}]
 }), "Evidence entries must be typed plain objects");
