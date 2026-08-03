@@ -549,12 +549,14 @@ async function main() {
     CREATIVE_PLANNER_PROVIDER: process.env.CREATIVE_PLANNER_PROVIDER,
     CREATIVE_PLANNER_MODEL: process.env.CREATIVE_PLANNER_MODEL,
     PROMPT_PROVIDER_QWEN_BASE_URL: process.env.PROMPT_PROVIDER_QWEN_BASE_URL,
-    PROMPT_PROVIDER_QWEN_API_KEY: process.env.PROMPT_PROVIDER_QWEN_API_KEY
+    PROMPT_PROVIDER_QWEN_API_KEY: process.env.PROMPT_PROVIDER_QWEN_API_KEY,
+    PROMPT_PROVIDER_QWEN_PROXY_URL: process.env.PROMPT_PROVIDER_QWEN_PROXY_URL
   };
   process.env.CREATIVE_PLANNER_PROVIDER = "qwen";
   process.env.CREATIVE_PLANNER_MODEL = "qwen-runtime-model";
   process.env.PROMPT_PROVIDER_QWEN_BASE_URL = "https://qwen.example.test/v1";
   process.env.PROMPT_PROVIDER_QWEN_API_KEY = "runtime-secret";
+  delete process.env.PROMPT_PROVIDER_QWEN_PROXY_URL;
   globalThis.fetch = async () => response({
     model: "qwen-runtime-resolved",
     choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }]

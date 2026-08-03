@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 
 async function main() {
+  delete process.env.AI_PROVIDER;
   process.env.STORAGE_DRIVER = "sqlite";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-provider-"));
   const {

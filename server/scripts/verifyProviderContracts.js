@@ -114,6 +114,7 @@ async function main() {
     process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
     process.env.PREVIEW_IMAGE_MODEL = "gemini-preview-image-model";
     process.env.FINAL_IMAGE_MODEL = "gemini-final-image-model";
+    delete process.env.APIMART_IMAGE_SIZE_PARAMETER;
     process.env.APIMART_DOWNLOAD_IMAGES = "false";
     process.env.APIMART_REFERENCE_IMAGES_PARAMETER = "image_urls";
     global.fetch = async (url, options) => {

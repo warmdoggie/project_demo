@@ -474,7 +474,7 @@ async function completeSlot(jobId, slotId, output) {
       id: createId("version"), taskId: job.taskId, jobId, slotId: job.canvasSlotId || slotId,
       parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
       candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
-      assetId: asset.id, status: "generated", isSelected: false, isSaved: true,
+      assetId: asset.id, status: "generated", isSelected: false, isSaved: task.workflowType !== "sku_image",
       title: `${task.title} V${job.versionNumber}-${slot.index}`,
       promptSnapshot: job.prompt,
       promptOptimizationItemId: job.promptOptimizationItemId,

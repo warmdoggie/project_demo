@@ -1,0 +1,119 @@
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+
+async function main() {
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-sku-image-service-"));
+  process.env.STORAGE_DRIVER = "json";
+  process.env.AI_PROVIDER = "mock";
+  process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+  const taskService = require("../services/taskService");
+  const assetService = require("../services/assetService");
+  const generationRunner = require("../services/generationRunner");
+  const generationService = require("../services/generationService");
+  const historyService = require("../services/historyService");
+  const skuImageService = require("../services/skuImageService");
+  const { updateDatabase } = require("../repositories/storageRepository");
+
+  const task = await taskService.createTask({ title: "04 Watermelon", sku: "04", workflowType: "sku_image", imageTypes: ["sku", "model"] });
+  const asset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "04.png", mimeType: "image/png", url: "/uploads/04.png" });
+  const facts = { productType: "唇釉", skuName: "04 Watermelon", colorDescription: "西瓜红", colorValue: "#D7193F", textureType: "水润镜面", notes: "半透明", confirmed: true };
+  const originalTask = await taskService.getTaskById(task.id);
+  await assert.rejects(() => skuImageService.generateSkuImages(task.id, {
+    facts: { ...facts, skuName: "Rejected SKU", confirmed: false }, assetIds: [asset.id]
+  }, "designer_1"), /confirm color and texture/i);
+  const rejectedTask = await taskService.getTaskById(task.id);
+  assert.deepEqual(
+    { title: rejectedTask.title, sku: rejectedTask.sku, brief: rejectedTask.brief },
+    { title: originalTask.title, sku: originalTask.sku, brief: originalTask.brief }
+  );
+  await assert.rejects(() => skuImageService.generateSkuImages(task.id, {
+    facts: { ...facts, skuName: "Missing Facts SKU", textureType: "" }, assetIds: [asset.id]
+  }, "designer_1"), /facts are incomplete/i);
+  const missingFactsTask = await taskService.getTaskById(task.id);
+  assert.deepEqual(
+    { title: missingFactsTask.title, sku: missingFactsTask.sku, brief: missingFactsTask.brief },
+    { title: originalTask.title, sku: originalTask.sku, brief: originalTask.brief }
+  );
+  const started = await skuImageService.generateSkuImages(task.id, {
+    facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "mock" }, idempotencyKey: "sku-service-test"
+  }, "designer_1");
+  assert.deepEqual(started.jobs.map((item) => item.kind), ["texture", "model"]);
+  assert.ok(started.jobs.every((item) => item.job.requestedCount === 2));
+  started.jobs.forEach(({ job }) => generationRunner.enqueueGenerationJob(job.id));
+
+  const details = [];
+  for (const { job } of started.jobs) {
+    let detail;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      detail = await generationService.getGenerationJob(job.id);
+      if (["succeeded", "partial_failed", "failed"].includes(detail.job.status)) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(detail.versions.length, 2);
+    assert.ok(detail.versions.every((version) => version.isSaved === false));
+    details.push(detail);
+  }
+  assert.equal((await historyService.listHistory({ workflowType: "sku_image" })).length, 0);
+  const selected = await skuImageService.selectSkuImageResults(task.id, [details[0].versions[0].id, details[1].versions[0].id]);
+  assert.equal(selected.versions.length, 2);
+  assert.deepEqual((await historyService.listHistory({ workflowType: "sku_image" })).map((item) => item.imageType).sort(), ["model", "sku"]);
+  await assert.rejects(() => skuImageService.selectSkuImageResults(task.id, [details[0].versions[0].id, details[0].versions[1].id]), /one texture/i);
+
+  const latestTask = await taskService.createTask({ title: "Latest texture", workflowType: "sku_image", imageTypes: ["sku"] });
+  const latestAsset = await assetService.createAsset(latestTask.id, { type: "product_white_bg", fileName: "latest.png", mimeType: "image/png", url: "/uploads/latest.png" });
+  const older = await skuImageService.generateSkuImages(latestTask.id, {
+    facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "older-texture"
+  }, "designer_1");
+  generationRunner.enqueueGenerationJob(older.jobs[0].job.id);
+  let olderDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    olderDetail = await generationService.getGenerationJob(older.jobs[0].job.id);
+    if (["succeeded", "partial_failed", "failed"].includes(olderDetail.job.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const newer = await skuImageService.generateSkuImages(latestTask.id, {
+    facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "newer-texture"
+  }, "designer_1");
+  await assert.rejects(
+    () => skuImageService.selectSkuImageResults(latestTask.id, [olderDetail.versions[0].id]),
+    /latest generation/i
+  );
+  generationRunner.enqueueGenerationJob(newer.jobs[0].job.id);
+  let newerDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    newerDetail = await generationService.getGenerationJob(newer.jobs[0].job.id);
+    if (["succeeded", "partial_failed", "failed"].includes(newerDetail.job.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const textureOnly = await skuImageService.selectSkuImageResults(latestTask.id, [newerDetail.versions[0].id]);
+  assert.equal(textureOnly.versions.length, 1);
+  assert.equal(textureOnly.versions[0].imageType, "sku");
+
+  const partialTask = await taskService.createTask({ title: "Partial texture", workflowType: "sku_image", imageTypes: ["sku"] });
+  const partialAsset = await assetService.createAsset(partialTask.id, { type: "product_white_bg", fileName: "partial.png", mimeType: "image/png", url: "/uploads/partial.png" });
+  const partial = await skuImageService.generateSkuImages(partialTask.id, {
+    facts, assetIds: [partialAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "partial-texture"
+  }, "designer_1");
+  generationRunner.enqueueGenerationJob(partial.jobs[0].job.id);
+  let partialDetail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    partialDetail = await generationService.getGenerationJob(partial.jobs[0].job.id);
+    if (["succeeded", "partial_failed", "failed"].includes(partialDetail.job.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => job.id === partial.jobs[0].job.id ? { ...job, status: "partial_failed" } : job),
+    generatedVersions: db.generatedVersions.filter((version) => version.id !== partialDetail.versions[1].id)
+  }));
+  await assert.rejects(
+    () => skuImageService.selectSkuImageResults(partialTask.id, [partialDetail.versions[0].id]),
+    /complete generation group/i
+  );
+
+  console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });
