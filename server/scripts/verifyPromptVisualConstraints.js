@@ -1,5 +1,6 @@
 const { compilePromptItem } = require("../services/promptCompiler");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
+const expectedBaselineV2 = require("./fixtures/promptVisualConstraintBaselineV2.json");
 const { createPromptVisualConstraintInputs } = require("./fixtures/promptVisualConstraintInput");
 
 function expect(condition, message) {
@@ -13,6 +14,12 @@ function copy(value) {
 function withoutPack(input) {
   const normalized = copy(input);
   delete normalized.constraints.visualConstraintPack;
+  return normalized;
+}
+
+function withoutFingerprint(value) {
+  const normalized = copy(value);
+  delete normalized.inputFingerprint;
   return normalized;
 }
 
@@ -53,6 +60,11 @@ function main() {
 
   const baseline = compilePromptItem(baselineInput);
   const optimized = compilePromptItem(optimizedInput);
+  expect(Buffer.from(baseline.renderedPromptText).equals(Buffer.from(expectedBaselineV2.renderedPromptText)), "No-pack rendered prompt must remain byte-for-byte compatible with the approved v2 baseline");
+  const expectedBaselineV3 = copy(expectedBaselineV2);
+  expectedBaselineV3.versions.compilerVersion = "prompt-compiler-v3";
+  expect(JSON.stringify(withoutFingerprint(baseline)) === JSON.stringify(withoutFingerprint(expectedBaselineV3)), "No-pack execution package may differ from v2 only by compiler version and version-derived fingerprint");
+  expect(baseline.inputFingerprint !== expectedBaselineV2.inputFingerprint, "Compiler version bump must derive a new no-pack fingerprint");
   expect(!baseline.renderedPromptText.includes("结构化视觉要求"), "Baseline prompt must not contain structured visual requirements");
   expect(optimized.renderedPromptText.includes("结构化视觉要求"), "Optimized prompt must include structured visual requirements");
   expect(optimized.renderedPromptText.includes("商品身份与事实优先。"), "Optimized prompt must prioritize product identity and facts");
