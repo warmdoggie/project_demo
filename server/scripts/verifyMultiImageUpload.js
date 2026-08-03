@@ -88,4 +88,12 @@ assert(/id="referenceLibraryUpload"[^>]*multiple/.test(html), "asset library sho
 assert(html.includes("上传图片"), "asset library should expose a concise upload action");
 assert(html.includes('id="referenceLibraryUploadFeedback"'), "asset library should expose upload feedback");
 assert(app.includes('document.querySelector("#referenceLibraryUploadFeedback")'), "library uploads should update modal-local feedback");
-console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));
+const libraryUploadHandler = app.slice(
+  app.indexOf('document.querySelector("#referenceLibraryUpload").addEventListener'),
+  app.indexOf("window.FrameAssetLibrary")
+);
+assert(
+  libraryUploadHandler.indexOf('event.target.value = "";') < libraryUploadHandler.indexOf("try {"),
+  "library upload input should reset before the request so the same file can be retried"
+);
+console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));

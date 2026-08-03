@@ -2061,10 +2061,10 @@ document.querySelector("#referenceLibraryUpload").addEventListener("change", asy
   const feedback = document.querySelector("#referenceLibraryUploadFeedback");
   const formData = new FormData();
   files.forEach((file) => formData.append("files", file));
+  event.target.value = "";
   feedback.textContent = "正在上传…";
   try {
     await apiRequest("/api/reference-assets/upload", { method: "POST", body: formData });
-    event.target.value = "";
     await refreshReferenceLibrary();
     feedback.textContent = `已上传 ${files.length} 张图片，可直接选择使用`;
   } catch (error) {
