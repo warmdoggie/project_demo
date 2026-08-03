@@ -2,6 +2,7 @@ const { createHttpError } = require("../utils/errors");
 const { buildAssetManifest, createExecutionPackage } = require("./promptExecutionPackage");
 const { adaptPromptSections } = require("./promptProviderAdapter");
 const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
+const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
 
 const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
   shape: "产品形状",
@@ -211,6 +212,10 @@ function compilePromptItem(input = {}) {
     productConsistency: linesSection("产品一致性", ["严格依据产品标准参考图保持产品外观、包装结构、Logo、标签位置、颜色和材质一致。", "风格参考图只用于构图、光线和氛围，不得复制其中的商品主体。"]),
     consistency: linesSection("全套统一视觉规则", ["全套统一品牌配色、字体体系、材质表现和整体调性，但每张图的构图、主体位置、镜头、人物动作和背景必须按定位形成明显差异。"])
   };
+  const visualSections = renderVisualConstraintSections(constraints.visualConstraintPack);
+  sections.productIdentity = [sections.productIdentity, visualSections?.visualRequirements].filter(Boolean).join("\n\n");
+  sections.copy = [sections.copy, visualSections?.visualEvidence].filter(Boolean).join("\n\n");
+  sections.productConsistency = [sections.productConsistency, visualSections?.visualReview].filter(Boolean).join("\n\n");
   const assetManifest = buildAssetManifest(assets);
   const englishAdCopy = selectedCopy(skill, creativeIr, constraints);
   return createExecutionPackage({
