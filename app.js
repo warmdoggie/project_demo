@@ -24,6 +24,11 @@ const views = {
     eyebrow: "商品资料",
     title: "商品库管理"
   },
+  skuImage: {
+    el: document.querySelector("#skuImageView"),
+    eyebrow: "商品工具",
+    title: "AI SKU 图"
+  },
   history: {
     el: document.querySelector("#historyView"),
     eyebrow: "保存历史",
@@ -232,6 +237,7 @@ function showView(requestedName) {
   if (name === "workspace") renderWorkspace();
   if (name === "productLibrary") loadProductCards();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
+  if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -251,6 +257,11 @@ document.querySelectorAll("[data-method]").forEach((button) => {
   button.addEventListener("click", () => {
     const method = button.dataset.method;
     const notice = document.querySelector("#methodNotice");
+    if (method === "productLibrary" || method === "skuImage") {
+      notice.classList.remove("show");
+      showView(method);
+      return;
+    }
     if (method === "suite" || method === "single" || method === "precision") {
       notice.classList.remove("show");
       showView(method === "suite" ? "promptOptimization" : method);
@@ -3024,7 +3035,8 @@ function workflowLabel(workflowType) {
   const labels = {
     suite: "AI 套图",
     single: "AI 单张",
-    precision: "精确需求"
+    precision: "精确需求",
+    sku_image: "AI SKU 图"
   };
   return labels[workflowType] || workflowType || "未分类";
 }
@@ -4552,6 +4564,7 @@ renderResult(collectFormData(), workflowDefinitions.method2);
 initAuthControls();
 initProductCardChooser();
 initProductLibrary();
+window.FrameSkuImageWorkspace?.mount({ request: apiRequest, pollJob: GenerationLifecycle.pollJob });
 
 const requestedView = new URLSearchParams(window.location.search).get("view");
 if (requestedView && views[requestedView]) {

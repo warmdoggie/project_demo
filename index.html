@@ -84,36 +84,56 @@
           </div>
         </section>
 
-        <section class="method-picker" aria-label="制作方式">
-          <button type="button" class="method-card primary-method" data-method="suite">
-            <span class="method-number">01</span>
-            <span class="method-status">可用</span>
-            <span class="method-icon">✦</span>
-            <strong>AI 生成套图</strong>
-            <p>上传产品与基础需求，在画布中一次生成多张风格统一的电商图片。</p>
-            <span class="method-meta"><b>效率优先</b></span>
-            <span class="method-action">进入套图策划 <i>→</i></span>
-          </button>
+        <section class="method-home-layout" aria-label="首页功能">
+          <div class="method-creation-zone">
+            <header><span>CREATE</span><h3>开始创作</h3></header>
+            <div class="method-picker">
+              <button type="button" class="method-card primary-method" data-method="suite">
+                <span class="method-number">01</span>
+                <span class="method-status">可用</span>
+                <span class="method-icon">✦</span>
+                <strong>AI 生成套图</strong>
+                <p>上传产品与基础需求，在画布中一次生成多张风格统一的电商图片。</p>
+                <span class="method-meta"><b>效率优先</b></span>
+                <span class="method-action">进入套图策划 <i>→</i></span>
+              </button>
 
-          <button type="button" class="method-card" data-method="single">
-            <span class="method-number">02</span>
-            <span class="method-status">可用</span>
-            <span class="method-icon">◇</span>
-            <strong>手工 AI 单张制作</strong>
-            <p>围绕参考图逐张创作，AI 负责背景、模特与局部素材，美工完成合成。</p>
-            <span class="method-meta"><b>效率与准确度平衡</b></span>
-            <span class="method-action">进入单张画布 <i>→</i></span>
-          </button>
+              <button type="button" class="method-card" data-method="single">
+                <span class="method-number">02</span>
+                <span class="method-status">可用</span>
+                <span class="method-icon">◇</span>
+                <strong>手工 AI 单张制作</strong>
+                <p>围绕参考图逐张创作，AI 负责背景、模特与局部素材，美工完成合成。</p>
+                <span class="method-meta"><b>效率与准确度平衡</b></span>
+                <span class="method-action">进入单张画布 <i>→</i></span>
+              </button>
 
-          <button type="button" class="method-card" data-method="precision">
-            <span class="method-number">03</span>
-            <span class="method-status">可用</span>
-            <span class="method-icon">⌖</span>
-            <strong>精确需求 + AI 辅助</strong>
-            <p>按明确要求精修已有版本，支持指定替换、精确排版、人工交付和版本审核。</p>
-            <span class="method-meta"><b>质量优先</b></span>
-            <span class="method-action">进入精修画布 <i>→</i></span>
-          </button>
+              <button type="button" class="method-card" data-method="precision">
+                <span class="method-number">03</span>
+                <span class="method-status">可用</span>
+                <span class="method-icon">⌖</span>
+                <strong>精确需求 + AI 辅助</strong>
+                <p>按明确要求精修已有版本，支持指定替换、精确排版、人工交付和版本审核。</p>
+                <span class="method-meta"><b>质量优先</b></span>
+                <span class="method-action">进入精修画布 <i>→</i></span>
+              </button>
+            </div>
+          </div>
+          <div class="method-tool-zone">
+            <header><span>PRODUCT TOOLS</span><h3>商品工具</h3></header>
+            <div class="tool-method-list">
+              <button type="button" class="method-card tool-method" data-method="productLibrary">
+                <span class="method-number">04</span><span class="method-status">可用</span>
+                <strong>商品卡仓库</strong><p>管理商品资料、SKU 和商品图片。</p>
+                <span class="method-action">进入商品卡仓库 <i>→</i></span>
+              </button>
+              <button type="button" class="method-card tool-method sku-tool-method" data-method="skuImage">
+                <span class="method-number">05</span><span class="method-status">可用</span>
+                <strong>AI SKU 图</strong><p>生成产品质地图和可选模特妆效图。</p>
+                <span class="method-action">生成 SKU 图 <i>→</i></span>
+              </button>
+            </div>
+          </div>
         </section>
 
         <div class="method-notice" id="methodNotice" aria-live="polite"></div>
@@ -895,6 +915,54 @@
         </div>
       </section>
 
+      <section class="view" id="skuImageView">
+        <header class="sku-image-heading">
+          <button type="button" class="back-link" data-back="request">← 返回首页</button>
+          <div>
+            <p class="eyebrow">AI SKU IMAGE</p>
+            <h2>生成能看清颜色与质地的 SKU 图</h2>
+          </div>
+        </header>
+        <div class="sku-image-layout">
+          <form class="sku-image-input-panel" id="skuImageForm">
+            <label class="sku-image-upload">
+              <span>产品白底图（1–2 张）</span>
+              <input id="skuImageFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple required>
+            </label>
+            <div class="sku-image-file-previews" id="skuImageFilePreviews" aria-live="polite"></div>
+            <button type="button" class="secondary-button" id="skuImagePrepare">上传并分析商品图</button>
+            <label><span>商品类型</span><input id="skuImageProductType" required></label>
+            <label><span>SKU / 色号名称</span><input id="skuImageSkuName" required></label>
+            <label><span>颜色描述</span><textarea id="skuImageColorDescription" required></textarea></label>
+            <label><span>色值或色卡</span><input id="skuImageColorValue"></label>
+            <label><span>质地类型</span><input id="skuImageTextureType" required></label>
+            <label><span>补充说明</span><textarea id="skuImageNotes"></textarea></label>
+            <button type="button" class="secondary-button" id="skuImageConfirmFacts">确认颜色与质地资料</button>
+            <label class="sku-image-model-toggle"><input id="skuImageIncludeModel" type="checkbox"><span>同时生成模特妆效</span></label>
+            <button type="submit" class="primary-button" id="skuImageGenerate">生成 SKU 图</button>
+            <div class="sku-image-status" id="skuImageInputStatus" aria-live="polite"></div>
+          </form>
+          <section class="sku-image-results" aria-label="生成候选">
+            <article class="sku-image-result-group" data-sku-kind="texture">
+              <header>
+                <div><h3>产品＋质地</h3><p id="skuImageTextureStatus">固定生成 2 个候选</p></div>
+                <button type="button" id="skuImageRetryTexture" class="secondary-button small" hidden>重新生成</button>
+              </header>
+              <div id="skuImageTextureResults" class="sku-image-candidate-grid"></div>
+            </article>
+            <article class="sku-image-result-group" data-sku-kind="model">
+              <header>
+                <div><h3>模特妆效</h3><p id="skuImageModelStatus">开启后生成 2 个候选</p></div>
+                <button type="button" id="skuImageRetryModel" class="secondary-button small" hidden>重新生成</button>
+              </header>
+              <div id="skuImageModelResults" class="sku-image-candidate-grid"></div>
+            </article>
+            <button type="button" class="primary-button" id="skuImageSave" disabled>保存选中结果</button>
+            <div class="sku-image-status" id="skuImageSaveStatus" aria-live="polite"></div>
+          </section>
+        </div>
+      </section>
+
       <section class="view product-library-view" id="productLibraryView">
         <header class="product-library-head">
           <div>
@@ -1141,6 +1209,7 @@
   <script src="productCardSelection.js"></script>
   <script src="productCardUiAdapters.js"></script>
   <script src="historySelection.js"></script>
+  <script src="skuImageWorkspace.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionRegionSelection.js"></script>

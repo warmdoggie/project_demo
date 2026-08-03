@@ -138,6 +138,7 @@
     }
 
     async function save() {
+      if (!state.taskId || !state.assets.length) throw new Error("图片已更换，请重新上传并分析");
       if (!state.selected.texture) throw new Error("请选择一张产品质地图");
       const versionIds = [state.selected.texture, state.selected.model].filter(Boolean);
       try {
@@ -176,11 +177,97 @@
     const controller = options.controller || createController(options);
     const byId = (id) => view.querySelector(`#${id}`);
     let previews = [];
+    let selectedFileCount = 0;
     const revokePreviews = () => {
       previews.forEach((url) => globalThis.URL?.revokeObjectURL?.(url));
       previews = [];
     };
-    const render = typeof options.render === "function" ? options.render : () => {};
+    const setStatus = (id, value) => {
+      const element = byId(id);
+      if (element) element.textContent = value;
+    };
+    const run = (action, statusId) => Promise.resolve().then(action).catch((error) => {
+      setStatus(statusId, error.message || "操作失败");
+    });
+    const renderCandidates = (kind, state) => {
+      const target = byId(kind === "texture" ? "skuImageTextureResults" : "skuImageModelResults");
+      if (!target) return;
+      target.replaceChildren();
+      const group = state.groups[kind];
+      const assets = new Map(group.assets.map((asset) => [asset.id, asset]));
+      group.versions.forEach((version, index) => {
+        const asset = assets.get(version.assetId);
+        const candidate = documentRef.createElement("button");
+        candidate.type = "button";
+        candidate.className = `sku-image-candidate${state.selected[kind] === version.id ? " is-selected" : ""}`;
+        candidate.dataset.versionId = version.id;
+        candidate.setAttribute("aria-pressed", state.selected[kind] === version.id ? "true" : "false");
+        const imageUrl = asset?.thumbnailUrl || asset?.url;
+        if (imageUrl) {
+          const image = documentRef.createElement("img");
+          image.src = imageUrl;
+          image.alt = `${kind === "texture" ? "产品质地" : "模特妆效"}候选 ${index + 1}`;
+          candidate.append(image);
+        }
+        const label = documentRef.createElement("span");
+        label.textContent = `候选 ${index + 1}`;
+        candidate.append(label);
+        candidate.addEventListener("click", () => controller.select(kind, version.id));
+        target.append(candidate);
+      });
+    };
+    const defaultRender = (state, previewUrls) => {
+      const previewTarget = byId("skuImageFilePreviews");
+      if (previewTarget) {
+        previewTarget.replaceChildren();
+        previewUrls.forEach((url, index) => {
+          const image = documentRef.createElement("img");
+          image.src = url;
+          image.alt = `待上传商品图 ${index + 1}`;
+          previewTarget.append(image);
+        });
+      }
+      const fields = {
+        skuImageProductType: "productType",
+        skuImageSkuName: "skuName",
+        skuImageColorDescription: "colorDescription",
+        skuImageColorValue: "colorValue",
+        skuImageTextureType: "textureType",
+        skuImageNotes: "notes"
+      };
+      Object.entries(fields).forEach(([id, key]) => {
+        const input = byId(id);
+        if (input && documentRef.activeElement !== input) input.value = state.facts[key];
+      });
+      const includeModel = byId("skuImageIncludeModel");
+      if (includeModel) includeModel.checked = state.includeModel;
+      const prepare = byId("skuImagePrepare");
+      if (prepare) prepare.disabled = !selectedFileCount || state.phase === "preparing";
+      const confirm = byId("skuImageConfirmFacts");
+      if (confirm) {
+        confirm.disabled = !state.taskId || !state.assets.length;
+        confirm.textContent = state.factsConfirmed ? "颜色与质地资料已确认" : "确认颜色与质地资料";
+      }
+      const generate = byId("skuImageGenerate");
+      if (generate) generate.disabled = !state.taskId || !state.assets.length || !state.factsConfirmed || state.phase === "generating";
+      const save = byId("skuImageSave");
+      if (save) save.disabled = !state.taskId || !state.assets.length || !state.selected.texture || state.phase === "generating";
+      setStatus("skuImageInputStatus", state.message || (state.phase === "preparing" ? "正在上传并分析商品图…" : ""));
+      ["texture", "model"].forEach((kind) => {
+        const group = state.groups[kind];
+        const status = group.error || ({ generating: "正在生成 2 个候选…", ready: `已生成 ${group.versions.length} 个候选`, failed: "生成失败" }[group.phase])
+          || (kind === "texture" ? "固定生成 2 个候选" : "开启后生成 2 个候选");
+        setStatus(kind === "texture" ? "skuImageTextureStatus" : "skuImageModelStatus", status);
+        const retry = byId(kind === "texture" ? "skuImageRetryTexture" : "skuImageRetryModel");
+        if (retry) {
+          retry.hidden = group.phase !== "failed" && !group.versions.length;
+          retry.disabled = !state.taskId || !state.assets.length || !state.factsConfirmed || group.phase === "generating";
+        }
+        renderCandidates(kind, state);
+      });
+      setStatus("skuImageSaveStatus", state.phase === "saved" ? state.message : "");
+    };
+    const render = typeof options.render === "function" ? options.render : defaultRender;
     const unsubscribe = controller.subscribe((state) => render(state, previews));
     const bind = (id, event, handler) => {
       const element = byId(id);
@@ -188,7 +275,7 @@
     };
     const fields = {
       skuImageProductType: "productType",
-      skuImageName: "skuName",
+      skuImageSkuName: "skuName",
       skuImageColorDescription: "colorDescription",
       skuImageColorValue: "colorValue",
       skuImageTextureType: "textureType",
@@ -198,18 +285,20 @@
     bind("skuImageFiles", "change", (event) => {
       revokePreviews();
       const nextFiles = [...(event.target.files || [])].slice(0, 2);
+      selectedFileCount = nextFiles.length;
       previews = nextFiles.map((file) => globalThis.URL?.createObjectURL?.(file)).filter(Boolean);
       controller.setFiles(nextFiles);
     });
     bind("skuImageIncludeModel", "change", (event) => controller.setIncludeModel(event.target.checked));
-    bind("skuImagePrepare", "click", () => controller.prepare().catch(() => {}));
-    bind("skuImageConfirmFacts", "click", () => { try { controller.confirmFacts(); } catch (error) {} });
-    bind("skuImageGenerate", "click", () => controller.generate().catch(() => {}));
-    bind("skuImageRegenerateTexture", "click", () => controller.regenerate("texture").catch(() => {}));
-    bind("skuImageRegenerateModel", "click", () => controller.regenerate("model").catch(() => {}));
-    bind("skuImageSave", "click", () => controller.save().catch(() => {}));
-    bind("skuImageTextureVersions", "change", (event) => controller.select("texture", event.target.value));
-    bind("skuImageModelVersions", "change", (event) => controller.select("model", event.target.value));
+    bind("skuImagePrepare", "click", () => run(() => controller.prepare(), "skuImageInputStatus"));
+    bind("skuImageConfirmFacts", "click", () => run(() => controller.confirmFacts(), "skuImageInputStatus"));
+    bind("skuImageForm", "submit", (event) => {
+      event.preventDefault();
+      run(() => controller.generate(), "skuImageInputStatus");
+    });
+    bind("skuImageRetryTexture", "click", () => run(() => controller.regenerate("texture"), "skuImageTextureStatus"));
+    bind("skuImageRetryModel", "click", () => run(() => controller.regenerate("model"), "skuImageModelStatus"));
+    bind("skuImageSave", "click", () => run(() => controller.save(), "skuImageSaveStatus"));
     mountedController = controller;
     mountedView = view;
     return { controller, destroy() { unsubscribe(); revokePreviews(); } };
