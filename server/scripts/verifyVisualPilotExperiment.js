@@ -1,4 +1,8 @@
 const crypto = require("node:crypto");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const {
   buildExperimentMatrix,
   blindExperimentMatrix,
@@ -7,6 +11,124 @@ const {
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+const runnerHelp = spawnSync(process.execPath, ["server/scripts/runVisualOntologyPilot.js", "--help"], { encoding: "utf8" });
+expect(runnerHelp.status === 0, "Pilot runner help must exit successfully");
+expect(["prepare", "agreement", "compile", "report"].every((command) => runnerHelp.stdout.includes(command)), "Help must list all four offline phases");
+
+function runPilot(args) {
+  return spawnSync(process.execPath, ["server/scripts/runVisualOntologyPilot.js", ...args], { encoding: "utf8" });
+}
+
+function writeJson(filePath, value) {
+  fs.writeFileSync(filePath, JSON.stringify(value, null, 2));
+}
+
+function readJson(filePath) {
+  return JSON.parse(fs.readFileSync(filePath, "utf8"));
+}
+
+function expectVersions(output, message) {
+  expect(output.versions && ["ontology", "pattern", "promptCompiler", "datasetPilot"].every((key) => typeof output.versions[key] === "string"), message);
+  expect(output.provenance && Array.isArray(output.provenance.inputs), `${message} must include input provenance`);
+}
+
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "visual-pilot-"));
+const safeTempRoot = path.resolve(tempRoot);
+expect(path.relative(path.resolve(os.tmpdir()), safeTempRoot).split(path.sep)[0].startsWith("visual-pilot-"), "Synthetic runner directory must stay inside the OS temporary directory");
+try {
+  const fixture = readJson("server/fixtures/visual-ontology-pilot-fixtures.json");
+  const manifestPath = path.join(tempRoot, "manifest.json");
+  const preparedDir = path.join(tempRoot, "prepared");
+  writeJson(manifestPath, fixture);
+  const prepared = runPilot(["prepare", "--manifest", manifestPath, "--out", preparedDir]);
+  expect(prepared.status === 0, `Prepare must complete offline: ${prepared.stderr}`);
+  const preparedOutput = readJson(path.join(preparedDir, "prepared-manifest.json"));
+  expect(preparedOutput.summary.categoryCounts.cosmetics === 2 && preparedOutput.partitions.discovery.length === 2, "Prepare must persist manifest summary and listing partitions");
+  expectVersions(preparedOutput, "Prepare output");
+
+  const leftPath = path.join(tempRoot, "left.json");
+  const rightPath = path.join(tempRoot, "right.json");
+  const agreementPath = path.join(tempRoot, "agreement.json");
+  const annotation = { sampleId: "sample_01", values: [{ fieldId: "D01.F001", state: "observed", value: "synthetic" }] };
+  writeJson(leftPath, annotation);
+  writeJson(rightPath, annotation);
+  const agreement = runPilot(["agreement", "--left", leftPath, "--right", rightPath, "--out", agreementPath]);
+  expect(agreement.status === 0, `Agreement must complete offline: ${agreement.stderr}`);
+  const agreementOutput = readJson(agreementPath);
+  expect(agreementOutput.summary.fieldDisagreements.length === 0, "Agreement must summarize independent records");
+  expectVersions(agreementOutput, "Agreement output");
+
+  const taskPath = path.join(tempRoot, "task.json");
+  const compiledDir = path.join(tempRoot, "compiled");
+  writeJson(taskPath, {
+    taskId: "task_01",
+    input: {
+      factRegistry: { facts: [
+        { factId: "product_name", type: "product_name", value: "NOVA Lip Gloss", sourceRole: "product_identity", sourceRef: "product_name" },
+        { factId: "brand_name", type: "brand", value: "NOVA", sourceRole: "product_brand", sourceRef: "brand_name" },
+        { factId: "package_text_001", type: "package_text", value: "NOVA", sourceRole: "product_copy", sourceRef: "package_text_001" },
+        { factId: "color_001", type: "color", value: "silver", sourceRole: "product_identity", sourceRef: "color_001", fieldId: "D03.F019" },
+        { factId: "sku_001", type: "registered_sku", value: "03 Rose", sourceRole: "product_sku", sourceRef: "sku_001" }
+      ] },
+      fabeEntries: [{ claimId: "fabe_001", feature: "Silicone applicator", advantage: "precise lip edge", benefit: "controlled application", evidence: [{ type: "product_fact", ref: "product_name" }], claimType: "unique", priority: "primary", status: "approved", source: "user_verified" }],
+      observations: [{ observationId: "obs_001", fieldId: "D03.F019", operator: "equals", value: "silver", confidence: 0.92, sourceRef: "observation:obs_001", affects: "identity" }],
+      pattern: require("../visualOntology/patternCatalog").getPattern("cosmetics.hero.product_effect.v0"),
+      slotId: "hero"
+    }
+  });
+  const compile = runPilot(["compile", "--task", taskPath, "--out", compiledDir]);
+  expect(compile.status === 0, `Compile must complete offline: ${compile.stderr}`);
+  const compiledOutput = readJson(path.join(compiledDir, "compiled-constraints.json"));
+  const ruleCount = Object.entries(compiledOutput.pack).filter(([key]) => key !== "provenance").flatMap(([, rules]) => rules).length;
+  expect(ruleCount >= 15 && ruleCount <= 30, "Compile must retain the bounded 15-30 rule pack");
+  expectVersions(compiledOutput, "Compile output");
+
+  const syntheticTasks = [
+    { taskId: "pilot_01", category: "apparel", slotId: "hero" },
+    { taskId: "pilot_02", category: "apparel", slotId: "detail" },
+    { taskId: "pilot_03", category: "home", slotId: "hero" },
+    { taskId: "pilot_04", category: "home", slotId: "detail" },
+    { taskId: "pilot_05", category: "beauty", slotId: "hero" },
+    { taskId: "pilot_06", category: "beauty", slotId: "detail" }
+  ];
+  const privateMatrix = blindExperimentMatrix(buildExperimentMatrix(syntheticTasks, { candidatesPerArm: 3 }), "synthetic-secret").privateMatrix;
+  const matrixPath = path.join(tempRoot, "matrix-private.json");
+  const ratingsPath = path.join(tempRoot, "ratings.json");
+  const reportPath = path.join(tempRoot, "report.json");
+  writeJson(matrixPath, privateMatrix);
+  writeJson(ratingsPath, privateMatrix.privateMapping.map((entry) => ({
+    label: entry.label,
+    preferred: entry.arm === "optimized",
+    criticalErrors: 0,
+    taskCompletion: entry.arm === "optimized" ? 0.9 : 0.7
+  })));
+  const report = runPilot(["report", "--matrix", matrixPath, "--ratings", ratingsPath, "--out", reportPath]);
+  expect(report.status === 0, `Report must complete offline: ${report.stderr}`);
+  const reportOutput = readJson(reportPath);
+  expect(reportOutput.outcome.decision === "expand", "Report must calculate the blinded experiment outcome from the private matrix");
+  expect(JSON.stringify(reportOutput).includes("privateMapping") === false && privateMatrix.privateMapping.every((entry) => JSON.stringify(reportOutput).includes(entry.label) === false), "Public report must not leak private arm mapping");
+  expectVersions(reportOutput, "Report output");
+
+  [["unknown"], ["prepare", "--manifest", manifestPath], ["prepare", "--manifest", manifestPath, "--manifest", manifestPath, "--out", preparedDir], ["prepare", "--manifest", manifestPath, "--out", preparedDir, "--extra", "value"]].forEach((args) => {
+    const result = runPilot(args);
+    expect(result.status === 2 && result.stderr.includes("PILOT_ARGUMENTS_INVALID"), `Runner must reject malformed arguments: ${args.join(" ")}`);
+  });
+  const malformedPath = path.join(tempRoot, "malformed.json");
+  fs.writeFileSync(malformedPath, "{");
+  const malformed = runPilot(["prepare", "--manifest", malformedPath, "--out", preparedDir]);
+  expect(malformed.status === 1 && malformed.stderr.includes("PILOT_JSON_PARSE_INVALID"), "Runner must return a stable malformed-JSON error");
+  const wrongTypePath = path.join(tempRoot, "wrong-type.json");
+  writeJson(wrongTypePath, {});
+  const wrongType = runPilot(["report", "--matrix", matrixPath, "--ratings", wrongTypePath, "--out", reportPath]);
+  expect(wrongType.status === 1 && wrongType.stderr.includes("PILOT_JSON_TYPE_INVALID"), "Runner must return a stable JSON-type error");
+  const overwrite = runPilot(["agreement", "--left", leftPath, "--right", rightPath, "--out", leftPath]);
+  expect(overwrite.status === 1 && overwrite.stderr.includes("PILOT_OUTPUT_OVERWRITE_FORBIDDEN"), "Runner must refuse input/output overwrite");
+} finally {
+  if (safeTempRoot.startsWith(path.resolve(os.tmpdir()) + path.sep) && path.basename(safeTempRoot).startsWith("visual-pilot-")) {
+    fs.rmSync(safeTempRoot, { recursive: true, force: true });
+  }
 }
 
 function expectThrowsWithCode(action, code, message) {
