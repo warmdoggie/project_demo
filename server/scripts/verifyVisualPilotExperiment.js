@@ -3,6 +3,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { main: runPilotInProcess } = require("./runVisualOntologyPilot");
 const {
   buildExperimentMatrix,
   blindExperimentMatrix,
@@ -142,6 +143,32 @@ try {
   const junctionEscape = runPilot(["prepare", "--manifest", manifestPath, "--out", junctionOut]);
   expect(junctionEscape.status === 1 && junctionEscape.stderr.includes("PILOT_OUTPUT_PATH_SYMLINK_FORBIDDEN"), "Runner must refuse output paths routed through a junction");
   expect(fs.existsSync(path.join(escapedDir, "prepared-manifest.json")) === false, "Refused junction output must not write outside the explicit output root");
+
+  ["post-check/pre-open", "pre-rename"].forEach((stage) => {
+    const outputRoot = path.join(tempRoot, `race-${stage.replace(/[^a-z]/g, "-")}`);
+    const escapedRoot = path.join(tempRoot, `escaped-${stage.replace(/[^a-z]/g, "-")}`);
+    const movedRoot = path.join(tempRoot, `moved-${stage.replace(/[^a-z]/g, "-")}`);
+    fs.mkdirSync(outputRoot);
+    fs.mkdirSync(escapedRoot);
+    let stderr = "";
+    const code = runPilotInProcess(["prepare", "--manifest", manifestPath, "--out", outputRoot], {
+      stdout: { write: () => {} },
+      stderr: { write: (value) => { stderr += value; } }
+    }, {
+      onWriteStage(currentStage) {
+        if (currentStage !== stage) return;
+        try {
+          if (stage === "post-check/pre-open") fs.rmdirSync(outputRoot);
+          else fs.renameSync(outputRoot, movedRoot);
+          fs.symlinkSync(escapedRoot, outputRoot, "junction");
+        } catch (error) {
+          throw new Error(`The required ${stage} junction-race test could not replace the output parent: ${error.message}`);
+        }
+      }
+    });
+    expect(code === 1 && /PILOT_OUTPUT_PATH_(SYMLINK_FORBIDDEN|SAFETY_INVALID)/.test(stderr), `Runner must reject a ${stage} output-parent junction race`);
+    expect(fs.existsSync(path.join(escapedRoot, "prepared-manifest.json")) === false, `A ${stage} junction race must not write outside the trusted output parent`);
+  });
 } finally {
   if (safeTempRoot.startsWith(path.resolve(os.tmpdir()) + path.sep) && path.basename(safeTempRoot).startsWith("visual-pilot-")) {
     fs.rmSync(safeTempRoot, { recursive: true, force: true });
