@@ -74,6 +74,13 @@ const lowConfidencePack = compileVisualConstraintPack(heroInput({
 }));
 expect(lowConfidencePack.manualReviewTriggers.some((rule) => rule.sourceRef === "observation:obs_low"), "Low-confidence identity observations must require manual review");
 
+const lowConfidenceCopyPack = compileVisualConstraintPack(heroInput({
+  fabeEntries: [],
+  observations: [{ observationId: "obs_low_copy", fieldId: "D06.F042", operator: "equals", value: "soft focus", confidence: 0.4, sourceRef: "observation:obs_low_copy", affects: "copy" }]
+}));
+expect(lowConfidenceCopyPack.manualReviewTriggers.some((rule) => rule.sourceRef === "observation:obs_low_copy"), "Low-confidence copy observations must require manual review");
+expect(sections.filter((section) => section !== "manualReviewTriggers").every((section) => !lowConfidenceCopyPack[section].some((rule) => rule.sourceRef === "observation:obs_low_copy")), "Low-confidence copy observations must stay out of hard and target sections");
+
 expectError(() => compileVisualConstraintPack(heroInput({
   factRegistry: { facts: [{ factId: "ingredient_001", type: "ingredient", value: "Gold dust", sourceRole: "competitor_reference", sourceRef: "competitor:ingredient" }] }
 })), "VISUAL_CONSTRAINT_REFERENCE_POLLUTION");
