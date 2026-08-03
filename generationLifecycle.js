@@ -54,6 +54,10 @@
       || (version.verificationStatus === "not_required" && fidelityVerificationEnabled === false);
   }
 
+  function hasGeneratedVersion(versions = []) {
+    return versions.some((version) => version.status !== "deleted");
+  }
+
   function latestVersionsBySlot(versions = []) {
     return versions.reduce((latest, version) => {
       const current = latest.get(version.slotId);
@@ -118,6 +122,7 @@
 
   return {
     fidelityAcceptedForVersion,
+    hasGeneratedVersion,
     jobProgressCopy,
     latestVersionsBySlot,
     versionForSlot,

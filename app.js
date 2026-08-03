@@ -2433,6 +2433,9 @@ function setSuiteArtboardCount(count) {
 
 function renderSuiteJob(detail) {
   const job = detail.job;
+  const historyShortcutHidden = !GenerationLifecycle.hasGeneratedVersion(detail.versions);
+  document.querySelector(".temu-suite-history-actions").hidden = historyShortcutHidden;
+  document.querySelector("#temuViewHistory").hidden = historyShortcutHidden;
   setSuiteArtboardCount(Number(job.requestedCount || job.slots?.length || 0));
   const assetsById = new Map((detail.assets || []).map((asset) => [asset.id, asset]));
   document.querySelectorAll(".suite-artboard").forEach((artboard, index) => {

@@ -7530,6 +7530,16 @@ html[data-theme="day"] .user-card {
   box-shadow: 0 8px 20px rgba(45, 59, 93, .10);
 }
 
+.temu-suite-history-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.temu-suite-history-actions[hidden] {
+  display: none;
+}
+
 .temu-suite-results .artboard-order,
 .temu-suite-results .artboard-version {
   top: 9px;

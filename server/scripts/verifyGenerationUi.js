@@ -36,6 +36,9 @@ expect(
 );
 expect(lifecycle.revisionSelectionCopy(3).includes("分别生成独立新版本"), "Batch copy should explain independent versions");
 expect(!lifecycle.revisionSelectionCopy(1).includes("父版本"), "Public copy must not use forbidden terminology");
+expect(!lifecycle.hasGeneratedVersion([]), "An empty suite has no generated image history");
+expect(!lifecycle.hasGeneratedVersion([{ status: "deleted" }]), "Deleted suite versions do not expose image history");
+expect(lifecycle.hasGeneratedVersion([{ status: "generated" }]), "A generated suite version exposes image history");
 
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -69,6 +72,15 @@ expect(openTaskSection.includes('showView("promptOptimization")'), "Suite tasks 
 expect(openTaskSection.includes('window.TemuPromptOptimization?.setStage("results")'), "Reopened suite tasks enter the result stage");
 expect(!openTaskSection.includes('showView("suite")'), "No task opens the removed standalone suite view");
 const suiteRenderSection = app.slice(app.indexOf("function renderSuiteJob"), app.indexOf("function promptSuiteDetail"));
+expect(
+  /id="temuViewHistory"[^>]*data-view-target="history"[^>]*\bhidden\b/.test(html),
+  "Suite history shortcut starts hidden and targets saved history"
+);
+expect(
+  suiteRenderSection.includes("GenerationLifecycle.hasGeneratedVersion(detail.versions)"),
+  "Suite history shortcut appears after the first generated version"
+);
+expect(styles.includes(".temu-suite-history-actions"), "Suite history shortcut has a dedicated result-panel layout");
 expect(suiteRenderSection.includes("artboard.dataset.slotInstanceId"), "Rendered suite slots retain Prompt slot identity");
 expect(suiteRenderSection.includes("GenerationLifecycle.versionForSlot"), "Suite rendering resolves output versions by persistent slot identity");
 expect(!suiteRenderSection.includes("candidateIndex === slot.index"), "Suite rendering must not collapse independent jobs through their local candidate index");
@@ -184,4 +196,4 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 78 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 84 }, null, 2));
