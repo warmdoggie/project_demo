@@ -35,6 +35,9 @@ const normalized = validateAnnotationRecord({
   values: missingValues
 }, heroContext);
 expect(normalized.values.length === fields.length, "Record must contain exactly the applicable fields");
+expectError(() => validateAnnotationRecord({ sampleId: null, ontologyVersion: "visual-ontology-v0.1", values: missingValues }, heroContext), "VISUAL_ANNOTATION_SAMPLE_ID_INVALID");
+expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: [{ ...missingValues[0], evidenceRegions: "region_001" }, ...missingValues.slice(1)] }, heroContext), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
+expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: [{ ...missingValues[0], note: {} }, ...missingValues.slice(1)] }, heroContext), "VISUAL_ANNOTATION_NOTE_INVALID");
 
 const unknownValues = missingValues.map((entry) => ({ ...entry, state: "unknown" }));
 expect(validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: unknownValues }, heroContext).values.every((entry) => entry.state === "unknown"), "Unknown missing-value state must be accepted");

@@ -31,6 +31,9 @@ function selectApplicableFields(context) {
 
 function validateAnnotationRecord(record, context) {
   const catalog = getOntologyCatalog();
+  if (typeof record.sampleId !== "string" || record.sampleId.trim().length === 0) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_SAMPLE_ID_INVALID", "Sample ID must be a non-empty string");
+  }
   if (record.ontologyVersion !== catalog.version) {
     throw createHttpError(400, "VISUAL_ANNOTATION_ONTOLOGY_VERSION_INVALID", "Annotation ontology version does not match catalog", { expected: catalog.version, actual: record.ontologyVersion });
   }
@@ -47,9 +50,11 @@ function validateAnnotationRecord(record, context) {
     if (entry.state !== "observed" && entry.value != null) throw createHttpError(400, "VISUAL_ANNOTATION_VALUE_FORBIDDEN", "Missing-value states cannot carry a value", { fieldId: entry.fieldId });
     const confidence = entry.confidence;
     if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) throw createHttpError(400, "VISUAL_ANNOTATION_CONFIDENCE_INVALID", "Confidence must be 0-1", { fieldId: entry.fieldId });
-    return { fieldId: entry.fieldId, state: entry.state, value: entry.value, confidence, evidenceRegions: entry.evidenceRegions || [], note: String(entry.note || "") };
+    if (!Array.isArray(entry.evidenceRegions)) throw createHttpError(400, "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID", "Evidence regions must be an array", { fieldId: entry.fieldId });
+    if (entry.note !== undefined && typeof entry.note !== "string") throw createHttpError(400, "VISUAL_ANNOTATION_NOTE_INVALID", "Note must be a string", { fieldId: entry.fieldId });
+    return { fieldId: entry.fieldId, state: entry.state, value: entry.value, confidence, evidenceRegions: entry.evidenceRegions, note: entry.note === undefined ? "" : entry.note };
   });
-  return { sampleId: String(record.sampleId), ontologyVersion: String(record.ontologyVersion), values: normalized };
+  return { sampleId: record.sampleId, ontologyVersion: String(record.ontologyVersion), values: normalized };
 }
 
 module.exports = { selectApplicableFields, validateAnnotationRecord };
