@@ -13,6 +13,16 @@ class TestFormData {
   }
 }
 
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, reject, resolve };
+}
+
 function createFailureScenario() {
   const requests = [];
   const failures = { task: 0, upload: 0, generation: 0 };
@@ -82,6 +92,19 @@ function enterConfirmedFacts(controller) {
   controller.confirmFacts();
 }
 
+function assertCleanReplacementState(controller) {
+  const state = controller.getState();
+  assert.equal(state.taskId, null);
+  assert.deepEqual(state.assets, []);
+  assert.equal(state.phase, "idle");
+  assert.deepEqual(state.groups, {
+    texture: { phase: "idle", job: null, versions: [], assets: [], error: "" },
+    model: { phase: "idle", job: null, versions: [], assets: [], error: "" }
+  });
+  assert.deepEqual(state.selected, { texture: null, model: null });
+  assert.equal(state.message, "");
+}
+
 async function verifyFileReplacementStartsCleanTask() {
   const { controller, requests } = createFailureScenario();
   controller.setFiles([{ name: "task-a.png" }]);
@@ -148,6 +171,210 @@ async function verifyGenerationCreationFailureCanRetry() {
   await controller.regenerate("texture");
   assert.equal(controller.getState().groups.texture.phase, "ready");
   assert.equal(controller.getState().groups.texture.versions.length, 1);
+}
+
+async function verifyFileReplacementIgnoresInFlightPrepare() {
+  const taskA = createDeferred();
+  const uploadA = createDeferred();
+  const prefillA = createDeferred();
+  let taskCount = 0;
+  const request = async (url) => {
+    if (url === "/api/tasks") {
+      taskCount += 1;
+      return taskCount === 1 ? taskA.promise : { task: { id: "task_B" } };
+    }
+    if (url === "/api/tasks/task_A/assets/upload") return uploadA.promise;
+    if (url === "/api/sku-images/task_A/prefill") return prefillA.promise;
+    if (url === "/api/tasks/task_B/assets/upload") return { assets: [{ id: "task_B_asset" }] };
+    if (url === "/api/sku-images/task_B/prefill") return { suggestions: { colorDescription: "task B red" } };
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controller = createController({ request, pollJob: async () => ({}), createFormData: () => new TestFormData() });
+
+  controller.setFiles([{ name: "task-a.png" }]);
+  controller.setField("skuName", "Task A");
+  const prepareA = controller.prepare();
+  controller.setFiles([{ name: "task-b.png" }]);
+  controller.setField("skuName", "Task B");
+  controller.setField("colorDescription", "manual task B red");
+
+  taskA.resolve({ task: { id: "task_A" } });
+  await Promise.resolve();
+  uploadA.resolve({ assets: [{ id: "task_A_asset" }] });
+  await Promise.resolve();
+  prefillA.resolve({ suggestions: { skuName: "stale Task A", colorDescription: "stale task A red" } });
+  await prepareA;
+
+  assertCleanReplacementState(controller);
+  assert.equal(controller.getState().facts.skuName, "Task B");
+  assert.equal(controller.getState().facts.colorDescription, "manual task B red");
+
+  await controller.prepare();
+  assert.equal(controller.getState().taskId, "task_B");
+  assert.deepEqual(controller.getState().assets, [{ id: "task_B_asset" }]);
+  assert.equal(controller.getState().facts.skuName, "Task B");
+  assert.equal(controller.getState().facts.colorDescription, "task B red");
+  assert.equal(controller.getState().phase, "ready");
+}
+
+async function verifyFileReplacementIgnoresInFlightGeneration() {
+  const generation = createDeferred();
+  const poll = createDeferred();
+  const request = async (url) => {
+    if (url === "/api/tasks") return { task: { id: "task_A" } };
+    if (url === "/api/tasks/task_A/assets/upload") return { assets: [{ id: "task_A_asset" }] };
+    if (url === "/api/sku-images/task_A/prefill") return { suggestions: {} };
+    if (url === "/api/sku-images/task_A/generations") return generation.promise;
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const pollJob = async ({ jobId, onUpdate }) => {
+    await poll.promise;
+    onUpdate({ job: { id: jobId, status: "running" } });
+    return {
+      job: { id: jobId, status: "succeeded" },
+      versions: [{ id: "task_A_texture_v1", assetId: "task_A_texture_asset" }],
+      assets: [{ id: "task_A_texture_asset", url: "/task-a-texture.png" }]
+    };
+  };
+  const controller = createController({ request, pollJob, createFormData: () => new TestFormData() });
+
+  controller.setFiles([{ name: "task-a.png" }]);
+  await controller.prepare();
+  enterConfirmedFacts(controller);
+  const generateA = controller.generate();
+  controller.setFiles([{ name: "task-b.png" }]);
+
+  generation.resolve({ jobs: [{ kind: "texture", job: { id: "task_A_texture_job" } }] });
+  await Promise.resolve();
+  poll.resolve();
+  await generateA;
+
+  assertCleanReplacementState(controller);
+  await assert.rejects(controller.save(), /重新上传/);
+}
+
+async function verifyFileReplacementIgnoresStaleFailures() {
+  {
+    const task = createDeferred();
+    const controller = createController({
+      request: async (url) => {
+        if (url === "/api/tasks") return task.promise;
+        throw new Error(`Unexpected request: ${url}`);
+      },
+      pollJob: async () => ({}),
+      createFormData: () => new TestFormData()
+    });
+    controller.setFiles([{ name: "task-a.png" }]);
+    const prepareA = controller.prepare();
+    controller.setFiles([{ name: "task-b.png" }]);
+    controller.setField("skuName", "Task B");
+    task.reject(new Error("stale task creation failed"));
+    await prepareA;
+    assertCleanReplacementState(controller);
+    assert.equal(controller.getState().facts.skuName, "Task B");
+  }
+
+  {
+    const generation = createDeferred();
+    const request = async (url) => {
+      if (url === "/api/tasks") return { task: { id: "task_A" } };
+      if (url === "/api/tasks/task_A/assets/upload") return { assets: [{ id: "task_A_asset" }] };
+      if (url === "/api/sku-images/task_A/prefill") return { suggestions: {} };
+      if (url === "/api/sku-images/task_A/generations") return generation.promise;
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const controller = createController({ request, pollJob: async () => ({}), createFormData: () => new TestFormData() });
+    controller.setFiles([{ name: "task-a.png" }]);
+    await controller.prepare();
+    enterConfirmedFacts(controller);
+    const generateA = controller.generate();
+    controller.setFiles([{ name: "task-b.png" }]);
+    generation.reject(new Error("stale generation request failed"));
+    await generateA;
+    assertCleanReplacementState(controller);
+  }
+
+  {
+    const poll = createDeferred();
+    const pollStarted = createDeferred();
+    const request = async (url) => {
+      if (url === "/api/tasks") return { task: { id: "task_A" } };
+      if (url === "/api/tasks/task_A/assets/upload") return { assets: [{ id: "task_A_asset" }] };
+      if (url === "/api/sku-images/task_A/prefill") return { suggestions: {} };
+      if (url === "/api/sku-images/task_A/generations") {
+        return { jobs: [{ kind: "texture", job: { id: "task_A_texture_job" } }] };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const pollJob = async () => {
+      pollStarted.resolve();
+      return poll.promise;
+    };
+    const controller = createController({ request, pollJob, createFormData: () => new TestFormData() });
+    controller.setFiles([{ name: "task-a.png" }]);
+    await controller.prepare();
+    enterConfirmedFacts(controller);
+    const generateA = controller.generate();
+    await pollStarted.promise;
+    controller.setFiles([{ name: "task-b.png" }]);
+    poll.reject(new Error("stale poll failed"));
+    await generateA;
+    assertCleanReplacementState(controller);
+  }
+}
+
+async function verifyNewestRegenerationWins() {
+  const generationRequests = [createDeferred(), createDeferred()];
+  const polls = new Map([
+    ["old_texture_job", createDeferred()],
+    ["new_texture_job", createDeferred()]
+  ]);
+  let generationCount = 0;
+  const request = async (url) => {
+    if (url === "/api/tasks") return { task: { id: "task_A" } };
+    if (url === "/api/tasks/task_A/assets/upload") return { assets: [{ id: "task_A_asset" }] };
+    if (url === "/api/sku-images/task_A/prefill") return { suggestions: {} };
+    if (url === "/api/sku-images/task_A/generations") {
+      const requestIndex = generationCount;
+      generationCount += 1;
+      return generationRequests[requestIndex].promise;
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const pollJob = async ({ jobId, onUpdate }) => {
+    const detail = await polls.get(jobId).promise;
+    onUpdate({ job: { id: jobId, status: "running" } });
+    return detail;
+  };
+  const controller = createController({ request, pollJob, createFormData: () => new TestFormData() });
+
+  controller.setFiles([{ name: "task-a.png" }]);
+  await controller.prepare();
+  enterConfirmedFacts(controller);
+  const older = controller.regenerate("texture");
+  const newer = controller.regenerate("texture");
+
+  generationRequests[1].resolve({ jobs: [{ kind: "texture", job: { id: "new_texture_job" } }] });
+  await Promise.resolve();
+  polls.get("new_texture_job").resolve({
+    job: { id: "new_texture_job", status: "succeeded" },
+    versions: [{ id: "new_texture_v1", assetId: "new_texture_asset" }],
+    assets: [{ id: "new_texture_asset", url: "/new-texture.png" }]
+  });
+  await newer;
+
+  generationRequests[0].resolve({ jobs: [{ kind: "texture", job: { id: "old_texture_job" } }] });
+  await Promise.resolve();
+  polls.get("old_texture_job").resolve({
+    job: { id: "old_texture_job", status: "succeeded" },
+    versions: [{ id: "old_texture_v1", assetId: "old_texture_asset" }],
+    assets: [{ id: "old_texture_asset", url: "/old-texture.png" }]
+  });
+  await older;
+
+  assert.deepEqual(controller.getState().groups.texture.versions, [{ id: "new_texture_v1", assetId: "new_texture_asset" }]);
+  assert.equal(controller.getState().groups.texture.job.id, "new_texture_job");
+  assert.equal(controller.getState().phase, "ready");
 }
 
 async function main() {
@@ -253,6 +480,10 @@ async function main() {
   await verifyFileReplacementStartsCleanTask();
   await verifyPrepareFailureCanRetry();
   await verifyGenerationCreationFailureCanRetry();
+  await verifyFileReplacementIgnoresInFlightPrepare();
+  await verifyFileReplacementIgnoresInFlightGeneration();
+  await verifyFileReplacementIgnoresStaleFailures();
+  await verifyNewestRegenerationWins();
 
   const root = path.join(__dirname, "../..");
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -282,7 +513,7 @@ async function main() {
   }
   assert.ok(serverSource.includes('"/skuImageWorkspace.js"'));
 
-  console.log(JSON.stringify({ ok: true, cases: 71 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 77 }, null, 2));
 }
 
 main().catch((error) => {

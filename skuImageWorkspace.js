@@ -27,6 +27,9 @@
       selected: { texture: null, model: null },
       message: ""
     };
+    let inputRevision = 0;
+    let prepareRun = 0;
+    const groupRuns = { texture: 0, model: 0 };
     const listeners = new Set();
     const snapshot = () => structuredClone(state);
     const update = (patch) => {
@@ -36,6 +39,7 @@
     const updateGroup = (kind, patch) => update({ groups: { ...state.groups, [kind]: { ...state.groups[kind], ...patch } } });
 
     function setFiles(next) {
+      inputRevision += 1;
       files = [...(next || [])].slice(0, 2);
       update({
         taskId: null,
@@ -67,30 +71,40 @@
 
     async function prepare() {
       if (!files.length) throw new Error("请上传产品白底图");
+      const revision = inputRevision;
+      const run = ++prepareRun;
+      const prepareFiles = [...files];
+      const title = state.facts.skuName || "AI SKU 图草稿";
+      const isCurrent = () => revision === inputRevision && run === prepareRun;
+      groupRuns.texture += 1;
+      groupRuns.model += 1;
       try {
         update({ phase: "preparing", message: "", factsConfirmed: false, taskId: null, assets: [] });
         const created = await request("/api/tasks", {
           method: "POST",
-          body: { title: state.facts.skuName || "AI SKU 图草稿", workflowType: "sku_image", imageTypes: ["sku", "model"] }
+          body: { title, workflowType: "sku_image", imageTypes: ["sku", "model"] }
         });
         const form = createFormData();
-        files.forEach((file) => form.append("files", file));
+        prepareFiles.forEach((file) => form.append("files", file));
         form.append("type", "product_white_bg");
         const uploaded = await request(`/api/tasks/${created.task.id}/assets/upload`, { method: "POST", body: form });
         let suggestions = {};
         try {
           suggestions = (await request(`/api/sku-images/${created.task.id}/prefill`, { method: "POST" })).suggestions || {};
         } catch (error) {
-          update({ message: "AI 识别失败，请手工填写资料" });
+          if (isCurrent()) update({ message: "AI 识别失败，请手工填写资料" });
         }
-        update({
-          taskId: created.task.id,
-          assets: uploaded.assets,
-          facts: { ...state.facts, ...Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value)) },
-          phase: "ready",
-          factsConfirmed: false
-        });
+        if (isCurrent()) {
+          update({
+            taskId: created.task.id,
+            assets: uploaded.assets,
+            facts: { ...state.facts, ...Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value)) },
+            phase: "ready",
+            factsConfirmed: false
+          });
+        }
       } catch (error) {
+        if (!isCurrent()) return;
         update({
           phase: "failed",
           taskId: null,
@@ -104,6 +118,15 @@
 
     async function runKinds(kinds) {
       if (!state.taskId || !state.factsConfirmed) throw new Error("请先上传图片并确认颜色与质地资料");
+      const revision = inputRevision;
+      const taskId = state.taskId;
+      const runByKind = Object.fromEntries(kinds.map((kind) => [kind, ++groupRuns[kind]]));
+      const isCurrent = (kind) => revision === inputRevision && taskId === state.taskId && runByKind[kind] === groupRuns[kind];
+      const finishCurrent = () => {
+        if (!kinds.some(isCurrent)) return;
+        const phase = Object.values(state.groups).some((group) => group.phase === "generating") ? "generating" : "ready";
+        update({ phase });
+      };
       update({
         phase: "generating",
         message: "",
@@ -112,7 +135,7 @@
       kinds.forEach((kind) => updateGroup(kind, { phase: "generating", error: "" }));
       let result;
       try {
-        result = await request(`/api/sku-images/${state.taskId}/generations`, {
+        result = await request(`/api/sku-images/${taskId}/generations`, {
           method: "POST",
           body: {
             facts: { ...state.facts, confirmed: true },
@@ -123,8 +146,11 @@
           }
         });
       } catch (error) {
-        kinds.forEach((kind) => updateGroup(kind, { phase: "failed", error: error.message || "生成请求失败，请重试" }));
-        update({ phase: "ready", message: error.message || "生成请求失败，请重试" });
+        const currentKinds = kinds.filter(isCurrent);
+        if (!currentKinds.length) return;
+        currentKinds.forEach((kind) => updateGroup(kind, { phase: "failed", error: error.message || "生成请求失败，请重试" }));
+        finishCurrent();
+        update({ message: error.message || "生成请求失败，请重试" });
         throw error;
       }
       await Promise.all(result.jobs.map(async ({ kind, job }) => {
@@ -132,21 +158,25 @@
           const detail = await pollJob({
             jobId: job.id,
             fetchJob: (id) => request(`/api/generation-jobs/${id}`, { method: "GET" }),
-            onUpdate: (next) => updateGroup(kind, { job: next.job }),
+            onUpdate: (next) => {
+              if (isCurrent(kind)) updateGroup(kind, { job: next.job });
+            },
             intervalMs: 1000
           });
-          updateGroup(kind, {
-            phase: detail.job.status === "failed" ? "failed" : "ready",
-            job: detail.job,
-            versions: detail.versions,
-            assets: detail.assets,
-            error: detail.job.status === "failed" ? "生成失败" : ""
-          });
+          if (isCurrent(kind)) {
+            updateGroup(kind, {
+              phase: detail.job.status === "failed" ? "failed" : "ready",
+              job: detail.job,
+              versions: detail.versions,
+              assets: detail.assets,
+              error: detail.job.status === "failed" ? "生成失败" : ""
+            });
+          }
         } catch (error) {
-          updateGroup(kind, { phase: "failed", error: error.message || "生成失败" });
+          if (isCurrent(kind)) updateGroup(kind, { phase: "failed", error: error.message || "生成失败" });
         }
       }));
-      update({ phase: "ready" });
+      finishCurrent();
     }
 
     function generate() {
