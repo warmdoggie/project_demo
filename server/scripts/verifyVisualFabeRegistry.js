@@ -40,6 +40,15 @@ expectError(() => createFabeRegistry([entries[0], { ...entries[1], claimId: "fab
 expectError(() => approveFabeEntries(pending, "approved"), "FABE_REVIEW_INVALID");
 expectError(() => approveFabeEntries(pending, { approvedClaimIds: "fabe_001" }), "FABE_REVIEW_INVALID");
 expectError(() => approveFabeEntries(pending, { approvedClaimIds: ["unknown"] }), "FABE_APPROVED_CLAIM_UNKNOWN");
+expectError(() => approveFabeEntries(pending, { approvedClaimIds: ["fabe_001", "fabe_001"] }), "FABE_REVIEW_DUPLICATE");
+expectError(() => approveFabeEntries(pending, { approvedClaimIds: [], reviewer: "operator" }), "FABE_REVIEW_INVALID");
+expectError(() => approveFabeEntries(pending, { approvedClaimIds: [""] }), "FABE_REVIEW_INVALID");
+expectError(() => approveFabeEntries(pending, { approvedClaimIds: [1] }), "FABE_REVIEW_INVALID");
+expectError(() => approveFabeEntries([pending[0], { ...pending[0] }], { approvedClaimIds: ["fabe_001"] }), "FABE_CLAIM_ID_DUPLICATE");
+expectError(() => approveFabeEntries([{ ...pending[0], status: "approved", source: "user_verified" }], { approvedClaimIds: ["fabe_001"] }), "FABE_REGISTRY_STATE_INVALID");
+expectError(() => selectApprovedFabe([{ ...pending[0], status: "approved" }]), "FABE_REGISTRY_STATE_INVALID");
+expectError(() => selectApprovedFabe([{ ...approved[0], evidence: [] }]), "FABE_EVIDENCE_REQUIRED");
+expectError(() => selectApprovedFabe([{ ...approved[0] }]), "FABE_REGISTRY_ENTRY_UNCONTROLLED");
 
 const callerStatus = createFabeRegistry([{ ...entries[0], status: "approved", source: "user_verified" }]);
 expect(callerStatus[0].status === "pending" && callerStatus[0].source === "user_submitted", "Callers cannot bypass FABE review state");
@@ -48,5 +57,7 @@ expectError(() => validateProductStrategy({ ...strategy, audiences: "all" }), "P
 expectError(() => validateProductStrategy({ ...strategy, extra: [] }), "PRODUCT_STRATEGY_SCHEMA_INVALID");
 expectError(() => validateProductStrategy({ ...strategy, productFacts: [{ factId: "competitor_brand", targetRole: "product_brand", sourceRole: "competitor_reference" }] }), "PRODUCT_STRATEGY_REFERENCE_POLLUTION");
 expectError(() => validateProductStrategy({ ...strategy, productFacts: [{ factId: "reference_copy", targetRole: "product_copy", sourceRole: "style_reference" }] }), "PRODUCT_STRATEGY_REFERENCE_POLLUTION");
+const inheritedStrategy = Object.create(strategy);
+expectError(() => validateProductStrategy(inheritedStrategy), "PRODUCT_STRATEGY_SCHEMA_INVALID");
 
 console.log(JSON.stringify({ ok: true, approved: 2 }, null, 2));
