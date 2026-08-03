@@ -37,7 +37,18 @@
 
     function setFiles(next) {
       files = [...(next || [])].slice(0, 2);
-      update({ taskId: null, assets: [], factsConfirmed: false, phase: "idle" });
+      update({
+        taskId: null,
+        assets: [],
+        factsConfirmed: false,
+        phase: "idle",
+        groups: {
+          texture: { phase: "idle", job: null, versions: [], assets: [], error: "" },
+          model: { phase: "idle", job: null, versions: [], assets: [], error: "" }
+        },
+        selected: { texture: null, model: null },
+        message: ""
+      });
     }
 
     function setField(key, value) {
@@ -56,28 +67,39 @@
 
     async function prepare() {
       if (!files.length) throw new Error("请上传产品白底图");
-      update({ phase: "preparing", message: "", factsConfirmed: false });
-      const created = await request("/api/tasks", {
-        method: "POST",
-        body: { title: state.facts.skuName || "AI SKU 图草稿", workflowType: "sku_image", imageTypes: ["sku", "model"] }
-      });
-      const form = createFormData();
-      files.forEach((file) => form.append("files", file));
-      form.append("type", "product_white_bg");
-      const uploaded = await request(`/api/tasks/${created.task.id}/assets/upload`, { method: "POST", body: form });
-      let suggestions = {};
       try {
-        suggestions = (await request(`/api/sku-images/${created.task.id}/prefill`, { method: "POST" })).suggestions || {};
+        update({ phase: "preparing", message: "", factsConfirmed: false, taskId: null, assets: [] });
+        const created = await request("/api/tasks", {
+          method: "POST",
+          body: { title: state.facts.skuName || "AI SKU 图草稿", workflowType: "sku_image", imageTypes: ["sku", "model"] }
+        });
+        const form = createFormData();
+        files.forEach((file) => form.append("files", file));
+        form.append("type", "product_white_bg");
+        const uploaded = await request(`/api/tasks/${created.task.id}/assets/upload`, { method: "POST", body: form });
+        let suggestions = {};
+        try {
+          suggestions = (await request(`/api/sku-images/${created.task.id}/prefill`, { method: "POST" })).suggestions || {};
+        } catch (error) {
+          update({ message: "AI 识别失败，请手工填写资料" });
+        }
+        update({
+          taskId: created.task.id,
+          assets: uploaded.assets,
+          facts: { ...state.facts, ...Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value)) },
+          phase: "ready",
+          factsConfirmed: false
+        });
       } catch (error) {
-        update({ message: "AI 识别失败，请手工填写资料" });
+        update({
+          phase: "failed",
+          taskId: null,
+          assets: [],
+          factsConfirmed: false,
+          message: error.message || "上传准备失败，请重试"
+        });
+        throw error;
       }
-      update({
-        taskId: created.task.id,
-        assets: uploaded.assets,
-        facts: { ...state.facts, ...Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value)) },
-        phase: "ready",
-        factsConfirmed: false
-      });
     }
 
     async function runKinds(kinds) {
@@ -88,16 +110,23 @@
         selected: { ...state.selected, ...Object.fromEntries(kinds.map((kind) => [kind, null])) }
       });
       kinds.forEach((kind) => updateGroup(kind, { phase: "generating", error: "" }));
-      const result = await request(`/api/sku-images/${state.taskId}/generations`, {
-        method: "POST",
-        body: {
-          facts: { ...state.facts, confirmed: true },
-          assetIds: state.assets.map((asset) => asset.id),
-          kinds,
-          modelConfig: { size: "1:1", quality: "draft" },
-          idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
-        }
-      });
+      let result;
+      try {
+        result = await request(`/api/sku-images/${state.taskId}/generations`, {
+          method: "POST",
+          body: {
+            facts: { ...state.facts, confirmed: true },
+            assetIds: state.assets.map((asset) => asset.id),
+            kinds,
+            modelConfig: { size: "1:1", quality: "draft" },
+            idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
+          }
+        });
+      } catch (error) {
+        kinds.forEach((kind) => updateGroup(kind, { phase: "failed", error: error.message || "生成请求失败，请重试" }));
+        update({ phase: "ready", message: error.message || "生成请求失败，请重试" });
+        throw error;
+      }
       await Promise.all(result.jobs.map(async ({ kind, job }) => {
         try {
           const detail = await pollJob({
