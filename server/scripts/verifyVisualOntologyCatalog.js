@@ -1,10 +1,15 @@
 const { getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
+const fixture = require("../fixtures/visual-ontology-v0.1.json");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
 const catalog = getOntologyCatalog();
+expect(fixture.platform === "TEMU", "Raw ontology fixture must target TEMU");
+expect(fixture.missingValueStates?.join(",") === "not_applicable,not_observable,unknown", "Raw fixture must define missing-value states");
+expect(fixture.fields.length === 120, "Raw ontology fixture must contain 120 fields");
+expect(fixture.fields.every((field) => ["fieldId", "ordinal", "domainId", "nameZh", "definition", "evidenceType", "dataType", "allowedValues", "applicableCategories", "applicableSlots", "activationTags", "notApplicableTags", "generationMapping", "constraintStrength", "evaluationMethod", "errorSeverity", "version"].every((key) => key in field)), "Raw fixture fields must include required metadata");
 expect(catalog.version === "visual-ontology-v0.1", "Ontology version must be stable");
 expect(catalog.domains.length === 15, "Ontology must contain 15 domains");
 expect(catalog.fields.length === 120, "Ontology must contain 120 fields");
