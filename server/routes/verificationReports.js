@@ -23,7 +23,7 @@ router.get("/versions/:id/verification-report", async (req, res, next) => {
 
 router.post("/versions/:id/verification-report/manual-approve", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    const report = await fidelityService.manualApproveVerification(req.params.id, req.body?.reason, req.currentUser?.id);
+    const report = await fidelityService.manualApproveVerification(req.params.id, req.body?.reason, req.currentUser);
     sendSuccess(res, { report });
   } catch (error) {
     next(error);
@@ -32,7 +32,7 @@ router.post("/versions/:id/verification-report/manual-approve", requireRole(["ad
 
 router.post("/versions/:id/verification-report/retry", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    const result = await generationService.retryPromptVerification(req.params.id);
+    const result = await generationService.retryPromptVerification(req.params.id, req.currentUser);
     sendSuccess(res, { report: result.verification.report, job: result.job });
   } catch (error) {
     next(error);

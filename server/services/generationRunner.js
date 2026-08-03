@@ -2,6 +2,8 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const generationProvider = require("../providers/generationProvider");
 const generationService = require("./generationService");
 const { summarizeSlots } = require("./generationState");
+const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
+const { createHttpError } = require("../utils/errors");
 
 const activeJobs = new Map();
 const recoveryTimers = new Map();
@@ -10,9 +12,11 @@ async function jobContext(jobId) {
   const db = await readDatabase();
   const job = db.generationJobs.find((item) => item.id === jobId);
   if (!job) throw new Error(`Generation job ${jobId} was not found`);
+  const task = db.tasks.find((item) => item.id === job.taskId);
+  if (!task) throw createHttpError(409, "OWNERSHIP_INCONSISTENT", "Generation job parent task is missing");
   return {
     job,
-    task: db.tasks.find((item) => item.id === job.taskId),
+    task,
     assets: job.inputAssetIds.map((id) => db.assets.find((asset) => asset.id === id)).filter(Boolean)
   };
 }
@@ -124,10 +128,16 @@ function enqueueGenerationJob(jobId) {
   return running;
 }
 
-async function retryGenerationSlot(jobId, slotId) {
-  const detail = await generationService.getGenerationJob(jobId);
-  const slot = detail.job.slots.find((item) => item.id === slotId);
-  if (!slot) throw new Error(`Generation slot ${slotId} was not found`);
+async function retryGenerationSlot(jobId, slotId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const jobRecord = db.generationJobs.find((item) => item.id === jobId);
+  if (!jobRecord) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+  const task = db.tasks.find((item) => item.id === jobRecord.taskId);
+  if (!task) ownershipInconsistent(actor, "Generation job parent task is missing");
+  requireOwnerWrite(actor, task.ownerUserId);
+  const slot = jobRecord.slots.find((item) => item.id === slotId);
+  if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
   const shouldResumeAcceptedTask = Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
   const job = shouldResumeAcceptedTask
     ? await generationService.markSlotPolling(jobId, slotId, {

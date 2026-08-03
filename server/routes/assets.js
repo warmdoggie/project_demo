@@ -24,7 +24,7 @@ router.post("/upload", requireRole(["admin", "operator", "designer"]), uploadIma
         taskId: req.params.taskId,
         type,
         file,
-        actorId: req.currentUser?.id || req.body?.createdBy,
+        actor: req.currentUser,
         metadata,
         sortOrder: baseSortOrder + index,
       });
@@ -45,7 +45,7 @@ router.post("/from-reference-library", requireRole(["admin", "operator", "design
     const assets = await assetService.createAssetsFromReferenceLibrary(
       req.params.taskId,
       req.body,
-      req.currentUser?.id || req.body?.createdBy
+      req.currentUser
     );
     sendSuccess(res, { assets }, 201);
   } catch (error) {
@@ -58,10 +58,7 @@ router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res
     if (process.env.NODE_ENV === "production") {
       throw createHttpError(400, "VALIDATION_ERROR", "Production image records must be created from a validated upload");
     }
-    const asset = await assetService.createAsset(req.params.taskId, {
-      ...req.body,
-      createdBy: req.currentUser?.id || req.body?.createdBy
-    });
+    const asset = await assetService.createAsset(req.params.taskId, req.body, { actor: req.currentUser });
     sendSuccess(res, { asset }, 201);
   } catch (error) {
     next(error);

@@ -76,20 +76,20 @@ async function main() {
     referenceAssetIds: [first.id, third.id, first.id],
     type: "product_white_bg",
     selectionMode: "multiple"
-  }, "user-a");
+  }, actor);
   assert.deepEqual(reused.map((asset) => asset.url), [first.url, third.url]);
   assert.ok(reused.every((asset) => asset.metadata.referenceAssetId));
   await expectRejects(() => assetService.createAssetsFromReferenceLibrary(task.id, {
     referenceAssetIds: [first.id, third.id],
     type: "product_white_bg",
     selectionMode: "single"
-  }, "user-a"), "VALIDATION_ERROR");
+  }, actor), "VALIDATION_ERROR");
   const countBeforeInvalidBatch = (await readDatabase()).assets.length;
   await expectRejects(() => assetService.createAssetsFromReferenceLibrary(task.id, {
     referenceAssetIds: [first.id, "missing-reference"],
     type: "reference_layout",
     selectionMode: "multiple"
-  }, "user-a"), "NOT_FOUND");
+  }, actor), "NOT_FOUND");
   assert.equal((await readDatabase()).assets.length, countBeforeInvalidBatch, "invalid batches must not create partial task assets");
   await assetService.createAsset(task.id, {
     type: "reference_layout",
@@ -100,7 +100,7 @@ async function main() {
     thumbnailUrl: first.thumbnailUrl,
     storageType: first.storageType,
     createdBy: "user-a"
-  });
+  }, { actor });
 
   await referenceAssetService.deleteReferenceAsset(first.id, actor);
   await fs.access(firstPath);

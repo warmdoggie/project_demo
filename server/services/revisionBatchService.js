@@ -3,11 +3,13 @@ const generationService = require("./generationService");
 const generationProvider = require("../providers/generationProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 
 const clean = (value) => typeof value === "string" ? value.trim() : "";
 const uniqueStrings = (value) => Array.isArray(value) ? [...new Set(value.map(clean).filter(Boolean))] : [];
 
-async function createRevisionBatch(input = {}) {
+async function createRevisionBatch(input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const versionIds = uniqueStrings(input.versionIds);
   const instruction = clean(input.instruction);
   if (!versionIds.length || versionIds.length > 6) throw createHttpError(400, "VALIDATION_ERROR", "versionIds must contain from 1 to 6 unique versions");
@@ -15,6 +17,11 @@ async function createRevisionBatch(input = {}) {
   const db = await readDatabase();
   const versions = versionIds.map((id) => db.generatedVersions.find((version) => version.id === id));
   if (versions.some((version) => !version)) throw createHttpError(404, "NOT_FOUND", "One or more versions were not found");
+  for (const version of versions) {
+    const parent = db.tasks.find((candidate) => candidate.id === version.taskId);
+    if (!parent) ownershipInconsistent(actor, "Revision batch parent task is missing");
+    requireOwnerWrite(actor, parent.ownerUserId);
+  }
   if (new Set(versions.map((version) => version.taskId)).size !== 1) throw createHttpError(400, "VALIDATION_ERROR", "All versions must belong to one task");
 
   const now = new Date().toISOString();
@@ -62,7 +69,7 @@ async function createRevisionBatch(input = {}) {
         editRegion: input.editRegion,
         lockedElements: uniqueStrings(input.lockedElements),
         allowedChanges: uniqueStrings(input.allowedChanges),
-        createdBy: clean(input.createdBy) || "local-user",
+        createdBy: actor.id,
         createdAt: now
       });
     }
@@ -80,13 +87,13 @@ async function createRevisionBatch(input = {}) {
       requestedCount: 1,
       prompt: { userPrompt: instruction, assistScopes: targetScopes },
       modelConfig: input.modelConfig || { provider: "mock" },
-      createdBy: input.createdBy
-    });
+      createdBy: actor.id
+    }, actor);
     const request = {
       id: createId("revision"), batchId, taskId: original.taskId,
       versionId: original.id, originalVersionId: original.id, jobId: created.job.id,
       targetScopes, instruction, status: "running",
-      createdBy: clean(input.createdBy) || "local-user", createdAt: now
+      createdBy: actor.id, createdAt: now
     };
     jobs.push(created.job);
     requests.push(request);
@@ -95,7 +102,7 @@ async function createRevisionBatch(input = {}) {
   const batch = {
     id: batchId, taskId: versions[0].taskId, instruction, targetScopes,
     status: "running", requestedCount: versions.length,
-    createdBy: clean(input.createdBy) || "local-user", createdAt: now
+    createdBy: actor.id, createdAt: now
   };
   await updateDatabase((current) => ({
     ...current,

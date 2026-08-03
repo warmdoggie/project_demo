@@ -13,7 +13,8 @@ const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvide
 const {
   normalizeActor,
   ownershipInconsistent,
-  requireOwnerRead
+  requireOwnerRead,
+  requireOwnerWrite
 } = require("./workspaceAccessService");
 
 const { SLOT_CATALOG } = require("./temuSlotCatalog");
@@ -179,11 +180,13 @@ function syncRevisionState(db, jobId, status, resultVersionId) {
   };
 }
 
-async function createGenerationJob(taskId, input) {
+async function createGenerationJob(taskId, input, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const task = db.tasks.find((item) => item.id === taskId);
   if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
-  const normalized = normalizeInput(task, input);
+  requireOwnerWrite(actor, task.ownerUserId);
+  const normalized = normalizeInput(task, { ...input, createdBy: actor.id });
   const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
   if (["exact_edit", "guided_edit"].includes(normalized.operationMode)) {
@@ -397,7 +400,8 @@ async function finishPrecisionVerification(jobId, slotId, versionId, assetId) {
 }
 
 async function resumeSlotVerification(jobId, slotId) {
-  const detail = await getGenerationJob(jobId);
+  const db = await readDatabase();
+  const detail = buildGenerationJobDetail(db, jobId);
   const slot = detail.job.slots.find((candidate) => candidate.id === slotId);
   if (!slot || slot.status !== "verifying" || !slot.versionId || !slot.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
@@ -405,9 +409,14 @@ async function resumeSlotVerification(jobId, slotId) {
   return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
 }
 
-async function retryPromptVerification(versionId) {
+async function retryPromptVerification(versionId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  if (!version) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+  const task = db.tasks.find((candidate) => candidate.id === version.taskId);
+  if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+  requireOwnerWrite(actor, task.ownerUserId);
   if (!version?.promptOptimizationItemId || !version.jobId || !version.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Generated version cannot be reverified");
   }
@@ -582,16 +591,22 @@ async function completeSlot(jobId, slotId, output) {
   return result;
 }
 
+function buildGenerationJobDetail(db, id) {
+  const job = db.generationJobs.find((item) => item.id === id);
+  if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+  const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
+  return { job, versions, assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)) };
+}
+
 async function getGenerationJob(id, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
-  const job = db.generationJobs.find((item) => item.id === id);
-  if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+  const detail = buildGenerationJobDetail(db, id);
+  const job = detail.job;
   const task = db.tasks.find((item) => item.id === job.taskId);
   if (!task) ownershipInconsistent(actor, "Generation job parent task is missing");
   requireOwnerRead(actor, task.ownerUserId);
-  const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
-  return { job, versions, assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)) };
+  return detail;
 }
 
 module.exports = {

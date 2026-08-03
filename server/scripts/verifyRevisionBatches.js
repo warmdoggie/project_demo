@@ -10,10 +10,10 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function waitForJobs(generationService, jobIds, timeoutMs = 5000) {
+async function waitForJobs(generationService, jobIds, actor, timeoutMs = 5000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    const details = await Promise.all(jobIds.map((id) => generationService.getGenerationJob(id)));
+    const details = await Promise.all(jobIds.map((id) => generationService.getGenerationJob(id, actor)));
     if (details.every(({ job }) => ["succeeded", "partial_failed", "failed"].includes(job.status))) return details;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -29,18 +29,19 @@ async function main() {
   const versionService = require("../services/versionService");
   const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
+  const actor = { id: "designer-1", role: "designer" };
 
-  const task = await taskService.createTask({ title: "Revision suite", workflowType: "suite", imageTypes: ["main"] });
-  const productAsset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "product.png", mimeType: "image/png", size: 1, url: "/uploads/product.png" });
-  const referenceAsset = await assetService.createAsset(task.id, { type: "reference_layout", fileName: "reference.png", mimeType: "image/png", size: 1, url: "/uploads/reference.png" });
+  const task = await taskService.createTask({ title: "Revision suite", workflowType: "suite", imageTypes: ["main"] }, actor);
+  const productAsset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "product.png", mimeType: "image/png", size: 1, url: "/uploads/product.png" }, { actor });
+  const referenceAsset = await assetService.createAsset(task.id, { type: "reference_layout", fileName: "reference.png", mimeType: "image/png", size: 1, url: "/uploads/reference.png" }, { actor });
   const originalJob = await generationService.createGenerationJob(task.id, {
     requestedCount: 3,
     imageType: "main",
     prompt: { userPrompt: "Create three originals" },
     modelConfig: { provider: "mock" }
-  });
+  }, actor);
   generationRunner.enqueueGenerationJob(originalJob.job.id);
-  const [originalDetail] = await waitForJobs(generationService, [originalJob.job.id]);
+  const [originalDetail] = await waitForJobs(generationService, [originalJob.job.id], actor);
   const originalIds = originalDetail.versions.map((version) => version.id);
   const originalAssetIds = originalDetail.versions.map((version) => version.assetId);
 
@@ -48,7 +49,7 @@ async function main() {
     versionIds: originalIds,
     instruction: "Reduce the background highlight",
     targetScopes: ["background"]
-  });
+  }, actor);
   expect(batch.jobs.length === 3, "Three selected images should create three independent jobs");
   expect(new Set(batch.items.map((item) => item.originalVersionId)).size === 3, "Every item should retain its own original version");
   expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
@@ -56,25 +57,25 @@ async function main() {
   expect(batch.jobs.every((job) => originalAssetIds.every((assetId) => !job.inputAssetIds.includes(assetId))), "Product-fidelity revisions must not pass the previously generated image when original references exist");
   expect(batch.jobs.every((job) => job.inputAssetIds.length === 2), "Every product-fidelity revision must use only the two task source references");
   batch.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));
-  const completed = await waitForJobs(generationService, batch.jobs.map((job) => job.id));
+  const completed = await waitForJobs(generationService, batch.jobs.map((job) => job.id), actor);
   const newVersions = completed.flatMap((detail) => detail.versions);
   expect(newVersions.length === 3, "Every selected original should create one new version");
   expect(newVersions.every((version) => version.versionNumber === 2), "Every original V1 should receive an independent V2");
 
-  const reopened = await taskService.getTaskDetail(task.id);
+  const reopened = await taskService.getTaskDetail(task.id, actor);
   expect(originalIds.every((id) => reopened.versions.some((version) => version.id === id)), "Original versions must remain stored");
   const { readDatabase } = require("../repositories/storageRepository");
   const stored = await readDatabase();
   expect(stored.revisionBatches.find((item) => item.id === batch.batch.id)?.status === "done", "Revision batch should finish after all independent jobs succeed");
   expect(stored.revisionRequests.filter((item) => item.batchId === batch.batch.id).every((item) => item.status === "done" && item.resultVersionId), "Every revision request should point to its new version");
-  const adopted = await versionService.selectVersion(newVersions[0].id);
+  const adopted = await versionService.selectVersion(newVersions[0].id, actor);
   expect(adopted.version.isSelected === true, "A new version should be markable as adopted");
-  const adoptedDetail = await taskService.getTaskDetail(task.id);
+  const adoptedDetail = await taskService.getTaskDetail(task.id, actor);
   expect(adoptedDetail.versions.find((version) => version.id === newVersions[0].id)?.isSelected, "Adoption should persist when reopening the task");
 
   const precisionTask = await taskService.createTask({
     title: "Precision revision", workflowType: "precision", imageTypes: ["main"]
-  });
+  }, actor);
   const precisionItem = await precisionWorkflowService.createPrecisionItem(precisionTask.id, {
     title: "Apple replacement", imageType: "main", outputSize: "1500x1500",
     productionGoal: "Replace only the apple", operationType: "object_replacement"
@@ -82,14 +83,14 @@ async function main() {
   const precisionSource = await assetService.createAsset(precisionTask.id, {
     type: "source_image", fileName: "source.png", url: "/uploads/source.png",
     metadata: { precisionItemId: precisionItem.id }
-  });
+  }, { actor });
   const precisionVersion = await precisionWorkflowService.registerSourceVersion(precisionItem.id, {
     assetId: precisionSource.id, title: "Source V1"
   }, "designer-1");
   const appleReference = await assetService.createAsset(precisionTask.id, {
     type: "replacement_reference", fileName: "apple.png", url: "/uploads/apple.png",
     metadata: { precisionItemId: precisionItem.id }
-  });
+  }, { actor });
   const precisionBatch = await revisionBatchService.createRevisionBatch({
     versionIds: [precisionVersion.id],
     instruction: "Replace only the apple",
@@ -99,7 +100,7 @@ async function main() {
     allowedChanges: ["apple", "apple edge", "apple lighting"],
     editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
     modelConfig: { provider: "mock" }
-  });
+  }, actor);
   expect(precisionBatch.jobs[0].inputAssetIds[0] === precisionVersion.assetId, "Precision revision must send the parent image first");
   expect(precisionBatch.jobs[0].inputAssetIds.includes(appleReference.id), "Precision revision must include selected replacement references");
   expect(precisionBatch.jobs[0].operationMode === "exact_edit", "Precision revision must use exact_edit mode");

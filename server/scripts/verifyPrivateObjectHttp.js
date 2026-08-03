@@ -433,7 +433,7 @@ async function main() {
           referenceAssetIds: ["reference_concurrent_delete"],
           type: "product_white_bg",
           selectionMode: "single"
-        }, actor.id),
+        }, actor),
         (error) => error?.code === "NOT_FOUND",
         "A pending reference must be unselectable while its object is being deleted"
       );

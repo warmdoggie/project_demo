@@ -7,7 +7,8 @@ const { patchSlot, summarizeSlots } = require("./generationState");
 const {
   normalizeActor,
   ownershipInconsistent,
-  requireOwnerRead
+  requireOwnerRead,
+  requireOwnerWrite
 } = require("./workspaceAccessService");
 
 const VALID_STATES = new Set(["match", "mismatch", "unknown"]);
@@ -139,7 +140,14 @@ async function getVerificationReport(versionId, actorInput) {
   return buildVerificationReport(db, version);
 }
 
-async function manualApproveVerification(versionId, reason, actorId) {
+async function manualApproveVerification(versionId, reason, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const current = await readDatabase();
+  const currentVersion = current.generatedVersions.find((candidate) => candidate.id === versionId);
+  if (!currentVersion) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+  const task = current.tasks.find((candidate) => candidate.id === currentVersion.taskId);
+  if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+  requireOwnerWrite(actor, task.ownerUserId);
   const normalizedReason = text(reason);
   if (!normalizedReason) throw createHttpError(400, "VALIDATION_ERROR", "Manual approval reason is required");
   let updated;
@@ -155,7 +163,7 @@ async function manualApproveVerification(versionId, reason, actorId) {
       ...report,
       automaticStatus: report.automaticStatus || report.status,
       status: "passed",
-      manualApproval: { reason: normalizedReason, actorId, createdAt: now },
+      manualApproval: { reason: normalizedReason, actorId: actor.id, createdAt: now },
       updatedAt: now
     };
     const generationJobs = db.generationJobs.map((job) => {
@@ -182,7 +190,7 @@ async function manualApproveVerification(versionId, reason, actorId) {
         ? { ...task, status: "generated", updatedAt: now }
         : task)
     }, {
-      actorId,
+      actorId: actor.id,
       action: "verification.manually_approved",
       entityType: "generatedVersion",
       entityId: versionId,

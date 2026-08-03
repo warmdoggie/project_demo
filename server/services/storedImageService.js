@@ -9,6 +9,7 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const {
   findReferenceForAccess,
+  findTaskForAccess,
   normalizeActor,
   ownershipInconsistent,
   requireOwnerRead
@@ -46,7 +47,9 @@ function createStoredImageService(options = {}) {
     }
   }
 
-  async function persistTaskUpload({ taskId, type, file, actorId, metadata, sortOrder }) {
+  async function persistTaskUpload({ taskId, type, file, actor, metadata, sortOrder }) {
+    const db = await readRecords();
+    findTaskForAccess(db, taskId, actor, "write");
     const image = await validateImageFile(file, limits);
     const id = allocateId("asset");
     const objectKey = taskSourceKey({ taskId, assetId: id, extension: image.extension });
@@ -71,8 +74,7 @@ function createStoredImageService(options = {}) {
         thumbnailUrl: url,
         sortOrder,
         metadata,
-        createdBy: actorId
-      }, { allowPreallocatedId: true })
+      }, { allowPreallocatedId: true, actor })
     });
   }
 

@@ -8,10 +8,7 @@ const router = express.Router();
 
 router.post("/tasks/:taskId/generation-jobs", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    const result = await generationService.createGenerationJob(req.params.taskId, {
-      ...req.body,
-      createdBy: req.currentUser?.id || req.body?.createdBy
-    });
+    const result = await generationService.createGenerationJob(req.params.taskId, req.body, req.currentUser);
     generationRunner.enqueueGenerationJob(result.job.id);
     sendSuccess(res, result, 202);
   } catch (error) {
@@ -21,7 +18,7 @@ router.post("/tasks/:taskId/generation-jobs", requireRole(["admin", "operator", 
 
 router.post("/generation-jobs/:jobId/slots/:slotId/retry", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    const result = await generationRunner.retryGenerationSlot(req.params.jobId, req.params.slotId);
+    const result = await generationRunner.retryGenerationSlot(req.params.jobId, req.params.slotId, req.currentUser);
     sendSuccess(res, result, 202);
   } catch (error) {
     next(error);

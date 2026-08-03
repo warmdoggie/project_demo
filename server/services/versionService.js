@@ -3,6 +3,7 @@ const generationService = require("./generationService");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 
 const REVIEW_DECISIONS = new Set(["approve", "minor_revision", "redo", "reject"]);
 
@@ -50,7 +51,8 @@ function assertReviewableFidelity(version) {
   assertFidelityPassed(version);
 }
 
-async function getVersionContext(versionId) {
+async function getVersionContext(versionId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const version = db.generatedVersions.find((item) => item.id === versionId);
 
@@ -61,14 +63,15 @@ async function getVersionContext(versionId) {
   const task = db.tasks.find((item) => item.id === version.taskId);
 
   if (!task) {
-    throw createHttpError(404, "NOT_FOUND", "Task was not found");
+    ownershipInconsistent(actor, "Generated version parent task is missing");
   }
+  requireOwnerWrite(actor, task.ownerUserId);
 
-  return { db, task, version };
+  return { actor, db, task, version };
 }
 
-async function createRevision(versionId, input = {}) {
-  const { task, version } = await getVersionContext(versionId);
+async function createRevision(versionId, input = {}, actorInput) {
+  const { actor, task, version } = await getVersionContext(versionId, actorInput);
   const instruction = normalizeString(input.instruction);
   const now = new Date().toISOString();
 
@@ -83,7 +86,7 @@ async function createRevision(versionId, input = {}) {
     targetScopes: normalizeStringArray(input.targetScopes),
     instruction,
     status: "running",
-    createdBy: normalizeString(input.createdBy) || "local-user",
+    createdBy: actor.id,
     createdAt: now
   };
 
@@ -139,10 +142,10 @@ async function createRevision(versionId, input = {}) {
         size: normalizeString(input.size) || "1:1",
         quality: normalizeString(input.quality) || "draft"
       }
-    });
+    }, actor);
 
     const completedAt = new Date().toISOString();
-    const resultVersion = generationResult.versions[0] || null;
+    const resultVersion = generationResult.versions?.[0] || null;
     const completedRevision = {
       ...revision,
       status: "done",
@@ -222,8 +225,8 @@ async function createRevision(versionId, input = {}) {
   }
 }
 
-async function createReview(versionId, input = {}) {
-  const { task, version } = await getVersionContext(versionId);
+async function createReview(versionId, input = {}, actorInput) {
+  const { actor, task, version } = await getVersionContext(versionId, actorInput);
   const decision = normalizeString(input.decision) || "minor_revision";
 
   if (!REVIEW_DECISIONS.has(decision)) {
@@ -243,7 +246,7 @@ async function createReview(versionId, input = {}) {
     decision,
     checks: normalizeChecks(input.checks),
     note: normalizeString(input.note),
-    reviewerId: normalizeString(input.reviewerId) || "local-reviewer",
+    reviewerId: actor.id,
     createdAt: now
   };
 
@@ -298,10 +301,10 @@ async function createReview(versionId, input = {}) {
   };
 }
 
-async function deleteVersion(versionId, input = {}) {
-  const { task, version } = await getVersionContext(versionId);
+async function deleteVersion(versionId, actorInput) {
+  const { actor, task, version } = await getVersionContext(versionId, actorInput);
   const now = new Date().toISOString();
-  const actorId = normalizeString(input.actorId) || normalizeString(input.deletedBy) || "local-user";
+  const actorId = actor.id;
 
   if (version.status === "deleted") {
     return {
@@ -347,7 +350,8 @@ async function deleteVersion(versionId, input = {}) {
   };
 }
 
-async function selectVersions(versionIds) {
+async function selectVersions(versionIds, actorInput) {
+  const actor = normalizeActor(actorInput);
   const normalizedIds = [...new Set(Array.isArray(versionIds) ? versionIds.map(normalizeString).filter(Boolean) : [])];
   if (!normalizedIds.length) throw createHttpError(400, "VALIDATION_ERROR", "versionIds is required");
 
@@ -359,6 +363,11 @@ async function selectVersions(versionIds) {
       throw createHttpError(404, "NOT_FOUND", "One or more generated versions were not found", {
         missingVersionIds: normalizedIds.filter((id) => !foundIds.has(id))
       });
+    }
+    for (const target of targets) {
+      const task = db.tasks.find((candidate) => candidate.id === target.taskId);
+      if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+      requireOwnerWrite(actor, task.ownerUserId);
     }
     targets.forEach(assertFidelityPassed);
 
@@ -387,8 +396,8 @@ async function selectVersions(versionIds) {
   return { versions: selectedVersions };
 }
 
-async function selectVersion(versionId) {
-  const result = await selectVersions([versionId]);
+async function selectVersion(versionId, actorInput) {
+  const result = await selectVersions([versionId], actorInput);
   return { version: result.versions[0] };
 }
 

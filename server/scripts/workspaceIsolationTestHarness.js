@@ -32,6 +32,7 @@ function installStorageFixture(database) {
   const storagePath = require.resolve("../repositories/storageRepository");
   const storage = require(storagePath);
   const originalExports = require.cache[storagePath].exports;
+  let pendingUpdate = Promise.resolve();
   const fixtureExports = {
     ...storage,
     ensureDatabase: async () => clone(database.current),
@@ -40,9 +41,13 @@ function installStorageFixture(database) {
       database.current = clone(next);
       return clone(database.current);
     },
-    updateDatabase: async (updater) => {
-      database.current = clone(await updater(clone(database.current)));
-      return clone(database.current);
+    updateDatabase: (updater) => {
+      const operation = pendingUpdate.then(async () => {
+        database.current = clone(await updater(clone(database.current)));
+        return clone(database.current);
+      });
+      pendingUpdate = operation.catch(() => undefined);
+      return operation;
     }
   };
   require.cache[storagePath].exports = fixtureExports;

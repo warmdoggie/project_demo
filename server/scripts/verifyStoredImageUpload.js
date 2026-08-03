@@ -119,8 +119,10 @@ async function persistenceCases() {
     bucket: "heci-002",
     storageType: "oss",
     createId: () => "asset_1",
+    readDatabase: async () => ({ tasks: [{ id: "task_1", ownerUserId: actor.id }] }),
     createAsset: async (taskId, input, options) => {
       assert.equal(options.allowPreallocatedId, true);
+      assert.deepEqual(options.actor, actor);
       return { taskId, ...input };
     },
     logger: taskFakes.logger
@@ -129,7 +131,7 @@ async function persistenceCases() {
     taskId: "task_1",
     type: "reference_layout",
     file: imageFile(),
-    actorId: "user_1",
+    actor,
     metadata: { source: "browser" },
     sortOrder: 2
   });
@@ -212,6 +214,8 @@ async function immutableObjectCases() {
 
 async function rollbackCases() {
   const { createStoredImageService } = require("../services/storedImageService");
+  const actor = { id: "user_1", role: "designer" };
+  const readDatabase = async () => ({ tasks: [{ id: "task_1", ownerUserId: actor.id }] });
   const databaseError = new Error("database unavailable");
   const fakes = createFakes();
   const service = createStoredImageService({
@@ -219,11 +223,12 @@ async function rollbackCases() {
     bucket: "heci-002",
     storageType: "oss",
     createId: () => "asset_rollback",
+    readDatabase,
     createAsset: async () => { throw databaseError; },
     logger: fakes.logger
   });
   await assert.rejects(
-    () => service.persistTaskUpload({ taskId: "task_1", type: "reference_layout", file: imageFile() }),
+    () => service.persistTaskUpload({ taskId: "task_1", type: "reference_layout", file: imageFile(), actor }),
     (error) => error === databaseError
   );
   assert.deepEqual(fakes.calls.deletes, [{ key: "frame/tasks/task_1/sources/asset_rollback.png" }]);
@@ -235,11 +240,12 @@ async function rollbackCases() {
     bucket: "heci-002",
     storageType: "oss",
     createId: () => "asset_failed_rollback",
+    readDatabase,
     createAsset: async () => { throw databaseError; },
     logger: failingRollback.logger
   });
   await assert.rejects(
-    () => serviceWithFailedRollback.persistTaskUpload({ taskId: "task_1", type: "reference_layout", file: imageFile() }),
+    () => serviceWithFailedRollback.persistTaskUpload({ taskId: "task_1", type: "reference_layout", file: imageFile(), actor }),
     (error) => error === databaseError
   );
   assert.equal(failingRollback.calls.deletes.length, 1);
@@ -265,9 +271,9 @@ async function internalIdCases() {
     url: "/api/stored-objects/assets/internal_asset",
     storageType: "oss"
   };
-  const internal = await createAsset(task.id, { ...fields, id: "internal_asset" }, { allowPreallocatedId: true });
+  const internal = await createAsset(task.id, { ...fields, id: "internal_asset" }, { allowPreallocatedId: true, actor });
   assert.equal(internal.id, "internal_asset");
-  const publicInput = await createAsset(task.id, { ...fields, id: internal.id });
+  const publicInput = await createAsset(task.id, { ...fields, id: internal.id }, { actor });
   assert.notEqual(publicInput.id, internal.id, "public input must not choose or overwrite an existing ID");
   const internalReference = await createReferenceAsset({
     ...fields,
@@ -286,7 +292,7 @@ async function internalIdCases() {
     referenceAssetIds: [internalReference.id],
     type: "product_white_bg",
     selectionMode: "single"
-  }, "user_1");
+  }, actor);
   assert.deepEqual({
     bucket: reused.bucket,
     objectKey: reused.objectKey,

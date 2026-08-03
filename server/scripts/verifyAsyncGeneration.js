@@ -32,6 +32,19 @@ async function main() {
   const generationRunner = require("../services/generationRunner");
   const { readDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
+  const actor = { id: "designer-async", role: "designer" };
+  for (const [service, methods] of [
+    [taskService, ["createTask", "getTaskDetail"]],
+    [historyService, ["listHistory"]],
+    [generationService, ["createGenerationJob", "getGenerationJob"]],
+    [generationRunner, ["retryGenerationSlot"]],
+    [versionService, ["selectVersion", "selectVersions", "deleteVersion"]]
+  ]) {
+    for (const method of methods) {
+      const original = service[method];
+      service[method] = (...args) => original(...args, actor);
+    }
+  }
 
   expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
   expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");

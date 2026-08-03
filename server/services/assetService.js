@@ -2,7 +2,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
-const { findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
+const { findReferenceForAccess, findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 
 const ALLOWED_STORAGE_TYPES = new Set(["local", "s3", "oss", "supabase", "external"]);
@@ -23,16 +23,6 @@ function normalizeString(value) {
 function normalizeNumber(value, fallback = 0) {
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 ? number : fallback;
-}
-
-async function ensureTaskExists(db, taskId) {
-  const task = db.tasks.find((item) => item.id === taskId);
-
-  if (!task) {
-    throw createHttpError(404, "NOT_FOUND", "Task was not found");
-  }
-
-  return task;
 }
 
 function normalizeAssetInput(input) {
@@ -84,17 +74,14 @@ function normalizeAssetInput(input) {
 }
 
 async function createAsset(taskId, input, options = {}) {
-  const normalizedInput = normalizeAssetInput(input);
+  const actor = normalizeActor(options.actor);
   const preallocatedId = options.allowPreallocatedId ? normalizeString(input?.id) : "";
   const now = new Date().toISOString();
   let createdAsset;
 
   await updateDatabase((db) => {
-    const task = db.tasks.find((item) => item.id === taskId);
-
-    if (!task) {
-      throw createHttpError(404, "NOT_FOUND", "Task was not found");
-    }
+    const task = findTaskForAccess(db, taskId, actor, "write");
+    const normalizedInput = normalizeAssetInput(input);
 
     if (preallocatedId && db.assets.some((asset) => asset.id === preallocatedId)) {
       throw createHttpError(409, "CONFLICT", "Asset ID already exists");
@@ -121,7 +108,7 @@ async function createAsset(taskId, input, options = {}) {
       id: preallocatedId || createId("asset"),
       taskId,
       ...normalizedInput,
-      createdBy: normalizeString(input?.createdBy),
+      createdBy: actor.id,
       createdAt: now
     };
 
@@ -154,7 +141,8 @@ async function createAsset(taskId, input, options = {}) {
   return createdAsset;
 }
 
-async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
+async function createAssetsFromReferenceLibrary(taskId, input, actorInput) {
+  const actor = normalizeActor(actorInput);
   const referenceAssetIds = [...new Set(
     (Array.isArray(input?.referenceAssetIds) ? input.referenceAssetIds : [])
       .map(normalizeString)
@@ -173,8 +161,7 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
 
   let createdAssets = [];
   await updateDatabase((db) => {
-    const task = db.tasks.find((item) => item.id === taskId);
-    if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+    const task = findTaskForAccess(db, taskId, actor, "write");
 
     const referencesById = new Map((db.referenceAssets || [])
       .filter((asset) => asset.deletionPending !== true)
@@ -182,6 +169,7 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
     const references = referenceAssetIds.map((id) => {
       const reference = referencesById.get(id);
       if (!reference) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
+      findReferenceForAccess(db, id, actor, "read");
       return reference;
     });
     const baseMetadata = input?.metadata && typeof input.metadata === "object" && !Array.isArray(input.metadata)
@@ -233,7 +221,7 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
         ...asset,
         url,
         thumbnailUrl: asset.objectKey ? url : asset.thumbnailUrl,
-        createdBy: normalizeString(actorId),
+        createdBy: actor.id,
         createdAt: now
       };
     });
