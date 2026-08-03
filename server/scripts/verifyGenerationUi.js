@@ -78,6 +78,7 @@ const suiteClickSection = app.slice(
 );
 expect(suiteClickSection.includes("showImageLightbox(url, suiteArtboardTitle(artboard))"), "Single-clicking a suite image opens the zoomable lightbox");
 expect(!suiteClickSection.includes("openFidelityReview"), "Single-clicking a suite image does not request a fidelity report");
+expect(!app.includes('artboard.addEventListener("dblclick"'), "Suite image preview has no legacy double-click listener");
 expect(suiteRenderSection.includes("openFidelityReview"), "Manual-review action still opens the fidelity report");
 expect(app.includes("window.FrameSuiteWorkspace"), "Suite canvas should expose a narrow task-opening bridge");
 expect(app.includes("GenerationLifecycle.pollJob"), "Generation should poll persisted job state");

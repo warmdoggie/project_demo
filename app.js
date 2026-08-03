@@ -3744,14 +3744,6 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
     document.querySelector(suiteUi.feedback).classList.remove("show");
 
   });
-
-  artboard.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-    const url = artboard.dataset.imageUrl;
-    if (!url) return;
-
-    showImageLightbox(url, suiteArtboardTitle(artboard));
-  });
 });
 
 document.querySelector(suiteUi.applyRevision).addEventListener("click", async () => {
