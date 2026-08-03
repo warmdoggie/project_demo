@@ -40,6 +40,10 @@ async function generateSkuImages(taskId, input = {}, actorId) {
   const facts = normalizeSkuImageFacts(input.facts);
   const kinds = [...new Set(Array.isArray(input.kinds) ? input.kinds : ["texture"] )];
   if (!kinds.length || kinds.some((kind) => !KIND_IMAGE_TYPE[kind])) fail(400, "VALIDATION_ERROR", "kinds must contain texture or model");
+  const prompts = kinds.map((kind) => ({
+    kind,
+    prompt: compileSkuImagePrompt({ kind, facts, assetIds: assets.map((asset) => asset.id) })
+  }));
   await updateDatabase((db) => ({
     ...db,
     tasks: db.tasks.map((item) => item.id === taskId ? {
@@ -51,8 +55,7 @@ async function generateSkuImages(taskId, input = {}, actorId) {
     } : item)
   }));
   const jobs = [];
-  for (const kind of kinds) {
-    const prompt = compileSkuImagePrompt({ kind, facts, assetIds: assets.map((asset) => asset.id) });
+  for (const { kind, prompt } of prompts) {
     const result = await generationService.createGenerationJob(task.id, {
       inputAssetIds: assets.map((asset) => asset.id),
       imageType: KIND_IMAGE_TYPE[kind],
