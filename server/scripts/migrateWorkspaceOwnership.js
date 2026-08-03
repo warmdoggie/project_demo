@@ -132,13 +132,44 @@ async function assertSafeCheckpointPath(checkpoint, fileSystem) {
   }
 }
 
+async function assertCheckpointPathUnchanged(checkpoint, handle, fileSystem) {
+  await assertSafeCheckpointPath(checkpoint, fileSystem);
+  const [opened, current] = await Promise.all([handle.stat(), fileSystem.lstat(checkpoint)]);
+  if (current.isSymbolicLink() || opened.dev !== current.dev || opened.ino !== current.ino) {
+    throw new Error("Checkpoint path changed after exclusive creation");
+  }
+}
+
 function checkpointLines(entries, status) {
   if (!entries.length) return "";
   return `${entries.map((entry) => JSON.stringify({ ...entry, planStatus: entry.status, status })).join("\n")}\n`;
 }
 
 function sameDatabase(left, right) {
-  return isDeepStrictEqual(left, right);
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") {
+    return isDeepStrictEqual(left, right);
+  }
+  const leftCollections = Object.keys(left);
+  const rightCollections = Object.keys(right);
+  if (leftCollections.length !== rightCollections.length
+    || leftCollections.some((collection) => !Object.hasOwn(right, collection))) return false;
+
+  return leftCollections.every((collection) => {
+    const leftRecords = left[collection];
+    const rightRecords = right[collection];
+    if (!Array.isArray(leftRecords) || !Array.isArray(rightRecords)) {
+      return isDeepStrictEqual(leftRecords, rightRecords);
+    }
+    if (leftRecords.length !== rightRecords.length) return false;
+    const leftIds = new Set(leftRecords.map((record) => record?.id));
+    const rightById = new Map(rightRecords.map((record) => [record?.id, record]));
+    if (leftIds.size !== leftRecords.length || rightById.size !== rightRecords.length
+      || rightRecords.some((record) => typeof record?.id !== "string")
+      || leftRecords.some((record) => typeof record?.id !== "string" || !rightById.has(record.id))) {
+      return false;
+    }
+    return leftRecords.every((record) => isDeepStrictEqual(record, rightById.get(record.id)));
+  });
 }
 
 async function runWorkspaceOwnershipMigration(options = {}) {
@@ -168,6 +199,7 @@ async function runWorkspaceOwnershipMigration(options = {}) {
     await assertSafeCheckpointPath(checkpoint, fileSystem);
     await handle.writeFile(checkpointLines(plan.entries, "planned"), "utf8");
     await handle.sync();
+    await assertCheckpointPathUnchanged(checkpoint, handle, fileSystem);
 
     let updateError;
     try {

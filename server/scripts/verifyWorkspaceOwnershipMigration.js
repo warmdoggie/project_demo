@@ -18,6 +18,13 @@ function reverseObjectKeys(value) {
   return Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reverseObjectKeys(item)]));
 }
 
+function reverseCollectionRows(database) {
+  return Object.fromEntries(Object.entries(database).map(([collection, records]) => [
+    collection,
+    Array.isArray(records) ? [...records].reverse() : records
+  ]));
+}
+
 function fixture() {
   return {
     users: [
@@ -41,7 +48,14 @@ function fixture() {
       { id: "asset_orphan", taskId: "task_gone", url: "/images/orphan.png" }
     ],
     generationJobs: [
-      { id: "job_a", taskId: "task_email", slots: [{ id: "slot_a", objectKey: "frame/tasks/task_email/slot.png" }] },
+      {
+        id: "job_a",
+        taskId: "task_email",
+        slots: [
+          { id: "slot_a", objectKey: "frame/tasks/task_email/slot-a.png" },
+          { id: "slot_b", objectKey: "frame/tasks/task_email/slot-b.png" }
+        ]
+      },
       { id: "job_orphan", taskId: "task_gone" }
     ],
     generatedVersions: [
@@ -189,6 +203,7 @@ async function main() {
         async writeFile(...writeArgs) { events.push("checkpoint-write"); return handle.writeFile(...writeArgs); },
         async appendFile(...appendArgs) { events.push("checkpoint-append"); return handle.appendFile(...appendArgs); },
         async sync() { events.push("checkpoint-sync"); return handle.sync(); },
+        async stat() { return handle.stat(); },
         async close() { return handle.close(); }
       };
     }
@@ -243,6 +258,43 @@ async function main() {
     /linked checkpoint parent/i
   );
   assert.equal(swappedRepository.state.writes, 0);
+
+  const lateSwappedRepository = memoryRepository(input);
+  const lateCheckpoint = path.join(realParent, "late-swapped.jsonl");
+  let checkpointSynced = false;
+  const lateSwappedFs = {
+    ...fs,
+    async open(...args) {
+      const handle = await fs.open(...args);
+      return {
+        async writeFile(...writeArgs) { return handle.writeFile(...writeArgs); },
+        async appendFile(...appendArgs) { return handle.appendFile(...appendArgs); },
+        async sync() {
+          const result = await handle.sync();
+          checkpointSynced = true;
+          return result;
+        },
+        async stat() { return handle.stat(); },
+        async close() { return handle.close(); }
+      };
+    },
+    async lstat(target) {
+      if (checkpointSynced && path.resolve(target) === path.resolve(lateCheckpoint)) {
+        return { dev: -1, ino: -1, isSymbolicLink: () => false, isDirectory: () => false };
+      }
+      return fs.lstat(target);
+    }
+  };
+  await assert.rejects(
+    runWorkspaceOwnershipMigration({
+      mode: "apply",
+      checkpoint: lateCheckpoint,
+      repository: lateSwappedRepository,
+      fileSystem: lateSwappedFs
+    }),
+    /checkpoint path changed/i
+  );
+  assert.equal(lateSwappedRepository.state.writes, 0);
   cases += 1;
 
   const rerunRepository = memoryRepository(result.nextDatabase);
@@ -257,13 +309,46 @@ async function main() {
   const reorderedRead = reorderedRepository.readDatabase;
   reorderedRepository.readDatabase = async () => {
     const database = await reorderedRead();
-    return reorderedRepository.state.reads > 1 ? reverseObjectKeys(database) : database;
+    return reorderedRepository.state.reads > 1
+      ? reverseCollectionRows(reverseObjectKeys(database))
+      : database;
   };
   await runWorkspaceOwnershipMigration({
     mode: "apply",
     checkpoint: path.join(temporaryRoot, "reordered-jsonb.jsonl"),
     repository: reorderedRepository
   });
+
+  const reorderedSlotsRepository = memoryRepository(input);
+  const reorderedSlotsRead = reorderedSlotsRepository.readDatabase;
+  reorderedSlotsRepository.readDatabase = async () => {
+    const database = await reorderedSlotsRead();
+    if (reorderedSlotsRepository.state.reads > 1) {
+      database.generationJobs.find((job) => job.id === "job_a").slots.reverse();
+    }
+    return database;
+  };
+  await assert.rejects(
+    runWorkspaceOwnershipMigration({
+      mode: "apply",
+      checkpoint: path.join(temporaryRoot, "reordered-slots.jsonl"),
+      repository: reorderedSlotsRepository
+    }),
+    /post-commit ownership state/i
+  );
+
+  const duplicateIdDatabase = fixture();
+  duplicateIdDatabase.tasks[1] = clone(duplicateIdDatabase.tasks[0]);
+  const duplicateIdRepository = memoryRepository(duplicateIdDatabase);
+  await assert.rejects(
+    runWorkspaceOwnershipMigration({
+      mode: "apply",
+      checkpoint: path.join(temporaryRoot, "duplicate-id.jsonl"),
+      repository: duplicateIdRepository
+    }),
+    /post-commit ownership state/i
+  );
+  assert.deepEqual(duplicateIdRepository.state.current, duplicateIdDatabase);
 
   const mixedRepository = memoryRepository(input);
   const originalUpdate = mixedRepository.updateDatabase;
