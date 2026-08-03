@@ -19,6 +19,22 @@ const { attachCurrentUser } = require("../middleware/auth");
 const { sendError } = require("../utils/response");
 const { ensureDatabase } = require("../repositories/storageRepository");
 
+function assertRootVerifyCoverage() {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8"));
+  const expectedCommands = [
+    "verify:sku-image-http",
+    "verify:prompt-agent-provider",
+    "verify:prompt-brief-claims",
+    "verify:prompt-visual-ir",
+    "verify:prompt-visual-provider",
+    "verify:prompt-copy-agent",
+    "verify:prompt-golden-set"
+  ];
+  for (const command of expectedCommands) {
+    assert.ok(packageJson.scripts.verify.includes(`npm run ${command}`), `root verify must include ${command}`);
+  }
+}
+
 async function request(baseUrl, route, options = {}) {
   const response = await fetch(`${baseUrl}${route}`, options);
   const payload = await response.json().catch(() => null);
@@ -57,6 +73,7 @@ function createApp() {
 }
 
 async function main() {
+  assertRootVerifyCoverage();
   await ensureDatabase();
 
   const server = await new Promise((resolve) => {
