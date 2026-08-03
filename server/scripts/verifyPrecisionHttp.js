@@ -11,8 +11,11 @@ async function main() {
   process.env.STORAGE_DRIVER = "postgres";
   process.env.DATABASE_URL = testDatabase.connectionString;
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-http-"));
-  process.env.AUTH_REQUIRED = "false";
+  process.env.AUTH_REQUIRED = "true";
   process.env.SESSION_SECRET = "precision-http-session-secret";
+  process.env.DEFAULT_ADMIN_EMAIL = "precision-http-admin@example.com";
+  process.env.DEFAULT_ADMIN_PASSWORD = "PrecisionHttpPassword-2026!";
+  process.env.DEFAULT_ADMIN_NAME = "Precision HTTP Admin";
   // Keep a local .env from overriding the Provider selected by each test request.
   process.env.AI_PROVIDER = "";
 
@@ -22,13 +25,17 @@ async function main() {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  let cookie = "";
   async function request(route, method = "GET", body) {
     const response = await fetch(`${baseUrl}${route}`, {
       method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(cookie ? { Cookie: cookie } : {})
+      },
       body: body ? JSON.stringify(body) : undefined
     });
-    return { status: response.status, body: await response.json() };
+    return { status: response.status, headers: response.headers, body: await response.json() };
   }
   async function waitForJob(jobId) {
     for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -40,6 +47,14 @@ async function main() {
   }
 
   try {
+    const login = await request("/api/auth/login", "POST", {
+      email: process.env.DEFAULT_ADMIN_EMAIL,
+      password: process.env.DEFAULT_ADMIN_PASSWORD
+    });
+    assert.equal(login.status, 200);
+    cookie = login.headers.get("set-cookie")?.split(";")[0] || "";
+    const actor = { id: login.body.data.user.id, role: login.body.data.user.role };
+
     const createdTask = await request("/api/tasks", "POST", {
       title: "Precision HTTP task", workflowType: "precision", imageTypes: ["main"],
       brief: { layoutRequirement: "exact", outputSize: "1500x1500" }
@@ -62,7 +77,7 @@ async function main() {
       url: "/uploads/library-source.png",
       thumbnailUrl: "/uploads/library-source.png",
       createdBy: "designer-http"
-    });
+    }, { actor });
     const reusedSource = await request(`/api/tasks/${taskId}/assets/from-reference-library`, "POST", {
       referenceAssetIds: [librarySource.id],
       type: "source_image",
@@ -78,7 +93,11 @@ async function main() {
     sourceForm.append("files", new Blob([pngFixture], { type: "image/png" }), "source.png");
     sourceForm.append("type", "source_image");
     sourceForm.append("metadata", JSON.stringify({ precisionItemId: itemId }));
-    const sourceResponse = await fetch(`${baseUrl}/api/tasks/${taskId}/assets/upload`, { method: "POST", body: sourceForm });
+    const sourceResponse = await fetch(`${baseUrl}/api/tasks/${taskId}/assets/upload`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: sourceForm
+    });
     const source = { status: sourceResponse.status, body: await sourceResponse.json() };
     assert.equal(source.status, 201);
     assert.equal(source.body.data.asset.metadata.precisionItemId, itemId);

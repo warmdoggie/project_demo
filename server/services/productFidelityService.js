@@ -4,6 +4,11 @@ const { REQUIRED_CHECK_KEYS, verifyProductFidelity } = require("../providers/fid
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { patchSlot, summarizeSlots } = require("./generationState");
+const {
+  normalizeActor,
+  ownershipInconsistent,
+  requireOwnerRead
+} = require("./workspaceAccessService");
 
 const VALID_STATES = new Set(["match", "mismatch", "unknown"]);
 
@@ -104,11 +109,9 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
   return { report, version: updatedVersion };
 }
 
-async function getVerificationReport(versionId) {
-  const db = await readDatabase();
-  const report = db.verificationReports.find((candidate) => candidate.versionId === versionId);
+function buildVerificationReport(db, version) {
+  const report = db.verificationReports.find((candidate) => candidate.versionId === version?.id);
   if (!report) throw createHttpError(404, "NOT_FOUND", "Verification report was not found");
-  const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
   const item = db.promptOptimizationItems.find((candidate) => candidate.id === version?.promptOptimizationItemId);
   const summarizeAsset = (asset) => asset ? ({
     id: asset.id,
@@ -123,6 +126,17 @@ async function getVerificationReport(versionId) {
       .filter(Boolean),
     generatedAsset: summarizeAsset(db.assets.find((asset) => asset.id === version?.assetId))
   };
+}
+
+async function getVerificationReport(versionId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  if (!version) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+  const task = db.tasks.find((candidate) => candidate.id === version.taskId);
+  if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+  requireOwnerRead(actor, task.ownerUserId);
+  return buildVerificationReport(db, version);
 }
 
 async function manualApproveVerification(versionId, reason, actorId) {
@@ -176,7 +190,9 @@ async function manualApproveVerification(versionId, reason, actorId) {
       createdAt: now
     });
   });
-  return getVerificationReport(versionId);
+  const db = await readDatabase();
+  const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  return buildVerificationReport(db, version);
 }
 
 module.exports = {

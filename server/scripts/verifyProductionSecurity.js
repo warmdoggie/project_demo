@@ -296,6 +296,9 @@ async function verifyHttpSecurity() {
     assert.equal(healthPayload.success, true);
     assert.equal(healthPayload.data.status, "ok");
     assert.equal(healthPayload.data.version, process.env.APP_VERSION, "Health must expose the immutable release SHA");
+    for (const key of ["users", "tasks", "assets", "generationJobs", "generatedVersions"]) {
+      assert.equal(Object.hasOwn(healthPayload.data.storage, key), false, `Health must not expose global ${key} counts`);
+    }
     assert.equal(health.headers["x-content-type-options"], "nosniff");
     assert.equal(health.headers["x-powered-by"], undefined);
     const contentSecurityPolicy = health.headers["content-security-policy"];

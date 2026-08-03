@@ -10,6 +10,11 @@ const { createObjectStorage } = require("../storage/objectStorage");
 const { extensionForMimeType, generationVersionKey } = require("../storage/objectKeys");
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
+const {
+  normalizeActor,
+  ownershipInconsistent,
+  requireOwnerRead
+} = require("./workspaceAccessService");
 
 const { SLOT_CATALOG } = require("./temuSlotCatalog");
 
@@ -577,10 +582,14 @@ async function completeSlot(jobId, slotId, output) {
   return result;
 }
 
-async function getGenerationJob(id) {
+async function getGenerationJob(id, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const job = db.generationJobs.find((item) => item.id === id);
   if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+  const task = db.tasks.find((item) => item.id === job.taskId);
+  if (!task) ownershipInconsistent(actor, "Generation job parent task is missing");
+  requireOwnerRead(actor, task.ownerUserId);
   const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
   return { job, versions, assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)) };
 }

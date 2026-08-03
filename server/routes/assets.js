@@ -70,7 +70,7 @@ router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res
 
 router.get("/", async (req, res, next) => {
   try {
-    const assets = await assetService.listAssetsForTask(req.params.taskId);
+    const assets = await assetService.listAssetsForTask(req.params.taskId, req.currentUser);
     sendSuccess(res, { assets });
   } catch (error) {
     next(error);

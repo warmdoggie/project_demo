@@ -7,6 +7,12 @@ const assetService = require("./assetService");
 const referenceAssetService = require("./referenceAssetService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const {
+  findReferenceForAccess,
+  normalizeActor,
+  ownershipInconsistent,
+  requireOwnerRead
+} = require("./workspaceAccessService");
 
 function createStoredImageService(options = {}) {
   const objectStorage = options.objectStorage || createObjectStorage();
@@ -96,7 +102,8 @@ function createStoredImageService(options = {}) {
     });
   }
 
-  async function resolveStoredRecord({ kind, id }) {
+  async function resolveStoredRecord({ kind, id, actor: actorInput }) {
+    const actor = normalizeActor(actorInput);
     const collection = kind === "assets"
       ? "assets"
       : kind === "reference-assets" ? "referenceAssets" : null;
@@ -106,6 +113,14 @@ function createStoredImageService(options = {}) {
       : null;
 
     if (!record) throw createHttpError(404, "NOT_FOUND", "Stored object was not found");
+
+    if (collection === "assets") {
+      const task = (db.tasks || []).find((candidate) => candidate.id === record.taskId);
+      if (!task) ownershipInconsistent(actor, "Stored asset parent task is missing");
+      requireOwnerRead(actor, task.ownerUserId);
+    } else {
+      findReferenceForAccess(db, record.id, actor, "read");
+    }
 
     const objectKey = String(record.objectKey || "").trim();
     if (!objectKey) {

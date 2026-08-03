@@ -136,15 +136,25 @@ async function main() {
     await ensureDefaultUser();
     const { readDatabase, writeDatabase } = require("../repositories/storageRepository");
     const db = await readDatabase();
+    const actor = { id: db.users[0].id, role: "admin" };
     await writeDatabase({
       ...db,
+      tasks: [{
+        id: "task_private",
+        title: "Private object fixture",
+        ownerUserId: actor.id,
+        ownershipState: "owned",
+        createdBy: actor.id
+      }],
       assets: [{
         id: "asset_private",
+        taskId: "task_private",
         bucket: "heci-002",
         objectKey: "frame/tasks/task_1/sources/asset_private.png",
         url: "/api/stored-objects/assets/asset_private"
       }, {
         id: "asset_shared_identity",
+        taskId: "task_private",
         bucket: "heci-002",
         objectKey: "frame/reference-assets/shared/source.png",
         url: "/api/stored-objects/assets/asset_shared_identity"
@@ -214,7 +224,12 @@ async function main() {
         objectKey: "frame/reference-assets/concurrent-delete/source.png",
         url: "/api/stored-objects/reference-assets/reference_concurrent_delete",
         thumbnailUrl: "/api/stored-objects/reference-assets/reference_concurrent_delete"
-      }]
+      }].map((asset) => ({
+        ...asset,
+        ownerUserId: actor.id,
+        ownershipState: "owned",
+        createdBy: actor.id
+      }))
     });
 
     server = await new Promise((resolve) => {
@@ -246,8 +261,8 @@ async function main() {
     const cookie = login.response.headers.get("set-cookie")?.split(";")[0];
     assert.match(cookie || "", /^frame\.sid=/, "login must issue a usable session cookie");
     process.env.AUTH_REQUIRED = "false";
-    const offlineBusinessApi = await request(baseUrl, "/api/tasks");
-    assert.equal(offlineBusinessApi.response.status, 200, "AUTH_REQUIRED=false must preserve offline business API verification");
+    const offlineBusinessApi = await request(baseUrl, "/api/tasks", { headers: { Cookie: cookie } });
+    assert.equal(offlineBusinessApi.response.status, 200, "Authenticated business API verification remains available when AUTH_REQUIRED=false");
 
     const authenticated = await request(baseUrl, "/api/stored-objects/assets/asset_private", {
       headers: { Cookie: cookie }
@@ -326,7 +341,7 @@ async function main() {
     const { deleteReferenceAsset } = require("../services/referenceAssetService");
     const retainedByTask = await deleteReferenceAsset(
       "reference_shared_identity",
-      "user_private",
+      actor,
       { objectStorage: fakeObjectStorage }
     );
     assert.equal(retainedByTask.retainedFile, true, "a task asset with the same object identity must retain the object");
@@ -334,7 +349,7 @@ async function main() {
 
     const deletedDespiteSameUrl = await deleteReferenceAsset(
       "reference_same_url_a",
-      "user_private",
+      actor,
       { objectStorage: fakeObjectStorage }
     );
     assert.equal(deletedDespiteSameUrl.retainedFile, false, "URL equality must not retain a different stored object");
@@ -342,7 +357,7 @@ async function main() {
 
     const retainedByReference = await deleteReferenceAsset(
       "reference_pair_a",
-      "user_private",
+      actor,
       { objectStorage: fakeObjectStorage }
     );
     assert.equal(retainedByReference.retainedFile, true, "a remaining reference with the same object identity must retain the object");
@@ -352,7 +367,7 @@ async function main() {
     const storageDeleteError = new Error("OSS delete unavailable");
     deleteError = storageDeleteError;
     await assert.rejects(
-      deleteReferenceAsset("reference_retry_delete", "user_private", { objectStorage: fakeObjectStorage }),
+      deleteReferenceAsset("reference_retry_delete", actor, { objectStorage: fakeObjectStorage }),
       (error) => error === storageDeleteError
     );
     deleteError = null;
@@ -370,7 +385,7 @@ async function main() {
 
     const retriedDelete = await deleteReferenceAsset(
       "reference_retry_delete",
-      "user_private",
+      actor,
       { objectStorage: fakeObjectStorage }
     );
     assert.equal(retriedDelete.retainedFile, false);
@@ -399,8 +414,8 @@ async function main() {
       title: "Pending reference race",
       productName: "Race fixture",
       workflowType: "single",
-      createdBy: "user_private"
-    });
+      createdBy: actor.id
+    }, actor);
     let markDeleteStarted;
     let releaseDelete;
     const deleteStarted = new Promise((resolve) => { markDeleteStarted = resolve; });
@@ -408,7 +423,7 @@ async function main() {
     deleteGate = { markStarted: markDeleteStarted, waitForRelease };
     const concurrentDeletion = deleteReferenceAsset(
       "reference_concurrent_delete",
-      "user_private",
+      actor,
       { objectStorage: fakeObjectStorage }
     );
     await deleteStarted;
@@ -418,11 +433,11 @@ async function main() {
           referenceAssetIds: ["reference_concurrent_delete"],
           type: "product_white_bg",
           selectionMode: "single"
-        }, "user_private"),
+        }, actor.id),
         (error) => error?.code === "NOT_FOUND",
         "A pending reference must be unselectable while its object is being deleted"
       );
-      const visibleReferences = await referenceAssetService.listReferenceAssets();
+      const visibleReferences = await referenceAssetService.listReferenceAssets({}, actor);
       assert.equal(
         visibleReferences.some((asset) => asset.id === "reference_concurrent_delete"),
         false,
@@ -448,7 +463,7 @@ async function main() {
     const objectDeletesBeforeLegacy = deleteCalls.length;
     const retainedLegacy = await deleteReferenceAsset(
       "legacy_shared_a",
-      "user_private",
+      actor,
       { objectStorage: fakeObjectStorage }
     );
     assert.equal(retainedLegacy.retainedFile, true, "legacy uploads must retain URL-based reference counting until migration");
@@ -457,7 +472,7 @@ async function main() {
     const legacyFile = path.join(storageDir, "uploads", "legacy-unique.png");
     await fs.mkdir(path.dirname(legacyFile), { recursive: true });
     await fs.writeFile(legacyFile, "legacy");
-    await deleteReferenceAsset("legacy_unique", "user_private", { objectStorage: fakeObjectStorage });
+    await deleteReferenceAsset("legacy_unique", actor, { objectStorage: fakeObjectStorage });
     await assert.rejects(fs.access(legacyFile), { code: "ENOENT" });
     assert.equal(deleteCalls.length, objectDeletesBeforeLegacy, "legacy file deletion must remain on the filesystem branch");
 

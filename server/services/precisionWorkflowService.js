@@ -2,6 +2,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
 const generationProvider = require("../providers/generationProvider");
 const generationService = require("./generationService");
 
@@ -128,9 +129,13 @@ async function updatePrecisionItem(itemId, patch = {}, actorId = "local-user") {
   return updated;
 }
 
-async function getPrecisionWorkspace(taskId) {
+async function getPrecisionWorkspace(taskId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
-  const task = await precisionTask(db, taskId);
+  const task = findTaskForAccess(db, taskId, actor, "read");
+  if (task.workflowType !== "precision") {
+    throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", "Task is not a precision workflow");
+  }
   const versions = db.generatedVersions.filter((version) => version.taskId === taskId);
   const versionIds = new Set(versions.map((version) => version.id));
   return {

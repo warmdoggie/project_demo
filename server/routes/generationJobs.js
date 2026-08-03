@@ -30,7 +30,7 @@ router.post("/generation-jobs/:jobId/slots/:slotId/retry", requireRole(["admin",
 
 router.get("/generation-jobs/:id", async (req, res, next) => {
   try {
-    const result = await generationService.getGenerationJob(req.params.id);
+    const result = await generationService.getGenerationJob(req.params.id, req.currentUser);
     sendSuccess(res, result);
   } catch (error) {
     next(error);

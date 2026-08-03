@@ -13,8 +13,8 @@ router.get("/versions/:id/verification-report", async (req, res, next) => {
     const db = await readDatabase();
     const version = db.generatedVersions.find((candidate) => candidate.id === req.params.id);
     const report = version?.precisionOperationId
-      ? await precisionFidelityService.getPrecisionVerificationReport(req.params.id)
-      : await fidelityService.getVerificationReport(req.params.id);
+      ? await precisionFidelityService.getPrecisionVerificationReport(req.params.id, req.currentUser)
+      : await fidelityService.getVerificationReport(req.params.id, req.currentUser);
     sendSuccess(res, { report });
   } catch (error) {
     next(error);

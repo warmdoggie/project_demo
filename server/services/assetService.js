@@ -2,6 +2,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 
 const ALLOWED_STORAGE_TYPES = new Set(["local", "s3", "oss", "supabase", "external"]);
@@ -258,9 +259,10 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorId) {
   return createdAssets;
 }
 
-async function listAssetsForTask(taskId) {
+async function listAssetsForTask(taskId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
-  await ensureTaskExists(db, taskId);
+  findTaskForAccess(db, taskId, actor, "read");
 
   return db.assets
     .filter((asset) => asset.taskId === taskId)

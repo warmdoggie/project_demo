@@ -20,10 +20,10 @@ function createStoredObjectRouter(options = {}) {
   async function redirectStoredObject(kind, req, res, next) {
     let record;
     try {
-      record = await resolveStoredRecord({ kind, id: req.params.id });
+      record = await resolveStoredRecord({ kind, id: req.params.id, actor: req.currentUser });
     } catch (error) {
       const expectedError = (error.status === 404 && error.code === "NOT_FOUND")
-        || (error.status === 409 && error.code === "OBJECT_NOT_MIGRATED");
+        || (error.status === 409 && ["OBJECT_NOT_MIGRATED", "OWNERSHIP_INCONSISTENT"].includes(error.code));
       next(expectedError ? error : privateObjectUnavailable());
       return;
     }

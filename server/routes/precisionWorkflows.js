@@ -9,7 +9,7 @@ const actor = (req) => req.currentUser?.id || req.body?.createdBy || "local-user
 
 router.get("/tasks/:taskId/precision-workspace", async (req, res, next) => {
   try {
-    sendSuccess(res, await precisionWorkflowService.getPrecisionWorkspace(req.params.taskId));
+    sendSuccess(res, await precisionWorkflowService.getPrecisionWorkspace(req.params.taskId, req.currentUser));
   } catch (error) { next(error); }
 });
 
