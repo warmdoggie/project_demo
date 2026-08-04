@@ -579,16 +579,19 @@ sudo env CANDIDATE_SHA="$CANDIDATE_SHA" FRAME_SHARED_INGRESS=true /usr/bin/bash 
   usermod --lock --home /nonexistent --shell /usr/sbin/nologin frame-deploy
   chown root:frame-deploy /srv/frame/app
   chmod 0750 /srv/frame/app
-  deploy_head="$(sudo -u frame-deploy -- git --no-replace-objects -C /srv/frame/app rev-parse "HEAD^{commit}")"
-  deploy_dirty="$(sudo -u frame-deploy -- git --no-replace-objects -C /srv/frame/app --no-optional-locks status --porcelain --untracked-files=normal)"
+  deploy_head="$(sudo -u frame-deploy -- git -c safe.directory=/srv/frame/app --no-replace-objects -C /srv/frame/app rev-parse "HEAD^{commit}")"
+  deploy_dirty="$(sudo -u frame-deploy -- git -c safe.directory=/srv/frame/app --no-replace-objects -C /srv/frame/app --no-optional-locks status --porcelain --untracked-files=normal)"
   test "$deploy_head" = "$CANDIDATE_SHA"
   test -z "$deploy_dirty"
   install -d -o root -g root -m 0755 /usr/local/sbin
   launcher_temp="$(mktemp /usr/local/sbin/.frame-operations.XXXXXX)"
   cleanup_launcher() { rm -f -- "$launcher_temp"; }
   trap cleanup_launcher EXIT
-  install -o root -g root -m 0755 /srv/frame/app/deploy/scripts/frame-operations.sh "$launcher_temp"
-  cmp -s -- /srv/frame/app/deploy/scripts/frame-operations.sh "$launcher_temp"
+  git --no-replace-objects -C /srv/frame/app cat-file blob "$CANDIDATE_SHA:deploy/scripts/frame-operations.sh" > "$launcher_temp"
+  chown root:root "$launcher_temp"
+  chmod 0755 "$launcher_temp"
+  test "$(stat -c "%U:%G %a" "$launcher_temp")" = "root:root 755"
+  /usr/bin/bash -n "$launcher_temp"
   mv -f -- "$launcher_temp" /usr/local/sbin/frame-operations
   trap - EXIT
   /usr/local/sbin/frame-operations install "$CANDIDATE_SHA"
@@ -602,7 +605,7 @@ systemctl is-active nginx || true
 docker inspect gitlab --format '{{.State.Health.Status}}'
 ```
 
-Expected: Nginx is enabled but inactive; GitLab remains healthy on public `80/443`; FRAME directories and tooling exist. The one-time chicken-egg bridge verifies and atomically publishes only the fixed launcher from the root-owned exact checkout; it installs the immutable candidate snapshot before dispatching bootstrap, so root never executes checkout bootstrap bytes. Any later rerun must revalidate the exact SHA and use `/usr/local/sbin/frame-operations bootstrap "$CANDIDATE_SHA"`.
+Expected: Nginx is enabled but inactive; GitLab remains healthy on public `80/443`; FRAME directories and tooling exist. The one-time chicken-egg bridge verifies the root-owned exact checkout, stages the fixed launcher from the approved exact Git object, and atomically publishes it root-owned at mode `0755`; it installs the immutable candidate snapshot before dispatching bootstrap, so root never executes checkout script bytes. Command-scoped `safe.directory` exceptions permit only the required `frame-deploy` reads while the checkout remains root-owned, without changing global or system Git configuration. Any later rerun must revalidate the exact SHA and use `/usr/local/sbin/frame-operations bootstrap "$CANDIDATE_SHA"`.
 
 After bootstrap, verify ownership and the same immutable checkout through the deployment identity:
 

@@ -63,7 +63,7 @@ mode_for_asset() {
 }
 
 run_trusted_git() {
-  sudo -u frame-deploy -- git --no-replace-objects -C "$REPO_DIR" "$@"
+  sudo -u frame-deploy -- git -c safe.directory="$REPO_DIR" --no-replace-objects -C "$REPO_DIR" "$@"
 }
 
 cleanup() {

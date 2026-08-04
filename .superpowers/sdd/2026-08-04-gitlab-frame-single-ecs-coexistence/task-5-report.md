@@ -210,6 +210,21 @@ The plan now documents a chicken-egg-safe bridge inside that same strict root sh
 ### TDD evidence
 
 - RED command: focused compilation of `server/scripts/verifyCoHostedIngress.js` through the static plan contracts.
+- Exact focused invocation for that static plan-contract scope appears below.
+
+```powershell
+@'
+const fs = require("fs");
+const path = require("path");
+const file = path.resolve("server/scripts/verifyCoHostedIngress.js");
+const source = fs.readFileSync(file, "utf8");
+const end = source.indexOf("\nfunction makeHarness");
+if (end < 0) throw new Error("focus marker missing");
+new Function("require", "__dirname", source.slice(0, end))(require, path.dirname(file));
+console.log(JSON.stringify({ ok: true, scope: "august-plan-contract" }));
+'@ | node
+```
+
 - RED result: exit 1 in 0.2 s with `The cohost plan bootstrap bridge must install the approved root-owned snapshot through the launcher`; the failure output showed the direct `/usr/bin/bash /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh` command.
 - Minimal implementation: added one August-plan bootstrap-block contract and changed only the August cohost plan's Step 2 chicken-egg wording, Step 3 strict shell, and its matching expected-result paragraph.
 - GREEN: the same focused plan contract exited 0 in 0.2 s.
@@ -221,3 +236,109 @@ No real ECS, cloud, Docker, Nginx, GitLab, Certbot, database, remote Git, push, 
 ### Commit
 
 - Focused Fix round3 commit to follow: `docs: dispatch cohost bootstrap through launcher`.
+
+---
+
+## Fix round4
+
+### Findings closed
+
+1. The first-bootstrap bridge now reads the fixed launcher directly from the approved replacement-disabled exact Git object with `cat-file blob "$CANDIDATE_SHA:deploy/scripts/frame-operations.sh"`. Root stages those bytes in `/usr/local/sbin`, enforces `root:root 0755`, checks Bash syntax, and atomically renames the same-directory temporary into `/usr/local/sbin/frame-operations`. It never installs or compares launcher bytes through the checkout pathname.
+2. The root-owned checkout remains `root:frame-deploy 0750` until the snapshot bootstrap's terminal ownership handoff. Both explicit deploy-identity probes and the launcher's unified `run_trusted_git` wrapper use only command-scoped `-c safe.directory=/srv/frame/app`, while retaining `sudo -u frame-deploy`, `--no-replace-objects`, and `--no-optional-locks` on status calls. No global or system Git configuration is written.
+3. The Fix round3 section now records the exact focused plan-contract invocation instead of only describing it.
+
+### Exact RED/GREEN evidence
+
+The August-plan contract was run with:
+
+```powershell
+@'
+const fs = require("fs");
+const path = require("path");
+const file = path.resolve("server/scripts/verifyCoHostedIngress.js");
+const source = fs.readFileSync(file, "utf8");
+const end = source.indexOf("\nfunction makeHarness");
+if (end < 0) throw new Error("focus marker missing");
+new Function("require", "__dirname", source.slice(0, end))(require, path.dirname(file));
+console.log(JSON.stringify({ ok: true, scope: "august-plan-contract" }));
+'@ | node
+```
+
+RED output, before changing the plan or launcher, was exit 1 in 0.2 seconds:
+
+```text
+AssertionError [ERR_ASSERTION]: Cohost plan bootstrap trust boundary failed:
+launcher bytes must come directly from the approved exact Git object, never the checkout path
+root-owned checkout probes must use a command-scoped safe.directory override under frame-deploy
+actual: [
+  'launcher bytes must come directly from the approved exact Git object, never the checkout path',
+  'root-owned checkout probes must use a command-scoped safe.directory override under frame-deploy'
+]
+expected: []
+```
+
+GREEN output from the identical command was exit 0 in 0.2 seconds:
+
+```text
+{"ok":true,"scope":"august-plan-contract"}
+```
+
+The real-Git ownership regression was run with:
+
+```powershell
+@'
+const fs = require("fs");
+const path = require("path");
+const file = path.resolve("server/scripts/verifyOperationsArtifacts.js");
+const source = fs.readFileSync(file, "utf8");
+const end = source.indexOf("\nfunction verifyCertbotDeployHookRuntime");
+if (end < 0) throw new Error("focus marker missing");
+const focused = source.slice(0, end) + `
+const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "frame-root-operations-focus-"));
+try {
+  verifyRootOperationsRuntime(temporaryRoot);
+} finally {
+  fs.rmSync(temporaryRoot, { recursive: true, force: true });
+}
+`;
+new Function("require", "__dirname", focused)(require, path.dirname(file));
+console.log(JSON.stringify({ ok: true, scope: "root-operations-runtime" }));
+'@ | node
+```
+
+RED output, before adding the unified command-scoped override, was exit 1 in 0.5 seconds. The fixture uses real Git with `GIT_TEST_ASSUME_DIFFERENT_OWNER=1` and exposed the standard ownership rejection:
+
+```text
+AssertionError [ERR_ASSERTION]: The frame-deploy Git wrapper must narrowly allow the root-owned checkout: fatal: detected dubious ownership in repository at 'C:/Users/EDY/AppData/Local/Temp/frame-root-operations-focus-5Zzlly/root-operations/repo'
+To add an exception for this directory, call:
+
+        git config --global --add safe.directory C:/Users/EDY/AppData/Local/Temp/frame-root-operations-focus-5Zzlly/root-operations/repo
+
+128 !== 0
+```
+
+The test deliberately did not follow Git's suggested persistent-global command. GREEN output from the identical command after the one-line wrapper change was exit 0 in 18.8 seconds:
+
+```text
+{"ok":true,"scope":"root-operations-runtime"}
+```
+
+### Focused verification
+
+| Command / check | Exit | Duration | Result |
+| --- | ---: | ---: | --- |
+| August-plan focused command above | 0 | 0.2 s | `{"ok":true,"scope":"august-plan-contract"}` |
+| Root-operations artifact plus real-Git runtime focus (same extraction, calling both `verifyRootOperationsArtifact()` and `verifyRootOperationsRuntime()`) | 0 | 19.0 s | `{"ok":true,"scope":"root-operations-artifact-and-runtime"}` |
+| `npm.cmd run verify:operations-artifacts` | 0 | 61.9 s | `{"ok":true,"checks":101}` |
+| `node --check server/scripts/verifyCoHostedIngress.js` | 0 | included in 0.3 s syntax pair | No output |
+| `node --check server/scripts/verifyOperationsArtifacts.js` | 0 | included in 0.3 s syntax pair | No output |
+| `bash -n deploy/scripts/frame-operations.sh` | 0 | included in 0.4 s Bash pair | No output |
+| Extracted August-plan Step 3 fenced block piped to `bash -n` | 0 | included in 0.4 s Bash pair | No output |
+| `git diff --check` | 0 | included in 0.3 s repository pair | No output |
+| `git diff --name-only 7ede855 -- a.md baozhen.md prompt.md` | 0 | included in 0.3 s repository pair | No output; all protected files remain unchanged |
+
+No aggregate, full cohost, ECS, Docker daemon, Nginx, GitLab, Certbot, PostgreSQL, OSS, cloud/provider, DNS, credential, remote Git, push, or remote-query operation was run. No secret, private-key material, production value, or public IP was read or recorded.
+
+### Commit
+
+- Focused Fix round4 commit to follow: `ops: harden first bootstrap Git boundary`.

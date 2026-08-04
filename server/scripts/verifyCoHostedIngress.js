@@ -188,6 +188,17 @@ assert.match(cohostPlanBootstrap, /FRAME_SHARED_INGRESS=true[\s\\\n]+\/usr\/loca
   "The cohost plan strict root shell must dispatch bootstrap through the root-owned launcher with the approved SHA");
 assert.doesNotMatch(cohostPlanBootstrap, /\/usr\/bin\/bash \/srv\/frame\/app\/deploy\/scripts\/bootstrap-ubuntu\.sh/,
   "The cohost plan must never execute checkout bootstrap bytes directly as root");
+const cohostPlanBootstrapFailures = [];
+if (!/git --no-replace-objects -C \/srv\/frame\/app cat-file blob "\$CANDIDATE_SHA:deploy\/scripts\/frame-operations\.sh" > "\$launcher_temp"/.test(cohostPlanBootstrap)
+    || /(?:install|cmp)[^\n]*\/srv\/frame\/app\/deploy\/scripts\/frame-operations\.sh/.test(cohostPlanBootstrap)) {
+  cohostPlanBootstrapFailures.push("launcher bytes must come directly from the approved exact Git object, never the checkout path");
+}
+if (!/deploy_head="\$\(sudo -u frame-deploy -- git -c safe\.directory=\/srv\/frame\/app --no-replace-objects -C \/srv\/frame\/app rev-parse "HEAD\^\{commit\}"\)"/.test(cohostPlanBootstrap)
+    || !/deploy_dirty="\$\(sudo -u frame-deploy -- git -c safe\.directory=\/srv\/frame\/app --no-replace-objects -C \/srv\/frame\/app --no-optional-locks status --porcelain --untracked-files=normal\)"/.test(cohostPlanBootstrap)
+    || /git config[^\n]*(?:--global|--system)[^\n]*safe\.directory/.test(cohostPlanBootstrap)) {
+  cohostPlanBootstrapFailures.push("root-owned checkout probes must use a command-scoped safe.directory override under frame-deploy");
+}
+assert.deepEqual(cohostPlanBootstrapFailures, [], `Cohost plan bootstrap trust boundary failed:\n${cohostPlanBootstrapFailures.join("\n")}`);
 
 function makeHarness(name, options = {}) {
   const temporaryRoot = fs.mkdtempSync(path.join(root, `.frame-cohost-${name}-`));

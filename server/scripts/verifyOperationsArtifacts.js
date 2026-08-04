@@ -617,7 +617,8 @@ function verifyRootOperationsArtifact() {
   assert.equal(assignmentValue(statements, "REPO_DIR"), "/srv/frame/app");
   assert.equal(assignmentValue(statements, "OPERATIONS_ROOT"), "/usr/local/lib/frame-operations");
   assert.equal(assignmentValue(statements, "LAUNCHER_PATH"), "/usr/local/sbin/frame-operations");
-  requireStatement(statements, ["sudo", "-u", "frame-deploy", "--", "git", "--no-replace-objects", "-C", "$REPO_DIR"], "The installer must disable replacement objects for every approved-object read");
+  requireStatement(statements, ["sudo", "-u", "frame-deploy", "--", "git", "-c", "safe.directory=$REPO_DIR", "--no-replace-objects", "-C", "$REPO_DIR"], "The installer must narrowly trust the root-owned checkout while disabling replacement objects for every approved-object read");
+  assert.doesNotMatch(source, /git config[^\n]*(?:--global|--system)[^\n]*safe\.directory/, "The installer must not persist a global or system safe.directory exception");
   requireStatement(statements, ["cat-file", "blob", "$candidate:deploy/scripts/frame-operations.sh"], "The fixed launcher must export the candidate's own installer before interpreting its asset list");
   requireStatement(statements, ["/usr/bin/bash", "$CANDIDATE_INSTALLER", "--install-candidate", "$candidate"], "The fixed launcher must execute the exact candidate installer");
   requireStatement(statements, ["cat-file", "blob", "$candidate:$asset"], "The installer must export each fixed asset from the approved exact object");
@@ -687,6 +688,23 @@ function verifyRootOperationsRuntime(temporaryRoot) {
   git(["add", "."]);
   git(["commit", "--quiet", "-m", "approved snapshot"]);
   const approvedSha = git(["rev-parse", "HEAD"]);
+  const safeDirectoryHarness = `
+REPO_DIR='${bashPath(repository)}'
+sudo() {
+  [[ "$1 $2 $3 $4" == "-u frame-deploy -- git" ]] || return 91
+  shift 4
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 command git "$@"
+}
+export -f sudo
+${extractShellFunction(source, "run_trusted_git")}
+run_trusted_git rev-parse --verify 'HEAD^{commit}'
+run_trusted_git --no-optional-locks status --porcelain --untracked-files=normal
+`;
+  const safeDirectoryResult = runBashHarness(safeDirectoryHarness);
+  assert.equal(safeDirectoryResult.status, 0,
+    `The frame-deploy Git wrapper must narrowly allow the root-owned checkout: ${safeDirectoryResult.stderr}`);
+  assert.equal(safeDirectoryResult.stdout, `${approvedSha}\n`,
+    "The scoped safe.directory path must preserve exact HEAD and clean-status output");
   const approvedHealth = fs.readFileSync(path.join(repository, "deploy/systemd/frame-health.service"), "utf8");
   const originalBlob = git(["rev-parse", `${approvedSha}:deploy/systemd/frame-health.service`]);
   const maliciousHealth = "[Service]\nExecStart=/bin/sh -c 'malicious replacement'\n";
@@ -782,7 +800,8 @@ ${launcherSource}
     "An old trampoline must let the candidate installer export a newly introduced asset");
   const gitEvents = fs.readFileSync(eventFile, "utf8").split(/\r?\n/).filter((line) => line.startsWith("sudo "));
   assert(gitEvents.length > rootOperationAssets.length, "The installer fixture must execute real Git object reads");
-  assert(gitEvents.every((line) => line.includes(" git --no-replace-objects -C ")), "Every installer Git invocation must disable replacement objects");
+  assert(gitEvents.every((line) => line.includes(` git -c safe.directory=${bashPath(repository)} --no-replace-objects -C `)),
+    "Every installer Git invocation must narrowly trust the checkout and disable replacement objects");
   assert.equal(fs.readFileSync(path.join(operationsRoot, "current"), "utf8"), `releases/${approvedSha}\n`, "Current must point at the approved immutable release");
   assert.equal(fs.readFileSync(launcherPath, "utf8"), legacyTrampoline, "Candidate installation must leave the fixed live trampoline unchanged");
 
