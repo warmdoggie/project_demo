@@ -385,7 +385,8 @@ function verifyProductionAggregate() {
     "node server/scripts/verifyPostgresSessions.js",
     "node server/scripts/verifyProductionSecurity.js",
     "node server/scripts/verifyProductionArtifacts.js",
-    "node server/scripts/verifyOperationsArtifacts.js"
+    "node server/scripts/verifyOperationsArtifacts.js",
+    "npm run verify:cohost-ingress"
   ];
 
   assert.equal(scripts["verify:workspace-http"], "node server/scripts/verifyWorkspaceIsolationHttp.js");
