@@ -112,6 +112,7 @@ function makeHarness(name, options = {}) {
   const lockFile = path.join(temporaryRoot, "run", "lock", "switch.lock");
   const logFile = path.join(temporaryRoot, "events.log");
   const healthFile = path.join(temporaryRoot, "health");
+  const postManifestState = path.join(temporaryRoot, "post-manifest-destination-mutated");
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   fs.mkdirSync(path.join(gitlabRoot, "config", "ssl"), { recursive: true });
   fs.mkdirSync(path.join(nginxRoot, "sites-available"), { recursive: true });
@@ -162,12 +163,27 @@ function makeHarness(name, options = {}) {
       .replace("ROLLBACK_ARMED=false\n  printf 'shared ingress applied; rollback directory: %s\\n' \"$BACKUP_DIRECTORY\"",
         "harness_trace apply-after-curl\n  ROLLBACK_ARMED=false\n  printf 'shared ingress applied; rollback directory: %s\\n' \"$BACKUP_DIRECTORY\"\n  harness_trace apply-return");
   }
+  if (options.postManifestDestinationMutation) {
+    const applySequence = "create_backup; validate_restore_destinations \"$BACKUP_DIRECTORY\" || die \"managed destination ancestry changed before apply\"; install_shared_ingress";
+    assert(rewritten.includes(applySequence), "Harness post-manifest hook must match the production apply sequence");
+    rewritten = rewritten.replace(applySequence,
+      "create_backup; harness_mutate_destination_after_manifest; validate_restore_destinations \"$BACKUP_DIRECTORY\" || die \"managed destination ancestry changed before apply\"; install_shared_ingress");
+    if (options.removePostManifestGate) {
+      rewritten = rewritten.replace("validate_restore_destinations \"$BACKUP_DIRECTORY\" || die \"managed destination ancestry changed before apply\"; ", "");
+    }
+    rewritten = rewritten.replace("  ROLLBACK_ARMED=true", "  printf 'rollback-armed\\n' >> \"$HARNESS_LOG\"\n  ROLLBACK_ARMED=true");
+  }
 
   const mocks = `
 HARNESS_LOG='${bashPath(logFile)}'
 HARNESS_HEALTH='${bashPath(healthFile)}'
 HARNESS_PROJECT='${bashPath(root)}'
 HARNESS_FRAME_ROOT='${bashPath(frameRoot)}'
+HARNESS_POST_MANIFEST_STATE='${bashPath(postManifestState)}'
+harness_mutate_destination_after_manifest() {
+  printf 'post-manifest-destination-mutation\\n' >> "$HARNESS_LOG"
+  : > "$HARNESS_POST_MANIFEST_STATE"
+}
 harness_trace() {
   [[ "\${HARNESS_TRACE_LIFECYCLE:-}" == "1" ]] || return 0
   printf 'trace %s phase=%s pid=%s subshell=%s\\n' "$EPOCHREALTIME" "$1" "$BASHPID" "$BASH_SUBSHELL" >> "$HARNESS_LOG"
@@ -193,7 +209,8 @@ ln() {
 }
 stat() {
   local format="$2" target="\${@: -1}"
-  if [[ -n "\${HARNESS_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_UNTRUSTED_PATH" ]]; then
+  if [[ ( -n "\${HARNESS_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_UNTRUSTED_PATH" ) ||
+        ( -f "$HARNESS_POST_MANIFEST_STATE" && -n "\${HARNESS_POST_MANIFEST_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_POST_MANIFEST_UNTRUSTED_PATH" ) ]]; then
     if [[ "$format" == "%u" ]]; then printf '1000\\n'
     elif [[ "$format" == "%g" ]]; then printf '1000\\n'
     elif [[ "$format" == "%a" ]]; then printf '777\\n'
@@ -267,7 +284,7 @@ nginx() {
 }
 systemctl() {
   printf 'systemctl %s\\n' "$*" >> "$HARNESS_LOG"
-  if [[ " $* " == *" is-active "* ]]; then [[ "\${HARNESS_NGINX_ACTIVE:-}" == "1" ]]; else return 0; fi
+  if [[ " $* " == *" is-active "* ]]; then return "\${HARNESS_SYSTEMCTL_PROBE_RC:-3}"; else return 0; fi
 }
 sudo() {
   printf 'sudo %s\\n' "$*" >> "$HARNESS_LOG"
@@ -297,7 +314,8 @@ curl() {
     env: {
       ...process.env,
       SHARED_INGRESS_CANDIDATE_SHA: "0123456789abcdef0123456789abcdef01234567",
-      ...(options.active ? { HARNESS_NGINX_ACTIVE: "1" } : {}),
+      ...(options.active ? { HARNESS_SYSTEMCTL_PROBE_RC: "0" } : {}),
+      ...(options.systemctlProbeRc !== undefined ? { HARNESS_SYSTEMCTL_PROBE_RC: String(options.systemctlProbeRc) } : {}),
       ...(options.nonroot ? { HARNESS_NONROOT: "1000" } : {}),
       ...(options.lockBusy ? { HARNESS_LOCK_BUSY: "1" } : {}),
       ...(options.traceLifecycle ? { HARNESS_TRACE_LIFECYCLE: "1" } : {}),
@@ -349,28 +367,79 @@ function verifyRuntime() {
     fs.rmSync(mismatch.temporaryRoot, { recursive: true, force: true });
   }
 
-  const applyDestination = makeHarness("apply-destination", { existingBootstrap: true });
+  const probeError = makeHarness("probe-error", { systemctlProbeRc: 4 });
   try {
-    const originalGitlabRb = fs.readFileSync(path.join(applyDestination.gitlabRoot, "config", "gitlab.rb"), "utf8");
-    const outsideSentinel = path.join(applyDestination.temporaryRoot, "outside", "sentinel");
-    write(outsideSentinel, "outside-preserved\n");
-    const result = applyDestination.run(["--apply", "--confirm-gitlab-downtime"], {
-      HARNESS_UNTRUSTED_PATH: bashPath(path.join(applyDestination.nginxRoot, "bootstrap-tls"))
-    });
-    assert.notEqual(result.status, 0, "Apply must reject an untrusted managed destination ancestor");
-    assert.equal(fs.readFileSync(path.join(applyDestination.gitlabRoot, "config", "gitlab.rb"), "utf8"), originalGitlabRb,
-      "Destination ancestry must be rejected before any live GitLab configuration write");
-    assert.equal(fs.existsSync(path.join(applyDestination.gitlabRoot, "compose.override.yml")), false,
-      "Destination ancestry must be rejected before installing the loopback override");
-    assert.equal(fs.existsSync(path.join(applyDestination.gitlabRoot, "config", "gitlab-proxy.rb")), false,
-      "Destination ancestry must be rejected before installing the GitLab proxy include");
-    assert.equal(fs.existsSync(path.join(applyDestination.nginxRoot, "sites-available", "gitlab.heciai.net.conf")), false,
-      "Destination ancestry must be rejected before installing Nginx sites");
-    assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "outside-preserved\n");
-    assert.doesNotMatch(applyDestination.events(), /docker compose[^\n]* stop gitlab/,
-      "Destination ancestry rejection must precede GitLab downtime");
+    const before = snapshot(probeError.temporaryRoot);
+    const result = probeError.run(["--preflight"]);
+    assert.notEqual(result.error?.code, "ETIMEDOUT", "A systemctl probe error must fail directly, not by timeout");
+    assert.notEqual(result.status, 0, "Preflight must reject an indeterminate Nginx activity state");
+    assert.match(result.stderr, /cannot determine Nginx activity: systemctl is-active returned rc=4/);
+    assert.equal(fs.existsSync(path.join(probeError.gitlabRoot, "admin-backups")), false,
+      "A systemctl probe error must fail before backup creation");
+    assert.doesNotMatch(probeError.events(), /docker compose[^\n]* stop gitlab|systemctl stop nginx/,
+      "A systemctl probe error must fail before downtime");
+    const after = snapshot(probeError.temporaryRoot);
+    assert.deepEqual(after.filter(([entry]) => entry !== "events.log" && !entry.startsWith("run/")),
+      before.filter(([entry]) => entry !== "events.log" && !entry.startsWith("run/")),
+      "A systemctl probe error must fail before persistent writes");
   } finally {
-    fs.rmSync(applyDestination.temporaryRoot, { recursive: true, force: true });
+    fs.rmSync(probeError.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const assertPostManifestApplyStayedSafe = (harness, original, outsideSentinel) => {
+    assert.equal(fs.readFileSync(path.join(harness.gitlabRoot, "config", "gitlab.rb"), "utf8"), original.gitlabRb,
+      "Post-manifest destination rejection must precede any live gitlab.rb write");
+    assert.equal(fs.existsSync(path.join(harness.gitlabRoot, "compose.override.yml")), false,
+      "Post-manifest destination rejection must precede loopback override installation");
+    assert.equal(fs.existsSync(path.join(harness.gitlabRoot, "config", "gitlab-proxy.rb")), false,
+      "Post-manifest destination rejection must precede proxy include installation");
+    assert.equal(fs.existsSync(path.join(harness.nginxRoot, "sites-available", "gitlab.heciai.net.conf")), false,
+      "Post-manifest destination rejection must precede Nginx site installation");
+    assert.equal(fs.readFileSync(path.join(harness.nginxRoot, "bootstrap-tls", "gitlab.heciai.net", "fullchain.pem"), "utf8"),
+      original.bootstrapCertificate);
+    assert.equal(fs.readFileSync(path.join(harness.nginxRoot, "bootstrap-tls", "gitlab.heciai.net", "privkey.pem"), "utf8"),
+      original.bootstrapKey);
+    assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "outside-preserved\n");
+    assert.doesNotMatch(harness.events(), /rollback-armed|docker compose[^\n]* stop gitlab|systemctl stop nginx/,
+      "Post-manifest destination rejection must precede rollback arming and downtime");
+  };
+
+  for (const [name, removePostManifestGate] of [["apply-destination", false], ["apply-destination-mutant", true]]) {
+    const applyDestination = makeHarness(name, {
+      existingBootstrap: true,
+      postManifestDestinationMutation: true,
+      removePostManifestGate
+    });
+    try {
+      const outsideSentinel = path.join(applyDestination.temporaryRoot, "outside", "sentinel");
+      write(outsideSentinel, "outside-preserved\n");
+      const original = {
+        gitlabRb: fs.readFileSync(path.join(applyDestination.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+        bootstrapCertificate: fs.readFileSync(path.join(applyDestination.nginxRoot, "bootstrap-tls", "gitlab.heciai.net", "fullchain.pem"), "utf8"),
+        bootstrapKey: fs.readFileSync(path.join(applyDestination.nginxRoot, "bootstrap-tls", "gitlab.heciai.net", "privkey.pem"), "utf8")
+      };
+      const result = applyDestination.run(["--apply", "--confirm-gitlab-downtime"], {
+        HARNESS_POST_MANIFEST_UNTRUSTED_PATH: bashPath(path.join(applyDestination.nginxRoot, "bootstrap-tls"))
+      });
+      assert.notEqual(result.error?.code, "ETIMEDOUT", "Post-manifest ancestry mutation must resolve without timeout");
+      assert.notEqual(result.status, 0, "Apply must reject a post-manifest destination ancestry mutation");
+      assert.match(applyDestination.events(), /post-manifest-destination-mutation/,
+        "The mutation hook must run after manifest creation, not during preflight");
+      assert.equal(fs.existsSync(path.join(applyDestination.gitlabRoot, "admin-backups", "20260804T120000Z", "shared-ingress", "manifest")), true,
+        "The regression must mutate destinations only after a valid manifest exists");
+      if (removePostManifestGate) {
+        assert.throws(() => assertPostManifestApplyStayedSafe(applyDestination, original, outsideSentinel),
+          /Post-manifest destination rejection must precede any live gitlab\.rb write/,
+          "Removing the post-manifest destination gate must make the safety regression fail");
+        assert.match(applyDestination.events(), /rollback-armed/,
+          "The mutant must prove the removed gate allows rollback arming before rejection");
+      } else {
+        assert.match(result.stderr, /managed destination ancestry changed before apply/);
+        assertPostManifestApplyStayedSafe(applyDestination, original, outsideSentinel);
+      }
+    } finally {
+      fs.rmSync(applyDestination.temporaryRoot, { recursive: true, force: true });
+    }
   }
 
   const applied = makeHarness("apply", { traceLifecycle: true });
@@ -432,23 +501,44 @@ function verifyRuntime() {
 
   const containment = makeHarness("containment");
   try {
+    const appliedResult = containment.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(appliedResult.status, 0, `Containment fixture must start from a valid backup: ${appliedResult.error || appliedResult.stderr}`);
+    const validBackup = path.join(containment.gitlabRoot, "admin-backups", "20260804T120000Z", "shared-ingress");
+    const liveGitlabRb = fs.readFileSync(path.join(containment.gitlabRoot, "config", "gitlab.rb"), "utf8");
+    const liveOverride = fs.readFileSync(path.join(containment.gitlabRoot, "compose.override.yml"), "utf8");
     const outside = path.join(containment.temporaryRoot, "outside", "20260804T120000Z", "shared-ingress");
-    fs.mkdirSync(outside, { recursive: true });
+    fs.cpSync(validBackup, outside, { recursive: true });
     write(path.join(outside, "sentinel"), "outside-preserved\n");
     const traversal = `${bashPath(containment.gitlabRoot)}/admin-backups/../../../outside/20260804T120000Z/shared-ingress`;
+    fs.writeFileSync(path.join(containment.temporaryRoot, "events.log"), "");
     const result = containment.run(["--rollback", traversal]);
+    assert.notEqual(result.error?.code, "ETIMEDOUT", "Raw traversal rejection must not depend on timeout");
     assert.notEqual(result.status, 0, "Rollback must reject lexical traversal outside admin-backups");
+    assert.match(result.stderr, /rollback requires an exact canonical backup directory/);
     assert.equal(fs.readFileSync(path.join(outside, "sentinel"), "utf8"), "outside-preserved\n");
+    assert.equal(fs.readFileSync(path.join(containment.gitlabRoot, "config", "gitlab.rb"), "utf8"), liveGitlabRb,
+      "Rejected traversal must not restore otherwise valid outside backup bytes");
+    assert.equal(fs.readFileSync(path.join(containment.gitlabRoot, "compose.override.yml"), "utf8"), liveOverride);
     assert.doesNotMatch(containment.events(), /systemctl|docker compose[^\n]*stop/,
       "Rejected rollback paths must fail before downtime");
 
-    const linkParent = path.join(containment.gitlabRoot, "admin-backups", "20260804T120000Z");
-    fs.mkdirSync(linkParent, { recursive: true });
-    const link = path.join(linkParent, "shared-ingress");
-    fs.symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+    const linkTarget = path.join(containment.gitlabRoot, "admin-backups", "20260804T140000Z", "shared-ingress");
+    fs.cpSync(validBackup, linkTarget, { recursive: true });
+    write(path.join(linkTarget, "sentinel"), "link-target-preserved\n");
+    const link = path.join(containment.gitlabRoot, "admin-backups", "20260804T130000Z", "shared-ingress");
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(linkTarget, link, process.platform === "win32" ? "junction" : "dir");
+    fs.writeFileSync(path.join(containment.temporaryRoot, "events.log"), "");
     const linked = containment.run(["--rollback", bashPath(link)]);
+    assert.notEqual(linked.error?.code, "ETIMEDOUT", "Top-level backup symlink rejection must not depend on timeout");
     assert.notEqual(linked.status, 0, "Rollback must reject a symlinked backup directory");
+    assert.match(linked.stderr, /rollback backup is not a real directory/);
     assert.equal(fs.readFileSync(path.join(outside, "sentinel"), "utf8"), "outside-preserved\n");
+    assert.equal(fs.readFileSync(path.join(linkTarget, "sentinel"), "utf8"), "link-target-preserved\n");
+    assert.equal(fs.readFileSync(path.join(containment.gitlabRoot, "config", "gitlab.rb"), "utf8"), liveGitlabRb,
+      "Rejected top-level symlink must not restore its otherwise valid target backup");
+    assert.doesNotMatch(containment.events(), /systemctl|docker compose[^\n]*stop/,
+      "Top-level backup symlink rejection must fail before downtime");
   } finally {
     fs.rmSync(containment.temporaryRoot, { recursive: true, force: true });
   }
@@ -461,6 +551,16 @@ function verifyRuntime() {
     try {
       const result = harness.run(args);
       assert.notEqual(result.status, 0, message);
+      if (name === "nonroot") {
+        assert.notEqual(result.error?.code, "ETIMEDOUT", "Non-root rejection must not depend on timeout");
+        assert.match(result.stderr, /switch-shared-ingress\.sh must run as root/);
+        assert.equal(harness.events(), "", "Non-root rejection must precede all external probes and writes");
+      }
+      if (name === "lock") {
+        assert.notEqual(result.error?.code, "ETIMEDOUT", "Lock contention must fail directly, not by timeout");
+        assert.match(result.stderr, /another shared-ingress operation is active/);
+        assert.equal(harness.events(), "", "Lock contention must fail before preflight and writes");
+      }
       if (name === "active") assert.doesNotMatch(harness.events(), /systemctl stop nginx/, "Active-Nginx refusal must not stop it");
     } finally {
       fs.rmSync(harness.temporaryRoot, { recursive: true, force: true });
@@ -488,7 +588,15 @@ function verifyRuntime() {
       else assert.notEqual(result.status, 0, "Automatic failure must remain nonzero");
       assert.equal(fs.readFileSync(path.join(original.gitlabRoot, "compose.override.yml"), "utf8"), originalOverride,
         `${failureMode} rollback must restore the original override bytes`);
-      assert.match(original.events(), /docker compose[^\n]*compose\.yml -f [^\n]*compose\.override\.yml up -d --force-recreate gitlab/,
+      let rollbackEvents = original.events();
+      if (failureMode === "automatic") {
+        const publicFailure = rollbackEvents.indexOf("curl ");
+        const rollbackMarker = rollbackEvents.indexOf("systemctl stop nginx", publicFailure);
+        assert(publicFailure !== -1 && rollbackMarker > publicFailure,
+          "Automatic rollback assertions must start after the failed public probe");
+        rollbackEvents = rollbackEvents.slice(rollbackMarker);
+      }
+      assert.match(rollbackEvents, /docker compose[^\n]*compose\.yml -f [^\n]*compose\.override\.yml up -d --force-recreate gitlab/,
         `${failureMode} rollback must recreate with the original present override`);
       assert.equal(fs.existsSync(path.join(original.nginxRoot, "sites-enabled", "default")), true,
         "Rollback must restore the recorded Ubuntu default link");
@@ -663,4 +771,4 @@ function verifyRuntime() {
 }
 
 verifyRuntime();
-console.log(JSON.stringify({ ok: true, checks: 60 }, null, 2));
+console.log(JSON.stringify({ ok: true, checks: 62 }, null, 2));

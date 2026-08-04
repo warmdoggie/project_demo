@@ -142,7 +142,7 @@ validate_managed_destination_ancestry() {
 }
 
 run_preflight() {
-  local certificate_hash key_hash
+  local certificate_hash key_hash nginx_status
   validate_managed_destination_ancestry || die "managed GitLab/Nginx destination ancestry is not trusted"
   require_canonical_directory "$GITLAB_ROOT" root || die "GitLab root is not trusted"
   require_canonical_directory "$GITLAB_ROOT/config" root || die "GitLab config root is not trusted"
@@ -154,7 +154,12 @@ run_preflight() {
   require_checkout_evidence
   require_source_files
   validate_active_includes
-  if systemctl is-active --quiet nginx; then die "nginx is active; refusing to stop or replace an existing ingress service"; fi
+  if systemctl is-active --quiet nginx; then
+    die "nginx is active; refusing to stop or replace an existing ingress service"
+  else
+    nginx_status="$?"
+    [[ "$nginx_status" -eq 3 ]] || die "cannot determine Nginx activity: systemctl is-active returned rc=$nginx_status"
+  fi
   docker inspect gitlab --format '{{.State.Health.Status}}' | grep -qx healthy || die "GitLab container is not healthy"
   docker compose version --short >/dev/null || die "Docker Compose v2 is unavailable"
   test -f /srv/gitlab/config/ssl/gitlab.heciai.net.crt || die "GitLab certificate is missing"
