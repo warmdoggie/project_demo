@@ -6,13 +6,13 @@
 
 ## 1. 前置条件与只读预检
 
-先完成共享入口 bootstrap 和生产环境准备。Nginx 必须仍处于停止状态，GitLab 必须健康，`/srv/frame/app` 必须是干净且已批准的 checkout，GitLab 证书和密钥必须已经存在。预检只获取 `/run/lock` 下的临时锁，不会持久写入配置。它会检查 GitLab 健康状态、Docker Compose `!override` 渲染、证书有效期、证书与密钥是否对应（不会打印密钥材料），以及当前 Nginx 语法。
+先完成共享入口 bootstrap 和生产环境准备。Nginx 必须仍处于停止状态，GitLab 必须健康，`/srv/frame/app` 必须是干净且已批准的 checkout，GitLab 证书和密钥必须已经存在。预检前先把经过独立批准的候选版本安装到 root 所有的操作存储中；之后的每个 root 操作都只能通过该不可变 launcher snapshot 运行。预检只获取 `/run/lock` 下的临时锁，不会持久写入配置。它会检查 GitLab 健康状态、Docker Compose `!override` 渲染、证书有效期、证书与密钥是否对应（不会打印密钥材料），以及当前 Nginx 语法。
 
 ```sh
-cd /srv/frame/app
 export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo /usr/local/sbin/frame-operations install "$SHARED_INGRESS_CANDIDATE_SHA"
 sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
-  /usr/bin/bash deploy/scripts/switch-shared-ingress.sh --preflight
+  /usr/local/sbin/frame-operations switch --preflight
 sudo docker inspect gitlab --format '{{.State.Health.Status}}'
 sudo systemctl is-active nginx || true
 ```
@@ -29,7 +29,7 @@ if [[ ! "$FIRST_RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
   printf 'FIRST_RELEASE_SHA must be one approved full lowercase Git SHA\n' >&2
   exit 2
 fi
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh \
+sudo /usr/local/sbin/frame-operations release \
   --prepare-first "$FIRST_RELEASE_SHA"
 sudo test ! -e /srv/frame/releases/state
 sudo docker inspect --format '{{.State.Status}} {{ index .Config.Labels "org.opencontainers.image.revision" }}' frame-app
@@ -44,7 +44,7 @@ sudo docker inspect --format '{{.State.Status}} {{ index .Config.Labels "org.ope
 ```sh
 export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
 sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
-  /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
+  /usr/local/sbin/frame-operations switch \
   --apply --confirm-gitlab-downtime
 ```
 
@@ -52,7 +52,7 @@ sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
 
 ## 4. 通过 webroot 申请两个公网证书
 
-bootstrap 站点从 `/var/www/certbot` 提供 `/.well-known/acme-challenge/`。分别为两个精确域名申请证书，然后证明续期可用。不得使用会改写 Nginx 配置的 Certbot 模式。
+bootstrap 站点从 `/var/www/certbot` 提供 `/.well-known/acme-challenge/`。分别为两个精确域名申请证书。不得使用会改写 Nginx 配置的 Certbot 模式。只有 finalization 安装经审核的 deploy hook 后，才能证明续期可用。
 
 ```sh
 CERTBOT_EMAIL='<approved-operations-email>'
@@ -60,28 +60,25 @@ sudo certbot certonly --webroot --webroot-path /var/www/certbot \
   --domain gitlab.heciai.net --non-interactive --agree-tos --email "$CERTBOT_EMAIL"
 sudo certbot certonly --webroot --webroot-path /var/www/certbot \
   --domain frame.heciai.net --non-interactive --agree-tos --email "$CERTBOT_EMAIL"
-sudo certbot renew --dry-run
 ```
 
-任一证书申请或续期 dry-run 失败都必须停止。
+任一证书申请失败都必须停止。
 
 ## 5. 用经审核的最终站点替换 bootstrap 站点
 
-只有两个证书 lineage 均存在后，才能替换两个 bootstrap 文件。reload 前必须验证。这一步明确用经审核的最终 GitLab 站点中的 Let's Encrypt 路径替代临时 GitLab 证书副本。
+只有两个证书 lineage 均存在后才能 finalization。root 所有的 switch snapshot 会验证精确的 apply 候选版本和 staging manifest，验证两组证书/私钥，安装已暂存的最终站点、共享 TLS 策略和 Certbot deploy hook，逐字节比较安装结果，移除临时 default-reject 链接，验证 Nginx 后再 reload。任何写入后的失败都会保持 rollback armed，以恢复原 GitLab 入口。随后 renewal dry-run 会执行已安装的验证与 reload hook。
 
 ```sh
-sudo install -o root -g root -m 0644 \
-  /srv/frame/app/deploy/nginx/gitlab.heciai.net.conf \
-  /etc/nginx/sites-available/gitlab.heciai.net.conf
-sudo install -o root -g root -m 0644 \
-  /srv/frame/app/deploy/nginx/frame.heciai.net.conf \
-  /etc/nginx/sites-available/frame.heciai.net.conf
-sudo ln -sfn /etc/nginx/sites-available/gitlab.heciai.net.conf \
-  /etc/nginx/sites-enabled/gitlab.heciai.net.conf
-sudo ln -sfn /etc/nginx/sites-available/frame.heciai.net.conf \
-  /etc/nginx/sites-enabled/frame.heciai.net.conf
-sudo nginx -t
-sudo systemctl reload nginx
+INGRESS_BACKUP_DIRECTORY='/srv/gitlab/admin-backups/20260804T120000Z/shared-ingress'
+if [[ ! "$INGRESS_BACKUP_DIRECTORY" =~ ^/srv/gitlab/admin-backups/[0-9]{8}T[0-9]{6}Z/shared-ingress$ ]]; then
+  printf 'INGRESS_BACKUP_DIRECTORY must be the exact directory printed by apply\n' >&2
+  exit 2
+fi
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/local/sbin/frame-operations switch \
+  --finalize "$INGRESS_BACKUP_DIRECTORY"
+sudo certbot renew --dry-run --run-deploy-hooks
 ```
 
 ## 6. 恢复同一个已准备版本
@@ -89,7 +86,7 @@ sudo systemctl reload nginx
 只能恢复步骤 2 中准备的同一 SHA。此恢复路径会验证已停止且未发布的容器和初始化后的 PostgreSQL，启动该精确应用，完成健康与基线备份检查，然后才发布 release state。
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh \
+sudo /usr/local/sbin/frame-operations release \
   --resume-first "$FIRST_RELEASE_SHA"
 ```
 
@@ -122,7 +119,7 @@ if [[ ! "$INGRESS_BACKUP_DIRECTORY" =~ ^/srv/gitlab/admin-backups/[0-9]{8}T[0-9]
   printf 'INGRESS_BACKUP_DIRECTORY must be the exact directory printed by apply\n' >&2
   exit 2
 fi
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
+sudo /usr/local/sbin/frame-operations switch \
   --rollback "$INGRESS_BACKUP_DIRECTORY"
 sudo docker inspect gitlab --format '{{.State.Health.Status}}'
 ```

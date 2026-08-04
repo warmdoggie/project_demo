@@ -160,7 +160,7 @@ function verifyCompose() {
   assert.deepEqual(app.ports, ["127.0.0.1:3000:3000"], "App must bind only to loopback port 3000");
   assert.equal(Object.hasOwn(postgres, "ports"), false, "Postgres must not publish a host port");
   assert.equal(postgres.image, "postgres:16-alpine", "Postgres image must be postgres:16-alpine");
-  assert.equal(app.env_file, "/srv/frame/app/production.env", "App must read the production environment file");
+  assert.equal(app.env_file, "/etc/frame/production.env", "App must read the root-ancestry production environment file");
   assert.equal(Object.hasOwn(postgres, "env_file"), false, "Postgres must not receive the application secret environment file");
   assert.deepEqual(Object.keys(postgres.environment || {}).sort(), ["POSTGRES_DB", "POSTGRES_PASSWORD", "POSTGRES_USER"], "Postgres must receive only its three bootstrap values");
   assert.equal(postgres.environment.POSTGRES_USER, "${POSTGRES_USER:?POSTGRES_USER must be set}");
@@ -291,8 +291,8 @@ function verifyNginx() {
 
   requireDirective(https, "ssl_certificate", "/etc/letsencrypt/live/frame.heciai.net/fullchain.pem", "HTTPS server must use the Certbot full chain");
   requireDirective(https, "ssl_certificate_key", "/etc/letsencrypt/live/frame.heciai.net/privkey.pem", "HTTPS server must use the Certbot private key");
-  requireDirective(https, "include", "/etc/letsencrypt/options-ssl-nginx.conf", "HTTPS server must include Certbot TLS options");
-  requireDirective(https, "ssl_dhparam", "/etc/letsencrypt/ssl-dhparams.pem", "HTTPS server must use Certbot DH parameters");
+  requireDirective(https, "include", "/etc/nginx/snippets/frame-shared-tls.conf", "HTTPS server must include the reviewed shared TLS policy");
+  assert.equal(directiveValues(https, "ssl_dhparam").length, 0, "HTTPS server must not depend on a generated DH parameter file");
   requireDirective(https, "access_log", "/var/log/nginx/frame.heciai.net.access.log", "HTTPS server must use a dedicated access log");
   requireDirective(https, "error_log", "/var/log/nginx/frame.heciai.net.error.log warn", "HTTPS server must use a dedicated error log");
   requireDirective(https, "client_max_body_size", "90m", "HTTPS server must allow 90 MiB request bodies");
@@ -326,6 +326,27 @@ function verifyNginx() {
   assert(!/(?:password|api[_-]?key|access[_-]?key|secret)/i.test(source), "Nginx artifact must not contain secrets");
   assert(!/(?:\b10\.|\b172\.(?:1[6-9]|2\d|3[01])\.|\b192\.168\.)/.test(source), "Nginx artifact must not contain RFC1918 addresses");
   assert(!/proxy_pass\s+https?:\/\/(?!127\.0\.0\.1:3000\b)/.test(source), "Nginx artifact must not proxy to a non-loopback upstream");
+  assert.doesNotMatch(source, /options-ssl-nginx|ssl-dhparams\.pem/, "Final FRAME Nginx must not depend on Certbot-generated helper files");
+
+  const sharedTlsSource = readRequired("deploy/nginx/shared-tls.conf");
+  const sharedTls = parseNginx(sharedTlsSource);
+  requireDirective(sharedTls, "ssl_protocols", "TLSv1.2 TLSv1.3", "Shared TLS policy must permit only TLS 1.2 and 1.3");
+  requireDirective(sharedTls, "ssl_session_timeout", "1d", "Shared TLS policy must bound session lifetime");
+  requireDirective(sharedTls, "ssl_session_cache", "shared:FRAME_SHARED_TLS:10m", "Shared TLS policy must use one reviewed shared cache");
+  requireDirective(sharedTls, "ssl_session_tickets", "off", "Shared TLS policy must disable session tickets");
+  assert.equal(findBlocks(sharedTls, "server").length, 0, "Shared TLS policy must remain a reusable directive snippet");
+  assert.doesNotMatch(sharedTlsSource, /ssl_dhparam|options-ssl-nginx|ssl-dhparams\.pem/, "Shared TLS policy must be self-contained without generated helpers");
+
+  const defaultRejectSource = readRequired("deploy/nginx/shared-ingress-default-reject.conf");
+  const defaultRejectServers = findBlocks(parseNginx(defaultRejectSource), "server");
+  const bootstrapDefaultHttp = defaultRejectServers.find((server) => directiveValues(server, "listen").includes("80 default_server"));
+  const bootstrapDefaultHttps = defaultRejectServers.find((server) => directiveValues(server, "listen").includes("443 ssl http2 default_server"));
+  assert.equal(defaultRejectServers.length, 2, "Bootstrap default-reject artifact must contain only HTTP and HTTPS reject servers");
+  assert(bootstrapDefaultHttp, "Bootstrap default-reject artifact must own the HTTP default server");
+  assert(bootstrapDefaultHttps, "Bootstrap default-reject artifact must own the HTTPS default server");
+  requireDirective(bootstrapDefaultHttp, "return", "444", "Bootstrap unknown HTTP hosts must be dropped");
+  requireDirective(bootstrapDefaultHttps, "ssl_reject_handshake", "on", "Bootstrap unknown HTTPS hosts must reject the TLS handshake");
+  assert.doesNotMatch(defaultRejectSource, /proxy_pass|(?:gitlab|frame)\.heciai\.net/, "Bootstrap default reject must not route a named host or upstream");
 }
 
 function splitAggregateCommands(source) {
@@ -589,7 +610,7 @@ function main() {
   verifyNginx();
   verifyProductionAggregate();
   verifyAcceptanceChecklist();
-  console.log(JSON.stringify({ ok: true, checks: 59, contracts: 2 }, null, 2));
+  console.log(JSON.stringify({ ok: true, checks: 61, contracts: 2 }, null, 2));
 }
 
 main();

@@ -31,8 +31,12 @@
 - `deploy/nginx/gitlab.heciai.net.bootstrap.conf`: short-lived GitLab HTTPS proxy using the already-valid GitLab certificate during the port cutover.
 - `deploy/nginx/gitlab.heciai.net.conf`: final Certbot-managed GitLab virtual host.
 - `deploy/nginx/frame.heciai.net.bootstrap.conf`: HTTP-only FRAME ACME site used before its certificate exists.
-- `deploy/scripts/switch-shared-ingress.sh`: preflight, apply, and rollback orchestration for the GitLab-to-host-Nginx cutover.
-- `deploy/scripts/bootstrap-ubuntu.sh`: add a shared-ingress preparation mode that installs prerequisites without trying to bind Nginx while GitLab still owns `80/443`.
+- `deploy/nginx/shared-ingress-default-reject.conf`: explicit unknown-host rejection during bootstrap cutover.
+- `deploy/nginx/shared-tls.conf`: reviewed shared TLS policy with no generated Certbot-helper dependency.
+- `deploy/scripts/certbot-deploy-hook.sh`: root-owned validate-before-reload renewal hook.
+- `deploy/scripts/frame-operations.sh`: exact-Git-object installer and closed dispatcher for immutable root operations snapshots.
+- `deploy/scripts/switch-shared-ingress.sh`: preflight, apply, staged finalization, and rollback orchestration for the GitLab-to-host-Nginx cutover.
+- `deploy/scripts/bootstrap-ubuntu.sh`: add a shared-ingress preparation mode and install the root launcher before handing off checkout ownership.
 - `deploy/scripts/release.sh`: add a first-release prepare mode that verifies loopback health without claiming public release success.
 - `server/scripts/verifyCoHostedIngress.js`: offline contract verification for GitLab override, proxy settings, Nginx sites, and the switch script.
 - `server/scripts/verifyOperationsArtifacts.js`: runtime harness coverage for shared bootstrap and first-release preparation.
@@ -245,7 +249,7 @@ Add harness cases that require:
 
 ```text
 --prepare-first rejects tags, options, dirty checkout, existing state, non-empty PostgreSQL, or existing frame containers.
---prepare-first fetches and checks out the exact SHA, builds the SHA-labelled image, starts PostgreSQL and app, verifies container plus loopback health, then stops app.
+--prepare-first proves the exact clean local HEAD equals the approved SHA without fetch or checkout, builds the SHA-labelled image, starts PostgreSQL and app, verifies container plus loopback health, then stops app.
 --prepare-first never polls public HTTPS, never runs backup, and never writes /srv/frame/releases/state.
 --resume-first remains the only path that checks public HTTPS, runs the baseline backup, and records first-release state.
 ```
@@ -268,7 +272,7 @@ Expected: FAIL because `--prepare-first` is rejected.
 
 - [ ] **Step 3: Implement `prepare_first_release()`**
 
-Extend the usage parser with an exact full-SHA-only mode. Reuse `resolve_release_sha`, detached checkout validation, `postgres_directory_is_new`, `production_containers_absent`, OCI label inspection, loopback payload parsing, and `stop_unpublished_app`. Do not duplicate health parsing.
+Extend the usage parser with an exact full-SHA-only mode. Use replacement-disabled, no-optional-lock status plus `HEAD^{commit}` validation against the already independently cloned SHA; do not fetch or checkout. Reuse `postgres_directory_is_new`, `production_containers_absent`, OCI label inspection, loopback payload parsing, and `stop_unpublished_app`. Do not duplicate health parsing.
 
 Add a preparation failure helper and use this complete control flow:
 
@@ -282,13 +286,15 @@ fail_preparation() {
 }
 
 prepare_first_release() {
-  local sha="$1"
+  local sha="$1" dirty head
   [[ -z "$CURRENT_SHA" && ! -e "$STATE_FILE" ]] || die "first-release preparation requires absent authoritative state"
   postgres_directory_is_new || die "first-release preparation requires a provably empty/new PostgreSQL data directory"
   production_containers_absent || die "first-release preparation requires no existing production containers"
-  resolve_release_sha "$sha"
-  [[ "$RELEASE_SHA" == "$sha" ]] || die "prepared release SHA mismatch"
-  run_git checkout --detach "$RELEASE_SHA" || die "detached checkout failed"
+  dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot inspect preparation checkout state"
+  [[ -z "$dirty" ]] || die "first-release preparation refuses a dirty checkout"
+  head="$(run_git rev-parse --verify 'HEAD^{commit}')" || die "cannot resolve preparation checkout HEAD"
+  [[ "$head" == "$sha" ]] || die "first-release preparation SHA must equal the independently verified local HEAD"
+  RELEASE_SHA="$head"
   capture_original_app_version || die "cannot capture APP_VERSION before preparation"
   docker build --build-arg "APP_VERSION=$RELEASE_SHA" --tag "frame-app:$RELEASE_SHA" "$REPO_DIR" || die "image build failed"
   write_app_version "$RELEASE_SHA" || die "cannot set APP_VERSION for preparation"
@@ -336,7 +342,7 @@ git commit -m "ops: stage first release before ingress cutover"
 - Modify: `docs/operations/frame-production-runbook.zh-CN.md`
 
 **Interfaces:**
-- Consumes: `switch-shared-ingress.sh --preflight`, `--apply --confirm-gitlab-downtime`, or `--rollback <backup-directory>`.
+- Consumes: root-launcher-dispatched `switch-shared-ingress.sh --preflight`, `--apply --confirm-gitlab-downtime`, `--finalize <backup-directory>`, or `--rollback <backup-directory>`.
 - Produces: timestamped GitLab configuration backup, loopback GitLab port, healthy host Nginx, and a deterministic rollback directory.
 
 - [ ] **Step 1: Extend the verifier before writing the script**
@@ -350,6 +356,7 @@ for (const contract of [
   /--apply/,
   /--confirm-gitlab-downtime/,
   /--rollback/,
+  /--finalize/,
   /docker compose[^\n]*config --quiet/,
   /openssl x509/,
   /openssl pkey/,
@@ -365,7 +372,7 @@ Run: `npm.cmd run verify:cohost-ingress`
 
 Expected: FAIL because the switch script does not exist.
 
-- [ ] **Step 3: Implement preflight, apply, and rollback**
+- [ ] **Step 3: Implement preflight, apply, staged finalization, and rollback**
 
 The script must use fixed roots (`/srv/gitlab`, `/srv/frame/app`), root-only `umask 077`, a nonblocking lock under `/run/lock`, and an EXIT trap. Preflight stops before writes unless these exact checks pass:
 
@@ -375,23 +382,26 @@ docker compose version --short
 test -f /srv/gitlab/config/ssl/gitlab.heciai.net.crt
 test -f /srv/gitlab/config/ssl/gitlab.heciai.net.key
 openssl x509 -in /srv/gitlab/config/ssl/gitlab.heciai.net.crt -noout -checkend 86400
-docker compose -f /srv/gitlab/compose.yml -f /srv/frame/app/deploy/gitlab/compose.override.yml config --quiet
+run_trusted_git cat-file blob "$SHARED_INGRESS_CANDIDATE_SHA:deploy/gitlab/compose.override.yml" > "$PREFLIGHT_DIRECTORY/compose.override.yml"
+docker compose -f /srv/gitlab/compose.yml -f "$PREFLIGHT_DIRECTORY/compose.override.yml" config --quiet
 ```
 
 Compare certificate and key public-key hashes without printing either key. Apply must:
 
-1. Copy `compose.override.yml`, `gitlab.rb`, and current certificate metadata into `/srv/gitlab/admin-backups/<UTC-stamp>/shared-ingress/` with mode `0600`.
+1. Copy base Compose, `gitlab.rb`, the matched certificate/key bytes, and every candidate ingress asset exported with replacement objects disabled into root-only manifest-backed staging under `/srv/gitlab/admin-backups/<UTC-stamp>/shared-ingress/`.
 2. Append the single line `from_file "/etc/gitlab/gitlab-proxy.rb"` to `gitlab.rb`, after refusing an existing conflicting include; copy `gitlab-proxy.rb` to `/srv/gitlab/config/gitlab-proxy.rb`.
 3. Install the reviewed Compose override and bootstrap GitLab certificate copies.
-4. Install the GitLab bootstrap Nginx site and FRAME HTTP bootstrap site; run `nginx -t` before stopping GitLab.
+4. Install the staged GitLab/FRAME bootstrap sites plus the explicit default-reject site; run `nginx -t` before stopping GitLab.
 5. Recreate GitLab with loopback port `8181`, start Nginx, wait for GitLab health, and check browser-facing GitLab HTTP status.
 6. On any failure after the stop, stop Nginx, restore the saved GitLab files, recreate GitLab with its original ports, and wait for healthy status.
+
+After both Certbot lineages exist, `--finalize <exact-backup-directory>` must validate the same staged candidate, standard renewable lineage metadata, and installed-byte equality; install only staged final vhosts/shared TLS/deploy-hook bytes; remove the temporary default-reject link; run `nginx -t` before reload; and keep rollback armed through deterministic success output.
 
 Rollback requires the exact backup directory argument, resolves it under `/srv/gitlab/admin-backups`, rejects symlinks, and restores only the files recorded by apply. It must not touch `/srv/gitlab/data`, `/srv/gitlab/logs`, repositories, or the GitLab database.
 
 - [ ] **Step 4: Write matching runbooks**
 
-Document exact preflight, `--prepare-first`, ingress apply, Certbot webroot issuance for both domains, replacement of the bootstrap GitLab site by the final site, `--resume-first`, verification, and rollback commands. Add a top warning to both existing production runbooks: when GitLab already owns `80/443`, follow the cohost runbook instead of the dedicated-host Nginx section.
+Document exact root-launcher installation, preflight, `--prepare-first`, ingress apply, Certbot webroot issuance for both domains, staged `--finalize`, deploy-hook renewal proof, `--resume-first`, verification, and rollback commands. Add a top warning to both existing production runbooks: when GitLab already owns `80/443`, follow the cohost runbook instead of the dedicated-host Nginx section.
 
 Keep every fenced command block in the English and Chinese cohost runbooks byte-identical. Translate prose only.
 
@@ -520,7 +530,7 @@ Expected: all four facts match. Any mismatch is BLOCKED pending a separately app
 
 **Files:**
 - ECS only: `/srv/frame/app`, `/srv/frame/postgres`, `/srv/frame/backups`, `/srv/frame/logs`, `/srv/frame/releases`.
-- Root-only: `/srv/frame/app/production.env`.
+- Root-only: `/etc/frame/production.env`, `/usr/local/sbin/frame-operations`, and `/usr/local/lib/frame-operations/releases/<sha>`.
 
 **Interfaces:**
 - Consumes: read-only GitLab deploy credential, candidate SHA, approved production secrets, explicit authorization to initialize the new FRAME PostgreSQL directory.
@@ -532,20 +542,25 @@ Create a GitLab project deploy token scoped only to `read_repository`, deliver i
 
 - [ ] **Step 2: Clone and verify the candidate**
 
-Clone into `/srv/frame/app` as root using the temporary credential helper because `frame-deploy` does not exist until bootstrap. Fetch the exact full SHA, detach checkout to it, then run:
+Clone into `/srv/frame/app` as root using the temporary credential helper because `frame-deploy` does not exist until bootstrap. Fetch the exact full SHA, detach checkout to it, then run replacement-disabled trust checks:
 
 ```bash
-git -C /srv/frame/app rev-parse HEAD
-git -C /srv/frame/app status --short
+CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+test "$(git --no-replace-objects -C /srv/frame/app rev-parse 'HEAD^{commit}')" = "$CANDIDATE_SHA"
+git --no-replace-objects -C /srv/frame/app --no-optional-locks status --short
 ```
 
-Expected: HEAD exactly equals the independently recorded candidate; status is empty.
+Expected: HEAD exactly equals the independently recorded candidate; status is empty. Remove the temporary credential helper and its secret material immediately after these local objects are verified. Neither bootstrap nor `--prepare-first` needs network access; a later ordinary release requires a new command-scoped, non-persistent credential session.
 
 - [ ] **Step 3: Run shared bootstrap**
 
 ```bash
 cd /srv/frame/app
-sudo FRAME_SHARED_INGRESS=true /usr/bin/bash deploy/scripts/bootstrap-ubuntu.sh
+CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo FRAME_SHARED_INGRESS=true FRAME_OPERATIONS_CANDIDATE_SHA="$CANDIDATE_SHA" \
+  /usr/bin/bash deploy/scripts/bootstrap-ubuntu.sh
+sudo test -x /usr/local/sbin/frame-operations
+sudo grep -Fx "$CANDIDATE_SHA" "/usr/local/lib/frame-operations/releases/$CANDIDATE_SHA/candidate-sha"
 systemctl is-enabled nginx
 systemctl is-active nginx || true
 docker inspect gitlab --format '{{.State.Health.Status}}'
@@ -556,21 +571,22 @@ Expected: Nginx is enabled but inactive; GitLab remains healthy on public `80/44
 After bootstrap, verify ownership and the same immutable checkout through the deployment identity:
 
 ```bash
-sudo -u frame-deploy git -C /srv/frame/app rev-parse HEAD
-sudo -u frame-deploy git -C /srv/frame/app status --short
+sudo -u frame-deploy git --no-replace-objects -C /srv/frame/app rev-parse HEAD
+sudo -u frame-deploy git --no-replace-objects -C /srv/frame/app --no-optional-locks status --short
 ```
 
 - [ ] **Step 4: Populate and validate the production environment**
 
-Fill `/srv/frame/app/production.env` only in the protected root session using the approved secret source. Verify ownership/mode and checkout cleanliness without printing values:
+Fill `/etc/frame/production.env` only in the protected root session using the approved secret source. Verify its root-only ancestry, the absence of a legacy checkout copy, and checkout cleanliness without printing values:
 
 ```bash
-stat -c '%U:%G %a %n' /srv/frame/app/production.env
-namei -l /srv/frame/app/production.env
-sudo -u frame-deploy git -C /srv/frame/app status --short
+stat -c '%U:%G %a %n' /etc/frame /etc/frame/production.env
+namei -l /etc/frame/production.env
+test ! -e /srv/frame/app/production.env
+sudo -u frame-deploy git --no-replace-objects -C /srv/frame/app --no-optional-locks status --short
 ```
 
-Expected: `root:root 600`; checkout clean; `BACKGROUND_REMOVAL_ENABLED=false`; PostgreSQL and OSS settings satisfy the existing production contract.
+Expected: `/etc/frame` is `root:root 700`, its environment file is `root:root 600`, no legacy copy remains, checkout is clean, `BACKGROUND_REMOVAL_ENABLED=false`, and PostgreSQL/OSS settings satisfy the existing production contract. Both-present, linked, non-regular, wrong-owner/mode, or unsafe-ancestry environment states are blockers rather than migration inputs.
 
 - [ ] **Step 5: Request explicit first-database authorization**
 
@@ -579,10 +595,11 @@ Before the next command, show that `/srv/frame/postgres` is empty, no `frame-*` 
 - [ ] **Step 6: Prepare the first release**
 
 ```bash
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh --prepare-first "$(sudo -u frame-deploy git -C /srv/frame/app rev-parse HEAD)"
+CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo /usr/local/sbin/frame-operations release --prepare-first "$CANDIDATE_SHA"
 ```
 
-Expected: exact image exists; `frame-postgres` is healthy; `frame-app` is stopped after successful loopback health; `/srv/frame/releases/state` is absent; GitLab remains healthy.
+Expected: the prepared command proves the approved SHA equals the exact clean local HEAD and performs no fetch or checkout; the exact image exists; `frame-postgres` is healthy; `frame-app` is stopped after successful loopback health; `/srv/frame/releases/state` is absent; GitLab remains healthy.
 
 ### Task 8: Switch GitLab to shared Nginx and issue both certificates
 
@@ -597,7 +614,9 @@ Expected: exact image exists; `frame-postgres` is healthy; `frame-app` is stoppe
 - [ ] **Step 1: Run switch preflight**
 
 ```bash
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh --preflight
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/local/sbin/frame-operations switch --preflight
 ```
 
 Expected: PASS with no persistent writes; Compose renders GitLab only on `127.0.0.1:8181`; certificate/key match; Nginx syntax passes; GitLab remains healthy.
@@ -609,7 +628,9 @@ Report the preflight result, backup target, rollback command, current GitLab hea
 - [ ] **Step 3: Apply the cutover**
 
 ```bash
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh --apply --confirm-gitlab-downtime
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/local/sbin/frame-operations switch --apply --confirm-gitlab-downtime
 ```
 
 Expected: GitLab recreates on loopback `8181`; host Nginx owns public `80/443`; GitLab returns healthy browser responses. On failure, the script restores original GitLab ports automatically.
@@ -618,11 +639,19 @@ Expected: GitLab recreates on loopback `8181`; host Nginx owns public `80/443`; 
 
 Log in at `https://gitlab.heciai.net` and open `image-generation`. Confirm HTTPS, clone/fetch capability, and no mixed-content or redirect loop.
 
-- [ ] **Step 5: Issue host Certbot certificates and enable final sites**
+- [ ] **Step 5: Issue host Certbot certificates and finalize staged sites**
 
-Follow the reviewed cohost runbook to issue and renew both exact domains through `/var/www/certbot`, replace the GitLab bootstrap site with the final GitLab site, enable the final FRAME site, run `nginx -t`, reload, and run `certbot renew --dry-run`.
+Follow the reviewed cohost runbook to issue both exact domains through `/var/www/certbot`. Use only the exact backup directory printed by apply, preserve the same candidate environment, and finalize from root-only staging:
 
-Expected: both domains have valid matching certificates; GitLab remains healthy; FRAME HTTPS may return upstream unavailable until Task 9, but no custom public port is opened.
+```bash
+INGRESS_BACKUP_DIRECTORY='/srv/gitlab/admin-backups/20260804T120000Z/shared-ingress'
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/local/sbin/frame-operations switch --finalize "$INGRESS_BACKUP_DIRECTORY"
+sudo certbot renew --dry-run --run-deploy-hooks
+```
+
+Expected: both domains have valid matching certificates; only manifest-verified staged final vhosts, shared TLS, and deploy-hook bytes are installed; `nginx -t` precedes reload; deploy-hook renewal passes; GitLab remains healthy; FRAME HTTPS may return upstream unavailable until Task 9, but no custom public port is opened.
 
 ### Task 9: Publish FRAME and complete technical acceptance
 
@@ -637,7 +666,8 @@ Expected: both domains have valid matching certificates; GitLab remains healthy;
 - [ ] **Step 1: Resume and atomically publish the prepared release**
 
 ```bash
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh --resume-first "$(sudo -u frame-deploy git -C /srv/frame/app rev-parse HEAD)"
+CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo /usr/local/sbin/frame-operations release --resume-first "$CANDIDATE_SHA"
 ```
 
 Expected: loopback and public health both identify the exact candidate SHA; baseline backup succeeds; `/srv/frame/releases/state` records current SHA and blank previous SHA.
@@ -659,7 +689,7 @@ Use only dedicated test users and a new approved OSS test prefix. Verify admin l
 
 - [ ] **Step 4: Verify backup and isolated restore**
 
-Run the existing backup script, record its independently verified SHA-256 and OSS key, then restore only into `frame_restore_drill` using the existing guarded restore procedure. Never restore into production `frame`.
+Run `/usr/local/sbin/frame-operations backup`, record its independently verified SHA-256 and OSS key, then restore only into `frame_restore_drill` through `/usr/local/sbin/frame-operations restore` and the existing guarded arguments. Never restore into production `frame`.
 
 - [ ] **Step 5: Enable timers and observe resources**
 

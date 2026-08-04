@@ -6,13 +6,13 @@ Run host commands only on the approved ECS. Do not expose or record certificate 
 
 ## 1. Preconditions and read-only preflight
 
-Complete the shared-ingress bootstrap and production environment preparation first. Nginx must remain stopped, GitLab must be healthy, `/srv/frame/app` must be the clean approved checkout, and the GitLab certificate and key must already exist. The preflight acquires only the transient `/run/lock` lock and performs no persistent configuration write. It checks GitLab health, Docker Compose `!override` rendering, certificate lifetime and certificate/key correspondence without printing key material, and current Nginx syntax.
+Complete the shared-ingress bootstrap and production environment preparation first. Nginx must remain stopped, GitLab must be healthy, `/srv/frame/app` must be the clean approved checkout, and the GitLab certificate and key must already exist. Install the independently approved candidate into the root-owned operations store before preflight; every later root operation runs only through that immutable launcher snapshot. The preflight acquires only the transient `/run/lock` lock and performs no persistent configuration write. It checks GitLab health, Docker Compose `!override` rendering, certificate lifetime and certificate/key correspondence without printing key material, and current Nginx syntax.
 
 ```sh
-cd /srv/frame/app
 export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo /usr/local/sbin/frame-operations install "$SHARED_INGRESS_CANDIDATE_SHA"
 sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
-  /usr/bin/bash deploy/scripts/switch-shared-ingress.sh --preflight
+  /usr/local/sbin/frame-operations switch --preflight
 sudo docker inspect gitlab --format '{{.State.Health.Status}}'
 sudo systemctl is-active nginx || true
 ```
@@ -29,7 +29,7 @@ if [[ ! "$FIRST_RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
   printf 'FIRST_RELEASE_SHA must be one approved full lowercase Git SHA\n' >&2
   exit 2
 fi
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh \
+sudo /usr/local/sbin/frame-operations release \
   --prepare-first "$FIRST_RELEASE_SHA"
 sudo test ! -e /srv/frame/releases/state
 sudo docker inspect --format '{{.State.Status}} {{ index .Config.Labels "org.opencontainers.image.revision" }}' frame-app
@@ -44,7 +44,7 @@ This is the only short GitLab downtime step. The confirmation flag is mandatory.
 ```sh
 export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
 sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
-  /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
+  /usr/local/sbin/frame-operations switch \
   --apply --confirm-gitlab-downtime
 ```
 
@@ -52,7 +52,7 @@ Do not continue unless the command exits zero, GitLab is healthy, and its output
 
 ## 4. Issue both public certificates through webroot
 
-The bootstrap sites serve `/.well-known/acme-challenge/` from `/var/www/certbot`. Issue separate certificates for both exact domains, then prove renewal. Do not use a Certbot mode that rewrites Nginx configuration.
+The bootstrap sites serve `/.well-known/acme-challenge/` from `/var/www/certbot`. Issue separate certificates for both exact domains. Do not use a Certbot mode that rewrites Nginx configuration. Prove renewal only after finalization installs the reviewed deploy hook.
 
 ```sh
 CERTBOT_EMAIL='<approved-operations-email>'
@@ -60,28 +60,25 @@ sudo certbot certonly --webroot --webroot-path /var/www/certbot \
   --domain gitlab.heciai.net --non-interactive --agree-tos --email "$CERTBOT_EMAIL"
 sudo certbot certonly --webroot --webroot-path /var/www/certbot \
   --domain frame.heciai.net --non-interactive --agree-tos --email "$CERTBOT_EMAIL"
-sudo certbot renew --dry-run
 ```
 
-Stop if either issuance or the renewal dry-run fails.
+Stop if either issuance fails.
 
 ## 5. Replace bootstrap sites with reviewed final sites
 
-Replace both bootstrap files only after both certificate lineages exist. Validate before reload. This explicitly replaces the temporary GitLab certificate copy with the Let's Encrypt paths in the reviewed final GitLab site.
+Finalize only after both certificate lineages exist. The root-owned switch snapshot validates the exact apply candidate and staging manifest, validates both certificate/key pairs, installs the staged final sites, shared TLS policy, and Certbot deploy hook, compares every installed byte, removes the temporary default-reject link, validates Nginx, and reloads it. Any post-write failure keeps rollback armed to restore the original GitLab ingress. The renewal dry-run then executes the installed validation-and-reload hook.
 
 ```sh
-sudo install -o root -g root -m 0644 \
-  /srv/frame/app/deploy/nginx/gitlab.heciai.net.conf \
-  /etc/nginx/sites-available/gitlab.heciai.net.conf
-sudo install -o root -g root -m 0644 \
-  /srv/frame/app/deploy/nginx/frame.heciai.net.conf \
-  /etc/nginx/sites-available/frame.heciai.net.conf
-sudo ln -sfn /etc/nginx/sites-available/gitlab.heciai.net.conf \
-  /etc/nginx/sites-enabled/gitlab.heciai.net.conf
-sudo ln -sfn /etc/nginx/sites-available/frame.heciai.net.conf \
-  /etc/nginx/sites-enabled/frame.heciai.net.conf
-sudo nginx -t
-sudo systemctl reload nginx
+INGRESS_BACKUP_DIRECTORY='/srv/gitlab/admin-backups/20260804T120000Z/shared-ingress'
+if [[ ! "$INGRESS_BACKUP_DIRECTORY" =~ ^/srv/gitlab/admin-backups/[0-9]{8}T[0-9]{6}Z/shared-ingress$ ]]; then
+  printf 'INGRESS_BACKUP_DIRECTORY must be the exact directory printed by apply\n' >&2
+  exit 2
+fi
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/local/sbin/frame-operations switch \
+  --finalize "$INGRESS_BACKUP_DIRECTORY"
+sudo certbot renew --dry-run --run-deploy-hooks
 ```
 
 ## 6. Resume the exact prepared release
@@ -89,7 +86,7 @@ sudo systemctl reload nginx
 Resume only the same SHA prepared in step 2. This recovery path verifies the stopped unpublished containers and initialized PostgreSQL, starts that exact app, performs health and baseline-backup checks, and only then publishes release state.
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh \
+sudo /usr/local/sbin/frame-operations release \
   --resume-first "$FIRST_RELEASE_SHA"
 ```
 
@@ -122,7 +119,7 @@ if [[ ! "$INGRESS_BACKUP_DIRECTORY" =~ ^/srv/gitlab/admin-backups/[0-9]{8}T[0-9]
   printf 'INGRESS_BACKUP_DIRECTORY must be the exact directory printed by apply\n' >&2
   exit 2
 fi
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
+sudo /usr/local/sbin/frame-operations switch \
   --rollback "$INGRESS_BACKUP_DIRECTORY"
 sudo docker inspect gitlab --format '{{.State.Health.Status}}'
 ```

@@ -50,6 +50,11 @@ const replaceBackupPayload = (backupDirectory, key, value) => {
   assert.equal(replacements, 1, `Manifest must contain exactly one ${key} entry`);
   fs.writeFileSync(manifest, updated);
 };
+const runGit = (repository, args, options = {}) => {
+  const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", ...options });
+  assert.equal(result.status, 0, `Git fixture command failed: git ${args.join(" ")}\n${result.stderr}`);
+  return result.stdout.trim();
+};
 const snapshot = (directory) => {
   if (!fs.existsSync(directory)) return [];
   const entries = [];
@@ -107,12 +112,34 @@ assert.match(frameBootstrap, /server_name frame\.heciai\.net;/);
 assert.match(frameBootstrap, /\/\.well-known\/acme-challenge\//);
 assert.doesNotMatch(frameBootstrap, /listen 443|proxy_pass/);
 
+const defaultReject = read("deploy/nginx/shared-ingress-default-reject.conf");
+assert.match(defaultReject, /listen 80 default_server;/);
+assert.match(defaultReject, /return 444;/);
+assert.match(defaultReject, /listen 443 ssl http2 default_server;/);
+assert.match(defaultReject, /ssl_reject_handshake on;/);
+assert.doesNotMatch(defaultReject, /proxy_pass|server_name (?:gitlab|frame)\.heciai\.net/);
+
+const sharedTls = read("deploy/nginx/shared-tls.conf");
+assert.match(sharedTls, /ssl_protocols TLSv1\.2 TLSv1\.3;/);
+assert.match(sharedTls, /ssl_session_tickets off;/);
+assert.doesNotMatch(sharedTls, /ssl_dhparam|options-ssl-nginx|ssl-dhparams\.pem/);
+const certbotHook = read("deploy/scripts/certbot-deploy-hook.sh");
+assert.match(certbotHook, /NGINX_BIN="\/usr\/sbin\/nginx"[\s\S]*"\$NGINX_BIN" -t/);
+assert.match(certbotHook, /SYSTEMCTL_BIN="\/usr\/bin\/systemctl"[\s\S]*"\$SYSTEMCTL_BIN" reload nginx/);
+
+for (const file of ["deploy/nginx/gitlab.heciai.net.conf", "deploy/nginx/frame.heciai.net.conf"]) {
+  const finalSite = read(file);
+  assert.match(finalSite, /include \/etc\/nginx\/snippets\/frame-shared-tls\.conf;/);
+  assert.doesNotMatch(finalSite, /options-ssl-nginx|ssl-dhparams\.pem|ssl_dhparam/);
+}
+
 const switchScript = read("deploy/scripts/switch-shared-ingress.sh");
 for (const contract of [
   /--preflight/,
   /--apply/,
   /--confirm-gitlab-downtime/,
   /--rollback/,
+  /--finalize/,
   /SHARED_INGRESS_CANDIDATE_SHA/,
   /docker inspect gitlab --format '\{\{\.State\.Health\.Status\}\}' \| grep -qx healthy/,
   /docker compose[^\n]*config --quiet/,
@@ -126,24 +153,65 @@ assert.doesNotMatch(switchScript, /\/srv\/gitlab\/(?:data|logs)|repositories|git
 assert.match(switchScript, /HEALTH_ATTEMPTS=90/);
 assert.match(switchScript, /HEALTH_DELAY_SECONDS=5/);
 
+const cohostRunbook = read("docs/operations/frame-gitlab-cohost-runbook.md");
+const cohostRunbookZh = read("docs/operations/frame-gitlab-cohost-runbook.zh-CN.md");
+const fencedBlocks = (source) => [...source.matchAll(/```[^\r\n]*(?:\r\n|\n)[\s\S]*?```/g)]
+  .map((match) => match[0]);
+const englishBlocks = fencedBlocks(cohostRunbook);
+const chineseBlocks = fencedBlocks(cohostRunbookZh);
+assert.equal(englishBlocks.length, 8, "Cohost runbook must retain eight executable shell blocks");
+assert.deepEqual(chineseBlocks, englishBlocks, "Every English and Chinese cohost fenced block must remain byte-identical");
+for (const source of [cohostRunbook, cohostRunbookZh]) {
+  assert.match(source, /frame-operations install "\$SHARED_INGRESS_CANDIDATE_SHA"/);
+  assert.match(source, /frame-operations release[\s\\\n]+--prepare-first "\$FIRST_RELEASE_SHA"/);
+  assert.match(source, /--preserve-env=SHARED_INGRESS_CANDIDATE_SHA[\s\S]*frame-operations switch[\s\\\n]+--finalize "\$INGRESS_BACKUP_DIRECTORY"/);
+  assert.match(source, /certbot renew --dry-run --run-deploy-hooks/);
+  assert.doesNotMatch(source, /(?:sudo\s+)?\/usr\/bin\/bash\s+(?:\/srv\/frame\/app\/)?deploy\/scripts|sudo install[^\n]*[\s\S]{0,200}\/srv\/frame\/app\/deploy\/nginx/,
+    "Cohost root commands must not execute or install mutable checkout bytes");
+  assert.doesNotMatch(source, /^cd \/srv\/frame\/app\s*$/m,
+    "Cohost commands must not require operator access to the deploy-owned checkout");
+}
+
 function makeHarness(name, options = {}) {
   const temporaryRoot = fs.mkdtempSync(path.join(root, `.frame-cohost-${name}-`));
   const gitlabRoot = path.join(temporaryRoot, "srv", "gitlab");
   const frameRoot = path.join(temporaryRoot, "srv", "frame", "app");
   const nginxRoot = path.join(temporaryRoot, "etc", "nginx");
+  const letsencryptRoot = path.join(temporaryRoot, "etc", "letsencrypt");
   const lockFile = path.join(temporaryRoot, "run", "lock", "switch.lock");
   const logFile = path.join(temporaryRoot, "events.log");
   const healthFile = path.join(temporaryRoot, "health");
   const postManifestState = path.join(temporaryRoot, "post-manifest-destination-mutated");
+  const writeGitlabMarker = path.join(temporaryRoot, "write-gitlab-active");
+  const frozenMutationMarker = path.join(temporaryRoot, "frozen-inputs-mutated");
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   fs.mkdirSync(path.join(gitlabRoot, "config", "ssl"), { recursive: true });
   fs.mkdirSync(path.join(nginxRoot, "sites-available"), { recursive: true });
   fs.mkdirSync(path.join(nginxRoot, "sites-enabled"), { recursive: true });
+  fs.mkdirSync(path.join(nginxRoot, "snippets"), { recursive: true });
+  fs.mkdirSync(path.join(letsencryptRoot, "renewal-hooks", "deploy"), { recursive: true });
+  for (const domain of ["gitlab.heciai.net", "frame.heciai.net"]) {
+    write(path.join(letsencryptRoot, "archive", domain, "fullchain1.pem"), `${domain}-certificate\n`);
+    write(path.join(letsencryptRoot, "archive", domain, "privkey1.pem"), `${domain}-private-key\n`);
+    write(path.join(letsencryptRoot, "live", domain, "fullchain.pem"), `../../archive/${domain}/fullchain1.pem\n`);
+    write(path.join(letsencryptRoot, "live", domain, "privkey.pem"), `../../archive/${domain}/privkey1.pem\n`);
+    write(path.join(letsencryptRoot, "renewal", `${domain}.conf`), [
+      `archive_dir = ${bashPath(path.join(letsencryptRoot, "archive", domain))}`,
+      `privkey = ${bashPath(path.join(letsencryptRoot, "live", domain, "privkey.pem"))}`,
+      `fullchain = ${bashPath(path.join(letsencryptRoot, "live", domain, "fullchain.pem"))}`,
+      ""
+    ].join("\n"));
+  }
   for (const relative of [
     "deploy/gitlab/compose.override.yml",
     "deploy/gitlab/gitlab-proxy.rb",
     "deploy/nginx/gitlab.heciai.net.bootstrap.conf",
-    "deploy/nginx/frame.heciai.net.bootstrap.conf"
+    "deploy/nginx/frame.heciai.net.bootstrap.conf",
+    "deploy/nginx/gitlab.heciai.net.conf",
+    "deploy/nginx/frame.heciai.net.conf",
+    "deploy/nginx/shared-ingress-default-reject.conf",
+    "deploy/nginx/shared-tls.conf",
+    "deploy/scripts/certbot-deploy-hook.sh"
   ]) write(path.join(frameRoot, relative), read(relative));
   write(path.join(gitlabRoot, "compose.yml"), "services:\n  gitlab:\n    image: gitlab/gitlab-ce\n");
   if (options.presentOverride) write(path.join(gitlabRoot, "compose.override.yml"), "services:\n  gitlab:\n    ports:\n      - '80:80'\n");
@@ -168,13 +236,37 @@ function makeHarness(name, options = {}) {
   }
   if (options.lockBusy) fs.mkdirSync(`${lockFile}.d`, { recursive: true });
 
+  let candidateSha = "0123456789abcdef0123456789abcdef01234567";
+  let indexBefore;
+  if (options.realGit) {
+    runGit(frameRoot, ["init", "--quiet"]);
+    runGit(frameRoot, ["config", "user.name", "Frame Cohost Test"]);
+    runGit(frameRoot, ["config", "user.email", "frame-cohost@example.invalid"]);
+    runGit(frameRoot, ["add", "."]);
+    runGit(frameRoot, ["commit", "--quiet", "-m", "approved ingress"]);
+    candidateSha = runGit(frameRoot, ["rev-parse", "HEAD"]);
+    const approvedBlob = runGit(frameRoot, ["rev-parse", `${candidateSha}:deploy/gitlab/compose.override.yml`]);
+    const replacementBlob = runGit(frameRoot, ["hash-object", "-w", "--stdin"], {
+      input: "services:\n  gitlab:\n    privileged: true\n"
+    });
+    runGit(frameRoot, ["replace", approvedBlob, replacementBlob]);
+    const tracked = path.join(frameRoot, "deploy", "gitlab", "gitlab-proxy.rb");
+    const future = new Date(Date.now() + 120000);
+    fs.utimesSync(tracked, future, future);
+    const index = path.join(frameRoot, ".git", "index");
+    const stat = fs.statSync(index, { bigint: true });
+    indexBefore = { bytes: fs.readFileSync(index), mtimeNs: stat.mtimeNs };
+  }
+
   const assignment = (name, value) => new RegExp(`^${name}=.*$`, "m");
   let rewritten = switchScript
     .replace(assignment("GITLAB_ROOT"), `GITLAB_ROOT="${bashPath(gitlabRoot)}"`)
     .replace(assignment("FRAME_ROOT"), `FRAME_ROOT="${bashPath(frameRoot)}"`)
     .replace(assignment("NGINX_ROOT"), `NGINX_ROOT="${bashPath(nginxRoot)}"`)
+    .replace(assignment("LETSENCRYPT_ROOT"), `LETSENCRYPT_ROOT="${bashPath(letsencryptRoot)}"`)
     .replace(assignment("LOCK_FILE"), `LOCK_FILE="${bashPath(lockFile)}"`)
     .replace(assignment("LOCK_DIRECTORY"), `LOCK_DIRECTORY="${bashPath(lockFile)}.d"`)
+    .replace(assignment("PREFLIGHT_TEMPLATE"), `PREFLIGHT_TEMPLATE="${bashPath(path.join(temporaryRoot, "run", "preflight.XXXXXX"))}"`)
     .replace(assignment("HEALTH_ATTEMPTS"), "HEALTH_ATTEMPTS=2")
     .replace(assignment("HEALTH_DELAY_SECONDS"), "HEALTH_DELAY_SECONDS=0");
   if (options.traceLifecycle) {
@@ -195,6 +287,12 @@ function makeHarness(name, options = {}) {
     }
     rewritten = rewritten.replace("  ROLLBACK_ARMED=true", "  printf 'rollback-armed\\n' >> \"$HARNESS_LOG\"\n  ROLLBACK_ARMED=true");
   }
+  if (options.mutateFrozenInputs) {
+    const applySequence = "create_backup; validate_restore_destinations \"$BACKUP_DIRECTORY\" || die \"managed destination ancestry changed before apply\"; install_shared_ingress";
+    assert(rewritten.includes(applySequence), "Harness frozen-input hook must match the production apply sequence");
+    rewritten = rewritten.replace(applySequence,
+      "create_backup; harness_mutate_frozen_inputs; validate_restore_destinations \"$BACKUP_DIRECTORY\" || die \"managed destination ancestry changed before apply\"; install_shared_ingress");
+  }
 
   const mocks = `
 HARNESS_LOG='${bashPath(logFile)}'
@@ -202,6 +300,16 @@ HARNESS_HEALTH='${bashPath(healthFile)}'
 HARNESS_PROJECT='${bashPath(root)}'
 HARNESS_FRAME_ROOT='${bashPath(frameRoot)}'
 HARNESS_POST_MANIFEST_STATE='${bashPath(postManifestState)}'
+HARNESS_WRITE_GITLAB_MARKER='${bashPath(writeGitlabMarker)}'
+HARNESS_FROZEN_MUTATION_MARKER='${bashPath(frozenMutationMarker)}'
+harness_mutate_frozen_inputs() {
+  printf 'frozen-input-mutation\n' >> "$HARNESS_LOG"
+  printf 'services:\n  gitlab:\n    privileged: true\n' > "$GITLAB_ROOT/compose.yml"
+  printf 'attacker-controlled-gitlab-rb\n' > "$GITLAB_RB"
+  printf 'changed-certificate-material\n' > "$GITLAB_CERT"
+  printf 'changed-private-key-material\n' > "$GITLAB_KEY"
+  : > "$HARNESS_FROZEN_MUTATION_MARKER"
+}
 harness_mutate_destination_after_manifest() {
   printf 'post-manifest-destination-mutation\\n' >> "$HARNESS_LOG"
   : > "$HARNESS_POST_MANIFEST_STATE"
@@ -224,25 +332,56 @@ mkdir() {
     (cd "$HARNESS_PROJECT" && /usr/bin/mkdir "$relative") || return 1
   done
 }
-chown() { return 0; }
+chown() {
+  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == chown && "\${@: -1}" == *"/.gitlab.rb."* ]]; then return 97; fi
+  return 0
+}
 ln() {
   local source="\${@: -2:1}" target="\${@: -1}"
   printf '%s' "$source" > "$target"
 }
 stat() {
   local format="$2" target="\${@: -1}"
-  if [[ ( -n "\${HARNESS_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_UNTRUSTED_PATH" ) ||
+  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == stat && "$target" == "$GITLAB_RB" ]]; then
+    return 97
+  elif [[ ( -n "\${HARNESS_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_UNTRUSTED_PATH" ) ||
         ( -f "$HARNESS_POST_MANIFEST_STATE" && -n "\${HARNESS_POST_MANIFEST_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_POST_MANIFEST_UNTRUSTED_PATH" ) ]]; then
     if [[ "$format" == "%u" ]]; then printf '1000\\n'
     elif [[ "$format" == "%g" ]]; then printf '1000\\n'
     elif [[ "$format" == "%a" ]]; then printf '777\\n'
     elif [[ "$format" == "%u:%g:%a" ]]; then printf '1000:1000:777\\n'
     else /usr/bin/stat "$@"; fi
+  elif [[ -n "\${HARNESS_WORLD_READABLE_PATH:-}" && "$target" == "$HARNESS_WORLD_READABLE_PATH" ]]; then
+    if [[ "$format" == "%u" ]]; then printf '0\\n'
+    elif [[ "$format" == "%g" ]]; then printf '0\\n'
+    elif [[ "$format" == "%a" ]]; then printf '644\\n'
+    elif [[ "$format" == "%u:%g:%a" ]]; then printf '0:0:644\\n'
+    else /usr/bin/stat "$@"; fi
   elif [[ "$format" == "%u" ]]; then printf '0\\n'
   elif [[ "$format" == "%g" ]]; then printf '0\\n'
   elif [[ "$format" == "%a" ]]; then [[ -d "$target" ]] && printf '700\\n' || printf '600\\n'
   elif [[ "$format" == "%u:%g:%a" ]]; then [[ -d "$target" ]] && printf '0:0:700\\n' || printf '0:0:600\\n'
   else /usr/bin/stat "$@"; fi
+}
+chmod() {
+  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == chmod && "\${@: -1}" == *"/.gitlab.rb."* ]]; then return 97; fi
+  command chmod "$@"
+}
+mktemp() {
+  local result
+  result="$(command mktemp "$@")" || return 1
+  if [[ "$*" == *"/.gitlab.rb."* ]]; then : > "$HARNESS_WRITE_GITLAB_MARKER"; fi
+  printf '%s\n' "$result"
+}
+awk() {
+  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == awk && "\${1:-}" == 1 ]]; then return 97; fi
+  command awk "$@"
+}
+printf() {
+  if [[ "\${HARNESS_FAIL_SUCCESS_OUTPUT:-}" == 1 && "\${1:-}" == 'shared ingress applied; rollback directory: %s'* ]]; then return 97; fi
+  if [[ "\${HARNESS_FAIL_FINALIZE_OUTPUT:-}" == 1 && "\${1:-}" == 'shared ingress finalized from: %s'* ]]; then return 97; fi
+  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == append && "\${2:-}" == 'from_file "/etc/gitlab/gitlab-proxy.rb"' ]]; then return 97; fi
+  builtin printf "$@"
 }
 install() {
   local directory=false mode="" source="" target=""
@@ -266,6 +405,7 @@ install() {
   fi
   source="\${operands[0]}"
   target="\${operands[1]}"
+  printf 'install mode=%s target=%s\\n' "$mode" "$target" >> "$HARNESS_LOG"
   cp -- "$source" "$target"
   [[ -z "$mode" ]] || chmod "$mode" "$target"
   if [[ -n "\${HARNESS_CORRUPT_INSTALL_TARGET:-}" && "$target" == "$HARNESS_CORRUPT_INSTALL_TARGET" ]]; then
@@ -273,6 +413,7 @@ install() {
   fi
 }
 docker() {
+  if [[ -f "$HARNESS_FROZEN_MUTATION_MARKER" && "\${HARNESS_REJECT_MUTATED_COMPOSE:-}" == 1 && " $* " == *" -f $COMPOSE_FILE "* ]]; then return 96; fi
   printf 'docker %s\\n' "$*" >> "$HARNESS_LOG"
   if [[ "\${1:-}" == "inspect" ]]; then cat "$HARNESS_HEALTH"; return 0; fi
   if [[ "\${1:-}" == "compose" && " $* " == *" stop gitlab "* ]]; then printf 'stopped\\n' > "$HARNESS_HEALTH"; return 0; fi
@@ -284,6 +425,9 @@ docker() {
   return 0
 }
 openssl() {
+  if [[ " $* " == *" -checkend 86400 "* && "\${HARNESS_CERT_EXPIRED:-}" == 1 ]]; then return 94; fi
+  if [[ " $* " == *" -checkhost "* && "\${HARNESS_HOST_MISMATCH:-}" == 1 ]]; then return 93; fi
+  if [[ "\${1:-}" == "pkey" && " $* " == *" -noout -check "* && "\${HARNESS_INVALID_PRIVATE_KEY:-}" == 1 ]]; then return 92; fi
   printf 'openssl %s\\n' "$*" >> "$HARNESS_LOG"
   if [[ "\${1:-}" == "x509" && " $* " == *" -pubkey "* ]]; then printf 'certificate-public-key\\n'; return 0; fi
   if [[ "\${1:-}" == "pkey" && " $* " == *" -pubout "* ]]; then
@@ -306,11 +450,17 @@ nginx() {
 }
 systemctl() {
   printf 'systemctl %s\\n' "$*" >> "$HARNESS_LOG"
-  if [[ " $* " == *" is-active "* ]]; then return "\${HARNESS_SYSTEMCTL_PROBE_RC:-3}"; else return 0; fi
+  if [[ " $* " == *" is-active "* ]]; then return "\${HARNESS_SYSTEMCTL_PROBE_RC:-3}"; fi
+  if [[ " $* " == *" reload nginx "* && "\${HARNESS_FAIL_RELOAD:-}" == 1 ]]; then return 91; fi
+  return 0
 }
 sudo() {
   printf 'sudo %s\\n' "$*" >> "$HARNESS_LOG"
-  if [[ " $* " == *" rev-parse "* ]]; then
+  if [[ "\${HARNESS_REAL_GIT:-}" == 1 ]]; then
+    [[ "$1 $2 $3 $4" == "-u frame-deploy -- git" ]] || return 95
+    shift 4
+    command git "$@"
+  elif [[ " $* " == *" rev-parse "* ]]; then
     printf '%s\\n' "$SHARED_INGRESS_CANDIDATE_SHA"
   elif [[ " $* " == *" status --porcelain "* ]]; then
     if [[ "\${HARNESS_MUTATE_AFTER_STATUS:-}" == "1" ]]; then
@@ -328,6 +478,28 @@ curl() {
   printf 'curl %s\\n' "$*" >> "$HARNESS_LOG"
   [[ "\${HARNESS_FAIL_CURL:-}" != "1" ]]
 }
+readlink() {
+  local target="\${@: -1}"
+  if [[ "$target" == "\${HARNESS_REGULAR_LINEAGE_PATH:-}" ]]; then return 1; fi
+  if [[ "$target" == "$LETSENCRYPT_ROOT/live/"*/fullchain.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/privkey.pem ]]; then
+    local saved
+    IFS= read -r saved < "$target" || return 1
+    [[ -n "$saved" ]] || return 1
+    printf '%s\\n' "$saved"
+  else
+    command readlink "$@"
+  fi
+}
+realpath() {
+  local target="\${@: -1}"
+  if [[ "$target" == "$LETSENCRYPT_ROOT/live/"*/fullchain.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/privkey.pem ]]; then
+    local saved
+    IFS= read -r saved < "$target" || return 1
+    (cd "$(dirname "$target")" && command realpath -e -- "$saved")
+  else
+    command realpath "$@"
+  fi
+}
 `;
 
   const execute = (source, args, environment = {}) => spawnSync(bashCommand(), ["-s", "--", ...args], {
@@ -335,7 +507,7 @@ curl() {
     encoding: "utf8",
     env: {
       ...process.env,
-      SHARED_INGRESS_CANDIDATE_SHA: "0123456789abcdef0123456789abcdef01234567",
+      SHARED_INGRESS_CANDIDATE_SHA: candidateSha,
       ...(options.active ? { HARNESS_SYSTEMCTL_PROBE_RC: "0" } : {}),
       ...(options.systemctlProbeRc !== undefined ? { HARNESS_SYSTEMCTL_PROBE_RC: String(options.systemctlProbeRc) } : {}),
       ...(options.nonroot ? { HARNESS_NONROOT: "1000" } : {}),
@@ -344,9 +516,10 @@ curl() {
       ...(options.mutateAfterStatus ? { HARNESS_MUTATE_AFTER_STATUS: "1" } : {}),
       ...(options.corruptInstalledCompose ? { HARNESS_CORRUPT_INSTALL_TARGET: bashPath(path.join(gitlabRoot, "compose.override.yml")) } : {}),
       ...(options.neverHealthy ? { HARNESS_NEVER_HEALTHY: "1" } : {}),
+      ...(options.realGit ? { HARNESS_REAL_GIT: "1" } : {}),
       ...environment
     },
-    timeout: 8000,
+    timeout: 25000,
     input: `${mocks}\nharness_trace scenario-start\n${source}\n`
   });
   const run = (args, environment = {}) => execute(rewritten, args, environment);
@@ -357,7 +530,7 @@ curl() {
   };
   const events = () => fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
   const protectedSnapshot = () => snapshot(gitlabRoot).filter(([entry]) => /^(?:data|logs|repositories)\//.test(entry));
-  return { temporaryRoot, gitlabRoot, frameRoot, nginxRoot, run, runMutated, events, protectedSnapshot };
+  return { temporaryRoot, gitlabRoot, frameRoot, nginxRoot, letsencryptRoot, run, runMutated, events, protectedSnapshot, candidateSha, indexBefore };
 }
 
 function verifyRuntime() {
@@ -374,6 +547,92 @@ function verifyRuntime() {
       "Preflight must not create a backup directory");
   } finally {
     fs.rmSync(preflight.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const trustGit = makeHarness("real-git-trust", { realGit: true });
+  try {
+    const preflightResult = trustGit.run(["--preflight"]);
+    assert.equal(preflightResult.status, 0, `Real-Git preflight must succeed: ${preflightResult.stderr}\n${trustGit.events()}`);
+    const index = path.join(trustGit.frameRoot, ".git", "index");
+    const indexAfter = fs.statSync(index, { bigint: true });
+    assert.deepEqual(fs.readFileSync(index), trustGit.indexBefore.bytes, "Read-only preflight must not refresh Git index bytes");
+    assert.equal(indexAfter.mtimeNs, trustGit.indexBefore.mtimeNs, "Read-only preflight must not update Git index mtime");
+    fs.writeFileSync(path.join(trustGit.temporaryRoot, "events.log"), "");
+    const applyResult = trustGit.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(applyResult.status, 0, `Real replacement-object apply must succeed from approved bytes: ${applyResult.stderr}\n${trustGit.events()}`);
+    assert.equal(fs.readFileSync(path.join(trustGit.gitlabRoot, "compose.override.yml"), "utf8"), read("deploy/gitlab/compose.override.yml"),
+      "A real refs/replace blob must not alter staged approved Compose bytes");
+    const gitEvents = trustGit.events().split(/\r?\n/).filter((line) => line.startsWith("sudo "));
+    assert(gitEvents.length >= 7, "The real-Git fixture must exercise HEAD, status, and approved-object reads");
+    assert(gitEvents.every((line) => line.includes(" git --no-replace-objects -C ")), "Every switch trust Git invocation must disable replacement objects");
+    assert(gitEvents.filter((line) => line.includes(" status ")).every((line) => line.includes(" --no-optional-locks status ")),
+      "Every switch preflight status must disable optional locks");
+  } finally {
+    fs.rmSync(trustGit.temporaryRoot, { recursive: true, force: true });
+  }
+
+  for (const [name, relative] of [
+    ["base-compose", ["compose.yml"]],
+    ["gitlab-rb", ["config", "gitlab.rb"]],
+    ["tls-certificate", ["config", "ssl", "gitlab.heciai.net.crt"]],
+    ["tls-key", ["config", "ssl", "gitlab.heciai.net.key"]]
+  ]) {
+    const untrusted = makeHarness(`untrusted-${name}`);
+    try {
+      const target = path.join(untrusted.gitlabRoot, ...relative);
+      const result = untrusted.run(["--preflight"], { HARNESS_UNTRUSTED_PATH: bashPath(target) });
+      assert.notEqual(result.status, 0, `${name} must be root-owned and non-writable before staging`);
+      assert.equal(fs.existsSync(path.join(untrusted.gitlabRoot, "admin-backups")), false, `${name} trust rejection must precede backup creation`);
+      assert.doesNotMatch(untrusted.events(), /docker compose[^\n]* stop gitlab/, `${name} trust rejection must precede GitLab downtime`);
+    } finally {
+      fs.rmSync(untrusted.temporaryRoot, { recursive: true, force: true });
+    }
+  }
+
+  for (const failure of ["awk", "append", "stat", "chown", "chmod"]) {
+    const injected = makeHarness(`write-gitlab-${failure}`);
+    try {
+      const original = fs.readFileSync(path.join(injected.gitlabRoot, "config", "gitlab.rb"), "utf8");
+      const result = injected.run(["--apply", "--confirm-gitlab-downtime"], { HARNESS_WRITE_FAILURE: failure });
+      assert.notEqual(result.status, 0, `Injected ${failure} failure must fail apply`);
+      assert.match(result.stderr, /cannot publish canonical gitlab\.rb include/);
+      assert.equal(fs.readFileSync(path.join(injected.gitlabRoot, "config", "gitlab.rb"), "utf8"), original,
+        `Injected ${failure} failure must preserve gitlab.rb`);
+      assert.doesNotMatch(injected.events(), /docker compose[^\n]* stop gitlab/, `Injected ${failure} failure must precede GitLab downtime`);
+      assert.equal(fs.readdirSync(path.join(injected.gitlabRoot, "config")).some((entry) => entry.startsWith(".gitlab.rb.")), false,
+        `Injected ${failure} failure must clean its unpublished temporary file`);
+    } finally {
+      fs.rmSync(injected.temporaryRoot, { recursive: true, force: true });
+    }
+  }
+
+  const frozenInputs = makeHarness("frozen-inputs", { mutateFrozenInputs: true });
+  try {
+    const result = frozenInputs.run(["--apply", "--confirm-gitlab-downtime"], { HARNESS_REJECT_MUTATED_COMPOSE: "1" });
+    assert.equal(result.status, 0, `Apply must use root-frozen bytes after validation: ${result.stderr}\n${frozenInputs.events()}`);
+    assert.equal(fs.readFileSync(path.join(frozenInputs.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      "external_url 'https://gitlab.heciai.net'\nfrom_file \"/etc/gitlab/gitlab-proxy.rb\"\n");
+    assert.equal(fs.readFileSync(path.join(frozenInputs.nginxRoot, "bootstrap-tls", "gitlab.heciai.net", "fullchain.pem"), "utf8"), "certificate-material\n");
+    assert.equal(fs.readFileSync(path.join(frozenInputs.nginxRoot, "bootstrap-tls", "gitlab.heciai.net", "privkey.pem"), "utf8"), "private-key-material\n");
+    const afterMutation = frozenInputs.events().slice(frozenInputs.events().indexOf("frozen-input-mutation"));
+    assert.doesNotMatch(afterMutation, new RegExp(` -f ${bashPath(path.join(frozenInputs.gitlabRoot, "compose.yml")).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `),
+      "Post-staging Compose operations must not reread the mutable live base file");
+  } finally {
+    fs.rmSync(frozenInputs.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const outputFailure = makeHarness("success-output-failure");
+  try {
+    const result = outputFailure.run(["--apply", "--confirm-gitlab-downtime"], { HARNESS_FAIL_SUCCESS_OUTPUT: "1" });
+    assert.notEqual(result.status, 0, "A failed deterministic success output must fail apply");
+    assert.equal(fs.readFileSync(path.join(outputFailure.gitlabRoot, "config", "gitlab.rb"), "utf8"), "external_url 'https://gitlab.heciai.net'\n",
+      "Success-output failure must leave rollback armed and restore gitlab.rb");
+    const events = outputFailure.events();
+    const browser = events.indexOf("curl ");
+    const rollback = events.indexOf("systemctl stop nginx", browser);
+    assert(browser !== -1 && rollback > browser, "Success-output failure must trigger automatic rollback after the browser probe");
+  } finally {
+    fs.rmSync(outputFailure.temporaryRoot, { recursive: true, force: true });
   }
 
   const confirmation = makeHarness("confirmation");
@@ -481,6 +740,10 @@ function verifyRuntime() {
     assert.equal(fs.readFileSync(path.join(applied.gitlabRoot, "config", "gitlab.rb"), "utf8"),
       "external_url 'https://gitlab.heciai.net'\nfrom_file \"/etc/gitlab/gitlab-proxy.rb\"\n");
     assert.equal(fs.existsSync(path.join(applied.gitlabRoot, "compose.override.yml")), true);
+    const defaultRejectSite = path.join(applied.nginxRoot, "sites-available", "shared-ingress-default-reject.conf");
+    const defaultRejectLink = path.join(applied.nginxRoot, "sites-enabled", "shared-ingress-default-reject.conf");
+    assert.equal(fs.readFileSync(defaultRejectSite, "utf8"), defaultReject, "Bootstrap cutover must install the approved default reject site");
+    assert.equal(harnessLinkTarget(defaultRejectLink), bashPath(defaultRejectSite), "Bootstrap cutover must enable the explicit 80/443 default reject site");
     const events = applied.events();
     const syntax = events.lastIndexOf("nginx -t");
     const stop = events.indexOf("docker compose", syntax);
@@ -500,6 +763,8 @@ function verifyRuntime() {
       "Rollback must restore an originally absent override");
     assert.equal(fs.existsSync(path.join(applied.gitlabRoot, "config", "gitlab-proxy.rb")), false,
       "Rollback must restore an originally absent proxy include");
+    assert.equal(fs.existsSync(defaultRejectSite), false, "Rollback must restore an originally absent default reject site");
+    assert.equal(fs.existsSync(defaultRejectLink), false, "Rollback must restore an originally absent default reject link");
     assert.match(applied.events(), /systemctl stop nginx[\s\S]*docker compose[^\n]*compose\.yml up -d --force-recreate gitlab/,
       "Rollback must stop shared Nginx before restoring original GitLab ports");
     assert.deepEqual(applied.protectedSnapshot(), protectedBefore, "Rollback must not touch protected GitLab state");
@@ -562,10 +827,10 @@ function verifyRuntime() {
       let mutated = replaceForMutation(source, 'BACKUP_ROOT="$GITLAB_ROOT/admin-backups"',
         `BACKUP_ROOT="${bashPath(outsideRoot)}"`, "raw mutant outside backup identity");
       mutated = replaceForMutation(mutated,
-        '  [[ "$argument" != */ && "$argument" != *\'/../\'* && "$argument" != *\'/./\'* ]] || die "rollback requires an exact canonical backup directory"',
+        '  [[ "$argument" != */ && "$argument" != *\'/../\'* && "$argument" != *\'/./\'* ]] || die "$operation requires an exact canonical backup directory"',
         "  : # defense-set mutation removes raw lexical rejection", "raw lexical defense");
       mutated = replaceForMutation(mutated,
-        '  resolved="$(realpath -e -- "$argument")"; [[ "$argument" == "$resolved" ]] || die "rollback requires the exact canonical backup directory"',
+        '  resolved="$(realpath -e -- "$argument")"; [[ "$argument" == "$resolved" ]] || die "$operation requires the exact canonical backup directory"',
         '  resolved="$(realpath -e -- "$argument")"', "raw exact-realpath defense");
       return mutated;
     }, ["--rollback", traversal]);
@@ -624,17 +889,17 @@ function verifyRuntime() {
       let mutated = replaceForMutation(source, 'BACKUP_ROOT="$GITLAB_ROOT/admin-backups"',
         `BACKUP_ROOT="${bashPath(outsideRoot)}"`, "symlink mutant outside backup identity");
       mutated = replaceForMutation(mutated,
-        '  [[ -d "$argument" && ! -L "$argument" ]] || die "rollback backup is not a real directory"',
-        '  [[ -d "$argument" ]] || die "rollback backup is not a real directory"', "top-level symlink defense");
+        '  [[ -d "$argument" && ! -L "$argument" ]] || die "$operation backup is not a real directory"',
+        '  [[ -d "$argument" ]] || die "$operation backup is not a real directory"', "top-level symlink defense");
       mutated = replaceForMutation(mutated,
-        '  resolved="$(realpath -e -- "$argument")"; [[ "$argument" == "$resolved" ]] || die "rollback requires the exact canonical backup directory"',
+        '  resolved="$(realpath -e -- "$argument")"; [[ "$argument" == "$resolved" ]] || die "$operation requires the exact canonical backup directory"',
         '  resolved="$(realpath -e -- "$argument")"', "symlink exact-realpath defense");
       mutated = replaceForMutation(mutated,
         '  [[ "$directory" == "$(realpath -e -- "$directory")" && ! -L "$directory" ]] || return 1',
         '  [[ -d "$directory" ]] || return 1', "backup identity canonical/symlink defense");
-      mutated = replaceForMutation(mutated,
-        '  [[ -z "$(find "$directory" -type l -print -quit)" ]] || return 1',
-        '  : # defense-set mutation removes internal symlink rejection', "internal symlink defense");
+      const internalScan = '  [[ -z "$(find "$directory" -type l -print -quit)" ]] || return 1';
+      assert(mutated.split(internalScan).length >= 3, "Mutation must match backup and staging internal-symlink defenses");
+      mutated = mutated.replaceAll(internalScan, '  : # defense-set mutation removes internal symlink rejection');
       return mutated;
     }, ["--rollback", bashPath(topLevelLink)]);
     assert.notEqual(symlinkMutant.error?.code, "ETIMEDOUT", "Symlink defense-set mutant must complete directly");
@@ -878,5 +1143,313 @@ function verifyRuntime() {
   }
 }
 
+function verifyConfidentialModeRuntime() {
+  const gitlabConfig = makeHarness("world-readable-gitlab-rb");
+  try {
+    const target = path.join(gitlabConfig.gitlabRoot, "config", "gitlab.rb");
+    const result = gitlabConfig.run(["--preflight"], { HARNESS_WORLD_READABLE_PATH: bashPath(target) });
+    assert.notEqual(result.status, 0, "Preflight must reject a root-owned gitlab.rb readable by group or other users");
+    assert.equal(fs.existsSync(path.join(gitlabConfig.gitlabRoot, "admin-backups")), false,
+      "World-readable gitlab.rb rejection must precede backup creation");
+    assert.doesNotMatch(gitlabConfig.events(), /docker compose[^\n]* stop gitlab/,
+      "World-readable gitlab.rb rejection must precede GitLab downtime");
+  } finally {
+    fs.rmSync(gitlabConfig.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const gitlabKey = makeHarness("world-readable-gitlab-key");
+  try {
+    const target = path.join(gitlabKey.gitlabRoot, "config", "ssl", "gitlab.heciai.net.key");
+    const result = gitlabKey.run(["--preflight"], { HARNESS_WORLD_READABLE_PATH: bashPath(target) });
+    assert.notEqual(result.status, 0, "Preflight must reject a root-owned GitLab private key readable by group or other users");
+    assert.equal(fs.existsSync(path.join(gitlabKey.gitlabRoot, "admin-backups")), false,
+      "World-readable GitLab private-key rejection must precede backup creation");
+    assert.doesNotMatch(gitlabKey.events(), /docker compose[^\n]* stop gitlab/,
+      "World-readable GitLab private-key rejection must precede GitLab downtime");
+  } finally {
+    fs.rmSync(gitlabKey.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const certbotKey = makeHarness("world-readable-certbot-key");
+  try {
+    const apply = certbotKey.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Certbot private-key fixture apply must succeed: ${apply.stderr}\n${certbotKey.events()}`);
+    const backup = path.join(certbotKey.gitlabRoot, "admin-backups", "20260804T120000Z", "shared-ingress");
+    const target = path.join(certbotKey.letsencryptRoot, "archive", "gitlab.heciai.net", "privkey1.pem");
+    fs.writeFileSync(path.join(certbotKey.temporaryRoot, "events.log"), "");
+    const before = snapshot(certbotKey.nginxRoot);
+    const result = certbotKey.run(["--finalize", bashPath(backup)], { HARNESS_WORLD_READABLE_PATH: bashPath(target) });
+    assert.notEqual(result.status, 0, "Finalization must reject a resolved Certbot private key readable by group or other users");
+    assert.match(result.stderr, /private-key lineage is invalid/);
+    assert.deepEqual(snapshot(certbotKey.nginxRoot), before,
+      "World-readable Certbot private-key rejection must precede final ingress writes");
+    assert.doesNotMatch(certbotKey.events(), /systemctl (?:stop|reload) nginx/,
+      "World-readable Certbot private-key rejection must precede rollback or reload");
+  } finally {
+    fs.rmSync(certbotKey.temporaryRoot, { recursive: true, force: true });
+  }
+}
+
+function verifyFinalizationRuntime() {
+  const backupDirectory = (harness) => path.join(
+    harness.gitlabRoot,
+    "admin-backups",
+    "20260804T120000Z",
+    "shared-ingress"
+  );
+  const finalTargets = (harness) => ({
+    gitlabSite: path.join(harness.nginxRoot, "sites-available", "gitlab.heciai.net.conf"),
+    frameSite: path.join(harness.nginxRoot, "sites-available", "frame.heciai.net.conf"),
+    sharedTls: path.join(harness.nginxRoot, "snippets", "frame-shared-tls.conf"),
+    hook: path.join(harness.letsencryptRoot, "renewal-hooks", "deploy", "frame-shared-ingress"),
+    defaultRejectLink: path.join(harness.nginxRoot, "sites-enabled", "shared-ingress-default-reject.conf")
+  });
+  const assertApprovedFinalBytes = (targets) => {
+    assert.equal(fs.readFileSync(targets.gitlabSite, "utf8"), read("deploy/nginx/gitlab.heciai.net.conf"));
+    assert.equal(fs.readFileSync(targets.frameSite, "utf8"), read("deploy/nginx/frame.heciai.net.conf"));
+    assert.equal(fs.readFileSync(targets.sharedTls, "utf8"), sharedTls);
+    assert.equal(fs.readFileSync(targets.hook, "utf8"), certbotHook);
+  };
+
+  const finalized = makeHarness("finalize-success");
+  try {
+    const apply = finalized.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Finalize fixture apply must succeed: ${apply.stderr}\n${finalized.events()}`);
+    const backup = backupDirectory(finalized);
+    const targets = finalTargets(finalized);
+    assert.equal(fs.existsSync(targets.hook), false, "Apply must not enable the Certbot deploy hook before final TLS is active");
+    fs.writeFileSync(path.join(finalized.frameRoot, "deploy", "nginx", "gitlab.heciai.net.conf"), "mutable-checkout-gitlab\n");
+    fs.writeFileSync(path.join(finalized.frameRoot, "deploy", "nginx", "frame.heciai.net.conf"), "mutable-checkout-frame\n");
+    fs.writeFileSync(path.join(finalized.frameRoot, "deploy", "nginx", "shared-tls.conf"), "mutable-checkout-tls\n");
+    fs.writeFileSync(path.join(finalized.frameRoot, "deploy", "scripts", "certbot-deploy-hook.sh"), "mutable-checkout-hook\n");
+    fs.writeFileSync(path.join(finalized.temporaryRoot, "events.log"), "");
+
+    const result = finalized.run(["--finalize", bashPath(backup)]);
+    assert.equal(result.status, 0, `Finalization from root-only staging must succeed: ${result.stderr}\n${finalized.events()}`);
+    assertApprovedFinalBytes(targets);
+    assert.equal(fs.existsSync(targets.defaultRejectLink), false,
+      "Finalization must remove the temporary default-reject link after FRAME final defaults are active");
+    const events = finalized.events();
+    const syntax = events.indexOf("nginx -t");
+    const reload = events.indexOf("systemctl reload nginx");
+    assert(syntax !== -1 && syntax < reload, "Finalization must validate Nginx before reload");
+    assert.doesNotMatch(events, /^sudo /m, "Finalization must not reread the mutable checkout or Git objects");
+    assert(events.includes(`install mode=0755 target=${bashPath(targets.hook)}`),
+      "Finalization must install the Certbot deploy hook as executable mode 0755");
+
+    fs.writeFileSync(path.join(finalized.temporaryRoot, "events.log"), "");
+    const rollback = finalized.run(["--rollback", bashPath(backup)]);
+    assert.equal(rollback.status, 0, `A successful finalization must remain explicitly reversible: ${rollback.stderr}`);
+    assert.equal(fs.readFileSync(path.join(finalized.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      "external_url 'https://gitlab.heciai.net'\n");
+    assert.equal(fs.existsSync(path.join(finalized.gitlabRoot, "compose.override.yml")), false);
+    assert.equal(fs.existsSync(targets.gitlabSite), false);
+    assert.equal(fs.existsSync(targets.frameSite), false);
+    assert.equal(fs.existsSync(targets.sharedTls), false);
+    assert.equal(fs.existsSync(targets.hook), false);
+    assert.equal(fs.existsSync(targets.defaultRejectLink), false);
+  } finally {
+    fs.rmSync(finalized.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const rejected = makeHarness("finalize-rejections");
+  try {
+    const apply = rejected.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Finalize rejection fixture apply must succeed: ${apply.stderr}\n${rejected.events()}`);
+    const backup = backupDirectory(rejected);
+    const liveState = () => ({
+      nginx: snapshot(rejected.nginxRoot),
+      letsencrypt: snapshot(rejected.letsencryptRoot)
+    });
+    const assertNoFinalizationWrites = (before, message) => {
+      assert.deepEqual(liveState(), before, message);
+      assert.doesNotMatch(rejected.events(), /systemctl (?:stop|reload) nginx/,
+        `${message}; rejection must precede rollback or reload`);
+    };
+
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    let before = liveState();
+    const candidateMismatch = rejected.run(["--finalize", bashPath(backup)], {
+      SHARED_INGRESS_CANDIDATE_SHA: "ffffffffffffffffffffffffffffffffffffffff"
+    });
+    assert.notEqual(candidateMismatch.status, 0, "Finalization must reject a candidate other than the staged apply candidate");
+    assert.match(candidateMismatch.stderr, /does not match the staged candidate/);
+    assertNoFinalizationWrites(before, "Candidate mismatch must fail before live writes");
+
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const pairMismatch = rejected.run(["--finalize", bashPath(backup)], { HARNESS_KEY_MISMATCH: "1" });
+    assert.notEqual(pairMismatch.status, 0, "Finalization must reject an invalid certificate/private-key lineage pair");
+    assert.match(pairMismatch.stderr, /certificate and private key do not match/);
+    assertNoFinalizationWrites(before, "Certificate mismatch must fail before live writes");
+
+    const archiveRoot = path.join(rejected.letsencryptRoot, "archive");
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const unsafeArchive = rejected.run(["--finalize", bashPath(backup)], {
+      HARNESS_UNTRUSTED_PATH: bashPath(archiveRoot)
+    });
+    assert.notEqual(unsafeArchive.status, 0, "Finalization must reject writable Certbot archive ancestry");
+    assert.match(unsafeArchive.stderr, /Certbot archive root is not trusted/);
+    assertNoFinalizationWrites(before, "Unsafe Certbot archive ancestry must fail before live writes");
+
+    for (const [environment, expected, message] of [
+      [{ HARNESS_CERT_EXPIRED: "1" }, /expires within 24 hours/, "expired certificate"],
+      [{ HARNESS_HOST_MISMATCH: "1" }, /does not cover/, "wrong-host certificate"],
+      [{ HARNESS_INVALID_PRIVATE_KEY: "1" }, /private key is invalid/, "invalid private key"]
+    ]) {
+      fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+      before = liveState();
+      const result = rejected.run(["--finalize", bashPath(backup)], environment);
+      assert.notEqual(result.status, 0, `Finalization must reject an ${message}`);
+      assert.match(result.stderr, expected);
+      assertNoFinalizationWrites(before, `${message} must fail before live writes`);
+    }
+
+    const gitlabLiveCertificate = path.join(rejected.letsencryptRoot, "live", "gitlab.heciai.net", "fullchain.pem");
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const regularPseudoLineage = rejected.run(["--finalize", bashPath(backup)], {
+      HARNESS_REGULAR_LINEAGE_PATH: bashPath(gitlabLiveCertificate)
+    });
+    assert.notEqual(regularPseudoLineage.status, 0, "Finalization must reject a regular PEM masquerading as a renewable live link");
+    assert.match(regularPseudoLineage.stderr, /certificate lineage is invalid/);
+    assertNoFinalizationWrites(before, "A non-renewable pseudo-lineage must fail before live writes");
+
+    const originalCertificateLink = fs.readFileSync(gitlabLiveCertificate, "utf8");
+    const outsideCertificate = path.join(rejected.temporaryRoot, "outside-lineage-certificate.pem");
+    write(outsideCertificate, "outside-certificate\n");
+    fs.writeFileSync(gitlabLiveCertificate, `${bashPath(outsideCertificate)}\n`);
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const escapedLineage = rejected.run(["--finalize", bashPath(backup)]);
+    assert.notEqual(escapedLineage.status, 0, "Finalization must reject a live link escaping the domain archive");
+    assert.match(escapedLineage.stderr, /certificate lineage is invalid/);
+    assertNoFinalizationWrites(before, "An escaped lineage must fail before live writes");
+    fs.writeFileSync(gitlabLiveCertificate, originalCertificateLink);
+
+    fs.writeFileSync(gitlabLiveCertificate, "../../archive/gitlab.heciai.net/missing.pem\n");
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const brokenLineage = rejected.run(["--finalize", bashPath(backup)]);
+    assert.notEqual(brokenLineage.status, 0, "Finalization must reject a broken Certbot live link");
+    assert.match(brokenLineage.stderr, /certificate lineage is invalid/);
+    assertNoFinalizationWrites(before, "A broken lineage must fail before live writes");
+    fs.writeFileSync(gitlabLiveCertificate, originalCertificateLink);
+
+    const renewalMetadata = path.join(rejected.letsencryptRoot, "renewal", "gitlab.heciai.net.conf");
+    const savedRenewalMetadata = fs.readFileSync(renewalMetadata, "utf8");
+    fs.rmSync(renewalMetadata);
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const missingRenewalMetadata = rejected.run(["--finalize", bashPath(backup)]);
+    assert.notEqual(missingRenewalMetadata.status, 0, "Finalization must reject a lineage without trusted renewal metadata");
+    assert.match(missingRenewalMetadata.stderr, /renewal metadata is not trusted/);
+    assertNoFinalizationWrites(before, "Missing renewal metadata must fail before live writes");
+    write(renewalMetadata, savedRenewalMetadata);
+
+    fs.writeFileSync(renewalMetadata, savedRenewalMetadata.replace("archive/gitlab.heciai.net", "archive/other.example"));
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const inconsistentRenewalMetadata = rejected.run(["--finalize", bashPath(backup)]);
+    assert.notEqual(inconsistentRenewalMetadata.status, 0, "Finalization must reject inconsistent renewal metadata");
+    assert.match(inconsistentRenewalMetadata.stderr, /renewal metadata is not trusted/);
+    assertNoFinalizationWrites(before, "Inconsistent renewal metadata must fail before live writes");
+    write(renewalMetadata, savedRenewalMetadata);
+
+    fs.appendFileSync(path.join(backup, "staging", "gitlab-final.conf"), "tampered\n");
+    fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+    before = liveState();
+    const stagingTamper = rejected.run(["--finalize", bashPath(backup)]);
+    assert.notEqual(stagingTamper.status, 0, "Finalization must reject root-only staging tamper");
+    assertNoFinalizationWrites(before, "Staging tamper must fail before live writes");
+  } finally {
+    fs.rmSync(rejected.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const corrupt = makeHarness("finalize-corrupt-install");
+  try {
+    const apply = corrupt.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Finalize corruption fixture apply must succeed: ${apply.stderr}\n${corrupt.events()}`);
+    const backup = backupDirectory(corrupt);
+    const targets = finalTargets(corrupt);
+    fs.writeFileSync(path.join(corrupt.temporaryRoot, "events.log"), "");
+    const result = corrupt.run(["--finalize", bashPath(backup)], {
+      HARNESS_CORRUPT_INSTALL_TARGET: bashPath(targets.frameSite)
+    });
+    assert.notEqual(result.status, 0, "Finalization must fail when installed bytes differ from staging");
+    assert.equal(fs.readFileSync(path.join(corrupt.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      "external_url 'https://gitlab.heciai.net'\n",
+      "A post-write finalization failure must restore original GitLab ingress configuration");
+    assert.equal(fs.existsSync(path.join(corrupt.gitlabRoot, "compose.override.yml")), false,
+      "A post-write finalization failure must restore original GitLab ports");
+    assert.equal(fs.existsSync(targets.gitlabSite), false);
+    assert.equal(fs.existsSync(targets.frameSite), false);
+    assert.equal(fs.existsSync(targets.sharedTls), false);
+    assert.equal(fs.existsSync(targets.hook), false);
+    assert.match(corrupt.events(), /systemctl stop nginx[\s\S]*docker compose[^\n]*compose\.yml up -d --force-recreate gitlab/,
+      "Finalization rollback must stop shared Nginx before restoring original GitLab ports");
+  } finally {
+    fs.rmSync(corrupt.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const lateFailure = makeHarness("finalize-output-failure");
+  try {
+    const apply = lateFailure.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Late finalize fixture apply must succeed: ${apply.stderr}\n${lateFailure.events()}`);
+    const backup = backupDirectory(lateFailure);
+    const targets = finalTargets(lateFailure);
+    fs.writeFileSync(path.join(lateFailure.temporaryRoot, "events.log"), "");
+    const result = lateFailure.run(["--finalize", bashPath(backup)], { HARNESS_FAIL_FINALIZE_OUTPUT: "1" });
+    assert.notEqual(result.status, 0, "A failed final success output must keep rollback armed");
+    assert.equal(fs.readFileSync(path.join(lateFailure.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      "external_url 'https://gitlab.heciai.net'\n");
+    assert.equal(fs.existsSync(path.join(lateFailure.gitlabRoot, "compose.override.yml")), false);
+    assert.equal(fs.existsSync(targets.gitlabSite), false);
+    assert.equal(fs.existsSync(targets.frameSite), false);
+    assert.equal(fs.existsSync(targets.sharedTls), false);
+    assert.equal(fs.existsSync(targets.hook), false);
+    assert.equal(fs.existsSync(targets.defaultRejectLink), false);
+    const events = lateFailure.events();
+    const reload = events.indexOf("systemctl reload nginx");
+    const rollback = events.indexOf("systemctl stop nginx", reload);
+    assert(reload !== -1 && rollback > reload,
+      "A failure after final reload must automatically restore the original GitLab ingress");
+  } finally {
+    fs.rmSync(lateFailure.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const mutant = makeHarness("finalize-checkout-mutant");
+  try {
+    const apply = mutant.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Finalize mutant fixture apply must succeed: ${apply.stderr}\n${mutant.events()}`);
+    const backup = backupDirectory(mutant);
+    const targets = finalTargets(mutant);
+    fs.writeFileSync(path.join(mutant.frameRoot, "deploy", "nginx", "gitlab.heciai.net.conf"), "attacker-controlled-final-site\n");
+    const result = mutant.runMutated((source) => {
+      let changed = replaceForMutation(
+        source,
+        'install -o root -g root -m 0644 "$STAGING_DIRECTORY/gitlab-final.conf" "$GITLAB_SITE"',
+        'install -o root -g root -m 0644 "$FRAME_ROOT/deploy/nginx/gitlab.heciai.net.conf" "$GITLAB_SITE"',
+        "final GitLab staged install"
+      );
+      changed = replaceForMutation(
+        changed,
+        'cmp -s "$STAGING_DIRECTORY/gitlab-final.conf" "$GITLAB_SITE"',
+        'cmp -s "$FRAME_ROOT/deploy/nginx/gitlab.heciai.net.conf" "$GITLAB_SITE"',
+        "final GitLab installed-byte comparison"
+      );
+      return changed;
+    }, ["--finalize", bashPath(backup)]);
+    assert.equal(result.status, 0, `Checkout-source mutant must reach the safety assertion: ${result.stderr}\n${mutant.events()}`);
+    assert.throws(() => assertApprovedFinalBytes(targets), /attacker-controlled-final-site/,
+      "Replacing staged finalization sources with checkout bytes must make the safety assertion fail");
+  } finally {
+    fs.rmSync(mutant.temporaryRoot, { recursive: true, force: true });
+  }
+}
+
 verifyRuntime();
-console.log(JSON.stringify({ ok: true, checks: 64 }, null, 2));
+verifyConfidentialModeRuntime();
+verifyFinalizationRuntime();
+console.log(JSON.stringify({ ok: true, checks: 85 }, null, 2));
