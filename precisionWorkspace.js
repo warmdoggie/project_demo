@@ -277,6 +277,13 @@
     });
   }
 
+  function currentReplacementReferences(selected = window.FrameAssetLibrary?.get("precisionReplacementFile") || []) {
+    return [...new Map([...selected, ...state.replacementAssets].map((asset) => [
+      asset.metadata?.referenceAssetId || asset.id,
+      asset
+    ])).values()];
+  }
+
   function removeReplacementReference(asset) {
     const referenceAssetId = asset.metadata?.referenceAssetId || asset.id;
     const cacheKey = `precisionReplacementFile:${referenceAssetId}`;
@@ -290,12 +297,10 @@
       candidate.id !== taskAssetId && candidate.metadata?.referenceAssetId !== referenceAssetId
     );
 
-    const selected = window.FrameAssetLibrary?.get("precisionReplacementFile") || [];
-    const selectedReferenceIds = new Set(selected.map((asset) => asset.id));
-    const taskOnly = state.replacementAssets.filter((candidate) => !selectedReferenceIds.has(candidate.metadata?.referenceAssetId));
-    renderReplacementReferences([...selected, ...taskOnly]);
-    byId("precisionReplacementLabel").textContent = selected.length || taskOnly.length
-      ? `已指定 ${selected.length + taskOnly.length} 张精准替换参照`
+    const references = currentReplacementReferences();
+    renderReplacementReferences(references);
+    byId("precisionReplacementLabel").textContent = references.length
+      ? `已指定 ${references.length} 张精准替换参照`
       : "从素材库选择";
     feedback("已移除指定替换参照；素材库原文件仍保留。", "success");
   }
@@ -309,9 +314,6 @@
       state.libraryTaskAssets.delete(cacheKey);
       state.replacementAssets = state.replacementAssets.filter((asset) => asset.id !== taskAsset?.id);
     }
-    state.replacementAssets = state.replacementAssets.filter((asset) =>
-      !asset.metadata?.referenceAssetId || selectedIds.has(asset.metadata.referenceAssetId)
-    );
   }
 
   function showPreview(imageId, emptyId, source) {
@@ -616,8 +618,11 @@
       }
       if (inputId === "precisionReplacementFile") {
         syncReplacementLibrarySelection(assets);
-        renderReplacementReferences(assets);
-        byId("precisionReplacementLabel").textContent = countCopy;
+        const references = currentReplacementReferences(assets);
+        renderReplacementReferences(references);
+        byId("precisionReplacementLabel").textContent = references.length
+          ? `已指定 ${references.length} 张精准替换参照`
+          : "从素材库选择";
       }
       if (inputId === "precisionAngleFile") byId("precisionAngleLabel").textContent = countCopy;
       if (inputId === "precisionLayoutFile") byId("precisionLayoutLabel").textContent = countCopy;
