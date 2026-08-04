@@ -6,7 +6,7 @@
 
 ## 1. 前置条件与只读预检
 
-先完成共享入口 bootstrap 和生产环境准备。Nginx 必须仍处于停止状态，GitLab 必须健康，`/srv/frame/app` 必须是干净且已批准的 checkout，GitLab 证书和密钥必须已经存在。预检前先把经过独立批准的候选版本安装到 root 所有的操作存储中；之后的每个 root 操作都只能通过该不可变 launcher snapshot 运行。预检只获取 `/run/lock` 下的临时锁，不会持久写入配置。它会检查 GitLab 健康状态、Docker Compose `!override` 渲染、证书有效期、证书与密钥是否对应（不会打印密钥材料），以及当前 Nginx 语法。
+先完成共享入口 bootstrap 和生产环境准备。Nginx 必须仍处于停止状态，GitLab 必须健康，`/srv/frame/app` 必须是干净且已批准的 checkout，GitLab 证书和密钥必须已经存在。预检前先把经过独立批准的候选版本安装到 root 所有的操作存储中；之后的每个 root 操作都只能通过该不可变 launcher snapshot 运行。以后如需重跑 bootstrap，必须使用 `sudo /usr/local/sbin/frame-operations bootstrap "<approved-full-sha>"`，不得省略 SHA 参数。预检只获取 `/run/lock` 下的临时锁，不会持久写入配置。它会检查 GitLab 健康状态、Docker Compose `!override` 渲染、证书有效期、证书与密钥是否对应（不会打印密钥材料），以及当前 Nginx 语法。
 
 ```sh
 export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
@@ -21,7 +21,7 @@ sudo systemctl is-active nginx || true
 
 ## 2. 准备尚未发布的首次 FRAME 版本
 
-使用经过独立批准的完整小写提交 SHA。准备流程会构建并验证精确的应用和 PostgreSQL 容器，然后只停止尚未发布的应用。它不得发布 `/srv/frame/releases/state`。必须保留初始化后的 PostgreSQL 和已停止应用供 `--resume-first` 使用；本共存流程中绝不能退回普通首次发布命令。
+使用经过独立批准的完整小写提交 SHA。准备流程只从禁用 replacement object 的该提交 Git archive 构建，在 root 专属的 `/srv/frame/releases/build-evidence/<sha>` 中保留提交和 archive SHA-256，验证精确的应用和 PostgreSQL 容器，然后只停止尚未发布的应用。它不得发布 `/srv/frame/releases/state`。必须保留初始化后的 PostgreSQL 和已停止应用供 `--resume-first` 使用；本共存流程中绝不能退回普通首次发布命令。
 
 ```sh
 FIRST_RELEASE_SHA='0123456789abcdef0123456789abcdef01234567'
@@ -52,7 +52,7 @@ sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
 
 ## 4. 通过 webroot 申请两个公网证书
 
-bootstrap 站点从 `/var/www/certbot` 提供 `/.well-known/acme-challenge/`。分别为两个精确域名申请证书。不得使用会改写 Nginx 配置的 Certbot 模式。只有 finalization 安装经审核的 deploy hook 后，才能证明续期可用。
+bootstrap 站点从 `/var/www/certbot` 提供 `/.well-known/acme-challenge/`。分别为两个精确域名申请证书。不得使用会改写 Nginx 配置的 Certbot 模式。Finalization 会安装经审核的 deploy hook 并自行执行续期证明；不要在 finalization 后另行运行续期命令。
 
 ```sh
 CERTBOT_EMAIL='<approved-operations-email>'
@@ -66,7 +66,7 @@ sudo certbot certonly --webroot --webroot-path /var/www/certbot \
 
 ## 5. 用经审核的最终站点替换 bootstrap 站点
 
-只有两个证书 lineage 均存在后才能 finalization。root 所有的 switch snapshot 会验证精确的 apply 候选版本和 staging manifest，验证两组证书/私钥，安装已暂存的最终站点、共享 TLS 策略和 Certbot deploy hook，逐字节比较安装结果，移除临时 default-reject 链接，验证 Nginx 后再 reload。任何写入后的失败都会保持 rollback armed，以恢复原 GitLab 入口。随后 renewal dry-run 会执行已安装的验证与 reload hook。
+只有两个证书 lineage 均存在后才能 finalization。对每个域名，root 所有的 switch snapshot 都要求可信的 `cert.pem`、`chain.pem`、`fullchain.pem` 和 `privkey.pem` live 链接指向同一个编号 archive generation；renewal 文件中的四条路径必须一致，`[renewalparams]` 必须使用 `webroot` authenticator 和精确的 `/var/www/certbot`，且不得使用 Nginx installer。随后它会验证精确的 apply 候选版本和 staging manifest，安装已暂存的最终站点、共享 TLS 策略和 Certbot deploy hook，逐字节比较安装结果，移除临时 default-reject 链接，验证并 reload Nginx，再运行 `certbot renew --dry-run --run-deploy-hooks`。只有该集成门通过后才会打印成功并解除 rollback；任何失败都会自动恢复原 GitLab 入口。
 
 ```sh
 INGRESS_BACKUP_DIRECTORY='/srv/gitlab/admin-backups/20260804T120000Z/shared-ingress'
@@ -78,7 +78,6 @@ export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
 sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
   /usr/local/sbin/frame-operations switch \
   --finalize "$INGRESS_BACKUP_DIRECTORY"
-sudo certbot renew --dry-run --run-deploy-hooks
 ```
 
 ## 6. 恢复同一个已准备版本

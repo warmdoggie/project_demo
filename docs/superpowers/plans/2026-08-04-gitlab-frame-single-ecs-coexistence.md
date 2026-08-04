@@ -295,8 +295,10 @@ prepare_first_release() {
   head="$(run_git rev-parse --verify 'HEAD^{commit}')" || die "cannot resolve preparation checkout HEAD"
   [[ "$head" == "$sha" ]] || die "first-release preparation SHA must equal the independently verified local HEAD"
   RELEASE_SHA="$head"
+  dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot recheck preparation checkout state"
+  [[ -z "$dirty" ]] || die "preparation checkout changed after exact HEAD verification"
   capture_original_app_version || die "cannot capture APP_VERSION before preparation"
-  docker build --build-arg "APP_VERSION=$RELEASE_SHA" --tag "frame-app:$RELEASE_SHA" "$REPO_DIR" || die "image build failed"
+  build_release_image "$RELEASE_SHA" || die "image build failed"
   write_app_version "$RELEASE_SHA" || die "cannot set APP_VERSION for preparation"
   export IMAGE_TAG="$RELEASE_SHA"
   docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame up -d postgres || fail_preparation "$RELEASE_SHA" "PostgreSQL preparation failed"
@@ -312,7 +314,7 @@ prepare_first_release() {
 }
 ```
 
-Dispatch `MODE=prepare-first` before the existing rollback/resume/release branches. It must never call `activate_image()` because that helper includes the public HTTPS poll.
+Dispatch `MODE=prepare-first` before the existing rollback/resume/release branches. It must never call `activate_image()` because that helper includes the public HTTPS poll. `build_release_image` is shared with ordinary releases: it exports the replacement-disabled exact commit into a root-only validated archive context, rejects escaping archive paths and symlinks, builds only from that context, and atomically retains the commit plus archive SHA-256 under `/srv/frame/releases/build-evidence/<sha>`.
 
 - [ ] **Step 4: Run mutation-sensitive operations verification**
 
@@ -555,10 +557,23 @@ Expected: HEAD exactly equals the independently recorded candidate; status is em
 - [ ] **Step 3: Run shared bootstrap**
 
 ```bash
-cd /srv/frame/app
 CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
-sudo FRAME_SHARED_INGRESS=true FRAME_OPERATIONS_CANDIDATE_SHA="$CANDIDATE_SHA" \
-  /usr/bin/bash deploy/scripts/bootstrap-ubuntu.sh
+if [[ ! "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+  printf 'CANDIDATE_SHA must be one approved full lowercase Git SHA\n' >&2
+  exit 2
+fi
+sudo env CANDIDATE_SHA="$CANDIDATE_SHA" FRAME_SHARED_INGRESS=true /usr/bin/bash -Eeuo pipefail -c '
+  checkout_mode="$(stat -c "%U:%G %a" /srv/frame/app)"
+  script_mode="$(stat -c "%U:%G %a" /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh)"
+  head="$(git --no-replace-objects -C /srv/frame/app rev-parse "HEAD^{commit}")"
+  dirty="$(git --no-replace-objects -C /srv/frame/app --no-optional-locks status --porcelain --untracked-files=normal)"
+  test "$checkout_mode" = "root:root 750"
+  test "$script_mode" = "root:root 755"
+  test "$head" = "$CANDIDATE_SHA"
+  test -z "$dirty"
+  FRAME_SHARED_INGRESS=true FRAME_OPERATIONS_CANDIDATE_SHA="$CANDIDATE_SHA" \
+    /usr/bin/bash /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh
+'
 sudo test -x /usr/local/sbin/frame-operations
 sudo grep -Fx "$CANDIDATE_SHA" "/usr/local/lib/frame-operations/releases/$CANDIDATE_SHA/candidate-sha"
 systemctl is-enabled nginx
@@ -566,7 +581,7 @@ systemctl is-active nginx || true
 docker inspect gitlab --format '{{.State.Health.Status}}'
 ```
 
-Expected: Nginx is enabled but inactive; GitLab remains healthy on public `80/443`; FRAME directories and tooling exist.
+Expected: Nginx is enabled but inactive; GitLab remains healthy on public `80/443`; FRAME directories and tooling exist. This is the only root execution of checkout script bytes. Any later rerun must revalidate the exact SHA and use `/usr/local/sbin/frame-operations bootstrap "$CANDIDATE_SHA"`.
 
 After bootstrap, verify ownership and the same immutable checkout through the deployment identity:
 
@@ -599,7 +614,7 @@ CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
 sudo /usr/local/sbin/frame-operations release --prepare-first "$CANDIDATE_SHA"
 ```
 
-Expected: the prepared command proves the approved SHA equals the exact clean local HEAD and performs no fetch or checkout; the exact image exists; `frame-postgres` is healthy; `frame-app` is stopped after successful loopback health; `/srv/frame/releases/state` is absent; GitLab remains healthy.
+Expected: the prepared command proves the approved SHA equals the exact clean local HEAD and performs no fetch or checkout; the image is built from the validated replacement-disabled Git archive, `/srv/frame/releases/build-evidence/$CANDIDATE_SHA` records the commit and archive SHA-256, the exact image exists; `frame-postgres` is healthy; `frame-app` is stopped after successful loopback health; `/srv/frame/releases/state` is absent; GitLab remains healthy.
 
 ### Task 8: Switch GitLab to shared Nginx and issue both certificates
 
@@ -648,10 +663,9 @@ INGRESS_BACKUP_DIRECTORY='/srv/gitlab/admin-backups/20260804T120000Z/shared-ingr
 export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
 sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
   /usr/local/sbin/frame-operations switch --finalize "$INGRESS_BACKUP_DIRECTORY"
-sudo certbot renew --dry-run --run-deploy-hooks
 ```
 
-Expected: both domains have valid matching certificates; only manifest-verified staged final vhosts, shared TLS, and deploy-hook bytes are installed; `nginx -t` precedes reload; deploy-hook renewal passes; GitLab remains healthy; FRAME HTTPS may return upstream unavailable until Task 9, but no custom public port is opened.
+Expected: both domains have trusted four-link Certbot lineages at one generation and webroot-only renewal metadata; only manifest-verified staged final vhosts, shared TLS, and deploy-hook bytes are installed; `nginx -t` precedes reload; finalization itself runs the deploy-hook renewal dry run before success and rollback disarm; GitLab remains healthy; FRAME HTTPS may return upstream unavailable until Task 9, but no custom public port is opened.
 
 ### Task 9: Publish FRAME and complete technical acceptance
 

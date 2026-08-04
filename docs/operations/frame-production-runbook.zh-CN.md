@@ -336,7 +336,7 @@ sudo stat -c '%U:%G %a %n' /etc/frame/production.env
 sudo namei -l /etc/frame/production.env
 ```
 
-预期的 `stat` 结果必须准确为 `root:root 600 /etc/frame/production.env`。bootstrap 会在把 checkout 交给 `frame-deploy` 前安装 `/usr/local/sbin/frame-operations` 及其已批准的不可变 snapshot；之后的 root 操作必须使用该 launcher。有效的旧 `/srv/frame/app/production.env` 只迁移一次，歧义或不安全的旧状态会失败关闭。证书存在前，bootstrap 会启用仅 HTTP 的 ACME 引导站点。Frame 定时器在验收前保持禁用。
+预期的 `stat` 结果必须准确为 `root:root 600 /etc/frame/production.env`。bootstrap 会在把 checkout 交给 `frame-deploy` 前安装 `/usr/local/sbin/frame-operations` 及其已批准的不可变 snapshot；之后的 root 操作必须使用该 launcher。如果需要在这次唯一允许的 checkout 调用后重跑 bootstrap，必须重新验证同一批准边界并运行 `sudo /usr/local/sbin/frame-operations bootstrap "$BOOTSTRAP_SHA"`；不得省略完整 SHA。有效的旧 `/srv/frame/app/production.env` 只迁移一次，歧义或不安全的旧状态会失败关闭。证书存在前，bootstrap 会启用仅 HTTP 的 ACME 引导站点。Frame 定时器在验收前保持禁用。
 
 只能在受保护的 root 会话中编辑 `/etc/frame/production.env`。填写 `deploy/env/production.env.example` 中的每个值，并设置唯一的初始 `DEFAULT_ADMIN_EMAIL`、`DEFAULT_ADMIN_NAME` 和 `DEFAULT_ADMIN_PASSWORD`。使用经过批准的秘密来源，不要把值粘贴到工单或证据中。编辑后，重新执行上述所有权和父目录检查。确认 `sudo -u frame-deploy git --no-replace-objects -C /srv/frame/app --no-optional-locks status --short` 无输出。已批准的后续发布仍通过 `frame-deploy` fetch，因此需要组织的命令范围、非持久化私有 Git 凭据流程；绝不能持久保存 token，也不能授予 Docker 或广泛 sudo 权限。
 
@@ -358,7 +358,7 @@ sudo logrotate --debug /etc/logrotate.d/frame-nginx
 sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/local/sbin/frame-operations release v1.2.3
 ```
 
-上面的环境 SHA 是批准证据，不是在 fetch 后推导出的值。对于 commit 批准，省略 `APPROVED_RELEASE_SHA`，并把完整 SHA 作为唯一参数传入。保存解析后的 SHA、备份对象 key 和可信 SHA-256、健康证据，以及 root 所有且权限为 600 的 `/srv/frame/releases/state` 中两行内容（先是 `current`，然后是可选的 `previous`）。该文件是唯一权威状态，并且只会在所需健康检查和备份成功后通过一次原子 rename 发布。首次发布的基线备份或状态发布失败时，会停止尚未发布的应用，恢复原 APP_VERSION，保留 PostgreSQL 和停止在精确版本的应用容器，并且不留下状态文件；现有发布失败时，会保留之前状态并恢复已记录的应用，否则明确停止应用。所有路径都不会执行数据库恢复。
+上面的环境 SHA 是批准证据，不是在 fetch 后推导出的值。对于 commit 批准，省略 `APPROVED_RELEASE_SHA`，并把完整 SHA 作为唯一参数传入。发布只从 root 专属、已验证且禁用 replacement object 的批准提交 Git archive 构建，绝不从可变 checkout 字节构建。保存解析后的 SHA、root 专属 `/srv/frame/releases/build-evidence/<sha>` 中匹配的 `commit` 和 archive SHA-256、备份对象 key 和可信 SHA-256、健康证据，以及 root 所有且权限为 600 的 `/srv/frame/releases/state` 中两行内容（先是 `current`，然后是可选的 `previous`）。只有 archive context 镜像构建成功后，证据文件才会原子发布。状态文件是唯一权威状态，并且只会在所需健康检查和备份成功后通过一次原子 rename 发布。首次发布的基线备份或状态发布失败时，会停止尚未发布的应用，恢复原 APP_VERSION，保留 PostgreSQL 和停止在精确版本的应用容器，并且不留下状态文件；现有发布失败时，会保留之前状态并恢复已记录的应用，否则明确停止应用。所有路径都不会执行数据库恢复。
 
 当 `/srv/frame/releases/state` 不存在时，使用以下决策树；绝不能手工创建或编辑发布状态，也绝不能删除已初始化的 PostgreSQL 来强行进入正常首次发布路径：
 

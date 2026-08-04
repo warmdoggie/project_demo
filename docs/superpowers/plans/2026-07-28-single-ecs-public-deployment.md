@@ -967,12 +967,12 @@ git commit -m "ops: automate backup restore and health checks"
 
 **Interfaces:**
 - `bootstrap-ubuntu.sh` creates `/srv/frame/{app,postgres,backups,logs,releases}` with least-privilege ownership.
-- `release.sh <git-tag-or-sha>` refuses an empty or dirty checkout, builds `frame-app:<sha>`, backs up, starts, waits for health, and records the active SHA.
+- `release.sh <git-tag-or-sha>` refuses an empty or dirty checkout, exports the approved commit into a root-only validated Git archive context, builds `frame-app:<sha>`, retains commit/archive SHA-256 evidence, backs up, starts, waits for health, and records the active SHA.
 - `release.sh --rollback <sha>` starts an already-built prior image; database rollback requires the runbook's explicit restore decision.
 
 - [ ] **Step 1: Extend failing artifact tests**
 
-Assert bootstrap installs Docker Engine/Compose plugin, Nginx, Certbot, `python3-certbot-nginx`, logrotate, and curl; enables Docker/Nginx; never opens ports itself; and creates a non-login deployment user. Assert release never uses `git pull` without a target, rejects `latest`, runs backup before Compose replacement, and polls `/api/health` before success.
+Assert bootstrap installs Docker Engine/Compose plugin, Nginx, Certbot, `python3-certbot-nginx`, logrotate, and curl; enables Docker/Nginx; never opens ports itself; and creates a non-login deployment user. Assert release never uses `git pull` without a target, rejects `latest`, runs backup before Compose replacement, builds normal and preparation releases only from the replacement-disabled exact-SHA archive rather than `/srv/frame/app`, rejects escaping archive paths/symlinks, atomically retains root-only build evidence, and polls `/api/health` before success.
 
 - [ ] **Step 2: Run and confirm RED**
 
@@ -985,9 +985,9 @@ Expected: FAIL on missing bootstrap/release contracts.
 Release sequence is fixed:
 
 ```text
-fetch exact Git ref -> verify clean checkout -> checkout detached SHA -> backup -> docker build frame-app:<SHA>
+fetch exact Git ref -> verify clean checkout -> checkout detached SHA -> backup -> export and validate exact-SHA Git archive context -> docker build frame-app:<SHA> from that context -> atomically record commit plus archive SHA-256
 -> docker compose up postgres -> wait database healthy -> start app with IMAGE_TAG=<SHA>
--> poll loopback /api/health -> poll public HTTPS -> write /srv/frame/releases/current
+-> poll loopback /api/health -> poll public HTTPS -> atomically publish /srv/frame/releases/state
 ```
 
 On health failure, restart the SHA from `/srv/frame/releases/previous`. Do not automatically reverse a database migration; all migrations in this release must be additive, and destructive changes require a separately approved restore.

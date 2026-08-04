@@ -6,7 +6,7 @@ Run host commands only on the approved ECS. Do not expose or record certificate 
 
 ## 1. Preconditions and read-only preflight
 
-Complete the shared-ingress bootstrap and production environment preparation first. Nginx must remain stopped, GitLab must be healthy, `/srv/frame/app` must be the clean approved checkout, and the GitLab certificate and key must already exist. Install the independently approved candidate into the root-owned operations store before preflight; every later root operation runs only through that immutable launcher snapshot. The preflight acquires only the transient `/run/lock` lock and performs no persistent configuration write. It checks GitLab health, Docker Compose `!override` rendering, certificate lifetime and certificate/key correspondence without printing key material, and current Nginx syntax.
+Complete the shared-ingress bootstrap and production environment preparation first. Nginx must remain stopped, GitLab must be healthy, `/srv/frame/app` must be the clean approved checkout, and the GitLab certificate and key must already exist. Install the independently approved candidate into the root-owned operations store before preflight; every later root operation runs only through that immutable launcher snapshot. Any later bootstrap rerun uses `sudo /usr/local/sbin/frame-operations bootstrap "<approved-full-sha>"`; the SHA argument is mandatory. The preflight acquires only the transient `/run/lock` lock and performs no persistent configuration write. It checks GitLab health, Docker Compose `!override` rendering, certificate lifetime and certificate/key correspondence without printing key material, and current Nginx syntax.
 
 ```sh
 export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
@@ -21,7 +21,7 @@ The required results are `shared ingress preflight passed`, `healthy`, and an in
 
 ## 2. Prepare the unpublished first FRAME release
 
-Use the independently approved full lowercase commit SHA. Preparation builds and verifies the exact app and PostgreSQL containers, then stops only the unpublished app. It must not publish `/srv/frame/releases/state`. Preserve the initialized PostgreSQL and stopped app for `--resume-first`; never fall back to the ordinary first-release command during this cohost procedure.
+Use the independently approved full lowercase commit SHA. Preparation builds only from a replacement-disabled Git archive of that commit, retains its commit and archive SHA-256 under root-only `/srv/frame/releases/build-evidence/<sha>`, verifies the exact app and PostgreSQL containers, then stops only the unpublished app. It must not publish `/srv/frame/releases/state`. Preserve the initialized PostgreSQL and stopped app for `--resume-first`; never fall back to the ordinary first-release command during this cohost procedure.
 
 ```sh
 FIRST_RELEASE_SHA='0123456789abcdef0123456789abcdef01234567'
@@ -52,7 +52,7 @@ Do not continue unless the command exits zero, GitLab is healthy, and its output
 
 ## 4. Issue both public certificates through webroot
 
-The bootstrap sites serve `/.well-known/acme-challenge/` from `/var/www/certbot`. Issue separate certificates for both exact domains. Do not use a Certbot mode that rewrites Nginx configuration. Prove renewal only after finalization installs the reviewed deploy hook.
+The bootstrap sites serve `/.well-known/acme-challenge/` from `/var/www/certbot`. Issue separate certificates for both exact domains. Do not use a Certbot mode that rewrites Nginx configuration. Finalization installs the reviewed deploy hook and runs the renewal proof itself; do not run a separate post-finalize renewal command.
 
 ```sh
 CERTBOT_EMAIL='<approved-operations-email>'
@@ -66,7 +66,7 @@ Stop if either issuance fails.
 
 ## 5. Replace bootstrap sites with reviewed final sites
 
-Finalize only after both certificate lineages exist. The root-owned switch snapshot validates the exact apply candidate and staging manifest, validates both certificate/key pairs, installs the staged final sites, shared TLS policy, and Certbot deploy hook, compares every installed byte, removes the temporary default-reject link, validates Nginx, and reloads it. Any post-write failure keeps rollback armed to restore the original GitLab ingress. The renewal dry-run then executes the installed validation-and-reload hook.
+Finalize only after both certificate lineages exist. For each domain, the root-owned switch snapshot requires trusted `cert.pem`, `chain.pem`, `fullchain.pem`, and `privkey.pem` live links to one identical numbered archive generation. It also requires all four renewal paths plus `[renewalparams]` with the `webroot` authenticator, exact `/var/www/certbot` webroot, and no Nginx installer. It validates the exact apply candidate and staging manifest, installs the staged final sites, shared TLS policy, and Certbot deploy hook, compares every installed byte, removes the temporary default-reject link, validates and reloads Nginx, then runs `certbot renew --dry-run --run-deploy-hooks`. Success is printed and rollback is disarmed only after that integrated gate passes; any failure automatically restores the original GitLab ingress.
 
 ```sh
 INGRESS_BACKUP_DIRECTORY='/srv/gitlab/admin-backups/20260804T120000Z/shared-ingress'
@@ -78,7 +78,6 @@ export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
 sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
   /usr/local/sbin/frame-operations switch \
   --finalize "$INGRESS_BACKUP_DIRECTORY"
-sudo certbot renew --dry-run --run-deploy-hooks
 ```
 
 ## 6. Resume the exact prepared release
