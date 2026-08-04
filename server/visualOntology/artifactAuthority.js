@@ -84,10 +84,15 @@ function snapshotPayload(payload) {
 }
 
 function validateParents(parentDigests) {
+  try {
+    parentDigests = freezeClone(parentDigests);
+  } catch {
+    fail("VISUAL_ARTIFACT_PARENT_INVALID", "Parent digests must be ordered, unique lowercase SHA-256 values");
+  }
   if (!Array.isArray(parentDigests) || parentDigests.some((digest) => typeof digest !== "string" || !SHA256_PATTERN.test(digest)) || new Set(parentDigests).size !== parentDigests.length) {
     fail("VISUAL_ARTIFACT_PARENT_INVALID", "Parent digests must be ordered, unique lowercase SHA-256 values");
   }
-  return [...parentDigests];
+  return parentDigests;
 }
 
 function canonicalBytes(value) {
@@ -120,6 +125,16 @@ function validateEnvelopeShape(artifact) {
       const descriptor = Object.getOwnPropertyDescriptor(artifact, key);
       return !descriptor || !descriptor.enumerable || !("value" in descriptor);
     })) {
+    fail("VISUAL_ARTIFACT_SCHEMA_INVALID", "Signed artifact envelope keys are invalid");
+  }
+}
+
+function snapshotEnvelope(artifact) {
+  try {
+    validateEnvelopeShape(artifact);
+    return Object.fromEntries(ENVELOPE_KEYS.map((key) => [key, Reflect.get(artifact, key)]));
+  } catch (error) {
+    if (error?.code === "VISUAL_ARTIFACT_SCHEMA_INVALID") throw error;
     fail("VISUAL_ARTIFACT_SCHEMA_INVALID", "Signed artifact envelope keys are invalid");
   }
 }
@@ -157,7 +172,7 @@ function createHmacArtifactAuthority({ keyId, secret } = {}) {
   }
 
   function verify(artifact, { artifactType, payloadSchemaVersion, parentDigests } = {}) {
-    validateEnvelopeShape(artifact);
+    artifact = snapshotEnvelope(artifact);
     artifactType = normalizeId(artifactType, "VISUAL_ARTIFACT_TYPE_INVALID", "Expected artifact type");
     payloadSchemaVersion = normalizeId(payloadSchemaVersion, "VISUAL_ARTIFACT_SCHEMA_INVALID", "Expected payload schema version");
 
@@ -175,6 +190,8 @@ function createHmacArtifactAuthority({ keyId, secret } = {}) {
     validateTimestamp(artifact.signedAt);
     const payload = snapshotPayload(artifact.payload);
     const actualParents = validateParents(artifact.parentDigests);
+    artifact.payload = payload;
+    artifact.parentDigests = actualParents;
     if (parentDigests !== undefined && !sameList(actualParents, validateParents(parentDigests))) {
       fail("VISUAL_ARTIFACT_PARENT_INVALID", "Artifact parents do not match the expected order");
     }

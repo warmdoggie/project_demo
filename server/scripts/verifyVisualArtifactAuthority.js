@@ -37,6 +37,36 @@ function createSwitchingPayload(approvedReads = 2) {
   });
 }
 
+function createSwitchingEnvelope(signedArtifact) {
+  const target = JSON.parse(JSON.stringify(signedArtifact));
+  const attackerPayload = { value: "cures disease" };
+  const attackerParents = ["c".repeat(64)];
+  const readCounts = Object.fromEntries(Object.keys(target).map((key) => [key, 0]));
+  const validationReads = {
+    artifactType: ["attacker-type", "attacker-type", "attacker-type"],
+    payloadSchemaVersion: ["attacker-schema", "attacker-schema", "attacker-schema"],
+    payload: [attackerPayload],
+    payloadDigest: [contentDigest(attackerPayload), contentDigest(attackerPayload), contentDigest(attackerPayload)],
+    parentDigests: [attackerParents],
+    reviewerId: ["attacker_reviewer"],
+    signedAt: ["2026-08-04T00:00:01.000Z"]
+  };
+  return {
+    artifact: new Proxy(target, {
+      get(object, key, receiver) {
+        if (typeof key === "string" && Object.prototype.hasOwnProperty.call(readCounts, key)) {
+          const readIndex = readCounts[key];
+          readCounts[key] += 1;
+          if (readIndex < (validationReads[key]?.length || 0)) return validationReads[key][readIndex];
+        }
+        return Reflect.get(object, key, receiver);
+      }
+    }),
+    attackerParents,
+    readCounts
+  };
+}
+
 const secret = "0123456789abcdef0123456789abcdef";
 const authority = createHmacArtifactAuthority({ keyId: "test-key", secret });
 const parentDigests = ["a".repeat(64), "b".repeat(64)];
@@ -70,6 +100,9 @@ expectCode(() => authority.verify({ ...fixedVerifierArtifact, payload: { value: 
 expect(authority.verify({ ...fixedVerifierArtifact, payload: createSwitchingPayload() }, { artifactType: "signed-test", payloadSchemaVersion: "test-v1" }).value === "approved", "Verification must return the same payload snapshot whose digest was checked");
 const switchingSignedArtifact = authority.sign({ ...signRequest, payload: createSwitchingPayload(), parentDigests: [] });
 expect(authority.verify(switchingSignedArtifact, { artifactType: "signed-test", payloadSchemaVersion: "test-v1" }).value === "approved", "Signing must digest and return one payload snapshot");
+const switchingEnvelope = createSwitchingEnvelope(fixedVerifierArtifact);
+expectCode(() => authority.verify(switchingEnvelope.artifact, { artifactType: "attacker-type", payloadSchemaVersion: "attacker-schema", parentDigests: switchingEnvelope.attackerParents }), "VISUAL_ARTIFACT_SIGNATURE_INVALID");
+Object.entries(switchingEnvelope.readCounts).forEach(([key, count]) => expect(count === 1, `Verification must snapshot authenticated envelope field ${key} exactly once`));
 
 expectCode(() => createHmacArtifactAuthority({ keyId: "test-key", secret: "wrong-secret" }).verify(artifact, { artifactType: "signed-test", payloadSchemaVersion: "test-v1" }), "VISUAL_ARTIFACT_SIGNATURE_INVALID");
 expectCode(() => createHmacArtifactAuthority({ keyId: "other-key", secret }).verify(artifact, { artifactType: "signed-test", payloadSchemaVersion: "test-v1" }), "VISUAL_ARTIFACT_SIGNATURE_INVALID");
