@@ -54,6 +54,12 @@ run_git() {
 }
 
 require_release_arguments() {
+  if [[ "$#" -eq 2 && "$1" == "--prepare-first" ]]; then
+    is_full_sha "$2" || die "first-release preparation requires one full lowercase 40-character Git SHA"
+    MODE="prepare-first"
+    TARGET="$2"
+    return
+  fi
   if [[ "$#" -eq 2 && "$1" == "--resume-first" ]]; then
     is_full_sha "$2" || die "first-release recovery requires one full lowercase 40-character Git SHA"
     MODE="resume-first"
@@ -67,7 +73,7 @@ require_release_arguments() {
     return
   fi
   if [[ "$#" -ne 1 ]]; then
-    die "usage: release.sh <git-tag-or-sha> | release.sh --resume-first <full-sha> | release.sh --rollback <full-sha>"
+    die "usage: release.sh <git-tag-or-sha> | release.sh --prepare-first <full-sha> | release.sh --resume-first <full-sha> | release.sh --rollback <full-sha>"
   fi
   [[ "$1" != -* ]] || die "release target must not be an option"
   if ! is_full_sha "$1" && ! validate_tag "$1"; then
@@ -221,6 +227,14 @@ stop_unpublished_app() {
   docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame stop app || return 1
 }
 
+fail_preparation() {
+  local sha="$1"
+  local summary="$2"
+  stop_unpublished_app "$sha" || true
+  restore_original_app_version || true
+  die "$summary; PostgreSQL, image, containers, and logs were preserved"
+}
+
 record_release() {
   local new_sha="$1"
   local old_sha="$2"
@@ -349,6 +363,36 @@ resolve_release_sha() {
   fi
 }
 
+prepare_first_release() {
+  local sha="$1"
+  local dirty
+  [[ -z "$CURRENT_SHA" && ! -e "$STATE_FILE" ]] || die "first-release preparation requires absent authoritative state"
+  postgres_directory_is_new || die "first-release preparation requires a provably empty/new PostgreSQL data directory"
+  production_containers_absent || die "first-release preparation requires no existing production containers"
+  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot inspect preparation checkout state"
+  [[ -z "$dirty" ]] || die "first-release preparation refuses a dirty checkout"
+  resolve_release_sha "$sha"
+  [[ "$RELEASE_SHA" == "$sha" ]] || die "prepared release SHA mismatch"
+  run_git checkout --detach "$RELEASE_SHA" || die "detached checkout failed"
+  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot verify prepared detached checkout state"
+  [[ -z "$dirty" ]] || die "prepared detached checkout is dirty"
+  capture_original_app_version || die "cannot capture APP_VERSION before preparation"
+  docker build --build-arg "APP_VERSION=$RELEASE_SHA" --tag "frame-app:$RELEASE_SHA" "$REPO_DIR" || die "image build failed"
+  inspect_local_image "$RELEASE_SHA" || die "built image labels do not match prepared release"
+  write_app_version "$RELEASE_SHA" || die "cannot set APP_VERSION for preparation"
+  export IMAGE_TAG="$RELEASE_SHA"
+  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame up -d postgres || fail_preparation "$RELEASE_SHA" "PostgreSQL preparation failed"
+  wait_container_health frame-postgres || fail_preparation "$RELEASE_SHA" "PostgreSQL preparation health failed"
+  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame up -d app || fail_preparation "$RELEASE_SHA" "application preparation failed"
+  wait_container_health frame-app || fail_preparation "$RELEASE_SHA" "application container health failed"
+  poll_health_url "$LOOPBACK_HEALTH_URL" 5 "$RELEASE_SHA" || fail_preparation "$RELEASE_SHA" "loopback health failed"
+  verify_running_release "$RELEASE_SHA" || fail_preparation "$RELEASE_SHA" "prepared release identity failed"
+  stop_unpublished_app "$RELEASE_SHA" || fail_preparation "$RELEASE_SHA" "cannot stop prepared application"
+  restore_original_app_version || die "prepared release is stopped but APP_VERSION restoration failed"
+  [[ ! -e "$STATE_FILE" ]] || die "preparation must not publish release state"
+  printf 'first release prepared for ingress cutover: %s\n' "$RELEASE_SHA"
+}
+
 perform_release() {
   local target="$1"
   local dirty first_release="false"
@@ -390,7 +434,9 @@ main() {
   exec 9>"$LOCK_FILE"
   flock -n 9 || die "another release or rollback is active"
   read_release_state
-  if [[ "$MODE" == "rollback" ]]; then
+  if [[ "$MODE" == "prepare-first" ]]; then
+    prepare_first_release "$TARGET"
+  elif [[ "$MODE" == "rollback" ]]; then
     [[ -n "$CURRENT_SHA" ]] || die "rollback requires an authoritative recorded current release"
     perform_rollback "$TARGET"
   elif [[ "$MODE" == "resume-first" ]]; then

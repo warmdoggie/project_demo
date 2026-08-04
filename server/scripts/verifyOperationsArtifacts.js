@@ -992,6 +992,7 @@ OLD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 GIT_MODE=${options.gitMode || "clean"}
 EXISTING_CONTAINERS='${options.existingContainers || ""}'
 FAIL_HEALTH=${options.failHealth || "none"}
+FAIL_LOOPBACK=${options.failLoopback ? "true" : "false"}
 STATE_FAIL=${options.stateFail ? "true" : "false"}
 STATE_OWNERSHIP=${options.stateOwnership || "root:root"}
 STATE_MODE=${options.stateMode || "600"}
@@ -1032,7 +1033,14 @@ docker() {
   if [[ "\${1:-} \${2:-} \${3:-} \${4:-} \${5:-}" == "exec -i frame-app node -e" ]]; then command node -e "$6" "$7"; return; fi
   if [[ "$1 $2 $3 $4" == "exec frame-app printenv APP_VERSION" ]]; then printf '%s\\n' "$RUNNING_SHA"; return; fi
 }
-curl() { printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"; printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$RUNNING_SHA"; }
+curl() {
+  printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"
+  if [[ "$FAIL_LOOPBACK" == true && "$*" == *"http://127.0.0.1:3000/api/health"* ]]; then
+    printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$OLD_SHA"
+  else
+    printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$RUNNING_SHA"
+  fi
+}
 sleep() { :; }
 flock() { return 0; }
 find() { if [[ "$FIND_FAIL" == true ]]; then return 1; fi; command find "$@"; }
@@ -1119,6 +1127,68 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert.notEqual(dirty.result.status, 0, "A dirty checkout must be rejected");
   assert.doesNotMatch(dirty.events, /fetch|docker:|curl:|backup/, "Dirty checkout rejection must occur before fetch or service side effects");
 
+  for (const [name, target] of [
+    ["prepare-tag", "v1.2.3"],
+    ["prepare-option", "--help"]
+  ]) {
+    const invalidPreparation = scenario(name, { state: false, args: ["--prepare-first", target] });
+    assert.notEqual(invalidPreparation.result.status, 0, `First-release preparation must reject ${target}`);
+    assert.doesNotMatch(invalidPreparation.events, /git:|docker:|curl:|backup/, "Invalid preparation input must fail before Git, Docker, backup, or health calls");
+  }
+
+  const dirtyPreparation = scenario("prepare-dirty", { state: false, gitMode: "dirty", args: ["--prepare-first", NEW_SHA] });
+  assert.notEqual(dirtyPreparation.result.status, 0, "First-release preparation must reject a dirty checkout");
+  assert.match(dirtyPreparation.result.stderr, /dirty checkout/, "Dirty preparation rejection must come from checkout validation");
+  assert.doesNotMatch(dirtyPreparation.events, /fetch|docker:build|curl:|backup/, "Dirty preparation must stop before fetch, build, backup, or health calls");
+
+  const prepared = scenario("prepare-first-success", { state: false, args: ["--prepare-first", NEW_SHA] });
+  assert.equal(prepared.result.status, 0, `First-release preparation must succeed from a clean empty host: ${prepared.result.stderr}`);
+  const prepareEvents = prepared.events.trim().split(/\r?\n/);
+  const prepareEventIndex = (fragment) => prepareEvents.findIndex((event) => event.includes(fragment));
+  assert(prepareEventIndex(`fetch --no-tags origin ${NEW_SHA}`) >= 0, "Preparation must fetch the exact approved commit");
+  assert(prepareEventIndex(`checkout --detach ${NEW_SHA}`) >= 0, "Preparation must check out the exact detached commit");
+  assert(prepareEventIndex(`docker:build --build-arg APP_VERSION=${NEW_SHA} --tag frame-app:${NEW_SHA}`) >= 0, "Preparation must build the immutable SHA-labelled image");
+  assert(prepareEventIndex(`docker:image inspect --format`) > prepareEventIndex("docker:build"), "Preparation must verify the built image OCI labels before activation");
+  assert(prepareEventIndex("up -d postgres") < prepareEventIndex("up -d app"), "Preparation must make PostgreSQL healthy before starting the app");
+  assert(prepareEventIndex("State.Health") >= 0, "Preparation must verify container health");
+  assert(prepareEventIndex("http://127.0.0.1:3000/api/health") >= 0, "Preparation must verify loopback health");
+  assert.equal(prepareEventIndex("https://frame.heciai.net/api/health") >= 0, false, "Preparation must never poll public HTTPS before ingress cutover");
+  assert.equal(prepareEvents.includes("backup"), false, "Preparation must never run the first-release baseline backup");
+  assert.equal(fs.existsSync(path.join(prepared.releasesDir, "state")), false, "Preparation must leave authoritative release state absent");
+  assert(prepareEventIndex("up -d app") < prepareEventIndex("stop app"), "Preparation must stop the loopback-verified unpublished app");
+  assert.match(fs.readFileSync(path.join(prepared.appDir, "production.env"), "utf8"), new RegExp(`APP_VERSION=${OLD_SHA}`), "Preparation must restore the original APP_VERSION after stopping the app");
+
+  const failedPreparation = scenario("prepare-loopback-failure", { state: false, failLoopback: true, args: ["--prepare-first", NEW_SHA] });
+  assert.notEqual(failedPreparation.result.status, 0, "Loopback failure must keep a prepared release unpublished");
+  assert.match(failedPreparation.events, /up -d postgres/, "Preparation failure must preserve the initialized PostgreSQL service");
+  assert.match(failedPreparation.events, /docker:build/, "Preparation failure must preserve the built image");
+  assert.match(failedPreparation.events, /stop app/, "Preparation failure must stop the unpublished app");
+  assert.doesNotMatch(failedPreparation.events, /https:\/\/frame\.heciai\.net\/api\/health|backup|compose .* down|image rm/, "Preparation failure must not poll public HTTPS, back up, or destroy preserved evidence");
+  assert.equal(fs.existsSync(path.join(failedPreparation.releasesDir, "state")), false, "Preparation failure must not publish release state");
+  assert.match(failedPreparation.result.stderr, /PostgreSQL, image, containers, and logs were preserved/, "Preparation failure must explain the preserved recovery evidence");
+
+  const mismatchedPreparation = scenario("prepare-resolved-mismatch", { state: false, resolvedSha: OLD_SHA, args: ["--prepare-first", NEW_SHA] });
+  assert.notEqual(mismatchedPreparation.result.status, 0, "First-release preparation must reject a fetched commit that differs from the requested SHA");
+  assert.match(mismatchedPreparation.result.stderr, /prepared release SHA mismatch/);
+  assert.doesNotMatch(mismatchedPreparation.events, /checkout|docker:build|curl:|backup/, "Mismatched preparation must stop before checkout, build, backup, or health calls");
+
+  const preparationWithState = scenario("prepare-with-state", { args: ["--prepare-first", NEW_SHA] });
+  assert.notEqual(preparationWithState.result.status, 0, "First-release preparation must reject existing authoritative state");
+  assert.match(preparationWithState.result.stderr, /preparation requires absent authoritative state/);
+  assert.doesNotMatch(preparationWithState.events, /git:|docker:|curl:|backup/, "Existing state must reject preparation before external side effects");
+
+  const preparationWithPostgres = scenario("prepare-with-postgres", { state: false, postgresNonempty: true, args: ["--prepare-first", NEW_SHA] });
+  assert.notEqual(preparationWithPostgres.result.status, 0, "First-release preparation must reject nonempty PostgreSQL data");
+  assert.match(preparationWithPostgres.result.stderr, /provably empty\/new PostgreSQL data directory/);
+  assert.doesNotMatch(preparationWithPostgres.events, /git:|docker:|curl:|backup/, "Nonempty PostgreSQL data must reject preparation before external side effects");
+
+  for (const containerName of ["frame-app", "frame-postgres"]) {
+    const preparationWithContainer = scenario(`prepare-container-${containerName}`, { state: false, existingContainers: containerName, args: ["--prepare-first", NEW_SHA] });
+    assert.notEqual(preparationWithContainer.result.status, 0, `First-release preparation must reject existing ${containerName}`);
+    assert.match(preparationWithContainer.result.stderr, /no existing production containers/);
+    assert.doesNotMatch(preparationWithContainer.events, /git:|docker:build|curl:|backup/, "Existing production containers must reject preparation before checkout or activation");
+  }
+
   const first = scenario("first", { state: false, backupRequiresApp: true, args: [NEW_SHA] });
   assert.equal(first.result.status, 0, `First release must succeed only from proven empty state: ${first.result.stderr}`);
   const firstEvents = first.events.trim().split(/\r?\n/);
@@ -1197,6 +1267,7 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert.doesNotMatch(resumedFirst.events, /git:.*fetch|git:.*checkout|docker:build/, "First-release recovery must not fetch, checkout, or rebuild");
   const resumeEvents = resumedFirst.events.trim().split(/\r?\n/);
   assert(resumeEvents.findIndex((entry) => entry.includes("up -d app")) < resumeEvents.indexOf("backup"), "Recovery must re-run app health before its verified baseline backup");
+  assert(resumeEvents.some((entry) => entry.includes("https://frame.heciai.net/api/health")), "Recovery must verify public HTTPS after ingress cutover");
 
   for (const [name, options] of [
     ["resume-with-state", { postgresNonempty: true, existingContainers: "frame-app\nframe-postgres", initialRunningSha: NEW_SHA }],
