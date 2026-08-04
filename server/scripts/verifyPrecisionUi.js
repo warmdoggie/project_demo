@@ -87,16 +87,18 @@ expect(
   "Precision source and result frames remain equal and centered"
 );
 expect(!styles.includes("--precision-accent"), "Method 03 does not introduce a separate visual theme");
-expect(html.includes('<option value="custom">自定义框选</option>'), "Precision region supports custom selection");
-expect(html.includes('id="precisionSelectionHint"'), "Current-result canvas explains drag selection");
+expect(!html.includes('id="precisionRegion"'), "Precision UI omits the region selector");
+expect(!html.includes('id="precisionRegionOverlay"'), "Precision canvas omits the region overlay");
+expect(!html.includes('id="precisionSelectionHint"'), "Precision canvas omits the drag-selection hint");
+expect(!html.includes('<script src="precisionRegionSelection.js"></script>'), "Precision UI does not load dormant region geometry");
+expect(!workspace.includes('addEventListener("pointerdown"'), "Precision canvas does not bind pointer selection");
+expect(!workspace.includes("setPointerCapture"), "Precision canvas does not capture selection pointers");
 expect(
-  html.indexOf('<script src="precisionRegionSelection.js"></script>') < html.indexOf('<script src="precisionWorkspace.js"></script>'),
-  "Precision region geometry loads before the workspace"
+  workspace.includes("const FULL_IMAGE_REGION = Object.freeze({ x: 0, y: 0, width: 1, height: 1 })") &&
+    workspace.includes("editRegion: FULL_IMAGE_REGION"),
+  "Precision edits always submit the normalized full image"
 );
-expect(workspace.includes('addEventListener("pointerdown"'), "Current-result canvas starts pointer selection");
-expect(workspace.includes("setPointerCapture"), "Pointer selection remains active outside the initial point");
-expect(workspace.includes("editRegion: state.editRegion"), "Rendered and submitted regions share state");
-expect(styles.includes(".precision-selection-hint"), "Custom selection hint has scoped styling");
+expect(!styles.includes(".precision-region-overlay") && !styles.includes(".precision-selection-hint"), "Removed region UI leaves no orphaned selection styles");
 expect(!html.includes('id="precisionTitle"'), "Precision item name is generated internally");
 expect(!html.includes('id="precisionImageType"'), "Precision image type is not a user-facing choice");
 expect(!html.includes('id="precisionOutputSize"'), "Precision delivery size is not user editable");
@@ -158,7 +160,7 @@ expect(styles.includes(".precision-version-rail button"), "Precision version rai
 
 const librarySubscription = workspace.slice(
   workspace.indexOf("window.FrameAssetLibrary?.subscribe"),
-  workspace.indexOf("renderRegion();", workspace.indexOf("window.FrameAssetLibrary?.subscribe"))
+  workspace.indexOf("async function open(", workspace.indexOf("window.FrameAssetLibrary?.subscribe"))
 );
 for (const [inputId, labelId] of [
   ["precisionSourceFile", "precisionSourceLabel"],
