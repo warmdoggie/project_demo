@@ -1,8 +1,8 @@
 # TEMU Visual Ontology Pilot v0.2 Hardening Design
 
-**Date:** 2026-08-04  
-**Status:** Approved design, pending written-spec review  
-**Platform:** TEMU  
+**Date:** 2026-08-04
+**Status:** Approved design, pending written-spec review
+**Platform:** TEMU
 **Scope:** Offline multi-category product-image pilot hardening before any real sample or paid generation
 
 ## 1. Objective
@@ -322,4 +322,3 @@ Task 13 remains blocked until all conditions are true:
 - all supported contexts pass the 35–70 envelope;
 - the real runner passes a 30-image minimum synthetic adversarial rehearsal;
 - the user separately approves the real sample manifest, tasks, and paid generation call.
-
