@@ -33,6 +33,20 @@ const precisionInputs = [
 expect(!precisionInspector.includes("precision-upload"), "Precision inspector should not retain direct material uploads");
 expect(!precisionInspector.includes('class="precision-more-assets"'), "Precision inspector should not retain the more-assets disclosure");
 expect(precisionWorkspaceHtml.includes('class="precision-material-pickers"'), "Precision workspace should expose the compact material row");
+expect(
+  precisionWorkspaceHtml.includes('id="precisionReplacementList"') &&
+    precisionWorkspaceHtml.includes('aria-live="polite"'),
+  "Replacement references expose a live per-item list"
+);
+expect(styles.includes(".precision-replacement-list") && styles.includes(".precision-replacement-remove"), "Replacement references have scoped list and remove styles");
+expect(workspace.includes("function renderReplacementReferences(assets)"), "Precision workspace renders selected replacement references");
+expect(workspace.includes("function syncReplacementLibrarySelection(assets)"), "Library replacement changes synchronize resolved task assets");
+expect(workspace.includes('window.FrameAssetLibrary?.remove("precisionReplacementFile", referenceAssetId)'), "Removing a replacement updates the shared selection");
+expect(
+  workspace.includes("state.replacementAssets = state.replacementAssets.filter") &&
+    workspace.includes("state.libraryTaskAssets.delete(cacheKey)"),
+  "Removing a replacement clears submission and task-asset state"
+);
 for (const [inputId, role, multiple] of precisionInputs) {
   expect(!precisionInspector.includes(`id="${inputId}"`), `${inputId} should leave the precision inspector`);
   expect(precisionWorkspaceHtml.includes(`id="${inputId}"`), `${inputId} should remain in the precision workspace`);
@@ -170,4 +184,4 @@ for (const [inputId, labelId] of [
   expect(librarySubscription.includes(`"${labelId}"`), `${inputId} should update ${labelId}`);
 }
 
-console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 80 }, null, 2));
