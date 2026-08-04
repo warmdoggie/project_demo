@@ -6,8 +6,14 @@ const root = path.join(__dirname, "..", "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
 const compose = read("deploy/gitlab/compose.override.yml");
-assert.match(compose, /127\.0\.0\.1:8181:80/);
-assert.doesNotMatch(compose, /(?:^|\s)(?:0\.0\.0\.0:)?(?:80|443):(?:80|443)/m);
+const ports = compose.match(/^    ports: !override\s*\r?\n((?:      - .*\r?\n?)*)/m);
+assert(ports, "GitLab ports must use a Compose !override list");
+const publishedPorts = [...ports[1].matchAll(/^      - ["']?([^"'\r\n]+)["']?\s*$/gm)]
+  .map((match) => match[1]);
+assert.deepEqual(publishedPorts, ["127.0.0.1:8181:80"]);
+const loggingDriver = compose.match(/^      driver:\s*(\S+)\s*$/m);
+assert(loggingDriver, "GitLab logging driver must be declared");
+assert.equal(loggingDriver[1], "json-file");
 assert.match(compose, /max-size:\s*["']?100m/);
 assert.match(compose, /max-file:\s*["']?5/);
 
@@ -23,7 +29,9 @@ for (const file of [
 ]) {
   const nginx = read(file);
   assert.match(nginx, /server_name gitlab\.heciai\.net;/);
-  assert.match(nginx, /proxy_pass http:\/\/127\.0\.0\.1:8181;/);
+  const proxyPasses = [...nginx.matchAll(/^\s*proxy_pass\s+([^;]+);/gm)]
+    .map((match) => match[1]);
+  assert.deepEqual(proxyPasses, ["http://127.0.0.1:8181"]);
 }
 
 const frameBootstrap = read("deploy/nginx/frame.heciai.net.bootstrap.conf");
