@@ -250,7 +250,7 @@ No aggregate score can offset a hard failure.
 
 ## 10. Offline runner and human gates
 
-The runner remains offline and exposes prepare, agreement, compile, and report phases. Approval-producing operations additionally require HMAC authority configuration.
+The runner remains offline and exposes prepare, agreement, compile, and report phases. Approval-producing operations additionally require HMAC authority configuration. `agreement` validates raw human annotation batches, signs both immutable batch artifacts at ingestion, compares them, and signs the Gate 2 result. `compile` also emits the signed public/private matrix pair for candidate slots. `report` validates raw evaluator/rater drafts, signs evaluation and ratings artifacts, and then calculates the bound outcome.
 
 Human gates:
 

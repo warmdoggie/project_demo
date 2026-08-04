@@ -195,7 +195,7 @@ git commit -m "feat: add visual pilot artifact authority"
 - Produces: `selectApprovedFabe(artifact, authority): FrozenFabeEntry[]`
 - Produces: `createPreparedManifestArtifact(manifest, assignments, review, authority): SignedArtifact`
 - Produces: `validatePreparedManifestArtifact(artifact, authority): FrozenPreparedManifest`
-- Produces: `createPatternSelectionArtifact(input, authority): SignedArtifact`
+- Produces: `createPatternSelectionArtifact(input, review, authority): SignedArtifact`
 - Produces: `validatePatternSelectionArtifact(artifact, context, authority): FrozenPatternSelection`
 
 - [ ] **Step 1: Write one cross-process signed-artifact verifier**
@@ -551,9 +551,9 @@ git commit -m "feat: bind signed visual experiment artifacts"
 
 **Interfaces:**
 - `prepare --manifest <path> --out <dir>` reads manifest bundle with assignments and Gate 1 review, then writes a signed prepared manifest.
-- `agreement --left <path> --right <path> --approval <path> --out <path>` writes signed Gate 2 agreement/adjudication artifact.
+- `agreement --left <path> --right <path> --approval <path> --out <path>` reads raw v2 batches, writes both signed batch artifacts plus the signed Gate 2 agreement/adjudication artifact.
 - `compile --task <path> --out <dir>` verifies signed parents and writes 6–12 baseline/optimized execution-package pairs.
-- `report --public-matrix <path> --private-matrix <path> --ratings <path> --evaluations <path> --out <path>` verifies all bindings and writes outcome only.
+- `report --public-matrix <path> --private-matrix <path> --ratings <path> --evaluations <path> --out <path>` signs validated evaluator/rater drafts, verifies all bindings, and writes signed evaluation/ratings artifacts plus the outcome.
 
 - [ ] **Step 1: Add fail-closed CLI RED checks**
 
@@ -570,15 +570,15 @@ return execute(command, flags, { ...options, authority });
 
 - [ ] **Step 3: Implement signed prepare and agreement phases**
 
-Prepare validates the complete real envelope and signs the prepared artifact. Agreement verifies prepared manifest plus both annotation artifacts, computes comparison, applies explicit Gate 2 review metadata, and signs the adjudicated output.
+Prepare validates the complete real envelope and signs the prepared artifact. Agreement reads two raw `visual-annotation-batch-v2` payloads, validates them against the signed prepared manifest, signs each immutable annotation-batch artifact using Gate 2 authority metadata, computes comparison from those signed artifacts, and signs the adjudicated output.
 
 - [ ] **Step 4: Implement signed 6–12-task compilation**
 
-Verify the signed task batch and every parent. For each task, build baseline and optimized inputs, deep-compare after removing only the signed pack, call production `compilePromptItem`, and emit execution packages, fingerprints, actual versions, and artifact hashes. Reject category/slot/sample mismatches.
+Verify the signed task batch and every parent. For each task, build baseline and optimized inputs, deep-compare after removing only the signed pack, call production `compilePromptItem`, and emit execution packages, fingerprints, actual versions, and artifact hashes. Build and emit the signed public/private matrix pair for the task batch’s candidate slots. Reject category/slot/sample mismatches.
 
 - [ ] **Step 5: Implement bound report phase**
 
-Require public/private/evaluation/ratings artifacts and authority verification. Never accept self-reported metrics. Output outcome, component deltas, category trends, evidence/failure refs, input artifact digests, and decision. Do not output the private mapping, HMAC key, or raw secret-bearing environment.
+Require signed public/private matrices plus raw evaluator and rater drafts. Validate and sign every evaluation vector and the ratings batch at the report boundary, then verify the full chain. Never accept rater self-reported metrics. Output signed evaluation/ratings artifacts, outcome, component deltas, category trends, evidence/failure refs, input artifact digests, and decision. Do not place the private mapping in the public report, or output the HMAC key or raw secret-bearing environment.
 
 - [ ] **Step 6: Update the runbook and legacy Task 13 contract**
 
