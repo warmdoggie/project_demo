@@ -18,6 +18,12 @@ if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "24.04" ]]; then
   exit 1
 fi
 
+FRAME_SHARED_INGRESS="${FRAME_SHARED_INGRESS:-false}"
+[[ "$FRAME_SHARED_INGRESS" == "true" || "$FRAME_SHARED_INGRESS" == "false" ]] || {
+  printf 'FRAME_SHARED_INGRESS must be true or false\n' >&2
+  exit 1
+}
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPOSITORY_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 DOCKER_KEYRING="/etc/apt/keyrings/docker.gpg"
@@ -117,28 +123,19 @@ for unit in frame-backup.service frame-backup.timer frame-health.service frame-h
 done
 install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/logrotate/frame-nginx" /etc/logrotate.d/frame-nginx
 install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/nginx/frame.heciai.net.conf" "$FINAL_SITE_AVAILABLE"
+install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/nginx/frame.heciai.net.bootstrap.conf" "$BOOTSTRAP_SITE_AVAILABLE"
 
 install -d -o root -g root -m 0755 /var/www/certbot
-install -o root -g root -m 0644 /dev/stdin "$BOOTSTRAP_SITE_AVAILABLE" <<'EOF'
-server {
-    listen 80;
-    server_name frame.heciai.net;
-
-    location ^~ /.well-known/acme-challenge/ {
-        root /var/www/certbot;
-        try_files $uri =404;
-    }
-
-    location / {
-        return 404;
-    }
-}
-EOF
-rm -f -- /etc/nginx/sites-enabled/default
-configure_nginx_site
-
 systemctl daemon-reload
-nginx -t
-systemctl enable --now docker nginx
+systemctl enable --now docker
+if [[ "$FRAME_SHARED_INGRESS" == "true" ]]; then
+  systemctl enable nginx
+  printf 'shared ingress prepared; nginx remains stopped pending the GitLab cutover\n'
+else
+  rm -f -- /etc/nginx/sites-enabled/default
+  configure_nginx_site
+  nginx -t
+  systemctl enable --now nginx
+fi
 
 printf 'bootstrap complete; final TLS site and Frame timers remain disabled pending the runbook checks\n'

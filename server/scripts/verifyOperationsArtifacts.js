@@ -602,10 +602,72 @@ function verifyBootstrapArtifact() {
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0700", "/srv/frame/backups", "/srv/frame/logs", "/srv/frame/releases"], "Bootstrap must restrict operational data directories");
   requireStatement(statements, ["chown", "root:root", "/srv/frame/app/production.env"], "Bootstrap must keep production.env root-owned");
   requireStatement(statements, ["chmod", "0600", "/srv/frame/app/production.env"], "Bootstrap must keep production.env root-readable only");
-  requireStatement(statements, ["systemctl", "enable", "--now", "docker", "nginx"], "Bootstrap must enable Docker and Nginx");
+  assert.match(source, /FRAME_SHARED_INGRESS/);
+  assert.match(source, /shared ingress prepared; nginx remains stopped pending the GitLab cutover/);
+  requireStatement(statements, ["systemctl", "enable", "--now", "docker"], "Bootstrap must start Docker after preparing the host");
   assert.equal(statements.some(({ tokens }) => tokens.some((token) => ["ufw", "iptables", "ip6tables", "firewall-cmd"].includes(token))), false, "Bootstrap must not change host or cloud firewall policy");
   assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["git", "clone"])), false, "Bootstrap must not clone a repository");
   assert.doesNotMatch(source, /AccessKey(?:Id|Secret)/, "Bootstrap must not create long-lived cloud credentials");
+}
+
+function verifyBootstrapSharedIngressRuntime(temporaryRoot) {
+  const source = readRequired("deploy/scripts/bootstrap-ubuntu.sh");
+  const root = path.join(temporaryRoot, "bootstrap-shared-ingress");
+  const eventFile = path.join(root, "systemctl.events");
+  fs.mkdirSync(root, { recursive: true });
+
+  const runnableSource = source
+    .replace(/if \(\( EUID != 0 \)\); then\r?\n  printf 'bootstrap-ubuntu\.sh must run as root\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\r?\n/, "")
+    .replace(/if \[\[ ! -r \/etc\/os-release \]\]; then\r?\n  printf 'cannot identify the operating system\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\. \/etc\/os-release\r?\nif \[\[ \"\$\{ID:-\}\" != \"ubuntu\" \|\| \"\$\{VERSION_ID:-\}\" != \"24\.04\" \]\]; then\r?\n  printf 'this bootstrap supports only Ubuntu 24\.04\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\r?\n/, "ID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=noble\n\n")
+    .replace(/SCRIPT_DIR=.*\r?\nREPOSITORY_ROOT=.*\r?\n/, "SCRIPT_DIR=.\nREPOSITORY_ROOT=.\n");
+  const result = runBashHarness(`
+set -Eeuo pipefail
+FRAME_SHARED_INGRESS=true
+EVENT_FILE='${bashPath(eventFile)}'
+STUB_ROOT='${bashPath(root)}'
+apt-get() { :; }
+install() { :; }
+curl() { :; }
+gpg() { :; }
+chmod() { :; }
+mv() { :; }
+dpkg() { printf 'amd64\\n'; }
+mktemp() { command mktemp "$STUB_ROOT/tmp.XXXXXX"; }
+id() { return 1; }
+useradd() { :; }
+usermod() { :; }
+find() { :; }
+chown() { :; }
+grep() { return 0; }
+rm() { :; }
+ln() { :; }
+nginx() { printf 'nginx %s\\n' "$*" >> "$EVENT_FILE"; }
+systemctl() {
+  printf 'raw %s\\n' "$*" >> "$EVENT_FILE"
+  local action="$1"
+  shift
+  local start_now=false
+  if [[ "\${1:-}" == "--now" ]]; then
+    start_now=true
+    shift
+  fi
+  for unit in "$@"; do
+    printf '%s %s\\n' "$action" "$unit" >> "$EVENT_FILE"
+    if [[ "$start_now" == true ]]; then
+      printf 'start %s\\n' "$unit" >> "$EVENT_FILE"
+    fi
+  done
+}
+${runnableSource}
+`);
+
+  assert.equal(result.status, 0, `Shared-ingress bootstrap harness must succeed: ${result.stderr}`);
+  assert.match(result.stdout, /shared ingress prepared; nginx remains stopped pending the GitLab cutover/, "Shared-ingress bootstrap must report that Nginx remains stopped");
+  const events = fs.readFileSync(eventFile, "utf8");
+  assert.match(events, /^enable docker$/m, "Shared-ingress bootstrap must enable Docker");
+  assert.match(events, /^enable nginx$/m, "Shared-ingress bootstrap must enable Nginx without starting it");
+  assert.doesNotMatch(events, /^(?:start|restart) nginx$/m, "Shared-ingress bootstrap must never start or restart Nginx");
+  assert.doesNotMatch(events, /^raw enable --now nginx$/m, "Shared-ingress bootstrap must never enable Nginx with --now");
 }
 
 function verifyBootstrapOwnershipRuntime(temporaryRoot) {
@@ -1315,6 +1377,7 @@ async function main() {
     verifyBootstrapArtifact();
     verifyBootstrapOwnershipRuntime(temporaryRoot);
     verifyBootstrapNginxRuntime(temporaryRoot);
+    verifyBootstrapSharedIngressRuntime(temporaryRoot);
     verifyReleaseArtifact();
     verifyReleaseRuntime(temporaryRoot);
     verifyBackupRetentionRuntime(temporaryRoot);
