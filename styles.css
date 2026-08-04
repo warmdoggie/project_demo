@@ -8374,7 +8374,6 @@ html[data-theme="day"] .user-card {
 .precision-frame { aspect-ratio:1 / 1; border:1px solid var(--line); border-radius:18px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.25); justify-self:center; max-height:100%; overflow:hidden; position:relative; width:min(100%,520px); }
 .precision-frame.source-frame { background:linear-gradient(145deg,rgba(255,255,255,.6),rgba(230,235,247,.42)); }
 .precision-frame.current-frame { background:radial-gradient(circle at 48% 45%,rgba(162,184,255,.18),transparent 35%),rgba(255,255,255,.3); }
-.precision-frame.current-frame.has-image { cursor:crosshair; touch-action:none; }
 .precision-frame .frame-label { left:12px; position:absolute; right:12px; top:12px; z-index:3; }
 .precision-frame > img { height:100%; object-fit:contain; width:100%; }
 .precision-frame.current-frame > img { -webkit-user-drag:none; user-select:none; }
@@ -8385,11 +8384,6 @@ html[data-theme="day"] .user-card {
 .precision-link { color:var(--muted); text-align:center; }
 .precision-link span { color:var(--violet); display:block; font-size:25px; }
 .precision-link small { display:block; font-size:9px; line-height:1.35; margin-top:4px; }
-.precision-region-overlay { border:1px dashed rgba(123,106,255,.8); border-radius:9px; box-shadow:0 0 0 999px rgba(21,27,43,.08); pointer-events:none; position:absolute; transition:all .25s ease; z-index:2; }
-.precision-region-overlay span { background:var(--violet); border-radius:999px; color:white; font-size:8px; left:6px; padding:3px 6px; position:absolute; top:6px; }
-.precision-frame.current-frame.is-selecting .precision-region-overlay { transition:none; }
-.precision-selection-hint { background:rgba(31,39,63,.72); border:1px solid rgba(255,255,255,.4); border-radius:999px; bottom:14px; color:#fff; font-size:10px; left:50%; padding:6px 10px; pointer-events:none; position:absolute; transform:translateX(-50%); white-space:nowrap; z-index:3; }
-.precision-selection-hint[hidden], .precision-frame.current-frame.is-selecting .precision-selection-hint { display:none; }
 .precision-version-rail { align-items:center; border-top:1px solid var(--line); display:flex; gap:12px; justify-content:space-between; padding:12px 14px; }
 .precision-version-rail > div:first-child { display:flex; flex-direction:column; }
 .precision-version-rail strong { font-size:12px; }
