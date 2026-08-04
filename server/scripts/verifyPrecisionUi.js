@@ -47,6 +47,16 @@ expect(
     workspace.includes("state.libraryTaskAssets.delete(cacheKey)"),
   "Removing a replacement clears submission and task-asset state"
 );
+expect(
+  workspace.includes("const selectedReferenceIds = new Set(selected.map((asset) => asset.id));") &&
+    workspace.includes("!selectedReferenceIds.has(candidate.metadata?.referenceAssetId)"),
+  "Remaining persisted replacement references stay visible after selection is cleared"
+);
+expect(
+  workspace.includes('const isSharedSelection = sharedSelection.some((candidate) => candidate.id === referenceAssetId);') &&
+    workspace.includes('if (isSharedSelection) window.FrameAssetLibrary?.remove("precisionReplacementFile", referenceAssetId);'),
+  "Removing a persisted replacement does not clear other references from an empty shared selection"
+);
 for (const [inputId, role, multiple] of precisionInputs) {
   expect(!precisionInspector.includes(`id="${inputId}"`), `${inputId} should leave the precision inspector`);
   expect(precisionWorkspaceHtml.includes(`id="${inputId}"`), `${inputId} should remain in the precision workspace`);
@@ -184,4 +194,4 @@ for (const [inputId, labelId] of [
   expect(librarySubscription.includes(`"${labelId}"`), `${inputId} should update ${labelId}`);
 }
 
-console.log(JSON.stringify({ ok: true, cases: 80 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 82 }, null, 2));

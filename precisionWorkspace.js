@@ -282,14 +282,17 @@
     const cacheKey = `precisionReplacementFile:${referenceAssetId}`;
     const taskAssetId = state.libraryTaskAssets.get(cacheKey)?.id || asset.id;
 
-    window.FrameAssetLibrary?.remove("precisionReplacementFile", referenceAssetId);
+    const sharedSelection = window.FrameAssetLibrary?.get("precisionReplacementFile") || [];
+    const isSharedSelection = sharedSelection.some((candidate) => candidate.id === referenceAssetId);
+    if (isSharedSelection) window.FrameAssetLibrary?.remove("precisionReplacementFile", referenceAssetId);
     state.libraryTaskAssets.delete(cacheKey);
     state.replacementAssets = state.replacementAssets.filter((candidate) =>
       candidate.id !== taskAssetId && candidate.metadata?.referenceAssetId !== referenceAssetId
     );
 
     const selected = window.FrameAssetLibrary?.get("precisionReplacementFile") || [];
-    const taskOnly = state.replacementAssets.filter((candidate) => !candidate.metadata?.referenceAssetId);
+    const selectedReferenceIds = new Set(selected.map((asset) => asset.id));
+    const taskOnly = state.replacementAssets.filter((candidate) => !selectedReferenceIds.has(candidate.metadata?.referenceAssetId));
     renderReplacementReferences([...selected, ...taskOnly]);
     byId("precisionReplacementLabel").textContent = selected.length || taskOnly.length
       ? `已指定 ${selected.length + taskOnly.length} 张精准替换参照`
