@@ -3,6 +3,8 @@ set -Eeuo pipefail
 
 umask 022
 
+FRAME_OPERATIONS_TRAMPOLINE_VERSION=2
+
 REPO_DIR="/srv/frame/app"
 OPERATIONS_ROOT="/usr/local/lib/frame-operations"
 CURRENT_LINK="$OPERATIONS_ROOT/current"
@@ -40,7 +42,8 @@ ASSETS=(
 
 STAGING_DIRECTORY=""
 CURRENT_TEMPORARY=""
-LAUNCHER_TEMPORARY=""
+CANDIDATE_INSTALLER=""
+IDENTITY_TEMPORARY=""
 LOCK_HELD=false
 
 die() {
@@ -72,8 +75,11 @@ cleanup() {
   if [[ -n "$CURRENT_TEMPORARY" && ( -e "$CURRENT_TEMPORARY" || -L "$CURRENT_TEMPORARY" ) ]]; then
     rm -f -- "$CURRENT_TEMPORARY" || exit_code=1
   fi
-  if [[ -n "$LAUNCHER_TEMPORARY" && -e "$LAUNCHER_TEMPORARY" ]]; then
-    rm -f -- "$LAUNCHER_TEMPORARY" || exit_code=1
+  if [[ -n "$CANDIDATE_INSTALLER" && -e "$CANDIDATE_INSTALLER" ]]; then
+    rm -f -- "$CANDIDATE_INSTALLER" || exit_code=1
+  fi
+  if [[ -n "$IDENTITY_TEMPORARY" && -e "$IDENTITY_TEMPORARY" ]]; then
+    rm -f -- "$IDENTITY_TEMPORARY" || exit_code=1
   fi
   if [[ "$LOCK_HELD" == true ]]; then
     rmdir -- "$LOCK_DIRECTORY" || exit_code=1
@@ -95,18 +101,49 @@ require_root_directory_mode() {
   [[ "$(stat -c '%u:%g:%a' "$directory")" == "0:0:$expected_mode" ]]
 }
 
-validate_snapshot() {
-  local directory="$1" candidate="$2" asset mode marker
+require_root_nonwritable_regular() {
+  local file="$1" metadata mode
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  metadata="$(stat -c '%u:%g:%a' "$file")" || return 1
+  [[ "$metadata" =~ ^0:0:([0-7]{3,4})$ ]] || return 1
+  mode="${BASH_REMATCH[1]}"
+  (( (8#$mode & 0022) == 0 ))
+}
+
+require_checkout_candidate() {
+  local candidate="$1" head dirty
+  is_full_sha "$candidate" || return 1
+  head="$(run_trusted_git rev-parse --verify 'HEAD^{commit}')" || return 1
+  [[ "$head" == "$candidate" ]] || return 1
+  dirty="$(run_trusted_git --no-optional-locks status --porcelain --untracked-files=normal)" || return 1
+  [[ -z "$dirty" ]]
+}
+
+validate_snapshot_envelope() {
+  local directory="$1" candidate="$2" marker line path
   require_root_directory_mode "$directory" 755 || return 1
   require_root_regular_mode "$directory/candidate-sha" 444 || return 1
+  require_root_regular_mode "$directory/manifest.sha256" 444 || return 1
+  [[ -z "$(find "$directory" -type l -print -quit)" ]] || return 1
   IFS= read -r marker < "$directory/candidate-sha" || return 1
   [[ "$marker" == "$candidate" ]] || return 1
-  require_root_regular_mode "$directory/manifest.sha256" 444 || return 1
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[a-f0-9]{64}[[:space:]][[:space:]](.+)$ ]] || return 1
+    path="${BASH_REMATCH[1]}"
+    [[ "$path" != /* && "$path" != ../* && "$path" != *'/../'* && "$path" != *'/./'* && "$path" != */ ]] || return 1
+    require_root_nonwritable_regular "$directory/$path" || return 1
+  done < "$directory/manifest.sha256"
+  require_root_regular_mode "$directory/deploy/scripts/frame-operations.sh" 755 || return 1
+  (cd "$directory" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
+}
+
+validate_snapshot() {
+  local directory="$1" candidate="$2" asset mode marker
+  validate_snapshot_envelope "$directory" "$candidate" || return 1
   for asset in "${ASSETS[@]}"; do
     mode="$(mode_for_asset "$asset")" || return 1
     require_root_regular_mode "$directory/$asset" "${mode#0}" || return 1
   done
-  (cd "$directory" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
 }
 
 atomic_install() {
@@ -125,7 +162,7 @@ atomic_install() {
 }
 
 install_snapshot() {
-  local candidate="$1" resolved asset target mode digest release_directory current_temporary launcher_temporary
+  local candidate="$1" resolved asset target mode digest release_directory current_temporary
   is_full_sha "$candidate" || die "install requires one approved full lowercase 40-character Git SHA"
   [[ -d "$REPO_DIR/.git" ]] || die "$REPO_DIR must be the existing private Git checkout"
   resolved="$(run_trusted_git rev-parse --verify "$candidate^{commit}")" || die "approved operations candidate is not a local commit"
@@ -186,15 +223,32 @@ install_snapshot() {
   ln -s "releases/$candidate" "$current_temporary" || die "cannot create the current operations pointer"
   mv -T -- "$current_temporary" "$CURRENT_LINK" || die "cannot publish the current operations pointer"
   CURRENT_TEMPORARY=""
-
-  install -d -o root -g root -m 0755 "$(dirname "$LAUNCHER_PATH")" || die "cannot create the root launcher directory"
-  launcher_temporary="$(mktemp "$(dirname "$LAUNCHER_PATH")/.frame-operations.XXXXXX")" || die "cannot stage the root launcher"
-  LAUNCHER_TEMPORARY="$launcher_temporary"
-  install -o root -g root -m 0755 "$release_directory/deploy/scripts/frame-operations.sh" "$launcher_temporary" || die "cannot stage the root launcher"
-  cmp -s -- "$release_directory/deploy/scripts/frame-operations.sh" "$launcher_temporary" || die "staged root launcher bytes differ"
-  mv -f -- "$launcher_temporary" "$LAUNCHER_PATH" || die "cannot publish the root launcher"
-  LAUNCHER_TEMPORARY=""
   printf 'root operations installed: %s\n' "$candidate"
+}
+
+stage_candidate_installer() {
+  local candidate="$1"
+  require_checkout_candidate "$candidate" || die "approved operations candidate must equal the exact clean local HEAD"
+  install -d -o root -g root -m 0755 "$OPERATIONS_ROOT" || die "cannot create the root operations store"
+  CANDIDATE_INSTALLER="$(mktemp "$OPERATIONS_ROOT/.candidate-installer.$candidate.XXXXXX")" || die "cannot stage the candidate installer"
+  if ! run_trusted_git cat-file blob "$candidate:deploy/scripts/frame-operations.sh" > "$CANDIDATE_INSTALLER"; then
+    die "approved operations candidate is missing its installer"
+  fi
+  chown root:root "$CANDIDATE_INSTALLER" || die "cannot own the candidate installer"
+  chmod 0700 "$CANDIDATE_INSTALLER" || die "cannot protect the candidate installer"
+  /usr/bin/bash -n "$CANDIDATE_INSTALLER" || die "candidate installer syntax is invalid"
+  /usr/bin/bash "$CANDIDATE_INSTALLER" --install-candidate "$candidate"
+  rm -f -- "$CANDIDATE_INSTALLER" || die "cannot remove the candidate installer"
+  CANDIDATE_INSTALLER=""
+}
+
+verify_candidate_installer_identity() {
+  local candidate="$1"
+  IDENTITY_TEMPORARY="$(mktemp "$OPERATIONS_ROOT/.candidate-identity.$candidate.XXXXXX")" || return 1
+  run_trusted_git cat-file blob "$candidate:deploy/scripts/frame-operations.sh" > "$IDENTITY_TEMPORARY" || return 1
+  cmp -s -- "$IDENTITY_TEMPORARY" "${BASH_SOURCE[0]}" || return 1
+  rm -f -- "$IDENTITY_TEMPORARY" || return 1
+  IDENTITY_TEMPORARY=""
 }
 
 resolve_current_snapshot() {
@@ -204,17 +258,22 @@ resolve_current_snapshot() {
   [[ "$resolved" == "$OPERATIONS_ROOT/releases/"* ]] || die "current root operations pointer escapes the release store"
   candidate="${resolved##*/}"
   is_full_sha "$candidate" || die "current root operations snapshot name is invalid"
-  validate_snapshot "$resolved" "$candidate" || die "current root operations snapshot is untrusted"
+  validate_snapshot_envelope "$resolved" "$candidate" || die "current root operations snapshot is untrusted"
   printf '%s\n' "$resolved"
 }
 
 dispatch() {
   local verb="$1"
   shift
-  local snapshot script
-  snapshot="$(resolve_current_snapshot)"
+  local script
   case "$verb" in
-    bootstrap) script="deploy/scripts/bootstrap-ubuntu.sh" ;;
+    bootstrap)
+      [[ "$#" -eq 1 ]] || die "bootstrap requires one approved full lowercase 40-character Git SHA"
+      require_checkout_candidate "$1" || die "bootstrap candidate must equal the exact clean local HEAD"
+      export FRAME_OPERATIONS_CANDIDATE_SHA="$1"
+      script="deploy/scripts/bootstrap-ubuntu.sh"
+      shift
+      ;;
     release) script="deploy/scripts/release.sh" ;;
     backup) script="deploy/scripts/backup-postgres.sh" ;;
     restore) script="deploy/scripts/restore-postgres.sh" ;;
@@ -222,19 +281,56 @@ dispatch() {
     switch) script="deploy/scripts/switch-shared-ingress.sh" ;;
     *) die "unknown root operations command: $verb" ;;
   esac
-  exec /usr/bin/bash "$snapshot/$script" "$@"
+  exec /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/$script" "$@"
+}
+
+dispatch_current() {
+  local snapshot
+  snapshot="$(resolve_current_snapshot)"
+  exec /usr/bin/bash "$snapshot/deploy/scripts/frame-operations.sh" "$@"
+}
+
+running_from_published_snapshot() {
+  [[ "${BASH_SOURCE[0]}" == "$OPERATIONS_ROOT/releases/"*/deploy/scripts/frame-operations.sh ]]
+}
+
+dispatch_from_published_snapshot() {
+  OPERATIONS_SNAPSHOT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+  dispatch "$@"
 }
 
 main() {
   [[ "$(id -u)" == 0 ]] || die "frame-operations must run as root"
-  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap|release|backup|restore|check|switch [arguments]"
+  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap <full-sha> | release|backup|restore|check|switch [arguments]"
   case "$1" in
     install)
       [[ "$#" -eq 2 ]] || die "install requires one approved full lowercase 40-character Git SHA"
+      stage_candidate_installer "$2"
+      ;;
+    --install-candidate)
+      [[ "$#" -eq 2 ]] || die "candidate installation requires one approved full lowercase 40-character Git SHA"
+      require_checkout_candidate "$2" || die "candidate installer SHA must equal the exact clean local HEAD"
+      verify_candidate_installer_identity "$2" || die "candidate installer bytes do not match the approved Git object"
       install_snapshot "$2"
       ;;
-    bootstrap|release|backup|restore|check|switch)
+    --dispatch)
+      [[ "$#" -ge 2 ]] || die "candidate dispatch requires an operation"
+      shift
+      OPERATIONS_SNAPSHOT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+      [[ "$OPERATIONS_SNAPSHOT_ROOT" == "$OPERATIONS_ROOT/releases/"* ]] || die "candidate dispatch must run from a published operations snapshot"
       dispatch "$@"
+      ;;
+    bootstrap)
+      [[ "$#" -eq 2 ]] || die "bootstrap requires one approved full lowercase 40-character Git SHA"
+      if running_from_published_snapshot; then
+        dispatch_from_published_snapshot "$@"
+      else
+        require_checkout_candidate "$2" || die "bootstrap candidate must equal the exact clean local HEAD"
+        dispatch_current "$@"
+      fi
+      ;;
+    release|backup|restore|check|switch)
+      if running_from_published_snapshot; then dispatch_from_published_snapshot "$@"; else dispatch_current "$@"; fi
       ;;
     *) die "unknown root operations command: $1" ;;
   esac

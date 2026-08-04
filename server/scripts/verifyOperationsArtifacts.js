@@ -1,4 +1,5 @@
 const assert = require("assert/strict");
+const crypto = require("crypto");
 const fs = require("fs");
 const fsPromises = require("fs/promises");
 const os = require("os");
@@ -617,15 +618,21 @@ function verifyRootOperationsArtifact() {
   assert.equal(assignmentValue(statements, "OPERATIONS_ROOT"), "/usr/local/lib/frame-operations");
   assert.equal(assignmentValue(statements, "LAUNCHER_PATH"), "/usr/local/sbin/frame-operations");
   requireStatement(statements, ["sudo", "-u", "frame-deploy", "--", "git", "--no-replace-objects", "-C", "$REPO_DIR"], "The installer must disable replacement objects for every approved-object read");
+  requireStatement(statements, ["cat-file", "blob", "$candidate:deploy/scripts/frame-operations.sh"], "The fixed launcher must export the candidate's own installer before interpreting its asset list");
+  requireStatement(statements, ["/usr/bin/bash", "$CANDIDATE_INSTALLER", "--install-candidate", "$candidate"], "The fixed launcher must execute the exact candidate installer");
   requireStatement(statements, ["cat-file", "blob", "$candidate:$asset"], "The installer must export each fixed asset from the approved exact object");
   requireStatement(statements, ["mv", "-T", "--", "$current_temporary", "$CURRENT_LINK"], "The current snapshot pointer must publish atomically");
-  requireStatement(statements, ["mv", "-f", "--", "$launcher_temporary", "$LAUNCHER_PATH"], "The live root launcher must self-update atomically from approved bytes");
+  assert.doesNotMatch(source, /mv[^\n]*\$LAUNCHER_PATH/, "Candidate publication must never replace the fixed root trampoline");
+  requireStatement(statements, ["exec", "/usr/bin/bash", "$snapshot/deploy/scripts/frame-operations.sh", "$@"], "The fixed trampoline must delegate dispatch to the published candidate launcher without interpreting future verbs");
+  requireStatement(statements, ["require_checkout_candidate", "$2"], "Launcher bootstrap dispatch must require an explicit exact checkout candidate");
   requireStatement(statements, ["atomic_install", "$release_directory/deploy/nginx/shared-tls.conf", "$NGINX_SNIPPETS_DIRECTORY/frame-shared-tls.conf", "0644"], "The installer must publish the reviewed TLS policy from the approved snapshot");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", "$CERTBOT_DEPLOY_DIRECTORY"], "The installer must create trusted Certbot deploy-hook ancestry without installing checkout bytes");
   assert.doesNotMatch(source, /git\s+(?:archive|checkout-index)|find\s+"?\$REPO_DIR|exec\s+[^\n]*\$REPO_DIR/, "The fixed installer must not discover or execute arbitrary checkout paths");
   for (const asset of rootOperationAssets) assert(source.includes(`"${asset}"`), `Root operations manifest must include ${asset}`);
   assert.match(source, /^\s*install\)$/m, "Root operations launcher must expose the fixed install dispatch");
-  assert.match(source, /^\s*bootstrap\|release\|backup\|restore\|check\|switch\)$/m, "Root operations launcher must expose one closed operational dispatch list");
+  for (const verb of ["bootstrap", "release", "backup", "restore", "check", "switch"]) {
+    assert.match(source, new RegExp(`^\\s*${verb}\\)` , "m"), `Root operations launcher must explicitly dispatch ${verb}`);
+  }
 }
 
 function verifyRootOperationsRuntime(temporaryRoot) {
@@ -645,10 +652,25 @@ function verifyRootOperationsRuntime(temporaryRoot) {
   fs.mkdirSync(path.dirname(lockDirectory), { recursive: true });
   fs.writeFileSync(eventFile, "");
 
+  const rewritten = source
+    .replace(/^REPO_DIR=.*$/m, `REPO_DIR="${bashPath(repository)}"`)
+    .replace(/^OPERATIONS_ROOT=.*$/m, `OPERATIONS_ROOT="${bashPath(operationsRoot)}"`)
+    .replace(/^LAUNCHER_PATH=.*$/m, `LAUNCHER_PATH="${bashPath(launcherPath)}"`)
+    .replace(/^SYSTEMD_DIRECTORY=.*$/m, `SYSTEMD_DIRECTORY="${bashPath(systemdDirectory)}"`)
+    .replace(/^LOGROTATE_PATH=.*$/m, `LOGROTATE_PATH="${bashPath(logrotatePath)}"`)
+    .replace(/^NGINX_SNIPPETS_DIRECTORY=.*$/m, `NGINX_SNIPPETS_DIRECTORY="${bashPath(snippetsDirectory)}"`)
+    .replace(/^CERTBOT_DEPLOY_DIRECTORY=.*$/m, `CERTBOT_DEPLOY_DIRECTORY="${bashPath(certbotDeployDirectory)}"`)
+    .replace(/^LOCK_DIRECTORY=.*$/m, `LOCK_DIRECTORY="${bashPath(lockDirectory)}"`)
+    .replace('[[ -L "$CURRENT_LINK" ]] || die "current root operations pointer is missing or not a symlink"',
+      '[[ -f "$CURRENT_LINK" ]] || die "current root operations pointer is missing or not a symlink"');
+  const legacyTrampoline = rewritten.replace('  "deploy/scripts/certbot-deploy-hook.sh"\n', "");
+  assert.notEqual(legacyTrampoline, rewritten, "Cross-version fixture must remove one future asset from the old trampoline");
+  fs.writeFileSync(launcherPath, legacyTrampoline, { mode: 0o755 });
+
   for (const asset of rootOperationAssets) {
     const target = path.join(repository, asset);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    if (asset === "deploy/scripts/frame-operations.sh") fs.writeFileSync(target, source);
+    if (asset === "deploy/scripts/frame-operations.sh") fs.writeFileSync(target, rewritten);
     else if (asset === "deploy/scripts/check-frame.sh") fs.writeFileSync(target, "#!/usr/bin/env bash\nprintf 'approved-check\\n'\n");
     else if (asset.endsWith(".sh")) fs.writeFileSync(target, "#!/usr/bin/env bash\nexit 0\n");
     else fs.copyFileSync(path.join(projectRoot, asset), target);
@@ -675,20 +697,10 @@ function verifyRootOperationsRuntime(temporaryRoot) {
   git(["commit", "--quiet", "-m", "incomplete snapshot"]);
   const incompleteSha = git(["rev-parse", "HEAD"]);
 
-  const rewritten = source
-    .replace(/^REPO_DIR=.*$/m, `REPO_DIR="${bashPath(repository)}"`)
-    .replace(/^OPERATIONS_ROOT=.*$/m, `OPERATIONS_ROOT="${bashPath(operationsRoot)}"`)
-    .replace(/^LAUNCHER_PATH=.*$/m, `LAUNCHER_PATH="${bashPath(launcherPath)}"`)
-    .replace(/^SYSTEMD_DIRECTORY=.*$/m, `SYSTEMD_DIRECTORY="${bashPath(systemdDirectory)}"`)
-    .replace(/^LOGROTATE_PATH=.*$/m, `LOGROTATE_PATH="${bashPath(logrotatePath)}"`)
-    .replace(/^NGINX_SNIPPETS_DIRECTORY=.*$/m, `NGINX_SNIPPETS_DIRECTORY="${bashPath(snippetsDirectory)}"`)
-    .replace(/^CERTBOT_DEPLOY_DIRECTORY=.*$/m, `CERTBOT_DEPLOY_DIRECTORY="${bashPath(certbotDeployDirectory)}"`)
-    .replace(/^LOCK_DIRECTORY=.*$/m, `LOCK_DIRECTORY="${bashPath(lockDirectory)}"`)
-    .replace('[[ -L "$CURRENT_LINK" ]] || die "current root operations pointer is missing or not a symlink"',
-      '[[ -f "$CURRENT_LINK" ]] || die "current root operations pointer is missing or not a symlink"');
-  const harness = `
+  const harnessFor = (launcherSource) => `
 HARNESS_EVENTS='${bashPath(eventFile)}'
 HARNESS_MUTATE_CURRENT="\${HARNESS_MUTATE_CURRENT:-false}"
+HARNESS_FAIL_CURRENT_PUBLICATION="\${HARNESS_FAIL_CURRENT_PUBLICATION:-false}"
 id() { [[ "\${1:-}" == -u ]] && printf '0\\n'; }
 sudo() {
   printf 'sudo %s\\n' "$*" >> "$HARNESS_EVENTS"
@@ -742,34 +754,56 @@ stat() {
   fi
 }
 systemctl() { printf 'systemctl %s\\n' "$*" >> "$HARNESS_EVENTS"; }
-${rewritten}
+mv() {
+  if [[ "$HARNESS_FAIL_CURRENT_PUBLICATION" == true && "\${@: -1}" == "$CURRENT_LINK" ]]; then return 97; fi
+  command mv "$@"
+}
+export HARNESS_EVENTS HARNESS_MUTATE_CURRENT HARNESS_FAIL_CURRENT_PUBLICATION
+export -f id sudo chown install ln realpath stat systemctl mv
+${launcherSource}
 `;
+  const harness = harnessFor(rewritten);
+  const legacyHarness = harnessFor(legacyTrampoline);
 
   const incomplete = runBashHarness(harness, ["install", incompleteSha]);
   assert.notEqual(incomplete.status, 0, "A candidate missing one fixed asset must fail installation");
   assert.match(incomplete.stderr, /approved operations candidate is missing deploy\/systemd\/frame-health\.service/);
   assert.equal(fs.existsSync(path.join(operationsRoot, "current")), false, "Failed extraction must not publish current");
 
+  git(["--no-replace-objects", "checkout", "--quiet", "--detach", approvedSha]);
   fs.writeFileSync(eventFile, "");
-  const installed = runBashHarness(harness, ["install", approvedSha]);
+  const installed = runBashHarness(legacyHarness, ["install", approvedSha]);
   assert.equal(installed.status, 0, `Approved snapshot installation must succeed: ${installed.stderr}`);
   const releaseDirectory = path.join(operationsRoot, "releases", approvedSha);
   assert.equal(fs.readFileSync(path.join(releaseDirectory, "deploy/systemd/frame-health.service"), "utf8"), approvedHealth,
     "A real refs/replace blob must not change approved snapshot bytes");
   assert.notEqual(fs.readFileSync(path.join(releaseDirectory, "deploy/systemd/frame-health.service"), "utf8"), maliciousHealth);
+  assert.equal(fs.existsSync(path.join(releaseDirectory, "deploy/scripts/certbot-deploy-hook.sh")), true,
+    "An old trampoline must let the candidate installer export a newly introduced asset");
   const gitEvents = fs.readFileSync(eventFile, "utf8").split(/\r?\n/).filter((line) => line.startsWith("sudo "));
   assert(gitEvents.length > rootOperationAssets.length, "The installer fixture must execute real Git object reads");
   assert(gitEvents.every((line) => line.includes(" git --no-replace-objects -C ")), "Every installer Git invocation must disable replacement objects");
   assert.equal(fs.readFileSync(path.join(operationsRoot, "current"), "utf8"), `releases/${approvedSha}\n`, "Current must point at the approved immutable release");
-  assert.equal(fs.readFileSync(launcherPath, "utf8"), source, "The live root launcher must update from the approved snapshot");
+  assert.equal(fs.readFileSync(launcherPath, "utf8"), legacyTrampoline, "Candidate installation must leave the fixed live trampoline unchanged");
+
+  fs.writeFileSync(path.join(repository, "deploy", "scripts", "check-frame.sh"), "#!/usr/bin/env bash\nprintf 'future-check\\n'\n");
+  git(["add", "deploy/scripts/check-frame.sh"]);
+  git(["commit", "--quiet", "-m", "future candidate"]);
+  const futureSha = git(["rev-parse", "HEAD"]);
+  const failedPublication = runBashHarness(`export HARNESS_FAIL_CURRENT_PUBLICATION=true\n${legacyHarness}`, ["install", futureSha]);
+  assert.notEqual(failedPublication.status, 0, "A failed atomic current publication must fail candidate installation");
+  assert.equal(fs.readFileSync(path.join(operationsRoot, "current"), "utf8"), `releases/${approvedSha}\n`,
+    "A publication fault must leave the previous current snapshot authoritative");
+  assert.equal(fs.readFileSync(launcherPath, "utf8"), legacyTrampoline,
+    "A publication fault must never replace the fixed trampoline");
 
   const maliciousDirectory = path.join(operationsRoot, "releases", "malicious", "deploy", "scripts");
   fs.mkdirSync(maliciousDirectory, { recursive: true });
   fs.writeFileSync(path.join(maliciousDirectory, "check-frame.sh"), "#!/usr/bin/env bash\nprintf 'malicious-check\\n'\n");
-  const dispatched = runBashHarness(`export HARNESS_MUTATE_CURRENT=true\n${harness}`, ["check"]);
+  const dispatched = runBashHarness(`export HARNESS_MUTATE_CURRENT=true\n${legacyHarness}`, ["check"]);
   assert.equal(dispatched.status, 0, `Pinned dispatch must succeed: ${dispatched.stderr}`);
   assert.equal(dispatched.stdout, "approved-check\n", "Changing current during dispatch must not change the pinned script version");
-  const unknown = runBashHarness(harness, ["../../bin/sh"]);
+  const unknown = runBashHarness(legacyHarness, ["../../bin/sh"]);
   assert.notEqual(unknown.status, 0, "The root launcher must reject arbitrary dispatch paths");
 }
 
@@ -943,12 +977,25 @@ function verifyBootstrapArtifact() {
   const packages = requireStatement(statements, ["apt-get", "install", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", "nginx", "certbot", "python3-certbot-nginx", "logrotate", "curl", "ca-certificates", "openssl", "dnsutils", "sudo"], "Bootstrap must install the required production packages including sudo for frame-deploy Git execution");
   assert(keyring < dockerKey && dockerKey < dockerRepository && dockerRepository < packages, "Docker key and repository must be configured before Docker packages are installed");
   requireStatement(statements, ["useradd", "--system", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "frame-deploy"], "Bootstrap must create a non-login deployment account");
-  const launcherInstall = requireStatement(statements, ["install", "-o", "root", "-g", "root", "-m", "0755", "$ROOT_LAUNCHER_SOURCE", "$ROOT_LAUNCHER"], "Bootstrap must install the trusted root launcher outside the checkout");
-  requireStatement(statements, ["install", "-d", "-o", "frame-deploy", "-g", "frame-deploy", "-m", "0750", "/srv/frame/app"], "Bootstrap must assign the checkout to the non-login deployment account");
+  const launcherInstall = requireStatement(statements, ["install", "-o", "root", "-g", "root", "-m", "0755", "$ROOT_LAUNCHER_SOURCE", "$ROOT_LAUNCHER_TEMP"], "Bootstrap must stage the trusted fixed root launcher outside the checkout");
+  const launcherPublish = requireStatement(statements, ["mv", "-f", "--", "$ROOT_LAUNCHER_TEMP", "$ROOT_LAUNCHER"], "Bootstrap must atomically publish the backwards-compatible fixed trampoline");
+  requireStatement(statements, ["install", "-d", "-o", "root", "-g", "frame-deploy", "-m", "0750", "/srv/frame/app"], "Bootstrap must retain root ownership while granting the deployment identity read access before handoff");
   const snapshotInstall = requireStatement(statements, ["$ROOT_LAUNCHER", "install", "$FRAME_OPERATIONS_CANDIDATE_SHA"], "Bootstrap must install an approved root-owned operational snapshot");
-  const ownershipRepair = requireStatement(statements, ["find", "/srv/frame/app", "-xdev", "-exec", "chown", "-h", "frame-deploy:frame-deploy", "{}", "+"], "Bootstrap reruns must repair checkout ownership without dereferencing links");
-  assert(launcherInstall < ownershipRepair && snapshotInstall < ownershipRepair, "The trusted root entry and approved snapshot must be installed before recursive checkout ownership handoff");
+  const ownershipRepair = requireStatement(statements, ["exec", "/usr/bin/find", "/srv/frame/app", "-xdev", "-exec", "chown", "-h", "frame-deploy:frame-deploy", "{}", "+"], "Bootstrap must make checkout ownership handoff its terminal command");
+  assert(launcherInstall < launcherPublish, "Bootstrap must stage the fixed trampoline before atomic publication");
+  const launcherCall = source.lastIndexOf("\nensure_root_launcher\n");
+  const snapshotCall = source.lastIndexOf("\n\"$ROOT_LAUNCHER\" install \"$FRAME_OPERATIONS_CANDIDATE_SHA\"\n");
+  const continuationCall = source.lastIndexOf("\nexec /usr/bin/bash \"$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/bootstrap-ubuntu.sh\" --complete-from-snapshot \"$FRAME_OPERATIONS_CANDIDATE_SHA\"\n");
+  assert(launcherCall >= 0 && launcherCall < snapshotCall && snapshotCall < continuationCall,
+    "Checkout bootstrap must publish the compatible trampoline, install the snapshot, then leave checkout execution");
+  const completionStatements = parseShell(extractShellFunction(source, "complete_bootstrap_from_snapshot"));
+  const completionOutput = requireStatement(completionStatements, ["printf", "bootstrap complete; final TLS site and Frame timers remain disabled pending the runbook checks\\n"], "Snapshot continuation must finish operator output before handoff");
+  const completionHandoff = requireStatement(completionStatements, ["exec", "/usr/bin/find", "/srv/frame/app", "-xdev", "-exec", "chown", "-h", "frame-deploy:frame-deploy", "{}", "+"], "Snapshot continuation must end with terminal checkout handoff");
+  assert(completionOutput < completionHandoff, "Snapshot continuation must emit all output before terminal checkout handoff");
   assert.equal(statements[ownershipRepair].tokens.includes("-L"), false, "Checkout ownership repair must not make find follow symlinks");
+  assert.doesNotMatch(source, /if \[\[ -z "\$FRAME_OPERATIONS_CANDIDATE_SHA" \]\]/, "Bootstrap must never infer approval from checkout HEAD");
+  requireStatement(statements, ["$FRAME_OPERATIONS_CANDIDATE_SHA", "=~", "^[a-f0-9]{40}$"], "Bootstrap must require an explicit approved full SHA");
+  requireStatement(statements, ["exec", "/usr/bin/bash", "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/bootstrap-ubuntu.sh", "--complete-from-snapshot", "$FRAME_OPERATIONS_CANDIDATE_SHA"], "Checkout bootstrap must continue only from its root-owned snapshot before terminal handoff");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0700", "/srv/frame/backups", "/srv/frame/logs", "/srv/frame/releases"], "Bootstrap must restrict operational data directories");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0700", "$ENV_DIRECTORY"], "Bootstrap must place production secrets under root-owned ancestry");
   assert.equal(assignmentValue(statements, "REPOSITORY_ROOT"), "/srv/frame/app");
@@ -1017,6 +1064,11 @@ function verifyBootstrapSharedIngressRuntime(temporaryRoot) {
       .replace(/^prepare_production_environment$/m, ": # environment migration is covered by the dedicated runtime matrix")
       .replace(/^resolve_operations_candidate$/m, "FRAME_OPERATIONS_CANDIDATE_SHA=0123456789abcdef0123456789abcdef01234567")
       .replace(/^"\$ROOT_LAUNCHER" install "\$FRAME_OPERATIONS_CANDIDATE_SHA"$/m, ": # approved snapshot installation is covered by the real-Git fixture")
+      .replace(/  snapshot_root="\$\(cd -- "\$\(dirname -- "\$\{BASH_SOURCE\[0\]\}"\)\/\.\.\/\.\." && pwd -P\)" \|\| return 1\r?\n[\s\S]*?  OPERATIONS_SNAPSHOT_ROOT="\$snapshot_root"\r?\n/,
+        '  snapshot_root="$STUB_ROOT"\n  OPERATIONS_SNAPSHOT_ROOT="$snapshot_root"\n')
+      .replace('  exec /usr/bin/find /srv/frame/app -xdev -exec chown -h frame-deploy:frame-deploy {} +', '  : # terminal handoff is covered by the ownership runtime')
+      .replace('exec /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/bootstrap-ubuntu.sh" --complete-from-snapshot "$FRAME_OPERATIONS_CANDIDATE_SHA"',
+        'complete_bootstrap_from_snapshot "$FRAME_OPERATIONS_CANDIDATE_SHA"')
       .replace(/^FINAL_SITE_AVAILABLE=.*$/m, `FINAL_SITE_AVAILABLE='${bashPath(finalAvailable)}'`)
       .replace(/^FINAL_SITE_LINK=.*$/m, `FINAL_SITE_LINK='${bashPath(finalLink)}'`)
       .replace(/^BOOTSTRAP_SITE_AVAILABLE=.*$/m, `BOOTSTRAP_SITE_AVAILABLE='${bashPath(bootstrapAvailable)}'`)
@@ -1029,7 +1081,8 @@ set -Eeuo pipefail
 EVENT_FILE='${bashPath(eventFile)}'
 STUB_ROOT='${bashPath(root)}'
 TEST_POLICY='${bashPath(policy)}'
-${frameAssignment}NGINX_ACTIVE=${options.nginxActive ? "true" : "false"}
+${frameAssignment}FRAME_OPERATIONS_CANDIDATE_SHA=0123456789abcdef0123456789abcdef01234567
+NGINX_ACTIVE=${options.nginxActive ? "true" : "false"}
 COPY_FAILS=${options.copyFails ? "true" : "false"}
 apt-get() {
   printf 'apt %s\\n' "$*" >> "$EVENT_FILE"
@@ -1174,7 +1227,7 @@ ${runnableSource}
 
 function verifyBootstrapOwnershipRuntime(temporaryRoot) {
   const source = readRequired("deploy/scripts/bootstrap-ubuntu.sh");
-  const ownershipLine = source.split(/\r?\n/).find((line) => line.startsWith("find /srv/frame/app "));
+  const ownershipLine = source.split(/\r?\n/).find((line) => line.trimStart().startsWith("exec /usr/bin/find /srv/frame/app "));
   assert(ownershipLine, "Bootstrap ownership repair command must exist");
   const root = path.join(temporaryRoot, "bootstrap-ownership");
   const appDir = path.join(root, "app");
@@ -1199,6 +1252,7 @@ export PATH='${bashPath(stubDir)}':"$PATH"
 export CHOWN_EVENT_FILE='${bashPath(eventFile)}'
 export EXTERNAL_MARKER='${bashPath(externalMarker)}'
 ${rewrittenOwnership}
+printf 'post-handoff-command\\n' >> "$CHOWN_EVENT_FILE"
 `);
   assert.equal(result.status, 0, `Checkout ownership repair must use link-safe chown: ${result.stderr}`);
   const events = fs.readFileSync(eventFile, "utf8");
@@ -1207,6 +1261,7 @@ ${rewrittenOwnership}
   assert.equal(fs.readFileSync(externalMarker, "utf8"), "outside\n", "External symlink target must remain untouched by ownership repair");
   assert.equal(fs.readFileSync(notificationHook, "utf8"), "root-owned-hook\n", "Bootstrap checkout ownership repair must not touch the external notification hook");
   assert.doesNotMatch(events, /frame-notify-ops/, "Bootstrap reruns must not chown the root-owned notification hook");
+  assert.doesNotMatch(events, /post-handoff-command/, "Terminal ownership handoff must leave no later checkout-script command to execute");
 }
 
 function verifyBootstrapNginxRuntime(temporaryRoot) {
@@ -1289,6 +1344,8 @@ function verifyReleaseArtifact() {
   assert.equal(assignmentValue(statements, "COMPOSE_FILE"), "$OPERATIONS_SNAPSHOT_ROOT/deploy/docker-compose.production.yml");
   assert.equal(assignmentValue(statements, "ENV_FILE"), "/etc/frame/production.env");
   assert.equal(assignmentValue(statements, "STATE_FILE"), "/srv/frame/releases/state", "Release state must use one authoritative artifact");
+  assert.equal(assignmentValue(statements, "BUILD_EVIDENCE_DIR"), "$RELEASES_DIR/build-evidence",
+    "Exact build evidence must be retained below the root-only releases directory");
   assert.equal(assignmentValue(statements, "CURRENT_FILE"), undefined, "Separate current state must not remain authoritative");
   assert.equal(assignmentValue(statements, "PREVIOUS_FILE"), undefined, "Separate previous state must not remain authoritative");
   assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["git", "pull"])), false, "Release must never use git pull");
@@ -1304,8 +1361,20 @@ function verifyReleaseArtifact() {
   const clean = requireStatement(releaseStatements, ["run_git", "status", "--porcelain"], "Release must reject a dirty checkout");
   const checkout = requireStatement(releaseStatements, ["run_git", "checkout", "--detach", "$RELEASE_SHA"], "Release must use an exact detached commit");
   const backup = requireStatement(releaseStatements, ["$BACKUP_SCRIPT"], "Release must complete a pinned root-owned snapshot backup before replacement");
-  const build = requireStatement(releaseStatements, ["docker", "build", "--build-arg", "APP_VERSION=$RELEASE_SHA", "--tag", "frame-app:$RELEASE_SHA", "$REPO_DIR"], "Release must build the immutable SHA with APP_VERSION");
+  const build = requireStatement(releaseStatements, ["build_release_image", "$RELEASE_SHA"], "Release must build from the exact approved Git archive context");
   const record = requireStatement(releaseStatements, ["record_release", "$RELEASE_SHA", "$CURRENT_SHA"], "Release must record state only after health succeeds");
+  const buildStatements = parseShell(extractShellFunction(source, "build_release_image"));
+  requireStatement(buildStatements, ["create_exact_build_context", "$sha"], "Image build must create a context from the approved commit object");
+  requireStatement(buildStatements, ["docker", "build", "--build-arg", "APP_VERSION=$sha", "--tag", "frame-app:$sha", "$BUILD_CONTEXT"],
+    "Docker must consume only the exact-SHA archive context");
+  requireStatement(buildStatements, ["record_build_evidence", "$sha", "$BUILD_ARCHIVE_SHA256"],
+    "A successful image build must atomically retain its commit and archive digest evidence");
+  const contextStatements = parseShell(extractShellFunction(source, "create_exact_build_context"));
+  requireStatement(contextStatements, ["run_git", "archive", "--format=tar", "$sha"], "Build context bytes must come from the exact approved Git object");
+  requireStatement(contextStatements, ["validate_archive_entries", "$BUILD_ARCHIVE"], "Archive entries must be validated before extraction");
+  requireStatement(contextStatements, ["validate_context_symlinks", "$BUILD_CONTEXT"], "Extracted symlinks must remain inside the build context");
+  assert.equal(statements.some(({ tokens }) => hasSequence(tokens, ["docker", "build"]) && tokens.includes("$REPO_DIR")), false,
+    "Docker must never build from the mutable checkout directory");
   const activationStatements = parseShell(extractShellFunction(source, "activate_image"));
   const postgres = requireStatement(activationStatements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "postgres"], "Release must start PostgreSQL in the exact production Compose context");
   const app = requireStatement(activationStatements, ["docker", "compose", "-f", "$COMPOSE_FILE", "--env-file", "$ENV_FILE", "-p", "frame", "up", "-d", "app"], "Release must start the app in the exact production Compose context");
@@ -1338,6 +1407,8 @@ function verifyReleaseArtifact() {
   requireStatement(preparationStatements, ["run_git", "--no-optional-locks", "status", "--porcelain"], "First-release preparation must inspect the local checkout without optional locks");
   requireStatement(preparationStatements, ["run_git", "rev-parse", "--verify", "HEAD^{commit}"], "First-release preparation must bind to the already verified local HEAD");
   assert.equal(preparationStatements.some(({ tokens }) => tokens.includes("fetch") || tokens.includes("checkout")), false, "First-release preparation must not fetch or move the independently cloned checkout");
+  requireStatement(preparationStatements, ["build_release_image", "$RELEASE_SHA"],
+    "First-release preparation must use the same exact-SHA archive build path");
 }
 
 function releaseHarnessSource(source, frameRoot, eventFile, options = {}) {
@@ -1380,6 +1451,7 @@ git() {
       if [[ "$GIT_MODE" == dirty || ( "$GIT_MODE" == dirty-after-checkout && "$status_count" -ge 2 ) ]]; then printf ' M tracked-file\\n'; fi
       ;;
     *" rev-parse --verify"*) printf '%s\\n' "$RESOLVED_SHA" ;;
+    *" archive --format=tar "*) command tar -cf - --exclude=.git -C "$REPO_DIR" . ;;
     *) return 0 ;;
   esac
 }
@@ -1420,17 +1492,23 @@ find() { if [[ "$FIND_FAIL" == true ]]; then return 1; fi; command find "$@"; }
 stat() {
   if [[ "$*" == *"%U:%G"* && "$*" == *production.env* ]]; then
     printf 'root:root\\n'
+  elif [[ "$*" == *"%U:%G"* && "$*" == *build-evidence* ]]; then
+    printf 'root:root\\n'
   elif [[ "$*" == *"%U:%G"* && "$*" == *releases/state* ]]; then
     printf '%s\\n' "$STATE_OWNERSHIP"
   elif [[ "$*" == *"%U:%G"* ]]; then
     printf 'frame-deploy:frame-deploy\\n'
   elif [[ "$*" == *releases/state* ]]; then
     printf '%s\\n' "$STATE_MODE"
+  elif [[ "$*" == *build-evidence* ]]; then
+    printf '700\\n'
   else
     printf '600\\n'
   fi
 }
-install() { :; }
+install() {
+  if [[ " $* " == *" -d "* ]]; then command mkdir -p -- "\${@: -1}"; fi
+}
 chown() { :; }
 chmod() { :; }
 mv() {
@@ -1760,6 +1838,143 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert.match(fs.readFileSync(rollbackFailure.envFile, "utf8"), new RegExp(`APP_VERSION=${OLD_SHA}`), "Failed rollback must restore original APP_VERSION");
 }
 
+function verifyExactShaBuildContextRuntime(temporaryRoot) {
+  const source = readRequired("deploy/scripts/release.sh");
+  const git = (repository, args, options = {}) => {
+    const result = spawnSync("git", args, { cwd: repository, encoding: options.encoding || "utf8", ...options });
+    assert.equal(result.status, 0, `Git fixture command failed: git ${args.join(" ")}\n${result.stderr || ""}`);
+    return typeof result.stdout === "string" ? result.stdout.trim() : result.stdout;
+  };
+  const initializeRepository = (repository) => {
+    fs.mkdirSync(repository, { recursive: true });
+    git(repository, ["init", "--quiet"]);
+    git(repository, ["config", "user.name", "FRAME build context test"]);
+    git(repository, ["config", "user.email", "frame-build@example.invalid"]);
+  };
+  const helpers = [
+    "cleanup",
+    "run_git",
+    "validate_archive_entries",
+    "validate_context_symlinks",
+    "create_exact_build_context",
+    "record_build_evidence",
+    "build_release_image"
+  ].map((name) => extractShellFunction(source, name)).join("\n\n");
+  const harness = ({ repository, releases, eventFile, producerFailure = false }) => `
+set -Eeuo pipefail
+umask 077
+REPO_DIR='${bashPath(repository)}'
+RELEASES_DIR='${bashPath(releases)}'
+BUILD_EVIDENCE_DIR="$RELEASES_DIR/build-evidence"
+TEMP_FILES=()
+TEMP_DIRECTORIES=()
+BUILD_ARCHIVE=""
+BUILD_CONTEXT=""
+BUILD_ARCHIVE_SHA256=""
+EVENT_FILE='${bashPath(eventFile)}'
+mkdir -p "$RELEASES_DIR"
+chown() { :; }
+install() { if [[ " $* " == *" -d "* ]]; then command mkdir -p -- "\${@: -1}"; else command install "$@"; fi; }
+stat() {
+  if [[ "$*" == *"%U:%G"* && "$*" == *build-evidence* ]]; then printf 'root:root\\n'
+  elif [[ "$*" == *build-evidence* ]]; then printf '700\\n'
+  else command stat "$@"; fi
+}
+sudo() {
+  [[ "$1 $2 $3 $4" == "-u frame-deploy -- git" ]] || return 1
+  shift 4
+  ${producerFailure ? `if [[ " $* " == *" archive --format=tar "* ]]; then return 97; fi` : ""}
+  command git "$@"
+}
+docker() {
+  printf 'docker:%s\\n' "$*" >> "$EVENT_FILE"
+  local context="\${@: -1}"
+  printf 'context-bytes=' >> "$EVENT_FILE"
+  command cat "$context/build-input.txt" >> "$EVENT_FILE"
+}
+${helpers}
+trap cleanup EXIT
+`;
+
+  const raceRoot = path.join(temporaryRoot, "exact-build-race");
+  const raceRepository = path.join(raceRoot, "repository");
+  const raceReleases = path.join(raceRoot, "releases");
+  const raceEvents = path.join(raceRoot, "events.log");
+  initializeRepository(raceRepository);
+  fs.writeFileSync(path.join(raceRepository, "build-input.txt"), "approved-object-bytes\n");
+  git(raceRepository, ["add", "build-input.txt"]);
+  git(raceRepository, ["commit", "--quiet", "-m", "approved"]);
+  const approvedSha = git(raceRepository, ["rev-parse", "HEAD"]);
+  fs.writeFileSync(path.join(raceRepository, "build-input.txt"), "replacement-object-bytes\n");
+  git(raceRepository, ["commit", "--quiet", "-am", "replacement"]);
+  const replacementSha = git(raceRepository, ["rev-parse", "HEAD"]);
+  git(raceRepository, ["replace", approvedSha, replacementSha]);
+  git(raceRepository, ["--no-replace-objects", "checkout", "--quiet", "--detach", approvedSha]);
+  const approvedArchive = git(raceRepository, ["--no-replace-objects", "archive", "--format=tar", approvedSha], { encoding: "buffer" });
+  const approvedArchiveSha256 = crypto.createHash("sha256").update(approvedArchive).digest("hex");
+  fs.mkdirSync(raceReleases, { recursive: true });
+  fs.writeFileSync(raceEvents, "");
+  const raceResult = runBashHarness(`${harness({ repository: raceRepository, releases: raceReleases, eventFile: raceEvents })}
+dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)"
+[[ -z "$dirty" ]]
+printf 'checkout-race-bytes\\n' > "$REPO_DIR/build-input.txt"
+build_release_image '${approvedSha}'
+`);
+  assert.equal(raceResult.status, 0, `Exact-SHA archive build must ignore checkout races and refs/replace: ${raceResult.stderr}`);
+  const raceLog = fs.readFileSync(raceEvents, "utf8");
+  assert.match(raceLog, /context-bytes=approved-object-bytes/,
+    "Docker build context must contain the approved Git object's bytes");
+  assert.doesNotMatch(raceLog, /checkout-race-bytes|replacement-object-bytes/,
+    "Checkout races and replacement objects must not enter the build context");
+  assert.equal(fs.readFileSync(path.join(raceReleases, "build-evidence", approvedSha), "utf8"),
+    `commit=${approvedSha}\narchive_sha256=${approvedArchiveSha256}\n`,
+    "Build evidence must atomically retain the exact commit and archive digest");
+  assert.deepEqual(fs.readdirSync(raceReleases).filter((entry) => entry.startsWith(".build-")), [],
+    "Successful builds must clean root-only archive/context temporaries");
+
+  const producerRoot = path.join(temporaryRoot, "exact-build-producer-failure");
+  const producerReleases = path.join(producerRoot, "releases");
+  const producerEvents = path.join(producerRoot, "events.log");
+  fs.mkdirSync(producerReleases, { recursive: true });
+  fs.writeFileSync(producerEvents, "");
+  const producerResult = runBashHarness(`${harness({ repository: raceRepository, releases: producerReleases, eventFile: producerEvents, producerFailure: true })}
+if build_release_image '${approvedSha}'; then exit 1; fi
+printf 'producer-failure-propagated\\n'
+`);
+  assert.equal(producerResult.status, 0, `Git archive producer failure must propagate and clean up: ${producerResult.stderr}`);
+  assert.match(producerResult.stdout, /producer-failure-propagated/);
+  assert.equal(fs.readFileSync(producerEvents, "utf8"), "", "Producer failure must precede Docker build");
+  assert.equal(fs.existsSync(path.join(producerReleases, "build-evidence", approvedSha)), false,
+    "Producer failure must not retain false build evidence");
+  assert.deepEqual(fs.readdirSync(producerReleases).filter((entry) => entry.startsWith(".build-")), [],
+    "Producer failure must clean partial archive/context temporaries");
+
+  const symlinkRoot = path.join(temporaryRoot, "exact-build-symlink-escape");
+  const symlinkRepository = path.join(symlinkRoot, "repository");
+  const symlinkReleases = path.join(symlinkRoot, "releases");
+  const symlinkEvents = path.join(symlinkRoot, "events.log");
+  initializeRepository(symlinkRepository);
+  fs.writeFileSync(path.join(symlinkRepository, "build-input.txt"), "approved-object-bytes\n");
+  git(symlinkRepository, ["add", "build-input.txt"]);
+  const symlinkBlob = git(symlinkRepository, ["hash-object", "-w", "--stdin"], { input: "../../outside-build-context" });
+  git(symlinkRepository, ["update-index", "--add", "--cacheinfo", `120000,${symlinkBlob},escape-link`]);
+  git(symlinkRepository, ["commit", "--quiet", "-m", "escaping symlink"]);
+  const symlinkSha = git(symlinkRepository, ["rev-parse", "HEAD"]);
+  fs.mkdirSync(symlinkReleases, { recursive: true });
+  fs.writeFileSync(symlinkEvents, "");
+  const symlinkResult = runBashHarness(`${harness({ repository: symlinkRepository, releases: symlinkReleases, eventFile: symlinkEvents })}
+if build_release_image '${symlinkSha}'; then exit 1; fi
+printf 'symlink-escape-rejected\\n'
+`);
+  assert.equal(symlinkResult.status, 0, `Escaping archive symlink must be rejected and cleaned: ${symlinkResult.stderr}`);
+  assert.match(symlinkResult.stdout, /symlink-escape-rejected/);
+  assert.equal(fs.readFileSync(symlinkEvents, "utf8"), "", "Escaping symlink rejection must precede Docker build");
+  assert.equal(fs.existsSync(path.join(symlinkReleases, "build-evidence", symlinkSha)), false,
+    "Escaping symlink rejection must not retain false build evidence");
+  assert.deepEqual(fs.readdirSync(symlinkReleases).filter((entry) => entry.startsWith(".build-")), [],
+    "Escaping symlink rejection must clean archive/context temporaries");
+}
+
 function verifyShellArtifacts() {
   const relativePaths = [
     "deploy/scripts/backup-postgres.sh",
@@ -1944,6 +2159,8 @@ function verifyRunbookPermissions() {
     "The one-time checkout bootstrap must verify its interpreter input is root-owned and non-writable");
   assert.match(runbook, /sudo env BOOTSTRAP_SHA="\$BOOTSTRAP_SHA" \/usr\/bin\/bash -Eeuo pipefail -c/,
     "Initial checkout probes and execution must run together inside one strict root shell");
+  assert.match(runbook, /frame-operations bootstrap "\$BOOTSTRAP_SHA"/,
+    "Later bootstrap reruns must use the immutable launcher with an explicit approved full SHA");
   assert.match(runbook, /dirty="\$\(git --no-replace-objects -C \/srv\/frame\/app --no-optional-locks status/,
     "Initial bootstrap must capture Git failure status before testing cleanliness");
   assert.doesNotMatch(runbook, /sudo test[^\n]*"\$\((?:stat|git)\b/,
@@ -1952,6 +2169,10 @@ function verifyRunbookPermissions() {
     "The runbook must enable Nginx bytes already installed from the root snapshot");
   assert.doesNotMatch(runbook, /options-ssl-nginx\.conf|ssl-dhparams\.pem/,
     "The dedicated-host runbook must not require obsolete Certbot helper assets");
+  assert.match(runbook, /\/srv\/frame\/releases\/build-evidence\/<sha>/,
+    "The runbook must identify retained root-only exact-build evidence");
+  assert.match(runbook, /archive SHA-256/i,
+    "The runbook must tell operators to retain the approved archive digest evidence");
 }
 
 function verifyMigrationRunbook() {
@@ -2071,6 +2292,7 @@ async function main() {
     verifyBootstrapSharedIngressRuntime(temporaryRoot);
     verifyReleaseArtifact();
     verifyReleaseRuntime(temporaryRoot);
+    verifyExactShaBuildContextRuntime(temporaryRoot);
     verifyBackupRetentionRuntime(temporaryRoot);
     verifyBackupTemporaryCleanupRuntime(temporaryRoot);
     verifyShellArtifacts();

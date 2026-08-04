@@ -142,12 +142,19 @@ for (const contract of [
   /--finalize/,
   /SHARED_INGRESS_CANDIDATE_SHA/,
   /docker inspect gitlab --format '\{\{\.State\.Health\.Status\}\}' \| grep -qx healthy/,
-  /docker compose[^\n]*config --quiet/,
   /openssl x509/,
   /openssl pkey/,
   /nginx -t/,
   /127\.0\.0\.1:8181/
 ]) assert.match(switchScript, contract);
+assert.match(switchScript,
+  /gitlab_compose\(\)\s*\{\s*docker compose --project-directory "\$COMPOSE_PROJECT_DIRECTORY" --project-name "\$COMPOSE_PROJECT_NAME" "\$@"\s*\}/,
+  "Frozen Compose operations must retain the original project directory and name");
+assert.match(switchScript, /gitlab_compose[^\n]*config --quiet/);
+assert.doesNotMatch(switchScript, /docker compose(?! version)[^\n]*(?:config|stop|up)\b/,
+  "Frozen operational Compose calls must not bypass the project-identity helper");
+assert.match(switchScript, /certbot renew --dry-run --run-deploy-hooks/,
+  "Finalization must integrate the deploy-hook renewal proof before success");
 assert.doesNotMatch(switchScript, /rm\s+-rf|gitlab-backup\s+restore/);
 assert.doesNotMatch(switchScript, /\/srv\/gitlab\/(?:data|logs)|repositories|gitlab[_ -]?backup|postgres|database/i);
 assert.match(switchScript, /HEALTH_ATTEMPTS=90/);
@@ -165,7 +172,8 @@ for (const source of [cohostRunbook, cohostRunbookZh]) {
   assert.match(source, /frame-operations install "\$SHARED_INGRESS_CANDIDATE_SHA"/);
   assert.match(source, /frame-operations release[\s\\\n]+--prepare-first "\$FIRST_RELEASE_SHA"/);
   assert.match(source, /--preserve-env=SHARED_INGRESS_CANDIDATE_SHA[\s\S]*frame-operations switch[\s\\\n]+--finalize "\$INGRESS_BACKUP_DIRECTORY"/);
-  assert.match(source, /certbot renew --dry-run --run-deploy-hooks/);
+  assert.equal(fencedBlocks(source).some((block) => /certbot renew --dry-run --run-deploy-hooks/.test(block)), false,
+    "The cohost runbook must not repeat the renewal gate as a separate executable command");
   assert.doesNotMatch(source, /(?:sudo\s+)?\/usr\/bin\/bash\s+(?:\/srv\/frame\/app\/)?deploy\/scripts|sudo install[^\n]*[\s\S]{0,200}\/srv\/frame\/app\/deploy\/nginx/,
     "Cohost root commands must not execute or install mutable checkout bytes");
   assert.doesNotMatch(source, /^cd \/srv\/frame\/app\s*$/m,
@@ -184,6 +192,7 @@ function makeHarness(name, options = {}) {
   const postManifestState = path.join(temporaryRoot, "post-manifest-destination-mutated");
   const writeGitlabMarker = path.join(temporaryRoot, "write-gitlab-active");
   const frozenMutationMarker = path.join(temporaryRoot, "frozen-inputs-mutated");
+  const includeCountFile = path.join(temporaryRoot, "run", "include-count-invocations");
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   fs.mkdirSync(path.join(gitlabRoot, "config", "ssl"), { recursive: true });
   fs.mkdirSync(path.join(nginxRoot, "sites-available"), { recursive: true });
@@ -191,14 +200,25 @@ function makeHarness(name, options = {}) {
   fs.mkdirSync(path.join(nginxRoot, "snippets"), { recursive: true });
   fs.mkdirSync(path.join(letsencryptRoot, "renewal-hooks", "deploy"), { recursive: true });
   for (const domain of ["gitlab.heciai.net", "frame.heciai.net"]) {
+    write(path.join(letsencryptRoot, "archive", domain, "cert1.pem"), `${domain}-leaf-certificate\n`);
+    write(path.join(letsencryptRoot, "archive", domain, "chain1.pem"), `${domain}-certificate-chain\n`);
     write(path.join(letsencryptRoot, "archive", domain, "fullchain1.pem"), `${domain}-certificate\n`);
     write(path.join(letsencryptRoot, "archive", domain, "privkey1.pem"), `${domain}-private-key\n`);
+    write(path.join(letsencryptRoot, "live", domain, "cert.pem"), `../../archive/${domain}/cert1.pem\n`);
+    write(path.join(letsencryptRoot, "live", domain, "chain.pem"), `../../archive/${domain}/chain1.pem\n`);
     write(path.join(letsencryptRoot, "live", domain, "fullchain.pem"), `../../archive/${domain}/fullchain1.pem\n`);
     write(path.join(letsencryptRoot, "live", domain, "privkey.pem"), `../../archive/${domain}/privkey1.pem\n`);
     write(path.join(letsencryptRoot, "renewal", `${domain}.conf`), [
       `archive_dir = ${bashPath(path.join(letsencryptRoot, "archive", domain))}`,
+      `cert = ${bashPath(path.join(letsencryptRoot, "live", domain, "cert.pem"))}`,
       `privkey = ${bashPath(path.join(letsencryptRoot, "live", domain, "privkey.pem"))}`,
+      `chain = ${bashPath(path.join(letsencryptRoot, "live", domain, "chain.pem"))}`,
       `fullchain = ${bashPath(path.join(letsencryptRoot, "live", domain, "fullchain.pem"))}`,
+      "",
+      "[renewalparams]",
+      "authenticator = webroot",
+      "webroot_path = /var/www/certbot,",
+      "installer = None",
       ""
     ].join("\n"));
   }
@@ -213,7 +233,9 @@ function makeHarness(name, options = {}) {
     "deploy/nginx/shared-tls.conf",
     "deploy/scripts/certbot-deploy-hook.sh"
   ]) write(path.join(frameRoot, relative), read(relative));
-  write(path.join(gitlabRoot, "compose.yml"), "services:\n  gitlab:\n    image: gitlab/gitlab-ce\n");
+  write(path.join(gitlabRoot, "compose.yml"), options.relativeBind
+    ? "services:\n  gitlab:\n    image: gitlab/gitlab-ce\n    volumes:\n      - ./relative-data:/var/opt/gitlab\n"
+    : "services:\n  gitlab:\n    image: gitlab/gitlab-ce\n");
   if (options.presentOverride) write(path.join(gitlabRoot, "compose.override.yml"), "services:\n  gitlab:\n    ports:\n      - '80:80'\n");
   write(path.join(gitlabRoot, "config", "gitlab.rb"),
     options.gitlabRb === undefined ? "external_url 'https://gitlab.heciai.net'\n" : options.gitlabRb);
@@ -302,6 +324,7 @@ HARNESS_FRAME_ROOT='${bashPath(frameRoot)}'
 HARNESS_POST_MANIFEST_STATE='${bashPath(postManifestState)}'
 HARNESS_WRITE_GITLAB_MARKER='${bashPath(writeGitlabMarker)}'
 HARNESS_FROZEN_MUTATION_MARKER='${bashPath(frozenMutationMarker)}'
+HARNESS_INCLUDE_COUNT_FILE='${bashPath(includeCountFile)}'
 harness_mutate_frozen_inputs() {
   printf 'frozen-input-mutation\n' >> "$HARNESS_LOG"
   printf 'services:\n  gitlab:\n    privileged: true\n' > "$GITLAB_ROOT/compose.yml"
@@ -333,7 +356,6 @@ mkdir() {
   done
 }
 chown() {
-  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == chown && "\${@: -1}" == *"/.gitlab.rb."* ]]; then return 97; fi
   return 0
 }
 ln() {
@@ -342,9 +364,7 @@ ln() {
 }
 stat() {
   local format="$2" target="\${@: -1}"
-  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == stat && "$target" == "$GITLAB_RB" ]]; then
-    return 97
-  elif [[ ( -n "\${HARNESS_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_UNTRUSTED_PATH" ) ||
+  if [[ ( -n "\${HARNESS_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_UNTRUSTED_PATH" ) ||
         ( -f "$HARNESS_POST_MANIFEST_STATE" && -n "\${HARNESS_POST_MANIFEST_UNTRUSTED_PATH:-}" && "$target" == "$HARNESS_POST_MANIFEST_UNTRUSTED_PATH" ) ]]; then
     if [[ "$format" == "%u" ]]; then printf '1000\\n'
     elif [[ "$format" == "%g" ]]; then printf '1000\\n'
@@ -364,23 +384,31 @@ stat() {
   else /usr/bin/stat "$@"; fi
 }
 chmod() {
-  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == chmod && "\${@: -1}" == *"/.gitlab.rb."* ]]; then return 97; fi
   command chmod "$@"
 }
 mktemp() {
   local result
+  if [[ "\${HARNESS_WRITE_FAILURE:-}" == mktemp && "$*" == *"/.gitlab.rb."* ]]; then return 97; fi
   result="$(command mktemp "$@")" || return 1
   if [[ "$*" == *"/.gitlab.rb."* ]]; then : > "$HARNESS_WRITE_GITLAB_MARKER"; fi
   printf '%s\n' "$result"
 }
 awk() {
-  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == awk && "\${1:-}" == 1 ]]; then return 97; fi
+  if [[ "\${HARNESS_WRITE_FAILURE:-}" == manifest && "$*" == *gitlab_rb* ]]; then return 97; fi
+  if [[ "$*" == *from_file* ]]; then
+    local invocation=1
+    if [[ -f "$HARNESS_INCLUDE_COUNT_FILE" ]]; then invocation=$(( $(wc -l < "$HARNESS_INCLUDE_COUNT_FILE") + 1 )); fi
+    printf '%s\\n' "$invocation" >> "$HARNESS_INCLUDE_COUNT_FILE"
+    if [[ "\${HARNESS_INCLUDE_COUNT_FAIL_AT:-0}" == "$invocation" ]]; then
+      builtin printf '0 0\\n'
+      return 97
+    fi
+  fi
   command awk "$@"
 }
 printf() {
   if [[ "\${HARNESS_FAIL_SUCCESS_OUTPUT:-}" == 1 && "\${1:-}" == 'shared ingress applied; rollback directory: %s'* ]]; then return 97; fi
   if [[ "\${HARNESS_FAIL_FINALIZE_OUTPUT:-}" == 1 && "\${1:-}" == 'shared ingress finalized from: %s'* ]]; then return 97; fi
-  if [[ -f "$HARNESS_WRITE_GITLAB_MARKER" && "\${HARNESS_WRITE_FAILURE:-}" == append && "\${2:-}" == 'from_file "/etc/gitlab/gitlab-proxy.rb"' ]]; then return 97; fi
   builtin printf "$@"
 }
 install() {
@@ -406,15 +434,30 @@ install() {
   source="\${operands[0]}"
   target="\${operands[1]}"
   printf 'install mode=%s target=%s\\n' "$mode" "$target" >> "$HARNESS_LOG"
+  if [[ "\${HARNESS_WRITE_FAILURE:-}" == install && "$target" == *"/.gitlab.rb."* ]]; then return 97; fi
   cp -- "$source" "$target"
   [[ -z "$mode" ]] || chmod "$mode" "$target"
   if [[ -n "\${HARNESS_CORRUPT_INSTALL_TARGET:-}" && "$target" == "$HARNESS_CORRUPT_INSTALL_TARGET" ]]; then
     printf 'corrupted-after-install\\n' >> "$target"
   fi
 }
+cmp() {
+  local target="\${@: -1}"
+  if [[ "\${HARNESS_WRITE_FAILURE:-}" == temporary-cmp && "$target" == *"/.gitlab.rb."* ]]; then return 97; fi
+  if [[ "\${HARNESS_WRITE_FAILURE:-}" == live-cmp && "$target" == "$GITLAB_RB" ]]; then return 97; fi
+  command cmp "$@"
+}
+mv() {
+  local target="\${@: -1}"
+  if [[ "\${HARNESS_WRITE_FAILURE:-}" == mv && "$target" == "$GITLAB_RB" ]]; then return 97; fi
+  command mv "$@"
+}
 docker() {
   if [[ -f "$HARNESS_FROZEN_MUTATION_MARKER" && "\${HARNESS_REJECT_MUTATED_COMPOSE:-}" == 1 && " $* " == *" -f $COMPOSE_FILE "* ]]; then return 96; fi
   printf 'docker %s\\n' "$*" >> "$HARNESS_LOG"
+  if [[ "\${HARNESS_REQUIRE_PROJECT_IDENTITY:-}" == 1 && "\${1:-}" == compose && "\${2:-}" != version ]]; then
+    [[ " $* " == *" --project-directory $GITLAB_ROOT "* && " $* " == *" --project-name gitlab "* ]] || return 98
+  fi
   if [[ "\${1:-}" == "inspect" ]]; then cat "$HARNESS_HEALTH"; return 0; fi
   if [[ "\${1:-}" == "compose" && " $* " == *" stop gitlab "* ]]; then printf 'stopped\\n' > "$HARNESS_HEALTH"; return 0; fi
   if [[ "\${1:-}" == "compose" && " $* " == *" up -d --force-recreate gitlab "* ]]; then
@@ -454,6 +497,10 @@ systemctl() {
   if [[ " $* " == *" reload nginx "* && "\${HARNESS_FAIL_RELOAD:-}" == 1 ]]; then return 91; fi
   return 0
 }
+certbot() {
+  printf 'certbot %s\\n' "$*" >> "$HARNESS_LOG"
+  [[ "\${HARNESS_FAIL_CERTBOT_RENEWAL:-}" != 1 ]]
+}
 sudo() {
   printf 'sudo %s\\n' "$*" >> "$HARNESS_LOG"
   if [[ "\${HARNESS_REAL_GIT:-}" == 1 ]]; then
@@ -481,7 +528,8 @@ curl() {
 readlink() {
   local target="\${@: -1}"
   if [[ "$target" == "\${HARNESS_REGULAR_LINEAGE_PATH:-}" ]]; then return 1; fi
-  if [[ "$target" == "$LETSENCRYPT_ROOT/live/"*/fullchain.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/privkey.pem ]]; then
+  if [[ "$target" == "$LETSENCRYPT_ROOT/live/"*/cert.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/chain.pem ||
+        "$target" == "$LETSENCRYPT_ROOT/live/"*/fullchain.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/privkey.pem ]]; then
     local saved
     IFS= read -r saved < "$target" || return 1
     [[ -n "$saved" ]] || return 1
@@ -492,7 +540,8 @@ readlink() {
 }
 realpath() {
   local target="\${@: -1}"
-  if [[ "$target" == "$LETSENCRYPT_ROOT/live/"*/fullchain.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/privkey.pem ]]; then
+  if [[ "$target" == "$LETSENCRYPT_ROOT/live/"*/cert.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/chain.pem ||
+        "$target" == "$LETSENCRYPT_ROOT/live/"*/fullchain.pem || "$target" == "$LETSENCRYPT_ROOT/live/"*/privkey.pem ]]; then
     local saved
     IFS= read -r saved < "$target" || return 1
     (cd "$(dirname "$target")" && command realpath -e -- "$saved")
@@ -589,7 +638,7 @@ function verifyRuntime() {
     }
   }
 
-  for (const failure of ["awk", "append", "stat", "chown", "chmod"]) {
+  for (const failure of ["manifest", "mktemp", "install", "temporary-cmp", "mv", "live-cmp"]) {
     const injected = makeHarness(`write-gitlab-${failure}`);
     try {
       const original = fs.readFileSync(path.join(injected.gitlabRoot, "config", "gitlab.rb"), "utf8");
@@ -1190,6 +1239,175 @@ function verifyConfidentialModeRuntime() {
   }
 }
 
+function verifyIncludeCountFailureRuntime() {
+  const preflight = makeHarness("include-count-preflight-failure");
+  try {
+    const result = preflight.run(["--preflight"], { HARNESS_INCLUDE_COUNT_FAIL_AT: "1" });
+    assert.notEqual(result.status, 0, "Preflight must propagate a partial-output active-include producer failure");
+    assert.equal(fs.existsSync(path.join(preflight.gitlabRoot, "admin-backups")), false,
+      "Preflight include-count failure must precede backup creation");
+  } finally {
+    fs.rmSync(preflight.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const publish = makeHarness("include-count-publish-failure");
+  try {
+    const original = fs.readFileSync(path.join(publish.gitlabRoot, "config", "gitlab.rb"), "utf8");
+    const result = publish.run(["--apply", "--confirm-gitlab-downtime"], { HARNESS_INCLUDE_COUNT_FAIL_AT: "3" });
+    assert.notEqual(result.status, 0, "Frozen gitlab.rb publication must propagate a partial-output active-include producer failure");
+    assert.equal(fs.readFileSync(path.join(publish.gitlabRoot, "config", "gitlab.rb"), "utf8"), original,
+      "Include-count failure must preserve the live gitlab.rb");
+    assert.doesNotMatch(publish.events(), /docker compose[^\n]* stop gitlab/,
+      "Frozen include-count failure must precede GitLab downtime");
+  } finally {
+    fs.rmSync(publish.temporaryRoot, { recursive: true, force: true });
+  }
+}
+
+function verifyComposeIdentityAndFrozenGitlabRuntime() {
+  const identity = makeHarness("compose-project-identity", { relativeBind: true });
+  try {
+    const apply = identity.run(["--apply", "--confirm-gitlab-downtime"], { HARNESS_REQUIRE_PROJECT_IDENTITY: "1" });
+    assert.equal(apply.status, 0, `Relative-bind apply must preserve the original Compose project identity: ${apply.stderr}\n${identity.events()}`);
+    const backup = path.join(identity.gitlabRoot, "admin-backups", "20260804T120000Z", "shared-ingress");
+    fs.writeFileSync(path.join(identity.temporaryRoot, "events.log"), "");
+    const rollback = identity.run(["--rollback", bashPath(backup)], { HARNESS_REQUIRE_PROJECT_IDENTITY: "1" });
+    assert.equal(rollback.status, 0, `Relative-bind rollback must preserve the original Compose project identity: ${rollback.stderr}\n${identity.events()}`);
+    for (const event of identity.events().split(/\r?\n/).filter((line) => line.startsWith("docker compose "))) {
+      assert(event.includes(` --project-directory ${bashPath(identity.gitlabRoot)} `), "Every frozen Compose operation must resolve relative paths from /srv/gitlab");
+      assert(event.includes(" --project-name gitlab "), "Every frozen Compose operation must retain the GitLab project name");
+    }
+  } finally {
+    fs.rmSync(identity.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const frozen = makeHarness("frozen-exact-include", {
+    gitlabRb: "external_url 'https://gitlab.heciai.net'\nfrom_file \"/etc/gitlab/gitlab-proxy.rb\"\n",
+    mutateFrozenInputs: true
+  });
+  try {
+    const result = frozen.run(["--apply", "--confirm-gitlab-downtime"], {
+      HARNESS_REJECT_MUTATED_COMPOSE: "1",
+      HARNESS_WRITE_FAILURE: "stat"
+    });
+    assert.equal(result.status, 0, `Exact-include apply must republish frozen gitlab.rb without live metadata reads: ${result.stderr}\n${frozen.events()}`);
+    assert.equal(fs.readFileSync(path.join(frozen.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      "external_url 'https://gitlab.heciai.net'\nfrom_file \"/etc/gitlab/gitlab-proxy.rb\"\n",
+      "An exact include must not bypass frozen gitlab.rb publication");
+  } finally {
+    fs.rmSync(frozen.temporaryRoot, { recursive: true, force: true });
+  }
+}
+
+function verifyCertbotLineageAndRenewalRuntime() {
+  const backupDirectory = (harness) => path.join(
+    harness.gitlabRoot,
+    "admin-backups",
+    "20260804T120000Z",
+    "shared-ingress"
+  );
+  const rejected = makeHarness("certbot-lineage-rejections");
+  try {
+    const apply = rejected.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Certbot rejection fixture apply must succeed: ${apply.stderr}\n${rejected.events()}`);
+    const backup = backupDirectory(rejected);
+    const domain = "gitlab.heciai.net";
+    const live = path.join(rejected.letsencryptRoot, "live", domain);
+    const archive = path.join(rejected.letsencryptRoot, "archive", domain);
+    const renewal = path.join(rejected.letsencryptRoot, "renewal", `${domain}.conf`);
+    const reject = (name, mutate, expected) => {
+      const restore = mutate();
+      try {
+        fs.writeFileSync(path.join(rejected.temporaryRoot, "events.log"), "");
+        const before = { nginx: snapshot(rejected.nginxRoot), letsencrypt: snapshot(rejected.letsencryptRoot) };
+        const result = rejected.run(["--finalize", bashPath(backup)]);
+        assert.notEqual(result.status, 0, `Finalization must reject ${name}`);
+        assert.match(result.stderr, expected);
+        assert.deepEqual({ nginx: snapshot(rejected.nginxRoot), letsencrypt: snapshot(rejected.letsencryptRoot) }, before,
+          `${name} must fail before finalization writes`);
+        assert.doesNotMatch(rejected.events(), /systemctl (?:stop|reload) nginx/,
+          `${name} must fail before rollback or reload`);
+      } finally {
+        restore();
+      }
+    };
+
+    reject("a missing cert.pem live link", () => {
+      const target = path.join(live, "cert.pem");
+      const saved = fs.readFileSync(target);
+      fs.rmSync(target);
+      return () => fs.writeFileSync(target, saved);
+    }, /certificate lineage is invalid/);
+
+    reject("mixed Certbot archive generations", () => {
+      const link = path.join(live, "chain.pem");
+      const saved = fs.readFileSync(link);
+      const secondGeneration = path.join(archive, "chain2.pem");
+      fs.writeFileSync(secondGeneration, "second-generation-chain\n");
+      fs.writeFileSync(link, `../../archive/${domain}/chain2.pem\n`);
+      return () => { fs.writeFileSync(link, saved); fs.rmSync(secondGeneration); };
+    }, /certificate lineage is invalid/);
+
+    const mutateRenewal = (change) => {
+      const saved = fs.readFileSync(renewal, "utf8");
+      fs.writeFileSync(renewal, change(saved));
+      return () => fs.writeFileSync(renewal, saved);
+    };
+    reject("an inconsistent cert renewal path", () => mutateRenewal((source) =>
+      source.replace(`${bashPath(path.join(live, "cert.pem"))}`, `${bashPath(path.join(live, "chain.pem"))}`)),
+    /renewal metadata is not trusted/);
+    reject("installer = nginx", () => mutateRenewal((source) => source.replace("installer = None", "installer = nginx")),
+      /renewal metadata is not trusted/);
+    reject("a non-webroot authenticator", () => mutateRenewal((source) => source.replace("authenticator = webroot", "authenticator = standalone")),
+      /renewal metadata is not trusted/);
+    reject("missing renewalparams", () => mutateRenewal((source) => source.replace(/\n\[renewalparams\][\s\S]*$/, "\n")),
+      /renewal metadata is not trusted/);
+    reject("the wrong webroot", () => mutateRenewal((source) => source.replace("webroot_path = /var/www/certbot,", "webroot_path = /srv/www,")),
+      /renewal metadata is not trusted/);
+  } finally {
+    fs.rmSync(rejected.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const renewed = makeHarness("certbot-renewal-success");
+  try {
+    const apply = renewed.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Certbot renewal fixture apply must succeed: ${apply.stderr}`);
+    fs.writeFileSync(path.join(renewed.temporaryRoot, "events.log"), "");
+    const result = renewed.run(["--finalize", bashPath(backupDirectory(renewed))]);
+    assert.equal(result.status, 0, `Finalization must include a successful Certbot renewal dry run: ${result.stderr}\n${renewed.events()}`);
+    const events = renewed.events();
+    const reload = events.indexOf("systemctl reload nginx");
+    const renewal = events.indexOf("certbot renew --dry-run --run-deploy-hooks");
+    assert(reload !== -1 && renewal > reload, "The renewal dry run must follow final Nginx install and reload");
+    assert.match(result.stdout, /shared ingress finalized from:/);
+  } finally {
+    fs.rmSync(renewed.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const renewalFailure = makeHarness("certbot-renewal-failure");
+  try {
+    const apply = renewalFailure.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(apply.status, 0, `Certbot renewal rollback fixture apply must succeed: ${apply.stderr}`);
+    fs.writeFileSync(path.join(renewalFailure.temporaryRoot, "events.log"), "");
+    const result = renewalFailure.run(["--finalize", bashPath(backupDirectory(renewalFailure))], {
+      HARNESS_FAIL_CERTBOT_RENEWAL: "1"
+    });
+    assert.notEqual(result.status, 0, "A failed Certbot renewal dry run must fail finalization");
+    assert.equal(fs.readFileSync(path.join(renewalFailure.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      "external_url 'https://gitlab.heciai.net'\n",
+      "A renewal dry-run failure must automatically restore original GitLab ingress");
+    assert.equal(fs.existsSync(path.join(renewalFailure.gitlabRoot, "compose.override.yml")), false);
+    const events = renewalFailure.events();
+    const renewal = events.indexOf("certbot renew --dry-run --run-deploy-hooks");
+    const rollback = events.indexOf("systemctl stop nginx", renewal);
+    assert(renewal !== -1 && rollback > renewal, "Renewal failure must keep automatic rollback armed");
+    assert.doesNotMatch(result.stdout, /shared ingress finalized from:/,
+      "Renewal failure must not print finalization success");
+  } finally {
+    fs.rmSync(renewalFailure.temporaryRoot, { recursive: true, force: true });
+  }
+}
+
 function verifyFinalizationRuntime() {
   const backupDirectory = (harness) => path.join(
     harness.gitlabRoot,
@@ -1451,5 +1669,8 @@ function verifyFinalizationRuntime() {
 
 verifyRuntime();
 verifyConfidentialModeRuntime();
+verifyIncludeCountFailureRuntime();
+verifyComposeIdentityAndFrozenGitlabRuntime();
+verifyCertbotLineageAndRenewalRuntime();
 verifyFinalizationRuntime();
 console.log(JSON.stringify({ ok: true, checks: 85 }, null, 2));

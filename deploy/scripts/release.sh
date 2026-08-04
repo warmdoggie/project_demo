@@ -17,12 +17,17 @@ ENV_DIRECTORY="/etc/frame"
 POSTGRES_DIR="/srv/frame/postgres"
 RELEASES_DIR="/srv/frame/releases"
 STATE_FILE="/srv/frame/releases/state"
+BUILD_EVIDENCE_DIR="$RELEASES_DIR/build-evidence"
 LOCK_FILE="/run/lock/frame-release.lock"
 PUBLIC_HEALTH_URL="https://frame.heciai.net/api/health"
 LOOPBACK_HEALTH_URL="http://127.0.0.1:3000/api/health"
 HEALTH_ATTEMPTS="30"
 HEALTH_DELAY_SECONDS="2"
 TEMP_FILES=()
+TEMP_DIRECTORIES=()
+BUILD_ARCHIVE=""
+BUILD_CONTEXT=""
+BUILD_ARCHIVE_SHA256=""
 CURRENT_SHA=""
 PREVIOUS_SHA=""
 ORIGINAL_APP_VERSION=""
@@ -32,6 +37,15 @@ cleanup() {
   local exit_code="$?"
   trap - EXIT
   local temporary
+  for temporary in "${TEMP_DIRECTORIES[@]:-}"; do
+    if [[ -n "$temporary" && -e "$temporary" ]]; then
+      if [[ "$temporary" == "$RELEASES_DIR"/.build-context.* && -d "$temporary" && ! -L "$temporary" ]]; then
+        rm -rf -- "$temporary" || exit_code=1
+      else
+        exit_code=1
+      fi
+    fi
+  done
   for temporary in "${TEMP_FILES[@]:-}"; do
     if [[ -n "$temporary" && -e "$temporary" ]]; then
       rm -f -- "$temporary" || exit_code=1
@@ -59,6 +73,79 @@ validate_tag() {
 
 run_git() {
   sudo -u frame-deploy -- git --no-replace-objects -C "$REPO_DIR" "$@"
+}
+
+validate_archive_entries() {
+  local archive="$1" listing entry
+  listing="$(tar -tf "$archive")" || return 1
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    [[ -n "$entry" ]] || return 1
+    case "$entry" in
+      /*|../*|*/../*|*/..|[A-Za-z]:/*) return 1 ;;
+    esac
+  done <<< "$listing"
+}
+
+validate_context_symlinks() {
+  local context="$1" symlink_list symlink target resolved
+  symlink_list="$(mktemp "$RELEASES_DIR/.build-symlinks.XXXXXX")" || return 1
+  TEMP_FILES+=("$symlink_list")
+  chown root:root "$symlink_list" || return 1
+  chmod 0600 "$symlink_list" || return 1
+  find "$context" -type l -print0 > "$symlink_list" || return 1
+  while IFS= read -r -d '' symlink; do
+    target="$(readlink -- "$symlink")" || return 1
+    [[ "$target" != /* ]] || return 1
+    resolved="$(realpath -m -- "$(dirname -- "$symlink")/$target")" || return 1
+    case "$resolved" in
+      "$context"|"$context"/*) ;;
+      *) return 1 ;;
+    esac
+  done < "$symlink_list"
+}
+
+create_exact_build_context() {
+  local sha="$1" digest_output
+  BUILD_ARCHIVE="$(mktemp "$RELEASES_DIR/.build-context.XXXXXX.tar")" || return 1
+  TEMP_FILES+=("$BUILD_ARCHIVE")
+  chown root:root "$BUILD_ARCHIVE" || return 1
+  chmod 0600 "$BUILD_ARCHIVE" || return 1
+  BUILD_CONTEXT="$(mktemp -d "$RELEASES_DIR/.build-context.XXXXXX")" || return 1
+  TEMP_DIRECTORIES+=("$BUILD_CONTEXT")
+  chown root:root "$BUILD_CONTEXT" || return 1
+  chmod 0700 "$BUILD_CONTEXT" || return 1
+  run_git archive --format=tar "$sha" > "$BUILD_ARCHIVE" || return 1
+  validate_archive_entries "$BUILD_ARCHIVE" || return 1
+  tar -xf "$BUILD_ARCHIVE" -C "$BUILD_CONTEXT" --no-same-owner --no-same-permissions || return 1
+  validate_context_symlinks "$BUILD_CONTEXT" || return 1
+  digest_output="$(sha256sum "$BUILD_ARCHIVE")" || return 1
+  BUILD_ARCHIVE_SHA256="${digest_output%%[[:space:]]*}"
+  [[ "$BUILD_ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+}
+
+record_build_evidence() {
+  local sha="$1" archive_sha256="$2" temporary ownership mode
+  if [[ -e "$BUILD_EVIDENCE_DIR" || -L "$BUILD_EVIDENCE_DIR" ]]; then
+    [[ -d "$BUILD_EVIDENCE_DIR" && ! -L "$BUILD_EVIDENCE_DIR" ]] || return 1
+  else
+    install -d -o root -g root -m 0700 "$BUILD_EVIDENCE_DIR" || return 1
+  fi
+  ownership="$(stat -c '%U:%G' "$BUILD_EVIDENCE_DIR")" || return 1
+  mode="$(stat -c '%a' "$BUILD_EVIDENCE_DIR")" || return 1
+  [[ "$ownership" == "root:root" && "$mode" == "700" ]] || return 1
+  temporary="$(mktemp "$BUILD_EVIDENCE_DIR/.${sha}.XXXXXX.tmp")" || return 1
+  TEMP_FILES+=("$temporary")
+  printf 'commit=%s\narchive_sha256=%s\n' "$sha" "$archive_sha256" > "$temporary" || return 1
+  chown root:root "$temporary" || return 1
+  chmod 0600 "$temporary" || return 1
+  mv -- "$temporary" "$BUILD_EVIDENCE_DIR/$sha" || return 1
+}
+
+build_release_image() {
+  local sha="$1"
+  create_exact_build_context "$sha" || return 1
+  docker build --build-arg "APP_VERSION=$sha" --tag "frame-app:$sha" "$BUILD_CONTEXT" || return 1
+  record_build_evidence "$sha" "$BUILD_ARCHIVE_SHA256"
 }
 
 require_release_arguments() {
@@ -385,7 +472,7 @@ prepare_first_release() {
   dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot recheck preparation checkout state"
   [[ -z "$dirty" ]] || die "preparation checkout changed after exact HEAD verification"
   capture_original_app_version || die "cannot capture APP_VERSION before preparation"
-  docker build --build-arg "APP_VERSION=$RELEASE_SHA" --tag "frame-app:$RELEASE_SHA" "$REPO_DIR" || die "image build failed"
+  build_release_image "$RELEASE_SHA" || die "image build failed"
   inspect_local_image "$RELEASE_SHA" || die "built image labels do not match prepared release"
   write_app_version "$RELEASE_SHA" || die "cannot set APP_VERSION for preparation"
   export IMAGE_TAG="$RELEASE_SHA"
@@ -420,7 +507,7 @@ perform_release() {
   fi
 
   capture_original_app_version || die "cannot capture APP_VERSION before activation"
-  docker build --build-arg "APP_VERSION=$RELEASE_SHA" --tag "frame-app:$RELEASE_SHA" "$REPO_DIR" || die "image build failed"
+  build_release_image "$RELEASE_SHA" || die "image build failed"
   if ! activate_image "$RELEASE_SHA"; then
     fail_after_activation "$RELEASE_SHA" "$CURRENT_SHA" "release health verification failed; no database restore was attempted"
   fi

@@ -28,6 +28,10 @@ REPOSITORY_ROOT="/srv/frame/app"
 ROOT_LAUNCHER_SOURCE="$REPOSITORY_ROOT/deploy/scripts/frame-operations.sh"
 ROOT_LAUNCHER="/usr/local/sbin/frame-operations"
 FRAME_OPERATIONS_CANDIDATE_SHA="${FRAME_OPERATIONS_CANDIDATE_SHA:-}"
+[[ "$FRAME_OPERATIONS_CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]] || {
+  printf 'FRAME_OPERATIONS_CANDIDATE_SHA must be one approved full lowercase Git SHA\n' >&2
+  exit 2
+}
 OPERATIONS_SNAPSHOT_ROOT=""
 ENV_DIRECTORY="/etc/frame"
 ENV_FILE="$ENV_DIRECTORY/production.env"
@@ -37,6 +41,7 @@ DOCKER_SOURCE="/etc/apt/sources.list.d/docker.list"
 KEY_TEMP=""
 SOURCE_TEMP=""
 ENV_TEMP=""
+ROOT_LAUNCHER_TEMP=""
 FINAL_SITE_AVAILABLE="/etc/nginx/sites-available/frame.heciai.net.conf"
 FINAL_SITE_LINK="/etc/nginx/sites-enabled/frame.heciai.net.conf"
 BOOTSTRAP_SITE_AVAILABLE="/etc/nginx/sites-available/frame.heciai.net.bootstrap.conf"
@@ -47,6 +52,21 @@ POLICY_RC_D="/usr/sbin/policy-rc.d"
 POLICY_RC_D_BACKUP_PATH=""
 POLICY_RC_D_BACKUP_READY="false"
 POLICY_RC_D_CREATED="false"
+
+restore_package_policy() {
+  local status=0
+  if [[ "$POLICY_RC_D_BACKUP_READY" == "true" && -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
+    mv -f -- "$POLICY_RC_D_BACKUP_PATH" "$POLICY_RC_D" || status=1
+  elif [[ -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
+    rm -f -- "$POLICY_RC_D_BACKUP_PATH" || status=1
+  elif [[ "$POLICY_RC_D_CREATED" == "true" && ( -e "$POLICY_RC_D" || -L "$POLICY_RC_D" ) ]]; then
+    rm -f -- "$POLICY_RC_D" || status=1
+  fi
+  POLICY_RC_D_BACKUP_PATH=""
+  POLICY_RC_D_BACKUP_READY="false"
+  POLICY_RC_D_CREATED="false"
+  return "$status"
+}
 
 cleanup() {
   local exit_code="$?"
@@ -60,13 +80,10 @@ cleanup() {
   if [[ -n "$ENV_TEMP" && -e "$ENV_TEMP" ]]; then
     rm -f -- "$ENV_TEMP" || exit_code=1
   fi
-  if [[ "$POLICY_RC_D_BACKUP_READY" == "true" && -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
-    mv -f -- "$POLICY_RC_D_BACKUP_PATH" "$POLICY_RC_D" || exit_code=1
-  elif [[ -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
-    rm -f -- "$POLICY_RC_D_BACKUP_PATH" || exit_code=1
-  elif [[ "$POLICY_RC_D_CREATED" == "true" && ( -e "$POLICY_RC_D" || -L "$POLICY_RC_D" ) ]]; then
-    rm -f -- "$POLICY_RC_D" || exit_code=1
+  if [[ -n "$ROOT_LAUNCHER_TEMP" && -e "$ROOT_LAUNCHER_TEMP" ]]; then
+    rm -f -- "$ROOT_LAUNCHER_TEMP" || exit_code=1
   fi
+  restore_package_policy || exit_code=1
   exit "$exit_code"
 }
 trap cleanup EXIT
@@ -101,13 +118,20 @@ ensure_root_launcher() {
       printf '%s must remain root:root mode 755\n' "$ROOT_LAUNCHER" >&2
       return 1
     }
-    return
+    if grep -qx 'FRAME_OPERATIONS_TRAMPOLINE_VERSION=2' "$ROOT_LAUNCHER"; then
+      return
+    fi
   fi
   require_root_nonwritable_regular "$ROOT_LAUNCHER_SOURCE" || {
     printf 'initial root launcher source must be a root-owned non-writable regular file\n' >&2
     return 1
   }
-  install -o root -g root -m 0755 "$ROOT_LAUNCHER_SOURCE" "$ROOT_LAUNCHER"
+  install -d -o root -g root -m 0755 "$(dirname "$ROOT_LAUNCHER")" || return 1
+  ROOT_LAUNCHER_TEMP="$(mktemp "$(dirname "$ROOT_LAUNCHER")/.frame-operations.XXXXXX")" || return 1
+  install -o root -g root -m 0755 "$ROOT_LAUNCHER_SOURCE" "$ROOT_LAUNCHER_TEMP" || return 1
+  cmp -s -- "$ROOT_LAUNCHER_SOURCE" "$ROOT_LAUNCHER_TEMP" || return 1
+  mv -f -- "$ROOT_LAUNCHER_TEMP" "$ROOT_LAUNCHER" || return 1
+  ROOT_LAUNCHER_TEMP=""
 }
 
 prepare_production_environment() {
@@ -179,9 +203,6 @@ resolve_operations_candidate() {
   local head dirty
   head="$(run_checkout_git rev-parse --verify 'HEAD^{commit}')" || return 1
   [[ "$head" =~ ^[a-f0-9]{40}$ ]] || return 1
-  if [[ -z "$FRAME_OPERATIONS_CANDIDATE_SHA" ]]; then
-    FRAME_OPERATIONS_CANDIDATE_SHA="$head"
-  fi
   [[ "$FRAME_OPERATIONS_CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ && "$head" == "$FRAME_OPERATIONS_CANDIDATE_SHA" ]] || {
     printf 'FRAME_OPERATIONS_CANDIDATE_SHA must equal the exact local HEAD\n' >&2
     return 1
@@ -249,6 +270,55 @@ configure_nginx_site() {
   ln -sfn "$BOOTSTRAP_SITE_AVAILABLE" "$BOOTSTRAP_SITE_LINK"
 }
 
+complete_bootstrap_from_snapshot() {
+  local candidate="$1" snapshot_root marker
+  [[ "$candidate" == "$FRAME_OPERATIONS_CANDIDATE_SHA" ]] || {
+    printf 'snapshot continuation candidate does not match approval\n' >&2
+    return 1
+  }
+  snapshot_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)" || return 1
+  [[ "$snapshot_root" == "/usr/local/lib/frame-operations/releases/$candidate" ]] || {
+    printf 'bootstrap continuation must run from the approved root snapshot\n' >&2
+    return 1
+  }
+  IFS= read -r marker < "$snapshot_root/candidate-sha" || return 1
+  [[ "$marker" == "$candidate" ]] || return 1
+  (cd "$snapshot_root" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
+  OPERATIONS_SNAPSHOT_ROOT="$snapshot_root"
+
+  install -o root -g root -m 0644 "$OPERATIONS_SNAPSHOT_ROOT/deploy/nginx/frame.heciai.net.conf" "$FINAL_SITE_AVAILABLE"
+  install -o root -g root -m 0644 "$OPERATIONS_SNAPSHOT_ROOT/deploy/nginx/frame.heciai.net.bootstrap.conf" "$BOOTSTRAP_SITE_AVAILABLE"
+  install -d -o root -g root -m 0755 /var/www/certbot
+  systemctl daemon-reload
+  systemctl enable --now docker
+  if [[ "$FRAME_SHARED_INGRESS" == "true" ]]; then
+    remove_shared_ingress_site_links
+    if systemctl is-active --quiet nginx; then
+      printf 'nginx is active; refusing to stop an existing ingress service\n' >&2
+      return 1
+    fi
+    systemctl enable nginx
+    printf 'shared ingress prepared; nginx remains stopped pending the GitLab cutover\n'
+  else
+    rm -f -- /etc/nginx/sites-enabled/default
+    configure_nginx_site
+    nginx -t
+    systemctl enable --now nginx
+  fi
+
+  printf 'bootstrap complete; final TLS site and Frame timers remain disabled pending the runbook checks\n'
+  trap - EXIT
+  exec /usr/bin/find /srv/frame/app -xdev -exec chown -h frame-deploy:frame-deploy {} +
+}
+
+if [[ "$#" -eq 2 && "$1" == "--complete-from-snapshot" ]]; then
+  complete_bootstrap_from_snapshot "$2"
+  exit $?
+elif [[ "$#" -ne 0 ]]; then
+  printf 'usage: bootstrap-ubuntu.sh\n' >&2
+  exit 2
+fi
+
 export DEBIAN_FRONTEND=noninteractive
 if [[ "$FRAME_SHARED_INGRESS" == "true" ]]; then
   prepare_shared_ingress_package_policy
@@ -285,33 +355,15 @@ if [[ -d /srv/frame/app && ! -L /srv/frame/app ]]; then
   chmod 0750 /srv/frame/app
 fi
 prepare_production_environment
-install -d -o frame-deploy -g frame-deploy -m 0750 /srv/frame/app
+install -d -o root -g frame-deploy -m 0750 /srv/frame/app
 install -d -o 70 -g 70 -m 0700 /srv/frame/postgres
 install -d -o root -g root -m 0700 /srv/frame/backups /srv/frame/logs /srv/frame/releases
 resolve_operations_candidate
 "$ROOT_LAUNCHER" install "$FRAME_OPERATIONS_CANDIDATE_SHA"
 OPERATIONS_SNAPSHOT_ROOT="/usr/local/lib/frame-operations/releases/$FRAME_OPERATIONS_CANDIDATE_SHA"
-find /srv/frame/app -xdev -exec chown -h frame-deploy:frame-deploy {} +
-
-install -o root -g root -m 0644 "$OPERATIONS_SNAPSHOT_ROOT/deploy/nginx/frame.heciai.net.conf" "$FINAL_SITE_AVAILABLE"
-install -o root -g root -m 0644 "$OPERATIONS_SNAPSHOT_ROOT/deploy/nginx/frame.heciai.net.bootstrap.conf" "$BOOTSTRAP_SITE_AVAILABLE"
-
-install -d -o root -g root -m 0755 /var/www/certbot
-systemctl daemon-reload
-systemctl enable --now docker
-if [[ "$FRAME_SHARED_INGRESS" == "true" ]]; then
-  remove_shared_ingress_site_links
-  if systemctl is-active --quiet nginx; then
-    printf 'nginx is active; refusing to stop an existing ingress service\n' >&2
-    exit 1
-  fi
-  systemctl enable nginx
-  printf 'shared ingress prepared; nginx remains stopped pending the GitLab cutover\n'
-else
-  rm -f -- /etc/nginx/sites-enabled/default
-  configure_nginx_site
-  nginx -t
-  systemctl enable --now nginx
-fi
-
-printf 'bootstrap complete; final TLS site and Frame timers remain disabled pending the runbook checks\n'
+restore_package_policy || {
+  printf 'cannot restore package service policy before checkout handoff\n' >&2
+  exit 1
+}
+export FRAME_SHARED_INGRESS FRAME_OPERATIONS_CANDIDATE_SHA
+exec /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/bootstrap-ubuntu.sh" --complete-from-snapshot "$FRAME_OPERATIONS_CANDIDATE_SHA"

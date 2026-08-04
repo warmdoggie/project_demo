@@ -12,6 +12,8 @@ HEALTH_ATTEMPTS=90
 HEALTH_DELAY_SECONDS=5
 
 COMPOSE_FILE="$GITLAB_ROOT/compose.yml"
+COMPOSE_PROJECT_DIRECTORY="$GITLAB_ROOT"
+COMPOSE_PROJECT_NAME="gitlab"
 COMPOSE_OVERRIDE="$GITLAB_ROOT/compose.override.yml"
 GITLAB_RB="$GITLAB_ROOT/config/gitlab.rb"
 GITLAB_PROXY="$GITLAB_ROOT/config/gitlab-proxy.rb"
@@ -43,6 +45,10 @@ POLICIES=(optional-regular required-regular optional-regular optional-regular op
 STAGED_FILES=(base-compose.yml gitlab.rb bootstrap-fullchain.pem bootstrap-privkey.pem compose.override.yml gitlab-proxy.rb gitlab.conf frame.conf default-reject.conf gitlab-final.conf frame-final.conf shared-tls.conf certbot-deploy-hook.sh)
 
 die() { printf '%s\n' "$1" >&2; exit 1; }
+
+gitlab_compose() {
+  docker compose --project-directory "$COMPOSE_PROJECT_DIRECTORY" --project-name "$COMPOSE_PROJECT_NAME" "$@"
+}
 
 mode_is_private() {
   local mode="$1"
@@ -136,10 +142,31 @@ active_include_counts() {
   ' "$source"
 }
 
+read_active_include_counts() {
+  local source="$1" exact_name="$2" total_name="$3" counts parsed_exact parsed_total extra
+  counts="$(active_include_counts "$source")" || return 1
+  read -r parsed_exact parsed_total extra <<< "$counts" || return 1
+  [[ "$parsed_exact" =~ ^[0-9]+$ && "$parsed_total" =~ ^[0-9]+$ && -z "${extra:-}" ]] || return 1
+  printf -v "$exact_name" '%s' "$parsed_exact"
+  printf -v "$total_name" '%s' "$parsed_total"
+}
+
 validate_active_includes() {
   local source="${1:-$GITLAB_RB}" exact total
-  read -r exact total < <(active_include_counts "$source")
+  read_active_include_counts "$source" exact total || return 1
   [[ "$total" == "0" || ( "$total" == "1" && "$exact" == "1" ) ]] || die "gitlab.rb contains a conflicting active from_file target"
+}
+
+canonicalize_gitlab_rb() {
+  local source="$1" exact total normalized
+  normalized="$(mktemp "$(dirname -- "$source")/.gitlab-rb-normalize.XXXXXX")" || return 1
+  awk '1' "$source" > "$normalized" || { rm -f -- "$normalized"; return 1; }
+  mv -- "$normalized" "$source" || { rm -f -- "$normalized"; return 1; }
+  read_active_include_counts "$source" exact total || return 1
+  [[ "$total" == 0 || ( "$total" == 1 && "$exact" == 1 ) ]] || return 1
+  if [[ "$exact" == 0 ]]; then
+    printf '%s\n' 'from_file "/etc/gitlab/gitlab-proxy.rb"' >> "$source" || return 1
+  fi
 }
 
 validate_managed_destination_ancestry() {
@@ -192,7 +219,7 @@ run_preflight() {
   run_trusted_git cat-file blob "$SHARED_INGRESS_CANDIDATE_SHA:deploy/gitlab/compose.override.yml" > "$PREFLIGHT_DIRECTORY/compose.override.yml" || die "cannot stage approved preflight Compose override"
   chown root:root "$PREFLIGHT_DIRECTORY/compose.override.yml" || die "cannot own transient preflight override"
   chmod 0600 "$PREFLIGHT_DIRECTORY/compose.override.yml" || die "cannot protect transient preflight override"
-  docker compose -f "$COMPOSE_FILE" -f "$PREFLIGHT_DIRECTORY/compose.override.yml" config --quiet || die "GitLab Compose override cannot be rendered"
+  gitlab_compose -f "$COMPOSE_FILE" -f "$PREFLIGHT_DIRECTORY/compose.override.yml" config --quiet || die "GitLab Compose override cannot be rendered"
   rm -f -- "$PREFLIGHT_DIRECTORY/compose.override.yml" || die "cannot clean transient preflight override"
   rmdir -- "$PREFLIGHT_DIRECTORY" || die "cannot clean transient preflight staging"
   PREFLIGHT_DIRECTORY=""
@@ -308,6 +335,7 @@ stage_sources() {
   chmod 0700 "$STAGING_DIRECTORY" || die "cannot protect root-only staging"
   cp -- "$COMPOSE_FILE" "$STAGING_DIRECTORY/base-compose.yml" || die "cannot freeze base Compose bytes"
   cp -- "$GITLAB_RB" "$STAGING_DIRECTORY/gitlab.rb" || die "cannot freeze gitlab.rb bytes"
+  canonicalize_gitlab_rb "$STAGING_DIRECTORY/gitlab.rb" || die "cannot canonicalize frozen gitlab.rb"
   cp -- "$GITLAB_CERT" "$STAGING_DIRECTORY/bootstrap-fullchain.pem" || die "cannot freeze GitLab certificate bytes"
   cp -- "$GITLAB_KEY" "$STAGING_DIRECTORY/bootstrap-privkey.pem" || die "cannot freeze GitLab private-key bytes"
   run_trusted_git cat-file blob "$SHARED_INGRESS_CANDIDATE_SHA:deploy/gitlab/compose.override.yml" > "$STAGING_DIRECTORY/compose.override.yml" || die "cannot stage approved Compose override"
@@ -333,7 +361,6 @@ stage_sources() {
   done
   chown root:root "$STAGING_DIRECTORY/manifest" || die "cannot own staging manifest"
   chmod 0600 "$STAGING_DIRECTORY/manifest" || die "cannot protect staging manifest"
-  validate_active_includes "$STAGING_DIRECTORY/gitlab.rb"
   openssl x509 -in "$STAGING_DIRECTORY/bootstrap-fullchain.pem" -noout -checkend 86400 || die "frozen GitLab certificate expires within 24 hours"
   openssl pkey -in "$STAGING_DIRECTORY/bootstrap-privkey.pem" -noout -check >/dev/null || die "frozen GitLab private key is invalid"
   certificate_hash="$(openssl x509 -in "$STAGING_DIRECTORY/bootstrap-fullchain.pem" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256)" || die "cannot hash frozen certificate public key"
@@ -341,7 +368,7 @@ stage_sources() {
   [[ -n "$certificate_hash" && "$certificate_hash" == "$key_hash" ]] || die "frozen GitLab certificate and private key do not match"
   validate_staging "$STAGING_DIRECTORY" || die "root-only staging validation failed"
   FROZEN_COMPOSE_FILE="$STAGING_DIRECTORY/base-compose.yml"
-  docker compose -f "$FROZEN_COMPOSE_FILE" -f "$STAGING_DIRECTORY/compose.override.yml" config --quiet || die "staged Compose override cannot be rendered"
+  gitlab_compose -f "$FROZEN_COMPOSE_FILE" -f "$STAGING_DIRECTORY/compose.override.yml" config --quiet || die "staged Compose override cannot be rendered"
 }
 
 create_backup() {
@@ -435,7 +462,7 @@ recover_original_ingress() {
   systemctl stop nginx || status=1
   restore_recorded_files "$d" || status=1
   nginx -t || status=1
-  if [[ "$GITLAB_STOPPED" == true ]]; then docker compose "${ORIGINAL_COMPOSE_ARGS[@]}" up -d --force-recreate gitlab || status=1; wait_for_gitlab || status=1; fi
+  if [[ "$GITLAB_STOPPED" == true ]]; then gitlab_compose "${ORIGINAL_COMPOSE_ARGS[@]}" up -d --force-recreate gitlab || status=1; wait_for_gitlab || status=1; fi
   return "$status"
 }
 
@@ -456,19 +483,17 @@ cleanup() {
 trap cleanup EXIT
 
 write_gitlab_rb() {
-  local exact total temporary mode owner group source="$STAGING_DIRECTORY/gitlab.rb"
-  read -r exact total < <(active_include_counts "$source")
-  [[ "$total" == 0 || ( "$total" == 1 && "$exact" == 1 ) ]] || return 1
-  [[ "$exact" == 0 ]] || return 0
+  local exact total temporary line state mode owner group source="$STAGING_DIRECTORY/gitlab.rb"
+  read_active_include_counts "$source" exact total || return 1
+  [[ "$total" == 1 && "$exact" == 1 ]] || return 1
+  line="$(awk -F '\t' '$1=="gitlab_rb" {print; exit}' "$BACKUP_DIRECTORY/manifest")" || return 1
+  IFS=$'\t' read -r _ _ state mode owner group _ <<< "$line" || return 1
+  [[ "$state" == present && "$mode" =~ ^[0-7]{3,4}$ && "$owner" =~ ^[0-9]+$ && "$group" =~ ^[0-9]+$ ]] || return 1
   temporary="$(mktemp "$GITLAB_ROOT/config/.gitlab.rb.XXXXXX")" || return 1
-  awk '1' "$source" > "$temporary" || { rm -f -- "$temporary"; return 1; }
-  printf '%s\n' 'from_file "/etc/gitlab/gitlab-proxy.rb"' >> "$temporary" || { rm -f -- "$temporary"; return 1; }
-  mode="$(stat -c '%a' "$GITLAB_RB")" || { rm -f -- "$temporary"; return 1; }
-  owner="$(stat -c '%u' "$GITLAB_RB")" || { rm -f -- "$temporary"; return 1; }
-  group="$(stat -c '%g' "$GITLAB_RB")" || { rm -f -- "$temporary"; return 1; }
-  chown "$owner:$group" "$temporary" || { rm -f -- "$temporary"; return 1; }
-  chmod "$mode" "$temporary" || { rm -f -- "$temporary"; return 1; }
+  install -o "$owner" -g "$group" -m "$mode" "$source" "$temporary" || { rm -f -- "$temporary"; return 1; }
+  cmp -s -- "$source" "$temporary" || { rm -f -- "$temporary"; return 1; }
   mv -- "$temporary" "$GITLAB_RB" || { rm -f -- "$temporary"; return 1; }
+  cmp -s -- "$source" "$GITLAB_RB"
 }
 
 install_shared_ingress() {
@@ -490,13 +515,13 @@ install_shared_ingress() {
   cmp -s "$STAGING_DIRECTORY/compose.override.yml" "$COMPOSE_OVERRIDE" && cmp -s "$STAGING_DIRECTORY/gitlab-proxy.rb" "$GITLAB_PROXY" && cmp -s "$STAGING_DIRECTORY/bootstrap-fullchain.pem" "$BOOTSTRAP_TLS/fullchain.pem" && cmp -s "$STAGING_DIRECTORY/bootstrap-privkey.pem" "$BOOTSTRAP_TLS/privkey.pem" && cmp -s "$STAGING_DIRECTORY/gitlab.conf" "$GITLAB_SITE" && cmp -s "$STAGING_DIRECTORY/frame.conf" "$FRAME_SITE" && cmp -s "$STAGING_DIRECTORY/default-reject.conf" "$DEFAULT_REJECT_SITE" || die "installed bytes differ from root-only staging"
   rm -f -- "$DEFAULT_LINK" "$GITLAB_LINK" "$FRAME_LINK" "$DEFAULT_REJECT_LINK"
   ln -s -- "$DEFAULT_REJECT_SITE" "$DEFAULT_REJECT_LINK"; ln -s -- "$GITLAB_SITE" "$GITLAB_LINK"; ln -s -- "$FRAME_SITE" "$FRAME_LINK"
-  docker compose -f "$FROZEN_COMPOSE_FILE" -f "$COMPOSE_OVERRIDE" config --quiet || die "installed Compose override cannot be rendered"
+  gitlab_compose -f "$FROZEN_COMPOSE_FILE" -f "$COMPOSE_OVERRIDE" config --quiet || die "installed Compose override cannot be rendered"
   nginx -t || die "installed Nginx configuration is invalid"
   validate_manifest "$BACKUP_DIRECTORY" || die "backup changed before GitLab downtime"
   original_compose_args "$BACKUP_DIRECTORY" "$BACKUP_DIRECTORY/files/compose_override" || die "cannot select original Compose files"
   GITLAB_STOPPED=true
-  docker compose "${ORIGINAL_COMPOSE_ARGS[@]}" stop gitlab || die "cannot stop GitLab"
-  docker compose -f "$FROZEN_COMPOSE_FILE" -f "$COMPOSE_OVERRIDE" up -d --force-recreate gitlab || die "cannot recreate GitLab on 127.0.0.1:8181"
+  gitlab_compose "${ORIGINAL_COMPOSE_ARGS[@]}" stop gitlab || die "cannot stop GitLab"
+  gitlab_compose -f "$FROZEN_COMPOSE_FILE" -f "$COMPOSE_OVERRIDE" up -d --force-recreate gitlab || die "cannot recreate GitLab on 127.0.0.1:8181"
   systemctl start nginx || die "cannot start shared Nginx"
   wait_for_gitlab || die "GitLab health timeout"
   curl --fail --silent --show-error --location --max-time 10 --output /dev/null https://gitlab.heciai.net/users/sign_in || die "browser-facing GitLab check failed"
@@ -505,7 +530,8 @@ install_shared_ingress() {
 }
 
 resolve_trusted_lineage_file() {
-  local source="$1" domain="$2" stem="$3" link_target resolved archive_directory basename
+  local source="$1" domain="$2" stem="$3" resolved_name="$4" generation_name="$5"
+  local link_target resolved archive_directory basename generation
   [[ -f "$source" ]] || return 1
   link_target="$(readlink -- "$source")" || return 1
   [[ -n "$link_target" ]] || return 1
@@ -514,13 +540,15 @@ resolve_trusted_lineage_file() {
   [[ "$(dirname "$resolved")" == "$archive_directory" ]] || return 1
   basename="${resolved##*/}"
   [[ "$basename" =~ ^${stem}([1-9][0-9]*)\.pem$ ]] || return 1
+  generation="${BASH_REMATCH[1]}"
   [[ "$link_target" == "../../archive/$domain/$basename" ]] || return 1
   if [[ "$stem" == "privkey" ]]; then
     require_root_private_regular "$resolved" || return 1
   else
     require_root_nonwritable_regular "$resolved" || return 1
   fi
-  printf '%s\n' "$resolved"
+  printf -v "$resolved_name" '%s' "$resolved"
+  printf -v "$generation_name" '%s' "$generation"
 }
 
 validate_renewal_metadata() {
@@ -528,23 +556,47 @@ validate_renewal_metadata() {
   require_root_nonwritable_regular "$renewal_file" || return 1
   awk -F '=' \
     -v expected_archive="$LETSENCRYPT_ROOT/archive/$domain" \
+    -v expected_certificate="$LETSENCRYPT_ROOT/live/$domain/cert.pem" \
     -v expected_private_key="$LETSENCRYPT_ROOT/live/$domain/privkey.pem" \
+    -v expected_chain="$LETSENCRYPT_ROOT/live/$domain/chain.pem" \
     -v expected_fullchain="$LETSENCRYPT_ROOT/live/$domain/fullchain.pem" '
-      {
-        key = $1
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-        value = substr($0, index($0, "=") + 1)
+      function trim(value) {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-        if (key == "archive_dir") archive = value
-        else if (key == "privkey") private_key = value
-        else if (key == "fullchain") fullchain = value
+        return value
       }
-      END { exit !(archive == expected_archive && private_key == expected_private_key && fullchain == expected_fullchain) }
+      /^[[:space:]]*\[/ {
+        section = trim($0)
+        if (section == "[renewalparams]") renewal_sections++
+        next
+      }
+      {
+        if (index($0, "=") == 0) next
+        key = trim($1)
+        value = substr($0, index($0, "=") + 1)
+        value = trim(value)
+        if (section == "") {
+          if (key == "archive_dir") { archive = value; archive_count++ }
+          else if (key == "cert") { certificate = value; certificate_count++ }
+          else if (key == "privkey") { private_key = value; private_key_count++ }
+          else if (key == "chain") { chain = value; chain_count++ }
+          else if (key == "fullchain") { fullchain = value; fullchain_count++ }
+        } else if (section == "[renewalparams]") {
+          if (key == "authenticator") { authenticator = value; authenticator_count++ }
+          else if (key == "webroot_path") { webroot = value; webroot_count++ }
+          else if (key == "installer") { installer = value; installer_count++ }
+        }
+      }
+      END {
+        sub(/[[:space:]]*,[[:space:]]*$/, "", webroot)
+        valid = archive_count == 1 && certificate_count == 1 && private_key_count == 1 && chain_count == 1 && fullchain_count == 1 && archive == expected_archive && certificate == expected_certificate && private_key == expected_private_key && chain == expected_chain && fullchain == expected_fullchain && renewal_sections == 1 && authenticator_count == 1 && authenticator == "webroot" && webroot_count == 1 && webroot == "/var/www/certbot" && installer_count <= 1 && (installer_count == 0 || installer == "None")
+        exit !valid
+      }
     ' "$renewal_file"
 }
 
 validate_certificate_lineage() {
-  local domain="$1" live_directory archive_directory certificate private_key certificate_hash key_hash
+  local domain="$1" live_directory archive_directory certificate chain fullchain private_key certificate_hash key_hash
+  local certificate_generation chain_generation fullchain_generation private_key_generation
   live_directory="$LETSENCRYPT_ROOT/live/$domain"
   archive_directory="$LETSENCRYPT_ROOT/archive/$domain"
   require_canonical_directory "$LETSENCRYPT_ROOT/live" root || die "Certbot live lineage root is not trusted"
@@ -553,12 +605,16 @@ validate_certificate_lineage() {
   require_canonical_directory "$archive_directory" root || die "Certbot archive lineage is not trusted: $domain"
   require_canonical_directory "$LETSENCRYPT_ROOT/renewal" root || die "Certbot renewal root is not trusted"
   validate_renewal_metadata "$domain" || die "Certbot renewal metadata is not trusted: $domain"
-  certificate="$(resolve_trusted_lineage_file "$live_directory/fullchain.pem" "$domain" fullchain)" || die "Certbot certificate lineage is invalid: $domain"
-  private_key="$(resolve_trusted_lineage_file "$live_directory/privkey.pem" "$domain" privkey)" || die "Certbot private-key lineage is invalid: $domain"
-  openssl x509 -in "$certificate" -noout -checkend 86400 || die "Certbot certificate expires within 24 hours: $domain"
-  openssl x509 -in "$certificate" -noout -checkhost "$domain" >/dev/null || die "Certbot certificate does not cover $domain"
+  resolve_trusted_lineage_file "$live_directory/cert.pem" "$domain" cert certificate certificate_generation || die "Certbot certificate lineage is invalid: $domain"
+  resolve_trusted_lineage_file "$live_directory/chain.pem" "$domain" chain chain chain_generation || die "Certbot certificate lineage is invalid: $domain"
+  resolve_trusted_lineage_file "$live_directory/fullchain.pem" "$domain" fullchain fullchain fullchain_generation || die "Certbot certificate lineage is invalid: $domain"
+  resolve_trusted_lineage_file "$live_directory/privkey.pem" "$domain" privkey private_key private_key_generation || die "Certbot private-key lineage is invalid: $domain"
+  [[ "$certificate_generation" == "$chain_generation" && "$certificate_generation" == "$fullchain_generation" && "$certificate_generation" == "$private_key_generation" ]] ||
+    die "Certbot certificate lineage is invalid: $domain"
+  openssl x509 -in "$fullchain" -noout -checkend 86400 || die "Certbot certificate expires within 24 hours: $domain"
+  openssl x509 -in "$fullchain" -noout -checkhost "$domain" >/dev/null || die "Certbot certificate does not cover $domain"
   openssl pkey -in "$private_key" -noout -check >/dev/null || die "Certbot private key is invalid: $domain"
-  certificate_hash="$(openssl x509 -in "$certificate" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256)" || die "cannot hash Certbot certificate public key: $domain"
+  certificate_hash="$(openssl x509 -in "$fullchain" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256)" || die "cannot hash Certbot certificate public key: $domain"
   key_hash="$(openssl pkey -in "$private_key" -pubout | openssl pkey -pubin -outform DER | openssl dgst -sha256)" || die "cannot hash Certbot private-key public key: $domain"
   [[ -n "$certificate_hash" && "$certificate_hash" == "$key_hash" ]] || die "Certbot certificate and private key do not match: $domain"
 }
@@ -600,6 +656,7 @@ perform_finalize() {
   rm -f -- "$DEFAULT_REJECT_LINK" || die "cannot remove temporary default-reject site"
   nginx -t || die "final Nginx configuration is invalid"
   systemctl reload nginx || die "cannot reload final shared Nginx"
+  certbot renew --dry-run --run-deploy-hooks || die "Certbot renewal dry run failed"
   printf 'shared ingress finalized from: %s\n' "$BACKUP_DIRECTORY"
   ROLLBACK_ARMED=false
 }
@@ -623,7 +680,7 @@ perform_rollback() {
   systemctl stop nginx || die "cannot stop Nginx before rollback"
   restore_recorded_files "$BACKUP_DIRECTORY" || die "cannot restore recorded files"
   nginx -t || die "restored Nginx configuration is invalid"
-  docker compose "${ORIGINAL_COMPOSE_ARGS[@]}" up -d --force-recreate gitlab || die "cannot recreate GitLab with original Compose files"
+  gitlab_compose "${ORIGINAL_COMPOSE_ARGS[@]}" up -d --force-recreate gitlab || die "cannot recreate GitLab with original Compose files"
   wait_for_gitlab || die "GitLab health timeout after rollback"
   printf 'shared ingress rolled back from: %s\n' "$BACKUP_DIRECTORY"
 }
