@@ -20,6 +20,7 @@
     "verify:visual-pilot-experiment": "node server/scripts/verifyVisualPilotExperiment.js",
     "verify:visual-ontology-integration": "node server/scripts/verifyVisualOntologyIntegration.js",
     "verify:visual-ontology-pilot": "node server/scripts/verifyVisualOntologyPilot.js",
+    "verify:visual-artifact-authority": "node server/scripts/verifyVisualArtifactAuthority.js",
     "visual-pilot": "node server/scripts/runVisualOntologyPilot.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",
