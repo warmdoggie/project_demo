@@ -1,5 +1,7 @@
 # Frame 生产迁移运行手册
 
+> **共享主机警告：** 如果现有 GitLab 已占用 80/443，请改用 [FRAME 与 GitLab 共享入口运维手册](./frame-gitlab-cohost-runbook.zh-CN.md)，不要执行本手册的独占主机 Nginx 章节。该共存流程必须依次使用 `--prepare-first`、入口切换和 `--resume-first`。
+
 本运行手册涵盖需要分别授权的旧图片迁移和工作空间所有权迁移。两种迁移都会保留记录 ID 和业务关系，且都不会删除本地文件、现有图片或 OSS 对象。
 
 ## 维护窗口开始前

@@ -1,5 +1,7 @@
 # Frame Production Migration Runbook
 
+> **Shared-host warning:** If an existing GitLab installation already owns ports 80/443, follow the [FRAME and GitLab shared-ingress runbook](./frame-gitlab-cohost-runbook.md) instead of this runbook's dedicated-host Nginx section. That coexistence flow requires `--prepare-first`, ingress cutover, then `--resume-first`.
+
 This runbook covers the separately authorized legacy image and workspace-ownership migrations. Both preserve record IDs and business relationships and neither deletes local files, existing images, or OSS objects.
 
 ## Before the maintenance window
