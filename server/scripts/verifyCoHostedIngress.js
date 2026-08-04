@@ -1,4 +1,5 @@
 const assert = require("assert/strict");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
@@ -27,6 +28,27 @@ const harnessLinkTarget = (file) => fs.lstatSync(file).isSymbolicLink()
 const write = (file, value) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, value);
+};
+const replaceForMutation = (source, search, replacement, label) => {
+  assert(source.includes(search), `Mutation must match ${label}`);
+  return source.replace(search, replacement);
+};
+const replaceBackupPayload = (backupDirectory, key, value) => {
+  const payload = path.join(backupDirectory, "files", key);
+  fs.writeFileSync(payload, value);
+  const digest = crypto.createHash("sha256").update(value).digest("hex");
+  const manifest = path.join(backupDirectory, "manifest");
+  let replacements = 0;
+  const updated = fs.readFileSync(manifest, "utf8").split("\n").map((line) => {
+    if (!line.startsWith(`${key}\t`)) return line;
+    const fields = line.split("\t");
+    assert.equal(fields.length, 7, `Manifest entry for ${key} must remain structurally valid`);
+    fields[6] = digest;
+    replacements += 1;
+    return fields.join("\t");
+  }).join("\n");
+  assert.equal(replacements, 1, `Manifest must contain exactly one ${key} entry`);
+  fs.writeFileSync(manifest, updated);
 };
 const snapshot = (directory) => {
   if (!fs.existsSync(directory)) return [];
@@ -308,7 +330,7 @@ curl() {
 }
 `;
 
-  const run = (args, environment = {}) => spawnSync(bashCommand(), ["-s", "--", ...args], {
+  const execute = (source, args, environment = {}) => spawnSync(bashCommand(), ["-s", "--", ...args], {
     cwd: root,
     encoding: "utf8",
     env: {
@@ -325,11 +347,17 @@ curl() {
       ...environment
     },
     timeout: 8000,
-    input: `${mocks}\nharness_trace scenario-start\n${rewritten}\n`
+    input: `${mocks}\nharness_trace scenario-start\n${source}\n`
   });
+  const run = (args, environment = {}) => execute(rewritten, args, environment);
+  const runMutated = (mutateSource, args, environment = {}) => {
+    const mutated = mutateSource(rewritten);
+    assert.notEqual(mutated, rewritten, "Mutation must change the isolated harness source");
+    return execute(mutated, args, environment);
+  };
   const events = () => fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
   const protectedSnapshot = () => snapshot(gitlabRoot).filter(([entry]) => /^(?:data|logs|repositories)\//.test(entry));
-  return { temporaryRoot, gitlabRoot, frameRoot, nginxRoot, run, events, protectedSnapshot };
+  return { temporaryRoot, gitlabRoot, frameRoot, nginxRoot, run, runMutated, events, protectedSnapshot };
 }
 
 function verifyRuntime() {
@@ -499,48 +527,128 @@ function verifyRuntime() {
     fs.rmSync(failed.temporaryRoot, { recursive: true, force: true });
   }
 
-  const containment = makeHarness("containment");
+  const rawDefense = makeHarness("raw-defense-set");
   try {
-    const appliedResult = containment.run(["--apply", "--confirm-gitlab-downtime"]);
-    assert.equal(appliedResult.status, 0, `Containment fixture must start from a valid backup: ${appliedResult.error || appliedResult.stderr}`);
-    const validBackup = path.join(containment.gitlabRoot, "admin-backups", "20260804T120000Z", "shared-ingress");
-    const liveGitlabRb = fs.readFileSync(path.join(containment.gitlabRoot, "config", "gitlab.rb"), "utf8");
-    const liveOverride = fs.readFileSync(path.join(containment.gitlabRoot, "compose.override.yml"), "utf8");
-    const outside = path.join(containment.temporaryRoot, "outside", "20260804T120000Z", "shared-ingress");
-    fs.cpSync(validBackup, outside, { recursive: true });
-    write(path.join(outside, "sentinel"), "outside-preserved\n");
-    const traversal = `${bashPath(containment.gitlabRoot)}/admin-backups/../../../outside/20260804T120000Z/shared-ingress`;
-    fs.writeFileSync(path.join(containment.temporaryRoot, "events.log"), "");
-    const result = containment.run(["--rollback", traversal]);
+    const appliedResult = rawDefense.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(appliedResult.status, 0, `Raw defense fixture must start from a valid backup: ${appliedResult.error || appliedResult.stderr}`);
+    const validBackup = path.join(rawDefense.gitlabRoot, "admin-backups", "20260804T120000Z", "shared-ingress");
+    const outsideRoot = path.join(rawDefense.temporaryRoot, "outside-admin-backups");
+    const outsideBackup = path.join(outsideRoot, "20260804T120000Z", "shared-ingress");
+    fs.cpSync(validBackup, outsideBackup, { recursive: true });
+    const rawRestoreMarker = "raw-defense-set-mutant-restored\n";
+    replaceBackupPayload(outsideBackup, "gitlab_rb", rawRestoreMarker);
+    const outsideSentinel = path.join(outsideBackup, "outside-sentinel");
+    write(outsideSentinel, "outside-preserved\n");
+    const liveGitlabRb = fs.readFileSync(path.join(rawDefense.gitlabRoot, "config", "gitlab.rb"), "utf8");
+    const traversal = `${bashPath(rawDefense.gitlabRoot)}/admin-backups/../../../outside-admin-backups/20260804T120000Z/shared-ingress`;
+    const assertRawDefenseStayedSafe = () => assert.equal(
+      fs.readFileSync(path.join(rawDefense.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      liveGitlabRb,
+      "Raw traversal defense set must prevent restoration of the outside payload"
+    );
+
+    fs.writeFileSync(path.join(rawDefense.temporaryRoot, "events.log"), "");
+    const result = rawDefense.run(["--rollback", traversal]);
     assert.notEqual(result.error?.code, "ETIMEDOUT", "Raw traversal rejection must not depend on timeout");
     assert.notEqual(result.status, 0, "Rollback must reject lexical traversal outside admin-backups");
     assert.match(result.stderr, /rollback requires an exact canonical backup directory/);
-    assert.equal(fs.readFileSync(path.join(outside, "sentinel"), "utf8"), "outside-preserved\n");
-    assert.equal(fs.readFileSync(path.join(containment.gitlabRoot, "config", "gitlab.rb"), "utf8"), liveGitlabRb,
-      "Rejected traversal must not restore otherwise valid outside backup bytes");
-    assert.equal(fs.readFileSync(path.join(containment.gitlabRoot, "compose.override.yml"), "utf8"), liveOverride);
-    assert.doesNotMatch(containment.events(), /systemctl|docker compose[^\n]*stop/,
-      "Rejected rollback paths must fail before downtime");
+    assertRawDefenseStayedSafe();
+    assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "outside-preserved\n");
+    assert.doesNotMatch(rawDefense.events(), /systemctl|docker compose[^\n]*stop/,
+      "Rejected raw traversal must fail before restore or downtime");
 
-    const linkTarget = path.join(containment.gitlabRoot, "admin-backups", "20260804T140000Z", "shared-ingress");
-    fs.cpSync(validBackup, linkTarget, { recursive: true });
-    write(path.join(linkTarget, "sentinel"), "link-target-preserved\n");
-    const link = path.join(containment.gitlabRoot, "admin-backups", "20260804T130000Z", "shared-ingress");
-    fs.mkdirSync(path.dirname(link), { recursive: true });
-    fs.symlinkSync(linkTarget, link, process.platform === "win32" ? "junction" : "dir");
-    fs.writeFileSync(path.join(containment.temporaryRoot, "events.log"), "");
-    const linked = containment.run(["--rollback", bashPath(link)]);
-    assert.notEqual(linked.error?.code, "ETIMEDOUT", "Top-level backup symlink rejection must not depend on timeout");
-    assert.notEqual(linked.status, 0, "Rollback must reject a symlinked backup directory");
-    assert.match(linked.stderr, /rollback backup is not a real directory/);
-    assert.equal(fs.readFileSync(path.join(outside, "sentinel"), "utf8"), "outside-preserved\n");
-    assert.equal(fs.readFileSync(path.join(linkTarget, "sentinel"), "utf8"), "link-target-preserved\n");
-    assert.equal(fs.readFileSync(path.join(containment.gitlabRoot, "config", "gitlab.rb"), "utf8"), liveGitlabRb,
-      "Rejected top-level symlink must not restore its otherwise valid target backup");
-    assert.doesNotMatch(containment.events(), /systemctl|docker compose[^\n]*stop/,
-      "Top-level backup symlink rejection must fail before downtime");
+    fs.writeFileSync(path.join(rawDefense.temporaryRoot, "events.log"), "");
+    const rawMutant = rawDefense.runMutated((source) => {
+      let mutated = replaceForMutation(source, 'BACKUP_ROOT="$GITLAB_ROOT/admin-backups"',
+        `BACKUP_ROOT="${bashPath(outsideRoot)}"`, "raw mutant outside backup identity");
+      mutated = replaceForMutation(mutated,
+        '  [[ "$argument" != */ && "$argument" != *\'/../\'* && "$argument" != *\'/./\'* ]] || die "rollback requires an exact canonical backup directory"',
+        "  : # defense-set mutation removes raw lexical rejection", "raw lexical defense");
+      mutated = replaceForMutation(mutated,
+        '  resolved="$(realpath -e -- "$argument")"; [[ "$argument" == "$resolved" ]] || die "rollback requires the exact canonical backup directory"',
+        '  resolved="$(realpath -e -- "$argument")"', "raw exact-realpath defense");
+      return mutated;
+    }, ["--rollback", traversal]);
+    assert.notEqual(rawMutant.error?.code, "ETIMEDOUT", "Raw defense-set mutant must complete directly");
+    assert.equal(rawMutant.status, 0, `Removing the raw/canonical defense set must reach restore: ${rawMutant.stderr}`);
+    assert.throws(assertRawDefenseStayedSafe,
+      /Raw traversal defense set must prevent restoration of the outside payload/,
+      "Removing the raw/canonical defense set must make the safety assertion fail");
+    assert.equal(fs.readFileSync(path.join(rawDefense.gitlabRoot, "config", "gitlab.rb"), "utf8"), rawRestoreMarker,
+      "Raw defense-set mutant must prove the valid outside payload reaches the live restore target");
+    assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "outside-preserved\n");
+    assert.match(rawDefense.events(), /systemctl stop nginx[\s\S]*docker compose[^\n]* up -d --force-recreate gitlab/,
+      "Raw defense-set mutant must prove rollback and recreation actually ran");
   } finally {
-    fs.rmSync(containment.temporaryRoot, { recursive: true, force: true });
+    fs.rmSync(rawDefense.temporaryRoot, { recursive: true, force: true });
+  }
+
+  const symlinkDefense = makeHarness("symlink-defense-set");
+  try {
+    const appliedResult = symlinkDefense.run(["--apply", "--confirm-gitlab-downtime"]);
+    assert.equal(appliedResult.status, 0, `Symlink defense fixture must start from a valid backup: ${appliedResult.error || appliedResult.stderr}`);
+    const validBackup = path.join(symlinkDefense.gitlabRoot, "admin-backups", "20260804T120000Z", "shared-ingress");
+    const outsideRoot = path.join(symlinkDefense.temporaryRoot, "outside-symlink-admin-backups");
+    const outsideBackup = path.join(outsideRoot, "20260804T140000Z", "shared-ingress");
+    fs.cpSync(validBackup, outsideBackup, { recursive: true });
+    const symlinkRestoreMarker = "symlink-defense-set-mutant-restored\n";
+    replaceBackupPayload(outsideBackup, "gitlab_rb", symlinkRestoreMarker);
+    const outsideSentinel = path.join(outsideBackup, "outside-sentinel");
+    write(outsideSentinel, "outside-preserved\n");
+    const internalTarget = path.join(symlinkDefense.temporaryRoot, "outside-internal-target");
+    write(path.join(internalTarget, "sentinel"), "internal-target-preserved\n");
+    fs.symlinkSync(internalTarget, path.join(outsideBackup, "internal-link"), process.platform === "win32" ? "junction" : "dir");
+    const topLevelLink = path.join(symlinkDefense.gitlabRoot, "admin-backups", "20260804T130000Z", "shared-ingress");
+    fs.mkdirSync(path.dirname(topLevelLink), { recursive: true });
+    fs.symlinkSync(outsideBackup, topLevelLink, process.platform === "win32" ? "junction" : "dir");
+    const liveGitlabRb = fs.readFileSync(path.join(symlinkDefense.gitlabRoot, "config", "gitlab.rb"), "utf8");
+    const assertSymlinkDefenseStayedSafe = () => assert.equal(
+      fs.readFileSync(path.join(symlinkDefense.gitlabRoot, "config", "gitlab.rb"), "utf8"),
+      liveGitlabRb,
+      "Symlink/canonical defense set must prevent restoration of the outside target payload"
+    );
+
+    fs.writeFileSync(path.join(symlinkDefense.temporaryRoot, "events.log"), "");
+    const result = symlinkDefense.run(["--rollback", bashPath(topLevelLink)]);
+    assert.notEqual(result.error?.code, "ETIMEDOUT", "Top-level backup symlink rejection must not depend on timeout");
+    assert.notEqual(result.status, 0, "Rollback must reject a top-level symlink to an outside valid backup");
+    assert.match(result.stderr, /rollback backup is not a real directory/);
+    assertSymlinkDefenseStayedSafe();
+    assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "outside-preserved\n");
+    assert.equal(fs.readFileSync(path.join(internalTarget, "sentinel"), "utf8"), "internal-target-preserved\n");
+    assert.doesNotMatch(symlinkDefense.events(), /systemctl|docker compose[^\n]*stop/,
+      "Rejected top-level symlink must fail before restore or downtime");
+
+    fs.writeFileSync(path.join(symlinkDefense.temporaryRoot, "events.log"), "");
+    const symlinkMutant = symlinkDefense.runMutated((source) => {
+      let mutated = replaceForMutation(source, 'BACKUP_ROOT="$GITLAB_ROOT/admin-backups"',
+        `BACKUP_ROOT="${bashPath(outsideRoot)}"`, "symlink mutant outside backup identity");
+      mutated = replaceForMutation(mutated,
+        '  [[ -d "$argument" && ! -L "$argument" ]] || die "rollback backup is not a real directory"',
+        '  [[ -d "$argument" ]] || die "rollback backup is not a real directory"', "top-level symlink defense");
+      mutated = replaceForMutation(mutated,
+        '  resolved="$(realpath -e -- "$argument")"; [[ "$argument" == "$resolved" ]] || die "rollback requires the exact canonical backup directory"',
+        '  resolved="$(realpath -e -- "$argument")"', "symlink exact-realpath defense");
+      mutated = replaceForMutation(mutated,
+        '  [[ "$directory" == "$(realpath -e -- "$directory")" && ! -L "$directory" ]] || return 1',
+        '  [[ -d "$directory" ]] || return 1', "backup identity canonical/symlink defense");
+      mutated = replaceForMutation(mutated,
+        '  [[ -z "$(find "$directory" -type l -print -quit)" ]] || return 1',
+        '  : # defense-set mutation removes internal symlink rejection', "internal symlink defense");
+      return mutated;
+    }, ["--rollback", bashPath(topLevelLink)]);
+    assert.notEqual(symlinkMutant.error?.code, "ETIMEDOUT", "Symlink defense-set mutant must complete directly");
+    assert.equal(symlinkMutant.status, 0, `Removing the symlink/canonical defense set must reach restore: ${symlinkMutant.stderr}`);
+    assert.throws(assertSymlinkDefenseStayedSafe,
+      /Symlink\/canonical defense set must prevent restoration of the outside target payload/,
+      "Removing the symlink/canonical defense set must make the safety assertion fail");
+    assert.equal(fs.readFileSync(path.join(symlinkDefense.gitlabRoot, "config", "gitlab.rb"), "utf8"), symlinkRestoreMarker,
+      "Symlink defense-set mutant must prove the valid outside payload reaches the live restore target");
+    assert.equal(fs.readFileSync(outsideSentinel, "utf8"), "outside-preserved\n");
+    assert.match(symlinkDefense.events(), /systemctl stop nginx[\s\S]*docker compose[^\n]* up -d --force-recreate gitlab/,
+      "Symlink defense-set mutant must prove rollback and recreation actually ran");
+  } finally {
+    fs.rmSync(symlinkDefense.temporaryRoot, { recursive: true, force: true });
   }
 
   for (const [name, harness, args, message] of [
@@ -771,4 +879,4 @@ function verifyRuntime() {
 }
 
 verifyRuntime();
-console.log(JSON.stringify({ ok: true, checks: 62 }, null, 2));
+console.log(JSON.stringify({ ok: true, checks: 64 }, null, 2));
