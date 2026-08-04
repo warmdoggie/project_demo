@@ -36,6 +36,9 @@ BOOTSTRAP_SITE_AVAILABLE="/etc/nginx/sites-available/frame.heciai.net.bootstrap.
 BOOTSTRAP_SITE_LINK="/etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf"
 CERTIFICATE_PATH="/etc/letsencrypt/live/frame.heciai.net/fullchain.pem"
 PRIVATE_KEY_PATH="/etc/letsencrypt/live/frame.heciai.net/privkey.pem"
+POLICY_RC_D="/usr/sbin/policy-rc.d"
+POLICY_RC_D_BACKUP=""
+POLICY_RC_D_CREATED="false"
 
 cleanup() {
   local exit_code="$?"
@@ -46,9 +49,45 @@ cleanup() {
   if [[ -n "$SOURCE_TEMP" && -e "$SOURCE_TEMP" ]]; then
     rm -f -- "$SOURCE_TEMP" || exit_code=1
   fi
+  if [[ -n "$POLICY_RC_D_BACKUP" && -e "$POLICY_RC_D_BACKUP" ]]; then
+    mv -f -- "$POLICY_RC_D_BACKUP" "$POLICY_RC_D" || exit_code=1
+  elif [[ "$POLICY_RC_D_CREATED" == "true" && ( -e "$POLICY_RC_D" || -L "$POLICY_RC_D" ) ]]; then
+    rm -f -- "$POLICY_RC_D" || exit_code=1
+  fi
   exit "$exit_code"
 }
 trap cleanup EXIT
+
+prepare_shared_ingress_package_policy() {
+  if [[ -L "$POLICY_RC_D" || ( -e "$POLICY_RC_D" && ! -f "$POLICY_RC_D" ) ]]; then
+    printf '%s must be a regular file or absent\n' "$POLICY_RC_D" >&2
+    return 1
+  fi
+  if [[ -f "$POLICY_RC_D" ]]; then
+    POLICY_RC_D_BACKUP="$(mktemp "${POLICY_RC_D}.XXXXXX")"
+    chown root:root "$POLICY_RC_D_BACKUP"
+    chmod 0600 "$POLICY_RC_D_BACKUP"
+    cp --preserve=mode,ownership,timestamps -- "$POLICY_RC_D" "$POLICY_RC_D_BACKUP"
+  else
+    POLICY_RC_D_CREATED="true"
+  fi
+  install -o root -g root -m 0755 /dev/stdin "$POLICY_RC_D" <<'EOF'
+#!/bin/sh
+exit 101
+EOF
+}
+
+remove_shared_ingress_site_links() {
+  local site_link
+  for site_link in "$FINAL_SITE_LINK" "$BOOTSTRAP_SITE_LINK"; do
+    if [[ -L "$site_link" ]]; then
+      rm -f -- "$site_link"
+    elif [[ -e "$site_link" ]]; then
+      printf '%s must be a symlink or absent\n' "$site_link" >&2
+      return 1
+    fi
+  done
+}
 
 configure_nginx_site() {
   local certificate_present="false"
@@ -74,6 +113,9 @@ configure_nginx_site() {
 }
 
 export DEBIAN_FRONTEND=noninteractive
+if [[ "$FRAME_SHARED_INGRESS" == "true" ]]; then
+  prepare_shared_ingress_package_policy
+fi
 apt-get update
 apt-get install -y ca-certificates curl gnupg
 
@@ -129,6 +171,11 @@ install -d -o root -g root -m 0755 /var/www/certbot
 systemctl daemon-reload
 systemctl enable --now docker
 if [[ "$FRAME_SHARED_INGRESS" == "true" ]]; then
+  remove_shared_ingress_site_links
+  if systemctl is-active --quiet nginx; then
+    printf 'nginx is active; refusing to stop an existing ingress service\n' >&2
+    exit 1
+  fi
   systemctl enable nginx
   printf 'shared ingress prepared; nginx remains stopped pending the GitLab cutover\n'
 else

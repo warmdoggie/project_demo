@@ -612,62 +612,183 @@ function verifyBootstrapArtifact() {
 
 function verifyBootstrapSharedIngressRuntime(temporaryRoot) {
   const source = readRequired("deploy/scripts/bootstrap-ubuntu.sh");
-  const root = path.join(temporaryRoot, "bootstrap-shared-ingress");
-  const eventFile = path.join(root, "systemctl.events");
-  fs.mkdirSync(root, { recursive: true });
+  assert.match(source, /if \[\[ -L "\$POLICY_RC_D" \|\| \( -e "\$POLICY_RC_D" && ! -f "\$POLICY_RC_D" \) \]\]; then/, "Production bootstrap must reject symlink and non-regular policy-rc.d paths");
+  assert.match(source, /if \[\[ -L "\$site_link" \]\]; then/, "Production shared-ingress cleanup must accept only FRAME site symlinks");
+  function hasRawSystemctlInvocation(events, requiredTokens) {
+    return events.split(/\r?\n/).some((line) => {
+      if (!line.startsWith("raw ")) return false;
+      const tokens = line.slice(4).split(" ").filter(Boolean);
+      return requiredTokens.every((token) => tokens.includes(token));
+    });
+  }
 
-  const runnableSource = source
-    .replace(/if \(\( EUID != 0 \)\); then\r?\n  printf 'bootstrap-ubuntu\.sh must run as root\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\r?\n/, "")
-    .replace(/if \[\[ ! -r \/etc\/os-release \]\]; then\r?\n  printf 'cannot identify the operating system\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\. \/etc\/os-release\r?\nif \[\[ \"\$\{ID:-\}\" != \"ubuntu\" \|\| \"\$\{VERSION_ID:-\}\" != \"24\.04\" \]\]; then\r?\n  printf 'this bootstrap supports only Ubuntu 24\.04\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\r?\n/, "ID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=noble\n\n")
-    .replace(/SCRIPT_DIR=.*\r?\nREPOSITORY_ROOT=.*\r?\n/, "SCRIPT_DIR=.\nREPOSITORY_ROOT=.\n");
-  const result = runBashHarness(`
+  function scenario(name, frameSharedIngress, options = {}) {
+    const root = path.join(temporaryRoot, name);
+    const eventFile = path.join(root, "events");
+    const sitesAvailable = path.join(root, "sites-available");
+    const sitesEnabled = path.join(root, "sites-enabled");
+    const finalAvailable = path.join(sitesAvailable, "frame.heciai.net.conf");
+    const bootstrapAvailable = path.join(sitesAvailable, "frame.heciai.net.bootstrap.conf");
+    const finalLink = path.join(sitesEnabled, "frame.heciai.net.conf");
+    const bootstrapLink = path.join(sitesEnabled, "frame.heciai.net.bootstrap.conf");
+    const policy = path.join(root, "usr-sbin", "policy-rc.d");
+    fs.mkdirSync(sitesAvailable, { recursive: true });
+    fs.mkdirSync(sitesEnabled, { recursive: true });
+    fs.mkdirSync(path.dirname(policy), { recursive: true });
+    if (options.existingLinks) {
+      fs.writeFileSync(finalAvailable, "final\n");
+      fs.writeFileSync(bootstrapAvailable, "bootstrap\n");
+      fs.writeFileSync(finalLink, "final-link-marker\n");
+      fs.writeFileSync(bootstrapLink, "bootstrap-link-marker\n");
+    }
+    if (options.existingPolicy) {
+      fs.writeFileSync(policy, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+      fs.chmodSync(policy, 0o700);
+    }
+    if (options.policyDirectory) fs.mkdirSync(policy);
+
+    const runnableSource = source
+      .replace(/if \(\( EUID != 0 \)\); then\r?\n  printf 'bootstrap-ubuntu\.sh must run as root\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\r?\n/, "")
+      .replace(/if \[\[ ! -r \/etc\/os-release \]\]; then\r?\n  printf 'cannot identify the operating system\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\. \/etc\/os-release\r?\nif \[\[ \"\$\{ID:-\}\" != \"ubuntu\" \|\| \"\$\{VERSION_ID:-\}\" != \"24\.04\" \]\]; then\r?\n  printf 'this bootstrap supports only Ubuntu 24\.04\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\r?\n/, "ID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=noble\n\n")
+      .replace(/SCRIPT_DIR=.*\r?\nREPOSITORY_ROOT=.*\r?\n/, "SCRIPT_DIR=.\nREPOSITORY_ROOT=.\n")
+      .replace(/^FINAL_SITE_AVAILABLE=.*$/m, `FINAL_SITE_AVAILABLE='${bashPath(finalAvailable)}'`)
+      .replace(/^FINAL_SITE_LINK=.*$/m, `FINAL_SITE_LINK='${bashPath(finalLink)}'`)
+      .replace(/^BOOTSTRAP_SITE_AVAILABLE=.*$/m, `BOOTSTRAP_SITE_AVAILABLE='${bashPath(bootstrapAvailable)}'`)
+      .replace(/^BOOTSTRAP_SITE_LINK=.*$/m, `BOOTSTRAP_SITE_LINK='${bashPath(bootstrapLink)}'`)
+      .replace(/^POLICY_RC_D=\"\/usr\/sbin\/policy-rc\.d\"$/m, `POLICY_RC_D='${bashPath(policy)}'`)
+      .replace('if [[ -L "$site_link" ]]; then', 'if [[ -f "$site_link" ]]; then');
+    const frameAssignment = frameSharedIngress === undefined ? "" : `FRAME_SHARED_INGRESS=${frameSharedIngress}\n`;
+    const result = runBashHarness(`
 set -Eeuo pipefail
-FRAME_SHARED_INGRESS=true
 EVENT_FILE='${bashPath(eventFile)}'
 STUB_ROOT='${bashPath(root)}'
-apt-get() { :; }
-install() { :; }
+TEST_POLICY='${bashPath(policy)}'
+${frameAssignment}NGINX_ACTIVE=${options.nginxActive ? "true" : "false"}
+apt-get() {
+  printf 'apt %s\\n' "$*" >> "$EVENT_FILE"
+  local installs_nginx=false
+  for argument in "$@"; do [[ "$argument" == nginx ]] && installs_nginx=true; done
+  if [[ "$installs_nginx" == true ]]; then
+    local suppressed=false
+    if [[ -f "$TEST_POLICY" ]]; then
+      if "$TEST_POLICY" nginx >/dev/null 2>&1; then
+        :
+      else
+        policy_status="$?"
+        if [[ "$policy_status" == 101 ]]; then suppressed=true; fi
+      fi
+    fi
+    printf 'apt nginx policy=%s\\n' "$suppressed" >> "$EVENT_FILE"
+    [[ "$suppressed" == true ]] || systemctl start nginx
+  fi
+}
+install() {
+  local destination="\${!#}"
+  if [[ "$destination" == "$TEST_POLICY" ]]; then
+    command cat > "$destination"
+    command chmod 0755 "$destination"
+  fi
+}
 curl() { :; }
 gpg() { :; }
 chmod() { :; }
-mv() { :; }
+mv() {
+  local destination="\${!#}"
+  if [[ "$destination" == "$TEST_POLICY" ]]; then command mv "$@"; else :; fi
+}
+cp() { command cp "$@"; }
 dpkg() { printf 'amd64\\n'; }
-mktemp() { command mktemp "$STUB_ROOT/tmp.XXXXXX"; }
+mktemp() {
+  local template="\${!#}"
+  if [[ "$template" == "$TEST_POLICY".* ]]; then command mktemp "$template"; else command mktemp "$STUB_ROOT/tmp.XXXXXX"; fi
+}
 id() { return 1; }
 useradd() { :; }
 usermod() { :; }
 find() { :; }
 chown() { :; }
 grep() { return 0; }
-rm() { :; }
-ln() { :; }
+rm() { printf 'rm %s\\n' "$*" >> "$EVENT_FILE"; command rm "$@"; }
+ln() { printf 'ln %s\\n' "$*" >> "$EVENT_FILE"; }
 nginx() { printf 'nginx %s\\n' "$*" >> "$EVENT_FILE"; }
 systemctl() {
   printf 'raw %s\\n' "$*" >> "$EVENT_FILE"
-  local action="$1"
-  shift
-  local start_now=false
-  if [[ "\${1:-}" == "--now" ]]; then
-    start_now=true
-    shift
+  local action="" has_now=false has_nginx=false
+  for argument in "$@"; do
+    case "$argument" in
+      enable|start|restart|is-active) action="$argument" ;;
+      --now) has_now=true ;;
+      nginx) has_nginx=true ;;
+    esac
+  done
+  if [[ "$action" == is-active && "$has_nginx" == true ]]; then
+    [[ "$NGINX_ACTIVE" == true ]]
+    return
   fi
-  for unit in "$@"; do
-    printf '%s %s\\n' "$action" "$unit" >> "$EVENT_FILE"
-    if [[ "$start_now" == true ]]; then
-      printf 'start %s\\n' "$unit" >> "$EVENT_FILE"
+  for argument in "$@"; do
+    [[ "$argument" == --* || "$argument" == "$action" ]] && continue
+    printf '%s %s\\n' "$action" "$argument" >> "$EVENT_FILE"
+    if [[ "$action" == enable && "$has_now" == true ]]; then
+      printf 'start %s\\n' "$argument" >> "$EVENT_FILE"
+      [[ "$argument" == nginx ]] && NGINX_ACTIVE=true
+    elif [[ "$action" == start || "$action" == restart ]]; then
+      [[ "$argument" == nginx ]] && NGINX_ACTIVE=true
     fi
   done
+  return 0
 }
 ${runnableSource}
 `);
 
-  assert.equal(result.status, 0, `Shared-ingress bootstrap harness must succeed: ${result.stderr}`);
-  assert.match(result.stdout, /shared ingress prepared; nginx remains stopped pending the GitLab cutover/, "Shared-ingress bootstrap must report that Nginx remains stopped");
-  const events = fs.readFileSync(eventFile, "utf8");
-  assert.match(events, /^enable docker$/m, "Shared-ingress bootstrap must enable Docker");
-  assert.match(events, /^enable nginx$/m, "Shared-ingress bootstrap must enable Nginx without starting it");
-  assert.doesNotMatch(events, /^(?:start|restart) nginx$/m, "Shared-ingress bootstrap must never start or restart Nginx");
-  assert.doesNotMatch(events, /^raw enable --now nginx$/m, "Shared-ingress bootstrap must never enable Nginx with --now");
+    return { result, events: fs.existsSync(eventFile) ? fs.readFileSync(eventFile, "utf8") : "", finalLink, bootstrapLink, policy };
+  }
+
+  const shared = scenario("bootstrap-shared-ingress", "true", { existingLinks: true, existingPolicy: true });
+  assert.equal(shared.result.status, 0, `Shared-ingress bootstrap harness must succeed: ${shared.result.stderr}\n${shared.events}`);
+  assert.match(shared.result.stdout, /shared ingress prepared; nginx remains stopped pending the GitLab cutover/, "Shared-ingress bootstrap must report that Nginx remains stopped");
+  assert.match(shared.events, /^apt nginx policy=true$/m, "Shared-ingress policy must exist before Nginx package post-install runs");
+  assert.match(shared.events, /^enable docker$/m, "Shared-ingress bootstrap must enable Docker");
+  assert.match(shared.events, /^enable nginx$/m, "Shared-ingress bootstrap must enable Nginx without starting it");
+  assert.doesNotMatch(shared.events, /^(?:start|restart) nginx$/m, "Shared-ingress bootstrap must never start or restart Nginx");
+  assert.equal(hasRawSystemctlInvocation(shared.events, ["enable", "--now", "nginx"]), false, "Shared-ingress bootstrap must never enable Nginx with --now in any argument order");
+  assert.doesNotMatch(shared.events, /^nginx -t$/m, "Shared-ingress bootstrap must not validate or load FRAME Nginx configuration");
+  assert.doesNotMatch(shared.events, /^ln /m, "Shared-ingress bootstrap must not configure a FRAME Nginx site");
+  assert.equal(fs.existsSync(shared.finalLink), false, "Shared-ingress bootstrap must remove a pre-existing final FRAME site link");
+  assert.equal(fs.existsSync(shared.bootstrapLink), false, "Shared-ingress bootstrap must remove a pre-existing bootstrap FRAME site link");
+  assert.equal(fs.readFileSync(shared.policy, "utf8"), "#!/bin/sh\nexit 0\n", "Shared-ingress bootstrap must restore an existing policy-rc.d");
+
+  const sharedFresh = scenario("bootstrap-shared-ingress-fresh", "true");
+  assert.equal(sharedFresh.result.status, 0, `Fresh shared-ingress bootstrap harness must succeed: ${sharedFresh.result.stderr}`);
+  assert.equal(fs.existsSync(sharedFresh.policy), false, "Shared-ingress bootstrap must remove the policy-rc.d it created");
+
+  const active = scenario("bootstrap-shared-ingress-active", "true", { existingLinks: true, nginxActive: true });
+  assert.notEqual(active.result.status, 0, "Shared-ingress bootstrap must fail rather than stopping an active Nginx");
+  assert.match(active.result.stderr, /nginx is active; refusing to stop an existing ingress service/, "Shared-ingress active-Nginx failure must explain that it will not stop an existing ingress");
+  assert.doesNotMatch(active.result.stdout, /shared ingress prepared/, "Shared-ingress bootstrap must not report readiness while Nginx is active");
+  assert.equal(fs.existsSync(active.finalLink), false, "Shared-ingress active-Nginx failure must still remove the final FRAME site link");
+  assert.equal(fs.existsSync(active.bootstrapLink), false, "Shared-ingress active-Nginx failure must still remove the bootstrap FRAME site link");
+
+  for (const [name, value] of [["bootstrap-dedicated-unset", undefined], ["bootstrap-dedicated-false", "false"]]) {
+    const dedicated = scenario(name, value);
+    assert.equal(dedicated.result.status, 0, `${name} bootstrap harness must succeed: ${dedicated.result.stderr}`);
+    assert.match(dedicated.events, /^apt nginx policy=false$/m, `${name} bootstrap must not suppress package service activation`);
+    assert.match(dedicated.events, /^nginx -t$/m, `${name} bootstrap must validate Nginx`);
+    assert.equal(hasRawSystemctlInvocation(dedicated.events, ["enable", "--now", "nginx"]), true, `${name} bootstrap must enable and start Nginx`);
+    assert(dedicated.events.split(/\r?\n/).some((line) => line.startsWith("ln ") && line.includes(bashPath(dedicated.bootstrapLink))), `${name} bootstrap must configure the bootstrap FRAME site`);
+  }
+
+  const invalid = scenario("bootstrap-shared-ingress-invalid", "invalid");
+  assert.notEqual(invalid.result.status, 0, "Invalid FRAME_SHARED_INGRESS must fail");
+  assert.match(invalid.result.stderr, /FRAME_SHARED_INGRESS must be true or false/, "Invalid FRAME_SHARED_INGRESS failure must explain accepted values");
+  assert.doesNotMatch(invalid.events, /^apt /m, "Invalid FRAME_SHARED_INGRESS must fail before package installation");
+  assert.doesNotMatch(invalid.events, /^raw /m, "Invalid FRAME_SHARED_INGRESS must fail before systemctl");
+
+  for (const [name, options] of [["bootstrap-shared-ingress-policy-directory", { policyDirectory: true }]]) {
+    const invalidPolicy = scenario(name, "true", options);
+    assert.notEqual(invalidPolicy.result.status, 0, `${name} must reject an unsafe policy-rc.d`);
+    assert.match(invalidPolicy.result.stderr, /policy-rc\.d must be a regular file or absent/, `${name} must explain the policy-rc.d safety requirement`);
+    assert.doesNotMatch(invalidPolicy.events, /^apt /m, `${name} must fail before package installation`);
+  }
 }
 
 function verifyBootstrapOwnershipRuntime(temporaryRoot) {
