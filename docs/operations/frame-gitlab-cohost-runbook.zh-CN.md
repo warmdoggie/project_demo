@@ -10,7 +10,9 @@
 
 ```sh
 cd /srv/frame/app
-sudo /usr/bin/bash deploy/scripts/switch-shared-ingress.sh --preflight
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/bin/bash deploy/scripts/switch-shared-ingress.sh --preflight
 sudo docker inspect gitlab --format '{{.State.Health.Status}}'
 sudo systemctl is-active nginx || true
 ```
@@ -40,7 +42,9 @@ sudo docker inspect --format '{{.State.Status}} {{ index .Config.Labels "org.ope
 这是唯一会造成短暂 GitLab 停机的步骤，确认参数不可省略。脚本会先创建 `/srv/gitlab/admin-backups/<UTC-stamp>/shared-ingress`，记录每个受管文件，安装经审核的 loopback override 和 bootstrap 站点，验证 Nginx，然后停止 GitLab 并在 `127.0.0.1:8181` 上重建。成功后记录输出的精确回滚目录。如果停机后的任一检查失败，EXIT 处理器会停止 Nginx、恢复已记录文件、用原端口重建 GitLab 并等待其恢复健康。
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
   --apply --confirm-gitlab-downtime
 ```
 

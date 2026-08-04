@@ -10,7 +10,9 @@ Complete the shared-ingress bootstrap and production environment preparation fir
 
 ```sh
 cd /srv/frame/app
-sudo /usr/bin/bash deploy/scripts/switch-shared-ingress.sh --preflight
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/bin/bash deploy/scripts/switch-shared-ingress.sh --preflight
 sudo docker inspect gitlab --format '{{.State.Health.Status}}'
 sudo systemctl is-active nginx || true
 ```
@@ -40,7 +42,9 @@ The app must be stopped, its revision must equal `FIRST_RELEASE_SHA`, and releas
 This is the only short GitLab downtime step. The confirmation flag is mandatory. The script first creates `/srv/gitlab/admin-backups/<UTC-stamp>/shared-ingress`, records every managed file, installs the reviewed loopback override and bootstrap sites, validates Nginx, then stops and recreates GitLab on `127.0.0.1:8181`. Record the exact rollback directory printed on success. If any post-stop check fails, the EXIT handler stops Nginx, restores recorded files, recreates GitLab with its original ports, and waits for healthy status.
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
+export SHARED_INGRESS_CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
+sudo --preserve-env=SHARED_INGRESS_CANDIDATE_SHA \
+  /usr/bin/bash /srv/frame/app/deploy/scripts/switch-shared-ingress.sh \
   --apply --confirm-gitlab-downtime
 ```
 
