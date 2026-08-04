@@ -123,6 +123,76 @@ The aggregate suite emitted expected negative-case API logs for 400, 401, 403, 4
 
 Protected files `a.md`, `baozhen.md`, and `prompt.md` were not modified. The worktree contained no leaked verifier directories before the report append.
 
-### Accepted non-blocking residual
+### Residual status
 
-`docker build /srv/frame/app` still has a checkout-context TOCTOU window after status validation. Closing it requires building from an exact-SHA archive rather than the checkout directory; that broader build-pipeline redesign remains outside the ruled minimal scope and is recorded as the accepted residual.
+The previously accepted `docker build /srv/frame/app` checkout-context TOCTOU residual is superseded and closed by **Fix round2** below. Normal and `--prepare-first` releases now build only from a validated replacement-disabled exact-SHA Git archive context.
+
+---
+
+## Fix round2
+
+### Scope and result
+
+- Remediation base: `8d3f4e6`.
+- Worktree: `C:\Users\EDY\Desktop\project_demo-main\.worktrees\single-ecs-public-deployment`.
+- Branch: `codex/single-ecs-public-deployment`.
+- Result: **PASS**. All round-2 Critical/Important findings are closed, the previously accepted build-context residual is closed, all required focused regressions passed, and every required final verification command exited 0.
+- This was a local source, Git-fixture, and isolated harness exercise only. No real ECS, Docker daemon, Nginx, GitLab, Certbot, PostgreSQL, OSS, cloud/provider, DNS, remote Git, remote push, or remote-query operation was executed.
+
+### Findings closed
+
+1. The fixed root launcher is now a backwards-compatible version-2 trampoline. It exports and executes the approved candidate's own installer, so a candidate may introduce a new root-owned asset without the old launcher interpreting its asset list. Candidate publication never replaces the trampoline and atomically publishes only `current` after all snapshot/static-host assets succeed.
+2. Bootstrap requires an explicit approved full SHA equal to exact clean replacement-disabled `HEAD`, retains root ownership of `/srv/frame/app` until the final handoff, continues only from the root-owned snapshot, and ends with a terminal `exec find ... chown`; no checkout script command can execute after ownership transfer. Launcher bootstrap dispatch is `bootstrap <full-sha>`.
+3. Active `gitlab.rb` include counts now capture and validate producer status/output before either preflight or frozen publication. Partial output followed by a nonzero `awk` exit cannot be mistaken for valid counts.
+4. Every operational GitLab Compose invocation preserves the original `/srv/gitlab` project directory and `gitlab` project name, including apply, recovery, and explicit rollback. Relative bind paths and Compose resource identity no longer drift.
+5. Frozen `gitlab.rb` is canonicalized before manifesting, always republished from frozen bytes, and installed with owner/group/mode read from the frozen backup manifest. Live post-staging mutation or live `stat` failure cannot influence publication. Manifest lookup, temp creation, install, temp comparison, rename, and live comparison failures all preserve the original file before GitLab downtime.
+6. Finalization requires trusted `cert.pem`, `chain.pem`, `fullchain.pem`, and `privkey.pem` live links for each domain, all resolving to one identical numbered archive generation. Renewal metadata must contain all four consistent paths and one `[renewalparams]` section using the `webroot` authenticator, exact `/var/www/certbot` webroot (with standard trailing-comma normalization), and no installer other than absent/`None`.
+7. `certbot renew --dry-run --run-deploy-hooks` is integrated after final Nginx install/test/reload but before success output and rollback disarm. Renewal failure automatically restores the original GitLab ingress; the EN/ZH cohost runbooks no longer instruct a second dry run.
+8. Normal and `--prepare-first` images are built from a root-only temporary archive produced by `git --no-replace-objects archive --format=tar <approved-sha>`, never from `/srv/frame/app`. Archive entries and extracted symlinks are validated, producer failure propagates, temporary archive/context files are cleaned, and root-only evidence atomically retains the commit plus archive SHA-256 under `/srv/frame/releases/build-evidence/<sha>`.
+9. The production and cohost EN/ZH runbooks and the July/August plans now document the explicit SHA bootstrap boundary, same-shell one-time cohost bootstrap trust checks, exact archive evidence, four-link webroot renewal contract, and integrated finalization gate. The eight EN/ZH cohost fenced blocks remain byte-identical.
+10. The first full cohost matrix exposed one missing-final-newline regression in frozen `gitlab.rb` canonicalization. The staging copy now normalizes its terminal newline before include counting/appending, without changing any live input or adjacent flow.
+
+### RED to GREEN evidence
+
+| Finding / regression | RED evidence | GREEN evidence |
+| --- | --- | --- |
+| Candidate-owned installer and terminal bootstrap handoff | Artifact verifier failed with `The fixed launcher must export the candidate's own installer...` | Root launcher runtime exited 0 in 19.0 s; bootstrap ownership and shared/dedicated bootstrap focused slices exited 0; Bash syntax exited 0. |
+| Active-include producer status | Preflight incorrectly exited 0 after partial `0 0` output and producer exit 97 | Preflight and publish failure gates exited 0 in 18.2 s, both before backup/GitLab downtime. |
+| Compose project identity | Relative-bind apply failed because project-directory/name arguments were absent | Apply/rollback identity plus exact-include frozen publication exited 0 in 32.8 s. |
+| Frozen publication failure boundaries | Obsolete live `awk`/append/`stat`/`chown`/`chmod` injections no longer exercised the publisher | Manifest, `mktemp`, install, temp `cmp`, `mv`, and live `cmp` failure matrix exited 0 in 107.7 s. |
+| Four-link renewal contract | Missing `cert.pem` still allowed finalization to exit 0 in the 19.0 s RED run | Missing link, mixed generation, path mismatch, Nginx installer, wrong authenticator/webroot, missing renewal params, renewal success, and renewal rollback matrix exited 0 in 90.9 s; prior finalization compatibility slice exited 0 in 171.2 s. |
+| Exact-SHA build context | Release artifact check failed because `BUILD_EVIDENCE_DIR` was absent; the old runtime then failed because its Git stub emitted no archive | Release artifact check exited 0 in 0.2 s; prior release runtime exited 0 in 33.4 s; real-Git checkout-race/`refs/replace`, producer-failure, escaping-symlink, evidence, and cleanup matrix exited 0 in 1.7 s. |
+| Missing final newline | First final cohost run exited 1 in 365.516 s with `cannot publish canonical gitlab.rb include` | Focused no-final-newline regression exited 0 in 12.7 s; full cohost rerun exited 0 in 828.950 s. |
+| Documentation contracts | Cohost verifier rejected the old separate renewal command; operations verifier rejected missing explicit launcher/evidence prose | Cohost source contracts, production runbook/release contracts, August/July plan checks, and literal eight-block parity exited 0. |
+
+### Fresh final verification
+
+| Command / check | Exit | Duration | Result |
+| --- | ---: | ---: | --- |
+| `npm.cmd run verify:cohost-ingress` | 0 | 828.950 s | Full isolated cohost matrix, including producer, Compose identity, frozen publication, four-link renewal, automatic rollback, and prior finalization regressions. |
+| `npm.cmd run verify:operations-artifacts` | 0 | 59.771 s | `{ "ok": true, "checks": 101 }`, including real-Git exact archive context regressions. |
+| `npm.cmd run verify:production-artifacts` | 0 | 0.404 s | `{ "ok": true, "checks": 61, "contracts": 2 }`. |
+| `npm.cmd run verify:production` | 0 | 950.102 s | Full aggregate suite; expected negative-case API logs and the existing two multi-instance advisories only. |
+| Bash `-n` for every changed `.sh` | 0 | 0.4 s static matrix | `bootstrap-ubuntu.sh`, `frame-operations.sh`, `release.sh`, and `switch-shared-ingress.sh` accepted. |
+| Node `--check` for changed verifiers | 0 | 0.3 s static matrix | `verifyCoHostedIngress.js` and `verifyOperationsArtifacts.js` accepted. |
+| EN/ZH cohost fenced parity | 0 | 0.3 s | Eight byte-identical blocks. |
+| `git diff --check` | 0 | 0.3 s | No whitespace errors. |
+| Protected-file diff | 0 | included above | No output for `a.md`, `baozhen.md`, or `prompt.md`. |
+| Leaked `.frame-*` directory check | 0 | 0.3 s | `frame_temp_leaks=0`. |
+
+The aggregate suite emitted expected negative-case API logs for 400, 401, 403, 404, and 409 responses plus the existing advisories that the in-memory session store and local uploads are unsuitable for multi-instance deployment. The aggregate exit status was 0.
+
+### Credential and secret boundary
+
+- No credential, webhook value, certificate/private-key material, production environment value, public IP, database content, cloud key, or deploy-token value was added to source, logs, fixtures, or this report.
+- `/etc/frame/production.env` remains outside the checkout under root-only ancestry. No release archive, build context, snapshot, evidence file, runbook, or verifier reads or records its values.
+- The non-login `frame-deploy` identity performs only replacement-disabled approved Git operations. Root owns temporary build archives/contexts, immutable operations snapshots, build evidence, and production secrets.
+- `--prepare-first` remains no-network/no-fetch. Ordinary releases retain the explicit command-scoped private-Git credential boundary for fetch, then build from the approved fetched commit object rather than checkout bytes.
+
+### Commits
+
+- `f2dddfe` - `ops: close deployment publication races`
+- `717f34e` - `docs: align immutable deployment operations`
+- Report-only commit to follow: `docs: record task 5 fix round2`
+
+Protected files `a.md`, `baozhen.md`, and `prompt.md` were not modified. The final live ECS/cloud acceptance steps remain intentionally unexecuted and must not be marked PASS from this local evidence.
