@@ -164,6 +164,58 @@ const realAssignments = Object.fromEntries([...new Set(real.samples.map((sample)
   .map((listingId, index) => [listingId, ["discovery", "validation", "golden"][index % 3]]));
 const authority = createHmacArtifactAuthority({ keyId: "manifest-test-key", secret: "test-only-manifest-artifact-secret" });
 const review = { reviewId: "manifest_review_001", reviewerId: "reviewer_001", reviewedAt: "2026-08-04T01:00:00.000Z" };
+
+const whitespaceFamilyLeakage = copy(real);
+whitespaceFamilyLeakage.samples[0].productFamilyId = "shared_family";
+whitespaceFamilyLeakage.samples[4].productFamilyId = " shared_family ";
+expectError(
+  () => createPreparedManifestArtifact(whitespaceFamilyLeakage, realAssignments, review, authority),
+  "SAMPLE_SPLIT_COMPONENT_LEAKAGE"
+);
+
+const provenanceRecord = (refId) => ({
+  refId,
+  source: `local://provenance/${refId.trim()}`,
+  rightsStatus: "owned",
+  reviewStatus: "approved",
+  reviewedBy: "rights_reviewer_001",
+  reviewedAt: "2026-08-04T00:00:00.000Z"
+});
+const whitespaceProvenanceDuplicates = copy(real);
+whitespaceProvenanceDuplicates.provenanceRecords = [provenanceRecord("prov_1"), provenanceRecord(" prov_1 ")];
+expectError(
+  () => createPreparedManifestArtifact(whitespaceProvenanceDuplicates, realAssignments, review, authority),
+  "SAMPLE_REAL_PILOT_PROVENANCE_INVALID"
+);
+
+const canonicalIdentityManifest = copy(real);
+canonicalIdentityManifest.samples[0].productFamilyId = " family_1 ";
+canonicalIdentityManifest.provenanceRecords = [provenanceRecord(" canonical_ref ")];
+const canonicalIdentityArtifact = createPreparedManifestArtifact(canonicalIdentityManifest, realAssignments, review, authority);
+expect(canonicalIdentityArtifact.payload.samples[0].productFamilyId === "family_1", "Signed sample family ids must be canonical");
+expect(canonicalIdentityArtifact.payload.provenanceRecords[0].refId === "canonical_ref", "Signed provenance ref ids must be canonical");
+expect(canonicalIdentityArtifact.payload.rights.provenanceRecords[0].refId === "canonical_ref", "Signed rights refs must reuse the canonical provenance identity");
+
+function resignPrepared(artifact) {
+  return authority.sign({
+    artifactType: artifact.artifactType,
+    payloadSchemaVersion: artifact.payloadSchemaVersion,
+    payload: artifact.payload,
+    parentDigests: artifact.parentDigests,
+    reviewerId: artifact.reviewerId,
+    signedAt: artifact.signedAt
+  });
+}
+
+const nonCanonicalSignedFamily = copy(canonicalIdentityArtifact);
+nonCanonicalSignedFamily.payload.samples[0].productFamilyId = " family_1 ";
+expectError(() => validatePreparedManifestArtifact(resignPrepared(nonCanonicalSignedFamily), authority), "VISUAL_PREPARED_MANIFEST_CONTENT_INVALID");
+
+const nonCanonicalSignedProvenance = copy(canonicalIdentityArtifact);
+nonCanonicalSignedProvenance.payload.provenanceRecords[0].refId = " canonical_ref ";
+nonCanonicalSignedProvenance.payload.rights.provenanceRecords[0].refId = " canonical_ref ";
+expectError(() => validatePreparedManifestArtifact(resignPrepared(nonCanonicalSignedProvenance), authority), "VISUAL_PREPARED_MANIFEST_CONTENT_INVALID");
+
 const preparedArtifact = createPreparedManifestArtifact(real, realAssignments, review, authority);
 const prepared = validatePreparedManifestArtifact(copy(preparedArtifact), authority);
 expect(prepared.samples.length === 30 && prepared.platform === "TEMU", "Signed prepared manifest must preserve the complete real corpus");

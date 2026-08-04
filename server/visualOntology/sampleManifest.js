@@ -48,6 +48,7 @@ function validateSampleManifest(manifest) {
     return {
       ...sample,
       ...Object.fromEntries(REQUIRED_STRING_FIELDS.map((field) => [field, sample[field].trim()])),
+      productFamilyId: typeof sample.productFamilyId === "string" ? sample.productFamilyId.trim() : sample.productFamilyId,
       suiteId: sample.suiteId === undefined ? undefined : sample.suiteId.trim(),
       duplicateOf: sample.duplicateOf === undefined ? undefined : sample.duplicateOf.trim()
     };
@@ -84,6 +85,11 @@ function validateRealPilotManifest(manifest) {
     invalid("SAMPLE_REAL_PILOT_ENVELOPE_INVALID", "Real-pilot manifest root contract is invalid");
   }
   const normalized = validateSampleManifest(manifest);
+  const provenanceRecords = normalized.provenanceRecords.map((record) => (
+    isPlainObject(record) && typeof record.refId === "string"
+      ? { ...record, refId: record.refId.trim() }
+      : record
+  ));
   const listingCount = new Set(normalized.samples.map((sample) => sample.listingId)).size;
   const categoryCount = new Set(normalized.samples.map((sample) => sample.normalizedCategory)).size;
   if (normalized.samples.length < 30 || normalized.samples.length > 60 || listingCount < 12 || listingCount > 30 || categoryCount < 4 || categoryCount > 8) {
@@ -99,7 +105,7 @@ function validateRealPilotManifest(manifest) {
     }
   });
   const provenanceIds = new Set();
-  normalized.provenanceRecords.forEach((record) => {
+  provenanceRecords.forEach((record) => {
     const keys = ["refId", "source", "rightsStatus", "reviewStatus", "reviewedBy", "reviewedAt"];
     if (!isPlainObject(record) || Object.keys(record).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(record, key))
       || !keys.every((key) => nonEmptyString(record[key])) || provenanceIds.has(record.refId) || !REAL_RIGHTS_STATUSES.has(record.rightsStatus) || !REAL_REVIEW_STATUSES.has(record.reviewStatus) || Number.isNaN(Date.parse(record.reviewedAt))) {
@@ -107,7 +113,7 @@ function validateRealPilotManifest(manifest) {
     }
     provenanceIds.add(record.refId);
   });
-  return normalized;
+  return freezeClone({ ...normalized, provenanceRecords });
 }
 
 function partitionByListing(manifest, assignments) {
@@ -367,8 +373,8 @@ function validatePreparedManifestArtifact(artifact, authority) {
     provenanceRecords: payload.provenanceRecords,
     samples: payload.samples
   });
-  if (!isDeepStrictEqual(payload.samples, manifest.samples)) {
-    invalid("VISUAL_PREPARED_MANIFEST_CONTENT_INVALID", "Prepared manifest samples must be canonical");
+  if (!isDeepStrictEqual(payload.samples, manifest.samples) || !isDeepStrictEqual(payload.provenanceRecords, manifest.provenanceRecords)) {
+    invalid("VISUAL_PREPARED_MANIFEST_CONTENT_INVALID", "Prepared manifest samples and provenance records must be canonical");
   }
   const partitions = partitionByListing(manifest, payload.assignments);
   assertPreparedSummary(payload, summarizeManifest(manifest), partitions);
