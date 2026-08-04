@@ -196,3 +196,28 @@ The aggregate suite emitted expected negative-case API logs for 400, 401, 403, 4
 - Report-only commit to follow: `docs: record task 5 fix round2`
 
 Protected files `a.md`, `baozhen.md`, and `prompt.md` were not modified. The final live ECS/cloud acceptance steps remain intentionally unexecuted and must not be marked PASS from this local evidence.
+
+---
+
+## Fix round3
+
+### Finding closed
+
+The August cohost plan's one-time strict root shell verified the approved SHA and checkout/bootstrap metadata but then directly executed `/srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh`. The cohost verifier covered only the paired runbooks, so it did not protect the plan's root execution boundary.
+
+The plan now documents a chicken-egg-safe bridge inside that same strict root shell. It verifies both checkout scripts and the exact clean replacement-disabled SHA, creates/locks only the non-login `frame-deploy` identity needed by the launcher's Git boundary, proves that identity sees the same clean SHA, atomically publishes the verified fixed launcher as root, installs the candidate snapshot through `frame-operations install <sha>`, and dispatches `FRAME_SHARED_INGRESS=true frame-operations bootstrap <sha>`. It never directly executes checkout bootstrap bytes.
+
+### TDD evidence
+
+- RED command: focused compilation of `server/scripts/verifyCoHostedIngress.js` through the static plan contracts.
+- RED result: exit 1 in 0.2 s with `The cohost plan bootstrap bridge must install the approved root-owned snapshot through the launcher`; the failure output showed the direct `/usr/bin/bash /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh` command.
+- Minimal implementation: added one August-plan bootstrap-block contract and changed only the August cohost plan's Step 2 chicken-egg wording, Step 3 strict shell, and its matching expected-result paragraph.
+- GREEN: the same focused plan contract exited 0 in 0.2 s.
+- Static checks: `node --check server/scripts/verifyCoHostedIngress.js` exited 0; the extracted Step 3 fenced block passed Bash `-n`; `git diff --check` exited 0; direct checkout-bootstrap search reported `direct_checkout_bootstrap=0`; protected-file diff was empty.
+- No full suite was rerun because this round changes only one human plan plus its focused static contract and the task report.
+
+No real ECS, cloud, Docker, Nginx, GitLab, Certbot, database, remote Git, push, or remote-query operation was executed. No credential, production value, public IP, or private-key material was read or recorded.
+
+### Commit
+
+- Focused Fix round3 commit to follow: `docs: dispatch cohost bootstrap through launcher`.

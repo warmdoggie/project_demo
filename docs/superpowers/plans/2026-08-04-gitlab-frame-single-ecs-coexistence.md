@@ -544,7 +544,7 @@ Create a GitLab project deploy token scoped only to `read_repository`, deliver i
 
 - [ ] **Step 2: Clone and verify the candidate**
 
-Clone into `/srv/frame/app` as root using the temporary credential helper because `frame-deploy` does not exist until bootstrap. Fetch the exact full SHA, detach checkout to it, then run replacement-disabled trust checks:
+Clone into `/srv/frame/app` as root using the temporary credential helper because `frame-deploy` does not exist until the strict bootstrap bridge in Step 3. Fetch the exact full SHA, detach checkout to it, then run replacement-disabled trust checks:
 
 ```bash
 CANDIDATE_SHA='0123456789abcdef0123456789abcdef01234567'
@@ -564,15 +564,36 @@ if [[ ! "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
 fi
 sudo env CANDIDATE_SHA="$CANDIDATE_SHA" FRAME_SHARED_INGRESS=true /usr/bin/bash -Eeuo pipefail -c '
   checkout_mode="$(stat -c "%U:%G %a" /srv/frame/app)"
-  script_mode="$(stat -c "%U:%G %a" /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh)"
+  bootstrap_mode="$(stat -c "%U:%G %a" /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh)"
+  launcher_mode="$(stat -c "%U:%G %a" /srv/frame/app/deploy/scripts/frame-operations.sh)"
   head="$(git --no-replace-objects -C /srv/frame/app rev-parse "HEAD^{commit}")"
   dirty="$(git --no-replace-objects -C /srv/frame/app --no-optional-locks status --porcelain --untracked-files=normal)"
   test "$checkout_mode" = "root:root 750"
-  test "$script_mode" = "root:root 755"
+  test "$bootstrap_mode" = "root:root 755"
+  test "$launcher_mode" = "root:root 755"
   test "$head" = "$CANDIDATE_SHA"
   test -z "$dirty"
-  FRAME_SHARED_INGRESS=true FRAME_OPERATIONS_CANDIDATE_SHA="$CANDIDATE_SHA" \
-    /usr/bin/bash /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh
+  if ! id -u frame-deploy >/dev/null 2>&1; then
+    useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin frame-deploy
+  fi
+  usermod --lock --home /nonexistent --shell /usr/sbin/nologin frame-deploy
+  chown root:frame-deploy /srv/frame/app
+  chmod 0750 /srv/frame/app
+  deploy_head="$(sudo -u frame-deploy -- git --no-replace-objects -C /srv/frame/app rev-parse "HEAD^{commit}")"
+  deploy_dirty="$(sudo -u frame-deploy -- git --no-replace-objects -C /srv/frame/app --no-optional-locks status --porcelain --untracked-files=normal)"
+  test "$deploy_head" = "$CANDIDATE_SHA"
+  test -z "$deploy_dirty"
+  install -d -o root -g root -m 0755 /usr/local/sbin
+  launcher_temp="$(mktemp /usr/local/sbin/.frame-operations.XXXXXX)"
+  cleanup_launcher() { rm -f -- "$launcher_temp"; }
+  trap cleanup_launcher EXIT
+  install -o root -g root -m 0755 /srv/frame/app/deploy/scripts/frame-operations.sh "$launcher_temp"
+  cmp -s -- /srv/frame/app/deploy/scripts/frame-operations.sh "$launcher_temp"
+  mv -f -- "$launcher_temp" /usr/local/sbin/frame-operations
+  trap - EXIT
+  /usr/local/sbin/frame-operations install "$CANDIDATE_SHA"
+  FRAME_SHARED_INGRESS=true \
+    /usr/local/sbin/frame-operations bootstrap "$CANDIDATE_SHA"
 '
 sudo test -x /usr/local/sbin/frame-operations
 sudo grep -Fx "$CANDIDATE_SHA" "/usr/local/lib/frame-operations/releases/$CANDIDATE_SHA/candidate-sha"
@@ -581,7 +602,7 @@ systemctl is-active nginx || true
 docker inspect gitlab --format '{{.State.Health.Status}}'
 ```
 
-Expected: Nginx is enabled but inactive; GitLab remains healthy on public `80/443`; FRAME directories and tooling exist. This is the only root execution of checkout script bytes. Any later rerun must revalidate the exact SHA and use `/usr/local/sbin/frame-operations bootstrap "$CANDIDATE_SHA"`.
+Expected: Nginx is enabled but inactive; GitLab remains healthy on public `80/443`; FRAME directories and tooling exist. The one-time chicken-egg bridge verifies and atomically publishes only the fixed launcher from the root-owned exact checkout; it installs the immutable candidate snapshot before dispatching bootstrap, so root never executes checkout bootstrap bytes. Any later rerun must revalidate the exact SHA and use `/usr/local/sbin/frame-operations bootstrap "$CANDIDATE_SHA"`.
 
 After bootstrap, verify ownership and the same immutable checkout through the deployment identity:
 

@@ -162,6 +162,7 @@ assert.match(switchScript, /HEALTH_DELAY_SECONDS=5/);
 
 const cohostRunbook = read("docs/operations/frame-gitlab-cohost-runbook.md");
 const cohostRunbookZh = read("docs/operations/frame-gitlab-cohost-runbook.zh-CN.md");
+const cohostPlan = read("docs/superpowers/plans/2026-08-04-gitlab-frame-single-ecs-coexistence.md");
 const fencedBlocks = (source) => [...source.matchAll(/```[^\r\n]*(?:\r\n|\n)[\s\S]*?```/g)]
   .map((match) => match[0]);
 const englishBlocks = fencedBlocks(cohostRunbook);
@@ -179,6 +180,14 @@ for (const source of [cohostRunbook, cohostRunbookZh]) {
   assert.doesNotMatch(source, /^cd \/srv\/frame\/app\s*$/m,
     "Cohost commands must not require operator access to the deploy-owned checkout");
 }
+const cohostPlanBootstrap = fencedBlocks(cohostPlan)
+  .find((block) => block.includes("CANDIDATE_SHA") && block.includes("FRAME_SHARED_INGRESS=true")) || "";
+assert.match(cohostPlanBootstrap, /\/usr\/local\/sbin\/frame-operations install "\$CANDIDATE_SHA"/,
+  "The cohost plan bootstrap bridge must install the approved root-owned snapshot through the launcher");
+assert.match(cohostPlanBootstrap, /FRAME_SHARED_INGRESS=true[\s\\\n]+\/usr\/local\/sbin\/frame-operations bootstrap "\$CANDIDATE_SHA"/,
+  "The cohost plan strict root shell must dispatch bootstrap through the root-owned launcher with the approved SHA");
+assert.doesNotMatch(cohostPlanBootstrap, /\/usr\/bin\/bash \/srv\/frame\/app\/deploy\/scripts\/bootstrap-ubuntu\.sh/,
+  "The cohost plan must never execute checkout bootstrap bytes directly as root");
 
 function makeHarness(name, options = {}) {
   const temporaryRoot = fs.mkdtempSync(path.join(root, `.frame-cohost-${name}-`));
