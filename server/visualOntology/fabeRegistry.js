@@ -1,5 +1,6 @@
 const { createHttpError } = require("../utils/errors");
-const { contentDigest, deepFreeze } = require("./artifactSchema");
+const { validateFactRegistry } = require("../services/promptFactRegistry");
+const { SHA256_PATTERN, contentDigest, deepFreeze } = require("./artifactSchema");
 
 const CLAIM_TYPES = new Set(["unique", "common", "assurance"]);
 const PRIORITIES = new Set(["primary", "secondary"]);
@@ -14,7 +15,7 @@ const OWN_PRODUCT_ROLES = new Set([
   "product_accessory"
 ]);
 const REFERENCE_SOURCE_ROLES = new Set(["style_reference", "competitor_reference"]);
-const FABE_APPROVAL_SCHEMA_VERSION = "fabe-approval-v1";
+const FABE_APPROVAL_SCHEMA_VERSION = "signed-fabe-approval-v2";
 
 function clean(value) { return typeof value === "string" ? value.trim() : ""; }
 function isPlainObject(value) { return !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype; }
@@ -27,50 +28,26 @@ function canonicalClaim(entry) {
     benefit: clean(entry.benefit),
     evidence: entry.evidence.map((item) => ({ type: clean(item.type), ref: clean(item.ref) }))
       .sort((left, right) => left.type.localeCompare(right.type) || left.ref.localeCompare(right.ref)),
-    claimType: entry.claimType,
-    priority: entry.priority
+    claimType: clean(entry.claimType),
+    priority: clean(entry.priority)
   };
-}
-
-function validateApprovalArtifact(entry) {
-  const artifact = entry.approvalArtifact;
-  if (!isPlainObject(artifact)) throw createHttpError(400, "FABE_APPROVAL_ARTIFACT_REQUIRED", "Approved FABE entries require a serializable approval artifact", { claimId: entry.claimId });
-  const keys = ["schemaVersion", "reviewId", "reviewer", "reviewedAt", "claimDigest", "contentDigest"];
-  if (Object.keys(artifact).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(artifact, key))
-    || artifact.schemaVersion !== FABE_APPROVAL_SCHEMA_VERSION || ![artifact.reviewId, artifact.reviewer, artifact.reviewedAt, artifact.claimDigest, artifact.contentDigest].every(clean)) {
-    throw createHttpError(400, "FABE_APPROVAL_ARTIFACT_INVALID", "FABE approval artifact schema is invalid", { claimId: entry.claimId });
-  }
-  if (Number.isNaN(Date.parse(artifact.reviewedAt))) throw createHttpError(400, "FABE_APPROVAL_ARTIFACT_INVALID", "FABE review timestamp is invalid", { claimId: entry.claimId });
-  const expectedClaimDigest = contentDigest(canonicalClaim(entry));
-  const expectedArtifactDigest = contentDigest({
-    schemaVersion: artifact.schemaVersion,
-    reviewId: artifact.reviewId,
-    reviewer: artifact.reviewer,
-    reviewedAt: artifact.reviewedAt,
-    claimDigest: artifact.claimDigest
-  });
-  if (artifact.claimDigest !== expectedClaimDigest || artifact.contentDigest !== expectedArtifactDigest) {
-    throw createHttpError(400, "FABE_APPROVAL_DIGEST_INVALID", "FABE approval artifact does not match approved content", { claimId: entry.claimId });
-  }
 }
 
 function validateFabeRegistry(entries, state) {
   if (!Array.isArray(entries)) throw createHttpError(400, "FABE_ENTRIES_INVALID", "FABE entries must be an array");
   if (entries.length > 4) throw createHttpError(400, "FABE_LIMIT_EXCEEDED", "A pilot suite supports at most four active selling points");
-  if (entries.filter((entry) => entry?.priority === "primary").length > 2) throw createHttpError(400, "FABE_PRIMARY_LIMIT_EXCEEDED", "A pilot suite supports at most two primary selling points");
+  if (entries.filter((entry) => clean(entry?.priority) === "primary").length > 2) throw createHttpError(400, "FABE_PRIMARY_LIMIT_EXCEEDED", "A pilot suite supports at most two primary selling points");
   const claimIds = new Set();
   entries.forEach((entry) => {
     if (!entry || typeof entry !== "object" || !clean(entry.claimId) || !clean(entry.feature) || !clean(entry.advantage) || !clean(entry.benefit)) throw createHttpError(400, "FABE_REQUIRED_FIELD_MISSING", "FABE requires F, A, and B", { claimId: entry?.claimId });
     const claimId = clean(entry.claimId);
     if (claimIds.has(claimId)) throw createHttpError(400, "FABE_CLAIM_ID_DUPLICATE", "FABE claim IDs must be unique after canonicalization", { claimId });
     claimIds.add(claimId);
-    if (!CLAIM_TYPES.has(entry.claimType) || !PRIORITIES.has(entry.priority)) throw createHttpError(400, "FABE_ENUM_INVALID", "FABE type or priority is invalid", { claimId: entry.claimId });
+    if (!CLAIM_TYPES.has(clean(entry.claimType)) || !PRIORITIES.has(clean(entry.priority))) throw createHttpError(400, "FABE_ENUM_INVALID", "FABE type or priority is invalid", { claimId: entry.claimId });
     if (!Array.isArray(entry.evidence) || !entry.evidence.length || entry.evidence.some((item) => !item || !clean(item.type) || !clean(item.ref))) throw createHttpError(400, "FABE_EVIDENCE_REQUIRED", "FABE requires traceable evidence", { claimId: entry.claimId });
-    const controlledState = (entry.status === "pending" && entry.source === "user_submitted" && entry.approvalArtifact === undefined) || (entry.status === "approved" && entry.source === "user_verified");
     if (state === "pending" && (entry.status !== "pending" || entry.source !== "user_submitted")) throw createHttpError(400, "FABE_REGISTRY_STATE_INVALID", "FABE approval requires pending user-submitted entries", { claimId: entry.claimId });
-    if (state === "controlled" && !controlledState) throw createHttpError(400, "FABE_REGISTRY_STATE_INVALID", "FABE registry entry state is not controlled", { claimId: entry.claimId });
-    if (state === "controlled" && entry.status === "approved") validateApprovalArtifact(entry);
   });
+  return entries;
 }
 
 function createFabeRegistry(entries) {
@@ -78,33 +55,82 @@ function createFabeRegistry(entries) {
   return deepFreeze(entries.map((entry) => ({ ...canonicalClaim(entry), status: "pending", source: "user_submitted" })));
 }
 
-function approveFabeEntries(registry, review) {
-  validateFabeRegistry(registry, "pending");
-  const reviewKeys = ["approvedClaimIds", "reviewId", "reviewer", "reviewedAt"];
-  if (!isPlainObject(review) || Object.keys(review).length !== reviewKeys.length || reviewKeys.some((key) => !Object.prototype.hasOwnProperty.call(review, key)) || !Array.isArray(review.approvedClaimIds) || review.approvedClaimIds.some((claimId) => !clean(claimId)) || ![review.reviewId, review.reviewer, review.reviewedAt].every(clean) || Number.isNaN(Date.parse(review.reviewedAt))) throw createHttpError(400, "FABE_REVIEW_INVALID", "FABE review requires claim IDs and traceable review metadata");
-  const normalizedApprovedIds = review.approvedClaimIds.map(clean);
-  const approved = new Set(normalizedApprovedIds);
-  if (approved.size !== normalizedApprovedIds.length) throw createHttpError(400, "FABE_REVIEW_DUPLICATE", "FABE review contains duplicate claim IDs");
-  const known = new Set(registry.map((entry) => entry.claimId));
-  const unknown = [...approved].filter((claimId) => !known.has(claimId));
-  if (unknown.length) throw createHttpError(400, "FABE_APPROVED_CLAIM_UNKNOWN", "FABE review includes unknown claim IDs", { claimIds: unknown });
-  return deepFreeze(registry.map((entry) => {
-    if (!approved.has(entry.claimId)) return entry;
-    const claimDigest = contentDigest(canonicalClaim(entry));
-    const approvalPayload = {
-      schemaVersion: FABE_APPROVAL_SCHEMA_VERSION,
-      reviewId: clean(review.reviewId),
-      reviewer: clean(review.reviewer),
-      reviewedAt: clean(review.reviewedAt),
-      claimDigest
-    };
-    return { ...entry, status: "approved", source: "user_verified", approvalArtifact: { ...approvalPayload, contentDigest: contentDigest(approvalPayload) } };
-  }));
+function validateReview(review) {
+  if (!isPlainObject(review) || !clean(review.productFactDigest) || !SHA256_PATTERN.test(review.productFactDigest)
+    || !clean(review.reviewId) || !clean(review.reviewerId) || !clean(review.reviewedAt)
+    || Number.isNaN(Date.parse(review.reviewedAt))) {
+    throw createHttpError(400, "FABE_REVIEW_INVALID", "FABE approval requires canonical facts and traceable review metadata");
+  }
+  try {
+    validateFactRegistry(review.factRegistry);
+  } catch (error) {
+    throw createHttpError(400, "FABE_FACT_REGISTRY_INVALID", error.message);
+  }
+  if (contentDigest(review.factRegistry) !== review.productFactDigest) {
+    throw createHttpError(400, "FABE_FACT_DIGEST_INVALID", "FABE product fact digest does not match the canonical fact registry");
+  }
+  return review;
 }
 
-function selectApprovedFabe(registry = []) {
-  validateFabeRegistry(registry, "controlled");
-  return deepFreeze(registry.filter((entry) => entry.status === "approved" && entry.source === "user_verified").map((entry) => ({ ...entry, evidence: entry.evidence.map((item) => ({ ...item })), approvalArtifact: { ...entry.approvalArtifact } })));
+function createFabeApprovalArtifact(registry, review, authority) {
+  const claims = validateFabeRegistry(registry, "pending").map(canonicalClaim);
+  validateReview(review);
+  const knownFactIds = new Set(Object.keys(review.factRegistry.byId));
+  const unresolved = claims.flatMap((claim) => claim.evidence
+    .filter((evidence) => !knownFactIds.has(evidence.ref))
+    .map((evidence) => ({ claimId: claim.claimId, ...evidence })));
+  if (unresolved.length) throw createHttpError(400, "FABE_EVIDENCE_UNRESOLVED", "FABE evidence must resolve to the canonical fact registry", { evidence: unresolved });
+  const payload = deepFreeze({
+    schemaVersion: FABE_APPROVAL_SCHEMA_VERSION,
+    productFactDigest: review.productFactDigest,
+    claims,
+    reviewId: clean(review.reviewId),
+    reviewedAt: clean(review.reviewedAt)
+  });
+  return authority.sign({
+    artifactType: FABE_APPROVAL_SCHEMA_VERSION,
+    payloadSchemaVersion: payload.schemaVersion,
+    payload,
+    parentDigests: [payload.productFactDigest],
+    reviewerId: clean(review.reviewerId),
+    signedAt: payload.reviewedAt
+  });
+}
+
+function approveFabeEntries(registry, review, authority) {
+  validateFabeRegistry(registry, "pending");
+  if (!Array.isArray(review?.approvedClaimIds) || review.approvedClaimIds.some((claimId) => !clean(claimId))) {
+    throw createHttpError(400, "FABE_REVIEW_INVALID", "FABE review requires claim IDs and traceable review metadata");
+  }
+  const approvedClaimIds = review.approvedClaimIds.map(clean);
+  const approved = new Set(approvedClaimIds);
+  if (approved.size !== approvedClaimIds.length) throw createHttpError(400, "FABE_REVIEW_DUPLICATE", "FABE review contains duplicate claim IDs");
+  const known = new Set(registry.map((entry) => clean(entry.claimId)));
+  const unknown = approvedClaimIds.filter((claimId) => !known.has(claimId));
+  if (unknown.length) throw createHttpError(400, "FABE_APPROVED_CLAIM_UNKNOWN", "FABE review includes unknown claim IDs", { claimIds: unknown });
+  return createFabeApprovalArtifact(registry.filter((entry) => approved.has(clean(entry.claimId))), review, authority);
+}
+
+function selectApprovedFabe(artifact, authority) {
+  const payload = authority.verify(artifact, {
+    artifactType: FABE_APPROVAL_SCHEMA_VERSION,
+    payloadSchemaVersion: FABE_APPROVAL_SCHEMA_VERSION
+  });
+  const keys = ["schemaVersion", "productFactDigest", "claims", "reviewId", "reviewedAt"];
+  if (!isPlainObject(payload) || Object.keys(payload).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(payload, key))
+    || payload.schemaVersion !== FABE_APPROVAL_SCHEMA_VERSION || !SHA256_PATTERN.test(payload.productFactDigest)
+    || !Array.isArray(payload.claims) || !clean(payload.reviewId) || !clean(payload.reviewedAt) || payload.reviewedAt !== artifact.signedAt) {
+    throw createHttpError(400, "FABE_APPROVAL_ARTIFACT_INVALID", "Signed FABE approval payload is invalid");
+  }
+  if (artifact.parentDigests.length !== 1 || artifact.parentDigests[0] !== payload.productFactDigest) {
+    throw createHttpError(400, "VISUAL_ARTIFACT_PARENT_INVALID", "Signed FABE approval must be bound to its canonical product facts");
+  }
+  const claims = payload.claims.map(canonicalClaim);
+  validateFabeRegistry(claims.map((claim) => ({ ...claim, status: "pending", source: "user_submitted" })), "pending");
+  if (contentDigest(claims) !== contentDigest(payload.claims)) {
+    throw createHttpError(400, "FABE_APPROVAL_ARTIFACT_INVALID", "Signed FABE claims are not canonical");
+  }
+  return deepFreeze(claims);
 }
 
 function validateProductStrategy(strategy = {}) {
@@ -124,4 +150,4 @@ function validateProductStrategy(strategy = {}) {
   return { ...strategy, fabe: createFabeRegistry(strategy.fabe) };
 }
 
-module.exports = { FABE_APPROVAL_SCHEMA_VERSION, approveFabeEntries, createFabeRegistry, selectApprovedFabe, validateProductStrategy };
+module.exports = { FABE_APPROVAL_SCHEMA_VERSION, approveFabeEntries, createFabeApprovalArtifact, createFabeRegistry, selectApprovedFabe, validateProductStrategy };

@@ -1,5 +1,6 @@
 const { createHttpError } = require("../utils/errors");
-const { contentDigest, freezeClone } = require("./artifactSchema");
+const { isDeepStrictEqual } = require("node:util");
+const { freezeClone } = require("./artifactSchema");
 
 const EVIDENCE_LEVELS = new Set([
   "verified_performance",
@@ -15,7 +16,7 @@ const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const PERCEPTUAL_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const NEAR_DUPLICATE_DISTANCE = 8;
 const REAL_MANIFEST_SCHEMA_VERSION = "visual-pilot-manifest-v1";
-const PREPARED_MANIFEST_SCHEMA_VERSION = "prepared-visual-manifest-v1";
+const PREPARED_MANIFEST_SCHEMA_VERSION = "signed-prepared-manifest-v2";
 const REAL_REVIEW_STATUSES = new Set(["approved"]);
 const REAL_RIGHTS_STATUSES = new Set(["approved_internal_research", "owned"]);
 
@@ -85,8 +86,8 @@ function validateRealPilotManifest(manifest) {
   const normalized = validateSampleManifest(manifest);
   const listingCount = new Set(normalized.samples.map((sample) => sample.listingId)).size;
   const categoryCount = new Set(normalized.samples.map((sample) => sample.normalizedCategory)).size;
-  if (normalized.samples.length < 30 || normalized.samples.length > 60 || listingCount < 12 || listingCount > 20 || categoryCount < 4 || categoryCount > 6) {
-    invalid("SAMPLE_REAL_PILOT_ENVELOPE_INVALID", "Real pilot requires 30-60 images, 12-20 listings, and 4-6 categories", { imageCount: normalized.samples.length, listingCount, categoryCount });
+  if (normalized.samples.length < 30 || normalized.samples.length > 60 || listingCount < 12 || listingCount > 30 || categoryCount < 4 || categoryCount > 8) {
+    invalid("SAMPLE_REAL_PILOT_ENVELOPE_INVALID", "Real pilot requires 30-60 images, 12-30 listings, and 4-8 categories", { imageCount: normalized.samples.length, listingCount, categoryCount });
   }
   const required = ["productFamilyId", "sourceUrlOrInternalSource", "capturedAt", "width", "height", "reviewStatus", "rightsStatus", "rightsReviewedBy", "rightsReviewedAt"];
   normalized.samples.forEach((sample) => {
@@ -240,36 +241,138 @@ function summarizeManifest(manifest) {
   };
 }
 
-function createPreparedManifestArtifact(manifest, assignments) {
-  const normalized = validateRealPilotManifest(manifest);
-  const partitions = partitionByListing(normalized, assignments);
-  const payload = {
-    schemaVersion: PREPARED_MANIFEST_SCHEMA_VERSION,
-    datasetVersion: normalized.datasetVersion,
-    manifestDigest: contentDigest(normalized),
-    splitDigest: contentDigest(assignments),
-    samples: normalized.samples,
-    provenanceRecords: normalized.provenanceRecords,
-    summary: summarizeManifest(normalized),
-    partitionCounts: Object.fromEntries(Object.entries(partitions).map(([split, samples]) => [split, samples.length]))
-  };
-  return freezeClone({ ...payload, contentDigest: contentDigest(payload) });
+function exactDuplicateGroups(samples) {
+  const groups = new Map();
+  samples.forEach((sample) => {
+    if (sample.duplicateOf === undefined) return;
+    if (!groups.has(sample.duplicateOf)) groups.set(sample.duplicateOf, [sample.duplicateOf]);
+    groups.get(sample.duplicateOf).push(sample.sampleId);
+  });
+  return [...groups.entries()]
+    .map(([canonicalSampleId, sampleIds]) => ({ canonicalSampleId, sampleIds: sampleIds.sort(compareStrings) }))
+    .sort((left, right) => compareStrings(left.canonicalSampleId, right.canonicalSampleId));
 }
 
-function validatePreparedManifestArtifact(artifact) {
-  const keys = ["schemaVersion", "datasetVersion", "manifestDigest", "splitDigest", "samples", "provenanceRecords", "summary", "partitionCounts", "contentDigest"];
-  if (!isPlainObject(artifact) || Object.keys(artifact).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(artifact, key)) || artifact.schemaVersion !== PREPARED_MANIFEST_SCHEMA_VERSION
-    || !nonEmptyString(artifact.datasetVersion) || !SHA256_PATTERN.test(artifact.manifestDigest) || !SHA256_PATTERN.test(artifact.splitDigest) || !Array.isArray(artifact.samples) || !Array.isArray(artifact.provenanceRecords)) {
+function manifestRights(manifest) {
+  return {
+    samples: manifest.samples.map((sample) => ({
+      sampleId: sample.sampleId,
+      reviewStatus: sample.reviewStatus,
+      rightsStatus: sample.rightsStatus,
+      rightsReviewedBy: sample.rightsReviewedBy,
+      rightsReviewedAt: sample.rightsReviewedAt
+    })),
+    provenanceRecords: manifest.provenanceRecords.map((record) => ({
+      refId: record.refId,
+      reviewStatus: record.reviewStatus,
+      rightsStatus: record.rightsStatus,
+      reviewedBy: record.reviewedBy,
+      reviewedAt: record.reviewedAt
+    }))
+  };
+}
+
+function canonicalAssignments(assignments) {
+  return Object.fromEntries(Object.keys(assignments).sort(compareStrings).map((listingId) => [listingId, assignments[listingId]]));
+}
+
+function partitionCounts(partitions) {
+  return Object.fromEntries(Object.entries(partitions).map(([split, samples]) => [split, samples.length]));
+}
+
+function assignmentsFromPartitions(partitions) {
+  const assignments = {};
+  Object.entries(partitions).forEach(([split, samples]) => {
+    samples.forEach((sample) => { assignments[sample.listingId] = split; });
+  });
+  return canonicalAssignments(assignments);
+}
+
+function duplicateComponents(manifest, summary) {
+  return {
+    exact: exactDuplicateGroups(manifest.samples),
+    perceptual: summary.nearDuplicateGroups
+  };
+}
+
+function assertPreparedSummary(payload, recomputedSummary, recomputedPartitions) {
+  const expected = {
+    summary: recomputedSummary,
+    assignments: assignmentsFromPartitions(recomputedPartitions),
+    partitionCounts: partitionCounts(recomputedPartitions),
+    duplicateComponents: duplicateComponents({ samples: payload.samples }, recomputedSummary),
+    rights: manifestRights({ samples: payload.samples, provenanceRecords: payload.provenanceRecords })
+  };
+  const actual = Object.fromEntries(Object.keys(expected).map((key) => [key, payload[key]]));
+  if (!isDeepStrictEqual(actual, expected)) {
+    invalid("VISUAL_PREPARED_MANIFEST_CONTENT_INVALID", "Prepared manifest summaries and governed content must be recomputed from signed samples");
+  }
+}
+
+function validatePreparedReview(review) {
+  if (!isPlainObject(review) || !nonEmptyString(review.reviewId) || !nonEmptyString(review.reviewerId) || !nonEmptyString(review.reviewedAt)
+    || Number.isNaN(Date.parse(review.reviewedAt)) || new Date(review.reviewedAt).toISOString() !== review.reviewedAt) {
+    invalid("VISUAL_PREPARED_MANIFEST_REVIEW_INVALID", "Prepared manifest requires traceable review metadata");
+  }
+}
+
+function createPreparedManifestArtifact(manifest, assignments, review, authority) {
+  const normalized = validateRealPilotManifest(manifest);
+  const partitions = partitionByListing(normalized, assignments);
+  validatePreparedReview(review);
+  const summary = summarizeManifest(normalized);
+  const payload = freezeClone({
+    schemaVersion: PREPARED_MANIFEST_SCHEMA_VERSION,
+    manifestSchemaVersion: normalized.schemaVersion,
+    datasetVersion: normalized.datasetVersion,
+    platform: normalized.platform,
+    samples: normalized.samples,
+    provenanceRecords: normalized.provenanceRecords,
+    assignments: canonicalAssignments(assignments),
+    summary,
+    partitionCounts: partitionCounts(partitions),
+    duplicateComponents: duplicateComponents(normalized, summary),
+    rights: manifestRights(normalized),
+    reviewId: review.reviewId.trim(),
+    reviewerId: review.reviewerId.trim(),
+    reviewedAt: review.reviewedAt
+  });
+  return authority.sign({
+    artifactType: PREPARED_MANIFEST_SCHEMA_VERSION,
+    payloadSchemaVersion: payload.schemaVersion,
+    payload,
+    parentDigests: [],
+    reviewerId: payload.reviewerId,
+    signedAt: payload.reviewedAt
+  });
+}
+
+function validatePreparedManifestArtifact(artifact, authority) {
+  const payload = authority.verify(artifact, {
+    artifactType: PREPARED_MANIFEST_SCHEMA_VERSION,
+    payloadSchemaVersion: PREPARED_MANIFEST_SCHEMA_VERSION,
+    parentDigests: []
+  });
+  const keys = ["schemaVersion", "manifestSchemaVersion", "datasetVersion", "platform", "samples", "provenanceRecords", "assignments", "summary", "partitionCounts", "duplicateComponents", "rights", "reviewId", "reviewerId", "reviewedAt"];
+  if (!isPlainObject(payload) || Object.keys(payload).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(payload, key))
+    || payload.schemaVersion !== PREPARED_MANIFEST_SCHEMA_VERSION || !nonEmptyString(payload.reviewId) || !nonEmptyString(payload.reviewerId)
+    || payload.reviewerId !== artifact.reviewerId || payload.reviewedAt !== artifact.signedAt) {
     invalid("SAMPLE_PREPARED_MANIFEST_INVALID", "Prepared manifest artifact schema is invalid");
   }
-  const { contentDigest: actualDigest, ...payload } = artifact;
-  if (!SHA256_PATTERN.test(actualDigest) || actualDigest !== contentDigest(payload)) invalid("SAMPLE_PREPARED_MANIFEST_DIGEST_INVALID", "Prepared manifest artifact digest is invalid");
-  const sampleIds = new Set();
-  artifact.samples.forEach((sample) => {
-    if (!nonEmptyString(sample.sampleId) || sampleIds.has(sample.sampleId) || !REAL_RIGHTS_STATUSES.has(sample.rightsStatus) || !REAL_REVIEW_STATUSES.has(sample.reviewStatus)) invalid("SAMPLE_PREPARED_MANIFEST_INVALID", "Prepared manifest samples must remain unique and approved", { sampleId: sample?.sampleId });
-    sampleIds.add(sample.sampleId);
+  validatePreparedReview(payload);
+  const manifest = validateRealPilotManifest({
+    schemaVersion: payload.manifestSchemaVersion,
+    datasetVersion: payload.datasetVersion,
+    platform: payload.platform,
+    provenanceRecords: payload.provenanceRecords,
+    samples: payload.samples
   });
-  return freezeClone(artifact);
+  if (!isDeepStrictEqual(payload.samples, manifest.samples)) {
+    invalid("VISUAL_PREPARED_MANIFEST_CONTENT_INVALID", "Prepared manifest samples must be canonical");
+  }
+  const partitions = partitionByListing(manifest, payload.assignments);
+  assertPreparedSummary(payload, summarizeManifest(manifest), partitions);
+  return freezeClone(payload);
 }
 
 module.exports = { PREPARED_MANIFEST_SCHEMA_VERSION, REAL_MANIFEST_SCHEMA_VERSION, createPreparedManifestArtifact, partitionByListing, summarizeManifest, validatePreparedManifestArtifact, validateRealPilotManifest, validateSampleManifest };

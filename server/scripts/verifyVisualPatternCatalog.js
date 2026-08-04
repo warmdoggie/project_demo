@@ -1,4 +1,4 @@
-const { getPattern, listPatterns, validatePatternCard } = require("../visualOntology/patternCatalog");
+const { NO_PATTERN_CONTROL_VERSION, PATTERN_SELECTION_SCHEMA_VERSION, createNoPatternControl, getPattern, listPatterns, validatePatternCard } = require("../visualOntology/patternCatalog");
 const fixture = require("../fixtures/visual-patterns-cosmetics-v0.1.json");
 const { getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
 
@@ -60,6 +60,11 @@ expect(JSON.stringify(fixture) === fixtureBefore, "Catalog queries must not muta
 const changed = getPattern(expectedIds[0]);
 changed.categoryScope[0] = "changed";
 expect(getPattern(expectedIds[0]).categoryScope[0] === "cosmetics", "Caller mutations cannot change catalog authority");
+expect(NO_PATTERN_CONTROL_VERSION === "no-pattern-control-v2", "Unsupported category-slot controls must use the v2 control schema");
+expect(PATTERN_SELECTION_SCHEMA_VERSION === "signed-pattern-selection-v2", "Pattern selections must use the signed v2 payload schema");
+const homeControl = createNoPatternControl({ category: "home", slotId: "hero", provenanceRef: "pilot:no-pattern:home:hero", knownBiases: ["cosmetics-only catalog"] });
+expect(homeControl.mode === "no_pattern_control" && homeControl.version === "no-pattern-control-v2", "Unsupported home hero must use an explicit v2 no-pattern control");
+expectError(() => createNoPatternControl({ category: "cosmetics", slotId: "hero", provenanceRef: "invalid", knownBiases: ["invalid"] }), "VISUAL_PATTERN_CONTROL_INVALID");
 
 expectError(() => listPatterns(), "VISUAL_PATTERN_QUERY_INVALID");
 expectError(() => listPatterns({ category: "cosmetics" }), "VISUAL_PATTERN_QUERY_INVALID");

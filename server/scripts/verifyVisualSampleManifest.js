@@ -1,5 +1,7 @@
 const fixtures = require("../fixtures/visual-ontology-pilot-fixtures.json");
-const { partitionByListing, summarizeManifest, validateSampleManifest } = require("../visualOntology/sampleManifest");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const { createPreparedManifestArtifact, partitionByListing, summarizeManifest, validatePreparedManifestArtifact, validateRealPilotManifest, validateSampleManifest } = require("../visualOntology/sampleManifest");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -17,6 +19,41 @@ function expectError(action, code) {
 
 function copy(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+function realManifest() {
+  const categories = ["cosmetics", "home", "electronics", "apparel", "sports"];
+  return {
+    schemaVersion: "visual-pilot-manifest-v1",
+    datasetVersion: "sample-manifest-verifier-v2",
+    platform: "TEMU",
+    provenanceRecords: [],
+    samples: Array.from({ length: 30 }, (_, index) => {
+      const listingIndex = Math.floor(index / 2);
+      const category = categories[listingIndex % categories.length];
+      const sampleId = `real_sample_${String(index + 1).padStart(3, "0")}`;
+      return {
+        sampleId,
+        listingId: `real_listing_${String(listingIndex + 1).padStart(3, "0")}`,
+        normalizedCategory: category,
+        sourceType: "local_synthetic",
+        assetRef: `local://synthetic/${sampleId}.png`,
+        slot: index % 2 === 0 ? "hero" : "product_detail",
+        evidenceLevel: "own_product",
+        sha256: contentDigest({ sampleId }),
+        perceptualHash: `${(index + 1).toString(2).padStart(5, "0").repeat(12)}0000`.match(/.{4}/g).map((bits) => Number.parseInt(bits, 2).toString(16)).join(""),
+        productFamilyId: `family_${listingIndex + 1}`,
+        sourceUrlOrInternalSource: `local://source/${sampleId}`,
+        capturedAt: "2026-08-04T00:00:00.000Z",
+        width: 1200,
+        height: 1200,
+        reviewStatus: "approved",
+        rightsStatus: "owned",
+        rightsReviewedBy: "rights_reviewer_001",
+        rightsReviewedAt: "2026-08-04T00:00:00.000Z"
+      };
+    })
+  };
 }
 
 const fixtureBeforeSummary = JSON.stringify(fixtures.manifest);
@@ -122,4 +159,30 @@ expectError(() => partitionByListing(manifest, missingSplit), "SAMPLE_SPLIT_REQU
 expectError(() => partitionByListing(manifest, []), "SAMPLE_SPLIT_ASSIGNMENTS_INVALID");
 expectError(() => partitionByListing(manifest, { ...fixtures.splitAssignments, listing_home_storage_001: "training" }), "SAMPLE_SPLIT_INVALID");
 
-console.log(JSON.stringify({ ok: true, samples: manifest.samples.length }, null, 2));
+const real = realManifest();
+const realAssignments = Object.fromEntries([...new Set(real.samples.map((sample) => sample.listingId))]
+  .map((listingId, index) => [listingId, ["discovery", "validation", "golden"][index % 3]]));
+const authority = createHmacArtifactAuthority({ keyId: "manifest-test-key", secret: "test-only-manifest-artifact-secret" });
+const review = { reviewId: "manifest_review_001", reviewerId: "reviewer_001", reviewedAt: "2026-08-04T01:00:00.000Z" };
+const preparedArtifact = createPreparedManifestArtifact(real, realAssignments, review, authority);
+const prepared = validatePreparedManifestArtifact(copy(preparedArtifact), authority);
+expect(prepared.samples.length === 30 && prepared.platform === "TEMU", "Signed prepared manifest must preserve the complete real corpus");
+expect(Object.isFrozen(prepared) && Object.isFrozen(prepared.samples[0]), "Verified prepared manifest payload must be deeply frozen");
+
+const alteredSummary = copy(preparedArtifact);
+alteredSummary.payload.summary.imageCount = 29;
+const resignedSummary = authority.sign({
+  artifactType: alteredSummary.artifactType,
+  payloadSchemaVersion: alteredSummary.payloadSchemaVersion,
+  payload: alteredSummary.payload,
+  parentDigests: alteredSummary.parentDigests,
+  reviewerId: alteredSummary.reviewerId,
+  signedAt: alteredSummary.signedAt
+});
+expectError(() => validatePreparedManifestArtifact(resignedSummary, authority), "VISUAL_PREPARED_MANIFEST_CONTENT_INVALID");
+
+const tooManyCategories = copy(real);
+tooManyCategories.samples.forEach((sample, index) => { sample.normalizedCategory = `category_${index % 9}`; });
+expectError(() => validateRealPilotManifest(tooManyCategories), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+
+console.log(JSON.stringify({ ok: true, samples: manifest.samples.length, signedSamples: prepared.samples.length }, null, 2));

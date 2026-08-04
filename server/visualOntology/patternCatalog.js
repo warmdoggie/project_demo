@@ -2,6 +2,7 @@ const source = require("../fixtures/visual-patterns-cosmetics-v0.1.json");
 const { getOntologyCatalog } = require("./ontologyCatalog");
 const { createHttpError } = require("../utils/errors");
 const { validatePreparedManifestArtifact } = require("./sampleManifest");
+const { SHA256_PATTERN, contentDigest, freezeClone } = require("./artifactSchema");
 
 const VISUAL_PATTERN_VERSION = "visual-patterns-cosmetics-v0.1";
 const EVIDENCE_STRENGTHS = new Set(["verified_performance", "platform_signal", "curated_reference", "ordinary_competitor", "own_product", "generated_candidate"]);
@@ -10,7 +11,8 @@ const CARD_KEYS = ["patternId", "categoryScope", "slotScope", "sampleRefs", "sta
 const OPTIONAL_CARD_KEYS = new Set(["businessEvidenceRef"]);
 const PROVENANCE_KEYS = ["refId", "sourceDocument", "slideNumber", "evidenceKind"];
 const REQUIRED_FORBIDDEN_ELEMENTS = ["competitor_identity", "unverified_claim", "incorrect_sku"];
-const NO_PATTERN_CONTROL_VERSION = "no-pattern-control-v1";
+const NO_PATTERN_CONTROL_VERSION = "no-pattern-control-v2";
+const PATTERN_SELECTION_SCHEMA_VERSION = "signed-pattern-selection-v2";
 
 function fail(code, message, details) {
   throw createHttpError(500, code, message, details);
@@ -165,4 +167,170 @@ function validatePatternControl(control, context) {
   return freeze({ mode: "pattern", card: clone(control.card) });
 }
 
-module.exports = { NO_PATTERN_CONTROL_VERSION, VISUAL_PATTERN_VERSION, createNoPatternControl, createPatternControl, getPattern, listPatterns, validatePatternCard, validatePatternControl };
+function validatePatternReview(review) {
+  if (!isPlainObject(review) || !isNonEmptyString(review.reviewId) || !isNonEmptyString(review.reviewerId) || !isNonEmptyString(review.reviewedAt)
+    || Number.isNaN(Date.parse(review.reviewedAt)) || new Date(review.reviewedAt).toISOString() !== review.reviewedAt) {
+    throw createHttpError(400, "VISUAL_PATTERN_REVIEW_INVALID", "Pattern selection requires traceable review metadata");
+  }
+}
+
+function preparedSelectionInput(input, authority) {
+  if (!isPlainObject(input) || !isNonEmptyString(input.category) || !isNonEmptyString(input.slotId)
+    || !isPlainObject(input.preparedManifestArtifact) || !SHA256_PATTERN.test(input.preparedManifestDigest)) {
+    throw createHttpError(400, "VISUAL_PATTERN_SELECTION_INVALID", "Pattern selection requires category, slot, and a signed prepared manifest");
+  }
+  const prepared = validatePreparedManifestArtifact(input.preparedManifestArtifact, authority);
+  if (input.preparedManifestDigest !== input.preparedManifestArtifact.payloadDigest) {
+    throw createHttpError(400, "VISUAL_PATTERN_MANIFEST_MISMATCH", "Pattern selection manifest digest does not match its signed prepared manifest");
+  }
+  return { prepared, preparedManifestDigest: input.preparedManifestDigest };
+}
+
+function approvedPatternRefs(card, prepared) {
+  const approvedRefs = new Set([
+    ...prepared.samples
+      .filter((sample) => ["approved_internal_research", "owned"].includes(sample.rightsStatus) && sample.reviewStatus === "approved")
+      .map((sample) => sample.sampleId),
+    ...prepared.provenanceRecords
+      .filter((record) => ["approved_internal_research", "owned"].includes(record.rightsStatus) && record.reviewStatus === "approved")
+      .map((record) => record.refId)
+  ]);
+  const unresolved = card.sampleRefs.filter((refId) => !approvedRefs.has(refId));
+  if (unresolved.length) {
+    throw createHttpError(400, "VISUAL_PATTERN_SAMPLE_UNRESOLVED", "Pattern sample references must resolve to rights-approved prepared provenance", { patternId: card.patternId, sampleRefs: unresolved });
+  }
+  return [...card.sampleRefs].sort();
+}
+
+function createPatternSelectionArtifact(input, review, authority) {
+  validatePatternReview(review);
+  const { prepared, preparedManifestDigest } = preparedSelectionInput(input, authority);
+  const category = input.category.trim();
+  const slotId = input.slotId.trim();
+  if (Object.prototype.hasOwnProperty.call(input, "patternId") && !isNonEmptyString(input.patternId)) {
+    throw createHttpError(400, "VISUAL_PATTERN_SELECTION_INVALID", "Pattern IDs must be non-empty when supplied");
+  }
+  let selection;
+  if (isNonEmptyString(input.patternId)) {
+    const card = getPattern(input.patternId.trim());
+    if (!card.categoryScope.includes(category) || !card.slotScope.includes(slotId)) {
+      throw createHttpError(400, "VISUAL_PATTERN_SCOPE_INVALID", "Pattern card category or slot does not match selection", { patternId: card.patternId });
+    }
+    const resolvedProvenanceRefs = approvedPatternRefs(card, prepared);
+    selection = {
+      mode: "pattern",
+      patternId: card.patternId,
+      patternDigest: contentDigest(card),
+      category,
+      slotId,
+      preparedManifestDigest,
+      resolvedProvenanceRefs,
+      rightsRefs: [...resolvedProvenanceRefs]
+    };
+  } else {
+    if (listPatterns({ category, slotId }).length > 0 || !isNonEmptyString(input.reason) || !isStringArray(input.knownBiases)) {
+      throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "No-pattern control requires an unsupported category-slot, reason, and known biases", { category, slotId });
+    }
+    selection = {
+      mode: "no_pattern_control",
+      controlVersion: NO_PATTERN_CONTROL_VERSION,
+      category,
+      slotId,
+      reason: input.reason.trim(),
+      knownBiases: input.knownBiases.map((value) => value.trim()).sort(),
+      preparedManifestDigest
+    };
+  }
+  const payload = freezeClone({
+    schemaVersion: PATTERN_SELECTION_SCHEMA_VERSION,
+    ...selection,
+    reviewId: review.reviewId.trim(),
+    reviewerId: review.reviewerId.trim(),
+    reviewedAt: review.reviewedAt
+  });
+  return authority.sign({
+    artifactType: PATTERN_SELECTION_SCHEMA_VERSION,
+    payloadSchemaVersion: payload.schemaVersion,
+    payload,
+    parentDigests: [preparedManifestDigest],
+    reviewerId: payload.reviewerId,
+    signedAt: payload.reviewedAt
+  });
+}
+
+function validatePatternContext(context, authority) {
+  if (!isPlainObject(context) || !isNonEmptyString(context.category) || !isNonEmptyString(context.slotId)
+    || !isNonEmptyString(context.sampleId) || !isPlainObject(context.preparedManifestArtifact)) {
+    throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "Pattern selection validation requires category, slot, sample, and signed prepared manifest");
+  }
+  const prepared = validatePreparedManifestArtifact(context.preparedManifestArtifact, authority);
+  const sample = prepared.samples.find((item) => item.sampleId === context.sampleId);
+  if (!sample || sample.normalizedCategory !== context.category || sample.slot !== context.slotId) {
+    throw createHttpError(400, "VISUAL_PATTERN_TASK_SAMPLE_MISMATCH", "Pattern task category and slot must match its prepared sample", { sampleId: context.sampleId });
+  }
+  return prepared;
+}
+
+function validatePatternSelectionArtifact(artifact, context, authority) {
+  const prepared = validatePatternContext(context, authority);
+  const preparedManifestDigest = context.preparedManifestArtifact.payloadDigest;
+  const payload = authority.verify(artifact, {
+    artifactType: PATTERN_SELECTION_SCHEMA_VERSION,
+    payloadSchemaVersion: PATTERN_SELECTION_SCHEMA_VERSION,
+    parentDigests: [preparedManifestDigest]
+  });
+  if (!isPlainObject(payload)) {
+    throw createHttpError(400, "VISUAL_PATTERN_SELECTION_INVALID", "Signed pattern selection payload is invalid");
+  }
+  const commonKeys = ["schemaVersion", "mode", "category", "slotId", "preparedManifestDigest", "reviewId", "reviewerId", "reviewedAt"];
+  const modeKeys = payload.mode === "pattern"
+    ? ["patternId", "patternDigest", "resolvedProvenanceRefs", "rightsRefs"]
+    : ["controlVersion", "reason", "knownBiases"];
+  if (!hasExactKeys(payload, [...commonKeys, ...modeKeys]) || payload.schemaVersion !== PATTERN_SELECTION_SCHEMA_VERSION
+    || payload.preparedManifestDigest !== preparedManifestDigest || payload.category !== context.category || payload.slotId !== context.slotId
+    || !isNonEmptyString(payload.reviewId) || payload.reviewerId !== artifact.reviewerId || payload.reviewedAt !== artifact.signedAt) {
+    throw createHttpError(400, "VISUAL_PATTERN_SELECTION_INVALID", "Signed pattern selection payload is invalid");
+  }
+  validatePatternReview(payload);
+  if (payload.mode === "pattern") {
+    const card = getPattern(payload.patternId);
+    if (!card.categoryScope.includes(payload.category) || !card.slotScope.includes(payload.slotId)) {
+      throw createHttpError(400, "VISUAL_PATTERN_SCOPE_INVALID", "Pattern card category or slot does not match compile task", { patternId: payload.patternId });
+    }
+    if (payload.patternDigest !== contentDigest(card)) {
+      throw createHttpError(400, "VISUAL_PATTERN_DIGEST_INVALID", "Pattern selection does not match the authoritative catalog card", { patternId: payload.patternId });
+    }
+    const resolvedRefs = approvedPatternRefs(card, prepared);
+    if (!isDeepEqual(payload.resolvedProvenanceRefs, resolvedRefs) || !isDeepEqual(payload.rightsRefs, resolvedRefs)) {
+      throw createHttpError(400, "VISUAL_PATTERN_RIGHTS_INVALID", "Pattern selection rights and provenance references do not match the prepared manifest", { patternId: payload.patternId });
+    }
+  } else {
+    if (payload.mode !== "no_pattern_control" || payload.controlVersion !== NO_PATTERN_CONTROL_VERSION || !isNonEmptyString(payload.reason)
+      || !isStringArray(payload.knownBiases) || listPatterns({ category: payload.category, slotId: payload.slotId }).length > 0) {
+      throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "No-pattern control is invalid when an approved catalog card exists");
+    }
+    const canonicalBiases = payload.knownBiases.map((value) => value.trim()).sort();
+    if (!isDeepEqual(payload.knownBiases, canonicalBiases) || payload.reason !== payload.reason.trim()) {
+      throw createHttpError(400, "VISUAL_PATTERN_CONTROL_INVALID", "No-pattern control text must be canonical");
+    }
+  }
+  return freezeClone(payload);
+}
+
+function isDeepEqual(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+module.exports = {
+  NO_PATTERN_CONTROL_VERSION,
+  PATTERN_SELECTION_SCHEMA_VERSION,
+  VISUAL_PATTERN_VERSION,
+  createNoPatternControl,
+  createPatternControl,
+  createPatternSelectionArtifact,
+  getPattern,
+  listPatterns,
+  validatePatternCard,
+  validatePatternControl,
+  validatePatternSelectionArtifact
+};
