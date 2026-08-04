@@ -176,6 +176,7 @@ expect(singleDraftSection.includes('apiRequest("/api/single-prompt-drafts"'), "T
 const singleGenerationSection = app.slice(app.indexOf("async function generateSingle()"), app.indexOf('document.querySelector("#generateSingle").addEventListener'));
 expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
 expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
+expect(singleGenerationSection.includes("promptSource: singlePromptSource"), "Single generation uses the inferred prompt source state");
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
 expect(app.includes('currentSingleGeneration?.fidelityVerificationEnabled === false'), "Single save accepts not-required versions only while fidelity remains paused");
 expect(app.includes('version?.verificationStatus === "not_required" && fidelityVerificationPaused'), "Single result copy distinguishes currently paused fidelity");
@@ -196,4 +197,4 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 84 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 85 }, null, 2));

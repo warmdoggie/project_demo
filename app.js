@@ -3986,7 +3986,7 @@ async function generateSingle() {
       platform: "TEMU",
       prompt: generationPrompt,
       productFacts: finalProductFacts,
-      promptSource: selectedSinglePromptSource(),
+      promptSource: singlePromptSource,
       promptReviewed: true,
       sellingPoints: (finalProductFacts.claims || []).join("\n"),
       targetAudience: finalProductFacts.modelProfile,
