@@ -2074,6 +2074,10 @@ document.querySelector("#referenceLibraryUpload").addEventListener("change", asy
 
 window.FrameAssetLibrary = {
   get: (inputId) => assetLibrarySelection.get(inputId),
+  remove: (inputId, assetId) => assetLibrarySelection.replace(
+    inputId,
+    assetLibrarySelection.get(inputId).filter((asset) => asset.id !== assetId)
+  ),
   subscribe: (listener) => assetLibrarySelection.subscribe(listener),
   open: openReferenceLibrary
 };
