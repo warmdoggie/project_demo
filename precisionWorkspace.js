@@ -236,6 +236,75 @@
     state.referenceAssets = [...new Map([...state.referenceAssets, ...libraryReferences].map((asset) => [asset.id, asset])).values()];
   }
 
+  function renderReplacementReferences(assets) {
+    const list = byId("precisionReplacementList");
+    list.innerHTML = "";
+    assets.forEach((asset) => {
+      const item = document.createElement("div");
+      item.className = "precision-replacement-item";
+
+      const image = document.createElement("img");
+      image.src = assetUrl(asset);
+      image.alt = asset.fileName || "替换参照";
+
+      const name = document.createElement("span");
+      name.textContent = asset.fileName || "替换参照";
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "precision-replacement-remove";
+      remove.setAttribute("aria-label", `删除 ${name.textContent}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        removeReplacementReference(asset);
+      });
+
+      item.append(image, name, remove);
+      list.append(item);
+    });
+  }
+
+  function currentReplacementReferences(selected = window.FrameAssetLibrary?.get("precisionReplacementFile") || []) {
+    return [...new Map([...selected, ...state.replacementAssets].map((asset) => [
+      asset.metadata?.referenceAssetId || asset.id,
+      asset
+    ])).values()];
+  }
+
+  function removeReplacementReference(asset) {
+    const referenceAssetId = asset.metadata?.referenceAssetId || asset.id;
+    const cacheKey = `precisionReplacementFile:${referenceAssetId}`;
+    const taskAssetId = state.libraryTaskAssets.get(cacheKey)?.id || asset.id;
+
+    const sharedSelection = window.FrameAssetLibrary?.get("precisionReplacementFile") || [];
+    const isSharedSelection = sharedSelection.some((candidate) => candidate.id === referenceAssetId);
+    if (isSharedSelection) window.FrameAssetLibrary?.remove("precisionReplacementFile", referenceAssetId);
+    state.libraryTaskAssets.delete(cacheKey);
+    state.replacementAssets = state.replacementAssets.filter((candidate) =>
+      candidate.id !== taskAssetId && candidate.metadata?.referenceAssetId !== referenceAssetId
+    );
+
+    const references = currentReplacementReferences();
+    renderReplacementReferences(references);
+    byId("precisionReplacementLabel").textContent = references.length
+      ? `已指定 ${references.length} 张精准替换参照`
+      : "从素材库选择";
+    feedback("已移除指定替换参照；素材库原文件仍保留。", "success");
+  }
+
+  function syncReplacementLibrarySelection(assets) {
+    const selectedIds = new Set(assets.map((asset) => asset.id));
+    for (const [cacheKey, taskAsset] of state.libraryTaskAssets.entries()) {
+      if (!cacheKey.startsWith("precisionReplacementFile:")) continue;
+      const referenceAssetId = cacheKey.slice("precisionReplacementFile:".length);
+      if (selectedIds.has(referenceAssetId)) continue;
+      state.libraryTaskAssets.delete(cacheKey);
+      state.replacementAssets = state.replacementAssets.filter((asset) => asset.id !== taskAsset?.id);
+    }
+  }
+
   function showPreview(imageId, emptyId, source) {
     const image = byId(imageId);
     image.src = typeof source === "string" ? source : assetUrl(source);
@@ -431,7 +500,12 @@
         updateSourceDimensions(assets[0]);
       }
       if (inputId === "precisionReplacementFile") {
-        byId("precisionReplacementLabel").textContent = countCopy;
+        syncReplacementLibrarySelection(assets);
+        const references = currentReplacementReferences(assets);
+        renderReplacementReferences(references);
+        byId("precisionReplacementLabel").textContent = references.length
+          ? `已指定 ${references.length} 张精准替换参照`
+          : "从素材库选择";
       }
       if (inputId === "precisionAngleFile") byId("precisionAngleLabel").textContent = countCopy;
       if (inputId === "precisionLayoutFile") byId("precisionLayoutLabel").textContent = countCopy;
@@ -452,6 +526,10 @@
       if (state.itemId) {
         state.sourceAsset = state.workspace.assets.find((asset) => asset.type === "source_image" && asset.metadata?.precisionItemId === state.itemId) || null;
         state.replacementAssets = state.workspace.assets.filter((asset) => asset.type === "replacement_reference" && asset.metadata?.precisionItemId === state.itemId);
+        renderReplacementReferences(state.replacementAssets);
+        byId("precisionReplacementLabel").textContent = state.replacementAssets.length
+          ? `已指定 ${state.replacementAssets.length} 张精准替换参照`
+          : "从素材库选择";
         state.referenceAssets = state.workspace.assets.filter((asset) => ["product_angle", "layout_reference", "style_reference", "model_reference"].includes(asset.type) && asset.metadata?.precisionItemId === state.itemId);
         state.sourceVersion = state.workspace.versions.find((version) => version.precisionItemId === state.itemId && version.sourceType === "external") || null;
         if (state.sourceAsset) {

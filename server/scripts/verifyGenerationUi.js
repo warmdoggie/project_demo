@@ -192,6 +192,11 @@ expect(/id="approveSingle"[^>]*\bdisabled\b/.test(html), "Single save action sho
 expect(app.includes("function updateSingleSaveButton()"), "Single save state should be derived from the current version");
 expect(app.includes("function removeReferenceAssetFromSelections"), "Deleted references have one shared local cleanup path");
 expect(app.includes("assetLibrarySelection.removeAsset(assetId)"), "Deleted references are removed from every confirmed input selection");
+expect(
+  app.includes("remove: (inputId, assetId) => assetLibrarySelection.replace(") &&
+    app.includes("assetLibrarySelection.get(inputId).filter((asset) => asset.id !== assetId)"),
+  "Asset library facade removes one selected asset without deleting the library file"
+);
 expect(app.includes("if (error.status !== 404) throw error"), "Already-deleted reference cleanup tolerates only NOT_FOUND");
 expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task creation preflights selected reference IDs");
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");

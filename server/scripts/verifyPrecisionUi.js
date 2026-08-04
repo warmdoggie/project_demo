@@ -1,5 +1,7 @@
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
+const { createSelectionStore } = require("../../assetLibrarySelection");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -10,6 +12,195 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const workspace = fs.readFileSync(path.join(root, "precisionWorkspace.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+
+function createFakeElement(id = "") {
+  const listeners = new Map();
+  const classes = new Set();
+  let html = "";
+  const element = {
+    id,
+    attributes: {},
+    children: [],
+    className: "",
+    complete: false,
+    dataset: {},
+    disabled: false,
+    files: [],
+    hidden: true,
+    naturalHeight: 0,
+    naturalWidth: 0,
+    parentElement: null,
+    style: {},
+    textContent: "",
+    value: "",
+    classList: {
+      add: (...names) => names.forEach((name) => classes.add(name)),
+      remove: (...names) => names.forEach((name) => classes.delete(name)),
+      toggle(name, force) {
+        const enabled = force === undefined ? !classes.has(name) : Boolean(force);
+        if (enabled) classes.add(name);
+        else classes.delete(name);
+        return enabled;
+      }
+    },
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(listener);
+    },
+    append(...children) {
+      children.forEach((child) => {
+        child.parentElement = element;
+        element.children.push(child);
+      });
+    },
+    click() {
+      element.dispatchEvent({ type: "click" });
+    },
+    dispatchEvent(event) {
+      const dispatched = {
+        preventDefault() {},
+        stopPropagation() {},
+        ...event,
+        currentTarget: element,
+        target: event.target || element
+      };
+      (listeners.get(dispatched.type) || []).forEach((listener) => listener(dispatched));
+    },
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 0, height: 0 };
+    },
+    setAttribute(name, value) {
+      element.attributes[name] = String(value);
+    },
+    setPointerCapture() {}
+  };
+  Object.defineProperty(element, "innerHTML", {
+    get: () => html,
+    set(value) {
+      html = String(value);
+      if (!html) element.children.length = 0;
+    }
+  });
+  return element;
+}
+
+function createPrecisionBehaviorHarness() {
+  const elements = new Map();
+  const byId = (id) => {
+    if (!elements.has(id)) elements.set(id, createFakeElement(id));
+    return elements.get(id);
+  };
+  byId("precisionRegionOverlay").parentElement = createFakeElement("precisionCurrentFrame");
+  byId("precisionOperationType").value = "object_replacement";
+
+  const sharedA = { id: "reference-a", fileName: "shared-a.png", url: "/shared-a.png" };
+  const persistedA = {
+    id: "task-a",
+    type: "replacement_reference",
+    fileName: "persisted-a.png",
+    url: "/persisted-a.png",
+    metadata: { precisionItemId: "item-1", referenceAssetId: "reference-a" }
+  };
+  const persistedB = {
+    id: "task-b",
+    type: "replacement_reference",
+    fileName: "persisted-b.png",
+    url: "/persisted-b.png",
+    metadata: { precisionItemId: "item-1", referenceAssetId: "reference-b" }
+  };
+  const sourceAsset = {
+    id: "source-1",
+    type: "source_image",
+    width: 1200,
+    height: 1200,
+    metadata: { precisionItemId: "item-1" }
+  };
+  const workspaceFixture = {
+    items: [{ id: "item-1" }],
+    assets: [sourceAsset, persistedA, persistedB],
+    versions: []
+  };
+  const requests = [];
+  const selectionStore = createSelectionStore();
+  selectionStore.configure("precisionReplacementFile", { multiple: true });
+  selectionStore.replace("precisionReplacementFile", [sharedA]);
+
+  const frameAssetLibrary = {
+    get: (inputId) => selectionStore.get(inputId),
+    remove: (inputId, assetId) => selectionStore.replace(
+      inputId,
+      selectionStore.get(inputId).filter((asset) => asset.id !== assetId)
+    ),
+    subscribe: (listener) => selectionStore.subscribe(listener)
+  };
+  const document = {
+    createElement: () => createFakeElement(),
+    getElementById: byId
+  };
+  const window = {
+    FrameAssetLibrary: frameAssetLibrary,
+    PrecisionRegionSelection: {},
+    PrecisionSourceMetadata: { deliveryLabel: () => "随原稿" },
+    addEventListener() {},
+    location: { origin: "https://example.test" }
+  };
+  window.window = window;
+
+  const context = {
+    Blob,
+    FormData,
+    GenerationLifecycle: {},
+    Image: class {},
+    Map,
+    Promise,
+    Set,
+    URL,
+    apiRequest: async (url, options = {}) => {
+      requests.push({ url, options });
+      if (url === "/api/tasks/task-1/precision-workspace") return workspaceFixture;
+      if (url === "/api/precision-items/item-1/exact-edits") return { job: { id: "job-1" } };
+      throw new Error(`Unexpected behavior-harness request: ${url}`);
+    },
+    document,
+    window
+  };
+  vm.runInNewContext(workspace, context, { filename: "precisionWorkspace.js" });
+
+  return { byId, requests, workspace: window.PrecisionWorkspace };
+}
+
+async function verifyReplacementReferenceBehavior() {
+  const harness = createPrecisionBehaviorHarness();
+  await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+
+  let list = harness.byId("precisionReplacementList");
+  list.children[0].children[2].click();
+  list = harness.byId("precisionReplacementList");
+  expect(
+    list.children.length === 1 && list.children[0].children[1].textContent === "persisted-b.png",
+    "Removing shared A keeps persisted B visible"
+  );
+  expect(harness.byId("precisionReplacementLabel").textContent === "已指定 1 张精准替换参照", "Removing shared A keeps the one-reference summary");
+
+  await harness.workspace.createExactEdit();
+  const submitted = harness.requests.filter((request) => request.url.endsWith("/exact-edits"));
+  expect(
+    submitted.length === 1 && submitted[0].options.body.replacementReferenceIds.join(",") === "task-b",
+    "Removing shared A submits only persisted B"
+  );
+
+  list.children[0].children[2].click();
+  expect(list.children.length === 0, "Removing the final reference clears the visible list");
+  expect(harness.byId("precisionReplacementLabel").textContent === "从素材库选择", "Removing the final reference resets the summary");
+  let validationError = null;
+  try {
+    await harness.workspace.createExactEdit();
+  } catch (error) {
+    validationError = error;
+  }
+  expect(validationError?.message === "指定物体替换必须上传准确替换参照", "Object replacement rejects submission without a reference");
+  expect(harness.requests.filter((request) => request.url.endsWith("/exact-edits")).length === 1, "Validation blocks a second exact-edit request");
+}
 
 expect(html.includes('id="precisionView"'), "Precision production workspace exists");
 expect(html.includes('class="creator-shell precision-creator-shell"'), "Precision workspace reuses the creator shell");
@@ -33,6 +224,20 @@ const precisionInputs = [
 expect(!precisionInspector.includes("precision-upload"), "Precision inspector should not retain direct material uploads");
 expect(!precisionInspector.includes('class="precision-more-assets"'), "Precision inspector should not retain the more-assets disclosure");
 expect(precisionWorkspaceHtml.includes('class="precision-material-pickers"'), "Precision workspace should expose the compact material row");
+expect(
+  precisionWorkspaceHtml.includes('id="precisionReplacementList"') &&
+    precisionWorkspaceHtml.includes('aria-live="polite"'),
+  "Replacement references expose a live per-item list"
+);
+expect(styles.includes(".precision-replacement-list") && styles.includes(".precision-replacement-remove"), "Replacement references have scoped list and remove styles");
+expect(workspace.includes("function renderReplacementReferences(assets)"), "Precision workspace renders selected replacement references");
+expect(workspace.includes("function syncReplacementLibrarySelection(assets)"), "Library replacement changes synchronize resolved task assets");
+expect(workspace.includes('window.FrameAssetLibrary?.remove("precisionReplacementFile", referenceAssetId)'), "Removing a replacement updates the shared selection");
+expect(
+  workspace.includes("state.replacementAssets = state.replacementAssets.filter") &&
+    workspace.includes("state.libraryTaskAssets.delete(cacheKey)"),
+  "Removing a replacement clears submission and task-asset state"
+);
 for (const [inputId, role, multiple] of precisionInputs) {
   expect(!precisionInspector.includes(`id="${inputId}"`), `${inputId} should leave the precision inspector`);
   expect(precisionWorkspaceHtml.includes(`id="${inputId}"`), `${inputId} should remain in the precision workspace`);
@@ -172,4 +377,9 @@ for (const [inputId, labelId] of [
   expect(librarySubscription.includes(`"${labelId}"`), `${inputId} should update ${labelId}`);
 }
 
-console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));
+verifyReplacementReferenceBehavior()
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 87 }, null, 2)))
+  .catch((error) => {
+    console.error(error.stack || error.message);
+    process.exitCode = 1;
+  });
