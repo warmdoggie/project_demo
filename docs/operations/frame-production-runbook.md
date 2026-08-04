@@ -13,19 +13,31 @@ This runbook covers the separately authorized legacy image and workspace-ownersh
 
 ## Enter maintenance and migrate
 
-1. Set the independently approved full lowercase Git SHA, validate it, confirm both local image labels equal it, then stop only the application service. PostgreSQL must remain healthy. Do not continue if the image, container set, or database health differs.
+1. Set the independently approved application and operations full lowercase Git SHAs, validate both, confirm both local image labels equal the application SHA, then stop only the application service. PostgreSQL must remain healthy. Do not continue if either approval, the image, container set, or database health differs.
 
    ```sh
    MIGRATION_SHA='<approved-full-sha>'
+   FRAME_OPERATIONS_SHA='<approved-operations-full-sha>'
    if [[ ! "$MIGRATION_SHA" =~ ^[a-f0-9]{40}$ ]]; then
      printf 'MIGRATION_SHA must be one approved full lowercase Git SHA\n' >&2
      exit 2
    fi
+   if [[ ! "$FRAME_OPERATIONS_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+     printf 'FRAME_OPERATIONS_SHA must be one approved full lowercase Git SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/local/sbin/frame-operations install "$FRAME_OPERATIONS_SHA"
+   FRAME_OPERATIONS_ROOT="/usr/local/lib/frame-operations/releases/$FRAME_OPERATIONS_SHA"
+   if [[ "$(sudo realpath -e -- /usr/local/lib/frame-operations/current)" != "$FRAME_OPERATIONS_ROOT" ]]; then
+     printf 'current operations snapshot must equal FRAME_OPERATIONS_SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/bin/bash -c 'cd -- "$1" && sha256sum --check --strict manifest.sha256 >/dev/null' _ "$FRAME_OPERATIONS_ROOT"
    sudo docker image inspect frame-app:"$MIGRATION_SHA" \
      --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }}'
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame stop app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame stop app
    sudo docker inspect --format '{{.State.Running}}' frame-app
    sudo docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-postgres
    ```
@@ -36,8 +48,8 @@ This runbook covers the separately authorized legacy image and workspace-ownersh
 
    ```sh
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro \
      --volume /srv/frame/backups:/var/backups/frame \
@@ -50,8 +62,8 @@ This runbook covers the separately authorized legacy image and workspace-ownersh
 
    ```sh
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro \
      --volume /srv/frame/backups:/var/backups/frame \
@@ -81,8 +93,8 @@ This runbook covers the separately authorized legacy image and workspace-ownersh
 
    ```sh
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame up -d app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame up -d app
    ```
 
 4. Randomly select at least five migrated images across reference, task-source, and generated records. Open them through the application, compare them with their legacy files, and record the sampled IDs and result. If reconciliation or restart fails, keep business traffic blocked; do not fabricate a checkpoint, edit release state, or move legacy files.
@@ -99,19 +111,31 @@ This is a separate maintenance window from the image migration above. A real dry
 
 Use this fixed order: approved backup -> stop app while PostgreSQL remains healthy -> exact-SHA one-off dry-run -> reconcile matched/quarantined/orphan counts -> separately approved apply with a checkpoint under `/var/backups/frame/migrations` -> integrity query -> maintenance-only A/B/admin access probes -> restart the same SHA.
 
-1. Complete an approved PostgreSQL backup and independently record its object key and trusted SHA-256. Set the approved release SHA, validate it, verify both OCI labels equal it, then stop only the application. Do not continue unless `frame-app` is stopped and `frame-postgres` is healthy.
+1. Complete an approved PostgreSQL backup and independently record its object key and trusted SHA-256. Set the independently approved application and operations SHAs, validate both, verify both OCI labels equal the application SHA, then stop only the application. Do not continue unless both approvals are exact full SHAs, `frame-app` is stopped, and `frame-postgres` is healthy.
 
    ```sh
    OWNERSHIP_SHA='<approved-full-sha>'
+   FRAME_OPERATIONS_SHA='<approved-operations-full-sha>'
    if [[ ! "$OWNERSHIP_SHA" =~ ^[a-f0-9]{40}$ ]]; then
      printf 'OWNERSHIP_SHA must be one approved full lowercase Git SHA\n' >&2
      exit 2
    fi
+   if [[ ! "$FRAME_OPERATIONS_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+     printf 'FRAME_OPERATIONS_SHA must be one approved full lowercase Git SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/local/sbin/frame-operations install "$FRAME_OPERATIONS_SHA"
+   FRAME_OPERATIONS_ROOT="/usr/local/lib/frame-operations/releases/$FRAME_OPERATIONS_SHA"
+   if [[ "$(sudo realpath -e -- /usr/local/lib/frame-operations/current)" != "$FRAME_OPERATIONS_ROOT" ]]; then
+     printf 'current operations snapshot must equal FRAME_OPERATIONS_SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/bin/bash -c 'cd -- "$1" && sha256sum --check --strict manifest.sha256 >/dev/null' _ "$FRAME_OPERATIONS_ROOT"
    sudo docker image inspect frame-app:"$OWNERSHIP_SHA" \
      --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }}'
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame stop app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame stop app
    sudo docker inspect --format '{{.State.Running}}' frame-app
    sudo docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-postgres
    ```
@@ -120,8 +144,8 @@ Use this fixed order: approved backup -> stop app while PostgreSQL remains healt
 
    ```sh
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/backups:/var/backups/frame \
      --workdir /app app \
@@ -134,8 +158,8 @@ Use this fixed order: approved backup -> stop app while PostgreSQL remains healt
 
    ```sh
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/backups:/var/backups/frame \
      --workdir /app app \
@@ -162,8 +186,8 @@ Use this fixed order: approved backup -> stop app while PostgreSQL remains healt
 
    ```sh
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame up -d app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame up -d app
    ```
 
 ## Public Nginx and HTTPS boundary
@@ -176,26 +200,12 @@ This procedure is for an Ubuntu 24.04 staging or production ECS only. Do not run
    dig +short frame.heciai.net
    ```
 
-2. Before any configuration references certificate files, enable this HTTP-only bootstrap site. It keeps the ACME path reachable and deliberately does not define a TLS listener, so `nginx -t` cannot fail because certificates do not yet exist.
+2. After bootstrap has installed the approved root snapshot, enable its HTTP-only bootstrap site. It keeps the ACME path reachable and deliberately does not define a TLS listener, so `nginx -t` cannot fail because certificates do not yet exist. Do not recreate this file from checkout bytes.
 
    ```sh
    sudo install -d -m 0755 /var/www/certbot
-   sudo tee /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf >/dev/null <<'EOF'
-   server {
-       listen 80;
-       server_name frame.heciai.net;
-
-       location ^~ /.well-known/acme-challenge/ {
-           root /var/www/certbot;
-           try_files $uri =404;
-       }
-
-       location / {
-           return 404;
-       }
-   }
-   EOF
-   sudo ln -s /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
+   sudo test -f /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf
+   sudo ln -sfn /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
    sudo nginx -t
    sudo systemctl reload nginx
    ```
@@ -207,14 +217,15 @@ This procedure is for an Ubuntu 24.04 staging or production ECS only. Do not run
    sudo certbot renew --dry-run
    ```
 
-   Confirm that `/etc/letsencrypt/live/frame.heciai.net/fullchain.pem`, `/etc/letsencrypt/live/frame.heciai.net/privkey.pem`, `/etc/letsencrypt/options-ssl-nginx.conf`, and `/etc/letsencrypt/ssl-dhparams.pem` exist. Certbot may edit the bootstrap site; it is temporary and must not remain enabled with the final site.
+   Confirm that `/etc/letsencrypt/live/frame.heciai.net/fullchain.pem`, `/etc/letsencrypt/live/frame.heciai.net/privkey.pem`, and the approved `/etc/nginx/snippets/frame-shared-tls.conf` exist. The final vhost does not depend on Certbot-generated options or DH-parameter helpers. Certbot may edit the bootstrap site; it is temporary and must not remain enabled with the final site.
 
 4. Enable the final site only after the certificate and dry-run succeed. The final file uses Ubuntu 24.04 Nginx's supported `listen 443 ssl http2` form. Debian/Ubuntu includes `sites-enabled/*` from Nginx's `http {}` context, so the top-level `limit_req_zone` in this file is valid; do not move that directive into either `server {}` block.
 
    ```sh
-   sudo install -m 0644 /srv/frame/app/deploy/nginx/frame.heciai.net.conf /etc/nginx/sites-available/frame.heciai.net.conf
-   sudo rm /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
-   sudo ln -s /etc/nginx/sites-available/frame.heciai.net.conf /etc/nginx/sites-enabled/frame.heciai.net.conf
+   sudo test -f /etc/nginx/sites-available/frame.heciai.net.conf
+   sudo test -f /etc/nginx/snippets/frame-shared-tls.conf
+   sudo rm -f /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
+   sudo ln -sfn /etc/nginx/sites-available/frame.heciai.net.conf /etc/nginx/sites-enabled/frame.heciai.net.conf
    sudo nginx -t
    sudo systemctl reload nginx
    ```
@@ -223,22 +234,28 @@ This procedure is for an Ubuntu 24.04 staging or production ECS only. Do not run
 
 ## Backup and health failure notification
 
-Before enabling either timer, restrict the root-owned production environment and verify every path component. The application directory is not writable by group or other users, and the environment file is readable only by root:
+Before enabling either timer, restrict the root-owned production environment outside the deployment checkout and verify every path component. The application directory is not writable by group or other users, and the environment file is readable only by root:
 
 ```sh
-sudo chown root:root /srv/frame
-sudo chmod 0755 /srv/frame
-sudo chown frame-deploy:frame-deploy /srv/frame/app
-sudo chown root:root /srv/frame/app/production.env
-sudo chmod 0600 /srv/frame/app/production.env
-sudo chmod 0750 /srv/frame/app
-sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
-sudo namei -l /srv/frame/app/production.env
+sudo /usr/bin/bash -Eeuo pipefail -c '
+  test ! -L /srv/frame
+  test ! -L /srv/frame/app
+  test ! -L /etc/frame
+  test -d /etc/frame
+  test "$(realpath -e -- /etc/frame)" = /etc/frame
+  test ! -L /etc/frame/production.env
+  test -f /etc/frame/production.env
+  test "$(stat -c "%U:%G %a" /srv/frame)" = "root:root 755"
+  test "$(stat -c "%U:%G %a" /srv/frame/app)" = "frame-deploy:frame-deploy 750"
+  test "$(stat -c "%u:%g:%a" /etc/frame)" = "0:0:700"
+  test "$(stat -c "%u:%g:%a" /etc/frame/production.env)" = "0:0:600"
+  namei -l /etc/frame/production.env
+'
 ```
 
-The `stat` result must be exactly `root:root 600 /srv/frame/app/production.env`. Review the `namei` output and remove group/other write access from every parent before proceeding. The non-login `frame-deploy` account owns only the checkout so it can run Git; it has no sudo, Docker-group, secret-read, or cloud-key access. Never weaken `production.env` itself.
+The `stat` result must be exactly `root:root 600 /etc/frame/production.env`. Review the `namei` output and require `/etc/frame` to remain `root:root 700`. The non-login `frame-deploy` account owns only the checkout so it can run Git; it has no sudo, Docker-group, secret-read, or cloud-key access. Never put a secret copy back under `/srv/frame/app`.
 
-Install the notification hook locally on the ECS as a root-owned file outside the Git checkout; do not add the company webhook value or the installed hook to the repository. Put `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` in the root-owned `/srv/frame/app/production.env`. The systemd services pass only a fixed service name and a short allow-listed summary. The hook adds the hostname and timestamp and does not send command output, object keys, URLs, credentials, environment values, or backup contents. Bootstrap ownership repair is limited to `/srv/frame/app`, so reruns cannot change this hook's root ownership or dirty release Git status.
+Install the notification hook locally on the ECS as a root-owned file outside the Git checkout; do not add the company webhook value or the installed hook to the repository. Put `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` in the root-owned `/etc/frame/production.env`. The systemd services pass only a fixed service name and a short allow-listed summary. The hook adds the hostname and timestamp and does not send command output, object keys, URLs, credentials, environment values, or backup contents. Bootstrap ownership repair is limited to `/srv/frame/app`, so reruns cannot change this hook's root ownership or dirty release Git status.
 
 ```sh
 sudo install -o root -g root -m 0700 /dev/stdin /usr/local/sbin/frame-notify-ops <<'EOF'
@@ -266,12 +283,12 @@ printf 'url = "%s"\n' "$OPS_ALERT_WEBHOOK_URL" \
 EOF
 ```
 
-After installing the repository artifacts, copy the systemd units and logrotate file as root, run `systemd-analyze verify` on all four units, enable both timers, and inspect their next trigger times.
+After the root operations launcher installs the approved snapshot artifacts, verify all four installed units with `systemd-analyze verify` and confirm both timers remain disabled. Do not copy unit or logrotate bytes from the deployment checkout. Enable the timers only at the later acceptance gate after release and backup/restore evidence is complete.
 
 Each successful backup records its trusted SHA-256 in the root-owned `/srv/frame/backups/last-success.json` and in the matching file under `/srv/frame/backups/verified/*.sql.gz.sha256`. The health check fails when this marker is older than 36 hours or more than five minutes in the future; the five-minute allowance is only for clock skew and never extends backup freshness. Record that checksum and object key in the operator evidence before beginning a restore drill. Supply that independently recorded checksum to restore; never calculate the expected value from the newly downloaded object:
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/restore-postgres.sh \
+sudo /usr/local/sbin/frame-operations restore \
   frame/backups/postgres/YYYY/MM/YYYY-MM-DD-HHmmss.sql.gz \
   0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
   --confirm-drop
@@ -296,19 +313,32 @@ Stop if any console state differs. Security-group, DNS, OSS, and RAM corrections
 
 ### 2. Bootstrap Ubuntu 24.04
 
-Place the approved private GitLab checkout at `/srv/frame/app` through the organization's credential-managed provisioning process before running bootstrap. Do not put a personal token in a clone URL, script, environment file, or shell history. From that checkout, compare the intended commit with the approved release evidence, then run:
+Place the approved private GitLab checkout at `/srv/frame/app` as root through the organization's credential-managed provisioning process before running bootstrap. This is the one allowed initial checkout-script invocation: the checkout directory and bootstrap interpreter input must still be root-owned and non-writable, and its exact clean HEAD must equal independent approval evidence. Do not put a personal token in a clone URL, script, environment file, or shell history. Then run:
 
 ```sh
-cd /srv/frame/app
-sudo /usr/bin/bash deploy/scripts/bootstrap-ubuntu.sh
-sudo -u frame-deploy git -C /srv/frame/app check-ignore -q production.env
-sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
-sudo namei -l /srv/frame/app/production.env
+BOOTSTRAP_SHA='0123456789abcdef0123456789abcdef01234567'
+if [[ ! "$BOOTSTRAP_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+  printf 'BOOTSTRAP_SHA must be one approved full lowercase Git SHA\n' >&2
+  exit 2
+fi
+sudo env BOOTSTRAP_SHA="$BOOTSTRAP_SHA" /usr/bin/bash -Eeuo pipefail -c '
+  checkout_mode="$(stat -c "%U:%G %a" /srv/frame/app)"
+  script_mode="$(stat -c "%U:%G %a" /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh)"
+  head="$(git --no-replace-objects -C /srv/frame/app rev-parse "HEAD^{commit}")"
+  dirty="$(git --no-replace-objects -C /srv/frame/app --no-optional-locks status --porcelain --untracked-files=normal)"
+  test "$checkout_mode" = "root:root 750"
+  test "$script_mode" = "root:root 755"
+  test "$head" = "$BOOTSTRAP_SHA"
+  test -z "$dirty"
+  FRAME_OPERATIONS_CANDIDATE_SHA="$BOOTSTRAP_SHA" /usr/bin/bash /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh
+'
+sudo stat -c '%U:%G %a %n' /etc/frame/production.env
+sudo namei -l /etc/frame/production.env
 ```
 
-The expected `stat` result is exactly `root:root 600 /srv/frame/app/production.env`. Bootstrap is idempotent: it configures Docker's official APT repository, installs Docker Engine and the Compose plugin, Nginx, Certbot with `python3-certbot-nginx`, logrotate, curl, `sudo`, and supporting tools, and creates the locked non-login `frame-deploy` account. It assigns the checkout (but not `production.env`) to that account and gives it no Docker or sudo privilege; root uses `sudo -u frame-deploy -- git ...` only to execute Git with that account's filesystem identity. Before certificates exist it enables the HTTP-only ACME bootstrap site. When both certificate and key exist, a rerun enables the exact final TLS site and removes bootstrap HTTP; partial TLS material or a final TLS link without its material fails closed without changing activation state. Frame timers remain disabled pending acceptance.
+The expected `stat` result is exactly `root:root 600 /etc/frame/production.env`. Bootstrap installs `/usr/local/sbin/frame-operations` and its approved immutable snapshot before handing the checkout to `frame-deploy`; later root operations must use that launcher. A valid legacy `/srv/frame/app/production.env` is migrated once, while ambiguous or unsafe legacy state fails closed. Before certificates exist bootstrap enables the HTTP-only ACME site. Frame timers remain disabled pending acceptance.
 
-Edit `/srv/frame/app/production.env` only in a protected root session. Populate every value from `deploy/env/production.env.example`, plus unique initial `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_NAME`, and `DEFAULT_ADMIN_PASSWORD` values. Use the approved secret source and do not paste values into tickets or evidence. Re-run the ownership and parent-directory checks above after editing. Confirm `sudo -u frame-deploy git -C /srv/frame/app status --short` is empty; the local `.git/info/exclude` must ignore only `/production.env`, never source files. Use `sudo -u frame-deploy` for approved Git fetch/maintenance and the organization's non-persistent private-Git credential helper; never grant the account Docker, broad sudo, or a stored token.
+Edit `/etc/frame/production.env` only in a protected root session. Populate every value from `deploy/env/production.env.example`, plus unique initial `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_NAME`, and `DEFAULT_ADMIN_PASSWORD` values. Use the approved secret source and do not paste values into tickets or evidence. Re-run the ownership and parent-directory checks above after editing. Confirm `sudo -u frame-deploy git --no-replace-objects -C /srv/frame/app --no-optional-locks status --short` is empty. Approved later releases still fetch through `frame-deploy` and therefore require the organization's command-scoped, non-persistent private-Git credential process; never persist a token or grant Docker or broad sudo.
 
 Complete the earlier **Public Nginx and HTTPS boundary** procedure before the first release: DNS must match, Certbot must succeed, `certbot renew --dry-run` must pass, and only then may the final Nginx site replace the HTTP bootstrap site. On the target host, verify installed units without enabling them yet:
 
@@ -325,7 +355,7 @@ sudo logrotate --debug /etc/logrotate.d/frame-nginx
 Approve either one exact Git tag plus its independently recorded full SHA, or one full lowercase 40-character commit SHA. Never use `latest`, a branch name, an option, or shell syntax. For a tag, the fetched commit must equal `APPROVED_RELEASE_SHA` before checkout, backup, or build. The script runs Git as `frame-deploy`. An existing installation completes a verified backup before building or replacing a service. Only when no authoritative state exists, `/srv/frame/postgres` is provably empty, and neither production container exists does the first-release path build/start first; it requires an immediate verified baseline backup after health and before publishing state.
 
 ```sh
-sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh v1.2.3
+sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/local/sbin/frame-operations release v1.2.3
 ```
 
 The environment SHA above is approval evidence, not a value derived after fetch. For a commit approval, omit `APPROVED_RELEASE_SHA` and pass the full SHA as the only argument. Save the resolved SHA, backup object key and trusted SHA-256, health evidence, and both lines of root-owned mode-600 `/srv/frame/releases/state` (`current`, then optional `previous`). That single file is authoritative and is published by one atomic rename only after required health and backup. A first-release baseline-backup or state-publication failure stops the unpublished app, restores the prior APP_VERSION, leaves PostgreSQL and the exact stopped app container intact, and leaves no state; an existing-release failure preserves the prior state and recovers the recorded app or stops explicitly. No path performs a database restore.
@@ -336,7 +366,7 @@ When `/srv/frame/releases/state` is absent, use this decision tree; never create
 2. If PostgreSQL has `PG_VERSION` exactly `16`, the only `frame-*` containers are `frame-app` and `frame-postgres`, the stopped app container's two OCI labels equal the approved unpublished SHA, and the checkout is clean at that same SHA, resume safely:
 
    ```sh
-   sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh \
+   sudo /usr/local/sbin/frame-operations release \
      --resume-first 0123456789abcdef0123456789abcdef01234567
    ```
 
@@ -354,7 +384,7 @@ Before inviting users:
 3. Run and verify one backup, recording its object key and independently recorded checksum:
 
    ```sh
-   sudo /usr/bin/bash /srv/frame/app/deploy/scripts/backup-postgres.sh
+   sudo /usr/local/sbin/frame-operations backup
    ```
 
 4. Complete one restore drill using that explicit key and trusted checksum with the command in **Backup and health failure notification**. Inspect the restored record count and active administrator evidence. A production-database restore is forbidden in this drill.
@@ -372,7 +402,7 @@ Roll out in gates: administrator only first; then one designer plus one reviewer
 Choose a full SHA already present locally as `frame-app:<sha>`. Rollback verifies both OCI labels, does not fetch, build, or run a database restore, switches Compose to that local image, repeats health checks, and atomically publishes the single state artifact only after success. Activation, recovery, or state-publication failure restores APP_VERSION to the recorded/original value; if recovery cannot be proven, it stops the app and returns an explicit error without changing authoritative state:
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh --rollback 0123456789abcdef0123456789abcdef01234567
+sudo /usr/local/sbin/frame-operations release --rollback 0123456789abcdef0123456789abcdef01234567
 ```
 
 If the incident requires database restoration, stop after isolating traffic and obtain separate data-owner approval. Select one explicit verified backup key and its independently recorded SHA-256, document the expected data loss window, and perform the restore procedure as its own change. Never combine database restore approval with the application rollback command.

@@ -24,12 +24,19 @@ FRAME_SHARED_INGRESS="${FRAME_SHARED_INGRESS:-false}"
   exit 1
 }
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPOSITORY_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+REPOSITORY_ROOT="/srv/frame/app"
+ROOT_LAUNCHER_SOURCE="$REPOSITORY_ROOT/deploy/scripts/frame-operations.sh"
+ROOT_LAUNCHER="/usr/local/sbin/frame-operations"
+FRAME_OPERATIONS_CANDIDATE_SHA="${FRAME_OPERATIONS_CANDIDATE_SHA:-}"
+OPERATIONS_SNAPSHOT_ROOT=""
+ENV_DIRECTORY="/etc/frame"
+ENV_FILE="$ENV_DIRECTORY/production.env"
+LEGACY_ENV_FILE="$REPOSITORY_ROOT/production.env"
 DOCKER_KEYRING="/etc/apt/keyrings/docker.gpg"
 DOCKER_SOURCE="/etc/apt/sources.list.d/docker.list"
 KEY_TEMP=""
 SOURCE_TEMP=""
+ENV_TEMP=""
 FINAL_SITE_AVAILABLE="/etc/nginx/sites-available/frame.heciai.net.conf"
 FINAL_SITE_LINK="/etc/nginx/sites-enabled/frame.heciai.net.conf"
 BOOTSTRAP_SITE_AVAILABLE="/etc/nginx/sites-available/frame.heciai.net.bootstrap.conf"
@@ -50,6 +57,9 @@ cleanup() {
   if [[ -n "$SOURCE_TEMP" && -e "$SOURCE_TEMP" ]]; then
     rm -f -- "$SOURCE_TEMP" || exit_code=1
   fi
+  if [[ -n "$ENV_TEMP" && -e "$ENV_TEMP" ]]; then
+    rm -f -- "$ENV_TEMP" || exit_code=1
+  fi
   if [[ "$POLICY_RC_D_BACKUP_READY" == "true" && -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
     mv -f -- "$POLICY_RC_D_BACKUP_PATH" "$POLICY_RC_D" || exit_code=1
   elif [[ -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
@@ -62,6 +72,126 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+require_root_directory_mode() {
+  local directory="$1" expected_mode="$2"
+  [[ -d "$directory" && ! -L "$directory" ]] || return 1
+  [[ "$(realpath -e -- "$directory")" == "$directory" ]] || return 1
+  [[ "$(stat -c '%u:%g:%a' "$directory")" == "0:0:$expected_mode" ]]
+}
+
+require_root_regular_mode() {
+  local file="$1" expected_mode="$2"
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  [[ "$(stat -c '%u:%g:%a' "$file")" == "0:0:$expected_mode" ]]
+}
+
+require_root_nonwritable_regular() {
+  local file="$1" metadata mode
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  metadata="$(stat -c '%u:%g:%a' "$file")" || return 1
+  [[ "$metadata" =~ ^0:0:([0-7]{3,4})$ ]] || return 1
+  mode="${BASH_REMATCH[1]}"
+  (( (8#$mode & 0022) == 0 ))
+}
+
+ensure_root_launcher() {
+  if [[ -e "$ROOT_LAUNCHER" || -L "$ROOT_LAUNCHER" ]]; then
+    require_root_regular_mode "$ROOT_LAUNCHER" 755 || {
+      printf '%s must remain root:root mode 755\n' "$ROOT_LAUNCHER" >&2
+      return 1
+    }
+    return
+  fi
+  require_root_nonwritable_regular "$ROOT_LAUNCHER_SOURCE" || {
+    printf 'initial root launcher source must be a root-owned non-writable regular file\n' >&2
+    return 1
+  }
+  install -o root -g root -m 0755 "$ROOT_LAUNCHER_SOURCE" "$ROOT_LAUNCHER"
+}
+
+prepare_production_environment() {
+  local legacy_present=false target_present=false
+  if [[ -e "$ENV_DIRECTORY" || -L "$ENV_DIRECTORY" ]]; then
+    require_root_directory_mode "$ENV_DIRECTORY" 700 || {
+      printf '%s must be a root:root mode 700 real directory\n' "$ENV_DIRECTORY" >&2
+      return 1
+    }
+  else
+    install -d -o root -g root -m 0700 "$ENV_DIRECTORY" || return 1
+    require_root_directory_mode "$ENV_DIRECTORY" 700 || return 1
+  fi
+
+  if [[ -e "$LEGACY_ENV_FILE" || -L "$LEGACY_ENV_FILE" ]]; then
+    [[ -f "$LEGACY_ENV_FILE" && ! -L "$LEGACY_ENV_FILE" ]] || {
+      printf '%s must be a regular non-link file or absent\n' "$LEGACY_ENV_FILE" >&2
+      return 1
+    }
+    legacy_present=true
+  fi
+  if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
+    [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] || {
+      printf '%s must be a regular non-link file or absent\n' "$ENV_FILE" >&2
+      return 1
+    }
+    target_present=true
+  fi
+  if [[ "$legacy_present" == true && "$target_present" == true ]]; then
+    printf 'production environment migration is ambiguous: both legacy and target files exist\n' >&2
+    return 1
+  fi
+  if [[ "$target_present" == true ]]; then
+    require_root_regular_mode "$ENV_FILE" 600 || {
+      printf '%s must be root:root mode 600\n' "$ENV_FILE" >&2
+      return 1
+    }
+    return
+  fi
+  if [[ "$legacy_present" == true ]]; then
+    require_root_regular_mode "$LEGACY_ENV_FILE" 600 || {
+      printf '%s must be root:root mode 600 before migration\n' "$LEGACY_ENV_FILE" >&2
+      return 1
+    }
+  fi
+
+  ENV_TEMP="$(mktemp "$ENV_DIRECTORY/.production.env.XXXXXX")" || return 1
+  if [[ "$legacy_present" == true ]]; then
+    cp --no-dereference -- "$LEGACY_ENV_FILE" "$ENV_TEMP" || return 1
+    cmp -s -- "$LEGACY_ENV_FILE" "$ENV_TEMP" || return 1
+  else
+    : > "$ENV_TEMP" || return 1
+  fi
+  chown root:root "$ENV_TEMP" || return 1
+  chmod 0600 "$ENV_TEMP" || return 1
+  mv -- "$ENV_TEMP" "$ENV_FILE" || return 1
+  ENV_TEMP=""
+  require_root_regular_mode "$ENV_FILE" 600 || return 1
+  if [[ "$legacy_present" == true ]]; then
+    rm -f -- "$LEGACY_ENV_FILE" || return 1
+  fi
+}
+
+run_checkout_git() {
+  sudo -u frame-deploy -- git --no-replace-objects -C "$REPOSITORY_ROOT" "$@"
+}
+
+resolve_operations_candidate() {
+  local head dirty
+  head="$(run_checkout_git rev-parse --verify 'HEAD^{commit}')" || return 1
+  [[ "$head" =~ ^[a-f0-9]{40}$ ]] || return 1
+  if [[ -z "$FRAME_OPERATIONS_CANDIDATE_SHA" ]]; then
+    FRAME_OPERATIONS_CANDIDATE_SHA="$head"
+  fi
+  [[ "$FRAME_OPERATIONS_CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ && "$head" == "$FRAME_OPERATIONS_CANDIDATE_SHA" ]] || {
+    printf 'FRAME_OPERATIONS_CANDIDATE_SHA must equal the exact local HEAD\n' >&2
+    return 1
+  }
+  dirty="$(run_checkout_git --no-optional-locks status --porcelain --untracked-files=normal)" || return 1
+  [[ -z "$dirty" ]] || {
+    printf 'bootstrap requires a clean approved checkout\n' >&2
+    return 1
+  }
+}
 
 prepare_shared_ingress_package_policy() {
   if [[ -L "$POLICY_RC_D" || ( -e "$POLICY_RC_D" && ! -f "$POLICY_RC_D" ) ]]; then
@@ -148,31 +278,23 @@ if ! id -u frame-deploy >/dev/null 2>&1; then
 fi
 usermod --lock --home /nonexistent --shell /usr/sbin/nologin frame-deploy
 
+ensure_root_launcher
 install -d -o root -g root -m 0755 /srv/frame
+if [[ -d /srv/frame/app && ! -L /srv/frame/app ]]; then
+  chown root:root /srv/frame/app
+  chmod 0750 /srv/frame/app
+fi
+prepare_production_environment
 install -d -o frame-deploy -g frame-deploy -m 0750 /srv/frame/app
 install -d -o 70 -g 70 -m 0700 /srv/frame/postgres
 install -d -o root -g root -m 0700 /srv/frame/backups /srv/frame/logs /srv/frame/releases
-find /srv/frame/app -xdev -path /srv/frame/app/production.env -prune -o -exec chown -h frame-deploy:frame-deploy {} +
+resolve_operations_candidate
+"$ROOT_LAUNCHER" install "$FRAME_OPERATIONS_CANDIDATE_SHA"
+OPERATIONS_SNAPSHOT_ROOT="/usr/local/lib/frame-operations/releases/$FRAME_OPERATIONS_CANDIDATE_SHA"
+find /srv/frame/app -xdev -exec chown -h frame-deploy:frame-deploy {} +
 
-if [[ -L /srv/frame/app/production.env || ( -e /srv/frame/app/production.env && ! -f /srv/frame/app/production.env ) ]]; then
-  printf '/srv/frame/app/production.env must be a regular file, not a link\n' >&2
-  exit 1
-fi
-if [[ ! -e /srv/frame/app/production.env ]]; then
-  install -o root -g root -m 0600 /dev/null /srv/frame/app/production.env
-fi
-chown root:root /srv/frame/app/production.env
-chmod 0600 /srv/frame/app/production.env
-if [[ -f /srv/frame/app/.git/info/exclude && ! -L /srv/frame/app/.git/info/exclude ]]; then
-  grep -qxF '/production.env' /srv/frame/app/.git/info/exclude || printf '/production.env\n' >> /srv/frame/app/.git/info/exclude
-fi
-
-for unit in frame-backup.service frame-backup.timer frame-health.service frame-health.timer; do
-  install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/systemd/$unit" "/etc/systemd/system/$unit"
-done
-install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/logrotate/frame-nginx" /etc/logrotate.d/frame-nginx
-install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/nginx/frame.heciai.net.conf" "$FINAL_SITE_AVAILABLE"
-install -o root -g root -m 0644 "$REPOSITORY_ROOT/deploy/nginx/frame.heciai.net.bootstrap.conf" "$BOOTSTRAP_SITE_AVAILABLE"
+install -o root -g root -m 0644 "$OPERATIONS_SNAPSHOT_ROOT/deploy/nginx/frame.heciai.net.conf" "$FINAL_SITE_AVAILABLE"
+install -o root -g root -m 0644 "$OPERATIONS_SNAPSHOT_ROOT/deploy/nginx/frame.heciai.net.bootstrap.conf" "$BOOTSTRAP_SITE_AVAILABLE"
 
 install -d -o root -g root -m 0755 /var/www/certbot
 systemctl daemon-reload

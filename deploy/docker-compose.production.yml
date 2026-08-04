@@ -3,7 +3,7 @@ services:
     image: frame-app:${IMAGE_TAG:?IMAGE_TAG must be set to a Git SHA or release tag}
     container_name: frame-app
     restart: unless-stopped
-    env_file: /srv/frame/app/production.env
+    env_file: /etc/frame/production.env
     ports:
       - 127.0.0.1:3000:3000
     volumes:

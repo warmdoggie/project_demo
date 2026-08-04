@@ -819,7 +819,7 @@ CMD ["node", "server/index.js"]
 
 - [ ] **Step 4: Add production Compose without Python**
 
-Use an internal Docker network; mount `/srv/frame/backups:/var/backups/frame` into `app`; inject `/srv/frame/app/production.env` with `env_file`; set JSON log rotation `max-size: 10m`, `max-file: 5`; give app `depends_on.postgres.condition: service_healthy`.
+Use an internal Docker network; mount `/srv/frame/backups:/var/backups/frame` into `app`; inject root-only `/etc/frame/production.env` with `env_file`; set JSON log rotation `max-size: 10m`, `max-file: 5`; give app `depends_on.postgres.condition: service_healthy`.
 
 - [ ] **Step 5: Validate and build**
 
@@ -940,7 +940,7 @@ Expected: FAIL because operational artifacts are absent.
 
 - [ ] **Step 5: Add failure notification and health markers**
 
-Systemd services append structured results to the journal. On failure, call a root-owned `/srv/frame/app/notify-ops.sh` with service name and message; this local script posts to the company-configured `OPS_ALERT_WEBHOOK_URL` and is intentionally not stored with the secret. The runbook includes a safe sample that sends only hostname, service, timestamp, and error summary.
+Systemd services append structured results to the journal. On failure, call the root-owned `/usr/local/sbin/frame-notify-ops` outside the checkout with service name and message; this local script posts to the company-configured `OPS_ALERT_WEBHOOK_URL` and is intentionally not stored with the secret. The runbook includes a safe sample that sends only hostname, service, timestamp, and error summary.
 
 - [ ] **Step 6: Verify GREEN**
 
@@ -1000,7 +1000,7 @@ Include exact console checks:
 2. DNS A record has host `frame` and target ECS public IP.
 3. OSS `heci-002` is private, blocks public access, uses AES256, enables versioning, expires `frame/tmp/` after 7 days and non-current versions/backups after 30 days as designed; its CORS rule allows only `GET`/`HEAD` from `https://frame.heciai.net` with no wildcard credentials.
 4. RAM instance role grants `GetObject`, `PutObject`, `DeleteObject`, and list/head access only to `acs:oss:*:*:heci-002/frame/*`; no browser or repository key.
-5. Root-owned `/srv/frame/app/production.env` mode is `600`.
+5. Root-owned `/etc/frame` mode is `700`, and `/etc/frame/production.env` mode is `600`.
 6. First release creates admin, changes the temporary password, validates the ObjectKey write/read/redirect, runs a backup, and completes one restore drill.
 7. Rollout is administrator first, then one designer plus one reviewer for 2–3 days, then at most ten accounts.
 

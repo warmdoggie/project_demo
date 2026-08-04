@@ -13,19 +13,31 @@
 
 ## 进入维护状态并执行迁移
 
-1. 设置经过独立批准的完整小写 Git SHA，验证其格式，确认两个本地镜像标签均与其一致，然后只停止应用服务。PostgreSQL 必须保持健康。如果镜像、容器集合或数据库健康状态与预期不符，请勿继续。
+1. 分别设置经过独立批准的应用和运维完整小写 Git SHA，验证两者的格式，确认两个本地镜像标签均等于应用 SHA，然后只停止应用服务。PostgreSQL 必须保持健康。如果任一批准项、镜像、容器集合或数据库健康状态与预期不符，请勿继续。
 
    ```sh
    MIGRATION_SHA='<approved-full-sha>'
+   FRAME_OPERATIONS_SHA='<approved-operations-full-sha>'
    if [[ ! "$MIGRATION_SHA" =~ ^[a-f0-9]{40}$ ]]; then
      printf 'MIGRATION_SHA must be one approved full lowercase Git SHA\n' >&2
      exit 2
    fi
+   if [[ ! "$FRAME_OPERATIONS_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+     printf 'FRAME_OPERATIONS_SHA must be one approved full lowercase Git SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/local/sbin/frame-operations install "$FRAME_OPERATIONS_SHA"
+   FRAME_OPERATIONS_ROOT="/usr/local/lib/frame-operations/releases/$FRAME_OPERATIONS_SHA"
+   if [[ "$(sudo realpath -e -- /usr/local/lib/frame-operations/current)" != "$FRAME_OPERATIONS_ROOT" ]]; then
+     printf 'current operations snapshot must equal FRAME_OPERATIONS_SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/bin/bash -c 'cd -- "$1" && sha256sum --check --strict manifest.sha256 >/dev/null' _ "$FRAME_OPERATIONS_ROOT"
    sudo docker image inspect frame-app:"$MIGRATION_SHA" \
      --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }}'
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame stop app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame stop app
    sudo docker inspect --format '{{.State.Running}}' frame-app
    sudo docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-postgres
    ```
@@ -36,8 +48,8 @@
 
    ```sh
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro \
      --volume /srv/frame/backups:/var/backups/frame \
@@ -50,8 +62,8 @@
 
    ```sh
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/app/server/storage/uploads:/app/server/storage/uploads:ro \
      --volume /srv/frame/backups:/var/backups/frame \
@@ -81,8 +93,8 @@
 
    ```sh
    sudo env IMAGE_TAG="$MIGRATION_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame up -d app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame up -d app
    ```
 
 4. 在参考记录、任务源文件记录和生成记录中随机选择至少五张已迁移图片。通过应用打开图片，与旧文件比较，并记录抽样 ID 和结果。如果核对或重启失败，继续阻断业务流量；不要伪造 checkpoint、编辑发布状态或移动旧文件。
@@ -99,19 +111,31 @@
 
 必须使用以下固定顺序：已批准的备份 -> 在 PostgreSQL 保持健康时停止应用 -> 使用精确 SHA 执行一次性 dry-run -> 核对 matched/quarantined/orphan 数量 -> 单独批准 apply，并把 checkpoint 写到 `/var/backups/frame/migrations` 下 -> 执行完整性查询 -> 在维护网络内执行 A/B/管理员访问探测 -> 重启同一 SHA。
 
-1. 完成已批准的 PostgreSQL 备份，并独立记录其对象 key 和可信 SHA-256。设置已批准的发布 SHA，验证格式，确认两个 OCI 标签都与其一致，然后只停止应用。除非 `frame-app` 已停止且 `frame-postgres` 健康，否则不要继续。
+1. 完成已批准的 PostgreSQL 备份，并独立记录其对象 key 和可信 SHA-256。分别设置经过独立批准的应用和运维 SHA，验证两者的格式，确认两个 OCI 标签都等于应用 SHA，然后只停止应用。除非两个批准项都是精确完整 SHA、`frame-app` 已停止且 `frame-postgres` 健康，否则不要继续。
 
    ```sh
    OWNERSHIP_SHA='<approved-full-sha>'
+   FRAME_OPERATIONS_SHA='<approved-operations-full-sha>'
    if [[ ! "$OWNERSHIP_SHA" =~ ^[a-f0-9]{40}$ ]]; then
      printf 'OWNERSHIP_SHA must be one approved full lowercase Git SHA\n' >&2
      exit 2
    fi
+   if [[ ! "$FRAME_OPERATIONS_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+     printf 'FRAME_OPERATIONS_SHA must be one approved full lowercase Git SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/local/sbin/frame-operations install "$FRAME_OPERATIONS_SHA"
+   FRAME_OPERATIONS_ROOT="/usr/local/lib/frame-operations/releases/$FRAME_OPERATIONS_SHA"
+   if [[ "$(sudo realpath -e -- /usr/local/lib/frame-operations/current)" != "$FRAME_OPERATIONS_ROOT" ]]; then
+     printf 'current operations snapshot must equal FRAME_OPERATIONS_SHA\n' >&2
+     exit 2
+   fi
+   sudo /usr/bin/bash -c 'cd -- "$1" && sha256sum --check --strict manifest.sha256 >/dev/null' _ "$FRAME_OPERATIONS_ROOT"
    sudo docker image inspect frame-app:"$OWNERSHIP_SHA" \
      --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }}'
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame stop app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame stop app
    sudo docker inspect --format '{{.State.Running}}' frame-app
    sudo docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-postgres
    ```
@@ -120,8 +144,8 @@
 
    ```sh
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/backups:/var/backups/frame \
      --workdir /app app \
@@ -134,8 +158,8 @@
 
    ```sh
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame \
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame \
      run --rm --no-deps --user 0 \
      --volume /srv/frame/backups:/var/backups/frame \
      --workdir /app app \
@@ -162,8 +186,8 @@
 
    ```sh
    sudo env IMAGE_TAG="$OWNERSHIP_SHA" docker compose \
-     -f /srv/frame/app/deploy/docker-compose.production.yml \
-     --env-file /srv/frame/app/production.env -p frame up -d app
+     -f "$FRAME_OPERATIONS_ROOT/deploy/docker-compose.production.yml" \
+     --env-file /etc/frame/production.env -p frame up -d app
    ```
 
 ## 公网 Nginx 与 HTTPS 边界
@@ -176,26 +200,12 @@
    dig +short frame.heciai.net
    ```
 
-2. 在任何配置引用证书文件之前，启用仅 HTTP 的引导站点。它会保持 ACME 路径可访问，并有意不定义 TLS 监听器，因此 `nginx -t` 不会因证书尚不存在而失败。
+2. bootstrap 安装已批准的 root snapshot 后，启用其中仅 HTTP 的引导站点。它会保持 ACME 路径可访问，并有意不定义 TLS 监听器，因此 `nginx -t` 不会因证书尚不存在而失败。不要从 checkout 字节重新创建该文件。
 
    ```sh
    sudo install -d -m 0755 /var/www/certbot
-   sudo tee /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf >/dev/null <<'EOF'
-   server {
-       listen 80;
-       server_name frame.heciai.net;
-
-       location ^~ /.well-known/acme-challenge/ {
-           root /var/www/certbot;
-           try_files $uri =404;
-       }
-
-       location / {
-           return 404;
-       }
-   }
-   EOF
-   sudo ln -s /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
+   sudo test -f /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf
+   sudo ln -sfn /etc/nginx/sites-available/frame.heciai.net.bootstrap.conf /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
    sudo nginx -t
    sudo systemctl reload nginx
    ```
@@ -207,14 +217,15 @@
    sudo certbot renew --dry-run
    ```
 
-   确认 `/etc/letsencrypt/live/frame.heciai.net/fullchain.pem`、`/etc/letsencrypt/live/frame.heciai.net/privkey.pem`、`/etc/letsencrypt/options-ssl-nginx.conf` 和 `/etc/letsencrypt/ssl-dhparams.pem` 均已存在。Certbot 可能会修改引导站点；该站点只是临时站点，最终站点启用后绝不能继续启用它。
+   确认 `/etc/letsencrypt/live/frame.heciai.net/fullchain.pem`、`/etc/letsencrypt/live/frame.heciai.net/privkey.pem` 和已批准的 `/etc/nginx/snippets/frame-shared-tls.conf` 均已存在。最终 vhost 不依赖 Certbot 生成的 options 或 DH 参数 helper。Certbot 可能会修改引导站点；该站点只是临时站点，最终站点启用后绝不能继续启用它。
 
 4. 只有在证书申请和续期 dry-run 成功后，才能启用最终站点。最终文件使用 Ubuntu 24.04 Nginx 支持的 `listen 443 ssl http2` 形式。Debian/Ubuntu 会从 Nginx 的 `http {}` 上下文包含 `sites-enabled/*`，因此该文件顶层的 `limit_req_zone` 有效；不要把该指令移入任一 `server {}` 块。
 
    ```sh
-   sudo install -m 0644 /srv/frame/app/deploy/nginx/frame.heciai.net.conf /etc/nginx/sites-available/frame.heciai.net.conf
-   sudo rm /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
-   sudo ln -s /etc/nginx/sites-available/frame.heciai.net.conf /etc/nginx/sites-enabled/frame.heciai.net.conf
+   sudo test -f /etc/nginx/sites-available/frame.heciai.net.conf
+   sudo test -f /etc/nginx/snippets/frame-shared-tls.conf
+   sudo rm -f /etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf
+   sudo ln -sfn /etc/nginx/sites-available/frame.heciai.net.conf /etc/nginx/sites-enabled/frame.heciai.net.conf
    sudo nginx -t
    sudo systemctl reload nginx
    ```
@@ -223,22 +234,28 @@
 
 ## 备份和健康检查失败通知
 
-启用任一定时器之前，必须限制 root 所有的生产环境并验证每一层路径。应用目录不得允许组用户或其他用户写入，环境文件只能由 root 读取：
+启用任一定时器之前，必须把 root 所有的生产环境限制在部署 checkout 之外，并验证每一层路径。应用目录不得允许组用户或其他用户写入，环境文件只能由 root 读取：
 
 ```sh
-sudo chown root:root /srv/frame
-sudo chmod 0755 /srv/frame
-sudo chown frame-deploy:frame-deploy /srv/frame/app
-sudo chown root:root /srv/frame/app/production.env
-sudo chmod 0600 /srv/frame/app/production.env
-sudo chmod 0750 /srv/frame/app
-sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
-sudo namei -l /srv/frame/app/production.env
+sudo /usr/bin/bash -Eeuo pipefail -c '
+  test ! -L /srv/frame
+  test ! -L /srv/frame/app
+  test ! -L /etc/frame
+  test -d /etc/frame
+  test "$(realpath -e -- /etc/frame)" = /etc/frame
+  test ! -L /etc/frame/production.env
+  test -f /etc/frame/production.env
+  test "$(stat -c "%U:%G %a" /srv/frame)" = "root:root 755"
+  test "$(stat -c "%U:%G %a" /srv/frame/app)" = "frame-deploy:frame-deploy 750"
+  test "$(stat -c "%u:%g:%a" /etc/frame)" = "0:0:700"
+  test "$(stat -c "%u:%g:%a" /etc/frame/production.env)" = "0:0:600"
+  namei -l /etc/frame/production.env
+'
 ```
 
-`stat` 的结果必须准确为 `root:root 600 /srv/frame/app/production.env`。继续之前，检查 `namei` 输出，并移除每一层父目录对组用户/其他用户的写权限。非登录账户 `frame-deploy` 只拥有代码 checkout，以便运行 Git；它没有 sudo、Docker 组、读取秘密或访问云密钥的权限。绝不能降低 `production.env` 本身的保护强度。
+`stat` 的结果必须准确为 `root:root 600 /etc/frame/production.env`。检查 `namei` 输出，并要求 `/etc/frame` 始终为 `root:root 700`。非登录账户 `frame-deploy` 只拥有代码 checkout，以便运行 Git；它没有 sudo、Docker 组、读取秘密或访问云密钥的权限。绝不能把秘密副本放回 `/srv/frame/app`。
 
-在 ECS 本地、Git checkout 外部安装 root 所有的通知 hook；不要把公司的 webhook 值或已安装的 hook 添加到仓库。将 `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` 写入 root 所有的 `/srv/frame/app/production.env`。systemd 服务只会传递固定的服务名和简短的允许列表摘要。hook 会添加主机名和时间戳，但不会发送命令输出、对象 key、URL、凭据、环境值或备份内容。bootstrap 的所有权修复范围仅限于 `/srv/frame/app`，因此重新运行时不会改变该 hook 的 root 所有权，也不会弄脏发布仓库的 Git 状态。
+在 ECS 本地、Git checkout 外部安装 root 所有的通知 hook；不要把公司的 webhook 值或已安装的 hook 添加到仓库。将 `OPS_ALERT_WEBHOOK_URL=<company-configured-HTTPS-webhook>` 写入 root 所有的 `/etc/frame/production.env`。systemd 服务只会传递固定的服务名和简短的允许列表摘要。hook 会添加主机名和时间戳，但不会发送命令输出、对象 key、URL、凭据、环境值或备份内容。bootstrap 的所有权修复范围仅限于 `/srv/frame/app`，因此重新运行时不会改变该 hook 的 root 所有权，也不会弄脏发布仓库的 Git 状态。
 
 ```sh
 sudo install -o root -g root -m 0700 /dev/stdin /usr/local/sbin/frame-notify-ops <<'EOF'
@@ -266,12 +283,12 @@ printf 'url = "%s"\n' "$OPS_ALERT_WEBHOOK_URL" \
 EOF
 ```
 
-安装仓库中的运维文件后，以 root 身份复制 systemd 单元和 logrotate 文件，对全部四个单元运行 `systemd-analyze verify`，启用两个定时器，并检查它们的下次触发时间。
+由 root 运维 launcher 安装已批准 snapshot 中的运维文件后，对已安装的全部四个单元运行 `systemd-analyze verify`，并确认两个定时器仍处于禁用状态。不得从部署 checkout 复制单元或 logrotate 文件。只有在后续验收关卡中完成发布及备份/恢复证据后，才能启用定时器。
 
 每次成功备份都会把可信 SHA-256 记录到 root 所有的 `/srv/frame/backups/last-success.json`，以及 `/srv/frame/backups/verified/*.sql.gz.sha256` 下对应的文件中。如果该标记超过 36 小时，或其时间比当前时间晚五分钟以上，健康检查就会失败；五分钟仅用于容忍时钟偏差，绝不会延长备份有效期。开始恢复演练前，在运维证据中记录该校验和及对象 key。执行恢复时，必须提供独立记录的校验和；绝不能从刚下载的对象重新计算“预期值”：
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/restore-postgres.sh \
+sudo /usr/local/sbin/frame-operations restore \
   frame/backups/postgres/YYYY/MM/YYYY-MM-DD-HHmmss.sql.gz \
   0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
   --confirm-drop
@@ -296,19 +313,32 @@ bootstrap 前，为每一项记录控制台截图或导出的策略证据：
 
 ### 2. 初始化 Ubuntu 24.04
 
-运行 bootstrap 前，必须通过组织的凭据托管配置流程，把已批准的私有 GitLab checkout 放到 `/srv/frame/app`。不要把个人 token 放入 clone URL、脚本、环境文件或 shell 历史。在该 checkout 中，将目标提交与已批准的发布证据比较，然后运行：
+运行 bootstrap 前，必须通过组织的凭据托管配置流程，以 root 身份把已批准的私有 GitLab checkout 放到 `/srv/frame/app`。这是唯一允许从 checkout 初次调用脚本的例外：checkout 目录和 bootstrap 解释器输入必须仍由 root 所有且不可写，并且精确、干净的 HEAD 必须等于独立批准证据。不要把个人 token 放入 clone URL、脚本、环境文件或 shell 历史。然后运行：
 
 ```sh
-cd /srv/frame/app
-sudo /usr/bin/bash deploy/scripts/bootstrap-ubuntu.sh
-sudo -u frame-deploy git -C /srv/frame/app check-ignore -q production.env
-sudo stat -c '%U:%G %a %n' /srv/frame/app/production.env
-sudo namei -l /srv/frame/app/production.env
+BOOTSTRAP_SHA='0123456789abcdef0123456789abcdef01234567'
+if [[ ! "$BOOTSTRAP_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+  printf 'BOOTSTRAP_SHA must be one approved full lowercase Git SHA\n' >&2
+  exit 2
+fi
+sudo env BOOTSTRAP_SHA="$BOOTSTRAP_SHA" /usr/bin/bash -Eeuo pipefail -c '
+  checkout_mode="$(stat -c "%U:%G %a" /srv/frame/app)"
+  script_mode="$(stat -c "%U:%G %a" /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh)"
+  head="$(git --no-replace-objects -C /srv/frame/app rev-parse "HEAD^{commit}")"
+  dirty="$(git --no-replace-objects -C /srv/frame/app --no-optional-locks status --porcelain --untracked-files=normal)"
+  test "$checkout_mode" = "root:root 750"
+  test "$script_mode" = "root:root 755"
+  test "$head" = "$BOOTSTRAP_SHA"
+  test -z "$dirty"
+  FRAME_OPERATIONS_CANDIDATE_SHA="$BOOTSTRAP_SHA" /usr/bin/bash /srv/frame/app/deploy/scripts/bootstrap-ubuntu.sh
+'
+sudo stat -c '%U:%G %a %n' /etc/frame/production.env
+sudo namei -l /etc/frame/production.env
 ```
 
-预期的 `stat` 结果必须准确为 `root:root 600 /srv/frame/app/production.env`。bootstrap 是幂等的：它会配置 Docker 官方 APT 仓库，安装 Docker Engine 和 Compose 插件、Nginx、带 `python3-certbot-nginx` 的 Certbot、logrotate、curl、`sudo` 及辅助工具，并创建被锁定且不可登录的 `frame-deploy` 账户。它把 checkout（但不包括 `production.env`）交给该账户，并且不授予 Docker 或 sudo 权限；root 仅使用 `sudo -u frame-deploy -- git ...`，以该账户的文件系统身份执行 Git。证书存在前，它会启用仅 HTTP 的 ACME 引导站点。当证书和私钥都存在时，再次运行会启用精确的最终 TLS 站点并移除引导 HTTP；TLS 材料不完整，或者最终 TLS 链接存在但材料缺失时，都会以失败关闭方式停止，且不改变启用状态。Frame 定时器在验收前保持禁用。
+预期的 `stat` 结果必须准确为 `root:root 600 /etc/frame/production.env`。bootstrap 会在把 checkout 交给 `frame-deploy` 前安装 `/usr/local/sbin/frame-operations` 及其已批准的不可变 snapshot；之后的 root 操作必须使用该 launcher。有效的旧 `/srv/frame/app/production.env` 只迁移一次，歧义或不安全的旧状态会失败关闭。证书存在前，bootstrap 会启用仅 HTTP 的 ACME 引导站点。Frame 定时器在验收前保持禁用。
 
-只能在受保护的 root 会话中编辑 `/srv/frame/app/production.env`。填写 `deploy/env/production.env.example` 中的每个值，并设置唯一的初始 `DEFAULT_ADMIN_EMAIL`、`DEFAULT_ADMIN_NAME` 和 `DEFAULT_ADMIN_PASSWORD`。使用经过批准的秘密来源，不要把值粘贴到工单或证据中。编辑后，重新执行上述所有权和父目录检查。确认 `sudo -u frame-deploy git -C /srv/frame/app status --short` 无输出；本地 `.git/info/exclude` 只能忽略 `/production.env`，绝不能忽略源文件。已批准的 Git fetch/维护必须使用 `sudo -u frame-deploy` 和组织的非持久化私有 Git 凭据助手；绝不能授予该账户 Docker、广泛 sudo 或保存 token 的权限。
+只能在受保护的 root 会话中编辑 `/etc/frame/production.env`。填写 `deploy/env/production.env.example` 中的每个值，并设置唯一的初始 `DEFAULT_ADMIN_EMAIL`、`DEFAULT_ADMIN_NAME` 和 `DEFAULT_ADMIN_PASSWORD`。使用经过批准的秘密来源，不要把值粘贴到工单或证据中。编辑后，重新执行上述所有权和父目录检查。确认 `sudo -u frame-deploy git --no-replace-objects -C /srv/frame/app --no-optional-locks status --short` 无输出。已批准的后续发布仍通过 `frame-deploy` fetch，因此需要组织的命令范围、非持久化私有 Git 凭据流程；绝不能持久保存 token，也不能授予 Docker 或广泛 sudo 权限。
 
 首次发布前，完成前面的**公网 Nginx 与 HTTPS 边界**流程：DNS 必须匹配，Certbot 必须成功，`certbot renew --dry-run` 必须通过；只有这样，最终 Nginx 站点才能替换 HTTP 引导站点。在目标主机上验证已安装单元，但暂时不要启用：
 
@@ -325,7 +355,7 @@ sudo logrotate --debug /etc/logrotate.d/frame-nginx
 批准对象只能是一个精确 Git tag 及其独立记录的完整 SHA，或者一个完整、全小写、40 字符的 commit SHA。绝不能使用 `latest`、分支名、命令选项或 shell 语法。对于 tag，在 checkout、备份或构建之前，fetch 得到的提交必须等于 `APPROVED_RELEASE_SHA`。脚本会以 `frame-deploy` 身份运行 Git。现有安装会在构建或替换服务之前完成一次已验证备份。只有在不存在权威状态、`/srv/frame/postgres` 可证明为空且两个生产容器均不存在时，首次发布路径才会先构建/启动；健康检查通过后、发布状态前，必须立即完成一次已验证的基线备份。
 
 ```sh
-sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh v1.2.3
+sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/local/sbin/frame-operations release v1.2.3
 ```
 
 上面的环境 SHA 是批准证据，不是在 fetch 后推导出的值。对于 commit 批准，省略 `APPROVED_RELEASE_SHA`，并把完整 SHA 作为唯一参数传入。保存解析后的 SHA、备份对象 key 和可信 SHA-256、健康证据，以及 root 所有且权限为 600 的 `/srv/frame/releases/state` 中两行内容（先是 `current`，然后是可选的 `previous`）。该文件是唯一权威状态，并且只会在所需健康检查和备份成功后通过一次原子 rename 发布。首次发布的基线备份或状态发布失败时，会停止尚未发布的应用，恢复原 APP_VERSION，保留 PostgreSQL 和停止在精确版本的应用容器，并且不留下状态文件；现有发布失败时，会保留之前状态并恢复已记录的应用，否则明确停止应用。所有路径都不会执行数据库恢复。
@@ -336,7 +366,7 @@ sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/bin/
 2. 如果 PostgreSQL 的 `PG_VERSION` 准确为 `16`，唯一的 `frame-*` 容器是 `frame-app` 和 `frame-postgres`，已停止应用容器的两个 OCI 标签都等于已批准但尚未发布的 SHA，并且 checkout 干净且位于同一个 SHA，可以安全恢复：
 
    ```sh
-   sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh \
+   sudo /usr/local/sbin/frame-operations release \
      --resume-first 0123456789abcdef0123456789abcdef01234567
    ```
 
@@ -354,7 +384,7 @@ sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/bin/
 3. 运行并验证一次备份，记录其对象 key 和独立记录的校验和：
 
    ```sh
-   sudo /usr/bin/bash /srv/frame/app/deploy/scripts/backup-postgres.sh
+   sudo /usr/local/sbin/frame-operations backup
    ```
 
 4. 使用该明确对象 key 和可信校验和，按照**备份和健康检查失败通知**中的命令完成一次恢复演练。检查恢复后的记录数及活跃管理员证据。本演练严禁恢复生产数据库。
@@ -372,7 +402,7 @@ sudo env APPROVED_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 /usr/bin/
 选择一个本地已存在、名为 `frame-app:<sha>` 的完整 SHA。回滚过程会验证两个 OCI 标签，不会 fetch、构建或执行数据库恢复；它会将 Compose 切换到该本地镜像，重新运行健康检查，并且只在成功后原子发布唯一状态文件。激活、恢复或状态发布失败时，会把 APP_VERSION 恢复为已记录值/原始值；如果无法证明恢复成功，脚本会停止应用并返回明确错误，不改变权威状态：
 
 ```sh
-sudo /usr/bin/bash /srv/frame/app/deploy/scripts/release.sh --rollback 0123456789abcdef0123456789abcdef01234567
+sudo /usr/local/sbin/frame-operations release --rollback 0123456789abcdef0123456789abcdef01234567
 ```
 
 如果事故需要恢复数据库，请在隔离流量后停止，并取得单独的数据所有者授权。选择一个明确的已验证备份 key 及其独立记录的 SHA-256，记录预期的数据丢失窗口，并把恢复流程作为单独变更执行。绝不能把数据库恢复授权与应用回滚命令合并。

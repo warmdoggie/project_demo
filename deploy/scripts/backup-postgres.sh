@@ -3,8 +3,14 @@ set -Eeuo pipefail
 
 umask 077
 
-COMPOSE_FILE="/srv/frame/app/deploy/docker-compose.production.yml"
-ENV_FILE="/srv/frame/app/production.env"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+OPERATIONS_SNAPSHOT_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+if [[ "$OPERATIONS_SNAPSHOT_ROOT" != /usr/local/lib/frame-operations/releases/* ]]; then
+  printf 'backup-postgres.sh must run from a pinned root-owned operations snapshot\n' >&2
+  exit 1
+fi
+COMPOSE_FILE="$OPERATIONS_SNAPSHOT_ROOT/deploy/docker-compose.production.yml"
+ENV_FILE="/etc/frame/production.env"
 STAGING_DIR="/srv/frame/backups/staging"
 VERIFIED_DIR="/srv/frame/backups/verified"
 SUCCESS_MARKER="/srv/frame/backups/last-success.json"

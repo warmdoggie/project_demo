@@ -4,8 +4,16 @@ set -Eeuo pipefail
 umask 077
 
 REPO_DIR="/srv/frame/app"
-COMPOSE_FILE="/srv/frame/app/deploy/docker-compose.production.yml"
-ENV_FILE="/srv/frame/app/production.env"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+OPERATIONS_SNAPSHOT_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+if [[ "$OPERATIONS_SNAPSHOT_ROOT" != /usr/local/lib/frame-operations/releases/* ]]; then
+  printf 'release.sh must run from a pinned root-owned operations snapshot\n' >&2
+  exit 1
+fi
+COMPOSE_FILE="$OPERATIONS_SNAPSHOT_ROOT/deploy/docker-compose.production.yml"
+BACKUP_SCRIPT="$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/backup-postgres.sh"
+ENV_FILE="/etc/frame/production.env"
+ENV_DIRECTORY="/etc/frame"
 POSTGRES_DIR="/srv/frame/postgres"
 RELEASES_DIR="/srv/frame/releases"
 STATE_FILE="/srv/frame/releases/state"
@@ -50,7 +58,7 @@ validate_tag() {
 }
 
 run_git() {
-  sudo -u frame-deploy -- git -C "$REPO_DIR" "$@"
+  sudo -u frame-deploy -- git --no-replace-objects -C "$REPO_DIR" "$@"
 }
 
 require_release_arguments() {
@@ -134,7 +142,7 @@ capture_original_app_version() {
 write_app_version() {
   local sha="$1"
   local temporary
-  temporary="$(mktemp "$REPO_DIR/.production.env.XXXXXX.tmp")" || return 1
+  temporary="$(mktemp "$ENV_DIRECTORY/.production.env.XXXXXX.tmp")" || return 1
   TEMP_FILES+=("$temporary")
   awk -v version="$sha" 'BEGIN { replaced = 0 } /^APP_VERSION=/ { if (!replaced) print "APP_VERSION=" version; replaced = 1; next } { print } END { if (!replaced) print "APP_VERSION=" version }' "$ENV_FILE" > "$temporary" || return 1
   chown root:root "$temporary" || return 1
@@ -144,7 +152,7 @@ write_app_version() {
 
 restore_original_app_version() {
   local temporary
-  temporary="$(mktemp "$REPO_DIR/.production.env.XXXXXX.tmp")" || return 1
+  temporary="$(mktemp "$ENV_DIRECTORY/.production.env.XXXXXX.tmp")" || return 1
   TEMP_FILES+=("$temporary")
   if [[ "$ORIGINAL_APP_VERSION_PRESENT" == "true" ]]; then
     awk -v version="$ORIGINAL_APP_VERSION" 'BEGIN { replaced = 0 } /^APP_VERSION=/ { if (!replaced) print "APP_VERSION=" version; replaced = 1; next } { print } END { if (!replaced) print "APP_VERSION=" version }' "$ENV_FILE" > "$temporary" || return 1
@@ -326,7 +334,7 @@ resume_first_release() {
   local sha="$1"
   local dirty checkout_sha
   [[ -z "$CURRENT_SHA" && ! -e "$STATE_FILE" ]] || die "first-release recovery requires absent authoritative state"
-  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot inspect recovery checkout state"
+  dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot inspect recovery checkout state"
   [[ -z "$dirty" ]] || die "first-release recovery refuses a dirty checkout"
   checkout_sha="$(run_git rev-parse --verify 'HEAD^{commit}')" || die "cannot resolve recovery checkout SHA"
   [[ "$checkout_sha" == "$sha" ]] || die "first-release recovery SHA must equal the checked-out unpublished release"
@@ -337,7 +345,7 @@ resume_first_release() {
   if ! activate_image "$sha"; then
     fail_after_activation "$sha" "" "first-release recovery health verification failed; no database restore was attempted"
   fi
-  if ! /srv/frame/app/deploy/scripts/backup-postgres.sh; then
+  if ! "$BACKUP_SCRIPT"; then
     fail_after_activation "$sha" "" "first-release recovery baseline backup failed; no database restore was attempted"
   fi
   if ! record_release "$sha" ""; then
@@ -365,17 +373,17 @@ resolve_release_sha() {
 
 prepare_first_release() {
   local sha="$1"
-  local dirty
+  local dirty head
   [[ -z "$CURRENT_SHA" && ! -e "$STATE_FILE" ]] || die "first-release preparation requires absent authoritative state"
   postgres_directory_is_new || die "first-release preparation requires a provably empty/new PostgreSQL data directory"
   production_containers_absent || die "first-release preparation requires no existing production containers"
-  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot inspect preparation checkout state"
+  dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot inspect preparation checkout state"
   [[ -z "$dirty" ]] || die "first-release preparation refuses a dirty checkout"
-  resolve_release_sha "$sha"
-  [[ "$RELEASE_SHA" == "$sha" ]] || die "prepared release SHA mismatch"
-  run_git checkout --detach "$RELEASE_SHA" || die "detached checkout failed"
-  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot verify prepared detached checkout state"
-  [[ -z "$dirty" ]] || die "prepared detached checkout is dirty"
+  head="$(run_git rev-parse --verify 'HEAD^{commit}')" || die "cannot resolve preparation checkout HEAD"
+  [[ "$head" == "$sha" ]] || die "first-release preparation SHA must equal the independently verified local HEAD"
+  RELEASE_SHA="$head"
+  dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot recheck preparation checkout state"
+  [[ -z "$dirty" ]] || die "preparation checkout changed after exact HEAD verification"
   capture_original_app_version || die "cannot capture APP_VERSION before preparation"
   docker build --build-arg "APP_VERSION=$RELEASE_SHA" --tag "frame-app:$RELEASE_SHA" "$REPO_DIR" || die "image build failed"
   inspect_local_image "$RELEASE_SHA" || die "built image labels do not match prepared release"
@@ -396,11 +404,11 @@ prepare_first_release() {
 perform_release() {
   local target="$1"
   local dirty first_release="false"
-  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot inspect checkout state"
+  dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot inspect checkout state"
   [[ -z "$dirty" ]] || die "release refuses a dirty checkout"
   resolve_release_sha "$target"
   run_git checkout --detach "$RELEASE_SHA" || die "detached checkout failed"
-  dirty="$(run_git status --porcelain --untracked-files=normal)" || die "cannot verify detached checkout state"
+  dirty="$(run_git --no-optional-locks status --porcelain --untracked-files=normal)" || die "cannot verify detached checkout state"
   [[ -z "$dirty" ]] || die "detached checkout is dirty"
 
   if [[ -z "$CURRENT_SHA" ]]; then
@@ -408,7 +416,7 @@ perform_release() {
     production_containers_absent || die "first release requires no existing production containers"
     first_release="true"
   else
-    /srv/frame/app/deploy/scripts/backup-postgres.sh || die "verified backup failed; release stopped before build or service replacement"
+    "$BACKUP_SCRIPT" || die "verified backup failed; release stopped before build or service replacement"
   fi
 
   capture_original_app_version || die "cannot capture APP_VERSION before activation"
@@ -417,7 +425,7 @@ perform_release() {
     fail_after_activation "$RELEASE_SHA" "$CURRENT_SHA" "release health verification failed; no database restore was attempted"
   fi
   if [[ "$first_release" == "true" ]]; then
-    if ! /srv/frame/app/deploy/scripts/backup-postgres.sh; then
+    if ! "$BACKUP_SCRIPT"; then
       fail_after_activation "$RELEASE_SHA" "" "first-release baseline backup failed; no database restore was attempted"
     fi
   fi
