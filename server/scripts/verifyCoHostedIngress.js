@@ -4,18 +4,26 @@ const path = require("path");
 
 const root = path.join(__dirname, "..", "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+const serviceBlock = (source, service) => {
+  const lines = source.split(/\r?\n/);
+  const start = lines.findIndex((line) => line === `  ${service}:`);
+  assert.notEqual(start, -1, `Compose must define the ${service} service`);
+  const end = lines.findIndex((line, index) => index > start && /^  \S.*:$/.test(line));
+  return lines.slice(start + 1, end === -1 ? lines.length : end).join("\n");
+};
 
 const compose = read("deploy/gitlab/compose.override.yml");
-const ports = compose.match(/^    ports: !override\s*\r?\n((?:      - .*\r?\n?)*)/m);
+const gitlab = serviceBlock(compose, "gitlab");
+const ports = gitlab.match(/^    ports: !override\s*\r?\n((?:      - .*\r?\n?)*)/m);
 assert(ports, "GitLab ports must use a Compose !override list");
 const publishedPorts = [...ports[1].matchAll(/^      - ["']?([^"'\r\n]+)["']?\s*$/gm)]
   .map((match) => match[1]);
 assert.deepEqual(publishedPorts, ["127.0.0.1:8181:80"]);
-const loggingDriver = compose.match(/^      driver:\s*(\S+)\s*$/m);
+const loggingDriver = gitlab.match(/^      driver:\s*(\S+)\s*$/m);
 assert(loggingDriver, "GitLab logging driver must be declared");
 assert.equal(loggingDriver[1], "json-file");
-assert.match(compose, /max-size:\s*["']?100m/);
-assert.match(compose, /max-file:\s*["']?5/);
+assert.match(gitlab, /max-size:\s*["']?100m/);
+assert.match(gitlab, /max-file:\s*["']?5/);
 
 const proxy = read("deploy/gitlab/gitlab-proxy.rb");
 assert.match(proxy, /nginx\['listen_port'\]\s*=\s*80/);
