@@ -1,7 +1,7 @@
 # TEMU Visual Ontology Pilot v0.2 Hardening Design
 
 **Date:** 2026-08-04
-**Status:** Approved design, pending written-spec review
+**Status:** Approved for implementation planning
 **Platform:** TEMU
 **Scope:** Offline multi-category product-image pilot hardening before any real sample or paid generation
 
@@ -84,7 +84,8 @@ Every downstream verifier checks the artifact signature, artifact type, schema v
 ```json
 {
   "artifactType": "signed-fabe-approval",
-  "schemaVersion": "visual-pilot-artifact-v2",
+  "artifactVersion": "visual-pilot-artifact-v2",
+  "payloadSchemaVersion": "signed-fabe-approval-v2",
   "keyId": "pilot-key-2026-08",
   "payload": {},
   "payloadDigest": "64-lowercase-hex",
@@ -95,7 +96,7 @@ Every downstream verifier checks the artifact signature, artifact type, schema v
 }
 ```
 
-The signed bytes are canonical JSON containing a domain separator, artifact type, schema version, key id, payload digest, ordered parent digests, reviewer id, and signed timestamp. Artifact types cannot reuse one another’s signatures.
+The signed bytes are canonical JSON containing a domain separator, artifact type, artifact-envelope version, payload schema version, key id, payload digest, ordered parent digests, reviewer id, and signed timestamp. Artifact types cannot reuse one another’s signatures.
 
 Signature comparison uses constant-time equality. Verification accepts a key resolver by `keyId`; the v0.2 pilot supports one configured active key while keeping the interface compatible with later rotation.
 
@@ -133,11 +134,11 @@ The signature binds the complete prepared payload, not a caller-supplied summary
 A signed pattern selection references either:
 
 - an exact approved catalog card id and catalog-card digest; or
-- `no_pattern_control` with category, slot, reason, known bias, manifest digest, and task-batch parent digest.
+- `no_pattern_control` with category, slot, reason, known bias, and manifest digest; the later task batch references this selection artifact.
 
 Pattern mode requires byte-equivalent canonical content to the authoritative catalog entry. Callers cannot submit a structurally valid but unknown card. Category, slot, provenance refs, rights decisions, and manifest digest must match.
 
-No-pattern control is mandatory for categories without an approved card. It is invalid when an approved card exists for the same category/slot unless the approved task explicitly declares a control arm.
+No-pattern control is mandatory for categories without an approved card. Its payload binds category, slot, reason, known biases, and the prepared-manifest digest. The later signed task batch references the selection artifact, avoiding a circular digest dependency. It is invalid when an approved card exists for the same category/slot unless the approved task explicitly declares a control arm.
 
 ### 5.4 Task batch
 
