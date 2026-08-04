@@ -613,6 +613,9 @@ function verifyBootstrapArtifact() {
 function verifyBootstrapSharedIngressRuntime(temporaryRoot) {
   const source = readRequired("deploy/scripts/bootstrap-ubuntu.sh");
   assert.match(source, /if \[\[ -L "\$POLICY_RC_D" \|\| \( -e "\$POLICY_RC_D" && ! -f "\$POLICY_RC_D" \) \]\]; then/, "Production bootstrap must reject symlink and non-regular policy-rc.d paths");
+  assert.match(source, /cp --preserve=mode,ownership,timestamps -- "\$POLICY_RC_D"/, "Production bootstrap must preserve policy-rc.d mode and ownership when backing it up");
+  assert.match(source, /trap 'exit 130' INT/, "Production bootstrap must retain a nonzero INT status through EXIT cleanup");
+  assert.match(source, /trap 'exit 143' TERM/, "Production bootstrap must retain a nonzero TERM status through EXIT cleanup");
   assert.match(source, /if \[\[ -L "\$site_link" \]\]; then/, "Production shared-ingress cleanup must accept only FRAME site symlinks");
   function hasRawSystemctlInvocation(events, requiredTokens) {
     return events.split(/\r?\n/).some((line) => {
@@ -642,10 +645,15 @@ function verifyBootstrapSharedIngressRuntime(temporaryRoot) {
       fs.writeFileSync(bootstrapLink, "bootstrap-link-marker\n");
     }
     if (options.existingPolicy) {
-      fs.writeFileSync(policy, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-      fs.chmodSync(policy, 0o700);
+      fs.writeFileSync(policy, "#!/bin/sh\nexit 0\n", { mode: 0o666 });
+      fs.chmodSync(policy, 0o666);
     }
     if (options.policyDirectory) fs.mkdirSync(policy);
+    if (options.policySymlink) {
+      const policyLink = runBashHarness(`MSYS=winsymlinks:native ln -s '/nonexistent/policy-rc.d' '${bashPath(policy)}'`);
+      assert.equal(policyLink.status, 0, `Git Bash must create an isolated policy-rc.d symlink: ${policyLink.stderr}`);
+    }
+    const originalPolicyMode = options.existingPolicy ? fs.statSync(policy).mode & 0o777 : undefined;
 
     const runnableSource = source
       .replace(/if \(\( EUID != 0 \)\); then\r?\n  printf 'bootstrap-ubuntu\.sh must run as root\\n' >&2\r?\n  exit 1\r?\nfi\r?\n\r?\n/, "")
@@ -664,6 +672,7 @@ EVENT_FILE='${bashPath(eventFile)}'
 STUB_ROOT='${bashPath(root)}'
 TEST_POLICY='${bashPath(policy)}'
 ${frameAssignment}NGINX_ACTIVE=${options.nginxActive ? "true" : "false"}
+COPY_FAILS=${options.copyFails ? "true" : "false"}
 apt-get() {
   printf 'apt %s\\n' "$*" >> "$EVENT_FILE"
   local installs_nginx=false
@@ -696,7 +705,14 @@ mv() {
   local destination="\${!#}"
   if [[ "$destination" == "$TEST_POLICY" ]]; then command mv "$@"; else :; fi
 }
-cp() { command cp "$@"; }
+cp() {
+  local destination="\${!#}"
+  if [[ "$COPY_FAILS" == true ]]; then
+    printf 'partial policy backup\\n' > "$destination"
+    return 1
+  fi
+  command cat "$3" > "$destination"
+}
 dpkg() { printf 'amd64\\n'; }
 mktemp() {
   local template="\${!#}"
@@ -740,7 +756,7 @@ systemctl() {
 ${runnableSource}
 `);
 
-    return { result, events: fs.existsSync(eventFile) ? fs.readFileSync(eventFile, "utf8") : "", finalLink, bootstrapLink, policy };
+    return { result, events: fs.existsSync(eventFile) ? fs.readFileSync(eventFile, "utf8") : "", finalLink, bootstrapLink, policy, policyMode: originalPolicyMode };
   }
 
   const shared = scenario("bootstrap-shared-ingress", "true", { existingLinks: true, existingPolicy: true });
@@ -756,6 +772,13 @@ ${runnableSource}
   assert.equal(fs.existsSync(shared.finalLink), false, "Shared-ingress bootstrap must remove a pre-existing final FRAME site link");
   assert.equal(fs.existsSync(shared.bootstrapLink), false, "Shared-ingress bootstrap must remove a pre-existing bootstrap FRAME site link");
   assert.equal(fs.readFileSync(shared.policy, "utf8"), "#!/bin/sh\nexit 0\n", "Shared-ingress bootstrap must restore an existing policy-rc.d");
+  assert.equal(fs.statSync(shared.policy).mode & 0o777, shared.policyMode, "Shared-ingress bootstrap must restore the existing policy-rc.d mode");
+
+  const failedCopy = scenario("bootstrap-shared-ingress-policy-copy-fails", "true", { existingPolicy: true, copyFails: true });
+  assert.notEqual(failedCopy.result.status, 0, "Shared-ingress bootstrap must fail when policy-rc.d backup copy fails");
+  assert.equal(fs.readFileSync(failedCopy.policy, "utf8"), "#!/bin/sh\nexit 0\n", "A failed policy-rc.d backup copy must preserve the original content");
+  assert.equal(fs.statSync(failedCopy.policy).mode & 0o777, failedCopy.policyMode, "A failed policy-rc.d backup copy must preserve the original mode");
+  assert.doesNotMatch(failedCopy.events, /^apt /m, "A failed policy-rc.d backup copy must stop before package installation");
 
   const sharedFresh = scenario("bootstrap-shared-ingress-fresh", "true");
   assert.equal(sharedFresh.result.status, 0, `Fresh shared-ingress bootstrap harness must succeed: ${sharedFresh.result.stderr}`);
@@ -783,7 +806,7 @@ ${runnableSource}
   assert.doesNotMatch(invalid.events, /^apt /m, "Invalid FRAME_SHARED_INGRESS must fail before package installation");
   assert.doesNotMatch(invalid.events, /^raw /m, "Invalid FRAME_SHARED_INGRESS must fail before systemctl");
 
-  for (const [name, options] of [["bootstrap-shared-ingress-policy-directory", { policyDirectory: true }]]) {
+  for (const [name, options] of [["bootstrap-shared-ingress-policy-symlink", { policySymlink: true }], ["bootstrap-shared-ingress-policy-directory", { policyDirectory: true }]]) {
     const invalidPolicy = scenario(name, "true", options);
     assert.notEqual(invalidPolicy.result.status, 0, `${name} must reject an unsafe policy-rc.d`);
     assert.match(invalidPolicy.result.stderr, /policy-rc\.d must be a regular file or absent/, `${name} must explain the policy-rc.d safety requirement`);

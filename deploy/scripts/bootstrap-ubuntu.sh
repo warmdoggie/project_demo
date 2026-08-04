@@ -37,7 +37,8 @@ BOOTSTRAP_SITE_LINK="/etc/nginx/sites-enabled/frame.heciai.net.bootstrap.conf"
 CERTIFICATE_PATH="/etc/letsencrypt/live/frame.heciai.net/fullchain.pem"
 PRIVATE_KEY_PATH="/etc/letsencrypt/live/frame.heciai.net/privkey.pem"
 POLICY_RC_D="/usr/sbin/policy-rc.d"
-POLICY_RC_D_BACKUP=""
+POLICY_RC_D_BACKUP_PATH=""
+POLICY_RC_D_BACKUP_READY="false"
 POLICY_RC_D_CREATED="false"
 
 cleanup() {
@@ -49,14 +50,18 @@ cleanup() {
   if [[ -n "$SOURCE_TEMP" && -e "$SOURCE_TEMP" ]]; then
     rm -f -- "$SOURCE_TEMP" || exit_code=1
   fi
-  if [[ -n "$POLICY_RC_D_BACKUP" && -e "$POLICY_RC_D_BACKUP" ]]; then
-    mv -f -- "$POLICY_RC_D_BACKUP" "$POLICY_RC_D" || exit_code=1
+  if [[ "$POLICY_RC_D_BACKUP_READY" == "true" && -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
+    mv -f -- "$POLICY_RC_D_BACKUP_PATH" "$POLICY_RC_D" || exit_code=1
+  elif [[ -n "$POLICY_RC_D_BACKUP_PATH" && -e "$POLICY_RC_D_BACKUP_PATH" ]]; then
+    rm -f -- "$POLICY_RC_D_BACKUP_PATH" || exit_code=1
   elif [[ "$POLICY_RC_D_CREATED" == "true" && ( -e "$POLICY_RC_D" || -L "$POLICY_RC_D" ) ]]; then
     rm -f -- "$POLICY_RC_D" || exit_code=1
   fi
   exit "$exit_code"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 prepare_shared_ingress_package_policy() {
   if [[ -L "$POLICY_RC_D" || ( -e "$POLICY_RC_D" && ! -f "$POLICY_RC_D" ) ]]; then
@@ -64,10 +69,12 @@ prepare_shared_ingress_package_policy() {
     return 1
   fi
   if [[ -f "$POLICY_RC_D" ]]; then
-    POLICY_RC_D_BACKUP="$(mktemp "${POLICY_RC_D}.XXXXXX")"
-    chown root:root "$POLICY_RC_D_BACKUP"
-    chmod 0600 "$POLICY_RC_D_BACKUP"
-    cp --preserve=mode,ownership,timestamps -- "$POLICY_RC_D" "$POLICY_RC_D_BACKUP"
+    POLICY_RC_D_BACKUP_PATH="$(mktemp "${POLICY_RC_D}.XXXXXX")"
+    chown root:root "$POLICY_RC_D_BACKUP_PATH"
+    chmod 0600 "$POLICY_RC_D_BACKUP_PATH"
+    cp --preserve=mode,ownership,timestamps -- "$POLICY_RC_D" "$POLICY_RC_D_BACKUP_PATH"
+    cmp -s -- "$POLICY_RC_D" "$POLICY_RC_D_BACKUP_PATH"
+    POLICY_RC_D_BACKUP_READY="true"
   else
     POLICY_RC_D_CREATED="true"
   fi
