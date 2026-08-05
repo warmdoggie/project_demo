@@ -1,14 +1,21 @@
+const crypto = require("node:crypto");
 const { buildFactRegistry } = require("../../services/promptFactRegistry");
 const { getSlotSkill } = require("../../services/temuSlotSkills");
-const { compileVisualConstraintPack } = require("../../visualOntology/constraintCompiler");
-const crypto = require("node:crypto");
+const { createHmacArtifactAuthority } = require("../../visualOntology/artifactAuthority");
+const { contentDigest } = require("../../visualOntology/artifactSchema");
+const { createAnnotationBatchArtifact, selectApplicableFields } = require("../../visualOntology/annotationSchema");
 const { approveFabeEntries, createFabeRegistry } = require("../../visualOntology/fabeRegistry");
-const { selectApplicableFields } = require("../../visualOntology/annotationSchema");
-const { createNoPatternControl, createPatternControl } = require("../../visualOntology/patternCatalog");
+const { createPatternSelectionArtifact, listPatterns } = require("../../visualOntology/patternCatalog");
 const { createPreparedManifestArtifact } = require("../../visualOntology/sampleManifest");
+
+const REVIEW_BASE = "2026-08-04T00:00:00.000Z";
 
 function copy(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+function roundtrip(value) {
+  return copy(value);
 }
 
 function buildRealManifestInput() {
@@ -37,50 +44,69 @@ function buildRealManifestInput() {
       rightsReviewedAt: "2026-08-02T00:00:00.000Z"
     };
   });
-  const manifest = {
-    schemaVersion: "visual-pilot-manifest-v1",
-    datasetVersion: "fixture-dataset-v1",
-    platform: "TEMU",
-    provenanceRecords: [{ refId: "reference_ppt_slide_12", source: "internal://reviewed_cosmetics_patterns.pptx#slide=12", rightsStatus: "approved_internal_research", reviewStatus: "approved", reviewedBy: "fixture_reviewer", reviewedAt: "2026-08-02T00:00:00.000Z" }],
-    samples
+  return {
+    manifest: {
+      schemaVersion: "visual-pilot-manifest-v1",
+      datasetVersion: "fixture-dataset-v2",
+      platform: "TEMU",
+      provenanceRecords: [{
+        refId: "reference_ppt_slide_12",
+        source: "internal://reviewed_cosmetics_patterns.pptx#slide=12",
+        rightsStatus: "approved_internal_research",
+        reviewStatus: "approved",
+        reviewedBy: "fixture_reviewer",
+        reviewedAt: "2026-08-02T00:00:00.000Z"
+      }],
+      samples
+    },
+    splitAssignments: Object.fromEntries(Array.from({ length: 12 }, (_, index) => [
+      `real_listing_${String(index + 1).padStart(3, "0")}`,
+      ["discovery", "validation", "golden"][index % 3]
+    ]))
   };
-  const splitAssignments = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`real_listing_${String(index + 1).padStart(3, "0")}`, ["discovery", "validation", "golden"][index % 3]]));
-  return { manifest, splitAssignments };
 }
 
-function buildPreparedManifest() {
-  const { manifest, splitAssignments } = buildRealManifestInput();
-  return createPreparedManifestArtifact(manifest, splitAssignments);
+function annotationContext(sample) {
+  return {
+    category: sample.normalizedCategory,
+    slotId: sample.slot,
+    hasCopy: false,
+    hasPerson: false,
+    hasProps: false,
+    isSuite: false,
+    isComparison: false,
+    isSkuSeries: false
+  };
 }
 
-function visualConstraintInput({ category = "cosmetics", pattern = true } = {}) {
-  const facts = { productName: "NOVA Lip Gloss", brand: "NOVA", packageText: ["NOVA"], skus: [{ id: "03", label: "03 Rose", color: "silver", specification: "5 ml" }] };
-  const factRegistry = buildFactRegistry(facts);
-  const fabeEntries = approveFabeEntries(createFabeRegistry([{
-    claimId: "fabe_001", feature: "Silicone applicator", advantage: "precise lip edge", benefit: "controlled application",
-    evidence: [{ type: "product_fact", ref: "product_name" }], claimType: "unique", priority: "primary"
-  }]), { approvedClaimIds: ["fabe_001"], reviewId: "fixture_review", reviewer: "fixture_reviewer", reviewedAt: "2026-08-03T00:00:00.000Z" });
-  const annotationContext = { category, slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
-  const annotationRecord = {
-    sampleId: "real_sample_001",
+function observedValue(fieldId) {
+  return {
+    "D01.F002": "NOVA",
+    "D02.F011": "identity",
+    "D03.F019": 0.68,
+    "D03.F020": "balanced"
+  }[fieldId];
+}
+
+function annotationRecord(sample, index) {
+  const context = annotationContext(sample);
+  const observed = index === 0 ? new Set(["D01.F002", "D02.F011", "D03.F019", "D03.F020"]) : new Set();
+  const startedAt = new Date(Date.parse("2026-08-03T00:00:00.000Z") + index * 900000).toISOString();
+  const completedAt = new Date(Date.parse(startedAt) + 600000).toISOString();
+  return {
+    sampleId: sample.sampleId,
     ontologyVersion: "visual-ontology-v0.1",
-    values: selectApplicableFields(annotationContext).map((field) => field.fieldId === "D03.F019"
-      ? { fieldId: field.fieldId, state: "observed", value: 0.68, confidence: 0.92, evidenceRegions: [{ x: 0.1, y: 0.1, width: 0.5, height: 0.5 }], note: "" }
+    context,
+    openDescription: `Reviewed ${sample.sampleId}`,
+    startedAt,
+    completedAt,
+    values: selectApplicableFields(context).map((field) => observed.has(field.fieldId)
+      ? { fieldId: field.fieldId, state: "observed", value: observedValue(field.fieldId), confidence: 0.92, evidenceRegions: [{ x: 0.1, y: 0.1, width: 0.5, height: 0.5 }], note: "" }
       : { fieldId: field.fieldId, state: "not_observable", value: null, confidence: 0, evidenceRegions: [], note: "" })
   };
-  return {
-    factRegistry,
-    fabeEntries,
-    annotationRecord,
-    annotationContext,
-    patternControl: pattern ? createPatternControl("cosmetics.hero.product_effect.v0") : createNoPatternControl({ category, slotId: "hero", provenanceRef: `pilot:no-pattern:${category}:hero`, knownBiases: [`no-approved-${category}-pattern`] }),
-    category,
-    slotId: "hero",
-    preparedManifest: buildPreparedManifest()
-  };
 }
 
-function promptInput() {
+function promptInput({ category = "cosmetics" } = {}) {
   const facts = {
     productName: "NOVA Lip Gloss",
     brand: "NOVA",
@@ -98,7 +124,7 @@ function promptInput() {
     skill: getSlotSkill("hero"),
     constraints: {
       platform: "TEMU",
-      category: "cosmetics",
+      category,
       generationProvider: "apimart-gemini",
       visualStyle: "clean premium beauty",
       approvedCopy: {},
@@ -148,11 +174,132 @@ function promptInput() {
   };
 }
 
-function createPromptVisualConstraintInputs() {
-  const baselineInput = promptInput();
-  const optimizedInput = promptInput();
-  optimizedInput.constraints.visualConstraintPack = compileVisualConstraintPack(visualConstraintInput());
-  return { baselineInput: copy(baselineInput), optimizedInput: copy(optimizedInput) };
+function buildSignedParents() {
+  const authority = createHmacArtifactAuthority({ keyId: "task-4-fixture-key", secret: "task-4-offline-fixture-secret" });
+  const { manifest, splitAssignments } = buildRealManifestInput();
+  const preparedManifestArtifact = roundtrip(createPreparedManifestArtifact(manifest, splitAssignments, {
+    reviewId: "manifest_review_task_4",
+    reviewerId: "manifest_reviewer",
+    reviewedAt: REVIEW_BASE
+  }, authority));
+  const factRegistry = buildFactRegistry({
+    productName: "NOVA Lip Gloss",
+    brand: "NOVA",
+    packageText: ["NOVA"],
+    sourceAssetIds: ["asset_product_001"],
+    skus: [{ id: "03", label: "03 Rose", color: "silver", specification: "5 ml" }]
+  });
+  const fabeApprovalArtifact = roundtrip(approveFabeEntries(createFabeRegistry([{
+    claimId: "fabe_001",
+    feature: "Silicone applicator",
+    advantage: "precise lip edge",
+    benefit: "controlled application",
+    evidence: [{ type: "product_fact", ref: "product_name" }],
+    claimType: "unique",
+    priority: "primary"
+  }]), {
+    approvedClaimIds: ["fabe_001"],
+    factRegistry,
+    productFactDigest: contentDigest(factRegistry),
+    reviewId: "fabe_review_task_4",
+    reviewerId: "fabe_reviewer",
+    reviewedAt: "2026-08-04T01:00:00.000Z"
+  }, authority));
+  const annotationBatchArtifact = roundtrip(createAnnotationBatchArtifact({
+    schemaVersion: "visual-annotation-batch-v2",
+    ontologyVersion: "visual-ontology-v0.1",
+    mode: "real_pilot",
+    annotatorId: "annotation_fixture_author",
+    records: manifest.samples.map(annotationRecord)
+  }, {
+    reviewerId: "annotation_reviewer",
+    signedAt: "2026-08-04T02:00:00.000Z"
+  }, preparedManifestArtifact, authority));
+  const selectedSamples = manifest.samples.slice(0, 6);
+  const patternByScope = new Map();
+  selectedSamples.forEach((sample) => {
+    const scope = `${sample.normalizedCategory}/${sample.slot}`;
+    if (patternByScope.has(scope)) return;
+    const patterns = listPatterns({ category: sample.normalizedCategory, slotId: sample.slot });
+    const selection = {
+      category: sample.normalizedCategory,
+      slotId: sample.slot,
+      preparedManifestArtifact,
+      preparedManifestDigest: preparedManifestArtifact.payloadDigest,
+      ...(patterns.length
+        ? { patternId: patterns[0].patternId }
+        : { reason: `No approved ${scope} pattern`, knownBiases: [`no-approved-${sample.normalizedCategory}-pattern`] })
+    };
+    patternByScope.set(scope, roundtrip(createPatternSelectionArtifact(selection, {
+      reviewId: `pattern_review_${sample.normalizedCategory}`,
+      reviewerId: "pattern_reviewer",
+      reviewedAt: "2026-08-04T03:00:00.000Z"
+    }, authority)));
+  });
+  return { authority, factRegistry, preparedManifestArtifact, fabeApprovalArtifact, annotationBatchArtifact, selectedSamples, patternByScope };
 }
 
-module.exports = { buildPreparedManifest, buildRealManifestInput, createPromptVisualConstraintInputs, promptInput, visualConstraintInput };
+function createVisualConstraintFixture() {
+  const parents = buildSignedParents();
+  const { createTaskBatchArtifact } = require("../../visualOntology/taskBatch");
+  const patternSelectionArtifacts = [...parents.patternByScope.values()];
+  const taskBatchParents = {
+    preparedManifestArtifact: parents.preparedManifestArtifact,
+    fabeApprovalArtifacts: [parents.fabeApprovalArtifact],
+    annotationBatchArtifact: parents.annotationBatchArtifact,
+    patternSelectionArtifacts
+  };
+  const tasks = parents.selectedSamples.map((sample, index) => {
+    const patternArtifact = parents.patternByScope.get(`${sample.normalizedCategory}/${sample.slot}`);
+    return {
+      taskId: `visual_task_${String(index + 1).padStart(3, "0")}`,
+      category: sample.normalizedCategory,
+      slotId: sample.slot,
+      sampleId: sample.sampleId,
+      preparedManifestDigest: parents.preparedManifestArtifact.payloadDigest,
+      fabeApprovalDigests: [parents.fabeApprovalArtifact.payloadDigest],
+      annotationBatchDigest: parents.annotationBatchArtifact.payloadDigest,
+      patternSelectionDigest: patternArtifact.payloadDigest,
+      baselineInput: promptInput({ category: sample.normalizedCategory }),
+      optimizedRequest: { mode: "signed_visual_constraints", requestedBy: "task_4_fixture" }
+    };
+  });
+  const taskBatchArtifact = roundtrip(createTaskBatchArtifact({ platform: "TEMU", tasks }, {
+    reviewerId: "task_batch_reviewer",
+    signedAt: "2026-08-04T04:00:00.000Z"
+  }, taskBatchParents, parents.authority));
+  const selectedTask = tasks[0];
+  const patternSelectionArtifact = parents.patternByScope.get(`${selectedTask.category}/${selectedTask.slotId}`);
+  const dependencies = {
+    taskId: selectedTask.taskId,
+    factRegistry: parents.factRegistry,
+    preparedManifestArtifact: parents.preparedManifestArtifact,
+    fabeApprovalArtifacts: [parents.fabeApprovalArtifact],
+    annotationBatchArtifact: parents.annotationBatchArtifact,
+    taskBatchArtifact,
+    patternSelectionArtifacts
+  };
+  return { ...parents, taskBatchParents, taskBatchArtifact, tasks, selectedTask, patternSelectionArtifact, dependencies };
+}
+
+function visualConstraintInput() {
+  return createVisualConstraintFixture().dependencies;
+}
+
+function createPromptVisualConstraintInputs() {
+  const fixture = createVisualConstraintFixture();
+  const { compileVisualConstraintPack } = require("../../visualOntology/constraintCompiler");
+  const baselineInput = copy(fixture.selectedTask.baselineInput);
+  const optimizedInput = copy(fixture.selectedTask.baselineInput);
+  const artifact = compileVisualConstraintPack(fixture.dependencies, fixture.authority);
+  optimizedInput.constraints.visualConstraintPack = { artifact, dependencies: fixture.dependencies, authority: fixture.authority };
+  return { baselineInput, optimizedInput, artifact, dependencies: fixture.dependencies, authority: fixture.authority };
+}
+
+module.exports = {
+  buildRealManifestInput,
+  createPromptVisualConstraintInputs,
+  createVisualConstraintFixture,
+  promptInput,
+  visualConstraintInput
+};
