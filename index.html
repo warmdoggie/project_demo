@@ -941,7 +941,6 @@
               <input id="skuImageFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple required>
             </label>
             <div class="sku-image-file-previews" id="skuImageFilePreviews" aria-live="polite"></div>
-            <button type="button" class="secondary-button" id="skuImagePrepare">上传并分析商品图</button>
             <label class="sku-image-prompt-field">
               <span>SKU 图生成要求</span>
               <textarea id="skuImageUserPrompt" required placeholder="例如：保持商品包装、Logo 和瓶身结构不变，在产品后方生成通透的西瓜红水润质地色卡。"></textarea>
@@ -952,27 +951,17 @@
             <label><span>色值或色卡（可选）</span><input id="skuImageColorValue"></label>
             <label><span>质地类型（可选）</span><input id="skuImageTextureType"></label>
             <label><span>补充说明（可选）</span><textarea id="skuImageNotes"></textarea></label>
-            <label class="sku-image-model-toggle"><input id="skuImageIncludeModel" type="checkbox"><span>同时生成模特妆效</span></label>
-            <button type="submit" class="primary-button" id="skuImageGenerate">生成 SKU 图</button>
+            <button type="submit" class="primary-button" id="skuImageGenerate">生成并自动保存 SKU 图</button>
             <div class="sku-image-status" id="skuImageInputStatus" aria-live="polite"></div>
           </form>
-          <section class="sku-image-results" aria-label="生成候选">
+          <section class="sku-image-results" aria-label="自动保存的生成结果">
             <article class="sku-image-result-group" data-sku-kind="texture">
               <header>
-                <div><h3>产品＋质地</h3><p id="skuImageTextureStatus">固定生成 2 个候选</p></div>
+                <div><h3>产品＋质地</h3><p id="skuImageTextureStatus">每次固定生成 2 张，成功后自动保存到历史</p></div>
                 <button type="button" id="skuImageRetryTexture" class="secondary-button small" hidden>重新生成</button>
               </header>
               <div id="skuImageTextureResults" class="sku-image-candidate-grid"></div>
             </article>
-            <article class="sku-image-result-group" data-sku-kind="model">
-              <header>
-                <div><h3>模特妆效</h3><p id="skuImageModelStatus">开启后生成 2 个候选</p></div>
-                <button type="button" id="skuImageRetryModel" class="secondary-button small" hidden>重新生成</button>
-              </header>
-              <div id="skuImageModelResults" class="sku-image-candidate-grid"></div>
-            </article>
-            <button type="button" class="primary-button" id="skuImageSave" disabled>保存选中结果</button>
-            <div class="sku-image-status" id="skuImageSaveStatus" aria-live="polite"></div>
           </section>
         </div>
       </section>

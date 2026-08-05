@@ -555,11 +555,14 @@ function verifyStaticUiContracts() {
     'data-method="productLibrary"', 'data-method="skuImage"', 'id="skuImageView"',
     'id="skuImageFiles"', 'id="skuImageProductType"', 'id="skuImageSkuName"',
     'id="skuImageColorDescription"', 'id="skuImageColorValue"', 'id="skuImageTextureType"',
-    'id="skuImageNotes"', 'id="skuImageIncludeModel"', 'id="skuImageGenerate"',
-    'id="skuImageTextureResults"', 'id="skuImageModelResults"', 'id="skuImageSave"',
+    'id="skuImageNotes"', 'id="skuImageGenerate"', 'id="skuImageTextureResults"',
     'aria-live="polite"', 'src="skuImageWorkspace.js"'
   ]) assert.ok(html.includes(required), `Missing SKU image UI contract: ${required}`);
   assert.match(html, /<textarea id="skuImageUserPrompt" required\b/, "SKU workspace requires the prompt textarea");
+  assert.ok(!html.includes('id="skuImagePrepare"'), "SKU workspace has no analysis control");
+  assert.ok(!html.includes('id="skuImageIncludeModel"'), "SKU workspace has no model toggle");
+  assert.ok(!html.includes('id="skuImageModelResults"'), "SKU workspace has no model result region");
+  assert.ok(!html.includes('id="skuImageSave"'), "SKU workspace has no manual save control");
   assert.ok(styles.includes(".method-home-layout"));
   assert.ok(styles.includes(".tool-method > p"));
   assert.ok(styles.includes(".sku-image-layout"));
@@ -568,6 +571,8 @@ function verifyStaticUiContracts() {
   assert.ok(workspaceSource.includes('documentRef.createElement("article")'), "Generated cards are display-only articles");
   assert.ok(!workspaceSource.includes("controller.select("), "Workspace has no candidate selection binding");
   assert.ok(!workspaceSource.includes('bind("skuImagePrepare"'), "Workspace has no manual prepare binding");
+  assert.ok(!workspaceSource.includes('request(`/api/sku-images/${created.task.id}/prefill`'), "Workspace has no prefill request");
+  assert.ok(!workspaceSource.includes("setIncludeModel"), "Workspace has no model toggle controller call");
   assert.ok(!workspaceSource.includes('bind("skuImageSave"'), "Workspace has no manual save binding");
   assert.ok(!workspaceSource.includes('bind("skuImageIncludeModel"'), "Workspace has no model binding");
   assert.ok(appSource.includes("skuImage:"));

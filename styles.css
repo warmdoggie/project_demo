@@ -9067,7 +9067,7 @@ html[data-theme="day"] .history-select-visible {
   padding: 24px;
 }
 
-.sku-image-input-panel > label:not(.sku-image-model-toggle) {
+.sku-image-input-panel > label {
   display: grid;
   gap: 7px;
   color: var(--text-soft);
@@ -9113,18 +9113,6 @@ html[data-theme="day"] .history-select-visible {
   border-radius: var(--control-radius);
   object-fit: contain;
   background: #fff;
-}
-
-.sku-image-model-toggle {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--text-soft);
-  font-size: 13px;
-}
-
-.sku-image-model-toggle input {
-  accent-color: var(--accent);
 }
 
 .sku-image-results {
@@ -9184,34 +9172,6 @@ html[data-theme="day"] .history-select-visible {
   text-align: left;
 }
 
-.sku-image-candidate.is-selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-.sku-image-candidate-check {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  display: grid;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  place-items: center;
-  border-radius: 50%;
-  color: #fff;
-  background: var(--accent);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent);
-  opacity: 0;
-  transform: scale(.8);
-  transition: opacity .16s ease, transform .16s ease;
-}
-
-.sku-image-candidate.is-selected .sku-image-candidate-check {
-  opacity: 1;
-  transform: scale(1);
-}
-
 .sku-image-candidate img {
   width: 100%;
   aspect-ratio: 1 / 1;
@@ -9225,18 +9185,7 @@ html[data-theme="day"] .history-select-visible {
   font-size: 12px;
 }
 
-.sku-image-results > #skuImageSave {
-  width: 100%;
-}
-
-.sku-image-results > #skuImageSave:disabled {
-  cursor: not-allowed;
-  opacity: .48;
-  transform: none;
-}
-
-#skuImageGenerate:disabled,
-.sku-image-model-toggle:has(input:disabled) {
+#skuImageGenerate:disabled {
   cursor: not-allowed;
   opacity: .48;
   box-shadow: none;
