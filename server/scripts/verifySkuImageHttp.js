@@ -105,34 +105,36 @@ async function main() {
 
     const facts = {
       productType: "唇釉",
-      skuName: "04",
       colorDescription: "西瓜红",
       textureType: "水润镜面",
       confirmed: true
     };
+    const userPrompt = "Create a clean SKU image with a watermelon-red translucent swatch.";
     const generation = await request(baseUrl, `/api/sku-images/${taskId}/generations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         assetIds: [assetId], kinds: ["texture", "model"], idempotencyKey: "sku-http-1",
-        facts, modelConfig: { provider: "mock" }
+        userPrompt, facts, modelConfig: { provider: "mock" }
       })
     });
     assert.equal(generation.response.status, 202);
     assert.deepEqual(generation.payload.data.jobs.map((item) => item.job.requestedCount), [2, 2]);
+    assert.match(generation.payload.data.jobs[0].job.prompt.userPrompt, /watermelon-red translucent swatch/i);
+    assert.equal(generation.payload.data.task.title, "SKU draft");
 
     const details = await Promise.all(generation.payload.data.jobs.map(({ job }) => waitForJob(baseUrl, job.id)));
     const versions = details.flatMap((detail) => detail.versions);
     assert.equal(versions.length, 4);
     assert.equal((await request(baseUrl, "/api/history?workflowType=sku_image")).payload.data.items.length, 0);
 
-    const unconfirmed = await request(baseUrl, `/api/sku-images/${taskId}/generations`, {
+    const emptyPrompt = await request(baseUrl, `/api/sku-images/${taskId}/generations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assetIds: [assetId], facts: { ...facts, confirmed: false } })
+      body: JSON.stringify({ assetIds: [assetId], userPrompt: "   ", facts })
     });
-    assert.equal(unconfirmed.response.status, 400);
-    assert.equal(unconfirmed.payload.error.code, "VALIDATION_ERROR");
+    assert.equal(emptyPrompt.response.status, 400);
+    assert.equal(emptyPrompt.payload.error.code, "VALIDATION_ERROR");
 
     const textureVersions = versions.filter((version) => version.imageType === "sku");
     const modelVersion = versions.find((version) => version.imageType === "model");

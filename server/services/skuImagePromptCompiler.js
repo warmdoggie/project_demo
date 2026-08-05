@@ -27,14 +27,6 @@ function normalizeSkuImageFacts(input = {}) {
   };
 }
 
-function requireConfirmedFacts(input) {
-  const facts = normalizeSkuImageFacts(input);
-  const missing = ["productType", "skuName", "colorDescription", "textureType"].filter((key) => !facts[key]);
-  if (missing.length) throw invalid("SKU image facts are incomplete", { missing });
-  if (!facts.confirmed) throw invalid("Confirm color and texture facts before generation");
-  return facts;
-}
-
 function suggestSkuImageFacts(productVisualIr = {}) {
   const formulaColor = (productVisualIr.colors || []).find((item) => item.role === "formula")
     || (productVisualIr.colors || [])[0];
@@ -45,19 +37,31 @@ function suggestSkuImageFacts(productVisualIr = {}) {
   };
 }
 
-function compileSkuImagePrompt({ kind, facts: inputFacts, assetIds = [] }) {
+function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, assetIds = [] }) {
   if (!KINDS.has(kind)) throw invalid("SKU image kind must be texture or model");
-  const facts = requireConfirmedFacts(inputFacts);
+  const requestedPrompt = text(userPrompt);
+  if (!requestedPrompt) throw invalid("SKU image prompt is required");
+  const facts = normalizeSkuImageFacts(inputFacts);
   const ids = [...new Set(assetIds.map(text).filter(Boolean))];
   if (!ids.length || ids.length > 2) throw invalid("SKU image generation requires one or two product assets");
   const color = [facts.colorDescription, facts.colorValue].filter(Boolean).join(" / ");
   const identity = "Preserve the supplied product packaging, geometry, logo, and visible package text exactly.";
+  const context = [
+    facts.productType && `product type: ${facts.productType}`,
+    facts.skuName && `SKU: ${facts.skuName}`,
+    color && `color: ${color}`,
+    facts.textureType && `texture: ${facts.textureType}`,
+    facts.notes && `notes: ${facts.notes}`
+  ].filter(Boolean).join("; ");
   const task = kind === "texture"
-    ? `Create a clean SKU product image with a large visible cosmetic swatch behind or around the product. Show ${color}, ${facts.textureType}, and ${facts.notes || "the stated finish"}.`
-    : `Show the supplied product beside a clean ${MODEL_REGIONS.get(facts.productType) || "application close-up"} with the real applied makeup effect for ${color} and ${facts.textureType} texture.`;
+    ? "Create a clean SKU product image with a large visible cosmetic swatch behind or around the product."
+    : `Show the supplied product beside a clean ${MODEL_REGIONS.get(facts.productType) || "application close-up"} with the real applied makeup effect.`;
+  const renderedPromptText = [identity, requestedPrompt, context && `Optional product context: ${context}.`, task]
+    .filter(Boolean)
+    .join(" ");
   return {
-    userPrompt: `${identity} ${task} Use a simple bright background and no advertising layout.`,
-    renderedPromptText: `${identity} ${task}`,
+    userPrompt: `${renderedPromptText} Use a simple bright background and no advertising layout.`,
+    renderedPromptText,
     negativePrompt: "complex background, long advertising copy, decorative typography, changed package, changed logo, changed product geometry",
     preservedElements: ["product geometry", "packaging", "logo", "package text"],
     assetManifest: ids.map((assetId, order) => ({ assetId, role: order === 0 ? "product_identity" : "product_angle", order }))

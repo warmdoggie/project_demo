@@ -54,15 +54,15 @@ async function generateSkuImages(taskId, input = {}, actorId) {
   if (!kinds.length || kinds.some((kind) => !KIND_IMAGE_TYPE[kind])) fail(400, "VALIDATION_ERROR", "kinds must contain texture or model");
   const prompts = kinds.map((kind) => ({
     kind,
-    prompt: compileSkuImagePrompt({ kind, facts, assetIds: assets.map((asset) => asset.id) })
+    prompt: compileSkuImagePrompt({ kind, userPrompt: input.userPrompt, facts, assetIds: assets.map((asset) => asset.id) })
   }));
+  const taskIdentity = facts.skuName ? { title: facts.skuName, sku: facts.skuName } : {};
   await updateDatabase((db) => ({
     ...db,
     tasks: db.tasks.map((item) => item.id === taskId ? {
       ...item,
-      title: facts.skuName,
-      sku: facts.skuName,
-      brief: { ...item.brief, skuImageFacts: facts },
+      ...taskIdentity,
+      brief: { ...item.brief, skuImagePrompt: input.userPrompt.trim(), skuImageFacts: facts },
       updatedAt: new Date().toISOString()
     } : item)
   }));
@@ -79,7 +79,7 @@ async function generateSkuImages(taskId, input = {}, actorId) {
     });
     jobs.push({ kind, job: result.job });
   }
-  return { task: { ...task, title: facts.skuName, sku: facts.skuName }, jobs };
+  return { task: { ...task, ...taskIdentity }, jobs };
 }
 
 async function selectSkuImageResults(taskId, versionIds) {

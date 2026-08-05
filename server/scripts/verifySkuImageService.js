@@ -19,28 +19,33 @@ async function main() {
   const task = await taskService.createTask({ title: "04 Watermelon", sku: "04", workflowType: "sku_image", imageTypes: ["sku", "model"] });
   const asset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "04.png", mimeType: "image/png", url: "/uploads/04.png" });
   const facts = { productType: "唇釉", skuName: "04 Watermelon", colorDescription: "西瓜红", colorValue: "#D7193F", textureType: "水润镜面", notes: "半透明", confirmed: true };
+  const userPrompt = "Create a clean SKU image with a watermelon-red translucent swatch.";
   const originalTask = await taskService.getTaskById(task.id);
   await assert.rejects(() => skuImageService.generateSkuImages(task.id, {
-    facts: { ...facts, skuName: "Rejected SKU", confirmed: false }, assetIds: [asset.id]
-  }, "designer_1"), /confirm color and texture/i);
+    userPrompt: "   ", facts: { ...facts, skuName: "Rejected SKU" }, assetIds: [asset.id]
+  }, "designer_1"), /prompt is required/i);
   const rejectedTask = await taskService.getTaskById(task.id);
   assert.deepEqual(
     { title: rejectedTask.title, sku: rejectedTask.sku, brief: rejectedTask.brief },
     { title: originalTask.title, sku: originalTask.sku, brief: originalTask.brief }
   );
   await assert.rejects(() => skuImageService.generateSkuImages(task.id, {
-    facts: { ...facts, skuName: "Missing Facts SKU", textureType: "" }, assetIds: [asset.id]
-  }, "designer_1"), /facts are incomplete/i);
+    userPrompt: "", facts: { ...facts, skuName: "Missing Prompt SKU" }, assetIds: [asset.id]
+  }, "designer_1"), /prompt is required/i);
   const missingFactsTask = await taskService.getTaskById(task.id);
   assert.deepEqual(
     { title: missingFactsTask.title, sku: missingFactsTask.sku, brief: missingFactsTask.brief },
     { title: originalTask.title, sku: originalTask.sku, brief: originalTask.brief }
   );
   const started = await skuImageService.generateSkuImages(task.id, {
-    facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "mock" }, idempotencyKey: "sku-service-test"
+    userPrompt, facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "mock" }, idempotencyKey: "sku-service-test"
   }, "designer_1");
   assert.deepEqual(started.jobs.map((item) => item.kind), ["texture", "model"]);
   assert.ok(started.jobs.every((item) => item.job.requestedCount === 2));
+  assert.match(started.jobs[0].job.prompt.userPrompt, /watermelon-red translucent swatch/i);
+  const persistedTask = await taskService.getTaskById(task.id);
+  assert.equal(persistedTask.brief.skuImagePrompt, userPrompt);
+  assert.deepEqual(persistedTask.brief.skuImageFacts, facts);
   started.jobs.forEach(({ job }) => generationRunner.enqueueGenerationJob(job.id));
 
   const details = [];
@@ -64,7 +69,7 @@ async function main() {
   const latestTask = await taskService.createTask({ title: "Latest texture", workflowType: "sku_image", imageTypes: ["sku"] });
   const latestAsset = await assetService.createAsset(latestTask.id, { type: "product_white_bg", fileName: "latest.png", mimeType: "image/png", url: "/uploads/latest.png" });
   const older = await skuImageService.generateSkuImages(latestTask.id, {
-    facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "older-texture"
+    userPrompt, facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "older-texture"
   }, "designer_1");
   generationRunner.enqueueGenerationJob(older.jobs[0].job.id);
   let olderDetail;
@@ -74,7 +79,7 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   const newer = await skuImageService.generateSkuImages(latestTask.id, {
-    facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "newer-texture"
+    userPrompt, facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "newer-texture"
   }, "designer_1");
   await assert.rejects(
     () => skuImageService.selectSkuImageResults(latestTask.id, [olderDetail.versions[0].id]),
@@ -94,7 +99,7 @@ async function main() {
   const partialTask = await taskService.createTask({ title: "Partial texture", workflowType: "sku_image", imageTypes: ["sku"] });
   const partialAsset = await assetService.createAsset(partialTask.id, { type: "product_white_bg", fileName: "partial.png", mimeType: "image/png", url: "/uploads/partial.png" });
   const partial = await skuImageService.generateSkuImages(partialTask.id, {
-    facts, assetIds: [partialAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "partial-texture"
+    userPrompt, facts, assetIds: [partialAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "partial-texture"
   }, "designer_1");
   generationRunner.enqueueGenerationJob(partial.jobs[0].job.id);
   let partialDetail;
@@ -113,7 +118,20 @@ async function main() {
     /complete generation group/i
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
+  const fallbackTask = await taskService.createTask({ title: "Existing SKU title", sku: "existing-sku", workflowType: "sku_image", imageTypes: ["sku"] });
+  const fallbackAsset = await assetService.createAsset(fallbackTask.id, { type: "product_white_bg", fileName: "fallback.png", mimeType: "image/png", url: "/uploads/fallback.png" });
+  const fallbackStarted = await skuImageService.generateSkuImages(fallbackTask.id, {
+    userPrompt,
+    facts: { colorDescription: "watermelon red" },
+    assetIds: [fallbackAsset.id],
+    kinds: ["texture"],
+    modelConfig: { provider: "mock" },
+    idempotencyKey: "fallback-title"
+  }, "designer_1");
+  assert.equal(fallbackStarted.task.title, "Existing SKU title");
+  assert.equal(fallbackStarted.task.sku, "existing-sku");
+
+  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });
