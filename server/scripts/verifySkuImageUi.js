@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createController } = require("../../skuImageWorkspace.js");
+const { createController, mount } = require("../../skuImageWorkspace.js");
 
 class TestFormData {
   constructor() {
@@ -21,6 +21,51 @@ function createDeferred() {
     reject = rejectPromise;
   });
   return { promise, reject, resolve };
+}
+
+function createMountedAdapterHarness(controller) {
+  const elements = new Map();
+  const createElement = (id = "") => {
+    const listeners = new Map();
+    return {
+      id,
+      checked: false,
+      children: [],
+      dataset: {},
+      disabled: false,
+      files: [],
+      hidden: false,
+      textContent: "",
+      value: "",
+      addEventListener(type, listener) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(listener);
+      },
+      append(...children) {
+        this.children.push(...children);
+      },
+      dispatchEvent(event) {
+        const dispatched = { preventDefault() {}, ...event, target: event.target || this };
+        (listeners.get(dispatched.type) || []).forEach((listener) => listener(dispatched));
+      },
+      replaceChildren(...children) {
+        this.children = children;
+      },
+      setAttribute() {}
+    };
+  };
+  const byId = (id) => {
+    if (!elements.has(id)) elements.set(id, createElement(id));
+    return elements.get(id);
+  };
+  const view = { hidden: false, querySelector: (selector) => byId(selector.slice(1)) };
+  const document = {
+    activeElement: null,
+    createElement: () => createElement(),
+    querySelector: (selector) => (selector === "#skuImageView" ? view : null)
+  };
+  mount({ controller, document });
+  return { byId };
 }
 
 function createFailureScenario() {
@@ -611,6 +656,36 @@ async function verifyRepeatedPrepareInvalidatesGeneration() {
   assert.deepEqual(state.selected, { texture: null, model: null });
 }
 
+async function verifyMountedPromptReadiness() {
+  const { controller } = createFailureScenario();
+  const { byId } = createMountedAdapterHarness(controller);
+  const generate = byId("skuImageGenerate");
+  const retryTexture = byId("skuImageRetryTexture");
+  const retryModel = byId("skuImageRetryModel");
+  const status = byId("skuImageInputStatus");
+
+  assert.equal(status.textContent, "请先上传并分析商品参考图");
+  assert.equal(generate.disabled, true);
+  assert.equal(retryTexture.disabled, true);
+  assert.equal(retryModel.disabled, true);
+
+  controller.setFiles([{ name: "mounted.png" }]);
+  await controller.prepare();
+  assert.equal(status.textContent, "请填写 SKU 图生成要求");
+  assert.equal(generate.disabled, true);
+  assert.equal(retryTexture.disabled, true);
+  assert.equal(retryModel.disabled, true);
+
+  const prompt = byId("skuImageUserPrompt");
+  prompt.value = "Keep the package and add a glossy red swatch.";
+  prompt.dispatchEvent({ type: "input" });
+  assert.equal(controller.getState().userPrompt, prompt.value);
+  assert.equal(status.textContent, "");
+  assert.equal(generate.disabled, false);
+  assert.equal(retryTexture.disabled, false);
+  assert.equal(retryModel.disabled, false);
+}
+
 async function main() {
   const requests = [];
   let failModelPoll = false;
@@ -723,6 +798,7 @@ async function main() {
   await verifyRegenerationClearsOnlyRequestedGroupImmediately();
   await verifyGuardedSaveLifecycle();
   await verifyRepeatedPrepareInvalidatesGeneration();
+  await verifyMountedPromptReadiness();
 
   const root = path.join(__dirname, "../..");
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -743,7 +819,12 @@ async function main() {
   assert.ok(styles.includes(".tool-method > p"));
   assert.ok(styles.includes(".sku-image-layout"));
   assert.ok(styles.includes(".sku-image-candidate.is-selected"));
-  assert.ok(html.includes('id="skuImageUserPrompt"'), "SKU workspace includes a prompt textarea");
+  assert.match(html, /<textarea id="skuImageUserPrompt" required\b/, "SKU workspace requires the prompt textarea");
+  for (const id of ["skuImageProductType", "skuImageSkuName", "skuImageColorDescription", "skuImageColorValue", "skuImageTextureType", "skuImageNotes"]) {
+    const control = html.match(new RegExp(`<(?:input|textarea) id="${id}"[^>]*>`));
+    assert.ok(control, `Missing structured fact control: ${id}`);
+    assert.ok(!/\srequired(?:\s|>|=)/.test(control[0]), `Structured fact control must remain optional: ${id}`);
+  }
   assert.ok(html.includes("SKU 图生成要求"), "SKU workspace labels the generation prompt");
   assert.ok(!html.includes('id="skuImageConfirmFacts"'), "SKU workspace no longer requires fact confirmation");
   assert.ok(styles.includes("#skuImageGenerate:disabled"), "Disabled SKU generation has scoped styling");
