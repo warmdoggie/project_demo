@@ -1065,9 +1065,9 @@ git commit -m "feat: add blinded visual A/B experiment"
 
 **Interfaces:**
 - Command: `node server/scripts/runVisualOntologyPilot.js prepare --manifest <path> --out <dir>`
-- Command: `node server/scripts/runVisualOntologyPilot.js agreement --left <path> --right <path> --out <path>`
+- Command: `node server/scripts/runVisualOntologyPilot.js agreement --left <path> --right <path> --approval <path> --out <path>`
 - Command: `node server/scripts/runVisualOntologyPilot.js compile --task <path> --out <dir>`
-- Command: `node server/scripts/runVisualOntologyPilot.js report --matrix <path> --ratings <path> --out <path>`
+- Command: `node server/scripts/runVisualOntologyPilot.js report --public-matrix <path> --private-matrix <path> --ratings <path> --evaluations <path> --out <path>`
 - The runner performs no network request and no image generation.
 
 - [ ] **Step 1: Add a failing CLI contract check to `verifyVisualPilotExperiment.js`**
@@ -1087,9 +1087,9 @@ const COMMANDS = new Set(["prepare", "agreement", "compile", "report"]);
 function help() {
   process.stdout.write([
     "prepare --manifest <path> --out <dir>",
-    "agreement --left <path> --right <path> --out <path>",
+    "agreement --left <path> --right <path> --approval <path> --out <path>",
     "compile --task <path> --out <dir>",
-    "report --matrix <path> --ratings <path> --out <path>"
+    "report --public-matrix <path> --private-matrix <path> --ratings <path> --evaluations <path> --out <path>"
   ].join("\n") + "\n");
 }
 
@@ -1104,11 +1104,11 @@ if (!COMMANDS.has(command)) {
 }
 ```
 
-Each command imports the domain functions from prior tasks, reads only the explicit input paths, writes only beneath the explicit output path, and includes ontology, pattern, compiler, and dataset versions in every output JSON.
+Each command loads one HMAC authority at the CLI boundary, imports the signed domain functions from prior tasks, reads only explicit input paths, never overwrites an input or existing output, and includes actual ontology, pattern, compiler, and dataset versions. `agreement` signs both source batches, the exact Gate 2 decisions, and a canonical resolved annotation artifact. `compile` requires that resolved artifact plus both source batches and agreement, preserving their full authenticated parent chain. `report` publishes aggregate public-safe results and writes signed evaluator/rater artifacts to separate restricted custody.
 
 - [ ] **Step 3: Write the runbook with four human gates**
 
-Gate 1: user approves 30–60 sample manifest and provenance. Gate 2: two annotators finish independent records and adjudicate all identity disagreements. Gate 3: user approves the 6–12 real generation tasks and any paid provider call. Gate 4: blind raters finish scoring before the private arm mapping is revealed.
+Gate 1: user approves the 30-60 sample manifest and provenance. Gate 2: two annotators finish independent records and select left, right, or one explicit canonical value for every disagreement before signing the resolved artifact. Gate 3: user approves the 6-12 real generation tasks; every paid provider call requires a separate later approval. Gate 4: blind raters finish scoring before the private arm mapping is revealed.
 
 The runbook must state that the supplied PPT is methodological reference and `curated_reference`; embedded competitor images are not automatically copied into the dataset. Approved extracted assets require a manifest provenance row and rights decision.
 
@@ -1226,7 +1226,7 @@ git commit -m "test: gate visual ontology pilot readiness"
 
 ### Task 13: Execute the real small-sample experiment
 
-**v0.2 signed executable contract:** Task 13 uses one process-scoped HMAC authority loaded from `VISUAL_PILOT_APPROVAL_KEY_ID` and `VISUAL_PILOT_APPROVAL_SECRET`. Never print or persist either secret. `prepare` accepts exactly a rights-reviewed 30-60-image `{ manifest, splitAssignments, review }` bundle and writes `signed-prepared-manifest-v2`; the six-record fixture remains unit-only. `agreement` consumes two raw `visual-annotation-batch-v2` drafts plus Gate 2 approval, signs both immutable batches, and writes `signed-annotation-agreement-v2`. `compile` consumes a `signed-task-batch-v2` with its authenticated Task 4 parents and writes 6-12 real baseline/optimized `compilePromptItem` pairs plus separately custodied signed public/private matrices. `report` signs raw evaluation/rating drafts, reconstructs the matrices from the private custody context, and calculates the bound outcome. Unsigned v1 JSON and self-reported critical counts/task completion are invalid.
+**v0.2 signed executable contract:** Task 13 uses one process-scoped HMAC authority loaded from `VISUAL_PILOT_APPROVAL_KEY_ID` and `VISUAL_PILOT_APPROVAL_SECRET`. Never print or persist either secret. `prepare` accepts exactly a rights-reviewed 30-60-image `{ manifest, splitAssignments, review }` bundle and writes `signed-prepared-manifest-v2`; the six-record fixture remains unit-only. `agreement` consumes two raw `visual-annotation-batch-v2` drafts plus exact Gate 2 decisions, signs both immutable sources and `signed-annotation-agreement-v2`, then derives `signed-resolved-annotation-batch-v2` over the complete source/proof chain. `compile` consumes a `signed-task-batch-v2` whose authenticated parents include that resolved artifact, both source batches, and the agreement, and writes 6-12 real baseline/optimized `compilePromptItem` pairs plus separately custodied signed public/private matrices. `report` signs raw evaluation/rating drafts, reconstructs the matrices from private custody, writes those signed envelopes to restricted report custody, and publishes only a public-safe aggregate outcome. Unsigned v1 JSON, ordinary single-annotator compile inputs, caller-supplied packs, and self-reported metrics are invalid.
 
 **Files:**
 - Create outside source control or in an approved internal-data root: `visual-pilot/pilot-2026-08-01/manifest-bundle.json`
@@ -1242,6 +1242,7 @@ git commit -m "test: gate visual ontology pilot readiness"
 - Create: `visual-pilot/pilot-2026-08-01/experiment/evaluation-drafts.json`
 - Create: `visual-pilot/pilot-2026-08-01/experiment/ratings-draft.json`
 - Create: `visual-pilot/pilot-2026-08-01/report.json`
+- Create: `visual-pilot/pilot-2026-08-01/report-artifacts.json` (restricted custody)
 - Create: `docs/quality/visual-ontology-pilot-2026-08-01-report.md`
 
 **Interfaces:**
@@ -1273,11 +1274,11 @@ Run:
 npm run visual-pilot -- agreement --left visual-pilot/pilot-2026-08-01/annotations/annotator-a.json --right visual-pilot/pilot-2026-08-01/annotations/annotator-b.json --approval visual-pilot/pilot-2026-08-01/annotations/gate-2-approval.json --out visual-pilot/pilot-2026-08-01/agreement.json
 ```
 
-Expected readiness gate: signed v2 batches cover the same prepared-manifest sample/context set, every queued identity/fidelity disagreement has a traceable Gate 2 resolution, important-information coverage is approximately 90%, core categorical agreement is approximately 80%, ambiguous/duplicate fields are 10-15% or less, and trained median review time is 5-10 minutes. If a gate fails, stop before generation, revise the catalog, bump its version, and rerun the affected annotations.
+Expected readiness gate: signed v2 batches cover the same prepared-manifest sample/context set. Gate 2 supplies exactly one `left`, `right`, or complete validated `canonical` selection for every disagreement. The output includes both signed sources, the signed agreement, and the signed resolved batch with all four authenticated parents. Important-information coverage is approximately 90%, core categorical agreement is approximately 80%, ambiguous/duplicate fields are 10-15% or less, and trained median review time is 5-10 minutes. If any resolution or gate fails, stop before generation, revise the source/catalog as appropriate, and rerun the affected annotations.
 
 - [ ] **Step 4: Approve pattern cards and 6–12 generation tasks**
 
-Create and human-sign one `signed-task-batch-v2` with 6-12 tasks across at least three categories. The task bundle supplies the signed batch plus the exact signed prepared-manifest, FABE, annotation, and pattern-selection parents and offline matrix options. Every task binds its canonical prompt fact registry, sample, category, slot, parent digests, baseline input, and optimized request. Use a rights-resolved approved pattern selection or a signed `no_pattern_control`; home and electronics remain no-pattern controls until approved evidence exists.
+Create and human-sign one `signed-task-batch-v2` with 6-12 tasks across at least three categories. The task bundle supplies the signed batch plus the exact signed prepared-manifest, FABE, resolved annotation, both source annotation, Gate 2 agreement, and pattern-selection parents and offline matrix options. Every task binds its canonical prompt fact registry, sample, category, slot, complete parent digests, baseline input, and optimized request. Neither input arm may supply a constraint pack; the runner creates and signs it internally. Use a rights-resolved approved pattern selection or a signed `no_pattern_control`; home and electronics remain no-pattern controls until approved evidence exists.
 
 - [ ] **Step 5: Compile baseline and optimized prompts**
 
@@ -1315,6 +1316,8 @@ Expected decision logic:
 - `stop`: fidelity or compliance regresses.
 - `revise`: all other results, with field/compiler/model failure locations listed.
 
+Expected custody: `report.json` contains no label-to-arm row, signed evaluation/rating envelope, or equivalent join key. It retains aggregate deltas/trends and public-safe evidence/failure refs. `report-artifacts.json` holds the signed evaluation/rating envelopes under the same restricted custody as the private matrix.
+
 - [ ] **Step 10: Write and review the evidence report**
 
 `docs/quality/visual-ontology-pilot-2026-08-01-report.md` must state corpus composition, evidence levels, annotation coverage/agreement/time, retained/merged/removed fields, pattern cards, provider/model, generation counts, hard failures, component score deltas, blinded preference, per-category trend, limitations, and the exact decision. Do not claim click-through or conversion improvement.
@@ -1326,7 +1329,7 @@ git add docs/quality/visual-ontology-pilot-2026-08-01-report.md
 git commit -m "docs: report visual ontology pilot results"
 ```
 
-Keep raw images, private arm mappings, provider outputs, and sensitive annotations outside source control unless the user explicitly approves them.
+Keep raw images, private arm mappings, `report-artifacts.json`, provider outputs, and sensitive annotations outside source control unless the user explicitly approves them.
 
 ---
 

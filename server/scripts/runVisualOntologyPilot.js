@@ -3,8 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
-const { createAnnotationBatchArtifact } = require("../visualOntology/annotationSchema");
-const { compareAnnotationBatches } = require("../visualOntology/annotationAgreement");
+const { createAnnotationAgreementArtifact, createAnnotationBatchArtifact, createResolvedAnnotationBatchArtifact } = require("../visualOntology/annotationSchema");
 const { VISUAL_CONSTRAINT_COMPILER_VERSION, VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION, compileVisualConstraintPack } = require("../visualOntology/constraintCompiler");
 const { contentDigest } = require("../visualOntology/artifactSchema");
 const { evaluateCandidate } = require("../visualOntology/pilotEvaluator");
@@ -140,7 +139,7 @@ function isInside(parent, candidate) {
   return relative.length > 0 && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function assertSafeOutputPath(filePath, inputs, trustedParent) {
+function assertSafeOutputPath(filePath, inputs, trustedParent, allowExistingTarget = false) {
   existingPathComponents(filePath).forEach((component) => {
     let status;
     try {
@@ -161,6 +160,7 @@ function assertSafeOutputPath(filePath, inputs, trustedParent) {
     if (inputs.some((input) => input.canonicalPath === canonicalTarget)) {
       fail("PILOT_OUTPUT_OVERWRITE_FORBIDDEN", "Output file must not overwrite an input file");
     }
+    if (!allowExistingTarget) fail("PILOT_OUTPUT_EXISTS", `Output file already exists: ${targetPath}`);
   }
   return { targetPath, trustedParent: canonicalParent };
 }
@@ -228,7 +228,7 @@ function writeJsonAtomic(output, value, options) {
     assertTemporaryPath(temporaryPath, preRename.trustedParent);
     fs.renameSync(temporaryPath, preRename.targetPath);
     renamed = true;
-    const afterRename = assertSafeOutputPath(filePath, inputs, initial.trustedParent);
+    const afterRename = assertSafeOutputPath(filePath, inputs, initial.trustedParent, true);
     const canonicalTarget = nativeRealpath(afterRename.targetPath, "PILOT_OUTPUT_PATH_SAFETY_INVALID", "Output file disappeared after rename");
     if (!isInside(initial.trustedParent, canonicalTarget)) fail("PILOT_OUTPUT_PATH_SAFETY_INVALID", "Output file escaped the trusted parent");
     return afterRename.targetPath;
@@ -236,6 +236,31 @@ function writeJsonAtomic(output, value, options) {
     if (handle !== undefined && handle !== null) fs.closeSync(handle);
     if (!renamed) cleanupTemporary(temporaryPath, initial.trustedParent);
   }
+}
+
+function writeJsonSetAtomic(entries, options) {
+  const targets = entries.map(({ output }) => path.resolve(output.filePath));
+  if (new Set(targets.map(comparePath)).size !== targets.length) fail("PILOT_OUTPUT_PATH_INVALID", "Output set targets must be unique");
+  entries.forEach(({ output }) => assertSafeOutputPath(output.filePath, output.inputs));
+  const written = [];
+  try {
+    entries.forEach(({ output, value }) => {
+      writeJsonAtomic(output, value, options);
+      written.push(path.resolve(output.filePath));
+    });
+  } catch (error) {
+    let rollbackError;
+    written.reverse().forEach((filePath) => {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch (caught) {
+        rollbackError = caught;
+      }
+    });
+    if (rollbackError) fail("PILOT_OUTPUT_ROLLBACK_FAILED", "Failed to remove a partially published output set");
+    throw error;
+  }
+  return entries.map(({ output }) => output.filePath);
 }
 
 function provenance(inputs) {
@@ -279,27 +304,6 @@ function prepare(flags, options) {
   return writeJsonAtomic(outputFile("prepare", flags.out, [manifestInput]), output, options);
 }
 
-function validateAdjudication(adjudication, queue) {
-  if (!exactKeys(adjudication, ["status", "resolutions"]) || adjudication.status !== "approved" || !Array.isArray(adjudication.resolutions)) {
-    fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Gate 2 adjudication must be an approved resolution list");
-  }
-  const required = new Set(queue.map((item) => `${item.sampleId}\u0000${item.fieldId}`));
-  const resolved = new Set();
-  adjudication.resolutions.forEach((resolution) => {
-    if (!exactKeys(resolution, ["sampleId", "fieldId", "resolution", "evidenceRef"])
-      || ![resolution.sampleId, resolution.fieldId, resolution.resolution, resolution.evidenceRef].every((value) => typeof value === "string" && value.trim())) {
-      fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Gate 2 resolutions require sample, field, resolution, and evidence identity");
-    }
-    const key = `${resolution.sampleId}\u0000${resolution.fieldId}`;
-    if (!required.has(key) || resolved.has(key)) fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Gate 2 resolutions must cover the exact adjudication queue");
-    resolved.add(key);
-  });
-  if (resolved.size !== required.size || [...required].some((key) => !resolved.has(key))) {
-    fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Every Gate 2 identity/fidelity disagreement must be adjudicated");
-  }
-  return copyJson(adjudication);
-}
-
 function agreement(flags, options) {
   const left = readJson(flags.left);
   const right = readJson(flags.right);
@@ -308,33 +312,26 @@ function agreement(flags, options) {
   const agreementReview = validateSigningReview(approvalValue.agreementReview, "VISUAL_AGREEMENT_REVIEW_INVALID", "Gate 2 signing");
   const leftAnnotationArtifact = createAnnotationBatchArtifact(left.value, approvalValue.leftReview, approvalValue.preparedManifestArtifact, options.authority);
   const rightAnnotationArtifact = createAnnotationBatchArtifact(right.value, approvalValue.rightReview, approvalValue.preparedManifestArtifact, options.authority);
-  const comparison = compareAnnotationBatches(leftAnnotationArtifact, rightAnnotationArtifact, {
-    authority: options.authority,
-    preparedManifestArtifact: approvalValue.preparedManifestArtifact
-  });
-  const adjudication = validateAdjudication(approvalValue.adjudication, comparison.summary.adjudicationQueue);
-  const payload = {
-    schemaVersion: "visual-annotation-agreement-v2",
-    preparedManifestDigest: approvalValue.preparedManifestArtifact.payloadDigest,
-    leftAnnotationDigest: leftAnnotationArtifact.payloadDigest,
-    rightAnnotationDigest: rightAnnotationArtifact.payloadDigest,
-    comparison,
-    adjudication
+  const gate2Input = {
+    preparedManifestArtifact: approvalValue.preparedManifestArtifact,
+    leftAnnotationArtifact,
+    rightAnnotationArtifact,
+    adjudication: approvalValue.adjudication
   };
-  const agreementArtifact = options.authority.sign({
-    artifactType: "signed-annotation-agreement-v2",
-    payloadSchemaVersion: payload.schemaVersion,
-    payload,
-    parentDigests: [leftAnnotationArtifact.payloadDigest, rightAnnotationArtifact.payloadDigest],
-    reviewerId: agreementReview.reviewerId,
-    signedAt: agreementReview.signedAt
-  });
+  const agreementArtifact = createAnnotationAgreementArtifact(gate2Input, agreementReview, options.authority);
+  const resolvedAnnotationArtifact = createResolvedAnnotationBatchArtifact({
+    preparedManifestArtifact: approvalValue.preparedManifestArtifact,
+    leftAnnotationArtifact,
+    rightAnnotationArtifact,
+    agreementArtifact
+  }, options.authority);
   const inputs = [left, right, approval];
   const output = withMetadata(inputs, {
     schemaVersion: "visual-pilot-agreement-output-v2",
     leftAnnotationArtifact,
     rightAnnotationArtifact,
-    agreementArtifact
+    agreementArtifact,
+    resolvedAnnotationArtifact
   });
   return writeJsonAtomic(outputFile("agreement", flags.out, inputs), output, options);
 }
@@ -351,6 +348,9 @@ function validateMatrixDraft(options) {
 
 function compileTaskBatch(bundle, authority) {
   const source = requireExactKeys(bundle, ["taskBatchArtifact", "taskBatchParents", "matrixOptions"], "Compile input");
+  if (source.taskBatchParents?.annotationBatchArtifact?.artifactType !== "signed-resolved-annotation-batch-v2") {
+    fail("VISUAL_PILOT_RESOLVED_ANNOTATION_REQUIRED", "Real pilot compilation requires the resolved Gate 2 annotation artifact");
+  }
   const taskBatchPayload = validateTaskBatchArtifact(source.taskBatchArtifact, source.taskBatchParents, authority);
   const matrixDraft = validateMatrixDraft(source.matrixOptions);
   const tasks = taskBatchPayload.tasks.map((task) => {
@@ -364,7 +364,9 @@ function compileTaskBatch(bundle, authority) {
       fabeApprovalArtifacts: source.taskBatchParents.fabeApprovalArtifacts,
       annotationBatchArtifact: source.taskBatchParents.annotationBatchArtifact,
       taskBatchArtifact: source.taskBatchArtifact,
-      patternSelectionArtifacts: source.taskBatchParents.patternSelectionArtifacts
+      patternSelectionArtifacts: source.taskBatchParents.patternSelectionArtifacts,
+      annotationSourceArtifacts: source.taskBatchParents.annotationSourceArtifacts,
+      annotationAgreementArtifact: source.taskBatchParents.annotationAgreementArtifact
     };
     const packArtifact = compileVisualConstraintPack(dependencies, authority);
     const baselineInput = copyJson(task.baselineInput);
@@ -427,14 +429,18 @@ function compile(flags, options) {
     privateMatrixDigest: compiled.privateArtifact.payloadDigest,
     tasks: compiled.tasks
   });
-  writeJsonAtomic(publicTarget, compiled.publicArtifact, options);
-  writeJsonAtomic(privateTarget, {
+  const privateOutput = {
     schemaVersion: "visual-pilot-private-matrix-custody-v2",
     privateArtifact: compiled.privateArtifact,
     taskBatchArtifact: compiled.source.taskBatchArtifact,
     matrixOptions: compiled.matrixOptions
-  }, options);
-  return writeJsonAtomic(compiledTarget, publicOutput, options);
+  };
+  writeJsonSetAtomic([
+    { output: compiledTarget, value: publicOutput },
+    { output: publicTarget, value: compiled.publicArtifact },
+    { output: privateTarget, value: privateOutput }
+  ], options);
+  return compiledTarget.filePath;
 }
 
 function validatePrivateCustody(value) {
@@ -444,6 +450,20 @@ function validatePrivateCustody(value) {
     fail("VISUAL_PILOT_PRIVATE_CUSTODY_INVALID", "Private matrix custody must contain the signed matrix and exact Task 4 revalidation context");
   }
   return value;
+}
+
+function publicOutcome(outcome) {
+  return {
+    ...outcome,
+    evidenceRefs: [...new Set(outcome.evidenceRefs.map((entry) => entry.evidenceRef))].sort(),
+    failureLocations: [...new Set(outcome.failureLocations.map((entry) => entry.failureLocation))].sort()
+  };
+}
+
+function reportArtifactPath(reportPath) {
+  const extension = path.extname(reportPath);
+  const stem = path.basename(reportPath, extension);
+  return path.join(path.dirname(reportPath), `${stem}-artifacts${extension || ".json"}`);
 }
 
 function report(flags, options) {
@@ -478,6 +498,11 @@ function report(flags, options) {
     matrixOptions: privateCustody.matrixOptions
   }, options.authority);
   const inputs = [publicMatrix, privateMatrix, ratings, evaluations];
+  const artifactCustody = {
+    schemaVersion: "visual-pilot-report-artifact-custody-v2",
+    evaluationArtifacts,
+    ratingsArtifact
+  };
   const output = withMetadata(inputs, {
     schemaVersion: "visual-pilot-report-v2",
     inputArtifactDigests: {
@@ -487,11 +512,21 @@ function report(flags, options) {
       evaluations: evaluationArtifacts.map((artifact) => artifact.payloadDigest),
       ratings: ratingsArtifact.payloadDigest
     },
-    evaluationArtifacts,
-    ratingsArtifact,
-    outcome
+    signedArtifactDigests: {
+      evaluations: evaluationArtifacts.map((artifact) => artifact.payloadDigest),
+      evaluationBatch: ratingsArtifact.payload.evaluationBatchDigest,
+      ratings: ratingsArtifact.payloadDigest,
+      custody: contentDigest(artifactCustody)
+    },
+    outcome: publicOutcome(outcome)
   });
-  return writeJsonAtomic(outputFile("report", flags.out, inputs), output, options);
+  const reportTarget = outputFile("report", flags.out, inputs);
+  const artifactTarget = { filePath: reportArtifactPath(reportTarget.filePath), inputs };
+  writeJsonSetAtomic([
+    { output: reportTarget, value: output },
+    { output: artifactTarget, value: artifactCustody }
+  ], options);
+  return reportTarget.filePath;
 }
 
 function execute(command, flags, options) {

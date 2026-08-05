@@ -430,6 +430,12 @@ const preparedOutput = readFixture(path.join(prepareDir, "prepared-manifest.json
 expect(preparedOutput.preparedManifestArtifact.artifactType === "signed-prepared-manifest-v2"
   && preparedOutput.preparedManifestArtifact.payload.samples.length === 30,
 "Prepare must sign the complete 30-image real manifest");
+const existingPrepareDir = path.join(cliRoot, "existing-prepare");
+fs.mkdirSync(existingPrepareDir, { recursive: true });
+fs.writeFileSync(path.join(existingPrepareDir, "prepared-manifest.json"), "prepare-sentinel\n", "utf8");
+expectSpawnCode(spawnRunner(["prepare", "--manifest", manifestPath, "--out", existingPrepareDir]),
+  "PILOT_OUTPUT_EXISTS", "Prepare must never overwrite an existing prepared manifest");
+expect(fs.readFileSync(path.join(existingPrepareDir, "prepared-manifest.json"), "utf8") === "prepare-sentinel\n", "Prepare must preserve an existing output");
 
 function rawAnnotationBatch(artifact, annotatorId) {
   return {
@@ -442,13 +448,18 @@ function rawAnnotationBatch(artifact, annotatorId) {
 }
 
 const leftPath = writeFixture("left-annotations.json", rawAnnotationBatch(taskFixture.annotationBatchArtifact, "annotation_fixture_author"));
-const rightPath = writeFixture("right-annotations.json", rawAnnotationBatch(taskFixture.annotationBatchArtifact, "annotation_fixture_peer"));
+const rightBatchDraft = rawAnnotationBatch(taskFixture.annotationBatchArtifact, "annotation_fixture_peer");
+rightBatchDraft.records[0].values.find((entry) => entry.fieldId === "D01.F002").value = "PEER BRAND";
+const rightPath = writeFixture("right-annotations.json", rightBatchDraft);
 const agreementApproval = {
   preparedManifestArtifact: preparedOutput.preparedManifestArtifact,
   leftReview: { reviewerId: "annotation_reviewer", signedAt: "2026-08-04T02:00:00.000Z" },
   rightReview: { reviewerId: "annotation_peer_reviewer", signedAt: "2026-08-04T02:05:00.000Z" },
   agreementReview: { reviewerId: "gate_2_reviewer", signedAt: "2026-08-04T02:10:00.000Z" },
-  adjudication: { status: "approved", resolutions: [] }
+  adjudication: {
+    status: "approved",
+    resolutions: [{ sampleId: "real_sample_001", fieldId: "D01.F002", selection: "left" }]
+  }
 };
 const approvalPath = writeFixture("agreement-approval.json", agreementApproval);
 const agreementPath = path.join(cliRoot, "agreement.json");
@@ -460,19 +471,44 @@ expect(agreementOutput.leftAnnotationArtifact.payloadDigest === taskFixture.anno
 expect(agreementOutput.agreementArtifact.artifactType === "signed-annotation-agreement-v2"
   && agreementOutput.agreementArtifact.parentDigests.length === 2,
 "Agreement must sign the Gate 2 result over both annotation artifacts");
+expect(agreementOutput.resolvedAnnotationArtifact.artifactType === "signed-resolved-annotation-batch-v2"
+  && agreementOutput.resolvedAnnotationArtifact.parentDigests.includes(agreementOutput.agreementArtifact.payloadDigest),
+"Agreement must sign one canonical resolved annotation artifact over both batches and Gate 2 proof");
+const existingAgreementPath = path.join(cliRoot, "existing-agreement.json");
+fs.writeFileSync(existingAgreementPath, "agreement-sentinel\n", "utf8");
+expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", approvalPath, "--out", existingAgreementPath]),
+  "PILOT_OUTPUT_EXISTS", "Agreement must never overwrite an existing signed Gate 2 output");
+expect(fs.readFileSync(existingAgreementPath, "utf8") === "agreement-sentinel\n", "Agreement must preserve an existing output");
 
 const malformedApproval = copy(agreementApproval);
 malformedApproval.agreementReview = { reviewerId: "gate_2_reviewer" };
 expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", writeFixture("malformed-approval.json", malformedApproval), "--out", path.join(cliRoot, "malformed-agreement.json")]),
   "VISUAL_AGREEMENT_REVIEW_INVALID", "Agreement must reject malformed Gate 2 review metadata");
+const incompleteAdjudication = copy(agreementApproval);
+incompleteAdjudication.adjudication.resolutions = [];
+expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", writeFixture("incomplete-adjudication.json", incompleteAdjudication), "--out", path.join(cliRoot, "incomplete-adjudication-output.json")]),
+  "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Agreement must reject an incomplete disagreement resolution set");
+const duplicateAdjudication = copy(agreementApproval);
+duplicateAdjudication.adjudication.resolutions.push(copy(duplicateAdjudication.adjudication.resolutions[0]));
+expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", writeFixture("duplicate-adjudication.json", duplicateAdjudication), "--out", path.join(cliRoot, "duplicate-adjudication-output.json")]),
+  "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Agreement must reject duplicate disagreement resolutions");
+const invalidAdjudication = copy(agreementApproval);
+invalidAdjudication.adjudication.resolutions[0].selection = "unresolved_free_text";
+expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", writeFixture("invalid-adjudication.json", invalidAdjudication), "--out", path.join(cliRoot, "invalid-adjudication-output.json")]),
+  "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Agreement must reject non-canonical free-form resolutions");
 
 const runnerParents = {
   ...taskFixture.taskBatchParents,
   preparedManifestArtifact: preparedOutput.preparedManifestArtifact,
-  annotationBatchArtifact: agreementOutput.leftAnnotationArtifact
+  annotationBatchArtifact: agreementOutput.resolvedAnnotationArtifact,
+  annotationSourceArtifacts: [agreementOutput.leftAnnotationArtifact, agreementOutput.rightAnnotationArtifact],
+  annotationAgreementArtifact: agreementOutput.agreementArtifact
 };
 const runnerTasks = copy(taskFixture.tasks);
-runnerTasks.forEach((task) => { task.baselineInput.registry = copy(taskFixture.factRegistry); });
+runnerTasks.forEach((task) => {
+  task.baselineInput.registry = copy(taskFixture.factRegistry);
+  task.annotationBatchDigest = agreementOutput.resolvedAnnotationArtifact.payloadDigest;
+});
 const runnerTaskBatch = createTaskBatchArtifact({ platform: "TEMU", tasks: runnerTasks }, {
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"
@@ -489,6 +525,39 @@ const compileInput = {
   }
 };
 const taskPath = writeFixture("task-batch.json", compileInput);
+function resignedRunnerTaskBatch(mutate) {
+  const payload = copy(runnerTaskBatch.payload);
+  mutate(payload.tasks[0]);
+  return authority.sign({ ...runnerTaskBatch, payload });
+}
+const suppliedBaselinePackInput = copy(compileInput);
+suppliedBaselinePackInput.taskBatchArtifact = resignedRunnerTaskBatch((task) => {
+  task.baselineInput.constraints.visualConstraintPack = { artifact: "caller_supplied" };
+});
+expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("supplied-baseline-pack-task.json", suppliedBaselinePackInput), "--out", path.join(cliRoot, "supplied-baseline-pack-compile")]),
+  "VISUAL_TASK_PACK_SUPPLIED", "Compile must reject a signed task batch carrying a caller-supplied baseline pack");
+const suppliedOptimizedPackInput = copy(compileInput);
+suppliedOptimizedPackInput.taskBatchArtifact = resignedRunnerTaskBatch((task) => {
+  task.optimizedRequest.visualConstraintPack = { artifact: "caller_supplied" };
+});
+expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("supplied-optimized-pack-task.json", suppliedOptimizedPackInput), "--out", path.join(cliRoot, "supplied-optimized-pack-compile")]),
+  "VISUAL_TASK_PACK_SUPPLIED", "Compile must reject a signed task batch carrying a caller-supplied optimized-request pack");
+const missingAgreementInput = copy(compileInput);
+delete missingAgreementInput.taskBatchParents.annotationAgreementArtifact;
+expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("missing-agreement-task.json", missingAgreementInput), "--out", path.join(cliRoot, "missing-agreement-compile")]),
+  "VISUAL_TASK_PARENT_INVALID", "Compile must reject a resolved annotation without its Gate 2 agreement parent");
+const wrongAgreementInput = copy(compileInput);
+wrongAgreementInput.taskBatchParents.annotationAgreementArtifact.signature = "1".repeat(64);
+expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("wrong-agreement-task.json", wrongAgreementInput), "--out", path.join(cliRoot, "wrong-agreement-compile")]),
+  "VISUAL_ARTIFACT_SIGNATURE_INVALID", "Compile must reject a wrong Gate 2 agreement signature");
+const alteredSourceInput = copy(compileInput);
+alteredSourceInput.taskBatchParents.annotationSourceArtifacts[1].payload.records[0].openDescription = "altered source after Gate 2";
+expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("altered-source-task.json", alteredSourceInput), "--out", path.join(cliRoot, "altered-source-compile")]),
+  "VISUAL_ARTIFACT_SIGNATURE_INVALID", "Compile must reject an altered Gate 2 source annotation batch");
+const unresolvedProofInput = copy(compileInput);
+unresolvedProofInput.taskBatchParents.annotationBatchArtifact = agreementOutput.leftAnnotationArtifact;
+expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("proof-without-resolution-task.json", unresolvedProofInput), "--out", path.join(cliRoot, "proof-without-resolution-compile")]),
+  "VISUAL_PILOT_RESOLVED_ANNOTATION_REQUIRED", "Gate 2 proof without the resolved annotation artifact must not authorize compilation");
 const wrongKeyRun = spawnRunner(["compile", "--task", taskPath, "--out", path.join(cliRoot, "wrong-key-compile")], {
   ...approvalEnv,
   VISUAL_PILOT_APPROVAL_KEY_ID: "wrong-key-id"
@@ -502,6 +571,17 @@ const legacyInput = copy(compileInput);
 legacyInput.taskBatchArtifact = copy(taskFixture.taskBatchArtifact.payload);
 expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("legacy-task.json", legacyInput), "--out", path.join(cliRoot, "legacy-compile")]),
   "VISUAL_ARTIFACT_SCHEMA_INVALID", "Compile must reject unsigned legacy task JSON");
+
+const collisionDir = path.join(cliRoot, "private-matrix-collision");
+fs.mkdirSync(collisionDir, { recursive: true });
+const collisionSentinel = path.join(collisionDir, "private-matrix.json");
+fs.writeFileSync(collisionSentinel, "restricted-custody-sentinel\n", "utf8");
+const collisionRun = spawnRunner(["compile", "--task", taskPath, "--out", collisionDir]);
+expectSpawnCode(collisionRun, "PILOT_OUTPUT_EXISTS", "Compile must preflight a private-matrix collision before publishing any output");
+expect(fs.readFileSync(collisionSentinel, "utf8") === "restricted-custody-sentinel\n"
+  && !fs.existsSync(path.join(collisionDir, "public-matrix.json"))
+  && !fs.existsSync(path.join(collisionDir, "compiled-constraints.json")),
+"A compile publication failure must retain the existing custody file and leave no partial output set");
 
 const compileDir = path.join(cliRoot, "compiled");
 const compileRun = spawnRunner(["compile", "--task", taskPath, "--out", compileDir]);
@@ -556,6 +636,19 @@ expectSpawnCode(spawnRunner([
   "--evaluations", writeFixture("self-bound-evaluation-drafts.json", selfBoundEvaluations),
   "--out", path.join(cliRoot, "self-bound-report.json")
 ]), "VISUAL_EVALUATION_INPUT_INVALID", "Raw evaluator drafts must not supply or replace the signed public matrix binding");
+const reportCollisionPath = path.join(cliRoot, "report-collision.json");
+const reportCustodyCollisionPath = path.join(cliRoot, "report-collision-artifacts.json");
+fs.writeFileSync(reportCustodyCollisionPath, "report-custody-sentinel\n", "utf8");
+expectSpawnCode(spawnRunner([
+  "report",
+  "--public-matrix", path.join(compileDir, "public-matrix.json"),
+  "--private-matrix", path.join(compileDir, "private-matrix.json"),
+  "--ratings", ratingsPath,
+  "--evaluations", evaluationsPath,
+  "--out", reportCollisionPath
+]), "PILOT_OUTPUT_EXISTS", "Report must preflight restricted artifact custody before publishing the public report");
+expect(!fs.existsSync(reportCollisionPath) && fs.readFileSync(reportCustodyCollisionPath, "utf8") === "report-custody-sentinel\n",
+  "A report custody collision must preserve the existing file and leave no partial public report");
 const reportPath = path.join(cliRoot, "report.json");
 const reportRun = spawnRunner([
   "report",
@@ -567,9 +660,13 @@ const reportRun = spawnRunner([
 ]);
 expect(reportRun.status === 0, `Bound signed report phase must succeed: ${reportRun.stderr}`);
 const reportOutput = readFixture(reportPath);
-expect(reportOutput.evaluationArtifacts.length === 36
-  && reportOutput.ratingsArtifact.artifactType === "signed-visual-pilot-ratings-v2"
-  && reportOutput.outcome.decision === "expand"
+const reportArtifactsPath = path.join(path.dirname(reportPath), `${path.basename(reportPath, path.extname(reportPath))}-artifacts.json`);
+expect(fs.existsSync(reportArtifactsPath), "Report must persist signed evaluator/rating artifacts in separate restricted custody");
+const reportArtifactCustody = readFixture(reportArtifactsPath);
+expect(reportArtifactCustody.evaluationArtifacts.length === 36
+  && reportArtifactCustody.ratingsArtifact.artifactType === "signed-visual-pilot-ratings-v2",
+"Restricted report custody must retain all signed drafts without publishing them in the public report");
+expect(reportOutput.outcome.decision === "expand"
   && Object.keys(reportOutput.outcome.componentDeltas).length === 5
   && reportOutput.outcome.categoryTrends.length >= 3,
 "Report must sign all drafts and emit the complete bound outcome");
@@ -577,6 +674,24 @@ expect(reportOutput.inputArtifactDigests.publicMatrix === publicArtifact.payload
   && reportOutput.inputArtifactDigests.privateMatrix === privateCustody.privateArtifact.payloadDigest
   && reportOutput.inputArtifactDigests.taskBatch === runnerTaskBatch.payloadDigest,
 "Report must identify the complete signed input chain by digest");
+
+function reconstructPublishedArms(publicReport) {
+  const reconstructed = new Map();
+  function visit(value) {
+    if (!value || typeof value !== "object") return;
+    if (typeof value.publicLabel === "string" && ["baseline", "optimized"].includes(value.arm)) {
+      reconstructed.set(value.publicLabel, value.arm);
+    }
+    Object.values(value).forEach(visit);
+  }
+  visit(publicReport);
+  return reconstructed;
+}
+
+expect(reconstructPublishedArms(reportOutput).size === 0
+  && !Object.hasOwn(reportOutput, "evaluationArtifacts")
+  && !Object.hasOwn(reportOutput, "ratingsArtifact"),
+"Public report semantics must not expose or make the blinded public-label to arm mapping reconstructible");
 
 const publicOutputs = [
   preparedRun.stdout, preparedRun.stderr,
@@ -602,7 +717,7 @@ console.log(JSON.stringify({
   runner: {
     samples: preparedOutput.preparedManifestArtifact.payload.samples.length,
     tasks: compiledOutput.tasks.length,
-    evaluations: reportOutput.evaluationArtifacts.length,
+    evaluations: reportOutput.inputArtifactDigests.evaluations.length,
     versions: {
       ...compiledOutput.versions,
       executionPackage: compiledOutput.tasks[0].baseline.executionPackage.versions
@@ -615,11 +730,11 @@ console.log(JSON.stringify({
       patternSelections: runnerParents.patternSelectionArtifacts.map((artifact) => artifact.payloadDigest),
       taskBatch: runnerTaskBatch.payloadDigest,
       constraintPacks: compiledOutput.tasks.map((task) => task.packArtifact.payloadDigest),
-      evaluationBatch: reportOutput.ratingsArtifact.payload.evaluationBatchDigest
+      evaluationBatch: reportOutput.signedArtifactDigests.evaluationBatch
     },
     publicMatrixDigest: publicArtifact.payloadDigest,
     privateMatrixDigest: privateCustody.privateArtifact.payloadDigest,
-    ratingsDigest: reportOutput.ratingsArtifact.payloadDigest,
+    ratingsDigest: reportOutput.signedArtifactDigests.ratings,
     decision: reportOutput.outcome.decision,
     secretScan: "clean"
   }

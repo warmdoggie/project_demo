@@ -6,6 +6,10 @@ const { isDeepStrictEqual } = require("node:util");
 
 const STATES = new Set(["observed", "not_applicable", "not_observable", "unknown"]);
 const ANNOTATION_BATCH_SCHEMA_VERSION = "visual-annotation-batch-v2";
+const ANNOTATION_AGREEMENT_SCHEMA_VERSION = "visual-annotation-agreement-v2";
+const ANNOTATION_AGREEMENT_ARTIFACT_TYPE = "signed-annotation-agreement-v2";
+const RESOLVED_ANNOTATION_BATCH_SCHEMA_VERSION = "visual-resolved-annotation-batch-v2";
+const RESOLVED_ANNOTATION_BATCH_ARTIFACT_TYPE = "signed-resolved-annotation-batch-v2";
 const CONTEXT_ACTIVATION_TAGS = {
   hasCopy: "has_copy",
   hasPerson: "has_person",
@@ -212,4 +216,197 @@ function validateAnnotationBatchArtifact(artifact, preparedManifestArtifact, aut
   return freezeClone(payload);
 }
 
-module.exports = { ANNOTATION_BATCH_SCHEMA_VERSION, createAnnotationBatchArtifact, enumerateApplicabilityContexts, selectApplicableFields, validateAnnotationBatch, validateAnnotationBatchArtifact, validateAnnotationRecord, validateApplicabilityEnvelope };
+function exactKeys(value, keys) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    && Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+function agreementContext(input, authority) {
+  const keys = ["preparedManifestArtifact", "leftAnnotationArtifact", "rightAnnotationArtifact"];
+  if (!exactKeys(input, keys) && !exactKeys(input, [...keys, "adjudication"]) && !exactKeys(input, [...keys, "agreementArtifact"])) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_AGREEMENT_INPUT_INVALID", "Gate 2 requires the prepared manifest and exact left/right signed batches");
+  }
+  const prepared = validatePreparedManifestArtifact(input.preparedManifestArtifact, authority);
+  const left = validateAnnotationBatchArtifact(input.leftAnnotationArtifact, input.preparedManifestArtifact, authority);
+  const right = validateAnnotationBatchArtifact(input.rightAnnotationArtifact, input.preparedManifestArtifact, authority);
+  const { compareAnnotationBatches } = require("./annotationAgreement");
+  const comparison = compareAnnotationBatches(input.leftAnnotationArtifact, input.rightAnnotationArtifact, {
+    authority,
+    preparedManifestArtifact: input.preparedManifestArtifact
+  });
+  return { prepared, left, right, comparison };
+}
+
+function canonicalResolutionValue(resolution, left, right) {
+  const leftRecord = left.records.find((record) => record.sampleId === resolution.sampleId);
+  const rightRecord = right.records.find((record) => record.sampleId === resolution.sampleId);
+  const leftValue = leftRecord?.values.find((entry) => entry.fieldId === resolution.fieldId);
+  const rightValue = rightRecord?.values.find((entry) => entry.fieldId === resolution.fieldId);
+  if (!leftRecord || !rightRecord || !leftValue || !rightValue) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Gate 2 resolution must identify one paired annotation field");
+  }
+  if (resolution.selection === "left") return freezeClone(leftValue);
+  if (resolution.selection === "right") return freezeClone(rightValue);
+  const valueKeys = ["fieldId", "state", "value", "confidence", "evidenceRegions", "note"];
+  if (resolution.selection !== "canonical" || !exactKeys(resolution.canonicalValue, valueKeys) || resolution.canonicalValue.fieldId !== resolution.fieldId) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Canonical Gate 2 resolutions require one complete validated annotation value");
+  }
+  const candidate = freezeClone(resolution.canonicalValue);
+  const values = leftRecord.values.map((entry) => entry.fieldId === resolution.fieldId ? candidate : entry);
+  try {
+    validateAnnotationRecord({ sampleId: leftRecord.sampleId, ontologyVersion: leftRecord.ontologyVersion, values }, leftRecord.context);
+  } catch {
+    throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Canonical Gate 2 resolution value is invalid for the ontology field");
+  }
+  return candidate;
+}
+
+function normalizeAnnotationAdjudication(adjudication, comparison, left, right) {
+  if (!exactKeys(adjudication, ["status", "resolutions"]) || adjudication.status !== "approved" || !Array.isArray(adjudication.resolutions)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Gate 2 adjudication must be an approved canonical resolution list");
+  }
+  const disagreements = comparison?.summary?.fieldDisagreements;
+  if (!Array.isArray(disagreements)) throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Gate 2 comparison disagreements are invalid");
+  const required = new Set(disagreements.map((item) => `${item.sampleId}\u0000${item.fieldId}`));
+  const resolved = new Set();
+  const normalized = adjudication.resolutions.map((resolution) => {
+    const commonKeys = ["sampleId", "fieldId", "selection"];
+    const expectedKeys = resolution?.selection === "canonical" ? [...commonKeys, "canonicalValue"] : commonKeys;
+    if (!exactKeys(resolution, expectedKeys) || ![resolution.sampleId, resolution.fieldId].every((value) => typeof value === "string" && value.trim())
+      || !["left", "right", "canonical"].includes(resolution.selection)) {
+      throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Gate 2 resolutions must select left, right, or one explicit canonical value");
+    }
+    const key = `${resolution.sampleId}\u0000${resolution.fieldId}`;
+    if (!required.has(key) || resolved.has(key)) {
+      throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Gate 2 resolutions must cover each disagreement exactly once");
+    }
+    resolved.add(key);
+    canonicalResolutionValue(resolution, left, right);
+    return freezeClone(resolution);
+  }).sort((leftResolution, rightResolution) => compareCanonicalStrings(leftResolution.sampleId, rightResolution.sampleId)
+    || compareCanonicalStrings(leftResolution.fieldId, rightResolution.fieldId));
+  if (resolved.size !== required.size || [...required].some((key) => !resolved.has(key))) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Every Gate 2 disagreement must have one deterministic resolution");
+  }
+  return freezeClone({ status: "approved", resolutions: normalized });
+}
+
+function createAnnotationAgreementArtifact(input, review, authority) {
+  if (!exactKeys(input, ["preparedManifestArtifact", "leftAnnotationArtifact", "rightAnnotationArtifact", "adjudication"])) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_AGREEMENT_INPUT_INVALID", "Gate 2 agreement input is invalid");
+  }
+  const verified = agreementContext(input, authority);
+  const adjudication = normalizeAnnotationAdjudication(input.adjudication, verified.comparison, verified.left, verified.right);
+  review = validateReview(review);
+  const payload = freezeClone({
+    schemaVersion: ANNOTATION_AGREEMENT_SCHEMA_VERSION,
+    preparedManifestDigest: input.preparedManifestArtifact.payloadDigest,
+    leftAnnotationDigest: input.leftAnnotationArtifact.payloadDigest,
+    rightAnnotationDigest: input.rightAnnotationArtifact.payloadDigest,
+    comparison: verified.comparison,
+    adjudication
+  });
+  return authority.sign({
+    artifactType: ANNOTATION_AGREEMENT_ARTIFACT_TYPE,
+    payloadSchemaVersion: ANNOTATION_AGREEMENT_SCHEMA_VERSION,
+    payload,
+    parentDigests: [input.leftAnnotationArtifact.payloadDigest, input.rightAnnotationArtifact.payloadDigest],
+    reviewerId: review.reviewerId,
+    signedAt: review.signedAt
+  });
+}
+
+function validateAnnotationAgreementArtifact(artifact, input, authority) {
+  const verified = agreementContext(input, authority);
+  const payload = authority.verify(artifact, {
+    artifactType: ANNOTATION_AGREEMENT_ARTIFACT_TYPE,
+    payloadSchemaVersion: ANNOTATION_AGREEMENT_SCHEMA_VERSION,
+    parentDigests: [input.leftAnnotationArtifact.payloadDigest, input.rightAnnotationArtifact.payloadDigest]
+  });
+  const keys = ["schemaVersion", "preparedManifestDigest", "leftAnnotationDigest", "rightAnnotationDigest", "comparison", "adjudication"];
+  if (!exactKeys(payload, keys) || payload.schemaVersion !== ANNOTATION_AGREEMENT_SCHEMA_VERSION
+    || payload.preparedManifestDigest !== input.preparedManifestArtifact.payloadDigest
+    || payload.leftAnnotationDigest !== input.leftAnnotationArtifact.payloadDigest
+    || payload.rightAnnotationDigest !== input.rightAnnotationArtifact.payloadDigest
+    || !isDeepStrictEqual(payload.comparison, verified.comparison)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_AGREEMENT_INVALID", "Signed Gate 2 agreement does not match its authenticated source batches");
+  }
+  const adjudication = normalizeAnnotationAdjudication(payload.adjudication, verified.comparison, verified.left, verified.right);
+  if (!isDeepStrictEqual(payload.adjudication, adjudication)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_ADJUDICATION_INVALID", "Signed Gate 2 adjudication is not canonical");
+  }
+  return { ...verified, agreement: freezeClone(payload), adjudication };
+}
+
+function resolvedPayload(input, verified) {
+  const resolutions = new Map(verified.adjudication.resolutions.map((resolution) => [`${resolution.sampleId}\u0000${resolution.fieldId}`, resolution]));
+  const records = verified.left.records.map((record) => {
+    const values = record.values.map((entry) => {
+      const resolution = resolutions.get(`${record.sampleId}\u0000${entry.fieldId}`);
+      return resolution ? canonicalResolutionValue(resolution, verified.left, verified.right) : entry;
+    });
+    const normalized = validateAnnotationRecord({ sampleId: record.sampleId, ontologyVersion: record.ontologyVersion, values }, record.context);
+    return freezeClone({ ...record, values: normalized.values });
+  });
+  const canonical = {
+    schemaVersion: RESOLVED_ANNOTATION_BATCH_SCHEMA_VERSION,
+    annotationSchemaVersion: ANNOTATION_BATCH_SCHEMA_VERSION,
+    ontologyVersion: verified.left.ontologyVersion,
+    manifestArtifactDigest: input.preparedManifestArtifact.payloadDigest,
+    mode: verified.left.mode,
+    records,
+    sourceAnnotationDigests: [input.leftAnnotationArtifact.payloadDigest, input.rightAnnotationArtifact.payloadDigest],
+    agreementDigest: input.agreementArtifact.payloadDigest
+  };
+  return freezeClone({ ...canonical, batchDigest: contentDigest(canonical) });
+}
+
+function createResolvedAnnotationBatchArtifact(input, authority) {
+  if (!exactKeys(input, ["preparedManifestArtifact", "leftAnnotationArtifact", "rightAnnotationArtifact", "agreementArtifact"])) {
+    throw createHttpError(400, "VISUAL_RESOLVED_ANNOTATION_INPUT_INVALID", "Resolved annotation input is invalid");
+  }
+  const verified = validateAnnotationAgreementArtifact(input.agreementArtifact, input, authority);
+  const payload = resolvedPayload(input, verified);
+  return authority.sign({
+    artifactType: RESOLVED_ANNOTATION_BATCH_ARTIFACT_TYPE,
+    payloadSchemaVersion: RESOLVED_ANNOTATION_BATCH_SCHEMA_VERSION,
+    payload,
+    parentDigests: [input.preparedManifestArtifact.payloadDigest, input.leftAnnotationArtifact.payloadDigest, input.rightAnnotationArtifact.payloadDigest, input.agreementArtifact.payloadDigest],
+    reviewerId: input.agreementArtifact.reviewerId,
+    signedAt: input.agreementArtifact.signedAt
+  });
+}
+
+function validateResolvedAnnotationBatchArtifact(artifact, input, authority) {
+  if (!exactKeys(input, ["preparedManifestArtifact", "leftAnnotationArtifact", "rightAnnotationArtifact", "agreementArtifact"])) {
+    throw createHttpError(400, "VISUAL_RESOLVED_ANNOTATION_INPUT_INVALID", "Resolved annotation verification context is invalid");
+  }
+  const verified = validateAnnotationAgreementArtifact(input.agreementArtifact, input, authority);
+  const expectedParents = [input.preparedManifestArtifact.payloadDigest, input.leftAnnotationArtifact.payloadDigest, input.rightAnnotationArtifact.payloadDigest, input.agreementArtifact.payloadDigest];
+  const payload = authority.verify(artifact, {
+    artifactType: RESOLVED_ANNOTATION_BATCH_ARTIFACT_TYPE,
+    payloadSchemaVersion: RESOLVED_ANNOTATION_BATCH_SCHEMA_VERSION,
+    parentDigests: expectedParents
+  });
+  const expected = resolvedPayload(input, verified);
+  if (artifact.reviewerId !== input.agreementArtifact.reviewerId || artifact.signedAt !== input.agreementArtifact.signedAt || !isDeepStrictEqual(payload, expected)) {
+    throw createHttpError(400, "VISUAL_RESOLVED_ANNOTATION_INVALID", "Resolved annotation artifact does not match its complete Gate 2 chain");
+  }
+  return expected;
+}
+
+module.exports = {
+  ANNOTATION_BATCH_SCHEMA_VERSION,
+  RESOLVED_ANNOTATION_BATCH_SCHEMA_VERSION,
+  createAnnotationAgreementArtifact,
+  createAnnotationBatchArtifact,
+  createResolvedAnnotationBatchArtifact,
+  enumerateApplicabilityContexts,
+  selectApplicableFields,
+  validateAnnotationAgreementArtifact,
+  validateAnnotationBatch,
+  validateAnnotationBatchArtifact,
+  validateAnnotationRecord,
+  validateResolvedAnnotationBatchArtifact,
+  validateApplicabilityEnvelope
+};

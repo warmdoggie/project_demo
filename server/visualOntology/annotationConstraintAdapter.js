@@ -55,7 +55,8 @@ function strengthFor(field) {
 
 function validateAdapterInput(batch, context) {
   const contextKeys = ["sampleId", "category", "slotId", "manifestDigest", "preparedManifest"];
-  if (!isPlainObject(batch) || batch.schemaVersion !== "visual-annotation-batch-v2" || !SHA256_PATTERN.test(batch.batchDigest)
+  const supportedSchema = batch?.schemaVersion === "visual-annotation-batch-v2" || batch?.schemaVersion === "visual-resolved-annotation-batch-v2";
+  if (!isPlainObject(batch) || !supportedSchema || !SHA256_PATTERN.test(batch.batchDigest)
     || !SHA256_PATTERN.test(batch.manifestArtifactDigest) || !Array.isArray(batch.records)
     || !isPlainObject(context) || Object.keys(context).length !== contextKeys.length
     || contextKeys.some((key) => !Object.prototype.hasOwnProperty.call(context, key))

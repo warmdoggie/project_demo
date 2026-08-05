@@ -1,7 +1,17 @@
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { contentDigest } = require("../visualOntology/artifactSchema");
 const { createPreparedManifestArtifact } = require("../visualOntology/sampleManifest");
-const { ANNOTATION_BATCH_SCHEMA_VERSION, createAnnotationBatchArtifact, selectApplicableFields, validateAnnotationBatchArtifact, validateAnnotationRecord } = require("../visualOntology/annotationSchema");
+const {
+  ANNOTATION_BATCH_SCHEMA_VERSION,
+  RESOLVED_ANNOTATION_BATCH_SCHEMA_VERSION,
+  createAnnotationAgreementArtifact,
+  createAnnotationBatchArtifact,
+  createResolvedAnnotationBatchArtifact,
+  selectApplicableFields,
+  validateAnnotationBatchArtifact,
+  validateAnnotationRecord,
+  validateResolvedAnnotationBatchArtifact
+} = require("../visualOntology/annotationSchema");
 
 function expect(condition, message) { if (!condition) throw new Error(message); }
 function expectError(action, code) {
@@ -180,5 +190,53 @@ expectError(() => validateAnnotationBatchArtifact(wrongDigestArtifact, preparedM
 const wrongManifest = realManifest("annotation-schema-wrong-manifest-v2");
 const wrongPreparedManifestArtifact = createPreparedManifestArtifact(wrongManifest, assignments, { reviewId: "manifest_review_002", reviewerId: "manifest_reviewer_001", reviewedAt: "2026-08-04T01:30:00.000Z" }, authority);
 expectError(() => validateAnnotationBatchArtifact(artifact, wrongPreparedManifestArtifact, authority), "VISUAL_ARTIFACT_PARENT_INVALID");
+
+const rightBatch = copy(batch);
+rightBatch.annotatorId = "annotator_right";
+const disputedField = selectApplicableFields(rightBatch.records[0].context)
+  .find((field) => field.dataType === "enum" && field.allowedValues.length > 1);
+const rightDisputedValue = rightBatch.records[0].values.find((entry) => entry.fieldId === disputedField.fieldId);
+rightDisputedValue.value = disputedField.allowedValues.find((value) => value !== rightDisputedValue.value);
+const rightArtifact = createAnnotationBatchArtifact(rightBatch, {
+  reviewerId: "annotation_reviewer_002",
+  signedAt: "2026-08-04T10:05:00.000Z"
+}, preparedManifestArtifact, authority);
+const adjudication = {
+  status: "approved",
+  resolutions: [{ sampleId: rightBatch.records[0].sampleId, fieldId: disputedField.fieldId, selection: "left" }]
+};
+const agreementReview = { reviewerId: "gate_2_reviewer", signedAt: "2026-08-04T10:10:00.000Z" };
+const agreementInput = {
+  preparedManifestArtifact,
+  leftAnnotationArtifact: artifact,
+  rightAnnotationArtifact: rightArtifact,
+  adjudication
+};
+const agreementArtifact = createAnnotationAgreementArtifact(agreementInput, agreementReview, authority);
+const resolvedInput = { ...agreementInput, agreementArtifact };
+delete resolvedInput.adjudication;
+const resolvedArtifact = createResolvedAnnotationBatchArtifact(resolvedInput, authority);
+const resolved = validateResolvedAnnotationBatchArtifact(copy(resolvedArtifact), resolvedInput, authority);
+expect(RESOLVED_ANNOTATION_BATCH_SCHEMA_VERSION === "visual-resolved-annotation-batch-v2"
+  && resolvedArtifact.artifactType === "signed-resolved-annotation-batch-v2",
+"Gate 2 must create a distinct resolved annotation schema and signed artifact type");
+expect(resolvedArtifact.parentDigests.join(",") === [preparedManifestArtifact.payloadDigest, artifact.payloadDigest, rightArtifact.payloadDigest, agreementArtifact.payloadDigest].join(","),
+  "Resolved annotation artifacts must bind the manifest, both source batches, and Gate 2 agreement in exact order");
+expect(resolved.records[0].values.find((entry) => entry.fieldId === disputedField.fieldId).value
+  === artifact.payload.records[0].values.find((entry) => entry.fieldId === disputedField.fieldId).value,
+"A left resolution must deterministically select the complete canonical left annotation value");
+expectError(() => createAnnotationAgreementArtifact({ ...agreementInput, adjudication: { status: "approved", resolutions: [] } }, agreementReview, authority), "VISUAL_ANNOTATION_ADJUDICATION_INVALID");
+expectError(() => createAnnotationAgreementArtifact({ ...agreementInput, adjudication: { status: "approved", resolutions: [adjudication.resolutions[0], adjudication.resolutions[0]] } }, agreementReview, authority), "VISUAL_ANNOTATION_ADJUDICATION_INVALID");
+expectError(() => createAnnotationAgreementArtifact({ ...agreementInput, adjudication: { status: "approved", resolutions: [{ ...adjudication.resolutions[0], selection: "free_form" }] } }, agreementReview, authority), "VISUAL_ANNOTATION_ADJUDICATION_INVALID");
+expectError(() => createAnnotationAgreementArtifact({
+  ...agreementInput,
+  adjudication: {
+    status: "approved",
+    resolutions: [{ ...adjudication.resolutions[0], selection: "canonical", canonicalValue: { fieldId: disputedField.fieldId, state: "observed", value: "invalid", confidence: 2, evidenceRegions: [], note: "" } }]
+  }
+}, agreementReview, authority), "VISUAL_ANNOTATION_ADJUDICATION_INVALID");
+const alteredRight = copy(rightArtifact);
+alteredRight.payload.records[0].openDescription = "altered after signing";
+expectError(() => validateResolvedAnnotationBatchArtifact(resolvedArtifact, { ...resolvedInput, rightAnnotationArtifact: alteredRight }, authority), "VISUAL_ARTIFACT_SIGNATURE_INVALID");
 
 console.log(JSON.stringify({ ok: true, activeFields: fields.length, signedRecords: validatedBatch.records.length, batchDigest: validatedBatch.batchDigest }, null, 2));

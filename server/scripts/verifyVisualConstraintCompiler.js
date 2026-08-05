@@ -134,6 +134,18 @@ expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidOpti
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"
 }, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_OPTIMIZED_SCOPE_INVALID");
+const suppliedBaselinePackTasks = copy(fixture.tasks);
+suppliedBaselinePackTasks[0].baselineInput.constraints.visualConstraintPack = { artifact: "caller_supplied" };
+expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: suppliedBaselinePackTasks }, {
+  reviewerId: "task_batch_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+}, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_PACK_SUPPLIED");
+const suppliedOptimizedPackTasks = copy(fixture.tasks);
+suppliedOptimizedPackTasks[0].optimizedRequest.visualConstraintPack = { artifact: "caller_supplied" };
+expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: suppliedOptimizedPackTasks }, {
+  reviewerId: "task_batch_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+}, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_PACK_SUPPLIED");
 expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: fixture.tasks.slice(0, 5) }, {
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"

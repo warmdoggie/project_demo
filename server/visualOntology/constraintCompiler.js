@@ -4,7 +4,7 @@ const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("../ser
 const { validateFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill } = require("../services/temuSlotSkills");
 const { adaptAnnotationToConstraints } = require("./annotationConstraintAdapter");
-const { validateAnnotationBatchArtifact } = require("./annotationSchema");
+const { validateAnnotationBatchArtifact, validateResolvedAnnotationBatchArtifact } = require("./annotationSchema");
 const { SHA256_PATTERN, contentDigest, deepFreeze } = require("./artifactSchema");
 const { selectApprovedFabe } = require("./fabeRegistry");
 const { getPattern, validatePatternSelectionArtifact } = require("./patternCatalog");
@@ -20,6 +20,7 @@ const STRENGTHS = new Set(["hard", "target", "direction", "copy", "negative", "e
 const OPERATORS = new Set(["equals", "range", "includes", "excludes"]);
 const PAYLOAD_KEYS = [...SECTION_KEYS, "schemaVersion", "compilerVersion", "taskId", "category", "slotId", "parentArtifactDigests", "sourceIndex", "ruleDigest"];
 const DEPENDENCY_KEYS = ["taskId", "factRegistry", "preparedManifestArtifact", "fabeApprovalArtifacts", "annotationBatchArtifact", "taskBatchArtifact", "patternSelectionArtifacts"];
+const RESOLVED_DEPENDENCY_KEYS = [...DEPENDENCY_KEYS, "annotationSourceArtifacts", "annotationAgreementArtifact"];
 
 function fail(code, message, details) {
   throw createHttpError(400, code, message, details);
@@ -49,7 +50,8 @@ function compareCanonicalStrings(left, right) {
 }
 
 function verifyCompilerParents(input, authority) {
-  if (!hasExactKeys(input, DEPENDENCY_KEYS) || !text(input.taskId) || !Array.isArray(input.fabeApprovalArtifacts)
+  const resolved = input?.annotationBatchArtifact?.artifactType === "signed-resolved-annotation-batch-v2";
+  if (!hasExactKeys(input, resolved ? RESOLVED_DEPENDENCY_KEYS : DEPENDENCY_KEYS) || !text(input.taskId) || !Array.isArray(input.fabeApprovalArtifacts)
     || !input.fabeApprovalArtifacts.length || !Array.isArray(input.patternSelectionArtifacts) || !input.patternSelectionArtifacts.length) {
     fail("VISUAL_CONSTRAINT_INPUT_INVALID", "Constraint compiler requires one canonical signed-parent input");
   }
@@ -64,10 +66,21 @@ function verifyCompilerParents(input, authority) {
     preparedManifestArtifact: input.preparedManifestArtifact,
     fabeApprovalArtifacts: input.fabeApprovalArtifacts,
     annotationBatchArtifact: input.annotationBatchArtifact,
-    patternSelectionArtifacts: input.patternSelectionArtifacts
+    patternSelectionArtifacts: input.patternSelectionArtifacts,
+    ...(resolved ? {
+      annotationSourceArtifacts: input.annotationSourceArtifacts,
+      annotationAgreementArtifact: input.annotationAgreementArtifact
+    } : {})
   };
   const preparedManifest = validatePreparedManifestArtifact(input.preparedManifestArtifact, authority);
-  const annotationBatch = validateAnnotationBatchArtifact(input.annotationBatchArtifact, input.preparedManifestArtifact, authority);
+  const annotationBatch = resolved
+    ? validateResolvedAnnotationBatchArtifact(input.annotationBatchArtifact, {
+      preparedManifestArtifact: input.preparedManifestArtifact,
+      leftAnnotationArtifact: input.annotationSourceArtifacts?.[0],
+      rightAnnotationArtifact: input.annotationSourceArtifacts?.[1],
+      agreementArtifact: input.annotationAgreementArtifact
+    }, authority)
+    : validateAnnotationBatchArtifact(input.annotationBatchArtifact, input.preparedManifestArtifact, authority);
   const taskBatchPayload = validateTaskBatchArtifact(input.taskBatchArtifact, taskParents, authority);
   const task = taskBatchPayload.tasks.find((item) => item.taskId === input.taskId);
   if (!task) fail("VISUAL_CONSTRAINT_TASK_INVALID", "Compiler task must resolve to the verified task batch", { taskId: input.taskId });
@@ -100,6 +113,7 @@ function verifyCompilerParents(input, authority) {
     input.preparedManifestArtifact,
     ...selectedFabeArtifacts,
     input.annotationBatchArtifact,
+    ...(resolved ? [...input.annotationSourceArtifacts, input.annotationAgreementArtifact] : []),
     input.taskBatchArtifact,
     patternArtifact
   ];
