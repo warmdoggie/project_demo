@@ -95,6 +95,7 @@ async function verifyOneClickTextureLifecycle() {
   const generation = requests.find((item) => item.url.endsWith("/generations"));
   assert.deepEqual(generation.body.kinds, ["texture"]);
   assert.equal(generation.body.userPrompt, "Create a clean translucent texture swatch.");
+  const firstIdempotencyKey = generation.body.idempotencyKey;
   assert.deepEqual(controller.getState().groups.texture.versions.map((version) => version.id), [
     "task_1_generation_1_v1",
     "task_1_generation_1_v2"
@@ -105,7 +106,9 @@ async function verifyOneClickTextureLifecycle() {
   assert.equal(requests.filter((item) => item.url === "/api/tasks").length, 0);
   assert.equal(requests.filter((item) => item.url.endsWith("/assets/upload")).length, 0);
   assert.equal(requests.filter((item) => item.url.endsWith("/generations")).length, 1);
-  assert.deepEqual(requests.find((item) => item.url.endsWith("/generations")).body.kinds, ["texture"]);
+  const regeneration = requests.find((item) => item.url.endsWith("/generations"));
+  assert.deepEqual(regeneration.body.kinds, ["texture"]);
+  assert.notEqual(regeneration.body.idempotencyKey, firstIdempotencyKey);
 
   for (const legacyMethod of ["prepare", "setIncludeModel", "select", "save"]) {
     assert.equal(controller[legacyMethod], undefined, `Legacy controller API remains: ${legacyMethod}`);
@@ -235,6 +238,163 @@ async function verifyFileReplacementInvalidatesGeneration() {
   const state = controller.getState();
   assert.equal(state.taskId, "task_B");
   assert.deepEqual(state.groups.texture.versions.map((version) => version.id), ["task_B_v1", "task_B_v2"]);
+}
+
+async function verifyStaleGenerationRequestRejectionIsIgnored() {
+  const staleRequest = createDeferred();
+  const staleRequestStarted = createDeferred();
+  let taskCount = 0;
+  const request = async (url) => {
+    if (url === "/api/tasks") {
+      taskCount += 1;
+      return { task: { id: taskCount === 1 ? "task_A" : "task_B" } };
+    }
+    const upload = url.match(/^\/api\/tasks\/(task_[AB])\/assets\/upload$/);
+    if (upload) return { assets: [{ id: `${upload[1]}_asset` }] };
+    if (url === "/api/sku-images/task_A/generations") {
+      staleRequestStarted.resolve();
+      return staleRequest.promise;
+    }
+    if (url === "/api/sku-images/task_B/generations") return { jobs: [{ kind: "texture", job: { id: "task_B_job" } }] };
+    if (url.startsWith("/api/generation-jobs/")) return {};
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controller = createController({
+    request,
+    pollJob: async ({ jobId }) => completedDetail(jobId, "task_B"),
+    createFormData: () => new TestFormData()
+  });
+  controller.setFiles([{ name: "task-a.png" }]);
+  controller.setPrompt("Ignore stale request failures.");
+  const staleGeneration = controller.generate();
+  await staleRequestStarted.promise;
+
+  controller.setFiles([{ name: "task-b.png" }]);
+  await controller.generate();
+  staleRequest.reject(new Error("stale generation request failed"));
+  await staleGeneration;
+
+  assert.equal(controller.getState().taskId, "task_B");
+  assert.equal(controller.getState().groups.texture.phase, "ready");
+  assert.deepEqual(controller.getState().groups.texture.versions.map((version) => version.id), ["task_B_v1", "task_B_v2"]);
+}
+
+async function verifyStalePollRejectionsAreIgnored() {
+  {
+    const stalePoll = createDeferred();
+    const stalePollStarted = createDeferred();
+    let taskCount = 0;
+    const request = async (url) => {
+      if (url === "/api/tasks") {
+        taskCount += 1;
+        return { task: { id: taskCount === 1 ? "task_A" : "task_B" } };
+      }
+      const upload = url.match(/^\/api\/tasks\/(task_[AB])\/assets\/upload$/);
+      if (upload) return { assets: [{ id: `${upload[1]}_asset` }] };
+      const generation = url.match(/^\/api\/sku-images\/(task_[AB])\/generations$/);
+      if (generation) return { jobs: [{ kind: "texture", job: { id: `${generation[1]}_job` } }] };
+      if (url.startsWith("/api/generation-jobs/")) return {};
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const controller = createController({
+      request,
+      pollJob: async ({ jobId }) => {
+        if (jobId === "task_A_job") {
+          stalePollStarted.resolve();
+          return stalePoll.promise;
+        }
+        return completedDetail(jobId, "task_B");
+      },
+      createFormData: () => new TestFormData()
+    });
+    controller.setFiles([{ name: "task-a.png" }]);
+    controller.setPrompt("Ignore a replaced file poll.");
+    const staleGeneration = controller.generate();
+    await stalePollStarted.promise;
+
+    controller.setFiles([{ name: "task-b.png" }]);
+    await controller.generate();
+    stalePoll.reject(new Error("stale poll failed"));
+    await staleGeneration;
+
+    assert.equal(controller.getState().taskId, "task_B");
+    assert.equal(controller.getState().groups.texture.phase, "ready");
+    assert.deepEqual(controller.getState().groups.texture.versions.map((version) => version.id), ["task_B_v1", "task_B_v2"]);
+  }
+
+  {
+    const olderPoll = createDeferred();
+    const olderPollStarted = createDeferred();
+    let generationCount = 0;
+    const request = async (url) => {
+      if (url === "/api/tasks") return { task: { id: "task_regen" } };
+      if (url === "/api/tasks/task_regen/assets/upload") return { assets: [{ id: "task_regen_asset" }] };
+      if (url === "/api/sku-images/task_regen/generations") {
+        generationCount += 1;
+        return { jobs: [{ kind: "texture", job: { id: `generation_${generationCount}` } }] };
+      }
+      if (url.startsWith("/api/generation-jobs/")) return {};
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const controller = createController({
+      request,
+      pollJob: async ({ jobId }) => {
+        if (jobId === "generation_2") {
+          olderPollStarted.resolve();
+          return olderPoll.promise;
+        }
+        return completedDetail(jobId);
+      },
+      createFormData: () => new TestFormData()
+    });
+    controller.setFiles([{ name: "regen.png" }]);
+    controller.setPrompt("Ignore an older regeneration poll.");
+    await controller.generate();
+    const older = controller.regenerate();
+    await olderPollStarted.promise;
+    await controller.regenerate();
+    olderPoll.reject(new Error("older poll failed"));
+    await older;
+
+    assert.equal(controller.getState().groups.texture.phase, "ready");
+    assert.deepEqual(controller.getState().groups.texture.versions.map((version) => version.id), ["generation_3_v1", "generation_3_v2"]);
+  }
+}
+
+async function verifyCurrentPollFailureCanRetryWithoutUpload() {
+  const requests = [];
+  let generationCount = 0;
+  const request = async (url, options = {}) => {
+    requests.push({ url, method: options.method, body: options.body });
+    if (url === "/api/tasks") return { task: { id: "task_poll_retry" } };
+    if (url === "/api/tasks/task_poll_retry/assets/upload") return { assets: [{ id: "poll_retry_asset" }] };
+    if (url === "/api/sku-images/task_poll_retry/generations") {
+      generationCount += 1;
+      return { jobs: [{ kind: "texture", job: { id: `poll_job_${generationCount}` } }] };
+    }
+    if (url.startsWith("/api/generation-jobs/")) return {};
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controller = createController({
+    request,
+    pollJob: async ({ jobId }) => {
+      if (jobId === "poll_job_1") throw new Error("current poll failed");
+      return completedDetail(jobId);
+    },
+    createFormData: () => new TestFormData()
+  });
+  controller.setFiles([{ name: "poll-retry.png" }]);
+  controller.setPrompt("Retry after a current poll failure.");
+  await controller.generate();
+  assert.equal(controller.getState().groups.texture.phase, "failed");
+  assert.equal(controller.getState().groups.texture.error, "current poll failed");
+
+  await controller.regenerate();
+  assert.equal(requests.filter((item) => item.url === "/api/tasks").length, 1);
+  assert.equal(requests.filter((item) => item.url.endsWith("/assets/upload")).length, 1);
+  assert.equal(requests.filter((item) => item.url.endsWith("/generations")).length, 2);
+  assert.equal(controller.getState().groups.texture.phase, "ready");
+  assert.deepEqual(controller.getState().groups.texture.versions.map((version) => version.id), ["poll_job_2_v1", "poll_job_2_v2"]);
 }
 
 async function verifyNewestRegenerationWins() {
@@ -421,6 +581,9 @@ async function main() {
   await verifyGenerationCreationRetryReusesUpload();
   await verifyFileReplacementInvalidatesUpload();
   await verifyFileReplacementInvalidatesGeneration();
+  await verifyStaleGenerationRequestRejectionIsIgnored();
+  await verifyStalePollRejectionsAreIgnored();
+  await verifyCurrentPollFailureCanRetryWithoutUpload();
   await verifyNewestRegenerationWins();
   await verifyPartialGenerationReportsCount();
   await verifyMountedOneClickReadinessAndResults();
