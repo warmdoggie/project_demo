@@ -1,20 +1,26 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createPreparedManifestArtifact, validatePreparedManifestArtifact, validateRealPilotManifest, summarizeManifest, partitionByListing } = require("../visualOntology/sampleManifest");
+const { isDeepStrictEqual } = require("node:util");
+const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
+const { createAnnotationBatchArtifact } = require("../visualOntology/annotationSchema");
 const { compareAnnotationBatches } = require("../visualOntology/annotationAgreement");
 const { VISUAL_CONSTRAINT_COMPILER_VERSION, VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION, compileVisualConstraintPack } = require("../visualOntology/constraintCompiler");
-const { calculateExperimentOutcome } = require("../visualOntology/pilotExperiment");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const { evaluateCandidate } = require("../visualOntology/pilotEvaluator");
+const { buildExperimentMatrix, calculateExperimentOutcome, createRatingsArtifact } = require("../visualOntology/pilotExperiment");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { VISUAL_PATTERN_VERSION } = require("../visualOntology/patternCatalog");
+const { createPreparedManifestArtifact } = require("../visualOntology/sampleManifest");
+const { validateTaskBatchArtifact } = require("../visualOntology/taskBatch");
 const { compilePromptItem } = require("../services/promptCompiler");
-const { PROMPT_COMPILER_VERSION, stableValue } = require("../services/promptExecutionPackage");
+const { PROMPT_COMPILER_VERSION } = require("../services/promptExecutionPackage");
 
 const COMMAND_FLAGS = {
   prepare: ["manifest", "out"],
-  agreement: ["left", "right", "out"],
+  agreement: ["left", "right", "approval", "out"],
   compile: ["task", "out"],
-  report: ["matrix", "ratings", "out"]
+  report: ["public-matrix", "private-matrix", "ratings", "evaluations", "out"]
 };
 const DIRECTORY_OUTPUTS = new Set(["prepare", "compile"]);
 const OUTPUT_FILES = { prepare: "prepared-manifest.json", compile: "compiled-constraints.json" };
@@ -24,14 +30,14 @@ const VERSIONS = Object.freeze({
   promptCompiler: PROMPT_COMPILER_VERSION,
   visualConstraintCompiler: VISUAL_CONSTRAINT_COMPILER_VERSION,
   visualConstraintSchema: VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION,
-  datasetPilot: "visual-ontology-pilot-v0.1"
+  datasetPilot: "visual-ontology-pilot-v0.2"
 });
 const HELP = [
   "Usage: visual-pilot <command> [flags]",
   "prepare --manifest <path> --out <dir>",
-  "agreement --left <path> --right <path> --out <path>",
+  "agreement --left <path> --right <path> --approval <path> --out <path>",
   "compile --task <path> --out <dir>",
-  "report --matrix <path> --ratings <path> --out <path>"
+  "report --public-matrix <path> --private-matrix <path> --ratings <path> --evaluations <path> --out <path>"
 ].join("\n") + "\n";
 
 class PilotError extends Error {
@@ -242,89 +248,250 @@ function withMetadata(inputs, body) {
   return { versions: { ...VERSIONS }, provenance: provenance(inputs), ...body };
 }
 
-function compileTaskBatch(batch) {
-  const keys = ["schemaVersion", "preparedManifest", "tasks"];
-  if (!isPlainObject(batch) || Object.keys(batch).length !== keys.length || keys.some((key) => !Object.hasOwn(batch, key)) || batch.schemaVersion !== "visual-pilot-task-batch-v1"
-    || !Array.isArray(batch.tasks) || batch.tasks.length < 6 || batch.tasks.length > 12) fail("VISUAL_PILOT_TASK_BATCH_INVALID", "Compile requires a versioned batch of 6-12 tasks");
-  const preparedManifest = validatePreparedManifestArtifact(batch.preparedManifest);
-  const taskIds = new Set();
-  const categories = new Set();
-  const results = batch.tasks.map((task, index) => {
-    const taskKeys = ["taskId", "category", "slotId", "promptInput", "constraintInput"];
-    if (!isPlainObject(task) || Object.keys(task).length !== taskKeys.length || taskKeys.some((key) => !Object.hasOwn(task, key)) || ![task.taskId, task.category, task.slotId].every((value) => typeof value === "string" && value.trim())
-      || taskIds.has(task.taskId) || !isPlainObject(task.promptInput) || !isPlainObject(task.constraintInput)) fail("VISUAL_PILOT_TASK_BATCH_INVALID", `Task ${index} is invalid or duplicated`);
-    taskIds.add(task.taskId);
-    categories.add(task.category);
-    if (task.constraintInput.category !== task.category || task.constraintInput.slotId !== task.slotId || task.constraintInput.preparedManifest?.contentDigest !== preparedManifest.contentDigest
-      || task.promptInput.skill?.slotId !== task.slotId || task.promptInput.constraints?.category !== task.category || task.promptInput.constraints?.visualConstraintPack !== undefined
-      || contentHash(task.promptInput.registry) !== contentHash(task.constraintInput.factRegistry)) fail("VISUAL_PILOT_TASK_BATCH_INVALID", `Task ${task.taskId} compiler inputs do not share category, slot, manifest, and canonical facts`);
-    const pack = compileVisualConstraintPack(task.constraintInput);
-    const baselineInput = copyJson(task.promptInput);
-    const optimizedInput = copyJson(task.promptInput);
-    optimizedInput.constraints.visualConstraintPack = pack;
-    const optimizedWithoutPack = copyJson(optimizedInput);
-    delete optimizedWithoutPack.constraints.visualConstraintPack;
-    if (JSON.stringify(stableValue(baselineInput)) !== JSON.stringify(stableValue(optimizedWithoutPack))) fail("VISUAL_PILOT_PROMPT_INVARIANT_INVALID", `Task ${task.taskId} arms differ outside visualConstraintPack`);
-    const baseline = compilePromptItem(baselineInput);
-    const optimized = compilePromptItem(optimizedInput);
-    return {
-      taskId: task.taskId,
-      category: task.category,
-      slotId: task.slotId,
-      manifestDigest: preparedManifest.contentDigest,
-      patternControlDigest: pack.inputDigests.patternControl,
-      taskInputDigest: contentHash(task),
-      pack,
-      baseline,
-      optimized
-    };
-  });
-  if (categories.size < 3) fail("VISUAL_PILOT_TASK_BATCH_INVALID", "Compile task batch must span at least three categories");
-  return { schemaVersion: "visual-pilot-compiled-batch-v1", preparedManifestDigest: preparedManifest.contentDigest, taskCount: results.length, categories: [...categories].sort(), tasks: results };
+function copyJson(value) { return JSON.parse(JSON.stringify(value)); }
+
+function exactKeys(value, keys) {
+  return isPlainObject(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
-function copyJson(value) { return JSON.parse(JSON.stringify(value)); }
-function contentHash(value) { return crypto.createHash("sha256").update(JSON.stringify(stableValue(value))).digest("hex"); }
+function canonicalTimestamp(value) {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+
+function validateSigningReview(review, code, label) {
+  if (!exactKeys(review, ["reviewerId", "signedAt"]) || typeof review.reviewerId !== "string" || !review.reviewerId.trim() || !canonicalTimestamp(review.signedAt)) {
+    fail(code, `${label} requires canonical reviewer metadata`);
+  }
+  return { reviewerId: review.reviewerId.trim(), signedAt: review.signedAt };
+}
 
 function prepare(flags, options) {
   const manifestInput = readJson(flags.manifest);
-  const source = requireExactKeys(manifestInput.value, ["manifest", "splitAssignments"], "Prepare input");
-  const manifest = validateRealPilotManifest(source.manifest);
-  const preparedManifest = createPreparedManifestArtifact(manifest, source.splitAssignments);
+  const source = requireExactKeys(manifestInput.value, ["manifest", "splitAssignments", "review"], "Prepare input");
+  const preparedManifestArtifact = createPreparedManifestArtifact(source.manifest, source.splitAssignments, source.review, options.authority);
   const output = withMetadata([manifestInput], {
-    preparedManifest,
-    summary: summarizeManifest(manifest),
-    partitions: partitionByListing(manifest, source.splitAssignments)
+    schemaVersion: "visual-pilot-prepared-output-v2",
+    preparedManifestArtifact,
+    preparedManifestDigest: preparedManifestArtifact.payloadDigest,
+    summary: preparedManifestArtifact.payload.summary,
+    partitionCounts: preparedManifestArtifact.payload.partitionCounts
   });
-  const target = outputFile("prepare", flags.out, [manifestInput]);
-  return writeJsonAtomic(target, output, options);
+  return writeJsonAtomic(outputFile("prepare", flags.out, [manifestInput]), output, options);
+}
+
+function validateAdjudication(adjudication, queue) {
+  if (!exactKeys(adjudication, ["status", "resolutions"]) || adjudication.status !== "approved" || !Array.isArray(adjudication.resolutions)) {
+    fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Gate 2 adjudication must be an approved resolution list");
+  }
+  const required = new Set(queue.map((item) => `${item.sampleId}\u0000${item.fieldId}`));
+  const resolved = new Set();
+  adjudication.resolutions.forEach((resolution) => {
+    if (!exactKeys(resolution, ["sampleId", "fieldId", "resolution", "evidenceRef"])
+      || ![resolution.sampleId, resolution.fieldId, resolution.resolution, resolution.evidenceRef].every((value) => typeof value === "string" && value.trim())) {
+      fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Gate 2 resolutions require sample, field, resolution, and evidence identity");
+    }
+    const key = `${resolution.sampleId}\u0000${resolution.fieldId}`;
+    if (!required.has(key) || resolved.has(key)) fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Gate 2 resolutions must cover the exact adjudication queue");
+    resolved.add(key);
+  });
+  if (resolved.size !== required.size || [...required].some((key) => !resolved.has(key))) {
+    fail("VISUAL_AGREEMENT_ADJUDICATION_INVALID", "Every Gate 2 identity/fidelity disagreement must be adjudicated");
+  }
+  return copyJson(adjudication);
 }
 
 function agreement(flags, options) {
   const left = readJson(flags.left);
   const right = readJson(flags.right);
-  if (!isPlainObject(left.value) || !isPlainObject(right.value)) fail("PILOT_JSON_TYPE_INVALID", "Agreement inputs must be plain objects");
-  const agreementResult = compareAnnotationBatches(left.value, right.value);
-  const output = withMetadata([left, right], agreementResult);
-  const target = outputFile("agreement", flags.out, [left, right]);
-  return writeJsonAtomic(target, output, options);
+  const approval = readJson(flags.approval);
+  const approvalValue = requireExactKeys(approval.value, ["preparedManifestArtifact", "leftReview", "rightReview", "agreementReview", "adjudication"], "Agreement approval");
+  const agreementReview = validateSigningReview(approvalValue.agreementReview, "VISUAL_AGREEMENT_REVIEW_INVALID", "Gate 2 signing");
+  const leftAnnotationArtifact = createAnnotationBatchArtifact(left.value, approvalValue.leftReview, approvalValue.preparedManifestArtifact, options.authority);
+  const rightAnnotationArtifact = createAnnotationBatchArtifact(right.value, approvalValue.rightReview, approvalValue.preparedManifestArtifact, options.authority);
+  const comparison = compareAnnotationBatches(leftAnnotationArtifact, rightAnnotationArtifact, {
+    authority: options.authority,
+    preparedManifestArtifact: approvalValue.preparedManifestArtifact
+  });
+  const adjudication = validateAdjudication(approvalValue.adjudication, comparison.summary.adjudicationQueue);
+  const payload = {
+    schemaVersion: "visual-annotation-agreement-v2",
+    preparedManifestDigest: approvalValue.preparedManifestArtifact.payloadDigest,
+    leftAnnotationDigest: leftAnnotationArtifact.payloadDigest,
+    rightAnnotationDigest: rightAnnotationArtifact.payloadDigest,
+    comparison,
+    adjudication
+  };
+  const agreementArtifact = options.authority.sign({
+    artifactType: "signed-annotation-agreement-v2",
+    payloadSchemaVersion: payload.schemaVersion,
+    payload,
+    parentDigests: [leftAnnotationArtifact.payloadDigest, rightAnnotationArtifact.payloadDigest],
+    reviewerId: agreementReview.reviewerId,
+    signedAt: agreementReview.signedAt
+  });
+  const inputs = [left, right, approval];
+  const output = withMetadata(inputs, {
+    schemaVersion: "visual-pilot-agreement-output-v2",
+    leftAnnotationArtifact,
+    rightAnnotationArtifact,
+    agreementArtifact
+  });
+  return writeJsonAtomic(outputFile("agreement", flags.out, inputs), output, options);
+}
+
+function validateMatrixDraft(options) {
+  const keys = ["candidatesPerArm", "secret", "reviewerId", "signedAt"];
+  if (!exactKeys(options, keys) || !Number.isInteger(options.candidatesPerArm) || options.candidatesPerArm < 3
+    || typeof options.secret !== "string" || !options.secret || typeof options.reviewerId !== "string" || !options.reviewerId.trim()
+    || !canonicalTimestamp(options.signedAt)) {
+    fail("VISUAL_PILOT_OPTIONS_INVALID", `Compile matrix options must contain exactly: ${keys.join(", ")}`);
+  }
+  return { ...options, reviewerId: options.reviewerId.trim() };
+}
+
+function compileTaskBatch(bundle, authority) {
+  const source = requireExactKeys(bundle, ["taskBatchArtifact", "taskBatchParents", "matrixOptions"], "Compile input");
+  const taskBatchPayload = validateTaskBatchArtifact(source.taskBatchArtifact, source.taskBatchParents, authority);
+  const matrixDraft = validateMatrixDraft(source.matrixOptions);
+  const tasks = taskBatchPayload.tasks.map((task) => {
+    if (Object.hasOwn(task.baselineInput.constraints, "visualConstraintPack")) {
+      fail("VISUAL_PILOT_PROMPT_INVARIANT_INVALID", `Task ${task.taskId} baseline already contains a visualConstraintPack`);
+    }
+    const dependencies = {
+      taskId: task.taskId,
+      factRegistry: task.baselineInput.registry,
+      preparedManifestArtifact: source.taskBatchParents.preparedManifestArtifact,
+      fabeApprovalArtifacts: source.taskBatchParents.fabeApprovalArtifacts,
+      annotationBatchArtifact: source.taskBatchParents.annotationBatchArtifact,
+      taskBatchArtifact: source.taskBatchArtifact,
+      patternSelectionArtifacts: source.taskBatchParents.patternSelectionArtifacts
+    };
+    const packArtifact = compileVisualConstraintPack(dependencies, authority);
+    const baselineInput = copyJson(task.baselineInput);
+    const optimizedComparable = copyJson(task.baselineInput);
+    optimizedComparable.constraints.visualConstraintPack = { artifact: packArtifact };
+    const withoutPack = copyJson(optimizedComparable);
+    delete withoutPack.constraints.visualConstraintPack;
+    if (!isDeepStrictEqual(baselineInput, withoutPack)) {
+      fail("VISUAL_PILOT_PROMPT_INVARIANT_INVALID", `Task ${task.taskId} arms differ outside visualConstraintPack`);
+    }
+    const optimizedInput = copyJson(task.baselineInput);
+    optimizedInput.constraints.visualConstraintPack = { artifact: packArtifact, dependencies, authority };
+    const baselineExecutionPackage = compilePromptItem(baselineInput);
+    const optimizedExecutionPackage = compilePromptItem(optimizedInput);
+    return {
+      taskId: task.taskId,
+      category: task.category,
+      slotId: task.slotId,
+      sampleId: task.sampleId,
+      taskInputDigest: contentDigest(task),
+      artifactHashes: {
+        taskBatch: source.taskBatchArtifact.payloadDigest,
+        preparedManifest: task.preparedManifestDigest,
+        fabeApprovals: task.fabeApprovalDigests,
+        annotationBatch: task.annotationBatchDigest,
+        patternSelection: task.patternSelectionDigest,
+        constraintPack: packArtifact.payloadDigest
+      },
+      versions: {
+        ontology: VISUAL_ONTOLOGY_VERSION,
+        pattern: VISUAL_PATTERN_VERSION,
+        visualConstraintCompiler: VISUAL_CONSTRAINT_COMPILER_VERSION,
+        visualConstraintSchema: VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION,
+        promptCompiler: baselineExecutionPackage.versions.compilerVersion
+      },
+      packArtifact,
+      baseline: { fingerprint: baselineExecutionPackage.inputFingerprint, executionPackage: baselineExecutionPackage },
+      optimized: { fingerprint: optimizedExecutionPackage.inputFingerprint, executionPackage: optimizedExecutionPackage }
+    };
+  });
+  const matrixOptions = { ...matrixDraft, taskBatchParents: source.taskBatchParents };
+  const matrices = buildExperimentMatrix(source.taskBatchArtifact, matrixOptions, authority);
+  return { source, taskBatchPayload, tasks, matrixOptions, ...matrices };
 }
 
 function compile(flags, options) {
   const task = readJson(flags.task);
-  const compiledBatch = compileTaskBatch(task.value);
-  const output = withMetadata([task], compiledBatch);
-  const target = outputFile("compile", flags.out, [task]);
-  return writeJsonAtomic(target, output, options);
+  const compiled = compileTaskBatch(task.value, options.authority);
+  const outputRoot = path.resolve(flags.out);
+  const compiledTarget = outputFile("compile", outputRoot, [task]);
+  const publicTarget = { filePath: path.join(outputRoot, "public-matrix.json"), inputs: [task] };
+  const privateTarget = { filePath: path.join(outputRoot, "private-matrix.json"), inputs: [task] };
+  const publicOutput = withMetadata([task], {
+    schemaVersion: "visual-pilot-compiled-batch-v2",
+    taskBatchDigest: compiled.source.taskBatchArtifact.payloadDigest,
+    preparedManifestDigest: compiled.source.taskBatchParents.preparedManifestArtifact.payloadDigest,
+    taskCount: compiled.tasks.length,
+    categories: [...new Set(compiled.tasks.map((entry) => entry.category))].sort(),
+    publicMatrixDigest: compiled.publicArtifact.payloadDigest,
+    privateMatrixDigest: compiled.privateArtifact.payloadDigest,
+    tasks: compiled.tasks
+  });
+  writeJsonAtomic(publicTarget, compiled.publicArtifact, options);
+  writeJsonAtomic(privateTarget, {
+    schemaVersion: "visual-pilot-private-matrix-custody-v2",
+    privateArtifact: compiled.privateArtifact,
+    taskBatchArtifact: compiled.source.taskBatchArtifact,
+    matrixOptions: compiled.matrixOptions
+  }, options);
+  return writeJsonAtomic(compiledTarget, publicOutput, options);
+}
+
+function validatePrivateCustody(value) {
+  if (!exactKeys(value, ["schemaVersion", "privateArtifact", "taskBatchArtifact", "matrixOptions"])
+    || value.schemaVersion !== "visual-pilot-private-matrix-custody-v2"
+    || !exactKeys(value.matrixOptions, ["candidatesPerArm", "secret", "reviewerId", "signedAt", "taskBatchParents"])) {
+    fail("VISUAL_PILOT_PRIVATE_CUSTODY_INVALID", "Private matrix custody must contain the signed matrix and exact Task 4 revalidation context");
+  }
+  return value;
 }
 
 function report(flags, options) {
-  const matrix = readJson(flags.matrix);
+  const publicMatrix = readJson(flags["public-matrix"]);
+  const privateMatrix = readJson(flags["private-matrix"]);
   const ratings = readJson(flags.ratings);
-  if (!isPlainObject(matrix.value) || !isPlainObject(ratings.value)) fail("PILOT_JSON_TYPE_INVALID", "Report requires a private matrix and versioned ratings artifact");
-  const output = withMetadata([matrix, ratings], { outcome: calculateExperimentOutcome(matrix.value, ratings.value) });
-  const target = outputFile("report", flags.out, [matrix, ratings]);
-  return writeJsonAtomic(target, output, options);
+  const evaluations = readJson(flags.evaluations);
+  const privateCustody = validatePrivateCustody(privateMatrix.value);
+  const evaluationDrafts = requireExactKeys(evaluations.value, ["evaluations"], "Evaluation drafts").evaluations;
+  if (!Array.isArray(evaluationDrafts)) fail("VISUAL_EVALUATION_INPUT_INVALID", "Evaluation drafts must be an array");
+  const evaluationKeys = ["candidateId", "publicLabel", "fidelityFindings", "scores", "evidenceRefs", "evaluatorId", "evaluatedAt"];
+  const evaluationArtifacts = evaluationDrafts.map((draft) => {
+    if (!exactKeys(draft, evaluationKeys)) {
+      fail("VISUAL_EVALUATION_INPUT_INVALID", `Raw evaluation drafts must contain exactly: ${evaluationKeys.join(", ")}`);
+    }
+    return evaluateCandidate({ ...draft, publicArtifact: publicMatrix.value }, options.authority);
+  });
+  const ratingDraft = requireExactKeys(ratings.value, ["ratings", "raterId", "completedAt"], "Ratings draft");
+  const ratingsArtifact = createRatingsArtifact({
+    publicArtifact: publicMatrix.value,
+    evaluationArtifacts,
+    ratings: ratingDraft.ratings,
+    raterId: ratingDraft.raterId,
+    completedAt: ratingDraft.completedAt
+  }, options.authority);
+  const outcome = calculateExperimentOutcome({
+    publicArtifact: publicMatrix.value,
+    privateArtifact: privateCustody.privateArtifact,
+    ratingsArtifact,
+    evaluationArtifacts,
+    taskBatchArtifact: privateCustody.taskBatchArtifact,
+    matrixOptions: privateCustody.matrixOptions
+  }, options.authority);
+  const inputs = [publicMatrix, privateMatrix, ratings, evaluations];
+  const output = withMetadata(inputs, {
+    schemaVersion: "visual-pilot-report-v2",
+    inputArtifactDigests: {
+      taskBatch: privateCustody.taskBatchArtifact.payloadDigest,
+      publicMatrix: publicMatrix.value.payloadDigest,
+      privateMatrix: privateCustody.privateArtifact.payloadDigest,
+      evaluations: evaluationArtifacts.map((artifact) => artifact.payloadDigest),
+      ratings: ratingsArtifact.payloadDigest
+    },
+    evaluationArtifacts,
+    ratingsArtifact,
+    outcome
+  });
+  return writeJsonAtomic(outputFile("report", flags.out, inputs), output, options);
 }
 
 function execute(command, flags, options) {
@@ -341,7 +508,8 @@ function main(argv = process.argv.slice(2), io = { stdout: process.stdout, stder
       io.stdout.write(HELP);
       return 0;
     }
-    const target = execute(parsed.command, parsed.flags, options);
+    const authority = options?.authority || createArtifactAuthorityFromEnv(options?.env || process.env);
+    const target = execute(parsed.command, parsed.flags, { ...options, authority });
     io.stdout.write(`Wrote ${target}\n`);
     return 0;
   } catch (error) {

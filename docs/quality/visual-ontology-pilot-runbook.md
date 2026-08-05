@@ -1,58 +1,85 @@
-# Visual ontology offline pilot runbook
+# Visual ontology v0.2 offline pilot runbook
 
-This runner is offline-only: it performs no provider call, network request, image generation, or payment. It prepares governed evidence, compares annotation batches, compiles paired prompt execution packages, and calculates an evaluator-bound blinded outcome.
+This TEMU runner is fully offline. It prepares and authenticates governed evidence, compares annotation batches, compiles prompt execution packages, and derives a blinded decision. It does not call a provider, use the network, generate images, authorize payment, train a model, or add UI, API, database, or crawler behavior.
 
-## Commands and executable artifacts
+## Approval authority setup
+
+All four commands require one process-scoped HMAC authority. Obtain the key id and secret through the approved offline secret channel. Set the exact environment names below without echoing, logging, committing, or placing real values in command history:
 
 ```powershell
-npm run visual-pilot -- prepare --manifest <manifest-with-splits.json> --out <prepared-dir>
-npm run visual-pilot -- agreement --left <annotator-a-batch.json> --right <annotator-b-batch.json> --out <agreement.json>
-npm run visual-pilot -- compile --task <task-batch.json> --out <compiled-dir>
-npm run visual-pilot -- report --matrix <matrix-private.json> --ratings <ratings-artifact.json> --out <report.json>
+$env:VISUAL_PILOT_APPROVAL_KEY_ID = "<approved-key-id>"
+$env:VISUAL_PILOT_APPROVAL_SECRET = "<secret-from-approved-offline-vault>"
+[bool]$env:VISUAL_PILOT_APPROVAL_KEY_ID
+[bool]$env:VISUAL_PILOT_APPROVAL_SECRET
 ```
 
-Every output records input SHA-256 provenance and the actual ontology, pattern, visual-constraint schema/compiler, prompt compiler, and dataset-pilot versions. Writes are atomic, refuse input overwrite, and reject existing symbolic-link or junction routes. The accepted threat model is a trusted local runner: Node path APIs cannot eliminate a hostile privileged junction swap in the final OS syscall window.
+The two Boolean checks confirm presence without printing values. One runner process loads this authority once; domain validators receive it explicitly. Missing keys, wrong key ids, bad signatures, wrong parents, malformed reviews, and unsigned legacy JSON fail closed. Remove process values when the custody session ends:
 
-### `prepare`
+```powershell
+Remove-Item Env:VISUAL_PILOT_APPROVAL_KEY_ID -ErrorAction SilentlyContinue
+Remove-Item Env:VISUAL_PILOT_APPROVAL_SECRET -ErrorAction SilentlyContinue
+```
 
-The input envelope contains `manifest` and `splitAssignments`. The real manifest uses `visual-pilot-manifest-v1`, a dataset version, `platform: "TEMU"`, rights-reviewed provenance records, and 30–60 image records. Each image records product family, source, capture time, dimensions, review decision, rights decision/reviewer/time, hashes, category, listing, slot, and evidence level.
+HMAC key rotation requires a new key id and explicit human re-review/re-signing. Never edit an envelope and calculate a replacement digest by hand.
 
-`prepare` rejects an empty or six-record unit fixture. It requires 30–60 images, 12–20 listings, and 4–6 categories, then emits those counts and a content-digest `prepared-visual-manifest-v1` artifact. Listing, product-family, exact-SHA, and near-pHash connected components must remain in one discovery/validation/golden split. The six synthetic records remain valid only for the focused unit manifest verifier.
+## Exact command inputs and outputs
 
-### `agreement`
+```powershell
+npm run visual-pilot -- prepare --manifest <manifest-bundle.json> --out <prepared-dir>
+npm run visual-pilot -- agreement --left <annotator-a-v2.json> --right <annotator-b-v2.json> --approval <gate-2-approval.json> --out <agreement.json>
+npm run visual-pilot -- compile --task <signed-task-bundle.json> --out <compiled-dir>
+npm run visual-pilot -- report --public-matrix <public-matrix.json> --private-matrix <private-matrix.json> --ratings <ratings-draft.json> --evaluations <evaluation-drafts.json> --out <report.json>
+```
 
-Each side supplies `visual-annotation-batch-v1`, with one ontology version, mode, annotator, and records. Every record contains sample ID, context, open description, start/end timestamps, all applicable values, confidence, and normalized evidence regions. The runner validates every record through the authoritative annotation schema before comparison. Real mode requires 30–60 paired records; missing, extra, or duplicate samples fail.
+`prepare` accepts exactly `{ manifest, splitAssignments, review }`. The review has `reviewId`, `reviewerId`, and canonical `reviewedAt`. It writes `prepared-manifest.json`, containing a `signed-prepared-manifest-v2` over the complete real manifest, assignments, recomputed summaries, duplicate components, rights decisions, and Gate 1 identity.
 
-The output retains both annotators’ values and evidence for disagreements, recomputes adjudication from ontology metadata, and reports paired sample coverage, annotation coverage, categorical/numeric/state agreement, and median review minutes.
+`agreement` accepts two raw `visual-annotation-batch-v2` drafts. Its approval file contains exactly `{ preparedManifestArtifact, leftReview, rightReview, agreementReview, adjudication }`. Each batch review has `reviewerId` and `signedAt`. Adjudication has `status: "approved"` and one traceable resolution for every queued identity/fidelity disagreement. The output contains both immutable signed annotation artifacts and one `signed-annotation-agreement-v2` bound to them.
 
-### `compile`
+`compile` accepts exactly `{ taskBatchArtifact, taskBatchParents, matrixOptions }`. The signed Task 4 artifact and all prepared-manifest, FABE, annotation, and pattern-selection parents are reauthenticated. `matrixOptions` contains candidate count, the offline blinding secret, reviewer id, and signing time. The output directory contains:
 
-The input is one `visual-pilot-task-batch-v1` containing 6–12 unique tasks across at least three categories and the prepared manifest artifact. Each task supplies one canonical prompt input and one visual constraint input. The constraint compiler consumes the real `{ facts, byId }` prompt fact registry, content-digest FABE approvals, a schema-validated annotation record, category, slot, prepared-manifest digest, and either:
+- `compiled-constraints.json`: six to twelve baseline/optimized production `compilePromptItem` pairs, signed constraint packs, fingerprints, actual compiler/schema versions, parent hashes, public/private matrix digests, and no private mapping;
+- `public-matrix.json`: the signed blinded public matrix; and
+- `private-matrix.json`: restricted custody material containing the signed private matrix and the exact Task 4/matrix reconstruction context required by Task 5.
 
-- an approved category × slot pattern card whose sample refs resolve to rights-approved prepared provenance; or
-- an explicit `no_pattern_control` with provenance and known bias when no approved card exists.
+`report` accepts the signed public matrix, the restricted private custody file, raw evaluation drafts shaped as `{ evaluations: [...] }`, and a raw rating draft shaped as `{ ratings, raterId, completedAt }`. It validates and signs each evaluator vector, signs the ratings artifact, canonically reconstructs both matrices from the original Task 4 context, and derives the outcome. Raters cannot submit critical counts, task completion, arm identity, or aggregate metrics. The public report contains signed evaluation/rating artifacts, input artifact digests, all component deltas, category trends, evidence references, failure locations, denominators, and the `expand`, `revise`, or `stop` decision. It never contains the private mapping, HMAC secret, blinding secret, or raw environment.
 
-Home and electronics must use `no_pattern_control` until evidence-backed cards exist; do not invent category patterns. The runner creates baseline and optimized inputs itself, verifies that `visualConstraintPack` is their only difference, calls `compilePromptItem` for both, and emits both execution packages and fingerprints. Each pack contains 15–30 real rules plus schema/compiler versions, bound input digests, source digests, and a pack content digest. Compile output never contains a private experiment mapping.
+Writes are atomic, refuse input overwrite, and reject existing symbolic-link or junction routes. The accepted threat model is a trusted local runner; a privileged hostile process can still race operating-system path operations.
 
-### `report`
+## Unsigned legacy migration
 
-The private matrix must be an exact bijection with public cells and explicit blind comparison pairs. The `visual-pilot-ratings-v1` artifact contains exactly one digest-validated `visual-evaluation-vector-v1` per public label and exactly one `left`, `right`, or `tie` preference per pair. Raters cannot submit critical-error counts or task completion directly; the report derives them from bound evaluator vectors and retains failure locations. Missing, duplicated, unbound, or digest-tampered mappings/vectors/preferences fail before a decision.
+Unsigned v1 JSON is never an approval artifact and cannot enter `compile` or `report`. If old content must be retained for review, convert only its payload into an explicitly unsigned draft:
 
-## Corpus and annotation envelope
+```powershell
+node server/scripts/migrateVisualPilotArtifactDraft.js --type <target-artifact-type> --schema <target-schema-version> --input <legacy-payload.json> --out <unsigned-draft.json>
+```
 
-The pilot contains **30–60 images** from **12–20 listings** and **4–6 categories**. This is distinct from the **35–70 applicable ontology fields per image**. The ontology remains a 120-field research pool; applicability is selected by category, slot, activation, and explicit not-applicable profiles without slicing or a hard cap.
+The result remains `unsigned-draft-v2`. A human must compare it with the authoritative source, provide current review metadata, and run the appropriate v0.2 boundary command to obtain a new signature. Migration never preserves or manufactures approval.
 
-Include cosmetics plus at least three comparison categories, single images and suites, copy/no-copy, person/no-person, props/no-props, comparisons, and SKU series. The supplied PPT is a methodological `curated_reference`; embedded competitor images are not automatically dataset assets. Every approved extracted reference needs a provenance row and rights decision.
+## Corpus and annotation controls
+
+Gate 1 requires 30-60 rights-reviewed images from 12-20 listings and 4-6 categories. Every image records source, capture time, dimensions, category, slot, listing, product family, evidence level, hashes, review, and rights custody. This is distinct from the 35-70 applicable ontology fields selected per image from the fixed 15-domain, 120-field research catalog. Applicability is metadata-driven; slicing, padding, and runtime caps are forbidden.
+
+Include cosmetics plus comparison categories, single images and suites, copy/no-copy, person/no-person, props/no-props, comparisons, and SKU series. The supplied PPT is methodological `curated_reference`; embedded competitor images are not dataset assets. Any extracted asset needs its own manifest provenance row, rights decision, and Gate 1 approval.
+
+Annotation batches are independent: annotators first write open descriptions, then complete every applicable structured field without seeing the other batch. `not_applicable`, `not_observable`, and `unknown` remain distinct. Real batches must cover the same 30-60 samples with identical signed-manifest contexts.
+
+Pattern selection is signed by category and slot. Use an exact approved catalog card only when its evidence and rights resolve to the prepared manifest. Otherwise use a signed `no_pattern_control` with reason and known bias. Home and electronics remain no-pattern controls until evidence-backed cards are approved; never invent a category pattern.
+
+## Artifact custody
+
+- Public custody: prepared output, agreement output, compiled constraint result, public matrix, and final report may enter the approved evidence store after a secret scan.
+- Restricted annotator custody: raw batches and sensitive notes remain accessible only to the annotation team and Gate 2 reviewer.
+- Restricted experiment custody: `private-matrix.json`, its blinding secret, Task 4 parents, provider outputs, and arm mapping remain inaccessible to evaluators and raters until Gate 4 closes.
+- Secret custody: the HMAC secret stays only in the approved process environment or offline vault. It is never written to an artifact, report, log, issue, or source control.
+- Every transfer records artifact type, payload digest, parent digests, key id, reviewer, signing time, path, and receiving custodian. Verify signatures after transfer and before use.
 
 ## Four mandatory human gates
 
-1. The user approves the real manifest, provenance, rights, categories, listings, and split assignments.
-2. Two annotators finish independent open descriptions and structured batches, then adjudicate every identity/hard/critical disagreement. Stop and revise if coverage, agreement, ambiguity, or review-time gates fail.
-3. The user approves 6–12 real tasks and every paid call after seeing provider, model, request/candidate counts, asset scope, and estimated cost. The offline compile command is not generation authorization.
-4. Blind raters finish evaluator vectors and pairwise preferences before the private mapping is revealed.
+1. Gate 1: approve and sign the real 30-60-image manifest, provenance, rights decisions, categories, listings, and split assignments.
+2. Gate 2: two annotators finish independent v2 batches; a reviewer resolves every identity, hard, critical, and fidelity disagreement before signing agreement/adjudication. If coverage, agreement, ambiguity, or review-time targets fail, stop and revise.
+3. Gate 3: approve and sign the six to twelve real TEMU tasks and their parents. Offline `compile` is not generation authorization. Separately approve every paid provider call only after seeing provider, model, request count, candidate count, asset scope, and estimated cost.
+4. Gate 4: blind evaluators and raters finish all signed vectors and pair preferences before the restricted private mapping is revealed. Then run `report` and archive the custody record.
 
-## Stop and decision semantics
+## Decision and stop semantics
 
-An optimized critical-error or failed-candidate regression is a hard `stop`; component scores cannot offset it. `expand` requires at least 65% optimized preference among decided pairs, positive task-completion delta, no hard regression, and positive direction in at least three categories. Ties have explicit denominators. Every other non-stop result is `revise`.
-
-This pilot reports offline fidelity, compliance, task completion, component deltas, and blinded preference only. It makes no click-through, conversion, GMV, or causal claim.
+Any optimized critical, fidelity, or compliance regression is `stop`; component scores cannot offset it. `expand` requires at least 65% optimized preference among decided pairs, positive task-completion delta, positive trends in at least three categories, and no core component regression. Every other non-stop result is `revise`. The pilot reports offline fidelity, compliance, task completion, component deltas, and blinded preference only; it makes no click-through, conversion, GMV, or causal claim.
