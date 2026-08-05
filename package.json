@@ -22,6 +22,7 @@
     "verify:visual-ontology-pilot": "node server/scripts/verifyVisualOntologyPilot.js",
     "verify:visual-artifact-authority": "node server/scripts/verifyVisualArtifactAuthority.js",
     "verify:visual-signed-artifacts": "node server/scripts/verifyVisualSignedArtifacts.js",
+    "verify:visual-ontology-v2-integration": "node server/scripts/verifyVisualOntologyV2Integration.js",
     "visual-pilot": "node server/scripts/runVisualOntologyPilot.js",
     "verify:phase3": "node server/scripts/verifyPhase3.js",
     "verify:config": "node server/scripts/verifyRuntimeConfig.js",

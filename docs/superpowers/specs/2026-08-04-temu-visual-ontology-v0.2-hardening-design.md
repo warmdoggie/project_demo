@@ -142,11 +142,15 @@ No-pattern control is mandatory for categories without an approved card. Its pay
 
 ### 5.4 Task batch
 
+The reviewed implementation uses the distinct `signed-resolved-annotation-batch-v2` artifact as the task batch's annotation parent. That artifact is verified with both signed source batches and the signed Gate 2 agreement, and exact parent coverage rejects unused signed parents.
+
 The signed task batch contains 6–12 unique tasks across at least three categories. Every task references a signed prepared manifest, signed FABE approvals, a signed pattern selection, canonical facts, category, slot, source sample ids, baseline creative input, and optimized pack request.
 
 Task category and slot must match every referenced prepared sample and annotation context.
 
 ### 5.5 Experiment and rating artifacts
+
+The Task 5 signed public/private matrix pair remains in restricted custody. The public review surface is a separate signed blind-review projection containing only blinded labels, task ids, candidate indexes, and pair ids; it omits the matrix binding digest and any arm oracle. Signed evaluation vectors, ratings, the Task 5 matrices, and custody metadata are retained in a separate restricted report-artifact file, while the public report contains only public-safe chain identifiers and aggregate signed-artifact counts.
 
 Signed public and private matrices share one `matrixBindingDigest`. The public matrix exposes only blinded labels, task ids, candidate indexes, and pair ids. The private matrix contains the arm mapping and must form an exact bijection with public cells and pairs.
 
@@ -174,6 +178,8 @@ If a future real sample reveals a missing profile, the catalog version is bumped
 
 ### 6.2 Versioned annotation batch
 
+Gate 2 signs both the agreement decision and a distinct canonical `visual-resolved-annotation-batch-v2` payload. The resolved artifact binds the prepared manifest, both immutable source batches, and the agreement artifact in exact parent order. Real task compilation accepts this resolved artifact only; a source batch or incomplete adjudication cannot bypass Gate 2.
+
 `visual-annotation-batch-v2` contains annotator id, ontology version, manifest digest, mode, and records. Each record contains sample id, context, open description, start/end timestamps, values, confidence, and normalized evidence regions.
 
 Each record is validated against the signed prepared manifest and ontology applicability before comparison. Observed values obey data type, allowed values, and range. Missing states carry null.
@@ -190,6 +196,8 @@ Agreement requires:
 Outputs retain both sides’ states, values, evidence regions, confidence, and notes. Summary includes field coverage, state agreement, categorical agreement, numeric tolerance agreement, disagreement queue, fidelity disagreements, and median annotation time.
 
 ## 7. Canonical constraint compiler
+
+For a real pilot, the compiler consumes annotation records only from the verified signed resolved Gate 2 batch, together with its two signed source batches and agreement artifact.
 
 The compiler accepts one canonical input shape:
 
@@ -215,6 +223,8 @@ Field evidence type, constraint strength, generation mapping, data type, source 
 The 15–30 rule bound remains. Mandatory identity, platform, slot, pattern negatives, evaluation coverage, and provenance cannot be silently truncated. The serialized pack is itself signed and includes all verified parent digests and compiler/schema versions.
 
 ## 8. Prompt compilation
+
+Public compile output omits restricted Task 5 matrix digests and mappings as well as per-evaluation commitments; those values remain in restricted custody.
 
 The offline runner accepts one signed 6–12-task batch. For every task it builds:
 
@@ -249,6 +259,8 @@ Decision order:
 No aggregate score can offset a hard failure.
 
 ## 10. Offline runner and human gates
+
+In the reviewed runner contract, `agreement` emits the signed resolved annotation artifact. `compile` publishes the signed blind-review projection and keeps the bound public/private matrix pair in restricted custody. `report` publishes only the public-safe outcome and writes signed evaluation/rating artifacts to a separate restricted custody file.
 
 The runner remains offline and exposes prepare, agreement, compile, and report phases. Approval-producing operations additionally require HMAC authority configuration. `agreement` validates raw human annotation batches, signs both immutable batch artifacts at ingestion, compares them, and signs the Gate 2 result. `compile` also emits the signed public/private matrix pair for candidate slots. `report` validates raw evaluator/rater drafts, signs evaluation and ratings artifacts, and then calculates the bound outcome.
 

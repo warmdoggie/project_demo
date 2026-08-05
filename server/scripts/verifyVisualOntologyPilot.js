@@ -1,5 +1,5 @@
 const path = require("path");
-const { spawn } = require("child_process");
+const { spawnSync } = require("child_process");
 
 const commands = [
   "verify:visual-ontology-catalog",
@@ -12,70 +12,49 @@ const commands = [
   "verify:prompt-visual-constraints",
   "verify:visual-pilot-evaluator",
   "verify:visual-pilot-experiment",
-  "verify:visual-ontology-integration"
+  "verify:visual-ontology-integration",
+  "verify:visual-artifact-authority",
+  "verify:visual-signed-artifacts",
+  "verify:visual-ontology-v2-integration"
 ];
 
 const root = path.resolve(__dirname, "..", "..");
 
-function run(command) {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
+function failAggregate(command, result) {
+  console.error(JSON.stringify({
+    ok: false,
+    command,
+    error: result.error ? result.error.message : null,
+    signal: result.signal || null,
+    status: result.status,
+    stdout: result.stdout || "",
+    stderr: result.stderr || ""
+  }, null, 2));
+  process.exit(1);
+}
 
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      resolve({ command, stdout, stderr, ...result });
-    };
+const isWindows = process.platform === "win32";
+const executable = isWindows ? process.env.ComSpec || "cmd.exe" : "npm";
+const results = [];
 
-    let child;
-    try {
-      child = process.platform === "win32"
-        ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `npm.cmd run --silent ${command}`], { cwd: root, shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
-        : spawn("npm", ["run", "--silent", command], { cwd: root, shell: false, stdio: ["ignore", "pipe", "pipe"] });
-    } catch (error) {
-      finish({ status: null, signal: null, spawnError: { code: error.code, message: error.message } });
-      return;
-    }
-
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", (error) => finish({ status: null, signal: null, spawnError: { code: error.code, message: error.message } }));
-    child.on("close", (status, signal) => finish({ status, signal, spawnError: null }));
+for (const command of commands) {
+  const args = isWindows
+    ? ["/d", "/s", "/c", `npm.cmd run --silent ${command}`]
+    : ["run", "--silent", command];
+  const result = spawnSync(executable, args, {
+    cwd: root,
+    encoding: "utf8",
+    shell: false,
+    windowsHide: true
   });
-}
-
-function getFailure(result) {
-  if (result.spawnError) return "spawn_error";
-  if (result.signal) return "signal";
-  if (result.status !== 0) return "status";
-  if (result.stderr.trim()) return "stderr";
+  if (result.error || result.signal || result.status !== 0 || result.stderr) {
+    failAggregate(command, result);
+  }
   try {
-    result.result = JSON.parse(result.stdout);
+    results.push({ command, output: JSON.parse(result.stdout) });
   } catch (error) {
-    result.parseError = error.message;
-    return "stdout_json";
+    failAggregate(command, { ...result, error });
   }
-  return null;
 }
 
-async function main() {
-  const results = [];
-  for (const command of commands) {
-    const result = await run(command);
-    results.push(result);
-    const failure = getFailure(result);
-    if (failure) {
-      console.error(JSON.stringify({ ok: false, commands, results, failed: { command, failure } }, null, 2));
-      process.exitCode = 1;
-      return;
-    }
-  }
-  console.log(JSON.stringify({ ok: true, commands, results }, null, 2));
-}
-
-main().catch((error) => {
-  console.error(JSON.stringify({ ok: false, commands, results: [], error: { message: error.message } }, null, 2));
-  process.exitCode = 1;
-});
+console.log(JSON.stringify({ ok: true, commands, results }, null, 2));
