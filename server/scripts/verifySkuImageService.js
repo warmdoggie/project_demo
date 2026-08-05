@@ -20,6 +20,10 @@ async function main() {
   const asset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "04.png", mimeType: "image/png", url: "/uploads/04.png" });
   const facts = { productType: "唇釉", skuName: "04 Watermelon", colorDescription: "西瓜红", colorValue: "#D7193F", textureType: "水润镜面", notes: "半透明", confirmed: true };
   const userPrompt = "Create a clean SKU image with a watermelon-red translucent swatch.";
+  const gifAsset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "04.gif", mimeType: "image/gif", url: "/uploads/04.gif" });
+  await assert.rejects(() => skuImageService.generateSkuImages(task.id, {
+    userPrompt, facts, assetIds: [gifAsset.id]
+  }, "designer_1"), /PNG, JPEG, or WebP/i);
   const originalTask = await taskService.getTaskById(task.id);
   await assert.rejects(() => skuImageService.generateSkuImages(task.id, {
     userPrompt: "   ", facts: { ...facts, skuName: "Rejected SKU" }, assetIds: [asset.id]

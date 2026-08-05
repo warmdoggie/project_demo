@@ -7,6 +7,7 @@ const { createHttpError } = require("../utils/errors");
 
 const KIND_IMAGE_TYPE = Object.freeze({ texture: "sku", model: "model" });
 const PRODUCT_TYPES = new Set(["product_white_bg", "product_angle", "product_standard"]);
+const PRODUCT_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 function fail(status, code, message, details) {
   throw createHttpError(status, code, message, details);
@@ -32,6 +33,9 @@ async function context(taskId, assetIds) {
   const ids = [...new Set((assetIds || []).map(String))];
   const assets = ids.map((id) => db.assets.find((item) => item.id === id && item.taskId === taskId && PRODUCT_TYPES.has(item.type))).filter(Boolean);
   if (assets.length !== ids.length || assets.length < 1 || assets.length > 2) fail(400, "VALIDATION_ERROR", "Use one or two task-owned product images");
+  if (assets.some((asset) => !PRODUCT_IMAGE_MIME_TYPES.has(String(asset.mimeType || "").toLowerCase()))) {
+    fail(400, "VALIDATION_ERROR", "Use PNG, JPEG, or WebP task-owned product images");
+  }
   return { db, task, assets };
 }
 
