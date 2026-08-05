@@ -90,12 +90,8 @@ function createFailureScenario() {
   };
 }
 
-function enterConfirmedFacts(controller) {
-  controller.setField("productType", "唇釉");
-  controller.setField("skuName", "04 Watermelon");
-  controller.setField("colorDescription", "watermelon red");
-  controller.setField("textureType", "水润镜面");
-  controller.confirmFacts();
+function setGenerationPrompt(controller) {
+  controller.setPrompt("Create a glossy red SKU swatch while preserving the package.");
 }
 
 function assertCleanReplacementState(controller) {
@@ -115,7 +111,7 @@ async function verifyFileReplacementStartsCleanTask() {
   const { controller, requests } = createFailureScenario();
   controller.setFiles([{ name: "task-a.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   controller.setIncludeModel(true);
   await controller.generate();
   controller.select("texture", "task_A_texture_v1");
@@ -130,7 +126,7 @@ async function verifyFileReplacementStartsCleanTask() {
   await assert.rejects(controller.save(), /请选择/);
   assert.equal(requests.filter((item) => item.url.endsWith("/selection")).length, 0);
 
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   controller.setIncludeModel(false);
   await controller.generate();
   controller.select("texture", "task_B_texture_v1");
@@ -159,7 +155,7 @@ async function verifyGenerationCreationFailureCanRetry() {
   const { controller, failures } = createFailureScenario();
   controller.setFiles([{ name: "generation.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   controller.setIncludeModel(true);
   await controller.generate();
   controller.select("model", "task_A_model_v1");
@@ -246,7 +242,7 @@ async function verifyFileReplacementIgnoresInFlightGeneration() {
 
   controller.setFiles([{ name: "task-a.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   const generateA = controller.generate();
   controller.setFiles([{ name: "task-b.png" }]);
 
@@ -292,7 +288,7 @@ async function verifyFileReplacementIgnoresStaleFailures() {
     const controller = createController({ request, pollJob: async () => ({}), createFormData: () => new TestFormData() });
     controller.setFiles([{ name: "task-a.png" }]);
     await controller.prepare();
-    enterConfirmedFacts(controller);
+    setGenerationPrompt(controller);
     const generateA = controller.generate();
     controller.setFiles([{ name: "task-b.png" }]);
     generation.reject(new Error("stale generation request failed"));
@@ -319,7 +315,7 @@ async function verifyFileReplacementIgnoresStaleFailures() {
     const controller = createController({ request, pollJob, createFormData: () => new TestFormData() });
     controller.setFiles([{ name: "task-a.png" }]);
     await controller.prepare();
-    enterConfirmedFacts(controller);
+    setGenerationPrompt(controller);
     const generateA = controller.generate();
     await pollStarted.promise;
     controller.setFiles([{ name: "task-b.png" }]);
@@ -356,7 +352,7 @@ async function verifyNewestRegenerationWins() {
 
   controller.setFiles([{ name: "task-a.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   const older = controller.regenerate("texture");
   const newer = controller.regenerate("texture");
 
@@ -422,7 +418,7 @@ async function verifyPartialGroupCannotSelectOrSave() {
 
   controller.setFiles([{ name: "partial.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   await controller.generate();
 
   const state = controller.getState();
@@ -464,7 +460,7 @@ async function verifyRegenerationClearsOnlyRequestedGroupImmediately() {
 
   controller.setFiles([{ name: "regen.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   controller.setIncludeModel(true);
   await controller.generate();
   controller.select("texture", "initial_texture_v1");
@@ -521,7 +517,7 @@ async function runStaleSaveScenario({ replaceFiles, rejectStale }) {
 
   controller.setFiles([{ name: "task-a.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   await controller.generate();
   controller.select("texture", "task_A_texture_v1");
 
@@ -537,7 +533,7 @@ async function runStaleSaveScenario({ replaceFiles, rejectStale }) {
   assert.deepEqual(preparingState.groups.texture.versions, []);
   assert.deepEqual(preparingState.selected, { texture: null, model: null });
   await prepareCurrent;
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   await controller.generate();
   controller.select("texture", "task_B_texture_v1");
   const currentSave = controller.save();
@@ -592,7 +588,7 @@ async function verifyRepeatedPrepareInvalidatesGeneration() {
 
   controller.setFiles([{ name: "same-file.png" }]);
   await controller.prepare();
-  enterConfirmedFacts(controller);
+  setGenerationPrompt(controller);
   await controller.generate();
   controller.select("texture", "initial_texture_job_v1");
 
@@ -661,24 +657,24 @@ async function main() {
   controller.setFiles([{ name: "replacement.png" }]);
   assert.equal(controller.getState().taskId, null);
   assert.deepEqual(controller.getState().assets, []);
-  await assert.rejects(controller.generate(), /确认/);
+  await assert.rejects(controller.generate(), /上传/);
   await controller.prepare();
-  assert.equal(controller.getState().factsConfirmed, false);
+  controller.setPrompt("   ");
+  assert.equal(controller.getState().userPrompt, "   ");
+  await assert.rejects(controller.generate(), /请填写 SKU 图生成要求/);
 
-  await assert.rejects(controller.generate(), /确认/);
   controller.setField("productType", "唇釉");
   controller.setField("skuName", "04 Watermelon");
   controller.setField("colorDescription", "confirmed mauve");
   controller.setField("textureType", "水润镜面");
-  controller.confirmFacts();
   await controller.prepare();
   assert.equal(controller.getState().facts.colorDescription, "watermelon red");
-  assert.equal(controller.getState().factsConfirmed, false);
-  await assert.rejects(controller.generate(), /确认/);
-  controller.confirmFacts();
+  setGenerationPrompt(controller);
   controller.setIncludeModel(true);
   await controller.generate();
-  assert.deepEqual(requests.find((item) => item.url.endsWith("/generations")).body.kinds, ["texture", "model"]);
+  const generationRequest = requests.find((item) => item.url.endsWith("/generations"));
+  assert.equal(generationRequest.body.userPrompt, "Create a glossy red SKU swatch while preserving the package.");
+  assert.deepEqual(generationRequest.body.kinds, ["texture", "model"]);
   assert.equal(controller.getState().groups.texture.versions.length, 2);
   assert.equal(controller.getState().groups.model.versions.length, 2);
 
@@ -710,7 +706,6 @@ async function main() {
   assert.equal(controller.getState().groups.model.phase, "failed");
 
   controller.setField("colorDescription", "changed red");
-  assert.equal(controller.getState().factsConfirmed, false);
 
   controller.select("texture", "texture_v1");
   controller.setFiles([{ name: "new-primary.png" }]);
@@ -740,7 +735,7 @@ async function main() {
     'data-method="productLibrary"', 'data-method="skuImage"', 'id="skuImageView"',
     'id="skuImageFiles"', 'id="skuImageProductType"', 'id="skuImageSkuName"',
     'id="skuImageColorDescription"', 'id="skuImageColorValue"', 'id="skuImageTextureType"',
-    'id="skuImageNotes"', 'id="skuImageConfirmFacts"', 'id="skuImageIncludeModel"',
+    'id="skuImageNotes"', 'id="skuImageIncludeModel"',
     'id="skuImageGenerate"', 'id="skuImageTextureResults"', 'id="skuImageModelResults"',
     'id="skuImageSave"', 'aria-live="polite"', 'src="skuImageWorkspace.js"'
   ]) assert.ok(html.includes(required), `Missing SKU image UI contract: ${required}`);

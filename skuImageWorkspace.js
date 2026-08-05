@@ -17,8 +17,8 @@
       phase: "idle",
       taskId: null,
       assets: [],
+      userPrompt: "",
       facts: { productType: "", skuName: "", colorDescription: "", colorValue: "", textureType: "", notes: "" },
-      factsConfirmed: false,
       includeModel: false,
       groups: {
         texture: { phase: "idle", job: null, versions: [], assets: [], error: "" },
@@ -46,7 +46,6 @@
       update({
         taskId: null,
         assets: [],
-        factsConfirmed: false,
         phase: "idle",
         groups: {
           texture: { phase: "idle", job: null, versions: [], assets: [], error: "" },
@@ -58,17 +57,15 @@
     }
 
     function setField(key, value) {
-      update({ facts: { ...state.facts, [key]: String(value || "").trim() }, factsConfirmed: false });
+      update({ facts: { ...state.facts, [key]: String(value || "").trim() } });
+    }
+
+    function setPrompt(value) {
+      update({ userPrompt: String(value || "") });
     }
 
     function setIncludeModel(value) {
       update({ includeModel: Boolean(value), selected: { ...state.selected, model: value ? state.selected.model : null } });
-    }
-
-    function confirmFacts() {
-      const required = ["productType", "skuName", "colorDescription", "textureType"];
-      if (required.some((key) => !state.facts[key])) throw new Error("请填写并确认颜色与质地资料");
-      update({ factsConfirmed: true });
     }
 
     async function prepare() {
@@ -84,7 +81,6 @@
       update({
         phase: "preparing",
         message: "",
-        factsConfirmed: false,
         taskId: null,
         assets: [],
         groups: {
@@ -113,8 +109,7 @@
             taskId: created.task.id,
             assets: uploaded.assets,
             facts: { ...state.facts, ...Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value)) },
-            phase: "ready",
-            factsConfirmed: false
+            phase: "ready"
           });
         }
       } catch (error) {
@@ -123,7 +118,6 @@
           phase: "failed",
           taskId: null,
           assets: [],
-          factsConfirmed: false,
           message: error.message || "上传准备失败，请重试"
         });
         throw error;
@@ -131,7 +125,8 @@
     }
 
     async function runKinds(kinds) {
-      if (!state.taskId || !state.factsConfirmed) throw new Error("请先上传图片并确认颜色与质地资料");
+      if (!state.taskId || !state.assets.length) throw new Error("请先上传并分析商品参考图");
+      if (!state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
       const revision = inputRevision;
       const taskId = state.taskId;
       const runByKind = Object.fromEntries(kinds.map((kind) => [kind, ++groupRuns[kind]]));
@@ -160,10 +155,11 @@
         result = await request(`/api/sku-images/${taskId}/generations`, {
           method: "POST",
           body: {
-            facts: { ...state.facts, confirmed: true },
+            facts: { ...state.facts },
             assetIds: state.assets.map((asset) => asset.id),
             kinds,
             modelConfig: { size: "1:1", quality: "draft" },
+            userPrompt: state.userPrompt.trim(),
             idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
           }
         });
@@ -262,7 +258,6 @@
     }
 
     return {
-      confirmFacts,
       generate,
       getState: snapshot,
       prepare,
@@ -272,6 +267,7 @@
       setField,
       setFiles,
       setIncludeModel,
+      setPrompt,
       subscribe(listener) {
         listeners.add(listener);
         listener(snapshot());
@@ -365,6 +361,8 @@
         const input = byId(id);
         if (input && documentRef.activeElement !== input) input.value = state.facts[key];
       });
+      const prompt = byId("skuImageUserPrompt");
+      if (prompt && documentRef.activeElement !== prompt) prompt.value = state.userPrompt;
       const includeModel = byId("skuImageIncludeModel");
       if (includeModel) {
         includeModel.checked = state.includeModel;
@@ -372,13 +370,9 @@
       }
       const prepare = byId("skuImagePrepare");
       if (prepare) prepare.disabled = !selectedFileCount || state.phase === "preparing";
-      const confirm = byId("skuImageConfirmFacts");
-      if (confirm) {
-        confirm.disabled = !state.taskId || !state.assets.length || state.phase === "saving";
-        confirm.textContent = state.factsConfirmed ? "颜色与质地资料已确认" : "确认颜色与质地资料";
-      }
+      const generationReady = Boolean(state.taskId && state.assets.length && state.userPrompt.trim());
       const generate = byId("skuImageGenerate");
-      if (generate) generate.disabled = !state.taskId || !state.assets.length || !state.factsConfirmed || ["generating", "saving"].includes(state.phase);
+      if (generate) generate.disabled = !generationReady || ["generating", "saving"].includes(state.phase);
       const save = byId("skuImageSave");
       const selectedKinds = ["texture", ...(state.selected.model ? ["model"] : [])];
       const selectionsReady = selectedKinds.every((kind) => state.groups[kind].phase === "ready" && state.groups[kind].versions.length === 2);
@@ -386,7 +380,7 @@
         save.disabled = !state.taskId || !state.assets.length || !state.selected.texture || !selectionsReady || ["generating", "saving"].includes(state.phase);
         save.textContent = state.phase === "saving" ? "正在保存…" : "保存选中结果";
       }
-      setStatus("skuImageInputStatus", state.message || (state.phase === "preparing" ? "正在上传并分析商品图…" : ""));
+      setStatus("skuImageInputStatus", state.message || (state.phase === "preparing" ? "正在上传并分析商品图…" : (!state.assets.length ? "请先上传并分析商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : ""))));
       ["texture", "model"].forEach((kind) => {
         const group = state.groups[kind];
         const status = group.error || ({ generating: "正在生成 2 个候选…", ready: `已生成 ${group.versions.length} 个候选`, failed: "生成失败" }[group.phase])
@@ -395,7 +389,7 @@
         const retry = byId(kind === "texture" ? "skuImageRetryTexture" : "skuImageRetryModel");
         if (retry) {
           retry.hidden = group.phase !== "failed" && !group.versions.length;
-          retry.disabled = !state.taskId || !state.assets.length || !state.factsConfirmed || group.phase === "generating" || state.phase === "saving";
+          retry.disabled = !generationReady || group.phase === "generating" || state.phase === "saving";
         }
         renderCandidates(kind, state);
       });
@@ -416,6 +410,7 @@
       skuImageNotes: "notes"
     };
     Object.entries(fields).forEach(([id, key]) => bind(id, "input", (event) => controller.setField(key, event.target.value)));
+    bind("skuImageUserPrompt", "input", (event) => controller.setPrompt(event.target.value));
     bind("skuImageFiles", "change", (event) => {
       revokePreviews();
       const nextFiles = [...(event.target.files || [])].slice(0, 2);
@@ -425,7 +420,6 @@
     });
     bind("skuImageIncludeModel", "change", (event) => controller.setIncludeModel(event.target.checked));
     bind("skuImagePrepare", "click", () => run(() => controller.prepare(), "skuImageInputStatus"));
-    bind("skuImageConfirmFacts", "click", () => run(() => controller.confirmFacts(), "skuImageInputStatus"));
     bind("skuImageForm", "submit", (event) => {
       event.preventDefault();
       run(() => controller.generate(), "skuImageInputStatus");
