@@ -1,4 +1,4 @@
-const { enumerateApplicabilityContexts, getOntologyCatalog } = require("./ontologyCatalog");
+const { enumerateApplicabilityContexts, getOntologyCatalog, selectApplicableFieldsFromCatalog, validateOntologyCatalog } = require("./ontologyCatalog");
 const { createHttpError } = require("../utils/errors");
 const { contentDigest, deepFreeze, freezeClone } = require("./artifactSchema");
 const { validatePreparedManifestArtifact } = require("./sampleManifest");
@@ -29,39 +29,13 @@ function validateContext(context, catalog = getOntologyCatalog()) {
   return normalized;
 }
 
-function matchesList(values, candidate) {
-  return values.includes("*") || values.includes(candidate);
-}
-
-function activeTags(context) {
-  return new Set(Object.entries(CONTEXT_ACTIVATION_TAGS).filter(([key]) => context[key] === true).map(([, tag]) => tag));
-}
-
 function selectApplicableFields(context, catalog = getOntologyCatalog()) {
   context = validateContext(context, catalog);
-  const tags = activeTags(context);
-  const excluded = new Set(catalog.applicabilityProfiles.filter((profile) => (
-    matchesList(profile.categories, context.category)
-    && matchesList(profile.slots, context.slotId)
-    && profile.whenAll.every((tag) => tags.has(tag))
-    && profile.whenNone.every((tag) => !tags.has(tag))
-  )).flatMap((profile) => profile.excludeFieldIds));
-  return catalog.fields.filter((field) => (
-    matchesList(field.applicableCategories, context.category)
-    && matchesList(field.applicableSlots, context.slotId)
-    && field.activationTags.every((tag) => tags.has(tag))
-    && !field.notApplicableTags.some((tag) => tags.has(tag))
-    && !excluded.has(field.fieldId)
-  ));
+  return selectApplicableFieldsFromCatalog(context, catalog);
 }
 
 function validateApplicabilityEnvelope(catalog = getOntologyCatalog()) {
-  for (const context of enumerateApplicabilityContexts(catalog)) {
-    const count = selectApplicableFields(context, catalog).length;
-    if (count < 35 || count > 70) {
-      throw createHttpError(500, "VISUAL_ONTOLOGY_INVALID", "Ontology applicability profile is outside 35-70", { context, count });
-    }
-  }
+  validateOntologyCatalog(catalog);
   return true;
 }
 
@@ -129,6 +103,11 @@ function validTimestamp(value) {
   return typeof value === "string" && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 
+function compareCanonicalStrings(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 function validateAnnotationBatch(batch) {
   const rootKeys = ["schemaVersion", "ontologyVersion", "mode", "annotatorId", "records"];
   if (!batch || typeof batch !== "object" || Array.isArray(batch) || Object.keys(batch).length !== rootKeys.length || rootKeys.some((key) => !Object.prototype.hasOwnProperty.call(batch, key))
@@ -174,7 +153,7 @@ function validateBatchAgainstManifest(batch, prepared) {
       throw createHttpError(400, "VISUAL_ANNOTATION_SAMPLE_CONTEXT_MISMATCH", "Annotation sample and context must match the verified prepared manifest", { sampleId: record.sampleId });
     }
   });
-  return deepFreeze({ ...batch, records: [...batch.records].sort((left, right) => left.sampleId.localeCompare(right.sampleId)) });
+  return deepFreeze({ ...batch, records: [...batch.records].sort((left, right) => compareCanonicalStrings(left.sampleId, right.sampleId)) });
 }
 
 function canonicalBatchPayload(batch, manifestArtifactDigest) {

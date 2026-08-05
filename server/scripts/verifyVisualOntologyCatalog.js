@@ -51,6 +51,18 @@ expect(fixture.genericFallback.categories.join(",") === "*" && fixture.genericFa
 const unsupportedCatalog = JSON.parse(JSON.stringify(fixture));
 unsupportedCatalog.supportedCategories[0] = "toys";
 expectError(() => validateOntologyCatalog(unsupportedCatalog), "VISUAL_ONTOLOGY_INVALID");
+const belowEnvelopeCatalog = JSON.parse(JSON.stringify(fixture));
+belowEnvelopeCatalog.fields.slice(0, 40).forEach((field) => { field.applicableCategories = ["home"]; });
+expectError(() => validateOntologyCatalog(belowEnvelopeCatalog), "VISUAL_ONTOLOGY_INVALID");
+const missingActivationCatalog = JSON.parse(JSON.stringify(fixture));
+missingActivationCatalog.fields.forEach((field) => { field.activationTags = field.activationTags.filter((tag) => tag !== "is_comparison"); });
+expectError(() => validateOntologyCatalog(missingActivationCatalog), "VISUAL_ONTOLOGY_INVALID");
+const invalidProfileScopeCatalog = JSON.parse(JSON.stringify(fixture));
+invalidProfileScopeCatalog.applicabilityProfiles[0].categories = ["toys"];
+expectError(() => validateOntologyCatalog(invalidProfileScopeCatalog), "VISUAL_ONTOLOGY_INVALID");
+const unreachableFieldCatalog = JSON.parse(JSON.stringify(fixture));
+unreachableFieldCatalog.fields.find((field) => field.fieldId === "D02.F015").activationTags = ["has_copy"];
+expectError(() => validateOntologyCatalog(unreachableFieldCatalog), "VISUAL_ONTOLOGY_INVALID");
 expect(fixture.missingValueStates?.join(",") === "not_applicable,not_observable,unknown", "Raw fixture must define missing-value states");
 expect(fixture.fields.length === 120, "Raw ontology fixture must contain 120 fields");
 expect(fixture.fields.every((field) => ["fieldId", "ordinal", "domainId", "nameZh", "definition", "evidenceType", "dataType", "allowedValues", "applicableCategories", "applicableSlots", "activationTags", "notApplicableTags", "generationMapping", "constraintStrength", "evaluationMethod", "errorSeverity", "researchOnly", "version"].every((key) => key in field)), "Raw fixture fields must include required metadata");

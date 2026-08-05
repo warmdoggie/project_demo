@@ -10,6 +10,7 @@ const MISSING_VALUE_STATES = ["not_applicable", "not_observable", "unknown"];
 const APPLICABILITY_MODEL_VERSION = "visual-applicability-v2";
 const ACTIVATION_TAGS = ["has_copy", "has_person", "has_props", "is_suite", "is_comparison", "is_sku_series"];
 const CONTEXT_FLAGS = ["hasCopy", "hasPerson", "hasProps", "isSuite", "isComparison", "isSkuSeries"];
+const CONTEXT_ACTIVATION_TAGS = Object.fromEntries(CONTEXT_FLAGS.map((flag, index) => [flag, ACTIVATION_TAGS[index]]));
 const SUPPORTED_CATEGORIES = ["cosmetics", "home", "electronics", "apparel", "sports"];
 const SUPPORTED_SLOTS = ["hero", "product_detail"];
 
@@ -18,6 +19,8 @@ function isNonEmptyString(value) { return typeof value === "string" && value.tri
 function isStringArray(value) { return Array.isArray(value) && value.length > 0 && value.every(isNonEmptyString); }
 function isUniqueStringArray(value) { return isStringArray(value) && new Set(value).size === value.length; }
 function isExactList(value, expected) { return Array.isArray(value) && value.length === expected.length && value.every((item, index) => item === expected[index]); }
+function isSupportedScope(value, supported) { return isUniqueStringArray(value) && value.every((item) => item === "*" || supported.includes(item)); }
+function matchesList(values, candidate) { return values.includes("*") || values.includes(candidate); }
 
 function enumerateApplicabilityContexts(value) {
   if (!value || !isUniqueStringArray(value.supportedCategories) || !isUniqueStringArray(value.supportedSlots)) fail("Ontology supported applicability contexts are invalid");
@@ -30,7 +33,24 @@ function enumerateApplicabilityContexts(value) {
   )));
 }
 
-function validateOntologyCatalog(value) {
+function selectApplicableFieldsFromCatalog(context, value) {
+  const tags = new Set(Object.entries(CONTEXT_ACTIVATION_TAGS).filter(([flag]) => context[flag]).map(([, tag]) => tag));
+  const excluded = new Set(value.applicabilityProfiles.filter((profile) => (
+    matchesList(profile.categories, context.category)
+    && matchesList(profile.slots, context.slotId)
+    && profile.whenAll.every((tag) => tags.has(tag))
+    && profile.whenNone.every((tag) => !tags.has(tag))
+  )).flatMap((profile) => profile.excludeFieldIds));
+  return value.fields.filter((field) => (
+    matchesList(field.applicableCategories, context.category)
+    && matchesList(field.applicableSlots, context.slotId)
+    && field.activationTags.every((tag) => tags.has(tag))
+    && !field.notApplicableTags.some((tag) => tags.has(tag))
+    && !excluded.has(field.fieldId)
+  ));
+}
+
+function validateOntologyStructure(value) {
   if (!value || typeof value !== "object") fail("Ontology must be an object");
   if (value.version !== VERSION || value.platform !== "TEMU") fail("Unexpected ontology root contract");
   if (value.applicabilityModelVersion !== APPLICABILITY_MODEL_VERSION
@@ -48,7 +68,7 @@ function validateOntologyCatalog(value) {
     if (!field || typeof field !== "object" || REQUIRED_FIELD_KEYS.some((key) => !(key in field))) fail("Field metadata is incomplete", { ordinal: index + 1 });
     if (field.ordinal !== index + 1 || !/^D\d{2}\.F\d{3}$/.test(field.fieldId) || field.fieldId !== `${field.domainId}.F${String(field.ordinal).padStart(3, "0")}`) fail("Ontology field identity is invalid", { fieldId: field.fieldId });
     if (!domainIds.includes(field.domainId) || !isNonEmptyString(field.nameZh) || !isNonEmptyString(field.definition) || !isNonEmptyString(field.dataType) || !isNonEmptyString(field.generationMapping) || !isNonEmptyString(field.evaluationMethod) || !isNonEmptyString(field.errorSeverity) || typeof field.researchOnly !== "boolean" || field.version !== VERSION) fail("Ontology field metadata is invalid", { fieldId: field.fieldId });
-    if (!isStringArray(field.allowedValues) || !isStringArray(field.applicableCategories) || !isStringArray(field.applicableSlots) || !Array.isArray(field.activationTags) || !Array.isArray(field.notApplicableTags) || !field.activationTags.every(isNonEmptyString) || !field.notApplicableTags.every(isNonEmptyString)) fail("Ontology field arrays are invalid", { fieldId: field.fieldId });
+    if (!isStringArray(field.allowedValues) || !isSupportedScope(field.applicableCategories, SUPPORTED_CATEGORIES) || !isSupportedScope(field.applicableSlots, SUPPORTED_SLOTS) || !Array.isArray(field.activationTags) || !Array.isArray(field.notApplicableTags) || !field.activationTags.every(isNonEmptyString) || !field.notApplicableTags.every(isNonEmptyString)) fail("Ontology field arrays are invalid", { fieldId: field.fieldId });
     if ([...field.activationTags, ...field.notApplicableTags].some((tag) => !ACTIVATION_TAGS.includes(tag)) || field.activationTags.some((tag) => field.notApplicableTags.includes(tag))) fail("Ontology field activation metadata is invalid", { fieldId: field.fieldId });
     if (!EVIDENCE_TYPES.has(field.evidenceType) || !CONSTRAINT_STRENGTHS.has(field.constraintStrength) || ids.has(field.fieldId)) fail("Ontology field enum or uniqueness is invalid", { fieldId: field.fieldId });
     ids.add(field.fieldId);
@@ -62,7 +82,7 @@ function validateOntologyCatalog(value) {
   value.applicabilityProfiles.forEach((profile) => {
     const keys = ["profileId", "categories", "slots", "whenAll", "whenNone", "excludeFieldIds"];
     if (!profile || typeof profile !== "object" || Object.keys(profile).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(profile, key))
-      || !isNonEmptyString(profile.profileId) || profileIds.has(profile.profileId) || !isStringArray(profile.categories) || !isStringArray(profile.slots)
+      || !isNonEmptyString(profile.profileId) || profileIds.has(profile.profileId) || !isSupportedScope(profile.categories, SUPPORTED_CATEGORIES) || !isSupportedScope(profile.slots, SUPPORTED_SLOTS)
       || !Array.isArray(profile.whenAll) || !profile.whenAll.length || !profile.whenAll.every((tag) => ACTIVATION_TAGS.includes(tag))
       || !Array.isArray(profile.whenNone) || !profile.whenNone.every((tag) => ACTIVATION_TAGS.includes(tag)) || profile.whenAll.some((tag) => profile.whenNone.includes(tag))
       || !isStringArray(profile.excludeFieldIds) || new Set(profile.excludeFieldIds).size !== profile.excludeFieldIds.length
@@ -73,9 +93,32 @@ function validateOntologyCatalog(value) {
   return true;
 }
 
+function validateApplicabilitySemantics(value) {
+  const reachedFields = new Set();
+  const reachedTags = new Set();
+  for (const context of enumerateApplicabilityContexts(value)) {
+    const applicable = selectApplicableFieldsFromCatalog(context, value);
+    if (applicable.length < 35 || applicable.length > 70) fail("Ontology applicability profile is outside 35-70", { context, count: applicable.length });
+    applicable.forEach((field) => {
+      reachedFields.add(field.fieldId);
+      field.activationTags.forEach((tag) => reachedTags.add(tag));
+    });
+  }
+  if (ACTIVATION_TAGS.some((tag) => !reachedTags.has(tag))) fail("Ontology activation tag is unreachable", { reachedTags: [...reachedTags] });
+  const unreachable = value.fields.filter((field) => !reachedFields.has(field.fieldId) && field.researchOnly !== true).map((field) => field.fieldId);
+  if (unreachable.length) fail("Ontology field is unreachable without research-only status", { fieldIds: unreachable });
+  return true;
+}
+
+function validateOntologyCatalog(value) {
+  validateOntologyStructure(value);
+  validateApplicabilitySemantics(value);
+  return true;
+}
+
 validateOntologyCatalog(catalog);
 deepFreeze(catalog);
 const byId = deepFreeze(Object.fromEntries(catalog.fields.map((field) => [field.fieldId, field])));
 function getOntologyCatalog() { return catalog; }
 function getFieldDefinition(fieldId) { const field = byId[fieldId]; if (!field) fail("Unknown ontology field", { fieldId }); return field; }
-module.exports = { APPLICABILITY_MODEL_VERSION, VISUAL_ONTOLOGY_VERSION: catalog.version, enumerateApplicabilityContexts, getFieldDefinition, getOntologyCatalog, validateOntologyCatalog };
+module.exports = { APPLICABILITY_MODEL_VERSION, VISUAL_ONTOLOGY_VERSION: catalog.version, enumerateApplicabilityContexts, getFieldDefinition, getOntologyCatalog, selectApplicableFieldsFromCatalog, validateOntologyCatalog };

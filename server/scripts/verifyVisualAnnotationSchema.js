@@ -142,6 +142,17 @@ reorderedBatch.records.reverse();
 reorderedBatch.records.forEach((record) => record.values.reverse());
 const reorderedArtifact = createAnnotationBatchArtifact(reorderedBatch, review, preparedManifestArtifact, authority);
 expect(reorderedArtifact.payload.batchDigest === artifact.payload.batchDigest, "Canonical batch digest must ignore input record and field ordering");
+const unicodeManifest = realManifest("annotation-schema-unicode-order-v2");
+unicodeManifest.samples[0].sampleId = "é";
+unicodeManifest.samples[1].sampleId = "e\u0301";
+const unicodePreparedManifestArtifact = createPreparedManifestArtifact(unicodeManifest, assignments, { reviewId: "manifest_review_unicode", reviewerId: "manifest_reviewer_001", reviewedAt: "2026-08-04T01:45:00.000Z" }, authority);
+const unicodeBatch = annotationBatch(unicodePreparedManifestArtifact);
+const unicodeArtifact = createAnnotationBatchArtifact(unicodeBatch, review, unicodePreparedManifestArtifact, authority);
+const reversedUnicodeBatch = copy(unicodeBatch);
+reversedUnicodeBatch.records.reverse();
+const reversedUnicodeArtifact = createAnnotationBatchArtifact(reversedUnicodeBatch, review, unicodePreparedManifestArtifact, authority);
+expect(JSON.stringify(reversedUnicodeArtifact.payload.records) === JSON.stringify(unicodeArtifact.payload.records), "Canonical records must use a total order for canonically distinct Unicode sample IDs");
+expect(reversedUnicodeArtifact.payload.batchDigest === unicodeArtifact.payload.batchDigest, "Unicode-equivalent sample IDs must not make canonical batch digests input-order dependent");
 
 const missingDescription = copy(batch);
 missingDescription.records[0].openDescription = " ";
