@@ -409,7 +409,15 @@ function compileTaskBatch(bundle, authority) {
   });
   const matrixOptions = { ...matrixDraft, taskBatchParents: source.taskBatchParents };
   const matrices = buildExperimentMatrix(source.taskBatchArtifact, matrixOptions, authority);
-  return { source, taskBatchPayload, tasks, matrixOptions, ...matrices };
+  const blindReviewArtifact = authority.sign({
+    artifactType: "signed-blind-review-matrix-v2",
+    payloadSchemaVersion: "visual-pilot-blind-review-matrix-v2",
+    payload: { cells: matrices.publicArtifact.payload.cells, pairs: matrices.publicArtifact.payload.pairs },
+    parentDigests: [source.taskBatchArtifact.payloadDigest],
+    reviewerId: matrixDraft.reviewerId,
+    signedAt: matrixDraft.signedAt
+  });
+  return { source, taskBatchPayload, tasks, matrixOptions, blindReviewArtifact, ...matrices };
 }
 
 function compile(flags, options) {
@@ -425,31 +433,46 @@ function compile(flags, options) {
     preparedManifestDigest: compiled.source.taskBatchParents.preparedManifestArtifact.payloadDigest,
     taskCount: compiled.tasks.length,
     categories: [...new Set(compiled.tasks.map((entry) => entry.category))].sort(),
-    publicMatrixDigest: compiled.publicArtifact.payloadDigest,
-    privateMatrixDigest: compiled.privateArtifact.payloadDigest,
+    blindReviewMatrixDigest: compiled.blindReviewArtifact.payloadDigest,
     tasks: compiled.tasks
   });
   const privateOutput = {
     schemaVersion: "visual-pilot-private-matrix-custody-v2",
+    publicArtifact: compiled.publicArtifact,
     privateArtifact: compiled.privateArtifact,
     taskBatchArtifact: compiled.source.taskBatchArtifact,
     matrixOptions: compiled.matrixOptions
   };
   writeJsonSetAtomic([
     { output: compiledTarget, value: publicOutput },
-    { output: publicTarget, value: compiled.publicArtifact },
+    { output: publicTarget, value: compiled.blindReviewArtifact },
     { output: privateTarget, value: privateOutput }
   ], options);
   return compiledTarget.filePath;
 }
 
 function validatePrivateCustody(value) {
-  if (!exactKeys(value, ["schemaVersion", "privateArtifact", "taskBatchArtifact", "matrixOptions"])
+  if (!exactKeys(value, ["schemaVersion", "publicArtifact", "privateArtifact", "taskBatchArtifact", "matrixOptions"])
     || value.schemaVersion !== "visual-pilot-private-matrix-custody-v2"
     || !exactKeys(value.matrixOptions, ["candidatesPerArm", "secret", "reviewerId", "signedAt", "taskBatchParents"])) {
     fail("VISUAL_PILOT_PRIVATE_CUSTODY_INVALID", "Private matrix custody must contain the signed matrix and exact Task 4 revalidation context");
   }
   return value;
+}
+
+function validateBlindReviewArtifact(artifact, privateCustody, authority) {
+  const payload = authority.verify(artifact, {
+    artifactType: "signed-blind-review-matrix-v2",
+    payloadSchemaVersion: "visual-pilot-blind-review-matrix-v2",
+    parentDigests: [privateCustody.taskBatchArtifact.payloadDigest]
+  });
+  if (!exactKeys(payload, ["cells", "pairs"]) || !Array.isArray(payload.cells) || !Array.isArray(payload.pairs)
+    || artifact.reviewerId !== privateCustody.matrixOptions.reviewerId || artifact.signedAt !== privateCustody.matrixOptions.signedAt
+    || !isDeepStrictEqual(payload.cells, privateCustody.publicArtifact?.payload?.cells)
+    || !isDeepStrictEqual(payload.pairs, privateCustody.publicArtifact?.payload?.pairs)) {
+    fail("VISUAL_PILOT_PUBLIC_MATRIX_INVALID", "Blind review matrix does not match the restricted signed Task 5 public matrix");
+  }
+  return payload;
 }
 
 function publicOutcome(outcome) {
@@ -472,6 +495,8 @@ function report(flags, options) {
   const ratings = readJson(flags.ratings);
   const evaluations = readJson(flags.evaluations);
   const privateCustody = validatePrivateCustody(privateMatrix.value);
+  validateBlindReviewArtifact(publicMatrix.value, privateCustody, options.authority);
+  const signedPublicArtifact = privateCustody.publicArtifact;
   const evaluationDrafts = requireExactKeys(evaluations.value, ["evaluations"], "Evaluation drafts").evaluations;
   if (!Array.isArray(evaluationDrafts)) fail("VISUAL_EVALUATION_INPUT_INVALID", "Evaluation drafts must be an array");
   const evaluationKeys = ["candidateId", "publicLabel", "fidelityFindings", "scores", "evidenceRefs", "evaluatorId", "evaluatedAt"];
@@ -479,18 +504,18 @@ function report(flags, options) {
     if (!exactKeys(draft, evaluationKeys)) {
       fail("VISUAL_EVALUATION_INPUT_INVALID", `Raw evaluation drafts must contain exactly: ${evaluationKeys.join(", ")}`);
     }
-    return evaluateCandidate({ ...draft, publicArtifact: publicMatrix.value }, options.authority);
+    return evaluateCandidate({ ...draft, publicArtifact: signedPublicArtifact }, options.authority);
   });
   const ratingDraft = requireExactKeys(ratings.value, ["ratings", "raterId", "completedAt"], "Ratings draft");
   const ratingsArtifact = createRatingsArtifact({
-    publicArtifact: publicMatrix.value,
+    publicArtifact: signedPublicArtifact,
     evaluationArtifacts,
     ratings: ratingDraft.ratings,
     raterId: ratingDraft.raterId,
     completedAt: ratingDraft.completedAt
   }, options.authority);
   const outcome = calculateExperimentOutcome({
-    publicArtifact: publicMatrix.value,
+    publicArtifact: signedPublicArtifact,
     privateArtifact: privateCustody.privateArtifact,
     ratingsArtifact,
     evaluationArtifacts,
@@ -507,16 +532,11 @@ function report(flags, options) {
     schemaVersion: "visual-pilot-report-v2",
     inputArtifactDigests: {
       taskBatch: privateCustody.taskBatchArtifact.payloadDigest,
-      publicMatrix: publicMatrix.value.payloadDigest,
-      privateMatrix: privateCustody.privateArtifact.payloadDigest,
-      evaluations: evaluationArtifacts.map((artifact) => artifact.payloadDigest),
-      ratings: ratingsArtifact.payloadDigest
+      blindReviewMatrix: publicMatrix.value.payloadDigest
     },
-    signedArtifactDigests: {
-      evaluations: evaluationArtifacts.map((artifact) => artifact.payloadDigest),
-      evaluationBatch: ratingsArtifact.payload.evaluationBatchDigest,
-      ratings: ratingsArtifact.payloadDigest,
-      custody: contentDigest(artifactCustody)
+    signedArtifactSummary: {
+      evaluationCount: evaluationArtifacts.length,
+      evaluationBatchDigest: ratingsArtifact.payload.evaluationBatchDigest
     },
     outcome: publicOutcome(outcome)
   });

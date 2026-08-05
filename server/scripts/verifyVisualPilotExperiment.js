@@ -595,10 +595,11 @@ expect(compiledOutput.tasks.length === 6 && compiledOutput.tasks.every((task) =>
   && task.optimized.executionPackage.versions.compilerVersion === "prompt-compiler-v3"
   && task.baseline.fingerprint !== task.optimized.fingerprint
 )), "Compile must emit six production-compiled baseline/optimized pairs with signed packs and actual versions");
-expect(publicArtifact.artifactType === "signed-public-matrix-v2"
+expect(publicArtifact.artifactType === "signed-blind-review-matrix-v2"
+  && privateCustody.publicArtifact.artifactType === "signed-public-matrix-v2"
   && privateCustody.privateArtifact.artifactType === "signed-private-matrix-v2"
   && privateCustody.taskBatchArtifact.payloadDigest === runnerTaskBatch.payloadDigest,
-"Compile must emit separately custodied signed public/private matrices and Task 4 revalidation context");
+"Compile must publish a blind-only review matrix and restrict both bound Task 5 matrices with their revalidation context");
 
 const mappingByLabel = new Map(privateCustody.privateArtifact.payload.privateMapping.map((entry) => [entry.publicLabel, entry]));
 const evaluationsDraft = {
@@ -670,10 +671,11 @@ expect(reportOutput.outcome.decision === "expand"
   && Object.keys(reportOutput.outcome.componentDeltas).length === 5
   && reportOutput.outcome.categoryTrends.length >= 3,
 "Report must sign all drafts and emit the complete bound outcome");
-expect(reportOutput.inputArtifactDigests.publicMatrix === publicArtifact.payloadDigest
-  && reportOutput.inputArtifactDigests.privateMatrix === privateCustody.privateArtifact.payloadDigest
-  && reportOutput.inputArtifactDigests.taskBatch === runnerTaskBatch.payloadDigest,
-"Report must identify the complete signed input chain by digest");
+expect(reportOutput.inputArtifactDigests.blindReviewMatrix === publicArtifact.payloadDigest
+  && reportOutput.inputArtifactDigests.taskBatch === runnerTaskBatch.payloadDigest
+  && !Object.hasOwn(reportOutput.inputArtifactDigests, "publicMatrix")
+  && !Object.hasOwn(reportOutput.inputArtifactDigests, "privateMatrix"),
+"Public report must identify only public-safe chain inputs without committing to either restricted Task 5 matrix");
 
 function reconstructPublishedArms(publicReport) {
   const reconstructed = new Map();
@@ -692,6 +694,47 @@ expect(reconstructPublishedArms(reportOutput).size === 0
   && !Object.hasOwn(reportOutput, "evaluationArtifacts")
   && !Object.hasOwn(reportOutput, "ratingsArtifact"),
 "Public report semantics must not expose or make the blinded public-label to arm mapping reconstructible");
+
+function evaluatorHypothesisDigest(cell, matrixBindingDigest, score) {
+  return contentDigest({
+    candidateId: `runner_candidate_${cell.publicLabel}`,
+    publicLabel: cell.publicLabel,
+    matrixBindingDigest,
+    taskCompletion: score,
+    visualQuality: score,
+    commercialReadiness: score,
+    referencePatternMatch: score,
+    suiteConsistency: score,
+    fidelityGate: "passed",
+    criticalFindings: [],
+    failureLocations: [],
+    evidenceRefs: [`evidence://${cell.publicLabel}/review`],
+    evaluatorId: "runner_blind_evaluator"
+  });
+}
+
+function recoverArmsFromPublicDigestOracle(publicReport, publicMatrixArtifact) {
+  const commitments = publicReport.inputArtifactDigests?.evaluations
+    || publicReport.signedArtifactDigests?.evaluations
+    || [];
+  const recovered = new Map();
+  publicMatrixArtifact.payload.cells.forEach((cell, index) => {
+    const commitment = commitments[index];
+    if (commitment === evaluatorHypothesisDigest(cell, publicMatrixArtifact.payload.matrixBindingDigest, 3)) recovered.set(cell.publicLabel, "baseline");
+    if (commitment === evaluatorHypothesisDigest(cell, publicMatrixArtifact.payload.matrixBindingDigest, 4)) recovered.set(cell.publicLabel, "optimized");
+  });
+  return recovered;
+}
+
+expect(recoverArmsFromPublicDigestOracle(reportOutput, publicArtifact).size === 0
+  && !Array.isArray(reportOutput.inputArtifactDigests.evaluations)
+  && !Array.isArray(reportOutput.signedArtifactDigests?.evaluations)
+  && !Object.hasOwn(publicArtifact.payload, "matrixBindingDigest")
+  && !Object.hasOwn(compiledOutput, "publicMatrixDigest")
+  && !Object.hasOwn(compiledOutput, "privateMatrixDigest")
+  && reportOutput.signedArtifactSummary.evaluationCount === 36
+  && reportOutput.signedArtifactSummary.evaluationBatchDigest === reportArtifactCustody.ratingsArtifact.payload.evaluationBatchDigest,
+"Public report must expose no ordered per-evaluation commitment usable as a baseline/optimized digest oracle");
 
 const publicOutputs = [
   preparedRun.stdout, preparedRun.stderr,
@@ -717,7 +760,7 @@ console.log(JSON.stringify({
   runner: {
     samples: preparedOutput.preparedManifestArtifact.payload.samples.length,
     tasks: compiledOutput.tasks.length,
-    evaluations: reportOutput.inputArtifactDigests.evaluations.length,
+    evaluations: reportOutput.signedArtifactSummary.evaluationCount,
     versions: {
       ...compiledOutput.versions,
       executionPackage: compiledOutput.tasks[0].baseline.executionPackage.versions
@@ -730,11 +773,11 @@ console.log(JSON.stringify({
       patternSelections: runnerParents.patternSelectionArtifacts.map((artifact) => artifact.payloadDigest),
       taskBatch: runnerTaskBatch.payloadDigest,
       constraintPacks: compiledOutput.tasks.map((task) => task.packArtifact.payloadDigest),
-      evaluationBatch: reportOutput.signedArtifactDigests.evaluationBatch
+      evaluationBatch: reportOutput.signedArtifactSummary.evaluationBatchDigest
     },
     publicMatrixDigest: publicArtifact.payloadDigest,
     privateMatrixDigest: privateCustody.privateArtifact.payloadDigest,
-    ratingsDigest: reportOutput.signedArtifactDigests.ratings,
+    ratingsDigest: reportArtifactCustody.ratingsArtifact.payloadDigest,
     decision: reportOutput.outcome.decision,
     secretScan: "clean"
   }

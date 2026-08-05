@@ -1288,7 +1288,7 @@ Run once for the versioned 6–12 task batch:
 npm run visual-pilot -- compile --task visual-pilot/pilot-2026-08-01/experiment/signed-task-bundle.json --out visual-pilot/pilot-2026-08-01/experiment/compiled
 ```
 
-Expected: every task emits baseline and optimized prompt execution packages compiled by the production compiler; each optimized pack contains 15-30 constraints, all product facts use the real `{ facts, byId }` registry, all signed parents and input digests revalidate, all pattern refs resolve to rights-approved prepared provenance, and no unresolved conflict remains. `compiled-constraints.json` contains no private arm mapping. Move `public-matrix.json` to the blind review location and keep `private-matrix.json`, its Task 4 reconstruction context, and the blinding secret in restricted custody.
+Expected: every task emits baseline and optimized prompt execution packages compiled by the production compiler; each optimized pack contains 15-30 constraints, all product facts use the real `{ facts, byId }` registry, all signed parents and input digests revalidate, all pattern refs resolve to rights-approved prepared provenance, and no unresolved conflict remains. `compiled-constraints.json` contains no private arm mapping or bound Task 5 matrix commitment. `public-matrix.json` is the signed cells/pairs-only blind-review projection. Keep `private-matrix.json`, both bound Task 5 matrix artifacts, Task 4 reconstruction context, and the blinding secret in restricted custody.
 
 - [ ] **Step 6: Obtain explicit approval before real paid generation**
 
@@ -1316,7 +1316,7 @@ Expected decision logic:
 - `stop`: fidelity or compliance regresses.
 - `revise`: all other results, with field/compiler/model failure locations listed.
 
-Expected custody: `report.json` contains no label-to-arm row, signed evaluation/rating envelope, or equivalent join key. It retains aggregate deltas/trends and public-safe evidence/failure refs. `report-artifacts.json` holds the signed evaluation/rating envelopes under the same restricted custody as the private matrix.
+Expected custody: `report.json` contains no label-to-arm row, individual or ordered evaluation digest, ratings/custody/bound-matrix commitment, signed evaluation/rating envelope, or equivalent digest oracle. It retains only evaluation count, the order-independent evaluation-batch digest, aggregate deltas/trends, and public-safe evidence/failure refs. `report-artifacts.json` holds every individual digest and signed evaluation/rating envelope under the same restricted custody as both Task 5 matrices.
 
 - [ ] **Step 10: Write and review the evidence report**
 
