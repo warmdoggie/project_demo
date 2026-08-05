@@ -92,6 +92,8 @@ expect(negativeAnnotations.evaluationRules.some((rule) => rule.fieldId === "D10.
   && !negativeAnnotations.compositionTargets.some((rule) => rule.fieldId === "D10.F075"), "Negative evaluation fields must retain negative strength without entering composition");
 expect(adaptedAnnotations.evaluationRules.some((rule) => rule.fieldId === "D03.F020" && rule.strength === "evaluation")
   && !adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D03.F020"), "Evaluation evidence must remain evaluation-only");
+expect(adaptedAnnotations.evaluationRules.some((rule) => rule.fieldId === "D12.F094" && rule.strength === "direction")
+  && !adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D12.F094"), "Soft evaluation fields must retain direction strength in the evaluation section");
 expect(adaptedAnnotations.styleDirections.some((rule) => rule.fieldId === "D02.F011" && rule.strength === "direction")
   && !adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D02.F011"), "Inference evidence must remain direction-only");
 
@@ -207,14 +209,16 @@ const collisionPack = validateVisualConstraintPack(
   collisionFixture.authority
 );
 const collisionRules = ruleList(collisionPack).filter((rule) => rule.sourceRef === "brand_name");
+const collisionFabeKey = `fabe:${collisionFixture.fabeApprovalArtifact.payloadDigest}:brand_name`;
 expect(collisionRules.some((rule) => rule.sourceKey === "fact:brand_name")
-  && collisionRules.some((rule) => rule.sourceKey === "fabe:brand_name"), "Fact and FABE refs must have collision-free typed source identities");
+  && collisionRules.some((rule) => rule.sourceKey === collisionFabeKey), "Fact and FABE refs must have collision-free typed source identities");
 const indexedSourceKeys = collisionPack.sourceIndex.map((source) => source.sourceKey);
 const referencedSourceKeys = [...new Set(ruleList(collisionPack).map((rule) => rule.sourceKey))];
 expect(indexedSourceKeys.length === new Set(indexedSourceKeys).size
   && indexedSourceKeys.length === referencedSourceKeys.length
   && referencedSourceKeys.every((sourceKey) => indexedSourceKeys.includes(sourceKey)), "Source index and rule source identities must form an exact bijection");
-expect(collisionPack.sourceIndex.some((source) => source.sourceKey === "fact:brand_name" && source.sourceType === "fact"), "Fact provenance must survive a colliding FABE claim ID");
+expect(collisionPack.sourceIndex.some((source) => source.sourceKey === "fact:brand_name" && source.sourceType === "fact")
+  && collisionPack.sourceIndex.some((source) => source.sourceKey === collisionFabeKey && source.parentArtifactDigest === collisionFixture.fabeApprovalArtifact.payloadDigest), "Fact and FABE provenance must survive a colliding claim ID");
 
 expectError(() => createVisualConstraintFixture({ includeExtraFabe: true }), "VISUAL_TASK_PARENT_COVERAGE_INVALID");
 
@@ -232,6 +236,21 @@ try {
 }
 expect(JSON.stringify(reversedCollationArtifact.payload) === JSON.stringify(canonicalCollationArtifact.payload)
   && reversedCollationArtifact.payloadDigest === canonicalCollationArtifact.payloadDigest, "Canonical compilation must not depend on host locale collation");
+
+const duplicateFabeFixture = createVisualConstraintFixture({ duplicateSelectedFabe: true });
+const duplicateFabePack = validateVisualConstraintPack(
+  compileVisualConstraintPack(duplicateFabeFixture.dependencies, duplicateFabeFixture.authority),
+  duplicateFabeFixture.dependencies,
+  duplicateFabeFixture.authority
+);
+const duplicateFabeRules = ruleList(duplicateFabePack).filter((rule) => rule.sourceRef === "fabe_001");
+const duplicateFabeSources = duplicateFabePack.sourceIndex.filter((source) => source.sourceType === "fabe" && source.sourceRef === "fabe_001");
+const selectedFabeDigests = duplicateFabeFixture.selectedFabeApprovalArtifacts.map((parent) => parent.payloadDigest).sort();
+expect(new Set(duplicateFabeRules.map((rule) => rule.sourceKey)).size === 2
+  && duplicateFabeRules.length === 4, "Same-ID claims from two selected FABE parents must retain distinct visual and copy rules");
+expect(duplicateFabeSources.length === 2
+  && duplicateFabeSources.every((source) => source.sourceKey === `fabe:${source.parentArtifactDigest}:fabe_001`)
+  && JSON.stringify(duplicateFabeSources.map((source) => source.parentArtifactDigest).sort()) === JSON.stringify(selectedFabeDigests), "FABE source records must bind claim IDs to both exact authenticated parent digests");
 
 console.log(JSON.stringify({
   ok: true,

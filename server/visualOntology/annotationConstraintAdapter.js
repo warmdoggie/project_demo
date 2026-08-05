@@ -43,10 +43,11 @@ function sectionFor(field) {
 function strengthFor(field) {
   if (field.constraintStrength === "hard") return "hard";
   if (field.constraintStrength === "negative") return "negative";
+  if (field.constraintStrength === "soft") return "direction";
   if (field.evidenceType === "inference") return "direction";
   if (field.evidenceType === "evaluation") return "evaluation";
   if (field.generationMapping === "negative_constraint") return "negative";
-  if (field.constraintStrength === "soft" || field.generationMapping === "style_direction") return "direction";
+  if (field.generationMapping === "style_direction") return "direction";
   if (field.generationMapping === "identity_lock") return "hard";
   if (field.generationMapping === "copy_rule") return "copy";
   return "target";

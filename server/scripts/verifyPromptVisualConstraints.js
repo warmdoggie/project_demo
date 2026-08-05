@@ -37,7 +37,8 @@ const collisionFixture = createVisualConstraintFixture({ claimId: "brand_name" }
 const collisionArtifact = compileVisualConstraintPack(collisionFixture.dependencies, collisionFixture.authority);
 const collisionSections = renderVisualConstraintSections(collisionArtifact, collisionFixture.dependencies, collisionFixture.authority);
 const collisionText = Object.values(collisionSections).join("\n");
-expect(collisionText.includes("[fact:brand_name]") && collisionText.includes("[fabe:brand_name]"), "Prompt rendering must preserve colliding typed fact and FABE identities");
+const collisionFabeSource = collisionArtifact.payload.sourceIndex.find((source) => source.sourceType === "fabe" && source.sourceRef === "brand_name");
+expect(collisionText.includes("[fact:brand_name]") && collisionText.includes(`[${collisionFabeSource.sourceKey}]`), "Prompt rendering must preserve colliding typed fact and artifact-bound FABE identities");
 expect(optimized.inputFingerprint !== baseline.inputFingerprint, "Signed visual constraint context must change the input fingerprint");
 expect(JSON.stringify(compilePromptItem(baselineInput)) === JSON.stringify(baseline), "Baseline recompilation must be deterministic");
 expect(JSON.stringify(compilePromptItem(optimizedInput)) === JSON.stringify(optimized), "Optimized recompilation must be deterministic");

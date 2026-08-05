@@ -172,8 +172,8 @@ function createCandidates(verified) {
     candidate("evaluationRules", "slot", { code: "evaluate_slot_composition", text: "Verify slot composition targets", strength: "evaluation", priority: PRIORITY.slot, sourceRef: `slot:${verified.task.slotId}`, fieldId: null })
   );
   verified.fabe.forEach((entry) => candidates.push(
-    candidate("requiredVisuals", "fabe", { code: `fabe_visual_${entry.claimId}`, text: `Show ${entry.feature}: ${entry.advantage}`, strength: "target", priority: PRIORITY.commercial, sourceRef: entry.claimId, fieldId: null, artifactDigest: entry.artifactDigest }),
-    candidate("copyRules", "fabe", { code: `fabe_copy_${entry.claimId}`, text: entry.benefit, strength: "copy", priority: PRIORITY.commercial, sourceRef: entry.claimId, fieldId: null, artifactDigest: entry.artifactDigest })
+    candidate("requiredVisuals", "fabe", { code: `fabe_visual_${entry.artifactDigest}_${entry.claimId}`, text: `Show ${entry.feature}: ${entry.advantage}`, strength: "target", priority: PRIORITY.commercial, sourceKey: `fabe:${entry.artifactDigest}:${entry.claimId}`, sourceRef: entry.claimId, fieldId: null, artifactDigest: entry.artifactDigest }),
+    candidate("copyRules", "fabe", { code: `fabe_copy_${entry.artifactDigest}_${entry.claimId}`, text: entry.benefit, strength: "copy", priority: PRIORITY.commercial, sourceKey: `fabe:${entry.artifactDigest}:${entry.claimId}`, sourceRef: entry.claimId, fieldId: null, artifactDigest: entry.artifactDigest })
   ));
   SECTION_KEYS.forEach((section) => verified.annotationConstraints[section].forEach((rule) => candidates.push(candidate(section, "annotation", {
     ...rule,
@@ -345,8 +345,11 @@ function validatePackPayload(payload, verified) {
   });
   const refs = new Set();
   payload.sourceIndex.forEach((source) => {
+    const expectedSourceKey = source.sourceType === "fabe"
+      ? `fabe:${source.parentArtifactDigest}:${source.sourceRef}`
+      : `${source.sourceType}:${source.sourceRef}`;
     if (!hasExactKeys(source, ["sourceKey", "sourceRef", "sourceType", "sourceDigest", "parentArtifactDigest"])
-      || !text(source.sourceKey) || source.sourceKey !== `${source.sourceType}:${source.sourceRef}` || !text(source.sourceRef)
+      || !text(source.sourceKey) || source.sourceKey !== expectedSourceKey || !text(source.sourceRef)
       || !["fact", "fabe", "annotation", "pattern", "slot", "platform"].includes(source.sourceType)
       || !SHA256_PATTERN.test(source.sourceDigest) || !verified.parentDigests.includes(source.parentArtifactDigest) || refs.has(source.sourceKey)) {
       fail("VISUAL_CONSTRAINT_PACK_INVALID", "Constraint source index is invalid");

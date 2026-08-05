@@ -87,7 +87,8 @@ function observedValue(fieldId) {
     "D03.F020": "balanced",
     "D03.F025": "diagonal",
     "D04.F032": "partial",
-    "D10.F075": "subordinate"
+    "D10.F075": "subordinate",
+    "D12.F094": "fresh"
   }[fieldId];
 }
 
@@ -95,7 +96,7 @@ function annotationRecord(sample, index) {
   const context = annotationContext(sample);
   if (index === 1) context.hasProps = true;
   const observed = index === 0
-    ? new Set(["D01.F002", "D02.F011", "D03.F019", "D03.F020", "D03.F025"])
+    ? new Set(["D01.F002", "D02.F011", "D03.F019", "D03.F020", "D03.F025", "D12.F094"])
     : index === 1 ? new Set(["D04.F032", "D10.F075"]) : new Set();
   const startedAt = new Date(Date.parse("2026-08-03T00:00:00.000Z") + index * 900000).toISOString();
   const completedAt = new Date(Date.parse(startedAt) + 600000).toISOString();
@@ -180,7 +181,7 @@ function promptInput({ category = "cosmetics" } = {}) {
   };
 }
 
-function buildSignedParents({ claimId = "fabe_001", claimIds, includeExtraFabe = false } = {}) {
+function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedFabe = false, includeExtraFabe = false } = {}) {
   const authority = createHmacArtifactAuthority({ keyId: "task-4-fixture-key", secret: "task-4-offline-fixture-secret" });
   const { manifest, splitAssignments } = buildRealManifestInput();
   const preparedManifestArtifact = roundtrip(createPreparedManifestArtifact(manifest, splitAssignments, {
@@ -213,6 +214,27 @@ function buildSignedParents({ claimId = "fabe_001", claimIds, includeExtraFabe =
     reviewedAt: "2026-08-04T01:00:00.000Z"
   }, authority));
   const fabeApprovalArtifacts = [fabeApprovalArtifact];
+  const selectedFabeApprovalArtifacts = [fabeApprovalArtifact];
+  if (duplicateSelectedFabe) {
+    const duplicateArtifact = roundtrip(approveFabeEntries(createFabeRegistry(selectedClaimIds.map((selectedClaimId, index) => ({
+      claimId: selectedClaimId,
+      feature: `Silicone applicator ${index + 1}`,
+      advantage: `precise lip edge ${index + 1}`,
+      benefit: `controlled application ${index + 1}`,
+      evidence: [{ type: "product_fact", ref: "product_name" }],
+      claimType: "unique",
+      priority: index === 0 ? "primary" : "secondary"
+    }))), {
+      approvedClaimIds: selectedClaimIds,
+      factRegistry,
+      productFactDigest: contentDigest(factRegistry),
+      reviewId: "duplicate_fabe_review_task_4",
+      reviewerId: "second_fabe_reviewer",
+      reviewedAt: "2026-08-04T01:02:00.000Z"
+    }, authority));
+    fabeApprovalArtifacts.push(duplicateArtifact);
+    selectedFabeApprovalArtifacts.push(duplicateArtifact);
+  }
   if (includeExtraFabe) {
     fabeApprovalArtifacts.push(roundtrip(approveFabeEntries(createFabeRegistry([{
       claimId: "unreferenced_fabe",
@@ -262,7 +284,7 @@ function buildSignedParents({ claimId = "fabe_001", claimIds, includeExtraFabe =
       reviewedAt: "2026-08-04T03:00:00.000Z"
     }, authority)));
   });
-  return { authority, factRegistry, preparedManifestArtifact, fabeApprovalArtifact, fabeApprovalArtifacts, annotationBatchArtifact, selectedSamples, patternByScope };
+  return { authority, factRegistry, preparedManifestArtifact, fabeApprovalArtifact, fabeApprovalArtifacts, selectedFabeApprovalArtifacts, annotationBatchArtifact, selectedSamples, patternByScope };
 }
 
 function createVisualConstraintFixture(options = {}) {
@@ -283,7 +305,7 @@ function createVisualConstraintFixture(options = {}) {
       slotId: sample.slot,
       sampleId: sample.sampleId,
       preparedManifestDigest: parents.preparedManifestArtifact.payloadDigest,
-      fabeApprovalDigests: [parents.fabeApprovalArtifact.payloadDigest],
+      fabeApprovalDigests: parents.selectedFabeApprovalArtifacts.map((artifact) => artifact.payloadDigest).sort(),
       annotationBatchDigest: parents.annotationBatchArtifact.payloadDigest,
       patternSelectionDigest: patternArtifact.payloadDigest,
       baselineInput: promptInput({ category: sample.normalizedCategory }),
