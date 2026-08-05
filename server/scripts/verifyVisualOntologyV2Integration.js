@@ -14,13 +14,16 @@ const {
 } = require("../visualOntology/annotationSchema");
 const { compareAnnotationBatches } = require("../visualOntology/annotationAgreement");
 const { approveFabeEntries, createFabeRegistry, selectApprovedFabe } = require("../visualOntology/fabeRegistry");
-const { getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
-const { createPatternSelectionArtifact, listPatterns } = require("../visualOntology/patternCatalog");
+const { VISUAL_CONSTRAINT_COMPILER_VERSION, VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION } = require("../visualOntology/constraintCompiler");
+const { VISUAL_ONTOLOGY_VERSION, getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
+const { VISUAL_PATTERN_VERSION, createPatternSelectionArtifact, listPatterns } = require("../visualOntology/patternCatalog");
 const { buildExperimentMatrix, calculateExperimentOutcome, createRatingsArtifact } = require("../visualOntology/pilotExperiment");
 const { evaluateCandidate } = require("../visualOntology/pilotEvaluator");
 const { createPreparedManifestArtifact, validatePreparedManifestArtifact } = require("../visualOntology/sampleManifest");
 const { createTaskBatchArtifact } = require("../visualOntology/taskBatch");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
+const { compilePromptItem } = require("../services/promptCompiler");
+const { PROMPT_COMPILER_VERSION } = require("../services/promptExecutionPackage");
 const { getSlotSkill } = require("../services/temuSlotSkills");
 const pilotRunner = require("./runVisualOntologyPilot");
 
@@ -41,6 +44,99 @@ function expectCode(action, codes, message) {
   const accepted = Array.isArray(codes) ? codes : [codes];
   const code = caughtCode(action);
   expect(accepted.includes(code), `${message}: expected ${accepted.join("|")}, received ${code}`);
+}
+
+const ARM_INVARIANT_CODE = "VISUAL_PILOT_ARM_INVARIANT_INVALID";
+
+function failArmInvariant(message) {
+  const error = new Error(message);
+  error.code = ARM_INVARIANT_CODE;
+  throw error;
+}
+
+function assertArmInvariant(compiledTask, sourceTask, chain) {
+  let phase = "task identity";
+  try {
+    const expectedTaskKeys = ["artifactHashes", "baseline", "category", "optimized", "packArtifact", "sampleId", "slotId", "taskId", "taskInputDigest", "versions"];
+    if (!compiledTask || Object.keys(compiledTask).sort().join(",") !== expectedTaskKeys.join(",")) {
+      failArmInvariant(`Compiled task fields changed outside the canonical runner contract: ${compiledTask?.taskId || "unknown task"}`);
+    }
+    if (!sourceTask || compiledTask.taskId !== sourceTask.taskId || compiledTask.category !== sourceTask.category
+      || compiledTask.slotId !== sourceTask.slotId || compiledTask.sampleId !== sourceTask.sampleId) {
+      failArmInvariant(`Compiled task identity changed outside visualConstraintPack: ${compiledTask.taskId}`);
+    }
+    const baselineInput = copy(sourceTask.baselineInput);
+    if (Object.hasOwn(baselineInput.constraints || {}, "visualConstraintPack")) {
+      failArmInvariant(`Baseline input contains visualConstraintPack: ${sourceTask.taskId}`);
+    }
+    const dependencies = {
+      taskId: sourceTask.taskId,
+      factRegistry: sourceTask.baselineInput.registry,
+      preparedManifestArtifact: chain.preparedManifestArtifact,
+      fabeApprovalArtifacts: chain.taskBatchParents.fabeApprovalArtifacts,
+      annotationBatchArtifact: chain.resolvedAnnotationArtifact,
+      taskBatchArtifact: chain.taskBatchArtifact,
+      patternSelectionArtifacts: chain.patternSelectionArtifacts,
+      annotationSourceArtifacts: chain.taskBatchParents.annotationSourceArtifacts,
+      annotationAgreementArtifact: chain.taskBatchParents.annotationAgreementArtifact
+    };
+    const optimizedInput = copy(sourceTask.baselineInput);
+    optimizedInput.constraints.visualConstraintPack = { artifact: compiledTask.packArtifact, dependencies, authority };
+    const optimizedWithoutPack = { ...optimizedInput, constraints: { ...optimizedInput.constraints } };
+    delete optimizedWithoutPack.constraints.visualConstraintPack;
+    if (!isDeepStrictEqual(baselineInput, optimizedWithoutPack)) {
+      failArmInvariant(`Generation inputs differ outside visualConstraintPack: ${sourceTask.taskId}`);
+    }
+
+    phase = "baseline recompile";
+    const expectedBaseline = compilePromptItem(baselineInput);
+    phase = "optimized recompile";
+    const expectedOptimized = compilePromptItem(optimizedInput);
+    phase = "execution package comparison";
+    if (!isDeepStrictEqual(compiledTask.baseline.executionPackage, expectedBaseline)
+      || !isDeepStrictEqual(compiledTask.optimized.executionPackage, expectedOptimized)
+      || compiledTask.baseline.fingerprint !== expectedBaseline.inputFingerprint
+      || compiledTask.optimized.fingerprint !== expectedOptimized.inputFingerprint) {
+      failArmInvariant(`Compiled execution package differs from canonical production output: ${sourceTask.taskId}`);
+    }
+    const expectedArtifactHashes = {
+      taskBatch: chain.taskBatchArtifact.payloadDigest,
+      preparedManifest: sourceTask.preparedManifestDigest,
+      fabeApprovals: sourceTask.fabeApprovalDigests,
+      annotationBatch: sourceTask.annotationBatchDigest,
+      patternSelection: sourceTask.patternSelectionDigest,
+      constraintPack: compiledTask.packArtifact.payloadDigest
+    };
+    const expectedVersions = {
+      ontology: VISUAL_ONTOLOGY_VERSION,
+      pattern: VISUAL_PATTERN_VERSION,
+      visualConstraintCompiler: VISUAL_CONSTRAINT_COMPILER_VERSION,
+      visualConstraintSchema: VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION,
+      promptCompiler: PROMPT_COMPILER_VERSION
+    };
+    if (compiledTask.taskInputDigest !== contentDigest(sourceTask)
+      || !isDeepStrictEqual(compiledTask.artifactHashes, expectedArtifactHashes)
+      || !isDeepStrictEqual(compiledTask.versions, expectedVersions)) {
+      failArmInvariant(`Compiled task provenance or versions changed outside visualConstraintPack: ${sourceTask.taskId}`);
+    }
+
+    const baselineSemantics = copy(compiledTask.baseline.executionPackage);
+    const optimizedSemantics = copy(compiledTask.optimized.executionPackage);
+    delete baselineSemantics.renderedPromptText;
+    delete optimizedSemantics.renderedPromptText;
+    delete baselineSemantics.inputFingerprint;
+    delete optimizedSemantics.inputFingerprint;
+    if (!isDeepStrictEqual(baselineSemantics, optimizedSemantics)) {
+      failArmInvariant(`Execution semantics differ outside visualConstraintPack rendering: ${sourceTask.taskId}`);
+    }
+    if (compiledTask.versions.promptCompiler !== expectedBaseline.versions.compilerVersion
+      || compiledTask.versions.promptCompiler !== expectedOptimized.versions.compilerVersion) {
+      failArmInvariant(`Compiler version binding differs between arms: ${sourceTask.taskId}`);
+    }
+  } catch (error) {
+    if (error?.code === ARM_INVARIANT_CODE) throw error;
+    failArmInvariant(`Arm invariant validation failed during ${phase} for ${sourceTask?.taskId || compiledTask?.taskId || "unknown task"}: ${error.message}`);
+  }
 }
 
 function sha(value) {
@@ -359,6 +455,16 @@ const compiled = pilotRunner.compileTaskBatch({
 expect(compiled.tasks.length === 6 && new Set(compiled.tasks.map((task) => task.category)).size === 4, "Valid chain must compile six tasks across four categories");
 expect(compiled.tasks.every((task) => task.baseline.executionPackage.versions.compilerVersion === "prompt-compiler-v3"
   && task.optimized.executionPackage.versions.compilerVersion === "prompt-compiler-v3"), "Valid chain must use production prompt compilation for both arms");
+const sourceTasksById = new Map(chain.taskBatchArtifact.payload.tasks.map((task) => [task.taskId, task]));
+compiled.tasks.forEach((task) => assertArmInvariant(task, sourceTasksById.get(task.taskId), chain));
+const mutatedObjectiveTask = copy(compiled.tasks[0]);
+mutatedObjectiveTask.optimized.executionPackage.objective = "MUTATED OUTSIDE VISUAL CONSTRAINT PACK";
+expectCode(() => assertArmInvariant(mutatedObjectiveTask, sourceTasksById.get(mutatedObjectiveTask.taskId), chain),
+  ARM_INVARIANT_CODE, "Optimized objective mutation must fail the independent arm invariant");
+const mutatedNestedTask = copy(compiled.tasks[0]);
+mutatedNestedTask.optimized.executionPackage.creativePlan.composition.productAnchor = "mutated_anchor";
+expectCode(() => assertArmInvariant(mutatedNestedTask, sourceTasksById.get(mutatedNestedTask.taskId), chain),
+  ARM_INVARIANT_CODE, "Nested optimized semantic mutation must fail the independent arm invariant");
 const collisionPack = compiled.tasks[0].packArtifact.payload;
 expect(collisionPack.sourceIndex.some((source) => source.sourceKey === "fact:brand_name")
   && collisionPack.sourceIndex.some((source) => source.sourceType === "fabe" && source.sourceKey !== "fact:brand_name"),
@@ -517,7 +623,9 @@ expectCode(() => createTaskBatchArtifact({ platform: "TEMU", tasks: suppliedOpti
   reviewerId: "task7_task_reviewer",
   signedAt: "2026-08-05T03:00:00.000Z"
 }, chain.taskBatchParents, authority), "VISUAL_TASK_PACK_SUPPLIED", "Caller-supplied optimized pack must fail");
-adversarial.suppliedPackAndArmDifference = true;
+adversarial.callerSuppliedPack = true;
+adversarial.armInvariant = true;
+adversarial.armInvariantMutations = 2;
 
 const extraFabe = approveFabeEntries(createFabeRegistry([{
   claimId: "unused_parent_claim",
