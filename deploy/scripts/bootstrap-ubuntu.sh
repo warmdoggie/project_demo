@@ -196,7 +196,9 @@ prepare_production_environment() {
 }
 
 run_checkout_git() {
-  sudo -u frame-deploy -- git --no-replace-objects -C "$REPOSITORY_ROOT" "$@"
+  sudo -u frame-deploy -- \
+    git -c safe.directory="$REPOSITORY_ROOT" \
+    --no-replace-objects -C "$REPOSITORY_ROOT" "$@"
 }
 
 resolve_operations_candidate() {
@@ -233,6 +235,19 @@ prepare_shared_ingress_package_policy() {
 #!/bin/sh
 exit 101
 EOF
+}
+
+remove_conflicting_shared_compose_package() {
+  local status
+  status="$(dpkg-query -W -f='${Status}' docker-compose-v2 2>/dev/null || true)"
+  case "$status" in
+    ""|"deinstall ok config-files"|"unknown ok not-installed") return 0 ;;
+    "install ok installed") apt-get remove -y docker-compose-v2 ;;
+    *)
+      printf 'unexpected docker-compose-v2 package state: %s\n' "$status" >&2
+      return 1
+      ;;
+  esac
 }
 
 remove_shared_ingress_site_links() {
@@ -321,7 +336,9 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 if [[ "$FRAME_SHARED_INGRESS" == "true" ]]; then
+  export NEEDRESTART_MODE=l
   prepare_shared_ingress_package_policy
+  remove_conflicting_shared_compose_package
 fi
 apt-get update
 apt-get install -y ca-certificates curl gnupg

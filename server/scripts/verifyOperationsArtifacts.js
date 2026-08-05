@@ -1018,6 +1018,15 @@ function verifyBootstrapArtifact() {
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0700", "/srv/frame/backups", "/srv/frame/logs", "/srv/frame/releases"], "Bootstrap must restrict operational data directories");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0700", "$ENV_DIRECTORY"], "Bootstrap must place production secrets under root-owned ancestry");
   assert.equal(assignmentValue(statements, "REPOSITORY_ROOT"), "/srv/frame/app");
+  requireStatement(statements, [
+    "sudo", "-u", "frame-deploy", "--", "git",
+    "-c", "safe.directory=$REPOSITORY_ROOT",
+    "--no-replace-objects", "-C", "$REPOSITORY_ROOT"
+  ], "Bootstrap Git reads must narrowly trust only the root-owned checkout");
+  assert.doesNotMatch(
+    source,
+    /git config[^\n]*(?:--global|--system)[^\n]*safe\.directory/
+  );
   assert.equal(assignmentValue(statements, "ENV_DIRECTORY"), "/etc/frame");
   assert.equal(assignmentValue(statements, "LEGACY_ENV_FILE"), "$REPOSITORY_ROOT/production.env", "Bootstrap must recognize the one fixed legacy secret path");
   assert.equal(assignmentValue(statements, "ENV_FILE"), "$ENV_DIRECTORY/production.env", "Bootstrap must publish production secrets outside the writable checkout");
@@ -1047,6 +1056,7 @@ function verifyBootstrapSharedIngressRuntime(temporaryRoot) {
   }
 
   function scenario(name, frameSharedIngress, options = {}) {
+    const distroComposeState = options.distroComposeState ?? "absent";
     const root = path.join(temporaryRoot, name);
     const eventFile = path.join(root, "events");
     const sitesAvailable = path.join(root, "sites-available");
@@ -1101,24 +1111,26 @@ EVENT_FILE='${bashPath(eventFile)}'
 STUB_ROOT='${bashPath(root)}'
 TEST_POLICY='${bashPath(policy)}'
 ${frameAssignment}FRAME_OPERATIONS_CANDIDATE_SHA=0123456789abcdef0123456789abcdef01234567
+DISTRO_COMPOSE_STATE=${distroComposeState}
 NGINX_ACTIVE=${options.nginxActive ? "true" : "false"}
 COPY_FAILS=${options.copyFails ? "true" : "false"}
 apt-get() {
-  printf 'apt %s\\n' "$*" >> "$EVENT_FILE"
+  local policy_active=false policy_status=0
+  if [[ -f "$TEST_POLICY" ]]; then
+    if "$TEST_POLICY" apt >/dev/null 2>&1; then
+      :
+    else
+      policy_status="$?"
+      [[ "$policy_status" == 101 ]] && policy_active=true
+    fi
+  fi
+  printf 'apt needrestart=%s policy=%s %s\\n' \\
+    "\${NEEDRESTART_MODE:-unset}" "$policy_active" "$*" >> "$EVENT_FILE"
   local installs_nginx=false
   for argument in "$@"; do [[ "$argument" == nginx ]] && installs_nginx=true; done
   if [[ "$installs_nginx" == true ]]; then
-    local suppressed=false
-    if [[ -f "$TEST_POLICY" ]]; then
-      if "$TEST_POLICY" nginx >/dev/null 2>&1; then
-        :
-      else
-        policy_status="$?"
-        if [[ "$policy_status" == 101 ]]; then suppressed=true; fi
-      fi
-    fi
-    printf 'apt nginx policy=%s\\n' "$suppressed" >> "$EVENT_FILE"
-    [[ "$suppressed" == true ]] || systemctl start nginx
+    printf 'apt nginx policy=%s\\n' "$policy_active" >> "$EVENT_FILE"
+    [[ "$policy_active" == true ]] || systemctl start nginx
   fi
 }
 install() {
@@ -1144,6 +1156,17 @@ cp() {
   command cat "$3" > "$destination"
 }
 dpkg() { printf 'amd64\\n'; }
+DISTRO_COMPOSE_STATE=\${DISTRO_COMPOSE_STATE:-absent}
+dpkg-query() {
+  [[ "\${!#}" == docker-compose-v2 ]] || return 91
+  case "$DISTRO_COMPOSE_STATE" in
+    installed) printf 'install ok installed' ;;
+    config-files) printf 'deinstall ok config-files' ;;
+    unpacked) printf 'install ok unpacked' ;;
+    absent) return 1 ;;
+    *) return 92 ;;
+  esac
+}
 mktemp() {
   local template="\${!#}"
   if [[ "$template" == "$TEST_POLICY".* ]]; then command mktemp "$template"; else command mktemp "$STUB_ROOT/tmp.XXXXXX"; fi
@@ -1192,6 +1215,7 @@ ${runnableSource}
   const shared = scenario("bootstrap-shared-ingress", "true", { existingLinks: true, existingPolicy: true });
   assert.equal(shared.result.status, 0, `Shared-ingress bootstrap harness must succeed: ${shared.result.stderr}\n${shared.events}`);
   assert.match(shared.result.stdout, /shared ingress prepared; nginx remains stopped pending the GitLab cutover/, "Shared-ingress bootstrap must report that Nginx remains stopped");
+  assert.match(shared.events, /^apt needrestart=l policy=true install -y ca-certificates curl gnupg$/m, "Shared-ingress bootstrap must suppress package restarts before package installation");
   assert.match(shared.events, /^apt nginx policy=true$/m, "Shared-ingress policy must exist before Nginx package post-install runs");
   assert.match(shared.events, /^enable docker$/m, "Shared-ingress bootstrap must enable Docker");
   assert.match(shared.events, /^enable nginx$/m, "Shared-ingress bootstrap must enable Nginx without starting it");
@@ -1212,7 +1236,43 @@ ${runnableSource}
 
   const sharedFresh = scenario("bootstrap-shared-ingress-fresh", "true");
   assert.equal(sharedFresh.result.status, 0, `Fresh shared-ingress bootstrap harness must succeed: ${sharedFresh.result.stderr}`);
+  assert.match(sharedFresh.events, /^apt needrestart=l policy=true install -y ca-certificates curl gnupg$/m, "Fresh shared-ingress bootstrap must suppress package restarts before package installation");
   assert.equal(fs.existsSync(sharedFresh.policy), false, "Shared-ingress bootstrap must remove the policy-rc.d it created");
+
+  const installed = scenario("bootstrap-shared-compose-installed", "true", {
+    distroComposeState: "installed"
+  });
+  assert.equal(installed.result.status, 0);
+  const events = installed.events.split(/\r?\n/);
+  const removeIndex = events.findIndex((line) =>
+    line.includes("apt needrestart=l policy=true remove -y docker-compose-v2")
+  );
+  const installIndex = events.findIndex((line) =>
+    line.includes("apt needrestart=l policy=true install -y docker-ce")
+  );
+  assert(removeIndex >= 0);
+  assert(installIndex > removeIndex);
+
+  for (const state of ["absent", "config-files"]) {
+    const noConflict = scenario(`bootstrap-shared-compose-${state}`, "true", {
+      distroComposeState: state
+    });
+    assert.equal(noConflict.result.status, 0);
+    assert.doesNotMatch(noConflict.events, /remove -y docker-compose-v2/);
+  }
+
+  const unpacked = scenario("bootstrap-shared-compose-unpacked", "true", {
+    distroComposeState: "unpacked"
+  });
+  assert.notEqual(unpacked.result.status, 0);
+  assert.match(unpacked.result.stderr, /unexpected docker-compose-v2 package state/);
+
+  const dedicated = scenario("bootstrap-dedicated-compose-installed", "false", {
+    distroComposeState: "installed"
+  });
+  assert.equal(dedicated.result.status, 0);
+  assert.doesNotMatch(dedicated.events, /remove -y docker-compose-v2/);
+  assert.match(dedicated.events, /apt needrestart=unset policy=false/);
 
   const active = scenario("bootstrap-shared-ingress-active", "true", { existingLinks: true, nginxActive: true });
   assert.notEqual(active.result.status, 0, "Shared-ingress bootstrap must fail rather than stopping an active Nginx");
