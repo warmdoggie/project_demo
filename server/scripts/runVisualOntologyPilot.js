@@ -273,6 +273,10 @@ function withMetadata(inputs, body) {
   return { versions: { ...VERSIONS }, provenance: provenance(inputs), ...body };
 }
 
+function withPublicMetadata(lineage, body) {
+  return { versions: { ...VERSIONS }, provenance: { publicArtifactDigests: { ...lineage } }, ...body };
+}
+
 function copyJson(value) { return JSON.parse(JSON.stringify(value)); }
 
 function exactKeys(value, keys) {
@@ -294,7 +298,7 @@ function prepare(flags, options) {
   const manifestInput = readJson(flags.manifest);
   const source = requireExactKeys(manifestInput.value, ["manifest", "splitAssignments", "review"], "Prepare input");
   const preparedManifestArtifact = createPreparedManifestArtifact(source.manifest, source.splitAssignments, source.review, options.authority);
-  const output = withMetadata([manifestInput], {
+  const output = withPublicMetadata({ preparedManifest: preparedManifestArtifact.payloadDigest }, {
     schemaVersion: "visual-pilot-prepared-output-v2",
     preparedManifestArtifact,
     preparedManifestDigest: preparedManifestArtifact.payloadDigest,
@@ -326,7 +330,13 @@ function agreement(flags, options) {
     agreementArtifact
   }, options.authority);
   const inputs = [left, right, approval];
-  const output = withMetadata(inputs, {
+  const output = withPublicMetadata({
+    preparedManifest: approvalValue.preparedManifestArtifact.payloadDigest,
+    leftAnnotation: leftAnnotationArtifact.payloadDigest,
+    rightAnnotation: rightAnnotationArtifact.payloadDigest,
+    agreement: agreementArtifact.payloadDigest,
+    resolvedAnnotation: resolvedAnnotationArtifact.payloadDigest
+  }, {
     schemaVersion: "visual-pilot-agreement-output-v2",
     leftAnnotationArtifact,
     rightAnnotationArtifact,
@@ -427,7 +437,11 @@ function compile(flags, options) {
   const compiledTarget = outputFile("compile", outputRoot, [task]);
   const publicTarget = { filePath: path.join(outputRoot, "public-matrix.json"), inputs: [task] };
   const privateTarget = { filePath: path.join(outputRoot, "private-matrix.json"), inputs: [task] };
-  const publicOutput = withMetadata([task], {
+  const publicOutput = withPublicMetadata({
+    taskBatch: compiled.source.taskBatchArtifact.payloadDigest,
+    preparedManifest: compiled.source.taskBatchParents.preparedManifestArtifact.payloadDigest,
+    blindReviewMatrix: compiled.blindReviewArtifact.payloadDigest
+  }, {
     schemaVersion: "visual-pilot-compiled-batch-v2",
     taskBatchDigest: compiled.source.taskBatchArtifact.payloadDigest,
     preparedManifestDigest: compiled.source.taskBatchParents.preparedManifestArtifact.payloadDigest,
@@ -523,12 +537,15 @@ function report(flags, options) {
     matrixOptions: privateCustody.matrixOptions
   }, options.authority);
   const inputs = [publicMatrix, privateMatrix, ratings, evaluations];
-  const artifactCustody = {
+  const artifactCustody = withMetadata(inputs, {
     schemaVersion: "visual-pilot-report-artifact-custody-v2",
     evaluationArtifacts,
     ratingsArtifact
-  };
-  const output = withMetadata(inputs, {
+  });
+  const output = withPublicMetadata({
+    taskBatch: privateCustody.taskBatchArtifact.payloadDigest,
+    blindReviewMatrix: publicMatrix.value.payloadDigest
+  }, {
     schemaVersion: "visual-pilot-report-v2",
     inputArtifactDigests: {
       taskBatch: privateCustody.taskBatchArtifact.payloadDigest,

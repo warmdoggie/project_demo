@@ -1,4 +1,5 @@
 const childProcess = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -735,6 +736,40 @@ expect(recoverArmsFromPublicDigestOracle(reportOutput, publicArtifact).size === 
   && reportOutput.signedArtifactSummary.evaluationCount === 36
   && reportOutput.signedArtifactSummary.evaluationBatchDigest === reportArtifactCustody.ratingsArtifact.payload.evaluationBatchDigest,
 "Public report must expose no ordered per-evaluation commitment usable as a baseline/optimized digest oracle");
+
+function fileSha256(filePath) {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+function recursivePublicStrings(value, found = []) {
+  if (typeof value === "string") found.push(value);
+  else if (Array.isArray(value)) value.forEach((entry) => recursivePublicStrings(entry, found));
+  else if (value && typeof value === "object") Object.values(value).forEach((entry) => recursivePublicStrings(entry, found));
+  return found;
+}
+
+function modelRawFileHashOracle(publicSurfaces, restrictedFiles, publicPairs, publicCells) {
+  const publicStrings = recursivePublicStrings(publicSurfaces);
+  const publicHashes = new Set(publicStrings.filter((value) => /^[a-f0-9]{64}$/.test(value)));
+  const publicPaths = new Set(publicStrings.map((value) => path.resolve(value)));
+  const leaked = restrictedFiles.filter((filePath) => publicHashes.has(fileSha256(filePath)) || publicPaths.has(path.resolve(filePath)));
+  const evaluationDraftLeaked = leaked.some((filePath) => path.resolve(filePath) === path.resolve(evaluationsPath));
+  const hypothesisCount = 2 ** publicPairs.length;
+  return {
+    leaked,
+    hypothesisCount,
+    recovered: evaluationDraftLeaked && hypothesisCount === 262144 ? publicCells.length : 0
+  };
+}
+
+const rawFileOracle = modelRawFileHashOracle(
+  { compiledOutput, publicArtifact, reportOutput },
+  [taskPath, path.join(compileDir, "private-matrix.json"), ratingsPath, evaluationsPath, reportArtifactsPath],
+  publicArtifact.payload.pairs,
+  publicArtifact.payload.cells
+);
+expect(rawFileOracle.leaked.length === 0 && rawFileOracle.hypothesisCount === 262144 && rawFileOracle.recovered === 0,
+  `Recursive public metadata must not expose a restricted-file hash/path oracle: leaked=${rawFileOracle.leaked.join(",")}, recovered=${rawFileOracle.recovered}/36`);
 
 const publicOutputs = [
   preparedRun.stdout, preparedRun.stderr,

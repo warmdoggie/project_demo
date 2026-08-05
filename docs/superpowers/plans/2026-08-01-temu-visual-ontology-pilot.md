@@ -1316,7 +1316,7 @@ Expected decision logic:
 - `stop`: fidelity or compliance regresses.
 - `revise`: all other results, with field/compiler/model failure locations listed.
 
-Expected custody: `report.json` contains no label-to-arm row, individual or ordered evaluation digest, ratings/custody/bound-matrix commitment, signed evaluation/rating envelope, or equivalent digest oracle. It retains only evaluation count, the order-independent evaluation-batch digest, aggregate deltas/trends, and public-safe evidence/failure refs. `report-artifacts.json` holds every individual digest and signed evaluation/rating envelope under the same restricted custody as both Task 5 matrices.
+Expected custody: `report.json` contains no label-to-arm row, individual or ordered evaluation digest, ratings/custody/bound-matrix commitment, restricted input path/file hash, signed evaluation/rating envelope, or equivalent digest oracle. It retains only evaluation count, the order-independent evaluation-batch digest, aggregate deltas/trends, public-safe evidence/failure refs, and signed public-safe lineage. `report-artifacts.json` holds every individual digest, signed evaluation/rating envelope, and full raw-input provenance under the same restricted custody as both Task 5 matrices.
 
 - [ ] **Step 10: Write and review the evidence report**
 
