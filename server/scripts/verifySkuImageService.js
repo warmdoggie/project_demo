@@ -41,6 +41,21 @@ async function main() {
     { title: missingFactsTask.title, sku: missingFactsTask.sku, brief: missingFactsTask.brief },
     { title: originalTask.title, sku: originalTask.sku, brief: originalTask.brief }
   );
+  const previousProvider = process.env.AI_PROVIDER;
+  try {
+    process.env.AI_PROVIDER = "apimart";
+    const providerDefault = await generationService.createGenerationJob(task.id, {
+      inputAssetIds: [asset.id],
+      imageType: "sku",
+      requestedCount: 2,
+      prompt: { userPrompt: "Provider persistence contract" },
+      modelConfig: { size: "1:1", quality: "draft" },
+      idempotencyKey: "sku-provider-default"
+    });
+    assert.equal(providerDefault.job.modelConfig.provider, "apimart");
+  } finally {
+    process.env.AI_PROVIDER = previousProvider;
+  }
   const started = await skuImageService.generateSkuImages(task.id, {
     userPrompt, facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "mock" }, idempotencyKey: "sku-service-test"
   }, "designer_1");
@@ -61,13 +76,13 @@ async function main() {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     assert.equal(detail.versions.length, 2);
-    assert.ok(detail.versions.every((version) => version.isSaved === false));
+    assert.ok(detail.versions.every((version) => version.isSaved === true));
     details.push(detail);
   }
-  assert.equal((await historyService.listHistory({ workflowType: "sku_image" })).length, 0);
+  assert.equal((await historyService.listHistory({ workflowType: "sku_image" })).length, 4);
   const selected = await skuImageService.selectSkuImageResults(task.id, [details[0].versions[0].id, details[1].versions[0].id]);
   assert.equal(selected.versions.length, 2);
-  assert.deepEqual((await historyService.listHistory({ workflowType: "sku_image" })).map((item) => item.imageType).sort(), ["model", "sku"]);
+  assert.equal((await historyService.listHistory({ workflowType: "sku_image" })).length, 4);
   await assert.rejects(() => skuImageService.selectSkuImageResults(task.id, [details[0].versions[0].id, details[0].versions[1].id]), /one texture/i);
 
   const latestTask = await taskService.createTask({ title: "Latest texture", workflowType: "sku_image", imageTypes: ["sku"] });
@@ -117,6 +132,7 @@ async function main() {
     generationJobs: db.generationJobs.map((job) => job.id === partial.jobs[0].job.id ? { ...job, status: "partial_failed" } : job),
     generatedVersions: db.generatedVersions.filter((version) => version.id !== partialDetail.versions[1].id)
   }));
+  assert.equal((await historyService.listHistory({ taskId: partialTask.id })).length, 1);
   await assert.rejects(
     () => skuImageService.selectSkuImageResults(partialTask.id, [partialDetail.versions[0].id]),
     /complete generation group/i

@@ -114,19 +114,20 @@ async function main() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        assetIds: [assetId], kinds: ["texture", "model"], idempotencyKey: "sku-http-1",
+        assetIds: [assetId], kinds: ["texture"], idempotencyKey: "sku-http-1",
         userPrompt, facts, modelConfig: { provider: "mock" }
       })
     });
     assert.equal(generation.response.status, 202);
-    assert.deepEqual(generation.payload.data.jobs.map((item) => item.job.requestedCount), [2, 2]);
+    assert.deepEqual(generation.payload.data.jobs.map((item) => item.job.requestedCount), [2]);
     assert.match(generation.payload.data.jobs[0].job.prompt.userPrompt, /watermelon-red translucent swatch/i);
     assert.equal(generation.payload.data.task.title, "SKU draft");
 
     const details = await Promise.all(generation.payload.data.jobs.map(({ job }) => waitForJob(baseUrl, job.id)));
     const versions = details.flatMap((detail) => detail.versions);
-    assert.equal(versions.length, 4);
-    assert.equal((await request(baseUrl, "/api/history?workflowType=sku_image")).payload.data.items.length, 0);
+    assert.equal(versions.length, 2);
+    assert.ok(versions.every((version) => version.isSaved === true));
+    assert.equal((await request(baseUrl, "/api/history?workflowType=sku_image")).payload.data.items.length, 2);
 
     const emptyPrompt = await request(baseUrl, `/api/sku-images/${taskId}/generations`, {
       method: "POST",
@@ -137,7 +138,6 @@ async function main() {
     assert.equal(emptyPrompt.payload.error.code, "VALIDATION_ERROR");
 
     const textureVersions = versions.filter((version) => version.imageType === "sku");
-    const modelVersion = versions.find((version) => version.imageType === "model");
     const invalidSelection = await request(baseUrl, `/api/sku-images/${taskId}/selection`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -149,10 +149,10 @@ async function main() {
     const selection = await request(baseUrl, `/api/sku-images/${taskId}/selection`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ versionIds: [textureVersions[0].id, modelVersion.id] })
+      body: JSON.stringify({ versionIds: [textureVersions[0].id] })
     });
     assert.equal(selection.response.status, 200);
-    assert.equal(selection.payload.data.versions.length, 2);
+    assert.equal(selection.payload.data.versions.length, 1);
     assert.equal((await request(baseUrl, "/api/history?workflowType=sku_image")).payload.data.items.length, 2);
 
     console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
