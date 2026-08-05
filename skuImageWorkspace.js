@@ -19,18 +19,14 @@
       assets: [],
       userPrompt: "",
       facts: { productType: "", skuName: "", colorDescription: "", colorValue: "", textureType: "", notes: "" },
-      includeModel: false,
       groups: {
-        texture: { phase: "idle", job: null, versions: [], assets: [], error: "" },
-        model: { phase: "idle", job: null, versions: [], assets: [], error: "" }
+        texture: { phase: "idle", job: null, versions: [], assets: [], error: "" }
       },
-      selected: { texture: null, model: null },
       message: ""
     };
     let inputRevision = 0;
-    let prepareRun = 0;
-    let saveRun = 0;
-    const groupRuns = { texture: 0, model: 0 };
+    let uploadRun = 0;
+    let groupRun = 0;
     const listeners = new Set();
     const snapshot = () => structuredClone(state);
     const update = (patch) => {
@@ -41,17 +37,16 @@
 
     function setFiles(next) {
       inputRevision += 1;
-      saveRun += 1;
+      uploadRun += 1;
+      groupRun += 1;
       files = [...(next || [])].slice(0, 2);
       update({
         taskId: null,
         assets: [],
         phase: "idle",
         groups: {
-          texture: { phase: "idle", job: null, versions: [], assets: [], error: "" },
-          model: { phase: "idle", job: null, versions: [], assets: [], error: "" }
+          texture: { phase: "idle", job: null, versions: [], assets: [], error: "" }
         },
-        selected: { texture: null, model: null },
         message: ""
       });
     }
@@ -64,91 +59,59 @@
       update({ userPrompt: String(value || "") });
     }
 
-    function setIncludeModel(value) {
-      update({ includeModel: Boolean(value), selected: { ...state.selected, model: value ? state.selected.model : null } });
-    }
-
-    async function prepare() {
-      if (!files.length) throw new Error("请上传产品白底图");
+    async function ensureUploaded() {
+      if (state.taskId && state.assets.length) return true;
+      if (!files.length) throw new Error("请选择 1–2 张商品参考图");
       const revision = inputRevision;
-      const run = ++prepareRun;
-      const prepareFiles = [...files];
+      const run = ++uploadRun;
+      const uploadFiles = [...files];
       const title = state.facts.skuName || "AI SKU 图草稿";
-      const isCurrent = () => revision === inputRevision && run === prepareRun;
-      groupRuns.texture += 1;
-      groupRuns.model += 1;
-      saveRun += 1;
+      const isCurrent = () => revision === inputRevision && run === uploadRun;
+      groupRun += 1;
       update({
-        phase: "preparing",
-        message: "",
+        phase: "uploading",
+        message: "正在上传商品参考图…",
         taskId: null,
         assets: [],
         groups: {
-          texture: { phase: "idle", job: null, versions: [], assets: [], error: "" },
-          model: { phase: "idle", job: null, versions: [], assets: [], error: "" }
-        },
-        selected: { texture: null, model: null }
+          texture: { phase: "idle", job: null, versions: [], assets: [], error: "" }
+        }
       });
       try {
         const created = await request("/api/tasks", {
           method: "POST",
-          body: { title, workflowType: "sku_image", imageTypes: ["sku", "model"] }
+          body: { title, workflowType: "sku_image", imageTypes: ["sku"] }
         });
         const form = createFormData();
-        prepareFiles.forEach((file) => form.append("files", file));
+        uploadFiles.forEach((file) => form.append("files", file));
         form.append("type", "product_white_bg");
         const uploaded = await request(`/api/tasks/${created.task.id}/assets/upload`, { method: "POST", body: form });
-        let suggestions = {};
-        try {
-          suggestions = (await request(`/api/sku-images/${created.task.id}/prefill`, { method: "POST" })).suggestions || {};
-        } catch (error) {
-          if (isCurrent()) update({ message: "AI 识别失败，请手工填写资料" });
-        }
-        if (isCurrent()) {
-          update({
-            taskId: created.task.id,
-            assets: uploaded.assets,
-            facts: { ...state.facts, ...Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value)) },
-            phase: "ready"
-          });
-        }
+        if (!isCurrent()) return false;
+        update({ taskId: created.task.id, assets: uploaded.assets, phase: "ready", message: "" });
+        return true;
       } catch (error) {
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         update({
           phase: "failed",
           taskId: null,
           assets: [],
-          message: error.message || "上传准备失败，请重试"
+          message: error.message || "上传失败，请重试"
         });
         throw error;
       }
     }
 
-    async function runKinds(kinds) {
-      if (!state.taskId || !state.assets.length) throw new Error("请先上传并分析商品参考图");
+    async function runKinds() {
+      if (!state.taskId || !state.assets.length) throw new Error("请选择商品参考图后重新生成");
       if (!state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
       const revision = inputRevision;
       const taskId = state.taskId;
-      const runByKind = Object.fromEntries(kinds.map((kind) => [kind, ++groupRuns[kind]]));
-      const isCurrent = (kind) => revision === inputRevision && taskId === state.taskId && runByKind[kind] === groupRuns[kind];
-      saveRun += 1;
-      const finishCurrent = () => {
-        if (!kinds.some(isCurrent)) return;
-        const phase = Object.values(state.groups).some((group) => group.phase === "generating") ? "generating" : "ready";
-        update({ phase });
-      };
-      const clearedGroups = Object.fromEntries(kinds.map((kind) => [kind, {
-        phase: "generating",
-        job: null,
-        versions: [],
-        assets: [],
-        error: ""
-      }]));
+      const run = ++groupRun;
+      const isCurrent = () => revision === inputRevision && taskId === state.taskId && run === groupRun;
       update({
         phase: "generating",
         message: "",
-        groups: { ...state.groups, ...clearedGroups },
-        selected: { ...state.selected, ...Object.fromEntries(kinds.map((kind) => [kind, null])) }
+        groups: { texture: { phase: "generating", job: null, versions: [], assets: [], error: "" } }
       });
       let result;
       try {
@@ -157,35 +120,34 @@
           body: {
             facts: { ...state.facts },
             assetIds: state.assets.map((asset) => asset.id),
-            kinds,
+            kinds: ["texture"],
             modelConfig: { size: "1:1", quality: "draft" },
             userPrompt: state.userPrompt.trim(),
             idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
           }
         });
       } catch (error) {
-        const currentKinds = kinds.filter(isCurrent);
-        if (!currentKinds.length) return;
-        currentKinds.forEach((kind) => updateGroup(kind, { phase: "failed", error: error.message || "生成请求失败，请重试" }));
-        finishCurrent();
+        if (!isCurrent()) return;
+        updateGroup("texture", { phase: "failed", error: error.message || "生成请求失败，请重试" });
+        update({ phase: "ready" });
         update({ message: error.message || "生成请求失败，请重试" });
         throw error;
       }
-      await Promise.all(result.jobs.map(async ({ kind, job }) => {
+      await Promise.all(result.jobs.map(async ({ job }) => {
         try {
           const detail = await pollJob({
             jobId: job.id,
             fetchJob: (id) => request(`/api/generation-jobs/${id}`, { method: "GET" }),
             onUpdate: (next) => {
-              if (isCurrent(kind)) updateGroup(kind, { job: next.job });
+              if (isCurrent()) updateGroup("texture", { job: next.job });
             },
             intervalMs: 1000
           });
-          if (isCurrent(kind)) {
+          if (isCurrent()) {
             const versions = Array.isArray(detail.versions) ? detail.versions : [];
             const assets = Array.isArray(detail.assets) ? detail.assets : [];
             const complete = detail.job.status === "succeeded" && versions.length === 2;
-            updateGroup(kind, {
+            updateGroup("texture", {
               phase: complete ? "ready" : "failed",
               job: detail.job,
               versions,
@@ -194,79 +156,28 @@
             });
           }
         } catch (error) {
-          if (isCurrent(kind)) updateGroup(kind, { phase: "failed", error: error.message || "生成失败" });
+          if (isCurrent()) updateGroup("texture", { phase: "failed", error: error.message || "生成失败" });
         }
       }));
-      finishCurrent();
+      if (isCurrent()) update({ phase: "ready" });
     }
 
-    function generate() {
-      return runKinds(state.includeModel ? ["texture", "model"] : ["texture"]);
+    async function generate() {
+      if (!state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
+      if (!await ensureUploaded()) return;
+      return runKinds();
     }
 
-    function regenerate(kind) {
-      if (!Object.hasOwn(state.groups, kind)) throw new Error("Unknown SKU image group");
-      return runKinds([kind]);
-    }
-
-    function select(kind, versionId) {
-      if (!Object.hasOwn(state.selected, kind)) throw new Error("Unknown SKU image group");
-      if (state.phase === "saving") throw new Error("正在保存选中结果，请稍候");
-      const group = state.groups[kind];
-      if (group.phase !== "ready" || group.versions.length !== 2) {
-        throw new Error("该组尚未生成完整的 2 个候选，请重新生成");
-      }
-      if (!group.versions.some((version) => version.id === versionId)) {
-        throw new Error("Version does not belong to the current group");
-      }
-      update({ selected: { ...state.selected, [kind]: versionId } });
-    }
-
-    async function save() {
-      if (state.phase === "saving") throw new Error("正在保存选中结果，请稍候");
-      if (!state.taskId || !state.assets.length) throw new Error("图片已更换，请重新上传并分析");
-      if (!state.selected.texture) throw new Error("请选择一张产品质地图");
-      const selected = { ...state.selected };
-      const selectedGroups = ["texture", ...(selected.model ? ["model"] : [])];
-      if (selectedGroups.some((kind) => {
-        const group = state.groups[kind];
-        return group.phase !== "ready"
-          || group.versions.length !== 2
-          || !group.versions.some((version) => version.id === selected[kind]);
-      })) {
-        throw new Error("只能保存已完整生成 2 个候选的当前分组");
-      }
-      const revision = inputRevision;
-      const taskId = state.taskId;
-      const run = ++saveRun;
-      const versionIds = [selected.texture, selected.model].filter(Boolean);
-      const isCurrent = () => run === saveRun
-        && revision === inputRevision
-        && taskId === state.taskId
-        && selected.texture === state.selected.texture
-        && selected.model === state.selected.model;
-      update({ phase: "saving", message: "正在保存选中结果…" });
-      try {
-        const result = await request(`/api/sku-images/${taskId}/selection`, { method: "PATCH", body: { versionIds } });
-        if (isCurrent()) update({ phase: "saved", message: "选中结果已保存到保存历史" });
-        return result;
-      } catch (error) {
-        if (!isCurrent()) return undefined;
-        update({ phase: "ready", message: error.message || "保存失败" });
-        throw error;
-      }
+    function regenerate() {
+      return runKinds();
     }
 
     return {
       generate,
       getState: snapshot,
-      prepare,
       regenerate,
-      save,
-      select,
       setField,
       setFiles,
-      setIncludeModel,
       setPrompt,
       subscribe(listener) {
         listeners.add(listener);
@@ -295,11 +206,11 @@
     const run = (action, statusId) => Promise.resolve().then(action).catch((error) => {
       setStatus(statusId, error.message || "操作失败");
     });
-    const renderCandidates = (kind, state) => {
-      const target = byId(kind === "texture" ? "skuImageTextureResults" : "skuImageModelResults");
+    const renderCandidates = (state) => {
+      const target = byId("skuImageTextureResults");
       if (!target) return;
       target.replaceChildren();
-      const group = state.groups[kind];
+      const group = state.groups.texture;
       if (group.phase === "generating") {
         Array.from({ length: 2 }).forEach(() => {
           const skeleton = documentRef.createElement("div");
@@ -312,29 +223,20 @@
       const assets = new Map(group.assets.map((asset) => [asset.id, asset]));
       group.versions.forEach((version, index) => {
         const asset = assets.get(version.assetId);
-        const candidate = documentRef.createElement("button");
-        candidate.type = "button";
-        candidate.className = `sku-image-candidate${state.selected[kind] === version.id ? " is-selected" : ""}`;
+        const candidate = documentRef.createElement("article");
+        candidate.className = "sku-image-candidate";
         candidate.dataset.versionId = version.id;
-        candidate.setAttribute("aria-pressed", state.selected[kind] === version.id ? "true" : "false");
-        candidate.disabled = group.phase !== "ready" || group.versions.length !== 2 || state.phase === "saving";
         const imageUrl = asset?.thumbnailUrl || asset?.url;
         if (imageUrl) {
           const image = documentRef.createElement("img");
           image.src = imageUrl;
-          image.alt = `${kind === "texture" ? "产品质地" : "模特妆效"}候选 ${index + 1}`;
+          image.alt = `产品质地结果 ${index + 1}`;
           candidate.append(image);
         }
-        const check = documentRef.createElement("span");
-        check.className = "sku-image-candidate-check";
-        check.textContent = "✓";
-        check.setAttribute("aria-hidden", "true");
-        candidate.append(check);
         const label = documentRef.createElement("span");
         label.className = "sku-image-candidate-label";
-        label.textContent = `候选 ${index + 1}`;
+        label.textContent = `结果 ${index + 1}`;
         candidate.append(label);
-        candidate.addEventListener("click", () => controller.select(kind, version.id));
         target.append(candidate);
       });
     };
@@ -363,37 +265,19 @@
       });
       const prompt = byId("skuImageUserPrompt");
       if (prompt && documentRef.activeElement !== prompt) prompt.value = state.userPrompt;
-      const includeModel = byId("skuImageIncludeModel");
-      if (includeModel) {
-        includeModel.checked = state.includeModel;
-        includeModel.disabled = state.phase === "saving" || state.phase === "generating";
-      }
-      const prepare = byId("skuImagePrepare");
-      if (prepare) prepare.disabled = !selectedFileCount || state.phase === "preparing";
-      const generationReady = Boolean(state.taskId && state.assets.length && state.userPrompt.trim());
+      const generationReady = Boolean(selectedFileCount && state.userPrompt.trim());
       const generate = byId("skuImageGenerate");
-      if (generate) generate.disabled = !generationReady || ["generating", "saving"].includes(state.phase);
-      const save = byId("skuImageSave");
-      const selectedKinds = ["texture", ...(state.selected.model ? ["model"] : [])];
-      const selectionsReady = selectedKinds.every((kind) => state.groups[kind].phase === "ready" && state.groups[kind].versions.length === 2);
-      if (save) {
-        save.disabled = !state.taskId || !state.assets.length || !state.selected.texture || !selectionsReady || ["generating", "saving"].includes(state.phase);
-        save.textContent = state.phase === "saving" ? "正在保存…" : "保存选中结果";
+      if (generate) generate.disabled = !generationReady || ["uploading", "generating"].includes(state.phase);
+      setStatus("skuImageInputStatus", state.message || (!selectedFileCount ? "请选择 1–2 张商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : "")));
+      const group = state.groups.texture;
+      const status = group.error || ({ generating: "正在生成 2 张结果…", ready: "2 张结果已保存到历史", failed: "生成失败" }[group.phase]) || "固定生成 2 张结果";
+      setStatus("skuImageTextureStatus", status);
+      const retry = byId("skuImageRetryTexture");
+      if (retry) {
+        retry.hidden = group.phase !== "failed" && !group.versions.length;
+        retry.disabled = !state.taskId || !state.assets.length || !state.userPrompt.trim() || group.phase === "generating" || state.phase === "uploading";
       }
-      setStatus("skuImageInputStatus", state.message || (state.phase === "preparing" ? "正在上传并分析商品图…" : (!state.assets.length ? "请先上传并分析商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : ""))));
-      ["texture", "model"].forEach((kind) => {
-        const group = state.groups[kind];
-        const status = group.error || ({ generating: "正在生成 2 个候选…", ready: `已生成 ${group.versions.length} 个候选`, failed: "生成失败" }[group.phase])
-          || (kind === "texture" ? "固定生成 2 个候选" : "开启后生成 2 个候选");
-        setStatus(kind === "texture" ? "skuImageTextureStatus" : "skuImageModelStatus", status);
-        const retry = byId(kind === "texture" ? "skuImageRetryTexture" : "skuImageRetryModel");
-        if (retry) {
-          retry.hidden = group.phase !== "failed" && !group.versions.length;
-          retry.disabled = !generationReady || group.phase === "generating" || state.phase === "saving";
-        }
-        renderCandidates(kind, state);
-      });
-      setStatus("skuImageSaveStatus", ["saving", "saved"].includes(state.phase) || state.message ? state.message : "");
+      renderCandidates(state);
     };
     const render = typeof options.render === "function" ? options.render : defaultRender;
     const unsubscribe = controller.subscribe((state) => render(state, previews));
@@ -418,15 +302,11 @@
       previews = nextFiles.map((file) => globalThis.URL?.createObjectURL?.(file)).filter(Boolean);
       controller.setFiles(nextFiles);
     });
-    bind("skuImageIncludeModel", "change", (event) => controller.setIncludeModel(event.target.checked));
-    bind("skuImagePrepare", "click", () => run(() => controller.prepare(), "skuImageInputStatus"));
     bind("skuImageForm", "submit", (event) => {
       event.preventDefault();
       run(() => controller.generate(), "skuImageInputStatus");
     });
-    bind("skuImageRetryTexture", "click", () => run(() => controller.regenerate("texture"), "skuImageTextureStatus"));
-    bind("skuImageRetryModel", "click", () => run(() => controller.regenerate("model"), "skuImageModelStatus"));
-    bind("skuImageSave", "click", () => run(() => controller.save(), "skuImageSaveStatus"));
+    bind("skuImageRetryTexture", "click", () => run(() => controller.regenerate(), "skuImageTextureStatus"));
     mountedController = controller;
     mountedView = view;
     return { controller, destroy() { unsubscribe(); revokePreviews(); } };
