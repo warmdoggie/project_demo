@@ -415,12 +415,9 @@ function hardRegressionCount(bound) {
   const gateRank = { passed: 0, manual_review: 1, failed: 2 };
   return evaluationPairs(bound).filter(({ baseline, optimized }) => {
     if (gateRank[optimized.fidelityGate] > gateRank[baseline.fidelityGate]) return true;
-    const baselineFindings = new Set(baseline.criticalFindings.map((finding) => (
-      `${finding.code}\u0000${finding.evidenceRef}\u0000${finding.failureLocation}`
-    )));
-    return optimized.criticalFindings.some((finding) => !baselineFindings.has(
-      `${finding.code}\u0000${finding.evidenceRef}\u0000${finding.failureLocation}`
-    ));
+    const findingIdentity = (finding) => contentDigest([finding.code, finding.evidenceRef, finding.failureLocation]);
+    const baselineFindings = new Set(baseline.criticalFindings.map(findingIdentity));
+    return optimized.criticalFindings.some((finding) => !baselineFindings.has(findingIdentity(finding)));
   }).length;
 }
 

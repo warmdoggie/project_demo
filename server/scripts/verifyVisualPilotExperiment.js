@@ -204,6 +204,26 @@ expect(manualRegression.decision === "stop" && manualRegression.hardRegressionCo
   && changedCritical.decision === "stop" && changedCritical.hardRegressionCount === 1,
 `Manual-review worsening and equal-count changed critical identities must stop: ${manualRegression.decision}/${manualRegression.hardRegressionCount},${changedCritical.decision}/${changedCritical.hardRegressionCount}`);
 
+const nulCollisionFixture = fixture("expand", "nul-collision-secret", 3, {
+  evaluationTransform(input, entry) {
+    if (entry.taskId !== taskFixture.tasks[0].taskId || entry.candidateIndex !== 0) return;
+    input.fidelityFindings = [entry.arm === "baseline" ? {
+      code: "a",
+      severity: "critical",
+      evidenceRef: "b\0c",
+      failureLocation: "d"
+    } : {
+      code: "a\0b",
+      severity: "critical",
+      evidenceRef: "c",
+      failureLocation: "d"
+    }];
+  }
+});
+const nulCollision = calculateExperimentOutcome(nulCollisionFixture, authority);
+expect(nulCollision.decision === "stop" && nulCollision.hardRegressionCount === 1,
+  `NUL-containing critical tuples must retain unambiguous identity: ${nulCollision.decision}/${nulCollision.hardRegressionCount}`);
+
 function categoryPlan(plan) {
   return ({ category, categoryIndex }) => plan[category][categoryIndex];
 }
