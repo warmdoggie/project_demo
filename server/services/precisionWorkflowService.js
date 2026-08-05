@@ -304,7 +304,7 @@ async function createExactEditOperation(itemId, input = {}, actorId = "local-use
     throw createHttpError(400, "VALIDATION_ERROR", "Every reference must belong to the task");
   }
   const assetRoles = { sourceImageId, replacementReferenceIds, referenceIds };
-  const modelConfig = input.modelConfig || { provider: "mock" };
+  const modelConfig = { ...(input.modelConfig || {}), provider: "apimart" };
   const operationMode = text(input.editMode) === "guided_edit" ? "guided_edit" : "exact_edit";
   if (operationMode === "exact_edit") {
     generationProvider.assertSupports({

@@ -90,7 +90,6 @@
             <div class="method-picker">
               <button type="button" class="method-card primary-method" data-method="suite">
                 <span class="method-number">01</span>
-                <span class="method-status">可用</span>
                 <span class="method-icon">✦</span>
                 <strong>AI 生成套图</strong>
                 <p>上传产品与基础需求，在画布中一次生成多张风格统一的电商图片。</p>
@@ -100,9 +99,8 @@
 
               <button type="button" class="method-card" data-method="single">
                 <span class="method-number">02</span>
-                <span class="method-status">可用</span>
                 <span class="method-icon">◇</span>
-                <strong>手工 AI 单张制作</strong>
+                <strong>单张制图</strong>
                 <p>围绕参考图逐张创作，AI 负责背景、模特与局部素材，美工完成合成。</p>
                 <span class="method-meta"><b>效率与准确度平衡</b></span>
                 <span class="method-action">进入单张画布 <i>→</i></span>
@@ -110,9 +108,8 @@
 
               <button type="button" class="method-card" data-method="precision">
                 <span class="method-number">03</span>
-                <span class="method-status">可用</span>
                 <span class="method-icon">⌖</span>
-                <strong>精确需求 + AI 辅助</strong>
+                <strong>精确修图</strong>
                 <p>按明确要求精修已有版本，支持指定替换、精确排版、人工交付和版本审核。</p>
                 <span class="method-meta"><b>质量优先</b></span>
                 <span class="method-action">进入精修画布 <i>→</i></span>
@@ -123,12 +120,12 @@
             <header><span>PRODUCT TOOLS</span><h3>商品工具</h3></header>
             <div class="tool-method-list">
               <button type="button" class="method-card tool-method" data-method="productLibrary">
-                <span class="method-number">04</span><span class="method-status">可用</span>
+                <span class="method-number">04</span>
                 <strong>商品卡仓库</strong><p>管理商品资料、SKU 和商品图片。</p>
                 <span class="method-action">进入商品卡仓库 <i>→</i></span>
               </button>
               <button type="button" class="method-card tool-method sku-tool-method" data-method="skuImage">
-                <span class="method-number">05</span><span class="method-status">可用</span>
+                <span class="method-number">05</span>
                 <strong>AI SKU 图</strong><p>生成产品质地图和可选模特妆效图。</p>
                 <span class="method-action">生成 SKU 图 <i>→</i></span>
               </button>
@@ -736,19 +733,21 @@
                   <button type="button" class="precision-material-picker" data-reference-library-target="precisionReplacementFile">
                     <span>＋</span><span><strong>指定替换参照</strong><small id="precisionReplacementLabel">从素材库选择</small></span>
                   </button>
-                  <div class="precision-replacement-list" id="precisionReplacementList" aria-live="polite"></div>
+                  <div class="precision-reference-list" id="precisionReplacementList" data-precision-reference-list="precisionReplacementFile" aria-live="polite"></div>
                 </div>
                 <div class="precision-material-picker-wrap">
                   <input type="file" id="precisionAngleFile" accept="image/*" multiple data-precision-role="product_angle" hidden>
                   <button type="button" class="precision-material-picker" data-reference-library-target="precisionAngleFile">
                     <span>＋</span><span><strong>产品角度图</strong><small id="precisionAngleLabel">从素材库选择</small></span>
                   </button>
+                  <div class="precision-reference-list" data-precision-reference-list="precisionAngleFile" aria-live="polite"></div>
                 </div>
                 <div class="precision-material-picker-wrap">
                   <input type="file" id="precisionLayoutFile" accept="image/*" multiple data-precision-role="layout_reference" hidden>
                   <button type="button" class="precision-material-picker" data-reference-library-target="precisionLayoutFile">
                     <span>＋</span><span><strong>排版参考图</strong><small id="precisionLayoutLabel">从素材库选择</small></span>
                   </button>
+                  <div class="precision-reference-list" data-precision-reference-list="precisionLayoutFile" aria-live="polite"></div>
                 </div>
               </div>
             </section>

@@ -5,6 +5,8 @@ const path = require("path");
 
 async function main() {
   delete process.env.AI_PROVIDER;
+  process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+  process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
   process.env.STORAGE_DRIVER = "sqlite";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-domain-"));
 

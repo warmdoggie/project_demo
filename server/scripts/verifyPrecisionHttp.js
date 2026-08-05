@@ -14,8 +14,14 @@ async function main() {
   process.env.AUTH_REQUIRED = "false";
   process.env.SESSION_SECRET = "precision-http-session-secret";
   process.env.FIDELITY_VERIFICATION_ENABLED = "true";
+  process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+  process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
   // Keep a local .env from overriding the Provider selected by each test request.
   process.env.AI_PROVIDER = "";
+
+  const apimartProvider = require("../providers/apimartProvider");
+  const mockProvider = require("../providers/mockProvider");
+  apimartProvider.generate = mockProvider.generate;
 
   const { app, ready } = require("../index");
   await ready;
@@ -88,6 +94,7 @@ async function main() {
     });
     assert.equal(sourceVersion.status, 201);
 
+    delete process.env.APIMART_EXACT_EDIT_ENABLED;
     const unsupported = await request(`/api/precision-items/${itemId}/exact-edits`, "POST", {
       sourceImageId: sourceAssetId, instruction: "只修改苹果",
       lockedElements: ["模特", "背景"], allowedChanges: ["苹果"],
@@ -95,6 +102,7 @@ async function main() {
     });
     assert.equal(unsupported.status, 409);
     assert.equal(unsupported.body.error.code, "PROVIDER_CAPABILITY_UNSUPPORTED");
+    process.env.APIMART_EXACT_EDIT_ENABLED = "true";
 
     const replacement = await request(`/api/tasks/${taskId}/assets`, "POST", {
       type: "replacement_reference", fileName: "exact-apple.png", url: "/uploads/exact-apple.png",
@@ -112,6 +120,7 @@ async function main() {
       allowedChanges: ["手中的苹果", "苹果边缘光影"]
     });
     assert.equal(exactEdit.status, 202);
+    assert.equal(exactEdit.body.data.job.modelConfig.provider, "apimart");
     const completedJob = await waitForJob(exactEdit.body.data.job.id);
     assert.equal(completedJob.body.data.job.status, "succeeded");
     const exactVersion = completedJob.body.data.versions[0];

@@ -14,6 +14,21 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const { assertLivePrecisionReady } = require("./smokePrecisionProviderLive");
 
+  process.env.AI_PROVIDER = "mock";
+  assert.equal(generationProvider.resolveProviderName({
+    operationMode: "guided_edit",
+    modelConfig: { provider: "apimart" }
+  }), "apimart");
+  assert.equal(generationProvider.resolveProviderName({
+    operationMode: "exact_edit",
+    modelConfig: { provider: "apimart" }
+  }), "apimart");
+  assert.equal(generationProvider.resolveProviderName({
+    operationMode: "generate",
+    modelConfig: { provider: "apimart" }
+  }), "mock");
+  delete process.env.AI_PROVIDER;
+
   assert.throws(
     () => assertLivePrecisionReady({
       AI_PROVIDER: "apimart",
@@ -140,9 +155,12 @@ async function main() {
     editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
     lockedElements: ["background", "layout"],
     allowedChanges: ["selected object"],
-    modelConfig: { provider: "apimart", size: "1:1" }
+    modelConfig: { provider: "mock", size: "1:1", quality: "high" }
   }, "designer-1");
   assert.equal(guided.job.operationMode, "guided_edit");
+  assert.equal(guided.job.modelConfig.provider, "apimart");
+  assert.equal(guided.job.modelConfig.size, "1:1");
+  assert.equal(guided.job.modelConfig.quality, "high");
 
   await assert.rejects(
     precisionWorkflowService.createExactEditOperation(item.id, {
@@ -156,6 +174,8 @@ async function main() {
     (error) => error.code === "VALIDATION_ERROR"
   );
 
+  process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+  process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
   const exact = await precisionWorkflowService.createExactEditOperation(item.id, {
     sourceImageId: source.id,
     replacementReferenceIds: [apple.id],
@@ -171,6 +191,8 @@ async function main() {
   assert.equal(exact.job.precisionOperationId, exact.operation.id);
   assert.deepEqual(exact.job.lockedElements, ["模特身份", "脸部", "手势", "服装", "背景", "构图"]);
 
+  delete process.env.APIMART_EXACT_EDIT_ENABLED;
+  delete process.env.APIMART_IMAGE_MODEL;
   console.log(JSON.stringify({ ok: true, cases: 20, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 

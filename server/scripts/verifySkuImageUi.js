@@ -806,6 +806,10 @@ async function main() {
   const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
   const workspaceSource = fs.readFileSync(path.join(root, "skuImageWorkspace.js"), "utf8");
   const serverSource = fs.readFileSync(path.join(root, "server/index.js"), "utf8");
+  const homepageMarkup = html.match(/<section class="method-home-layout"[\s\S]*?<\/section>/)?.[0] || "";
+  assert.ok(homepageMarkup.includes("<strong>单张制图</strong>"), "Homepage method 02 uses the shortened title");
+  assert.ok(homepageMarkup.includes("<strong>精确修图</strong>"), "Homepage method 03 uses the shortened title");
+  assert.ok(!homepageMarkup.includes("method-status"), "Homepage method cards do not show availability badges");
   for (const required of [
     'class="method-home-layout"', 'class="method-creation-zone"', 'class="method-tool-zone"',
     'data-method="productLibrary"', 'data-method="skuImage"', 'id="skuImageView"',

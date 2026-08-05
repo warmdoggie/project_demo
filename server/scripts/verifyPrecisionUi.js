@@ -101,6 +101,8 @@ function createPrecisionBehaviorHarness(failedJob = {
   byId("precisionOperationType").value = "object_replacement";
 
   const sharedA = { id: "reference-a", fileName: "shared-a.png", url: "/shared-a.png" };
+  const sharedAngle = { id: "reference-angle", fileName: "angle.png", url: "/angle.png" };
+  const sharedLayout = { id: "reference-layout", fileName: "layout.png", url: "/layout.png" };
   const persistedA = {
     id: "task-a",
     type: "replacement_reference",
@@ -115,6 +117,20 @@ function createPrecisionBehaviorHarness(failedJob = {
     url: "/persisted-b.png",
     metadata: { precisionItemId: "item-1", referenceAssetId: "reference-b" }
   };
+  const persistedAngle = {
+    id: "task-angle",
+    type: "product_angle",
+    fileName: "angle.png",
+    url: "/angle.png",
+    metadata: { precisionItemId: "item-1", referenceAssetId: "reference-angle" }
+  };
+  const persistedLayout = {
+    id: "task-layout",
+    type: "layout_reference",
+    fileName: "layout.png",
+    url: "/layout.png",
+    metadata: { precisionItemId: "item-1", referenceAssetId: "reference-layout" }
+  };
   const sourceAsset = {
     id: "source-1",
     type: "source_image",
@@ -124,13 +140,17 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
   const workspaceFixture = {
     items: [{ id: "item-1" }],
-    assets: [sourceAsset, persistedA, persistedB],
+    assets: [sourceAsset, persistedA, persistedB, persistedAngle, persistedLayout],
     versions: []
   };
   const requests = [];
   const selectionStore = createSelectionStore();
   selectionStore.configure("precisionReplacementFile", { multiple: true });
   selectionStore.replace("precisionReplacementFile", [sharedA]);
+  selectionStore.configure("precisionAngleFile", { multiple: true });
+  selectionStore.replace("precisionAngleFile", [sharedAngle]);
+  selectionStore.configure("precisionLayoutFile", { multiple: true });
+  selectionStore.replace("precisionLayoutFile", [sharedLayout]);
 
   const frameAssetLibrary = {
     get: (inputId) => selectionStore.get(inputId),
@@ -142,7 +162,12 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
   const document = {
     createElement: () => createFakeElement(),
-    getElementById: byId
+    getElementById: byId,
+    querySelector: (selector) => {
+      const match = selector.match(/^\[data-precision-reference-list="([^"]+)"\]$/);
+      if (!match) return null;
+      return byId(match[1] === "precisionReplacementFile" ? "precisionReplacementList" : `${match[1]}List`);
+    }
   };
   const window = {
     FrameAssetLibrary: frameAssetLibrary,
@@ -177,7 +202,12 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
   vm.runInNewContext(workspace, context, { filename: "precisionWorkspace.js" });
 
-  return { byId, requests, workspace: window.PrecisionWorkspace };
+  return {
+    byId,
+    referenceList: (inputId) => byId(`${inputId}List`),
+    requests,
+    workspace: window.PrecisionWorkspace
+  };
 }
 
 async function settleAsyncEvents() {
@@ -229,11 +259,22 @@ async function verifyReplacementReferenceBehavior() {
   const harness = createPrecisionBehaviorHarness();
   await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
 
+  expect(harness.referenceList("precisionAngleFile").children.length === 1, "Angle references render inside their picker");
+  expect(harness.referenceList("precisionLayoutFile").children.length === 1, "Layout references render inside their picker");
+  expect(
+    harness.referenceList("precisionAngleFile").children[0].children.length === 2,
+    "Reference thumbnails render without a visible file name"
+  );
+  harness.referenceList("precisionAngleFile").children[0].children[1].click();
+  expect(harness.referenceList("precisionAngleFile").children.length === 0, "Removing an angle reference clears only its list");
+  expect(harness.byId("precisionReplacementList").children.length === 2, "Removing an angle reference preserves replacements");
+  expect(harness.referenceList("precisionLayoutFile").children.length === 1, "Removing an angle reference preserves layout references");
+
   let list = harness.byId("precisionReplacementList");
-  list.children[0].children[2].click();
+  list.children[0].children[1].click();
   list = harness.byId("precisionReplacementList");
   expect(
-    list.children.length === 1 && list.children[0].children[1].textContent === "persisted-b.png",
+    list.children.length === 1 && list.children[0].children[0].alt === "persisted-b.png",
     "Removing shared A keeps persisted B visible"
   );
   expect(harness.byId("precisionReplacementLabel").textContent === "已指定 1 张精准替换参照", "Removing shared A keeps the one-reference summary");
@@ -245,7 +286,7 @@ async function verifyReplacementReferenceBehavior() {
     "Removing shared A submits only persisted B"
   );
 
-  list.children[0].children[2].click();
+  list.children[0].children[1].click();
   expect(list.children.length === 0, "Removing the final reference clears the visible list");
   expect(harness.byId("precisionReplacementLabel").textContent === "从素材库选择", "Removing the final reference resets the summary");
   let validationError = null;
@@ -285,10 +326,21 @@ expect(
     precisionWorkspaceHtml.includes('aria-live="polite"'),
   "Replacement references expose a live per-item list"
 );
-expect(styles.includes(".precision-replacement-list") && styles.includes(".precision-replacement-remove"), "Replacement references have scoped list and remove styles");
-expect(workspace.includes("function renderReplacementReferences(assets)"), "Precision workspace renders selected replacement references");
-expect(workspace.includes("function syncReplacementLibrarySelection(assets)"), "Library replacement changes synchronize resolved task assets");
-expect(workspace.includes('window.FrameAssetLibrary?.remove("precisionReplacementFile", referenceAssetId)'), "Removing a replacement updates the shared selection");
+for (const inputId of ["precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"]) {
+  expect(
+    precisionWorkspaceHtml.includes(`data-precision-reference-list="${inputId}"`),
+    `${inputId} should render references inside its picker`
+  );
+}
+expect(
+  styles.includes(".precision-reference-list {") &&
+    styles.includes("grid-auto-flow:column") &&
+    styles.includes("overflow-x:auto"),
+  "Reference thumbnails share a single-row horizontally scrolling list style"
+);
+expect(workspace.includes("function renderReferenceList(inputId, assets)"), "Precision workspace shares reference rendering across roles");
+expect(workspace.includes("function syncReferenceLibrarySelection(inputId, assets)"), "Library reference changes synchronize resolved task assets by role");
+expect(workspace.includes("window.FrameAssetLibrary?.remove(inputId, referenceAssetId)"), "Removing a reference updates the matching shared selection");
 expect(
   workspace.includes("state.replacementAssets = state.replacementAssets.filter") &&
     workspace.includes("state.libraryTaskAssets.delete(cacheKey)"),
@@ -423,19 +475,20 @@ const librarySubscription = workspace.slice(
   workspace.indexOf("window.FrameAssetLibrary?.subscribe"),
   workspace.indexOf("async function open(", workspace.indexOf("window.FrameAssetLibrary?.subscribe"))
 );
+expect(librarySubscription.includes('inputId === "precisionSourceFile"'), "Source selection keeps its dedicated summary branch");
+expect(librarySubscription.includes('"precisionSourceLabel"'), "Source selection updates its dedicated label");
 for (const [inputId, labelId] of [
-  ["precisionSourceFile", "precisionSourceLabel"],
   ["precisionReplacementFile", "precisionReplacementLabel"],
   ["precisionAngleFile", "precisionAngleLabel"],
   ["precisionLayoutFile", "precisionLayoutLabel"]
 ]) {
-  expect(librarySubscription.includes(`inputId === "${inputId}"`), `${inputId} should have a summary branch`);
-  expect(librarySubscription.includes(`"${labelId}"`), `${inputId} should update ${labelId}`);
+  expect(workspace.includes(`${inputId}: "${labelId}"`), `${inputId} should map to ${labelId}`);
 }
+expect(librarySubscription.includes("updateReferenceLabel(inputId, references.length)"), "Multi-reference selections share label updates");
 
 verifyReplacementReferenceBehavior()
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 91 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 99 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;
