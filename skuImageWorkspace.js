@@ -109,9 +109,9 @@
       const run = ++groupRun;
       const isCurrent = () => revision === inputRevision && taskId === state.taskId && run === groupRun;
       update({
-        phase: "generating",
-        message: "",
-        groups: { texture: { phase: "generating", job: null, versions: [], assets: [], error: "" } }
+        phase: "submitting",
+        message: "正在提交生成任务…",
+        groups: { texture: { phase: "submitting", job: null, versions: [], assets: [], error: "" } }
       });
       let result;
       try {
@@ -132,6 +132,13 @@
         update({ phase: "ready" });
         update({ message: error.message || "生成请求失败，请重试" });
         throw error;
+      }
+      if (isCurrent()) {
+        update({
+          phase: "generating",
+          message: "正在生成 2 张 SKU 图…",
+          groups: { texture: { ...state.groups.texture, phase: "generating" } }
+        });
       }
       await Promise.all(result.jobs.map(async ({ job }) => {
         try {
@@ -159,7 +166,7 @@
           if (isCurrent()) updateGroup("texture", { phase: "failed", error: error.message || "生成失败" });
         }
       }));
-      if (isCurrent()) update({ phase: "ready" });
+      if (isCurrent()) update({ phase: "ready", message: "" });
     }
 
     async function generate() {
@@ -267,15 +274,15 @@
       if (prompt && documentRef.activeElement !== prompt) prompt.value = state.userPrompt;
       const generationReady = Boolean(selectedFileCount && state.userPrompt.trim());
       const generate = byId("skuImageGenerate");
-      if (generate) generate.disabled = !generationReady || ["uploading", "generating"].includes(state.phase);
+      if (generate) generate.disabled = !generationReady || ["uploading", "submitting", "generating"].includes(state.phase);
       setStatus("skuImageInputStatus", state.message || (!selectedFileCount ? "请选择 1–2 张商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : "")));
       const group = state.groups.texture;
-      const status = group.error || ({ generating: "正在生成 2 张结果…", ready: "2 张结果已保存到历史", failed: "生成失败" }[group.phase]) || "固定生成 2 张结果";
+      const status = group.error || ({ submitting: "正在提交生成任务…", generating: "正在生成 2 张结果…", ready: "2 张结果已保存到历史", failed: "生成失败" }[group.phase]) || "固定生成 2 张结果";
       setStatus("skuImageTextureStatus", status);
       const retry = byId("skuImageRetryTexture");
       if (retry) {
         retry.hidden = group.phase !== "failed" && !group.versions.length;
-        retry.disabled = !state.taskId || !state.assets.length || !state.userPrompt.trim() || group.phase === "generating" || state.phase === "uploading";
+        retry.disabled = !state.taskId || !state.assets.length || !state.userPrompt.trim() || ["uploading", "submitting", "generating"].includes(state.phase);
       }
       renderCandidates(state);
     };

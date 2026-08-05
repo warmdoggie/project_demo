@@ -54,7 +54,8 @@ async function main() {
     });
     assert.equal(providerDefault.job.modelConfig.provider, "apimart");
   } finally {
-    process.env.AI_PROVIDER = previousProvider;
+    if (previousProvider === undefined) delete process.env.AI_PROVIDER;
+    else process.env.AI_PROVIDER = previousProvider;
   }
   const started = await skuImageService.generateSkuImages(task.id, {
     userPrompt, facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "mock" }, idempotencyKey: "sku-service-test"

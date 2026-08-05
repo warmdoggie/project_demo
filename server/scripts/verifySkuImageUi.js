@@ -79,6 +79,47 @@ function createScenario() {
   };
 }
 
+async function verifySubmittingGenerationTransition() {
+  const generationAcceptance = createDeferred();
+  const generationRequested = createDeferred();
+  const pollCompletion = createDeferred();
+  const pollStarted = createDeferred();
+  const request = async (url) => {
+    if (url === "/api/tasks") return { task: { id: "task_transition" } };
+    if (url === "/api/tasks/task_transition/assets/upload") return { assets: [{ id: "transition_asset" }] };
+    if (url === "/api/sku-images/task_transition/generations") {
+      generationRequested.resolve();
+      return generationAcceptance.promise;
+    }
+    if (url.startsWith("/api/generation-jobs/")) return {};
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controller = createController({
+    request,
+    pollJob: async () => {
+      pollStarted.resolve();
+      return pollCompletion.promise;
+    },
+    createFormData: () => new TestFormData()
+  });
+  controller.setFiles([{ name: "transition.png" }]);
+  controller.setPrompt("Show honest generation progress.");
+  const pending = controller.generate();
+  await generationRequested.promise;
+  assert.equal(controller.getState().phase, "submitting");
+  assert.equal(controller.getState().message, "正在提交生成任务…");
+
+  generationAcceptance.resolve({ jobs: [{ kind: "texture", job: { id: "transition_job" } }] });
+  await pollStarted.promise;
+  assert.equal(controller.getState().phase, "generating");
+  assert.equal(controller.getState().message, "正在生成 2 张 SKU 图…");
+
+  pollCompletion.resolve(completedDetail("transition_job"));
+  await pending;
+  assert.equal(controller.getState().phase, "ready");
+  assert.equal(controller.getState().message, "");
+}
+
 async function verifyOneClickTextureLifecycle() {
   const { controller, requests } = createScenario();
   const primaryFile = { name: "primary.png" };
@@ -581,6 +622,7 @@ function verifyStaticUiContracts() {
 }
 
 async function main() {
+  await verifySubmittingGenerationTransition();
   await verifyOneClickTextureLifecycle();
   await verifyUploadFailureRetainsInputsForRetry();
   await verifyGenerationCreationRetryReusesUpload();
