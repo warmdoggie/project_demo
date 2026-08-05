@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const { createHttpError } = require("../utils/errors");
-const { validateAnnotationBatchArtifact, validateResolvedAnnotationBatchArtifact } = require("./annotationSchema");
+const { validateResolvedAnnotationBatchArtifact } = require("./annotationSchema");
 const { SHA256_PATTERN, freezeClone } = require("./artifactSchema");
 const { selectApprovedFabe } = require("./fabeRegistry");
 const { validatePatternSelectionArtifact } = require("./patternCatalog");
@@ -57,32 +57,27 @@ function hasSuppliedPack(task) {
 }
 
 function verifyTaskParents(parents, authority) {
-  const standardKeys = ["preparedManifestArtifact", "fabeApprovalArtifacts", "annotationBatchArtifact", "patternSelectionArtifacts"];
-  const resolvedKeys = [...standardKeys, "annotationSourceArtifacts", "annotationAgreementArtifact"];
-  const resolved = parents?.annotationBatchArtifact?.artifactType === "signed-resolved-annotation-batch-v2";
-  if (!(resolved ? hasExactKeys(parents, resolvedKeys) : hasExactKeys(parents, standardKeys))
+  const resolvedKeys = ["preparedManifestArtifact", "fabeApprovalArtifacts", "annotationBatchArtifact", "patternSelectionArtifacts", "annotationSourceArtifacts", "annotationAgreementArtifact"];
+  if (parents?.annotationBatchArtifact?.artifactType !== "signed-resolved-annotation-batch-v2") {
+    fail("VISUAL_TASK_RESOLVED_ANNOTATION_REQUIRED", "Task 4 batches require the resolved Gate 2 annotation chain");
+  }
+  if (!hasExactKeys(parents, resolvedKeys)
     || !Array.isArray(parents.fabeApprovalArtifacts) || !parents.fabeApprovalArtifacts.length
     || !Array.isArray(parents.patternSelectionArtifacts) || !parents.patternSelectionArtifacts.length) {
     fail("VISUAL_TASK_PARENT_INVALID", "Task batch requires signed manifest, FABE, annotation, and pattern-selection parents");
   }
   const preparedManifest = validatePreparedManifestArtifact(parents.preparedManifestArtifact, authority);
   const fabe = parents.fabeApprovalArtifacts.map((artifact) => ({ artifact, claims: selectApprovedFabe(artifact, authority) }));
-  let annotationBatch;
-  let annotationChainArtifacts = [];
-  if (resolved) {
-    if (!Array.isArray(parents.annotationSourceArtifacts) || parents.annotationSourceArtifacts.length !== 2 || !parents.annotationAgreementArtifact) {
-      fail("VISUAL_TASK_PARENT_INVALID", "Resolved task annotations require both signed source batches and the Gate 2 agreement");
-    }
-    annotationBatch = validateResolvedAnnotationBatchArtifact(parents.annotationBatchArtifact, {
-      preparedManifestArtifact: parents.preparedManifestArtifact,
-      leftAnnotationArtifact: parents.annotationSourceArtifacts[0],
-      rightAnnotationArtifact: parents.annotationSourceArtifacts[1],
-      agreementArtifact: parents.annotationAgreementArtifact
-    }, authority);
-    annotationChainArtifacts = [...parents.annotationSourceArtifacts, parents.annotationAgreementArtifact];
-  } else {
-    annotationBatch = validateAnnotationBatchArtifact(parents.annotationBatchArtifact, parents.preparedManifestArtifact, authority);
+  if (!Array.isArray(parents.annotationSourceArtifacts) || parents.annotationSourceArtifacts.length !== 2 || !parents.annotationAgreementArtifact) {
+    fail("VISUAL_TASK_PARENT_INVALID", "Resolved task annotations require both signed source batches and the Gate 2 agreement");
   }
+  const annotationBatch = validateResolvedAnnotationBatchArtifact(parents.annotationBatchArtifact, {
+    preparedManifestArtifact: parents.preparedManifestArtifact,
+    leftAnnotationArtifact: parents.annotationSourceArtifacts[0],
+    rightAnnotationArtifact: parents.annotationSourceArtifacts[1],
+    agreementArtifact: parents.annotationAgreementArtifact
+  }, authority);
+  const annotationChainArtifacts = [...parents.annotationSourceArtifacts, parents.annotationAgreementArtifact];
   const patternSelections = parents.patternSelectionArtifacts.map((artifact) => {
     const declared = authority.verify(artifact, {
       artifactType: "signed-pattern-selection-v2",
@@ -108,7 +103,7 @@ function verifyTaskParents(parents, authority) {
   if (allArtifacts.some((artifact) => !SHA256_PATTERN.test(artifact?.payloadDigest))) {
     fail("VISUAL_TASK_PARENT_INVALID", "Task parent artifact digests are invalid");
   }
-  return { preparedManifest, fabe, annotationBatch, patternSelections, artifacts: allArtifacts, resolvedAnnotation: resolved };
+  return { preparedManifest, fabe, annotationBatch, patternSelections, artifacts: allArtifacts, resolvedAnnotation: true };
 }
 
 function parentArtifactDigests(parents) {

@@ -92,8 +92,8 @@ function validateRealPilotManifest(manifest) {
   ));
   const listingCount = new Set(normalized.samples.map((sample) => sample.listingId)).size;
   const categoryCount = new Set(normalized.samples.map((sample) => sample.normalizedCategory)).size;
-  if (normalized.samples.length < 30 || normalized.samples.length > 60 || listingCount < 12 || listingCount > 30 || categoryCount < 4 || categoryCount > 8) {
-    invalid("SAMPLE_REAL_PILOT_ENVELOPE_INVALID", "Real pilot requires 30-60 images, 12-30 listings, and 4-8 categories", { imageCount: normalized.samples.length, listingCount, categoryCount });
+  if (normalized.samples.length < 30 || normalized.samples.length > 60 || listingCount < 12 || listingCount > 20 || categoryCount < 4 || categoryCount > 6) {
+    invalid("SAMPLE_REAL_PILOT_ENVELOPE_INVALID", "Real pilot requires 30-60 images, 12-20 listings, and 4-6 categories", { imageCount: normalized.samples.length, listingCount, categoryCount });
   }
   const required = ["productFamilyId", "sourceUrlOrInternalSource", "capturedAt", "width", "height", "reviewStatus", "rightsStatus", "rightsReviewedBy", "rightsReviewedAt"];
   normalized.samples.forEach((sample) => {

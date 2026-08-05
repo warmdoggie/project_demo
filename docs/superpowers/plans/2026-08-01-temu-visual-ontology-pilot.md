@@ -1235,6 +1235,7 @@ git commit -m "test: gate visual ontology pilot readiness"
 - Create: `visual-pilot/pilot-2026-08-01/annotations/annotator-b.json`
 - Create: `visual-pilot/pilot-2026-08-01/annotations/gate-2-approval.json`
 - Create: `visual-pilot/pilot-2026-08-01/agreement.json`
+- Create: `visual-pilot/pilot-2026-08-01/agreement-artifacts.json` (restricted annotator custody)
 - Create: `visual-pilot/pilot-2026-08-01/experiment/signed-task-bundle.json`
 - Create: `visual-pilot/pilot-2026-08-01/experiment/compiled/compiled-constraints.json`
 - Create: `visual-pilot/pilot-2026-08-01/experiment/matrix-private.json`
@@ -1274,7 +1275,7 @@ Run:
 npm run visual-pilot -- agreement --left visual-pilot/pilot-2026-08-01/annotations/annotator-a.json --right visual-pilot/pilot-2026-08-01/annotations/annotator-b.json --approval visual-pilot/pilot-2026-08-01/annotations/gate-2-approval.json --out visual-pilot/pilot-2026-08-01/agreement.json
 ```
 
-Expected readiness gate: signed v2 batches cover the same prepared-manifest sample/context set. Gate 2 supplies exactly one `left`, `right`, or complete validated `canonical` selection for every disagreement. The output includes both signed sources, the signed agreement, and the signed resolved batch with all four authenticated parents. Important-information coverage is approximately 90%, core categorical agreement is approximately 80%, ambiguous/duplicate fields are 10-15% or less, and trained median review time is 5-10 minutes. If any resolution or gate fails, stop before generation, revise the source/catalog as appropriate, and rerun the affected annotations.
+Expected readiness gate: signed v2 batches cover the same prepared-manifest sample/context set. Gate 2 supplies exactly one `left`, `right`, or complete validated `canonical` selection for every disagreement. Public `agreement.json` contains only safe summary counts/rates and signed-artifact metadata. Restricted adjacent `agreement-artifacts.json` contains both signed sources, the complete agreement/resolutions, the signed resolved batch with all four authenticated parents, and raw provenance; Task 4 consumes this restricted custody, never the public summary alone. Important-information coverage is approximately 90%, core categorical agreement is approximately 80%, ambiguous/duplicate fields are 10-15% or less, and trained median review time is 5-10 minutes. If any resolution or gate fails, stop before generation, revise the source/catalog as appropriate, and rerun the affected annotations.
 
 - [ ] **Step 4: Approve pattern cards and 6–12 generation tasks**
 

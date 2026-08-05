@@ -55,7 +55,7 @@ let authenticatedFixture;
 function getAuthenticatedFixture() {
   if (authenticatedFixture) return authenticatedFixture;
   const fixture = createVisualConstraintFixture();
-  const leftAnnotationArtifact = fixture.annotationBatchArtifact;
+  const leftAnnotationArtifact = fixture.leftAnnotationArtifact;
   const rightBatch = {
     schemaVersion: leftAnnotationArtifact.payload.schemaVersion,
     ontologyVersion: leftAnnotationArtifact.payload.ontologyVersion,

@@ -12,6 +12,7 @@ const {
 } = require("../visualOntology/pilotExperiment");
 const { createTaskBatchArtifact } = require("../visualOntology/taskBatch");
 const { buildRealManifestInput, createVisualConstraintFixture } = require("./fixtures/promptVisualConstraintInput");
+const pilotRunner = require("./runVisualOntologyPilot");
 
 function expect(condition, message) { if (!condition) throw new Error(message); }
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
@@ -448,8 +449,8 @@ function rawAnnotationBatch(artifact, annotatorId) {
   };
 }
 
-const leftPath = writeFixture("left-annotations.json", rawAnnotationBatch(taskFixture.annotationBatchArtifact, "annotation_fixture_author"));
-const rightBatchDraft = rawAnnotationBatch(taskFixture.annotationBatchArtifact, "annotation_fixture_peer");
+const leftPath = writeFixture("left-annotations.json", rawAnnotationBatch(taskFixture.leftAnnotationArtifact, "annotation_fixture_author"));
+const rightBatchDraft = rawAnnotationBatch(taskFixture.leftAnnotationArtifact, "annotation_fixture_peer");
 rightBatchDraft.records[0].values.find((entry) => entry.fieldId === "D01.F002").value = "PEER BRAND";
 const rightPath = writeFixture("right-annotations.json", rightBatchDraft);
 const agreementApproval = {
@@ -467,19 +468,59 @@ const agreementPath = path.join(cliRoot, "agreement.json");
 const agreementRun = spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", approvalPath, "--out", agreementPath]);
 expect(agreementRun.status === 0, `Signed agreement phase must succeed: ${agreementRun.stderr}`);
 const agreementOutput = readFixture(agreementPath);
-expect(agreementOutput.leftAnnotationArtifact.payloadDigest === taskFixture.annotationBatchArtifact.payloadDigest,
-  "Agreement must sign the canonical Task 3 annotation batch used by downstream tasks");
-expect(agreementOutput.agreementArtifact.artifactType === "signed-annotation-agreement-v2"
-  && agreementOutput.agreementArtifact.parentDigests.length === 2,
+const agreementArtifactsPath = path.join(cliRoot, "agreement-artifacts.json");
+const agreementCustody = readFixture(agreementArtifactsPath);
+expect(agreementOutput.artifacts.leftAnnotation.artifactType === "visual-annotation-batch-v2"
+  && !Object.hasOwn(agreementOutput.artifacts.leftAnnotation, "payloadDigest")
+  && agreementCustody.leftAnnotationArtifact.payloadDigest === taskFixture.leftAnnotationArtifact.payloadDigest,
+"Public agreement metadata must identify the signed source type without publishing its raw-derived digest");
+expect(agreementCustody.agreementArtifact.artifactType === "signed-annotation-agreement-v2"
+  && agreementCustody.agreementArtifact.parentDigests.length === 2,
 "Agreement must sign the Gate 2 result over both annotation artifacts");
-expect(agreementOutput.resolvedAnnotationArtifact.artifactType === "signed-resolved-annotation-batch-v2"
-  && agreementOutput.resolvedAnnotationArtifact.parentDigests.includes(agreementOutput.agreementArtifact.payloadDigest),
+expect(agreementCustody.resolvedAnnotationArtifact.artifactType === "signed-resolved-annotation-batch-v2"
+  && agreementCustody.resolvedAnnotationArtifact.parentDigests.includes(agreementCustody.agreementArtifact.payloadDigest),
 "Agreement must sign one canonical resolved annotation artifact over both batches and Gate 2 proof");
+const publicAgreementJson = JSON.stringify(agreementOutput);
+expect(!/["']?(records|openDescription|evidenceRegions|note|adjudication|resolutions)["']?\s*:/.test(publicAgreementJson)
+  && !publicAgreementJson.includes("PEER BRAND") && !publicAgreementJson.includes("left visible")
+  && ![agreementCustody.leftAnnotationArtifact, agreementCustody.rightAnnotationArtifact, agreementCustody.agreementArtifact, agreementCustody.resolvedAnnotationArtifact]
+    .some((artifact) => publicAgreementJson.includes(artifact.payloadDigest))
+  && agreementOutput.gate2Summary.sampleCount === 30 && agreementOutput.gate2Summary.disagreementCount === 1,
+"Public agreement output must contain only public-safe Gate 2 counts, rates, and artifact metadata");
+expect(JSON.stringify(agreementCustody).includes("PEER BRAND") && agreementCustody.leftAnnotationArtifact && agreementCustody.rightAnnotationArtifact,
+  "Restricted agreement custody must retain full signed sources, resolutions, and resolved output");
+expectCode(() => pilotRunner.compileTaskBatch({
+  taskBatchArtifact: taskFixture.taskBatchArtifact,
+  taskBatchParents: agreementOutput,
+  matrixOptions: { candidatesPerArm: 3, secret: "public-only-secret", reviewerId: "public_only_reviewer", signedAt: "2026-08-05T00:00:00.000Z" }
+}, authority), "VISUAL_PILOT_RESOLVED_ANNOTATION_REQUIRED", "Public agreement output alone must not authorize Task 4 compilation");
 const existingAgreementPath = path.join(cliRoot, "existing-agreement.json");
 fs.writeFileSync(existingAgreementPath, "agreement-sentinel\n", "utf8");
 expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", approvalPath, "--out", existingAgreementPath]),
   "PILOT_OUTPUT_EXISTS", "Agreement must never overwrite an existing signed Gate 2 output");
 expect(fs.readFileSync(existingAgreementPath, "utf8") === "agreement-sentinel\n", "Agreement must preserve an existing output");
+const custodyCollisionPath = path.join(cliRoot, "custody-collision-agreement-artifacts.json");
+const custodyCollisionPublic = path.join(cliRoot, "custody-collision-agreement.json");
+fs.writeFileSync(custodyCollisionPath, "agreement-custody-sentinel\n", "utf8");
+expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPath, "--approval", approvalPath, "--out", custodyCollisionPublic]),
+  "PILOT_OUTPUT_EXISTS", "Agreement must preflight restricted custody before publishing public output");
+expect(!fs.existsSync(custodyCollisionPublic) && fs.readFileSync(custodyCollisionPath, "utf8") === "agreement-custody-sentinel\n",
+  "Agreement custody collision must preserve the sentinel and publish no public partial");
+const partialAgreementPath = path.join(cliRoot, "partial-agreement.json");
+let partialStdout = "";
+let partialStderr = "";
+const partialStatus = pilotRunner.main(["agreement", "--left", leftPath, "--right", rightPath, "--approval", approvalPath, "--out", partialAgreementPath], {
+  stdout: { write: (value) => { partialStdout += value; } },
+  stderr: { write: (value) => { partialStderr += value; } }
+}, {
+  authority,
+  onWriteStage(stage, state) {
+    if (stage === "pre-rename" && state.targetPath.endsWith("partial-agreement-artifacts.json")) throw new Error("injected agreement custody failure");
+  }
+});
+expect(partialStatus === 1 && !partialStdout && partialStderr.includes("PILOT_OPERATION_FAILED")
+  && !fs.existsSync(partialAgreementPath) && !fs.existsSync(path.join(cliRoot, "partial-agreement-artifacts.json")),
+"Agreement publication failure must roll back the public member and restricted temporary member");
 
 const malformedApproval = copy(agreementApproval);
 malformedApproval.agreementReview = { reviewerId: "gate_2_reviewer" };
@@ -501,14 +542,14 @@ expectSpawnCode(spawnRunner(["agreement", "--left", leftPath, "--right", rightPa
 const runnerParents = {
   ...taskFixture.taskBatchParents,
   preparedManifestArtifact: preparedOutput.preparedManifestArtifact,
-  annotationBatchArtifact: agreementOutput.resolvedAnnotationArtifact,
-  annotationSourceArtifacts: [agreementOutput.leftAnnotationArtifact, agreementOutput.rightAnnotationArtifact],
-  annotationAgreementArtifact: agreementOutput.agreementArtifact
+  annotationBatchArtifact: agreementCustody.resolvedAnnotationArtifact,
+  annotationSourceArtifacts: [agreementCustody.leftAnnotationArtifact, agreementCustody.rightAnnotationArtifact],
+  annotationAgreementArtifact: agreementCustody.agreementArtifact
 };
 const runnerTasks = copy(taskFixture.tasks);
 runnerTasks.forEach((task) => {
   task.baselineInput.registry = copy(taskFixture.factRegistry);
-  task.annotationBatchDigest = agreementOutput.resolvedAnnotationArtifact.payloadDigest;
+  task.annotationBatchDigest = agreementCustody.resolvedAnnotationArtifact.payloadDigest;
 });
 const runnerTaskBatch = createTaskBatchArtifact({ platform: "TEMU", tasks: runnerTasks }, {
   reviewerId: "task_batch_reviewer",
@@ -556,7 +597,7 @@ alteredSourceInput.taskBatchParents.annotationSourceArtifacts[1].payload.records
 expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("altered-source-task.json", alteredSourceInput), "--out", path.join(cliRoot, "altered-source-compile")]),
   "VISUAL_ARTIFACT_SIGNATURE_INVALID", "Compile must reject an altered Gate 2 source annotation batch");
 const unresolvedProofInput = copy(compileInput);
-unresolvedProofInput.taskBatchParents.annotationBatchArtifact = agreementOutput.leftAnnotationArtifact;
+unresolvedProofInput.taskBatchParents.annotationBatchArtifact = agreementCustody.leftAnnotationArtifact;
 expectSpawnCode(spawnRunner(["compile", "--task", writeFixture("proof-without-resolution-task.json", unresolvedProofInput), "--out", path.join(cliRoot, "proof-without-resolution-compile")]),
   "VISUAL_PILOT_RESOLVED_ANNOTATION_REQUIRED", "Gate 2 proof without the resolved annotation artifact must not authorize compilation");
 const wrongKeyRun = spawnRunner(["compile", "--task", taskPath, "--out", path.join(cliRoot, "wrong-key-compile")], {
@@ -803,8 +844,8 @@ console.log(JSON.stringify({
     chain: {
       preparedManifest: preparedOutput.preparedManifestArtifact.payloadDigest,
       fabeApprovals: runnerParents.fabeApprovalArtifacts.map((artifact) => artifact.payloadDigest),
-      annotationBatches: [agreementOutput.leftAnnotationArtifact.payloadDigest, agreementOutput.rightAnnotationArtifact.payloadDigest],
-      agreement: agreementOutput.agreementArtifact.payloadDigest,
+      annotationBatches: [agreementCustody.leftAnnotationArtifact.payloadDigest, agreementCustody.rightAnnotationArtifact.payloadDigest],
+      agreement: agreementCustody.agreementArtifact.payloadDigest,
       patternSelections: runnerParents.patternSelectionArtifacts.map((artifact) => artifact.payloadDigest),
       taskBatch: runnerTaskBatch.payloadDigest,
       constraintPacks: compiledOutput.tasks.map((task) => task.packArtifact.payloadDigest),

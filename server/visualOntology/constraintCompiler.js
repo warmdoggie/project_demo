@@ -4,7 +4,7 @@ const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("../ser
 const { validateFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill } = require("../services/temuSlotSkills");
 const { adaptAnnotationToConstraints } = require("./annotationConstraintAdapter");
-const { validateAnnotationBatchArtifact, validateResolvedAnnotationBatchArtifact } = require("./annotationSchema");
+const { validateResolvedAnnotationBatchArtifact } = require("./annotationSchema");
 const { SHA256_PATTERN, contentDigest, deepFreeze } = require("./artifactSchema");
 const { selectApprovedFabe } = require("./fabeRegistry");
 const { getPattern, validatePatternSelectionArtifact } = require("./patternCatalog");
@@ -19,8 +19,9 @@ const PRIORITY = Object.freeze({ product_fact: 600, platform: 500, slot: 400, co
 const STRENGTHS = new Set(["hard", "target", "direction", "copy", "negative", "evaluation", "review"]);
 const OPERATORS = new Set(["equals", "range", "includes", "excludes"]);
 const PAYLOAD_KEYS = [...SECTION_KEYS, "schemaVersion", "compilerVersion", "taskId", "category", "slotId", "parentArtifactDigests", "sourceIndex", "ruleDigest"];
-const DEPENDENCY_KEYS = ["taskId", "factRegistry", "preparedManifestArtifact", "fabeApprovalArtifacts", "annotationBatchArtifact", "taskBatchArtifact", "patternSelectionArtifacts"];
-const RESOLVED_DEPENDENCY_KEYS = [...DEPENDENCY_KEYS, "annotationSourceArtifacts", "annotationAgreementArtifact"];
+const RESOLVED_DEPENDENCY_KEYS = ["taskId", "factRegistry", "preparedManifestArtifact", "fabeApprovalArtifacts", "annotationBatchArtifact", "taskBatchArtifact", "patternSelectionArtifacts", "annotationSourceArtifacts", "annotationAgreementArtifact"];
+const MIN_RULES = 15;
+const MAX_RULES = 30;
 
 function fail(code, message, details) {
   throw createHttpError(400, code, message, details);
@@ -50,8 +51,10 @@ function compareCanonicalStrings(left, right) {
 }
 
 function verifyCompilerParents(input, authority) {
-  const resolved = input?.annotationBatchArtifact?.artifactType === "signed-resolved-annotation-batch-v2";
-  if (!hasExactKeys(input, resolved ? RESOLVED_DEPENDENCY_KEYS : DEPENDENCY_KEYS) || !text(input.taskId) || !Array.isArray(input.fabeApprovalArtifacts)
+  if (input?.annotationBatchArtifact?.artifactType !== "signed-resolved-annotation-batch-v2") {
+    fail("VISUAL_CONSTRAINT_RESOLVED_ANNOTATION_REQUIRED", "Task 4 constraint packs require the resolved Gate 2 annotation chain");
+  }
+  if (!hasExactKeys(input, RESOLVED_DEPENDENCY_KEYS) || !text(input.taskId) || !Array.isArray(input.fabeApprovalArtifacts)
     || !input.fabeApprovalArtifacts.length || !Array.isArray(input.patternSelectionArtifacts) || !input.patternSelectionArtifacts.length) {
     fail("VISUAL_CONSTRAINT_INPUT_INVALID", "Constraint compiler requires one canonical signed-parent input");
   }
@@ -67,20 +70,16 @@ function verifyCompilerParents(input, authority) {
     fabeApprovalArtifacts: input.fabeApprovalArtifacts,
     annotationBatchArtifact: input.annotationBatchArtifact,
     patternSelectionArtifacts: input.patternSelectionArtifacts,
-    ...(resolved ? {
-      annotationSourceArtifacts: input.annotationSourceArtifacts,
-      annotationAgreementArtifact: input.annotationAgreementArtifact
-    } : {})
+    annotationSourceArtifacts: input.annotationSourceArtifacts,
+    annotationAgreementArtifact: input.annotationAgreementArtifact
   };
   const preparedManifest = validatePreparedManifestArtifact(input.preparedManifestArtifact, authority);
-  const annotationBatch = resolved
-    ? validateResolvedAnnotationBatchArtifact(input.annotationBatchArtifact, {
-      preparedManifestArtifact: input.preparedManifestArtifact,
-      leftAnnotationArtifact: input.annotationSourceArtifacts?.[0],
-      rightAnnotationArtifact: input.annotationSourceArtifacts?.[1],
-      agreementArtifact: input.annotationAgreementArtifact
-    }, authority)
-    : validateAnnotationBatchArtifact(input.annotationBatchArtifact, input.preparedManifestArtifact, authority);
+  const annotationBatch = validateResolvedAnnotationBatchArtifact(input.annotationBatchArtifact, {
+    preparedManifestArtifact: input.preparedManifestArtifact,
+    leftAnnotationArtifact: input.annotationSourceArtifacts?.[0],
+    rightAnnotationArtifact: input.annotationSourceArtifacts?.[1],
+    agreementArtifact: input.annotationAgreementArtifact
+  }, authority);
   const taskBatchPayload = validateTaskBatchArtifact(input.taskBatchArtifact, taskParents, authority);
   const task = taskBatchPayload.tasks.find((item) => item.taskId === input.taskId);
   if (!task) fail("VISUAL_CONSTRAINT_TASK_INVALID", "Compiler task must resolve to the verified task batch", { taskId: input.taskId });
@@ -113,7 +112,8 @@ function verifyCompilerParents(input, authority) {
     input.preparedManifestArtifact,
     ...selectedFabeArtifacts,
     input.annotationBatchArtifact,
-    ...(resolved ? [...input.annotationSourceArtifacts, input.annotationAgreementArtifact] : []),
+    ...input.annotationSourceArtifacts,
+    input.annotationAgreementArtifact,
     input.taskBatchArtifact,
     patternArtifact
   ];
@@ -264,26 +264,33 @@ function dedupeAndSelect(candidates) {
   [...byCode.values()].forEach((rule) => {
     if (!filtered.some((higher) => higher.fieldId === rule.fieldId && higher.priority > rule.priority && higher.operator && rule.operator && rulesConflict(higher, rule))) filtered.push(rule);
   });
-  const mandatory = filtered.filter((rule) => rule.section === "identityLocks" || (rule.section === "negativeConstraints" && ["slot", "pattern"].includes(rule.sourceKind)));
-  if (mandatory.length > 70) fail("VISUAL_CONSTRAINT_MANDATORY_OVERFLOW", "Mandatory constraints exceed the 70-rule limit");
+  const mandatory = filtered.filter((rule) => rule.section === "identityLocks"
+    || ["hard", "negative"].includes(rule.strength)
+    || rule.section === "negativeConstraints"
+    || (rule.section === "evaluationRules" && ["slot", "pattern"].includes(rule.sourceKind))
+    || (rule.section === "manualReviewTriggers" && ["annotation", "pattern"].includes(rule.sourceKind)));
+  if (mandatory.length > MAX_RULES) fail("VISUAL_CONSTRAINT_MANDATORY_OVERFLOW", `Mandatory constraints exceed the ${MAX_RULES}-rule limit`);
   const selected = [...mandatory];
   const codes = new Set(selected.map((rule) => rule.code));
   ["compositionTargets", "evaluationRules", "requiredVisuals", "copyRules"].forEach((section) => {
     const rule = filtered.find((item) => item.section === section && !codes.has(item.code));
     if (rule) { selected.push(rule); codes.add(rule.code); }
   });
-  const annotation = filtered.find((rule) => rule.sourceKind === "annotation" && !codes.has(rule.code));
-  if (annotation && selected.length < 70) { selected.push(annotation); codes.add(annotation.code); }
+  const annotation = selected.some((rule) => rule.sourceKind === "annotation")
+    ? null
+    : filtered.find((rule) => rule.sourceKind === "annotation" && !codes.has(rule.code));
+  if (annotation && selected.length < MAX_RULES) { selected.push(annotation); codes.add(annotation.code); }
+  if (selected.length > MAX_RULES) fail("VISUAL_CONSTRAINT_MANDATORY_OVERFLOW", `Mandatory coverage exceeds the ${MAX_RULES}-rule limit`);
   filtered.forEach((rule) => {
-    if (selected.length < 70 && !codes.has(rule.code)) { selected.push(rule); codes.add(rule.code); }
+    if (selected.length < MAX_RULES && !codes.has(rule.code)) { selected.push(rule); codes.add(rule.code); }
   });
-  if (selected.length < 15 || selected.length > 70
+  if (selected.length < MIN_RULES || selected.length > MAX_RULES
     || !selected.some((rule) => rule.section === "identityLocks")
     || !selected.some((rule) => rule.sourceKind === "slot")
     || !selected.some((rule) => rule.section === "compositionTargets")
     || !selected.some((rule) => rule.section === "negativeConstraints")
     || !selected.some((rule) => rule.section === "evaluationRules")) {
-    fail("VISUAL_CONSTRAINT_RULE_COUNT_INVALID", "Constraint pack cannot meet 15-70 rule coverage", { ruleCount: selected.length });
+    fail("VISUAL_CONSTRAINT_RULE_COUNT_INVALID", `Constraint pack cannot meet ${MIN_RULES}-${MAX_RULES} rule coverage`, { ruleCount: selected.length });
   }
   return selected;
 }
@@ -344,7 +351,7 @@ function validatePackPayload(payload, verified) {
     fail("VISUAL_CONSTRAINT_PACK_INVALID", "Constraint pack payload is invalid");
   }
   const rules = SECTION_KEYS.flatMap((section) => payload[section]);
-  if (rules.length < 15 || rules.length > 70) fail("VISUAL_CONSTRAINT_RULE_COUNT_INVALID", "Constraint pack must contain 15-70 rules");
+  if (rules.length < MIN_RULES || rules.length > MAX_RULES) fail("VISUAL_CONSTRAINT_RULE_COUNT_INVALID", `Constraint pack must contain ${MIN_RULES}-${MAX_RULES} rules`);
   const codes = new Set();
   rules.forEach((rule) => {
     const required = ["code", "text", "strength", "priority", "sourceKey", "sourceRef", "fieldId"];

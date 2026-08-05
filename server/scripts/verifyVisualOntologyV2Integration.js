@@ -506,6 +506,11 @@ const experimentInput = {
 const outcome = calculateExperimentOutcome(experimentInput, authority);
 expect(outcome.decision === "expand" && outcome.denominators.baselineCandidates === 18 && outcome.denominators.optimizedCandidates === 18,
   "Valid full signed chain must derive the bound 36-candidate outcome");
+const packRuleCounts = compiled.tasks.map((task) => [
+  "identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules", "negativeConstraints", "evaluationRules", "manualReviewTriggers"
+].reduce((count, section) => count + task.packArtifact.payload[section].length, 0));
+expect(Math.min(...packRuleCounts) >= 15 && Math.max(...packRuleCounts) <= 30,
+  `Every signed pack must contain 15-30 rules: ${Math.min(...packRuleCounts)}-${Math.max(...packRuleCounts)}`);
 
 const adversarial = {};
 const forgedFabe = copy(chain.fabeApprovalArtifact);
@@ -815,5 +820,11 @@ console.log(JSON.stringify({
     decision: outcome.decision
   },
   applicability: { contexts: contexts.length, minimum: Math.min(...contextCounts), maximum: Math.max(...contextCounts) },
+  contracts: {
+    corpus: { images: [30, 60], listings: [12, 20], categories: [4, 6] },
+    constraintPackRules: { minimum: Math.min(...packRuleCounts), maximum: Math.max(...packRuleCounts), approvedBounds: [15, 30] },
+    task4ResolvedGate2Only: true,
+    publicAgreementRestrictedCustody: true
+  },
   adversarial
 }, null, 2));

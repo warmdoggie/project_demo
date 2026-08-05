@@ -233,8 +233,51 @@ const resignedSummary = authority.sign({
 });
 expectError(() => validatePreparedManifestArtifact(resignedSummary, authority), "VISUAL_PREPARED_MANIFEST_CONTENT_INVALID");
 
-const tooManyCategories = copy(real);
-tooManyCategories.samples.forEach((sample, index) => { sample.normalizedCategory = `category_${index % 9}`; });
-expectError(() => validateRealPilotManifest(tooManyCategories), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+function corpusWithCounts(listingCount, categoryCount) {
+  const corpus = copy(real);
+  corpus.samples.forEach((sample, index) => {
+    const listingIndex = index % listingCount;
+    sample.listingId = `boundary_listing_${String(listingIndex + 1).padStart(3, "0")}`;
+    sample.productFamilyId = `boundary_family_${String(listingIndex + 1).padStart(3, "0")}`;
+    sample.normalizedCategory = `boundary_category_${listingIndex % categoryCount}`;
+  });
+  return corpus;
+}
+function oneSplitAssignments(corpus) {
+  return Object.fromEntries([...new Set(corpus.samples.map((sample) => sample.listingId))].map((listingId) => [listingId, "discovery"]));
+}
 
-console.log(JSON.stringify({ ok: true, samples: manifest.samples.length, signedSamples: prepared.samples.length }, null, 2));
+const boundaryCorpora = [[12, 4], [12, 6], [20, 4], [20, 6]].map(([listingCount, categoryCount]) => {
+  const corpus = corpusWithCounts(listingCount, categoryCount);
+  expect(validateRealPilotManifest(corpus).samples.length === 30, `${listingCount}-listing/${categoryCount}-category raw boundary must pass`);
+  const artifact = createPreparedManifestArtifact(corpus, oneSplitAssignments(corpus), {
+    ...review,
+    reviewId: `boundary_review_${listingCount}_${categoryCount}`
+  }, authority);
+  const validated = validatePreparedManifestArtifact(artifact, authority);
+  expect(validated.summary.listingCount === listingCount && validated.summary.categoryCount === categoryCount,
+    `${listingCount}-listing/${categoryCount}-category signed boundary must pass`);
+  return validated;
+});
+
+const tooManyListings = corpusWithCounts(21, 6);
+const tooManyCategories = corpusWithCounts(20, 7);
+expectError(() => validateRealPilotManifest(tooManyListings), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+expectError(() => validateRealPilotManifest(tooManyCategories), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+const resignedTooManyListings = copy(preparedArtifact);
+resignedTooManyListings.payload.samples = tooManyListings.samples;
+expectError(() => validatePreparedManifestArtifact(resignPrepared(resignedTooManyListings), authority), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+const resignedTooManyCategories = copy(preparedArtifact);
+resignedTooManyCategories.payload.samples = tooManyCategories.samples;
+expectError(() => validatePreparedManifestArtifact(resignPrepared(resignedTooManyCategories), authority), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+
+console.log(JSON.stringify({
+  ok: true,
+  samples: manifest.samples.length,
+  signedSamples: prepared.samples.length,
+  corpusBounds: {
+    listings: [Math.min(...boundaryCorpora.map((item) => item.summary.listingCount)), Math.max(...boundaryCorpora.map((item) => item.summary.listingCount))],
+    categories: [Math.min(...boundaryCorpora.map((item) => item.summary.categoryCount)), Math.max(...boundaryCorpora.map((item) => item.summary.categoryCount))],
+    rejected: { listings: 21, categories: 7 }
+  }
+}, null, 2));

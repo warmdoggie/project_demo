@@ -1,9 +1,12 @@
 const { contentDigest } = require("../visualOntology/artifactSchema");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { buildFactRegistry, validateFactRegistry } = require("../services/promptFactRegistry");
+const { COMMON_PRODUCT_IDENTITY_LOCKS } = require("../services/productRetouchPolicy");
+const { getSlotSkill } = require("../services/temuSlotSkills");
 const { validateAnnotationBatchArtifact } = require("../visualOntology/annotationSchema");
 const { adaptAnnotationToConstraints } = require("../visualOntology/annotationConstraintAdapter");
 const { validatePreparedManifestArtifact } = require("../visualOntology/sampleManifest");
+const { buildExperimentMatrix } = require("../visualOntology/pilotExperiment");
 const {
   VISUAL_CONSTRAINT_COMPILER_VERSION,
   VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION,
@@ -61,7 +64,7 @@ expect(!skuClaimError && skuClaimRegistry.facts.some((fact) => fact.type === "sk
   && fact.lockLevel === "reference_only" && Array.isArray(fact.approvedCopy)), "SKU-specific claims must use the canonical reference-only fact shape");
 
 const preparedManifest = validatePreparedManifestArtifact(fixture.preparedManifestArtifact, fixture.authority);
-const annotationBatch = validateAnnotationBatchArtifact(fixture.annotationBatchArtifact, fixture.preparedManifestArtifact, fixture.authority);
+const annotationBatch = validateAnnotationBatchArtifact(fixture.leftAnnotationArtifact, fixture.preparedManifestArtifact, fixture.authority);
 let adaptedAnnotations;
 let adapterError;
 try {
@@ -165,21 +168,33 @@ expect(VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION === "visual-constraint-pack-v2"
   && VISUAL_CONSTRAINT_COMPILER_VERSION === "visual-constraint-compiler-v2"
   && pack.schemaVersion === VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION
   && pack.compilerVersion === VISUAL_CONSTRAINT_COMPILER_VERSION, "Constraint pack must carry exact v2 versions");
-expect(rules.length >= 15 && rules.length <= 70, "Constraint pack must contain 15-70 real rules");
+expect(rules.length >= 15 && rules.length <= 30, "Constraint pack must contain 15-30 real rules");
 expect(pack.taskId === fixture.selectedTask.taskId && pack.category === "cosmetics" && pack.slotId === "hero", "Pack scope must come from the authenticated task");
-expect(pack.parentArtifactDigests.length === 5 && artifact.parentDigests.join("|") === pack.parentArtifactDigests.join("|"), "Pack envelope and payload must bind five verified parent artifacts");
+expect(pack.parentArtifactDigests.length === 8 && artifact.parentDigests.join("|") === pack.parentArtifactDigests.join("|"), "Pack envelope and payload must bind the complete eight-artifact resolved Gate 2 chain");
 expect(pack.ruleDigest === contentDigest(Object.fromEntries([
   "identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules", "negativeConstraints", "evaluationRules", "manualReviewTriggers"
 ].map((section) => [section, pack[section]]))), "Pack rule digest must bind canonical sections");
 expect(pack.identityLocks.some((rule) => rule.sourceRef === "brand_name"), "Real canonical registry facts must compile");
 expect(pack.requiredVisuals.some((rule) => rule.sourceRef === "fabe_001") && pack.copyRules.some((rule) => rule.sourceRef === "fabe_001"), "Signed FABE must compile to visual and copy rules");
-expect(pack.compositionTargets.some((rule) => rule.fieldId === "D03.F019"), "Observed composition annotations must compile");
-expect(pack.styleDirections.some((rule) => rule.fieldId === "D02.F011")
-  && !pack.compositionTargets.some((rule) => rule.fieldId === "D02.F011"), "Inference annotations must not become composition targets");
+expect(pack.compositionTargets.some((rule) => rule.sourceRef === "slot:hero"), "Required slot composition coverage must survive the 30-rule budget");
+expect(!pack.compositionTargets.some((rule) => rule.fieldId === "D02.F011"), "Inference annotations must never become composition targets when lower-priority style rules are budgeted out");
 expect(pack.evaluationRules.some((rule) => rule.fieldId === "D03.F020")
   && !pack.compositionTargets.some((rule) => rule.fieldId === "D03.F020"), "Evaluation annotations must not become composition targets");
 expect(!rules.some((rule) => rule.code === "annotation_D01.F002"), "Fact annotations must not override authoritative facts");
 expect(pack.negativeConstraints.some((rule) => rule.code === "competitor_identity"), "Approved pattern competitor identity must remain a negative constraint");
+expect(COMMON_PRODUCT_IDENTITY_LOCKS.every((lock) => pack.identityLocks.some((rule) => rule.code === `identity_lock_${lock}`))
+  && Object.values(fixture.factRegistry.byId).filter((fact) => fact.lockLevel === "exact").every((fact) => pack.identityLocks.some((rule) => rule.code === `fact_${fact.factId}`)),
+"The 30-rule budget must retain every hard product identity requirement");
+expect(getSlotSkill("hero").negativeElements.every((code) => pack.negativeConstraints.some((rule) => rule.code === code))
+  && pack.evaluationRules.some((rule) => rule.code === "evaluate_identity_preserved")
+  && pack.evaluationRules.some((rule) => rule.code === "evaluate_slot_composition"),
+"The 30-rule budget must retain required compliance negatives and fidelity evaluation coverage");
+expect(artifact.parentDigests.includes(fixture.annotationBatchArtifact.payloadDigest)
+  && artifact.parentDigests.includes(fixture.leftAnnotationArtifact.payloadDigest)
+  && artifact.parentDigests.includes(fixture.rightAnnotationArtifact.payloadDigest)
+  && artifact.parentDigests.includes(fixture.annotationAgreementArtifact.payloadDigest)
+  && pack.sourceIndex.some((source) => source.sourceType === "annotation" && source.parentArtifactDigest === fixture.annotationBatchArtifact.payloadDigest),
+"The pack must retain resolved Gate 2 ancestry and selected annotation provenance");
 expect(!rules.some((rule) => rule.section !== "negativeConstraints" && /competitor|reference logo|reference package/i.test(rule.text)), "Competitor identity, brand, and copy must not enter own-product constraints");
 const lowestFactPriority = Math.min(...pack.identityLocks.filter((rule) => rule.sourceRef in fixture.factRegistry.byId).map((rule) => rule.priority));
 const highestNonFactPriority = Math.max(...rules.filter((rule) => !(rule.sourceRef in fixture.factRegistry.byId)).map((rule) => rule.priority));
@@ -199,6 +214,18 @@ forgedDigest.payload.ruleDigest = contentDigest(Object.fromEntries([
 ].map((section) => [section, forgedDigest.payload[section]])));
 forgedDigest.payloadDigest = contentDigest(forgedDigest.payload);
 expectError(() => validateVisualConstraintPack(forgedDigest, fixture.dependencies, fixture.authority), "VISUAL_ARTIFACT_SIGNATURE_INVALID");
+const oversized = copy(artifact);
+while (ruleList(oversized.payload).length < 31) {
+  const source = oversized.payload.styleDirections[0] || oversized.payload.compositionTargets[0];
+  oversized.payload.styleDirections.push({ ...copy(source), code: `resigned_oversized_${ruleList(oversized.payload).length}` });
+}
+oversized.payload.ruleDigest = contentDigest(Object.fromEntries([
+  "identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules", "negativeConstraints", "evaluationRules", "manualReviewTriggers"
+].map((section) => [section, oversized.payload[section]])));
+const resignedOversized = fixture.authority.sign({ ...oversized, payload: oversized.payload });
+expectError(() => validateVisualConstraintPack(resignedOversized, fixture.dependencies, fixture.authority), "VISUAL_CONSTRAINT_RULE_COUNT_INVALID");
+const overflowFixture = createVisualConstraintFixture({ mandatoryOverflow: true });
+expectError(() => compileVisualConstraintPack(overflowFixture.dependencies, overflowFixture.authority), "VISUAL_CONSTRAINT_MANDATORY_OVERFLOW");
 const wrongAuthority = createHmacArtifactAuthority({ keyId: "wrong-task-4-key", secret: "wrong-task-4-secret" });
 expectError(() => validateVisualConstraintPack(artifact, fixture.dependencies, wrongAuthority), "VISUAL_ARTIFACT_SIGNATURE_INVALID");
 expectError(() => validateVisualConstraintPack(artifact, { ...fixture.dependencies, taskId: fixture.tasks[1].taskId }, fixture.authority), "VISUAL_CONSTRAINT_TASK_INVALID");
@@ -234,6 +261,45 @@ expect(collisionPack.sourceIndex.some((source) => source.sourceKey === "fact:bra
 
 expectError(() => createVisualConstraintFixture({ includeExtraFabe: true }), "VISUAL_TASK_PARENT_COVERAGE_INVALID");
 
+const ordinaryParents = {
+  preparedManifestArtifact: fixture.preparedManifestArtifact,
+  fabeApprovalArtifacts: fixture.fabeApprovalArtifacts,
+  annotationBatchArtifact: fixture.leftAnnotationArtifact,
+  patternSelectionArtifacts: fixture.taskBatchParents.patternSelectionArtifacts
+};
+const ordinaryTasks = copy(fixture.tasks);
+ordinaryTasks.forEach((task) => { task.annotationBatchDigest = fixture.leftAnnotationArtifact.payloadDigest; });
+expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: ordinaryTasks }, {
+  reviewerId: "ordinary_task_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+}, ordinaryParents, fixture.authority), "VISUAL_TASK_RESOLVED_ANNOTATION_REQUIRED");
+expectError(() => validateTaskBatchArtifact(fixture.taskBatchArtifact, ordinaryParents, fixture.authority), "VISUAL_TASK_RESOLVED_ANNOTATION_REQUIRED");
+const ordinaryDependencies = {
+  taskId: fixture.selectedTask.taskId,
+  factRegistry: fixture.factRegistry,
+  preparedManifestArtifact: fixture.preparedManifestArtifact,
+  fabeApprovalArtifacts: fixture.fabeApprovalArtifacts,
+  annotationBatchArtifact: fixture.leftAnnotationArtifact,
+  taskBatchArtifact: fixture.taskBatchArtifact,
+  patternSelectionArtifacts: fixture.taskBatchParents.patternSelectionArtifacts
+};
+expectError(() => compileVisualConstraintPack(ordinaryDependencies, fixture.authority), "VISUAL_CONSTRAINT_RESOLVED_ANNOTATION_REQUIRED");
+const signedOrdinaryTaskArtifact = fixture.authority.sign({
+  artifactType: fixture.taskBatchArtifact.artifactType,
+  payloadSchemaVersion: fixture.taskBatchArtifact.payloadSchemaVersion,
+  payload: { platform: "TEMU", tasks: ordinaryTasks },
+  parentDigests: fixture.taskBatchArtifact.parentDigests,
+  reviewerId: "ordinary_task_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+});
+expectError(() => buildExperimentMatrix(signedOrdinaryTaskArtifact, {
+  candidatesPerArm: 3,
+  secret: "ordinary-matrix-secret",
+  reviewerId: "ordinary_matrix_reviewer",
+  signedAt: "2026-08-05T00:00:00.000Z",
+  taskBatchParents: ordinaryParents
+}, fixture.authority), "VISUAL_TASK_RESOLVED_ANNOTATION_REQUIRED");
+
 const collationFixture = createVisualConstraintFixture({ claimIds: ["ä_claim", "z_claim"] });
 const canonicalCollationArtifact = compileVisualConstraintPack(collationFixture.dependencies, collationFixture.authority);
 const originalLocaleCompare = String.prototype.localeCompare;
@@ -258,11 +324,14 @@ const duplicateFabePack = validateVisualConstraintPack(
 const duplicateFabeRules = ruleList(duplicateFabePack).filter((rule) => rule.sourceRef === "fabe_001");
 const duplicateFabeSources = duplicateFabePack.sourceIndex.filter((source) => source.sourceType === "fabe" && source.sourceRef === "fabe_001");
 const selectedFabeDigests = duplicateFabeFixture.selectedFabeApprovalArtifacts.map((parent) => parent.payloadDigest).sort();
-expect(new Set(duplicateFabeRules.map((rule) => rule.sourceKey)).size === 2
-  && duplicateFabeRules.length === 4, "Same-ID claims from two selected FABE parents must retain distinct visual and copy rules");
-expect(duplicateFabeSources.length === 2
-  && duplicateFabeSources.every((source) => source.sourceKey === `fabe:${source.parentArtifactDigest}:fabe_001`)
-  && JSON.stringify(duplicateFabeSources.map((source) => source.parentArtifactDigest).sort()) === JSON.stringify(selectedFabeDigests), "FABE source records must bind claim IDs to both exact authenticated parent digests");
+expect(new Set(duplicateFabeRules.map((rule) => rule.sourceKey)).size === 1
+  && duplicateFabeRules.length === 2
+  && duplicateFabePack.parentArtifactDigests.filter((digest) => selectedFabeDigests.includes(digest)).length === 2,
+"The 30-rule budget must select one complete deterministic same-ID FABE pair while retaining both authenticated approval parents");
+expect(duplicateFabeSources.length === 1
+  && duplicateFabeSources[0].sourceKey === `fabe:${duplicateFabeSources[0].parentArtifactDigest}:fabe_001`
+  && selectedFabeDigests.includes(duplicateFabeSources[0].parentArtifactDigest),
+"The exact source index must contain only the selected artifact-qualified FABE identity");
 
 console.log(JSON.stringify({
   ok: true,
@@ -270,5 +339,7 @@ console.log(JSON.stringify({
   categories: new Set(validatedBatch.tasks.map((task) => task.category)).size,
   rules: rules.length,
   taskParents: fixture.taskBatchArtifact.parentDigests.length,
-  packParents: artifact.parentDigests.length
+  packParents: artifact.parentDigests.length,
+  budget: { minimum: 15, maximum: 30, rejectedSignedRuleCount: 31, mandatoryOverflowRejected: true },
+  resolvedOnly: { taskCreate: true, taskValidate: true, packCompile: true, matrixBuild: true }
 }, null, 2));

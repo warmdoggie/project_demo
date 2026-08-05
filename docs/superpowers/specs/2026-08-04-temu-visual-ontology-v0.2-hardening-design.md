@@ -114,6 +114,8 @@ Constraint compilation accepts only a verified `signed-fabe-approval`. Changing 
 
 ### 5.2 Prepared manifest
 
+The exact approved corpus envelope is 30-60 images, 12-20 listings, and 4-6 categories. Creation and signed revalidation recompute and enforce all three bounds from the complete sample payload.
+
 The signed prepared manifest payload contains:
 
 - manifest schema and dataset version;
@@ -199,6 +201,8 @@ Outputs retain both sides’ states, values, evidence regions, confidence, and n
 
 For a real pilot, the compiler consumes annotation records only from the verified signed resolved Gate 2 batch, together with its two signed source batches and agreement artifact.
 
+The exact constraint-pack bound is 15-30 rules. Deterministic priority selection retains every hard product-identity requirement, compliance negative, required fidelity evaluation, platform/slot coverage, and resolved Gate 2 ancestry; it fails closed when mandatory coverage alone exceeds 30. Lower-priority commercial and style directions fill only the remaining budget.
+
 The compiler accepts one canonical input shape:
 
 - verified real `promptFactRegistry`;
@@ -261,6 +265,8 @@ No aggregate score can offset a hard failure.
 ## 10. Offline runner and human gates
 
 In the reviewed runner contract, `agreement` emits the signed resolved annotation artifact. `compile` publishes the signed blind-review projection and keeps the bound public/private matrix pair in restricted custody. `report` publishes only the public-safe outcome and writes signed evaluation/rating artifacts to a separate restricted custody file.
+
+`agreement` also uses split custody. Its public file contains only Gate 2 counts/rates and safe signed-artifact metadata. The adjacent restricted `agreement-artifacts.json` contains both source annotation artifacts, full comparisons/resolutions, the agreement artifact, the resolved artifact, and raw provenance. Both files are preflighted and published as one atomic rollback set; public output alone cannot authorize Task 4.
 
 The runner remains offline and exposes prepare, agreement, compile, and report phases. Approval-producing operations additionally require HMAC authority configuration. `agreement` validates raw human annotation batches, signs both immutable batch artifacts at ingestion, compares them, and signs the Gate 2 result. `compile` also emits the signed public/private matrix pair for candidate slots. `report` validates raw evaluator/rater drafts, signs evaluation and ratings artifacts, and then calculates the bound outcome.
 

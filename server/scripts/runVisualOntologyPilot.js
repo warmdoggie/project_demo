@@ -330,20 +330,55 @@ function agreement(flags, options) {
     agreementArtifact
   }, options.authority);
   const inputs = [left, right, approval];
+  const comparison = agreementArtifact.payload.comparison;
+  const summary = comparison.summary;
+  const publicArtifact = (artifact, includeDigest = false) => ({
+    artifactType: artifact.artifactType,
+    payloadSchemaVersion: artifact.payloadSchemaVersion,
+    ...(includeDigest ? { payloadDigest: artifact.payloadDigest } : {}),
+    keyId: artifact.keyId,
+    reviewerId: artifact.reviewerId,
+    signedAt: artifact.signedAt
+  });
   const output = withPublicMetadata({
-    preparedManifest: approvalValue.preparedManifestArtifact.payloadDigest,
-    leftAnnotation: leftAnnotationArtifact.payloadDigest,
-    rightAnnotation: rightAnnotationArtifact.payloadDigest,
-    agreement: agreementArtifact.payloadDigest,
-    resolvedAnnotation: resolvedAnnotationArtifact.payloadDigest
+    preparedManifest: approvalValue.preparedManifestArtifact.payloadDigest
   }, {
     schemaVersion: "visual-pilot-agreement-output-v2",
+    gate2Summary: {
+      sampleCount: comparison.reports.length,
+      sampleCoverage: summary.sampleCoverage,
+      annotationCoverage: summary.annotationCoverage,
+      categoricalAgreement: summary.categoricalAgreement,
+      numericToleranceAgreement: summary.numericToleranceAgreement,
+      stateAgreement: summary.stateAgreement,
+      denominators: summary.denominators,
+      disagreementCount: summary.fieldDisagreements.length,
+      adjudicationCount: summary.adjudicationQueue.length,
+      medianReviewMinutes: summary.medianReviewMinutes
+    },
+    artifacts: {
+      preparedManifest: publicArtifact(approvalValue.preparedManifestArtifact, true),
+      leftAnnotation: publicArtifact(leftAnnotationArtifact),
+      rightAnnotation: publicArtifact(rightAnnotationArtifact),
+      agreement: publicArtifact(agreementArtifact),
+      resolvedAnnotation: publicArtifact(resolvedAnnotationArtifact)
+    }
+  });
+  const custody = withMetadata(inputs, {
+    schemaVersion: "visual-pilot-agreement-artifact-custody-v2",
+    preparedManifestArtifact: approvalValue.preparedManifestArtifact,
     leftAnnotationArtifact,
     rightAnnotationArtifact,
     agreementArtifact,
     resolvedAnnotationArtifact
   });
-  return writeJsonAtomic(outputFile("agreement", flags.out, inputs), output, options);
+  const publicTarget = outputFile("agreement", flags.out, inputs);
+  const custodyTarget = { filePath: reportArtifactPath(publicTarget.filePath), inputs };
+  writeJsonSetAtomic([
+    { output: publicTarget, value: output },
+    { output: custodyTarget, value: custody }
+  ], options);
+  return publicTarget.filePath;
 }
 
 function validateMatrixDraft(options) {

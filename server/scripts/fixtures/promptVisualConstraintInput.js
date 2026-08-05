@@ -3,7 +3,7 @@ const { buildFactRegistry } = require("../../services/promptFactRegistry");
 const { getSlotSkill } = require("../../services/temuSlotSkills");
 const { createHmacArtifactAuthority } = require("../../visualOntology/artifactAuthority");
 const { contentDigest } = require("../../visualOntology/artifactSchema");
-const { createAnnotationBatchArtifact, selectApplicableFields } = require("../../visualOntology/annotationSchema");
+const { createAnnotationAgreementArtifact, createAnnotationBatchArtifact, createResolvedAnnotationBatchArtifact, selectApplicableFields } = require("../../visualOntology/annotationSchema");
 const { approveFabeEntries, createFabeRegistry } = require("../../visualOntology/fabeRegistry");
 const { createPatternSelectionArtifact, listPatterns } = require("../../visualOntology/patternCatalog");
 const { createPreparedManifestArtifact } = require("../../visualOntology/sampleManifest");
@@ -88,16 +88,22 @@ function observedValue(fieldId) {
     "D03.F025": "diagonal",
     "D04.F032": "partial",
     "D10.F075": "subordinate",
-    "D12.F094": "fresh"
+    "D12.F094": "fresh",
+    "D14.F106": "critical",
+    "D14.F110": ["compliance"]
   }[fieldId];
 }
 
-function annotationRecord(sample, index) {
+function annotationRecord(sample, index, mandatoryOverflow = false) {
   const context = annotationContext(sample);
   if (index === 1) context.hasProps = true;
   const observed = index === 0
     ? new Set(["D01.F002", "D02.F011", "D03.F019", "D03.F020", "D03.F025", "D12.F094"])
     : index === 1 ? new Set(["D04.F032", "D10.F075"]) : new Set();
+  if (mandatoryOverflow && index === 0) {
+    observed.add("D14.F106");
+    observed.add("D14.F110");
+  }
   const startedAt = new Date(Date.parse("2026-08-03T00:00:00.000Z") + index * 900000).toISOString();
   const completedAt = new Date(Date.parse(startedAt) + 600000).toISOString();
   return {
@@ -181,7 +187,7 @@ function promptInput({ category = "cosmetics" } = {}) {
   };
 }
 
-function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedFabe = false, includeExtraFabe = false } = {}) {
+function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedFabe = false, includeExtraFabe = false, mandatoryOverflow = false } = {}) {
   const authority = createHmacArtifactAuthority({ keyId: "task-4-fixture-key", secret: "task-4-offline-fixture-secret" });
   const { manifest, splitAssignments } = buildRealManifestInput();
   const preparedManifestArtifact = roundtrip(createPreparedManifestArtifact(manifest, splitAssignments, {
@@ -253,16 +259,37 @@ function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedF
       reviewedAt: "2026-08-04T01:05:00.000Z"
     }, authority)));
   }
-  const annotationBatchArtifact = roundtrip(createAnnotationBatchArtifact({
+  const annotationBatch = {
     schemaVersion: "visual-annotation-batch-v2",
     ontologyVersion: "visual-ontology-v0.1",
     mode: "real_pilot",
     annotatorId: "annotation_fixture_author",
-    records: manifest.samples.map(annotationRecord)
-  }, {
+    records: manifest.samples.map((sample, index) => annotationRecord(sample, index, mandatoryOverflow))
+  };
+  const leftAnnotationArtifact = roundtrip(createAnnotationBatchArtifact(annotationBatch, {
     reviewerId: "annotation_reviewer",
     signedAt: "2026-08-04T02:00:00.000Z"
   }, preparedManifestArtifact, authority));
+  const rightAnnotationArtifact = roundtrip(createAnnotationBatchArtifact({ ...copy(annotationBatch), annotatorId: "annotation_fixture_peer" }, {
+    reviewerId: "annotation_peer_reviewer",
+    signedAt: "2026-08-04T02:05:00.000Z"
+  }, preparedManifestArtifact, authority));
+  const agreementInput = {
+    preparedManifestArtifact,
+    leftAnnotationArtifact,
+    rightAnnotationArtifact,
+    adjudication: { status: "approved", resolutions: [] }
+  };
+  const annotationAgreementArtifact = roundtrip(createAnnotationAgreementArtifact(agreementInput, {
+    reviewerId: "gate_2_reviewer",
+    signedAt: "2026-08-04T02:10:00.000Z"
+  }, authority));
+  const annotationBatchArtifact = roundtrip(createResolvedAnnotationBatchArtifact({
+    preparedManifestArtifact,
+    leftAnnotationArtifact,
+    rightAnnotationArtifact,
+    agreementArtifact: annotationAgreementArtifact
+  }, authority));
   const selectedSamples = manifest.samples.slice(0, 6);
   const patternByScope = new Map();
   selectedSamples.forEach((sample) => {
@@ -284,7 +311,7 @@ function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedF
       reviewedAt: "2026-08-04T03:00:00.000Z"
     }, authority)));
   });
-  return { authority, factRegistry, preparedManifestArtifact, fabeApprovalArtifact, fabeApprovalArtifacts, selectedFabeApprovalArtifacts, annotationBatchArtifact, selectedSamples, patternByScope };
+  return { authority, factRegistry, preparedManifestArtifact, fabeApprovalArtifact, fabeApprovalArtifacts, selectedFabeApprovalArtifacts, leftAnnotationArtifact, rightAnnotationArtifact, annotationAgreementArtifact, annotationBatchArtifact, selectedSamples, patternByScope };
 }
 
 function createVisualConstraintFixture(options = {}) {
@@ -295,7 +322,9 @@ function createVisualConstraintFixture(options = {}) {
     preparedManifestArtifact: parents.preparedManifestArtifact,
     fabeApprovalArtifacts: parents.fabeApprovalArtifacts,
     annotationBatchArtifact: parents.annotationBatchArtifact,
-    patternSelectionArtifacts
+    patternSelectionArtifacts,
+    annotationSourceArtifacts: [parents.leftAnnotationArtifact, parents.rightAnnotationArtifact],
+    annotationAgreementArtifact: parents.annotationAgreementArtifact
   };
   const tasks = parents.selectedSamples.map((sample, index) => {
     const patternArtifact = parents.patternByScope.get(`${sample.normalizedCategory}/${sample.slot}`);
@@ -325,7 +354,9 @@ function createVisualConstraintFixture(options = {}) {
     fabeApprovalArtifacts: parents.fabeApprovalArtifacts,
     annotationBatchArtifact: parents.annotationBatchArtifact,
     taskBatchArtifact,
-    patternSelectionArtifacts
+    patternSelectionArtifacts,
+    annotationSourceArtifacts: [parents.leftAnnotationArtifact, parents.rightAnnotationArtifact],
+    annotationAgreementArtifact: parents.annotationAgreementArtifact
   };
   return { ...parents, taskBatchParents, taskBatchArtifact, tasks, selectedTask, patternSelectionArtifact, dependencies };
 }
