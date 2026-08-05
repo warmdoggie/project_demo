@@ -84,7 +84,14 @@ function createFakeElement(id = "") {
   return element;
 }
 
-function createPrecisionBehaviorHarness() {
+function createPrecisionBehaviorHarness(failedJob = {
+  status: "failed",
+  slots: [{
+    status: "failed",
+    failureCategory: "unknown",
+    errorMessage: "APIMart guided edit requires source and replacement reference images"
+  }]
+}) {
   const elements = new Map();
   const byId = (id) => {
     if (!elements.has(id)) elements.set(id, createFakeElement(id));
@@ -149,7 +156,10 @@ function createPrecisionBehaviorHarness() {
   const context = {
     Blob,
     FormData,
-    GenerationLifecycle: {},
+    GenerationLifecycle: {
+      jobProgressCopy: () => "生成失败",
+      pollJob: async () => ({ job: failedJob })
+    },
     Image: class {},
     Map,
     Promise,
@@ -158,6 +168,7 @@ function createPrecisionBehaviorHarness() {
     apiRequest: async (url, options = {}) => {
       requests.push({ url, options });
       if (url === "/api/tasks/task-1/precision-workspace") return workspaceFixture;
+      if (url === "/api/tasks/task-1/assets/from-reference-library") return { assets: [persistedA] };
       if (url === "/api/precision-items/item-1/exact-edits") return { job: { id: "job-1" } };
       throw new Error(`Unexpected behavior-harness request: ${url}`);
     },
@@ -167,6 +178,38 @@ function createPrecisionBehaviorHarness() {
   vm.runInNewContext(workspace, context, { filename: "precisionWorkspace.js" });
 
   return { byId, requests, workspace: window.PrecisionWorkspace };
+}
+
+async function settleAsyncEvents() {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+async function verifyFailedGenerationErrorDisplay() {
+  const providerError = "APIMart guided edit requires source and replacement reference images";
+  const harness = createPrecisionBehaviorHarness();
+  await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  harness.byId("precisionRunEdit").click();
+  await settleAsyncEvents();
+
+  expect(
+    harness.byId("precisionFeedback").textContent.includes(providerError),
+    "Precision feedback shows the failed slot error"
+  );
+  expect(
+    harness.byId("precisionCanvasStatus").textContent === `精修失败：${providerError}`,
+    "Precision canvas status shows the failed slot error"
+  );
+
+  const fallbackHarness = createPrecisionBehaviorHarness({ status: "failed", slots: [{ status: "failed" }] });
+  await fallbackHarness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  fallbackHarness.byId("precisionRunEdit").click();
+  await settleAsyncEvents();
+  expect(
+    fallbackHarness.byId("precisionCanvasStatus").textContent === "精修失败：精修生成失败",
+    "Precision canvas status falls back when no diagnostic is available"
+  );
 }
 
 async function verifyReplacementReferenceBehavior() {
@@ -378,7 +421,8 @@ for (const [inputId, labelId] of [
 }
 
 verifyReplacementReferenceBehavior()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 87 }, null, 2)))
+  .then(verifyFailedGenerationErrorDisplay)
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 90 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;

@@ -116,6 +116,20 @@
     return error.message || "精修生成失败";
   }
 
+  function precisionJobFailure(job = {}) {
+    const failedSlot = Array.isArray(job.slots)
+      ? job.slots.find((slot) => slot.status === "failed")
+      : null;
+    return {
+      message: failedSlot?.lastErrorMessage
+        || failedSlot?.errorMessage
+        || job.lastErrorMessage
+        || "精修生成失败",
+      failureCategory: failedSlot?.failureCategory || job.failureCategory,
+      recoveryPending: failedSlot?.recoveryPending || job.recoveryPending
+    };
+  }
+
   function setBusy(button, busy, copy) {
     button.disabled = busy;
     if (!button.dataset.originalCopy) button.dataset.originalCopy = button.innerHTML;
@@ -431,10 +445,8 @@
         }
       });
       if (completed.job.status === "failed") {
-        throw Object.assign(new Error(completed.job.lastErrorMessage || "精修生成失败"), {
-          failureCategory: completed.job.failureCategory,
-          recoveryPending: completed.job.recoveryPending
-        });
+        const failure = precisionJobFailure(completed.job);
+        throw Object.assign(new Error(failure.message), failure);
       }
       state.workspace = await apiRequest(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
       const latest = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
@@ -448,8 +460,9 @@
       renderVersions();
       feedback("精修版本已生成并完成四项保真检查，请人工对照确认。", "success");
     } catch (error) {
-      feedback(precisionErrorMessage(error), "error");
-      byId("precisionCanvasStatus").textContent = "精修未完成";
+      const message = precisionErrorMessage(error);
+      feedback(message, "error");
+      byId("precisionCanvasStatus").textContent = `精修失败：${message}`;
     } finally {
       setBusy(button, false, "");
     }
