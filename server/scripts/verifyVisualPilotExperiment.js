@@ -1,144 +1,207 @@
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { selectApplicableFields } = require("../visualOntology/annotationSchema");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { evaluateCandidate } = require("../visualOntology/pilotEvaluator");
-const { buildExperimentMatrix, blindExperimentMatrix, calculateExperimentOutcome } = require("../visualOntology/pilotExperiment");
-const { main: runPilotInProcess } = require("./runVisualOntologyPilot");
-const promptFixture = require("./fixtures/promptVisualConstraintInput");
+const {
+  buildExperimentMatrix,
+  calculateExperimentOutcome,
+  createRatingsArtifact
+} = require("../visualOntology/pilotExperiment");
 
 function expect(condition, message) { if (!condition) throw new Error(message); }
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
-function expectError(action, code, message) {
+function expectCode(action, code, message) {
   let error;
   try { action(); } catch (caught) { error = caught; }
-  expect(error && error.code === code, `${message}: expected ${code}, received ${error?.code}`);
-}
-function writeJson(filePath, value) { fs.writeFileSync(filePath, JSON.stringify(value, null, 2)); }
-function readJson(filePath) { return JSON.parse(fs.readFileSync(filePath, "utf8")); }
-function runPilot(args) { return spawnSync(process.execPath, ["server/scripts/runVisualOntologyPilot.js", ...args], { encoding: "utf8" }); }
-
-function annotationBatch(annotatorId) {
-  const context = { category: "cosmetics", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
-  const values = selectApplicableFields(context).map((field) => ({ fieldId: field.fieldId, state: "not_observable", value: null, confidence: 0, evidenceRegions: [], note: "" }));
-  return { schemaVersion: "visual-annotation-batch-v1", ontologyVersion: "visual-ontology-v0.1", mode: "synthetic", annotatorId, records: [{ sampleId: "real_sample_001", ontologyVersion: "visual-ontology-v0.1", context, openDescription: "Synthetic product on clean background", startedAt: "2026-08-03T00:00:00.000Z", completedAt: "2026-08-03T00:06:00.000Z", values }] };
+  expect(error?.code === code, `${message}: expected ${code}, received ${error?.code}`);
 }
 
-function taskBatch() {
-  const categories = ["cosmetics", "cosmetics", "home", "home", "electronics", "electronics"];
-  const tasks = categories.map((category, index) => {
-    const constraintInput = promptFixture.visualConstraintInput({ category, pattern: category === "cosmetics" });
-    const promptInput = promptFixture.promptInput();
-    promptInput.registry = constraintInput.factRegistry;
-    promptInput.constraints.category = category;
-    return { taskId: `pilot_compile_${index + 1}`, category, slotId: "hero", promptInput, constraintInput };
-  });
-  return { schemaVersion: "visual-pilot-task-batch-v1", preparedManifest: tasks[0].constraintInput.preparedManifest, tasks };
-}
+const authority = createHmacArtifactAuthority({
+  keyId: "experiment-test-key",
+  secret: "experiment-test-secret-0123456789abcdef"
+});
+const TASK_PARENT = "c".repeat(64);
+const matrixReview = { reviewerId: "matrix_reviewer", signedAt: "2026-08-05T01:00:00.000Z" };
 
-function ratingsFor(matrix, { optimizedCritical = false, tie = false } = {}) {
-  const evaluatorVectors = matrix.privateMapping.map((entry) => evaluateCandidate({
-    candidateId: entry.label,
-    fidelityFindings: optimizedCritical && entry.arm === "optimized" ? [{ code: "incorrect_packaging_text", severity: "critical", evidence: `region:${entry.label}` }] : [],
-    scores: { taskCompletion: entry.arm === "optimized" ? 4 : 3, visualQuality: 4, commercialReadiness: 4, referencePatternMatch: 3, suiteConsistency: null },
-    evidence: [{ source: "blind_review", label: entry.label }]
+function taskBatchArtifact() {
+  const categories = ["cosmetics", "home", "electronics", "cosmetics", "home", "electronics"];
+  const tasks = categories.map((category, index) => ({
+    taskId: `task_${index + 1}`,
+    category,
+    slotId: "hero",
+    sampleId: `sample_${index + 1}`,
+    preparedManifestDigest: "1".repeat(64),
+    fabeApprovalDigests: ["2".repeat(64)],
+    annotationBatchDigest: "3".repeat(64),
+    patternSelectionDigest: "4".repeat(64),
+    baselineInput: { constraints: { platform: "TEMU", category }, skill: { slotId: "hero" }, creativeIr: null },
+    optimizedRequest: { category, slotId: "hero" }
   }));
-  const mapping = new Map(matrix.privateMapping.map((entry) => [entry.label, entry]));
-  const pairwisePreferences = matrix.pairs.map((pair) => {
-    if (tie) return { pairId: pair.pairId, preference: "tie" };
-    return { pairId: pair.pairId, preference: mapping.get(pair.leftLabel).arm === "optimized" ? "left" : "right" };
+  return authority.sign({
+    artifactType: "signed-task-batch-v2",
+    payloadSchemaVersion: "visual-pilot-task-batch-v2",
+    payload: { platform: "TEMU", tasks },
+    parentDigests: [TASK_PARENT],
+    reviewerId: "task_reviewer",
+    signedAt: "2026-08-05T00:30:00.000Z"
   });
-  return { schemaVersion: "visual-pilot-ratings-v1", evaluatorVectors, pairwisePreferences };
 }
 
-const help = runPilot(["--help"]);
-expect(help.status === 0 && ["prepare", "agreement", "compile", "report"].every((command) => help.stdout.includes(command)), "Runner help must list all offline phases");
+const taskBatch = taskBatchArtifact();
 
-const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "visual-pilot-"));
-const safeTempRoot = path.resolve(tempRoot);
-try {
-  const manifestPath = path.join(tempRoot, "manifest.json");
-  const preparedDir = path.join(tempRoot, "prepared");
-  writeJson(manifestPath, promptFixture.buildRealManifestInput());
-  const prepared = runPilot(["prepare", "--manifest", manifestPath, "--out", preparedDir]);
-  expect(prepared.status === 0, `Real prepare must complete offline: ${prepared.stderr}`);
-  const preparedOutput = readJson(path.join(preparedDir, "prepared-manifest.json"));
-  expect(preparedOutput.summary.imageCount === 30 && preparedOutput.summary.listingCount === 12 && preparedOutput.summary.categoryCount === 4, "Prepare must enforce and emit real envelope counts");
-
-  const leftPath = path.join(tempRoot, "left.json");
-  const rightPath = path.join(tempRoot, "right.json");
-  const agreementPath = path.join(tempRoot, "agreement.json");
-  writeJson(leftPath, annotationBatch("annotator_a"));
-  writeJson(rightPath, annotationBatch("annotator_b"));
-  const agreement = runPilot(["agreement", "--left", leftPath, "--right", rightPath, "--out", agreementPath]);
-  expect(agreement.status === 0, `Batch agreement must complete offline: ${agreement.stderr}`);
-  const agreementOutput = readJson(agreementPath);
-  expect(agreementOutput.summary.sampleCoverage === 1 && agreementOutput.summary.medianReviewMinutes.combined === 6, "Agreement must retain paired coverage and median review time");
-
-  const taskPath = path.join(tempRoot, "tasks.json");
-  const compiledDir = path.join(tempRoot, "compiled");
-  writeJson(taskPath, taskBatch());
-  const compiled = runPilot(["compile", "--task", taskPath, "--out", compiledDir]);
-  expect(compiled.status === 0, `Batch compile must complete offline: ${compiled.stderr}`);
-  const compiledOutput = readJson(path.join(compiledDir, "compiled-constraints.json"));
-  expect(compiledOutput.taskCount === 6 && compiledOutput.tasks.every((task) => task.baseline.inputFingerprint !== task.optimized.inputFingerprint), "Compile must emit six paired execution packages");
-  expect(JSON.stringify(compiledOutput).includes("privateMapping") === false, "Compile output must not leak experiment mapping");
-
-  const tasks = Array.from({ length: 6 }, (_, index) => ({ taskId: `task_${index + 1}`, category: ["cosmetics", "home", "electronics"][index % 3], slotId: "hero" }));
-  const blinded = blindExperimentMatrix(buildExperimentMatrix(tasks, { candidatesPerArm: 3 }), "pilot-secret");
-  expect(blinded.publicMatrix.cells.length === 36 && blinded.publicMatrix.pairs.length === 18, "Blind matrix must publish every cell and explicit pair");
-  expect(!JSON.stringify(blinded.publicMatrix).includes("baseline") && !JSON.stringify(blinded.publicMatrix).includes("optimized"), "Public matrix must hide arms");
-  const expand = calculateExperimentOutcome(blinded.privateMatrix, ratingsFor(blinded.privateMatrix));
-  expect(expand.decision === "expand" && expand.optimizedPreferenceRate === 1 && expand.denominators.pairs === 18, "Evaluator-bound positive ratings must expand");
-  const tied = calculateExperimentOutcome(blinded.privateMatrix, ratingsFor(blinded.privateMatrix, { tie: true }));
-  expect(tied.decision === "revise" && tied.denominators.ties === 18, "Explicit ties must use deterministic denominators and revise");
-  const stop = calculateExperimentOutcome(blinded.privateMatrix, ratingsFor(blinded.privateMatrix, { optimizedCritical: true }));
-  expect(stop.decision === "stop" && stop.criticalErrorDelta > 0 && stop.failureLocations.length === 18, "Evaluator hard-failure regression must stop with locations");
-
-  const damaged = copy(blinded.privateMatrix);
-  damaged.privateMapping[35] = { ...damaged.privateMapping[0], label: "ffffffffffffffff" };
-  expectError(() => calculateExperimentOutcome(damaged, ratingsFor(blinded.privateMatrix)), "VISUAL_PILOT_MATRIX_INVALID", "Damaged mappings must fail before decision");
-  const unbound = ratingsFor(blinded.privateMatrix);
-  unbound.evaluatorVectors[0] = { ...unbound.evaluatorVectors[0], candidateId: "unbound" };
-  expectError(() => calculateExperimentOutcome(blinded.privateMatrix, unbound), "VISUAL_PILOT_RATINGS_INVALID", "Unbound vectors must never yield expand");
-  const tampered = ratingsFor(blinded.privateMatrix);
-  tampered.evaluatorVectors[0] = { ...tampered.evaluatorVectors[0], taskCompletion: 5 };
-  expectError(() => calculateExperimentOutcome(blinded.privateMatrix, tampered), "VISUAL_PILOT_RATINGS_INVALID", "Digest-tampered vectors must never yield expand");
-
-  const matrixPath = path.join(tempRoot, "matrix-private.json");
-  const ratingsPath = path.join(tempRoot, "ratings.json");
-  const reportPath = path.join(tempRoot, "report.json");
-  writeJson(matrixPath, blinded.privateMatrix);
-  writeJson(ratingsPath, ratingsFor(blinded.privateMatrix));
-  const report = runPilot(["report", "--matrix", matrixPath, "--ratings", ratingsPath, "--out", reportPath]);
-  expect(report.status === 0 && readJson(reportPath).outcome.decision === "expand", `Report must calculate outcome: ${report.stderr}`);
-  expect(!JSON.stringify(readJson(reportPath)).includes("privateMapping"), "Public report must not leak private mapping");
-
-  const overwrite = runPilot(["agreement", "--left", leftPath, "--right", rightPath, "--out", leftPath]);
-  expect(overwrite.status === 1 && overwrite.stderr.includes("PILOT_OUTPUT_OVERWRITE_FORBIDDEN"), "Runner must refuse input overwrite");
-  const escapedDir = path.join(tempRoot, "escaped-output");
-  const junctionOut = path.join(tempRoot, "junction-output");
-  fs.mkdirSync(escapedDir);
-  fs.symlinkSync(escapedDir, junctionOut, "junction");
-  const junctionEscape = runPilot(["prepare", "--manifest", manifestPath, "--out", junctionOut]);
-  expect(junctionEscape.status === 1 && junctionEscape.stderr.includes("PILOT_OUTPUT_PATH_SYMLINK_FORBIDDEN"), "Runner must refuse junction output routes");
-
-  const outputRoot = path.join(tempRoot, "race-output");
-  const escapedRoot = path.join(tempRoot, "race-escaped");
-  fs.mkdirSync(outputRoot);
-  fs.mkdirSync(escapedRoot);
-  let stderr = "";
-  const code = runPilotInProcess(["prepare", "--manifest", manifestPath, "--out", outputRoot], { stdout: { write() {} }, stderr: { write(value) { stderr += value; } } }, {
-    onWriteStage(stage) {
-      if (stage !== "post-check/pre-open") return;
-      fs.rmdirSync(outputRoot);
-      fs.symlinkSync(escapedRoot, outputRoot, "junction");
-    }
-  });
-  expect(code === 1 && /PILOT_OUTPUT_PATH_(SYMLINK_FORBIDDEN|SAFETY_INVALID)/.test(stderr), "Runner must reject output-parent junction races");
-} finally {
-  if (safeTempRoot.startsWith(path.resolve(os.tmpdir()) + path.sep) && path.basename(safeTempRoot).startsWith("visual-pilot-")) fs.rmSync(safeTempRoot, { recursive: true, force: true });
+function matrix(secret = "offline-matrix-secret") {
+  return buildExperimentMatrix(taskBatch, {
+    candidatesPerArm: 3,
+    secret,
+    ...matrixReview
+  }, authority);
 }
 
-console.log(JSON.stringify({ ok: true, cells: 36, decisions: { expand: "expand", tie: "revise", stop: "stop" } }, null, 2));
+function evaluationsFor(publicArtifact, privateArtifact, mode = "expand") {
+  return privateArtifact.payload.privateMapping.map((entry, index) => {
+    const optimized = entry.arm === "optimized";
+    const hardRegression = mode === "stop" && optimized && entry.taskId === "task_1" && entry.candidateIndex === 0;
+    const optimizedScores = mode === "revise"
+      ? { taskCompletion: 3, visualQuality: 3, commercialReadiness: 3, referencePatternMatch: 3, suiteConsistency: 3 }
+      : { taskCompletion: 4, visualQuality: 4, commercialReadiness: 4, referencePatternMatch: 4, suiteConsistency: 4 };
+    const scores = optimized ? optimizedScores : {
+      taskCompletion: 3,
+      visualQuality: 3,
+      commercialReadiness: 3,
+      referencePatternMatch: 3,
+      suiteConsistency: 3
+    };
+    return evaluateCandidate({
+      candidateId: `candidate_${entry.taskId}_${entry.arm}_${entry.candidateIndex}`,
+      publicLabel: entry.publicLabel,
+      publicArtifact,
+      fidelityFindings: hardRegression ? [{
+        code: "incorrect_packaging_text",
+        severity: "critical",
+        evidenceRef: `evidence://${entry.publicLabel}/critical`,
+        failureLocation: `region:${entry.publicLabel}`
+      }] : [],
+      scores,
+      evidenceRefs: [`evidence://${entry.publicLabel}/review`],
+      evaluatorId: "blind_evaluator",
+      evaluatedAt: `2026-08-05T02:${String(index).padStart(2, "0")}:00.000Z`
+    }, authority);
+  });
+}
+
+function ratingsFor(publicArtifact, evaluationArtifacts, privateArtifact, mode = "expand") {
+  const mapping = new Map(privateArtifact.payload.privateMapping.map((entry) => [entry.publicLabel, entry]));
+  const ratings = publicArtifact.payload.pairs.map((pair, index) => {
+    if (mode === "revise" && index % 2 === 0) return { pairId: pair.pairId, preference: "tie" };
+    const leftOptimized = mapping.get(pair.leftLabel).arm === "optimized";
+    return { pairId: pair.pairId, preference: leftOptimized ? "left" : "right" };
+  });
+  return createRatingsArtifact({
+    publicArtifact,
+    evaluationArtifacts,
+    ratings,
+    raterId: "rater_1",
+    completedAt: "2026-08-05T03:00:00.000Z"
+  }, authority);
+}
+
+function fixture(mode = "expand", secret) {
+  const built = matrix(secret);
+  const evaluationArtifacts = evaluationsFor(built.publicArtifact, built.privateArtifact, mode);
+  const ratingsArtifact = ratingsFor(built.publicArtifact, evaluationArtifacts, built.privateArtifact, mode);
+  return { ...built, evaluationArtifacts, ratingsArtifact };
+}
+
+const expandFixture = fixture("expand");
+const expand = calculateExperimentOutcome(expandFixture, authority);
+expect(expandFixture.publicArtifact.artifactType === "signed-public-matrix-v2" && expandFixture.privateArtifact.artifactType === "signed-private-matrix-v2", "Matrix halves must be signed separately");
+expect(expandFixture.publicArtifact.parentDigests[0] === taskBatch.payloadDigest && expandFixture.privateArtifact.parentDigests[0] === taskBatch.payloadDigest, "Task batch payload digest must be the sole matrix parent");
+expect(expandFixture.publicArtifact.payload.matrixBindingDigest === expandFixture.privateArtifact.payload.matrixBindingDigest, "Public and private matrix halves must share one binding digest");
+expect(Object.keys(expandFixture.ratingsArtifact.payload).sort().join(",") === ["ratings", "raterId", "completedAt", "publicMatrixDigest", "evaluationBatchDigest"].sort().join(","), "Ratings payloads must contain only preferences, rater/time, and exact matrix/evaluation digest bindings");
+expectCode(() => createRatingsArtifact({
+  publicArtifact: expandFixture.publicArtifact,
+  evaluationArtifacts: expandFixture.evaluationArtifacts,
+  ratings: expandFixture.ratingsArtifact.payload.ratings,
+  raterId: "rater_1",
+  completedAt: "2026-08-05T03:00:00.000Z",
+  criticalErrorCount: 0
+}, authority), "VISUAL_PILOT_RATINGS_INVALID", "Ratings creation must reject self-reported critical metrics");
+expect(expand.decision === "expand" && expand.optimizedPreferenceRate === 1, "Signed favorable ratings and complete positive components must expand");
+expect(expand.taskCompletionDelta === 1 && Object.keys(expand.componentDeltas).sort().join(",") === [
+  "commercialReadiness", "referencePatternMatch", "suiteConsistency", "taskCompletion", "visualQuality"
+].sort().join(","), "Outcome must derive every component delta without omissions");
+expect(expand.categoryTrends.filter((trend) => trend.direction === "positive").length === 3, "Expand requires at least three positive categories");
+expect(expand.evidenceRefs.length === 36 && expand.failureLocations.length === 0, "Outcome must derive exact evaluation evidence and failure references");
+
+const reviseFixture = fixture("revise", "revise-matrix-secret");
+const revise = calculateExperimentOutcome(reviseFixture, authority);
+expect(revise.decision === "revise" && revise.optimizedPreferenceRate === 1 && revise.taskCompletionDelta === 0, "Non-positive task completion must revise even with favorable decided pairs");
+
+const stopFixture = fixture("stop", "stop-matrix-secret");
+const stop = calculateExperimentOutcome(stopFixture, authority);
+expect(stop.decision === "stop" && stop.hardRegressionCount > 0 && stop.failureLocations.length === 1, "Any optimized hard-gate regression must stop with its failure reference");
+
+const swappedFixture = fixture("expand", "swapped-matrix-secret");
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, publicArtifact: swappedFixture.publicArtifact }, authority), "VISUAL_PILOT_BINDING_INVALID", "A signed public matrix from another pair must fail closed");
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, privateArtifact: swappedFixture.privateArtifact }, authority), "VISUAL_PILOT_BINDING_INVALID", "A signed private matrix from another pair must fail closed");
+
+const changedPairPublic = copy(expandFixture.publicArtifact);
+changedPairPublic.payload.pairs[0].rightLabel = changedPairPublic.payload.pairs[0].leftLabel;
+changedPairPublic.payload.matrixBindingDigest = contentDigest({
+  publicCells: changedPairPublic.payload.cells,
+  publicPairs: changedPairPublic.payload.pairs,
+  privateMapping: expandFixture.privateArtifact.payload.privateMapping
+});
+const resignedChangedPair = authority.sign({ ...changedPairPublic, payload: changedPairPublic.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, publicArtifact: resignedChangedPair }, authority), "VISUAL_PILOT_MATRIX_INVALID", "A changed public pair side must fail exact pair validation");
+
+const duplicatePrivate = copy(expandFixture.privateArtifact);
+duplicatePrivate.payload.privateMapping[1].publicLabel = duplicatePrivate.payload.privateMapping[0].publicLabel;
+duplicatePrivate.payload.matrixBindingDigest = contentDigest({
+  publicCells: expandFixture.publicArtifact.payload.cells,
+  publicPairs: expandFixture.publicArtifact.payload.pairs,
+  privateMapping: duplicatePrivate.payload.privateMapping
+});
+const resignedDuplicatePrivate = authority.sign({ ...duplicatePrivate, payload: duplicatePrivate.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, privateArtifact: resignedDuplicatePrivate }, authority), "VISUAL_PILOT_MATRIX_INVALID", "Duplicate private mapping targets must fail bijection validation");
+
+const wrongBinding = copy(expandFixture.publicArtifact);
+wrongBinding.payload.matrixBindingDigest = "f".repeat(64);
+const resignedWrongBinding = authority.sign({ ...wrongBinding, payload: wrongBinding.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, publicArtifact: resignedWrongBinding }, authority), "VISUAL_PILOT_BINDING_INVALID", "A wrong shared matrix binding digest must fail closed");
+
+const tamperedEvaluations = copy(expandFixture.evaluationArtifacts);
+tamperedEvaluations[0].payload.taskCompletion = 0;
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, evaluationArtifacts: tamperedEvaluations }, authority), "VISUAL_ARTIFACT_SIGNATURE_INVALID", "A tampered evaluation component must fail its signature");
+
+const selfReportedRating = copy(expandFixture.ratingsArtifact);
+selfReportedRating.payload.criticalErrorCount = 0;
+const resignedSelfReported = authority.sign({ ...selfReportedRating, payload: selfReportedRating.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, ratingsArtifact: resignedSelfReported }, authority), "VISUAL_PILOT_RATINGS_INVALID", "Ratings must reject self-reported critical metrics");
+
+const unboundEvaluation = copy(expandFixture.evaluationArtifacts[0]);
+unboundEvaluation.payload.publicLabel = "unbound_public_label";
+const resignedUnbound = authority.sign({ ...unboundEvaluation, payload: unboundEvaluation.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, evaluationArtifacts: [resignedUnbound, ...expandFixture.evaluationArtifacts.slice(1)] }, authority), "VISUAL_PILOT_EVALUATION_INVALID", "Unbound evaluation public labels must fail closed");
+
+const wrongEvaluationBinding = copy(expandFixture.evaluationArtifacts[0]);
+wrongEvaluationBinding.payload.matrixBindingDigest = "e".repeat(64);
+const resignedWrongEvaluationBinding = authority.sign({ ...wrongEvaluationBinding, payload: wrongEvaluationBinding.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, evaluationArtifacts: [resignedWrongEvaluationBinding, ...expandFixture.evaluationArtifacts.slice(1)] }, authority), "VISUAL_PILOT_EVALUATION_INVALID", "Evaluation vectors with the wrong matrix binding digest must fail closed");
+
+const missingPairRating = copy(expandFixture.ratingsArtifact);
+missingPairRating.payload.ratings = missingPairRating.payload.ratings.slice(1);
+const resignedMissingPair = authority.sign({ ...missingPairRating, payload: missingPairRating.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, ratingsArtifact: resignedMissingPair }, authority), "VISUAL_PILOT_RATINGS_INVALID", "Missing pair ratings must fail exact coverage");
+
+const wrongRatingBinding = copy(expandFixture.ratingsArtifact);
+wrongRatingBinding.payload.publicMatrixDigest = swappedFixture.publicArtifact.payloadDigest;
+const resignedWrongRatingBinding = authority.sign({ ...wrongRatingBinding, payload: wrongRatingBinding.payload });
+expectCode(() => calculateExperimentOutcome({ ...expandFixture, ratingsArtifact: resignedWrongRatingBinding }, authority), "VISUAL_PILOT_RATINGS_INVALID", "Ratings with a swapped public-matrix digest must fail closed");
+
+console.log(JSON.stringify({
+  ok: true,
+  cells: expandFixture.publicArtifact.payload.cells.length,
+  pairs: expandFixture.publicArtifact.payload.pairs.length,
+  evaluationBatchDigest: expandFixture.ratingsArtifact.payload.evaluationBatchDigest,
+  decisions: { expand: expand.decision, revise: revise.decision, stop: stop.decision }
+}, null, 2));

@@ -1,18 +1,17 @@
 const crypto = require("node:crypto");
 const { createHttpError } = require("../utils/errors");
-const { validateEvaluationVector } = require("./pilotEvaluator");
+const { SHA256_PATTERN, contentDigest } = require("./artifactSchema");
+const { COMPONENT_FIELDS, validateEvaluationArtifact } = require("./pilotEvaluator");
 
-const RATINGS_SCHEMA_VERSION = "visual-pilot-ratings-v1";
-
+const MATRIX_SCHEMA_VERSION = "visual-pilot-matrix-v2";
+const PUBLIC_MATRIX_ARTIFACT_TYPE = "signed-public-matrix-v2";
+const PRIVATE_MATRIX_ARTIFACT_TYPE = "signed-private-matrix-v2";
+const RATINGS_SCHEMA_VERSION = "visual-pilot-ratings-v2";
+const RATINGS_ARTIFACT_TYPE = "signed-visual-pilot-ratings-v2";
+const TASK_BATCH_SCHEMA_VERSION = "visual-pilot-task-batch-v2";
+const TASK_BATCH_ARTIFACT_TYPE = "signed-task-batch-v2";
 const ARMS = ["baseline", "optimized"];
-const ERROR_CODES = {
-  INPUT: "VISUAL_PILOT_INPUT_INVALID",
-  TASKS: "VISUAL_PILOT_TASKS_INVALID",
-  OPTIONS: "VISUAL_PILOT_OPTIONS_INVALID",
-  MATRIX: "VISUAL_PILOT_MATRIX_INVALID",
-  SECRET: "VISUAL_PILOT_SECRET_INVALID",
-  RATINGS: "VISUAL_PILOT_RATINGS_INVALID"
-};
+const CORE_COMPONENTS = ["visualQuality", "commercialReadiness", "referencePatternMatch", "suiteConsistency"];
 
 function fail(code, message) {
   throw createHttpError(400, code, message);
@@ -23,301 +22,458 @@ function isPlainObject(value) {
 }
 
 function hasExactKeys(value, keys) {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+  return isPlainObject(value) && Object.keys(value).length === keys.length
+    && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
 }
 
-function requirePlainObject(value, field, code = ERROR_CODES.INPUT) {
-  if (!isPlainObject(value)) fail(code, `${field} must be a plain object`);
-  return value;
+function nonEmpty(value) {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
-function requireExactObject(value, keys, field, code = ERROR_CODES.INPUT) {
-  requirePlainObject(value, field, code);
-  if (!hasExactKeys(value, keys)) fail(code, `${field} must contain exactly: ${keys.join(", ")}`);
-  return value;
+function canonicalTimestamp(value) {
+  return nonEmpty(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 
-function requireNonEmptyString(value, field, code = ERROR_CODES.INPUT) {
-  if (typeof value !== "string" || !value.trim()) fail(code, `${field} must be a non-empty primitive string`);
-  return value;
+function hashLabel(value) {
+  return crypto.createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
-function requireCandidateCount(value) {
-  if (!Number.isInteger(value) || value < 3) fail(ERROR_CODES.OPTIONS, "options.candidatesPerArm must be an integer of at least 3");
-  return value;
-}
-
-function validateTasks(tasks) {
-  if (!Array.isArray(tasks) || tasks.length < 6 || tasks.length > 12) {
-    fail(ERROR_CODES.TASKS, "tasks must contain from 6 to 12 entries");
+function validateTaskBatchArtifact(taskBatchArtifact, authority) {
+  if (!authority || typeof authority.verify !== "function" || typeof authority.sign !== "function") {
+    fail("VISUAL_PILOT_INPUT_INVALID", "Artifact authority is required");
+  }
+  const payload = authority.verify(taskBatchArtifact, {
+    artifactType: TASK_BATCH_ARTIFACT_TYPE,
+    payloadSchemaVersion: TASK_BATCH_SCHEMA_VERSION
+  });
+  if (!Array.isArray(taskBatchArtifact.parentDigests) || taskBatchArtifact.parentDigests.length === 0
+    || !hasExactKeys(payload, ["platform", "tasks"]) || payload.platform !== "TEMU"
+    || !Array.isArray(payload.tasks) || payload.tasks.length < 6 || payload.tasks.length > 12) {
+    fail("VISUAL_PILOT_TASK_BATCH_INVALID", "A signed TEMU task batch with 6-12 authenticated tasks is required");
   }
   const taskIds = new Set();
   const categories = new Set();
-  return tasks.map((task, index) => {
-    requireExactObject(task, ["taskId", "category", "slotId"], `tasks[${index}]`, ERROR_CODES.TASKS);
-    requireNonEmptyString(task.taskId, `tasks[${index}].taskId`, ERROR_CODES.TASKS);
-    requireNonEmptyString(task.category, `tasks[${index}].category`, ERROR_CODES.TASKS);
-    requireNonEmptyString(task.slotId, `tasks[${index}].slotId`, ERROR_CODES.TASKS);
-    if (taskIds.has(task.taskId)) fail(ERROR_CODES.TASKS, "tasks taskId values must be unique");
+  const tasks = payload.tasks.map((task, index) => {
+    if (!isPlainObject(task) || !nonEmpty(task.taskId) || !nonEmpty(task.category) || !nonEmpty(task.slotId)
+      || taskIds.has(task.taskId)) {
+      fail("VISUAL_PILOT_TASK_BATCH_INVALID", `Task batch task ${index} has invalid or duplicate scope`);
+    }
     taskIds.add(task.taskId);
     categories.add(task.category);
     return { taskId: task.taskId, category: task.category, slotId: task.slotId };
-  }).map((task, index, validTasks) => {
-    if (index === validTasks.length - 1 && categories.size < 3) fail(ERROR_CODES.TASKS, "tasks must span at least 3 categories");
-    return task;
   });
+  if (categories.size < 3) fail("VISUAL_PILOT_TASK_BATCH_INVALID", "Task batch must span at least three categories");
+  return tasks;
 }
 
 function validateOptions(options) {
-  requireExactObject(options, ["candidatesPerArm"], "options", ERROR_CODES.OPTIONS);
-  return { candidatesPerArm: requireCandidateCount(options.candidatesPerArm) };
+  const keys = ["candidatesPerArm", "secret", "reviewerId", "signedAt"];
+  if (!hasExactKeys(options, keys) || !Number.isInteger(options.candidatesPerArm) || options.candidatesPerArm < 3
+    || !nonEmpty(options.secret) || !nonEmpty(options.reviewerId) || !canonicalTimestamp(options.signedAt)) {
+    fail("VISUAL_PILOT_OPTIONS_INVALID", `Matrix options must contain exactly: ${keys.join(", ")}`);
+  }
+  return options;
 }
 
-function buildExperimentMatrix(tasks, options) {
-  const validTasks = validateTasks(tasks);
-  const { candidatesPerArm } = validateOptions(options);
-  const cells = [];
-  for (const task of validTasks) {
+function buildExperimentMatrix(taskBatchArtifact, options, authority) {
+  const tasks = validateTaskBatchArtifact(taskBatchArtifact, authority);
+  const valid = validateOptions(options);
+  const privateMapping = [];
+  for (const task of tasks) {
     for (const arm of ARMS) {
-      for (let candidateIndex = 0; candidateIndex < candidatesPerArm; candidateIndex += 1) {
-        cells.push({ ...task, arm, candidateIndex });
+      for (let candidateIndex = 0; candidateIndex < valid.candidatesPerArm; candidateIndex += 1) {
+        privateMapping.push({
+          publicLabel: hashLabel(`${valid.secret}:label:${task.taskId}:${arm}:${candidateIndex}`),
+          taskId: task.taskId,
+          category: task.category,
+          slotId: task.slotId,
+          arm,
+          candidateIndex
+        });
       }
     }
   }
-  return { cells, privateMapping: [], pairs: [] };
-}
-
-function validatePrivateCells(cells) {
-  if (!Array.isArray(cells)) fail(ERROR_CODES.MATRIX, "matrix.cells must be an array");
-  const tasks = new Map();
-  const cellIds = new Set();
-  cells.forEach((cell, index) => {
-    requireExactObject(cell, ["taskId", "category", "slotId", "arm", "candidateIndex"], `matrix.cells[${index}]`, ERROR_CODES.MATRIX);
-    requireNonEmptyString(cell.taskId, `matrix.cells[${index}].taskId`, ERROR_CODES.MATRIX);
-    requireNonEmptyString(cell.category, `matrix.cells[${index}].category`, ERROR_CODES.MATRIX);
-    requireNonEmptyString(cell.slotId, `matrix.cells[${index}].slotId`, ERROR_CODES.MATRIX);
-    if (!ARMS.includes(cell.arm)) fail(ERROR_CODES.MATRIX, `matrix.cells[${index}].arm is invalid`);
-    if (!Number.isInteger(cell.candidateIndex) || cell.candidateIndex < 0) fail(ERROR_CODES.MATRIX, `matrix.cells[${index}].candidateIndex is invalid`);
-    const previousTask = tasks.get(cell.taskId);
-    if (previousTask && (previousTask.category !== cell.category || previousTask.slotId !== cell.slotId)) {
-      fail(ERROR_CODES.MATRIX, "matrix task metadata must be consistent");
-    }
-    tasks.set(cell.taskId, { category: cell.category, slotId: cell.slotId });
-    const cellId = `${cell.taskId}\u0000${cell.arm}\u0000${cell.candidateIndex}`;
-    if (cellIds.has(cellId)) fail(ERROR_CODES.MATRIX, "matrix cells must be unique by task, arm, and candidate index");
-    cellIds.add(cellId);
-  });
-  const validTasks = [...tasks].map(([taskId, task]) => ({ taskId, ...task }));
-  validateTasks(validTasks);
-  for (const task of validTasks) {
-    const counts = ARMS.map((arm) => cells.filter((cell) => cell.taskId === task.taskId && cell.arm === arm)
-      .sort((left, right) => left.candidateIndex - right.candidateIndex));
-    if (counts.some((entries) => entries.length < 3) || counts[0].length !== counts[1].length) {
-      fail(ERROR_CODES.MATRIX, "matrix must contain equal candidate counts of at least 3 per arm");
-    }
-    for (const entries of counts) {
-      if (entries.some((entry, index) => entry.candidateIndex !== index)) fail(ERROR_CODES.MATRIX, "matrix candidate indexes must be contiguous");
-    }
+  if (new Set(privateMapping.map((entry) => entry.publicLabel)).size !== privateMapping.length) {
+    fail("VISUAL_PILOT_MATRIX_INVALID", "Public-label collision detected");
   }
-  return cells;
-}
-
-function validateMatrix(matrix, requireMapping) {
-  requireExactObject(matrix, ["cells", "privateMapping", "pairs"], "matrix", ERROR_CODES.MATRIX);
-  const cells = validatePrivateCells(matrix.cells);
-  if (!Array.isArray(matrix.privateMapping) || !Array.isArray(matrix.pairs)) fail(ERROR_CODES.MATRIX, "matrix mapping and pairs must be arrays");
-  if (!requireMapping && (matrix.privateMapping.length !== 0 || matrix.pairs.length !== 0)) fail(ERROR_CODES.MATRIX, "matrix is already blinded");
-  if (!requireMapping) return cells;
-  if (matrix.privateMapping.length !== cells.length) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must cover every cell");
-  const cellIds = new Set(cells.map((cell) => `${cell.taskId}\u0000${cell.arm}\u0000${cell.candidateIndex}`));
-  const labels = new Set();
-  const mappedCellIds = new Set();
-  matrix.privateMapping.forEach((entry, index) => {
-    requireExactObject(entry, ["label", "taskId", "category", "slotId", "arm", "candidateIndex"], `matrix.privateMapping[${index}]`, ERROR_CODES.MATRIX);
-    requireNonEmptyString(entry.label, `matrix.privateMapping[${index}].label`, ERROR_CODES.MATRIX);
-    if (!/^[a-f0-9]{16}$/.test(entry.label)) fail(ERROR_CODES.MATRIX, "matrix.privateMapping labels must be 16 lowercase hexadecimal characters");
-    if (!ARMS.includes(entry.arm) || !Number.isInteger(entry.candidateIndex) || entry.candidateIndex < 0) fail(ERROR_CODES.MATRIX, "matrix.privateMapping entry is invalid");
-    const cellId = `${entry.taskId}\u0000${entry.arm}\u0000${entry.candidateIndex}`;
-    if (!cellIds.has(cellId) || labels.has(entry.label) || mappedCellIds.has(cellId)) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must be an exact bijection with one unique label per cell");
-    const cell = cells.find((candidate) => `${candidate.taskId}\u0000${candidate.arm}\u0000${candidate.candidateIndex}` === cellId);
-    if (cell.category !== entry.category || cell.slotId !== entry.slotId) fail(ERROR_CODES.MATRIX, "matrix.privateMapping metadata must match its cell");
-    labels.add(entry.label);
-    mappedCellIds.add(cellId);
-  });
-  if (mappedCellIds.size !== cellIds.size || [...cellIds].some((cellId) => !mappedCellIds.has(cellId))) fail(ERROR_CODES.MATRIX, "matrix.privateMapping must cover every cell exactly once");
-  const mappedLabels = new Set(matrix.privateMapping.map((entry) => entry.label));
-  const pairedLabels = new Set();
-  const pairIds = new Set();
-  if (matrix.pairs.length * 2 !== mappedLabels.size) fail(ERROR_CODES.MATRIX, "matrix pairs must compare every mapped cell exactly once");
-  matrix.pairs.forEach((pair, index) => {
-    requireExactObject(pair, ["pairId", "taskId", "category", "candidateIndex", "leftLabel", "rightLabel"], `matrix.pairs[${index}]`, ERROR_CODES.MATRIX);
-    if (![pair.pairId, pair.taskId, pair.category, pair.leftLabel, pair.rightLabel].every((value) => typeof value === "string" && value.trim()) || !Number.isInteger(pair.candidateIndex)
-      || pairIds.has(pair.pairId) || pair.leftLabel === pair.rightLabel || !mappedLabels.has(pair.leftLabel) || !mappedLabels.has(pair.rightLabel) || pairedLabels.has(pair.leftLabel) || pairedLabels.has(pair.rightLabel)) fail(ERROR_CODES.MATRIX, "matrix pairs must uniquely bind mapped labels");
-    const entries = [pair.leftLabel, pair.rightLabel].map((label) => matrix.privateMapping.find((entry) => entry.label === label));
-    if (entries.some((entry) => entry.taskId !== pair.taskId || entry.category !== pair.category || entry.candidateIndex !== pair.candidateIndex) || new Set(entries.map((entry) => entry.arm)).size !== 2) fail(ERROR_CODES.MATRIX, "matrix pair metadata must bind opposite arms of one task candidate");
-    pairIds.add(pair.pairId);
-    pairedLabels.add(pair.leftLabel);
-    pairedLabels.add(pair.rightLabel);
-  });
-  return cells;
-}
-
-function requireSecret(secret) {
-  if (typeof secret !== "string" || !secret.trim()) {
-    fail(ERROR_CODES.SECRET, "secret must be a non-empty primitive string");
-  }
-  return secret;
-}
-
-function completeArmBlockSplit(arms) {
-  const splitIndex = arms.findIndex((arm) => arm !== arms[0]);
-  if (splitIndex <= 0 || splitIndex === arms.length) return -1;
-  return arms.slice(0, splitIndex).every((arm) => arm === arms[0])
-    && arms.slice(splitIndex).every((arm) => arm !== arms[0]) ? splitIndex : -1;
-}
-
-function blindExperimentMatrix(matrix, secret) {
-  const cells = validateMatrix(matrix, false);
-  const validSecret = requireSecret(secret);
-  const labels = new Set();
-  const privateMapping = cells.map((cell) => {
-    const label = crypto.createHash("sha256")
-      .update(`${validSecret}:${cell.taskId}:${cell.arm}:${cell.candidateIndex}`)
-      .digest("hex")
-      .slice(0, 16);
-    if (labels.has(label)) fail(ERROR_CODES.MATRIX, "Public-label collision detected");
-    labels.add(label);
-    return { label, ...cell };
-  });
-  const orderedEntries = privateMapping.map(({ label, taskId, arm }) => ({
-    label,
-    taskId,
-    arm,
-    orderHash: crypto.createHash("sha256").update(`${validSecret}:order:${label}`).digest("hex")
-  })).sort((left, right) => left.orderHash.localeCompare(right.orderHash));
-  for (const taskId of new Set(privateMapping.map((entry) => entry.taskId))) {
-    const publicIndexes = orderedEntries.reduce((indexes, entry, index) => {
-      if (entry.taskId === taskId) indexes.push(index);
-      return indexes;
-    }, []);
-    const orderedArms = publicIndexes.map((index) => orderedEntries[index].arm);
-    const blockSplitIndex = completeArmBlockSplit(orderedArms);
-    if (blockSplitIndex !== -1) {
-      [orderedEntries[publicIndexes[1]], orderedEntries[publicIndexes[blockSplitIndex]]] = [orderedEntries[publicIndexes[blockSplitIndex]], orderedEntries[publicIndexes[1]]];
-    }
-  }
-  const publicCells = orderedEntries.map(({ label }) => ({ label }));
-  const privateByCell = new Map(privateMapping.map((entry) => [`${entry.taskId}\u0000${entry.arm}\u0000${entry.candidateIndex}`, entry]));
-  const pairs = [];
-  for (const taskId of new Set(privateMapping.map((entry) => entry.taskId))) {
-    const candidateIndexes = [...new Set(privateMapping.filter((entry) => entry.taskId === taskId).map((entry) => entry.candidateIndex))].sort((a, b) => a - b);
-    candidateIndexes.forEach((candidateIndex) => {
-      const baseline = privateByCell.get(`${taskId}\u0000baseline\u0000${candidateIndex}`);
-      const optimized = privateByCell.get(`${taskId}\u0000optimized\u0000${candidateIndex}`);
-      const pairId = crypto.createHash("sha256").update(`${validSecret}:pair:${taskId}:${candidateIndex}`).digest("hex").slice(0, 16);
-      const optimizedLeft = crypto.createHash("sha256").update(`${validSecret}:side:${pairId}`).digest()[0] % 2 === 0;
-      pairs.push({ pairId, taskId, category: baseline.category, candidateIndex, leftLabel: optimizedLeft ? optimized.label : baseline.label, rightLabel: optimizedLeft ? baseline.label : optimized.label });
+  const cells = privateMapping.map(({ publicLabel, taskId, candidateIndex }) => ({ publicLabel, taskId, candidateIndex }))
+    .sort((left, right) => {
+      const leftOrder = hashLabel(`${valid.secret}:order:${left.publicLabel}`);
+      const rightOrder = hashLabel(`${valid.secret}:order:${right.publicLabel}`);
+      return leftOrder < rightOrder ? -1 : leftOrder > rightOrder ? 1 : 0;
     });
-  }
-  return {
-    publicMatrix: { cells: publicCells, pairs: pairs.map((pair) => ({ ...pair })) },
-    privateMatrix: {
-      cells: cells.map((cell) => ({ ...cell })),
-      privateMapping: privateMapping.map((entry) => ({ ...entry })),
-      pairs: pairs.map((pair) => ({ ...pair }))
+  const mappingByCell = new Map(privateMapping.map((entry) => [`${entry.taskId}\u0000${entry.arm}\u0000${entry.candidateIndex}`, entry]));
+  const pairs = [];
+  for (const task of tasks) {
+    for (let candidateIndex = 0; candidateIndex < valid.candidatesPerArm; candidateIndex += 1) {
+      const baseline = mappingByCell.get(`${task.taskId}\u0000baseline\u0000${candidateIndex}`);
+      const optimized = mappingByCell.get(`${task.taskId}\u0000optimized\u0000${candidateIndex}`);
+      const pairId = hashLabel(`${valid.secret}:pair:${task.taskId}:${candidateIndex}`);
+      const optimizedLeft = parseInt(hashLabel(`${valid.secret}:side:${pairId}`).slice(0, 2), 16) % 2 === 0;
+      pairs.push({
+        pairId,
+        taskId: task.taskId,
+        candidateIndex,
+        leftLabel: optimizedLeft ? optimized.publicLabel : baseline.publicLabel,
+        rightLabel: optimizedLeft ? baseline.publicLabel : optimized.publicLabel
+      });
     }
+  }
+  const matrixBindingDigest = contentDigest({ publicCells: cells, publicPairs: pairs, privateMapping });
+  const signRequest = {
+    payloadSchemaVersion: MATRIX_SCHEMA_VERSION,
+    parentDigests: [taskBatchArtifact.payloadDigest],
+    reviewerId: valid.reviewerId,
+    signedAt: valid.signedAt
+  };
+  return {
+    publicArtifact: authority.sign({
+      ...signRequest,
+      artifactType: PUBLIC_MATRIX_ARTIFACT_TYPE,
+      payload: { matrixBindingDigest, cells, pairs }
+    }),
+    privateArtifact: authority.sign({
+      ...signRequest,
+      artifactType: PRIVATE_MATRIX_ARTIFACT_TYPE,
+      payload: { matrixBindingDigest, privateMapping }
+    })
   };
 }
 
-function validateRatings(ratings, matrix) {
-  requireExactObject(ratings, ["schemaVersion", "evaluatorVectors", "pairwisePreferences"], "ratings", ERROR_CODES.RATINGS);
-  if (ratings.schemaVersion !== RATINGS_SCHEMA_VERSION || !Array.isArray(ratings.evaluatorVectors) || !Array.isArray(ratings.pairwisePreferences)) fail(ERROR_CODES.RATINGS, "ratings artifact schema is invalid");
-  const labels = new Set(matrix.privateMapping.map((entry) => entry.label));
-  if (ratings.evaluatorVectors.length !== labels.size) fail(ERROR_CODES.RATINGS, "ratings must bind exactly one evaluator vector to every public label");
-  const vectorsByLabel = new Map();
-  ratings.evaluatorVectors.forEach((vector) => {
-    let valid;
-    try { valid = validateEvaluationVector(vector); } catch { fail(ERROR_CODES.RATINGS, "ratings contain an invalid or digest-tampered evaluator vector"); }
-    if (!labels.has(valid.candidateId) || vectorsByLabel.has(valid.candidateId)) fail(ERROR_CODES.RATINGS, "evaluator vectors must bind unique public labels");
-    vectorsByLabel.set(valid.candidateId, valid);
+function validatePublicMatrix(payload) {
+  if (!hasExactKeys(payload, ["matrixBindingDigest", "cells", "pairs"]) || !SHA256_PATTERN.test(payload.matrixBindingDigest)
+    || !Array.isArray(payload.cells) || !payload.cells.length || !Array.isArray(payload.pairs) || !payload.pairs.length) {
+    fail("VISUAL_PILOT_MATRIX_INVALID", "Public matrix payload is invalid");
+  }
+  const cellsByLabel = new Map();
+  payload.cells.forEach((cell, index) => {
+    if (!hasExactKeys(cell, ["publicLabel", "taskId", "candidateIndex"]) || !nonEmpty(cell.publicLabel) || !nonEmpty(cell.taskId)
+      || !Number.isInteger(cell.candidateIndex) || cell.candidateIndex < 0 || cellsByLabel.has(cell.publicLabel)) {
+      fail("VISUAL_PILOT_MATRIX_INVALID", `Public matrix cell ${index} is invalid`);
+    }
+    cellsByLabel.set(cell.publicLabel, cell);
   });
-  if (ratings.pairwisePreferences.length !== matrix.pairs.length) fail(ERROR_CODES.RATINGS, "ratings must contain exactly one preference per pair");
-  const pairsById = new Map(matrix.pairs.map((pair) => [pair.pairId, pair]));
-  const preferencesByPair = new Map();
-  ratings.pairwisePreferences.forEach((preference, index) => {
-    requireExactObject(preference, ["pairId", "preference"], `ratings.pairwisePreferences[${index}]`, ERROR_CODES.RATINGS);
-    if (!pairsById.has(preference.pairId) || preferencesByPair.has(preference.pairId) || !["left", "right", "tie"].includes(preference.preference)) fail(ERROR_CODES.RATINGS, "pairwise preferences must uniquely bind known pairs with an explicit tie option");
-    preferencesByPair.set(preference.pairId, preference.preference);
+  const pairIds = new Set();
+  const pairedLabels = new Set();
+  const pairKeys = new Set();
+  payload.pairs.forEach((pair, index) => {
+    const left = cellsByLabel.get(pair?.leftLabel);
+    const right = cellsByLabel.get(pair?.rightLabel);
+    const pairKey = `${pair?.taskId}\u0000${pair?.candidateIndex}`;
+    if (!hasExactKeys(pair, ["pairId", "taskId", "candidateIndex", "leftLabel", "rightLabel"])
+      || !nonEmpty(pair.pairId) || pairIds.has(pair.pairId) || pairKeys.has(pairKey) || !left || !right
+      || pair.leftLabel === pair.rightLabel || pairedLabels.has(pair.leftLabel) || pairedLabels.has(pair.rightLabel)
+      || left.taskId !== pair.taskId || right.taskId !== pair.taskId
+      || left.candidateIndex !== pair.candidateIndex || right.candidateIndex !== pair.candidateIndex) {
+      fail("VISUAL_PILOT_MATRIX_INVALID", `Public matrix pair ${index} is invalid`);
+    }
+    pairIds.add(pair.pairId);
+    pairKeys.add(pairKey);
+    pairedLabels.add(pair.leftLabel);
+    pairedLabels.add(pair.rightLabel);
   });
-  return { vectorsByLabel, preferencesByPair };
+  if (pairedLabels.size !== cellsByLabel.size) fail("VISUAL_PILOT_MATRIX_INVALID", "Public matrix pairs must cover every cell exactly once");
+  return { cellsByLabel, pairsById: new Map(payload.pairs.map((pair) => [pair.pairId, pair])) };
 }
 
-function calculateExperimentOutcome(matrix, ratings) {
-  validateMatrix(matrix, true);
-  const { vectorsByLabel, preferencesByPair } = validateRatings(ratings, matrix);
+function validatePrivateMatrix(payload, publicPayload, publicIndex) {
+  if (!hasExactKeys(payload, ["matrixBindingDigest", "privateMapping"]) || !SHA256_PATTERN.test(payload.matrixBindingDigest)
+    || !Array.isArray(payload.privateMapping) || payload.privateMapping.length !== publicPayload.cells.length) {
+    fail("VISUAL_PILOT_MATRIX_INVALID", "Private matrix payload is invalid");
+  }
+  const mappingByLabel = new Map();
+  const taskArmCounts = new Map();
+  payload.privateMapping.forEach((entry, index) => {
+    const publicCell = publicIndex.cellsByLabel.get(entry?.publicLabel);
+    if (!hasExactKeys(entry, ["publicLabel", "taskId", "category", "slotId", "arm", "candidateIndex"])
+      || !publicCell || mappingByLabel.has(entry.publicLabel) || !nonEmpty(entry.category) || !nonEmpty(entry.slotId)
+      || !ARMS.includes(entry.arm) || publicCell.taskId !== entry.taskId || publicCell.candidateIndex !== entry.candidateIndex) {
+      fail("VISUAL_PILOT_MATRIX_INVALID", `Private mapping entry ${index} is invalid`);
+    }
+    mappingByLabel.set(entry.publicLabel, entry);
+    const key = `${entry.taskId}\u0000${entry.arm}`;
+    taskArmCounts.set(key, (taskArmCounts.get(key) || 0) + 1);
+  });
+  for (const pair of publicPayload.pairs) {
+    const left = mappingByLabel.get(pair.leftLabel);
+    const right = mappingByLabel.get(pair.rightLabel);
+    if (!left || !right || left.taskId !== right.taskId || left.candidateIndex !== right.candidateIndex
+      || left.category !== right.category || left.slotId !== right.slotId || new Set([left.arm, right.arm]).size !== 2) {
+      fail("VISUAL_PILOT_MATRIX_INVALID", "Private mapping must bind each public pair to opposite arms of one exact task cell");
+    }
+  }
+  const taskIds = new Set(payload.privateMapping.map((entry) => entry.taskId));
+  const armCounts = [];
+  for (const taskId of taskIds) {
+    const baseline = taskArmCounts.get(`${taskId}\u0000baseline`) || 0;
+    const optimized = taskArmCounts.get(`${taskId}\u0000optimized`) || 0;
+    if (baseline < 3 || baseline !== optimized) fail("VISUAL_PILOT_MATRIX_INVALID", "Matrix task and arm counts must be balanced");
+    armCounts.push(baseline);
+  }
+  if (new Set(armCounts).size !== 1 || new Set(payload.privateMapping.map((entry) => entry.category)).size < 3) {
+    fail("VISUAL_PILOT_MATRIX_INVALID", "Matrix task coverage and candidate counts must be balanced across at least three categories");
+  }
+  return mappingByLabel;
+}
+
+function validatePrivateShape(payload, publicCellCount) {
+  if (!hasExactKeys(payload, ["matrixBindingDigest", "privateMapping"]) || !SHA256_PATTERN.test(payload.matrixBindingDigest)
+    || !Array.isArray(payload.privateMapping) || payload.privateMapping.length !== publicCellCount) {
+    fail("VISUAL_PILOT_MATRIX_INVALID", "Private matrix payload is invalid");
+  }
+  const labels = new Set();
+  payload.privateMapping.forEach((entry, index) => {
+    if (!hasExactKeys(entry, ["publicLabel", "taskId", "category", "slotId", "arm", "candidateIndex"])
+      || !nonEmpty(entry.publicLabel) || labels.has(entry.publicLabel) || !nonEmpty(entry.taskId) || !nonEmpty(entry.category)
+      || !nonEmpty(entry.slotId) || !ARMS.includes(entry.arm) || !Number.isInteger(entry.candidateIndex) || entry.candidateIndex < 0) {
+      fail("VISUAL_PILOT_MATRIX_INVALID", `Private mapping entry ${index} is invalid`);
+    }
+    labels.add(entry.publicLabel);
+  });
+}
+
+function evaluationBatchDigest(evaluationArtifacts) {
+  return contentDigest(evaluationArtifacts.map((artifact) => artifact.payloadDigest).sort());
+}
+
+function verifyPublicEvaluations(publicArtifact, evaluationArtifacts, authority) {
+  const publicPayload = authority.verify(publicArtifact, {
+    artifactType: PUBLIC_MATRIX_ARTIFACT_TYPE,
+    payloadSchemaVersion: MATRIX_SCHEMA_VERSION
+  });
+  const publicIndex = validatePublicMatrix(publicPayload);
+  if (!Array.isArray(evaluationArtifacts) || evaluationArtifacts.length !== publicPayload.cells.length) {
+    fail("VISUAL_PILOT_EVALUATION_INVALID", "Evaluation artifacts must cover every public matrix cell exactly once");
+  }
+  const evaluationsByLabel = new Map();
+  const candidateIds = new Set();
+  evaluationArtifacts.forEach((artifact) => {
+    let payload;
+    try {
+      payload = validateEvaluationArtifact(artifact, publicArtifact, authority);
+    } catch (error) {
+      if (error?.code?.startsWith("VISUAL_ARTIFACT_")) throw error;
+      fail("VISUAL_PILOT_EVALUATION_INVALID", "Evaluation artifact is invalid or unbound");
+    }
+    if (evaluationsByLabel.has(payload.publicLabel) || candidateIds.has(payload.candidateId)) {
+      fail("VISUAL_PILOT_EVALUATION_INVALID", "Evaluation labels and candidate IDs must be unique");
+    }
+    evaluationsByLabel.set(payload.publicLabel, payload);
+    candidateIds.add(payload.candidateId);
+  });
+  if ([...publicIndex.cellsByLabel.keys()].some((label) => !evaluationsByLabel.has(label))) {
+    fail("VISUAL_PILOT_EVALUATION_INVALID", "Evaluation artifacts do not cover the exact public label set");
+  }
+  return { publicPayload, publicIndex, evaluationsByLabel, batchDigest: evaluationBatchDigest(evaluationArtifacts) };
+}
+
+function validateRatingsInput(input) {
+  const keys = ["publicArtifact", "evaluationArtifacts", "ratings", "raterId", "completedAt"];
+  if (!hasExactKeys(input, keys) || !Array.isArray(input.ratings) || !nonEmpty(input.raterId) || !canonicalTimestamp(input.completedAt)) {
+    fail("VISUAL_PILOT_RATINGS_INVALID", `Ratings input must contain exactly: ${keys.join(", ")}`);
+  }
+}
+
+function validateRatingCoverage(ratings, pairsById) {
+  if (!Array.isArray(ratings) || ratings.length !== pairsById.size) fail("VISUAL_PILOT_RATINGS_INVALID", "Ratings must cover every public pair exactly once");
+  const ratedPairs = new Set();
+  ratings.forEach((rating, index) => {
+    if (!hasExactKeys(rating, ["pairId", "preference"]) || !pairsById.has(rating.pairId) || ratedPairs.has(rating.pairId)
+      || !["left", "right", "tie"].includes(rating.preference)) {
+      fail("VISUAL_PILOT_RATINGS_INVALID", `Rating ${index} must bind one known pair and left, right, or tie`);
+    }
+    ratedPairs.add(rating.pairId);
+  });
+  return new Map(ratings.map((rating) => [rating.pairId, rating.preference]));
+}
+
+function createRatingsArtifact(input, authority) {
+  validateRatingsInput(input);
+  const verified = verifyPublicEvaluations(input.publicArtifact, input.evaluationArtifacts, authority);
+  validateRatingCoverage(input.ratings, verified.publicIndex.pairsById);
+  const payload = {
+    ratings: input.ratings.map((rating) => ({ pairId: rating.pairId, preference: rating.preference })),
+    raterId: input.raterId.trim(),
+    completedAt: input.completedAt,
+    publicMatrixDigest: input.publicArtifact.payloadDigest,
+    evaluationBatchDigest: verified.batchDigest
+  };
+  return authority.sign({
+    artifactType: RATINGS_ARTIFACT_TYPE,
+    payloadSchemaVersion: RATINGS_SCHEMA_VERSION,
+    payload,
+    parentDigests: [payload.publicMatrixDigest, payload.evaluationBatchDigest],
+    reviewerId: payload.raterId,
+    signedAt: payload.completedAt
+  });
+}
+
+function verifyExperimentArtifacts(input, authority) {
+  const inputKeys = ["publicArtifact", "privateArtifact", "ratingsArtifact", "evaluationArtifacts"];
+  if (!hasExactKeys(input, inputKeys)) fail("VISUAL_PILOT_INPUT_INVALID", `Outcome input must contain exactly: ${inputKeys.join(", ")}`);
+  const publicPayload = authority.verify(input.publicArtifact, {
+    artifactType: PUBLIC_MATRIX_ARTIFACT_TYPE,
+    payloadSchemaVersion: MATRIX_SCHEMA_VERSION
+  });
+  const publicIndex = validatePublicMatrix(publicPayload);
+  const privatePayload = authority.verify(input.privateArtifact, {
+    artifactType: PRIVATE_MATRIX_ARTIFACT_TYPE,
+    payloadSchemaVersion: MATRIX_SCHEMA_VERSION
+  });
+  validatePrivateShape(privatePayload, publicPayload.cells.length);
+  const publicParents = input.publicArtifact.parentDigests;
+  const privateParents = input.privateArtifact.parentDigests;
+  if (!Array.isArray(publicParents) || publicParents.length !== 1 || !Array.isArray(privateParents) || privateParents.length !== 1
+    || publicParents[0] !== privateParents[0]) {
+    fail("VISUAL_PILOT_BINDING_INVALID", "Public and private matrices must share one signed task-batch parent");
+  }
+  if (publicPayload.matrixBindingDigest !== privatePayload.matrixBindingDigest) {
+    fail("VISUAL_PILOT_BINDING_INVALID", "Public and private matrices do not share the same binding digest");
+  }
+  const expectedBinding = contentDigest({
+    publicCells: publicPayload.cells,
+    publicPairs: publicPayload.pairs,
+    privateMapping: privatePayload.privateMapping
+  });
+  if (expectedBinding !== publicPayload.matrixBindingDigest) {
+    fail("VISUAL_PILOT_BINDING_INVALID", "Matrix binding digest does not bind the exact public/private pair");
+  }
+  const mappingByLabel = validatePrivateMatrix(privatePayload, publicPayload, publicIndex);
+  const verified = verifyPublicEvaluations(input.publicArtifact, input.evaluationArtifacts, authority);
+  const ratingsPayload = authority.verify(input.ratingsArtifact, {
+    artifactType: RATINGS_ARTIFACT_TYPE,
+    payloadSchemaVersion: RATINGS_SCHEMA_VERSION,
+    parentDigests: [input.publicArtifact.payloadDigest, verified.batchDigest]
+  });
+  const ratingKeys = ["ratings", "raterId", "completedAt", "publicMatrixDigest", "evaluationBatchDigest"];
+  if (!hasExactKeys(ratingsPayload, ratingKeys) || !nonEmpty(ratingsPayload.raterId) || !canonicalTimestamp(ratingsPayload.completedAt)
+    || ratingsPayload.publicMatrixDigest !== input.publicArtifact.payloadDigest || ratingsPayload.evaluationBatchDigest !== verified.batchDigest
+    || input.ratingsArtifact.reviewerId !== ratingsPayload.raterId || input.ratingsArtifact.signedAt !== ratingsPayload.completedAt) {
+    fail("VISUAL_PILOT_RATINGS_INVALID", "Ratings artifact identity or digest binding is invalid");
+  }
+  const preferencesByPair = validateRatingCoverage(ratingsPayload.ratings, verified.publicIndex.pairsById);
+  return {
+    publicMatrix: publicPayload,
+    privateMatrix: privatePayload,
+    evaluationsByLabel: verified.evaluationsByLabel,
+    mappingByLabel,
+    preferencesByPair
+  };
+}
+
+function groupedEvaluations(bound) {
   const grouped = { baseline: [], optimized: [] };
-  matrix.privateMapping.forEach((entry) => {
-    grouped[entry.arm].push({ ...entry, vector: vectorsByLabel.get(entry.label) });
-  });
-  const mappingByLabel = new Map(matrix.privateMapping.map((entry) => [entry.label, entry]));
-  const pairResults = matrix.pairs.map((pair) => {
-    const preference = preferencesByPair.get(pair.pairId);
+  bound.privateMatrix.privateMapping.forEach((entry) => grouped[entry.arm].push({ ...entry, vector: bound.evaluationsByLabel.get(entry.publicLabel) }));
+  return grouped;
+}
+
+function average(values) {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+}
+
+function calculateComponentDeltas(grouped) {
+  return Object.fromEntries(COMPONENT_FIELDS.map((component) => {
+    const baseline = grouped.baseline.map((entry) => entry.vector[component]).filter((value) => value !== "not_applicable");
+    const optimized = grouped.optimized.map((entry) => entry.vector[component]).filter((value) => value !== "not_applicable");
+    if (!baseline.length && !optimized.length) return [component, 0];
+    if (!baseline.length || !optimized.length) return [component, null];
+    return [component, average(optimized) - average(baseline)];
+  }));
+}
+
+function pairResults(bound) {
+  return bound.publicMatrix.pairs.map((pair) => {
+    const preference = bound.preferencesByPair.get(pair.pairId);
     const preferredLabel = preference === "left" ? pair.leftLabel : preference === "right" ? pair.rightLabel : null;
-    return { ...pair, preference, preferredArm: preferredLabel ? mappingByLabel.get(preferredLabel).arm : "tie" };
-  });
-  const categoryTrends = [...new Set(matrix.privateMapping.map((entry) => entry.category))].sort().map((category) => {
-    const pairs = pairResults.filter((pair) => pair.category === category);
-    const optimizedWins = pairs.filter((pair) => pair.preferredArm === "optimized").length;
-    const baselineWins = pairs.filter((pair) => pair.preferredArm === "baseline").length;
-    const preferenceDelta = (optimizedWins - baselineWins) / pairs.length;
     return {
-      category,
-      optimizedWins,
-      baselineWins,
-      ties: pairs.length - optimizedWins - baselineWins,
-      preferenceDelta,
-      direction: preferenceDelta > 0 ? "positive" : preferenceDelta < 0 ? "negative" : "neutral"
+      pair,
+      preference,
+      preferredArm: preferredLabel ? bound.mappingByLabel.get(preferredLabel).arm : "tie",
+      category: bound.mappingByLabel.get(pair.leftLabel).category
     };
   });
-  const optimizedWins = pairResults.filter((pair) => pair.preferredArm === "optimized").length;
-  const baselineWins = pairResults.filter((pair) => pair.preferredArm === "baseline").length;
-  const ties = pairResults.length - optimizedWins - baselineWins;
+}
+
+function categoryTrends(results) {
+  return [...new Set(results.map((result) => result.category))].sort().map((category) => {
+    const categoryResults = results.filter((result) => result.category === category);
+    const optimizedWins = categoryResults.filter((result) => result.preferredArm === "optimized").length;
+    const baselineWins = categoryResults.filter((result) => result.preferredArm === "baseline").length;
+    const ties = categoryResults.length - optimizedWins - baselineWins;
+    const preferenceDelta = (optimizedWins - baselineWins) / categoryResults.length;
+    return { category, optimizedWins, baselineWins, ties, preferenceDelta, direction: preferenceDelta > 0 ? "positive" : preferenceDelta < 0 ? "negative" : "neutral" };
+  });
+}
+
+function hardRegressionCount(bound) {
+  const byCell = new Map(bound.privateMatrix.privateMapping.map((entry) => [`${entry.taskId}\u0000${entry.candidateIndex}\u0000${entry.arm}`, bound.evaluationsByLabel.get(entry.publicLabel)]));
+  let count = 0;
+  for (const pair of bound.publicMatrix.pairs) {
+    const baseline = byCell.get(`${pair.taskId}\u0000${pair.candidateIndex}\u0000baseline`);
+    const optimized = byCell.get(`${pair.taskId}\u0000${pair.candidateIndex}\u0000optimized`);
+    if (optimized.criticalFindings.length > baseline.criticalFindings.length
+      || (optimized.fidelityGate === "failed" && baseline.fidelityGate !== "failed")) count += 1;
+  }
+  return count;
+}
+
+function calculateExperimentOutcome(input, authority) {
+  const bound = verifyExperimentArtifacts(input, authority);
+  const grouped = groupedEvaluations(bound);
+  const componentDeltas = calculateComponentDeltas(grouped);
+  const results = pairResults(bound);
+  const optimizedWins = results.filter((result) => result.preferredArm === "optimized").length;
+  const baselineWins = results.filter((result) => result.preferredArm === "baseline").length;
+  const ties = results.length - optimizedWins - baselineWins;
   const decidedPairs = optimizedWins + baselineWins;
   const optimizedPreferenceRate = decidedPairs ? optimizedWins / decidedPairs : 0;
-  const criticalAverage = (entries) => entries.reduce((sum, entry) => sum + entry.vector.criticalErrors.length, 0) / entries.length;
-  const failedCount = (entries) => entries.filter((entry) => entry.vector.fidelityGate === "failed").length;
-  const completionAverage = (entries) => entries.reduce((sum, entry) => sum + entry.vector.taskCompletion, 0) / entries.length;
-  const criticalErrorDelta = criticalAverage(grouped.optimized) - criticalAverage(grouped.baseline);
-  const failedCandidateDelta = failedCount(grouped.optimized) - failedCount(grouped.baseline);
-  const taskCompletionDelta = completionAverage(grouped.optimized) - completionAverage(grouped.baseline);
-  const positiveCategories = categoryTrends.filter((trend) => trend.direction === "positive").length;
-  const decision = criticalErrorDelta > 0 || failedCandidateDelta > 0 ? "stop"
-    : optimizedPreferenceRate >= 0.65 && taskCompletionDelta > 0 && positiveCategories >= 3 ? "expand"
+  const criticalErrorDelta = average(grouped.optimized.map((entry) => entry.vector.criticalFindings.length))
+    - average(grouped.baseline.map((entry) => entry.vector.criticalFindings.length));
+  const failedCandidateDelta = grouped.optimized.filter((entry) => entry.vector.fidelityGate === "failed").length
+    - grouped.baseline.filter((entry) => entry.vector.fidelityGate === "failed").length;
+  const trends = categoryTrends(results);
+  const hardRegressions = hardRegressionCount(bound);
+  const positiveCategories = trends.filter((trend) => trend.direction === "positive").length;
+  const coreRegression = CORE_COMPONENTS.some((component) => componentDeltas[component] === null || componentDeltas[component] < 0);
+  const decision = hardRegressions > 0 ? "stop"
+    : optimizedPreferenceRate >= 0.65 && componentDeltas.taskCompletion > 0 && positiveCategories >= 3 && !coreRegression ? "expand"
       : "revise";
+  const traced = bound.privateMatrix.privateMapping.map((entry) => ({ ...entry, vector: bound.evaluationsByLabel.get(entry.publicLabel) }));
   return {
     optimizedPreferenceRate,
     criticalErrorDelta,
     failedCandidateDelta,
-    categoryTrends,
-    taskCompletionDelta,
+    hardRegressionCount: hardRegressions,
+    taskCompletionDelta: componentDeltas.taskCompletion,
+    componentDeltas,
+    categoryTrends: trends,
     decision,
     denominators: {
       baselineCandidates: grouped.baseline.length,
       optimizedCandidates: grouped.optimized.length,
-      pairs: pairResults.length,
+      pairs: results.length,
       decidedPairs,
       ties
     },
-    componentDeltas: { taskCompletion: taskCompletionDelta },
-    failureLocations: grouped.optimized.flatMap((entry) => entry.vector.failureLocations.map((location) => ({ label: entry.label, location })))
+    evidenceRefs: traced.flatMap((entry) => entry.vector.evidenceRefs.map((evidenceRef) => ({
+      publicLabel: entry.publicLabel,
+      candidateId: entry.vector.candidateId,
+      arm: entry.arm,
+      evidenceRef
+    }))),
+    failureLocations: traced.flatMap((entry) => entry.vector.failureLocations.map((failureLocation) => ({
+      publicLabel: entry.publicLabel,
+      candidateId: entry.vector.candidateId,
+      arm: entry.arm,
+      failureLocation
+    })))
   };
 }
 
 module.exports = {
+  MATRIX_SCHEMA_VERSION,
   RATINGS_SCHEMA_VERSION,
   buildExperimentMatrix,
-  blindExperimentMatrix,
-  calculateExperimentOutcome
+  calculateExperimentOutcome,
+  createRatingsArtifact
 };
