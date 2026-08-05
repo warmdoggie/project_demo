@@ -1,4 +1,7 @@
-const { selectApplicableFields, validateAnnotationRecord } = require("../visualOntology/annotationSchema");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const { createPreparedManifestArtifact } = require("../visualOntology/sampleManifest");
+const { ANNOTATION_BATCH_SCHEMA_VERSION, createAnnotationBatchArtifact, selectApplicableFields, validateAnnotationBatchArtifact, validateAnnotationRecord } = require("../visualOntology/annotationSchema");
 
 function expect(condition, message) { if (!condition) throw new Error(message); }
 function expectError(action, code) {
@@ -15,6 +18,8 @@ const heroContext = { category: "cosmetics", slotId: "hero", hasCopy: false, has
 const fields = selectApplicableFields(heroContext);
 expect(fields.length >= 35 && fields.length <= 70, "A simple hero must activate 35-70 fields");
 expect(!fields.some((field) => field.activationTags.includes("has_person")), "Person-only fields must stay inactive");
+expectError(() => selectApplicableFields({ ...heroContext, category: "toys" }), "VISUAL_ANNOTATION_CONTEXT_UNSUPPORTED");
+expectError(() => selectApplicableFields({ ...heroContext, slotId: "thumbnail" }), "VISUAL_ANNOTATION_CONTEXT_UNSUPPORTED");
 
 [
   ["hasCopy", "has_copy"],
@@ -59,4 +64,110 @@ expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVer
 expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: [{ ...missingValues[0], confidence: -0.01 }, ...missingValues.slice(1)] }, heroContext), "VISUAL_ANNOTATION_CONFIDENCE_INVALID");
 expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: [{ ...missingValues[0], confidence: 1.01 }, ...missingValues.slice(1)] }, heroContext), "VISUAL_ANNOTATION_CONFIDENCE_INVALID");
 
-console.log(JSON.stringify({ ok: true, activeFields: fields.length }, null, 2));
+function copy(value) { return JSON.parse(JSON.stringify(value)); }
+function realManifest(datasetVersion = "annotation-schema-verifier-v2") {
+  const categories = ["cosmetics", "home", "electronics", "apparel", "sports"];
+  return {
+    schemaVersion: "visual-pilot-manifest-v1",
+    datasetVersion,
+    platform: "TEMU",
+    provenanceRecords: [],
+    samples: Array.from({ length: 30 }, (_, index) => {
+      const listingIndex = Math.floor(index / 2);
+      const sampleId = `annotation_sample_${String(index + 1).padStart(3, "0")}`;
+      return {
+        sampleId,
+        listingId: `annotation_listing_${String(listingIndex + 1).padStart(3, "0")}`,
+        normalizedCategory: categories[listingIndex % categories.length],
+        sourceType: "local_synthetic",
+        assetRef: `local://synthetic/${sampleId}.png`,
+        slot: index % 2 === 0 ? "hero" : "product_detail",
+        evidenceLevel: "own_product",
+        sha256: contentDigest({ sampleId }),
+        perceptualHash: `${(index + 1).toString(2).padStart(5, "0").repeat(12)}0000`.match(/.{4}/g).map((bits) => Number.parseInt(bits, 2).toString(16)).join(""),
+        productFamilyId: `annotation_family_${listingIndex + 1}`,
+        sourceUrlOrInternalSource: `local://source/${sampleId}`,
+        capturedAt: "2026-08-04T00:00:00.000Z",
+        width: 1200,
+        height: 1200,
+        reviewStatus: "approved",
+        rightsStatus: "owned",
+        rightsReviewedBy: "rights_reviewer_001",
+        rightsReviewedAt: "2026-08-04T00:00:00.000Z"
+      };
+    })
+  };
+}
+function observedValue(field) {
+  if (field.dataType === "number") return field.allowedValues.includes("positive_integer") ? 1 : 0.5;
+  if (field.dataType === "array") return [field.allowedValues[0]];
+  return field.allowedValues[0];
+}
+function annotationBatch(prepared, annotatorId = "annotator_left") {
+  return {
+    schemaVersion: ANNOTATION_BATCH_SCHEMA_VERSION,
+    ontologyVersion: "visual-ontology-v0.1",
+    mode: "real_pilot",
+    annotatorId,
+    records: prepared.payload.samples.map((sample, index) => {
+      const context = { category: sample.normalizedCategory, slotId: sample.slot, hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
+      const startedAt = new Date(Date.UTC(2026, 7, 4, 2, index)).toISOString();
+      return {
+        sampleId: sample.sampleId,
+        ontologyVersion: "visual-ontology-v0.1",
+        context,
+        openDescription: `Observed ${sample.normalizedCategory} product image`,
+        startedAt,
+        completedAt: new Date(Date.parse(startedAt) + 10 * 60000).toISOString(),
+        values: selectApplicableFields(context).map((field) => ({ fieldId: field.fieldId, state: "observed", value: observedValue(field), confidence: 0.9, evidenceRegions: [{ x: 0, y: 0, width: 1, height: 1 }], note: "visible" }))
+      };
+    })
+  };
+}
+
+expect(ANNOTATION_BATCH_SCHEMA_VERSION === "visual-annotation-batch-v2", "Annotation artifacts must use schema v2");
+const authority = createHmacArtifactAuthority({ keyId: "annotation-test-key", secret: "test-only-annotation-artifact-secret" });
+const manifest = realManifest();
+const assignments = Object.fromEntries([...new Set(manifest.samples.map((sample) => sample.listingId))].map((listingId, index) => [listingId, ["discovery", "validation", "golden"][index % 3]]));
+const preparedManifestArtifact = createPreparedManifestArtifact(manifest, assignments, { reviewId: "manifest_review_001", reviewerId: "manifest_reviewer_001", reviewedAt: "2026-08-04T01:00:00.000Z" }, authority);
+const batch = annotationBatch(preparedManifestArtifact);
+const review = { reviewerId: "annotation_reviewer_001", signedAt: "2026-08-04T10:00:00.000Z" };
+const artifact = createAnnotationBatchArtifact(batch, review, preparedManifestArtifact, authority);
+const validatedBatch = validateAnnotationBatchArtifact(copy(artifact), preparedManifestArtifact, authority);
+expect(artifact.parentDigests.join("") === preparedManifestArtifact.payloadDigest, "Annotation artifact must bind the prepared-manifest digest as its sole parent");
+expect(validatedBatch.records.length === 30 && validatedBatch.manifestArtifactDigest === preparedManifestArtifact.payloadDigest, "Signed annotation batch must preserve all governed records and manifest identity");
+expect(Object.isFrozen(validatedBatch) && Object.isFrozen(validatedBatch.records[0].values[0]), "Verified annotation payload must be deeply frozen");
+const reorderedBatch = copy(batch);
+reorderedBatch.records.reverse();
+reorderedBatch.records.forEach((record) => record.values.reverse());
+const reorderedArtifact = createAnnotationBatchArtifact(reorderedBatch, review, preparedManifestArtifact, authority);
+expect(reorderedArtifact.payload.batchDigest === artifact.payload.batchDigest, "Canonical batch digest must ignore input record and field ordering");
+
+const missingDescription = copy(batch);
+missingDescription.records[0].openDescription = " ";
+expectError(() => createAnnotationBatchArtifact(missingDescription, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_BATCH_RECORD_INVALID");
+const invalidTiming = copy(batch);
+invalidTiming.records[0].completedAt = invalidTiming.records[0].startedAt;
+expectError(() => createAnnotationBatchArtifact(invalidTiming, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_BATCH_RECORD_INVALID");
+const incompleteFields = copy(batch);
+incompleteFields.records[0].values.pop();
+expectError(() => createAnnotationBatchArtifact(incompleteFields, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_FIELD_SET_INVALID");
+const invalidEvidence = copy(batch);
+invalidEvidence.records[0].values[0].evidenceRegions = [{ x: 0.9, y: 0, width: 0.2, height: 1 }];
+expectError(() => createAnnotationBatchArtifact(invalidEvidence, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
+const wrongCategory = copy(batch);
+wrongCategory.records[0].context.category = "home";
+expectError(() => createAnnotationBatchArtifact(wrongCategory, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_SAMPLE_CONTEXT_MISMATCH");
+const wrongSlot = copy(batch);
+wrongSlot.records[0].context.slotId = "product_detail";
+expectError(() => createAnnotationBatchArtifact(wrongSlot, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_SAMPLE_CONTEXT_MISMATCH");
+
+const wrongDigestPayload = copy(artifact.payload);
+wrongDigestPayload.manifestArtifactDigest = "f".repeat(64);
+const wrongDigestArtifact = authority.sign({ artifactType: artifact.artifactType, payloadSchemaVersion: artifact.payloadSchemaVersion, payload: wrongDigestPayload, parentDigests: artifact.parentDigests, reviewerId: artifact.reviewerId, signedAt: artifact.signedAt });
+expectError(() => validateAnnotationBatchArtifact(wrongDigestArtifact, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_MANIFEST_DIGEST_INVALID");
+const wrongManifest = realManifest("annotation-schema-wrong-manifest-v2");
+const wrongPreparedManifestArtifact = createPreparedManifestArtifact(wrongManifest, assignments, { reviewId: "manifest_review_002", reviewerId: "manifest_reviewer_001", reviewedAt: "2026-08-04T01:30:00.000Z" }, authority);
+expectError(() => validateAnnotationBatchArtifact(artifact, wrongPreparedManifestArtifact, authority), "VISUAL_ARTIFACT_PARENT_INVALID");
+
+console.log(JSON.stringify({ ok: true, activeFields: fields.length, signedRecords: validatedBatch.records.length, batchDigest: validatedBatch.batchDigest }, null, 2));

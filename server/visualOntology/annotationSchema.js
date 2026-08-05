@@ -1,9 +1,11 @@
-const { getOntologyCatalog } = require("./ontologyCatalog");
+const { enumerateApplicabilityContexts, getOntologyCatalog } = require("./ontologyCatalog");
 const { createHttpError } = require("../utils/errors");
-const { deepFreeze } = require("./artifactSchema");
+const { contentDigest, deepFreeze, freezeClone } = require("./artifactSchema");
+const { validatePreparedManifestArtifact } = require("./sampleManifest");
+const { isDeepStrictEqual } = require("node:util");
 
 const STATES = new Set(["observed", "not_applicable", "not_observable", "unknown"]);
-const ANNOTATION_BATCH_SCHEMA_VERSION = "visual-annotation-batch-v1";
+const ANNOTATION_BATCH_SCHEMA_VERSION = "visual-annotation-batch-v2";
 const CONTEXT_ACTIVATION_TAGS = {
   hasCopy: "has_copy",
   hasPerson: "has_person",
@@ -14,13 +16,17 @@ const CONTEXT_ACTIVATION_TAGS = {
 };
 const CONTEXT_KEYS = ["category", "slotId", ...Object.keys(CONTEXT_ACTIVATION_TAGS)];
 
-function validateContext(context) {
+function validateContext(context, catalog = getOntologyCatalog()) {
   if (!context || typeof context !== "object" || Array.isArray(context) || Object.keys(context).length !== CONTEXT_KEYS.length || CONTEXT_KEYS.some((key) => !Object.prototype.hasOwnProperty.call(context, key))
     || typeof context.category !== "string" || !context.category.trim() || typeof context.slotId !== "string" || !context.slotId.trim()
     || Object.keys(CONTEXT_ACTIVATION_TAGS).some((key) => typeof context[key] !== "boolean")) {
     throw createHttpError(400, "VISUAL_ANNOTATION_CONTEXT_INVALID", "Annotation context must contain category, slot and explicit activation flags");
   }
-  return { ...context, category: context.category.trim(), slotId: context.slotId.trim() };
+  const normalized = { ...context, category: context.category.trim(), slotId: context.slotId.trim() };
+  if (!catalog.supportedCategories.includes(normalized.category) || !catalog.supportedSlots.includes(normalized.slotId)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_CONTEXT_UNSUPPORTED", "Annotation category and slot must use the supported applicability contract");
+  }
+  return normalized;
 }
 
 function matchesList(values, candidate) {
@@ -31,14 +37,14 @@ function activeTags(context) {
   return new Set(Object.entries(CONTEXT_ACTIVATION_TAGS).filter(([key]) => context[key] === true).map(([, tag]) => tag));
 }
 
-function selectApplicableFields(context) {
-  context = validateContext(context);
+function selectApplicableFields(context, catalog = getOntologyCatalog()) {
+  context = validateContext(context, catalog);
   const tags = activeTags(context);
-  const catalog = getOntologyCatalog();
   const excluded = new Set(catalog.applicabilityProfiles.filter((profile) => (
     matchesList(profile.categories, context.category)
     && matchesList(profile.slots, context.slotId)
     && profile.whenAll.every((tag) => tags.has(tag))
+    && profile.whenNone.every((tag) => !tags.has(tag))
   )).flatMap((profile) => profile.excludeFieldIds));
   return catalog.fields.filter((field) => (
     matchesList(field.applicableCategories, context.category)
@@ -47,6 +53,16 @@ function selectApplicableFields(context) {
     && !field.notApplicableTags.some((tag) => tags.has(tag))
     && !excluded.has(field.fieldId)
   ));
+}
+
+function validateApplicabilityEnvelope(catalog = getOntologyCatalog()) {
+  for (const context of enumerateApplicabilityContexts(catalog)) {
+    const count = selectApplicableFields(context, catalog).length;
+    if (count < 35 || count > 70) {
+      throw createHttpError(500, "VISUAL_ONTOLOGY_INVALID", "Ontology applicability profile is outside 35-70", { context, count });
+    }
+  }
+  return true;
 }
 
 function validateObservedValue(field, value) {
@@ -78,8 +94,8 @@ function validateEvidenceRegions(regions, fieldId, observed) {
 }
 
 function validateAnnotationRecord(record, context) {
-  context = validateContext(context);
   const catalog = getOntologyCatalog();
+  context = validateContext(context, catalog);
   if (typeof record.sampleId !== "string" || record.sampleId.trim().length === 0) {
     throw createHttpError(400, "VISUAL_ANNOTATION_SAMPLE_ID_INVALID", "Sample ID must be a non-empty string");
   }
@@ -88,6 +104,7 @@ function validateAnnotationRecord(record, context) {
   }
   const applicable = selectApplicableFields(context);
   const expected = new Set(applicable.map((field) => field.fieldId));
+  const applicableOrder = new Map(applicable.map((field, index) => [field.fieldId, index]));
   const values = Array.isArray(record.values) ? record.values : [];
   const actual = new Set(values.map((entry) => entry.fieldId));
   if (values.length !== actual.size || expected.size !== actual.size || [...expected].some((fieldId) => !actual.has(fieldId))) {
@@ -104,7 +121,7 @@ function validateAnnotationRecord(record, context) {
     validateEvidenceRegions(entry.evidenceRegions, entry.fieldId, entry.state === "observed");
     if (entry.note !== undefined && typeof entry.note !== "string") throw createHttpError(400, "VISUAL_ANNOTATION_NOTE_INVALID", "Note must be a string", { fieldId: entry.fieldId });
     return { fieldId: entry.fieldId, state: entry.state, value: entry.value, confidence, evidenceRegions: entry.evidenceRegions, note: entry.note === undefined ? "" : entry.note };
-  });
+  }).sort((left, right) => applicableOrder.get(left.fieldId) - applicableOrder.get(right.fieldId));
   return deepFreeze({ sampleId: record.sampleId.trim(), ontologyVersion: String(record.ontologyVersion), values: normalized });
 }
 
@@ -140,4 +157,80 @@ function validateAnnotationBatch(batch) {
   return deepFreeze({ schemaVersion: ANNOTATION_BATCH_SCHEMA_VERSION, ontologyVersion: batch.ontologyVersion, mode: batch.mode, annotatorId: batch.annotatorId.trim(), records: normalizedRecords });
 }
 
-module.exports = { ANNOTATION_BATCH_SCHEMA_VERSION, selectApplicableFields, validateAnnotationBatch, validateAnnotationRecord };
+function validateReview(review) {
+  const keys = ["reviewerId", "signedAt"];
+  if (!review || typeof review !== "object" || Array.isArray(review) || Object.keys(review).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(review, key))
+    || typeof review.reviewerId !== "string" || !review.reviewerId.trim() || !validTimestamp(review.signedAt)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_REVIEW_INVALID", "Annotation signing requires canonical reviewer metadata");
+  }
+  return { reviewerId: review.reviewerId.trim(), signedAt: review.signedAt };
+}
+
+function validateBatchAgainstManifest(batch, prepared) {
+  const samplesById = new Map(prepared.samples.map((sample) => [sample.sampleId, sample]));
+  batch.records.forEach((record) => {
+    const sample = samplesById.get(record.sampleId);
+    if (!sample || record.context.category !== sample.normalizedCategory || record.context.slotId !== sample.slot || record.context.isSuite !== Boolean(sample.suiteId)) {
+      throw createHttpError(400, "VISUAL_ANNOTATION_SAMPLE_CONTEXT_MISMATCH", "Annotation sample and context must match the verified prepared manifest", { sampleId: record.sampleId });
+    }
+  });
+  return deepFreeze({ ...batch, records: [...batch.records].sort((left, right) => left.sampleId.localeCompare(right.sampleId)) });
+}
+
+function canonicalBatchPayload(batch, manifestArtifactDigest) {
+  return {
+    schemaVersion: ANNOTATION_BATCH_SCHEMA_VERSION,
+    ontologyVersion: batch.ontologyVersion,
+    manifestArtifactDigest,
+    mode: batch.mode,
+    annotatorId: batch.annotatorId,
+    records: batch.records
+  };
+}
+
+function createAnnotationBatchArtifact(batch, review, preparedManifestArtifact, authority) {
+  const prepared = validatePreparedManifestArtifact(preparedManifestArtifact, authority);
+  const normalized = validateBatchAgainstManifest(validateAnnotationBatch(batch), prepared);
+  const canonical = canonicalBatchPayload(normalized, preparedManifestArtifact.payloadDigest);
+  const payload = freezeClone({ ...canonical, batchDigest: contentDigest(canonical) });
+  review = validateReview(review);
+  return authority.sign({
+    artifactType: ANNOTATION_BATCH_SCHEMA_VERSION,
+    payloadSchemaVersion: ANNOTATION_BATCH_SCHEMA_VERSION,
+    payload,
+    parentDigests: [preparedManifestArtifact.payloadDigest],
+    reviewerId: review.reviewerId,
+    signedAt: review.signedAt
+  });
+}
+
+function validateAnnotationBatchArtifact(artifact, preparedManifestArtifact, authority) {
+  const prepared = validatePreparedManifestArtifact(preparedManifestArtifact, authority);
+  const manifestArtifactDigest = preparedManifestArtifact.payloadDigest;
+  const payload = authority.verify(artifact, {
+    artifactType: ANNOTATION_BATCH_SCHEMA_VERSION,
+    payloadSchemaVersion: ANNOTATION_BATCH_SCHEMA_VERSION,
+    parentDigests: [manifestArtifactDigest]
+  });
+  const keys = ["schemaVersion", "ontologyVersion", "manifestArtifactDigest", "mode", "annotatorId", "records", "batchDigest"];
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(payload, key))) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_BATCH_INVALID", "Signed annotation batch payload is invalid");
+  }
+  if (payload.manifestArtifactDigest !== manifestArtifactDigest) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_MANIFEST_DIGEST_INVALID", "Annotation batch does not bind the verified prepared manifest");
+  }
+  const normalized = validateBatchAgainstManifest(validateAnnotationBatch({
+    schemaVersion: payload.schemaVersion,
+    ontologyVersion: payload.ontologyVersion,
+    mode: payload.mode,
+    annotatorId: payload.annotatorId,
+    records: payload.records
+  }), prepared);
+  const canonical = canonicalBatchPayload(normalized, manifestArtifactDigest);
+  if (payload.batchDigest !== contentDigest(canonical) || !isDeepStrictEqual(Object.fromEntries(Object.keys(canonical).map((key) => [key, payload[key]])), canonical)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_BATCH_DIGEST_INVALID", "Annotation batch payload is not canonical");
+  }
+  return freezeClone(payload);
+}
+
+module.exports = { ANNOTATION_BATCH_SCHEMA_VERSION, createAnnotationBatchArtifact, enumerateApplicabilityContexts, selectApplicableFields, validateAnnotationBatch, validateAnnotationBatchArtifact, validateAnnotationRecord, validateApplicabilityEnvelope };

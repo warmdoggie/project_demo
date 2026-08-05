@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const { getOntologyCatalog } = require("./ontologyCatalog");
-const { validateAnnotationBatch } = require("./annotationSchema");
+const { validateAnnotationBatchArtifact } = require("./annotationSchema");
 const { deepFreeze } = require("./artifactSchema");
 
 const RATIO_TOLERANCE = 0.05;
@@ -96,8 +96,8 @@ function compareAnnotationPair(left, right, catalog = getOntologyCatalog()) {
       leftState: leftValue.state,
       rightState: rightValue.state,
       requiresAdjudication: requiresAdjudication(field),
-      left: { state: leftValue.state, value: leftValue.value, confidence: leftValue.confidence ?? null, evidenceRegions: leftValue.evidenceRegions || [] },
-      right: { state: rightValue.state, value: rightValue.value, confidence: rightValue.confidence ?? null, evidenceRegions: rightValue.evidenceRegions || [] }
+      left: { state: leftValue.state, value: leftValue.value, confidence: leftValue.confidence ?? null, evidenceRegions: leftValue.evidenceRegions || [], note: leftValue.note || "" },
+      right: { state: rightValue.state, value: rightValue.value, confidence: rightValue.confidence ?? null, evidenceRegions: rightValue.evidenceRegions || [], note: rightValue.note || "" }
     };
   });
   return { sampleId: left.sampleId, comparisons };
@@ -188,14 +188,28 @@ function median(values) {
   return ordered.length % 2 ? ordered[middle] : (ordered[middle - 1] + ordered[middle]) / 2;
 }
 
-function compareAnnotationBatches(leftInput, rightInput) {
-  const left = validateAnnotationBatch(leftInput);
-  const right = validateAnnotationBatch(rightInput);
+function assertSameSamplesAndContexts(leftRecords, rightRecords) {
+  const leftById = new Map(leftRecords.map((record) => [record.sampleId, record]));
+  const rightById = new Map(rightRecords.map((record) => [record.sampleId, record]));
+  if (leftById.size !== rightById.size || [...leftById.keys()].some((sampleId) => !rightById.has(sampleId))) {
+    fail("VISUAL_ANNOTATION_BATCH_SAMPLE_SET_INVALID", "Annotation batches must contain exactly paired sample sets");
+  }
+  const sampleIds = [...leftById.keys()].sort();
+  sampleIds.forEach((sampleId) => {
+    if (!isDeepStrictEqual(leftById.get(sampleId).context, rightById.get(sampleId).context)) {
+      fail("VISUAL_ANNOTATION_CONTEXT_MISMATCH", "Paired annotations must use identical normalized contexts");
+    }
+  });
+  return { leftById, rightById, sampleIds };
+}
+
+function compareAnnotationBatches(leftArtifact, rightArtifact, { authority, preparedManifestArtifact } = {}) {
+  const left = validateAnnotationBatchArtifact(leftArtifact, preparedManifestArtifact, authority);
+  const right = validateAnnotationBatchArtifact(rightArtifact, preparedManifestArtifact, authority);
   if (left.ontologyVersion !== right.ontologyVersion || left.mode !== right.mode) fail("VISUAL_ANNOTATION_BATCH_PAIR_INVALID", "Annotation batches must share ontology version and mode");
-  const leftById = new Map(left.records.map((record) => [record.sampleId, record]));
-  const rightById = new Map(right.records.map((record) => [record.sampleId, record]));
-  if (leftById.size !== rightById.size || [...leftById.keys()].some((sampleId) => !rightById.has(sampleId))) fail("VISUAL_ANNOTATION_BATCH_SAMPLE_SET_INVALID", "Annotation batches must contain exactly paired sample sets");
-  const reports = [...leftById.keys()].sort().map((sampleId) => compareAnnotationPair(leftById.get(sampleId), rightById.get(sampleId)));
+  if (left.annotatorId === right.annotatorId) fail("VISUAL_ANNOTATION_ANNOTATOR_DUPLICATE", "Independent annotators are required");
+  const { leftById, rightById, sampleIds } = assertSameSamplesAndContexts(left.records, right.records);
+  const reports = sampleIds.map((sampleId) => compareAnnotationPair(leftById.get(sampleId), rightById.get(sampleId)));
   const summary = summarizeAgreement(reports);
   const coverage = (records) => {
     const values = records.flatMap((record) => record.values);

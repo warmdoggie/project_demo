@@ -1,5 +1,9 @@
-const { compareAnnotationPair, summarizeAgreement } = require("../visualOntology/annotationAgreement");
+const { compareAnnotationBatches, compareAnnotationPair, summarizeAgreement } = require("../visualOntology/annotationAgreement");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const { createAnnotationBatchArtifact, selectApplicableFields } = require("../visualOntology/annotationSchema");
 const { getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
+const { createPreparedManifestArtifact } = require("../visualOntology/sampleManifest");
 
 function expect(condition, message) { if (!condition) throw new Error(message); }
 function expectError(action, code) {
@@ -71,4 +75,90 @@ expectError(() => summarizeAgreement({}), "VISUAL_ANNOTATION_AGREEMENT_REPORTS_I
 expectError(() => summarizeAgreement([{}]), "VISUAL_ANNOTATION_AGREEMENT_REPORT_INVALID");
 expectError(() => summarizeAgreement([{ sampleId: "sample_005", comparisons: [{ fieldId: "D03.F019", numeric: true, stateMatch: false, valueComparable: false, valueMatch: null, reason: null, leftState: "observed", rightState: "not_observable", requiresAdjudication: false }] }]), "VISUAL_ANNOTATION_AGREEMENT_REPORT_INVALID");
 
-console.log(JSON.stringify({ ok: true, summary, changedEnum: changedSummary.fieldDisagreements[0], adjudicationQueue: queueSummary.adjudicationQueue }, null, 2));
+function copy(value) { return JSON.parse(JSON.stringify(value)); }
+function realManifest() {
+  const categories = ["cosmetics", "home", "electronics", "apparel", "sports"];
+  return {
+    schemaVersion: "visual-pilot-manifest-v1",
+    datasetVersion: "annotation-agreement-verifier-v2",
+    platform: "TEMU",
+    provenanceRecords: [],
+    samples: Array.from({ length: 30 }, (_, index) => {
+      const listingIndex = Math.floor(index / 2);
+      const sampleId = `agreement_sample_${String(index + 1).padStart(3, "0")}`;
+      return {
+        sampleId,
+        listingId: `agreement_listing_${String(listingIndex + 1).padStart(3, "0")}`,
+        normalizedCategory: categories[listingIndex % categories.length],
+        sourceType: "local_synthetic",
+        assetRef: `local://synthetic/${sampleId}.png`,
+        slot: index % 2 === 0 ? "hero" : "product_detail",
+        evidenceLevel: "own_product",
+        sha256: contentDigest({ sampleId }),
+        perceptualHash: `${(index + 1).toString(2).padStart(5, "0").repeat(12)}0000`.match(/.{4}/g).map((bits) => Number.parseInt(bits, 2).toString(16)).join(""),
+        productFamilyId: `agreement_family_${listingIndex + 1}`,
+        sourceUrlOrInternalSource: `local://source/${sampleId}`,
+        capturedAt: "2026-08-04T00:00:00.000Z",
+        width: 1200,
+        height: 1200,
+        reviewStatus: "approved",
+        rightsStatus: "owned",
+        rightsReviewedBy: "rights_reviewer_001",
+        rightsReviewedAt: "2026-08-04T00:00:00.000Z"
+      };
+    })
+  };
+}
+function observedValue(field) {
+  if (field.dataType === "number") return field.allowedValues.includes("positive_integer") ? 1 : 0.5;
+  if (field.dataType === "array") return [field.allowedValues[0]];
+  return field.allowedValues[0];
+}
+function valuesFor(context, note) {
+  return selectApplicableFields(context).map((field) => ({ fieldId: field.fieldId, state: "observed", value: observedValue(field), confidence: 0.9, evidenceRegions: [{ x: 0, y: 0, width: 1, height: 1 }], note }));
+}
+function annotationBatch(prepared, annotatorId, durationMinutes, note) {
+  return {
+    schemaVersion: "visual-annotation-batch-v2",
+    ontologyVersion: "visual-ontology-v0.1",
+    mode: "real_pilot",
+    annotatorId,
+    records: prepared.payload.samples.map((sample, index) => {
+      const context = { category: sample.normalizedCategory, slotId: sample.slot, hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
+      const startedAt = new Date(Date.UTC(2026, 7, 4, 2, index)).toISOString();
+      return { sampleId: sample.sampleId, ontologyVersion: "visual-ontology-v0.1", context, openDescription: `Observed ${sample.normalizedCategory} product image`, startedAt, completedAt: new Date(Date.parse(startedAt) + durationMinutes * 60000).toISOString(), values: valuesFor(context, note) };
+    })
+  };
+}
+
+const batchAuthority = createHmacArtifactAuthority({ keyId: "agreement-test-key", secret: "test-only-agreement-artifact-secret" });
+const agreementManifest = realManifest();
+const agreementAssignments = Object.fromEntries([...new Set(agreementManifest.samples.map((sample) => sample.listingId))].map((listingId, index) => [listingId, ["discovery", "validation", "golden"][index % 3]]));
+const preparedManifestArtifact = createPreparedManifestArtifact(agreementManifest, agreementAssignments, { reviewId: "agreement_manifest_review", reviewerId: "manifest_reviewer", reviewedAt: "2026-08-04T01:00:00.000Z" }, batchAuthority);
+const leftBatch = annotationBatch(preparedManifestArtifact, "annotator_left", 10, "left visible");
+const rightBatch = annotationBatch(preparedManifestArtifact, "annotator_right", 12, "right visible");
+rightBatch.records[0].values.find((entry) => entry.fieldId === "D01.F002").value = "alternate_verified_brand";
+rightBatch.records[0].values.find((entry) => entry.fieldId === "D08.F058").value = "scene";
+const leftArtifact = createAnnotationBatchArtifact(leftBatch, { reviewerId: "annotation_reviewer", signedAt: "2026-08-04T10:00:00.000Z" }, preparedManifestArtifact, batchAuthority);
+const rightArtifact = createAnnotationBatchArtifact(rightBatch, { reviewerId: "annotation_reviewer", signedAt: "2026-08-04T10:01:00.000Z" }, preparedManifestArtifact, batchAuthority);
+const batchComparison = compareAnnotationBatches(leftArtifact, rightArtifact, { authority: batchAuthority, preparedManifestArtifact });
+expect(batchComparison.reports.length === 30 && batchComparison.summary.sampleCoverage === 1, "Signed batch comparison must cover all 30 paired samples");
+expect(batchComparison.summary.annotationCoverage.left === 1 && batchComparison.summary.annotationCoverage.right === 1, "Observed field coverage must be exact");
+expect(batchComparison.summary.denominators.categorical === 1920 && batchComparison.summary.denominators.numeric === 60 && batchComparison.summary.denominators.state === 1980, "Agreement denominators must cover every applicable field");
+expect(batchComparison.summary.categoricalAgreement === 1918 / 1920, "Categorical agreement must reflect exactly two changed values");
+expect(batchComparison.summary.numericToleranceAgreement === 1 && batchComparison.summary.stateAgreement === 1, "Numeric and state agreement must be exact");
+expect(batchComparison.summary.fieldDisagreements.length === 2, "Signed batches must report exactly two disagreements");
+expect(batchComparison.summary.adjudicationQueue.length === 1 && batchComparison.summary.adjudicationQueue[0].fieldId === "D01.F002", "Hard-fidelity disagreement must enter adjudication");
+expect(batchComparison.summary.medianReviewMinutes.left === 10 && batchComparison.summary.medianReviewMinutes.right === 12 && batchComparison.summary.medianReviewMinutes.combined === 11, "Median review minutes must be exact");
+expect(batchComparison.summary.fieldDisagreements[0].left.note === "left visible" && batchComparison.summary.fieldDisagreements[0].right.note === "right visible", "Agreement must retain both annotators' notes and evidence");
+
+const duplicateAnnotator = annotationBatch(preparedManifestArtifact, "annotator_left", 12, "duplicate");
+const duplicateArtifact = createAnnotationBatchArtifact(duplicateAnnotator, { reviewerId: "annotation_reviewer", signedAt: "2026-08-04T10:02:00.000Z" }, preparedManifestArtifact, batchAuthority);
+expectError(() => compareAnnotationBatches(leftArtifact, duplicateArtifact, { authority: batchAuthority, preparedManifestArtifact }), "VISUAL_ANNOTATION_ANNOTATOR_DUPLICATE");
+const changedContext = copy(rightBatch);
+changedContext.records[0].context.hasCopy = true;
+changedContext.records[0].values = valuesFor(changedContext.records[0].context, "right visible");
+const changedContextArtifact = createAnnotationBatchArtifact(changedContext, { reviewerId: "annotation_reviewer", signedAt: "2026-08-04T10:03:00.000Z" }, preparedManifestArtifact, batchAuthority);
+expectError(() => compareAnnotationBatches(leftArtifact, changedContextArtifact, { authority: batchAuthority, preparedManifestArtifact }), "VISUAL_ANNOTATION_CONTEXT_MISMATCH");
+
+console.log(JSON.stringify({ ok: true, summary: batchComparison.summary, disagreements: batchComparison.summary.fieldDisagreements.length, fidelityQueue: batchComparison.summary.adjudicationQueue.length }, null, 2));
