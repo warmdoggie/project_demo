@@ -9232,6 +9232,18 @@ html[data-theme="day"] .history-select-visible {
   transform: none;
 }
 
+#skuImageGenerate:disabled,
+.sku-image-model-toggle:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: .48;
+  box-shadow: none;
+  transform: none;
+}
+
+#skuImageGenerate:disabled:hover {
+  box-shadow: none;
+}
+
 @media (max-width: 900px) {
   .method-home-layout,
   .sku-image-layout {

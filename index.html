@@ -943,13 +943,16 @@
             </label>
             <div class="sku-image-file-previews" id="skuImageFilePreviews" aria-live="polite"></div>
             <button type="button" class="secondary-button" id="skuImagePrepare">上传并分析商品图</button>
-            <label><span>商品类型</span><input id="skuImageProductType" required></label>
-            <label><span>SKU / 色号名称</span><input id="skuImageSkuName" required></label>
-            <label><span>颜色描述</span><textarea id="skuImageColorDescription" required></textarea></label>
-            <label><span>色值或色卡</span><input id="skuImageColorValue"></label>
-            <label><span>质地类型</span><input id="skuImageTextureType" required></label>
-            <label><span>补充说明</span><textarea id="skuImageNotes"></textarea></label>
-            <button type="button" class="secondary-button" id="skuImageConfirmFacts">确认颜色与质地资料</button>
+            <label class="sku-image-prompt-field">
+              <span>SKU 图生成要求</span>
+              <textarea id="skuImageUserPrompt" required placeholder="例如：保持商品包装、Logo 和瓶身结构不变，在产品后方生成通透的西瓜红水润质地色卡。"></textarea>
+            </label>
+            <label><span>商品类型（可选）</span><input id="skuImageProductType"></label>
+            <label><span>SKU / 色号名称（可选）</span><input id="skuImageSkuName"></label>
+            <label><span>颜色描述（可选）</span><textarea id="skuImageColorDescription"></textarea></label>
+            <label><span>色值或色卡（可选）</span><input id="skuImageColorValue"></label>
+            <label><span>质地类型（可选）</span><input id="skuImageTextureType"></label>
+            <label><span>补充说明（可选）</span><textarea id="skuImageNotes"></textarea></label>
             <label class="sku-image-model-toggle"><input id="skuImageIncludeModel" type="checkbox"><span>同时生成模特妆效</span></label>
             <button type="submit" class="primary-button" id="skuImageGenerate">生成 SKU 图</button>
             <div class="sku-image-status" id="skuImageInputStatus" aria-live="polite"></div>

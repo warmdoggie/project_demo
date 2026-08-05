@@ -743,6 +743,12 @@ async function main() {
   assert.ok(styles.includes(".tool-method > p"));
   assert.ok(styles.includes(".sku-image-layout"));
   assert.ok(styles.includes(".sku-image-candidate.is-selected"));
+  assert.ok(html.includes('id="skuImageUserPrompt"'), "SKU workspace includes a prompt textarea");
+  assert.ok(html.includes("SKU 图生成要求"), "SKU workspace labels the generation prompt");
+  assert.ok(!html.includes('id="skuImageConfirmFacts"'), "SKU workspace no longer requires fact confirmation");
+  assert.ok(styles.includes("#skuImageGenerate:disabled"), "Disabled SKU generation has scoped styling");
+  assert.ok(styles.includes(".sku-image-model-toggle:has(input:disabled)"), "Disabled SKU model toggle has scoped styling");
+  assert.ok(workspaceSource.includes('bind("skuImageUserPrompt", "input"'), "Workspace binds prompt input changes to the controller");
   assert.ok(workspaceSource.includes("Array.from({ length: 2 }"), "Generating groups render exactly two skeleton placeholders");
   assert.ok(workspaceSource.includes("sku-image-skeleton"), "Generating groups render skeleton markup");
   assert.ok(styles.includes(".sku-image-skeleton"), "Skeleton placeholders have scoped styling");
