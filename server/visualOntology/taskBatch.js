@@ -42,6 +42,13 @@ function canonicalStringList(values) {
   return [...values].sort();
 }
 
+function declaredOptimizedScope(request, field) {
+  const nested = field === "category"
+    ? [request.constraints?.category]
+    : [request.skill?.slotId, request.creativeIr?.slotId];
+  return [request[field], ...nested].filter((value) => value !== undefined);
+}
+
 function verifyTaskParents(parents, authority) {
   const keys = ["preparedManifestArtifact", "fabeApprovalArtifacts", "annotationBatchArtifact", "patternSelectionArtifacts"];
   if (!hasExactKeys(parents, keys) || !Array.isArray(parents.fabeApprovalArtifacts) || !parents.fabeApprovalArtifacts.length
@@ -115,6 +122,15 @@ function validateTaskBatchPayload(batch, parents) {
     if (!sample || sample.normalizedCategory !== category || sample.slot !== slotId) {
       fail("VISUAL_TASK_SAMPLE_CONTEXT_MISMATCH", "Task category and slot must match its prepared sample", { sampleId });
     }
+    if (task.baselineInput.constraints?.category !== category || task.baselineInput.skill?.slotId !== slotId
+      || (task.baselineInput.creativeIr !== null && task.baselineInput.creativeIr?.slotId !== slotId)) {
+      fail("VISUAL_TASK_BASELINE_SCOPE_INVALID", "Task baseline category and slot must match the task scope", { taskId });
+    }
+    const optimizedCategories = declaredOptimizedScope(task.optimizedRequest, "category");
+    const optimizedSlots = declaredOptimizedScope(task.optimizedRequest, "slotId");
+    if (optimizedCategories.some((value) => value !== category) || optimizedSlots.some((value) => value !== slotId)) {
+      fail("VISUAL_TASK_OPTIMIZED_SCOPE_INVALID", "Optimized request scope declarations must match the task scope", { taskId });
+    }
     if (!parents.annotationBatch.records.some((record) => record.sampleId === sampleId)) {
       fail("VISUAL_TASK_ANNOTATION_SAMPLE_UNRESOLVED", "Task sample must resolve to the signed annotation batch", { sampleId });
     }
@@ -139,6 +155,13 @@ function validateTaskBatchPayload(batch, parents) {
       fabeApprovalDigests: canonicalFabeDigests
     });
   }).sort((left, right) => left.taskId < right.taskId ? -1 : left.taskId > right.taskId ? 1 : 0);
+  const referencedFabeDigests = new Set(normalized.flatMap((task) => task.fabeApprovalDigests));
+  const referencedPatternDigests = new Set(normalized.map((task) => task.patternSelectionDigest));
+  if (referencedFabeDigests.size !== fabeDigests.size || [...fabeDigests].some((digest) => !referencedFabeDigests.has(digest))
+    || referencedPatternDigests.size !== patternByDigest.size || [...patternByDigest.keys()].some((digest) => !referencedPatternDigests.has(digest))
+    || parents.fabe.length !== fabeDigests.size || parents.patternSelections.length !== patternByDigest.size) {
+    fail("VISUAL_TASK_PARENT_COVERAGE_INVALID", "Task batch parents must be the exact minimal set referenced by its tasks");
+  }
   if (new Set(normalized.map((task) => task.category)).size < 3) {
     fail("VISUAL_TASK_CATEGORY_COVERAGE_INVALID", "Task batches require at least three categories");
   }

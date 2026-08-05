@@ -43,6 +43,11 @@ function sortedUnique(values) {
   return [...new Set(values)].sort();
 }
 
+function compareCanonicalStrings(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 function verifyCompilerParents(input, authority) {
   if (!hasExactKeys(input, DEPENDENCY_KEYS) || !text(input.taskId) || !Array.isArray(input.fabeApprovalArtifacts)
     || !input.fabeApprovalArtifacts.length || !Array.isArray(input.patternSelectionArtifacts) || !input.patternSelectionArtifacts.length) {
@@ -124,7 +129,8 @@ function verifyCompilerParents(input, authority) {
 }
 
 function candidate(section, sourceKind, data) {
-  return { section, sourceKind, ...data };
+  const sourceType = sourceKind === "platform" ? "platform" : sourceKind;
+  return { section, sourceKind, sourceKey: `${sourceType}:${data.sourceRef}`, ...data };
 }
 
 function createCandidates(verified) {
@@ -233,7 +239,7 @@ function detectConflicts(candidates) {
 
 function dedupeAndSelect(candidates) {
   const sectionRank = { negativeConstraints: 0, identityLocks: 1, requiredVisuals: 2, compositionTargets: 3, copyRules: 4, evaluationRules: 5, manualReviewTriggers: 6, styleDirections: 7 };
-  const ordered = [...candidates].sort((left, right) => right.priority - left.priority || sectionRank[left.section] - sectionRank[right.section] || left.code.localeCompare(right.code));
+  const ordered = [...candidates].sort((left, right) => right.priority - left.priority || sectionRank[left.section] - sectionRank[right.section] || compareCanonicalStrings(left.code, right.code));
   const byCode = new Map();
   ordered.forEach((rule) => {
     const previous = byCode.get(rule.code);
@@ -269,12 +275,12 @@ function dedupeAndSelect(candidates) {
 }
 
 function sourceRecord(rule, verified) {
-  if (rule.sourceKind === "fact") return { sourceRef: rule.sourceRef, sourceType: "fact", sourceDigest: contentDigest(verified.facts.byId[rule.sourceRef]), parentArtifactDigest: verified.artifactDigests.facts };
-  if (rule.sourceKind === "fabe") return { sourceRef: rule.sourceRef, sourceType: "fabe", sourceDigest: rule.artifactDigest, parentArtifactDigest: rule.artifactDigest };
-  if (rule.sourceKind === "annotation") return { sourceRef: rule.sourceRef, sourceType: "annotation", sourceDigest: verified.annotationBatch.batchDigest, parentArtifactDigest: verified.artifactDigests.annotation };
-  if (rule.sourceKind === "pattern") return { sourceRef: rule.sourceRef, sourceType: "pattern", sourceDigest: verified.artifactDigests.pattern, parentArtifactDigest: verified.artifactDigests.pattern };
-  if (rule.sourceKind === "slot") return { sourceRef: rule.sourceRef, sourceType: "slot", sourceDigest: contentDigest(verified.task), parentArtifactDigest: verified.artifactDigests.task };
-  return { sourceRef: rule.sourceRef, sourceType: "platform", sourceDigest: contentDigest({ policy: "product_retouch_policy", compilerVersion: VISUAL_CONSTRAINT_COMPILER_VERSION }), parentArtifactDigest: verified.artifactDigests.task };
+  if (rule.sourceKind === "fact") return { sourceKey: rule.sourceKey, sourceRef: rule.sourceRef, sourceType: "fact", sourceDigest: contentDigest(verified.facts.byId[rule.sourceRef]), parentArtifactDigest: verified.artifactDigests.facts };
+  if (rule.sourceKind === "fabe") return { sourceKey: rule.sourceKey, sourceRef: rule.sourceRef, sourceType: "fabe", sourceDigest: rule.artifactDigest, parentArtifactDigest: rule.artifactDigest };
+  if (rule.sourceKind === "annotation") return { sourceKey: rule.sourceKey, sourceRef: rule.sourceRef, sourceType: "annotation", sourceDigest: verified.annotationBatch.batchDigest, parentArtifactDigest: verified.artifactDigests.annotation };
+  if (rule.sourceKind === "pattern") return { sourceKey: rule.sourceKey, sourceRef: rule.sourceRef, sourceType: "pattern", sourceDigest: verified.artifactDigests.pattern, parentArtifactDigest: verified.artifactDigests.pattern };
+  if (rule.sourceKind === "slot") return { sourceKey: rule.sourceKey, sourceRef: rule.sourceRef, sourceType: "slot", sourceDigest: contentDigest(verified.task), parentArtifactDigest: verified.artifactDigests.task };
+  return { sourceKey: rule.sourceKey, sourceRef: rule.sourceRef, sourceType: "platform", sourceDigest: contentDigest({ policy: "product_retouch_policy", compilerVersion: VISUAL_CONSTRAINT_COMPILER_VERSION }), parentArtifactDigest: verified.artifactDigests.task };
 }
 
 function buildBoundedPack(verified) {
@@ -290,11 +296,11 @@ function buildBoundedPack(verified) {
     }
     sections[section].push(normalized);
   });
-  SECTION_KEYS.forEach((section) => sections[section].sort((left, right) => right.priority - left.priority || left.code.localeCompare(right.code)));
+  SECTION_KEYS.forEach((section) => sections[section].sort((left, right) => right.priority - left.priority || compareCanonicalStrings(left.code, right.code)));
   const sourceIndex = [...new Map(selected.map((rule) => {
     const record = sourceRecord(rule, verified);
-    return [record.sourceRef, record];
-  })).values()].sort((left, right) => left.sourceRef.localeCompare(right.sourceRef));
+    return [record.sourceKey, record];
+  })).values()].sort((left, right) => compareCanonicalStrings(left.sourceKey, right.sourceKey));
   return deepFreeze({
     ...sections,
     schemaVersion: VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION,
@@ -327,9 +333,9 @@ function validatePackPayload(payload, verified) {
   if (rules.length < 15 || rules.length > 70) fail("VISUAL_CONSTRAINT_RULE_COUNT_INVALID", "Constraint pack must contain 15-70 rules");
   const codes = new Set();
   rules.forEach((rule) => {
-    const required = ["code", "text", "strength", "priority", "sourceRef", "fieldId"];
+    const required = ["code", "text", "strength", "priority", "sourceKey", "sourceRef", "fieldId"];
     if (!hasExactKeys(rule, required, ["operator", "value"]) || !text(rule.code) || !text(rule.text) || !STRENGTHS.has(rule.strength)
-      || !Object.values(PRIORITY).includes(rule.priority) || !text(rule.sourceRef) || (rule.fieldId !== null && !text(rule.fieldId)) || codes.has(rule.code)) {
+      || !Object.values(PRIORITY).includes(rule.priority) || !text(rule.sourceKey) || !text(rule.sourceRef) || (rule.fieldId !== null && !text(rule.fieldId)) || codes.has(rule.code)) {
       fail("VISUAL_CONSTRAINT_PACK_INVALID", "Constraint rule is invalid", { code: rule.code });
     }
     codes.add(rule.code);
@@ -339,14 +345,18 @@ function validatePackPayload(payload, verified) {
   });
   const refs = new Set();
   payload.sourceIndex.forEach((source) => {
-    if (!hasExactKeys(source, ["sourceRef", "sourceType", "sourceDigest", "parentArtifactDigest"])
-      || !text(source.sourceRef) || !["fact", "fabe", "annotation", "pattern", "slot", "platform"].includes(source.sourceType)
-      || !SHA256_PATTERN.test(source.sourceDigest) || !verified.parentDigests.includes(source.parentArtifactDigest) || refs.has(source.sourceRef)) {
+    if (!hasExactKeys(source, ["sourceKey", "sourceRef", "sourceType", "sourceDigest", "parentArtifactDigest"])
+      || !text(source.sourceKey) || source.sourceKey !== `${source.sourceType}:${source.sourceRef}` || !text(source.sourceRef)
+      || !["fact", "fabe", "annotation", "pattern", "slot", "platform"].includes(source.sourceType)
+      || !SHA256_PATTERN.test(source.sourceDigest) || !verified.parentDigests.includes(source.parentArtifactDigest) || refs.has(source.sourceKey)) {
       fail("VISUAL_CONSTRAINT_PACK_INVALID", "Constraint source index is invalid");
     }
-    refs.add(source.sourceRef);
+    refs.add(source.sourceKey);
   });
-  if (rules.some((rule) => !refs.has(rule.sourceRef))) fail("VISUAL_CONSTRAINT_PACK_INVALID", "Every rule requires an indexed verified source");
+  const ruleRefs = new Set(rules.map((rule) => rule.sourceKey));
+  if (rules.some((rule) => !refs.has(rule.sourceKey)) || refs.size !== ruleRefs.size || [...refs].some((sourceKey) => !ruleRefs.has(sourceKey))) {
+    fail("VISUAL_CONSTRAINT_PACK_INVALID", "Rules and source index must have exact source identity coverage");
+  }
   detectConflicts(rules);
 }
 

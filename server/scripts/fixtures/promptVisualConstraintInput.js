@@ -84,13 +84,19 @@ function observedValue(fieldId) {
     "D01.F002": "NOVA",
     "D02.F011": "identity",
     "D03.F019": 0.68,
-    "D03.F020": "balanced"
+    "D03.F020": "balanced",
+    "D03.F025": "diagonal",
+    "D04.F032": "partial",
+    "D10.F075": "subordinate"
   }[fieldId];
 }
 
 function annotationRecord(sample, index) {
   const context = annotationContext(sample);
-  const observed = index === 0 ? new Set(["D01.F002", "D02.F011", "D03.F019", "D03.F020"]) : new Set();
+  if (index === 1) context.hasProps = true;
+  const observed = index === 0
+    ? new Set(["D01.F002", "D02.F011", "D03.F019", "D03.F020", "D03.F025"])
+    : index === 1 ? new Set(["D04.F032", "D10.F075"]) : new Set();
   const startedAt = new Date(Date.parse("2026-08-03T00:00:00.000Z") + index * 900000).toISOString();
   const completedAt = new Date(Date.parse(startedAt) + 600000).toISOString();
   return {
@@ -174,7 +180,7 @@ function promptInput({ category = "cosmetics" } = {}) {
   };
 }
 
-function buildSignedParents() {
+function buildSignedParents({ claimId = "fabe_001", claimIds, includeExtraFabe = false } = {}) {
   const authority = createHmacArtifactAuthority({ keyId: "task-4-fixture-key", secret: "task-4-offline-fixture-secret" });
   const { manifest, splitAssignments } = buildRealManifestInput();
   const preparedManifestArtifact = roundtrip(createPreparedManifestArtifact(manifest, splitAssignments, {
@@ -189,22 +195,42 @@ function buildSignedParents() {
     sourceAssetIds: ["asset_product_001"],
     skus: [{ id: "03", label: "03 Rose", color: "silver", specification: "5 ml" }]
   });
-  const fabeApprovalArtifact = roundtrip(approveFabeEntries(createFabeRegistry([{
-    claimId: "fabe_001",
-    feature: "Silicone applicator",
-    advantage: "precise lip edge",
-    benefit: "controlled application",
+  const selectedClaimIds = claimIds || [claimId];
+  const fabeApprovalArtifact = roundtrip(approveFabeEntries(createFabeRegistry(selectedClaimIds.map((selectedClaimId, index) => ({
+    claimId: selectedClaimId,
+    feature: `Silicone applicator ${index + 1}`,
+    advantage: `precise lip edge ${index + 1}`,
+    benefit: `controlled application ${index + 1}`,
     evidence: [{ type: "product_fact", ref: "product_name" }],
     claimType: "unique",
-    priority: "primary"
-  }]), {
-    approvedClaimIds: ["fabe_001"],
+    priority: index === 0 ? "primary" : "secondary"
+  }))), {
+    approvedClaimIds: selectedClaimIds,
     factRegistry,
     productFactDigest: contentDigest(factRegistry),
     reviewId: "fabe_review_task_4",
     reviewerId: "fabe_reviewer",
     reviewedAt: "2026-08-04T01:00:00.000Z"
   }, authority));
+  const fabeApprovalArtifacts = [fabeApprovalArtifact];
+  if (includeExtraFabe) {
+    fabeApprovalArtifacts.push(roundtrip(approveFabeEntries(createFabeRegistry([{
+      claimId: "unreferenced_fabe",
+      feature: "Unused feature",
+      advantage: "unused advantage",
+      benefit: "unused benefit",
+      evidence: [{ type: "product_fact", ref: "product_name" }],
+      claimType: "common",
+      priority: "secondary"
+    }]), {
+      approvedClaimIds: ["unreferenced_fabe"],
+      factRegistry,
+      productFactDigest: contentDigest(factRegistry),
+      reviewId: "unreferenced_fabe_review_task_4",
+      reviewerId: "fabe_reviewer",
+      reviewedAt: "2026-08-04T01:05:00.000Z"
+    }, authority)));
+  }
   const annotationBatchArtifact = roundtrip(createAnnotationBatchArtifact({
     schemaVersion: "visual-annotation-batch-v2",
     ontologyVersion: "visual-ontology-v0.1",
@@ -236,16 +262,16 @@ function buildSignedParents() {
       reviewedAt: "2026-08-04T03:00:00.000Z"
     }, authority)));
   });
-  return { authority, factRegistry, preparedManifestArtifact, fabeApprovalArtifact, annotationBatchArtifact, selectedSamples, patternByScope };
+  return { authority, factRegistry, preparedManifestArtifact, fabeApprovalArtifact, fabeApprovalArtifacts, annotationBatchArtifact, selectedSamples, patternByScope };
 }
 
-function createVisualConstraintFixture() {
-  const parents = buildSignedParents();
+function createVisualConstraintFixture(options = {}) {
+  const parents = buildSignedParents(options);
   const { createTaskBatchArtifact } = require("../../visualOntology/taskBatch");
   const patternSelectionArtifacts = [...parents.patternByScope.values()];
   const taskBatchParents = {
     preparedManifestArtifact: parents.preparedManifestArtifact,
-    fabeApprovalArtifacts: [parents.fabeApprovalArtifact],
+    fabeApprovalArtifacts: parents.fabeApprovalArtifacts,
     annotationBatchArtifact: parents.annotationBatchArtifact,
     patternSelectionArtifacts
   };
@@ -274,7 +300,7 @@ function createVisualConstraintFixture() {
     taskId: selectedTask.taskId,
     factRegistry: parents.factRegistry,
     preparedManifestArtifact: parents.preparedManifestArtifact,
-    fabeApprovalArtifacts: [parents.fabeApprovalArtifact],
+    fabeApprovalArtifacts: parents.fabeApprovalArtifacts,
     annotationBatchArtifact: parents.annotationBatchArtifact,
     taskBatchArtifact,
     patternSelectionArtifacts

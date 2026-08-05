@@ -40,14 +40,16 @@ function sectionFor(field) {
   return SECTION_BY_MAPPING[field.generationMapping];
 }
 
-function strengthFor(section) {
-  return {
-    identityLocks: "hard",
-    styleDirections: "direction",
-    copyRules: "copy",
-    negativeConstraints: "negative",
-    evaluationRules: "evaluation"
-  }[section] || "target";
+function strengthFor(field) {
+  if (field.constraintStrength === "hard") return "hard";
+  if (field.constraintStrength === "negative") return "negative";
+  if (field.evidenceType === "inference") return "direction";
+  if (field.evidenceType === "evaluation") return "evaluation";
+  if (field.generationMapping === "negative_constraint") return "negative";
+  if (field.constraintStrength === "soft" || field.generationMapping === "style_direction") return "direction";
+  if (field.generationMapping === "identity_lock") return "hard";
+  if (field.generationMapping === "copy_rule") return "copy";
+  return "target";
 }
 
 function validateAdapterInput(batch, context) {
@@ -96,7 +98,7 @@ function adaptAnnotationToConstraints(annotationBatch, context) {
     result[section].push({
       code: `annotation_${entry.fieldId}`,
       text: `${field.nameZh}: ${Array.isArray(entry.value) ? entry.value.join(", ") : entry.value}`,
-      strength: strengthFor(section),
+      strength: strengthFor(field),
       sourceRef,
       fieldId: entry.fieldId,
       operator: operatorFor(field),

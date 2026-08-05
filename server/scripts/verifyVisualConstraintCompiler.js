@@ -78,6 +78,22 @@ expect(adaptedAnnotations.styleDirections.some((rule) => rule.fieldId === "D02.F
   && adaptedAnnotations.evaluationRules.some((rule) => rule.fieldId === "D03.F020")
   && adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D03.F019"), "Ontology evidence and generation mapping must select rule sections");
 expect(!Object.values(adaptedAnnotations).flat().some((rule) => rule.fieldId === "D01.F002"), "Fact annotations must not replace authoritative facts");
+expect(adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D03.F025" && rule.strength === "direction"), "Soft composition annotations must preserve direction strength semantics");
+const negativeTask = fixture.tasks[1];
+const negativeAnnotations = adaptAnnotationToConstraints(annotationBatch, {
+  sampleId: negativeTask.sampleId,
+  category: negativeTask.category,
+  slotId: negativeTask.slotId,
+  manifestDigest: fixture.preparedManifestArtifact.payloadDigest,
+  preparedManifest
+});
+expect(negativeAnnotations.negativeConstraints.some((rule) => rule.fieldId === "D04.F032" && rule.strength === "negative"), "Negative ontology strength must remain negative");
+expect(negativeAnnotations.evaluationRules.some((rule) => rule.fieldId === "D10.F075" && rule.strength === "negative")
+  && !negativeAnnotations.compositionTargets.some((rule) => rule.fieldId === "D10.F075"), "Negative evaluation fields must retain negative strength without entering composition");
+expect(adaptedAnnotations.evaluationRules.some((rule) => rule.fieldId === "D03.F020" && rule.strength === "evaluation")
+  && !adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D03.F020"), "Evaluation evidence must remain evaluation-only");
+expect(adaptedAnnotations.styleDirections.some((rule) => rule.fieldId === "D02.F011" && rule.strength === "direction")
+  && !adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D02.F011"), "Inference evidence must remain direction-only");
 
 const invalidCategoryTasks = copy(fixture.tasks);
 invalidCategoryTasks[0].category = "home";
@@ -91,6 +107,31 @@ expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidSlot
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"
 }, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_SAMPLE_CONTEXT_MISMATCH");
+const invalidBaselineCategoryTasks = copy(fixture.tasks);
+invalidBaselineCategoryTasks[0].baselineInput.constraints.category = "home";
+expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidBaselineCategoryTasks }, {
+  reviewerId: "task_batch_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+}, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_BASELINE_SCOPE_INVALID");
+const invalidBaselineSlotTasks = copy(fixture.tasks);
+invalidBaselineSlotTasks[0].baselineInput.skill.slotId = "product_detail";
+invalidBaselineSlotTasks[0].baselineInput.creativeIr.slotId = "product_detail";
+expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidBaselineSlotTasks }, {
+  reviewerId: "task_batch_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+}, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_BASELINE_SCOPE_INVALID");
+const invalidOptimizedCategoryTasks = copy(fixture.tasks);
+invalidOptimizedCategoryTasks[0].optimizedRequest.category = "home";
+expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidOptimizedCategoryTasks }, {
+  reviewerId: "task_batch_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+}, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_OPTIMIZED_SCOPE_INVALID");
+const invalidOptimizedSlotTasks = copy(fixture.tasks);
+invalidOptimizedSlotTasks[0].optimizedRequest.slotId = "product_detail";
+expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidOptimizedSlotTasks }, {
+  reviewerId: "task_batch_reviewer",
+  signedAt: "2026-08-04T04:00:00.000Z"
+}, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_OPTIMIZED_SCOPE_INVALID");
 expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: fixture.tasks.slice(0, 5) }, {
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"
@@ -158,6 +199,39 @@ const homeDependencies = {
 };
 const homePack = validateVisualConstraintPack(compileVisualConstraintPack(homeDependencies, fixture.authority), homeDependencies, fixture.authority);
 expect(homePack.evaluationRules.some((rule) => rule.code === "evaluate_no_pattern_control"), "Unsupported scopes must compile an explicit signed no-pattern control");
+
+const collisionFixture = createVisualConstraintFixture({ claimId: "brand_name" });
+const collisionPack = validateVisualConstraintPack(
+  compileVisualConstraintPack(collisionFixture.dependencies, collisionFixture.authority),
+  collisionFixture.dependencies,
+  collisionFixture.authority
+);
+const collisionRules = ruleList(collisionPack).filter((rule) => rule.sourceRef === "brand_name");
+expect(collisionRules.some((rule) => rule.sourceKey === "fact:brand_name")
+  && collisionRules.some((rule) => rule.sourceKey === "fabe:brand_name"), "Fact and FABE refs must have collision-free typed source identities");
+const indexedSourceKeys = collisionPack.sourceIndex.map((source) => source.sourceKey);
+const referencedSourceKeys = [...new Set(ruleList(collisionPack).map((rule) => rule.sourceKey))];
+expect(indexedSourceKeys.length === new Set(indexedSourceKeys).size
+  && indexedSourceKeys.length === referencedSourceKeys.length
+  && referencedSourceKeys.every((sourceKey) => indexedSourceKeys.includes(sourceKey)), "Source index and rule source identities must form an exact bijection");
+expect(collisionPack.sourceIndex.some((source) => source.sourceKey === "fact:brand_name" && source.sourceType === "fact"), "Fact provenance must survive a colliding FABE claim ID");
+
+expectError(() => createVisualConstraintFixture({ includeExtraFabe: true }), "VISUAL_TASK_PARENT_COVERAGE_INVALID");
+
+const collationFixture = createVisualConstraintFixture({ claimIds: ["ä_claim", "z_claim"] });
+const canonicalCollationArtifact = compileVisualConstraintPack(collationFixture.dependencies, collationFixture.authority);
+const originalLocaleCompare = String.prototype.localeCompare;
+let reversedCollationArtifact;
+try {
+  String.prototype.localeCompare = function reverseLocaleCompare(other) {
+    return -originalLocaleCompare.call(this, other);
+  };
+  reversedCollationArtifact = compileVisualConstraintPack(collationFixture.dependencies, collationFixture.authority);
+} finally {
+  String.prototype.localeCompare = originalLocaleCompare;
+}
+expect(JSON.stringify(reversedCollationArtifact.payload) === JSON.stringify(canonicalCollationArtifact.payload)
+  && reversedCollationArtifact.payloadDigest === canonicalCollationArtifact.payloadDigest, "Canonical compilation must not depend on host locale collation");
 
 console.log(JSON.stringify({
   ok: true,

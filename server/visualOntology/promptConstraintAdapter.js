@@ -6,7 +6,7 @@ function renderSection(title, lines) {
 }
 
 function renderRules(pack, sections) {
-  return sections.flatMap((section) => pack[section]).map((item) => `- ${item.text} [${item.sourceRef}]`);
+  return sections.flatMap((section) => pack[section]).map((item) => `- ${item.text} [${item.sourceKey}]`);
 }
 
 function verificationInput(artifact, dependencies, authority) {

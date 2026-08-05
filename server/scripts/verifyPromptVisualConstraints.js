@@ -1,8 +1,9 @@
 const { compilePromptItem } = require("../services/promptCompiler");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { compileVisualConstraintPack } = require("../visualOntology/constraintCompiler");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
 const expectedBaselineV2 = require("./fixtures/promptVisualConstraintBaselineV2.json");
-const { createPromptVisualConstraintInputs } = require("./fixtures/promptVisualConstraintInput");
+const { createPromptVisualConstraintInputs, createVisualConstraintFixture } = require("./fixtures/promptVisualConstraintInput");
 
 function expect(condition, message) { if (!condition) throw new Error(message); }
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
@@ -23,15 +24,20 @@ const expectedBaselineV3 = copy(expectedBaselineV2);
 expectedBaselineV3.versions.compilerVersion = "prompt-compiler-v3";
 expect(JSON.stringify(withoutFingerprint(baseline)) === JSON.stringify(withoutFingerprint(expectedBaselineV3)), "No-pack execution package may differ only by compiler version");
 expect(!baseline.renderedPromptText.includes("[platform:product_retouch_policy]"), "Baseline prompt must not contain optimized visual rules");
-expect(optimized.renderedPromptText.includes("- Preserve product shape [platform:product_retouch_policy]"), "Optimized prompt must contain verified visual rules");
-expect(optimized.renderedPromptText.includes("- Render sku_color exactly as silver [sku_001_color]"), "Rendered rules must retain canonical fact source references");
+expect(optimized.renderedPromptText.includes("- Preserve product shape [platform:platform:product_retouch_policy]"), "Optimized prompt must contain verified visual rules");
+expect(optimized.renderedPromptText.includes("- Render sku_color exactly as silver [fact:sku_001_color]"), "Rendered rules must retain canonical typed fact source identities");
 for (const section of ["identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules", "negativeConstraints", "evaluationRules", "manualReviewTriggers"]) {
   for (const item of artifact.payload[section]) {
-    expect(optimized.renderedPromptText.includes(`- ${item.text} [${item.sourceRef}]`), `Rendered ${section} rule must retain source reference`);
+    expect(optimized.renderedPromptText.includes(`- ${item.text} [${item.sourceKey}]`), `Rendered ${section} rule must retain typed source identity`);
   }
 }
 const explicitSections = renderVisualConstraintSections(artifact, dependencies, authority);
 expect(optimized.renderedPromptText.includes(explicitSections.visualRequirements), "Explicit three-argument verification must render the same requirements");
+const collisionFixture = createVisualConstraintFixture({ claimId: "brand_name" });
+const collisionArtifact = compileVisualConstraintPack(collisionFixture.dependencies, collisionFixture.authority);
+const collisionSections = renderVisualConstraintSections(collisionArtifact, collisionFixture.dependencies, collisionFixture.authority);
+const collisionText = Object.values(collisionSections).join("\n");
+expect(collisionText.includes("[fact:brand_name]") && collisionText.includes("[fabe:brand_name]"), "Prompt rendering must preserve colliding typed fact and FABE identities");
 expect(optimized.inputFingerprint !== baseline.inputFingerprint, "Signed visual constraint context must change the input fingerprint");
 expect(JSON.stringify(compilePromptItem(baselineInput)) === JSON.stringify(baseline), "Baseline recompilation must be deterministic");
 expect(JSON.stringify(compilePromptItem(optimizedInput)) === JSON.stringify(optimized), "Optimized recompilation must be deterministic");
