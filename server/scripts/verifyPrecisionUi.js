@@ -210,6 +210,19 @@ async function verifyFailedGenerationErrorDisplay() {
     fallbackHarness.byId("precisionCanvasStatus").textContent === "精修失败：精修生成失败",
     "Precision canvas status falls back when no diagnostic is available"
   );
+
+  const terminalSlotHarness = createPrecisionBehaviorHarness({
+    status: "failed",
+    recoveryPending: true,
+    slots: [{ status: "failed", recoveryPending: false, errorMessage: "Terminal slot failure" }]
+  });
+  await terminalSlotHarness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  terminalSlotHarness.byId("precisionRunEdit").click();
+  await settleAsyncEvents();
+  expect(
+    terminalSlotHarness.byId("precisionCanvasStatus").textContent === "精修失败：Terminal slot failure",
+    "A terminal slot overrides stale task-level recovery state"
+  );
 }
 
 async function verifyReplacementReferenceBehavior() {
@@ -422,7 +435,7 @@ for (const [inputId, labelId] of [
 
 verifyReplacementReferenceBehavior()
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 90 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 91 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;

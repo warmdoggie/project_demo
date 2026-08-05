@@ -126,7 +126,7 @@
         || job.lastErrorMessage
         || "精修生成失败",
       failureCategory: failedSlot?.failureCategory || job.failureCategory,
-      recoveryPending: failedSlot?.recoveryPending || job.recoveryPending
+      recoveryPending: failedSlot?.recoveryPending ?? job.recoveryPending
     };
   }
 
