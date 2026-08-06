@@ -3871,6 +3871,7 @@ textarea {
 
 .single-generated-art .generated-preview-image {
   z-index: 1;
+  object-fit: contain;
 }
 
 @keyframes art-reveal {
@@ -5212,12 +5213,12 @@ textarea {
 .single-material-picker-wrap {
   min-width: 0;
   display: flex;
+  flex-direction: column;
 }
 
 .single-material-picker {
   width: 100%;
-  height: 100%;
-  min-height: 72px;
+  min-height: 66px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -5265,6 +5266,64 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.single-material-picker-wrap:has(.single-material-selection-list:not(:empty)) {
+  overflow: hidden;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--control-radius);
+}
+
+.single-material-picker-wrap:has(.single-material-selection-list:not(:empty)) .single-material-picker {
+  border: 0;
+  border-radius: 0;
+}
+
+.single-material-selection-list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 42px;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 8px 8px;
+  scrollbar-width: thin;
+}
+
+.single-material-selection-list:empty { display: none; }
+.single-material-selection-list::-webkit-scrollbar { height: 5px; }
+.single-material-selection-list::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(99, 127, 221, .5); }
+
+.single-material-selection-item {
+  position: relative;
+  width: 42px;
+  height: 42px;
+}
+
+.single-material-selection-item img {
+  width: 42px;
+  height: 42px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+
+.single-material-selection-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(20, 26, 40, .72);
+}
+
+.single-material-selection-remove:hover,
+.single-material-selection-remove:focus-visible { background: var(--danger); }
 
 .reference-thumb-stack {
   display: none;
@@ -5647,14 +5706,19 @@ body[data-view="single"] .single-canvas-area,
 body[data-view="single"] #singleView .single-canvas-area {
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(360px, 1fr);
-  gap: 24px;
-  padding: 24px 28px;
-  overflow: auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 14px 14px;
+  overflow: hidden;
+}
+
+body[data-view="single"] .single-materials-frame {
+  gap: 8px;
 }
 
 body[data-view="single"] .single-material-picker {
-  font-size: 16px;
+  min-height: 66px;
+  font-size: 14px;
 }
 
 @media (max-width: 760px) {
@@ -5672,15 +5736,23 @@ body[data-view="single"] #singleView .reference-visual {
   height: auto;
 }
 
+body[data-view="single"] .single-output-empty,
+body[data-view="single"] .single-generated-art,
+body[data-view="single"] .output-frame > .canvas-loading {
+  min-height: 0;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+}
+
 body[data-view="single"] .reference-visual,
 body[data-view="single"] #singleView .reference-visual {
   min-height: 360px;
 }
 
-body[data-view="single"] .single-output-empty,
-body[data-view="single"] .single-generated-art,
-body[data-view="single"] .output-frame > .canvas-loading {
-  max-height: 58vh;
+body[data-view="single"] .output-frame {
+  min-height: 0;
+  justify-content: stretch;
 }
 
 body[data-view="single"] #singleView .canvas-prompt {

@@ -1848,6 +1848,35 @@ function renderTemuLibrarySelectionSummary(inputId, summaryId, defaultHint) {
   summary.innerHTML = assets.map((asset) => `<span class="temu-library-selection-item"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></span>`).join("");
 }
 
+function renderSingleMaterialSelection(inputId) {
+  const selectionList = document.querySelector(`[data-single-material-list="${inputId}"]`);
+  if (!selectionList) return;
+  selectionList.innerHTML = "";
+  librarySelectionForInput(inputId).forEach((asset) => {
+    const item = document.createElement("span");
+    item.className = "single-material-selection-item";
+
+    const image = document.createElement("img");
+    image.src = backendAssetUrl(asset.thumbnailUrl || asset.url || "");
+    image.alt = asset.fileName || "素材图";
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "single-material-selection-remove";
+    remove.setAttribute("aria-label", `删除 ${asset.fileName || "素材图"}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      FrameAssetLibrary.remove(inputId, asset.id);
+      renderLibrarySelectionSummary(inputId);
+    });
+
+    item.append(image, remove);
+    selectionList.append(item);
+  });
+}
+
 function renderLibrarySelectionSummary(inputId) {
   const count = librarySelectionForInput(inputId).length;
   if (inputId === "referenceFile") {
@@ -1861,11 +1890,13 @@ function renderLibrarySelectionSummary(inputId) {
     document.querySelector("#singleReferenceFileLabel").textContent = count
       ? `已从素材库选择 ${count} 张`
       : "从素材库选择";
+    renderSingleMaterialSelection(inputId);
   }
   if (inputId === "singleProductFile") {
     document.querySelector("#singleProductFileLabel").textContent = count
       ? `已从素材库选择 ${count} 张`
       : "从素材库选择";
+    renderSingleMaterialSelection(inputId);
   }
   if (inputId === "temuStandardFiles") {
     renderTemuLibrarySelectionSummary(inputId, "temuStandardLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");

@@ -56,7 +56,14 @@ assert(singleWorkspace.includes('class="single-material-pickers"'), "single canv
 for (const inputId of ["singleProductFile", "singleReferenceFile"]) {
   assert(singleWorkspace.includes(`id="${inputId}"`), `${inputId} should remain a canvas-scoped library anchor`);
   assert(singleWorkspace.includes(`data-reference-library-target="${inputId}"`), `${inputId} should open the library from the canvas`);
+  assert(
+    singleWorkspace.includes(`data-single-material-list="${inputId}"`),
+    `${inputId} should render selected thumbnails inside its picker`
+  );
 }
+assert(app.includes("function renderSingleMaterialSelection(inputId)"), "single materials should share one renderer");
+assert(app.includes("FrameAssetLibrary.remove(inputId, asset.id)"), "single thumbnail removal should target its own input");
+assert(!app.includes('className = "single-material-selection-name"'), "single thumbnails should not render visible names");
 assert(!singleWorkspace.includes('data-save-upload="singleProductFile"'), "single product selection should not expose a save row");
 assert(!singleWorkspace.includes('data-save-upload="singleReferenceFile"'), "single reference selection should not expose a save row");
 assert.strictEqual((html.match(/data-save-upload=/g) || []).length, 3, "only non-single direct uploads should keep manual library saving");
@@ -64,9 +71,18 @@ const fittedSingleCanvasCss = css.slice(
   css.indexOf('body[data-view="single"] .single-canvas-area'),
   css.indexOf('body[data-view="single"] .reference-visual')
 );
-assert(/grid-template-rows:\s*auto minmax\(360px, 1fr\)/.test(fittedSingleCanvasCss), "single output canvas should retain visible height");
+assert(/grid-template-rows:\s*auto minmax\(0,\s*1fr\)/.test(fittedSingleCanvasCss), "single output should consume remaining height");
+assert(/gap:\s*12px/.test(fittedSingleCanvasCss), "single canvas sections should use compact spacing");
+assert(/padding:\s*10px 14px 14px/.test(fittedSingleCanvasCss), "single materials should align with precision padding");
+const singleMaterialCss = css.slice(css.indexOf(".single-materials-frame"), css.indexOf(".reference-thumb-stack"));
+assert(/\.single-material-picker\s*\{[\s\S]*?min-height:\s*66px/.test(singleMaterialCss), "single pickers should match precision height");
+assert(/\.single-material-selection-list\s*\{[\s\S]*?grid-auto-flow:\s*column/.test(singleMaterialCss), "single thumbnails should stay in one row");
+assert(/\.single-material-selection-list\s*\{[\s\S]*?overflow-x:\s*auto/.test(singleMaterialCss), "single thumbnails should scroll horizontally");
+assert(!/body\[data-view="single"\][\s\S]{0,1800}max-height:\s*58vh/.test(css), "single output should not keep the old preview cap");
+const singleGeneratedImageStart = css.indexOf(".single-generated-art .generated-preview-image");
+const singleGeneratedImageCss = css.slice(singleGeneratedImageStart, css.indexOf("}", singleGeneratedImageStart) + 1);
+assert(/object-fit:\s*contain/.test(singleGeneratedImageCss), "single generated images should remain fully visible");
 assert(/\.single-material-picker-wrap\s*\{[\s\S]*?display:\s*flex;/.test(css), "single material cards should stretch to equal height");
-assert(/\.single-material-picker\s*\{[\s\S]*?height:\s*100%;/.test(css), "single material buttons should fill their card row");
 assert(/const savedLibraryFileIdentities = new Map\(\)/.test(app), "the app should track files saved in this session");
 assert(/filesPendingLibrarySave/.test(app), "library saves should exclude files already saved in this session");
 assert(/apiRequest\("\/api\/reference-assets\/upload"/.test(app), "manual save should use the reference library upload API");
@@ -96,4 +112,4 @@ assert(
   libraryUploadHandler.indexOf('event.target.value = "";') < libraryUploadHandler.indexOf("try {"),
   "library upload input should reset before the request so the same file can be retried"
 );
-console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));
