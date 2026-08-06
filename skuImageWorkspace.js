@@ -1,10 +1,53 @@
 (function expose(root, factory) {
-  const api = factory();
+  const lifecycle = root?.GenerationLifecycle
+    || (typeof require === "function" ? require("./generationLifecycle.js") : null);
+  const api = factory(lifecycle);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSkuImageWorkspace = api;
-}(typeof window !== "undefined" ? window : globalThis, () => {
+}(typeof window !== "undefined" ? window : globalThis, (lifecycle) => {
   let mountedController = null;
   let mountedView = null;
+
+  const requestedCount = (job) => Number(job?.requestedCount || job?.slots?.length || 2);
+
+  function skuProgressCopy(state = {}) {
+    if (state.phase === "uploading") return "正在上传商品参考图";
+    if (state.phase === "submitting") return "正在创建生成任务";
+    const group = state.groups?.texture;
+    const job = group?.job;
+    if (!job) return group?.error || "准备生成 2 张 SKU 图";
+    const requested = requestedCount(job);
+    const completed = Number(job.completedCount || 0);
+    const failed = Number(job.failedCount || 0);
+    if (job.status === "succeeded" && completed === requested) return `${requested} 张均已返回并保存到历史`;
+    if (job.status === "failed" || job.status === "partial_failed") {
+      return `已返回并保存 ${completed}/${requested}${failed ? ` · ${failed} 张失败` : ""}`;
+    }
+    if (group?.error) return group.error;
+    const statuses = new Set([job.status, ...(job.slots || []).map((slot) => slot.status)].filter(Boolean));
+    if (statuses.has("saving")) return `已返回并保存 ${completed}/${requested} · 正在保存 APIMart 返回图片`;
+    if (statuses.has("submitting")) return `已返回并保存 ${completed}/${requested} · 正在向 APIMart 提交图片`;
+    if (statuses.has("waiting_recovery")) return `已返回并保存 ${completed}/${requested} · APIMart 查询中断，正在恢复`;
+    if ((!statuses.size && completed === 0) || statuses.has("queued")) {
+      return `已返回并保存 ${completed}/${requested} · 正在等待 APIMart 接受任务`;
+    }
+    return `已返回并保存 ${completed}/${requested} · APIMart 仍在生成`;
+  }
+
+  function skuSlotProgress(slot = {}) {
+    const lifecycleStatus = lifecycle?.slotStatusCopy(slot);
+    const status = slot.status === "failed" && slot.failureCategory === "timeout"
+      ? (slot.upstreamTaskId
+        ? "APIMart 已接收，查询结果超时，请稍后重试。"
+        : "连接 APIMart 超时，本次未成功提交，请检查代理或网络后重试。")
+      : slot.status === "failed" && slot.failureCategory !== "proxy_unavailable"
+        ? slot.errorMessage || slot.lastErrorMessage || lifecycleStatus || "生成失败"
+        : lifecycleStatus || "等待生成";
+    const tone = slot.status === "failed" ? "failed"
+      : slot.status === "succeeded" ? "success"
+        : ["submitting", "polling", "waiting_recovery", "saving"].includes(slot.status) ? "active" : "idle";
+    return { label: `结果 ${slot.index || 1}`, status, taskId: slot.upstreamTaskId || "", tone };
+  }
 
   function createController(options = {}) {
     const request = options.request;
@@ -34,6 +77,22 @@
       listeners.forEach((listener) => listener(snapshot()));
     };
     const updateGroup = (kind, patch) => update({ groups: { ...state.groups, [kind]: { ...state.groups[kind], ...patch } } });
+
+    function applyJobDetail(kind, detail = {}) {
+      const group = state.groups[kind];
+      updateGroup(kind, {
+        job: detail.job || group.job,
+        versions: Array.isArray(detail.versions) ? detail.versions : group.versions,
+        assets: Array.isArray(detail.assets) ? detail.assets : group.assets
+      });
+    }
+
+    function jobFailureCopy(job, completedCount) {
+      const failedSlot = job?.slots?.find((slot) => slot.status === "failed");
+      return failedSlot
+        ? skuSlotProgress(failedSlot).status
+        : `已返回并保存 ${completedCount}/2，请重新生成`;
+    }
 
     function setFiles(next) {
       inputRevision += 1;
@@ -134,10 +193,11 @@
         throw error;
       }
       if (isCurrent()) {
+        const acceptedJob = result.jobs.find(({ kind }) => kind === "texture")?.job || result.jobs[0]?.job || null;
         update({
           phase: "generating",
           message: "正在生成 2 张 SKU 图…",
-          groups: { texture: { ...state.groups.texture, phase: "generating" } }
+          groups: { texture: { ...state.groups.texture, phase: "generating", job: acceptedJob } }
         });
       }
       await Promise.all(result.jobs.map(async ({ job }) => {
@@ -146,20 +206,18 @@
             jobId: job.id,
             fetchJob: (id) => request(`/api/generation-jobs/${id}`, { method: "GET" }),
             onUpdate: (next) => {
-              if (isCurrent()) updateGroup("texture", { job: next.job });
+              if (isCurrent()) applyJobDetail("texture", next);
             },
             intervalMs: 1000
           });
           if (isCurrent()) {
-            const versions = Array.isArray(detail.versions) ? detail.versions : [];
-            const assets = Array.isArray(detail.assets) ? detail.assets : [];
+            applyJobDetail("texture", detail);
+            const group = state.groups.texture;
+            const versions = group.versions;
             const complete = detail.job.status === "succeeded" && versions.length === 2;
             updateGroup("texture", {
               phase: complete ? "ready" : "failed",
-              job: detail.job,
-              versions,
-              assets,
-              error: complete ? "" : `已生成 ${versions.length}/2，请重新生成`
+              error: complete ? "" : jobFailureCopy(detail.job, versions.length)
             });
           }
         } catch (error) {
@@ -213,22 +271,39 @@
     const run = (action, statusId) => Promise.resolve().then(action).catch((error) => {
       setStatus(statusId, error.message || "操作失败");
     });
+    const renderProgress = (state) => {
+      setStatus("skuImageProgressSummary", skuProgressCopy(state));
+      const target = byId("skuImageSlotProgress");
+      if (!target) return;
+      target.replaceChildren();
+      const job = state.groups.texture.job;
+      const slots = job?.slots?.length
+        ? job.slots
+        : Array.from({ length: 2 }, (_, index) => ({ index: index + 1, status: "queued" }));
+      slots.forEach((slot) => {
+        const progress = skuSlotProgress(slot);
+        const row = documentRef.createElement("div");
+        row.className = `sku-image-slot-status is-${progress.tone}`;
+        const status = documentRef.createElement("span");
+        status.textContent = `${progress.label} · ${progress.status}`;
+        row.append(status);
+        if (progress.taskId) {
+          const taskId = documentRef.createElement("span");
+          taskId.className = "sku-image-slot-task-id";
+          taskId.textContent = `APIMart 任务：${progress.taskId}`;
+          row.append(taskId);
+        }
+        target.append(row);
+      });
+    };
     const renderCandidates = (state) => {
       const target = byId("skuImageTextureResults");
       if (!target) return;
       target.replaceChildren();
       const group = state.groups.texture;
-      if (group.phase === "generating") {
-        Array.from({ length: 2 }).forEach(() => {
-          const skeleton = documentRef.createElement("div");
-          skeleton.className = "sku-image-skeleton";
-          skeleton.setAttribute("aria-hidden", "true");
-          target.append(skeleton);
-        });
-        return;
-      }
       const assets = new Map(group.assets.map((asset) => [asset.id, asset]));
-      group.versions.forEach((version, index) => {
+      const versions = group.versions.slice(0, 2);
+      versions.forEach((version, index) => {
         const asset = assets.get(version.assetId);
         const candidate = documentRef.createElement("article");
         candidate.className = "sku-image-candidate";
@@ -246,6 +321,14 @@
         candidate.append(label);
         target.append(candidate);
       });
+      if (group.phase === "generating") {
+        Array.from({ length: 2 - versions.length }).forEach(() => {
+          const skeleton = documentRef.createElement("div");
+          skeleton.className = "sku-image-skeleton";
+          skeleton.setAttribute("aria-hidden", "true");
+          target.append(skeleton);
+        });
+      }
     };
     const defaultRender = (state, previewUrls) => {
       const previewTarget = byId("skuImageFilePreviews");
@@ -284,6 +367,7 @@
         retry.hidden = group.phase !== "failed" && !group.versions.length;
         retry.disabled = !state.taskId || !state.assets.length || !state.userPrompt.trim() || ["uploading", "submitting", "generating"].includes(state.phase);
       }
+      renderProgress(state);
       renderCandidates(state);
     };
     const render = typeof options.render === "function" ? options.render : defaultRender;
@@ -325,5 +409,5 @@
     return mountedController;
   }
 
-  return { createController, mount, open };
+  return { createController, mount, open, skuProgressCopy, skuSlotProgress };
 }));

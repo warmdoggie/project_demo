@@ -9140,6 +9140,29 @@ html[data-theme="day"] .history-select-visible {
   font-size: 12px;
 }
 
+.sku-image-progress {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--surface-soft);
+}
+
+.sku-image-progress > strong { font-size: 13px; }
+.sku-image-slot-progress { display: grid; gap: 6px; }
+.sku-image-slot-status { overflow-wrap: anywhere; color: var(--muted); font-size: 12px; }
+.sku-image-slot-status .sku-image-slot-task-id {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sku-image-slot-status.is-active { color: var(--accent); }
+.sku-image-slot-status.is-success { color: var(--mint); }
+.sku-image-slot-status.is-failed { color: var(--danger); }
+
 .sku-image-candidate-grid {
   min-height: 180px;
   display: grid;
