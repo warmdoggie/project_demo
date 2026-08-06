@@ -33,7 +33,7 @@ function completedDetail(jobId, prefix = jobId) {
 
 function verifyProgressCopy() {
   assert.equal(skuProgressCopy({ phase: "uploading" }), "正在上传商品参考图");
-  assert.equal(skuProgressCopy({ phase: "submitting" }), "正在创建生成任务并提交 APIMart");
+  assert.equal(skuProgressCopy({ phase: "submitting" }), "正在创建生成任务");
   assert.equal(
     skuProgressCopy({
       phase: "generating",
@@ -44,21 +44,36 @@ function verifyProgressCopy() {
   assert.equal(
     skuProgressCopy({
       phase: "ready",
-      groups: { texture: { job: { status: "succeeded", requestedCount: 2, completedCount: 2, failedCount: 0 } } }
+      groups: {
+        texture: {
+          job: { status: "succeeded", requestedCount: 2, completedCount: 2, failedCount: 0 },
+          error: "不应覆盖终态汇总"
+        }
+      }
     }),
     "2 张均已返回并保存到历史"
   );
   assert.equal(
     skuProgressCopy({
       phase: "ready",
-      groups: { texture: { job: { status: "partial_failed", requestedCount: 2, completedCount: 1, failedCount: 1 } } }
+      groups: {
+        texture: {
+          job: { status: "partial_failed", requestedCount: 2, completedCount: 1, failedCount: 1 },
+          error: "APIMart 拒绝了第 2 张图片"
+        }
+      }
     }),
     "已返回并保存 1/2 · 1 张失败"
   );
   assert.equal(
     skuProgressCopy({
       phase: "ready",
-      groups: { texture: { job: { status: "failed", requestedCount: 2, completedCount: 0, failedCount: 2 } } }
+      groups: {
+        texture: {
+          job: { status: "failed", requestedCount: 2, completedCount: 0, failedCount: 2 },
+          error: "APIMart 拒绝了两张图片"
+        }
+      }
     }),
     "已返回并保存 0/2 · 2 张失败"
   );
@@ -118,6 +133,13 @@ function verifyProgressCopy() {
     }),
     "查询 APIMart 结果失败，请重试"
   );
+  assert.equal(
+    skuProgressCopy({
+      phase: "ready",
+      groups: { texture: { phase: "failed", job: null, error: "创建生成任务失败，请重试" } }
+    }),
+    "创建生成任务失败，请重试"
+  );
 
   assert.deepEqual(
     skuSlotProgress({ index: 2, status: "polling", upstreamTaskId: "task_apimart_2" }),
@@ -133,8 +155,42 @@ function verifyProgressCopy() {
     }
   );
   assert.deepEqual(
-    skuSlotProgress({ index: 1, status: "failed", failureCategory: "timeout", errorMessage: "连接 APIMart 超时，请检查代理或网络后重试。" }),
-    { label: "结果 1", status: "连接 APIMart 超时，请检查代理或网络后重试。", taskId: "", tone: "failed" }
+    skuSlotProgress({
+      index: 1,
+      status: "failed",
+      failureCategory: "timeout",
+      errorMessage: "包含 secret-without-task-id 的上游超时"
+    }),
+    {
+      label: "结果 1",
+      status: "连接 APIMart 超时，本次未成功提交，请检查代理或网络后重试。",
+      taskId: "",
+      tone: "failed"
+    }
+  );
+  assert.deepEqual(
+    skuSlotProgress({
+      index: 2,
+      status: "failed",
+      failureCategory: "timeout",
+      upstreamTaskId: "task_timeout_accepted",
+      errorMessage: "包含 secret-after-acceptance 的查询超时"
+    }),
+    {
+      label: "结果 2",
+      status: "APIMart 已接收，查询结果超时，请稍后重试。",
+      taskId: "task_timeout_accepted",
+      tone: "failed"
+    }
+  );
+  assert.equal(
+    skuSlotProgress({
+      index: 1,
+      status: "failed",
+      lastErrorMessage: "旧的暂时性网络错误",
+      errorMessage: "APIMart 最终拒绝了图片"
+    }).status,
+    "APIMart 最终拒绝了图片"
   );
   assert.equal(skuSlotProgress({ index: 1, status: "submitting" }).taskId, "");
 }
@@ -216,6 +272,7 @@ async function verifySubmittingGenerationTransition() {
   await generationRequested.promise;
   assert.equal(controller.getState().phase, "submitting");
   assert.equal(controller.getState().message, "正在提交生成任务…");
+  assert.equal(skuProgressCopy(controller.getState()), "正在创建生成任务");
 
   generationAcceptance.resolve({ jobs: [{ kind: "texture", job: { id: "transition_job" } }] });
   await pollStarted.promise;
@@ -650,46 +707,48 @@ async function verifyLiveGenerationDetailIsRetained() {
   await generation;
 }
 
-async function verifyTerminalSlotFailureUsesSanitizedError() {
+async function verifyTerminalPartialFailurePreservesCountsAndFinalError() {
   const secretValue = "super-secret-token-must-not-render";
   const failedDetail = {
     job: {
-      id: "job_timeout",
-      status: "failed",
+      id: "job_partial_failure",
+      status: "partial_failed",
       requestedCount: 2,
-      completedCount: 0,
-      failedCount: 2,
+      completedCount: 1,
+      failedCount: 1,
       slots: [{
         index: 1,
-        status: "failed",
-        failureCategory: "timeout",
-        errorMessage: "连接 APIMart 超时，请检查代理或网络后重试。",
-        apiKey: secretValue,
-        headers: { authorization: secretValue },
-        stack: `Error: timeout ${secretValue}`
+        status: "succeeded",
+        upstreamTaskId: "task_partial_success"
       }, {
         index: 2,
         status: "failed",
-        errorMessage: "生成失败"
+        lastErrorMessage: "旧的暂时性网络错误",
+        errorMessage: "APIMart 最终拒绝了第 2 张图片",
+        apiKey: secretValue,
+        headers: { authorization: secretValue },
+        stack: `Error: final rejection ${secretValue}`
       }]
     },
-    versions: [],
-    assets: []
+    versions: [{ id: "version_partial_success", assetId: "asset_partial_success" }],
+    assets: [{ id: "asset_partial_success", url: "/partial-success.png" }]
   };
   const { controller } = createScenario(async ({ onUpdate }) => {
     onUpdate(failedDetail);
     return failedDetail;
   });
   const { byId, destroy } = createMountedAdapterHarness(controller);
-  controller.setFiles([{ name: "timeout.png" }]);
-  controller.setPrompt("Report a sanitized timeout.");
+  controller.setFiles([{ name: "partial-failure.png" }]);
+  controller.setPrompt("Preserve the terminal count and final error.");
   await controller.generate();
 
-  assert.equal(controller.getState().groups.texture.error, "连接 APIMart 超时，请检查代理或网络后重试。");
-  assert.equal(byId("skuImageProgressSummary").textContent, "连接 APIMart 超时，请检查代理或网络后重试。");
-  assert.equal(byId("skuImageTextureStatus").textContent, "连接 APIMart 超时，请检查代理或网络后重试。");
-  const renderedSlotText = byId("skuImageSlotProgress").children.map((row) => row.textContent).join(" ");
-  assert.ok(renderedSlotText.includes("连接 APIMart 超时，请检查代理或网络后重试。"));
+  assert.equal(controller.getState().groups.texture.error, "APIMart 最终拒绝了第 2 张图片");
+  assert.equal(byId("skuImageProgressSummary").textContent, "已返回并保存 1/2 · 1 张失败");
+  assert.equal(byId("skuImageTextureStatus").textContent, "APIMart 最终拒绝了第 2 张图片");
+  const failedRow = byId("skuImageSlotProgress").children[1];
+  assert.equal(failedRow.children[0].textContent, "结果 2 · APIMart 最终拒绝了第 2 张图片");
+  const renderedSlotText = failedRow.children.map((child) => child.textContent).join(" ");
+  assert.ok(!renderedSlotText.includes("旧的暂时性网络错误"));
   assert.ok(!renderedSlotText.includes("apiKey"));
   assert.ok(!renderedSlotText.includes("headers"));
   assert.ok(!renderedSlotText.includes("stack"));
@@ -778,10 +837,13 @@ async function verifyMountedLiveProgressAndPartialResults() {
   assert.equal(byId("skuImageProgressSummary").textContent, "已返回并保存 1/2 · APIMart 仍在生成");
   const rows = byId("skuImageSlotProgress").children;
   assert.equal(rows.length, 2);
-  assert.ok(rows[1].textContent.includes("任务已提交，正在等待 APIMart 生成结果"));
-  assert.ok(rows[1].textContent.includes("task_live_2"));
-  assert.ok(!rows[1].textContent.includes("apiKey"));
-  assert.ok(!rows[1].textContent.includes("must-not-render"));
+  assert.equal(rows[1].children.length, 2);
+  assert.equal(rows[1].children[0].textContent, "结果 2 · 任务已提交，正在等待 APIMart 生成结果");
+  assert.equal(rows[1].children[1].className, "sku-image-slot-task-id");
+  assert.equal(rows[1].children[1].textContent, "APIMart 任务：task_live_2");
+  const renderedRowText = rows[1].children.map((child) => child.textContent).join(" ");
+  assert.ok(!renderedRowText.includes("apiKey"));
+  assert.ok(!renderedRowText.includes("must-not-render"));
 
   const candidates = byId("skuImageTextureResults").children;
   assert.equal(candidates.length, 2);
@@ -921,13 +983,13 @@ async function main() {
   await verifyNewestRegenerationWins();
   await verifyPartialGenerationReportsCount();
   await verifyLiveGenerationDetailIsRetained();
-  await verifyTerminalSlotFailureUsesSanitizedError();
+  await verifyTerminalPartialFailurePreservesCountsAndFinalError();
   await verifyMountedLiveProgressAndPartialResults();
   verifyMountedResultBounds();
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
-  console.log(JSON.stringify({ ok: true, cases: 137 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 144 }, null, 2));
 }
 
 main().catch((error) => {

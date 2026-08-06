@@ -12,11 +12,10 @@
 
   function skuProgressCopy(state = {}) {
     if (state.phase === "uploading") return "正在上传商品参考图";
-    if (state.phase === "submitting") return "正在创建生成任务并提交 APIMart";
+    if (state.phase === "submitting") return "正在创建生成任务";
     const group = state.groups?.texture;
-    if (group?.error) return group.error;
     const job = group?.job;
-    if (!job) return "准备生成 2 张 SKU 图";
+    if (!job) return group?.error || "准备生成 2 张 SKU 图";
     const requested = requestedCount(job);
     const completed = Number(job.completedCount || 0);
     const failed = Number(job.failedCount || 0);
@@ -24,6 +23,7 @@
     if (job.status === "failed" || job.status === "partial_failed") {
       return `已返回并保存 ${completed}/${requested}${failed ? ` · ${failed} 张失败` : ""}`;
     }
+    if (group?.error) return group.error;
     const statuses = new Set([job.status, ...(job.slots || []).map((slot) => slot.status)].filter(Boolean));
     if (statuses.has("saving")) return `已返回并保存 ${completed}/${requested} · 正在保存 APIMart 返回图片`;
     if (statuses.has("submitting")) return `已返回并保存 ${completed}/${requested} · 正在向 APIMart 提交图片`;
@@ -35,7 +35,14 @@
   }
 
   function skuSlotProgress(slot = {}) {
-    const status = lifecycle?.slotStatusCopy(slot) || "等待生成";
+    const lifecycleStatus = lifecycle?.slotStatusCopy(slot);
+    const status = slot.status === "failed" && slot.failureCategory === "timeout"
+      ? (slot.upstreamTaskId
+        ? "APIMart 已接收，查询结果超时，请稍后重试。"
+        : "连接 APIMart 超时，本次未成功提交，请检查代理或网络后重试。")
+      : slot.status === "failed" && slot.failureCategory !== "proxy_unavailable"
+        ? slot.errorMessage || slot.lastErrorMessage || lifecycleStatus || "生成失败"
+        : lifecycleStatus || "等待生成";
     const tone = slot.status === "failed" ? "failed"
       : slot.status === "succeeded" ? "success"
         : ["submitting", "polling", "waiting_recovery", "saving"].includes(slot.status) ? "active" : "idle";
@@ -82,8 +89,8 @@
 
     function jobFailureCopy(job, completedCount) {
       const failedSlot = job?.slots?.find((slot) => slot.status === "failed");
-      return failedSlot?.lastErrorMessage
-        || failedSlot?.errorMessage
+      return failedSlot?.errorMessage
+        || failedSlot?.lastErrorMessage
         || `已返回并保存 ${completedCount}/2，请重新生成`;
     }
 
@@ -277,7 +284,15 @@
         const progress = skuSlotProgress(slot);
         const row = documentRef.createElement("div");
         row.className = `sku-image-slot-status is-${progress.tone}`;
-        row.textContent = `${progress.label} · ${progress.status}${progress.taskId ? ` · APIMart 任务：${progress.taskId}` : ""}`;
+        const status = documentRef.createElement("span");
+        status.textContent = `${progress.label} · ${progress.status}`;
+        row.append(status);
+        if (progress.taskId) {
+          const taskId = documentRef.createElement("span");
+          taskId.className = "sku-image-slot-task-id";
+          taskId.textContent = `APIMart 任务：${progress.taskId}`;
+          row.append(taskId);
+        }
         target.append(row);
       });
     };
