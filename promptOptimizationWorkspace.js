@@ -2,7 +2,38 @@
   const root = document.querySelector("#promptOptimizationView");
   if (!root) return;
 
-  const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [] };
+  const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [], readOnly: false };
+  const readOnlyControlIds = [
+    "temuCreatePlan", "temuApproveAnalysis", "temuConfirmPlan", "temuGenerateSuite",
+    "temuAddSuiteSlot", "temuStandardFiles", "temuStyleReferenceFiles"
+  ];
+
+  function applyReadOnlyState() {
+    const controls = [
+      ...readOnlyControlIds.map((id) => document.querySelector(`#${id}`)),
+      ...document.querySelectorAll("[data-temu-save], [data-temu-generate], [data-suite-slot-remove], [data-suite-slot-type], [data-suite-slot-direction]")
+    ].filter(Boolean);
+    controls.forEach((control) => {
+      if (state.readOnly) {
+        if (control.dataset.workspacePreviousDisabled === undefined) {
+          control.dataset.workspacePreviousDisabled = control.disabled ? "true" : "false";
+        }
+        control.disabled = true;
+      } else if (control.dataset.workspacePreviousDisabled !== undefined) {
+        control.disabled = control.dataset.workspacePreviousDisabled === "true";
+        delete control.dataset.workspacePreviousDisabled;
+      }
+    });
+  }
+
+  function setReadOnly(value) {
+    state.readOnly = Boolean(value);
+    applyReadOnlyState();
+  }
+
+  function isReadOnly() {
+    return state.readOnly;
+  }
   const TEMU_SLOT_OPTIONS = Object.freeze([
     ["hero", "商品主图"], ["usage_scene", "使用场景图"], ["multi_angle", "多角度图"],
     ["ambient_scene", "场景氛围图"], ["model", "模特图"], ["core_selling_point", "核心卖点 / 效果图"],
@@ -368,6 +399,7 @@
   }
 
   async function approvePromptAnalysis() {
+    if (state.readOnly) return;
     const button = document.querySelector("#temuApproveAnalysis");
     const actionStatus = document.querySelector("#temuAnalysisActionStatus");
     const originalLabel = button.textContent;
@@ -410,79 +442,36 @@
   }
 
   async function createPromptOptimizationPlan() {
+    if (state.readOnly) return;
     const button = document.querySelector("#temuCreatePlan");
     try {
       button.disabled = true;
       setFormStatus("正在上传素材并分析商品与风格…", "working");
-      let input = collectPromptOptimizationInput();
-      const productCardSubmission = await window.FrameProductCardChooser.prepareProductCardSubmission("promptOptimization", () => {
-        input = collectPromptOptimizationInput();
-        return {
-          productName: input.productName,
-          brand: input.brand,
-          dimensions: input.dimensions,
-          packageText: input.packageText,
-          skus: input.skus,
-          claims: input.claims,
-          ingredients: input.ingredients,
-          accessories: input.accessories,
-          craft: input.craft,
-          usageAdvice: input.usageAdvice,
-          afterSales: input.afterSales
-        };
-      });
-      const taskInput = {
-        title: `${input.productName} · TEMU Prompt 优化`,
-        productName: input.productName,
-        imageTypes: input.suiteSlots.map((slot) => slot.slotType),
-        visualStyle: input.visualStyle,
-        sellingPoints: input.claims.join("；")
-      };
-      let productCardAssets = [];
-      if (productCardSubmission.productCardSource) {
-        const atomic = await window.FrameProductCardChooser.createBackendProductCardTask(
-          "suite", taskInput, productCardSubmission
-        );
-        state.task = atomic.task;
-        productCardAssets = atomic.assets;
-      } else {
-        state.task = await window.FrameProductCardChooser.createBackendTask("suite", {
-          ...taskInput,
-          productFacts: productCardSubmission.productFacts,
-          productCardSource: null
-        });
-      }
-      const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
-        uploadAssets(state.task.id, input.standardFiles, "product_standard"),
-        reuseAssets(state.task.id, input.standardLibraryAssets, "product_standard"),
-        uploadAssets(state.task.id, input.styleFiles, "reference_layout"),
-        reuseAssets(state.task.id, input.styleLibraryAssets, "reference_layout")
-      ]);
-      state.standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
-      state.styleAssets = [...uploadedStyles, ...reusedStyles];
-      const productFacts = window.FrameProductCardUiAdapters.buildPromptOptimizationFacts(
-        input,
-        productCardSubmission,
-        state.standardAssets.map((asset) => asset.id)
-      );
-      window.FrameProductCardUiAdapters.validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
-      const created = await apiRequest("/api/prompt-optimizations", {
-        method: "POST",
-        body: {
-          taskId: state.task.id,
-          productFacts,
-          suiteSlots: input.suiteSlots,
-          styleReferenceAssetIds: state.styleAssets.map((asset) => asset.id),
-          visualStyle: input.visualStyle
+      const creation = await window.FrameProductCardUiAdapters.runPromptOptimizationPlanCreation({
+        collectInput: collectPromptOptimizationInput,
+        productCardChooser: window.FrameProductCardChooser,
+        uploadAssets,
+        reuseAssets,
+        apiRequest,
+        onTaskCreated(task) {
+          state.task = task;
+        },
+        onAssetsReady({ standardAssets, styleAssets }) {
+          state.standardAssets = standardAssets;
+          state.styleAssets = styleAssets;
+        },
+        onPlanCreated(plan) {
+          state.plan = plan;
         }
       });
-      state.plan = created.plan;
-      const analyzed = await apiRequest(`/api/prompt-optimizations/${created.plan.id}/analyze`, { method: "POST", body: {} });
-      state.plan = analyzed.plan;
+      state.task = creation.task;
+      state.standardAssets = creation.standardAssets;
+      state.styleAssets = creation.styleAssets;
+      state.plan = creation.plan;
       state.items = [];
-      renderPromptAnalysisReview(analyzed.plan);
+      renderPromptAnalysisReview(creation.plan);
       setWorkspaceStage("prompts");
-      renderPromptExecutionLog(analyzed.plan);
+      renderPromptExecutionLog(creation.plan);
       document.querySelector("#temuAnalysisReview").hidden = false;
       document.querySelector("#temuEmptyState").hidden = true;
       document.querySelector("#temuConfirmBar").hidden = true;
@@ -498,13 +487,16 @@
 
   function itemCardMarkup(item) {
     const lockedFacts = item.lockedFacts.map((fact) => `<span>${escape(fact)}</span>`).join("");
+    const actions = state.readOnly
+      ? '<div class="temu-item-actions"><span data-temu-item-status>\u53ea\u8bfb</span></div>'
+      : `<div class="temu-item-actions"><span data-temu-item-status>等待审核</span><button type="button" class="secondary-button" data-temu-save>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" ? "" : "disabled"}>生成此图</button></div>`;
     return `<article class="temu-plan-item" data-temu-item-id="${escape(item.id)}" data-slot-instance-id="${escape(item.slotInstanceId)}">
       <header><div><small>第 ${escape(item.slotIndex)} 张 · ${escape(item.slotType || item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
       <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" data-temu-english-copy></label>
       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt>${escape(item.chinesePrompt)}</textarea></label>
       <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
-      <div class="temu-item-actions"><span data-temu-item-status>等待审核</span><button type="button" class="secondary-button" data-temu-save>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" ? "" : "disabled"}>生成此图</button></div>
+      ${actions}
     </article>`;
   }
 
@@ -512,12 +504,14 @@
     const container = document.querySelector("#temuPlanItems");
     container.innerHTML = detail.items.map(itemCardMarkup).join("");
     container.querySelectorAll("[data-temu-item-id]").forEach((card) => {
-      card.querySelector("[data-temu-save]").addEventListener("click", () => savePromptCard(card));
-      card.querySelector("[data-temu-generate]").addEventListener("click", () => generatePromptItem(card));
+      card.querySelector("[data-temu-save]")?.addEventListener("click", () => savePromptCard(card));
+      card.querySelector("[data-temu-generate]")?.addEventListener("click", () => generatePromptItem(card));
     });
+    applyReadOnlyState();
   }
 
   async function savePromptCard(card) {
+    if (state.readOnly) return false;
     const itemId = card.dataset.temuItemId;
     const status = card.querySelector("[data-temu-item-status]");
     const chinesePrompt = card.querySelector("[data-temu-prompt]").value.trim();
@@ -536,6 +530,7 @@
   }
 
   async function confirmCurrentPlan() {
+    if (state.readOnly) return;
     const button = document.querySelector("#temuConfirmPlan");
     button.disabled = true;
     try {
@@ -563,6 +558,7 @@
   }
 
   async function generatePromptItem(card) {
+    if (state.readOnly) return;
     const itemId = card.dataset.temuItemId;
     const button = card.querySelector("[data-temu-generate]");
     const status = card.querySelector("[data-temu-item-status]");
@@ -587,6 +583,7 @@
   }
 
   async function generatePromptSuite() {
+    if (state.readOnly) return;
     const button = document.querySelector("#temuGenerateSuite");
     const progress = document.querySelector("#temuSuiteProgress");
     button.disabled = true;
@@ -670,7 +667,7 @@
         <div class="temu-standard-evidence-images">${standardImages || "<p>暂无产品标准原图</p>"}</div>
         <ul>${checks}</ul>
       </details>
-      ${report.status === "manual_review_required" ? '<div class="temu-manual-review"><button type="button" class="secondary-button fidelity-auto-retry">重新自动核验</button><input placeholder="填写人工核对依据"><button type="button" class="secondary-button fidelity-manual-approve">人工确认通过</button></div>' : ""}
+      ${report.status === "manual_review_required" && !state.readOnly ? '<div class="temu-manual-review"><button type="button" class="secondary-button fidelity-auto-retry">重新自动核验</button><input placeholder="填写人工核对依据"><button type="button" class="secondary-button fidelity-manual-approve">人工确认通过</button></div>' : ""}
     </div>`;
     const retryButton = container.querySelector(".fidelity-auto-retry");
     retryButton?.addEventListener("click", async () => {
@@ -698,11 +695,13 @@
 
   renderSuitePositions();
   document.querySelector("#temuSuitePositions").addEventListener("input", (event) => {
+    if (state.readOnly) return;
     if (!event.target.matches("[data-suite-slot-type], [data-suite-slot-direction]")) return;
     syncSuiteSlotDraftsFromDom();
     invalidateCurrentPlan();
   });
   document.querySelector("#temuSuitePositions").addEventListener("click", (event) => {
+    if (state.readOnly) return;
     const removeButton = event.target.closest("[data-suite-slot-remove]");
     if (!removeButton || suiteSlotDrafts.length <= MIN_SUITE_SLOTS) return;
     syncSuiteSlotDraftsFromDom();
@@ -712,6 +711,7 @@
     invalidateCurrentPlan();
   });
   document.querySelector("#temuAddSuiteSlot").addEventListener("click", () => {
+    if (state.readOnly) return;
     if (suiteSlotDrafts.length >= MAX_SUITE_SLOTS) return;
     syncSuiteSlotDraftsFromDom();
     suiteSlotDrafts.push({ slotType: DEFAULT_SUITE_TYPES[suiteSlotDrafts.length] || "hero", userDirection: "" });
@@ -740,8 +740,15 @@
     setStage: setWorkspaceStage,
     focusPromptItem,
     openFidelityReview,
+    setReadOnly,
+    isReadOnly,
     openTask(detail) {
       if (detail?.task) state.task = detail.task;
+      const readOnly = Boolean(
+        detail?.readOnly
+        || (detail?.task && !window.FrameWorkspaceAccess?.canMutate(detail.task.ownerUserId))
+      );
+      setReadOnly(readOnly);
       setWorkspaceStage("results");
     }
   };

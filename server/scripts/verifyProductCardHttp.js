@@ -29,6 +29,27 @@ function pngBytes() {
   return Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 }
 
+function jpegBytes() {
+  return Buffer.from("/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJUAB//Z", "base64");
+}
+
+function gifBytes() {
+  return Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
+}
+
+function webpBytes() {
+  return Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64");
+}
+
+function validImageFixtures() {
+  return [
+    { name: "valid-png.jpg", type: "image/jpeg", content: pngBytes(), mimeType: "image/png", extension: ".png" },
+    { name: "valid-jpeg.png", type: "image/png", content: jpegBytes(), mimeType: "image/jpeg", extension: ".jpg" },
+    { name: "valid-gif.png", type: "image/png", content: gifBytes(), mimeType: "image/gif", extension: ".gif" },
+    { name: "valid-webp.png", type: "image/png", content: webpBytes(), mimeType: "image/webp", extension: ".webp" }
+  ];
+}
+
 function truncatedImageFixtures() {
   const png = Buffer.alloc(24);
   Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(png, 0);
@@ -53,6 +74,44 @@ function truncatedImageFixtures() {
     { name: "truncated.jpg", type: "image/jpeg", content: Buffer.from([0xff, 0xd8, 0xff, 0xe0]) },
     { name: "truncated.gif", type: "image/gif", content: gif },
     { name: "truncated.webp", type: "image/webp", content: webp }
+  ];
+}
+
+function corruptImageFixtures() {
+  const png = Buffer.from(pngBytes());
+  png[29] ^= 0xff;
+  const jpeg = Buffer.from(jpegBytes());
+  const frameOffset = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
+  jpeg[frameOffset + 9] = 4;
+  const gif = Buffer.from(gifBytes());
+  const imageOffset = gif.indexOf(0x2c);
+  gif.writeUInt16LE(0, imageOffset + 5);
+  const webp = Buffer.from(webpBytes());
+  webp[20] = 0;
+  return [
+    { name: "corrupt-crc.png", type: "image/png", content: png },
+    { name: "corrupt-frame.jpg", type: "image/jpeg", content: jpeg },
+    { name: "corrupt-dimensions.gif", type: "image/gif", content: gif },
+    { name: "corrupt-signature.webp", type: "image/webp", content: webp }
+  ];
+}
+
+function decoderInvalidImageFixtures() {
+  return [
+    { name: "invalid-pixels.png", type: "image/png", content: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAUlEQVQAKDh96AAAAABJRU5ErkJggg==", "base64") },
+    { name: "invalid-entropy.jpg", type: "image/jpeg", content: Buffer.from("/9j/wAALCAABAAEBAREA/9oACAEBAAA/AAH/2Q==", "base64") },
+    { name: "invalid-lzw.gif", type: "image/gif", content: Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAnwBADs=", "base64") },
+    { name: "invalid-bitstream.webp", type: "image/webp", content: Buffer.from("UklGRhIAAABXRUJQVlA4TAUAAAAvAAAAAAA=", "base64") }
+  ];
+}
+
+function trailingPayloadFixtures() {
+  const suffix = Buffer.from("TRAIL", "ascii");
+  return [
+    { name: "trailing.png", type: "image/png", content: Buffer.concat([pngBytes(), suffix]) },
+    { name: "trailing.jpg", type: "image/jpeg", content: Buffer.concat([jpegBytes(), suffix, Buffer.from([0xff, 0xd9])]) },
+    { name: "trailing.gif", type: "image/gif", content: Buffer.concat([gifBytes(), suffix]) },
+    { name: "trailing.webp", type: "image/webp", content: Buffer.concat([webpBytes(), suffix]) }
   ];
 }
 
@@ -86,7 +145,18 @@ async function main() {
   const { app, ready } = require("../index");
   const { uploadsDir } = require("../config/storagePaths");
   const { readDatabase } = require("../repositories/storageRepository");
+  const { detectedImageType } = require("../middleware/upload");
   await ready;
+  let decodeYieldedToEventLoop = false;
+  const pendingDecode = detectedImageType(pngBytes());
+  setImmediate(() => { decodeYieldedToEventLoop = true; });
+  assert.deepEqual(await pendingDecode, {
+    mimeType: "image/png",
+    extension: ".png",
+    pages: 1,
+    pixelCount: 1
+  }, "native decoding returns canonical metadata and decoded resource size");
+  assert.equal(decodeYieldedToEventLoop, true, "full image decoding yields instead of blocking the event loop in JavaScript");
   const server = await new Promise((resolve) => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });
@@ -285,7 +355,12 @@ async function main() {
     const imagesBeforeTruncatedUploads = (await request(baseUrl, `/api/product-cards/${card.id}`, {
       headers: { Cookie: designerCookie }
     })).payload.data.productCard.images.length;
-    for (const fixture of truncatedImageFixtures()) {
+    for (const fixture of [
+      ...truncatedImageFixtures(),
+      ...corruptImageFixtures(),
+      ...decoderInvalidImageFixtures(),
+      ...trailingPayloadFixtures()
+    ]) {
       const truncatedUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
         method: "POST",
         headers: { Cookie: designerCookie },
@@ -298,6 +373,51 @@ async function main() {
     assert.equal((await request(baseUrl, `/api/product-cards/${card.id}`, {
       headers: { Cookie: designerCookie }
     })).payload.data.productCard.images.length, imagesBeforeTruncatedUploads, "corrupt image rejection creates no image records");
+
+    async function assertUploadLimit(envName, limit, fixtures, label) {
+      const previous = process.env[envName];
+      const filesBefore = await fs.readdir(uploadsDir).catch(() => []);
+      const imagesBefore = (await request(baseUrl, `/api/product-cards/${card.id}`, {
+        headers: { Cookie: designerCookie }
+      })).payload.data.productCard.images.length;
+      process.env[envName] = String(limit);
+      let limited;
+      try {
+        limited = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
+          method: "POST",
+          headers: { Cookie: designerCookie },
+          body: imageForm(fixtures, fixtures.map(() => ({ productSkuId: sku.id, role: "angle" })))
+        });
+      } finally {
+        if (previous === undefined) delete process.env[envName];
+        else process.env[envName] = previous;
+      }
+      assert.equal(limited.response.status, 400, label);
+      assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBefore, `${label} leaves no upload files`);
+      assert.equal((await request(baseUrl, `/api/product-cards/${card.id}`, {
+        headers: { Cookie: designerCookie }
+      })).payload.data.productCard.images.length, imagesBefore, `${label} creates no image records`);
+    }
+    const twoOnePixelPngs = [
+      { name: "limit-a.png", content: pngBytes() },
+      { name: "limit-b.png", content: pngBytes() }
+    ];
+    await assertUploadLimit("UPLOAD_MAX_TOTAL_SIZE", pngBytes().length, twoOnePixelPngs, "aggregate upload bytes are bounded");
+    await assertUploadLimit("UPLOAD_MAX_TOTAL_PIXELS", 1, twoOnePixelPngs, "aggregate decoded pixels are bounded");
+    await assertUploadLimit("UPLOAD_MAX_TOTAL_PAGES", 1, twoOnePixelPngs, "aggregate decoded pages are bounded");
+
+    const validFormats = validImageFixtures();
+    const validFormatUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
+      method: "POST",
+      headers: { Cookie: designerCookie },
+      body: imageForm(validFormats, validFormats.map(() => ({ productSkuId: sku.id, role: "angle" })))
+    });
+    assert.equal(validFormatUpload.response.status, 201, "complete supported image structures remain uploadable");
+    for (const fixture of validFormats) {
+      const expectedFileName = `${path.parse(fixture.name).name}${fixture.extension}`;
+      const stored = validFormatUpload.payload.data.images.find((image) => image.fileName === expectedFileName);
+      assert.equal(stored?.mimeType, fixture.mimeType, `${fixture.name} is stored with its decoded MIME type`);
+    }
 
     const upload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
       method: "POST",
@@ -809,7 +929,7 @@ async function main() {
     const anonymousUpload = await request(baseUrl, primary.url);
     assert.equal(anonymousUpload.response.status, 401, "local uploads require authentication when AUTH_REQUIRED is enabled");
     const reviewerAssets = await request(baseUrl, `/api/tasks/${task.id}/assets`, { headers: { Cookie: reviewerCookie } });
-    assert.equal(reviewerAssets.response.status, 200, "authenticated reviewers can read task assets");
+    assert.equal(reviewerAssets.response.status, 404, "a reviewer from another workspace cannot read task assets");
     const reviewerReferenceAssets = await request(baseUrl, "/api/reference-assets", { headers: { Cookie: reviewerCookie } });
     assert.equal(reviewerReferenceAssets.response.status, 200, "authenticated reviewers can read reference assets");
     const reviewerUpload = await request(baseUrl, primary.url, { headers: { Cookie: reviewerCookie } });
@@ -882,16 +1002,16 @@ async function main() {
     assert.equal(archivedCardPatch.response.status, 409, "archived product cards reject ordinary edits");
 
     const taskAfterCardChanges = await request(baseUrl, `/api/tasks/${task.id}`, {
-      headers: { Cookie: reviewerCookie }
+      headers: { Cookie: designerCookie }
     });
-    assert.equal(taskAfterCardChanges.response.status, 200, "reviewer reads the task snapshot");
+    assert.equal(taskAfterCardChanges.response.status, 200, "the task owner reads the task snapshot");
     assert.deepEqual(taskAfterCardChanges.payload.data.task.brief.productFacts, approvedFacts);
     assert.deepEqual(taskAfterCardChanges.payload.data.task.brief.productCardSource, task.brief.productCardSource);
     assert.deepEqual(taskAfterCardChanges.payload.data.assets, copiedAssets);
     const suiteTaskAfterCardChanges = await request(baseUrl, `/api/tasks/${suiteTask.id}`, {
-      headers: { Cookie: reviewerCookie }
+      headers: { Cookie: designerCookie }
     });
-    assert.equal(suiteTaskAfterCardChanges.response.status, 200, "reviewer reads the suite task snapshot");
+    assert.equal(suiteTaskAfterCardChanges.response.status, 200, "the task owner reads the suite task snapshot");
     assert.deepEqual(suiteTaskAfterCardChanges.payload.data.task.brief.productFacts, approvedFacts);
     assert.deepEqual(suiteTaskAfterCardChanges.payload.data.task.brief.productCardSource, suiteTask.brief.productCardSource);
     assert.deepEqual(suiteTaskAfterCardChanges.payload.data.assets, copiedSuiteAssets);

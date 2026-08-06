@@ -156,6 +156,27 @@ async function main() {
   cases += 1;
   assert.deepEqual(result.summary, { matched: 2, quarantined: 4, unchanged: 1, inherited: 2, orphans: 3, ownerChanges: 6 });
   cases += 1;
+  const indirectPlan = planWorkspaceOwnership({
+    users: [{ id: "user_a" }],
+    tasks: [{ id: "task_indirect", createdBy: "user_a" }],
+    referenceAssets: [],
+    assets: [{ id: "asset_indirect", taskId: "task_indirect" }],
+    imageProcessingJobs: [{ id: "image_job_indirect", requestedSourceAssetId: "asset_indirect" }],
+    generatedVersions: [{ id: "version_indirect", taskId: "task_indirect" }],
+    verificationReports: [{ id: "report_indirect", versionId: "version_indirect" }],
+    auditLogs: []
+  });
+  assert.deepEqual(
+    ["image_job_indirect", "report_indirect"].map((id) => {
+      const entry = indirectPlan.entries.find((candidate) => candidate.id === id);
+      return { id, status: entry.status, nextOwnerUserId: entry.nextOwnerUserId };
+    }),
+    [
+      { id: "image_job_indirect", status: "inherited", nextOwnerUserId: "user_a" },
+      { id: "report_indirect", status: "inherited", nextOwnerUserId: "user_a" }
+    ]
+  );
+  cases += 1;
   assert.deepEqual(planWorkspaceOwnership(result.nextDatabase).nextDatabase, result.nextDatabase);
   cases += 1;
   assert.deepEqual(planWorkspaceOwnership(clone(input)), result);
@@ -367,7 +388,7 @@ async function main() {
   assert(mixedEntries.some((entry) => entry.status === "commit-uncertain"));
   cases += 1;
 
-  assert.equal(cases, 24);
+  assert.equal(cases, 25);
   process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
 }
 

@@ -1,6 +1,4 @@
-const fs = require("fs");
 const { Pool } = require("pg");
-const { uploadsDir } = require("../config/storagePaths");
 const { emptyDatabase } = require("./jsonRepository");
 
 const collections = Object.keys(emptyDatabase);
@@ -34,7 +32,6 @@ function normalizeDatabase(data = {}) {
 async function ensureDatabase() {
   if (!databaseReady) {
     databaseReady = (async () => {
-      fs.mkdirSync(uploadsDir, { recursive: true });
       await getPool().query(`
         CREATE TABLE IF NOT EXISTS records (
           collection TEXT NOT NULL,
@@ -62,10 +59,12 @@ function recordId(record) {
 async function readDatabase() {
   await ensureDatabase();
   const normalized = normalizeDatabase();
-
-  for (const collection of collections) {
-    const result = await getPool().query("SELECT data FROM records WHERE collection = $1", [collection]);
-    normalized[collection] = result.rows.map((row) => row.data);
+  const result = await getPool().query(
+    "SELECT collection, data FROM records WHERE collection = ANY($1::text[])",
+    [collections]
+  );
+  for (const row of result.rows) {
+    if (Array.isArray(normalized[row.collection])) normalized[row.collection].push(row.data);
   }
 
   return normalized;

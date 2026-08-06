@@ -36,8 +36,20 @@ function rootEntry(collection, record, target) {
   };
 }
 
-function childEntry(collection, record, tasksById) {
-  const parent = typeof record.taskId === "string" ? tasksById.get(record.taskId) : undefined;
+const DIRECT_TASK_CHILD_COLLECTIONS = new Set([
+  "generationJobs",
+  "generatedVersions",
+  "promptOptimizationPlans",
+  "promptOptimizationItems",
+  "revisionBatches",
+  "revisionRequests",
+  "reviewRecords",
+  "precisionItems",
+  "precisionOperations",
+  "performanceFeedback"
+]);
+
+function childEntry(collection, record, parent) {
   const inherited = Boolean(parent);
   return {
     collection,
@@ -47,7 +59,61 @@ function childEntry(collection, record, tasksById) {
     nextOwnerUserId: parent?.ownerUserId ?? null,
     ownershipState: parent?.ownershipState || "legacy-unowned",
     status: inherited ? "inherited" : "orphaned",
-    reason: inherited ? `inherits ownership through taskId ${record.taskId}` : "parent task does not exist"
+    reason: inherited ? parent.reason : "parent workspace root does not exist"
+  };
+}
+
+function createChildParentResolver(database, tasksById, referencesById) {
+  const assetsById = new Map((database.assets || []).map((record) => [record?.id, record]));
+  const imageJobsById = new Map((database.imageProcessingJobs || []).map((record) => [record?.id, record]));
+  const versionsById = new Map((database.generatedVersions || []).map((record) => [record?.id, record]));
+  const promptItemsById = new Map((database.promptOptimizationItems || []).map((record) => [record?.id, record]));
+
+  function taskParent(taskId) {
+    const task = typeof taskId === "string" ? tasksById.get(taskId) : undefined;
+    return task ? { ...task, reason: `inherits ownership through taskId ${taskId}` } : null;
+  }
+
+  function referenceParent(referenceId) {
+    const reference = typeof referenceId === "string" ? referencesById.get(referenceId) : undefined;
+    return reference ? { ...reference, reason: `inherits ownership through referenceAssetId ${referenceId}` } : null;
+  }
+
+  function sourceParent(sourceId, seen) {
+    if (assetsById.has(sourceId)) return assetParent(assetsById.get(sourceId), seen);
+    return referenceParent(sourceId);
+  }
+
+  function imageJobParent(job, seen = new Set()) {
+    if (!job || seen.has(`job:${job.id}`)) return null;
+    const nextSeen = new Set(seen).add(`job:${job.id}`);
+    return sourceParent(job.requestedSourceAssetId, nextSeen);
+  }
+
+  function assetParent(asset, seen = new Set()) {
+    if (!asset || seen.has(`asset:${asset.id}`)) return null;
+    const nextSeen = new Set(seen).add(`asset:${asset.id}`);
+    const direct = taskParent(asset.taskId);
+    if (direct) return direct;
+    if (asset.metadata?.sourceCollection === "referenceAssets") {
+      return referenceParent(asset.metadata.sourceRecordId);
+    }
+    return imageJobParent(imageJobsById.get(asset.metadata?.imageProcessingJobId), nextSeen);
+  }
+
+  return function resolveChildParent(collection, record) {
+    if (collection === "assets") return assetParent(record);
+    if (collection === "imageProcessingJobs") return imageJobParent(record);
+    if (collection === "verificationReports") {
+      const versionParent = taskParent(versionsById.get(record.versionId)?.taskId);
+      const promptParent = taskParent(promptItemsById.get(record.promptOptimizationItemId)?.taskId);
+      if (versionParent && promptParent && versionParent.id !== promptParent.id) return null;
+      return versionParent || promptParent;
+    }
+    if (DIRECT_TASK_CHILD_COLLECTIONS.has(collection) || typeof record.taskId === "string") {
+      return taskParent(record.taskId);
+    }
+    return null;
   };
 }
 
@@ -73,10 +139,12 @@ function planWorkspaceOwnership(database) {
   }
 
   const tasksById = new Map((nextDatabase.tasks || []).map((task) => [task?.id, task]));
+  const referencesById = new Map((nextDatabase.referenceAssets || []).map((reference) => [reference?.id, reference]));
+  const resolveChildParent = createChildParentResolver(nextDatabase, tasksById, referencesById);
   for (const [collection, records] of Object.entries(nextDatabase)) {
     if (NON_CHILD_COLLECTIONS.has(collection) || !Array.isArray(records)) continue;
     for (const record of records) {
-      const entry = childEntry(collection, record, tasksById);
+      const entry = childEntry(collection, record, resolveChildParent(collection, record));
       entries.push(entry);
       if (entry.status === "inherited") summary.inherited += 1;
       else summary.orphans += 1;

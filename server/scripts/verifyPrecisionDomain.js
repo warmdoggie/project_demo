@@ -17,6 +17,17 @@ async function main() {
   const generationService = require("../services/generationService");
   const versionService = require("../services/versionService");
   const storageRepository = require("../repositories/storageRepository");
+  const actor = { id: "designer-1", role: "designer" };
+  const wrapActor = (service, methods) => Object.entries(methods).forEach(([method, arity]) => {
+    const original = service[method];
+    service[method] = (...input) => original(...input.slice(0, arity), actor);
+  });
+  wrapActor(taskService, { createTask: 1 });
+  wrapActor(precisionWorkflowService, { createPrecisionItem: 2, updatePrecisionItem: 2, getPrecisionWorkspace: 1, registerSourceVersion: 2, registerManualVersion: 2, createExactEditOperation: 2 });
+  wrapActor(versionService, { createReview: 2, selectVersion: 1 });
+  wrapActor(precisionFidelityService, { getPrecisionVerificationReport: 1 });
+  const createAsset = assetService.createAsset;
+  assetService.createAsset = (taskId, input, options = {}) => createAsset(taskId, input, { ...options, actor });
 
   const task = await taskService.createTask({
     title: "LIP-024 精确详情图",
@@ -136,9 +147,9 @@ async function main() {
   await generationService.markSlotSaving(exact.job.id, exact.job.slots[0].id);
   process.env.FIDELITY_VERIFICATION_ENABLED = "true";
   const completed = await generationService.completeSlot(exact.job.id, exact.job.slots[0].id, {
+    body: Buffer.from("exact-edit-image"),
     fileName: "exact-v2.png",
     mimeType: "image/png",
-    url: "/uploads/exact-v2.png",
     metadata: {
       provider: "apimart",
       model: "wan2.7-image",
@@ -146,7 +157,6 @@ async function main() {
       editMode: "guided_edit",
       upstreamTaskId: "task_precision_fixture",
       providerLatencyMs: 42,
-      storageType: "external",
       authorization: "Bearer must-not-persist",
       precisionFidelityChecks: [
         { key: "source_preservation", state: "match", score: 0.99, reason: "Locked regions match" },
@@ -164,7 +174,7 @@ async function main() {
     editMode: "guided_edit",
     upstreamTaskId: "task_precision_fixture",
     providerLatencyMs: 42,
-    storageType: "external"
+    storageType: "local"
   });
   assert.equal(completed.version.providerDiagnostics.authorization, undefined);
   const verificationReport = await precisionFidelityService.getPrecisionVerificationReport(completed.version.id);
@@ -186,9 +196,9 @@ async function main() {
   process.env.FIDELITY_VERIFICATION_ENABLED = "false";
   const reportsBeforePausedExact = (await storageRepository.readDatabase()).verificationReports.length;
   const pausedCompleted = await generationService.completeSlot(pausedExact.job.id, pausedExact.job.slots[0].id, {
+    body: Buffer.from("exact-paused-image"),
     fileName: "exact-paused.png",
     mimeType: "image/png",
-    url: "/uploads/exact-paused.png",
     metadata: { provider: "apimart", model: "wan2.7-image", upstreamTaskId: "task_precision_paused" }
   });
   const reportsAfterPausedExact = (await storageRepository.readDatabase()).verificationReports.length;

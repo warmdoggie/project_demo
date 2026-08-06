@@ -3,6 +3,11 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
+const ONE_PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
+
 process.env.STORAGE_DRIVER = "json";
 process.env.STORAGE_DIR = awaitTempDir();
 process.env.NODE_ENV = "development";
@@ -42,7 +47,7 @@ function retouchPayload(assetId, overrides = {}) {
 
 async function uploadReference(baseUrl, fileName, cookie) {
   const form = new FormData();
-  form.append("files", new Blob([fileName], { type: "image/png" }), fileName);
+  form.append("files", new Blob([ONE_PIXEL_PNG], { type: "image/png" }), fileName);
   return request(baseUrl, "/api/reference-assets/upload", {
     method: "POST",
     headers: cookie ? { Cookie: cookie } : undefined,

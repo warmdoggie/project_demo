@@ -30,7 +30,21 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
+  const { readDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
+  const actor = { id: "designer-async", role: "designer" };
+  for (const [service, methods] of [
+    [taskService, ["createTask", "getTaskDetail"]],
+    [historyService, ["listHistory"]],
+    [generationService, ["createGenerationJob", "getGenerationJob"]],
+    [generationRunner, ["retryGenerationSlot"]],
+    [versionService, ["selectVersion", "selectVersions", "deleteVersion"]]
+  ]) {
+    for (const method of methods) {
+      const original = service[method];
+      service[method] = (...args) => original(...args, actor);
+    }
+  }
 
   expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
   expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
@@ -54,6 +68,21 @@ async function main() {
     rejectedTooManyCandidates = error.code === "VALIDATION_ERROR";
   }
   expect(rejectedTooManyCandidates, "Suite generation should reject requests above six candidates");
+
+  const jobsBeforeInvalidCounts = (await readDatabase()).generationJobs.length;
+  const invalidServiceCounts = [];
+  for (const requestedCount of [0, 1.5, "invalid", true, [2], {}, "2"]) {
+    const error = await generationService.createGenerationJob(task.id, {
+      requestedCount,
+      imageType: "main",
+      prompt: { userPrompt: "Reject an explicit invalid count" },
+      modelConfig: { provider: "mock" }
+    }).then(() => null, (failure) => failure);
+    if (error?.status !== 400 || error?.code !== "VALIDATION_ERROR") invalidServiceCounts.push(requestedCount);
+  }
+  const jobsAfterInvalidCounts = (await readDatabase()).generationJobs.length;
+  expect(invalidServiceCounts.length === 0 && jobsAfterInvalidCounts === jobsBeforeInvalidCounts,
+    `Service should reject invalid requestedCount values before persistence: ${invalidServiceCounts.join(", ")}`);
 
   const started = Date.now();
   const created = await generationService.createGenerationJob(task.id, {
@@ -105,7 +134,7 @@ async function main() {
   expect(restored.version.status === "generated" && !restored.version.deletedAt, "Saving a deleted version again should restore it");
   expect((await historyService.listHistory({ taskId: task.id })).length === 6, "A restored version should return to saved history");
 
-  const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+  const { updateDatabase } = require("../repositories/storageRepository");
   const legacyVersion = { ...complete.versions[2], id: "version_legacy_saved", isSelected: false };
   delete legacyVersion.isSaved;
   await updateDatabase((db) => ({ ...db, generatedVersions: [legacyVersion, ...db.generatedVersions] }));
@@ -219,7 +248,7 @@ async function main() {
         throw error;
       }
       durableResumes += 1;
-      return { outputs: [{ storageType: "external", fileName: "resumed.png", mimeType: "image/png", url: "https://cdn.example.test/resumed.png" }] };
+      return { outputs: [{ body: Buffer.from("resumed-image"), fileName: "resumed.png", mimeType: "image/png" }] };
     };
     const durableTask = await taskService.createTask({
       title: "Durable APIMart recovery",
@@ -266,7 +295,7 @@ async function main() {
         });
         throw error;
       }
-      return { outputs: [{ storageType: "external", fileName: "replenished.png", mimeType: "image/png", url: "https://cdn.example.test/replenished.png" }] };
+      return { outputs: [{ body: Buffer.from("replenished-image"), fileName: "replenished.png", mimeType: "image/png" }] };
     };
     const replenishmentTask = await taskService.createTask({
       title: "Definitive upstream replenishment",
@@ -372,7 +401,7 @@ async function main() {
     await generationService.markSlotSaving(pausedJob.job.id, pausedSlotId);
     const reportsBefore = (await readDatabase()).verificationReports.length;
     const paused = await generationService.completeSlot(pausedJob.job.id, pausedSlotId, {
-      fileName: `paused-${label}.png`, mimeType: "image/png", url: `/mock/paused-${label}.png`
+      body: Buffer.from(`paused-${label}`), fileName: `paused-${label}.png`, mimeType: "image/png"
     });
     const reportsAfter = (await readDatabase()).verificationReports.length;
     expect(paused.job.status === "succeeded", `Paused prompt fidelity (${label}) must finish the job immediately`);

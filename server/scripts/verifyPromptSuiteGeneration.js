@@ -27,14 +27,16 @@ async function main() {
   process.env.AI_PROVIDER = "mock";
 
   const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
-  const {
-    analyzePromptOptimization,
-    confirmPlan,
-    createPromptOptimization,
-    generatePlanItems,
-    reviewPromptOptimization
-  } = require("../services/promptOptimizationService");
-  const { startPromptSuiteGeneration } = require("../services/promptSuiteGenerationService");
+  const promptOptimizationService = require("../services/promptOptimizationService");
+  const promptSuiteGenerationService = require("../services/promptSuiteGenerationService");
+  const actor = { id: "designer_1", role: "designer" };
+  const asActor = (service, method, arity) => (...input) => service[method](...input.slice(0, arity), actor);
+  const analyzePromptOptimization = asActor(promptOptimizationService, "analyzePromptOptimization", 1);
+  const confirmPlan = asActor(promptOptimizationService, "confirmPlan", 1);
+  const createPromptOptimization = asActor(promptOptimizationService, "createPromptOptimization", 1);
+  const generatePlanItems = asActor(promptOptimizationService, "generatePlanItems", 1);
+  const reviewPromptOptimization = asActor(promptOptimizationService, "reviewPromptOptimization", 2);
+  const startPromptSuiteGeneration = asActor(promptSuiteGenerationService, "startPromptSuiteGeneration", 2);
   let buildPromptSuiteTaskView;
   try {
     ({ buildPromptSuiteTaskView } = require("../services/promptSuiteTaskView"));
@@ -65,7 +67,7 @@ async function main() {
   expect(projected.entries[1].verificationStatus === "passed" && projected.entries[1].verificationScore === 0.98, "Prompt-suite projection carries fidelity status and score into the canvas");
   await updateDatabase((db) => ({
     ...db,
-    tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [] }],
+    tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [], ownerUserId: actor.id, ownershipState: "owned" }],
     assets: [{ id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" }]
   }));
 

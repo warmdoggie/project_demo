@@ -9,11 +9,13 @@ const {
   buildPromptOptimizationFacts,
   chooserOwnerIsCurrent,
   mergeCommittedProductCardDetail,
+  prepareReviewedProductCardSubmission,
   resetChooserOperationControls,
   reviewStepAfterRefresh,
   runCommittedMutation,
   runOwnedChooserConfirm,
   runOwnedChooserReview,
+  runPromptOptimizationPlanCreation,
   serializeSkuFormEntries,
   validatePromptOptimizationRequiredFacts
 } = require("../../productCardUiAdapters");
@@ -91,9 +93,9 @@ assert.ok(html.indexOf('<script src="productCardUiAdapters.js"></script>') < htm
 assert.ok(css.includes(".product-card-chooser-modal"), "The shared chooser has a visible modal layer");
 assert.ok(app.includes("FrameProductCardUiAdapters.runOwnedChooserReview"), "The review handler delegates its asynchronous ownership boundary");
 assert.ok(app.includes("FrameProductCardUiAdapters.runOwnedChooserConfirm"), "The confirm handler delegates its asynchronous ownership boundary");
+assert.ok(app.includes("FrameProductCardUiAdapters.prepareReviewedProductCardSubmission"), "Task submission delegates to the behavior-tested chooser refresh flow");
 assert.ok(app.includes("FrameProductCardUiAdapters.appendSkuFactsToPrompt"), "Single generation is wired to the behavior-tested grouped-fact formatter");
-assert.ok(promptWorkspace.includes("FrameProductCardUiAdapters.buildPromptOptimizationFacts"), "TEMU planning is wired to the behavior-tested grouped-fact adapter");
-assert.ok(promptWorkspace.includes("FrameProductCardUiAdapters.validatePromptOptimizationRequiredFacts"), "TEMU preflight delegates grouped-fact validation to the behavior-tested adapter");
+assert.ok(promptWorkspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "TEMU planning delegates to the behavior-tested production flow");
 
 const serializedSku = serializeSkuFormEntries({
   skuCode: "03",
@@ -204,6 +206,45 @@ assert.doesNotThrow(() => validatePromptOptimizationRequiredFacts(
     }))
   }
 ), "TEMU client preflight accepts required facts that remain grouped by reviewed SKU");
+for (const [facts, expectedSkuId, label] of [
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [{ skuCode: "03", facts: { claims: ["Rose shine"] } }]
+  }, "04", "missing"],
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [
+      { skuCode: "03", facts: { claims: ["Rose shine"] } },
+      { skuCode: "04", facts: { claims: [] } }
+    ]
+  }, "04", "empty"],
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [
+      { skuCode: "03", facts: { claims: ["Rose shine"] } },
+      { skuCode: "03", facts: { claims: ["Duplicate rose"] } },
+      { skuCode: "04", facts: { claims: ["Coral shine"] } }
+    ]
+  }, "03", "duplicate"],
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [
+      { skuCode: "03", facts: { claims: ["Rose shine"] } },
+      { skuCode: "04", facts: { claims: ["Coral shine"] } },
+      { skuCode: "05", facts: { claims: ["Unexpected"] } }
+    ]
+  }, "05", "unexpected"],
+  [{
+    skus: [{ id: "03" }, { id: "sku_03" }],
+    skuFacts: [{ skuId: "sku_03", skuCode: "03", facts: { claims: ["Rose shine"] } }]
+  }, "sku_03", "colliding"]
+]) {
+  assert.throws(
+    () => validatePromptOptimizationRequiredFacts(["core_selling_point"], { claims: [], ...facts }),
+    new RegExp(expectedSkuId),
+    `TEMU client preflight rejects ${label} grouped SKU facts`
+  );
+}
 assert.throws(() => validatePromptOptimizationRequiredFacts(
   ["core_selling_point"],
   { claims: [], skuFacts: differingSkuFacts.map((entry) => ({ ...entry, facts: { ...entry.facts, claims: [] } })) }
@@ -464,6 +505,77 @@ async function verifyBehavior() {
     assert.equal(mutationCalls, 1, `${kind} reload never repeats the mutation`);
     assert.equal(refreshCalls, 2, `${kind} reload only retries the refresh`);
   }
+
+  const archivedSelection = {
+    result: { productCardSource: { productCardId: "card_1" } },
+    controller: {
+      getState: () => stableBefore,
+      refresh: async () => {
+        throw Object.assign(new Error("Product card is archived"), { code: "PRODUCT_CARD_ARCHIVED" });
+      }
+    },
+    needsReview: false
+  };
+  let archivedReviewStep = "";
+  await assert.rejects(() => prepareReviewedProductCardSubmission({
+    selection: archivedSelection,
+    currentProductFacts: () => ({ productName: "Stale product" }),
+    onReviewRequired: (_message, step) => { archivedReviewStep = step; }
+  }), /重新审核|review/i);
+  assert.equal(archivedSelection.needsReview, true, "an archived reviewed card is marked for another review");
+  assert.equal(archivedReviewStep, "search", "an archived reviewed card returns to product search");
+
+  const creationProgress = { taskId: "", standardAssetIds: [], styleAssetIds: [], planId: "" };
+  await assert.rejects(() => runPromptOptimizationPlanCreation({
+    collectInput: () => ({
+      productName: "Audit Product",
+      brand: "FRAME",
+      dimensions: "",
+      packageText: [],
+      skus: [],
+      claims: [],
+      ingredients: [],
+      accessories: [],
+      craft: [],
+      usageAdvice: [],
+      afterSales: [],
+      standardFiles: [],
+      standardLibraryAssets: [],
+      styleFiles: [],
+      styleLibraryAssets: [],
+      suiteSlots: [{ slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" }],
+      selectedSlotIds: ["hero"],
+      visualStyle: ""
+    }),
+    productCardChooser: {
+      async prepareProductCardSubmission(_workflow, currentProductFacts) {
+        return { productFacts: currentProductFacts(), productCardSource: null, expectedSelection: null };
+      },
+      async createBackendTask() {
+        return { id: "task_creation_progress" };
+      }
+    },
+    uploadAssets: async (_taskId, _files, type) => type === "product_standard"
+      ? [{ id: "asset_creation_progress" }]
+      : [],
+    reuseAssets: async () => [],
+    apiRequest: async (apiPath) => {
+      if (apiPath === "/api/prompt-optimizations") return { plan: { id: "plan_creation_progress" } };
+      throw new Error("analysis failed after plan persistence");
+    },
+    onTaskCreated: (task) => { creationProgress.taskId = task.id; },
+    onAssetsReady: ({ standardAssets, styleAssets }) => {
+      creationProgress.standardAssetIds = standardAssets.map((asset) => asset.id);
+      creationProgress.styleAssetIds = styleAssets.map((asset) => asset.id);
+    },
+    onPlanCreated: (plan) => { creationProgress.planId = plan.id; }
+  }), /analysis failed after plan persistence/);
+  assert.deepEqual(creationProgress, {
+    taskId: "task_creation_progress",
+    standardAssetIds: ["asset_creation_progress"],
+    styleAssetIds: [],
+    planId: "plan_creation_progress"
+  }, "task, asset, and persisted plan progress survive an analysis failure");
 
   console.log(JSON.stringify({ ok: true }, null, 2));
 }

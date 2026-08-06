@@ -1,9 +1,9 @@
-const fs = require("fs/promises");
-const path = require("path");
+const dns = require("dns").promises;
+const net = require("net");
 const OpenAI = require("openai");
-const { ProxyAgent, setGlobalDispatcher } = require("undici");
-const { uploadsDir } = require("../config/storagePaths");
-const { createId } = require("../utils/ids");
+const { Agent, ProxyAgent, setGlobalDispatcher } = require("undici");
+const { createHttpError } = require("../utils/errors");
+const { assetToDataUrl } = require("../services/imageContentService");
 const {
   assertLocalProxyAvailable,
   classifyTransportError,
@@ -11,10 +11,37 @@ const {
 } = require("./providerTransport");
 
 let proxyConfigured = false;
+const blockedDownloadAddresses = new net.BlockList();
+
+for (const [address, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+  ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
+  ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4]
+]) {
+  blockedDownloadAddresses.addSubnet(address, prefix, "ipv4");
+}
+for (const [address, prefix] of [
+  ["::", 128], ["::1", 128], ["64:ff9b:1::", 48],
+  ["100::", 64], ["2001:db8::", 32], ["fc00::", 7], ["fec0::", 10], ["fe80::", 10], ["ff00::", 8]
+]) {
+  blockedDownloadAddresses.addSubnet(address, prefix, "ipv6");
+}
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function validatedRequestedCount(value, maxOutputCount) {
+  const requestedCount = value === undefined ? 1 : value;
+  if (typeof requestedCount !== "number"
+    || !Number.isInteger(requestedCount)
+    || requestedCount < 1
+    || requestedCount > maxOutputCount) {
+    throw createHttpError(400, "VALIDATION_ERROR", `requestedCount must be an integer from 1 to ${maxOutputCount}`);
+  }
+  return requestedCount;
 }
 
 function failureCategoryFromStatus(statusCode) {
@@ -30,6 +57,13 @@ function providerError(message, details = {}) {
   for (const key of ["provider", "model", "statusCode", "upstreamTaskId", "providerStatus", "failureCategory", "recoveryPending", "retryAfterMs"]) {
     if (details[key] !== undefined && details[key] !== "") error[key] = details[key];
   }
+  return error;
+}
+
+function classifiedDownloadError(message, details = {}) {
+  const error = new Error(message);
+  if (details.code) error.code = details.code;
+  if (details.statusCode) error.statusCode = details.statusCode;
   return error;
 }
 
@@ -221,6 +255,7 @@ function buildPrompt(input) {
 function mimeExtension(mimeType) {
   if (mimeType === "image/jpeg") return "jpg";
   if (mimeType === "image/webp") return "webp";
+  if (mimeType === "image/gif") return "gif";
   return "png";
 }
 
@@ -661,50 +696,219 @@ async function resolveAsyncImageTask(response, config, input = {}) {
   });
 }
 
-async function writeImageFile(base64Image, index, prefix = "openai", mimeType = "image/png") {
-  await fs.mkdir(uploadsDir, { recursive: true });
-
-  const fileName = `${createId(prefix)}-${index + 1}.${mimeExtension(mimeType)}`;
-  const filePath = path.join(uploadsDir, fileName);
-  const buffer = Buffer.from(base64Image, "base64");
-
-  await fs.writeFile(filePath, buffer);
+function imageOutputFromBase64(base64Image, index, prefix = "openai", mimeType = "image/png") {
+  const maxBytes = numberFromEnv("GENERATED_IMAGE_MAX_BYTES", 30 * 1024 * 1024);
+  const normalizedBase64 = String(base64Image || "").replace(/\s/g, "");
+  const padding = normalizedBase64.endsWith("==") ? 2 : normalizedBase64.endsWith("=") ? 1 : 0;
+  const estimatedBytes = Math.max(0, Math.floor(normalizedBase64.length * 3 / 4) - padding);
+  if (estimatedBytes > maxBytes) throw new Error("generated image exceeds the size limit");
+  const buffer = Buffer.from(normalizedBase64, "base64");
+  if (buffer.length > maxBytes) throw new Error("generated image exceeds the size limit");
 
   return {
-    fileName,
+    body: buffer,
+    fileName: `${prefix}-generated-${index + 1}.${mimeExtension(mimeType)}`,
+    mimeType,
     size: buffer.length,
-    url: `/uploads/${fileName}`
   };
 }
 
-async function downloadImageFile(url, index, prefix = "openai") {
-  configureProxy(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL);
-
-  const response = await fetch(url, {
-    headers: {
-      Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-      "User-Agent": "Mozilla/5.0 FrameAIImageDownloader/1.0"
+async function responseBodyWithinLimit(response, maxBytes) {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
+  }
+  if (!response.body?.getReader) {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > maxBytes) {
+      throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
     }
-  });
-  if (!response.ok) {
-    throw new Error(`failed to download generated image: ${response.status}`);
+    return buffer;
   }
 
-  const mimeType = response.headers.get("content-type")?.split(";")[0] || "image/png";
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-  await fs.mkdir(uploadsDir, { recursive: true });
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
+}
 
-  const fileName = `${createId(prefix)}-${index + 1}.${mimeExtension(mimeType)}`;
-  const filePath = path.join(uploadsDir, fileName);
-  await fs.writeFile(filePath, buffer);
+function mappedIpv4Address(address) {
+  const normalized = String(address || "").toLowerCase();
+  const dotted = normalized.match(/^(?:::ffff:|(?:0:){5}ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (dotted && net.isIP(dotted[1]) === 4) return dotted[1];
+  const hexadecimal = normalized.match(/^(?:::ffff:|(?:0:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (!hexadecimal) return null;
+  const high = Number.parseInt(hexadecimal[1], 16);
+  const low = Number.parseInt(hexadecimal[2], 16);
+  return `${high >>> 8}.${high & 255}.${low >>> 8}.${low & 255}`;
+}
 
-  return {
-    fileName,
-    mimeType,
-    size: buffer.length,
-    url: `/uploads/${fileName}`
+function isPublicAddress(address) {
+  const family = net.isIP(address);
+  if (!family) return false;
+  if (family === 6) {
+    const mapped = mappedIpv4Address(address);
+    if (mapped) return isPublicAddress(mapped);
+  }
+  return !blockedDownloadAddresses.check(address, family === 4 ? "ipv4" : "ipv6");
+}
+
+async function validatePublicDownloadTarget(value, lookup = dns.lookup) {
+  let target;
+  try {
+    target = new URL(value);
+  } catch {
+    throw classifiedDownloadError("generated image download URL is invalid", { code: "VALIDATION_ERROR" });
+  }
+  if (target.protocol !== "https:") {
+    throw classifiedDownloadError("generated image download URL must use HTTPS", { code: "VALIDATION_ERROR" });
+  }
+  if (target.username || target.password) {
+    throw classifiedDownloadError("generated image download URL must not contain credentials", { code: "VALIDATION_ERROR" });
+  }
+
+  const hostname = target.hostname.replace(/^\[|\]$/g, "");
+  const literalFamily = net.isIP(hostname);
+  const resolved = literalFamily
+    ? [{ address: hostname, family: literalFamily }]
+    : await lookup(hostname, { all: true, verbatim: true });
+  const addresses = (Array.isArray(resolved) ? resolved : [resolved]).map((item) => ({
+    address: String(item?.address || ""),
+    family: net.isIP(String(item?.address || ""))
+  }));
+  if (!addresses.length || addresses.some((item) => !isPublicAddress(item.address))) {
+    throw classifiedDownloadError("generated image download target must resolve only to public IP addresses", { code: "VALIDATION_ERROR" });
+  }
+  return { target, hostname, addresses };
+}
+
+function pinnedLookupFor(hostname, addresses) {
+  return (requestedHostname, options, callback) => {
+    if (String(requestedHostname).toLowerCase() !== hostname.toLowerCase()) {
+      const error = new Error("Pinned generated image dispatcher rejected an unexpected hostname");
+      error.code = "ENOTFOUND";
+      callback(error);
+      return;
+    }
+    const requestedFamily = Number(options?.family) || 0;
+    const candidates = requestedFamily
+      ? addresses.filter((item) => item.family === requestedFamily)
+      : addresses;
+    if (!candidates.length) {
+      const error = new Error("Pinned generated image dispatcher has no validated address for the requested family");
+      error.code = "ENETUNREACH";
+      callback(error);
+      return;
+    }
+    if (options?.all) callback(null, candidates.map((item) => ({ ...item })));
+    else callback(null, candidates[0].address, candidates[0].family);
   };
+}
+
+function createPinnedDispatcher({ lookup }) {
+  return new Agent({ connect: { lookup } });
+}
+
+async function closeDispatcher(dispatcher) {
+  if (dispatcher?.close) await dispatcher.close();
+}
+
+async function fetchGeneratedImage(target, options) {
+  const maxRedirectsValue = Number(options.maxRedirects ?? process.env.GENERATED_IMAGE_MAX_REDIRECTS ?? 3);
+  const maxRedirects = Number.isInteger(maxRedirectsValue) && maxRedirectsValue >= 0
+    ? Math.min(maxRedirectsValue, 10)
+    : 3;
+  let current = target;
+  for (let hop = 0; ; hop += 1) {
+    const validated = await validatePublicDownloadTarget(current, options.lookup || dns.lookup);
+    const pinnedLookup = pinnedLookupFor(validated.hostname, validated.addresses);
+    const dispatcher = (options.dispatcherFactory || createPinnedDispatcher)({
+      hostname: validated.hostname,
+      addresses: validated.addresses,
+      lookup: pinnedLookup
+    });
+    let response;
+    try {
+      response = await options.fetchImpl(validated.target.href, {
+        dispatcher,
+        redirect: "manual",
+        signal: options.signal,
+        headers: options.headers
+      });
+    } catch (error) {
+      await closeDispatcher(dispatcher);
+      throw error;
+    }
+    if (![301, 302, 303, 307, 308].includes(response.status)) return { response, dispatcher };
+    try {
+      if (hop >= maxRedirects) throw new Error("generated image download exceeded the redirect limit");
+      const location = response.headers.get("location");
+      if (!location) throw new Error("generated image download redirect is missing Location");
+      current = new URL(location, validated.target);
+    } finally {
+      await response.body?.cancel?.().catch(() => undefined);
+      await closeDispatcher(dispatcher);
+    }
+  }
+}
+
+async function downloadGeneratedImage(url, options = {}) {
+  if (String(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL || "").trim()) {
+    throw new Error("generated image download cannot guarantee DNS pinning while a proxy is configured");
+  }
+  const fetchImpl = options.fetchImpl || fetch;
+  const maxBytes = Math.max(1, Number(options.maxBytes ?? process.env.GENERATED_IMAGE_MAX_BYTES) || 30 * 1024 * 1024);
+  const timeoutMs = Math.max(1, Number(options.timeoutMs ?? process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS) || 120_000);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  let dispatcher;
+  try {
+    const fetched = await fetchGeneratedImage(url, {
+      fetchImpl,
+      dispatcherFactory: options.dispatcherFactory,
+      lookup: options.lookup,
+      maxRedirects: options.maxRedirects,
+      signal: controller.signal,
+      headers: {
+        Accept: "image/jpeg,image/png,image/webp,image/gif",
+        "User-Agent": "FrameAIImageDownloader/1.0"
+      }
+    });
+    response = fetched.response;
+    dispatcher = fetched.dispatcher;
+    if (!response.ok) {
+      throw classifiedDownloadError(`failed to download generated image: ${response.status}`, { statusCode: response.status });
+    }
+
+    const mimeType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]).has(mimeType)) {
+      throw classifiedDownloadError("generated image download returned an unsupported MIME type", { code: "VALIDATION_ERROR" });
+    }
+    const body = await responseBodyWithinLimit(response, maxBytes);
+    return {
+      body,
+      fileName: `${options.prefix || "generated"}-generated-${Number(options.index || 0) + 1}.${mimeExtension(mimeType)}`,
+      mimeType,
+      size: body.length
+    };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("generated image download timed out");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    await closeDispatcher(dispatcher);
+  }
 }
 
 function isSupportedImageAsset(asset) {
@@ -723,41 +927,10 @@ function referenceAssetPriority(asset) {
   return 2;
 }
 
-function localUploadPathFromUrl(url) {
-  const normalizedUrl = String(url || "").trim();
-
-  if (!normalizedUrl.startsWith("/uploads/")) return null;
-  return path.join(uploadsDir, path.basename(normalizedUrl));
-}
-
 async function assetToReferenceImageUrl(asset, config) {
   if (!isSupportedImageAsset(asset)) return null;
-
-  const url = String(asset.url || "").trim();
-  if (!url) return null;
-
-  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(url)) return url;
-  if (/^https?:\/\//i.test(url)) return url;
-
-  const localPath = localUploadPathFromUrl(url);
-  if (!localPath) return null;
-
-  const stat = await fs.stat(localPath).catch(() => null);
-  if (!stat) {
-    throw new Error(`reference image file was not found: ${asset.fileName || url}`);
-  }
-
   const maxBytes = Number(config.maxReferenceImageBytes) || 10 * 1024 * 1024;
-  if (stat.size > maxBytes) {
-    throw new Error(`reference image is larger than ${Math.round(maxBytes / 1024 / 1024)} MB: ${asset.fileName || url}`);
-  }
-
-  const mimeType = String(asset.mimeType || "").startsWith("image/")
-    ? asset.mimeType
-    : "image/png";
-  const buffer = await fs.readFile(localPath);
-
-  return `data:${mimeType};base64,${buffer.toString("base64")}`;
+  return assetToDataUrl(asset, { maxBytes });
 }
 
 async function buildReferenceImageUrls(input, config) {
@@ -812,8 +985,12 @@ async function buildImageRequestBody(input, model, count, config) {
 async function generateWithConfig(input, config = {}) {
   const providerLabel = config.providerLabel || "openai";
   const model = normalizeImageModel(input.modelConfig?.model || config.imageModel);
-  const requestedCount = Number(input.requestedCount) || 1;
-  const batchSize = Math.max(1, Number(config.maxImagesPerRequest) || requestedCount);
+  const configuredOutputLimit = Number(config.maxOutputCount ?? process.env.GENERATED_IMAGE_MAX_OUTPUTS);
+  const maxOutputCount = Number.isInteger(configuredOutputLimit) && configuredOutputLimit > 0
+    ? Math.min(configuredOutputLimit, 6)
+    : 6;
+  const requestedCount = validatedRequestedCount(input.requestedCount, maxOutputCount);
+  const batchSize = Math.min(requestedCount, Math.max(1, Number(config.maxImagesPerRequest) || requestedCount));
   const requests = [];
 
   for (let remaining = requestedCount; remaining > 0; remaining -= batchSize) {
@@ -830,7 +1007,7 @@ async function generateWithConfig(input, config = {}) {
     const resumeTaskId = String(input.upstreamTaskId || "").trim();
     if (resumeTaskId) {
       response = { task_id: resumeTaskId, status: "submitted" };
-      images.push(...(await resolveAsyncImageTask(response, config, input)));
+      images.push(...(await resolveAsyncImageTask(response, config, input)).slice(0, requestedCount));
     } else {
       for (const count of requests) {
         const body = await buildImageRequestBody(input, model, count, config);
@@ -840,7 +1017,9 @@ async function generateWithConfig(input, config = {}) {
         response = config.useFetch
           ? await fetchImageGeneration(config, body)
           : await client.images.generate(body);
-        images.push(...(await resolveAsyncImageTask(response, config, input)));
+        const remaining = requestedCount - images.length;
+        images.push(...(await resolveAsyncImageTask(response, config, input)).slice(0, remaining));
+        if (images.length >= requestedCount) break;
       }
     }
   } catch (error) {
@@ -863,23 +1042,18 @@ async function generateWithConfig(input, config = {}) {
     });
   }
 
-  const outputs = await Promise.all(images.map(async (image, index) => {
+  const outputs = await Promise.all(images.slice(0, requestedCount).map(async (image, index) => {
     const payload = imagePayloadFromItem(image);
 
     if (payload?.type === "base64") {
-      const saved = await writeImageFile(
+      const image = imageOutputFromBase64(
         payload.base64,
         index,
         config.filePrefix || providerLabel,
         payload.mimeType || "image/png"
       );
       return {
-        fileName: saved.fileName,
-        mimeType: payload.mimeType || "image/png",
-        size: saved.size,
-        storageType: "local",
-        url: saved.url,
-        thumbnailUrl: saved.url,
+        ...image,
         metadata: {
           provider: providerLabel,
           sourceProvider: providerLabel,
@@ -892,51 +1066,26 @@ async function generateWithConfig(input, config = {}) {
 
     if (payload?.type === "url") {
       if (config.downloadExternalImages) {
-        try {
-          const saved = await downloadImageFile(payload.url, index, config.filePrefix || providerLabel);
-          return {
-            fileName: saved.fileName,
-            mimeType: saved.mimeType,
-            size: saved.size,
-            storageType: "local",
-            url: saved.url,
-            thumbnailUrl: saved.url,
-            metadata: {
-              provider: providerLabel,
-              sourceProvider: providerLabel,
-              model,
-              imageType: input.imageType,
-              referenceImageCount,
-              sourceUrl: payload.url
-            }
-          };
-        } catch (error) {
-          return {
-            fileName: `external-generated-${index + 1}.png`,
-            mimeType: "image/png",
-            size: 0,
-            storageType: "external",
-            url: payload.url,
-            thumbnailUrl: payload.url,
-            metadata: {
-              provider: providerLabel,
-              sourceProvider: providerLabel,
-              model,
-              imageType: input.imageType,
-              referenceImageCount,
-              downloadError: error.message
-            }
-          };
-        }
+        const image = await downloadGeneratedImage(payload.url, {
+          index,
+          prefix: config.filePrefix || providerLabel
+        });
+        return {
+          ...image,
+          metadata: {
+            provider: providerLabel,
+            sourceProvider: providerLabel,
+            model,
+            imageType: input.imageType,
+            referenceImageCount
+          }
+        };
       }
 
       return {
         fileName: `${providerLabel}-generated-${index + 1}.png`,
         mimeType: "image/png",
-        size: 0,
-        storageType: "external",
-        url: payload.url,
-        thumbnailUrl: payload.url,
+        downloadUrl: payload.url,
         metadata: {
           provider: providerLabel,
           sourceProvider: providerLabel,
@@ -957,5 +1106,7 @@ async function generateWithConfig(input, config = {}) {
 }
 
 module.exports = {
-  generateWithConfig
+  downloadGeneratedImage,
+  generateWithConfig,
+  validatedRequestedCount
 };

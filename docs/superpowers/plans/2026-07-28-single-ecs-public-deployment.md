@@ -819,7 +819,7 @@ CMD ["node", "server/index.js"]
 
 - [ ] **Step 4: Add production Compose without Python**
 
-Use an internal Docker network; mount `/srv/frame/backups:/var/backups/frame` into `app`; inject `/srv/frame/app/production.env` with `env_file`; set JSON log rotation `max-size: 10m`, `max-file: 5`; give app `depends_on.postgres.condition: service_healthy`.
+Use an internal Docker network; mount `/srv/frame/backups:/var/backups/frame` into `app`; inject root-only `/etc/frame/production.env` with `env_file`; set JSON log rotation `max-size: 10m`, `max-file: 5`; give app `depends_on.postgres.condition: service_healthy`.
 
 - [ ] **Step 5: Validate and build**
 
@@ -940,7 +940,7 @@ Expected: FAIL because operational artifacts are absent.
 
 - [ ] **Step 5: Add failure notification and health markers**
 
-Systemd services append structured results to the journal. On failure, call a root-owned `/srv/frame/app/notify-ops.sh` with service name and message; this local script posts to the company-configured `OPS_ALERT_WEBHOOK_URL` and is intentionally not stored with the secret. The runbook includes a safe sample that sends only hostname, service, timestamp, and error summary.
+Systemd services append structured results to the journal. On failure, call the root-owned `/usr/local/sbin/frame-notify-ops` outside the checkout with service name and message; this local script posts to the company-configured `OPS_ALERT_WEBHOOK_URL` and is intentionally not stored with the secret. The runbook includes a safe sample that sends only hostname, service, timestamp, and error summary.
 
 - [ ] **Step 6: Verify GREEN**
 
@@ -967,12 +967,12 @@ git commit -m "ops: automate backup restore and health checks"
 
 **Interfaces:**
 - `bootstrap-ubuntu.sh` creates `/srv/frame/{app,postgres,backups,logs,releases}` with least-privilege ownership.
-- `release.sh <git-tag-or-sha>` refuses an empty or dirty checkout, builds `frame-app:<sha>`, backs up, starts, waits for health, and records the active SHA.
+- `release.sh <git-tag-or-sha>` refuses an empty or dirty checkout, exports the approved commit into a root-only validated Git archive context, builds `frame-app:<sha>`, retains commit/archive SHA-256 evidence, backs up, starts, waits for health, and records the active SHA.
 - `release.sh --rollback <sha>` starts an already-built prior image; database rollback requires the runbook's explicit restore decision.
 
 - [ ] **Step 1: Extend failing artifact tests**
 
-Assert bootstrap installs Docker Engine/Compose plugin, Nginx, Certbot, `python3-certbot-nginx`, logrotate, and curl; enables Docker/Nginx; never opens ports itself; and creates a non-login deployment user. Assert release never uses `git pull` without a target, rejects `latest`, runs backup before Compose replacement, and polls `/api/health` before success.
+Assert bootstrap installs Docker Engine/Compose plugin, Nginx, Certbot, `python3-certbot-nginx`, logrotate, and curl; enables Docker/Nginx; never opens ports itself; and creates a non-login deployment user. Assert release never uses `git pull` without a target, rejects `latest`, runs backup before Compose replacement, builds normal and preparation releases only from the replacement-disabled exact-SHA archive rather than `/srv/frame/app`, rejects escaping archive paths/symlinks, atomically retains root-only build evidence, and polls `/api/health` before success.
 
 - [ ] **Step 2: Run and confirm RED**
 
@@ -985,9 +985,9 @@ Expected: FAIL on missing bootstrap/release contracts.
 Release sequence is fixed:
 
 ```text
-fetch exact Git ref -> verify clean checkout -> checkout detached SHA -> backup -> docker build frame-app:<SHA>
+fetch exact Git ref -> verify clean checkout -> checkout detached SHA -> backup -> export and validate exact-SHA Git archive context -> docker build frame-app:<SHA> from that context -> atomically record commit plus archive SHA-256
 -> docker compose up postgres -> wait database healthy -> start app with IMAGE_TAG=<SHA>
--> poll loopback /api/health -> poll public HTTPS -> write /srv/frame/releases/current
+-> poll loopback /api/health -> poll public HTTPS -> atomically publish /srv/frame/releases/state
 ```
 
 On health failure, restart the SHA from `/srv/frame/releases/previous`. Do not automatically reverse a database migration; all migrations in this release must be additive, and destructive changes require a separately approved restore.
@@ -1000,7 +1000,7 @@ Include exact console checks:
 2. DNS A record has host `frame` and target ECS public IP.
 3. OSS `heci-002` is private, blocks public access, uses AES256, enables versioning, expires `frame/tmp/` after 7 days and non-current versions/backups after 30 days as designed; its CORS rule allows only `GET`/`HEAD` from `https://frame.heciai.net` with no wildcard credentials.
 4. RAM instance role grants `GetObject`, `PutObject`, `DeleteObject`, and list/head access only to `acs:oss:*:*:heci-002/frame/*`; no browser or repository key.
-5. Root-owned `/srv/frame/app/production.env` mode is `600`.
+5. Root-owned `/etc/frame` mode is `700`, and `/etc/frame/production.env` mode is `600`.
 6. First release creates admin, changes the temporary password, validates the ObjectKey write/read/redirect, runs a backup, and completes one restore drill.
 7. Rollout is administrator first, then one designer plus one reviewer for 2–3 days, then at most ten accounts.
 

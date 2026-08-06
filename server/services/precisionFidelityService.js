@@ -3,6 +3,11 @@ const { appendAuditLog } = require("./auditService");
 const { PRECISION_REQUIRED_CHECK_KEYS, verifyPrecisionFidelity } = require("../providers/fidelityProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const {
+  normalizeActor,
+  ownershipInconsistent,
+  requireOwnerRead
+} = require("./workspaceAccessService");
 
 const STATES = new Set(["match", "mismatch", "unknown"]);
 
@@ -104,8 +109,12 @@ async function verifyPrecisionVersion(versionId, actorId = "system") {
   return { report, version: updatedVersion };
 }
 
-async function getPrecisionVerificationReport(versionId) {
+async function getPrecisionVerificationReport(versionId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const current = await context(versionId);
+  const task = current.db.tasks.find((candidate) => candidate.id === current.version.taskId);
+  if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+  requireOwnerRead(actor, task.ownerUserId);
   const report = current.db.verificationReports.find((candidate) => candidate.versionId === versionId);
   if (!report) throw createHttpError(404, "NOT_FOUND", "Verification report was not found");
   const summarize = (asset) => asset ? ({ id: asset.id, url: asset.url, thumbnailUrl: asset.thumbnailUrl || asset.url, mimeType: asset.mimeType }) : null;

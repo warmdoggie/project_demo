@@ -72,7 +72,7 @@ expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt sav
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
 const renderSuiteJobSection = app.slice(app.indexOf("function renderSuiteJob(detail)"), app.indexOf("function renderPromptSuite"));
-expect(renderSuiteJobSection.includes('selector.disabled = slot.status !== "succeeded" || !fidelityAccepted'), "Suite slots require both success and the current fidelity policy");
+expect(renderSuiteJobSection.includes('selector.disabled = readOnly || slot.status !== "succeeded" || !fidelityAccepted'), "Suite slots require write access, success, and the current fidelity policy");
 expect(renderSuiteJobSection.includes('GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled)'), "Suite selection receives the current backend fidelity policy");
 expect(renderSuiteJobSection.includes('if (slot.status === "manual_review_required")'), "Manual-review controls are limited to the manual-review status");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
@@ -86,7 +86,7 @@ expect(workspace.includes("collectClaimReview"), "Workspace collects explicit cl
 expect(workspace.includes("技术详情"), "Machine creative fields are hidden in a technical details disclosure");
 expect(workspace.includes('button.textContent = "正在规划套图差异…"'), "Approval button exposes its working state");
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
-expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");
+expect(workspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "Workspace delegates task, asset, plan, and analysis creation to the tested orchestration seam");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
 expect(workspace.includes("/assets/from-reference-library"), "TEMU library images become task assets without re-uploading");

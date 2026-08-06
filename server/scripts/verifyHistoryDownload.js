@@ -29,7 +29,9 @@ async function main() {
   const { updateDatabase } = require("../repositories/storageRepository");
   const historyDownloadService = require("../services/historyDownloadService");
 
-  const task = { id: "task_download", title: "Product: Summer/Set?", workflowType: "suite" };
+  const actor = { id: "history-owner", role: "designer" };
+  const otherActor = { id: "history-other", role: "designer" };
+  const task = { id: "task_download", title: "Product: Summer/Set?", workflowType: "suite", ownerUserId: actor.id };
   const baseAsset = {
     id: "asset_downloadable",
     taskId: task.id,
@@ -72,17 +74,23 @@ async function main() {
     ]
   }));
 
-  const download = await historyDownloadService.getDownload("version_downloadable");
+  await expectError(
+    () => historyDownloadService.getDownload("version_downloadable", { actor: otherActor }),
+    404,
+    "Another workspace cannot download saved history"
+  );
+  const download = await historyDownloadService.getDownload("version_downloadable", { actor });
   expect(download.bytes.toString() === "image-bytes", "Local image bytes are returned");
   expect(download.mimeType === "image/png", "Persisted MIME type is retained");
   expect(
     download.fileName.endsWith(".png") && !/[\\/:*?"<>|]/.test(download.fileName),
     "Attachment name is safe"
   );
-  const mockDownload = await historyDownloadService.getDownload("version_mock");
+  const mockDownload = await historyDownloadService.getDownload("version_mock", { actor });
   expect(mockDownload.bytes.toString().includes("Mock 2"), "Mock history image can be downloaded in local demos");
   expect(mockDownload.mimeType === "image/svg+xml", "Mock history download retains its SVG MIME type");
   const ossDownload = await historyDownloadService.getDownload("version_oss", {
+    actor,
     allowedExternalHosts: new Set(["assets.example.test"]),
     fetchImpl: async () => new Response("oss-image", {
       status: 200,
@@ -91,17 +99,17 @@ async function main() {
   });
   expect(ossDownload.bytes.toString() === "oss-image", "Allowlisted OSS history image is proxied as a remote asset");
 
-  await expectError(() => historyDownloadService.getDownload("version_missing"), 404, "Missing version is rejected");
-  await expectError(() => historyDownloadService.getDownload("version_deleted"), 404, "Deleted version is rejected");
-  await expectError(() => historyDownloadService.getDownload("version_unsaved"), 404, "Unsaved version is rejected");
-  await expectError(() => historyDownloadService.getDownload("version_traversal"), 400, "Local traversal is rejected");
+  await expectError(() => historyDownloadService.getDownload("version_missing", { actor }), 404, "Missing version is rejected");
+  await expectError(() => historyDownloadService.getDownload("version_deleted", { actor }), 404, "Deleted version is rejected");
+  await expectError(() => historyDownloadService.getDownload("version_unsaved", { actor }), 404, "Unsaved version is rejected");
+  await expectError(() => historyDownloadService.getDownload("version_traversal", { actor }), 400, "Local traversal is rejected");
   await expectError(
-    () => historyDownloadService.getDownload("version_external", { allowedExternalHosts: new Set() }),
+    () => historyDownloadService.getDownload("version_external", { actor, allowedExternalHosts: new Set() }),
     422,
     "Unapproved external host is rejected"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
 }
 
 main().catch((error) => {

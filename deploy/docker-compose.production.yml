@@ -1,0 +1,54 @@
+services:
+  app:
+    image: frame-app:${IMAGE_TAG:?IMAGE_TAG must be set to a Git SHA or release tag}
+    container_name: frame-app
+    restart: unless-stopped
+    env_file: /etc/frame/production.env
+    environment:
+      UPLOAD_MAX_TOTAL_SIZE: "${UPLOAD_MAX_TOTAL_SIZE:?UPLOAD_MAX_TOTAL_SIZE must be set}"
+      UPLOAD_MAX_TOTAL_PIXELS: "${UPLOAD_MAX_TOTAL_PIXELS:?UPLOAD_MAX_TOTAL_PIXELS must be set}"
+      UPLOAD_MAX_TOTAL_PAGES: "${UPLOAD_MAX_TOTAL_PAGES:?UPLOAD_MAX_TOTAL_PAGES must be set}"
+    ports:
+      - 127.0.0.1:3000:3000
+    volumes:
+      - /srv/frame/backups:/var/backups/frame
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - frame
+      - egress
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: frame-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER must be set}"
+      POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB must be set}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"
+    volumes:
+      - /srv/frame/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - frame
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+networks:
+  frame:
+    internal: true
+  egress:
+    internal: false

@@ -22,6 +22,15 @@ function jsonResponse(payload, status = 200) {
 
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-provider-contracts-"));
+  process.env.OBJECT_STORAGE_DRIVER = "local";
+  const objectStorage = require("../storage/objectStorage").createObjectStorage();
+  for (const name of ["product", "style", "source", "replacement"]) {
+    await objectStorage.putObject({
+      key: `frame/tasks/provider-contracts/sources/${name}.png`,
+      body: Buffer.from(name),
+      contentType: "image/png"
+    });
+  }
   const originalFetch = global.fetch;
   const originalEnv = { ...process.env };
 
@@ -72,6 +81,340 @@ async function main() {
     const generationProvider = require("../providers/generationProvider");
     const geminiProvider = require("../providers/geminiProvider");
     const apimartProvider = require("../providers/apimartProvider");
+    const { downloadGeneratedImage, generateWithConfig } = require("../providers/openaiCompatibleProvider");
+
+    const ssrfFailures = [];
+    const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+    const imageDownloadResponse = () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : null },
+      arrayBuffer: async () => Buffer.from("png")
+    });
+    const captureError = (promise) => promise.then(() => null, (error) => error);
+
+    let httpFetchCalls = 0;
+    const httpError = await captureError(downloadGeneratedImage("http://images.example.test/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => { httpFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!httpError?.message.includes("HTTPS") || httpError?.code !== "VALIDATION_ERROR" || httpFetchCalls !== 0) {
+      ssrfFailures.push("HTTP download target was not rejected before fetch");
+    }
+
+    let metadataFetchCalls = 0;
+    const metadataError = await captureError(downloadGeneratedImage("https://100.100.100.200/latest/meta-data", {
+      lookup: publicLookup,
+      fetchImpl: async () => { metadataFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!metadataError?.message.includes("public") || metadataError?.code !== "VALIDATION_ERROR" || metadataFetchCalls !== 0) {
+      ssrfFailures.push("Alibaba metadata address was not rejected before fetch");
+    }
+
+    let privateHostnameFetchCalls = 0;
+    const privateHostnameError = await captureError(downloadGeneratedImage("https://private.example.test/result.png", {
+      lookup: async () => [
+        { address: "93.184.216.34", family: 4 },
+        { address: "10.0.0.7", family: 4 }
+      ],
+      fetchImpl: async () => { privateHostnameFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!privateHostnameError?.message.includes("public") || privateHostnameFetchCalls !== 0) {
+      ssrfFailures.push("Hostname resolving to RFC1918 was not rejected before fetch");
+    }
+
+    let ipv6LocalFetchCalls = 0;
+    const ipv6LocalError = await captureError(downloadGeneratedImage("https://[::1]/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => { ipv6LocalFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!ipv6LocalError?.message.includes("public") || ipv6LocalFetchCalls !== 0) {
+      ssrfFailures.push("IPv6 local address was not rejected before fetch");
+    }
+
+    let ipv6SiteLocalFetchCalls = 0;
+    const ipv6SiteLocalError = await captureError(downloadGeneratedImage("https://[fec0::1]/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => { ipv6SiteLocalFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (!ipv6SiteLocalError?.message.includes("public") || ipv6SiteLocalFetchCalls !== 0) {
+      ssrfFailures.push("IPv6 site-local address was not rejected before fetch");
+    }
+
+    let pinnedDispatcherInput;
+    let pinnedDispatcherSeen;
+    let pinnedLookupAnswers;
+    let pinnedCloseCalls = 0;
+    const pinnedDispatcher = { close: async () => { pinnedCloseCalls += 1; } };
+    const pinnedResult = await downloadGeneratedImage("https://pinned.example.test/result.png", {
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      dispatcherFactory(input) {
+        pinnedDispatcherInput = input;
+        input.lookup("pinned.example.test", { all: true }, (error, answers) => {
+          if (error) throw error;
+          pinnedLookupAnswers = answers;
+        });
+        return pinnedDispatcher;
+      },
+      fetchImpl: async (url, options) => {
+        pinnedDispatcherSeen = options.dispatcher;
+        return imageDownloadResponse();
+      }
+    }).then((value) => value, (error) => error);
+    if (pinnedResult instanceof Error
+      || pinnedDispatcherInput?.hostname !== "pinned.example.test"
+      || JSON.stringify(pinnedLookupAnswers) !== JSON.stringify([{ address: "93.184.216.34", family: 4 }])
+      || pinnedDispatcherSeen !== pinnedDispatcher
+      || pinnedCloseCalls !== 1) {
+      ssrfFailures.push("Validated DNS addresses were not pinned to the fetch dispatcher and closed after consumption");
+    }
+
+    let failedBodyCloseCalls = 0;
+    const failedBodyError = await captureError(downloadGeneratedImage("https://body-failure.example.test/result.png", {
+      lookup: publicLookup,
+      dispatcherFactory: () => ({ close: async () => { failedBodyCloseCalls += 1; } }),
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : null },
+        arrayBuffer: async () => { throw new Error("forced response body failure"); }
+      })
+    }));
+    if (!failedBodyError?.message.includes("body failure") || failedBodyCloseCalls !== 1) {
+      ssrfFailures.push("Pinned dispatcher was not closed after response body failure");
+    }
+
+    const proxyBeforePinning = process.env.APIMART_PROXY_URL;
+    let proxyFetchCalls = 0;
+    process.env.APIMART_PROXY_URL = "http://127.0.0.1:7897";
+    const proxyPinningError = await captureError(downloadGeneratedImage("https://proxy.example.test/result.png", {
+      lookup: publicLookup,
+      dispatcherFactory: () => pinnedDispatcher,
+      fetchImpl: async () => { proxyFetchCalls += 1; return imageDownloadResponse(); }
+    }));
+    if (proxyBeforePinning === undefined) delete process.env.APIMART_PROXY_URL;
+    else process.env.APIMART_PROXY_URL = proxyBeforePinning;
+    if (!proxyPinningError?.message.includes("proxy") || proxyFetchCalls !== 0) {
+      ssrfFailures.push("Configured proxy did not fail closed before an unpinned fetch");
+    }
+
+    for (const mappedPublicAddress of ["::ffff:93.184.216.34", "::ffff:5db8:d822"]) {
+      let mappedPublicFetchCalls = 0;
+      let mappedPublicPinnedAnswers;
+      const mappedPublicResult = await downloadGeneratedImage("https://mapped-public.example.test/result.png", {
+        lookup: async () => [{ address: mappedPublicAddress, family: 6 }],
+        dispatcherFactory(input) {
+          input.lookup("mapped-public.example.test", { all: true }, (error, answers) => {
+            if (error) throw error;
+            mappedPublicPinnedAnswers = answers;
+          });
+          return { close: async () => {} };
+        },
+        fetchImpl: async () => { mappedPublicFetchCalls += 1; return imageDownloadResponse(); }
+      }).then((value) => value, (error) => error);
+      if (mappedPublicResult instanceof Error
+        || mappedPublicFetchCalls !== 1
+        || JSON.stringify(mappedPublicPinnedAnswers) !== JSON.stringify([{ address: mappedPublicAddress, family: 6 }])) {
+        ssrfFailures.push(`Mapped public IPv4 address was not allowed and pinned: ${mappedPublicAddress}`);
+      }
+    }
+
+    for (const mappedPrivateAddress of [
+      "::ffff:10.0.0.7", "::ffff:127.0.0.1", "::ffff:169.254.1.1",
+      "::ffff:100.100.100.200", "::ffff:a00:7"
+    ]) {
+      let mappedPrivateFetchCalls = 0;
+      const mappedPrivateError = await captureError(downloadGeneratedImage("https://mapped-private.example.test/result.png", {
+        lookup: async () => [{ address: mappedPrivateAddress, family: 6 }],
+        dispatcherFactory: () => ({ close: async () => {} }),
+        fetchImpl: async () => { mappedPrivateFetchCalls += 1; return imageDownloadResponse(); }
+      }));
+      if (!mappedPrivateError?.message.includes("public") || mappedPrivateFetchCalls !== 0) {
+        ssrfFailures.push(`Mapped private IPv4 address was not rejected before fetch: ${mappedPrivateAddress}`);
+      }
+    }
+
+    const redirectFetchUrls = [];
+    const redirectError = await captureError(downloadGeneratedImage("https://public.example.test/result.png", {
+      lookup: async (hostname) => [{
+        address: hostname === "public.example.test" ? "93.184.216.34" : "192.168.1.20",
+        family: 4
+      }],
+      fetchImpl: async (url) => {
+        redirectFetchUrls.push(String(url));
+        return {
+          ok: false,
+          status: 302,
+          headers: { get: (name) => name.toLowerCase() === "location" ? "https://internal.example.test/private.png" : null }
+        };
+      }
+    }));
+    if (!redirectError?.message.includes("public")
+      || redirectFetchUrls.length !== 1
+      || redirectFetchUrls.some((url) => url.includes("internal.example.test"))) {
+      ssrfFailures.push("Redirect to a private hostname was not rejected before the private fetch");
+    }
+    expect(ssrfFailures.length === 0, ssrfFailures.join("; "));
+
+    const missingDownloadError = await captureError(downloadGeneratedImage("https://missing.example.test/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => ({ ok: false, status: 404, headers: { get: () => null } })
+    }));
+    expect(missingDownloadError?.statusCode === 404, "Downloader should classify an explicit upstream 404");
+    const invalidMimeError = await captureError(downloadGeneratedImage("https://mime.example.test/result.png", {
+      lookup: publicLookup,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "text/html" : null },
+        arrayBuffer: async () => Buffer.from("html")
+      })
+    }));
+    expect(invalidMimeError?.code === "VALIDATION_ERROR", "Downloader should classify unsupported image MIME as validation");
+    const oversizedDownloadError = await captureError(downloadGeneratedImage("https://large.example.test/result.png", {
+      lookup: publicLookup,
+      maxBytes: 4,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : name.toLowerCase() === "content-length" ? "5" : null },
+        arrayBuffer: async () => Buffer.from("large")
+      })
+    }));
+    expect(oversizedDownloadError?.code === "IMAGE_ASSET_TOO_LARGE", "Downloader should classify bounded image overflow");
+
+    const outputLimitFailures = [];
+    const fetchBeforeOutputLimit = global.fetch;
+    const maxBytesBeforeOutputLimit = process.env.GENERATED_IMAGE_MAX_BYTES;
+    const originalBufferFrom = Buffer.from;
+    try {
+      let limitedRequestCount;
+      let limitedDownloadCalls = 0;
+      global.fetch = async (url, options) => {
+        if (String(url).includes("/images/generations")) {
+          limitedRequestCount = JSON.parse(options.body).n;
+          return jsonResponse({
+            data: Array.from({ length: 40 }, (_, index) => ({ url: `https://93.184.216.34/extra-${index}.png` }))
+          });
+        }
+        limitedDownloadCalls += 1;
+        return imageDownloadResponse();
+      };
+      const limitedOutputs = await generateWithConfig({
+        prompt: { userPrompt: "limit upstream extras" }, modelConfig: {}, requestedCount: 2
+      }, {
+        apiKey: "contract-key",
+        baseURL: "https://api.example.test/v1",
+        imageModel: "contract-image-model",
+        imageGenerationPath: "/images/generations",
+        providerLabel: "limit-contract",
+        filePrefix: "limit-contract",
+        useFetch: true,
+        downloadExternalImages: true,
+        maxImagesPerRequest: 20,
+        maxOutputCount: 2
+      });
+      if (limitedRequestCount !== 2 || limitedOutputs.outputs.length !== 2 || limitedDownloadCalls !== 2) {
+        outputLimitFailures.push("Upstream extras were processed beyond requestedCount/configured output cap");
+      }
+
+      process.env.GENERATED_IMAGE_MAX_BYTES = "4";
+      global.fetch = async () => jsonResponse({ data: [
+        { b64_json: Buffer.from("png").toString("base64"), mime_type: "image/png" },
+        { b64_json: "A".repeat(12), mime_type: "image/png" }
+      ] });
+      const croppedBase64 = await generateWithConfig({
+        prompt: { userPrompt: "ignore extra base64" }, modelConfig: {}, requestedCount: 1
+      }, {
+        apiKey: "contract-key",
+        baseURL: "https://api.example.test/v1",
+        imageModel: "contract-image-model",
+        imageGenerationPath: "/images/generations",
+        providerLabel: "base64-crop-contract",
+        useFetch: true
+      }).then((value) => value, (error) => error);
+      if (croppedBase64 instanceof Error || croppedBase64.outputs.length !== 1) {
+        outputLimitFailures.push("Unrequested base64 output was decoded instead of being cropped first");
+      }
+
+      const oversizedBase64 = "B".repeat(12);
+      let oversizedDecodeCalls = 0;
+      Buffer.from = function observedBufferFrom(value, ...args) {
+        if (value === oversizedBase64 && args[0] === "base64") oversizedDecodeCalls += 1;
+        return originalBufferFrom.call(Buffer, value, ...args);
+      };
+      global.fetch = async () => jsonResponse({ data: [{ b64_json: oversizedBase64, mime_type: "image/png" }] });
+      const preflightError = await captureError(generateWithConfig({
+        prompt: { userPrompt: "reject before decode" }, modelConfig: {}, requestedCount: 1
+      }, {
+        apiKey: "contract-key",
+        baseURL: "https://api.example.test/v1",
+        imageModel: "contract-image-model",
+        imageGenerationPath: "/images/generations",
+        providerLabel: "base64-preflight-contract",
+        useFetch: true
+      }));
+      if (!preflightError?.message.includes("size limit") || oversizedDecodeCalls !== 0) {
+        outputLimitFailures.push("Oversized base64 was not rejected before Buffer decoding");
+      }
+    } finally {
+      Buffer.from = originalBufferFrom;
+      global.fetch = fetchBeforeOutputLimit;
+      if (maxBytesBeforeOutputLimit === undefined) delete process.env.GENERATED_IMAGE_MAX_BYTES;
+      else process.env.GENERATED_IMAGE_MAX_BYTES = maxBytesBeforeOutputLimit;
+    }
+    expect(outputLimitFailures.length === 0, outputLimitFailures.join("; "));
+
+    const invalidCountFetchBefore = global.fetch;
+    const invalidCountEnvKeys = [
+      "GEMINI_API_KEY", "GEMINI_BASE_URL", "APIMART_API_KEY", "APIMART_BASE_URL",
+      "APIMART_IMAGE_MODEL", "APIMART_DOWNLOAD_IMAGES", "APIMART_PROXY_URL", "OPENAI_PROXY_URL"
+    ];
+    const invalidCountEnv = Object.fromEntries(invalidCountEnvKeys.map((key) => [key, process.env[key]]));
+    const invalidProviderCounts = [];
+    let invalidCountUpstreamCalls = 0;
+    try {
+      process.env.GEMINI_API_KEY = "contract-key";
+      process.env.GEMINI_BASE_URL = "https://gemini.example.test/v1beta";
+      process.env.APIMART_API_KEY = "contract-key";
+      process.env.APIMART_BASE_URL = "https://api.example.test/v1";
+      process.env.APIMART_IMAGE_MODEL = "contract-image-model";
+      process.env.APIMART_DOWNLOAD_IMAGES = "true";
+      delete process.env.APIMART_PROXY_URL;
+      delete process.env.OPENAI_PROXY_URL;
+      global.fetch = async (url) => {
+        invalidCountUpstreamCalls += 1;
+        return String(url).includes(":generateContent")
+          ? jsonResponse({ candidates: [{ content: { parts: [{ inlineData: {
+              mimeType: "image/png", data: Buffer.from("png").toString("base64")
+            } }] } }] })
+          : jsonResponse({ data: [{ b64_json: Buffer.from("png").toString("base64"), mime_type: "image/png" }] });
+      };
+      for (const requestedCount of [0, 1.5, "invalid", true, [2], {}, "2"]) {
+        const checks = [
+          ["gemini", () => geminiProvider.generate({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount })],
+          ["openai-compatible", () => generateWithConfig({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount }, {
+            apiKey: "contract-key", baseURL: "https://api.example.test/v1", imageModel: "contract-image-model",
+            imageGenerationPath: "/images/generations", providerLabel: "invalid-count-contract", useFetch: true
+          })],
+          ["apimart", () => apimartProvider.generate({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount })]
+        ];
+        for (const [name, invoke] of checks) {
+          const error = await captureError(invoke());
+          if (error?.status !== 400 || error?.code !== "VALIDATION_ERROR") {
+            invalidProviderCounts.push(`${name}:${requestedCount}`);
+          }
+        }
+      }
+    } finally {
+      global.fetch = invalidCountFetchBefore;
+      for (const key of invalidCountEnvKeys) {
+        if (invalidCountEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = invalidCountEnv[key];
+      }
+    }
+    expect(invalidProviderCounts.length === 0 && invalidCountUpstreamCalls === 0,
+      `Providers should reject invalid requestedCount before upstream calls: ${invalidProviderCounts.join(", ")}; calls=${invalidCountUpstreamCalls}`);
 
     process.env.AI_PROVIDER = "mock";
     const mockResult = await generationProvider.generate({
@@ -114,7 +457,46 @@ async function main() {
     });
     expect(geminiRequest.url.includes("contract-image-model:generateContent"), "Gemini should address the selected model");
     expect(geminiRequest.body.contents[0].parts[0].text.includes("Contract Product"), "Gemini prompt should include product context");
-    expect(geminiResult.outputs[0].storageType === "local", "Gemini base64 output should be persisted locally");
+    expect(Buffer.isBuffer(geminiResult.outputs[0].body), "Gemini base64 output should return bytes to the persistence layer");
+    expect(geminiResult.outputs[0].url === undefined, "Gemini must not return a permanent /uploads URL");
+
+    const geminiOversizedBase64 = "C".repeat(12);
+    const geminiMaxBytesBeforePreflight = process.env.GENERATED_IMAGE_MAX_BYTES;
+    const bufferFromBeforeGeminiPreflight = Buffer.from;
+    let geminiOversizedDecodeCalls = 0;
+    process.env.GENERATED_IMAGE_MAX_BYTES = "4";
+    Buffer.from = function observedGeminiBufferFrom(value, ...args) {
+      if (value === geminiOversizedBase64 && args[0] === "base64") geminiOversizedDecodeCalls += 1;
+      return bufferFromBeforeGeminiPreflight.call(Buffer, value, ...args);
+    };
+    global.fetch = async () => jsonResponse({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: geminiOversizedBase64 } }] } }]
+    });
+    const geminiPreflightError = await captureError(geminiProvider.generate({
+      prompt: { userPrompt: "reject oversized Gemini bytes before decode" }, modelConfig: { model: "contract-image-model" }
+    }));
+    Buffer.from = bufferFromBeforeGeminiPreflight;
+    if (geminiMaxBytesBeforePreflight === undefined) delete process.env.GENERATED_IMAGE_MAX_BYTES;
+    else process.env.GENERATED_IMAGE_MAX_BYTES = geminiMaxBytesBeforePreflight;
+    expect(geminiPreflightError?.message.includes("size limit") && geminiOversizedDecodeCalls === 0,
+      "Gemini should reject oversized base64 before Buffer decoding");
+
+    const geminiMaxOutputsBeforeLimit = process.env.GENERATED_IMAGE_MAX_OUTPUTS;
+    process.env.GENERATED_IMAGE_MAX_OUTPUTS = "2";
+    global.fetch = async () => jsonResponse({
+      candidates: [{ content: { parts: Array.from({ length: 40 }, () => ({
+        inlineData: { mimeType: "image/png", data: Buffer.from("png").toString("base64") }
+      })) } }]
+    });
+    const limitedGeminiResult = await geminiProvider.generate({
+      prompt: { userPrompt: "limit extra Gemini images" },
+      modelConfig: { model: "contract-image-model" },
+      requestedCount: 2
+    });
+    if (geminiMaxOutputsBeforeLimit === undefined) delete process.env.GENERATED_IMAGE_MAX_OUTPUTS;
+    else process.env.GENERATED_IMAGE_MAX_OUTPUTS = geminiMaxOutputsBeforeLimit;
+    expect(limitedGeminiResult.outputs.length === 2,
+      "Gemini should crop upstream extras to the configured output limit before decoding");
 
     let apimartRequest;
     process.env.APIMART_API_KEY = "contract-key";
@@ -132,8 +514,8 @@ async function main() {
     const apimartResult = await apimartProvider.generate({
       task: { productName: "Contract Product" },
       assets: [
-        { id: "asset_product_private", type: "product", fileName: "private-product.png", mimeType: "image/png", url: "https://cdn.example.test/product.png" },
-        { id: "asset_style_private", type: "reference", fileName: "private-style.png", mimeType: "image/png", url: "https://cdn.example.test/style.png" }
+        { id: "asset_product_private", type: "product", fileName: "private-product.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/product.png" },
+        { id: "asset_style_private", type: "reference", fileName: "private-style.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/style.png" }
       ],
       imageType: "main",
       requestedCount: 1,
@@ -155,14 +537,105 @@ async function main() {
     expect(apimartRequest.body.model === "gemini-3-pro-image-preview", "APIMart generation should use APIMART_IMAGE_MODEL without role remapping");
     expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
     expect(apimartRequest.body.image_urls.length === 2, "APIMart should resolve every Manifest reference image");
-    expect(apimartRequest.body.image_urls[0].includes("product.png"), "Product identity image should be first");
+    expect(apimartRequest.body.image_urls[0] === "data:image/png;base64,cHJvZHVjdA==", "Product identity image bytes should be first");
     expect(apimartRequest.body.prompt.includes("【必须避免】"), "Compiled negatives should be merged into the Gemini prompt");
     expect(apimartRequest.body.prompt.includes("不得修改 Logo"), "Structured negative text should reach Gemini");
     expect(!apimartRequest.body.prompt.includes("asset_product_private"), "Provider prompt must exclude internal asset IDs");
     expect(!apimartRequest.body.prompt.includes("private-product.png"), "Provider prompt must exclude internal filenames");
-    expect(apimartResult.outputs[0].storageType === "external", "APIMart URL output should remain external when downloads are disabled");
+    expect(apimartResult.outputs[0].downloadUrl === "https://cdn.example.test/generated.png", "APIMart should return a controlled download descriptor when eager downloads are disabled");
+    expect(apimartResult.outputs[0].url === undefined, "Temporary APIMart URLs must not look like durable asset URLs");
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
     expect(apimartResult.outputs[0].metadata.model === "gemini-3-pro-image-preview", "APIMart output metadata should retain the configured gateway model");
+
+    global.fetch = async () => jsonResponse({
+      data: [{ b64_json: Buffer.from("openai-compatible-image").toString("base64"), mime_type: "image/png" }]
+    });
+    const compatibleBase64 = await apimartProvider.generate({
+      prompt: { userPrompt: "return base64" }, modelConfig: {}, requestedCount: 1
+    });
+    expect(Buffer.isBuffer(compatibleBase64.outputs[0].body), "OpenAI-compatible base64 output should return bytes");
+    expect(compatibleBase64.outputs[0].url === undefined, "OpenAI-compatible base64 output must not return an /uploads URL");
+
+    process.env.APIMART_DOWNLOAD_IMAGES = "true";
+    process.env.GENERATED_IMAGE_MAX_BYTES = "4";
+    global.fetch = async (url, options) => {
+      if (String(url).includes("/images/generations")) {
+        apimartRequest = { url, options, body: JSON.parse(options.body) };
+        return jsonResponse({ data: [{ url: "https://93.184.216.34/bounded.png" }] });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : name.toLowerCase() === "content-length" ? "3" : null },
+        arrayBuffer: async () => Buffer.from("png")
+      };
+    };
+    const downloadedResult = await apimartProvider.generate({
+      prompt: { userPrompt: "download bytes" }, modelConfig: {}, requestedCount: 1
+    });
+    expect(Buffer.isBuffer(downloadedResult.outputs[0].body), "Downloaded provider output should return bytes");
+    expect(downloadedResult.outputs[0].body.toString() === "png", "Downloaded bytes should be preserved");
+    expect(downloadedResult.outputs[0].url === undefined, "Downloaded provider output must not create /uploads records");
+
+    global.fetch = async (url, options) => {
+      if (String(url).includes("/images/generations")) {
+        return jsonResponse({ data: [{ url: "https://93.184.216.34/oversize.png" }] });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : name.toLowerCase() === "content-length" ? "5" : null },
+        arrayBuffer: async () => Buffer.from("large")
+      };
+    };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject oversize" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Oversized generated downloads should fail"); },
+      (error) => expect(error.message.includes("size limit"), "Generated downloads should enforce GENERATED_IMAGE_MAX_BYTES")
+    );
+
+    global.fetch = async (url) => String(url).includes("/images/generations")
+      ? jsonResponse({ data: [{ url: "https://93.184.216.34/not-image" }] })
+      : {
+          ok: true,
+          status: 200,
+          headers: { get: (name) => name.toLowerCase() === "content-type" ? "text/html" : null },
+          arrayBuffer: async () => Buffer.from("html")
+        };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject MIME" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Non-image generated downloads should fail"); },
+      (error) => expect(error.message.includes("MIME type"), "Generated downloads should reject non-image MIME types")
+    );
+
+    global.fetch = async (url) => String(url).includes("/images/generations")
+      ? jsonResponse({ data: [{ url: "https://93.184.216.34/status-failure.png" }] })
+      : { ok: false, status: 502, headers: { get: () => null } };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject status" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Failed generated downloads should fail"); },
+      (error) => expect(error.message.includes("502"), "Generated downloads should reject unsuccessful HTTP status")
+    );
+
+    process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS = "5";
+    global.fetch = async (url, options) => {
+      if (String(url).includes("/images/generations")) {
+        return jsonResponse({ data: [{ url: "https://93.184.216.34/timeout.png" }] });
+      }
+      return new Promise((resolve, reject) => options.signal.addEventListener("abort", () => {
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        reject(error);
+      }, { once: true }));
+    };
+    await apimartProvider.generate({ prompt: { userPrompt: "reject timeout" }, modelConfig: {}, requestedCount: 1 }).then(
+      () => { throw new Error("Timed out generated downloads should fail"); },
+      (error) => expect(error.message.includes("timed out"), "Generated downloads should enforce a timeout")
+    );
+    delete process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS;
+    process.env.GENERATED_IMAGE_MAX_BYTES = "31457280";
+    process.env.APIMART_DOWNLOAD_IMAGES = "false";
+    global.fetch = async (url, options) => {
+      apimartRequest = { url, options, body: JSON.parse(options.body) };
+      return jsonResponse({ data: [{ url: "https://cdn.example.test/generated.png" }] });
+    };
 
     await apimartProvider.generate({
       prompt: { userPrompt: "final role model" }, modelConfig: { quality: "final" }, requestedCount: 1
@@ -195,8 +668,8 @@ async function main() {
       task: { productName: "Precision fixture", workflowType: "precision" },
       operationMode: "exact_edit",
       assets: [
-        { id: "asset_source_private", type: "source_image", fileName: "source.png", mimeType: "image/png", url: "https://cdn.example.test/source.png", metadata: { width: 1000, height: 800 } },
-        { id: "asset_replacement_private", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", url: "https://cdn.example.test/replacement.png" }
+        { id: "asset_source_private", type: "source_image", fileName: "source.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/source.png", metadata: { width: 1000, height: 800 } },
+        { id: "asset_replacement_private", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/replacement.png" }
       ],
       assetRoles: { sourceImageId: "asset_source_private", replacementReferenceIds: ["asset_replacement_private"], referenceIds: [] },
       editRegion: { x: 0.5, y: 0.25, width: 0.2, height: 0.5 },
@@ -207,8 +680,8 @@ async function main() {
       prompt: { userPrompt: "Replace only the selected object" },
       modelConfig: { size: "1:1" }
     });
-    expect(apimartRequest.body.image_urls[0].includes("source.png"), "Precision source image must be first");
-    expect(apimartRequest.body.image_urls[1].includes("replacement.png"), "Replacement reference must be second");
+    expect(apimartRequest.body.image_urls[0] === "data:image/png;base64,c291cmNl", "Precision source image bytes must be first");
+    expect(apimartRequest.body.image_urls[1] === "data:image/png;base64,cmVwbGFjZW1lbnQ=", "Replacement reference bytes must be second");
     expect(apimartRequest.body.n === 1, "Precision edits must request exactly one output");
     expect(apimartRequest.body.size === "2K" && apimartRequest.body.aspect_ratio === undefined, "Wan precision edits use the documented 2K size field instead of Gemini aspect_ratio");
     expect(apimartRequest.body.bbox_list.length === 2, "Each precision reference needs a bbox entry");
@@ -227,8 +700,8 @@ async function main() {
       task: { productName: "Guided fixture", workflowType: "precision" },
       operationMode: "guided_edit",
       assets: [
-        { id: "guided_source", type: "source_image", fileName: "source.png", mimeType: "image/png", url: "https://cdn.example.test/source.png" },
-        { id: "guided_replacement", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", url: "https://cdn.example.test/replacement.png" }
+        { id: "guided_source", type: "source_image", fileName: "source.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/source.png" },
+        { id: "guided_replacement", type: "replacement_reference", fileName: "replacement.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/replacement.png" }
       ],
       assetRoles: { sourceImageId: "guided_source", replacementReferenceIds: ["guided_replacement"], referenceIds: [] },
       editRegion: { x: 0.35, y: 0.3, width: 0.3, height: 0.4 },
@@ -322,7 +795,13 @@ async function main() {
     expect(recoveryFailure.upstreamTaskId === "task_network_recovery", "Recovery error should retain the accepted task ID");
     expect(recoveryFailure.recoveryPending === true, "Polling retry exhaustion should request durable recovery");
 
-    console.log(JSON.stringify({ ok: true, cases: 32, storageDir: process.env.STORAGE_DIR }, null, 2));
+    const providerUploadFiles = await fs.readdir(path.join(process.env.STORAGE_DIR, "uploads")).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
+
+    console.log(JSON.stringify({ ok: true, cases: 70, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

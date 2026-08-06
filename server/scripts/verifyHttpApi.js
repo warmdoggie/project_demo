@@ -6,6 +6,11 @@ const { spawn } = require("child_process");
 require("../config/env");
 const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
 
+const ONE_PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
+
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -164,7 +169,7 @@ async function main() {
     const taskId = createdTask.payload.data.task.id;
     expect(createdTask.payload.data.task.platform === "TEMU", "New task platform must be canonicalized to TEMU");
     const libraryForm = new FormData();
-    libraryForm.append("files", new Blob(["library-reference"], { type: "image/png" }), "library-reference.png");
+    libraryForm.append("files", new Blob([ONE_PIXEL_PNG], { type: "image/png" }), "library-reference.png");
     const libraryUpload = await request(baseUrl, "/api/reference-assets/upload", {
       method: "POST",
       headers: { Cookie: cookie },
@@ -182,8 +187,10 @@ async function main() {
       })
     });
     expect(reusedLibrary.response.status === 201, "A library record should be reusable as a task asset");
-    expect(reusedLibrary.payload.data.assets[0].url === libraryAsset.url, "Reused assets should keep the library file URL");
-    expect(reusedLibrary.payload.data.assets[0].metadata.referenceAssetId === libraryAsset.id, "Reused assets should retain their library source ID");
+    const reusedAsset = reusedLibrary.payload.data.assets[0];
+    expect(reusedAsset.url === `/api/stored-objects/assets/${reusedAsset.id}`, "Reused stored assets should use their task-owned URL");
+    expect(reusedAsset.objectKey === libraryAsset.objectKey, "Reused stored assets should retain their library object identity");
+    expect(reusedAsset.metadata.referenceAssetId === libraryAsset.id, "Reused assets should retain their library source ID");
     const missingLibrary = await request(baseUrl, `/api/tasks/${taskId}/assets/from-reference-library`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -430,6 +437,7 @@ async function main() {
     });
     if (stderr.trim()) process.stderr.write(stderr);
     await testDatabase.cleanup();
+    await fs.rm(storageDir, { recursive: true, force: true });
   }
 }
 

@@ -1,4 +1,4 @@
-const { generateWithConfig } = require("./openaiCompatibleProvider");
+const { generateWithConfig, validatedRequestedCount } = require("./openaiCompatibleProvider");
 const {
   buildApimartGuidedEditFields,
   buildApimartPrecisionFields,
@@ -14,6 +14,7 @@ async function generate(input) {
   if (!process.env.APIMART_BASE_URL) {
     throw new Error("APIMART_BASE_URL is required when AI_PROVIDER=apimart");
   }
+  validatedRequestedCount(input.requestedCount, Math.min(6, numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6)));
 
   // APIMart is the Provider/gateway. APIMART_IMAGE_MODEL may name a Gemini model served by that gateway.
   const precisionEdit = input.operationMode === "exact_edit";
@@ -41,6 +42,7 @@ async function generate(input) {
     pollErrorRetries: numberFromEnv("APIMART_POLL_ERROR_RETRIES", 5),
     recoveryWindowMs: numberFromEnv("APIMART_TASK_RECOVERY_WINDOW_MS", 30 * 60 * 1000),
     maxImagesPerRequest: numberFromEnv("APIMART_MAX_IMAGES_PER_REQUEST", 4),
+    maxOutputCount: numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6),
     useFetch: true,
     downloadExternalImages: process.env.APIMART_DOWNLOAD_IMAGES !== "false",
     imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",

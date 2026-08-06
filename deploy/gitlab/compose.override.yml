@@ -1,0 +1,9 @@
+services:
+  gitlab:
+    ports: !override
+      - "127.0.0.1:8181:80"
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "5"

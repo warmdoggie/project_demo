@@ -120,7 +120,7 @@ expect(app.includes("GenerationLifecycle.pollPromptSuiteTask"), "Prompt suite ca
 expect(app.includes("verificationStatus: entry.verificationStatus"), "Prompt suite canvas should retain projected fidelity state");
 expect(app.includes("fidelity-review-action"), "Manual review slots expose a review action");
 expect(app.includes("fidelity-retry-action"), "Failed fidelity slots should expose a targeted regeneration action");
-expect(app.includes('selector.disabled = slot.status !== "succeeded" || !fidelityAccepted'), "Only policy-accepted succeeded slots should become selectable candidates");
+expect(app.includes('selector.disabled = readOnly || slot.status !== "succeeded" || !fidelityAccepted'), "Only writable, policy-accepted succeeded slots should become selectable candidates");
 expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");
 expect(app.includes("/assets/from-reference-library"), "Generation should reuse library files without uploading them again");
 expect(app.includes("suiteOpenToken"), "Suite polling should ignore stale task updates");

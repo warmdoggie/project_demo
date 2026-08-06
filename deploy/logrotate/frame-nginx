@@ -1,0 +1,14 @@
+/var/log/nginx/frame.heciai.net.access.log /var/log/nginx/frame.heciai.net.error.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        if [ -s /run/nginx.pid ]; then
+            kill -USR1 "$(cat /run/nginx.pid)"
+        fi
+    endscript
+}

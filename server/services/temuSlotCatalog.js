@@ -35,13 +35,41 @@ function requiredFactValues(slot, facts = {}) {
   return [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
 }
 
+function hasValue(value) {
+  return Array.isArray(value) ? value.length > 0 : Boolean(String(value || "").trim());
+}
+
+function invalidGroupedFactSkuIds(facts, field) {
+  const skuFacts = Array.isArray(facts?.skuFacts) ? facts.skuFacts : [];
+  const selectedSkuIds = [...new Set((Array.isArray(facts?.skus) ? facts.skus : [])
+    .map((sku) => String(sku?.id || "").trim())
+    .filter(Boolean))];
+  const selectedSkuSet = new Set(selectedSkuIds);
+  const groupedBySkuCode = new Map();
+  for (const entry of skuFacts) {
+    const skuCode = String(entry?.skuCode || "").trim();
+    if (!groupedBySkuCode.has(skuCode)) groupedBySkuCode.set(skuCode, []);
+    groupedBySkuCode.get(skuCode).push(entry);
+  }
+  if (selectedSkuIds.length) {
+    const invalidSkuIds = selectedSkuIds.filter((skuId) => {
+      const groups = groupedBySkuCode.get(skuId) || [];
+      return groups.length !== 1 || !hasValue(groups[0]?.facts?.[field]);
+    });
+    const unexpectedSkuIds = skuFacts
+      .filter((entry) => !selectedSkuSet.has(String(entry?.skuCode || "").trim()))
+      .map((entry, index) => String(entry?.skuCode || entry?.skuId || entry?.label || index + 1).trim());
+    return [...new Set([...invalidSkuIds, ...unexpectedSkuIds])];
+  }
+  return [...groupedBySkuCode.entries()]
+    .filter(([, groups]) => groups.length !== 1 || !hasValue(groups[0]?.facts?.[field]))
+    .map(([skuCode, groups], index) => String(skuCode || groups[0]?.skuId || groups[0]?.label || index + 1).trim());
+}
+
 function hasRequiredFact(facts, field) {
-  const common = facts?.[field];
-  if (Array.isArray(common) ? common.length > 0 : Boolean(common)) return true;
-  return (facts?.skuFacts || []).some((entry) => {
-    const value = entry?.facts?.[field];
-    return Array.isArray(value) ? value.length > 0 : Boolean(value);
-  });
+  if (hasValue(facts?.[field])) return true;
+  const skuFacts = Array.isArray(facts?.skuFacts) ? facts.skuFacts : [];
+  return skuFacts.length > 0 && invalidGroupedFactSkuIds(facts, field).length === 0;
 }
 
 function validateSelectedSlots(slotIds, facts = {}) {
@@ -53,7 +81,11 @@ function validateSelectedSlots(slotIds, facts = {}) {
   for (const slot of slots) {
     if (slot.requiresModelProfile && !facts.modelProfile) throw validation(`${slot.id} requires modelProfile`);
     for (const field of slot.requiredFacts || []) {
-      if (!hasRequiredFact(facts, field)) throw validation(`${slot.id} requires ${field}`);
+      if (!hasRequiredFact(facts, field)) {
+        const missingSkuIds = invalidGroupedFactSkuIds(facts, field);
+        const suffix = missingSkuIds.length ? ` for SKU ${missingSkuIds.join(", ")}` : "";
+        throw validation(`${slot.id} requires ${field}${suffix}`, { field, missingSkuIds });
+      }
     }
   }
   return slots;
@@ -79,6 +111,7 @@ function validatePromptPreflight(input = {}) {
 
 module.exports = {
   SLOT_CATALOG,
+  invalidGroupedFactSkuIds,
   requiredFactValues,
   validatePromptPreflight,
   validateSelectedSlots

@@ -14,6 +14,7 @@ async function main() {
   const historyService = require("../services/historyService");
   const revisionBatchService = require("../services/revisionBatchService");
   const versionService = require("../services/versionService");
+  const actor = { id: "phase3-user", role: "designer" };
 
   const task = await taskService.createTask({
     title: "Phase 3 verification task",
@@ -23,7 +24,7 @@ async function main() {
     brief: {
       promptText: "Create a clean demo image"
     }
-  });
+  }, actor);
 
   const asset = await assetService.createAsset(task.id, {
     type: "reference_layout",
@@ -31,7 +32,7 @@ async function main() {
     mimeType: "image/png",
     size: 10,
     url: "/uploads/reference.png"
-  });
+  }, { actor });
 
   const generation = await generationService.createGenerationJob(task.id, {
     inputAssetIds: [asset.id],
@@ -43,12 +44,12 @@ async function main() {
     modelConfig: {
       provider: "mock"
     }
-  });
+  }, actor);
 
   generationRunner.enqueueGenerationJob(generation.job.id);
   let generatedDetail;
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const detail = await generationService.getGenerationJob(generation.job.id);
+    const detail = await generationService.getGenerationJob(generation.job.id, actor);
     if (detail.job.status === "succeeded") {
       generatedDetail = detail;
       break;
@@ -66,7 +67,7 @@ async function main() {
     checks: [
       { key: "layout_quality", passed: false, note: "Background is too strong" }
     ]
-  });
+  }, actor);
 
   if (reviewResult.review.decision !== "minor_revision") {
     throw new Error("Expected review decision to be saved");
@@ -76,11 +77,11 @@ async function main() {
     versionIds: [firstVersion.id],
     instruction: "Make the background softer",
     targetScopes: ["background"]
-  });
+  }, actor);
   revisionResult.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));
   let revisedDetail;
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const detail = await generationService.getGenerationJob(revisionResult.jobs[0].id);
+    const detail = await generationService.getGenerationJob(revisionResult.jobs[0].id, actor);
     if (detail.job.status === "succeeded") {
       revisedDetail = detail;
       break;
@@ -92,8 +93,8 @@ async function main() {
     throw new Error("Expected revision to create a result version");
   }
 
-  await versionService.selectVersion(revisedDetail.versions[0].id);
-  const history = await historyService.listHistory();
+  await versionService.selectVersion(revisedDetail.versions[0].id, actor);
+  const history = await historyService.listHistory({}, actor);
   const historyVersionIds = new Set(history.map((item) => item.versionId));
   if (
     history.length !== 2

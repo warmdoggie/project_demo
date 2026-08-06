@@ -98,7 +98,7 @@ async function readExternal(item, options) {
 }
 
 async function getDownload(versionId, options = {}) {
-  const item = await historyService.getSavedHistoryItem(versionId);
+  const item = await historyService.getSavedHistoryItem(versionId, options.actor);
   const mockMatch = String(item.url || "").match(/^\/mock\/generated-(\d+)\.(?:svg|png)(?:\?|$)/);
   const isRemoteUrl = /^https:\/\//i.test(String(item.url || "")) || item.storageType === "external";
   const bytes = mockMatch
