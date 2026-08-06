@@ -960,6 +960,10 @@
                 <div><h3>产品＋质地</h3><p id="skuImageTextureStatus">每次固定生成 2 张，成功后自动保存到历史</p></div>
                 <button type="button" id="skuImageRetryTexture" class="secondary-button small" hidden>重新生成</button>
               </header>
+              <div class="sku-image-progress" aria-live="polite">
+                <strong id="skuImageProgressSummary">准备生成 2 张 SKU 图</strong>
+                <div id="skuImageSlotProgress" class="sku-image-slot-progress"></div>
+              </div>
               <div id="skuImageTextureResults" class="sku-image-candidate-grid"></div>
             </article>
           </section>

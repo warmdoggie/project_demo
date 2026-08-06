@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createController, mount } = require("../../skuImageWorkspace.js");
+const { createController, mount, skuProgressCopy, skuSlotProgress } = require("../../skuImageWorkspace.js");
 
 class TestFormData {
   constructor() {
@@ -29,6 +29,58 @@ function completedDetail(jobId, prefix = jobId) {
     versions: [1, 2].map((index) => ({ id: `${prefix}_v${index}`, assetId: `${prefix}_asset_${index}` })),
     assets: [1, 2].map((index) => ({ id: `${prefix}_asset_${index}`, url: `/${prefix}-${index}.png` }))
   };
+}
+
+function verifyProgressCopy() {
+  assert.equal(skuProgressCopy({ phase: "uploading" }), "正在上传商品参考图");
+  assert.equal(skuProgressCopy({ phase: "submitting" }), "正在创建生成任务并提交 APIMart");
+  assert.equal(
+    skuProgressCopy({
+      phase: "generating",
+      groups: { texture: { job: { requestedCount: 2, completedCount: 1, failedCount: 0 } } }
+    }),
+    "已返回并保存 1/2 · APIMart 仍在生成"
+  );
+  assert.equal(
+    skuProgressCopy({
+      phase: "ready",
+      groups: { texture: { job: { status: "succeeded", requestedCount: 2, completedCount: 2, failedCount: 0 } } }
+    }),
+    "2 张均已返回并保存到历史"
+  );
+  assert.equal(
+    skuProgressCopy({
+      phase: "ready",
+      groups: { texture: { job: { status: "partial_failed", requestedCount: 2, completedCount: 1, failedCount: 1 } } }
+    }),
+    "已返回并保存 1/2 · 1 张失败"
+  );
+  assert.equal(
+    skuProgressCopy({
+      phase: "ready",
+      groups: { texture: { job: { status: "failed", requestedCount: 2, completedCount: 0, failedCount: 2 } } }
+    }),
+    "已返回并保存 0/2 · 2 张失败"
+  );
+
+  assert.deepEqual(
+    skuSlotProgress({ index: 2, status: "polling", upstreamTaskId: "task_apimart_2" }),
+    { label: "结果 2", status: "任务已提交，正在等待 APIMart 生成结果", taskId: "task_apimart_2", tone: "active" }
+  );
+  assert.deepEqual(
+    skuSlotProgress({ index: 1, status: "waiting_recovery", upstreamTaskId: "task_recovery_1" }),
+    {
+      label: "结果 1",
+      status: "APIMart 任务已提交，网络暂时中断，正在恢复查询；不会重复提交",
+      taskId: "task_recovery_1",
+      tone: "active"
+    }
+  );
+  assert.deepEqual(
+    skuSlotProgress({ index: 1, status: "failed", failureCategory: "timeout", errorMessage: "连接 APIMart 超时，请检查代理或网络后重试。" }),
+    { label: "结果 1", status: "连接 APIMart 超时，请检查代理或网络后重试。", taskId: "", tone: "failed" }
+  );
+  assert.equal(skuSlotProgress({ index: 1, status: "submitting" }).taskId, "");
 }
 
 function createScenario(pollJobOverride) {
@@ -615,6 +667,52 @@ function createMountedAdapterHarness(controller) {
   return { byId, destroy: mounted.destroy };
 }
 
+async function verifyMountedLiveProgressAndPartialResults() {
+  const pollCompletion = createDeferred();
+  const liveUpdateApplied = createDeferred();
+  const liveDetail = {
+    job: {
+      id: "job_live_dom",
+      status: "running",
+      requestedCount: 2,
+      completedCount: 1,
+      failedCount: 0,
+      slots: [
+        { index: 1, status: "succeeded", upstreamTaskId: "task_live_1" },
+        { index: 2, status: "polling", upstreamTaskId: "task_live_2", apiKey: "must-not-render" }
+      ]
+    },
+    versions: [{ id: "version_live_dom_1", assetId: "asset_live_dom_1" }],
+    assets: [{ id: "asset_live_dom_1", url: "/live-dom-1.png" }]
+  };
+  const { controller } = createScenario(async ({ onUpdate }) => {
+    onUpdate(liveDetail);
+    liveUpdateApplied.resolve();
+    return pollCompletion.promise;
+  });
+  const { byId, destroy } = createMountedAdapterHarness(controller);
+  controller.setFiles([{ name: "live-dom.png" }]);
+  controller.setPrompt("Render partial SKU progress.");
+  const generation = controller.generate();
+  await liveUpdateApplied.promise;
+
+  assert.equal(byId("skuImageProgressSummary").textContent, "已返回并保存 1/2 · APIMart 仍在生成");
+  const rows = byId("skuImageSlotProgress").children;
+  assert.equal(rows.length, 2);
+  assert.ok(rows[1].textContent.includes("任务已提交，正在等待 APIMart 生成结果"));
+  assert.ok(rows[1].textContent.includes("task_live_2"));
+  assert.ok(!rows[1].textContent.includes("apiKey"));
+
+  const candidates = byId("skuImageTextureResults").children;
+  assert.equal(candidates.length, 2);
+  assert.equal(candidates.filter((candidate) => candidate.tagName === "ARTICLE").length, 1);
+  assert.equal(candidates.filter((candidate) => candidate.className === "sku-image-skeleton").length, 1);
+
+  pollCompletion.resolve(completedDetail("job_live_dom"));
+  await generation;
+  destroy();
+}
+
 async function verifyMountedOneClickReadinessAndResults() {
   const { controller } = createScenario();
   const { byId, destroy } = createMountedAdapterHarness(controller);
@@ -662,7 +760,8 @@ function verifyStaticUiContracts() {
     'data-method="productLibrary"', 'data-method="skuImage"', 'id="skuImageView"',
     'id="skuImageFiles"', 'id="skuImageProductType"', 'id="skuImageSkuName"',
     'id="skuImageColorDescription"', 'id="skuImageColorValue"', 'id="skuImageTextureType"',
-    'id="skuImageNotes"', 'id="skuImageGenerate"', 'id="skuImageTextureResults"',
+    'id="skuImageNotes"', 'id="skuImageGenerate"', 'id="skuImageProgressSummary"',
+    'id="skuImageSlotProgress"', 'id="skuImageTextureResults"',
     'aria-live="polite"', 'src="skuImageWorkspace.js"'
   ]) assert.ok(html.includes(required), `Missing SKU image UI contract: ${required}`);
   assert.match(html, /<textarea id="skuImageUserPrompt" required\b/, "SKU workspace requires the prompt textarea");
@@ -688,6 +787,7 @@ function verifyStaticUiContracts() {
 }
 
 async function main() {
+  verifyProgressCopy();
   await verifySubmittingGenerationTransition();
   await verifyOneClickTextureLifecycle();
   await verifyUploadFailureRetainsInputsForRetry();
@@ -701,6 +801,7 @@ async function main() {
   await verifyPartialGenerationReportsCount();
   await verifyLiveGenerationDetailIsRetained();
   await verifyTerminalSlotFailureUsesSanitizedError();
+  await verifyMountedLiveProgressAndPartialResults();
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
