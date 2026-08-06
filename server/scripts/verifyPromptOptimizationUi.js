@@ -72,7 +72,7 @@ expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt sav
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
 const renderSuiteJobSection = app.slice(app.indexOf("function renderSuiteJob(detail)"), app.indexOf("function renderPromptSuite"));
-expect(renderSuiteJobSection.includes('selector.disabled = slot.status !== "succeeded" || !fidelityAccepted'), "Suite slots require both success and the current fidelity policy");
+expect(renderSuiteJobSection.includes('selector.disabled = readOnly || slot.status !== "succeeded" || !fidelityAccepted'), "Suite slots require write access, success, and the current fidelity policy");
 expect(renderSuiteJobSection.includes('GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled)'), "Suite selection receives the current backend fidelity policy");
 expect(renderSuiteJobSection.includes('if (slot.status === "manual_review_required")'), "Manual-review controls are limited to the manual-review status");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");

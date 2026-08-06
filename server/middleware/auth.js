@@ -20,6 +20,15 @@ function createAttachCurrentUser({
     req.currentUser = null;
     const userId = req.session?.userId;
     if (!userId) {
+      if (!isAuthRequired()) {
+        req.currentUser = {
+          id: "local-user",
+          role: "admin",
+          name: "Local Demo",
+          email: "",
+          isLocalDemo: true
+        };
+      }
       next();
       return;
     }
@@ -59,7 +68,7 @@ function requireAuth(req, res, next) {
 }
 
 function requireAuthAlways(req, res, next) {
-  if (req.currentUser) {
+  if (req.currentUser && !req.currentUser.isLocalDemo) {
     next();
     return;
   }
@@ -94,7 +103,7 @@ function requireRoleAlways(roles) {
   const allowedRoles = new Set(Array.isArray(roles) ? roles : [roles]);
 
   return (req, res, next) => {
-    if (!req.currentUser) {
+    if (!req.currentUser || req.currentUser.isLocalDemo) {
       next(createHttpError(401, "UNAUTHORIZED", "Login is required"));
       return;
     }

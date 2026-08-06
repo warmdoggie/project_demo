@@ -809,7 +809,7 @@ async function main() {
     const anonymousUpload = await request(baseUrl, primary.url);
     assert.equal(anonymousUpload.response.status, 401, "local uploads require authentication when AUTH_REQUIRED is enabled");
     const reviewerAssets = await request(baseUrl, `/api/tasks/${task.id}/assets`, { headers: { Cookie: reviewerCookie } });
-    assert.equal(reviewerAssets.response.status, 200, "authenticated reviewers can read task assets");
+    assert.equal(reviewerAssets.response.status, 404, "a reviewer from another workspace cannot read task assets");
     const reviewerReferenceAssets = await request(baseUrl, "/api/reference-assets", { headers: { Cookie: reviewerCookie } });
     assert.equal(reviewerReferenceAssets.response.status, 200, "authenticated reviewers can read reference assets");
     const reviewerUpload = await request(baseUrl, primary.url, { headers: { Cookie: reviewerCookie } });
@@ -882,16 +882,16 @@ async function main() {
     assert.equal(archivedCardPatch.response.status, 409, "archived product cards reject ordinary edits");
 
     const taskAfterCardChanges = await request(baseUrl, `/api/tasks/${task.id}`, {
-      headers: { Cookie: reviewerCookie }
+      headers: { Cookie: designerCookie }
     });
-    assert.equal(taskAfterCardChanges.response.status, 200, "reviewer reads the task snapshot");
+    assert.equal(taskAfterCardChanges.response.status, 200, "the task owner reads the task snapshot");
     assert.deepEqual(taskAfterCardChanges.payload.data.task.brief.productFacts, approvedFacts);
     assert.deepEqual(taskAfterCardChanges.payload.data.task.brief.productCardSource, task.brief.productCardSource);
     assert.deepEqual(taskAfterCardChanges.payload.data.assets, copiedAssets);
     const suiteTaskAfterCardChanges = await request(baseUrl, `/api/tasks/${suiteTask.id}`, {
-      headers: { Cookie: reviewerCookie }
+      headers: { Cookie: designerCookie }
     });
-    assert.equal(suiteTaskAfterCardChanges.response.status, 200, "reviewer reads the suite task snapshot");
+    assert.equal(suiteTaskAfterCardChanges.response.status, 200, "the task owner reads the suite task snapshot");
     assert.deepEqual(suiteTaskAfterCardChanges.payload.data.task.brief.productFacts, approvedFacts);
     assert.deepEqual(suiteTaskAfterCardChanges.payload.data.task.brief.productCardSource, suiteTask.brief.productCardSource);
     assert.deepEqual(suiteTaskAfterCardChanges.payload.data.assets, copiedSuiteAssets);

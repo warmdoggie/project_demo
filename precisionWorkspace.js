@@ -39,8 +39,7 @@
     "precisionStyle", "precisionModelProfile", "precisionCopyPlacement", "precisionProductAngle",
     "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile",
     "precisionOperationType", "precisionRegion", "precisionLockedElements", "precisionAllowedChanges",
-    "precisionInstruction", "precisionRunEdit", "precisionManualFile", "precisionRegisterManual",
-    "precisionAddItem"
+    "precisionInstruction", "precisionRunEdit", "precisionManualFile", "precisionRegisterManual"
   ];
 
   function setReadOnly(value) {
@@ -435,7 +434,6 @@
       state.currentAsset = state.sourceAsset;
       await refreshWorkspace();
       byId("precisionCanvasStatus").textContent = "原稿已锁定 · 可开始精修";
-      byId("precisionItemStrip").querySelector("small").textContent = "可精修";
       byId("precisionRunEdit").disabled = false;
       feedback("原稿已登记为 V1，未允许修改的内容将默认保持不变。", "success");
     } catch (error) {

@@ -196,9 +196,9 @@ async function main() {
   process.env.FIDELITY_VERIFICATION_ENABLED = "false";
   const reportsBeforePausedExact = (await storageRepository.readDatabase()).verificationReports.length;
   const pausedCompleted = await generationService.completeSlot(pausedExact.job.id, pausedExact.job.slots[0].id, {
+    body: Buffer.from("exact-paused-image"),
     fileName: "exact-paused.png",
     mimeType: "image/png",
-    url: "/uploads/exact-paused.png",
     metadata: { provider: "apimart", model: "wan2.7-image", upstreamTaskId: "task_precision_paused" }
   });
   const reportsAfterPausedExact = (await storageRepository.readDatabase()).verificationReports.length;
