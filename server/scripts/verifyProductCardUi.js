@@ -204,6 +204,45 @@ assert.doesNotThrow(() => validatePromptOptimizationRequiredFacts(
     }))
   }
 ), "TEMU client preflight accepts required facts that remain grouped by reviewed SKU");
+for (const [facts, expectedSkuId, label] of [
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [{ skuCode: "03", facts: { claims: ["Rose shine"] } }]
+  }, "04", "missing"],
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [
+      { skuCode: "03", facts: { claims: ["Rose shine"] } },
+      { skuCode: "04", facts: { claims: [] } }
+    ]
+  }, "04", "empty"],
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [
+      { skuCode: "03", facts: { claims: ["Rose shine"] } },
+      { skuCode: "03", facts: { claims: ["Duplicate rose"] } },
+      { skuCode: "04", facts: { claims: ["Coral shine"] } }
+    ]
+  }, "03", "duplicate"],
+  [{
+    skus: [{ id: "03" }, { id: "04" }],
+    skuFacts: [
+      { skuCode: "03", facts: { claims: ["Rose shine"] } },
+      { skuCode: "04", facts: { claims: ["Coral shine"] } },
+      { skuCode: "05", facts: { claims: ["Unexpected"] } }
+    ]
+  }, "05", "unexpected"],
+  [{
+    skus: [{ id: "03" }, { id: "sku_03" }],
+    skuFacts: [{ skuId: "sku_03", skuCode: "03", facts: { claims: ["Rose shine"] } }]
+  }, "sku_03", "colliding"]
+]) {
+  assert.throws(
+    () => validatePromptOptimizationRequiredFacts(["core_selling_point"], { claims: [], ...facts }),
+    new RegExp(expectedSkuId),
+    `TEMU client preflight rejects ${label} grouped SKU facts`
+  );
+}
 assert.throws(() => validatePromptOptimizationRequiredFacts(
   ["core_selling_point"],
   { claims: [], skuFacts: differingSkuFacts.map((entry) => ({ ...entry, facts: { ...entry.facts, claims: [] } })) }

@@ -54,6 +54,28 @@ const groupedFacts = {
 const groupedDefaults = normalizeTemuSuiteSlots({ suiteSlots: defaults }, groupedFacts);
 expect(groupedDefaults.length === 6, "Default required slots accept reviewed facts that differ by SKU");
 
+for (const [skuFacts, selectedSkus, expectedSkuId, label] of [
+  [[groupedFacts.skuFacts[0]], [{ id: "03" }, { id: "04" }], "04", "missing"],
+  [[groupedFacts.skuFacts[0], { ...groupedFacts.skuFacts[1], facts: { ...groupedFacts.skuFacts[1].facts, claims: [] } }], [{ id: "03" }, { id: "04" }], "04", "empty"],
+  [[groupedFacts.skuFacts[0], { ...groupedFacts.skuFacts[0], skuId: "sku_03_duplicate" }, groupedFacts.skuFacts[1]], [{ id: "03" }, { id: "04" }], "03", "duplicate"],
+  [[...groupedFacts.skuFacts, { skuId: "sku_05", skuCode: "05", facts: { claims: ["Unexpected"] } }], [{ id: "03" }, { id: "04" }], "05", "unexpected"],
+  [[groupedFacts.skuFacts[0]], [{ id: "03" }, { id: "sku_03" }], "sku_03", "colliding"]
+]) {
+  let rejected = false;
+  try {
+    normalizeTemuSuiteSlots({ suiteSlots: defaults }, {
+      ...groupedFacts,
+      skus: selectedSkus,
+      skuFacts
+    });
+  } catch (error) {
+    rejected = error.code === "VALIDATION_ERROR"
+      && error.details?.field === "claims"
+      && error.details?.missingSkuIds?.includes(expectedSkuId);
+  }
+  expect(rejected, `Server preflight rejects ${label} grouped SKU facts`);
+}
+
 let oversizedDirection = false;
 try {
   normalizeTemuSuiteSlots({ suiteSlots: [

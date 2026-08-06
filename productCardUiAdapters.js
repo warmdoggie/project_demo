@@ -158,8 +158,34 @@
     for (const slotId of slotIds) {
       const field = requiredBySlot[slotId];
       if (!field) continue;
-      const grouped = (facts.skuFacts || []).some((entry) => hasValue(entry?.facts?.[field]));
-      if (!hasValue(facts[field]) && !grouped) throw new Error(`${slotId} requires ${field}`);
+      if (hasValue(facts[field])) continue;
+      const skuFacts = Array.isArray(facts.skuFacts) ? facts.skuFacts : [];
+      const selectedSkuIds = [...new Set((Array.isArray(facts.skus) ? facts.skus : []).map((sku) => text(sku?.id)).filter(Boolean))];
+      const selectedSkuSet = new Set(selectedSkuIds);
+      const groupedBySkuCode = new Map();
+      for (const entry of skuFacts) {
+        const skuCode = text(entry?.skuCode);
+        if (!groupedBySkuCode.has(skuCode)) groupedBySkuCode.set(skuCode, []);
+        groupedBySkuCode.get(skuCode).push(entry);
+      }
+      const invalidSkuIds = selectedSkuIds.length
+        ? selectedSkuIds.filter((skuId) => {
+          const groups = groupedBySkuCode.get(skuId) || [];
+          return groups.length !== 1 || !hasValue(groups[0]?.facts?.[field]);
+        })
+        : [...groupedBySkuCode.entries()]
+          .filter(([, groups]) => groups.length !== 1 || !hasValue(groups[0]?.facts?.[field]))
+          .map(([skuCode, groups], index) => skuCode || text(groups[0]?.skuId) || text(groups[0]?.label) || String(index + 1));
+      const unexpectedSkuIds = selectedSkuIds.length
+        ? skuFacts
+          .filter((entry) => !selectedSkuSet.has(text(entry?.skuCode)))
+          .map((entry, index) => text(entry?.skuCode) || text(entry?.skuId) || text(entry?.label) || String(index + 1))
+        : [];
+      const issueSkuIds = [...new Set([...invalidSkuIds, ...unexpectedSkuIds])];
+      if (!skuFacts.length || issueSkuIds.length) {
+        const suffix = issueSkuIds.length ? ` for SKU ${issueSkuIds.join(", ")}` : "";
+        throw new Error(`${slotId} requires ${field}${suffix}`);
+      }
     }
   }
 
