@@ -109,10 +109,12 @@ function isIgnored(relativePath, rules) {
 
 function verifyDockerfile() {
   const source = readRequired("Dockerfile");
+  const packageJson = JSON.parse(readRequired("package.json"));
   const instructions = dockerInstructions(source);
   const from = instructions.filter((entry) => entry.instruction === "FROM");
   assert(from.length >= 2, "Dockerfile must use a multi-stage build");
   assert(from.every((entry) => entry.value.startsWith("node:22-bookworm-slim")), "Every image stage must use node:22-bookworm-slim");
+  assert.equal(packageJson.engines?.node, ">=20.15.0", "Package metadata must declare the Sharp/CRC-compatible Node floor");
   assert(instructions.some((entry) => entry.instruction === "RUN" && /\bnpm ci --omit=dev\b/.test(entry.value)), "Image dependencies must use npm ci --omit=dev");
   assert(instructions.some((entry) => entry.instruction === "ARG" && entry.value === "APP_VERSION"), "Dockerfile must accept APP_VERSION");
   assert(instructions.some((entry) => entry.instruction === "RUN" && /test -n ["']?\$APP_VERSION/.test(entry.value)), "Image builds must reject an empty APP_VERSION");
@@ -161,6 +163,11 @@ function verifyCompose() {
   assert.equal(Object.hasOwn(postgres, "ports"), false, "Postgres must not publish a host port");
   assert.equal(postgres.image, "postgres:16-alpine", "Postgres image must be postgres:16-alpine");
   assert.equal(app.env_file, "/etc/frame/production.env", "App must read the root-ancestry production environment file");
+  assert.deepEqual(app.environment, {
+    UPLOAD_MAX_TOTAL_SIZE: "${UPLOAD_MAX_TOTAL_SIZE:?UPLOAD_MAX_TOTAL_SIZE must be set}",
+    UPLOAD_MAX_TOTAL_PIXELS: "${UPLOAD_MAX_TOTAL_PIXELS:?UPLOAD_MAX_TOTAL_PIXELS must be set}",
+    UPLOAD_MAX_TOTAL_PAGES: "${UPLOAD_MAX_TOTAL_PAGES:?UPLOAD_MAX_TOTAL_PAGES must be set}"
+  }, "App must receive all aggregate upload limits from the reviewed production environment");
   assert.equal(Object.hasOwn(postgres, "env_file"), false, "Postgres must not receive the application secret environment file");
   assert.deepEqual(Object.keys(postgres.environment || {}).sort(), ["POSTGRES_DB", "POSTGRES_PASSWORD", "POSTGRES_USER"], "Postgres must receive only its three bootstrap values");
   assert.equal(postgres.environment.POSTGRES_USER, "${POSTGRES_USER:?POSTGRES_USER must be set}");
@@ -192,6 +199,12 @@ function verifyProductionEnvironment() {
   assert.equal(environment.DATABASE_URL, "postgresql://frame:<set-on-ecs>@postgres:5432/frame", "Application DATABASE_URL must match the Postgres user, password placeholder, host, and database");
   assert.equal(environment.POSTGRES_PASSWORD.includes("password"), false, "Production environment example must not contain a plaintext Postgres password");
   assert.equal(environment.APIMART_DOWNLOAD_IMAGES, "true", "Production runtime configuration must download APIMart images into managed storage");
+  assert.equal(environment.UPLOAD_MAX_TOTAL_SIZE, "26214400", "Production uploads must cap aggregate request bytes");
+  assert.equal(environment.UPLOAD_MAX_TOTAL_PIXELS, "40000000", "Production uploads must cap aggregate decoded pixels");
+  assert.equal(environment.UPLOAD_MAX_TOTAL_PAGES, "100", "Production uploads must cap aggregate decoded pages");
+  for (const key of ["AI_PROVIDER", "PROMPT_AGENT_PROVIDER", "FIDELITY_PROVIDER", "PRECISION_FIDELITY_PROVIDER"]) {
+    if (Object.hasOwn(environment, key)) assert.equal(environment[key], "mock", `${key} must not default to a billed Provider`);
+  }
   for (const key of ["DEFAULT_ADMIN_EMAIL", "DEFAULT_ADMIN_NAME", "DEFAULT_ADMIN_PASSWORD"]) {
     assert.equal(environment[key], "<set-on-ecs>", `${key} must be an explicit deployment-time bootstrap placeholder`);
   }

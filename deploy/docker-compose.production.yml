@@ -4,6 +4,10 @@ services:
     container_name: frame-app
     restart: unless-stopped
     env_file: /etc/frame/production.env
+    environment:
+      UPLOAD_MAX_TOTAL_SIZE: "${UPLOAD_MAX_TOTAL_SIZE:?UPLOAD_MAX_TOTAL_SIZE must be set}"
+      UPLOAD_MAX_TOTAL_PIXELS: "${UPLOAD_MAX_TOTAL_PIXELS:?UPLOAD_MAX_TOTAL_PIXELS must be set}"
+      UPLOAD_MAX_TOTAL_PAGES: "${UPLOAD_MAX_TOTAL_PAGES:?UPLOAD_MAX_TOTAL_PAGES must be set}"
     ports:
       - 127.0.0.1:3000:3000
     volumes:
