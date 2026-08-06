@@ -447,75 +447,31 @@
     try {
       button.disabled = true;
       setFormStatus("正在上传素材并分析商品与风格…", "working");
-      let input = collectPromptOptimizationInput();
-      const productCardSubmission = await window.FrameProductCardChooser.prepareProductCardSubmission("promptOptimization", () => {
-        input = collectPromptOptimizationInput();
-        return {
-          productName: input.productName,
-          brand: input.brand,
-          dimensions: input.dimensions,
-          packageText: input.packageText,
-          skus: input.skus,
-          claims: input.claims,
-          ingredients: input.ingredients,
-          accessories: input.accessories,
-          craft: input.craft,
-          usageAdvice: input.usageAdvice,
-          afterSales: input.afterSales
-        };
-      });
-      const taskInput = {
-        title: `${input.productName} · TEMU Prompt 优化`,
-        productName: input.productName,
-        imageTypes: input.suiteSlots.map((slot) => slot.slotType),
-        visualStyle: input.visualStyle,
-        sellingPoints: input.claims.join("；")
-      };
-      let productCardAssets = [];
-      if (productCardSubmission.productCardSource) {
-        const atomic = await window.FrameProductCardChooser.createBackendProductCardTask(
-          "suite", taskInput, productCardSubmission
-        );
-        state.task = atomic.task;
-        productCardAssets = atomic.assets;
-      } else {
-        state.task = await window.FrameProductCardChooser.createBackendTask("suite", {
-          ...taskInput,
-          productFacts: productCardSubmission.productFacts,
-          productCardSource: null
-        });
-      }
-      const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
-        uploadAssets(state.task.id, input.standardFiles, "product_standard"),
-        reuseAssets(state.task.id, input.standardLibraryAssets, "product_standard"),
-        uploadAssets(state.task.id, input.styleFiles, "reference_layout"),
-        reuseAssets(state.task.id, input.styleLibraryAssets, "reference_layout")
-      ]);
-      state.standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
-      state.styleAssets = [...uploadedStyles, ...reusedStyles];
-      const productFacts = window.FrameProductCardUiAdapters.buildPromptOptimizationFacts(
-        input,
-        productCardSubmission,
-        state.standardAssets.map((asset) => asset.id)
-      );
-      window.FrameProductCardUiAdapters.validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
-      const created = await apiRequest("/api/prompt-optimizations", {
-        method: "POST",
-        body: {
-          taskId: state.task.id,
-          productFacts,
-          suiteSlots: input.suiteSlots,
-          styleReferenceAssetIds: state.styleAssets.map((asset) => asset.id),
-          visualStyle: input.visualStyle
+      const creation = await window.FrameProductCardUiAdapters.runPromptOptimizationPlanCreation({
+        collectInput: collectPromptOptimizationInput,
+        productCardChooser: window.FrameProductCardChooser,
+        uploadAssets,
+        reuseAssets,
+        apiRequest,
+        onTaskCreated(task) {
+          state.task = task;
+        },
+        onAssetsReady({ standardAssets, styleAssets }) {
+          state.standardAssets = standardAssets;
+          state.styleAssets = styleAssets;
+        },
+        onPlanCreated(plan) {
+          state.plan = plan;
         }
       });
-      state.plan = created.plan;
-      const analyzed = await apiRequest(`/api/prompt-optimizations/${created.plan.id}/analyze`, { method: "POST", body: {} });
-      state.plan = analyzed.plan;
+      state.task = creation.task;
+      state.standardAssets = creation.standardAssets;
+      state.styleAssets = creation.styleAssets;
+      state.plan = creation.plan;
       state.items = [];
-      renderPromptAnalysisReview(analyzed.plan);
+      renderPromptAnalysisReview(creation.plan);
       setWorkspaceStage("prompts");
-      renderPromptExecutionLog(analyzed.plan);
+      renderPromptExecutionLog(creation.plan);
       document.querySelector("#temuAnalysisReview").hidden = false;
       document.querySelector("#temuEmptyState").hidden = true;
       document.querySelector("#temuConfirmBar").hidden = true;

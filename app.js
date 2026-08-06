@@ -1626,60 +1626,13 @@ function showProductCardReview(workflow, message, requestedStep = null) {
   }
 }
 
-function freezeProductCardSubmission(value) {
-  if (Array.isArray(value)) return Object.freeze(value.map(freezeProductCardSubmission));
-  if (!value || typeof value !== "object") return value;
-  return Object.freeze(Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, freezeProductCardSubmission(entry)])
-  ));
-}
-
 async function prepareProductCardSubmission(workflow, currentProductFacts) {
   const selection = productCardWorkflowState[workflow];
-  const collectCurrentFacts = () => typeof currentProductFacts === "function"
-    ? currentProductFacts()
-    : currentProductFacts;
-  if (!selection?.result || !selection.controller) {
-    return freezeProductCardSubmission({
-      productFacts: collectCurrentFacts(),
-      productCardSource: null,
-      expectedSelection: null
-    });
-  }
-  if (selection.needsReview) {
-    showProductCardReview(workflow, "商品卡内容已变化，请重新审核后再创建任务。");
-    throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
-  }
-  const beforeRefresh = selection.controller.getState();
-  let refreshed;
-  try {
-    refreshed = await selection.controller.refresh();
-  } catch (error) {
-    if (!["NOT_FOUND", "PRODUCT_CARD_ARCHIVED"].includes(error?.code)) throw error;
-    selection.needsReview = true;
-    showProductCardReview(workflow, error.message || "商品卡选择已失效，请重新选择。", "search");
-    throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
-  }
-  const transition = FrameProductCardUiAdapters.reviewStepAfterRefresh(beforeRefresh, refreshed);
-  if (refreshed.message || !refreshed.fillPlan || transition.step !== "review") {
-    selection.needsReview = true;
-    showProductCardReview(
-      workflow,
-      transition.message || refreshed.message || "商品卡选择已失效，请重新选择。",
-      transition.step
-    );
-    throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
-  }
-  return freezeProductCardSubmission({
-    productFacts: FrameProductCardUiAdapters.buildReviewedSubmissionFacts(
-      collectCurrentFacts(),
-      selection.result
-    ),
-    productCardSource: selection.result.productCardSource,
-    expectedSelection: {
-      card: refreshed.resolved.card,
-      skus: refreshed.resolved.skus,
-      images: refreshed.resolved.images
+  return FrameProductCardUiAdapters.prepareReviewedProductCardSubmission({
+    selection,
+    currentProductFacts,
+    onReviewRequired(message, step) {
+      showProductCardReview(workflow, message, step);
     }
   });
 }

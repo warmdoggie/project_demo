@@ -261,6 +261,133 @@
     return { step: "review", message: after.message || "" };
   }
 
+  function freezeProductCardSubmission(value) {
+    if (Array.isArray(value)) return Object.freeze(value.map(freezeProductCardSubmission));
+    if (!value || typeof value !== "object") return value;
+    return Object.freeze(Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, freezeProductCardSubmission(entry)])
+    ));
+  }
+
+  async function prepareReviewedProductCardSubmission(options = {}) {
+    const selection = options.selection;
+    const collectCurrentFacts = () => typeof options.currentProductFacts === "function"
+      ? options.currentProductFacts()
+      : options.currentProductFacts;
+    const requireReview = (message, step) => {
+      if (selection) selection.needsReview = true;
+      if (typeof options.onReviewRequired === "function") options.onReviewRequired(message, step);
+      throw new Error("商品卡内容已变化，请重新审核后再创建任务。");
+    };
+    if (!selection?.result || !selection.controller) {
+      return freezeProductCardSubmission({
+        productFacts: collectCurrentFacts(),
+        productCardSource: null,
+        expectedSelection: null
+      });
+    }
+    if (selection.needsReview) {
+      return requireReview("商品卡内容已变化，请重新审核后再创建任务。");
+    }
+    const beforeRefresh = selection.controller.getState();
+    let refreshed;
+    try {
+      refreshed = await selection.controller.refresh();
+    } catch (error) {
+      if (!["NOT_FOUND", "PRODUCT_CARD_ARCHIVED"].includes(error?.code)) throw error;
+      return requireReview(error.message || "商品卡选择已失效，请重新选择。", "search");
+    }
+    const transition = reviewStepAfterRefresh(beforeRefresh, refreshed);
+    if (refreshed.message || !refreshed.fillPlan || transition.step !== "review") {
+      return requireReview(
+        transition.message || refreshed.message || "商品卡选择已失效，请重新选择。",
+        transition.step
+      );
+    }
+    return freezeProductCardSubmission({
+      productFacts: buildReviewedSubmissionFacts(collectCurrentFacts(), selection.result),
+      productCardSource: selection.result.productCardSource,
+      expectedSelection: {
+        card: refreshed.resolved.card,
+        skus: refreshed.resolved.skus,
+        images: refreshed.resolved.images
+      }
+    });
+  }
+
+  async function runPromptOptimizationPlanCreation(options = {}) {
+    let input = options.collectInput();
+    const chooser = options.productCardChooser;
+    const productCardSubmission = await chooser.prepareProductCardSubmission("promptOptimization", () => {
+      input = options.collectInput();
+      return {
+        productName: input.productName,
+        brand: input.brand,
+        dimensions: input.dimensions,
+        packageText: input.packageText,
+        skus: input.skus,
+        claims: input.claims,
+        ingredients: input.ingredients,
+        accessories: input.accessories,
+        craft: input.craft,
+        usageAdvice: input.usageAdvice,
+        afterSales: input.afterSales
+      };
+    });
+    const taskInput = {
+      title: `${input.productName} · TEMU Prompt 优化`,
+      productName: input.productName,
+      imageTypes: input.suiteSlots.map((slot) => slot.slotType),
+      visualStyle: input.visualStyle,
+      sellingPoints: input.claims.join("；")
+    };
+    let task;
+    let productCardAssets = [];
+    if (productCardSubmission.productCardSource) {
+      const atomic = await chooser.createBackendProductCardTask("suite", taskInput, productCardSubmission);
+      task = atomic.task;
+      productCardAssets = atomic.assets;
+    } else {
+      task = await chooser.createBackendTask("suite", {
+        ...taskInput,
+        productFacts: productCardSubmission.productFacts,
+        productCardSource: null
+      });
+    }
+    if (typeof options.onTaskCreated === "function") options.onTaskCreated(task);
+    const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
+      options.uploadAssets(task.id, input.standardFiles, "product_standard"),
+      options.reuseAssets(task.id, input.standardLibraryAssets, "product_standard"),
+      options.uploadAssets(task.id, input.styleFiles, "reference_layout"),
+      options.reuseAssets(task.id, input.styleLibraryAssets, "reference_layout")
+    ]);
+    const standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
+    const styleAssets = [...uploadedStyles, ...reusedStyles];
+    if (typeof options.onAssetsReady === "function") options.onAssetsReady({ standardAssets, styleAssets });
+    const productFacts = buildPromptOptimizationFacts(
+      input,
+      productCardSubmission,
+      standardAssets.map((asset) => asset.id)
+    );
+    validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
+    const created = await options.apiRequest("/api/prompt-optimizations", {
+      method: "POST",
+      body: {
+        taskId: task.id,
+        productFacts,
+        suiteSlots: input.suiteSlots,
+        styleReferenceAssetIds: styleAssets.map((asset) => asset.id),
+        visualStyle: input.visualStyle
+      }
+    });
+    if (typeof options.onPlanCreated === "function") options.onPlanCreated(created.plan);
+    const analyzed = await options.apiRequest(`/api/prompt-optimizations/${created.plan.id}/analyze`, {
+      method: "POST",
+      body: {}
+    });
+    return { productCardSubmission, task, standardAssets, styleAssets, productFacts, plan: analyzed.plan };
+  }
+
   async function runOwnedChooserReview(options = {}) {
     const before = options.controller.getState();
     let refreshed;
@@ -354,11 +481,13 @@
     chooserOwnerIsCurrent,
     formatSkuFactGroups,
     mergeCommittedProductCardDetail,
+    prepareReviewedProductCardSubmission,
     resetChooserOperationControls,
     reviewStepAfterRefresh,
     runCommittedMutation,
     runOwnedChooserConfirm,
     runOwnedChooserReview,
+    runPromptOptimizationPlanCreation,
     serializeSkuFormEntries,
     validatePromptOptimizationRequiredFacts,
     withReviewedSkuFacts

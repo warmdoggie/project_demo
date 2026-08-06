@@ -86,7 +86,7 @@ expect(workspace.includes("collectClaimReview"), "Workspace collects explicit cl
 expect(workspace.includes("技术详情"), "Machine creative fields are hidden in a technical details disclosure");
 expect(workspace.includes('button.textContent = "正在规划套图差异…"'), "Approval button exposes its working state");
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
-expect(workspace.includes("/analyze"), "Workspace calls analysis endpoint");
+expect(workspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "Workspace delegates task, asset, plan, and analysis creation to the tested orchestration seam");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
 expect(workspace.includes("/assets/from-reference-library"), "TEMU library images become task assets without re-uploading");
