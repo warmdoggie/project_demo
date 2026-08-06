@@ -31,7 +31,7 @@ function completedDetail(jobId, prefix = jobId) {
   };
 }
 
-function createScenario() {
+function createScenario(pollJobOverride) {
   const requests = [];
   const failures = { task: 0, upload: 0, generation: 0 };
   let taskCount = 0;
@@ -66,12 +66,12 @@ function createScenario() {
     if (url.startsWith("/api/generation-jobs/")) return {};
     throw new Error(`Unexpected request: ${url}`);
   };
-  const pollJob = async ({ jobId, fetchJob, onUpdate }) => {
+  const pollJob = pollJobOverride || (async ({ jobId, fetchJob, onUpdate }) => {
     await fetchJob(jobId);
     const detail = completedDetail(jobId);
     onUpdate(detail);
     return detail;
-  };
+  });
   return {
     controller: createController({ request, pollJob, createFormData: () => new TestFormData() }),
     failures,
@@ -500,6 +500,72 @@ async function verifyPartialGenerationReportsCount() {
   assert.match(group.error, /1\/2/);
 }
 
+async function verifyLiveGenerationDetailIsRetained() {
+  const pollCompletion = createDeferred();
+  const liveUpdateApplied = createDeferred();
+  const liveDetail = {
+    job: {
+      id: "job_live",
+      status: "running",
+      requestedCount: 2,
+      completedCount: 1,
+      failedCount: 0,
+      slots: [
+        { index: 1, status: "succeeded", upstreamTaskId: "task_live_1" },
+        { index: 2, status: "polling", upstreamTaskId: "task_live_2" }
+      ]
+    },
+    versions: [{ id: "version_live_1", assetId: "asset_live_1" }],
+    assets: [{ id: "asset_live_1", url: "/live-1.png" }]
+  };
+  const { controller } = createScenario(async ({ onUpdate }) => {
+    onUpdate(liveDetail);
+    liveUpdateApplied.resolve();
+    return pollCompletion.promise;
+  });
+  controller.setFiles([{ name: "live.png" }]);
+  controller.setPrompt("Retain current generation detail.");
+  const generation = controller.generate();
+  await liveUpdateApplied.promise;
+
+  const group = controller.getState().groups.texture;
+  assert.equal(group.job.completedCount, 1);
+  assert.equal(group.versions[0].id, "version_live_1");
+  assert.equal(group.assets[0].id, "asset_live_1");
+
+  pollCompletion.resolve(completedDetail("job_live"));
+  await generation;
+}
+
+async function verifyTerminalSlotFailureUsesSanitizedError() {
+  const failedDetail = {
+    job: {
+      id: "job_timeout",
+      status: "failed",
+      requestedCount: 2,
+      completedCount: 0,
+      failedCount: 2,
+      slots: [{
+        index: 1,
+        status: "failed",
+        failureCategory: "timeout",
+        errorMessage: "连接 APIMart 超时，请检查代理或网络后重试。"
+      }]
+    },
+    versions: [],
+    assets: []
+  };
+  const { controller } = createScenario(async ({ onUpdate }) => {
+    onUpdate(failedDetail);
+    return failedDetail;
+  });
+  controller.setFiles([{ name: "timeout.png" }]);
+  controller.setPrompt("Report a sanitized timeout.");
+  await controller.generate();
+
+  assert.equal(controller.getState().groups.texture.error, "连接 APIMart 超时，请检查代理或网络后重试。");
+}
+
 function createMountedAdapterHarness(controller) {
   const elements = new Map();
   const createElement = (tagName = "div", id = "") => {
@@ -633,6 +699,8 @@ async function main() {
   await verifyCurrentPollFailureCanRetryWithoutUpload();
   await verifyNewestRegenerationWins();
   await verifyPartialGenerationReportsCount();
+  await verifyLiveGenerationDetailIsRetained();
+  await verifyTerminalSlotFailureUsesSanitizedError();
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 

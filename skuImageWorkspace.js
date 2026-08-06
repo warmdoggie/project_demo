@@ -35,6 +35,22 @@
     };
     const updateGroup = (kind, patch) => update({ groups: { ...state.groups, [kind]: { ...state.groups[kind], ...patch } } });
 
+    function applyJobDetail(kind, detail = {}) {
+      const group = state.groups[kind];
+      updateGroup(kind, {
+        job: detail.job || group.job,
+        versions: Array.isArray(detail.versions) ? detail.versions : group.versions,
+        assets: Array.isArray(detail.assets) ? detail.assets : group.assets
+      });
+    }
+
+    function jobFailureCopy(job, completedCount) {
+      const failedSlot = job?.slots?.find((slot) => slot.status === "failed");
+      return failedSlot?.lastErrorMessage
+        || failedSlot?.errorMessage
+        || `已返回并保存 ${completedCount}/2，请重新生成`;
+    }
+
     function setFiles(next) {
       inputRevision += 1;
       uploadRun += 1;
@@ -146,20 +162,18 @@
             jobId: job.id,
             fetchJob: (id) => request(`/api/generation-jobs/${id}`, { method: "GET" }),
             onUpdate: (next) => {
-              if (isCurrent()) updateGroup("texture", { job: next.job });
+              if (isCurrent()) applyJobDetail("texture", next);
             },
             intervalMs: 1000
           });
           if (isCurrent()) {
-            const versions = Array.isArray(detail.versions) ? detail.versions : [];
-            const assets = Array.isArray(detail.assets) ? detail.assets : [];
+            applyJobDetail("texture", detail);
+            const group = state.groups.texture;
+            const versions = group.versions;
             const complete = detail.job.status === "succeeded" && versions.length === 2;
             updateGroup("texture", {
               phase: complete ? "ready" : "failed",
-              job: detail.job,
-              versions,
-              assets,
-              error: complete ? "" : `已生成 ${versions.length}/2，请重新生成`
+              error: complete ? "" : jobFailureCopy(detail.job, versions.length)
             });
           }
         } catch (error) {
