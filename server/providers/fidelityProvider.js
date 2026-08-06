@@ -1,7 +1,5 @@
-const fs = require("fs/promises");
-const path = require("path");
-const { uploadsDir } = require("../config/storagePaths");
 const { createHttpError } = require("../utils/errors");
+const { assetToDataUrl } = require("../services/imageContentService");
 
 const REQUIRED_CHECK_KEYS = [
   "package_text", "logo", "sku", "product_count", "package_shape",
@@ -11,16 +9,6 @@ const REQUIRED_CHECK_KEYS = [
 const PRECISION_REQUIRED_CHECK_KEYS = [
   "source_preservation", "product_facts", "replacement_match", "local_blend"
 ];
-
-async function assetImageUrl(asset) {
-  const url = String(asset?.url || "").trim();
-  if (/^(data:image\/|https?:\/\/)/i.test(url)) return url;
-  if (!url.startsWith("/uploads/")) return url;
-  const filePath = path.join(uploadsDir, path.basename(url));
-  const buffer = await fs.readFile(filePath);
-  const mimeType = String(asset.mimeType || "image/png");
-  return `data:${mimeType};base64,${buffer.toString("base64")}`;
-}
 
 function mockChecks(generatedAsset) {
   const evidence = generatedAsset?.metadata?.fidelityChecks;
@@ -60,8 +48,8 @@ async function verifyWithConfig(input, config = {}) {
   const maxStandardImages = Math.max(1, Number(config.maxStandardImages) || 4);
   const selectedStandardAssets = (Array.isArray(input.standardAssets) ? input.standardAssets : [])
     .slice(0, maxStandardImages);
-  const standardUrls = await Promise.all(selectedStandardAssets.map(assetImageUrl));
-  const generatedUrl = await assetImageUrl(input.generatedAsset);
+  const standardUrls = await Promise.all(selectedStandardAssets.map((asset) => assetToDataUrl(asset)));
+  const generatedUrl = await assetToDataUrl(input.generatedAsset);
   const content = [
     {
       type: "text",

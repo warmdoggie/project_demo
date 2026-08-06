@@ -7,6 +7,16 @@ const { createHttpError } = require("../utils/errors");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 const { verifyGeneratedVersion } = require("./productFidelityService");
 const { verifyPrecisionVersion } = require("./precisionFidelityService");
+const { createObjectStorage } = require("../storage/objectStorage");
+const { extensionForMimeType, generationVersionKey } = require("../storage/objectKeys");
+const { storedAssetUrl } = require("../storage/storedObjectUrls");
+const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
+const {
+  normalizeActor,
+  ownershipInconsistent,
+  requireOwnerRead,
+  requireOwnerWrite
+} = require("./workspaceAccessService");
 
 const { SLOT_CATALOG } = require("./temuSlotCatalog");
 
@@ -14,6 +24,7 @@ const IMAGE_TYPES = new Set(["main", "selling_point", "scene", "model", "detail"
 const PROVIDER_DIAGNOSTIC_KEYS = Object.freeze([
   "provider", "model", "modelFamily", "editMode", "upstreamTaskId", "providerLatencyMs", "storageType"
 ]);
+const objectStorage = createObjectStorage();
 
 function pickProviderDiagnostics(metadata = {}, storageType) {
   const source = { ...metadata, storageType: metadata.storageType || storageType };
@@ -69,7 +80,9 @@ function normalizeAssetManifest(value) {
 function normalizeInput(task, input = {}) {
   const imageType = normalizeString(input.imageType) || task.imageTypes?.[0] || "main";
   if (!IMAGE_TYPES.has(imageType)) throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
-  const requestedCount = Number(input.requestedCount || (task.workflowType === "suite" ? 6 : 1));
+  const requestedCount = input.requestedCount === undefined
+    ? (task.workflowType === "suite" ? 6 : 1)
+    : input.requestedCount;
   if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > 6) {
     throw createHttpError(400, "VALIDATION_ERROR", "requestedCount must be an integer from 1 to 6");
   }
@@ -168,11 +181,13 @@ function syncRevisionState(db, jobId, status, resultVersionId) {
   };
 }
 
-async function createGenerationJob(taskId, input) {
+async function createGenerationJob(taskId, input, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const task = db.tasks.find((item) => item.id === taskId);
   if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
-  const normalized = normalizeInput(task, input);
+  requireOwnerWrite(actor, task.ownerUserId);
+  const normalized = normalizeInput(task, { ...input, createdBy: actor.id });
   const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
   if (["exact_edit", "guided_edit"].includes(normalized.operationMode)) {
@@ -428,7 +443,8 @@ async function finishWithoutVerification(jobId, slotId) {
 }
 
 async function resumeSlotVerification(jobId, slotId) {
-  const detail = await getGenerationJob(jobId);
+  const db = await readDatabase();
+  const detail = buildGenerationJobDetail(db, jobId);
   const slot = detail.job.slots.find((candidate) => candidate.id === slotId);
   if (!slot || slot.status !== "verifying" || !slot.versionId || !slot.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
@@ -437,9 +453,14 @@ async function resumeSlotVerification(jobId, slotId) {
   return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
 }
 
-async function retryPromptVerification(versionId) {
+async function retryPromptVerification(versionId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  if (!version) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+  const task = db.tasks.find((candidate) => candidate.id === version.taskId);
+  if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+  requireOwnerWrite(actor, task.ownerUserId);
   if (!version?.promptOptimizationItemId || !version.jobId || !version.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Generated version cannot be reverified");
   }
@@ -451,68 +472,162 @@ async function retryPromptVerification(versionId) {
   return finishPromptVerification(job.id, slot.id, version.id, version.assetId);
 }
 
-async function completeSlot(jobId, slotId, output) {
-  let result;
-  let shouldVerify = false;
-  await updateDatabase((db) => {
-    const job = db.generationJobs.find((item) => item.id === jobId);
-    const slot = job?.slots.find((item) => item.id === slotId);
-    const task = db.tasks.find((item) => item.id === job?.taskId);
-    if (!job || !slot || !task) throw createHttpError(404, "NOT_FOUND", "Generation slot context was not found");
-    const now = new Date().toISOString();
-    const asset = {
-      id: createId("asset"), taskId: job.taskId, type: "generated_output",
-      storageType: output.storageType || "local", fileName: output.fileName,
-      mimeType: output.mimeType || "image/png", size: Number(output.size) || 0,
-      url: output.url, thumbnailUrl: output.thumbnailUrl || output.url,
-      width: output.width, height: output.height, sortOrder: slot.index - 1,
-      metadata: output.metadata || {}, createdAt: now
+async function persistGeneratedOutput({ job, slot, output }) {
+  const assetId = createId("asset");
+  const versionId = createId("version");
+  let image = output;
+  if (!Buffer.isBuffer(image?.body)) {
+    const downloadUrl = String(image?.downloadUrl || (/^https?:\/\//i.test(String(image?.url || "")) ? image.url : "")).trim();
+    if (!downloadUrl) throw new Error("Generated output must include image bytes or a download URL");
+    image = {
+      ...image,
+      ...await downloadGeneratedImage(downloadUrl, { prefix: String(image.metadata?.provider || "generated") })
     };
-    const requiresVerification = Boolean(job.promptOptimizationItemId || job.precisionOperationId);
-    shouldVerify = requiresVerification && isFidelityVerificationEnabled();
-    const version = {
-      id: createId("version"), taskId: job.taskId, jobId, slotId: job.canvasSlotId || slotId,
-      parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
-      candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
-      assetId: asset.id, status: "generated", isSelected: false, isSaved: true,
-      title: `${task.title} V${job.versionNumber}-${slot.index}`,
-      promptSnapshot: job.prompt,
-      promptOptimizationItemId: job.promptOptimizationItemId,
-      precisionItemId: db.precisionOperations.find((operation) => operation.id === job.precisionOperationId)?.precisionItemId,
-      precisionOperationId: job.precisionOperationId,
-      providerDiagnostics: job.precisionOperationId
-        ? pickProviderDiagnostics(output.metadata, output.storageType)
-        : undefined,
-      verificationStatus: requiresVerification ? shouldVerify ? "pending" : "not_required" : undefined,
-      createdAt: now
-    };
-    const completionStatus = shouldVerify ? "verifying" : "succeeded";
-    const slots = patchSlot(job.slots, slotId, {
-      status: completionStatus,
-      assetId: asset.id,
-      versionId: version.id,
-      completedAt: completionStatus === "succeeded" ? now : undefined
-    });
-    const updatedJob = withSummary(job, slots);
-    result = { job: updatedJob, asset, version };
-    const nextDb = {
-      ...db,
-      tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: now } : item),
-      assets: [asset, ...db.assets],
-      generatedVersions: [version, ...db.generatedVersions],
-      generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item)
-    };
-    const revisionDb = updatedJob.status === "succeeded" ? syncRevisionState(nextDb, jobId, "done", version.id) : nextDb;
-    if (updatedJob.status !== "succeeded") return revisionDb;
-    return appendAuditLog(revisionDb, {
-      actorId: job.createdBy,
-      action: "generation.succeeded",
-      entityType: "generationJob",
-      entityId: jobId,
-      metadata: { taskId: job.taskId },
-      createdAt: now
-    });
+  }
+
+  const maxBytes = Math.max(1, Number(process.env.GENERATED_IMAGE_MAX_BYTES) || 30 * 1024 * 1024);
+  if (!image.body.length) throw new Error("Generated output body must not be empty");
+  if (image.body.length > maxBytes) throw new Error("Generated output exceeds the size limit");
+  const mimeType = String(image.mimeType || "image/png").split(";")[0].trim().toLowerCase();
+  const extension = extensionForMimeType(mimeType);
+  const objectKey = generationVersionKey({
+    taskId: job.taskId,
+    generationJobId: job.id,
+    slotId: job.canvasSlotId || slot.id,
+    versionId,
+    extension
   });
+  const storageType = process.env.NODE_ENV === "production"
+    ? "oss"
+    : String(process.env.OBJECT_STORAGE_DRIVER || "local").toLowerCase();
+  const url = storedAssetUrl(assetId);
+  await objectStorage.putObject({
+    key: objectKey,
+    body: image.body,
+    contentType: mimeType,
+    metadata: Object.fromEntries(["provider", "model"]
+      .filter((key) => image.metadata?.[key])
+      .map((key) => [key, image.metadata[key]])),
+    ifAbsent: true
+  });
+  return {
+    assetFields: {
+      id: assetId,
+      storageType,
+      bucket: process.env.OSS_BUCKET || (storageType === "local" ? "local" : ""),
+      objectKey,
+      fileName: image.fileName || `generated.${extension}`,
+      mimeType,
+      size: image.body.length,
+      url,
+      thumbnailUrl: url,
+      width: image.width,
+      height: image.height,
+      metadata: image.metadata || {}
+    },
+    versionId
+  };
+}
+
+function completedSlotResult(db, job, slot) {
+  if (!slot?.assetId || !slot?.versionId) return null;
+  const asset = db.assets.find((item) => item.id === slot.assetId);
+  const version = db.generatedVersions.find((item) => item.id === slot.versionId);
+  return asset && version ? { job, asset, version } : null;
+}
+
+async function completeSlot(jobId, slotId, output) {
+  const initialDb = await readDatabase();
+  const initialJob = initialDb.generationJobs.find((item) => item.id === jobId);
+  const initialSlot = initialJob?.slots.find((item) => item.id === slotId);
+  const initialTask = initialDb.tasks.find((item) => item.id === initialJob?.taskId);
+  if (!initialJob || !initialSlot || !initialTask) {
+    throw createHttpError(404, "NOT_FOUND", "Generation slot context was not found");
+  }
+  const existingResult = completedSlotResult(initialDb, initialJob, initialSlot);
+  if (existingResult) return existingResult;
+  if (initialSlot.status !== "saving" || initialSlot.assetId || initialSlot.versionId) {
+    throw createHttpError(409, "GENERATION_SLOT_NOT_SAVING", "Generation slot is not ready to persist output");
+  }
+  const requiresVerification = Boolean(initialJob.promptOptimizationItemId || initialJob.precisionOperationId);
+  const shouldVerify = requiresVerification && isFidelityVerificationEnabled();
+  const persisted = await persistGeneratedOutput({ job: initialJob, slot: initialSlot, output });
+  let result;
+  let lostRaceResult;
+  try {
+    await updateDatabase((db) => {
+      const job = db.generationJobs.find((item) => item.id === jobId);
+      const slot = job?.slots.find((item) => item.id === slotId);
+      const task = db.tasks.find((item) => item.id === job?.taskId);
+      if (!job || !slot || !task) throw createHttpError(404, "NOT_FOUND", "Generation slot context was not found");
+      if (slot.status !== "saving" || slot.assetId || slot.versionId) {
+        lostRaceResult = completedSlotResult(db, job, slot);
+        if (lostRaceResult) return db;
+        throw createHttpError(409, "GENERATION_SLOT_NOT_SAVING", "Generation slot is not ready to persist output");
+      }
+      const now = new Date().toISOString();
+      const asset = {
+        ...persisted.assetFields,
+        taskId: job.taskId,
+        type: "generated_output",
+        sortOrder: slot.index - 1,
+        createdAt: now
+      };
+      const version = {
+        id: persisted.versionId, taskId: job.taskId, jobId, slotId: job.canvasSlotId || slotId,
+        parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
+        candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
+        assetId: asset.id, status: "generated", isSelected: false, isSaved: true,
+        title: `${task.title} V${job.versionNumber}-${slot.index}`,
+        promptSnapshot: job.prompt,
+        promptOptimizationItemId: job.promptOptimizationItemId,
+        precisionItemId: db.precisionOperations.find((operation) => operation.id === job.precisionOperationId)?.precisionItemId,
+        precisionOperationId: job.precisionOperationId,
+        providerDiagnostics: job.precisionOperationId
+          ? pickProviderDiagnostics(asset.metadata, asset.storageType)
+          : undefined,
+        verificationStatus: requiresVerification ? shouldVerify ? "pending" : "not_required" : undefined,
+        createdAt: now
+      };
+      const completionStatus = shouldVerify ? "verifying" : "succeeded";
+      const slots = patchSlot(job.slots, slotId, {
+        status: completionStatus,
+        assetId: asset.id,
+        versionId: version.id,
+        completedAt: completionStatus === "succeeded" ? now : undefined
+      });
+      const updatedJob = withSummary(job, slots);
+      result = { job: updatedJob, asset, version };
+      const nextDb = {
+        ...db,
+        tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: now } : item),
+        assets: [asset, ...db.assets],
+        generatedVersions: [version, ...db.generatedVersions],
+        generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item)
+      };
+      const revisionDb = updatedJob.status === "succeeded" ? syncRevisionState(nextDb, jobId, "done", version.id) : nextDb;
+      if (updatedJob.status !== "succeeded") return revisionDb;
+      return appendAuditLog(revisionDb, {
+        actorId: job.createdBy,
+        action: "generation.succeeded",
+        entityType: "generationJob",
+        entityId: jobId,
+        metadata: { taskId: job.taskId },
+        createdAt: now
+      });
+    });
+  } catch (originalError) {
+    try {
+      await objectStorage.deleteObject({ key: persisted.assetFields.objectKey });
+    } catch (error) {
+      console.error("Generated object rollback failed", { key: persisted.assetFields.objectKey, error, originalError });
+    }
+    throw originalError;
+  }
+  if (lostRaceResult) {
+    await objectStorage.deleteObject({ key: persisted.assetFields.objectKey });
+    return lostRaceResult;
+  }
   if (shouldVerify && result.version.promptOptimizationItemId) {
     result = { ...result, ...await finishPromptVerification(jobId, slotId, result.version.id, result.asset.id) };
   }
@@ -522,8 +637,7 @@ async function completeSlot(jobId, slotId, output) {
   return result;
 }
 
-async function getGenerationJob(id) {
-  const db = await readDatabase();
+function buildGenerationJobDetail(db, id) {
   const job = db.generationJobs.find((item) => item.id === id);
   if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
   const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
@@ -535,9 +649,29 @@ async function getGenerationJob(id) {
   };
 }
 
+async function getGenerationJob(id, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const detail = buildGenerationJobDetail(db, id);
+  const job = detail.job;
+  const task = db.tasks.find((item) => item.id === job.taskId);
+  if (!task) ownershipInconsistent(actor, "Generation job parent task is missing");
+  requireOwnerRead(actor, task.ownerUserId);
+  if (detail.versions.some((version) => version.taskId !== job.taskId)) {
+    ownershipInconsistent(actor, "Generation job version relationship is inconsistent");
+  }
+  if (detail.versions.some((version) => {
+    const asset = db.assets.find((item) => item.id === version.assetId);
+    return !asset || asset.taskId !== job.taskId;
+  })) {
+    ownershipInconsistent(actor, "Generation job asset relationship is inconsistent");
+  }
+  return detail;
+}
+
 module.exports = {
   completeSlot, createGenerationJob, failSlot, getGenerationJob,
   markSlotPolling, markSlotRunning, markSlotSaving, markSlotSubmitting,
   markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification,
-  retryPromptVerification
+  persistGeneratedOutput, retryPromptVerification
 };

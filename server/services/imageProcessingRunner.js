@@ -1,7 +1,7 @@
 const path = require("path");
 const imageProcessingService = require("./imageProcessingService");
 const backgroundRemovalProvider = require("../providers/backgroundRemovalProvider");
-const { uploadsDir } = require("../config/storagePaths");
+const { storageDir, uploadsDir } = require("../config/storagePaths");
 
 const SAFE_FAILURE_MESSAGES = {
   BACKGROUND_REMOVAL_TIMEOUT: "Background removal timed out",
@@ -17,12 +17,25 @@ function isEnabled(env = process.env) {
 
 function sourcePathFor(asset) {
   const url = String(asset?.url || "");
-  if (asset?.storageType !== "local" || !url.startsWith("/uploads/")) {
-    const error = new Error(SAFE_FAILURE_MESSAGES.SOURCE_STORAGE_UNSUPPORTED);
-    error.code = "SOURCE_STORAGE_UNSUPPORTED";
-    throw error;
+  if (asset?.storageType === "local" && url.startsWith("/uploads/")) {
+    return path.join(uploadsDir, path.basename(url));
   }
-  return path.join(uploadsDir, path.basename(url));
+  const objectKey = String(asset?.objectKey || "");
+  if (
+    asset?.storageType === "local"
+    && objectKey.startsWith("frame/")
+    && !objectKey.includes("\\")
+    && !objectKey.split("/").some((segment) => segment === "." || segment === "..")
+    && !path.posix.isAbsolute(objectKey)
+    && !path.win32.isAbsolute(objectKey)
+  ) {
+    const root = path.resolve(storageDir, "objects");
+    const resolved = path.resolve(root, ...objectKey.split("/"));
+    if (resolved.startsWith(`${root}${path.sep}`)) return resolved;
+  }
+  const error = new Error(SAFE_FAILURE_MESSAGES.SOURCE_STORAGE_UNSUPPORTED);
+  error.code = "SOURCE_STORAGE_UNSUPPORTED";
+  throw error;
 }
 
 function safeFailure(error) {
@@ -60,7 +73,7 @@ function createImageProcessingRunner(options = {}) {
     try {
       claimed = await service.claimJob(jobId, workerId, leaseMs);
       if (!claimed) return;
-      const detail = await service.getJob(jobId);
+      const detail = await service.getJobForWorker(jobId);
       const result = await provider.removeBackground({
         sourcePath: sourcePathFor(detail.sourceAsset),
         fileName: detail.sourceAsset.fileName,

@@ -7,7 +7,7 @@ const router = express.Router();
 
 router.post("/from-product-card", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    const result = await taskService.createTaskFromProductCard(req.body, req.currentUser?.id || req.body?.createdBy);
+    const result = await taskService.createTaskFromProductCard(req.body, req.currentUser);
     sendSuccess(res, result, 201);
   } catch (error) {
     next(error);
@@ -16,10 +16,7 @@ router.post("/from-product-card", requireRole(["admin", "operator", "designer"])
 
 router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    const task = await taskService.createTask({
-      ...req.body,
-      createdBy: req.currentUser?.id || req.body?.createdBy
-    });
+    const task = await taskService.createTask(req.body, req.currentUser);
     sendSuccess(res, { task }, 201);
   } catch (error) {
     next(error);
@@ -28,7 +25,7 @@ router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res
 
 router.get("/", requireAuth, async (req, res, next) => {
   try {
-    const tasks = await taskService.listTasks(req.query);
+    const tasks = await taskService.listTasks(req.query, req.currentUser);
     sendSuccess(res, { tasks });
   } catch (error) {
     next(error);
@@ -37,7 +34,7 @@ router.get("/", requireAuth, async (req, res, next) => {
 
 router.get("/:id", requireAuth, async (req, res, next) => {
   try {
-    const detail = await taskService.getTaskDetail(req.params.id);
+    const detail = await taskService.getTaskDetail(req.params.id, req.currentUser);
     sendSuccess(res, detail);
   } catch (error) {
     next(error);

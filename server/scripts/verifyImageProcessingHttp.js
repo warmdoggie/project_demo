@@ -4,6 +4,7 @@ const http = require("http");
 const os = require("os");
 const path = require("path");
 const AdmZip = require("adm-zip");
+const sharp = require("sharp");
 require("../config/env");
 const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
 
@@ -11,14 +12,22 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function pngHeader() {
-  const buffer = Buffer.alloc(24);
-  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(buffer, 0);
-  buffer.writeUInt32BE(13, 8);
-  buffer.write("IHDR", 12, "ascii");
-  buffer.writeUInt32BE(1, 16);
-  buffer.writeUInt32BE(1, 20);
-  return buffer;
+function pngFixture() {
+  return Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lWkV5QAAAABJRU5ErkJggg==",
+    "base64"
+  );
+}
+
+async function verifyPngFixture() {
+  const png = pngFixture();
+  const { fileTypeFromBuffer } = await import("file-type");
+  const detectedType = await fileTypeFromBuffer(png);
+  expect(detectedType?.mime === "image/png", "Fixture signature must be detected as image/png");
+  const metadata = await sharp(png).metadata();
+  expect(metadata.format === "png", "Fixture metadata must identify PNG format");
+  expect(metadata.width === 1 && metadata.height === 1, "Fixture metadata must identify a 1-by-1 image");
+  console.log(JSON.stringify({ ok: true, fixture: "png", width: metadata.width, height: metadata.height }, null, 2));
 }
 
 function sha256(buffer) {
@@ -26,7 +35,7 @@ function sha256(buffer) {
 }
 
 function resultBundle() {
-  const png = pngHeader();
+  const png = pngFixture();
   const zip = new AdmZip();
   zip.addFile("cutout.png", png);
   zip.addFile("mask.png", png);
@@ -110,6 +119,7 @@ async function main() {
   process.env.STORAGE_DRIVER = "postgres";
   process.env.DATABASE_URL = testDatabase.connectionString;
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-image-http-"));
+  process.env.OBJECT_STORAGE_DRIVER = "local";
   process.env.AUTH_REQUIRED = "true";
   process.env.SESSION_SECRET = "image-http-session-secret";
   process.env.DEFAULT_ADMIN_EMAIL = "image-admin@example.com";
@@ -162,7 +172,7 @@ async function main() {
     const reviewerCookie = await createUser("image-reviewer@example.com", "ImageReviewer-2026!", "reviewer");
 
     const uploadForm = new FormData();
-    uploadForm.append("files", new Blob([pngHeader()], { type: "image/png" }), "product.png");
+    uploadForm.append("files", new Blob([pngFixture()], { type: "image/png" }), "product.png");
     const uploaded = await request(baseUrl, "/api/reference-assets/upload", {
       method: "POST",
       headers: { Cookie: designerCookie },
@@ -196,7 +206,7 @@ async function main() {
       designerCookie,
       ["awaiting_confirmation", "failed"]
     );
-    expect(completed.job.status === "awaiting_confirmation", "Successful inference awaits confirmation");
+    expect(completed.job.status === "awaiting_confirmation", `Successful inference awaits confirmation: ${JSON.stringify(completed.job)}`);
     expect(completed.outputAssets.length === 3, "Polling returns all three derivatives");
     expect(completed.outputAssets.every((asset) => asset.url.startsWith("/uploads/")), "Derivatives use public upload URLs");
 
@@ -212,7 +222,8 @@ async function main() {
     expect(confirmedAgain.response.ok && confirmedAgain.payload.data.job.confirmedAt === confirmed.payload.data.job.confirmedAt, "Confirmation is idempotent");
 
     const gifForm = new FormData();
-    gifForm.append("files", new Blob([Buffer.from("GIF89a")], { type: "image/gif" }), "animated.gif");
+    const gifFixture = Buffer.from("R0lGODlhAgACAIAAAExpcf8AACH5BAUAAAAALAAAAAACAAIAAAICjFMAIfkEBQAAAAAsAAAAAAIAAgCATGlxAAD/AgKMUwA7", "base64");
+    gifForm.append("files", new Blob([gifFixture], { type: "image/gif" }), "animated.gif");
     const gifUpload = await request(baseUrl, "/api/reference-assets/upload", {
       method: "POST",
       headers: { Cookie: designerCookie },
@@ -237,10 +248,11 @@ async function main() {
     const imageProcessingService = require("../services/imageProcessingService");
     const imageProcessingRunner = require("../services/imageProcessingRunner");
     const repository = require("../repositories/storageRepository");
+    const designerActor = { id: source.ownerUserId, role: "designer" };
     const stale = await imageProcessingService.createJob(source.id, {
       actorId: "user_designer",
       idempotencyKey: "image-stale-recovery"
-    });
+    }, designerActor);
     await imageProcessingService.claimJob(stale.id, "dead-worker", 30_000);
     await repository.updateDatabase((db) => ({
       ...db,
@@ -270,7 +282,8 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+const run = process.argv.includes("--verify-png-fixture") ? verifyPngFixture : main;
+run().catch((error) => {
   console.error(error);
   process.exit(1);
 });

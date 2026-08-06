@@ -43,7 +43,42 @@ async function main() {
     assert.ok(["worker-a", "worker-b"].includes(claimed[0].workerId));
     assert.equal(claimed[0].startedAt, now);
 
-    console.log(JSON.stringify({ ok: true, cases: 4 }, null, 2));
+    await repository.updateDatabase((db) => ({
+      ...db,
+      assets: [],
+      imageProcessingJobs: [{
+        id: "image_job_snapshot",
+        status: "processing",
+        outputAssetIds: [],
+        createdAt: now,
+        updatedAt: now
+      }]
+    }));
+    const readerPool = postgresRepository.getPool();
+    const originalQuery = readerPool.query.bind(readerPool);
+    const recordsSelects = [];
+    const intercept = (query) => (...input) => {
+      const statement = String(input[0] || "");
+      if (/^\s*SELECT\b/i.test(statement) && /\bFROM\s+records\b/i.test(statement)) {
+        recordsSelects.push(statement);
+      }
+      return query(...input);
+    };
+    readerPool.query = intercept(originalQuery);
+    try {
+      const snapshot = await postgresRepository.readDatabase();
+      assert.equal(
+        recordsSelects.length,
+        1,
+        "One readDatabase call must issue exactly one SELECT against records"
+      );
+      const snapshotJob = snapshot.imageProcessingJobs.find((job) => job.id === "image_job_snapshot");
+      assert.equal(snapshotJob.status, "processing");
+    } finally {
+      readerPool.query = originalQuery;
+    }
+
+    console.log(JSON.stringify({ ok: true, cases: 5 }, null, 2));
   } finally {
     await postgresRepository.getPool().end();
     await testDatabase.cleanup();

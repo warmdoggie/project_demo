@@ -1,14 +1,34 @@
-const { verifyWithConfig } = require("../providers/fidelityProvider");
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
 async function main() {
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-fidelity-provider-"));
+  process.env.OBJECT_STORAGE_DRIVER = "local";
+  const objectStorage = require("../storage/objectStorage").createObjectStorage();
+  const stored = ["standard", "generated", ...Array.from({ length: 6 }, (_, index) => `standard-${index + 1}`)];
+  for (const id of stored) {
+    await objectStorage.putObject({
+      key: `frame/tasks/fidelity/sources/${id}.png`,
+      body: Buffer.from(id),
+      contentType: "image/png"
+    });
+  }
+  const storedAsset = (id) => ({
+    id,
+    storageType: "local",
+    objectKey: `frame/tasks/fidelity/sources/${id}.png`,
+    mimeType: "image/png"
+  });
+  const { verifyWithConfig } = require("../providers/fidelityProvider");
   let captured;
   const result = await verifyWithConfig({
-    standardAssets: [{ id: "standard", url: "https://example.com/standard.png", mimeType: "image/png" }],
-    generatedAsset: { id: "generated", url: "https://example.com/generated.png", mimeType: "image/png" },
+    standardAssets: [storedAsset("standard")],
+    generatedAsset: storedAsset("generated"),
     lockedFacts: ["FRAME", "03"],
     englishAdCopy: "Beauty That Speaks for Itself"
   }, {
@@ -32,12 +52,8 @@ async function main() {
 
   let boundedRequest;
   await verifyWithConfig({
-    standardAssets: Array.from({ length: 6 }, (_, index) => ({
-      id: `standard-${index + 1}`,
-      url: `https://example.com/standard-${index + 1}.png`,
-      mimeType: "image/png"
-    })),
-    generatedAsset: { id: "generated", url: "https://example.com/generated.png", mimeType: "image/png" },
+    standardAssets: Array.from({ length: 6 }, (_, index) => storedAsset(`standard-${index + 1}`)),
+    generatedAsset: storedAsset("generated"),
     lockedFacts: [],
     englishAdCopy: ""
   }, {
@@ -66,7 +82,7 @@ async function main() {
 
   let structuredError;
   try {
-    await verifyWithConfig({ standardAssets: [], generatedAsset: { url: "https://example.com/generated.png" } }, {
+    await verifyWithConfig({ standardAssets: [], generatedAsset: storedAsset("generated") }, {
       baseUrl: "https://example.com/v1", apiKey: "secret", model: "vision-model",
       fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({ error: { message: "rate limited" } }) })
     });

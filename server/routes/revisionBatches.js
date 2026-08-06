@@ -8,10 +8,7 @@ const router = express.Router();
 
 router.post("/", requireRole(["admin", "designer"]), async (req, res, next) => {
   try {
-    const result = await revisionBatchService.createRevisionBatch({
-      ...req.body,
-      createdBy: req.currentUser?.id || req.body?.createdBy
-    });
+    const result = await revisionBatchService.createRevisionBatch(req.body, req.currentUser);
     result.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));
     sendSuccess(res, result, 202);
   } catch (error) {

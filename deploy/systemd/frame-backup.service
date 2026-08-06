@@ -1,0 +1,20 @@
+[Unit]
+Description=Frame verified PostgreSQL backup
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/frame/production.env
+ExecStart=/usr/local/sbin/frame-operations backup
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=frame-backup
+TimeoutStartSec=2h
+
+[Install]
+WantedBy=multi-user.target

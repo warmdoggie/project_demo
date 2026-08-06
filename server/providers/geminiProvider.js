@@ -1,14 +1,22 @@
-const fs = require("fs/promises");
-const path = require("path");
 const { ProxyAgent, setGlobalDispatcher } = require("undici");
-const { uploadsDir } = require("../config/storagePaths");
-const { createId } = require("../utils/ids");
+const { createHttpError } = require("../utils/errors");
 
 let proxyConfigured = false;
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function validatedRequestedCount(value, maxOutputCount) {
+  const requestedCount = value === undefined ? 1 : value;
+  if (typeof requestedCount !== "number"
+    || !Number.isInteger(requestedCount)
+    || requestedCount < 1
+    || requestedCount > maxOutputCount) {
+    throw createHttpError(400, "VALIDATION_ERROR", `requestedCount must be an integer from 1 to ${maxOutputCount}`);
+  }
+  return requestedCount;
 }
 
 function resolveGeminiImageModel(input = {}, env = process.env) {
@@ -73,20 +81,21 @@ function imagePartsFromResponse(response) {
   });
 }
 
-async function writeImageFile(base64Image, mimeType, index) {
-  await fs.mkdir(uploadsDir, { recursive: true });
-
+function imageOutputFromBase64(base64Image, mimeType, index) {
   const extension = mimeType === "image/jpeg" ? "jpg" : "png";
-  const fileName = `${createId("gemini")}-${index + 1}.${extension}`;
-  const filePath = path.join(uploadsDir, fileName);
-  const buffer = Buffer.from(base64Image, "base64");
-
-  await fs.writeFile(filePath, buffer);
+  const maxBytes = numberFromEnv("GENERATED_IMAGE_MAX_BYTES", 30 * 1024 * 1024);
+  const normalizedBase64 = String(base64Image || "").replace(/\s/g, "");
+  const padding = normalizedBase64.endsWith("==") ? 2 : normalizedBase64.endsWith("=") ? 1 : 0;
+  const estimatedBytes = Math.max(0, Math.floor(normalizedBase64.length * 3 / 4) - padding);
+  if (estimatedBytes > maxBytes) throw new Error("Gemini generated image exceeds the size limit");
+  const buffer = Buffer.from(normalizedBase64, "base64");
+  if (buffer.length > maxBytes) throw new Error("Gemini generated image exceeds the size limit");
 
   return {
-    fileName,
-    size: buffer.length,
-    url: `/uploads/${fileName}`
+    body: buffer,
+    fileName: `gemini-generated-${index + 1}.${extension}`,
+    mimeType,
+    size: buffer.length
   };
 }
 
@@ -142,6 +151,8 @@ async function callGemini(model, prompt) {
 }
 
 async function generate(input) {
+  const maxOutputCount = Math.min(6, numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6));
+  const requestedCount = validatedRequestedCount(input.requestedCount, maxOutputCount);
   const model = resolveGeminiImageModel(input);
   const response = await callGemini(model, buildPrompt(input));
   const imageParts = imagePartsFromResponse(response);
@@ -150,25 +161,19 @@ async function generate(input) {
     throw new Error("Gemini returned no generated images");
   }
 
-  const requestedCount = Math.max(1, Number(input.requestedCount) || 1);
-  const outputs = await Promise.all(imageParts.slice(0, requestedCount).map(async (part, index) => {
+  const outputs = imageParts.slice(0, requestedCount).map((part, index) => {
     const mimeType = part.mimeType || part.mime_type || "image/png";
-    const saved = await writeImageFile(part.data, mimeType, index);
+    const image = imageOutputFromBase64(part.data, mimeType, index);
 
     return {
-      fileName: saved.fileName,
-      mimeType,
-      size: saved.size,
-      storageType: "local",
-      url: saved.url,
-      thumbnailUrl: saved.url,
+      ...image,
       metadata: {
         provider: "gemini",
         model,
         imageType: input.imageType
       }
     };
-  }));
+  });
 
   return { outputs };
 }

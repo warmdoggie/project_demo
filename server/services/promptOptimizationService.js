@@ -6,6 +6,7 @@ const promptAgent = require("../agents/temuPromptAgent");
 const generationService = require("./generationService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
+const { findTaskForAccess, normalizeActor, ownershipInconsistent } = require("./workspaceAccessService");
 const { buildFactRegistry } = require("./promptFactRegistry");
 const { routeSlots } = require("./promptSlotRouter");
 const { getSlotSkill } = require("./temuSlotSkills");
@@ -40,6 +41,24 @@ function text(value) {
 
 function validation(message, details) {
   return createHttpError(400, "VALIDATION_ERROR", message, details);
+}
+
+function planForAccess(db, planId, actor, mode) {
+  const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
+  if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+  findTaskForAccess(db, plan.taskId, actor, mode);
+  return plan;
+}
+
+function itemForAccess(db, itemId, actor, mode) {
+  const item = db.promptOptimizationItems.find((candidate) => candidate.id === itemId);
+  if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
+  findTaskForAccess(db, item.taskId, actor, mode);
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.taskId !== item.taskId) {
+    ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
+  }
+  return item;
 }
 
 function recoverAbandonedPromptExecutions(executions, completedAt) {
@@ -94,14 +113,15 @@ function textStyleIr(styleText) {
   };
 }
 
-async function createPromptOptimization(input = {}, actorId = "local-user") {
+async function createPromptOptimization(input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const safeInput = sanitizePromptInput(input);
-  const factsSnapshot = normalizeProductFacts(safeInput.productFacts);
-  const suiteSlots = normalizeTemuSuiteSlots(safeInput, factsSnapshot);
   const taskId = text(safeInput.taskId);
   if (!taskId) throw validation("taskId is required");
   const database = await readDatabase();
-  if (!database.tasks.some((task) => task.id === taskId)) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+  findTaskForAccess(database, taskId, actor, "write");
+  const factsSnapshot = normalizeProductFacts(safeInput.productFacts);
+  const suiteSlots = normalizeTemuSuiteSlots(safeInput, factsSnapshot);
   const standardAssets = factsSnapshot.sourceAssetIds.filter((assetId) => (
     database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId)
   ));
@@ -143,7 +163,7 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     analysisRuns: [],
     promptExecutions: [],
     status: "draft",
-    createdBy: actorId,
+    createdBy: actor.id,
     createdAt: now,
     updatedAt: now
   };
@@ -151,7 +171,7 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
     ...db,
     promptOptimizationPlans: [plan, ...db.promptOptimizationPlans]
   }, {
-    actorId,
+    actorId: actor.id,
     action: "prompt_optimization.created",
     entityType: "promptOptimizationPlan",
     entityId: plan.id,
@@ -161,10 +181,11 @@ async function createPromptOptimization(input = {}, actorId = "local-user") {
   return { plan, items: [] };
 }
 
-async function analyzePromptOptimization(planId, actorId = "local-user") {
+async function analyzePromptOptimization(planId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
   const db = await readDatabase();
-  const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
-  if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+  const plan = planForAccess(db, planId, actor, "write");
   if (["confirmed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_ALREADY_PLANNED", "Planned or confirmed prompts cannot be re-analyzed");
   const standardAssets = plan.factsSnapshot.sourceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
   const styleReferenceAssets = plan.styleReferenceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
@@ -183,8 +204,7 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
   });
   const auditContext = { actorId, planId, taskId: plan.taskId };
   await updateDatabase((current) => {
-    const currentPlan = current.promptOptimizationPlans.find((item) => item.id === planId);
-    if (!currentPlan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+    const currentPlan = planForAccess(current, planId, actor, "write");
     if (["confirmed", "planned"].includes(currentPlan.status)) throw createHttpError(409, "PLAN_ALREADY_PLANNED", "Planned or confirmed prompts cannot be re-analyzed");
     const recovery = recoverAbandonedPromptExecutions(currentPlan?.promptExecutions, startedAt);
     if (recovery.recovered.some((item) => item.status === "started")) {
@@ -329,11 +349,12 @@ async function analyzePromptOptimization(planId, actorId = "local-user") {
   return { plan: updatedPlan, items: [] };
 }
 
-async function reviewPromptOptimization(planId, input = {}, actorId = "local-user") {
+async function reviewPromptOptimization(planId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
   let updatedPlan;
   await updateDatabase((db) => {
-    const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
-    if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+    const plan = planForAccess(db, planId, actor, "write");
     if (!["analyzed", "reviewed"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_ANALYZED", "Prompt analysis must complete before review");
     const knownClaimIds = new Set((plan.claimRegistry || []).map((claim) => claim.claimId));
     const requestedClaimIds = [...(input.verifiedClaimIds || []), ...(input.approvedCopies || []).map((copy) => copy.claimId)];
@@ -393,10 +414,11 @@ function planSuiteSlots(plan) {
   }, plan.factsSnapshot);
 }
 
-async function generatePlanItems(planId, actorId = "local-user") {
+async function generatePlanItems(planId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
   const db = await readDatabase();
-  const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
-  if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+  const plan = planForAccess(db, planId, actor, "write");
   if (plan.status === "confirmed") throw createHttpError(409, "PLAN_CONFIRMED", "Confirmed plans cannot be regenerated");
   if (!["reviewed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
   const suiteSlots = planSuiteSlots(plan);
@@ -627,12 +649,13 @@ async function generatePlanItems(planId, actorId = "local-user") {
   }
 }
 
-async function savePlanItemPrompt(itemId, input = {}, actorId = "local-user") {
+async function savePlanItemPrompt(itemId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
   const prompt = text(input.chinesePrompt);
   let updated;
   await updateDatabase((db) => {
-    const item = db.promptOptimizationItems.find((candidate) => candidate.id === itemId);
-    if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
+    const item = itemForAccess(db, itemId, actor, "write");
     const englishAdCopy = Object.prototype.hasOwnProperty.call(input, "englishAdCopy")
       ? text(input.englishAdCopy)
       : item.englishAdCopy;
@@ -671,11 +694,12 @@ async function savePlanItemPrompt(itemId, input = {}, actorId = "local-user") {
   return updated;
 }
 
-async function confirmPlan(planId, actorId = "local-user") {
+async function confirmPlan(planId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
   let updated;
   await updateDatabase((db) => {
-    const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
-    if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+    const plan = planForAccess(db, planId, actor, "write");
     const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
     if (items.length !== planSuiteSlots(plan).length || items.some((item) => !text(item.chinesePrompt))) {
       throw createHttpError(409, "PLAN_INCOMPLETE", "Every selected slot requires a prompt before confirmation");
@@ -697,11 +721,14 @@ async function confirmPlan(planId, actorId = "local-user") {
   return updated;
 }
 
-async function getPromptOptimization(planId) {
+async function getPromptOptimization(planId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
-  const plan = db.promptOptimizationPlans.find((item) => item.id === planId);
-  if (!plan) throw createHttpError(404, "NOT_FOUND", "Prompt optimization plan was not found");
+  const plan = planForAccess(db, planId, actor, "read");
   const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
+  if (items.some((item) => item.taskId !== plan.taskId)) {
+    ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
+  }
   const itemIds = new Set(items.map((item) => item.id));
   return {
     plan,
@@ -710,10 +737,11 @@ async function getPromptOptimization(planId) {
   };
 }
 
-async function startItemGeneration(itemId, input = {}, actorId = "local-user") {
+async function startItemGeneration(itemId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
   const db = await readDatabase();
-  const item = db.promptOptimizationItems.find((candidate) => candidate.id === itemId);
-  if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
+  const item = itemForAccess(db, itemId, actor, "write");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.status !== "confirmed") {
     throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
@@ -743,13 +771,14 @@ async function startItemGeneration(itemId, input = {}, actorId = "local-user") {
     canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
     createdBy: actorId
-  });
+  }, actor);
 }
 
-async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-user") {
+async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
   const db = await readDatabase();
-  const item = db.promptOptimizationItems.find((candidate) => candidate.id === itemId);
-  if (!item) throw createHttpError(404, "NOT_FOUND", "Prompt optimization item was not found");
+  const item = itemForAccess(db, itemId, actor, "write");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
   const registry = buildFactRegistry(plan.factsSnapshot);
@@ -814,7 +843,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorId = "local-
     canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
     createdBy: actorId
-  });
+  }, actor);
 }
 
 module.exports = {

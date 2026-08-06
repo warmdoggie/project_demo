@@ -1,7 +1,4 @@
-function generateMockUrl(index, size) {
-  const encodedSize = encodeURIComponent(size || "1:1");
-  return `/mock/generated-${index + 1}.svg?size=${encodedSize}`;
-}
+const MOCK_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+3n0YVQAAAABJRU5ErkJggg==", "base64");
 
 async function generate(input) {
   const count = input.requestedCount || 1;
@@ -13,12 +10,10 @@ async function generate(input) {
 
   return {
     outputs: Array.from({ length: count }, (_, index) => ({
-      fileName: `mock-generated-${index + 1}.svg`,
-      mimeType: "image/svg+xml",
-      size: 0,
-      storageType: "local",
-      url: generateMockUrl((input.slotIndex || index + 1) - 1, input.modelConfig?.size),
-      thumbnailUrl: generateMockUrl((input.slotIndex || index + 1) - 1, input.modelConfig?.size),
+      body: MOCK_PNG,
+      fileName: `mock-generated-${index + 1}.png`,
+      mimeType: "image/png",
+      size: MOCK_PNG.length,
       metadata: {
         provider: "mock",
         imageType: input.imageType,

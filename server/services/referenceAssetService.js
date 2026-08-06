@@ -5,6 +5,15 @@ const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { uploadsDir } = require("../config/storagePaths");
+const { createObjectStorage } = require("../storage/objectStorage");
+const {
+  filterReferencesForRead,
+  findReferenceForAccess,
+  normalizeActor,
+  ownerSummary
+} = require("./workspaceAccessService");
+
+const defaultObjectStorage = createObjectStorage();
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -29,41 +38,61 @@ function normalizeReferenceAssetInput(input) {
     mimeType: normalizeString(input?.mimeType) || "application/octet-stream",
     size: normalizeSize(input?.size),
     storageType: normalizeString(input?.storageType) || "local",
+    bucket: normalizeString(input?.bucket),
+    objectKey: normalizeString(input?.objectKey),
+    sha256: normalizeString(input?.sha256),
+    width: normalizeSize(input?.width),
+    height: normalizeSize(input?.height),
     createdBy: normalizeString(input?.createdBy)
   };
 }
 
-async function createReferenceAsset(input) {
-  const normalized = normalizeReferenceAssetInput(input);
+async function createReferenceAsset(input, options = {}) {
+  const actor = normalizeActor(options.actor);
+  const normalized = normalizeReferenceAssetInput({ ...input, createdBy: actor.id });
+  const preallocatedId = options.allowPreallocatedId ? normalizeString(input?.id) : "";
   const now = new Date().toISOString();
   const asset = {
-    id: createId("reference"),
+    id: preallocatedId || createId("reference"),
     ...normalized,
+    ownerUserId: actor.id,
+    ownershipState: "owned",
     createdAt: now
   };
 
-  await updateDatabase((db) => appendAuditLog({
-    ...db,
-    referenceAssets: [asset, ...(db.referenceAssets || [])]
-  }, {
+  await updateDatabase((db) => {
+    if (preallocatedId && (db.referenceAssets || []).some((item) => item.id === preallocatedId)) {
+      throw createHttpError(409, "CONFLICT", "Reference asset ID already exists");
+    }
+    return appendAuditLog({
+      ...db,
+      referenceAssets: [asset, ...(db.referenceAssets || [])]
+    }, {
     actorId: asset.createdBy,
     action: "reference_asset.created",
     entityType: "referenceAsset",
     entityId: asset.id,
     metadata: { storageType: asset.storageType, mimeType: asset.mimeType },
     createdAt: now
-  }));
+    });
+  });
 
   return asset;
 }
 
-async function listReferenceAssets(filters = {}) {
+async function listReferenceAssets(filters = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 200);
 
-  return (db.referenceAssets || [])
+  return filterReferencesForRead(db.referenceAssets, actor)
+    .filter((asset) => asset.deletionPending !== true)
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    .slice(0, limit);
+    .slice(0, limit)
+    .map((asset) => {
+      const owner = ownerSummary(db, asset.ownerUserId, actor);
+      return owner === undefined ? asset : { ...asset, owner };
+    });
 }
 
 function localUploadPath(url) {
@@ -71,24 +100,52 @@ function localUploadPath(url) {
   return path.join(uploadsDir, path.basename(url));
 }
 
-async function deleteReferenceAsset(id, actorId) {
+function isReferencedBy(deleted, assets) {
+  const deletedObjectKey = normalizeString(deleted.objectKey);
+  if (deletedObjectKey) {
+    return assets.some((asset) => (
+      normalizeString(asset.bucket) === normalizeString(deleted.bucket)
+        && normalizeString(asset.objectKey) === deletedObjectKey
+    ));
+  }
+  return assets.some((asset) => asset.url === deleted.url);
+}
+
+async function deleteReferenceAsset(id, actorInput, options = {}) {
+  const actor = normalizeActor(actorInput);
   const normalizedId = normalizeString(id);
+  const objectStorage = options.objectStorage || defaultObjectStorage;
   let deleted;
   let isStillReferenced = false;
+  let needsPhysicalDelete = false;
+  let markedPending = false;
 
   await updateDatabase((db) => {
-    deleted = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
-    if (!deleted) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
+    deleted = findReferenceForAccess(db, normalizedId, actor, "write");
 
     const remainingReferences = (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
-    isStillReferenced = [...remainingReferences, ...(db.assets || [])]
-      .some((asset) => asset.url === deleted.url);
+    const remainingAssets = [...remainingReferences, ...(db.assets || [])];
+    const deletedObjectKey = normalizeString(deleted.objectKey);
+    isStillReferenced = isReferencedBy(deleted, remainingAssets);
+
+    const hasPhysicalFile = Boolean(deletedObjectKey || localUploadPath(deleted.url));
+    needsPhysicalDelete = !isStillReferenced && hasPhysicalFile;
+
+    if (needsPhysicalDelete) {
+      markedPending = true;
+      return {
+        ...db,
+        referenceAssets: (db.referenceAssets || []).map((asset) => (
+          asset.id === normalizedId ? { ...asset, deletionPending: true } : asset
+        ))
+      };
+    }
 
     return appendAuditLog({
       ...db,
       referenceAssets: remainingReferences
     }, {
-      actorId: normalizeString(actorId),
+      actorId: actor.id,
       action: "reference_asset.deleted",
       entityType: "referenceAsset",
       entityId: deleted.id,
@@ -97,14 +154,48 @@ async function deleteReferenceAsset(id, actorId) {
     });
   });
 
+  if (markedPending) {
+    const latest = await readDatabase();
+    const latestReferences = (latest.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
+    if (isReferencedBy(deleted, [...latestReferences, ...(latest.assets || [])])) {
+      isStillReferenced = true;
+      needsPhysicalDelete = false;
+    }
+  }
+
+  const objectKey = normalizeString(deleted.objectKey);
+  if (objectKey && needsPhysicalDelete) {
+    await objectStorage.deleteObject({ key: objectKey });
+  }
+
   const filePath = localUploadPath(deleted.url);
-  if (filePath && !isStillReferenced) {
+  if (!objectKey && filePath && needsPhysicalDelete) {
     await fs.unlink(filePath).catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });
   }
 
-  return { ...deleted, retainedFile: isStillReferenced };
+  if (markedPending) {
+    await updateDatabase((db) => {
+      const pending = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
+      if (!pending) return db;
+      return appendAuditLog({
+        ...db,
+        referenceAssets: (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId)
+      }, {
+        actorId: actor.id,
+        action: "reference_asset.deleted",
+        entityType: "referenceAsset",
+        entityId: deleted.id,
+        metadata: { retainedFile: isStillReferenced },
+        createdAt: new Date().toISOString()
+      });
+    });
+  }
+
+  const result = { ...deleted, retainedFile: isStillReferenced };
+  delete result.deletionPending;
+  return result;
 }
 
 module.exports = {

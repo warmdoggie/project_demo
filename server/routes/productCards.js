@@ -4,7 +4,7 @@ const path = require("path");
 const productCardService = require("../services/productCardService");
 const productImageService = require("../services/productImageService");
 const { requireAuth, requireRole } = require("../middleware/auth");
-const { uploadImages, validateUploadedImageBytes } = require("../middleware/upload");
+const { uploadProductImages, validateUploadedImageBytes } = require("../middleware/upload");
 const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
 
@@ -118,7 +118,7 @@ router.post("/product-skus/:id/archive", requireRole(writeRoles), async (req, re
 router.post(
   "/product-cards/:id/images",
   requireRole(writeRoles),
-  uploadImages.array("files", 8),
+  uploadProductImages.array("files", 8),
   validateUploadedImageBytes,
   async (req, res, next) => {
     const files = req.files || [];

@@ -4,6 +4,7 @@ const generationService = require("./generationService");
 const versionService = require("./versionService");
 const { compileSkuImagePrompt, normalizeSkuImageFacts, suggestSkuImageFacts } = require("./skuImagePromptCompiler");
 const { createHttpError } = require("../utils/errors");
+const { findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
 
 const KIND_IMAGE_TYPE = Object.freeze({ texture: "sku", model: "model" });
 const PRODUCT_TYPES = new Set(["product_white_bg", "product_angle", "product_standard"]);
@@ -25,10 +26,10 @@ function latestGenerationJob(jobs, taskId, imageType) {
     })[0];
 }
 
-async function context(taskId, assetIds) {
+async function context(taskId, assetIds, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
-  const task = db.tasks.find((item) => item.id === taskId);
-  if (!task) fail(404, "NOT_FOUND", "SKU image task was not found");
+  const task = findTaskForAccess(db, taskId, actor, "write");
   if (task.workflowType !== "sku_image") fail(409, "WORKFLOW_TYPE_MISMATCH", "SKU image operation requires a sku_image task");
   const ids = [...new Set((assetIds || []).map(String))];
   const assets = ids.map((id) => db.assets.find((item) => item.id === id && item.taskId === taskId && PRODUCT_TYPES.has(item.type))).filter(Boolean);
@@ -36,13 +37,13 @@ async function context(taskId, assetIds) {
   if (assets.some((asset) => !PRODUCT_IMAGE_MIME_TYPES.has(String(asset.mimeType || "").toLowerCase()))) {
     fail(400, "VALIDATION_ERROR", "Use PNG, JPEG, or WebP task-owned product images");
   }
-  return { db, task, assets };
+  return { actor, db, task, assets };
 }
 
-async function prefillSkuImage(taskId) {
+async function prefillSkuImage(taskId, actorInput) {
+  const actor = normalizeActor(actorInput);
   const db = await readDatabase();
-  const task = db.tasks.find((item) => item.id === taskId);
-  if (!task) fail(404, "NOT_FOUND", "SKU image task was not found");
+  const task = findTaskForAccess(db, taskId, actor, "write");
   if (task.workflowType !== "sku_image") fail(409, "WORKFLOW_TYPE_MISMATCH", "SKU image operation requires a sku_image task");
   const assets = db.assets.filter((item) => item.taskId === taskId && PRODUCT_TYPES.has(item.type)).slice(0, 2);
   if (!assets.length) fail(400, "VALIDATION_ERROR", "Upload a product image before prefill");
@@ -51,8 +52,8 @@ async function prefillSkuImage(taskId) {
   return { suggestions, uncertainties, analyzer: result.meta };
 }
 
-async function generateSkuImages(taskId, input = {}, actorId) {
-  const { task, assets } = await context(taskId, input.assetIds);
+async function generateSkuImages(taskId, input = {}, actorInput) {
+  const { actor, task, assets } = await context(taskId, input.assetIds, actorInput);
   const facts = normalizeSkuImageFacts(input.facts);
   const kinds = [...new Set(Array.isArray(input.kinds) ? input.kinds : ["texture"] )];
   if (!kinds.length || kinds.some((kind) => !KIND_IMAGE_TYPE[kind])) fail(400, "VALIDATION_ERROR", "kinds must contain texture or model");
@@ -61,15 +62,18 @@ async function generateSkuImages(taskId, input = {}, actorId) {
     prompt: compileSkuImagePrompt({ kind, userPrompt: input.userPrompt, facts, assetIds: assets.map((asset) => asset.id) })
   }));
   const taskIdentity = facts.skuName ? { title: facts.skuName, sku: facts.skuName } : {};
-  await updateDatabase((db) => ({
-    ...db,
-    tasks: db.tasks.map((item) => item.id === taskId ? {
+  await updateDatabase((db) => {
+    findTaskForAccess(db, taskId, actor, "write");
+    return {
+      ...db,
+      tasks: db.tasks.map((item) => item.id === taskId ? {
       ...item,
       ...taskIdentity,
       brief: { ...item.brief, skuImagePrompt: input.userPrompt.trim(), skuImageFacts: facts },
       updatedAt: new Date().toISOString()
-    } : item)
-  }));
+      } : item)
+    };
+  });
   const jobs = [];
   for (const { kind, prompt } of prompts) {
     const result = await generationService.createGenerationJob(task.id, {
@@ -79,18 +83,19 @@ async function generateSkuImages(taskId, input = {}, actorId) {
       prompt,
       modelConfig: input.modelConfig,
       idempotencyKey: `${String(input.idempotencyKey || Date.now())}:${kind}`,
-      createdBy: actorId
-    });
+      createdBy: actor.id
+    }, actor);
     jobs.push({ kind, job: result.job });
   }
   return { task: { ...task, ...taskIdentity }, jobs };
 }
 
-async function selectSkuImageResults(taskId, versionIds) {
+async function selectSkuImageResults(taskId, versionIds, actorInput) {
+  const actor = normalizeActor(actorInput);
   const ids = [...new Set(Array.isArray(versionIds) ? versionIds.map(String) : [])];
   const db = await readDatabase();
-  const task = db.tasks.find((item) => item.id === taskId);
-  if (!task || task.workflowType !== "sku_image") fail(404, "NOT_FOUND", "SKU image task was not found");
+  const task = findTaskForAccess(db, taskId, actor, "write");
+  if (task.workflowType !== "sku_image") fail(404, "NOT_FOUND", "SKU image task was not found");
   const versions = ids.map((id) => db.generatedVersions.find((item) => item.id === id && item.taskId === taskId)).filter(Boolean);
   if (versions.length !== ids.length) fail(400, "VALIDATION_ERROR", "Selections must belong to the SKU image task");
   const texture = versions.filter((item) => item.imageType === "sku");
@@ -108,7 +113,7 @@ async function selectSkuImageResults(taskId, versionIds) {
       fail(400, "VALIDATION_ERROR", "Selections require a complete generation group with exactly two versions");
     }
   });
-  return versionService.selectVersions(ids);
+  return versionService.selectVersions(ids, actor);
 }
 
 module.exports = { generateSkuImages, prefillSkuImage, selectSkuImageResults };

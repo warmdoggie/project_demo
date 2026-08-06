@@ -223,9 +223,17 @@ async function validateUploadedImageBytes(req, res, next) {
   }
 }
 
-const uploadImages = multer({
+const uploadProductImages = multer({
   storage,
   fileFilter,
+  limits: {
+    fileSize: Number(process.env.UPLOAD_MAX_SIZE || 10 * 1024 * 1024),
+    files: Number(process.env.UPLOAD_MAX_FILES || 8)
+  }
+});
+
+const uploadImages = multer({
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: Number(process.env.UPLOAD_MAX_SIZE || 10 * 1024 * 1024),
     files: Number(process.env.UPLOAD_MAX_FILES || 8)
@@ -235,5 +243,6 @@ const uploadImages = multer({
 module.exports = {
   detectedImageType,
   uploadImages,
+  uploadProductImages,
   validateUploadedImageBytes
 };

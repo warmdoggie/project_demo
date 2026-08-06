@@ -1,5 +1,6 @@
 require("./config/env");
 const express = require("express");
+const helmet = require("helmet");
 const session = require("express-session");
 const path = require("path");
 const auditLogRoutes = require("./routes/auditLogs");
@@ -13,13 +14,15 @@ const referenceAssetRoutes = require("./routes/referenceAssets");
 const promptOptimizationRoutes = require("./routes/promptOptimizations");
 const productCardRoutes = require("./routes/productCards");
 const singlePromptDraftRoutes = require("./routes/singlePromptDrafts");
+const storedObjectRoutes = require("./routes/storedObjects");
 const precisionWorkflowRoutes = require("./routes/precisionWorkflows");
 const revisionBatchRoutes = require("./routes/revisionBatches");
 const skuImageRoutes = require("./routes/skuImages");
 const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
 const verificationReportRoutes = require("./routes/verificationReports");
-const { attachCurrentUser, requireAuth } = require("./middleware/auth");
+const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
+const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
@@ -29,6 +32,12 @@ const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
 const imageProcessingRunner = require("./services/imageProcessingRunner");
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
+const { getPool } = require("./repositories/postgresRepository");
+const {
+  createSessionOptions,
+  createSessionStore,
+  trustProxyHops
+} = require("./services/sessionService");
 
 const runtimeConfig = assertRuntimeConfig();
 for (const warning of runtimeConfig.warnings) {
@@ -44,19 +53,23 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
-app.use(session({
-  name: "frame.sid",
-  secret: process.env.SESSION_SECRET || "dev-session-secret-change-me",
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    sameSite: isProduction ? "strict" : "lax",
-    secure: isProduction,
-    maxAge: 1000 * 60 * 60 * 8
+app.set("trust proxy", trustProxyHops(process.env));
+app.disable("x-powered-by");
+app.use(isProduction ? helmet({
+  contentSecurityPolicy: {
+    directives: {
+      imgSrc: ["'self'", "data:", "blob:", "https://heci-002.oss-cn-heyuan.aliyuncs.com"]
+    }
   }
-}));
+}) : helmet());
+app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
+app.use(session(createSessionOptions({
+  env: process.env,
+  store: createSessionStore({
+    pool: getPool(),
+    tableName: process.env.SESSION_TABLE_NAME
+  })
+})));
 app.use(attachCurrentUser);
 
 app.use((req, res, next) => {
@@ -86,8 +99,11 @@ app.use("/uploads", requireAuth, express.static(uploadsDir));
 app.get("/mock/generated-:index.svg", sendMockGeneratedImage);
 app.get("/mock/generated-:index.png", sendMockGeneratedImage);
 app.use("/api/auth", authRoutes);
-app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/health", healthRoutes);
+app.use("/api", isProduction ? requireAuthAlways : requireAuth);
+app.use("/api", rejectWorkspaceIdentityOverride);
+app.use("/api/stored-objects", storedObjectRoutes);
+app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api", singlePromptDraftRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);

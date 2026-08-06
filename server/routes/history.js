@@ -11,7 +11,7 @@ function createHistoryRouter(dependencies = {}) {
 
   router.get("/:versionId/download", requireAuth, async (req, res, next) => {
     try {
-      const result = await historyDownloadService.getDownload(req.params.versionId);
+      const result = await historyDownloadService.getDownload(req.params.versionId, { actor: req.currentUser });
       res.status(200);
       res.type(result.mimeType);
       res.attachment(result.fileName);
@@ -21,9 +21,9 @@ function createHistoryRouter(dependencies = {}) {
     }
   });
 
-  router.get("/", async (req, res, next) => {
+  router.get("/", requireAuth, async (req, res, next) => {
     try {
-      const items = await historyService.listHistory(req.query);
+      const items = await historyService.listHistory(req.query, req.currentUser);
       sendSuccess(res, { items });
     } catch (error) {
       next(error);

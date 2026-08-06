@@ -112,7 +112,71 @@ async function main() {
   assert.ok(styles.includes(".standardization-preview.checkerboard"), "Checkerboard preview is visibly distinct");
   assert.ok(serverSource.includes('"/productImageStandardization.js"'), "Express serves the frontend controller");
 
-  console.log(JSON.stringify({ ok: true, cases: 31 }, null, 2));
+  let createProductStandardizationAvailability;
+  try {
+    ({ createProductStandardizationAvailability } = require(path.join(root, "app.js")));
+  } catch {
+    createProductStandardizationAvailability = undefined;
+  }
+  assert.equal(
+    typeof createProductStandardizationAvailability,
+    "function",
+    "App exposes testable standardization availability behavior"
+  );
+  const availabilityRequests = [];
+  const trigger = { hidden: false };
+  const status = { hidden: true, textContent: "" };
+  let modalOpened = false;
+  const availability = createProductStandardizationAvailability({
+    request: async (url, options) => {
+      availabilityRequests.push([url, options?.method || "GET"]);
+      return { enabled: false, reason: "BACKGROUND_REMOVAL_DISABLED" };
+    },
+    statusElement: status,
+    open: async () => {
+      modalOpened = true;
+      availabilityRequests.push(["/api/assets/reference_1/standardize", "POST"]);
+    }
+  });
+  availability.registerTrigger(trigger);
+  await availability.initialize();
+  const didOpen = await availability.tryOpen({ id: "reference_1" }, trigger);
+  assert.equal(trigger.hidden, true, "Disabled availability hides the actionable trigger");
+  assert.equal(status.textContent, "商品图标准化暂未开放");
+  assert.equal(status.hidden, false);
+  assert.equal(didOpen, false);
+  assert.equal(modalOpened, false, "Disabled availability never opens the modal");
+  assert.deepEqual(availabilityRequests, [["/api/image-processing/availability", "GET"]]);
+
+  const enabledTrigger = { hidden: true };
+  let enabledOpenCount = 0;
+  const enabledAvailability = createProductStandardizationAvailability({
+    request: async () => ({ enabled: true }),
+    statusElement: { hidden: false, textContent: "" },
+    open: async () => { enabledOpenCount += 1; }
+  });
+  enabledAvailability.registerTrigger(enabledTrigger);
+  await enabledAvailability.initialize();
+  assert.equal(enabledTrigger.hidden, false, "Only an explicit enabled response reveals the trigger");
+  assert.equal(await enabledAvailability.tryOpen({ id: "reference_2" }, enabledTrigger), true);
+  assert.equal(enabledOpenCount, 1);
+
+  const detachedTrigger = { hidden: false };
+  const rerenderedTrigger = { hidden: false };
+  const rerenderAvailability = createProductStandardizationAvailability({
+    request: async () => ({ enabled: true }),
+    statusElement: { hidden: false, textContent: "" },
+    open: async () => {}
+  });
+  rerenderAvailability.registerTrigger(detachedTrigger);
+  assert.equal(detachedTrigger.hidden, true);
+  rerenderAvailability.clearTriggers();
+  rerenderAvailability.registerTrigger(rerenderedTrigger);
+  await rerenderAvailability.initialize();
+  assert.equal(rerenderedTrigger.hidden, false, "The current render receives availability state");
+  assert.equal(detachedTrigger.hidden, true, "A detached trigger must be released before the next render");
+
+  console.log(JSON.stringify({ ok: true, cases: 42 }, null, 2));
 }
 
 main().catch((error) => {

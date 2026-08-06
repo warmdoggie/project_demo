@@ -15,9 +15,12 @@ const assetRoutes = require("../routes/assets");
 const skuImageRoutes = require("../routes/skuImages");
 const generationJobRoutes = require("../routes/generationJobs");
 const historyRoutes = require("../routes/history");
-const { attachCurrentUser } = require("../middleware/auth");
 const { sendError } = require("../utils/response");
 const { ensureDatabase } = require("../repositories/storageRepository");
+const ONE_PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
 
 function assertRootVerifyCoverage() {
   const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8"));
@@ -53,7 +56,10 @@ async function waitForJob(baseUrl, jobId) {
 function createApp() {
   const app = express();
   app.use(express.json());
-  app.use(attachCurrentUser);
+  app.use((req, res, next) => {
+    req.currentUser = { id: "sku-http-designer", role: "designer" };
+    next();
+  });
   app.use("/api/tasks", taskRoutes);
   app.use("/api/tasks/:taskId/assets", assetRoutes);
   app.use("/api", skuImageRoutes);
@@ -91,7 +97,7 @@ async function main() {
     const taskId = created.payload.data.task.id;
 
     const form = new FormData();
-    form.append("files", new Blob(["sku-image"], { type: "image/png" }), "04.png");
+    form.append("files", new Blob([ONE_PIXEL_PNG], { type: "image/png" }), "04.png");
     form.append("type", "product_white_bg");
     const upload = await request(baseUrl, `/api/tasks/${taskId}/assets/upload`, { method: "POST", body: form });
     assert.equal(upload.response.status, 201);

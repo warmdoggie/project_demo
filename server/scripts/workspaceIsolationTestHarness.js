@@ -1,0 +1,64 @@
+const { emptyDatabase } = require("../repositories/jsonRepository");
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+const actorFixtures = Object.freeze({
+  userA: Object.freeze({ id: "user_a", role: "designer", name: "A User", email: "a@example.com" }),
+  userB: Object.freeze({ id: "user_b", role: "operator", name: "B User", email: "b@example.com" }),
+  admin: Object.freeze({ id: "user_admin", role: "admin", name: "Admin", email: "admin@example.com" })
+});
+
+function baseWorkspaceDatabase() {
+  const { userA, userB, admin } = actorFixtures;
+  return {
+    ...clone(emptyDatabase),
+    users: [userA, userB, admin].map((user) => ({ ...user, status: "active", sessionVersion: 1 })),
+    tasks: [
+      { id: "task_a", title: "A Task", ownerUserId: "user_a", ownershipState: "owned", createdBy: "user_a", createdAt: "2026-08-01T01:00:00.000Z", updatedAt: "2026-08-01T01:00:00.000Z" },
+      { id: "task_b", title: "B Task", ownerUserId: "user_b", ownershipState: "owned", createdBy: "user_b", createdAt: "2026-08-01T02:00:00.000Z", updatedAt: "2026-08-01T02:00:00.000Z" },
+      { id: "task_legacy", title: "Legacy Task", ownerUserId: null, ownershipState: "legacy-unowned", createdBy: "local-user", createdAt: "2026-08-01T03:00:00.000Z", updatedAt: "2026-08-01T03:00:00.000Z" }
+    ],
+    referenceAssets: [
+      { id: "reference_a", ownerUserId: "user_a", ownershipState: "owned", createdBy: "user_a", fileName: "a.png", createdAt: "2026-08-01T01:00:00.000Z" },
+      { id: "reference_b", ownerUserId: "user_b", ownershipState: "owned", createdBy: "user_b", fileName: "b.png", createdAt: "2026-08-01T02:00:00.000Z" },
+      { id: "reference_legacy", ownerUserId: null, ownershipState: "legacy-unowned", createdBy: "local-user", fileName: "legacy.png", createdAt: "2026-08-01T03:00:00.000Z" }
+    ]
+  };
+}
+
+function installStorageFixture(database) {
+  const storagePath = require.resolve("../repositories/storageRepository");
+  const storage = require(storagePath);
+  const originalExports = require.cache[storagePath].exports;
+  let pendingUpdate = Promise.resolve();
+  const fixtureExports = {
+    ...storage,
+    ensureDatabase: async () => clone(database.current),
+    readDatabase: async () => clone(database.current),
+    writeDatabase: async (next) => {
+      database.current = clone(next);
+      return clone(database.current);
+    },
+    updateDatabase: (updater) => {
+      const operation = pendingUpdate.then(async () => {
+        database.current = clone(await updater(clone(database.current)));
+        return clone(database.current);
+      });
+      pendingUpdate = operation.catch(() => undefined);
+      return operation;
+    }
+  };
+  require.cache[storagePath].exports = fixtureExports;
+  return function restoreStorageFixture() {
+    require.cache[storagePath].exports = originalExports;
+  };
+}
+
+module.exports = {
+  actorFixtures,
+  baseWorkspaceDatabase,
+  clone,
+  installStorageFixture
+};
