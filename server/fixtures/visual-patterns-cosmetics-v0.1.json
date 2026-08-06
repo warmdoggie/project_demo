@@ -1,0 +1,112 @@
+{
+  "sourceRoot": "reviewed_ppt_curated_reference",
+  "version": "visual-patterns-cosmetics-v0.1",
+  "provenanceRecords": [
+    { "refId": "reference_ppt_slide_12", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 12, "evidenceKind": "curated_reference" },
+    { "refId": "reference_ppt_slide_18", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 18, "evidenceKind": "curated_reference" },
+    { "refId": "reference_ppt_slide_23", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 23, "evidenceKind": "curated_reference" },
+    { "refId": "reference_ppt_slide_31", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 31, "evidenceKind": "curated_reference" },
+    { "refId": "reference_ppt_slide_37", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 37, "evidenceKind": "curated_reference" },
+    { "refId": "reference_ppt_slide_44", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 44, "evidenceKind": "curated_reference" },
+    { "refId": "reference_ppt_slide_51", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 51, "evidenceKind": "curated_reference" },
+    { "refId": "reference_ppt_slide_58", "sourceDocument": "reviewed_cosmetics_patterns.pptx", "slideNumber": 58, "evidenceKind": "curated_reference" }
+  ],
+  "patterns": [
+    {
+      "patternId": "cosmetics.hero.product_effect.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["hero"],
+      "sampleRefs": ["reference_ppt_slide_12"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "hero" }, { "fieldId": "D04.F027", "operator": "range", "value": [1, 2] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    },
+    {
+      "patternId": "cosmetics.product_detail.lip_texture.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["product_detail"],
+      "sampleRefs": ["reference_ppt_slide_18"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "detail" }, { "fieldId": "D04.F027", "operator": "range", "value": [1, 2] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    },
+    {
+      "patternId": "cosmetics.sku_series.swatch_grid.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["sku_series"],
+      "sampleRefs": ["reference_ppt_slide_23"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "sku_series" }, { "fieldId": "D04.F027", "operator": "range", "value": [2, 12] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    },
+    {
+      "patternId": "cosmetics.comparison.foundation_before_after.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["comparison"],
+      "sampleRefs": ["reference_ppt_slide_31"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "comparison" }, { "fieldId": "D04.F027", "operator": "range", "value": [1, 2] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    },
+    {
+      "patternId": "cosmetics.product_detail.highlighter_shimmer.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["product_detail"],
+      "sampleRefs": ["reference_ppt_slide_37"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "detail" }, { "fieldId": "D04.F027", "operator": "range", "value": [1, 2] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    },
+    {
+      "patternId": "cosmetics.ingredients.ingredient_evidence.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["ingredients"],
+      "sampleRefs": ["reference_ppt_slide_44"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "ingredients" }, { "fieldId": "D04.F027", "operator": "range", "value": [1, 3] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    },
+    {
+      "patternId": "cosmetics.usage_advice.steps.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["usage_advice"],
+      "sampleRefs": ["reference_ppt_slide_51"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "usage_advice" }, { "fieldId": "D04.F027", "operator": "range", "value": [1, 4] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    },
+    {
+      "patternId": "cosmetics.sku_series.product_lineup.v0",
+      "categoryScope": ["cosmetics"],
+      "slotScope": ["sku_series"],
+      "sampleRefs": ["reference_ppt_slide_58"],
+      "stablePatterns": [{ "fieldId": "D02.F010", "operator": "equals", "value": "sku_series" }, { "fieldId": "D04.F027", "operator": "range", "value": [2, 6] }],
+      "variationAxes": ["D07.F051", "D08.F059"],
+      "forbiddenElements": ["competitor_identity", "unverified_claim", "incorrect_sku"],
+      "evidenceStrength": "curated_reference",
+      "knownBiases": ["cosmetics-heavy", "no-controlled-conversion-data"],
+      "version": "visual-patterns-cosmetics-v0.1"
+    }
+  ]
+}

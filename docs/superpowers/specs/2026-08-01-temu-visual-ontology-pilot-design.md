@@ -26,7 +26,7 @@
 → 保真门、合规门和分项评价
 ```
 
-120 个字段是研究和描述层的最大字段池，不是每张图片的必填表，也不是一次生图的 Prompt 长度。每张图片预计启用 35–60 个字段，每次生图预计选择 15–30 条约束。
+120 个字段是研究和描述层的最大字段池，不是每张图片的必填表，也不是一次生图的 Prompt 长度。每张图片预计启用 35–70 个字段，每次生图预计选择 15–30 条约束。
 
 ## 2. 背景与现状
 
@@ -156,6 +156,8 @@ compliance_status
 - `assurance`：保障型卖点。
 
 首轮候选规则：一套图尽量不超过 4 个主要卖点，主卖点不超过 2 个；该规则必须通过试验验证后才能升级为默认规则。
+
+FABE 批准不能依赖进程内对象身份或调用方填写的 `approved` 字符串。批准结果必须可序列化，包含规范化 claim/evidence 内容、schema 版本、review id、reviewer、review timestamp、claim digest 和 approval artifact digest；编译器跨 JSON 边界重新计算摘要，并验证 evidence ref 指向真实商品事实或已准备样本。批准后内容及规范化 registry 深冻结，claim id trim 后重复即拒绝。
 
 ### 6.3 第三层：视觉本体
 
@@ -483,6 +485,8 @@ version
 
 最终约束总量控制在 15–30 条。
 
+约束包根级必须携带 visual constraint schema/compiler 版本、fact/FABE/annotation/pattern-control/prepared-manifest/task-context input digests、逐来源 digest 和 pack content digest。Prompt adapter 对序列化 pack 重新验证摘要及 provenance-to-input 绑定，不能接受调用方自报 provenance。没有批准模式卡片的类目使用带 provenance 与 known bias 的 `no_pattern_control`，不得补造跨类目模式。
+
 ## 12. Skill 与 harness 分工
 
 ### 12.1 Skill
@@ -561,6 +565,8 @@ review_status
 dataset_version
 ```
 
+真实 pilot 还必须记录 product family、来源或内部来源、captured time、width/height、review status、rights status、rights reviewer/time。真实 `prepare` envelope 为 30–60 张图片、12–20 个 listing、4–6 个类目；六条 synthetic fixture 只验证 unit schema，不能通过真实准备门。
+
 ### 13.4 去重
 
 - SHA-256 识别完全重复。
@@ -610,12 +616,14 @@ dataset_version
 4. 记录可观察、需推断、不适用、模糊和重复字段。
 5. 对关键样本做双人独立标注。
 
+自动协议使用版本化 annotation batch；每条记录保存 sample id、ontology version、完整 context、开放描述、开始/结束时间、适用字段值和 evidence regions。左右 batch 必须具有严格相同且无重复的 sample set，每条记录先通过 annotation schema/applicability，再计算 coverage、agreement、median review time，并在 adjudication 中保留两侧值与证据。
+
 通过条件：
 
 - 重要视觉信息覆盖率约 90%。
 - 核心枚举字段人工一致率约 80%。
 - 模糊或重复字段不超过 10%–15%。
-- 每张图实际启用约 35–60 个字段。
+- 每张图实际启用约 35–70 个字段。
 - 熟练后人工审核约 5–10 分钟/张。
 
 ### 14.2 实验二：模式提炼
@@ -636,6 +644,8 @@ dataset_version
 - 每组每任务至少生成 3 个候选。
 - 模型支持时固定随机条件。
 - 盲评材料隐藏方案身份。
+
+评分必须绑定 digest 校验后的 evaluator vector；rating 不得自报 critical error count 或 task completion。盲评使用显式 pairwise `left` / `right` / `tie` contract，public cell 与 private mapping 严格一一对应，所有分母和 component delta 由 evaluator vector 与 private mapping 确定性计算。
 
 通过条件：
 

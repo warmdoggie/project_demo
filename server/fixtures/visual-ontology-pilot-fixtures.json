@@ -1,0 +1,82 @@
+{
+  "manifest": {
+    "version": "visual-ontology-pilot-v0.1",
+    "samples": [
+      {
+        "sampleId": "sample_cosmetics_lip_hero_001",
+        "listingId": "listing_cosmetics_lip_001",
+        "normalizedCategory": "cosmetics",
+        "sourceType": "local_synthetic",
+        "assetRef": "local://synthetic/cosmetics-lip-hero-001.png",
+        "slot": "hero",
+        "suiteId": "suite_cosmetics_lip_001",
+        "evidenceLevel": "verified_performance",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "perceptualHash": "0123456789abcdef"
+      },
+      {
+        "sampleId": "sample_cosmetics_lip_detail_001",
+        "listingId": "listing_cosmetics_lip_001",
+        "normalizedCategory": "cosmetics",
+        "sourceType": "local_synthetic",
+        "assetRef": "local://synthetic/cosmetics-lip-detail-001.png",
+        "slot": "product_detail",
+        "suiteId": "suite_cosmetics_lip_001",
+        "evidenceLevel": "platform_signal",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "perceptualHash": "0123456789abcde0"
+      },
+      {
+        "sampleId": "sample_home_lifestyle_001",
+        "listingId": "listing_home_storage_001",
+        "normalizedCategory": "home",
+        "sourceType": "local_synthetic",
+        "assetRef": "local://synthetic/home-storage-lifestyle-001.png",
+        "slot": "lifestyle",
+        "evidenceLevel": "curated_reference",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "perceptualHash": "fedcba9876543210"
+      },
+      {
+        "sampleId": "sample_electronics_feature_001",
+        "listingId": "listing_electronics_audio_001",
+        "normalizedCategory": "electronics",
+        "sourceType": "local_synthetic",
+        "assetRef": "local://synthetic/electronics-audio-feature-001.png",
+        "slot": "feature_detail",
+        "evidenceLevel": "ordinary_competitor",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "perceptualHash": "aaaaaaaaaaaaaaaa"
+      },
+      {
+        "sampleId": "sample_apparel_model_001",
+        "listingId": "listing_apparel_outerwear_001",
+        "normalizedCategory": "apparel",
+        "sourceType": "local_synthetic",
+        "assetRef": "local://synthetic/apparel-outerwear-model-001.png",
+        "slot": "model",
+        "evidenceLevel": "own_product",
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "perceptualHash": "5555555555555555"
+      },
+      {
+        "sampleId": "sample_generated_candidate_001",
+        "listingId": "listing_generated_lamp_001",
+        "normalizedCategory": "home",
+        "sourceType": "generated_local",
+        "assetRef": "local://synthetic/generated-lamp-candidate-001.png",
+        "slot": "hero",
+        "evidenceLevel": "generated_candidate",
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "perceptualHash": "f0f0f0f0f0f0f0f0"
+      }
+    ]
+  },
+  "splitAssignments": {
+    "listing_cosmetics_lip_001": "golden",
+    "listing_home_storage_001": "discovery",
+    "listing_electronics_audio_001": "validation",
+    "listing_apparel_outerwear_001": "discovery",
+    "listing_generated_lamp_001": "validation"
+  }
+}

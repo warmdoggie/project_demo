@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 const { PRODUCT_RETOUCH_POLICY_VERSION } = require("./productRetouchPolicy");
 
-const PROMPT_COMPILER_VERSION = "prompt-compiler-v2";
+const PROMPT_COMPILER_VERSION = "prompt-compiler-v3";
 const PROMPT_VERSION_BUNDLE = Object.freeze({
   plannerTemplateVersion: "temu-planner-v2",
   constraintSchemaVersion: "constraint-pack-v2",

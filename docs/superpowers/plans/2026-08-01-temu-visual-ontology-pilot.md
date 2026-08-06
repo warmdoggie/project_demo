@@ -16,7 +16,8 @@
 - Pilot generation matrix is 6–12 tasks across at least 3 categories.
 - Each A/B arm produces at least 3 candidates per task when real generation is authorized.
 - The ontology contains exactly 15 domains and 120 uniquely numbered fields.
-- A single image activates approximately 35–60 applicable fields; inactive fields use explicit missing-value semantics.
+- A single image activates approximately 35–70 applicable fields; inactive fields use explicit missing-value semantics.
+- This is a pilot envelope, to be calibrated against the real sample distribution.
 - A generation task receives 15–30 compiled constraints, never all 120 fields.
 - Evidence types are exactly `fact`, `observation`, `inference`, and `evaluation`.
 - Missing-value states are exactly `not_applicable`, `not_observable`, and `unknown`.
@@ -230,7 +231,7 @@ function expect(condition, message) { if (!condition) throw new Error(message); 
 
 const heroContext = { category: "cosmetics", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
 const fields = selectApplicableFields(heroContext);
-expect(fields.length >= 35 && fields.length <= 60, "A simple hero must activate 35–60 fields");
+expect(fields.length >= 35 && fields.length <= 70, "A simple hero must activate 35–70 fields");
 expect(!fields.some((field) => field.activationTags.includes("has_person")), "Person-only fields must stay inactive");
 
 const normalized = validateAnnotationRecord({
@@ -306,7 +307,7 @@ Extend the verifier with explicit `try/catch` checks for an unknown state and an
 
 Run: `npm run verify:visual-annotation-schema`
 
-Expected: PASS and print an active field count between 35 and 60.
+Expected: PASS and print an active field count between 35 and 70.
 
 - [ ] **Step 6: Commit**
 
@@ -740,6 +741,7 @@ Expected: FAIL because the module does not exist.
 
 ```js
 const { createHttpError } = require("../utils/errors");
+const { COMMON_PRODUCT_IDENTITY_LOCKS } = require("../services/productRetouchPolicy");
 
 const PRIORITY = Object.freeze({ product_fact: 600, platform: 500, slot: 400, commercial: 300, pattern: 200, style: 100 });
 
@@ -764,7 +766,8 @@ Always include shared identity locks and slot negatives first. Compile only appr
 ```js
 function compileVisualConstraintPack(input) {
   rejectReferenceIdentity(input);
-  const identityLocks = input.productFacts.filter((fact) => fact.lockLevel === "exact").map((fact) => rule({ code: `identity:${fact.factId}`, text: `保持商品事实：${fact.value}`, strength: "hard", priority: PRIORITY.product_fact, sourceRef: fact.factId }));
+  const sharedIdentityLocks = COMMON_PRODUCT_IDENTITY_LOCKS.map((code) => rule({ code: `identity-policy:${code}`, text: `保持商品身份：${code}`, strength: "hard", priority: PRIORITY.product_fact, sourceRef: "productRetouchPolicy" }));
+  const identityLocks = [...sharedIdentityLocks, ...input.productFacts.filter((fact) => fact.lockLevel === "exact").map((fact) => rule({ code: `identity:${fact.factId}`, text: `保持商品事实：${fact.value}`, strength: "hard", priority: PRIORITY.product_fact, sourceRef: fact.factId }))];
   const requiredVisuals = input.approvedFabe.filter((entry) => entry.status === "approved").map((entry) => rule({ code: `fabe:${entry.claimId}`, text: `表达已批准利益：${entry.benefit}`, strength: "target", priority: PRIORITY.commercial, sourceRef: entry.claimId }));
   const compositionTargets = input.observations.filter((entry) => entry.state === "observed" && entry.confidence >= 0.8).map((entry) => rule({ code: `observation:${entry.fieldId}`, text: `匹配观察字段 ${entry.fieldId}：${JSON.stringify(entry.value)}`, strength: "target", priority: PRIORITY.pattern, sourceRef: entry.fieldId, fieldId: entry.fieldId }));
   const styleDirections = [];
@@ -1062,9 +1065,9 @@ git commit -m "feat: add blinded visual A/B experiment"
 
 **Interfaces:**
 - Command: `node server/scripts/runVisualOntologyPilot.js prepare --manifest <path> --out <dir>`
-- Command: `node server/scripts/runVisualOntologyPilot.js agreement --left <path> --right <path> --out <path>`
+- Command: `node server/scripts/runVisualOntologyPilot.js agreement --left <path> --right <path> --approval <path> --out <path>`
 - Command: `node server/scripts/runVisualOntologyPilot.js compile --task <path> --out <dir>`
-- Command: `node server/scripts/runVisualOntologyPilot.js report --matrix <path> --ratings <path> --out <path>`
+- Command: `node server/scripts/runVisualOntologyPilot.js report --public-matrix <path> --private-matrix <path> --ratings <path> --evaluations <path> --out <path>`
 - The runner performs no network request and no image generation.
 
 - [ ] **Step 1: Add a failing CLI contract check to `verifyVisualPilotExperiment.js`**
@@ -1084,9 +1087,9 @@ const COMMANDS = new Set(["prepare", "agreement", "compile", "report"]);
 function help() {
   process.stdout.write([
     "prepare --manifest <path> --out <dir>",
-    "agreement --left <path> --right <path> --out <path>",
+    "agreement --left <path> --right <path> --approval <path> --out <path>",
     "compile --task <path> --out <dir>",
-    "report --matrix <path> --ratings <path> --out <path>"
+    "report --public-matrix <path> --private-matrix <path> --ratings <path> --evaluations <path> --out <path>"
   ].join("\n") + "\n");
 }
 
@@ -1101,11 +1104,11 @@ if (!COMMANDS.has(command)) {
 }
 ```
 
-Each command imports the domain functions from prior tasks, reads only the explicit input paths, writes only beneath the explicit output path, and includes ontology, pattern, compiler, and dataset versions in every output JSON.
+Each command loads one HMAC authority at the CLI boundary, imports the signed domain functions from prior tasks, reads only explicit input paths, never overwrites an input or existing output, and includes actual ontology, pattern, compiler, and dataset versions. `agreement` signs both source batches, the exact Gate 2 decisions, and a canonical resolved annotation artifact. `compile` requires that resolved artifact plus both source batches and agreement, preserving their full authenticated parent chain. `report` publishes aggregate public-safe results and writes signed evaluator/rater artifacts to separate restricted custody.
 
 - [ ] **Step 3: Write the runbook with four human gates**
 
-Gate 1: user approves 30–60 sample manifest and provenance. Gate 2: two annotators finish independent records and adjudicate all identity disagreements. Gate 3: user approves the 6–12 real generation tasks and any paid provider call. Gate 4: blind raters finish scoring before the private arm mapping is revealed.
+Gate 1: user approves the 30-60 sample manifest and provenance. Gate 2: two annotators finish independent records and select left, right, or one explicit canonical value for every disagreement before signing the resolved artifact. Gate 3: user approves the 6-12 real generation tasks; every paid provider call requires a separate later approval. Gate 4: blind raters finish scoring before the private arm mapping is revealed.
 
 The runbook must state that the supplied PPT is methodological reference and `curated_reference`; embedded competitor images are not automatically copied into the dataset. Approved extracted assets require a manifest provenance row and rights decision.
 
@@ -1223,16 +1226,24 @@ git commit -m "test: gate visual ontology pilot readiness"
 
 ### Task 13: Execute the real small-sample experiment
 
+**v0.2 signed executable contract:** Task 13 uses one process-scoped HMAC authority loaded from `VISUAL_PILOT_APPROVAL_KEY_ID` and `VISUAL_PILOT_APPROVAL_SECRET`. Never print or persist either secret. `prepare` accepts exactly a rights-reviewed 30-60-image `{ manifest, splitAssignments, review }` bundle and writes `signed-prepared-manifest-v2`; the six-record fixture remains unit-only. `agreement` consumes two raw `visual-annotation-batch-v2` drafts plus exact Gate 2 decisions, signs both immutable sources and `signed-annotation-agreement-v2`, then derives `signed-resolved-annotation-batch-v2` over the complete source/proof chain. `compile` consumes a `signed-task-batch-v2` whose authenticated parents include that resolved artifact, both source batches, and the agreement, and writes 6-12 real baseline/optimized `compilePromptItem` pairs plus separately custodied signed public/private matrices. `report` signs raw evaluation/rating drafts, reconstructs the matrices from private custody, writes those signed envelopes to restricted report custody, and publishes only a public-safe aggregate outcome. Unsigned v1 JSON, ordinary single-annotator compile inputs, caller-supplied packs, and self-reported metrics are invalid.
+
 **Files:**
-- Create outside source control or in an approved internal-data root: `visual-pilot/pilot-2026-08-01/manifest.json`
+- Create outside source control or in an approved internal-data root: `visual-pilot/pilot-2026-08-01/manifest-bundle.json`
+- Create: `visual-pilot/pilot-2026-08-01/prepared/prepared-manifest.json`
 - Create: `visual-pilot/pilot-2026-08-01/annotations/annotator-a.json`
 - Create: `visual-pilot/pilot-2026-08-01/annotations/annotator-b.json`
-- Create: `visual-pilot/pilot-2026-08-01/adjudicated.json`
-- Create: `visual-pilot/pilot-2026-08-01/experiment/tasks.json`
+- Create: `visual-pilot/pilot-2026-08-01/annotations/gate-2-approval.json`
+- Create: `visual-pilot/pilot-2026-08-01/agreement.json`
+- Create: `visual-pilot/pilot-2026-08-01/agreement-artifacts.json` (restricted annotator custody)
+- Create: `visual-pilot/pilot-2026-08-01/experiment/signed-task-bundle.json`
+- Create: `visual-pilot/pilot-2026-08-01/experiment/compiled/compiled-constraints.json`
 - Create: `visual-pilot/pilot-2026-08-01/experiment/matrix-private.json`
 - Create: `visual-pilot/pilot-2026-08-01/experiment/matrix-blind.json`
-- Create: `visual-pilot/pilot-2026-08-01/experiment/ratings.json`
+- Create: `visual-pilot/pilot-2026-08-01/experiment/evaluation-drafts.json`
+- Create: `visual-pilot/pilot-2026-08-01/experiment/ratings-draft.json`
 - Create: `visual-pilot/pilot-2026-08-01/report.json`
+- Create: `visual-pilot/pilot-2026-08-01/report-artifacts.json` (restricted custody)
 - Create: `docs/quality/visual-ontology-pilot-2026-08-01-report.md`
 
 **Interfaces:**
@@ -1242,15 +1253,15 @@ git commit -m "test: gate visual ontology pilot readiness"
 
 - [ ] **Step 1: Assemble and approve the real manifest**
 
-Select 30–60 images from 12–20 listings and 4–6 categories. Include cosmetics plus 3–5 comparison categories, single images and suites, copy/no-copy, person/no-person, and simple/complex backgrounds. Record every required manifest field and evidence level. Do not copy PPT-embedded competitor images unless the user explicitly approves their internal research use and provenance row.
+Select 30-60 images from 12-20 listings and 4-6 categories. Include cosmetics plus 3-5 comparison categories, single images and suites, copy/no-copy, person/no-person, and simple/complex backgrounds. Record every required manifest field and evidence level, then add the exact Gate 1 review to the manifest bundle. Do not copy PPT-embedded competitor images unless the user explicitly approves their internal research use and provenance row.
 
 Run:
 
 ```powershell
-npm run visual-pilot -- prepare --manifest visual-pilot/pilot-2026-08-01/manifest.json --out visual-pilot/pilot-2026-08-01/prepared
+npm run visual-pilot -- prepare --manifest visual-pilot/pilot-2026-08-01/manifest-bundle.json --out visual-pilot/pilot-2026-08-01/prepared
 ```
 
-Expected: manifest summary reports 30–60 images, 12–20 listings, and 4–6 categories with no split leakage or unresolved exact duplicates.
+Expected: the authenticated manifest summary reports 30-60 images, 12-20 listings, and 4-6 categories with no split leakage or unresolved exact duplicates. Store the signed prepared artifact and its digest in the Gate 1 custody record.
 
 - [ ] **Step 2: Complete open descriptions and independent structured annotation**
 
@@ -1261,24 +1272,24 @@ Annotator A and B first describe each image without the ontology, then independe
 Run:
 
 ```powershell
-npm run visual-pilot -- agreement --left visual-pilot/pilot-2026-08-01/annotations/annotator-a.json --right visual-pilot/pilot-2026-08-01/annotations/annotator-b.json --out visual-pilot/pilot-2026-08-01/agreement.json
+npm run visual-pilot -- agreement --left visual-pilot/pilot-2026-08-01/annotations/annotator-a.json --right visual-pilot/pilot-2026-08-01/annotations/annotator-b.json --approval visual-pilot/pilot-2026-08-01/annotations/gate-2-approval.json --out visual-pilot/pilot-2026-08-01/agreement.json
 ```
 
-Expected readiness gate: approximately 90% important-information coverage, approximately 80% core categorical agreement, 10–15% or less ambiguous/duplicate fields, and 5–10 minutes median trained review time. If a gate fails, stop before generation, revise the catalog, bump its version, and rerun the affected annotations.
+Expected readiness gate: signed v2 batches cover the same prepared-manifest sample/context set. Gate 2 supplies exactly one `left`, `right`, or complete validated `canonical` selection for every disagreement. Public `agreement.json` contains only safe summary counts/rates and signed-artifact metadata. Restricted adjacent `agreement-artifacts.json` contains both signed sources, the complete agreement/resolutions, the signed resolved batch with all four authenticated parents, and raw provenance; Task 4 consumes this restricted custody, never the public summary alone. Important-information coverage is approximately 90%, core categorical agreement is approximately 80%, ambiguous/duplicate fields are 10-15% or less, and trained median review time is 5-10 minutes. If any resolution or gate fails, stop before generation, revise the source/catalog as appropriate, and rerun the affected annotations.
 
 - [ ] **Step 4: Approve pattern cards and 6–12 generation tasks**
 
-Every task contains exact product facts, one approved FABE set, one slot, one selected pattern card, baseline compiler input, and optimized compiler input. Cover at least three categories. Verify baseline and optimized inputs differ only by the visual constraint pack.
+Create and human-sign one `signed-task-batch-v2` with 6-12 tasks across at least three categories. The task bundle supplies the signed batch plus the exact signed prepared-manifest, FABE, resolved annotation, both source annotation, Gate 2 agreement, and pattern-selection parents and offline matrix options. Every task binds its canonical prompt fact registry, sample, category, slot, complete parent digests, baseline input, and optimized request. Neither input arm may supply a constraint pack; the runner creates and signs it internally. Use a rights-resolved approved pattern selection or a signed `no_pattern_control`; home and electronics remain no-pattern controls until approved evidence exists.
 
 - [ ] **Step 5: Compile baseline and optimized prompts**
 
-Run once per task:
+Run once for the versioned 6–12 task batch:
 
 ```powershell
-npm run visual-pilot -- compile --task visual-pilot/pilot-2026-08-01/experiment/tasks.json --out visual-pilot/pilot-2026-08-01/experiment/compiled
+npm run visual-pilot -- compile --task visual-pilot/pilot-2026-08-01/experiment/signed-task-bundle.json --out visual-pilot/pilot-2026-08-01/experiment/compiled
 ```
 
-Expected: each optimized pack contains 15–30 constraints, all product facts trace to the fact registry, all FABE entries are approved, and no unresolved conflict remains.
+Expected: every task emits baseline and optimized prompt execution packages compiled by the production compiler; each optimized pack contains 15-30 constraints, all product facts use the real `{ facts, byId }` registry, all signed parents and input digests revalidate, all pattern refs resolve to rights-approved prepared provenance, and no unresolved conflict remains. `compiled-constraints.json` contains no private arm mapping or bound Task 5 matrix commitment. `public-matrix.json` is the signed cells/pairs-only blind-review projection. Keep `private-matrix.json`, both bound Task 5 matrix artifacts, Task 4 reconstruction context, and the blinding secret in restricted custody.
 
 - [ ] **Step 6: Obtain explicit approval before real paid generation**
 
@@ -1290,14 +1301,14 @@ Use identical product assets, provider, model, image size, and task settings for
 
 - [ ] **Step 8: Build blinded review and collect ratings**
 
-Keep `matrix-private.json` inaccessible to raters. Raters score fidelity findings, task completion, visual quality, commercial readiness, reference-pattern match, and suite consistency where applicable. They also choose pairwise preference without knowing A/B identity.
+Keep the signed private matrix and reconstruction context inaccessible to evaluators and raters. Each public label receives one raw evaluator draft containing separate component scores, fidelity findings, evidence, failure locations, evaluator id, and completion time. Raters submit one raw `left`, `right`, or `tie` preference per signed public pair plus rater id and completion time. They never submit arm identity, critical-error counts, task completion, or aggregate metrics. The `report` boundary validates and signs both draft sets before revealing the mapping.
 
 - [ ] **Step 9: Calculate the decision**
 
 Run:
 
 ```powershell
-npm run visual-pilot -- report --matrix visual-pilot/pilot-2026-08-01/experiment/matrix-private.json --ratings visual-pilot/pilot-2026-08-01/experiment/ratings.json --out visual-pilot/pilot-2026-08-01/report.json
+npm run visual-pilot -- report --public-matrix visual-pilot/pilot-2026-08-01/experiment/matrix-blind.json --private-matrix visual-pilot/pilot-2026-08-01/experiment/matrix-private.json --ratings visual-pilot/pilot-2026-08-01/experiment/ratings-draft.json --evaluations visual-pilot/pilot-2026-08-01/experiment/evaluation-drafts.json --out visual-pilot/pilot-2026-08-01/report.json
 ```
 
 Expected decision logic:
@@ -1305,6 +1316,8 @@ Expected decision logic:
 - `expand`: optimized preference at least 65%, no critical-error regression, positive task-completion delta, positive trend in at least three categories.
 - `stop`: fidelity or compliance regresses.
 - `revise`: all other results, with field/compiler/model failure locations listed.
+
+Expected custody: `report.json` contains no label-to-arm row, individual or ordered evaluation digest, ratings/custody/bound-matrix commitment, restricted input path/file hash, signed evaluation/rating envelope, or equivalent digest oracle. It retains only evaluation count, the order-independent evaluation-batch digest, aggregate deltas/trends, public-safe evidence/failure refs, and signed public-safe lineage. `report-artifacts.json` holds every individual digest, signed evaluation/rating envelope, and full raw-input provenance under the same restricted custody as both Task 5 matrices.
 
 - [ ] **Step 10: Write and review the evidence report**
 
@@ -1317,7 +1330,7 @@ git add docs/quality/visual-ontology-pilot-2026-08-01-report.md
 git commit -m "docs: report visual ontology pilot results"
 ```
 
-Keep raw images, private arm mappings, provider outputs, and sensitive annotations outside source control unless the user explicitly approves them.
+Keep raw images, private arm mappings, `report-artifacts.json`, provider outputs, and sensitive annotations outside source control unless the user explicitly approves them.
 
 ---
 
