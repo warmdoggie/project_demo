@@ -756,6 +756,71 @@ async function verifyTerminalPartialFailurePreservesCountsAndFinalError() {
   destroy();
 }
 
+async function verifyTerminalTimeoutHeadlinesUseSafeSlotCopy() {
+  const cases = [{
+    name: "unaccepted timeout",
+    upstreamTaskId: "",
+    expected: "连接 APIMart 超时，本次未成功提交，请检查代理或网络后重试。"
+  }, {
+    name: "accepted timeout",
+    upstreamTaskId: "task_timeout_accepted",
+    expected: "APIMart 已接收，查询结果超时，请稍后重试。"
+  }];
+
+  for (const scenario of cases) {
+    const secretValue = `${scenario.name}-secret-must-not-render`;
+    const rawError = `${scenario.name} raw upstream error ${secretValue}`;
+    const oldRawError = `${scenario.name} old raw upstream error ${secretValue}`;
+    const failedDetail = {
+      job: {
+        id: `job_${scenario.name.replaceAll(" ", "_")}`,
+        status: "failed",
+        requestedCount: 2,
+        completedCount: 0,
+        failedCount: 2,
+        slots: [1, 2].map((index) => ({
+          index,
+          status: "failed",
+          failureCategory: "timeout",
+          upstreamTaskId: scenario.upstreamTaskId,
+          errorMessage: rawError,
+          lastErrorMessage: oldRawError,
+          headers: { authorization: secretValue },
+          stack: `Error: ${rawError}`
+        }))
+      },
+      versions: [],
+      assets: []
+    };
+    const { controller } = createScenario(async ({ onUpdate }) => {
+      onUpdate(failedDetail);
+      return failedDetail;
+    });
+    const { byId, destroy } = createMountedAdapterHarness(controller);
+    controller.setFiles([{ name: `${scenario.name}.png` }]);
+    controller.setPrompt(`Verify ${scenario.name}.`);
+    await controller.generate();
+
+    assert.equal(controller.getState().groups.texture.error, scenario.expected);
+    assert.equal(byId("skuImageProgressSummary").textContent, "已返回并保存 0/2 · 2 张失败");
+    assert.equal(byId("skuImageTextureStatus").textContent, scenario.expected);
+    const failedRow = byId("skuImageSlotProgress").children[0];
+    assert.equal(failedRow.children[0].textContent, `结果 1 · ${scenario.expected}`);
+    if (scenario.upstreamTaskId) {
+      assert.equal(failedRow.children[1].textContent, "APIMart 任务：task_timeout_accepted");
+    }
+    const renderedText = [
+      byId("skuImageProgressSummary").textContent,
+      byId("skuImageTextureStatus").textContent,
+      ...byId("skuImageSlotProgress").children.flatMap((row) => row.children.map((child) => child.textContent))
+    ].join(" ");
+    assert.ok(!renderedText.includes(rawError));
+    assert.ok(!renderedText.includes(oldRawError));
+    assert.ok(!renderedText.includes(secretValue));
+    destroy();
+  }
+}
+
 function createMountedAdapterHarness(controller) {
   const elements = new Map();
   const createElement = (tagName = "div", id = "") => {
@@ -984,12 +1049,13 @@ async function main() {
   await verifyPartialGenerationReportsCount();
   await verifyLiveGenerationDetailIsRetained();
   await verifyTerminalPartialFailurePreservesCountsAndFinalError();
+  await verifyTerminalTimeoutHeadlinesUseSafeSlotCopy();
   await verifyMountedLiveProgressAndPartialResults();
   verifyMountedResultBounds();
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
-  console.log(JSON.stringify({ ok: true, cases: 144 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 146 }, null, 2));
 }
 
 main().catch((error) => {

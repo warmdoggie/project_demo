@@ -89,9 +89,9 @@
 
     function jobFailureCopy(job, completedCount) {
       const failedSlot = job?.slots?.find((slot) => slot.status === "failed");
-      return failedSlot?.errorMessage
-        || failedSlot?.lastErrorMessage
-        || `已返回并保存 ${completedCount}/2，请重新生成`;
+      return failedSlot
+        ? skuSlotProgress(failedSlot).status
+        : `已返回并保存 ${completedCount}/2，请重新生成`;
     }
 
     function setFiles(next) {
