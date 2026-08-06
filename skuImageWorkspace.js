@@ -13,7 +13,9 @@
   function skuProgressCopy(state = {}) {
     if (state.phase === "uploading") return "正在上传商品参考图";
     if (state.phase === "submitting") return "正在创建生成任务并提交 APIMart";
-    const job = state.groups?.texture?.job;
+    const group = state.groups?.texture;
+    if (group?.error) return group.error;
+    const job = group?.job;
     if (!job) return "准备生成 2 张 SKU 图";
     const requested = requestedCount(job);
     const completed = Number(job.completedCount || 0);
@@ -21,6 +23,13 @@
     if (job.status === "succeeded" && completed === requested) return `${requested} 张均已返回并保存到历史`;
     if (job.status === "failed" || job.status === "partial_failed") {
       return `已返回并保存 ${completed}/${requested}${failed ? ` · ${failed} 张失败` : ""}`;
+    }
+    const statuses = new Set([job.status, ...(job.slots || []).map((slot) => slot.status)].filter(Boolean));
+    if (statuses.has("saving")) return `已返回并保存 ${completed}/${requested} · 正在保存 APIMart 返回图片`;
+    if (statuses.has("submitting")) return `已返回并保存 ${completed}/${requested} · 正在向 APIMart 提交图片`;
+    if (statuses.has("waiting_recovery")) return `已返回并保存 ${completed}/${requested} · APIMart 查询中断，正在恢复`;
+    if ((!statuses.size && completed === 0) || statuses.has("queued")) {
+      return `已返回并保存 ${completed}/${requested} · 正在等待 APIMart 接受任务`;
     }
     return `已返回并保存 ${completed}/${requested} · APIMart 仍在生成`;
   }
@@ -177,10 +186,11 @@
         throw error;
       }
       if (isCurrent()) {
+        const acceptedJob = result.jobs.find(({ kind }) => kind === "texture")?.job || result.jobs[0]?.job || null;
         update({
           phase: "generating",
           message: "正在生成 2 张 SKU 图…",
-          groups: { texture: { ...state.groups.texture, phase: "generating" } }
+          groups: { texture: { ...state.groups.texture, phase: "generating", job: acceptedJob } }
         });
       }
       await Promise.all(result.jobs.map(async ({ job }) => {
