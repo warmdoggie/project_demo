@@ -34,6 +34,14 @@ async function main() {
     expect(tlsDiagnostic.retryable === true, "TLS disconnect should be retryable before task acceptance");
     expect(tlsDiagnostic.userMessage.includes("代理链路"), "TLS diagnostics should mention the configured proxy path");
 
+    const connectTimeoutDiagnostic = classifyTransportError(
+      new Error("Connect Timeout Error (attempted address: api.apimart.ai:443, timeout: 10000ms)"),
+      { proxyUrl: "http://127.0.0.1:7897" }
+    );
+    expect(connectTimeoutDiagnostic.failureCategory === "timeout", "Connect Timeout Error should be a timeout failure");
+    expect(connectTimeoutDiagnostic.retryable === true, "Connect Timeout Error should be retryable before task acceptance");
+    expect(connectTimeoutDiagnostic.userMessage.includes("超时"), "Connect Timeout Error diagnostics should mention timeout");
+
     let retryCalls = 0;
     const retryResult = await withTransientRetry(async () => {
       retryCalls += 1;
