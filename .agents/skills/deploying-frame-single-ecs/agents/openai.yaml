@@ -1,0 +1,4 @@
+interface:
+  display_name: "Deploying FRAME on a Single ECS"
+  short_description: "Gate-safe FRAME single-ECS deployment guidance"
+  default_prompt: "Use $deploying-frame-single-ecs to plan a gated FRAME deployment on one ECS."
