@@ -9,7 +9,7 @@ The repository copy is authoritative. Treat GitLab ingress as shared. Never disc
 | Operation | Required gate |
 | --- | --- |
 | Git push | Explicit approval of the exact remote, branch, and commit range to push. |
-| Exact-SHA release | Explicit approval naming the immutable commit SHA, target environment, and release action. |
+| Exact-SHA release or rollback | Explicit approval naming the immutable commit SHA, target environment, and release or rollback action. |
 | GitLab downtime | Explicit approval of the affected GitLab service, downtime window, and recovery owner. |
 | First-release resume | Explicit approval to resume the paused first release after its recorded checkpoint and evidence are reviewed. |
 | Database restore | Explicit approval naming the target database, approved backup or snapshot, and restore procedure. |
