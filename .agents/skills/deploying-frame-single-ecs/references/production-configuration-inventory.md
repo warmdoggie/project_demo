@@ -15,6 +15,12 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 | GitLab shared-ingress listener | `127.0.0.1:8181` only after cutover |
 | PostgreSQL listener | No host port is published. |
 
+## Authorization boundary
+
+The [architecture and authorization gates](architecture-and-authorization-gates.md) reference is authoritative. Each mutation requires its own independent approval: Git push names the remote, branch, and commit range; release/rollback names immutable SHA, target ECS, and action; GitLab downtime names service, window, and recovery owner; restore names target database, backup/snapshot, and procedure; OSS mutation names bucket, object scope, and mutation; and account mutation names the account/administrator change and scope.
+
+Mihomo is deliberately split: **Stage A installation** approval names the Stage A components and target; **Stage B TUN routing** approval names the target and accepts its network impact. Neither approval authorizes the other. A paid-provider request separately names provider, request, cost-bearing action, and cost owner.
+
 ## Root-owned filesystem and service boundary
 
 | Path or component | Required owner and mode / state |
@@ -75,8 +81,8 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 | Migration checkpoints | `/srv/frame/backups/migrations`, administrator-controlled real directory. |
 | Release evidence | `/srv/frame/releases/build-evidence/<sha>` and root-only `/srv/frame/releases/state`. |
 | Shared-ingress rollback | `/srv/gitlab/admin-backups/<UTC-stamp>/shared-ingress`; use only the exact absolute path printed by apply. |
-| `frame-backup.timer` | Daily at 02:30 `Asia/Shanghai`; invokes `frame-backup.service` and `frame-operations backup`. |
-| `frame-health.timer` | Every five minutes; invokes `frame-health.service` and `frame-operations check`. |
+| `frame-backup.timer` | Daily at 02:30 `Asia/Shanghai`; invokes `frame-backup.service` and `sudo /usr/local/sbin/frame-operations backup`. |
+| `frame-health.timer` | Every five minutes; invokes `frame-health.service` and `sudo /usr/local/sbin/frame-operations check`. |
 | Health thresholds | Backup marker no older than 36 hours and no more than five minutes in the future; certificate has more than 14 days; disk warning at 70%, critical at 85%. |
 
 ## Review invariants
@@ -84,4 +90,4 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 - Only `frame-app` and `frame-postgres` are the long-lived FRAME production containers; background-removal and Python containers are absent.
 - OSS bucket `heci-002` is private with Block Public Access, AES256 default encryption, versioning, and `frame/` prefix-scoped RAM access.
 - The shared-ingress path requires the two-phase `--prepare-first` -> ingress cutover -> `--resume-first` release sequence.
-- Mihomo/APIMart routing changes, a paid-provider smoke, database restore, and webhook enablement each require separate approval and are not implied by this inventory.
+- Mihomo Stage A installation, Mihomo Stage B TUN routing, a paid-provider smoke, database restore, and webhook enablement each require separate approval and are not implied by this inventory.
