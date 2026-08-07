@@ -76,6 +76,17 @@ assert.match(viewHtml, /<button[^>]+id="visualAnnotationCompleteNext"[^>]*>完�
 assert.match(viewHtml, /<(input|select)\b/, "the field shell should use native form controls");
 assert.ok(!/(预填组|盲标组|对照组|控制组|\b(?:prefill|blind|control|comparison|assisted|manual)\s+(?:arm|group)\b)/i.test(viewHtml), "participant-facing UI should not expose group labels");
 
+for (const [label, source] of [
+  ["state helper", read("visualAnnotationState.js")],
+  ["workspace controller", read("visualAnnotationWorkspace.js")],
+  ["visual annotation markup", viewHtml]
+]) {
+  assert.ok(!/["'`]\/api\//i.test(source), `${label} should not contain Task 8-9 API paths`);
+  assert.ok(!/\b(?:fetch|apiRequest|request|upload)\s*\(/.test(source), `${label} should not invoke business requests`);
+  assert.ok(!/\b(?:XMLHttpRequest|WebSocket|EventSource)\b/.test(source), `${label} should not create network transports`);
+  assert.ok(!/(?:provider|search|generat(?:e|ion)|crawler?|crawl|模型|搜索|生成|爬虫)/i.test(source), `${label} should not expose provider, search, generation, or crawler behavior`);
+}
+
 assert.match(css, /\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/s, "desktop workbench columns should be balanced");
 assert.match(css, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*1fr/s, "the workbench should stack below 760px");
 assert.match(css, /\.visual-annotation-[^{]*:focus-visible/, "visual annotation controls should preserve a visible focus treatment");
@@ -86,11 +97,26 @@ const visualCss = css.slice(visualCssStart, visualCssEnd);
 assert.ok(!/(^|\n)\s*(#|body\b|html\b|\.view\b)/.test(visualCss), "new CSS should remain scoped to visual annotation classes");
 assert.ok(!/100vh|overflow-y\s*:\s*(auto|scroll)/.test(visualCss), "the shell should avoid fixed viewport heights and internal page scrolling");
 
-assert.match(html, /<script src="visualAnnotationState\.js"><\/script>/, "the state helper should load in the browser");
-assert.match(html, /<script src="visualAnnotationWorkspace\.js"><\/script>/, "the workspace controller should load in the browser");
-assert.ok(app.includes("visualAnnotationView"), "the views map should register the visual annotation view");
-assert.ok(app.includes("FrameVisualAnnotationWorkspace.create"), "view activation should call the dedicated controller");
-assert.ok(app.includes("request: apiRequest") && app.includes("getCurrentUser: () => currentUser"), "the controller should reuse request and current-user access");
+const scriptSources = [...html.matchAll(/<script\b[^>]*\bsrc=(["'])([^"']+)\1[^>]*>\s*<\/script>/g)].map((match) => match[2]);
+const stateScriptIndex = scriptSources.indexOf("visualAnnotationState.js");
+const workspaceScriptIndex = scriptSources.indexOf("visualAnnotationWorkspace.js");
+const appScriptIndex = scriptSources.indexOf("app.js");
+assert.ok(stateScriptIndex >= 0, "the state helper should load in the browser");
+assert.ok(workspaceScriptIndex >= 0, "the workspace controller should load in the browser");
+assert.ok(appScriptIndex >= 0, "the root app script should load in the browser");
+assert.ok(stateScriptIndex < workspaceScriptIndex && workspaceScriptIndex < appScriptIndex, "visual annotation scripts should load state before workspace before app");
+
+const visualViewDefinitions = [...app.matchAll(/visualAnnotation\s*:\s*\{\s*el\s*:\s*document\.querySelector\(\s*["']#visualAnnotationView["']\s*\)/g)];
+assert.equal(visualViewDefinitions.length, 1, "the views map should bind visualAnnotation to #visualAnnotationView exactly once");
+const showViewStart = app.indexOf("function showView(requestedName) {");
+const showViewEnd = app.indexOf('\n\ndocument.querySelectorAll(".nav-item").forEach', showViewStart);
+assert.ok(showViewStart >= 0 && showViewEnd > showViewStart, "showView source should be extractable");
+const showViewSource = app.slice(showViewStart, showViewEnd);
+assert.match(
+  showViewSource,
+  /if\s*\(\s*name\s*===\s*["']visualAnnotation["']\s*&&\s*!visualAnnotationWorkspace\s*\)\s*\{\s*visualAnnotationWorkspace\s*=\s*window\.FrameVisualAnnotationWorkspace\.create\(\s*\{\s*request\s*:\s*apiRequest\s*,\s*getCurrentUser\s*:\s*\(\s*\)\s*=>\s*currentUser\s*,\s*root\s*:\s*views\.visualAnnotation\.el\s*,?\s*\}\s*\)\s*;\s*\}/,
+  "showView should reach cached visualAnnotation controller creation with request, current user, and the registered view root"
+);
 assert.equal(packageJson.scripts["verify:visual-annotation-ui"], "node server/scripts/verifyVisualAnnotationUi.js", "package.json should register the focused verifier");
 
 console.log(JSON.stringify({ ok: true, domains: 15, layout: "balanced-two-column" }, null, 2));
