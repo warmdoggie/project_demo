@@ -37,6 +37,35 @@ const initialDraft = {
   prefillValues: [value(enumField.fieldId, "observed", "product"), ...fields.slice(1).map((field) => value(field.fieldId))]
 };
 
+function workbenchRoot() {
+  const sections = ["project", "import", "prefill", "workbench", "adjudication"].map((name) => ({ dataset: { visualAnnotationSection: name }, hidden: false }));
+  const elements = new Map([
+    ["#visualAnnotationProjectHost", { innerHTML: "" }],
+    ["#visualAnnotationImportHost", { innerHTML: "" }],
+    ["#visualAnnotationPrefillHost", { innerHTML: "" }],
+    ["#visualAnnotationAdjudicationHost", { innerHTML: "" }],
+    [".visual-annotation-domain-accordion", { innerHTML: "" }],
+    [".visual-annotation-evidence-overlay", { innerHTML: "" }],
+    ["#visualAnnotationImage", { hidden: true }],
+    ["#visualAnnotationAutosaveStatus", { textContent: "" }],
+    [".visual-annotation-evidence-stage figcaption", { innerHTML: "" }],
+    [".visual-annotation-progress", { innerHTML: "" }]
+  ]);
+  const scroll = { visibleAtScroll: false };
+  return {
+    elements,
+    scroll,
+    addEventListener() {},
+    querySelector(selector) {
+      if (selector === '[data-annotation-field="D02.F002"]') return {
+        scrollIntoView() { scroll.visibleAtScroll = elements.get(".visual-annotation-domain-accordion").innerHTML.includes('data-annotation-domain="D02" aria-expanded="true"'); }
+      };
+      return elements.get(selector) || null;
+    },
+    querySelectorAll(selector) { return selector === "[data-visual-annotation-section]" ? sections : []; }
+  };
+}
+
 async function verify() {
   assert.deepEqual(
     state.normalizeEvidenceRectangle({ x: -20, y: 10 }, { x: 140, y: 130 }, { left: 0, top: 0, width: 100, height: 100 }),
@@ -54,6 +83,7 @@ async function verify() {
     getCurrentUser: () => ({ id: "annotator-a", role: "operator" }),
     request: async (requestPath, options = {}) => {
       requests.push({ requestPath, options });
+      if (requestPath.endsWith("/projects")) return { projects: [] };
       if (requestPath.endsWith("/queue")) return { samples: [{ id: "sample-1", status: "draft" }, { id: "sample-2", status: "submitted" }] };
       if (/\/samples\/sample-1$/.test(requestPath)) return {
         sample: { id: "sample-1", sampleId: "source-1" },
@@ -124,6 +154,92 @@ async function verify() {
   await controller.resolveAdjudications();
   assert.equal(requests.filter((entry) => entry.requestPath.endsWith("/resolve")).length, 1);
   assert.equal(draftPatches, 2, "autosave retry count must remain 0 after a stale conflict");
+
+  const visibleRoot = workbenchRoot();
+  let visiblePatchRevision = 0;
+  const visibleController = workspace.create({
+    root: visibleRoot,
+    getCurrentUser: () => null,
+    request: async (requestPath, options = {}) => {
+      if (requestPath.endsWith("/queue")) return { samples: [{ id: "sample-1", status: "draft" }] };
+      if (/\/samples\/sample-1$/.test(requestPath)) return { sample: { id: "sample-1" }, annotationInput: { imageUrl: "/image-1", applicableFields: fields }, draft: initialDraft };
+      if (requestPath.endsWith("/draft")) return { draft: { ...initialDraft, revision: ++visiblePatchRevision, values: options.body.values, openDescription: options.body.openDescription } };
+      if (requestPath.endsWith("/submit")) {
+        assert.equal(options.body.expectedRevision, 1, "completion must wait for the pending draft save before submitting");
+        return { submission: { id: "submission-2" } };
+      }
+      if (requestPath.endsWith("/adjudications")) return { adjudications: [{
+        id: "canonical", sampleId: "source-1", fieldId: enumField.fieldId, leftAnnotationDigest: "a".repeat(64), rightAnnotationDigest: "b".repeat(64),
+        left: { ...value(enumField.fieldId, "observed", "product") }, right: { ...value(enumField.fieldId, "observed", "person") }
+      }] };
+      if (requestPath.endsWith("/adjudications/canonical")) {
+        assert.equal(options.body.canonicalValue.value, "person", "canonical save must use the user-entered value rather than silently copying A");
+        return { adjudication: { id: "canonical", resolution: { selection: "canonical" } } };
+      }
+      throw new Error(`Unexpected path: ${requestPath}`);
+    }
+  });
+  await visibleController.loadAnnotationQueue("project-2");
+  await visibleController.openAnnotationSample("sample-1");
+  visibleController.setFieldValue(enumField.fieldId, { state: "observed", value: "person" });
+  assert.match(visibleRoot.elements.get(".visual-annotation-domain-accordion").innerHTML, /product → person/, "the visible comparison must include the original and human values");
+  visibleController.markImageLoaded();
+  await visibleController.completeAnnotation();
+  assert.equal(visiblePatchRevision, 1, "completion must flush exactly one pending autosave");
+  await visibleController.loadAdjudications("project-2");
+  assert.match(visibleRoot.elements.get("#visualAnnotationAdjudicationHost").innerHTML, /data-adjudication-canonical/, "adjudication must render a canonical-value editor");
+  visibleController.setCanonicalValue("canonical", { ...value(enumField.fieldId, "observed", "person") });
+  await visibleController.saveAdjudication("canonical", "canonical");
+
+  const staleRoot = workbenchRoot();
+  const staleController = workspace.create({
+    root: staleRoot,
+    getCurrentUser: () => null,
+    request: async (requestPath) => {
+      if (requestPath.endsWith("/queue")) return { samples: [{ id: "sample-1", status: "draft" }] };
+      if (/\/samples\/sample-1$/.test(requestPath)) return { sample: { id: "sample-1" }, annotationInput: { imageUrl: "/image-1", applicableFields: fields }, draft: initialDraft };
+      if (requestPath.endsWith("/draft")) throw staleError();
+      if (requestPath.endsWith("/submit")) throw Object.assign(new Error("Evidence required"), { details: { fieldIds: [numberField.fieldId] } });
+      throw new Error(`Unexpected path: ${requestPath}`);
+    }
+  });
+  await staleController.loadAnnotationQueue("project-3");
+  await staleController.openAnnotationSample("sample-1");
+  staleController.setFieldValue(enumField.fieldId, { state: "observed", value: "person" });
+  await staleController.flushAutosave();
+  assert.match(staleRoot.elements.get(".visual-annotation-progress").innerHTML, /data-annotation-reload/, "a stale save must render a reload control");
+  await staleController.reloadServerDraft();
+  staleController.markImageLoaded();
+  await assert.rejects(() => staleController.completeAnnotation(), /evidence/i);
+  assert.equal(staleRoot.scroll.visibleAtScroll, true, "validation must render the failing domain before scrolling it into view");
+
+  let participantUser = null;
+  const participantController = workspace.create({
+    root: workbenchRoot(),
+    getCurrentUser: () => participantUser,
+    request: async (requestPath) => {
+      if (requestPath.endsWith("/projects")) return { projects: [{ id: "project-4", projectRole: "annotator_a" }] };
+      if (requestPath.endsWith("/queue")) return { samples: [{ id: "sample-1", status: "draft" }] };
+      if (/\/samples\/sample-1$/.test(requestPath)) return { sample: { id: "sample-1" }, annotationInput: { imageUrl: "/image-1", applicableFields: fields }, draft: initialDraft };
+      throw new Error(`Unexpected path: ${requestPath}`);
+    }
+  });
+  participantUser = { id: "annotator-a", role: "operator" };
+  await participantController.activate();
+  assert.equal(participantController.getActiveSection(), "workbench", "annotator activation must open a queued sample through the product UI");
+  assert.equal(participantController.getAnnotationState().sample.id, "sample-1");
+
+  const adjudicatorController = workspace.create({
+    root: workbenchRoot(),
+    getCurrentUser: () => ({ id: "adjudicator-1", role: "reviewer" }),
+    request: async (requestPath) => {
+      if (requestPath.endsWith("/projects")) return { projects: [{ id: "project-5", projectRole: "adjudicator" }] };
+      if (requestPath.endsWith("/adjudications")) return { adjudications: [] };
+      throw new Error(`Unexpected path: ${requestPath}`);
+    }
+  });
+  await adjudicatorController.activate();
+  assert.equal(adjudicatorController.getActiveSection(), "adjudication", "adjudicator activation must open the adjudication screen through the product UI");
 
   console.log(JSON.stringify({ ok: true, autosaveRetryCount: 0, evidenceWithinBounds: true, progressLevels: 3 }, null, 2));
 }

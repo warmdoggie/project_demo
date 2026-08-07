@@ -89,7 +89,8 @@
       autosaveTimer: null,
       evidenceStart: null
     };
-    const adjudication = { projectId: "", items: [], status: "idle", resolved: false };
+    const adjudication = { projectId: "", items: [], canonicalValues: {}, status: "idle", resolved: false };
+    const participant = { projects: [] };
     let activeSection = null;
     let currentIdentityKey = null;
     let identityEpoch = 0;
@@ -101,6 +102,10 @@
 
     function annotationPath(...segments) {
       return ["", "api", "visual-annotations", "projects", encodeURIComponent(annotation.projectId), ...segments].join("/");
+    }
+
+    function participantPath(...segments) {
+      return ["", "api", "visual-annotations", ...segments].join("/");
     }
 
     function annotationSamplePath(sampleId, ...segments) {
@@ -139,6 +144,10 @@
       if (element) element.textContent = message;
     }
 
+    function displayValue(value) {
+      return Array.isArray(value) ? value.join(", ") : String(value ?? "");
+    }
+
     function fieldValueMarkup(field, entry) {
       const escapedId = escapeHtml(field.fieldId);
       const value = entry?.value;
@@ -168,7 +177,7 @@
           const entry = annotation.values[field.fieldId];
           const original = prefill.get(field.fieldId);
           const changed = stateApi.fieldWasModified(original || null, entry);
-          return `<article class="visual-annotation-field" data-annotation-field="${escapeHtml(field.fieldId)}"><label>${escapeHtml(field.nameZh || field.fieldId)}</label><select data-annotation-field-state="${escapeHtml(field.fieldId)}"><option value="observed"${entry?.state === "observed" ? " selected" : ""}>已观察</option><option value="not_applicable"${entry?.state === "not_applicable" ? " selected" : ""}>不适用</option><option value="not_observable"${entry?.state === "not_observable" ? " selected" : ""}>不可观察</option><option value="unknown"${entry?.state === "unknown" ? " selected" : ""}>未知</option></select>${fieldValueMarkup(field, entry)}${changed ? `<p class="visual-annotation-diff">model original → human value</p>` : ""}${annotation.errors[field.fieldId] ? `<p class="visual-annotation-error" role="alert">${escapeHtml(annotation.errors[field.fieldId])}</p>` : ""}</article>`;
+          return `<article class="visual-annotation-field" data-annotation-field="${escapeHtml(field.fieldId)}"><label>${escapeHtml(field.nameZh || field.fieldId)}</label><select data-annotation-field-state="${escapeHtml(field.fieldId)}"><option value="observed"${entry?.state === "observed" ? " selected" : ""}>已观察</option><option value="not_applicable"${entry?.state === "not_applicable" ? " selected" : ""}>不适用</option><option value="not_observable"${entry?.state === "not_observable" ? " selected" : ""}>不可观察</option><option value="unknown"${entry?.state === "unknown" ? " selected" : ""}>未知</option></select>${fieldValueMarkup(field, entry)}${changed ? `<p class="visual-annotation-diff">${escapeHtml(displayValue(original?.value))} → ${escapeHtml(displayValue(entry?.value))}</p>` : ""}${annotation.errors[field.fieldId] ? `<p class="visual-annotation-error" role="alert">${escapeHtml(annotation.errors[field.fieldId])}</p>` : ""}</article>`;
         }).join("")}</div></section>`;
       }).join("");
       const overlay = root?.querySelector?.(".visual-annotation-evidence-overlay");
@@ -180,7 +189,7 @@
       const complete = root?.querySelector?.("#visualAnnotationCompleteNext");
       if (complete) complete.disabled = annotation.imageStatus === "failed" || annotation.save.status === "saving";
       const footer = root?.querySelector?.(".visual-annotation-progress");
-      if (footer) footer.innerHTML = `<div class="visual-annotation-progress-item"><span>当前图片 <b>${progress.image.confirmed} / ${progress.image.total}</b></span><progress value="${progress.image.confirmed}" max="${Math.max(1, progress.image.total)}"></progress></div><div class="visual-annotation-progress-item"><span>当前批次 <b>${progress.batch.confirmed} / ${progress.batch.total}</b></span><progress value="${progress.batch.confirmed}" max="${Math.max(1, progress.batch.total)}"></progress></div><button type="button" class="primary-button visual-annotation-complete" id="visualAnnotationCompleteNext"${annotation.imageStatus === "failed" || annotation.save.status === "saving" ? " disabled" : ""}>完成并下一张</button>`;
+      if (footer) footer.innerHTML = `<div class="visual-annotation-progress-item"><span>当前图片 <b>${progress.image.confirmed} / ${progress.image.total}</b></span><progress value="${progress.image.confirmed}" max="${Math.max(1, progress.image.total)}"></progress></div><div class="visual-annotation-progress-item"><span>当前批次 <b>${progress.batch.confirmed} / ${progress.batch.total}</b></span><progress value="${progress.batch.confirmed}" max="${Math.max(1, progress.batch.total)}"></progress></div>${annotation.save.stale ? '<button type="button" data-annotation-reload>重新加载服务器版本</button>' : ""}<button type="button" class="primary-button visual-annotation-complete" id="visualAnnotationCompleteNext"${annotation.imageStatus === "failed" || annotation.save.status === "saving" || annotation.save.status === "pending" ? " disabled" : ""}>完成并下一张</button>`;
     }
 
     function scheduleAutosave() {
@@ -302,6 +311,9 @@
     async function completeAnnotation() {
       if (annotation.imageStatus === "failed") throw new Error("Image load failed; completion is blocked");
       if (!annotation.sample || !annotation.draft) throw new Error("Sample is required");
+      if (annotation.save.status === "pending") await flushAutosave();
+      if (annotation.save.stale) throw new Error("Draft is stale; reload the server version before completion");
+      if (annotation.save.status === "failed") throw new Error("Draft save failed; completion is blocked");
       try {
         const result = await request(annotationSamplePath(annotation.sample.id, "submit"), {
           method: "POST", body: { expectedRevision: annotation.draft.revision }
@@ -316,6 +328,7 @@
         const firstField = annotation.fields.find((field) => ids.includes(field.fieldId));
         if (firstField) {
           annotation.expandedDomainId = firstField.domainId;
+          renderAnnotation();
           root?.querySelector?.(`[data-annotation-field="${firstField.fieldId}"]`)?.scrollIntoView?.({ block: "center" });
         }
         renderAnnotation();
@@ -349,13 +362,14 @@
 
     function renderAdjudication() {
       if (!hosts.adjudication) return;
-      hosts.adjudication.innerHTML = `<div class="visual-annotation-adjudication-list">${adjudication.items.map((item) => `<article class="visual-annotation-adjudication-item"><h3>${escapeHtml(item.sampleId)} · ${escapeHtml(item.fieldId)}</h3><div class="visual-annotation-adjudication-values"><section><h4>A</h4><p>${escapeHtml(JSON.stringify(item.left?.value))}</p><p>置信度 ${escapeHtml(item.left?.confidence)}</p><p>${escapeHtml(item.left?.note || "")}</p>${evidenceMarkup(item.left?.evidenceRegions)}</section><section><h4>B</h4><p>${escapeHtml(JSON.stringify(item.right?.value))}</p><p>置信度 ${escapeHtml(item.right?.confidence)}</p><p>${escapeHtml(item.right?.note || "")}</p>${evidenceMarkup(item.right?.evidenceRegions)}</section></div><div class="visual-annotation-adjudication-actions"><button type="button" data-adjudication-select="left" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>采用 A</button><button type="button" data-adjudication-select="right" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>采用 B</button><button type="button" data-adjudication-select="canonical" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>设为规范值</button>${item.resolution ? `<p>已保存：${escapeHtml(item.resolution.selection)}</p>` : ""}</div></article>`).join("")}</div><button type="button" data-adjudication-resolve${getAdjudicationState().canResolve ? "" : " disabled"}>完成裁决</button>`;
+      hosts.adjudication.innerHTML = `<div class="visual-annotation-adjudication-list">${adjudication.items.map((item) => `<article class="visual-annotation-adjudication-item"><h3>${escapeHtml(item.sampleId)} · ${escapeHtml(item.fieldId)}</h3><div class="visual-annotation-adjudication-values"><section><h4>A</h4><p>${escapeHtml(JSON.stringify(item.left?.value))}</p><p>置信度 ${escapeHtml(item.left?.confidence)}</p><p>${escapeHtml(item.left?.note || "")}</p>${evidenceMarkup(item.left?.evidenceRegions)}</section><section><h4>B</h4><p>${escapeHtml(JSON.stringify(item.right?.value))}</p><p>置信度 ${escapeHtml(item.right?.confidence)}</p><p>${escapeHtml(item.right?.note || "")}</p>${evidenceMarkup(item.right?.evidenceRegions)}</section></div><div class="visual-annotation-adjudication-actions"><button type="button" data-adjudication-select="left" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>采用 A</button><button type="button" data-adjudication-select="right" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>采用 B</button><label>规范值<textarea data-adjudication-canonical="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>${escapeHtml(JSON.stringify(adjudication.canonicalValues[item.id] || item.left))}</textarea></label><button type="button" data-adjudication-select="canonical" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>设为规范值</button>${item.resolution ? `<p>已保存：${escapeHtml(item.resolution.selection)}</p>` : ""}</div></article>`).join("")}</div><button type="button" data-adjudication-resolve${getAdjudicationState().canResolve ? "" : " disabled"}>完成裁决</button>`;
     }
 
     async function loadAdjudications(projectId) {
       adjudication.projectId = String(projectId || "").trim();
       const result = await request(adjudicationPath("adjudications"), { method: "GET" });
       adjudication.items = Array.isArray(result?.adjudications) ? result.adjudications : [];
+      adjudication.canonicalValues = {};
       adjudication.resolved = false;
       renderAdjudication();
       return adjudication.items;
@@ -365,14 +379,22 @@
       if (!["left", "right", "canonical"].includes(selection)) throw new Error("Resolution selection is required");
       const item = adjudication.items.find((candidate) => candidate.id === adjudicationId);
       if (!item) throw new Error("Unknown adjudication");
+      const selectedCanonicalValue = selection === "canonical" ? canonicalValue || adjudication.canonicalValues[adjudicationId] : undefined;
       const result = await request(adjudicationPath("adjudications", encodeURIComponent(adjudicationId)), {
         method: "PATCH",
-        body: { selection, canonicalValue, leftAnnotationDigest: item.leftAnnotationDigest, rightAnnotationDigest: item.rightAnnotationDigest }
+        body: { selection, canonicalValue: selectedCanonicalValue, leftAnnotationDigest: item.leftAnnotationDigest, rightAnnotationDigest: item.rightAnnotationDigest }
       });
-      const saved = result?.adjudication || { ...item, resolution: { selection, canonicalValue } };
-      adjudication.items = adjudication.items.map((candidate) => candidate.id === adjudicationId ? { ...candidate, ...saved, resolution: saved.resolution || { selection, canonicalValue } } : candidate);
+      const saved = result?.adjudication || { ...item, resolution: { selection, canonicalValue: selectedCanonicalValue } };
+      adjudication.items = adjudication.items.map((candidate) => candidate.id === adjudicationId ? { ...candidate, ...saved, resolution: saved.resolution || { selection, canonicalValue: selectedCanonicalValue } } : candidate);
       renderAdjudication();
       return saved;
+    }
+
+    function setCanonicalValue(adjudicationId, canonicalValue) {
+      if (!adjudication.items.some((item) => item.id === adjudicationId)) throw new Error("Unknown adjudication");
+      adjudication.canonicalValues[adjudicationId] = clone(canonicalValue);
+      renderAdjudication();
+      return clone(adjudication.canonicalValues[adjudicationId]);
     }
 
     function getAdjudicationState() {
@@ -425,6 +447,13 @@
         return `<label>${participantLabels[field]}<select data-visual-participant="${field}">${optionsHtml}</select></label><small data-participant-error="${field}" role="alert">${escapeHtml(error)}</small>`;
       }).join("");
       hosts.project.innerHTML = `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>`;
+    }
+
+    function renderParticipantProjects() {
+      if (!hosts.project) return;
+      hosts.project.innerHTML = participant.projects.length
+        ? `<div class="visual-annotation-participant-projects">${participant.projects.map((project) => `<button type="button" data-annotation-project-id="${escapeHtml(project.id)}">打开 ${escapeHtml(project.name || project.id)}</button>`).join("")}</div>`
+        : "<p>暂无可访问的标注项目。</p>";
     }
 
     function listMarkup(label, items) {
@@ -493,6 +522,15 @@
       admin.committedReturns = new Set();
       admin.committedReturnResults = new Map();
       admin.returnInFlight = new Map();
+      participant.projects = [];
+      annotation.projectId = "";
+      annotation.queue = [];
+      annotation.sample = null;
+      annotation.input = null;
+      annotation.draft = null;
+      annotation.fields = [];
+      annotation.values = {};
+      annotation.save = { status: "idle", stale: false, message: "尚未修改" };
       resetImport();
       invalidateEstimate();
       renderProject();
@@ -544,7 +582,34 @@
     }
 
     function activate() {
-      return onCurrentUserChanged(options.getCurrentUser());
+      const user = options.getCurrentUser();
+      if (user?.role === "admin") return onCurrentUserChanged(user);
+      onCurrentUserChanged(user);
+      return user?.id ? loadParticipantProjects() : Promise.resolve([]);
+    }
+
+    async function loadParticipantProjects() {
+      const result = await request(participantPath("projects"), { method: "GET" });
+      participant.projects = Array.isArray(result?.projects) ? result.projects : [];
+      renderParticipantProjects();
+      if (participant.projects.length === 1) await openParticipantProject(participant.projects[0].id);
+      else showSection("project");
+      return participant.projects;
+    }
+
+    async function openParticipantProject(projectId) {
+      const project = participant.projects.find((item) => item.id === projectId);
+      if (!project) throw new Error("Unknown visual annotation project");
+      if (project.projectRole === "adjudicator") {
+        showSection("adjudication");
+        await loadAdjudications(project.id);
+        return project;
+      }
+      showSection("workbench");
+      await loadAnnotationQueue(project.id);
+      const sample = annotation.queue.find((item) => item.status !== "submitted") || annotation.queue[0];
+      if (sample) await openAnnotationSample(sample.id);
+      return project;
     }
 
     async function createProject(input = {}) {
@@ -851,6 +916,10 @@
           setFieldValue(arrayFieldId, { state: "observed", value: [...selected] });
         }
         if (event.target?.dataset?.annotationOpenDescription !== undefined) setOpenDescription(event.target.value);
+        const canonicalId = event.target?.dataset?.adjudicationCanonical;
+        if (canonicalId) {
+          try { setCanonicalValue(canonicalId, JSON.parse(event.target.value)); } catch { /* retain the last valid canonical value */ }
+        }
       });
       root.addEventListener("submit", (event) => {
         if (!event.target?.matches?.("[data-visual-project-form]")) return;
@@ -873,13 +942,15 @@
         const domainId = event.target?.dataset?.annotationDomain;
         if (domainId) setExpandedDomain(domainId);
         if (event.target?.id === "visualAnnotationCompleteNext") completeAnnotation().catch(() => {});
+        if (event.target?.matches?.("[data-annotation-reload]")) reloadServerDraft().catch(() => {});
+        const participantProjectId = event.target?.dataset?.annotationProjectId;
+        if (participantProjectId) openParticipantProject(participantProjectId).catch(() => {});
         const evidenceIndex = event.target?.dataset?.annotationEvidenceRemove;
         if (evidenceIndex !== undefined && annotation.selectedFieldId) removeEvidence(annotation.selectedFieldId, evidenceIndex);
         const adjudicationId = event.target?.dataset?.adjudicationId;
         const selection = event.target?.dataset?.adjudicationSelect;
         if (adjudicationId && selection) {
-          const item = adjudication.items.find((candidate) => candidate.id === adjudicationId);
-          saveAdjudication(adjudicationId, selection, selection === "canonical" ? clone(item?.left) : undefined).catch(() => {});
+          saveAdjudication(adjudicationId, selection).catch(() => {});
         }
         if (event.target?.matches?.("[data-adjudication-resolve]")) resolveAdjudications().catch(() => {});
       });
@@ -905,7 +976,6 @@
     renderProject();
     renderImport();
     renderPrefill();
-    activate();
 
     return {
       addEvidence,
@@ -926,6 +996,7 @@
       markImageLoaded,
       onCurrentUserChanged,
       openAnnotationSample,
+      openParticipantProject,
       previewImport,
       reloadServerDraft,
       removeEvidence,
@@ -935,6 +1006,7 @@
       selectImages,
       selectProject,
       setExpandedDomain,
+      setCanonicalValue,
       setFieldValue,
       setParticipant,
       setOpenDescription,
