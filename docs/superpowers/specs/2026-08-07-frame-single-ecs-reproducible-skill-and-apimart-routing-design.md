@@ -17,7 +17,10 @@ APIMart 已按以下非敏感配置写入生产环境并通过静态与运行时
 - `APIMART_DOWNLOAD_IMAGES=true`
 - `APIMART_EXACT_EDIT_ENABLED=false`
 - `FIDELITY_VERIFICATION_ENABLED=false`
-- Prompt Agent、Fidelity 和 Precision Fidelity 保持 Mock
+- `PROMPT_PROVIDER_QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`
+- Visual Analyzer、Creative Planner 和 Copy Agent 均使用 `qwen3.7-plus`
+- Qwen API Key 仅保存在 root-only 生产环境文件中；DashScope 流量保持直连
+- Fidelity 和 Precision Fidelity 保持 Mock
 - 背景移除保持关闭
 
 一次明确授权的单图付费 smoke 在唯一提交尝试中发生连接超时。只读诊断证明 ECS 宿主机和 `frame-app` 容器都能解析 APIMart 域名，但无法完成 APIMart IPv4 TLS 连接；IPv6 无路由，npm registry 对照 TLS 正常，也没有应用级代理。失败报告、网络报告和清理证据已经以 root-only 形式保存在服务器上，没有自动付费重试。
@@ -108,7 +111,7 @@ APIMart 已按以下非敏感配置写入生产环境并通过静态与运行时
 规则顺序从最具体到最宽泛：
 
 1. 回环、RFC1918、链路本地、云元数据和 Docker 私网：`DIRECT`。
-2. GitLab 正式域名、阿里云 OSS 域名、软件源和 Docker Registry：`DIRECT`。
+2. GitLab 正式域名、阿里云 OSS 域名、DashScope、软件源和 Docker Registry：`DIRECT`。
 3. `api.apimart.ai` 与 `DOMAIN-SUFFIX,apimart.ai`：APIMart fallback 组。
 4. 经过实际失败证据确认且通过下载安全审查的 APIMart CDN 精确域名：APIMart fallback 组。
 5. 其他流量：`DIRECT`。
@@ -149,7 +152,7 @@ TUN 使用规则模式、自动路由、自动检测出口和 TLS SNI/sniffer �
 3. `frame-postgres` 与 `frame-app` 健康。
 4. FRAME 公网 `/api/health` 返回权威精确 SHA。
 5. Nginx 配置有效且服务活动。
-6. 私网和阿里云 OSS 端点直连；不读写 OSS 对象。
+6. 私网、阿里云 OSS 端点和 DashScope 直连；不读写 OSS 对象。
 7. npm registry 对照 TLS 正常。
 8. ECS 宿主机和 `frame-app` 到 APIMart 的 TLS 成功。
 9. 路由命中证据表明只有 APIMart 规则选择代理组。
@@ -272,6 +275,8 @@ TUN 使用规则模式、自动路由、自动检测出口和 TLS SNI/sniffer �
 
 隔离 worktree 从最新已提交 `main` 创建。`verify:production` 已运行到 PostgreSQL 集成测试；此前编码、工作区隔离、SKU、历史记录、运行配置和多项图片处理验证通过。该基线在 `verify:image-processing-postgres-claim` 因本地没有 `DATABASE_URL` 停止。用户已批准继续非数据库文档和部署产物验证；不得把这个环境缺口描述为完整生产验证通过。
 
+Qwen 配置首次应用在生成候选环境文件时被 ECS 的 `awk` 拒绝，因为循环变量 `index` 与内建 `index()` 冲突。失败审计确认生产环境文件与应用前 root-only 副本逐字节一致、临时文件已清理、所有服务保持健康。将循环变量改为 `i` 后，配置原子应用并只重建 `frame-app`；独立验收确认三个 Prompt Agent 角色均加载 `qwen3.7-plus`、DashScope `/models` 鉴权成功、精确发布 SHA 未变，且未执行模型推理。
+
 ### 10.2 Skill RED-GREEN 测试
 
 创建 Skill 前，使用获准的独立测试 Agent 运行至少三个无 Skill 场景：
@@ -298,6 +303,7 @@ Mihomo 实施必须区分：配置语法、代理节点可用性、TUN 路由、
 - Mihomo 阶段 A 证明订阅和 fallback 节点可用且未接管路由。
 - 获得阶段 B 明确授权后，TUN 只将 APIMart 规则送入代理。
 - GitLab、FRAME、PostgreSQL、Nginx、SSH、OSS 端点和 npm registry 保持健康或直连。
+- DashScope 保持直连，三个 Prompt Agent 角色使用已验收的 Qwen 配置；Fidelity、Precision Fidelity 和 Exact Edit 保持关闭。
 - Mihomo 停止后能恢复并验证原有路由边界。
 - 新的付费 smoke 只有在单独授权后执行，最多提交一次，并保存脱敏结果。
 - 所有新增故障和解决办法已经归入 Skill，而不是只存在于聊天历史。
