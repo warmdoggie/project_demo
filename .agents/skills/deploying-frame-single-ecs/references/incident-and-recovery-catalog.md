@@ -252,11 +252,11 @@ Use non-billed host/container DNS and TLS checks plus the root-only sanitized ne
 
 ### Fix
 
-Keep APIMart unresolved until separately authorized Mihomo stages establish an APIMart-only, fail-closed route and its non-billed TLS checks pass.
+Keep APIMart unresolved until the approved two-stage Mihomo design/execution context is enacted. Before any Stage B TUN route change, obtain its separate explicit gate; retain APIMart-only, fail-closed routing and non-billed TLS checks.
 
 ### Acceptance
 
-After Stage B authorization, host and `frame-app` TLS succeed, rule evidence selects only the APIMart group, and required direct services retain their baseline.
+After the explicit Stage B route-change gate, host and `frame-app` TLS succeed, rule evidence selects only the APIMart group, and required direct services retain their baseline.
 
 ### Forbidden actions
 
