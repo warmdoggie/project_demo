@@ -21,6 +21,11 @@ function jsonResponse(payload, status = 200) {
 }
 
 async function main() {
+  const [undiciMajor, undiciMinor] = require("undici/package.json").version.split(".").map(Number);
+  expect(
+    undiciMajor > 8 || (undiciMajor === 8 && undiciMinor >= 10),
+    "Undici must include the Agent disconnect cleanup fix from 8.10.0"
+  );
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-provider-contracts-"));
   process.env.OBJECT_STORAGE_DRIVER = "local";
   const objectStorage = require("../storage/objectStorage").createObjectStorage();
@@ -801,7 +806,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 70, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 71, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

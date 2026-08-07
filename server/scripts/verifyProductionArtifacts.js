@@ -114,8 +114,8 @@ function verifyDockerfile() {
   const from = instructions.filter((entry) => entry.instruction === "FROM");
   assert(from.length >= 2, "Dockerfile must use a multi-stage build");
   assert(from.every((entry) => entry.value.startsWith("node:22-bookworm-slim")), "Every image stage must use node:22-bookworm-slim");
-  assert.equal(packageJson.engines?.node, ">=20.15.0", "Package metadata must declare the Sharp/CRC-compatible Node floor");
-  assert(instructions.some((entry) => entry.instruction === "RUN" && /\bnpm ci --omit=dev\b/.test(entry.value)), "Image dependencies must use npm ci --omit=dev");
+  assert.equal(packageJson.engines?.node, ">=22.19.0", "Package metadata must satisfy the Undici runtime floor");
+  assert(instructions.some((entry) => entry.instruction === "RUN" && /\bnpm ci --omit=dev --engine-strict\b/.test(entry.value)), "Image dependencies must enforce the declared Node engine during npm ci");
   assert(instructions.some((entry) => entry.instruction === "ARG" && entry.value === "APP_VERSION"), "Dockerfile must accept APP_VERSION");
   assert(instructions.some((entry) => entry.instruction === "RUN" && /test -n ["']?\$APP_VERSION/.test(entry.value)), "Image builds must reject an empty APP_VERSION");
 

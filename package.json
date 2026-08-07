@@ -118,7 +118,7 @@
     "verify:production": "npm run verify && npm run verify:workspace-isolation && node server/scripts/verifyObjectKeys.js && node server/scripts/verifyObjectStorage.js && node server/scripts/verifyStoredImageUpload.js && node server/scripts/verifyPrivateObjectHttp.js && node server/scripts/verifyGeneratedObjectPersistence.js && node server/scripts/verifyPrivateImageConsumers.js && node server/scripts/verifyImageStorageMigration.js && node server/scripts/verifyPostgresSessions.js && node server/scripts/verifyProductionSecurity.js && node server/scripts/verifyProductionArtifacts.js && node server/scripts/verifyOperationsArtifacts.js && npm run verify:cohost-ingress"
   },
   "engines": {
-    "node": ">=20.15.0"
+    "node": ">=22.19.0"
   },
   "dependencies": {
     "@alicloud/credentials": "^2.4.5",
@@ -134,6 +134,6 @@
     "openai": "^6.46.0",
     "pg": "^8.22.0",
     "sharp": "^0.35.3",
-    "undici": "^8.7.0"
+    "undici": "^8.10.0"
   }
 }
