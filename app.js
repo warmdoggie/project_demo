@@ -337,6 +337,7 @@ function showView(requestedName) {
       root: views.visualAnnotation.el
     });
   }
+  if (name === "visualAnnotation") visualAnnotationWorkspace.activate();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -2204,6 +2205,7 @@ function roleLabel(role) {
 
 function updateAuthUI(user) {
   currentUser = user || null;
+  visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
   const avatar = document.querySelector("#authAvatar");
   const name = document.querySelector("#authUserName");
   const role = document.querySelector("#authUserRole");

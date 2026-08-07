@@ -47,6 +47,8 @@
     const admin = {
       users: [],
       projectName: "",
+      projectCreateToken: 0,
+      projectCreatePending: false,
       roles: { annotatorAId: "", annotatorBId: "", adjudicatorId: "" },
       participantErrors: {},
       projectId: "",
@@ -58,7 +60,7 @@
       activationResult: null,
       activationSignature: "",
       importEpoch: 0,
-      uploadInFlight: null,
+      uploadOperations: new Map(),
       sampleSet: "",
       estimate: null,
       estimateEpoch: 0,
@@ -71,6 +73,8 @@
       returnInFlight: new Map()
     };
     let activeSection = null;
+    let currentIdentityKey = null;
+    let identityEpoch = 0;
     let initializePromise = null;
 
     async function defaultUpload(path, files, fieldName = "files") {
@@ -80,6 +84,9 @@
       return request(path, { method: "POST", body });
     }
     const upload = typeof options.upload === "function" ? options.upload : defaultUpload;
+    const readForm = typeof options.readForm === "function"
+      ? options.readForm
+      : (form) => Object.fromEntries(new FormData(form).entries());
 
     function showSection(name) {
       if (!sectionNames.has(name)) throw new Error(`Unknown visual annotation section: ${name}`);
@@ -107,7 +114,7 @@
         const error = admin.participantErrors[field] || (duplicateFields.has(field) ? "Duplicate participant selection" : "");
         return `<label>${participantLabels[field]}<select data-visual-participant="${field}">${optionsHtml}</select></label><small data-participant-error="${field}" role="alert">${escapeHtml(error)}</small>`;
       }).join("");
-      hosts.project.innerHTML = `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit">Create project</button></form>`;
+      hosts.project.innerHTML = `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>`;
     }
 
     function listMarkup(label, items) {
@@ -126,7 +133,7 @@
         ${admin.previewErrors.map((message) => `<p role="alert">${escapeHtml(message)}</p>`).join("")}
         ${admin.operationErrors.import ? `<p role="alert">${escapeHtml(admin.operationErrors.import)}</p>` : ""}
         <p>Uploaded: ${admin.uploadedByFilename.size} / ${admin.previewRows.length}</p>
-        <button type="button" data-visual-upload-activate${admin.matching.valid && !admin.previewErrors.length && !admin.uploadInFlight ? "" : " disabled"}>Upload and activate</button>
+        <button type="button" data-visual-upload-activate${admin.matching.valid && !admin.previewErrors.length && !admin.uploadOperations.has(importContextKey()) ? "" : " disabled"}>Upload and activate</button>
       </div>`;
     }
 
@@ -164,25 +171,75 @@
       return duplicateValidation();
     }
 
-    async function initializeAdmin() {
+    function resetForIdentityChange() {
+      admin.users = [];
+      admin.projectName = "";
+      admin.projectCreateToken += 1;
+      admin.projectCreatePending = false;
+      admin.roles = { annotatorAId: "", annotatorBId: "", adjudicatorId: "" };
+      admin.participantErrors = {};
+      admin.projectId = "";
+      admin.sampleSet = "";
+      admin.committedReturns = new Set();
+      admin.committedReturnResults = new Map();
+      admin.returnInFlight = new Map();
+      resetImport();
+      invalidateEstimate();
+      renderProject();
+    }
+
+    function userIdentityKey(user) {
+      return user?.id && user?.role ? `${user.id}:${user.role}` : "guest";
+    }
+
+    function onCurrentUserChanged(user = options.getCurrentUser()) {
+      const nextIdentityKey = userIdentityKey(user);
+      if (nextIdentityKey !== currentIdentityKey) {
+        currentIdentityKey = nextIdentityKey;
+        identityEpoch += 1;
+        initializePromise = null;
+        resetForIdentityChange();
+      }
+      if (user?.role !== "admin") return Promise.resolve([]);
       if (initializePromise) return initializePromise;
-      initializePromise = (async () => {
-        if (options.getCurrentUser()?.role !== "admin") return [];
+      const expectedIdentityKey = currentIdentityKey;
+      const expectedIdentityEpoch = identityEpoch;
+      let loaded = false;
+      let operation;
+      operation = (async () => {
         try {
           const result = await request("/api/auth/users", { method: "GET" });
+          if (expectedIdentityKey !== currentIdentityKey || expectedIdentityEpoch !== identityEpoch) return [];
           admin.users = (Array.isArray(result?.users) ? result.users : []).filter((user) => user?.status === "active");
+          loaded = true;
           renderProject();
           return admin.users;
         } catch (error) {
-          admin.participantErrors = Object.fromEntries(participantFields.map((field) => [field, error.message]));
-          renderProject();
+          if (expectedIdentityKey === currentIdentityKey && expectedIdentityEpoch === identityEpoch) {
+            admin.participantErrors = Object.fromEntries(participantFields.map((field) => [field, error.message]));
+            renderProject();
+          }
           return [];
+        } finally {
+          if (!loaded && initializePromise === operation
+            && expectedIdentityKey === currentIdentityKey && expectedIdentityEpoch === identityEpoch) initializePromise = null;
         }
       })();
+      initializePromise = operation;
       return initializePromise;
     }
 
+    function initializeAdmin() {
+      return onCurrentUserChanged(options.getCurrentUser());
+    }
+
+    function activate() {
+      return onCurrentUserChanged(options.getCurrentUser());
+    }
+
     async function createProject(input = {}) {
+      const createToken = ++admin.projectCreateToken;
+      admin.projectCreatePending = true;
       admin.projectName = String(input.name || "");
       participantFields.forEach((field) => {
         if (Object.prototype.hasOwnProperty.call(input, field)) admin.roles[field] = String(input[field] || "").trim();
@@ -190,22 +247,36 @@
       const validation = duplicateValidation();
       if (!String(input.name || "").trim() || !validation.valid) {
         const message = validation.duplicateFields.length ? "Duplicate participant selection" : "Project name and three participants are required";
-        admin.participantErrors = Object.fromEntries(participantFields.map((field) => [field, message]));
-        renderProject();
+        if (createToken === admin.projectCreateToken) {
+          admin.projectCreatePending = false;
+          admin.participantErrors = Object.fromEntries(participantFields.map((field) => [field, message]));
+          renderProject();
+        }
         throw new Error(message);
       }
+      admin.participantErrors = {};
+      renderProject();
       try {
         const result = await request("/api/visual-annotations/projects", {
           method: "POST",
           body: { name: String(input.name).trim(), ...admin.roles }
         });
-        selectProject(result?.project?.id);
-        showSection("import");
+        if (createToken === admin.projectCreateToken) {
+          selectProject(result?.project?.id);
+          showSection("import");
+        }
         return result?.project;
       } catch (error) {
-        admin.participantErrors = Object.fromEntries(participantFields.map((field) => [field, error.message]));
-        renderProject();
+        if (createToken === admin.projectCreateToken) {
+          admin.participantErrors = Object.fromEntries(participantFields.map((field) => [field, error.message]));
+          renderProject();
+        }
         throw error;
+      } finally {
+        if (createToken === admin.projectCreateToken) {
+          admin.projectCreatePending = false;
+          renderProject();
+        }
       }
     }
 
@@ -276,8 +347,13 @@
       return admin.matching;
     }
 
+    function importContextKey(projectId = admin.projectId, importEpoch = admin.importEpoch) {
+      return `${projectId}:${importEpoch}`;
+    }
+
     function uploadAndActivate() {
-      if (admin.uploadInFlight) return admin.uploadInFlight;
+      const operationKey = importContextKey();
+      if (admin.uploadOperations.has(operationKey)) return admin.uploadOperations.get(operationKey);
       if (admin.previewErrors.length) return Promise.reject(new Error("Metadata preview has errors"));
       if (!admin.matching.valid) return Promise.reject(new Error("Image files do not match the metadata preview"));
       const projectId = admin.projectId;
@@ -327,11 +403,17 @@
         renderImport();
         return result;
       })();
-      admin.uploadInFlight = operation;
+      admin.uploadOperations.set(operationKey, operation);
       renderImport();
       operation.then(
-        () => { if (admin.uploadInFlight === operation) admin.uploadInFlight = null; renderImport(); },
-        () => { if (admin.uploadInFlight === operation) admin.uploadInFlight = null; renderImport(); }
+        () => {
+          if (admin.uploadOperations.get(operationKey) === operation) admin.uploadOperations.delete(operationKey);
+          if (operationKey === importContextKey()) renderImport();
+        },
+        () => {
+          if (admin.uploadOperations.get(operationKey) === operation) admin.uploadOperations.delete(operationKey);
+          if (operationKey === importContextKey()) renderImport();
+        }
       );
       return operation;
     }
@@ -447,11 +529,19 @@
       root.addEventListener("submit", (event) => {
         if (!event.target?.matches?.("[data-visual-project-form]")) return;
         event.preventDefault();
-        const values = Object.fromEntries(new FormData(event.target).entries());
+        const values = readForm(event.target);
         createProject({ ...values, ...admin.roles }).catch(() => {});
       });
       root.addEventListener("click", (event) => {
-        if (event.target?.matches?.("[data-visual-upload-activate]")) uploadAndActivate().catch((error) => { admin.operationErrors.import = error.message; renderImport(); });
+        if (event.target?.matches?.("[data-visual-upload-activate]")) {
+          const operationKey = importContextKey();
+          uploadAndActivate().catch((error) => {
+            if (operationKey === importContextKey()) {
+              admin.operationErrors.import = error.message;
+              renderImport();
+            }
+          });
+        }
         if (event.target?.matches?.("[data-visual-estimate]")) estimatePrefill().catch((error) => { admin.operationErrors.prefill = error.message; renderPrefill(); });
         if (event.target?.matches?.("[data-visual-approve]") && admin.estimate) approvePrefill(admin.estimate.id).catch((error) => { admin.operationErrors.prefill = error.message; renderPrefill(); });
       });
@@ -461,9 +551,10 @@
     renderProject();
     renderImport();
     renderPrefill();
-    initializeAdmin();
+    activate();
 
     return {
+      activate,
       approvePrefill,
       createProject,
       estimatePrefill,
@@ -471,6 +562,7 @@
       getAdminState,
       getCurrentUser: options.getCurrentUser,
       initializeAdmin,
+      onCurrentUserChanged,
       previewImport,
       returnForRework,
       selectImages,
