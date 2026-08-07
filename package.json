@@ -18,6 +18,7 @@
     "verify:visual-fabe-registry": "node server/scripts/verifyVisualFabeRegistry.js",
     "verify:visual-sample-manifest": "node server/scripts/verifyVisualSampleManifest.js",
     "verify:visual-annotation-agreement": "node server/scripts/verifyVisualAnnotationAgreement.js",
+    "verify:visual-annotation-project": "node server/scripts/verifyVisualAnnotationProjectService.js",
     "verify:visual-pattern-catalog": "node server/scripts/verifyVisualPatternCatalog.js",
     "verify:visual-constraint-compiler": "node server/scripts/verifyVisualConstraintCompiler.js",
     "verify:prompt-visual-constraints": "node server/scripts/verifyPromptVisualConstraints.js",

@@ -24,6 +24,12 @@ const emptyDatabase = {
   precisionItems: [],
   precisionOperations: [],
   performanceFeedback: [],
+  visualAnnotationProjects: [],
+  visualAnnotationSamples: [],
+  visualAnnotationDrafts: [],
+  visualAnnotationSubmissions: [],
+  visualPrefillBatches: [],
+  visualAnnotationAdjudications: [],
   auditLogs: []
 };
 
@@ -48,6 +54,12 @@ function normalizeDatabase(data) {
     precisionItems: Array.isArray(data?.precisionItems) ? data.precisionItems : [],
     precisionOperations: Array.isArray(data?.precisionOperations) ? data.precisionOperations : [],
     performanceFeedback: Array.isArray(data?.performanceFeedback) ? data.performanceFeedback : [],
+    visualAnnotationProjects: Array.isArray(data?.visualAnnotationProjects) ? data.visualAnnotationProjects : [],
+    visualAnnotationSamples: Array.isArray(data?.visualAnnotationSamples) ? data.visualAnnotationSamples : [],
+    visualAnnotationDrafts: Array.isArray(data?.visualAnnotationDrafts) ? data.visualAnnotationDrafts : [],
+    visualAnnotationSubmissions: Array.isArray(data?.visualAnnotationSubmissions) ? data.visualAnnotationSubmissions : [],
+    visualPrefillBatches: Array.isArray(data?.visualPrefillBatches) ? data.visualPrefillBatches : [],
+    visualAnnotationAdjudications: Array.isArray(data?.visualAnnotationAdjudications) ? data.visualAnnotationAdjudications : [],
     auditLogs: Array.isArray(data?.auditLogs) ? data.auditLogs : []
   };
 }
