@@ -139,6 +139,12 @@ async function verify() {
     request: async (requestPath, options = {}) => {
       requests.push({ path: requestPath, options });
       if (requestPath === "/api/auth/users") return { users };
+      if (requestPath === "/api/visual-annotations/projects?summary=true") return { projects: [{
+        id: "project-recovery", name: "Recovery project", status: "prepared", projectRole: "admin", activePrefillBatchId: "prefill-1"
+      }] };
+      if (requestPath === "/api/visual-annotations/projects/project-recovery/submissions/current") return { submissions: [{
+        projectId: "project-recovery", sampleId: "sample-1", sourceSampleId: "source-1", annotationSide: "annotator_a", submissionId: "submission-1", version: 1
+      }] };
       if (requestPath === "/api/visual-annotations/projects") {
         if (options.body.name === "Rejected") throw new Error("Participant is not active");
         return { project: { id: "project-1", name: options.body.name } };
@@ -175,6 +181,9 @@ async function verify() {
   await controller.initializeAdmin();
   assert.match(root.hosts.visualAnnotationProjectHost.innerHTML, /user-a/);
   assert.doesNotMatch(root.hosts.visualAnnotationProjectHost.innerHTML, /user-b/);
+  assert.match(root.hosts.visualAnnotationProjectHost.innerHTML, /data-visual-admin-project-id="project-recovery"/, "existing administrator projects must be actionable after reload");
+  await controller.openAdminProject("project-recovery");
+  assert.match(root.hosts.visualAnnotationProjectHost.innerHTML, /data-visual-return-submission-id="submission-1"/, "current submissions must render a return-for-rework control");
   controller.setParticipant("annotatorAId", "user-a");
   controller.setParticipant("annotatorBId", "user-a");
   assert.match(root.hosts.visualAnnotationProjectHost.innerHTML, /duplicate/i);
@@ -219,9 +228,12 @@ async function verify() {
   await controller.approvePrefill("estimate-2");
   await assert.rejects(() => controller.approvePrefill("estimate-2"), /already approved/i);
   assert.equal(requests.filter((entry) => entry.path.endsWith("/prefill/approve")).length, 1, "approval must post the latest estimate once");
-  await controller.estimatePrefill("sample-set-v2");
+  await assert.rejects(() => controller.estimatePrefill("sample-set-v2"), /already approved/i, "an accepted assignment must disable re-estimation");
+  assert.equal(requests.filter((entry) => entry.path.endsWith("/prefill/estimate")).length, 2);
   controller.selectProject("project-2");
-  await assert.rejects(() => controller.approvePrefill("estimate-3"), /latest estimate/i, "a project change must invalidate its estimate ID");
+  const projectTwoEstimate = await controller.estimatePrefill("project-two-samples");
+  controller.selectProject("project-3");
+  await assert.rejects(() => controller.approvePrefill(projectTwoEstimate.id), /latest estimate/i, "a project change must invalidate its estimate ID");
 
   await assert.rejects(
     () => controller.returnForRework({ projectId: "project-1", sampleId: "sample-1", submissionId: "submission-1", reason: " " }),

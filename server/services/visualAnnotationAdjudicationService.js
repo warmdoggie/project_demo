@@ -11,6 +11,7 @@ const {
   createAnnotationAgreementArtifact,
   createAnnotationBatchArtifact,
   createResolvedAnnotationBatchArtifact,
+  selectApplicableFields,
   validateAnnotationBatchArtifact,
   validateAnnotationRecord
 } = require("../visualOntology/annotationSchema");
@@ -102,13 +103,19 @@ function resolutionValue(input, adjudication, leftArtifact) {
   const record = leftArtifact.payload.records.find((item) => item.sampleId === adjudication.sampleId);
   if (!record) throw createHttpError(400, "VISUAL_ANNOTATION_RESOLUTION_INVALID", "Resolution does not identify a signed annotation field");
   const values = record.values.map((entry) => entry.fieldId === adjudication.fieldId ? input.canonicalValue : entry);
+  let normalized;
   try {
-    const normalized = validateAnnotationRecord({ sampleId: record.sampleId, ontologyVersion: record.ontologyVersion, values }, record.context);
-    const canonicalValue = clone(normalized.values.find((entry) => entry.fieldId === adjudication.fieldId));
-    return { sampleId: adjudication.sampleId, fieldId: adjudication.fieldId, selection: "canonical", canonicalValue };
+    normalized = validateAnnotationRecord({ sampleId: record.sampleId, ontologyVersion: record.ontologyVersion, values }, record.context);
   } catch {
     throw createHttpError(400, "VISUAL_ANNOTATION_RESOLUTION_INVALID", "Canonical resolution is invalid for the ontology field");
   }
+  const canonicalValue = clone(normalized.values.find((entry) => entry.fieldId === adjudication.fieldId));
+  const field = selectApplicableFields(record.context).find((item) => item.fieldId === adjudication.fieldId);
+  if (canonicalValue.state === "observed" && !canonicalValue.evidenceRegions.length
+    && (field?.constraintStrength === "hard" || field?.errorSeverity === "critical")) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_RESOLUTION_EVIDENCE_REQUIRED", "Critical canonical resolutions require evidence", { fieldId: adjudication.fieldId });
+  }
+  return { sampleId: adjudication.sampleId, fieldId: adjudication.fieldId, selection: "canonical", canonicalValue };
 }
 
 function createVisualAnnotationAdjudicationService({
@@ -162,7 +169,7 @@ function createVisualAnnotationAdjudicationService({
         const disagreements = comparison.summary.fieldDisagreements.map((item) => ({
           id: id("visual_annotation_adjudication"),
           projectId: project.id,
-          key: `${item.sampleId}\u0000${item.fieldId}`,
+          key: JSON.stringify([item.sampleId, item.fieldId]),
           sampleId: item.sampleId,
           fieldId: item.fieldId,
           reason: item.reason,
@@ -170,6 +177,7 @@ function createVisualAnnotationAdjudicationService({
           right: { fieldId: item.fieldId, ...clone(item.right) },
           leftAnnotationDigest: artifacts.left.payloadDigest,
           rightAnnotationDigest: artifacts.right.payloadDigest,
+          revision: 0,
           resolution: null,
           createdAt: now,
           updatedAt: now
@@ -205,9 +213,21 @@ function createVisualAnnotationAdjudicationService({
       throw createHttpError(409, "VISUAL_ANNOTATION_ADJUDICATION_NOT_READY", "Both signed annotation batches are required before adjudication");
     }
     const db = await read();
+    const sampleRecords = new Map((db.visualAnnotationSamples || [])
+      .filter((item) => item.projectId === projectId)
+      .map((item) => [item.sampleId, item]));
     return clone((db.visualAnnotationAdjudications || [])
       .filter((item) => item.projectId === projectId)
-      .sort((left, right) => left.sampleId.localeCompare(right.sampleId) || left.fieldId.localeCompare(right.fieldId)));
+      .sort((left, right) => left.sampleId.localeCompare(right.sampleId) || left.fieldId.localeCompare(right.fieldId))
+      .map((item) => {
+        const sample = sampleRecords.get(item.sampleId);
+        return {
+          ...item,
+          imageUrl: sample
+            ? `/api/visual-annotations/projects/${encodeURIComponent(projectId)}/samples/${encodeURIComponent(sample.id)}/image`
+            : null
+        };
+      }));
   }
 
   async function saveResolution(input, actor) {
@@ -228,13 +248,17 @@ function createVisualAnnotationAdjudicationService({
       const adjudicationId = text(input?.adjudicationId);
       const adjudication = (db.visualAnnotationAdjudications || []).find((item) => item.id === adjudicationId && item.projectId === projectId);
       if (!adjudication) throw createHttpError(404, "NOT_FOUND", "Visual annotation adjudication was not found");
+      const currentRevision = Number.isInteger(adjudication.revision) ? adjudication.revision : 0;
+      if (!Number.isInteger(input?.expectedRevision) || input.expectedRevision !== currentRevision) {
+        throw createHttpError(409, "VISUAL_ANNOTATION_RESOLUTION_STALE", "The adjudication has a newer resolution", { currentRevision });
+      }
       if (input?.leftAnnotationDigest !== artifacts.left.payloadDigest || input?.rightAnnotationDigest !== artifacts.right.payloadDigest
         || adjudication.leftAnnotationDigest !== artifacts.left.payloadDigest || adjudication.rightAnnotationDigest !== artifacts.right.payloadDigest) {
         throw createHttpError(409, "VISUAL_ANNOTATION_RESOLUTION_STALE", "Resolution source digests do not match the signed annotation batches");
       }
       const resolution = resolutionValue(input, adjudication, artifacts.left);
       const now = clockDate(clock).toISOString();
-      result = { ...adjudication, resolution, resolvedBy: actor.id, resolvedAt: now, updatedAt: now };
+      result = { ...adjudication, revision: currentRevision + 1, resolution, resolvedBy: actor.id, resolvedAt: now, updatedAt: now };
       return append({
         ...db,
         visualAnnotationAdjudications: db.visualAnnotationAdjudications.map((item) => item.id === adjudication.id ? result : item)

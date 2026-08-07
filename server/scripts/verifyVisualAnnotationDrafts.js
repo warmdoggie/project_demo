@@ -16,6 +16,7 @@ const adjudicator = { id: "adjudicator_1", role: "reviewer" };
 const outsider = { id: "outsider_1", role: "operator" };
 const context = { category: "cosmetics", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
 const fields = selectApplicableFields(context);
+const allFieldIds = fields.map((field) => field.fieldId);
 const criticalField = fields.find(isCriticalField);
 const changedField = fields.find((field) => !isCriticalField(field) && field.dataType === "array" && field.allowedValues.length > 1);
 const evidence = [{ x: 0.1, y: 0.2, width: 0.3, height: 0.4 }];
@@ -162,6 +163,24 @@ async function verifyManualEvidenceFreeSubmission() {
     clock: () => new Date(Date.parse("2026-08-08T03:00:00.000Z") + isolatedClock++ * 60000)
   });
   const auditCount = () => isolatedDb.auditLogs.filter((event) => event.action === "visual_annotation_draft.saved").length;
+  for (const sampleId of [manualSampleId, assistedSampleId]) {
+    const untouched = await service.getDraft({ projectId, sampleId }, annotatorA);
+    assert.deepEqual(untouched.confirmedFieldIds, [], "opening a draft must not confirm default or prefilled values");
+    const described = await service.saveDraft({
+      projectId,
+      sampleId,
+      expectedRevision: untouched.revision,
+      openDescription: "Description alone must not confirm fields.",
+      values: untouched.values,
+      confirmedFieldIds: []
+    }, annotatorA);
+    await assert.rejects(
+      () => service.submitDraft({ projectId, sampleId, expectedRevision: described.revision }, annotatorA),
+      (error) => error.code === "VISUAL_ANNOTATION_FIELDS_UNCONFIRMED"
+        && error.details.fieldIds.length === fields.length
+    );
+  }
+  isolatedDb = JSON.parse(JSON.stringify(databaseSeed));
   const manual = await service.getDraft({ projectId, sampleId: manualSampleId }, annotatorA);
   assert.equal(manual.prefillValues, null, "manual samples must not synthesize a prefill");
   await expectCode(() => service.submitDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0 }, annotatorA), "VISUAL_ANNOTATION_OPEN_DESCRIPTION_REQUIRED");
@@ -180,8 +199,8 @@ async function verifyManualEvidenceFreeSubmission() {
     : entry);
   isolatedQueue.holdNextUpdates(2);
   const competingSaves = await Promise.allSettled([
-    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample with an ordinary observation.", values: manualOrdinary }, annotatorA),
-    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Competing manual observation.", values: competingManualOrdinary }, annotatorA)
+    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample with an ordinary observation.", values: manualOrdinary, confirmedFieldIds: allFieldIds }, annotatorA),
+    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Competing manual observation.", values: competingManualOrdinary, confirmedFieldIds: allFieldIds }, annotatorA)
   ]);
   const committedSaves = competingSaves.filter((result) => result.status === "fulfilled");
   const rejectedSaves = competingSaves.filter((result) => result.status === "rejected");
@@ -231,7 +250,8 @@ async function verify() {
     sampleId: assistedSampleId,
     expectedRevision: 0,
     openDescription: "The product is centered in a clean hero image.",
-    values: changedWithoutEvidence
+    values: changedWithoutEvidence,
+    confirmedFieldIds: allFieldIds
   }, annotatorA);
   assert.equal(saved.revision, 1);
   assert.equal(autosaveCount(), 1);
@@ -270,7 +290,8 @@ async function verify() {
     sampleId: assistedSampleId,
     expectedRevision: 1,
     openDescription: saved.openDescription,
-    values: evidencedValues
+    values: evidencedValues,
+    confirmedFieldIds: allFieldIds
   }, annotatorA);
   assert.equal(ready.revision, 2);
   assert.equal(db.visualAnnotationSubmissions.length, 0);
@@ -334,6 +355,18 @@ async function verify() {
   const returnAudit = db.auditLogs.find((event) => event.action === "visual_annotation_submission.returned");
   assert.equal(returnAudit.actorId, admin.id);
   assert.equal(returnAudit.metadata.reason, "Recheck the visible product identity.");
+
+  await expectCode(() => service.listCurrentSubmissions({ projectId }, annotatorA), "VISUAL_ANNOTATION_PROJECT_FORBIDDEN");
+  const recoveryItems = await service.listCurrentSubmissions({ projectId }, admin);
+  assert.deepEqual(recoveryItems, [{
+    projectId,
+    sampleId: assistedSampleId,
+    sourceSampleId: "source_assisted",
+    annotationSide: "annotator_a",
+    submissionId: secondSubmission.id,
+    version: 2
+  }], "administrator recovery must expose only the current submitted pointer");
+  assert.equal(/values|prefill/i.test(JSON.stringify(recoveryItems)), false, "recovery discovery must not expose annotation or treatment data");
 
   await verifyManualEvidenceFreeSubmission();
 

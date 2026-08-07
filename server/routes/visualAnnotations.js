@@ -181,6 +181,11 @@ router.get("/projects/:projectId/queue", route(async (req, res) => {
   sendSuccess(res, { samples: await queueFor(req.params.projectId, req.currentUser) });
 }));
 
+router.get("/projects/:projectId/submissions/current", requireRoleAlways("admin"), route(async (req, res) => {
+  const submissions = await draftService.listCurrentSubmissions({ projectId: req.params.projectId }, req.currentUser);
+  sendSuccess(res, { submissions });
+}));
+
 router.get("/projects/:projectId/samples/:sampleId/image", route(async (req, res) => {
   const { objectKey } = await importService.resolveSampleObject({
     projectId: req.params.projectId,
@@ -230,7 +235,8 @@ router.patch("/projects/:projectId/samples/:sampleId/draft", route(async (req, r
     sampleId: req.params.sampleId,
     expectedRevision: req.body?.expectedRevision,
     openDescription: req.body?.openDescription,
-    values: req.body?.values
+    values: req.body?.values,
+    confirmedFieldIds: req.body?.confirmedFieldIds
   }, req.currentUser);
   sendSuccess(res, { draft });
 }));
@@ -280,6 +286,7 @@ router.patch("/projects/:projectId/adjudications/:adjudicationId", route(async (
   const adjudication = await adjudicationService.saveResolution({
     projectId: req.params.projectId,
     adjudicationId: req.params.adjudicationId,
+    expectedRevision: req.body?.expectedRevision,
     selection: req.body?.selection,
     canonicalValue: req.body?.canonicalValue,
     leftAnnotationDigest: req.body?.leftAnnotationDigest,

@@ -3,13 +3,12 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameVisualAnnotationState = api;
 }(typeof window !== "undefined" ? window : globalThis, () => {
-  const confirmedStates = new Set(["observed", "unknown", "not_observable", "not_applicable"]);
-
-  function domainProgress(fields, values) {
+  function domainProgress(fields, values, confirmedFieldIds = []) {
+    const confirmed = confirmedFieldIds instanceof Set ? confirmedFieldIds : new Set(confirmedFieldIds);
     return fields.reduce((result, field) => {
       const value = values[field.fieldId];
       result.total += 1;
-      if (value && confirmedStates.has(value.state)) result.confirmed += 1;
+      if (value && confirmed.has(field.fieldId)) result.confirmed += 1;
       if (value?.error) result.errors += 1;
       return result;
     }, { total: 0, confirmed: 0, errors: 0 });
@@ -45,7 +44,7 @@
     return "text";
   }
 
-  function annotationProgress(queue = [], fields = [], values = {}) {
+  function annotationProgress(queue = [], fields = [], values = {}, confirmedFieldIds = []) {
     const domains = fields.reduce((result, field) => {
       if (!result[field.domainId]) result[field.domainId] = [];
       result[field.domainId].push(field);
@@ -53,8 +52,8 @@
     }, {});
     return {
       batch: { confirmed: queue.filter((sample) => sample.status === "submitted").length, total: queue.length },
-      image: domainProgress(fields, values),
-      domains: Object.fromEntries(Object.entries(domains).map(([domainId, domainFields]) => [domainId, domainProgress(domainFields, values)]))
+      image: domainProgress(fields, values, confirmedFieldIds),
+      domains: Object.fromEntries(Object.entries(domains).map(([domainId, domainFields]) => [domainId, domainProgress(domainFields, values, confirmedFieldIds)]))
     };
   }
 

@@ -2204,8 +2204,11 @@ function roleLabel(role) {
 }
 
 function updateAuthUI(user) {
+  const previousIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   currentUser = user || null;
+  const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
+  if (previousIdentityKey !== nextIdentityKey && views.visualAnnotation.el.classList.contains("active")) showView("workspace");
   const avatar = document.querySelector("#authAvatar");
   const name = document.querySelector("#authUserName");
   const role = document.querySelector("#authUserRole");

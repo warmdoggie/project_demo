@@ -264,6 +264,7 @@ async function main() {
       ["POST", "/api/visual-annotations/projects/project-id/prefill/estimate"],
       ["POST", "/api/visual-annotations/projects/project-id/prefill/approve"],
       ["GET", "/api/visual-annotations/projects/project-id/queue"],
+      ["GET", "/api/visual-annotations/projects/project-id/submissions/current"],
       ["GET", "/api/visual-annotations/projects/project-id/samples/sample-id"],
       ["GET", "/api/visual-annotations/projects/project-id/samples/sample-id/image"],
       ["PATCH", "/api/visual-annotations/projects/project-id/samples/sample-id/draft"],
@@ -534,7 +535,8 @@ async function main() {
     const saved = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/samples/${sampleId}/draft`, jsonOptions("PATCH", {
       expectedRevision: 0,
       openDescription: "A first immutable HTTP submission.",
-      values: changedValues
+      values: changedValues,
+      confirmedFieldIds: changedValues.map((entry) => entry.fieldId)
     }, annotatorA.cookie));
     assert.equal(saved.response.status, 200);
     const stale = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/samples/${sampleId}/draft`, jsonOptions("PATCH", {
@@ -549,6 +551,19 @@ async function main() {
       expectedRevision: saved.payload.data.draft.revision
     }, annotatorA.cookie));
     assert.equal(firstSubmission.response.status, 200);
+    const forbiddenRecovery = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/submissions/current`, { headers: { Cookie: annotatorA.cookie } });
+    assert.equal(forbiddenRecovery.response.status, 403, "participants cannot discover administrator recovery targets");
+    const recovery = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/submissions/current`, { headers: { Cookie: adminCookie } });
+    assert.equal(recovery.response.status, 200);
+    assert.deepEqual(recovery.payload.data.submissions, [{
+      projectId: project.id,
+      sampleId,
+      sourceSampleId: aSample.payload.data.draft.sourceSampleId,
+      annotationSide: "annotator_a",
+      submissionId: firstSubmission.payload.data.submission.id,
+      version: 1
+    }]);
+    assert.equal(/values|prefill/i.test(JSON.stringify(recovery.payload)), false, "recovery discovery excludes annotation and treatment values");
     const forbiddenReturn = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/samples/${sampleId}/return`, jsonOptions("POST", {
       submissionId: firstSubmission.payload.data.submission.id,
       reason: "Forbidden annotator return"
@@ -579,7 +594,8 @@ async function main() {
         const save = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/samples/${sample.id}/draft`, jsonOptions("PATCH", {
           expectedRevision: draft.revision,
           openDescription: `${side} completed sample ${index + 1}.`,
-          values: draft.values
+          values: draft.values,
+          confirmedFieldIds: draft.values.map((entry) => entry.fieldId)
         }, cookie));
         assert.equal(save.response.status, 200, `${side} saves sample ${index + 1}`);
         const submit = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/samples/${sample.id}/submit`, jsonOptions("POST", {
@@ -622,6 +638,7 @@ async function main() {
     assert.ok(adjudications.payload.data.adjudications.length >= 1, "different A/B values create an adjudication");
     for (const item of adjudications.payload.data.adjudications) {
       const resolution = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/adjudications/${item.id}`, jsonOptions("PATCH", {
+        expectedRevision: item.revision,
         selection: "left",
         leftAnnotationDigest: item.leftAnnotationDigest,
         rightAnnotationDigest: item.rightAnnotationDigest

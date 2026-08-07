@@ -146,6 +146,23 @@ function createVisualAnnotationPrefillService({
       const estimate = (project.prefillEstimates || []).find((item) => item.id === text(estimateId));
       if (!estimate || estimate.projectId !== project.id) throw createHttpError(404, "NOT_FOUND", "Visual annotation prefill estimate was not found");
       requireSimulation(estimate.mode);
+      const existingBatch = (db.visualPrefillBatches || []).find((item) => (
+        item.projectId === project.id
+          && (!project.activePrefillBatchId || item.id === project.activePrefillBatchId)
+      ));
+      if (existingBatch) {
+        if (existingBatch.estimateId !== estimate.id) {
+          throw createHttpError(409, "VISUAL_ANNOTATION_PREFILL_ALREADY_APPROVED", "The visual annotation project already has an approved prefill assignment");
+        }
+        approved = publicEstimate(estimate);
+        if (project.activePrefillBatchId === existingBatch.id) return db;
+        return {
+          ...db,
+          visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === project.id
+            ? { ...item, activePrefillBatchId: existingBatch.id }
+            : item)
+        };
+      }
       const samples = (db.visualAnnotationSamples || []).filter((sample) => sample.projectId === project.id);
       const manualCount = Math.round(samples.length * 0.2);
       if (estimate.imageCount !== samples.length || estimate.manualCount !== manualCount) {
@@ -195,7 +212,10 @@ function createVisualAnnotationPrefillService({
       approved = publicEstimate(estimate);
       const audited = append({
         ...db,
-        visualPrefillBatches: [batch, ...(db.visualPrefillBatches || [])]
+        visualPrefillBatches: [batch, ...(db.visualPrefillBatches || [])],
+        visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === project.id
+          ? { ...item, activePrefillBatchId: batch.id, updatedAt: now }
+          : item)
       }, {
         actorId: actor.id,
         action: "visual_annotation_prefill.approved",
@@ -217,7 +237,8 @@ function createVisualAnnotationPrefillService({
     if (!sample) throw createHttpError(404, "NOT_FOUND", "Visual annotation sample was not found");
     const asset = (db.referenceAssets || []).find((item) => item.id === sample.referenceAssetId);
     if (!asset) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
-    const batch = (db.visualPrefillBatches || []).find((item) => item.projectId === project.id);
+    const batch = (db.visualPrefillBatches || []).find((item) => item.projectId === project.id
+      && (!project.activePrefillBatchId || item.id === project.activePrefillBatchId));
     const assignment = batch?.assignments?.find((item) => item.sampleId === sample.id);
     const context = annotationContext(sample);
     const input = {

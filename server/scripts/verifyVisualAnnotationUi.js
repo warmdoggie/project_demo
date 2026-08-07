@@ -24,7 +24,8 @@ assert.deepEqual(
       a: { state: "observed" },
       b: { state: "unknown", error: "需要复核" },
       c: { state: "draft" }
-    }
+    },
+    ["a", "b"]
   ),
   { total: 4, confirmed: 2, errors: 1 },
   "domain progress should derive confirmed and error counts from field values"
@@ -94,6 +95,7 @@ const allowedAdminEndpoints = [
   /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/import-preview$/,
   /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/activate$/,
   /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/prefill\/(?:estimate|approve)$/,
+  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/submissions\/current$/,
   /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/\$\{[^}]+\}\/return$/
 ];
 const workspaceEndpoints = [...workspaceSource.matchAll(/["'`]((?:\/api\/)[^"'`]*)["'`]/g)].map((match) => match[1]);
@@ -115,6 +117,9 @@ assert.ok(visualCssStart >= 0 && visualCssEnd > visualCssStart, "the scoped visu
 const visualCss = css.slice(visualCssStart, visualCssEnd);
 assert.ok(!/(^|\n)\s*(#|body\b|html\b|\.view\b)/.test(visualCss), "new CSS should remain scoped to visual annotation classes");
 assert.ok(!/100vh|overflow-y\s*:\s*(auto|scroll)/.test(visualCss), "the shell should avoid fixed viewport heights and internal page scrolling");
+const imageFrameRule = visualCss.match(/\.visual-annotation-image-frame\s*\{[^}]*\}/s)?.[0] || "";
+assert.doesNotMatch(imageFrameRule, /aspect-ratio/, "the evidence overlay must not be normalized against a square letterbox container");
+assert.match(visualCss, /\.visual-annotation-image-frame img\s*\{[^}]*width:\s*100%[^}]*height:\s*auto/s, "the rendered image must define the evidence overlay bounds");
 
 const scriptSources = [...html.matchAll(/<script\b[^>]*\bsrc=(["'])([^"']+)\1[^>]*>\s*<\/script>/g)].map((match) => match[2]);
 const stateScriptIndex = scriptSources.indexOf("visualAnnotationState.js");
@@ -136,6 +141,10 @@ assert.match(
   /if\s*\(\s*name\s*===\s*["']visualAnnotation["']\s*&&\s*!visualAnnotationWorkspace\s*\)\s*\{\s*visualAnnotationWorkspace\s*=\s*window\.FrameVisualAnnotationWorkspace\.create\(\s*\{\s*request\s*:\s*apiRequest\s*,\s*getCurrentUser\s*:\s*\(\s*\)\s*=>\s*currentUser\s*,\s*root\s*:\s*views\.visualAnnotation\.el\s*,?\s*\}\s*\)\s*;\s*\}/,
   "showView should reach cached visualAnnotation controller creation with request, current user, and the registered view root"
 );
+const updateAuthStart = app.indexOf("function updateAuthUI(user) {");
+const updateAuthEnd = app.indexOf("\n}\n\nfunction showAuthModal", updateAuthStart) + 2;
+const updateAuthSource = app.slice(updateAuthStart, updateAuthEnd);
+assert.match(updateAuthSource, /previousIdentityKey[\s\S]*views\.visualAnnotation\.el\.classList\.contains\(["']active["']\)[\s\S]*showView\(["']workspace["']\)/, "an account change must leave the top-level visual annotation view");
 assert.equal(packageJson.scripts["verify:visual-annotation-ui"], "node server/scripts/verifyVisualAnnotationUi.js", "package.json should register the focused verifier");
 
 console.log(JSON.stringify({ ok: true, domains: 15, layout: "balanced-two-column" }, null, 2));

@@ -32,10 +32,10 @@ const database = {
     { id: "sample_3", projectId: project.id, sampleId: "source_3", manifestSample: { normalizedCategory: "apparel", slot: "hero" }, contextFlags: {} }
   ],
   visualAnnotationDrafts: [
-    { id: "a_1", projectId: project.id, sampleId: "sample_1", annotationSide: "annotator_a", annotatorId: "annotator_a_user", version: 1, status: "submitted", submissionId: "submission_a_1", values: aFirstValues },
-    { id: "a_2", projectId: project.id, sampleId: "sample_2", annotationSide: "annotator_a", annotatorId: "annotator_a_user", version: 1, status: "draft", values: [value("D01.F001", "observed", "product"), value("D02.F010", "unknown", null)] },
-    { id: "b_1", projectId: project.id, sampleId: "sample_1", annotationSide: "annotator_b", annotatorId: "annotator_b_user", version: 1, status: "submitted", submissionId: "submission_b_1", values: bFirstValues },
-    { id: "b_2", projectId: project.id, sampleId: "sample_2", annotationSide: "annotator_b", annotatorId: "annotator_b_user", version: 1, status: "submitted", submissionId: "submission_b_2", values: bSecondValues }
+    { id: "a_1", projectId: project.id, sampleId: "sample_1", annotationSide: "annotator_a", annotatorId: "annotator_a_user", version: 1, status: "submitted", submissionId: "submission_a_1", values: aFirstValues, confirmedFieldIds: ["D01.F001", "D02.F010"] },
+    { id: "a_2", projectId: project.id, sampleId: "sample_2", annotationSide: "annotator_a", annotatorId: "annotator_a_user", version: 1, status: "draft", values: [value("D01.F001", "observed", "product"), value("D02.F010", "unknown", null)], confirmedFieldIds: ["D01.F001"] },
+    { id: "b_1", projectId: project.id, sampleId: "sample_1", annotationSide: "annotator_b", annotatorId: "annotator_b_user", version: 1, status: "submitted", submissionId: "submission_b_1", values: bFirstValues, confirmedFieldIds: ["D01.F001", "D02.F010"] },
+    { id: "b_2", projectId: project.id, sampleId: "sample_2", annotationSide: "annotator_b", annotatorId: "annotator_b_user", version: 1, status: "submitted", submissionId: "submission_b_2", values: bSecondValues, confirmedFieldIds: ["D01.F001", "D02.F010"] }
   ],
   visualAnnotationSubmissions: [
     {
@@ -111,12 +111,12 @@ async function main() {
   assert.deepEqual(own.progress.batch, [{ annotationSide: "annotator_a", submitted: 1, total: 3 }]);
   assert.deepEqual(own.progress.images.map(({ sampleId, confirmed, total, submitted }) => ({ sampleId, confirmed, total, submitted })), [
     { sampleId: "sample_1", confirmed: 2, total: 66, submitted: true },
-    { sampleId: "sample_2", confirmed: 2, total: 66, submitted: false },
+    { sampleId: "sample_2", confirmed: 1, total: 66, submitted: false },
     { sampleId: "sample_3", confirmed: 0, total: 66, submitted: false }
   ]);
   assert.deepEqual(own.progress.domains, [
     { domainId: "D01", confirmed: 2, total: 18 },
-    { domainId: "D02", confirmed: 2, total: 18 },
+    { domainId: "D02", confirmed: 1, total: 18 },
     { domainId: "D03", confirmed: 0, total: 33 },
     { domainId: "D04", confirmed: 0, total: 15 },
     { domainId: "D05", confirmed: 0, total: 21 },

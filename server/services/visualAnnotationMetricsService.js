@@ -6,7 +6,6 @@ const { appendAuditLog } = require("./auditService");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 
 const ANNOTATOR_SIDES = ["annotator_a", "annotator_b"];
-const CONFIRMED_STATES = new Set(["observed", "unknown", "not_observable", "not_applicable"]);
 
 function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
@@ -53,6 +52,11 @@ function annotationContext(sample) {
   };
 }
 
+function confirmedFieldIds(draft) {
+  if (Array.isArray(draft?.confirmedFieldIds)) return new Set(draft.confirmedFieldIds);
+  return new Set(draft?.status === "submitted" ? (draft.values || []).map((entry) => entry.fieldId) : []);
+}
+
 function progress(samples, drafts, sides) {
   const visibleDrafts = latestDrafts(drafts.filter((draft) => sides.includes(draft.annotationSide)));
   const bySideAndSample = new Map(visibleDrafts.map((draft) => [`${draft.annotationSide}\u0000${draft.sampleId}`, draft]));
@@ -64,12 +68,12 @@ function progress(samples, drafts, sides) {
   }));
   const images = sides.flatMap((annotationSide) => samples.map((sample) => {
     const draft = bySideAndSample.get(`${annotationSide}\u0000${sample.id}`);
-    const valuesByField = new Map((draft?.values || []).map((entry) => [entry.fieldId, entry]));
+    const confirmed = confirmedFieldIds(draft);
     const fields = fieldsBySample.get(sample.id);
     return {
       annotationSide,
       sampleId: sample.id,
-      confirmed: fields.filter((field) => CONFIRMED_STATES.has(valuesByField.get(field.fieldId)?.state)).length,
+      confirmed: fields.filter((field) => confirmed.has(field.fieldId)).length,
       total: fields.length,
       submitted: draft?.status === "submitted"
     };
@@ -77,12 +81,12 @@ function progress(samples, drafts, sides) {
   const domainTotals = new Map();
   for (const image of images) {
     const draft = bySideAndSample.get(`${image.annotationSide}\u0000${image.sampleId}`);
-    const valuesByField = new Map((draft?.values || []).map((entry) => [entry.fieldId, entry]));
+    const confirmed = confirmedFieldIds(draft);
     for (const field of fieldsBySample.get(image.sampleId)) {
       const domainId = field.domainId;
       const current = domainTotals.get(domainId) || { domainId, confirmed: 0, total: 0 };
       current.total += 1;
-      if (CONFIRMED_STATES.has(valuesByField.get(field.fieldId)?.state)) current.confirmed += 1;
+      if (confirmed.has(field.fieldId)) current.confirmed += 1;
       domainTotals.set(domainId, current);
     }
   }

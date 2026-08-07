@@ -54,6 +54,19 @@ function initialValues(input, sourceSampleId) {
   return { values: normalized, prefillValues: suppliedPrefill ? clone(normalized) : null };
 }
 
+function normalizeConfirmedFieldIds(value, applicableFields, fallback = []) {
+  const source = value === undefined ? fallback : value;
+  if (!Array.isArray(source)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_CONFIRMATIONS_INVALID", "Confirmed annotation fields must be an array");
+  }
+  const requested = new Set(source.map(text));
+  if (requested.has("") || requested.size !== source.length
+    || [...requested].some((fieldId) => !applicableFields.some((field) => field.fieldId === fieldId))) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_CONFIRMATIONS_INVALID", "Confirmed annotation fields must identify unique applicable fields");
+  }
+  return applicableFields.map((field) => field.fieldId).filter((fieldId) => requested.has(fieldId));
+}
+
 function currentDraft(drafts, projectId, sampleId, side) {
   return (drafts || [])
     .filter((draft) => draft.projectId === projectId && draft.sampleId === sampleId && draft.annotationSide === side)
@@ -84,7 +97,8 @@ function createVisualAnnotationDraftService({
     const db = await read();
     const sample = (db.visualAnnotationSamples || []).find((item) => item.projectId === normalizedProjectId && item.id === normalizedSampleId);
     if (!sample) throw createHttpError(404, "NOT_FOUND", "Visual annotation sample was not found");
-    const batch = (db.visualPrefillBatches || []).find((item) => item.projectId === normalizedProjectId);
+    const batch = (db.visualPrefillBatches || []).find((item) => item.projectId === normalizedProjectId
+      && (!project.activePrefillBatchId || item.id === project.activePrefillBatchId));
     const assignment = batch?.assignments?.find((item) => item.sampleId === normalizedSampleId);
     if (!assignment) {
       throw createHttpError(409, "VISUAL_ANNOTATION_SAMPLE_UNASSIGNED", "Visual annotation sample assignment is not ready");
@@ -108,6 +122,7 @@ function createVisualAnnotationDraftService({
       context: clone(access.input.context),
       openDescription: "",
       values: initial.values,
+      confirmedFieldIds: [],
       prefillValues: initial.prefillValues,
       startedAt: now,
       createdAt: now,
@@ -143,6 +158,7 @@ function createVisualAnnotationDraftService({
         throw createHttpError(409, "VISUAL_ANNOTATION_DRAFT_SUBMITTED", "Submitted visual annotation drafts are read-only");
       }
       const normalizedValues = normalizeValues(input?.values, access.sample.sampleId, access.input.context);
+      const confirmedFieldIds = normalizeConfirmedFieldIds(input?.confirmedFieldIds, access.input.applicableFields, draft.confirmedFieldIds || []);
       const previousByField = new Map(draft.values.map((entry) => [entry.fieldId, entry]));
       const changedFieldIds = normalizedValues
         .filter((entry) => !isDeepStrictEqual(entry, previousByField.get(entry.fieldId)))
@@ -151,6 +167,7 @@ function createVisualAnnotationDraftService({
         ...draft,
         openDescription,
         values: normalizedValues,
+        confirmedFieldIds,
         revision: draft.revision + 1,
         updatedAt: now
       };
@@ -167,7 +184,8 @@ function createVisualAnnotationDraftService({
           sampleId: result.sampleId,
           annotationSide: result.annotationSide,
           revision: result.revision,
-          changedFieldIds
+          changedFieldIds,
+          confirmedFieldIds: clone(confirmedFieldIds)
         },
         createdAt: now
       });
@@ -205,6 +223,11 @@ function createVisualAnnotationDraftService({
       if (!text(draft.openDescription)) {
         throw createHttpError(400, "VISUAL_ANNOTATION_OPEN_DESCRIPTION_REQUIRED", "A non-empty open description is required before submission");
       }
+      const confirmed = new Set(draft.confirmedFieldIds || []);
+      const unconfirmedFieldIds = access.input.applicableFields.map((field) => field.fieldId).filter((fieldId) => !confirmed.has(fieldId));
+      if (unconfirmedFieldIds.length) {
+        throw createHttpError(400, "VISUAL_ANNOTATION_FIELDS_UNCONFIRMED", "Every applicable field requires an explicit human decision", { fieldIds: unconfirmedFieldIds });
+      }
       const normalizedValues = normalizeValues(draft.values, draft.sourceSampleId, draft.context);
       const fieldIds = completionEvidenceFieldIds({ ...draft, values: normalizedValues }, access.input.applicableFields);
       if (fieldIds.length) {
@@ -224,6 +247,7 @@ function createVisualAnnotationDraftService({
         context: clone(draft.context),
         openDescription: text(draft.openDescription),
         values: clone(normalizedValues),
+        confirmedFieldIds: clone(draft.confirmedFieldIds),
         prefillValues: clone(draft.prefillValues),
         startedAt: draft.startedAt,
         completedAt: now,
@@ -284,6 +308,7 @@ function createVisualAnnotationDraftService({
         context: clone(submission.context),
         openDescription: submission.openDescription,
         values: clone(submission.values),
+        confirmedFieldIds: clone(submission.confirmedFieldIds || submission.values.map((entry) => entry.fieldId)),
         prefillValues: clone(submission.prefillValues),
         startedAt: submission.startedAt,
         returnedFromSubmissionId: submission.id,
@@ -305,7 +330,31 @@ function createVisualAnnotationDraftService({
     return clone(result);
   }
 
-  return { getDraft, saveDraft, submitDraft, returnSubmission };
+  async function listCurrentSubmissions(input, actor) {
+    const projectId = text(input?.projectId);
+    const project = await projectService.getProjectInternal(projectId);
+    projectService.assertProjectRole(project, actor, ["admin"]);
+    const db = await read();
+    const latest = new Map();
+    for (const draft of (db.visualAnnotationDrafts || []).filter((item) => item.projectId === projectId)) {
+      const key = `${draft.sampleId}\u0000${draft.annotationSide}`;
+      const current = latest.get(key);
+      if (!current || Number(draft.version) > Number(current.version)) latest.set(key, draft);
+    }
+    return clone([...latest.values()]
+      .filter((draft) => draft.status === "submitted" && text(draft.submissionId))
+      .map((draft) => ({
+        projectId,
+        sampleId: draft.sampleId,
+        sourceSampleId: draft.sourceSampleId,
+        annotationSide: draft.annotationSide,
+        submissionId: draft.submissionId,
+        version: draft.version
+      }))
+      .sort((left, right) => left.sampleId.localeCompare(right.sampleId) || left.annotationSide.localeCompare(right.annotationSide)));
+  }
+
+  return { getDraft, listCurrentSubmissions, saveDraft, submitDraft, returnSubmission };
 }
 
 module.exports = { createVisualAnnotationDraftService, isCriticalField };

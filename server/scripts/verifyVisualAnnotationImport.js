@@ -143,6 +143,21 @@ async function verify() {
   });
 
   await expectError(() => service.previewImport({ projectId: "project_1", metadataFile: { buffer: csvBuffer(input), originalname: "metadata.csv" }, actor: annotatorA }), "VISUAL_ANNOTATION_PROJECT_FORBIDDEN");
+  db = {
+    ...db,
+    referenceAssets: db.referenceAssets.map((asset) => ({ ...asset, ownerUserId: "admin_2" }))
+  };
+  await expectError(() => service.activateSamples({
+    projectId: "project_1",
+    rows: csvRows.map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })),
+    actor: admin
+  }), "READ_ONLY_ADMIN_ACCESS");
+  assert.equal(db.visualAnnotationProjects[0].status, "draft", "a foreign-workspace activation must release its claim");
+  assert.equal(db.visualAnnotationSamples.length, 0, "foreign-workspace assets must not become retained annotation samples");
+  db = {
+    ...db,
+    referenceAssets: db.referenceAssets.map((asset) => ({ ...asset, ownerUserId: admin.id }))
+  };
   await expectError(() => service.activateSamples({ projectId: "project_1", rows: [{ row: input[0], referenceAssetId: "missing_asset" }], actor: admin }), "NOT_FOUND");
   await expectError(() => service.activateSamples({ projectId: "project_1", rows: [{ row: { ...input[0], imageFileName: "unknown.png" }, referenceAssetId: `reference_${input[0].sampleId}` }], actor: admin }), "VISUAL_ANNOTATION_REFERENCE_ASSET_INVALID");
   await expectError(() => service.activateSamples({ projectId: "project_1", rows: [{ row: input[0], referenceAssetId: `reference_${input[0].sampleId}` }, { row: input[0], referenceAssetId: `reference_${input[0].sampleId}` }], actor: admin }), "SAMPLE_ID_DUPLICATE");

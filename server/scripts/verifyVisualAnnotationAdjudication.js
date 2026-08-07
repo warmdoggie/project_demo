@@ -268,6 +268,10 @@ async function verify() {
   assert.equal(queue.length, 2);
   assert.deepEqual(adminQueue, queue);
   queue.forEach((item) => {
+    assert.equal(/[\u0000-\u001f]/.test(item.key), false, "persisted adjudication keys must remain PostgreSQL JSONB-safe");
+    const sample = samples.find((candidate) => candidate.sampleId === item.sampleId);
+    assert.equal(item.imageUrl, `/api/visual-annotations/projects/${projectId}/samples/${sample.id}/image`, "adjudication evidence must retain its authorized image context");
+    assert.equal(item.revision, 0, "new adjudications must expose an initial concurrency revision");
     assert.ok(item.left.evidenceRegions.length && item.right.evidenceRegions.length, "adjudicators must receive both evidence-bearing values");
     assert.equal(item.leftAnnotationDigest, leftArtifact.payloadDigest);
     assert.equal(item.rightAnnotationDigest, rightArtifact.payloadDigest);
@@ -276,6 +280,7 @@ async function verify() {
   const resolutionBase = (item) => ({
     projectId,
     adjudicationId: item.id,
+    expectedRevision: item.revision,
     leftAnnotationDigest: item.leftAnnotationDigest,
     rightAnnotationDigest: item.rightAnnotationDigest
   });
@@ -283,11 +288,18 @@ async function verify() {
   await expectCode(() => service.saveResolution({
     ...resolutionBase(queue[0]),
     selection: "canonical",
+    canonicalValue: { ...queue[0].left, evidenceRegions: [] }
+  }, adjudicator), "VISUAL_ANNOTATION_RESOLUTION_EVIDENCE_REQUIRED");
+  await expectCode(() => service.saveResolution({
+    ...resolutionBase(queue[0]),
+    selection: "canonical",
     canonicalValue: { ...queue[0].left, confidence: 2 }
   }, adjudicator), "VISUAL_ANNOTATION_RESOLUTION_INVALID");
-  await service.saveResolution({ ...resolutionBase(queue[0]), selection: "left" }, adjudicator);
-  await service.saveResolution({ ...resolutionBase(queue[0]), selection: "right" }, adjudicator);
-  await service.saveResolution({ ...resolutionBase(queue[0]), selection: "canonical", canonicalValue: queue[0].left }, adjudicator);
+  const firstResolution = await service.saveResolution({ ...resolutionBase(queue[0]), selection: "left" }, adjudicator);
+  assert.equal(firstResolution.revision, 1);
+  await expectCode(() => service.saveResolution({ ...resolutionBase(queue[0]), selection: "right" }, adjudicator), "VISUAL_ANNOTATION_RESOLUTION_STALE");
+  const preservedResolution = db.visualAnnotationAdjudications.find((item) => item.id === queue[0].id);
+  assert.equal(preservedResolution.resolution.selection, "left", "a stale adjudication write must not overwrite the current resolution");
   await expectCode(() => service.finalizeResolvedBatch({ projectId }, adjudicator), "VISUAL_ANNOTATION_RESOLUTION_INCOMPLETE");
   await expectCode(() => service.saveResolution({
     ...resolutionBase(queue[1]),

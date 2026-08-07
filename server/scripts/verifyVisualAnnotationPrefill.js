@@ -38,10 +38,15 @@ function database() {
 function createService(options = {}) {
   let db = database();
   let providerCalls = 0;
+  const idCounts = new Map();
   const service = createVisualAnnotationPrefillService({
     readDatabase: async () => db,
     updateDatabase: async (updater) => { db = await updater(db); return db; },
-    createId: (prefix) => `${prefix}_1`,
+    createId: (prefix) => {
+      const count = (idCounts.get(prefix) || 0) + 1;
+      idCounts.set(prefix, count);
+      return `${prefix}_${count}`;
+    },
     randomInt: () => 0,
     simulatePrefill: (input) => {
       providerCalls += 0;
@@ -88,6 +93,26 @@ async function verify() {
   assert.equal(batches[0].assignments.filter((entry) => entry.mode === "assisted").length, 24);
   assert.equal(batches[0].assignments.filter((entry) => entry.mode === "manual").length, 6);
   assert.equal(standard.providerCalls(), 0, "simulation must never call a provider");
+
+  const originalBatch = JSON.parse(JSON.stringify(batches[0]));
+  const originalAuditCount = standard.getDatabase().auditLogs.length;
+  const repeatedApproval = await standard.service.approveSimulatedPrefill({
+    projectId: "visual_annotation_project_1",
+    estimateId: originalBatch.estimateId,
+    actor: admin
+  });
+  assert.equal(repeatedApproval.id, originalBatch.estimateId, "retrying the accepted estimate must be idempotent");
+  assert.equal(standard.getDatabase().visualPrefillBatches.length, 1, "an approval retry must not create a second randomized batch");
+  assert.deepEqual(standard.getDatabase().visualPrefillBatches[0], originalBatch, "the accepted assignment lineage must remain immutable");
+  assert.equal(standard.getDatabase().auditLogs.length, originalAuditCount, "an approval retry must not append another approval event");
+  assert.equal(standard.getDatabase().visualAnnotationProjects[0].activePrefillBatchId, originalBatch.id, "the project must bind reads to one immutable prefill batch");
+
+  const laterEstimate = await standard.service.estimatePrefill("visual_annotation_project_1", admin);
+  await assert.rejects(
+    () => standard.service.approveSimulatedPrefill({ projectId: "visual_annotation_project_1", estimateId: laterEstimate.id, actor: admin }),
+    (error) => error.code === "VISUAL_ANNOTATION_PREFILL_ALREADY_APPROVED"
+  );
+  assert.deepEqual(standard.getDatabase().visualPrefillBatches[0], originalBatch, "a later estimate must not replace the active assignment lineage");
 
   const assisted = batches[0].assignments.find((entry) => entry.mode === "assisted");
   const manual = batches[0].assignments.find((entry) => entry.mode === "manual");

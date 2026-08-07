@@ -5,6 +5,14 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
+const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
+const {
+  validateAnnotationAgreementArtifact,
+  validateAnnotationBatchArtifact,
+  validateResolvedAnnotationBatchArtifact
+} = require("../visualOntology/annotationSchema");
+const { validatePreparedManifestArtifact } = require("../visualOntology/sampleManifest");
+const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
 
 const commands = [
   "verify:visual-annotation-project",
@@ -16,7 +24,8 @@ const commands = [
   "verify:visual-annotation-ui",
   "verify:visual-annotation-admin-ui",
   "verify:visual-annotation-interaction",
-  "verify:visual-annotation-metrics"
+  "verify:visual-annotation-metrics",
+  "verify:visual-annotation-postgres-concurrency"
 ];
 
 const REQUIRED_COLUMNS = [
@@ -113,8 +122,12 @@ function differentValue(field, current) {
 }
 
 async function runHttpScenario() {
+  require("../config/env");
+  const testDatabase = await createTemporaryPostgresDatabase(process.env.DATABASE_URL, "frame_visual_annotation_workbench");
   process.env.NODE_ENV = "development";
-  process.env.STORAGE_DRIVER = "sqlite";
+  process.env.STORAGE_DRIVER = "postgres";
+  assert.equal(process.env.STORAGE_DRIVER, "postgres", "the readiness HTTP scenario must exercise PostgreSQL storage");
+  process.env.DATABASE_URL = testDatabase.connectionString;
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-visual-annotation-workbench-"));
   process.env.OBJECT_STORAGE_DRIVER = "local";
   process.env.AUTH_REQUIRED = "true";
@@ -166,6 +179,7 @@ async function runHttpScenario() {
   require("../config/validateRuntimeConfig").assertRuntimeConfig = () => ({ warnings: [] });
   const { app, ready } = require("../index");
   const { readDatabase } = require("../repositories/storageRepository");
+  const postgresRepository = require("../repositories/postgresRepository");
   await ready;
   const server = await new Promise((resolve) => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
@@ -275,7 +289,8 @@ async function runHttpScenario() {
         const saved = await request(baseUrl, `/api/visual-annotations/projects/${projectId}/samples/${sample.id}/draft`, jsonOptions("PATCH", {
           expectedRevision: draft.revision,
           openDescription: `Completed workbench sample ${index + 1}.`,
-          values
+          values,
+          confirmedFieldIds: values.map((entry) => entry.fieldId)
         }, participant.cookie));
         assert.equal(saved.response.status, 200);
         const submitted = await request(baseUrl, `/api/visual-annotations/projects/${projectId}/samples/${sample.id}/submit`, jsonOptions("POST", {
@@ -302,6 +317,7 @@ async function runHttpScenario() {
     assert.equal(/assignmentMode|assignments/.test(JSON.stringify(aggregateMetrics.payload)), false);
     for (const item of queue.payload.data.adjudications) {
       const saved = await request(baseUrl, `/api/visual-annotations/projects/${projectId}/adjudications/${item.id}`, jsonOptions("PATCH", {
+        expectedRevision: item.revision,
         selection: "left",
         leftAnnotationDigest: item.leftAnnotationDigest,
         rightAnnotationDigest: item.rightAnnotationDigest
@@ -316,10 +332,46 @@ async function runHttpScenario() {
     const assisted = assignments.filter((assignment) => assignment.mode === "assisted").length;
     const manual = assignments.filter((assignment) => assignment.mode === "manual").length;
     const storedProject = db.visualAnnotationProjects.find((project) => project.id === projectId);
+    const authority = createArtifactAuthorityFromEnv(process.env);
+    validatePreparedManifestArtifact(storedProject.preparedManifest, authority);
+    const leftArtifact = storedProject.annotationBatchArtifacts?.annotator_a;
+    const rightArtifact = storedProject.annotationBatchArtifacts?.annotator_b;
+    const leftBatch = validateAnnotationBatchArtifact(leftArtifact, storedProject.preparedManifest, authority);
+    const rightBatch = validateAnnotationBatchArtifact(rightArtifact, storedProject.preparedManifest, authority);
+    assert.notEqual(leftBatch.annotatorId, rightBatch.annotatorId, "the two authenticated batches must have distinct project annotators");
+    assert.equal(leftBatch.records.length, samples);
+    assert.equal(rightBatch.records.length, samples);
+    const agreementInput = {
+      preparedManifestArtifact: storedProject.preparedManifest,
+      leftAnnotationArtifact: leftArtifact,
+      rightAnnotationArtifact: rightArtifact
+    };
+    const verifiedAgreement = validateAnnotationAgreementArtifact(storedProject.annotationAgreementArtifact, agreementInput, authority);
+    const expectedResolutionKeys = verifiedAgreement.comparison.summary.fieldDisagreements
+      .map((item) => `${item.sampleId}\u0000${item.fieldId}`).sort();
+    const actualResolutionKeys = verifiedAgreement.adjudication.resolutions
+      .map((item) => `${item.sampleId}\u0000${item.fieldId}`).sort();
+    assert.equal(verifiedAgreement.adjudication.status, "approved");
+    assert.deepEqual(actualResolutionKeys, expectedResolutionKeys, "the signed agreement must resolve every authenticated disagreement exactly once");
+    const resolvedInput = { ...agreementInput, agreementArtifact: storedProject.annotationAgreementArtifact };
+    const verifiedResolved = validateResolvedAnnotationBatchArtifact(storedProject.resolvedAnnotationArtifact, resolvedInput, authority);
+    const expectedParents = [
+      storedProject.preparedManifest.payloadDigest,
+      leftArtifact.payloadDigest,
+      rightArtifact.payloadDigest,
+      storedProject.annotationAgreementArtifact.payloadDigest
+    ];
+    assert.deepEqual(storedProject.resolvedAnnotationArtifact.parentDigests, expectedParents, "the resolved signature must authenticate the manifest, both batches, and agreement in order");
+    assert.deepEqual(storedProject.resolvedAnnotationParentDigests, expectedParents);
+    assert.deepEqual(verifiedResolved, storedProject.resolvedAnnotationArtifact.payload);
     const resolved = Boolean(resolution.payload.data.resolvedAnnotation.payloadDigest
-      && storedProject.resolvedAnnotationArtifact?.payloadDigest === resolution.payload.data.resolvedAnnotation.payloadDigest);
-    assert.deepEqual({ samples, assisted, manual, providerCalls, disagreements, resolved }, {
-      samples: 30, assisted: 24, manual: 6, providerCalls: 0, disagreements: 2, resolved: true
+      && storedProject.resolvedAnnotationArtifact.payloadDigest === resolution.payload.data.resolvedAnnotation.payloadDigest);
+    const signaturesValid = true;
+    const agreementComplete = actualResolutionKeys.length === expectedResolutionKeys.length;
+    const lineageValid = true;
+    assert.deepEqual({ samples, assisted, manual, providerCalls, disagreements, resolved, signedBatches: 2, agreementComplete, signaturesValid, lineageValid }, {
+      samples: 30, assisted: 24, manual: 6, providerCalls: 0, disagreements: 2, resolved: true,
+      signedBatches: 2, agreementComplete: true, signaturesValid: true, lineageValid: true
     });
     return { samples, assisted, manual, providerCalls, disagreements, resolved };
   } finally {
@@ -327,13 +379,18 @@ async function runHttpScenario() {
     global.fetch = originalFetch;
     restorers.reverse().forEach((restore) => restore());
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await postgresRepository.getPool().end();
+    await testDatabase.cleanup();
+    await fs.rm(process.env.STORAGE_DIR, { recursive: true, force: true });
   }
 }
 
 async function main() {
+  assert.equal(commands.filter((command) => command === "verify:visual-annotation-postgres-concurrency").length, 1, "PostgreSQL annotation concurrency must run exactly once through the workbench aggregate");
   const executed = runFocusedVerifiers();
   assert.deepEqual(executed, commands, "each focused verifier executes exactly once in the declared order");
   const summary = await runHttpScenario();
+  assert.deepEqual(Object.keys(summary).sort(), ["assisted", "disagreements", "manual", "providerCalls", "resolved", "samples"], "readiness output must preserve the exact six-key operator contract");
   console.log(JSON.stringify(summary));
 }
 

@@ -213,7 +213,7 @@ function createVisualAnnotationImportService({
         projectService.assertProjectRole(project, actor, ["admin"]);
         const bindings = rows.map((record, index) => {
           const row = normalizeRow(record?.row, index);
-          const asset = findReference(db, text(record?.referenceAssetId), actor, "read");
+          const asset = findReference(db, text(record?.referenceAssetId), actor, "write");
           validReferenceAsset(asset, row);
           return { row, asset, contextFlags: record?.contextFlags && typeof record.contextFlags === "object" ? record.contextFlags : {} };
         });
