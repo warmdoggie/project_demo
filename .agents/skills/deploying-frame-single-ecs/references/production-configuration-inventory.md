@@ -81,8 +81,8 @@ Mihomo is deliberately split: **Stage A installation** approval names the Stage 
 | Migration checkpoints | `/srv/frame/backups/migrations`, administrator-controlled real directory. |
 | Release evidence | `/srv/frame/releases/build-evidence/<sha>` and root-only `/srv/frame/releases/state`. |
 | Shared-ingress rollback | `/srv/gitlab/admin-backups/<UTC-stamp>/shared-ingress`; use only the exact absolute path printed by apply. |
-| `frame-backup.timer` | Daily at 02:30 `Asia/Shanghai`; invokes `frame-backup.service` and `sudo /usr/local/sbin/frame-operations backup`. |
-| `frame-health.timer` | Every five minutes; invokes `frame-health.service` and `sudo /usr/local/sbin/frame-operations check`. |
+| `frame-backup.timer` | Daily at 02:30 `Asia/Shanghai`; `frame-backup.service` runs as root with `ExecStart=/usr/local/sbin/frame-operations backup`. |
+| `frame-health.timer` | Every five minutes; `frame-health.service` runs as root with `ExecStart=/usr/local/sbin/frame-operations check`. |
 | Health thresholds | Backup marker no older than 36 hours and no more than five minutes in the future; certificate has more than 14 days; disk warning at 70%, critical at 85%. |
 
 ## Review invariants
