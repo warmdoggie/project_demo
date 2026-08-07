@@ -89,32 +89,39 @@ let db = {
   visualAnnotationSubmissions: [],
   auditLogs: []
 };
+const databaseSeed = JSON.parse(JSON.stringify(db));
 
 const readDatabase = async () => db;
-let mutationTail = Promise.resolve();
-let updateBarrier = null;
-function holdNextUpdates(count) {
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  updateBarrier = { remaining: count, gate, release };
-}
-async function updateDatabase(updater) {
-  const barrier = updateBarrier;
-  if (barrier) {
-    barrier.remaining -= 1;
-    if (barrier.remaining === 0) {
-      updateBarrier = null;
-      barrier.release();
-    }
-    await barrier.gate;
+function createSerializedUpdateQueue(getDatabase, setDatabase) {
+  let mutationTail = Promise.resolve();
+  let updateBarrier = null;
+  function holdNextUpdates(count) {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    updateBarrier = { remaining: count, gate, release };
   }
-  const mutation = mutationTail.then(async () => {
-    db = await updater(db);
-    return db;
-  });
-  mutationTail = mutation.catch(() => undefined);
-  return mutation;
+  async function updateDatabase(updater) {
+    const barrier = updateBarrier;
+    if (barrier) {
+      barrier.remaining -= 1;
+      if (barrier.remaining === 0) {
+        updateBarrier = null;
+        barrier.release();
+      }
+      await barrier.gate;
+    }
+    const mutation = mutationTail.then(async () => {
+      const next = await updater(getDatabase());
+      setDatabase(next);
+      return next;
+    });
+    mutationTail = mutation.catch(() => undefined);
+    return mutation;
+  }
+  return { holdNextUpdates, updateDatabase };
 }
+const updateQueue = createSerializedUpdateQueue(() => db, (next) => { db = next; });
+const { updateDatabase } = updateQueue;
 const projectService = createVisualAnnotationProjectService({ readDatabase, updateDatabase });
 const prefillService = createVisualAnnotationPrefillService({ readDatabase, updateDatabase, projectService });
 let idSequence = 0;
@@ -132,6 +139,64 @@ function draftService() {
 
 async function expectCode(action, code) {
   await assert.rejects(action, (error) => error.code === code);
+}
+
+async function verifyManualEvidenceFreeSubmission() {
+  let isolatedDb = JSON.parse(JSON.stringify(databaseSeed));
+  const isolatedRead = async () => isolatedDb;
+  const isolatedQueue = createSerializedUpdateQueue(() => isolatedDb, (next) => { isolatedDb = next; });
+  const isolatedProjectService = createVisualAnnotationProjectService({ readDatabase: isolatedRead, updateDatabase: isolatedQueue.updateDatabase });
+  const isolatedPrefillService = createVisualAnnotationPrefillService({
+    readDatabase: isolatedRead,
+    updateDatabase: isolatedQueue.updateDatabase,
+    projectService: isolatedProjectService
+  });
+  let isolatedId = 0;
+  let isolatedClock = 0;
+  const service = createVisualAnnotationDraftService({
+    readDatabase: isolatedRead,
+    updateDatabase: isolatedQueue.updateDatabase,
+    projectService: isolatedProjectService,
+    prefillService: isolatedPrefillService,
+    createId: (prefix) => `${prefix}_manual_${++isolatedId}`,
+    clock: () => new Date(Date.parse("2026-08-08T03:00:00.000Z") + isolatedClock++ * 60000)
+  });
+  const auditCount = () => isolatedDb.auditLogs.filter((event) => event.action === "visual_annotation_draft.saved").length;
+  const manual = await service.getDraft({ projectId, sampleId: manualSampleId }, annotatorA);
+  assert.equal(manual.prefillValues, null, "manual samples must not synthesize a prefill");
+  await expectCode(() => service.submitDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0 }, annotatorA), "VISUAL_ANNOTATION_OPEN_DESCRIPTION_REQUIRED");
+  const missingState = manual.values.map((entry, index) => index === 0 ? { ...entry, state: undefined } : entry);
+  await expectCode(() => service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample.", values: missingState }, annotatorA), "VISUAL_ANNOTATION_STATE_INVALID");
+  const invalidRectangle = manual.values.map((entry) => entry.fieldId === criticalField.fieldId
+    ? { ...entry, state: "observed", value: observedValue(criticalField), confidence: 1, evidenceRegions: [{ x: 0.9, y: 0, width: 0.2, height: 1 }] }
+    : entry);
+  await expectCode(() => service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample.", values: invalidRectangle }, annotatorA), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
+  assert.equal(auditCount(), 0, "failed autosaves must not append audit events");
+  const manualOrdinary = manual.values.map((entry) => entry.fieldId === changedField.fieldId
+    ? { ...entry, state: "observed", value: observedValue(changedField), confidence: 0.8, evidenceRegions: [] }
+    : entry);
+  const competingManualOrdinary = manual.values.map((entry) => entry.fieldId === changedField.fieldId
+    ? { ...entry, state: "observed", value: observedValue(changedField, 1), confidence: 0.8, evidenceRegions: [] }
+    : entry);
+  isolatedQueue.holdNextUpdates(2);
+  const competingSaves = await Promise.allSettled([
+    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample with an ordinary observation.", values: manualOrdinary }, annotatorA),
+    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Competing manual observation.", values: competingManualOrdinary }, annotatorA)
+  ]);
+  const committedSaves = competingSaves.filter((result) => result.status === "fulfilled");
+  const rejectedSaves = competingSaves.filter((result) => result.status === "rejected");
+  assert.equal(committedSaves.length, 1, "exactly one competing autosave must commit");
+  assert.equal(rejectedSaves.length, 1, "exactly one competing autosave must lose the revision race");
+  assert.equal(rejectedSaves[0].reason.code, "VISUAL_ANNOTATION_DRAFT_STALE");
+  assert.equal(auditCount(), 1, "the losing competing save must not append an audit event");
+  const manualAudit = isolatedDb.auditLogs.find((event) => event.action === "visual_annotation_draft.saved");
+  assert.deepEqual(manualAudit.metadata.changedFieldIds, [changedField.fieldId], "manual ordinary edits must audit exactly the changed field");
+  const manualSubmission = await service.submitDraft({ projectId, sampleId: manualSampleId, expectedRevision: 1 }, annotatorA);
+  const submittedOrdinary = manualSubmission.values.find((entry) => entry.fieldId === changedField.fieldId);
+  assert.equal(manualSubmission.prefillValues, null);
+  assert.equal(submittedOrdinary.state, "observed");
+  assert.deepEqual(submittedOrdinary.evidenceRegions, [], "ordinary manual observations may be submitted without evidence");
+  assert.equal(isolatedDb.visualAnnotationSubmissions.length, 1);
 }
 
 async function verify() {
@@ -210,6 +275,7 @@ async function verify() {
   assert.equal(ready.revision, 2);
   assert.equal(db.visualAnnotationSubmissions.length, 0);
   const firstSubmission = await service.submitDraft({ projectId, sampleId: assistedSampleId, expectedRevision: 2 }, annotatorA);
+  const firstSubmissionSnapshot = JSON.parse(JSON.stringify(firstSubmission));
   assert.equal(firstSubmission.version, 1);
   assert.equal(firstSubmission.startedAt, initial.startedAt);
   assert.equal(firstSubmission.completedAt, db.visualAnnotationDrafts.find((draft) => draft.id === initial.id).completedAt);
@@ -217,44 +283,6 @@ async function verify() {
   assert.equal(idempotent.id, firstSubmission.id, "retrying submit must not create another immutable version");
   assert.equal(db.visualAnnotationSubmissions.length, 1);
   await expectCode(() => service.saveDraft({ projectId, sampleId: assistedSampleId, expectedRevision: 2, openDescription: ready.openDescription, values: ready.values }, annotatorA), "VISUAL_ANNOTATION_DRAFT_SUBMITTED");
-
-  const manual = await service.getDraft({ projectId, sampleId: manualSampleId }, annotatorA);
-  assert.equal(manual.prefillValues, null, "manual samples must not synthesize a prefill");
-  await expectCode(() => service.submitDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0 }, annotatorA), "VISUAL_ANNOTATION_OPEN_DESCRIPTION_REQUIRED");
-  const missingState = manual.values.map((entry, index) => index === 0 ? { ...entry, state: undefined } : entry);
-  const auditCountBeforeFailedManualSaves = autosaveCount();
-  await expectCode(() => service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample.", values: missingState }, annotatorA), "VISUAL_ANNOTATION_STATE_INVALID");
-  const invalidRectangle = manual.values.map((entry) => entry.fieldId === criticalField.fieldId
-    ? { ...entry, state: "observed", value: observedValue(criticalField), confidence: 1, evidenceRegions: [{ x: 0.9, y: 0, width: 0.2, height: 1 }] }
-    : entry);
-  await expectCode(() => service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample.", values: invalidRectangle }, annotatorA), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
-  assert.equal(autosaveCount(), auditCountBeforeFailedManualSaves, "failed autosaves must not append audit events");
-  const manualOrdinary = manual.values.map((entry) => entry.fieldId === changedField.fieldId
-    ? { ...entry, state: "observed", value: observedValue(changedField), confidence: 0.8, evidenceRegions: [] }
-    : entry);
-  const competingManualOrdinary = manual.values.map((entry) => entry.fieldId === changedField.fieldId
-    ? { ...entry, state: "observed", value: observedValue(changedField, 1), confidence: 0.8, evidenceRegions: [] }
-    : entry);
-  holdNextUpdates(2);
-  const competingSaves = await Promise.allSettled([
-    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Manual sample with an ordinary observation.", values: manualOrdinary }, annotatorA),
-    service.saveDraft({ projectId, sampleId: manualSampleId, expectedRevision: 0, openDescription: "Competing manual observation.", values: competingManualOrdinary }, annotatorA)
-  ]);
-  const committedSaves = competingSaves.filter((result) => result.status === "fulfilled");
-  const rejectedSaves = competingSaves.filter((result) => result.status === "rejected");
-  assert.equal(committedSaves.length, 1, "exactly one competing autosave must commit");
-  assert.equal(rejectedSaves.length, 1, "exactly one competing autosave must lose the revision race");
-  assert.equal(rejectedSaves[0].reason.code, "VISUAL_ANNOTATION_DRAFT_STALE");
-  const manualSaved = committedSaves[0].value;
-  assert.equal(manualSaved.revision, 1);
-  assert.equal(autosaveCount(), auditCountBeforeFailedManualSaves + 1, "the losing competing save must not append an audit event");
-  assert.equal(db.visualAnnotationSubmissions.length, 1, "an autosaved manual sample must not increment submitted progress");
-  const manualSubmission = await service.submitDraft({ projectId, sampleId: manualSampleId, expectedRevision: 1 }, annotatorA);
-  const submittedOrdinary = manualSubmission.values.find((entry) => entry.fieldId === changedField.fieldId);
-  assert.equal(manualSubmission.prefillValues, null);
-  assert.equal(submittedOrdinary.state, "observed");
-  assert.deepEqual(submittedOrdinary.evidenceRegions, [], "ordinary manual observations may be submitted without evidence");
-  assert.equal(db.visualAnnotationSubmissions.length, 2);
 
   await expectCode(() => service.returnSubmission({ projectId, sampleId: assistedSampleId, submissionId: firstSubmission.id, reason: "Needs another review" }, annotatorA), "VISUAL_ANNOTATION_PROJECT_FORBIDDEN");
   await expectCode(() => service.returnSubmission({ projectId, sampleId: assistedSampleId, submissionId: firstSubmission.id, reason: " " }, admin), "VISUAL_ANNOTATION_RETURN_REASON_REQUIRED");
@@ -264,21 +292,40 @@ async function verify() {
   assert.equal(returned.revision, 0);
   assert.equal(returned.startedAt, initial.startedAt);
   assert.equal(returned.returnedFromSubmissionId, firstSubmission.id);
-  assert.equal(db.visualAnnotationSubmissions.length, 2, "return must preserve immutable submission history");
+  assert.equal(db.visualAnnotationSubmissions.length, 1, "return must preserve immutable submission history");
   assert.equal(db.visualAnnotationSubmissions.find((submission) => submission.id === firstSubmission.id).returnReason, undefined, "return must not mutate the immutable submission");
+  const returnedValues = returned.values.map((entry) => entry.fieldId === changedField.fieldId ? { ...entry, note: "Rechecked after administrator return." } : entry);
+  const returnedSaved = await service.saveDraft({
+    projectId,
+    sampleId: assistedSampleId,
+    expectedRevision: 0,
+    openDescription: returned.openDescription,
+    values: returnedValues
+  }, annotatorA);
+  assert.equal(returnedSaved.version, 2);
+  assert.equal(returnedSaved.revision, 1);
+  assert.equal(returnedSaved.startedAt, initial.startedAt);
+  const secondSubmission = await service.submitDraft({ projectId, sampleId: assistedSampleId, expectedRevision: 1 }, annotatorA);
+  assert.equal(secondSubmission.version, 2);
+  assert.notEqual(secondSubmission.id, firstSubmission.id);
+  assert.equal(secondSubmission.startedAt, initial.startedAt, "resubmission must retain the first-draft timing lineage");
+  assert.ok(Date.parse(secondSubmission.completedAt) > Date.parse(firstSubmission.completedAt), "resubmission must receive a later immutable completion time");
+  assert.equal(secondSubmission.completedAt, db.visualAnnotationDrafts.find((draft) => draft.id === returned.id).completedAt);
+  assert.equal(db.visualAnnotationSubmissions.length, 2);
+  assert.deepEqual(db.visualAnnotationSubmissions.find((submission) => submission.id === firstSubmission.id), firstSubmissionSnapshot, "version-2 submission must preserve version-1 history exactly");
 
   const autosaveAudits = db.auditLogs.filter((event) => event.action === "visual_annotation_draft.saved");
   assert.equal(autosaveAudits.length, 3);
-  const assistedValueAudit = autosaveAudits.find((event) => event.metadata.sampleId === assistedSampleId && event.metadata.revision === 1);
-  const assistedEvidenceAudit = autosaveAudits.find((event) => event.metadata.sampleId === assistedSampleId && event.metadata.revision === 2);
-  const manualValueAudit = autosaveAudits.find((event) => event.metadata.sampleId === manualSampleId && event.metadata.revision === 1);
+  const assistedValueAudit = autosaveAudits.find((event) => event.entityId === initial.id && event.metadata.revision === 1);
+  const assistedEvidenceAudit = autosaveAudits.find((event) => event.entityId === initial.id && event.metadata.revision === 2);
+  const returnedEditAudit = autosaveAudits.find((event) => event.entityId === returned.id && event.metadata.revision === 1);
   assert.deepEqual(assistedValueAudit.metadata.changedFieldIds, [criticalField.fieldId, changedField.fieldId], "assisted value edits must audit exactly the changed fields");
   assert.deepEqual(assistedEvidenceAudit.metadata.changedFieldIds, [criticalField.fieldId, changedField.fieldId], "evidence-only edits must audit exactly the changed fields");
-  assert.deepEqual(manualValueAudit.metadata.changedFieldIds, [changedField.fieldId], "manual ordinary edits must audit exactly the changed field");
+  assert.deepEqual(returnedEditAudit.metadata.changedFieldIds, [changedField.fieldId], "returned-draft edits must audit exactly the changed field");
   autosaveAudits.forEach((event) => {
     assert.equal(event.actorId, annotatorA.id);
     assert.equal(event.metadata.projectId, projectId);
-    assert.ok([assistedSampleId, manualSampleId].includes(event.metadata.sampleId));
+    assert.equal(event.metadata.sampleId, assistedSampleId);
     assert.equal(event.metadata.annotationSide, "annotator_a");
     assert.ok(Number.isInteger(event.metadata.revision));
     assert.ok(Array.isArray(event.metadata.changedFieldIds));
@@ -287,6 +334,8 @@ async function verify() {
   const returnAudit = db.auditLogs.find((event) => event.action === "visual_annotation_submission.returned");
   assert.equal(returnAudit.actorId, admin.id);
   assert.equal(returnAudit.metadata.reason, "Recheck the visible product identity.");
+
+  await verifyManualEvidenceFreeSubmission();
 
   console.log(JSON.stringify({ ok: true, autosaves: autosaveAudits.length, submissions: db.visualAnnotationSubmissions.length }, null, 2));
 }
