@@ -78,7 +78,6 @@ assert.ok(!/(预填组|盲标组|对照组|控制组|\b(?:prefill|blind|control|
 
 for (const [label, source] of [
   ["state helper", read("visualAnnotationState.js")],
-  ["workspace controller", read("visualAnnotationWorkspace.js")],
   ["visual annotation markup", viewHtml]
 ]) {
   assert.ok(!/["'`]\/api\//i.test(source), `${label} should not contain Task 8-9 API paths`);
@@ -86,6 +85,26 @@ for (const [label, source] of [
   assert.ok(!/\b(?:XMLHttpRequest|WebSocket|EventSource)\b/.test(source), `${label} should not create network transports`);
   assert.ok(!/(?:provider|search|generat(?:e|ion)|crawler?|crawl|模型|搜索|生成|爬虫)/i.test(source), `${label} should not expose provider, search, generation, or crawler behavior`);
 }
+
+const workspaceSource = read("visualAnnotationWorkspace.js");
+const allowedAdminEndpoints = [
+  /^\/api\/auth\/users$/,
+  /^\/api\/reference-assets\/upload$/,
+  /^\/api\/visual-annotations\/projects$/,
+  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/import-preview$/,
+  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/activate$/,
+  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/prefill\/(?:estimate|approve)$/,
+  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/\$\{[^}]+\}\/return$/
+];
+const workspaceEndpoints = [...workspaceSource.matchAll(/["'`]((?:\/api\/)[^"'`]*)["'`]/g)].map((match) => match[1]);
+assert.ok(workspaceEndpoints.length >= 7, "the controller should expose the approved administrator endpoints");
+workspaceEndpoints.forEach((endpoint) => {
+  assert.ok(allowedAdminEndpoints.some((pattern) => pattern.test(endpoint)), `administrator endpoint is outside Task 8 scope: ${endpoint}`);
+});
+assert.ok(!/\/(?:draft|submit|adjudications|resolve)(?:[\/"'`]|$)/i.test(workspaceSource), "Task 9 draft, submit, adjudication, and resolve requests must remain absent");
+assert.ok(!/\b(?:XMLHttpRequest|WebSocket|EventSource|fetch)\b/.test(workspaceSource), "the workspace controller should use injected transports only");
+assert.ok(!/(?:provider|search|generat(?:e|ion)|crawler?|crawl)/i.test(workspaceSource), "the workspace controller should not expose provider, search, generation, or crawler behavior");
+assert.ok(!/\b(?:live|provider)\b[^\n<]*(?:select|option|button)|<(?:select|option|button)[^>]*>[^<]*(?:live|provider)/i.test(workspaceSource), "live/provider controls must remain absent");
 
 assert.match(css, /\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/s, "desktop workbench columns should be balanced");
 assert.match(css, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*1fr/s, "the workbench should stack below 760px");
