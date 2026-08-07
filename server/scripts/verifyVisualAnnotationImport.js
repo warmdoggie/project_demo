@@ -3,7 +3,7 @@ const crypto = require("node:crypto");
 const ExcelJS = require("exceljs");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { createVisualAnnotationProjectService } = require("../services/visualAnnotationProjectService");
-const { createVisualAnnotationImportService, parseMetadataWorkbook } = require("../services/visualAnnotationImportService");
+const { createVisualAnnotationImportService, listingAssignments, parseMetadataWorkbook } = require("../services/visualAnnotationImportService");
 
 const REQUIRED_COLUMNS = [
   "sampleId", "imageFileName", "listingId", "productFamilyId", "category", "slot",
@@ -81,6 +81,19 @@ function expectError(action, code) {
 
 async function verify() {
   const input = rows();
+  const assignmentSamples = rows().map((row, index) => ({
+    listingId: ["z", "ä", "a"][index % 3], productFamilyId: `family_${index}`, sha256: crypto.createHash("sha256").update(`assignment-${index}`).digest("hex"),
+    perceptualHash: crypto.createHash("sha256").update(`assignment-hash-${index}`).digest("hex").slice(0, 16)
+  }));
+  const permutedAssignments = listingAssignments([...assignmentSamples].reverse());
+  assert.deepEqual(listingAssignments(assignmentSamples), permutedAssignments, "split assignments must ignore input order");
+  assert.deepEqual(permutedAssignments, { a: "discovery", z: "validation", ä: "golden" }, "split assignments must use code-point order");
+  const connected = assignmentSamples.map((sample) => ({ ...sample }));
+  connected[0].productFamilyId = connected[1].productFamilyId = "shared";
+  connected[2].perceptualHash = connected[3].perceptualHash;
+  const connectedAssignments = listingAssignments(connected);
+  assert.equal(connectedAssignments.z, connectedAssignments.ä, "shared families stay in one split");
+  assert.equal(connectedAssignments.a, connectedAssignments.z, "near duplicates stay in one split");
   const csvRows = await parseMetadataWorkbook(csvBuffer(input), "metadata.csv");
   const xlsxRows = await parseMetadataWorkbook(await xlsxBuffer(input), "metadata.xlsx");
   assert.deepEqual(csvRows, xlsxRows, "CSV and XLSX normalization must be identical");
@@ -99,6 +112,14 @@ async function verify() {
     updateDatabase,
     projectService,
     authority,
+    claimVisualAnnotationProject: async (projectId, claim) => {
+      const project = db.visualAnnotationProjects.find((item) => item.id === projectId);
+      if (!project || project.status !== "draft") return null;
+      const claimed = { ...project, status: "activating", activationClaimId: claim.claimId, activationClaimedAt: claim.now };
+      db = { ...db, visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === projectId ? claimed : item) };
+      return claimed;
+    },
+    releaseVisualAnnotationProject: async (projectId, claim) => { db = { ...db, visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === projectId && item.activationClaimId === claim.claimId ? { ...item, status: "draft" } : item) }; },
     createId: (prefix) => `${prefix}_${++nextId}`,
     clock: () => new Date("2026-08-07T01:00:00.000Z")
   });

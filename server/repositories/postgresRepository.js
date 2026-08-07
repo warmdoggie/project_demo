@@ -144,12 +144,27 @@ async function claimImageProcessingJob(jobId, claim) {
   );
   return result.rows[0]?.data || null;
 }
+async function claimVisualAnnotationProject(projectId, claim) {
+  await ensureDatabase();
+  const result = await getPool().query(`UPDATE records SET data = data || $2::jsonb, updated_at = $3::timestamptz
+    WHERE collection = 'visualAnnotationProjects' AND id = $1 AND data->>'status' = 'draft' AND NOT (data ? 'preparedManifest') RETURNING data`,
+  [projectId, JSON.stringify({ status: "activating", activationClaimId: claim.claimId, activationClaimedAt: claim.now, updatedAt: claim.now }), claim.now]);
+  return result.rows[0]?.data || null;
+}
+async function releaseVisualAnnotationProject(projectId, claim) {
+  await ensureDatabase();
+  await getPool().query(`UPDATE records SET data = (data - 'activationClaimId' - 'activationClaimedAt') || $3::jsonb, updated_at = $4::timestamptz
+    WHERE collection = 'visualAnnotationProjects' AND id = $1 AND data->>'status' = 'activating' AND data->>'activationClaimId' = $2`,
+  [projectId, claim.claimId, JSON.stringify({ status: "draft", updatedAt: claim.now }), claim.now]);
+}
 
 module.exports = {
   ensureDatabase,
   claimImageProcessingJob,
+  claimVisualAnnotationProject,
   getPool,
   readDatabase,
+  releaseVisualAnnotationProject,
   updateDatabase,
   writeDatabase
 };

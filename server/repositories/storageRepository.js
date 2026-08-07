@@ -56,12 +56,24 @@ async function claimImageProcessingJob(jobId, claim) {
   mutationTail = mutation.catch(() => undefined);
   return mutation;
 }
+async function claimVisualAnnotationProject(projectId, claim) {
+  const mutation = mutationTail.then(() => getRepository().claimVisualAnnotationProject(projectId, claim));
+  mutationTail = mutation.catch(() => undefined);
+  return mutation;
+}
+async function releaseVisualAnnotationProject(projectId, claim) {
+  const mutation = mutationTail.then(() => getRepository().releaseVisualAnnotationProject(projectId, claim));
+  mutationTail = mutation.catch(() => undefined);
+  return mutation;
+}
 
 module.exports = {
   ensureDatabase,
   claimImageProcessingJob,
+  claimVisualAnnotationProject,
   getStorageDriverName,
   readDatabase,
+  releaseVisualAnnotationProject,
   updateDatabase,
   writeDatabase
 };

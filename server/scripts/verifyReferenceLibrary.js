@@ -17,7 +17,7 @@ async function main() {
   process.env.STORAGE_DRIVER = "sqlite";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-reference-library-"));
 
-  const { ensureDatabase, readDatabase } = require("../repositories/storageRepository");
+  const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const referenceAssetService = require("../services/referenceAssetService");
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
@@ -112,6 +112,19 @@ async function main() {
   await expectRejects(
     () => referenceAssetService.deleteReferenceAsset("missing-reference", actor),
     "NOT_FOUND"
+  );
+
+  const retained = await referenceAssetService.createReferenceAsset({
+    fileName: "reference-retained.png", mimeType: "image/png", size: 1,
+    url: "https://example.test/reference-retained.png", createdBy: "user-a"
+  }, { actor });
+  await updateDatabase((current) => ({
+    ...current,
+    visualAnnotationSamples: [{ id: "annotation_sample_retained", referenceAssetId: retained.id }]
+  }));
+  await expectRejects(
+    () => referenceAssetService.deleteReferenceAsset(retained.id, actor),
+    "REFERENCE_ASSET_VISUAL_ANNOTATION_RETAINED"
   );
 
   console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 10 }, null, 2));

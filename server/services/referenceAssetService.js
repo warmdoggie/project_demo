@@ -122,6 +122,9 @@ async function deleteReferenceAsset(id, actorInput, options = {}) {
 
   await updateDatabase((db) => {
     deleted = findReferenceForAccess(db, normalizedId, actor, "write");
+    if ((db.visualAnnotationSamples || []).some((sample) => sample.referenceAssetId === deleted.id)) {
+      throw createHttpError(409, "REFERENCE_ASSET_VISUAL_ANNOTATION_RETAINED", "Reference asset is retained by visual annotation samples");
+    }
 
     const remainingReferences = (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
     const remainingAssets = [...remainingReferences, ...(db.assets || [])];

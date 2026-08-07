@@ -1,6 +1,6 @@
 const { Readable } = require("node:stream");
 const ExcelJS = require("exceljs");
-const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { claimVisualAnnotationProject, readDatabase, releaseVisualAnnotationProject, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
@@ -92,10 +92,37 @@ function clockDate(clock) {
   return value instanceof Date ? new Date(value.getTime()) : new Date(value);
 }
 
+function compareStrings(left, right) {
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
+function perceptualHashDistance(left, right) {
+  let distance = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    let difference = Number.parseInt(left[index], 16) ^ Number.parseInt(right[index], 16);
+    while (difference) { distance += 1; difference &= difference - 1; }
+  }
+  return distance;
+}
+
 function listingAssignments(samples) {
-  return Object.fromEntries([...new Set(samples.map((sample) => sample.listingId))]
-    .sort((left, right) => left.localeCompare(right))
-    .map((listingId, index) => [listingId, SPLITS[index % SPLITS.length]]));
+  const listingIds = [...new Set(samples.map((sample) => sample.listingId))];
+  const parents = listingIds.map((_, index) => index);
+  const indexByListing = new Map(listingIds.map((listingId, index) => [listingId, index]));
+  const find = (index) => { while (parents[index] !== index) { parents[index] = parents[parents[index]]; index = parents[index]; } return index; };
+  const join = (left, right) => { left = find(left); right = find(right); if (left !== right) parents[right] = left; };
+  for (let left = 0; left < samples.length; left += 1) for (let right = left + 1; right < samples.length; right += 1) {
+    const a = samples[left]; const b = samples[right];
+    if (a.productFamilyId === b.productFamilyId || a.sha256 === b.sha256 || perceptualHashDistance(a.perceptualHash, b.perceptualHash) <= 8) {
+      join(indexByListing.get(a.listingId), indexByListing.get(b.listingId));
+    }
+  }
+  const components = new Map();
+  listingIds.forEach((listingId, index) => { const root = find(index); components.set(root, [...(components.get(root) || []), listingId]); });
+  return Object.fromEntries([...components.values()]
+    .map((component) => component.sort(compareStrings))
+    .sort((left, right) => compareStrings(left[0], right[0]))
+    .flatMap((component, index) => component.map((listingId) => [listingId, SPLITS[index % SPLITS.length]])));
 }
 
 function validReferenceAsset(asset, row) {
@@ -152,6 +179,8 @@ function createVisualAnnotationImportService({
   appendAuditLog: append = appendAuditLog,
   createId: id = createId,
   findReferenceForAccess: findReference = findReferenceForAccess,
+  claimVisualAnnotationProject: claimProject = claimVisualAnnotationProject,
+  releaseVisualAnnotationProject: releaseProject = releaseVisualAnnotationProject,
   projectService = createVisualAnnotationProjectService({ readDatabase: read, updateDatabase: update }),
   authority = createArtifactAuthorityFromEnv(process.env),
   clock = () => new Date()
@@ -172,12 +201,16 @@ function createVisualAnnotationImportService({
   async function activateSamples({ projectId, rows, actor } = {}) {
     await requireAdministratorProject(projectId, actor);
     if (!Array.isArray(rows) || !rows.length) metadataError("VISUAL_ANNOTATION_METADATA_ROWS_INVALID", "Metadata rows are required");
+    const claim = { claimId: id("visual_annotation_activation"), now: clockDate(clock).toISOString() };
+    if (!await claimProject(text(projectId), claim)) {
+      throw createHttpError(409, "VISUAL_ANNOTATION_SAMPLES_ALREADY_ACTIVATED", "Visual annotation samples are already activated");
+    }
     let result;
-    await update(async (db) => {
+    try { await update(async (db) => {
       const project = (db.visualAnnotationProjects || []).find((item) => item.id === text(projectId));
       if (!project) throw createHttpError(404, "NOT_FOUND", "Visual annotation project was not found");
       projectService.assertProjectRole(project, actor, ["admin"]);
-      if (project.preparedManifest || (db.visualAnnotationSamples || []).some((sample) => sample.projectId === project.id)) {
+      if (project.status !== "activating" || project.activationClaimId !== claim.claimId) {
         throw createHttpError(409, "VISUAL_ANNOTATION_SAMPLES_ALREADY_ACTIVATED", "Visual annotation samples are already activated");
       }
       const bindings = rows.map((record, index) => {
@@ -213,6 +246,8 @@ function createVisualAnnotationImportService({
         status: "prepared",
         preparedManifest,
         preparedManifestDigest: preparedManifest.payloadDigest,
+        activationClaimId: undefined,
+        activationClaimedAt: undefined,
         updatedAt: now
       };
       const next = append({
@@ -229,7 +264,7 @@ function createVisualAnnotationImportService({
       });
       result = { project: persistedProject, samples, preparedManifestDigest: preparedManifest.payloadDigest };
       return next;
-    });
+    }); } catch (error) { await releaseProject(text(projectId), { ...claim, now: clockDate(clock).toISOString() }).catch(() => undefined); throw error; }
     return result;
   }
 
@@ -247,4 +282,4 @@ function createVisualAnnotationImportService({
   return { previewImport, activateSamples, resolveSampleObject };
 }
 
-module.exports = { REQUIRED_COLUMNS, createVisualAnnotationImportService, parseMetadataWorkbook };
+module.exports = { REQUIRED_COLUMNS, createVisualAnnotationImportService, listingAssignments, parseMetadataWorkbook };
