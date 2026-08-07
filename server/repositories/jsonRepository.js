@@ -142,8 +142,9 @@ async function claimVisualAnnotationProject(projectId, claim) {
   let claimed = null;
   await updateDatabase((db) => {
     const project = db.visualAnnotationProjects.find((item) => item.id === projectId);
-    if (!project || project.status !== "draft" || project.preparedManifest) return db;
-    claimed = { ...project, status: "activating", activationClaimId: claim.claimId, activationClaimedAt: claim.now, updatedAt: claim.now };
+    const expired = project?.status === "activating" && String(project.activationLeaseExpiresAt || "") <= String(claim.now);
+    if (!project || (!expired && (project.status !== "draft" || project.preparedManifest))) return db;
+    claimed = { ...project, status: "activating", activationClaimId: claim.claimId, activationClaimedAt: claim.now, activationLeaseExpiresAt: claim.leaseExpiresAt, updatedAt: claim.now };
     return { ...db, visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === projectId ? claimed : item) };
   });
   return claimed;
@@ -151,7 +152,7 @@ async function claimVisualAnnotationProject(projectId, claim) {
 async function releaseVisualAnnotationProject(projectId, claim) {
   await updateDatabase((db) => ({ ...db, visualAnnotationProjects: db.visualAnnotationProjects.map((project) => (
     project.id === projectId && project.status === "activating" && project.activationClaimId === claim.claimId
-      ? Object.fromEntries(Object.entries({ ...project, status: "draft", updatedAt: claim.now }).filter(([key]) => !["activationClaimId", "activationClaimedAt"].includes(key))) : project
+      ? Object.fromEntries(Object.entries({ ...project, status: "draft", updatedAt: claim.now }).filter(([key]) => !["activationClaimId", "activationClaimedAt", "activationLeaseExpiresAt"].includes(key))) : project
   )) }));
 }
 

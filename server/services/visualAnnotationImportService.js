@@ -126,7 +126,7 @@ function listingAssignments(samples) {
 }
 
 function validReferenceAsset(asset, row) {
-  if (asset.fileName !== row.imageFileName || !SHA256_PATTERN.test(String(asset.sha256 || ""))
+  if (asset.deletionPending === true || asset.fileName !== row.imageFileName || !SHA256_PATTERN.test(String(asset.sha256 || ""))
     || !Number.isInteger(asset.width) || asset.width < 1 || !Number.isInteger(asset.height) || asset.height < 1) {
     metadataError("VISUAL_ANNOTATION_REFERENCE_ASSET_INVALID", "Reference asset does not match required image metadata", { referenceAssetId: asset.id, imageFileName: row.imageFileName });
   }
@@ -201,7 +201,8 @@ function createVisualAnnotationImportService({
   async function activateSamples({ projectId, rows, actor } = {}) {
     await requireAdministratorProject(projectId, actor);
     if (!Array.isArray(rows) || !rows.length) metadataError("VISUAL_ANNOTATION_METADATA_ROWS_INVALID", "Metadata rows are required");
-    const claim = { claimId: id("visual_annotation_activation"), now: clockDate(clock).toISOString() };
+    const claimNow = clockDate(clock);
+    const claim = { claimId: id("visual_annotation_activation"), now: claimNow.toISOString(), leaseExpiresAt: new Date(claimNow.getTime() + 300000).toISOString() };
     if (!await claimProject(text(projectId), claim)) {
       throw createHttpError(409, "VISUAL_ANNOTATION_SAMPLES_ALREADY_ACTIVATED", "Visual annotation samples are already activated");
     }
