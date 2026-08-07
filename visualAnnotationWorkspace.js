@@ -51,6 +51,8 @@
       projectCreatePending: false,
       roles: { annotatorAId: "", annotatorBId: "", adjudicatorId: "" },
       participantErrors: {},
+      projects: [],
+      metrics: new Map(),
       projectId: "",
       previewRows: [],
       previewErrors: [],
@@ -90,7 +92,7 @@
       evidenceStart: null
     };
     const adjudication = { projectId: "", items: [], canonicalValues: {}, status: "idle", resolved: false };
-    const participant = { projects: [] };
+    const participant = { projects: [], metrics: new Map() };
     let activeSection = null;
     let currentIdentityKey = null;
     let identityEpoch = 0;
@@ -446,13 +448,28 @@
         const error = admin.participantErrors[field] || (duplicateFields.has(field) ? "Duplicate participant selection" : "");
         return `<label>${participantLabels[field]}<select data-visual-participant="${field}">${optionsHtml}</select></label><small data-participant-error="${field}" role="alert">${escapeHtml(error)}</small>`;
       }).join("");
-      hosts.project.innerHTML = `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>`;
+      const summaries = admin.projects.map((project) => projectMetricsMarkup(project, admin.metrics.get(project.id), false)).join("");
+      hosts.project.innerHTML = `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>${summaries}`;
+    }
+
+    function projectMetricsMarkup(project, metrics, interactive = true) {
+      const batches = (metrics?.progress?.batch || []).map((batch) => {
+        const label = batch.annotationSide === "annotator_a" ? "Annotator A" : "Annotator B";
+        return `<p>${label}: ${escapeHtml(batch.submitted)} / ${escapeHtml(batch.total)}</p>`;
+      }).join("");
+      const disagreement = metrics?.abDisagreementRate
+        ? `<p>Disagreements: ${escapeHtml(metrics.abDisagreementRate.disagreements)} / ${escapeHtml(metrics.abDisagreementRate.comparedFields)}</p>`
+        : "";
+      const heading = interactive
+        ? `<button type="button" data-annotation-project-id="${escapeHtml(project.id)}">打开 ${escapeHtml(project.name || project.id)}</button>`
+        : `<h3>${escapeHtml(project.name || project.id)}</h3>`;
+      return `<section data-visual-project-metrics="${escapeHtml(project.id)}">${heading}${batches}${disagreement}</section>`;
     }
 
     function renderParticipantProjects() {
       if (!hosts.project) return;
       hosts.project.innerHTML = participant.projects.length
-        ? `<div class="visual-annotation-participant-projects">${participant.projects.map((project) => `<button type="button" data-annotation-project-id="${escapeHtml(project.id)}">打开 ${escapeHtml(project.name || project.id)}</button>`).join("")}</div>`
+        ? `<div class="visual-annotation-participant-projects">${participant.projects.map((project) => projectMetricsMarkup(project, participant.metrics.get(project.id))).join("")}</div>`
         : "<p>暂无可访问的标注项目。</p>";
     }
 
@@ -517,12 +534,15 @@
       admin.projectCreatePending = false;
       admin.roles = { annotatorAId: "", annotatorBId: "", adjudicatorId: "" };
       admin.participantErrors = {};
+      admin.projects = [];
+      admin.metrics = new Map();
       admin.projectId = "";
       admin.sampleSet = "";
       admin.committedReturns = new Set();
       admin.committedReturnResults = new Map();
       admin.returnInFlight = new Map();
       participant.projects = [];
+      participant.metrics = new Map();
       annotation.projectId = "";
       annotation.queue = [];
       annotation.sample = null;
@@ -559,6 +579,25 @@
           const result = await request("/api/auth/users", { method: "GET" });
           if (expectedIdentityKey !== currentIdentityKey || expectedIdentityEpoch !== identityEpoch) return [];
           admin.users = (Array.isArray(result?.users) ? result.users : []).filter((user) => user?.status === "active");
+          let projects = [];
+          try {
+            const projectResult = await request(`${participantPath("projects")}?summary=true`, { method: "GET" });
+            if (expectedIdentityKey !== currentIdentityKey || expectedIdentityEpoch !== identityEpoch) return [];
+            projects = Array.isArray(projectResult?.projects) ? projectResult.projects : [];
+          } catch {
+            projects = [];
+          }
+          const metricEntries = await Promise.all(projects.map(async (project) => {
+            try {
+              const metricResult = await request(participantPath("projects", encodeURIComponent(project.id), "metrics"), { method: "GET" });
+              return [project.id, metricResult?.metrics || null];
+            } catch {
+              return [project.id, null];
+            }
+          }));
+          if (expectedIdentityKey !== currentIdentityKey || expectedIdentityEpoch !== identityEpoch) return [];
+          admin.projects = projects;
+          admin.metrics = new Map(metricEntries);
           loaded = true;
           renderProject();
           return admin.users;
@@ -589,8 +628,22 @@
     }
 
     async function loadParticipantProjects() {
+      const expectedIdentityKey = currentIdentityKey;
+      const expectedIdentityEpoch = identityEpoch;
       const result = await request(participantPath("projects"), { method: "GET" });
-      participant.projects = Array.isArray(result?.projects) ? result.projects : [];
+      if (expectedIdentityKey !== currentIdentityKey || expectedIdentityEpoch !== identityEpoch) return [];
+      const projects = Array.isArray(result?.projects) ? result.projects : [];
+      const metricEntries = await Promise.all(projects.map(async (project) => {
+        try {
+          const result = await request(participantPath("projects", encodeURIComponent(project.id), "metrics"), { method: "GET" });
+          return [project.id, result?.metrics || null];
+        } catch {
+          return [project.id, null];
+        }
+      }));
+      if (expectedIdentityKey !== currentIdentityKey || expectedIdentityEpoch !== identityEpoch) return [];
+      participant.projects = projects;
+      participant.metrics = new Map(metricEntries);
       renderParticipantProjects();
       if (participant.projects.length === 1) await openParticipantProject(participant.projects[0].id);
       else showSection("project");

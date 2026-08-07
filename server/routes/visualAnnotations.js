@@ -8,6 +8,7 @@ const storedImageService = require("../services/storedImageService");
 const { createVisualAnnotationAdjudicationService } = require("../services/visualAnnotationAdjudicationService");
 const { createVisualAnnotationDraftService } = require("../services/visualAnnotationDraftService");
 const { createVisualAnnotationImportService } = require("../services/visualAnnotationImportService");
+const { createVisualAnnotationMetricsService } = require("../services/visualAnnotationMetricsService");
 const { createVisualAnnotationPrefillService } = require("../services/visualAnnotationPrefillService");
 const { createVisualAnnotationProjectService } = require("../services/visualAnnotationProjectService");
 const { createObjectStorage } = require("../storage/objectStorage");
@@ -20,6 +21,7 @@ const importService = createVisualAnnotationImportService({ projectService });
 const prefillService = createVisualAnnotationPrefillService({ projectService });
 const draftService = createVisualAnnotationDraftService({ projectService, prefillService });
 const adjudicationService = createVisualAnnotationAdjudicationService({ projectService });
+const metricsService = createVisualAnnotationMetricsService({ projectService });
 const localObjectStorage = String(process.env.OBJECT_STORAGE_DRIVER || "local").toLowerCase() === "local"
   ? createObjectStorage()
   : null;
@@ -131,6 +133,11 @@ router.get("/projects/:projectId", route(async (req, res) => {
   sendSuccess(res, { project });
 }));
 
+router.get("/projects/:projectId/metrics", route(async (req, res) => {
+  const metrics = await metricsService.getProjectMetrics(req.params.projectId, req.currentUser);
+  sendSuccess(res, { metrics });
+}));
+
 router.post("/projects/:projectId/import-preview", requireRoleAlways("admin"), receiveMetadata, route(async (req, res) => {
   const rows = await importService.previewImport({
     projectId: req.params.projectId,
@@ -229,11 +236,21 @@ router.patch("/projects/:projectId/samples/:sampleId/draft", route(async (req, r
 }));
 
 router.post("/projects/:projectId/samples/:sampleId/submit", route(async (req, res) => {
-  const submission = await draftService.submitDraft({
-    projectId: req.params.projectId,
-    sampleId: req.params.sampleId,
-    expectedRevision: req.body?.expectedRevision
-  }, req.currentUser);
+  let submission;
+  try {
+    submission = await draftService.submitDraft({
+      projectId: req.params.projectId,
+      sampleId: req.params.sampleId,
+      expectedRevision: req.body?.expectedRevision
+    }, req.currentUser);
+  } catch (error) {
+    await metricsService.recordSubmissionBlock({
+      projectId: req.params.projectId,
+      sampleId: req.params.sampleId,
+      reason: error.code || "VISUAL_ANNOTATION_SUBMISSION_BLOCKED"
+    }, req.currentUser).catch(() => undefined);
+    throw error;
+  }
   try {
     await adjudicationService.finalizeAnnotatorBatch({ projectId: req.params.projectId }, req.currentUser);
   } catch (error) {
