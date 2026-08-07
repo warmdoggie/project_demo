@@ -42,7 +42,9 @@ async function readDatabase() {
 }
 
 async function writeDatabase(data) {
-  return getRepository().writeDatabase(data);
+  const mutation = mutationTail.then(() => getRepository().writeDatabase(data));
+  mutationTail = mutation.catch(() => undefined);
+  return mutation;
 }
 
 async function updateDatabase(updater) {
@@ -61,6 +63,11 @@ async function claimVisualAnnotationProject(projectId, claim) {
   mutationTail = mutation.catch(() => undefined);
   return mutation;
 }
+async function finalizeVisualAnnotationProject(projectId, claim, prepare) {
+  const mutation = mutationTail.then(() => getRepository().finalizeVisualAnnotationProject(projectId, claim, prepare));
+  mutationTail = mutation.catch(() => undefined);
+  return mutation;
+}
 async function releaseVisualAnnotationProject(projectId, claim) {
   const mutation = mutationTail.then(() => getRepository().releaseVisualAnnotationProject(projectId, claim));
   mutationTail = mutation.catch(() => undefined);
@@ -71,6 +78,7 @@ module.exports = {
   ensureDatabase,
   claimImageProcessingJob,
   claimVisualAnnotationProject,
+  finalizeVisualAnnotationProject,
   getStorageDriverName,
   readDatabase,
   releaseVisualAnnotationProject,

@@ -115,11 +115,29 @@ async function verify() {
     claimVisualAnnotationProject: async (projectId, claim) => {
       const project = db.visualAnnotationProjects.find((item) => item.id === projectId);
       if (!project || project.status !== "draft") return null;
-      const claimed = { ...project, status: "activating", activationClaimId: claim.claimId, activationClaimedAt: claim.now };
+      const claimed = { ...project, status: "activating", activationClaimId: claim.claimId, activationClaimedAt: claim.now, activationLeaseExpiresAt: claim.leaseExpiresAt };
       db = { ...db, visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === projectId ? claimed : item) };
       return claimed;
     },
-    releaseVisualAnnotationProject: async (projectId, claim) => { db = { ...db, visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === projectId && item.activationClaimId === claim.claimId ? { ...item, status: "draft" } : item) }; },
+    finalizeVisualAnnotationProject: async (projectId, claim, prepare) => {
+      const project = db.visualAnnotationProjects.find((item) => item.id === projectId && item.status === "activating" && item.activationClaimId === claim.claimId);
+      if (!project) return null;
+      const finalization = await prepare(db, project);
+      db = {
+        ...db,
+        visualAnnotationProjects: db.visualAnnotationProjects.map((item) => item.id === projectId ? finalization.project : item),
+        visualAnnotationSamples: [...finalization.samples, ...db.visualAnnotationSamples],
+        auditLogs: finalization.auditLog ? [finalization.auditLog, ...db.auditLogs] : db.auditLogs
+      };
+      return finalization;
+    },
+    releaseVisualAnnotationProject: async (projectId, claim) => {
+      db = { ...db, visualAnnotationProjects: db.visualAnnotationProjects.map((item) => {
+        if (item.id !== projectId || item.activationClaimId !== claim.claimId) return item;
+        const { activationClaimId, activationClaimedAt, activationLeaseExpiresAt, ...released } = item;
+        return { ...released, status: "draft" };
+      }) };
+    },
     createId: (prefix) => `${prefix}_${++nextId}`,
     clock: () => new Date("2026-08-07T01:00:00.000Z")
   });
@@ -141,6 +159,9 @@ async function verify() {
   assert.equal(activated.project.preparedManifest.payload.assignments.listing_001, "discovery");
   assert.equal(activated.project.preparedManifest.payload.assignments.listing_002, "validation");
   assert.equal(activated.project.preparedManifest.payload.assignments.listing_003, "golden");
+  assert.equal(Object.hasOwn(activated.project, "activationClaimId"), false);
+  assert.equal(Object.hasOwn(activated.project, "activationClaimedAt"), false);
+  assert.equal(Object.hasOwn(activated.project, "activationLeaseExpiresAt"), false);
   assert.equal(Object.hasOwn(activated.project.preparedManifest.payload.samples[0], "suiteId"), false, "blank suite IDs must not enter the signed payload");
   assert.deepEqual(await service.resolveSampleObject({ projectId: "project_1", sampleId: activated.samples[0].id, actor: annotatorA }), { objectKey: "private/reference/sample_001.png" });
 

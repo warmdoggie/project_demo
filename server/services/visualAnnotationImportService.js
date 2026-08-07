@@ -1,6 +1,6 @@
 const { Readable } = require("node:stream");
 const ExcelJS = require("exceljs");
-const { claimVisualAnnotationProject, readDatabase, releaseVisualAnnotationProject, updateDatabase } = require("../repositories/storageRepository");
+const { claimVisualAnnotationProject, finalizeVisualAnnotationProject, readDatabase, releaseVisualAnnotationProject, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
@@ -180,6 +180,7 @@ function createVisualAnnotationImportService({
   createId: id = createId,
   findReferenceForAccess: findReference = findReferenceForAccess,
   claimVisualAnnotationProject: claimProject = claimVisualAnnotationProject,
+  finalizeVisualAnnotationProject: finalizeProject = finalizeVisualAnnotationProject,
   releaseVisualAnnotationProject: releaseProject = releaseVisualAnnotationProject,
   projectService = createVisualAnnotationProjectService({ readDatabase: read, updateDatabase: update }),
   authority = createArtifactAuthorityFromEnv(process.env),
@@ -207,66 +208,73 @@ function createVisualAnnotationImportService({
       throw createHttpError(409, "VISUAL_ANNOTATION_SAMPLES_ALREADY_ACTIVATED", "Visual annotation samples are already activated");
     }
     let result;
-    try { await update(async (db) => {
-      const project = (db.visualAnnotationProjects || []).find((item) => item.id === text(projectId));
-      if (!project) throw createHttpError(404, "NOT_FOUND", "Visual annotation project was not found");
-      projectService.assertProjectRole(project, actor, ["admin"]);
-      if (project.status !== "activating" || project.activationClaimId !== claim.claimId) {
+    try {
+      result = await finalizeProject(text(projectId), claim, async (db, project) => {
+        projectService.assertProjectRole(project, actor, ["admin"]);
+        const bindings = rows.map((record, index) => {
+          const row = normalizeRow(record?.row, index);
+          const asset = findReference(db, text(record?.referenceAssetId), actor, "read");
+          validReferenceAsset(asset, row);
+          return { row, asset, contextFlags: record?.contextFlags && typeof record.contextFlags === "object" ? record.contextFlags : {} };
+        });
+        const manifest = validateRealPilotManifest({
+          schemaVersion: "visual-pilot-manifest-v1",
+          datasetVersion: `visual-annotation-project:${project.id}`,
+          platform: "TEMU",
+          provenanceRecords: provenanceRecords(bindings),
+          samples: bindings.map(({ row, asset }) => materializeSample(row, asset))
+        });
+        const now = clockDate(clock).toISOString();
+        const preparedManifest = createPreparedManifestArtifact(manifest, listingAssignments(manifest.samples), {
+          reviewId: id("visual_annotation_manifest_review"),
+          reviewerId: actor.id,
+          reviewedAt: now
+        }, authority);
+        const samples = manifest.samples.map((manifestSample, index) => ({
+          id: id("visual_annotation_sample"),
+          projectId: project.id,
+          sampleId: manifestSample.sampleId,
+          referenceAssetId: bindings[index].asset.id,
+          manifestSample,
+          contextFlags: bindings[index].contextFlags,
+          createdAt: now
+        }));
+        const {
+          activationClaimId,
+          activationClaimedAt,
+          activationLeaseExpiresAt,
+          ...projectWithoutClaim
+        } = project;
+        const persistedProject = {
+          ...projectWithoutClaim,
+          status: "prepared",
+          preparedManifest,
+          preparedManifestDigest: preparedManifest.payloadDigest,
+          updatedAt: now
+        };
+        const audited = append(db, {
+          actorId: actor.id,
+          action: "visual_annotation_samples.activated",
+          entityType: "visualAnnotationProject",
+          entityId: project.id,
+          metadata: { sampleCount: samples.length, preparedManifestDigest: preparedManifest.payloadDigest },
+          createdAt: now
+        });
+        return {
+          project: persistedProject,
+          samples,
+          auditLog: (audited.auditLogs || [])[0],
+          preparedManifestDigest: preparedManifest.payloadDigest
+        };
+      });
+      if (!result) {
         throw createHttpError(409, "VISUAL_ANNOTATION_SAMPLES_ALREADY_ACTIVATED", "Visual annotation samples are already activated");
       }
-      const bindings = rows.map((record, index) => {
-        const row = normalizeRow(record?.row, index);
-        const asset = findReference(db, text(record?.referenceAssetId), actor, "read");
-        validReferenceAsset(asset, row);
-        return { row, asset, contextFlags: record?.contextFlags && typeof record.contextFlags === "object" ? record.contextFlags : {} };
-      });
-      const manifest = validateRealPilotManifest({
-        schemaVersion: "visual-pilot-manifest-v1",
-        datasetVersion: `visual-annotation-project:${project.id}`,
-        platform: "TEMU",
-        provenanceRecords: provenanceRecords(bindings),
-        samples: bindings.map(({ row, asset }) => materializeSample(row, asset))
-      });
-      const now = clockDate(clock).toISOString();
-      const preparedManifest = createPreparedManifestArtifact(manifest, listingAssignments(manifest.samples), {
-        reviewId: id("visual_annotation_manifest_review"),
-        reviewerId: actor.id,
-        reviewedAt: now
-      }, authority);
-      const samples = manifest.samples.map((manifestSample, index) => ({
-        id: id("visual_annotation_sample"),
-        projectId: project.id,
-        sampleId: manifestSample.sampleId,
-        referenceAssetId: bindings[index].asset.id,
-        manifestSample,
-        contextFlags: bindings[index].contextFlags,
-        createdAt: now
-      }));
-      const persistedProject = {
-        ...project,
-        status: "prepared",
-        preparedManifest,
-        preparedManifestDigest: preparedManifest.payloadDigest,
-        activationClaimId: undefined,
-        activationClaimedAt: undefined,
-        updatedAt: now
-      };
-      const next = append({
-        ...db,
-        visualAnnotationProjects: (db.visualAnnotationProjects || []).map((item) => item.id === project.id ? persistedProject : item),
-        visualAnnotationSamples: [...samples, ...(db.visualAnnotationSamples || [])]
-      }, {
-        actorId: actor.id,
-        action: "visual_annotation_samples.activated",
-        entityType: "visualAnnotationProject",
-        entityId: project.id,
-        metadata: { sampleCount: samples.length, preparedManifestDigest: preparedManifest.payloadDigest },
-        createdAt: now
-      });
-      result = { project: persistedProject, samples, preparedManifestDigest: preparedManifest.payloadDigest };
-      return next;
-    }); } catch (error) { await releaseProject(text(projectId), { ...claim, now: clockDate(clock).toISOString() }).catch(() => undefined); throw error; }
-    return result;
+    } catch (error) {
+      await releaseProject(text(projectId), { ...claim, now: clockDate(clock).toISOString() }).catch(() => undefined);
+      throw error;
+    }
+    return { project: result.project, samples: result.samples, preparedManifestDigest: result.preparedManifestDigest };
   }
 
   async function resolveSampleObject({ projectId, sampleId, actor } = {}) {
