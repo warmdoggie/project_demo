@@ -35,6 +35,7 @@
     "verify:workspace-roots": "node server/scripts/verifyWorkspaceRoots.js",
     "verify:workspace-reads": "node server/scripts/verifyWorkspaceReads.js",
     "verify:task-workspace-summaries": "node server/scripts/verifyTaskWorkspaceSummaries.js",
+    "verify:task-submission-idempotency": "node server/scripts/verifyTaskSubmissionIdempotency.js",
     "verify:workspace-writes": "node server/scripts/verifyWorkspaceWrites.js",
     "verify:workspace-secondary": "node server/scripts/verifyWorkspaceSecondaryFlows.js",
     "verify:workspace-ui": "node server/scripts/verifyWorkspaceIsolationUi.js",

@@ -1,5 +1,6 @@
 const fs = require("fs/promises");
 const path = require("path");
+const crypto = require("crypto");
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
@@ -9,6 +10,7 @@ const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
 const { uploadsDir } = require("../config/storagePaths");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 const { projectTaskWorkspaceSummary } = require("./taskWorkspaceSummary");
+const { stableValue } = require("./promptExecutionPackage");
 const {
   filterTasksForRead,
   findTaskForAccess,
@@ -31,6 +33,15 @@ function normalizeStringArray(value) {
   return Array.isArray(value)
     ? value.map(normalizeString).filter(Boolean)
     : [];
+}
+
+function normalizeClientSubmissionId(value) {
+  const clientSubmissionId = normalizeString(value);
+  if (!clientSubmissionId) return "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientSubmissionId)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "clientSubmissionId must be a UUID string");
+  }
+  return clientSubmissionId;
 }
 
 function productCardSelectionStale() {
@@ -138,8 +149,29 @@ function normalizeTaskInput(input) {
     brief: normalizeBrief(input?.brief),
     constraints: normalizeStringArray(input?.constraints),
     createdBy: normalizeString(input?.createdBy) || "local-user",
-    assignedTo: normalizeString(input?.assignedTo)
+    assignedTo: normalizeString(input?.assignedTo),
+    clientSubmissionId: normalizeClientSubmissionId(input?.clientSubmissionId)
   };
+}
+
+function taskSubmissionFingerprint(input) {
+  const fingerprintInput = {
+    title: input.title,
+    sku: input.sku,
+    productName: input.productName,
+    platform: input.platform,
+    workflowType: input.workflowType,
+    imageTypes: input.imageTypes,
+    brief: input.brief,
+    constraints: input.constraints
+  };
+  return crypto.createHash("sha256")
+    .update(JSON.stringify(stableValue(fingerprintInput)))
+    .digest("hex");
+}
+
+function submissionIdempotencyConflict() {
+  return createHttpError(409, "SUBMISSION_IDEMPOTENCY_CONFLICT", "Submission ID was already used with different task content");
 }
 
 async function createTask(input, actorInput) {
@@ -148,33 +180,45 @@ async function createTask(input, actorInput) {
   if (normalizedInput.brief.productCardSource) {
     throw createHttpError(400, "VALIDATION_ERROR", "Use the atomic product-card task endpoint for sourced tasks");
   }
-  const now = new Date().toISOString();
-  const task = {
-    id: createId("task"),
-    ...normalizedInput,
-    ownerUserId: actor.id,
-    ownershipState: "owned",
-    status: "draft",
-    createdAt: now,
-    updatedAt: now
-  };
-
-  await updateDatabase((db) => appendAuditLog({
-    ...db,
-    tasks: [task, ...db.tasks]
-  }, {
-    actorId: task.createdBy,
-    action: "task.created",
-    entityType: "task",
-    entityId: task.id,
-    metadata: {
-      workflowType: task.workflowType,
-      productName: task.productName
-    },
-    createdAt: now
-  }));
-
-  return task;
+  const submissionFingerprint = taskSubmissionFingerprint(normalizedInput);
+  let createdTask;
+  await updateDatabase((db) => {
+    const existing = normalizedInput.clientSubmissionId && db.tasks.find((task) => (
+      task.ownerUserId === actor.id && task.clientSubmissionId === normalizedInput.clientSubmissionId
+    ));
+    if (existing) {
+      if (existing.submissionFingerprint !== submissionFingerprint) throw submissionIdempotencyConflict();
+      createdTask = existing;
+      return db;
+    }
+    const now = new Date().toISOString();
+    createdTask = {
+      id: createId("task"),
+      ...normalizedInput,
+      ownerUserId: actor.id,
+      ownershipState: "owned",
+      status: "draft",
+      submissionStatus: "preparing",
+      submissionFingerprint,
+      createdAt: now,
+      updatedAt: now
+    };
+    return appendAuditLog({
+      ...db,
+      tasks: [createdTask, ...db.tasks]
+    }, {
+      actorId: createdTask.createdBy,
+      action: "task.created",
+      entityType: "task",
+      entityId: createdTask.id,
+      metadata: {
+        workflowType: createdTask.workflowType,
+        productName: createdTask.productName
+      },
+      createdAt: now
+    });
+  });
+  return createdTask;
 }
 
 async function createTaskFromProductCard(input, actorInput) {
@@ -190,10 +234,20 @@ async function createTaskFromProductCard(input, actorInput) {
   if (!source.productSkuIds.length) {
     throw createHttpError(400, "VALIDATION_ERROR", "task.brief.productCardSource requires at least one SKU");
   }
+  const submissionFingerprint = taskSubmissionFingerprint(normalizedInput);
 
   let createdTask;
   let createdAssets = [];
   await updateDatabase(async (db) => {
+    const existing = normalizedInput.clientSubmissionId && db.tasks.find((task) => (
+      task.ownerUserId === actor.id && task.clientSubmissionId === normalizedInput.clientSubmissionId
+    ));
+    if (existing) {
+      if (existing.submissionFingerprint !== submissionFingerprint) throw submissionIdempotencyConflict();
+      createdTask = existing;
+      createdAssets = db.assets.filter((asset) => asset.taskId === existing.id);
+      return db;
+    }
     const expectedCard = input?.expectedSelection?.card || {};
     const expectedSkusById = versionMap(input?.expectedSelection?.skus);
     const expectedImagesById = versionMap(input?.expectedSelection?.images);
@@ -248,6 +302,8 @@ async function createTaskFromProductCard(input, actorInput) {
       ownerUserId: actor.id,
       ownershipState: "owned",
       status: images.length ? "asset_uploaded" : "draft",
+      submissionStatus: "preparing",
+      submissionFingerprint,
       createdAt: now,
       updatedAt: now
     };

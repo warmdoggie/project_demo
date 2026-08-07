@@ -367,6 +367,51 @@ async function main() {
     });
 
     await verify(async () => {
+      const submission = {
+        title: "Idempotent workspace task",
+        workflowType: "suite",
+        clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48"
+      };
+      const first = await userA.request("POST", "/api/tasks", submission);
+      const duplicate = await userA.request("POST", "/api/tasks", submission);
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      assert.equal(duplicate.status, 201, JSON.stringify(duplicate.body));
+      assert.equal(duplicate.body.data.task.id, first.body.data.task.id);
+      assert.equal(first.body.data.task.submissionStatus, "preparing");
+      assert.equal(database.current.tasks.filter((task) => task.ownerUserId === "user_a" && task.clientSubmissionId === submission.clientSubmissionId).length, 1);
+    });
+    await verify(async () => {
+      const response = await userB.request("POST", "/api/tasks", {
+        title: "Other owner idempotent task",
+        workflowType: "suite",
+        clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48"
+      });
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+      assert.equal(response.body.data.task.ownerUserId, "user_b");
+      assert.equal(database.current.tasks.filter((task) => task.clientSubmissionId === "3d25f350-6c35-4f7f-9121-d8086909cc48").length, 2);
+    });
+    await verify(async () => {
+      const beforeDatabase = clone(database.current);
+      const beforeEffects = clone(effects);
+      const response = await userA.request("POST", "/api/tasks", {
+        title: "Changed idempotent task",
+        workflowType: "suite",
+        clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48"
+      });
+      expectError(response, 409, "SUBMISSION_IDEMPOTENCY_CONFLICT");
+      assert.deepEqual(database.current, beforeDatabase);
+      assert.deepEqual(effects, beforeEffects, "a rejected conflict cannot enqueue generation work");
+    });
+    await verify(async () => {
+      const response = await userA.request("POST", "/api/tasks", {
+        title: "Malformed submission ID",
+        workflowType: "suite",
+        clientSubmissionId: "not-a-uuid"
+      });
+      expectError(response, 400, "VALIDATION_ERROR");
+    });
+
+    await verify(async () => {
       const writesBefore = effects.databaseWrites;
       const enqueueBefore = effects.enqueueCalls.length;
       const response = await userA.request("POST", "/api/tasks/task_a/generation-jobs", generationBody("a"));
@@ -404,7 +449,7 @@ async function main() {
       assert.equal(response.body.data.auditLogs.some((entry) => entry.action === "workspace.identity_override_rejected"), true);
     });
 
-    assert.equal(cases, 57);
+    assert.equal(cases, 61);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
   } finally {
     await close(server);
