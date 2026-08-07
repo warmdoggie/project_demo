@@ -1,5 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { selectApplicableFields } = require("../visualOntology/annotationSchema");
 const { getFieldDefinition } = require("../visualOntology/ontologyCatalog");
 const { appendAuditLog } = require("./auditService");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
@@ -37,9 +38,25 @@ function latestDrafts(drafts) {
   return [...latest.values()];
 }
 
+function annotationContext(sample) {
+  const manifest = sample.manifestSample || {};
+  const flags = sample.contextFlags || {};
+  return {
+    category: manifest.normalizedCategory,
+    slotId: manifest.slot,
+    hasCopy: Boolean(flags.hasCopy),
+    hasPerson: Boolean(flags.hasPerson),
+    hasProps: Boolean(flags.hasProps),
+    isSuite: Boolean(manifest.suiteId),
+    isComparison: Boolean(flags.isComparison),
+    isSkuSeries: Boolean(flags.isSkuSeries)
+  };
+}
+
 function progress(samples, drafts, sides) {
   const visibleDrafts = latestDrafts(drafts.filter((draft) => sides.includes(draft.annotationSide)));
   const bySideAndSample = new Map(visibleDrafts.map((draft) => [`${draft.annotationSide}\u0000${draft.sampleId}`, draft]));
+  const fieldsBySample = new Map(samples.map((sample) => [sample.id, selectApplicableFields(annotationContext(sample))]));
   const batch = sides.map((annotationSide) => ({
     annotationSide,
     submitted: samples.filter((sample) => bySideAndSample.get(`${annotationSide}\u0000${sample.id}`)?.status === "submitted").length,
@@ -47,23 +64,25 @@ function progress(samples, drafts, sides) {
   }));
   const images = sides.flatMap((annotationSide) => samples.map((sample) => {
     const draft = bySideAndSample.get(`${annotationSide}\u0000${sample.id}`);
-    const values = draft?.values || [];
+    const valuesByField = new Map((draft?.values || []).map((entry) => [entry.fieldId, entry]));
+    const fields = fieldsBySample.get(sample.id);
     return {
       annotationSide,
       sampleId: sample.id,
-      confirmed: values.filter((entry) => CONFIRMED_STATES.has(entry.state)).length,
-      total: values.length,
+      confirmed: fields.filter((field) => CONFIRMED_STATES.has(valuesByField.get(field.fieldId)?.state)).length,
+      total: fields.length,
       submitted: draft?.status === "submitted"
     };
   }));
   const domainTotals = new Map();
   for (const image of images) {
     const draft = bySideAndSample.get(`${image.annotationSide}\u0000${image.sampleId}`);
-    for (const entry of draft?.values || []) {
-      const domainId = getFieldDefinition(entry.fieldId).domainId;
+    const valuesByField = new Map((draft?.values || []).map((entry) => [entry.fieldId, entry]));
+    for (const field of fieldsBySample.get(image.sampleId)) {
+      const domainId = field.domainId;
       const current = domainTotals.get(domainId) || { domainId, confirmed: 0, total: 0 };
       current.total += 1;
-      if (CONFIRMED_STATES.has(entry.state)) current.confirmed += 1;
+      if (CONFIRMED_STATES.has(valuesByField.get(field.fieldId)?.state)) current.confirmed += 1;
       domainTotals.set(domainId, current);
     }
   }

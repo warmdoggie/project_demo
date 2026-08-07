@@ -27,8 +27,9 @@ const bSecondValues = [
 const database = {
   visualAnnotationProjects: [project],
   visualAnnotationSamples: [
-    { id: "sample_1", projectId: project.id, sampleId: "source_1", normalizedCategory: "apparel" },
-    { id: "sample_2", projectId: project.id, sampleId: "source_2", normalizedCategory: "electronics" }
+    { id: "sample_1", projectId: project.id, sampleId: "source_1", manifestSample: { normalizedCategory: "apparel", slot: "hero" }, contextFlags: {} },
+    { id: "sample_2", projectId: project.id, sampleId: "source_2", manifestSample: { normalizedCategory: "electronics", slot: "hero" }, contextFlags: {} },
+    { id: "sample_3", projectId: project.id, sampleId: "source_3", manifestSample: { normalizedCategory: "apparel", slot: "hero" }, contextFlags: {} }
   ],
   visualAnnotationDrafts: [
     { id: "a_1", projectId: project.id, sampleId: "sample_1", annotationSide: "annotator_a", annotatorId: "annotator_a_user", version: 1, status: "submitted", submissionId: "submission_a_1", values: aFirstValues },
@@ -102,14 +103,29 @@ async function main() {
     clock: () => new Date("2026-08-07T00:06:00.000Z")
   });
   const own = await service.getProjectMetrics(project.id, { id: "annotator_a_user", role: "user" });
-  assert.deepEqual(own.progress.batch, [{ annotationSide: "annotator_a", submitted: 1, total: 2 }]);
+  assert.deepEqual(
+    own.progress.images.find((image) => image.sampleId === "sample_3"),
+    { annotationSide: "annotator_a", sampleId: "sample_3", confirmed: 0, total: 66, submitted: false },
+    "an activated but unopened sample keeps its validated applicability denominator"
+  );
+  assert.deepEqual(own.progress.batch, [{ annotationSide: "annotator_a", submitted: 1, total: 3 }]);
   assert.deepEqual(own.progress.images.map(({ sampleId, confirmed, total, submitted }) => ({ sampleId, confirmed, total, submitted })), [
-    { sampleId: "sample_1", confirmed: 2, total: 2, submitted: true },
-    { sampleId: "sample_2", confirmed: 2, total: 2, submitted: false }
+    { sampleId: "sample_1", confirmed: 2, total: 66, submitted: true },
+    { sampleId: "sample_2", confirmed: 2, total: 66, submitted: false },
+    { sampleId: "sample_3", confirmed: 0, total: 66, submitted: false }
   ]);
   assert.deepEqual(own.progress.domains, [
-    { domainId: "D01", confirmed: 2, total: 2 },
-    { domainId: "D02", confirmed: 2, total: 2 }
+    { domainId: "D01", confirmed: 2, total: 18 },
+    { domainId: "D02", confirmed: 2, total: 18 },
+    { domainId: "D03", confirmed: 0, total: 33 },
+    { domainId: "D04", confirmed: 0, total: 15 },
+    { domainId: "D05", confirmed: 0, total: 21 },
+    { domainId: "D06", confirmed: 0, total: 15 },
+    { domainId: "D07", confirmed: 0, total: 21 },
+    { domainId: "D08", confirmed: 0, total: 12 },
+    { domainId: "D09", confirmed: 0, total: 6 },
+    { domainId: "D12", confirmed: 0, total: 18 },
+    { domainId: "D14", confirmed: 0, total: 21 }
   ]);
   assert.equal(own.medianImageTimeMs, 300000);
   assert.deepEqual(own.prefillModificationRates, [
@@ -127,8 +143,8 @@ async function main() {
 
   const aggregate = await service.getProjectMetrics(project.id, { id: "adjudicator_user", role: "user" });
   assert.deepEqual(aggregate.progress.batch, [
-    { annotationSide: "annotator_a", submitted: 1, total: 2 },
-    { annotationSide: "annotator_b", submitted: 2, total: 2 }
+    { annotationSide: "annotator_a", submitted: 1, total: 3 },
+    { annotationSide: "annotator_b", submitted: 2, total: 3 }
   ]);
   assert.equal(aggregate.medianImageTimeMs, 420000);
   assert.deepEqual(aggregate.prefillModificationRates, [
@@ -274,7 +290,7 @@ async function main() {
   assert.match(adminHost.innerHTML, /data-visual-project-metrics="admin_project"/);
   assert.match(adminHost.innerHTML, /Annotator A: 1 \/ 2/);
 
-  console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 35 }, null, 2));
 }
 
 main().catch((error) => {
