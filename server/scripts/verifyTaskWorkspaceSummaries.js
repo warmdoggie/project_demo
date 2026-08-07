@@ -16,6 +16,9 @@ const stateCases = [
   [{ status: "generating" }, [{ status: "queued", slots: [{ status: "queued" }] }], "queued"],
   [{ status: "generating" }, [{ status: "running", slots: [{ status: "saving" }] }], "generating"],
   [{ status: "generating" }, [{ status: "manual_review_required" }], "waiting_review"],
+  [{ status: "generating" }, [{ status: "manual_review_required", slots: [{ status: "manual_review_required" }, { status: "running" }] }], "generating"],
+  [{ status: "generating" }, [{ status: "manual_review_required", slots: [{ status: "manual_review_required" }, { status: "queued" }] }], "queued"],
+  [{ status: "generating" }, [{ status: "partial_failed", slots: [{ status: "succeeded" }, { status: "queued" }] }], "queued"],
   [{ status: "generating" }, [{ status: "partial_failed" }], "partial_failed"],
   [{ status: "generating" }, [{ status: "failed" }], "failed"]
 ];

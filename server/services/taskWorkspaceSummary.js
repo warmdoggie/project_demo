@@ -10,11 +10,13 @@ function workspaceState(task, job) {
 
   const slots = Array.isArray(job.slots) ? job.slots : [];
   const slotStatuses = slots.map((slot) => slot?.status);
+  const activeSlotStates = new Set(["running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
+  if (slotStatuses.some((status) => activeSlotStates.has(status))) return "generating";
+  if (slotStatuses.includes("queued")) return "queued";
   if (job.status === "manual_review_required" || slotStatuses.includes("manual_review_required")) return "waiting_review";
   if (job.status === "partial_failed") return "partial_failed";
   if (job.status === "failed") return "failed";
   if (job.status === "succeeded") return "completed";
-  if (slots.length && slotStatuses.every((status) => status === "queued")) return "queued";
   return "generating";
 }
 
