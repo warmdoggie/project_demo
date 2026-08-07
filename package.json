@@ -24,6 +24,7 @@
     "verify:visual-annotation-drafts": "node server/scripts/verifyVisualAnnotationDrafts.js",
     "verify:visual-annotation-adjudication": "node server/scripts/verifyVisualAnnotationAdjudication.js",
     "verify:visual-annotation-http": "node server/scripts/verifyVisualAnnotationHttp.js",
+    "verify:visual-annotation-ui": "node server/scripts/verifyVisualAnnotationUi.js",
     "verify:visual-annotation-postgres-concurrency": "node server/scripts/verifyVisualAnnotationPostgresConcurrency.js",
     "verify:visual-pattern-catalog": "node server/scripts/verifyVisualPatternCatalog.js",
     "verify:visual-constraint-compiler": "node server/scripts/verifyVisualConstraintCompiler.js",

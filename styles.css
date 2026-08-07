@@ -7290,6 +7290,236 @@ html[data-theme="day"] .assistant-message :is(strong, p) {
   color: var(--text-soft);
 }
 
+/* VISUAL ANNOTATION WORKBENCH */
+.visual-annotation-view {
+  width: 100%;
+}
+
+.visual-annotation-section {
+  display: grid;
+  gap: 20px;
+}
+
+.visual-annotation-section-heading,
+.visual-annotation-workbench-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.visual-annotation-section-heading p,
+.visual-annotation-workbench-heading p {
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+
+.visual-annotation-section-heading h2,
+.visual-annotation-workbench-heading h2 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 36px);
+}
+
+.visual-annotation-section-body {
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+}
+
+.visual-annotation-section-body p {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.visual-annotation-workbench-heading > span {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.visual-annotation-workbench-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.visual-annotation-evidence-stage,
+.visual-annotation-domain-accordion {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+}
+
+.visual-annotation-evidence-stage {
+  padding: 16px;
+}
+
+.visual-annotation-image-frame {
+  position: relative;
+  display: grid;
+  aspect-ratio: 1 / 1;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--surface-soft);
+}
+
+.visual-annotation-image-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.visual-annotation-image-placeholder {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.visual-annotation-evidence-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.visual-annotation-evidence-stage figcaption {
+  padding-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.visual-annotation-domain-accordion {
+  display: grid;
+  gap: 1px;
+  padding: 8px;
+}
+
+.visual-annotation-domain {
+  border-radius: var(--control-radius);
+  background: var(--surface-raised);
+}
+
+.visual-annotation-domain-heading {
+  margin: 0;
+  font: inherit;
+}
+
+.visual-annotation-domain-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.visual-annotation-domain-toggle span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.visual-annotation-domain-toggle b,
+.visual-annotation-domain-toggle small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.visual-annotation-domain-toggle[aria-expanded="true"] {
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+}
+
+.visual-annotation-domain-fields {
+  padding: 8px 14px 16px;
+}
+
+.visual-annotation-field {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.visual-annotation-field label {
+  color: var(--text-soft);
+  font-size: 14px;
+}
+
+.visual-annotation-field input,
+.visual-annotation-field select {
+  width: 100%;
+  min-width: 0;
+}
+
+.visual-annotation-domain-toggle:focus-visible,
+.visual-annotation-field input:focus-visible,
+.visual-annotation-field select:focus-visible,
+.visual-annotation-complete:focus-visible {
+  outline: 3px solid var(--violet);
+  outline-offset: 2px;
+}
+
+.visual-annotation-progress {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+}
+
+.visual-annotation-progress-item {
+  display: grid;
+  gap: 8px;
+}
+
+.visual-annotation-progress-item span {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.visual-annotation-progress-item progress {
+  width: 100%;
+  accent-color: var(--violet);
+}
+
+@media (max-width: 760px) {
+  .visual-annotation-workbench-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .visual-annotation-workbench-heading,
+  .visual-annotation-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .visual-annotation-field,
+  .visual-annotation-progress {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* END VISUAL ANNOTATION WORKBENCH */
+
 /* UI V2 CLEAN DECORATIVE DETAILS
    Keep functional cues crisp without stacking warm or violet color patches. */
 html[data-theme="day"] .method-card::after {
