@@ -27,8 +27,20 @@ function participantSummary(user, role) {
   return { id: user.id, name: text(user.name), projectRole: role };
 }
 
-function addProjectRole(project, actor) {
-  return { ...project, projectRole: assertProjectRole(project, actor, ["annotator_a", "annotator_b", "adjudicator"]) };
+const PUBLIC_PROJECT_FIELDS = [
+  "id", "name", "status", "roles", "participants", "createdBy", "createdAt", "updatedAt",
+  "ontologyVersion", "preparedManifestDigest", "resolvedAt"
+];
+
+function projectView(project, actor) {
+  const role = assertProjectRole(project, actor, ["annotator_a", "annotator_b", "adjudicator"]);
+  if (role === "admin") return { ...project, projectRole: role };
+  return {
+    ...Object.fromEntries(PUBLIC_PROJECT_FIELDS
+      .filter((field) => Object.prototype.hasOwnProperty.call(project, field))
+      .map((field) => [field, project[field]])),
+    projectRole: role
+  };
 }
 
 function requireAdministrator(actor) {
@@ -102,17 +114,21 @@ function createVisualAnnotationProjectService({
     const db = await read();
     return (db.visualAnnotationProjects || [])
       .filter((project) => actor?.role === "admin" || projectRole(project, actor))
-      .map((project) => addProjectRole(project, actor));
+      .map((project) => projectView(project, actor));
   }
 
-  async function getProject(projectId, actor) {
+  async function getProjectInternal(projectId) {
     const db = await read();
     const project = (db.visualAnnotationProjects || []).find((item) => item.id === text(projectId));
     if (!project) throw createHttpError(404, "NOT_FOUND", "Visual annotation project was not found");
-    return addProjectRole(project, actor);
+    return project;
   }
 
-  return { createProject, listProjects, getProject, assertProjectRole };
+  async function getProject(projectId, actor) {
+    return projectView(await getProjectInternal(projectId), actor);
+  }
+
+  return { createProject, listProjects, getProject, getProjectInternal, assertProjectRole };
 }
 
 module.exports = {

@@ -98,7 +98,7 @@ function createVisualAnnotationPrefillService({
   clock = () => new Date()
 } = {}) {
   async function authorizedProject(projectId, actor, allowed) {
-    const project = await projectService.getProject(text(projectId), actor);
+    const project = await projectService.getProjectInternal(text(projectId));
     projectService.assertProjectRole(project, actor, allowed);
     return project;
   }

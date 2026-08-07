@@ -122,7 +122,7 @@ function createVisualAnnotationAdjudicationService({
 } = {}) {
   async function finalizeAnnotatorBatch(input, actor) {
     const projectId = text(input?.projectId);
-    const authorized = await projectService.getProject(projectId, actor);
+    const authorized = await projectService.getProjectInternal(projectId);
     assertAnnotator(authorized, actor, projectService);
     let result;
     await update((db) => {
@@ -198,7 +198,7 @@ function createVisualAnnotationAdjudicationService({
 
   async function getAdjudicationQueue(input, actor) {
     const projectId = text(input?.projectId);
-    const project = await projectService.getProject(projectId, actor);
+    const project = await projectService.getProjectInternal(projectId);
     assertAdjudicator(project, actor, projectService);
     const artifacts = batchArtifacts(project);
     if (!artifacts.left || !artifacts.right) {
@@ -212,7 +212,7 @@ function createVisualAnnotationAdjudicationService({
 
   async function saveResolution(input, actor) {
     const projectId = text(input?.projectId);
-    const authorized = await projectService.getProject(projectId, actor);
+    const authorized = await projectService.getProjectInternal(projectId);
     assertAdjudicator(authorized, actor, projectService);
     let result;
     await update((db) => {
@@ -252,7 +252,7 @@ function createVisualAnnotationAdjudicationService({
 
   async function finalizeResolvedBatch(input, actor) {
     const projectId = text(input?.projectId);
-    const authorized = await projectService.getProject(projectId, actor);
+    const authorized = await projectService.getProjectInternal(projectId);
     assertAdjudicator(authorized, actor, projectService);
     let result;
     await update((db) => {

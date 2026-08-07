@@ -78,7 +78,7 @@ function createVisualAnnotationDraftService({
   async function annotationAccess({ projectId, sampleId } = {}, actor) {
     const normalizedProjectId = text(projectId);
     const normalizedSampleId = text(sampleId);
-    const project = await projectService.getProject(normalizedProjectId, actor);
+    const project = await projectService.getProjectInternal(normalizedProjectId);
     const side = annotationSide(project, actor, projectService);
     const input = await prefillService.annotationInputFor({ projectId: normalizedProjectId, sampleId: normalizedSampleId, actor });
     const db = await read();
@@ -251,13 +251,19 @@ function createVisualAnnotationDraftService({
     const sampleId = text(input?.sampleId);
     const submissionId = text(input?.submissionId);
     const reason = text(input?.reason);
-    const project = await projectService.getProject(projectId, actor);
+    const project = await projectService.getProjectInternal(projectId);
     projectService.assertProjectRole(project, actor, ["admin"]);
     if (!reason) throw createHttpError(400, "VISUAL_ANNOTATION_RETURN_REASON_REQUIRED", "A non-empty return reason is required");
     let result;
     await update((db) => {
+      const persistedProject = (db.visualAnnotationProjects || []).find((item) => item.id === projectId);
+      if (!persistedProject) throw createHttpError(404, "NOT_FOUND", "Visual annotation project was not found");
+      projectService.assertProjectRole(persistedProject, actor, ["admin"]);
       const submission = (db.visualAnnotationSubmissions || []).find((item) => item.id === submissionId && item.projectId === projectId && item.sampleId === sampleId);
       if (!submission) throw createHttpError(404, "NOT_FOUND", "Visual annotation submission was not found");
+      if (persistedProject.annotationBatchArtifacts?.[submission.annotationSide]) {
+        throw createHttpError(409, "VISUAL_ANNOTATION_BATCH_FINALIZED", "Signed annotation batches cannot be returned for rework");
+      }
       const drafts = db.visualAnnotationDrafts || [];
       const latest = currentDraft(drafts, projectId, sampleId, submission.annotationSide);
       if (!latest || latest.status !== "submitted" || latest.submissionId !== submission.id) {

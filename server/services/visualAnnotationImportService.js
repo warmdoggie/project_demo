@@ -187,7 +187,7 @@ function createVisualAnnotationImportService({
   clock = () => new Date()
 } = {}) {
   async function requireAdministratorProject(projectId, actor) {
-    const project = await projectService.getProject(projectId, actor);
+    const project = await projectService.getProjectInternal(projectId);
     projectService.assertProjectRole(project, actor, ["admin"]);
     return project;
   }
@@ -278,7 +278,8 @@ function createVisualAnnotationImportService({
   }
 
   async function resolveSampleObject({ projectId, sampleId, actor } = {}) {
-    await projectService.getProject(projectId, actor);
+    const project = await projectService.getProjectInternal(projectId);
+    projectService.assertProjectRole(project, actor, ["annotator_a", "annotator_b", "adjudicator"]);
     const db = await read();
     const sample = (db.visualAnnotationSamples || []).find((item) => item.projectId === text(projectId) && item.id === text(sampleId));
     if (!sample) throw createHttpError(404, "NOT_FOUND", "Visual annotation sample was not found");

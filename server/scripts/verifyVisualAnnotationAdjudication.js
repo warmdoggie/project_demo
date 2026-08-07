@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { createVisualAnnotationAdjudicationService } = require("../services/visualAnnotationAdjudicationService");
+const { createVisualAnnotationDraftService } = require("../services/visualAnnotationDraftService");
 const { createVisualAnnotationProjectService } = require("../services/visualAnnotationProjectService");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { contentDigest } = require("../visualOntology/artifactSchema");
@@ -139,6 +140,29 @@ async function expectCode(action, code) {
   await assert.rejects(action, (error) => error.code === code, `Expected ${code}`);
 }
 
+function assertBlindProject(project, stage) {
+  [
+    "preparedManifest",
+    "annotationBatchArtifacts",
+    "annotationAgreementArtifact",
+    "resolvedAnnotationArtifact",
+    "resolvedAnnotationParentDigests"
+  ].forEach((field) => assert.equal(Object.hasOwn(project, field), false, `${stage} must hide ${field}`));
+  const serialized = JSON.stringify(project);
+  assert.equal(serialized.includes("Current annotator_a annotation"), false, `${stage} must hide annotator A source values`);
+  assert.equal(serialized.includes("Current annotator_b annotation"), false, `${stage} must hide annotator B source values`);
+  assert.equal(serialized.includes('"assignments"'), false, `${stage} must hide formal manifest assignments`);
+}
+
+async function assertBlindProjectReads(projectService, actors, stage) {
+  for (const actor of actors) {
+    assertBlindProject(await projectService.getProject(projectId, actor), `${stage} getProject for ${actor.id}`);
+    const listed = await projectService.listProjects(actor);
+    assert.equal(listed.length, 1);
+    assertBlindProject(listed[0], `${stage} listProjects for ${actor.id}`);
+  }
+}
+
 async function verify() {
   const authority = createHmacArtifactAuthority({ keyId: "adjudication-test-key", secret: "test-only-adjudication-secret" });
   const sourceManifest = manifest();
@@ -211,8 +235,30 @@ async function verify() {
   assert.equal(leftArtifact.payload.records.length, 30);
   assert.equal(leftArtifact.payload.records[0].startedAt, "2026-08-07T02:00:00.000Z", "batch timing must use the current draft start time");
   assert.equal(leftArtifact.payload.records[0].openDescription.startsWith("Current"), true, "returned immutable history must not be selected");
+  await assertBlindProjectReads(projectService, [annotatorA, annotatorB], "after side A finalization");
+  const privateAfterA = await projectService.getProject(projectId, admin);
+  assert.equal(privateAfterA.annotationBatchArtifacts.annotator_a.payloadDigest, leftArtifact.payloadDigest, "administrators retain the private signed artifact view");
+  assert.ok(privateAfterA.preparedManifest.payload.assignments, "administrators retain the private prepared-manifest view");
+
+  const draftService = createVisualAnnotationDraftService({ readDatabase, updateDatabase, projectService });
+  const currentA = submissions.find((item) => item.annotationSide === "annotator_a" && item.sampleId === samples[0].id && item.version === 2);
+  const beforeReturnDraftCount = db.visualAnnotationDrafts.length;
+  const beforeReturnSubmissionCount = db.visualAnnotationSubmissions.length;
+  await expectCode(() => draftService.returnSubmission({
+    projectId,
+    sampleId: samples[0].id,
+    submissionId: currentA.id,
+    reason: "Attempted post-sign return."
+  }, admin), "VISUAL_ANNOTATION_BATCH_FINALIZED");
+  assert.equal(db.visualAnnotationDrafts.length, beforeReturnDraftCount, "post-sign return must not create a resubmission draft");
+  assert.equal(db.visualAnnotationSubmissions.length, beforeReturnSubmissionCount, "post-sign return must preserve immutable submissions");
+  assert.deepEqual(await service.finalizeAnnotatorBatch({ projectId }, annotatorA), leftArtifact, "a frozen signed side remains idempotent");
+
   const rightArtifact = await service.finalizeAnnotatorBatch({ projectId }, annotatorB);
   assert.notEqual(leftArtifact.payload.annotatorId, rightArtifact.payload.annotatorId, "A and B must use distinct project annotators");
+  await assertBlindProjectReads(projectService, [annotatorA, annotatorB], "after both side finalizations");
+  const privateAfterBoth = await projectService.getProject(projectId, admin);
+  assert.equal(privateAfterBoth.annotationBatchArtifacts.annotator_b.payloadDigest, rightArtifact.payloadDigest);
 
   await expectCode(() => service.getAdjudicationQueue({ projectId }, annotatorA), "VISUAL_ANNOTATION_PROJECT_FORBIDDEN");
   await expectCode(() => service.getAdjudicationQueue({ projectId }, annotatorB), "VISUAL_ANNOTATION_PROJECT_FORBIDDEN");
