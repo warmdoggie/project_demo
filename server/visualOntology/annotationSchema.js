@@ -60,8 +60,8 @@ function validateObservedValue(field, value) {
   if (!valid) throw createHttpError(400, "VISUAL_ANNOTATION_VALUE_TYPE_INVALID", "Observed value does not satisfy ontology metadata", { fieldId: field.fieldId, dataType: field.dataType, allowedValues: field.allowedValues });
 }
 
-function validateEvidenceRegions(regions, fieldId, observed) {
-  if (!Array.isArray(regions) || (observed && regions.length === 0)) throw createHttpError(400, "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID", "Observed fields require normalized evidence regions", { fieldId });
+function validateEvidenceRegions(regions, fieldId) {
+  if (!Array.isArray(regions)) throw createHttpError(400, "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID", "Evidence regions must be an array", { fieldId });
   regions.forEach((region) => {
     const keys = ["x", "y", "width", "height"];
     if (!region || typeof region !== "object" || Array.isArray(region) || Object.keys(region).length !== keys.length || keys.some((key) => !Number.isFinite(region[key]))
@@ -96,7 +96,7 @@ function validateAnnotationRecord(record, context) {
     if (entry.state === "observed") validateObservedValue(field, entry.value);
     const confidence = entry.confidence;
     if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) throw createHttpError(400, "VISUAL_ANNOTATION_CONFIDENCE_INVALID", "Confidence must be 0-1", { fieldId: entry.fieldId });
-    validateEvidenceRegions(entry.evidenceRegions, entry.fieldId, entry.state === "observed");
+    validateEvidenceRegions(entry.evidenceRegions, entry.fieldId);
     if (entry.note !== undefined && typeof entry.note !== "string") throw createHttpError(400, "VISUAL_ANNOTATION_NOTE_INVALID", "Note must be a string", { fieldId: entry.fieldId });
     return { fieldId: entry.fieldId, state: entry.state, value: entry.value, confidence, evidenceRegions: entry.evidenceRegions, note: entry.note === undefined ? "" : entry.note };
   }).sort((left, right) => applicableOrder.get(left.fieldId) - applicableOrder.get(right.fieldId));
