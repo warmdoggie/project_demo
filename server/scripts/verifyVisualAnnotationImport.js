@@ -1,0 +1,129 @@
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const ExcelJS = require("exceljs");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { createVisualAnnotationProjectService } = require("../services/visualAnnotationProjectService");
+const { createVisualAnnotationImportService, parseMetadataWorkbook } = require("../services/visualAnnotationImportService");
+
+const REQUIRED_COLUMNS = [
+  "sampleId", "imageFileName", "listingId", "productFamilyId", "category", "slot",
+  "suiteId", "sourceType", "source", "capturedAt", "rightsStatus", "rightsReviewedBy",
+  "rightsReviewedAt", "evidenceLevel", "perceptualHash"
+];
+
+const admin = { id: "admin_1", role: "admin" };
+const annotatorA = { id: "annotator_a", role: "operator" };
+const annotatorB = { id: "annotator_b", role: "designer" };
+const adjudicator = { id: "adjudicator_1", role: "reviewer" };
+function rows(count = 30, listingCount = 15, categoryCount = 5) {
+  return Array.from({ length: count }, (_, index) => ({
+    sampleId: `sample_${String(index + 1).padStart(3, "0")}`,
+    imageFileName: `sample_${String(index + 1).padStart(3, "0")}.png`,
+    listingId: `listing_${String((index % listingCount) + 1).padStart(3, "0")}`,
+    productFamilyId: `family_${String((index % listingCount) + 1).padStart(3, "0")}`,
+    category: `category_${index % categoryCount}`,
+    slot: index % 2 ? "detail" : "hero",
+    suiteId: index === 0 ? "" : `suite_${String(Math.floor(index / 2) + 1).padStart(3, "0")}`,
+    sourceType: "internal_catalog",
+    source: `catalog://sample/${index + 1}`,
+    capturedAt: "2026-08-07T00:00:00.000Z",
+    rightsStatus: "owned",
+    rightsReviewedBy: "rights_reviewer_1",
+    rightsReviewedAt: "2026-08-07T00:00:00.000Z",
+    evidenceLevel: "own_product",
+    perceptualHash: crypto.createHash("sha256").update(`perceptual-${index + 1}`).digest("hex").slice(0, 16)
+  }));
+}
+
+function csvBuffer(input) {
+  return Buffer.from([REQUIRED_COLUMNS.join(","), ...input.map((row) => REQUIRED_COLUMNS.map((column) => row[column]).join(","))].join("\n"));
+}
+
+async function xlsxBuffer(input) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("metadata");
+  sheet.addRow(REQUIRED_COLUMNS);
+  input.forEach((row) => sheet.addRow(REQUIRED_COLUMNS.map((column) => row[column])));
+  return workbook.xlsx.writeBuffer();
+}
+
+function databaseFor(input) {
+  return {
+    users: [
+      { ...admin, status: "active" },
+      { ...annotatorA, status: "active" },
+      { ...annotatorB, status: "active" },
+      { ...adjudicator, status: "active" }
+    ],
+    visualAnnotationProjects: [{
+      id: "project_1",
+      name: "TEMU pilot",
+      status: "draft",
+      roles: { annotatorAId: annotatorA.id, annotatorBId: annotatorB.id, adjudicatorId: adjudicator.id }
+    }],
+    referenceAssets: input.map((row) => ({
+      id: `reference_${row.sampleId}`,
+      fileName: row.imageFileName,
+      sha256: crypto.createHash("sha256").update(`asset-${row.sampleId}`).digest("hex"),
+      width: 1200,
+      height: 1200,
+      objectKey: `private/reference/${row.imageFileName}`,
+      ownerUserId: admin.id
+    })),
+    visualAnnotationSamples: [],
+    auditLogs: []
+  };
+}
+
+function expectError(action, code) {
+  return assert.rejects(action, (error) => error.code === code);
+}
+
+async function verify() {
+  const input = rows();
+  const csvRows = await parseMetadataWorkbook(csvBuffer(input), "metadata.csv");
+  const xlsxRows = await parseMetadataWorkbook(await xlsxBuffer(input), "metadata.xlsx");
+  assert.deepEqual(csvRows, xlsxRows, "CSV and XLSX normalization must be identical");
+  const missingRights = rows();
+  missingRights[0].rightsStatus = "";
+  await expectError(() => parseMetadataWorkbook(csvBuffer(missingRights), "metadata.csv"), "VISUAL_ANNOTATION_METADATA_REQUIRED");
+
+  let db = databaseFor(input);
+  const readDatabase = async () => db;
+  const updateDatabase = async (update) => { db = await update(db); return db; };
+  let nextId = 0;
+  const projectService = createVisualAnnotationProjectService({ readDatabase, updateDatabase, clock: () => new Date("2026-08-07T01:00:00.000Z") });
+  const authority = createHmacArtifactAuthority({ keyId: "visual-import-test-key", secret: "visual-import-test-secret" });
+  const service = createVisualAnnotationImportService({
+    readDatabase,
+    updateDatabase,
+    projectService,
+    authority,
+    createId: (prefix) => `${prefix}_${++nextId}`,
+    clock: () => new Date("2026-08-07T01:00:00.000Z")
+  });
+
+  await expectError(() => service.previewImport({ projectId: "project_1", metadataFile: { buffer: csvBuffer(input), originalname: "metadata.csv" }, actor: annotatorA }), "VISUAL_ANNOTATION_PROJECT_FORBIDDEN");
+  await expectError(() => service.activateSamples({ projectId: "project_1", rows: [{ row: input[0], referenceAssetId: "missing_asset" }], actor: admin }), "NOT_FOUND");
+  await expectError(() => service.activateSamples({ projectId: "project_1", rows: [{ row: { ...input[0], imageFileName: "unknown.png" }, referenceAssetId: `reference_${input[0].sampleId}` }], actor: admin }), "VISUAL_ANNOTATION_REFERENCE_ASSET_INVALID");
+  await expectError(() => service.activateSamples({ projectId: "project_1", rows: [{ row: input[0], referenceAssetId: `reference_${input[0].sampleId}` }, { row: input[0], referenceAssetId: `reference_${input[0].sampleId}` }], actor: admin }), "SAMPLE_ID_DUPLICATE");
+  await expectError(() => service.activateSamples({ projectId: "project_1", rows: rows(29).map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })), actor: admin }), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+  await expectError(() => service.activateSamples({ projectId: "project_1", rows: rows(30, 21).map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })), actor: admin }), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+  await expectError(() => service.activateSamples({ projectId: "project_1", rows: rows(30, 15, 7).map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })), actor: admin }), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+
+  const activated = await service.activateSamples({
+    projectId: "project_1",
+    rows: csvRows.map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}`, contextFlags: { imported: true } })),
+    actor: admin
+  });
+  assert.equal(activated.samples.length, 30);
+  assert.equal(activated.project.preparedManifest.payload.assignments.listing_001, "discovery");
+  assert.equal(activated.project.preparedManifest.payload.assignments.listing_002, "validation");
+  assert.equal(activated.project.preparedManifest.payload.assignments.listing_003, "golden");
+  assert.equal(Object.hasOwn(activated.project.preparedManifest.payload.samples[0], "suiteId"), false, "blank suite IDs must not enter the signed payload");
+  assert.deepEqual(await service.resolveSampleObject({ projectId: "project_1", sampleId: activated.samples[0].id, actor: annotatorA }), { objectKey: "private/reference/sample_001.png" });
+
+  console.log(JSON.stringify({ ok: true, csvRows: csvRows.length, xlsxRows: xlsxRows.length, samples: activated.samples.length }, null, 2));
+}
+
+verify().catch((error) => { console.error(error); process.exit(1); });
