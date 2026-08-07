@@ -11,6 +11,26 @@ const REQUIRED_COLUMNS = [
   "rightsReviewedAt", "evidenceLevel", "perceptualHash"
 ];
 
+const REQUIRED_PROVIDER_GUARDS = [
+  "../agents/openaiCompatibleTemuPromptAgent.planSlots",
+  "../agents/openaiCompatibleTemuPromptAgent.planSlotsWithConfig",
+  "../agents/openaiCompatibleTemuPromptAgent.selectPromptFetch",
+  "../agents/promptCopyAgent.suggestCopies",
+  "../agents/promptVisualAnalyzer.analyzeProduct",
+  "../agents/promptVisualAnalyzer.analyzeStyle",
+  "../agents/temuPromptAgent.planSlots",
+  "../providers/backgroundRemovalProvider.checkAvailability",
+  "../providers/backgroundRemovalProvider.removeBackground",
+  "../providers/fidelityProvider.verifyPrecisionFidelity",
+  "../providers/fidelityProvider.verifyProductFidelity",
+  "../providers/fidelityProvider.verifyWithConfig",
+  "../providers/fidelityProvider.verifyWithOpenAICompatible",
+  "../providers/generationProvider.generate",
+  "../providers/openaiCompatibleProvider.downloadGeneratedImage",
+  "../providers/openaiCompatibleProvider.generateWithConfig",
+  "../providers/providerTransport.assertLocalProxyAvailable"
+].sort();
+
 function jsonOptions(method, body, cookie) {
   return {
     method,
@@ -83,6 +103,53 @@ function hasRestrictedAssignmentKey(value) {
   return Object.entries(value).some(([key, child]) => restricted.has(key) || hasRestrictedAssignmentKey(child));
 }
 
+const RESTRICTED_PROJECT_KEYS = new Set([
+  "activationClaimId", "activationClaimedAt", "activationLeaseExpiresAt",
+  "preparedManifest", "prefillEstimates", "annotationBatchArtifacts",
+  "annotationAgreementArtifact", "resolvedAnnotationArtifact", "resolvedAnnotationParentDigests",
+  "artifactType", "artifactVersion", "payloadSchemaVersion", "payload", "payloadDigest",
+  "parentDigests", "reviewerId", "signedAt", "signature", "assignments", "samples",
+  "records", "provenanceRecords", "mode", "prefillStatus", "assistedCount", "manualCount",
+  "openDescription", "values", "prefillValues", "evidenceRegions", "resolution", "resolutions",
+  "left", "right", "leftAnnotationDigest", "rightAnnotationDigest", "referenceAssetId",
+  "manifestSample", "contextFlags", "assetRef", "sha256", "perceptualHash", "listingId",
+  "productFamilyId", "sourceUrlOrInternalSource", "capturedAt", "rightsStatus",
+  "rightsReviewedBy", "rightsReviewedAt"
+]);
+const RESTRICTED_PROJECT_VALUES = new Set([
+  "assisted", "manual", "discovery", "validation", "golden",
+  "visual-annotation-batch-v2", "visual-annotation-agreement-v2",
+  "visual-resolved-annotation-batch-v2", "signed-annotation-agreement-v2",
+  "signed-resolved-annotation-batch-v2"
+]);
+
+function restrictedProjectFindings(value, location = "project") {
+  if (Array.isArray(value)) {
+    return value.flatMap((entry, index) => restrictedProjectFindings(entry, `${location}[${index}]`));
+  }
+  if (!value || typeof value !== "object") {
+    if (typeof value !== "string") return [];
+    return RESTRICTED_PROJECT_VALUES.has(value)
+      || value.startsWith("catalog://visual-http/")
+      || value.includes("immutable HTTP submission")
+      || /^[AB] completed sample \d+\.$/.test(value)
+      ? [`${location}=${JSON.stringify(value)}`]
+      : [];
+  }
+  return Object.entries(value).flatMap(([key, child]) => [
+    ...(RESTRICTED_PROJECT_KEYS.has(key) ? [`${location}.${key}`] : []),
+    ...restrictedProjectFindings(child, `${location}.${key}`)
+  ]);
+}
+
+function assertSafeParticipantProject(project, label) {
+  assert.deepEqual(
+    restrictedProjectFindings(project),
+    [],
+    `${label} must not expose private project, assignment, source, or opposite-annotation state`
+  );
+}
+
 function observedValue(field) {
   if (field.dataType === "number") {
     if (field.allowedValues.includes("positive_integer")) return 1;
@@ -112,33 +179,64 @@ async function main() {
   process.env.FIDELITY_PROVIDER = "mock";
 
   let providerCalls = 0;
+  let projectPrivacyPhases = 0;
   const originalFetch = global.fetch;
   const providerRestorers = [];
+  const guardedProviderMethods = [];
+  const providerSensitivityChecks = [];
+  let allowedAppOrigin = null;
   global.fetch = (input, options) => {
     const target = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-    if (["127.0.0.1", "localhost", "::1"].includes(target.hostname)) {
+    if (allowedAppOrigin && target.origin === allowedAppOrigin) {
       return originalFetch(input, options);
     }
     providerCalls += 1;
-    throw new Error(`Visual annotation HTTP verifier blocked outbound provider request: ${target.origin}`);
+    return Promise.reject(new Error(`Visual annotation HTTP verifier blocked outbound provider request: ${target.origin}`));
   };
   for (const [modulePath, methodNames] of [
     ["../providers/generationProvider", ["generate"]],
     ["../providers/fidelityProvider", ["verifyPrecisionFidelity", "verifyProductFidelity", "verifyWithConfig", "verifyWithOpenAICompatible"]],
-    ["../providers/backgroundRemovalProvider", ["removeBackground"]],
-    ["../agents/promptVisualAnalyzer", ["analyzeProduct", "analyzeStyle"]]
+    ["../providers/backgroundRemovalProvider", ["checkAvailability", "removeBackground"]],
+    ["../agents/promptVisualAnalyzer", ["analyzeProduct", "analyzeStyle"]],
+    ["../agents/temuPromptAgent", ["planSlots"]],
+    ["../agents/promptCopyAgent", ["suggestCopies"]],
+    ["../providers/openaiCompatibleProvider", ["downloadGeneratedImage", "generateWithConfig"]],
+    ["../agents/openaiCompatibleTemuPromptAgent", ["planSlots", "planSlotsWithConfig", "selectPromptFetch"]],
+    ["../providers/providerTransport", ["assertLocalProxyAvailable"]]
   ]) {
     const provider = require(modulePath);
     for (const methodName of methodNames) {
       const original = provider[methodName];
       if (typeof original !== "function") continue;
-      provider[methodName] = () => {
+      const guardName = `${modulePath}.${methodName}`;
+      const guard = () => {
         providerCalls += 1;
-        throw new Error(`Visual annotation HTTP verifier blocked provider method: ${modulePath}.${methodName}`);
+        throw new Error(`Visual annotation HTTP verifier blocked provider method: ${guardName}`);
       };
+      guardedProviderMethods.push(guardName);
+      providerSensitivityChecks.push({ guardName, guard });
+      provider[methodName] = guard;
       providerRestorers.push(() => { provider[methodName] = original; });
     }
   }
+  assert.deepEqual(
+    guardedProviderMethods.sort(),
+    REQUIRED_PROVIDER_GUARDS,
+    "provider-call instrumentation must cover every app-loaded provider seam"
+  );
+  for (const { guardName, guard } of providerSensitivityChecks) {
+    const before = providerCalls;
+    assert.throws(guard, /blocked provider method/, `${guardName} guard must fail closed`);
+    assert.equal(providerCalls, before + 1, `${guardName} guard must increment the provider counter`);
+  }
+  const beforeTransportProbe = providerCalls;
+  await assert.rejects(
+    global.fetch("http://127.0.0.1:1/provider-sensitivity-probe"),
+    /blocked outbound provider request/,
+    "a different localhost origin must be blocked"
+  );
+  assert.equal(providerCalls, beforeTransportProbe + 1, "blocked transports must increment the provider counter");
+  providerCalls = 0;
 
   require("../config/validateRuntimeConfig").assertRuntimeConfig = () => ({ warnings: [] });
   const { app, ready } = require("../index");
@@ -148,6 +246,7 @@ async function main() {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  allowedAppOrigin = baseUrl;
   const originalConsoleError = console.error;
   console.error = (...args) => {
     if (args[0] === "API error" && Number(args[1]?.status) < 500) return;
@@ -241,6 +340,30 @@ async function main() {
     const project = firstProjectResult.payload.data.project;
     const secondProject = secondProjectResult.payload.data.project;
 
+    async function verifyParticipantProjectPrivacy(phase, assertPrivateState, countPhase = true) {
+      const adminDetail = await request(baseUrl, `/api/visual-annotations/projects/${project.id}`, {
+        headers: { Cookie: adminCookie }
+      });
+      assert.equal(adminDetail.response.status, 200, `${phase}: administrator reads the private project state`);
+      assertPrivateState(adminDetail.payload.data.project);
+
+      for (const [side, participant] of [["A", annotatorA], ["B", annotatorB]]) {
+        const detail = await request(baseUrl, `/api/visual-annotations/projects/${project.id}`, {
+          headers: { Cookie: participant.cookie }
+        });
+        const list = await request(baseUrl, "/api/visual-annotations/projects", {
+          headers: { Cookie: participant.cookie }
+        });
+        assert.equal(detail.response.status, 200, `${phase}: annotator ${side} reads project detail`);
+        assert.equal(list.response.status, 200, `${phase}: annotator ${side} lists projects`);
+        const listedProject = list.payload.data.projects.find((item) => item.id === project.id);
+        assert.ok(listedProject, `${phase}: annotator ${side} list contains its project`);
+        assertSafeParticipantProject(detail.payload.data.project, `${phase} annotator ${side} detail`);
+        assertSafeParticipantProject(listedProject, `${phase} annotator ${side} list`);
+      }
+      if (countPhase) projectPrivacyPhases += 1;
+    }
+
     const aProjects = await request(baseUrl, "/api/visual-annotations/projects", { headers: { Cookie: annotatorA.cookie } });
     assert.deepEqual(aProjects.payload.data.projects.map((item) => item.id), [project.id], "annotator lists only assigned projects");
     const crossProjectRead = await request(baseUrl, `/api/visual-annotations/projects/${secondProject.id}`, {
@@ -320,6 +443,10 @@ async function main() {
     assert.equal(activation.response.status, 200);
     assert.equal(activation.payload.data.sampleCount, 30);
     assert.equal(Object.hasOwn(activation.payload.data, "samples"), false, "activation response does not serialize internal sample records");
+    await verifyParticipantProjectPrivacy("after activation", (privateProject) => {
+      assert.equal(privateProject.preparedManifest?.payload?.samples?.length, 30, "private state contains the prepared sample manifest");
+      assert.ok(privateProject.preparedManifest.payload.assignments, "private state contains the restricted split assignment map");
+    });
 
     const livePrefill = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/prefill/estimate`, jsonOptions("POST", { mode: "live" }, adminCookie));
     assert.equal(livePrefill.response.status, 400, "live prefill fails closed");
@@ -463,7 +590,22 @@ async function main() {
     }
 
     await submitRemaining(annotatorA.cookie, "A", true);
+    await verifyParticipantProjectPrivacy("after only A signed", (privateProject) => {
+      const leftBatch = privateProject.annotationBatchArtifacts?.annotator_a;
+      assert.equal(leftBatch?.payload?.records?.length, 30, "private state contains A's raw signed source records");
+      assert.equal(privateProject.annotationBatchArtifacts?.annotator_b, undefined, "B has not signed yet");
+      assert.ok(leftBatch.payload.records.some((record) => record.openDescription), "A private records contain descriptions");
+      assert.ok(leftBatch.payload.records.some((record) => record.values.some((value) => value.evidenceRegions.length)), "A private records contain evidence regions");
+    });
     await submitRemaining(annotatorB.cookie, "B", false);
+    await verifyParticipantProjectPrivacy("after both signed", (privateProject) => {
+      const leftBatch = privateProject.annotationBatchArtifacts?.annotator_a;
+      const rightBatch = privateProject.annotationBatchArtifacts?.annotator_b;
+      assert.equal(leftBatch?.payload?.records?.length, 30, "private state retains A's raw source records");
+      assert.equal(rightBatch?.payload?.records?.length, 30, "private state contains B's raw source records");
+      assert.ok(rightBatch.payload.records.some((record) => record.openDescription), "B private records contain descriptions");
+      assert.ok(rightBatch.payload.records.every((record) => Array.isArray(record.values)), "B private records contain annotation values");
+    });
     const aAfterB = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/samples/${sampleId}`, {
       headers: { Cookie: annotatorA.cookie }
     });
@@ -491,6 +633,12 @@ async function main() {
     const resolved = await request(baseUrl, `/api/visual-annotations/projects/${project.id}/resolve`, jsonOptions("POST", {}, adjudicator.cookie));
     assert.equal(resolved.response.status, 200);
     assert.ok(resolved.payload.data.resolvedAnnotation.payloadDigest);
+    await verifyParticipantProjectPrivacy("after resolution", (privateProject) => {
+      assert.ok(privateProject.annotationAgreementArtifact?.payload, "private state contains agreement internals");
+      assert.ok(privateProject.resolvedAnnotationArtifact?.payload, "private state contains resolved annotation internals");
+      assert.match(JSON.stringify(privateProject.annotationAgreementArtifact.payload), /"resolutions":/, "private agreement contains resolution choices");
+      assert.match(JSON.stringify(privateProject.resolvedAnnotationArtifact.payload), /"records":/, "private resolved output contains source records");
+    }, false);
 
     const disabledOutsider = await request(baseUrl, `/api/auth/users/${outsider.user.id}/status`, jsonOptions("PATCH", {
       status: "disabled"
@@ -505,6 +653,7 @@ async function main() {
     assert.match(indexSource, /visualAnnotationWorkspace\.js/, "static allowlist registers visualAnnotationWorkspace.js before Task 7 creates it");
 
     assert.equal(providerCalls, 0, "visual annotation HTTP flow never invokes a provider or outbound provider transport");
+    assert.equal(projectPrivacyPhases, 3, "project privacy must be checked after activation, A signing, and B signing");
 
     console.log(JSON.stringify({
       ok: true,
