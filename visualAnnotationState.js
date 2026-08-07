@@ -19,6 +19,45 @@
     return prefill !== null && JSON.stringify(prefill) !== JSON.stringify(current);
   }
 
+  function clamp(value) {
+    return Math.max(0, Math.min(1, value));
+  }
+
+  function normalizeEvidenceRectangle(start, end, bounds) {
+    const width = Number(bounds?.width);
+    const height = Number(bounds?.height);
+    if (!(width > 0) || !(height > 0)) return null;
+    const left = Number(bounds.left) || 0;
+    const top = Number(bounds.top) || 0;
+    const firstX = clamp((Number(start?.x) - left) / width);
+    const firstY = clamp((Number(start?.y) - top) / height);
+    const secondX = clamp((Number(end?.x) - left) / width);
+    const secondY = clamp((Number(end?.y) - top) / height);
+    const x = Math.min(firstX, secondX);
+    const y = Math.min(firstY, secondY);
+    return { x, y, width: Math.abs(secondX - firstX), height: Math.abs(secondY - firstY) };
+  }
+
+  function fieldControlType(field = {}) {
+    if (field.dataType === "enum") return "select";
+    if (field.dataType === "number") return "number";
+    if (field.dataType === "array") return "checkboxes";
+    return "text";
+  }
+
+  function annotationProgress(queue = [], fields = [], values = {}) {
+    const domains = fields.reduce((result, field) => {
+      if (!result[field.domainId]) result[field.domainId] = [];
+      result[field.domainId].push(field);
+      return result;
+    }, {});
+    return {
+      batch: { confirmed: queue.filter((sample) => sample.status === "submitted").length, total: queue.length },
+      image: domainProgress(fields, values),
+      domains: Object.fromEntries(Object.entries(domains).map(([domainId, domainFields]) => [domainId, domainProgress(domainFields, values)]))
+    };
+  }
+
   const participantFields = ["annotatorAId", "annotatorBId", "adjudicatorId"];
 
   function validateDistinctParticipants(roles = {}) {
@@ -71,5 +110,14 @@
     };
   }
 
-  return { domainProgress, fieldWasModified, matchImageFiles, normalizeFilename, validateDistinctParticipants };
+  return {
+    annotationProgress,
+    domainProgress,
+    fieldControlType,
+    fieldWasModified,
+    matchImageFiles,
+    normalizeEvidenceRectangle,
+    normalizeFilename,
+    validateDistinctParticipants
+  };
 }));

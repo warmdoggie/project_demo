@@ -72,10 +72,320 @@
       operationErrors: { import: "", prefill: "" },
       returnInFlight: new Map()
     };
+    const annotation = {
+      projectId: "",
+      queue: [],
+      sample: null,
+      input: null,
+      draft: null,
+      fields: [],
+      values: {},
+      expandedDomainId: "D01",
+      selectedFieldId: "",
+      save: { status: "idle", stale: false, message: "尚未修改" },
+      unsentSnapshot: null,
+      errors: {},
+      imageStatus: "idle",
+      autosaveTimer: null,
+      evidenceStart: null
+    };
+    const adjudication = { projectId: "", items: [], status: "idle", resolved: false };
     let activeSection = null;
     let currentIdentityKey = null;
     let identityEpoch = 0;
     let initializePromise = null;
+
+    function clone(value) {
+      return value == null ? value : JSON.parse(JSON.stringify(value));
+    }
+
+    function annotationPath(...segments) {
+      return ["", "api", "visual-annotations", "projects", encodeURIComponent(annotation.projectId), ...segments].join("/");
+    }
+
+    function annotationSamplePath(sampleId, ...segments) {
+      return annotationPath("samples", encodeURIComponent(sampleId), ...segments);
+    }
+
+    function valuesArray() {
+      return annotation.fields.map((field) => clone(annotation.values[field.fieldId] || {
+        fieldId: field.fieldId, state: "unknown", value: null, confidence: 0, evidenceRegions: [], note: ""
+      }));
+    }
+
+    function setDraft(draft, input) {
+      annotation.input = input || annotation.input;
+      annotation.draft = clone(draft);
+      annotation.fields = [...(annotation.input?.applicableFields || [])];
+      annotation.values = Object.fromEntries((draft?.values || []).map((entry) => [entry.fieldId, clone(entry)]));
+      annotation.expandedDomainId = annotation.fields.some((field) => field.domainId === annotation.expandedDomainId)
+        ? annotation.expandedDomainId : annotation.fields[0]?.domainId || "D01";
+      annotation.errors = {};
+    }
+
+    function annotationDiffs() {
+      const prefill = new Map((annotation.draft?.prefillValues || []).map((entry) => [entry.fieldId, entry]));
+      return annotation.fields.filter((field) => stateApi.fieldWasModified(prefill.get(field.fieldId) || null, annotation.values[field.fieldId]))
+        .map((field) => field.fieldId);
+    }
+
+    function annotationProgress() {
+      return stateApi.annotationProgress(annotation.queue, annotation.fields, annotation.values);
+    }
+
+    function setAutosaveStatus(status, message, stale = false) {
+      annotation.save = { status, stale, message };
+      const element = root?.querySelector?.("#visualAnnotationAutosaveStatus");
+      if (element) element.textContent = message;
+    }
+
+    function fieldValueMarkup(field, entry) {
+      const escapedId = escapeHtml(field.fieldId);
+      const value = entry?.value;
+      const disabled = entry?.state === "observed" ? "" : " disabled";
+      if (stateApi.fieldControlType(field) === "select") {
+        return `<select data-annotation-field-value="${escapedId}"${disabled}><option value="">请选择</option>${field.allowedValues.map((item) => `<option value="${escapeHtml(item)}"${value === item ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select>`;
+      }
+      if (stateApi.fieldControlType(field) === "number") return `<input data-annotation-field-value="${escapedId}" type="number" value="${escapeHtml(value ?? "")}"${disabled}>`;
+      if (stateApi.fieldControlType(field) === "checkboxes") {
+        const selected = new Set(Array.isArray(value) ? value : []);
+        return `<span class="visual-annotation-checkboxes">${field.allowedValues.map((item) => `<label><input data-annotation-field-array="${escapedId}" type="checkbox" value="${escapeHtml(item)}"${selected.has(item) ? " checked" : ""}${disabled}>${escapeHtml(item)}</label>`).join("")}</span>`;
+      }
+      return `<input data-annotation-field-value="${escapedId}" type="text" value="${escapeHtml(value ?? "")}"${disabled}>`;
+    }
+
+    function renderAnnotation() {
+      const accordion = root?.querySelector?.(".visual-annotation-domain-accordion");
+      if (!accordion || !annotation.fields.length) return;
+      const domains = [...new Set(annotation.fields.map((field) => field.domainId))];
+      const prefill = new Map((annotation.draft?.prefillValues || []).map((entry) => [entry.fieldId, entry]));
+      const progress = annotationProgress();
+      accordion.innerHTML = domains.map((domainId) => {
+        const fields = annotation.fields.filter((field) => field.domainId === domainId);
+        const expanded = domainId === annotation.expandedDomainId;
+        const domain = progress.domains[domainId] || { confirmed: 0, total: fields.length };
+        return `<section class="visual-annotation-domain"><h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" data-annotation-domain="${escapeHtml(domainId)}" aria-expanded="${expanded}" aria-controls="annotation-${escapeHtml(domainId)}"><span><b>${escapeHtml(domainId)}</b></span><small>${domain.confirmed} / ${domain.total}</small></button></h3><div class="visual-annotation-domain-fields" id="annotation-${escapeHtml(domainId)}"${expanded ? "" : " hidden"}>${fields.map((field) => {
+          const entry = annotation.values[field.fieldId];
+          const original = prefill.get(field.fieldId);
+          const changed = stateApi.fieldWasModified(original || null, entry);
+          return `<article class="visual-annotation-field" data-annotation-field="${escapeHtml(field.fieldId)}"><label>${escapeHtml(field.nameZh || field.fieldId)}</label><select data-annotation-field-state="${escapeHtml(field.fieldId)}"><option value="observed"${entry?.state === "observed" ? " selected" : ""}>已观察</option><option value="not_applicable"${entry?.state === "not_applicable" ? " selected" : ""}>不适用</option><option value="not_observable"${entry?.state === "not_observable" ? " selected" : ""}>不可观察</option><option value="unknown"${entry?.state === "unknown" ? " selected" : ""}>未知</option></select>${fieldValueMarkup(field, entry)}${changed ? `<p class="visual-annotation-diff">model original → human value</p>` : ""}${annotation.errors[field.fieldId] ? `<p class="visual-annotation-error" role="alert">${escapeHtml(annotation.errors[field.fieldId])}</p>` : ""}</article>`;
+        }).join("")}</div></section>`;
+      }).join("");
+      const overlay = root?.querySelector?.(".visual-annotation-evidence-overlay");
+      if (overlay) overlay.innerHTML = (annotation.values[annotation.selectedFieldId]?.evidenceRegions || []).map((region, index) => `<rect data-annotation-evidence-remove="${index}" x="${region.x}" y="${region.y}" width="${region.width}" height="${region.height}"></rect>`).join("");
+      const image = root?.querySelector?.("#visualAnnotationImage");
+      if (image && annotation.input?.imageUrl) { image.src = annotation.input.imageUrl; image.hidden = false; }
+      const caption = root?.querySelector?.(".visual-annotation-evidence-stage figcaption");
+      if (caption) caption.innerHTML = `框选支持证据的区域。<label>开放描述<textarea data-annotation-open-description>${escapeHtml(annotation.draft?.openDescription || "")}</textarea></label>`;
+      const complete = root?.querySelector?.("#visualAnnotationCompleteNext");
+      if (complete) complete.disabled = annotation.imageStatus === "failed" || annotation.save.status === "saving";
+      const footer = root?.querySelector?.(".visual-annotation-progress");
+      if (footer) footer.innerHTML = `<div class="visual-annotation-progress-item"><span>当前图片 <b>${progress.image.confirmed} / ${progress.image.total}</b></span><progress value="${progress.image.confirmed}" max="${Math.max(1, progress.image.total)}"></progress></div><div class="visual-annotation-progress-item"><span>当前批次 <b>${progress.batch.confirmed} / ${progress.batch.total}</b></span><progress value="${progress.batch.confirmed}" max="${Math.max(1, progress.batch.total)}"></progress></div><button type="button" class="primary-button visual-annotation-complete" id="visualAnnotationCompleteNext"${annotation.imageStatus === "failed" || annotation.save.status === "saving" ? " disabled" : ""}>完成并下一张</button>`;
+    }
+
+    function scheduleAutosave() {
+      if (annotation.autosaveTimer) clearTimeout(annotation.autosaveTimer);
+      if (annotation.save.stale) return;
+      setAutosaveStatus("pending", "待保存");
+      annotation.autosaveTimer = setTimeout(() => { flushAutosave(); }, 600);
+    }
+
+    async function flushAutosave() {
+      if (annotation.autosaveTimer) clearTimeout(annotation.autosaveTimer);
+      annotation.autosaveTimer = null;
+      if (!annotation.draft || annotation.save.stale) return null;
+      const snapshot = { values: valuesArray(), openDescription: annotation.draft.openDescription || "" };
+      setAutosaveStatus("saving", "保存中");
+      renderAnnotation();
+      try {
+        const result = await request(annotationSamplePath(annotation.sample.id, "draft"), {
+          method: "PATCH",
+          body: { expectedRevision: annotation.draft.revision, ...snapshot }
+        });
+        setDraft(result.draft, annotation.input);
+        annotation.unsentSnapshot = null;
+        setAutosaveStatus("saved", "已保存");
+        renderAnnotation();
+        return result.draft;
+      } catch (error) {
+        annotation.unsentSnapshot = snapshot;
+        const stale = error?.status === 409 || error?.code === "VISUAL_ANNOTATION_DRAFT_STALE";
+        setAutosaveStatus("failed", stale ? "保存失败：请重新加载服务器版本" : "保存失败", stale);
+        renderAnnotation();
+        return null;
+      }
+    }
+
+    async function loadAnnotationQueue(projectId) {
+      annotation.projectId = String(projectId || "").trim();
+      const result = await request(annotationPath("queue"), { method: "GET" });
+      annotation.queue = Array.isArray(result?.samples) ? result.samples : [];
+      return annotation.queue;
+    }
+
+    async function openAnnotationSample(sampleId) {
+      const result = await request(annotationSamplePath(sampleId), { method: "GET" });
+      annotation.sample = result.sample;
+      setDraft(result.draft, result.annotationInput);
+      annotation.imageStatus = "loading";
+      setAutosaveStatus("idle", "尚未修改");
+      renderAnnotation();
+      return result;
+    }
+
+    async function reloadServerDraft() {
+      if (!annotation.sample) throw new Error("Sample is required");
+      return openAnnotationSample(annotation.sample.id);
+    }
+
+    function setExpandedDomain(domainId) {
+      if (annotation.fields.some((field) => field.domainId === domainId)) annotation.expandedDomainId = domainId;
+      renderAnnotation();
+      return annotation.expandedDomainId;
+    }
+
+    function setFieldValue(fieldId, patch = {}) {
+      const current = annotation.values[fieldId];
+      if (!current) throw new Error("Unknown annotation field");
+      const next = { ...current, ...clone(patch), fieldId };
+      if (next.state !== "observed") next.value = null;
+      annotation.values[fieldId] = next;
+      annotation.selectedFieldId = fieldId;
+      scheduleAutosave();
+      renderAnnotation();
+      return clone(next);
+    }
+
+    function setOpenDescription(openDescription) {
+      if (!annotation.draft) throw new Error("Sample is required");
+      annotation.draft = { ...annotation.draft, openDescription: String(openDescription || "") };
+      scheduleAutosave();
+      renderAnnotation();
+      return annotation.draft.openDescription;
+    }
+
+    function addEvidence(fieldId, start, end, bounds) {
+      const current = annotation.values[fieldId];
+      if (!current) throw new Error("Unknown annotation field");
+      const rectangle = stateApi.normalizeEvidenceRectangle(start, end, bounds);
+      if (!rectangle || rectangle.width === 0 || rectangle.height === 0) return null;
+      annotation.selectedFieldId = fieldId;
+      annotation.values[fieldId] = { ...current, evidenceRegions: [...current.evidenceRegions, rectangle] };
+      scheduleAutosave();
+      renderAnnotation();
+      return rectangle;
+    }
+
+    function removeEvidence(fieldId, index) {
+      const current = annotation.values[fieldId];
+      if (!current) return;
+      annotation.values[fieldId] = { ...current, evidenceRegions: current.evidenceRegions.filter((_, itemIndex) => itemIndex !== Number(index)) };
+      scheduleAutosave();
+      renderAnnotation();
+    }
+
+    function markImageFailed() {
+      annotation.imageStatus = "failed";
+      renderAnnotation();
+    }
+
+    function markImageLoaded() {
+      annotation.imageStatus = "loaded";
+      renderAnnotation();
+    }
+
+    function validationFieldIds(error) {
+      const ids = error?.details?.fieldIds || (error?.details?.fieldId ? [error.details.fieldId] : []);
+      return Array.isArray(ids) ? ids : [];
+    }
+
+    async function completeAnnotation() {
+      if (annotation.imageStatus === "failed") throw new Error("Image load failed; completion is blocked");
+      if (!annotation.sample || !annotation.draft) throw new Error("Sample is required");
+      try {
+        const result = await request(annotationSamplePath(annotation.sample.id, "submit"), {
+          method: "POST", body: { expectedRevision: annotation.draft.revision }
+        });
+        annotation.draft.status = "submitted";
+        annotation.queue = annotation.queue.map((sample) => sample.id === annotation.sample.id ? { ...sample, status: "submitted" } : sample);
+        renderAnnotation();
+        return result.submission;
+      } catch (error) {
+        const ids = validationFieldIds(error);
+        annotation.errors = Object.fromEntries(ids.map((fieldId) => [fieldId, error.message]));
+        const firstField = annotation.fields.find((field) => ids.includes(field.fieldId));
+        if (firstField) {
+          annotation.expandedDomainId = firstField.domainId;
+          root?.querySelector?.(`[data-annotation-field="${firstField.fieldId}"]`)?.scrollIntoView?.({ block: "center" });
+        }
+        renderAnnotation();
+        throw error;
+      }
+    }
+
+    function getAnnotationState() {
+      return {
+        projectId: annotation.projectId,
+        queue: clone(annotation.queue),
+        sample: clone(annotation.sample),
+        openDescription: annotation.draft?.openDescription || "",
+        values: valuesArray(),
+        expandedDomainId: annotation.expandedDomainId,
+        diffs: annotationDiffs(),
+        progress: annotationProgress(),
+        save: { ...annotation.save },
+        imageStatus: annotation.imageStatus,
+        unsentSnapshot: clone(annotation.unsentSnapshot)
+      };
+    }
+
+    function adjudicationPath(...segments) {
+      return ["", "api", "visual-annotations", "projects", encodeURIComponent(adjudication.projectId), ...segments].join("/");
+    }
+
+    function evidenceMarkup(regions = []) {
+      return `<svg class="visual-annotation-adjudication-evidence" viewBox="0 0 1 1" preserveAspectRatio="none">${regions.map((region) => `<rect x="${region.x}" y="${region.y}" width="${region.width}" height="${region.height}"></rect>`).join("")}</svg>`;
+    }
+
+    function renderAdjudication() {
+      if (!hosts.adjudication) return;
+      hosts.adjudication.innerHTML = `<div class="visual-annotation-adjudication-list">${adjudication.items.map((item) => `<article class="visual-annotation-adjudication-item"><h3>${escapeHtml(item.sampleId)} · ${escapeHtml(item.fieldId)}</h3><div class="visual-annotation-adjudication-values"><section><h4>A</h4><p>${escapeHtml(JSON.stringify(item.left?.value))}</p><p>置信度 ${escapeHtml(item.left?.confidence)}</p><p>${escapeHtml(item.left?.note || "")}</p>${evidenceMarkup(item.left?.evidenceRegions)}</section><section><h4>B</h4><p>${escapeHtml(JSON.stringify(item.right?.value))}</p><p>置信度 ${escapeHtml(item.right?.confidence)}</p><p>${escapeHtml(item.right?.note || "")}</p>${evidenceMarkup(item.right?.evidenceRegions)}</section></div><div class="visual-annotation-adjudication-actions"><button type="button" data-adjudication-select="left" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>采用 A</button><button type="button" data-adjudication-select="right" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>采用 B</button><button type="button" data-adjudication-select="canonical" data-adjudication-id="${escapeHtml(item.id)}"${item.resolution ? " disabled" : ""}>设为规范值</button>${item.resolution ? `<p>已保存：${escapeHtml(item.resolution.selection)}</p>` : ""}</div></article>`).join("")}</div><button type="button" data-adjudication-resolve${getAdjudicationState().canResolve ? "" : " disabled"}>完成裁决</button>`;
+    }
+
+    async function loadAdjudications(projectId) {
+      adjudication.projectId = String(projectId || "").trim();
+      const result = await request(adjudicationPath("adjudications"), { method: "GET" });
+      adjudication.items = Array.isArray(result?.adjudications) ? result.adjudications : [];
+      adjudication.resolved = false;
+      renderAdjudication();
+      return adjudication.items;
+    }
+
+    async function saveAdjudication(adjudicationId, selection, canonicalValue) {
+      if (!["left", "right", "canonical"].includes(selection)) throw new Error("Resolution selection is required");
+      const item = adjudication.items.find((candidate) => candidate.id === adjudicationId);
+      if (!item) throw new Error("Unknown adjudication");
+      const result = await request(adjudicationPath("adjudications", encodeURIComponent(adjudicationId)), {
+        method: "PATCH",
+        body: { selection, canonicalValue, leftAnnotationDigest: item.leftAnnotationDigest, rightAnnotationDigest: item.rightAnnotationDigest }
+      });
+      const saved = result?.adjudication || { ...item, resolution: { selection, canonicalValue } };
+      adjudication.items = adjudication.items.map((candidate) => candidate.id === adjudicationId ? { ...candidate, ...saved, resolution: saved.resolution || { selection, canonicalValue } } : candidate);
+      renderAdjudication();
+      return saved;
+    }
+
+    function getAdjudicationState() {
+      return { items: clone(adjudication.items), canResolve: adjudication.items.length > 0 && adjudication.items.every((item) => item.resolution), resolved: adjudication.resolved };
+    }
+
+    async function resolveAdjudications() {
+      if (!getAdjudicationState().canResolve) throw new Error("Every disagreement requires a saved resolution");
+      const result = await request(adjudicationPath("resolve"), { method: "POST", body: {} });
+      adjudication.resolved = true;
+      renderAdjudication();
+      return result.resolvedAnnotation;
+    }
 
     async function defaultUpload(path, files, fieldName = "files") {
       if (typeof FormData === "undefined") throw new Error("upload is required when FormData is unavailable");
@@ -525,6 +835,22 @@
         }
         if (event.target?.matches?.("[data-visual-metadata]") && event.target.files?.[0]) previewImport(event.target.files[0]).catch(() => {});
         if (event.target?.matches?.("[data-visual-images]")) selectImages(event.target.files);
+        const fieldId = event.target?.dataset?.annotationFieldState;
+        if (fieldId) setFieldValue(fieldId, { state: event.target.value });
+        const valueFieldId = event.target?.dataset?.annotationFieldValue;
+        if (valueFieldId) {
+          const field = annotation.fields.find((item) => item.fieldId === valueFieldId);
+          setFieldValue(valueFieldId, { value: field?.dataType === "number" ? Number(event.target.value) : event.target.value });
+        }
+        const arrayFieldId = event.target?.dataset?.annotationFieldArray;
+        if (arrayFieldId) {
+          const current = annotation.values[arrayFieldId];
+          const selected = new Set(current?.value || []);
+          if (event.target.checked) selected.add(event.target.value);
+          else selected.delete(event.target.value);
+          setFieldValue(arrayFieldId, { state: "observed", value: [...selected] });
+        }
+        if (event.target?.dataset?.annotationOpenDescription !== undefined) setOpenDescription(event.target.value);
       });
       root.addEventListener("submit", (event) => {
         if (!event.target?.matches?.("[data-visual-project-form]")) return;
@@ -544,7 +870,35 @@
         }
         if (event.target?.matches?.("[data-visual-estimate]")) estimatePrefill().catch((error) => { admin.operationErrors.prefill = error.message; renderPrefill(); });
         if (event.target?.matches?.("[data-visual-approve]") && admin.estimate) approvePrefill(admin.estimate.id).catch((error) => { admin.operationErrors.prefill = error.message; renderPrefill(); });
+        const domainId = event.target?.dataset?.annotationDomain;
+        if (domainId) setExpandedDomain(domainId);
+        if (event.target?.id === "visualAnnotationCompleteNext") completeAnnotation().catch(() => {});
+        const evidenceIndex = event.target?.dataset?.annotationEvidenceRemove;
+        if (evidenceIndex !== undefined && annotation.selectedFieldId) removeEvidence(annotation.selectedFieldId, evidenceIndex);
+        const adjudicationId = event.target?.dataset?.adjudicationId;
+        const selection = event.target?.dataset?.adjudicationSelect;
+        if (adjudicationId && selection) {
+          const item = adjudication.items.find((candidate) => candidate.id === adjudicationId);
+          saveAdjudication(adjudicationId, selection, selection === "canonical" ? clone(item?.left) : undefined).catch(() => {});
+        }
+        if (event.target?.matches?.("[data-adjudication-resolve]")) resolveAdjudications().catch(() => {});
       });
+      root.addEventListener("pointerdown", (event) => {
+        if (!event.target?.matches?.(".visual-annotation-evidence-overlay") || !annotation.selectedFieldId) return;
+        annotation.evidenceStart = { x: event.clientX, y: event.clientY, bounds: event.target.getBoundingClientRect?.() };
+      });
+      root.addEventListener("pointerup", (event) => {
+        if (!annotation.evidenceStart || !event.target?.matches?.(".visual-annotation-evidence-overlay")) return;
+        const { x, y, bounds } = annotation.evidenceStart;
+        annotation.evidenceStart = null;
+        addEvidence(annotation.selectedFieldId, { x, y }, { x: event.clientX, y: event.clientY }, bounds);
+      });
+      root.addEventListener("error", (event) => {
+        if (event.target?.id === "visualAnnotationImage") markImageFailed();
+      }, true);
+      root.addEventListener("load", (event) => {
+        if (event.target?.id === "visualAnnotationImage") markImageLoaded();
+      }, true);
     }
 
     showSection(options.initialSection || "project");
@@ -554,23 +908,40 @@
     activate();
 
     return {
+      addEvidence,
       activate,
       approvePrefill,
+      completeAnnotation,
       createProject,
       estimatePrefill,
       getActiveSection: () => activeSection,
       getAdminState,
+      getAdjudicationState,
+      getAnnotationState,
       getCurrentUser: options.getCurrentUser,
       initializeAdmin,
+      loadAdjudications,
+      loadAnnotationQueue,
+      markImageFailed,
+      markImageLoaded,
       onCurrentUserChanged,
+      openAnnotationSample,
       previewImport,
+      reloadServerDraft,
+      removeEvidence,
       returnForRework,
+      resolveAdjudications,
+      saveAdjudication,
       selectImages,
       selectProject,
+      setExpandedDomain,
+      setFieldValue,
       setParticipant,
+      setOpenDescription,
       setSampleSet,
       showSection,
-      uploadAndActivate
+      uploadAndActivate,
+      flushAutosave
     };
   }
 

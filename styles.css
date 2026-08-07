@@ -7465,6 +7465,97 @@ html[data-theme="day"] .assistant-message :is(strong, p) {
   min-width: 0;
 }
 
+.visual-annotation-field > p,
+.visual-annotation-field .visual-annotation-checkboxes {
+  grid-column: 2;
+  margin: 0;
+}
+
+.visual-annotation-checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.visual-annotation-checkboxes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.visual-annotation-checkboxes input {
+  width: auto;
+}
+
+.visual-annotation-diff {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.visual-annotation-error {
+  color: var(--danger, #b42318);
+  font-size: 13px;
+}
+
+.visual-annotation-evidence-overlay rect {
+  fill: rgba(113, 87, 255, .16);
+  stroke: var(--violet);
+  stroke-width: .01;
+  cursor: pointer;
+}
+
+.visual-annotation-adjudication-list {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.visual-annotation-adjudication-item {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+
+.visual-annotation-adjudication-item h3,
+.visual-annotation-adjudication-item h4,
+.visual-annotation-adjudication-item p {
+  margin: 0;
+}
+
+.visual-annotation-adjudication-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.visual-annotation-adjudication-values section {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+
+.visual-annotation-adjudication-evidence {
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--surface-soft);
+}
+
+.visual-annotation-adjudication-evidence rect {
+  fill: rgba(113, 87, 255, .16);
+  stroke: var(--violet);
+  stroke-width: .01;
+}
+
+.visual-annotation-adjudication-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .visual-annotation-domain-toggle:focus-visible,
 .visual-annotation-field input:focus-visible,
 .visual-annotation-field select:focus-visible,
@@ -7514,6 +7605,10 @@ html[data-theme="day"] .assistant-message :is(strong, p) {
 
   .visual-annotation-field,
   .visual-annotation-progress {
+    grid-template-columns: 1fr;
+  }
+
+  .visual-annotation-adjudication-values {
     grid-template-columns: 1fr;
   }
 }
