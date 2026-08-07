@@ -8,6 +8,7 @@ const { normalizeAssetInput } = require("./assetService");
 const { buildPromptSuiteTaskView } = require("./promptSuiteTaskView");
 const { uploadsDir } = require("../config/storagePaths");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
+const { projectTaskWorkspaceSummary } = require("./taskWorkspaceSummary");
 const {
   filterTasksForRead,
   findTaskForAccess,
@@ -314,6 +315,22 @@ async function listTasks(filters = {}, actorInput) {
     });
 }
 
+async function listTaskWorkspaceSummaries(actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+
+  return filterTasksForRead(db.tasks, actor)
+    .map((task) => {
+      const owner = ownerSummary(db, task.ownerUserId, actor);
+      return projectTaskWorkspaceSummary({
+        task,
+        jobs: db.generationJobs.filter((job) => job.taskId === task.id),
+        owner
+      });
+    })
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
 async function getTaskDetail(id, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
@@ -357,5 +374,6 @@ module.exports = {
   createTaskFromProductCard,
   getTaskById,
   getTaskDetail,
+  listTaskWorkspaceSummaries,
   listTasks
 };

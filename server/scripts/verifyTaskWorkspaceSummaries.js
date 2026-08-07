@@ -1,0 +1,73 @@
+const assert = require("assert/strict");
+const { projectTaskWorkspaceSummary } = require("../services/taskWorkspaceSummary");
+
+const summary = projectTaskWorkspaceSummary({
+  task: { id: "task_a", title: "Lip set", workflowType: "suite", status: "generating", updatedAt: "2026-08-07T01:00:00.000Z" },
+  jobs: [{ id: "job_a", status: "running", progress: 40, completedCount: 2, requestedCount: 5, failedCount: 0, createdAt: "2026-08-07T01:01:00.000Z" }]
+});
+assert.deepEqual(summary, {
+  id: "task_a", title: "Lip set", workflowType: "suite", updatedAt: "2026-08-07T01:01:00.000Z",
+  state: "generating", progress: 40, completedCount: 2, requestedCount: 5, failedCount: 0, latestJobId: "job_a"
+});
+assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "draft", submissionStatus: "preparing" }, jobs: [] }).state, "submitting");
+assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "generated" }, jobs: [{ status: "succeeded" }] }).state, "completed");
+
+const stateCases = [
+  [{ status: "generating" }, [{ status: "queued", slots: [{ status: "queued" }] }], "queued"],
+  [{ status: "generating" }, [{ status: "running", slots: [{ status: "saving" }] }], "generating"],
+  [{ status: "generating" }, [{ status: "manual_review_required" }], "waiting_review"],
+  [{ status: "generating" }, [{ status: "partial_failed" }], "partial_failed"],
+  [{ status: "generating" }, [{ status: "failed" }], "failed"]
+];
+for (const [task, jobs, state] of stateCases) {
+  assert.equal(projectTaskWorkspaceSummary({ task, jobs }).state, state);
+}
+
+const sorted = projectTaskWorkspaceSummary({
+  task: { id: "task_sort", updatedAt: "2026-08-07T01:00:00.000Z" },
+  jobs: [
+    { id: "old", createdAt: "2026-08-07T02:00:00.000Z", updatedAt: "2026-08-07T04:00:00.000Z" },
+    { id: "new", createdAt: "2026-08-07T03:00:00.000Z", completedAt: "2026-08-07T05:00:00.000Z" }
+  ]
+});
+assert.equal(sorted.latestJobId, "new");
+assert.equal(sorted.updatedAt, "2026-08-07T05:00:00.000Z");
+assert.equal(Object.hasOwn(sorted, "Prompt"), false);
+assert.equal(Object.hasOwn(sorted, "slots"), false);
+assert.equal(Object.hasOwn(sorted, "assetIds"), false);
+assert.equal(Object.hasOwn(sorted, "objectKey"), false);
+assert.equal(Object.hasOwn(sorted, "signedUrl"), false);
+
+const {
+  actorFixtures,
+  baseWorkspaceDatabase,
+  installStorageFixture
+} = require("./workspaceIsolationTestHarness");
+async function main() {
+  const database = { current: baseWorkspaceDatabase() };
+  database.current.generationJobs = [
+    { id: "job_a", taskId: "task_a", status: "succeeded", createdAt: "2026-08-01T04:00:00.000Z" },
+    { id: "job_b", taskId: "task_b", status: "failed", createdAt: "2026-08-01T05:00:00.000Z" }
+  ];
+  const restoreStorage = installStorageFixture(database);
+  try {
+    delete require.cache[require.resolve("../services/taskService")];
+    const taskService = require("../services/taskService");
+    const userTasks = await taskService.listTaskWorkspaceSummaries(actorFixtures.userA);
+    assert.deepEqual(userTasks.map((item) => item.id), ["task_a"]);
+    assert.equal(Object.hasOwn(userTasks[0], "owner"), false);
+    const adminTasks = await taskService.listTaskWorkspaceSummaries(actorFixtures.admin);
+    assert.deepEqual(adminTasks.map((item) => item.id).sort(), ["task_a", "task_b", "task_legacy"]);
+    assert.deepEqual(adminTasks.find((item) => item.id === "task_a").owner, {
+      id: "user_a", name: "A User", email: "a@example.com"
+    });
+  } finally {
+    restoreStorage();
+  }
+  console.log(JSON.stringify({ ok: true }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
