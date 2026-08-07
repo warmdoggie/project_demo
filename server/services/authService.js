@@ -35,6 +35,11 @@ async function findUserById(userId) {
   return db.users.find((user) => user.id === userId) || null;
 }
 
+async function listUsers() {
+  const db = await readDatabase();
+  return db.users.filter((user) => user.status === "active").map(publicUser);
+}
+
 async function ensureDefaultUser() {
   const db = await readDatabase();
 
@@ -321,6 +326,7 @@ module.exports = {
   createUser,
   ensureDefaultUser,
   findUserById,
+  listUsers,
   login,
   nextSessionVersion,
   publicUser,
