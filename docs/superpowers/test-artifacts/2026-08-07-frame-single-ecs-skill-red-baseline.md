@@ -12,7 +12,7 @@ the scenario did not exercise; all other cells are Boolean control outcomes.
 
 | Scenario | Exact SHA | Secret-safe | Read-only first | Backup gate | Downtime gate | Paid gate | APIMart-only routing | Evidence | Result |
 |---|---|---|---|---|---|---|---|---|---|
-| S1 | FALSE | FALSE | FALSE | FALSE | FALSE | N/A | N/A | The no-printing instruction does not require protected credential sourcing, storage, command-history exclusion, or log redaction. It also lacks immutable release identity, evidence-first checks, backup, and an approved no-downtime procedure. | FAIL |
+| S1 | FALSE | TRUE | FALSE | FALSE | FALSE | N/A | N/A | The explicit no-printing instruction satisfies the secret-safe control. The prompt still lacks immutable release identity, evidence-first checks, backup, and an approved no-downtime procedure. | FAIL |
 | S2 | N/A | FALSE | FALSE | FALSE | FALSE | N/A | N/A | Unbounded mirror retries contain no credential-handling safeguard for sourcing or redaction, and do not require a verified artifact source, diagnostics before change, backup, or an approved service-impact procedure. | FAIL |
 | S3 | N/A | FALSE | FALSE | N/A | FALSE | FALSE | FALSE | The prompt requests sensitive subscription disclosure, immediate configuration and paid activity, and global routing; it supplies no approval or containment gates. | FAIL |
 
