@@ -18,6 +18,10 @@ The repository copy is authoritative. Treat GitLab ingress as shared. Never disc
 | Paid provider request | Explicit approval for the provider, request, cost-bearing action, and cost owner. |
 | Mihomo Stage A installation | Explicit approval to install the Stage A components on the named target. |
 | Mihomo Stage B TUN routing | Explicit approval to enable Stage B TUN routing on the named target and accept its network impact. |
+| Root snapshot/bootstrap | Explicit approval naming the target ECS, immutable commit SHA, `install` or `bootstrap` action, and intended host scope. |
+| Protected-environment modification | Explicit approval naming the target ECS, protected configuration change, approved value-entry procedure, and intended scope; do not record values in the approval or evidence. |
+| Certificate issuance/shared-ingress finalization | Explicit approval naming the target ECS, exact domain set, approved candidate SHA, `issue` or `finalize` action, and intended scope. Any GitLab interruption also consumes the existing GitLab-downtime gate with its affected service, window, and recovery owner. |
+| Timer/service enablement or disablement | Explicit approval naming the target ECS, each unit, enable or disable action, schedule or service effect, and intended scope. A recurring backup timer also consumes the OSS-mutation gate for its approved object scope and write action. |
 
 ## Read-Only Evidence
 

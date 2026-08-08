@@ -14,7 +14,7 @@ The proxy artifact is not proven identical to the official immutable image.
 
 ### Read-only diagnosis
 
-Compare the official manifest digest, the proxy manifest digest, and any local image identity for the exact image and platform.
+Compare the official manifest digest, proxy manifest digest, and any local image identity for the exact image and platform. Use digest-only registry inspection and local image or container identity fields that do not parse or print protected environment values. Do not use `docker compose config` (including `--no-interpolate`) as evidence: it can parse a protected environment file.
 
 ### Fix
 
@@ -40,11 +40,11 @@ Image retrieval or identity has not met the same immutable-digest requirement wh
 
 ### Read-only diagnosis
 
-Inspect the intended image identity, existing `frame-postgres` state, container health, and Compose rendering without starting, deleting, or pulling containers.
+Inspect the intended image identity, existing `frame-postgres` state, and container health without starting, deleting, pulling, or rebuilding containers. Do not use `docker compose config` (including `--no-interpolate`) as evidence: use only digest and image/health fields that do not parse or print protected environment values.
 
 ### Fix
 
-Resolve the retrieval issue through a trusted, digest-verified source, then use the reviewed operations path.
+Resolve the retrieval issue through a trusted, digest-verified source, then use the reviewed operations path. Before any data-carrying PostgreSQL image replacement or rebuild, collect backup presence and freshness evidence. That evidence does not authorize a write: the OSS mutation approval remains independent for any backup or release operation.
 
 ### Acceptance
 

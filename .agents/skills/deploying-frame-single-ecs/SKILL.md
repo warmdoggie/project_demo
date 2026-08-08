@@ -19,6 +19,7 @@ Use the repository copy as the authoritative source. Keep production access read
 | Incident diagnosis or recovery | [incident-and-recovery-catalog.md](references/incident-and-recovery-catalog.md) |
 | Current or rollback SHA, or open follow-up | [deployment-evidence-ledger.md](references/deployment-evidence-ledger.md) |
 | APIMart or Mihomo routing | [mihomo-apimart-routing.md](references/mihomo-apimart-routing.md) |
+| Skill maintenance or evidence refresh | [skill-maintenance-and-evidence-refresh.md](references/skill-maintenance-and-evidence-refresh.md) |
 | Local candidate check | `scripts/check-local-candidate.ps1` |
 | ECS state check | `scripts/check-ecs-readonly.sh` |
 
