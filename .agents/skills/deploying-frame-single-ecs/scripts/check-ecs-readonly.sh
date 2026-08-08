@@ -15,7 +15,6 @@ if [[ -n "${FRAME_READONLY_TEST_MODE:-}" || -n "${FRAME_READONLY_ROOT:-}" ]]; th
   ROOT_PREFIX="$FRAME_READONLY_ROOT"
   STAT=stat
   AWK=awk
-  WC=wc
   SORT=sort
   DOCKER=docker
   SYSTEMCTL=systemctl
@@ -28,7 +27,6 @@ else
   ROOT_PREFIX=''
   STAT=/usr/bin/stat
   AWK=/usr/bin/awk
-  WC=/usr/bin/wc
   SORT=/usr/bin/sort
   DOCKER=/usr/bin/docker
   SYSTEMCTL=/usr/bin/systemctl
@@ -112,12 +110,21 @@ exec {STATE_FD}<"$STATE_FILE" 2>/dev/null || fail_check state_open_failed
 STATE_FD_PATH="/proc/self/fd/$STATE_FD"
 trusted_open_regular_file "$STATE_FD_PATH" 600 state_file
 same_open_identity "$STATE_FILE" "$STATE_FD_PATH" state_identity_changed
-line_count="$("$WC" -l < "$STATE_FD_PATH" 2>/dev/null)" || fail_check state_shape_unavailable
+state_size="$("$STAT" -Lc '%s' -- "$STATE_FD_PATH" 2>/dev/null)" || fail_check state_shape_unavailable
+[[ "$state_size" =~ ^[0-9]+$ ]] || fail_check state_shape_invalid
 mapfile -t state_lines < "$STATE_FD_PATH" || fail_check state_shape_unavailable
 same_open_identity "$STATE_FILE" "$STATE_FD_PATH" state_identity_changed
-[[ "$line_count" == 2 && "${#state_lines[@]}" == 2 ]] || fail_check state_shape_invalid
-current_sha="${state_lines[0]}"
-previous_sha="${state_lines[1]}"
+if [[ "$state_size" == 41 && "${#state_lines[@]}" == 1 ]]; then
+  [[ "${#state_lines[0]}" == 40 ]] || fail_check state_shape_invalid
+  current_sha="${state_lines[0]}"
+  previous_sha=''
+elif [[ "$state_size" == 82 && "${#state_lines[@]}" == 2 ]]; then
+  [[ "${#state_lines[0]}" == 40 && "${#state_lines[1]}" == 40 ]] || fail_check state_shape_invalid
+  current_sha="${state_lines[0]}"
+  previous_sha="${state_lines[1]}"
+else
+  fail_check state_shape_invalid
+fi
 [[ "$current_sha" =~ ^[0-9a-f]{40}$ ]] || fail_check state_shape_invalid
 [[ -z "$previous_sha" || "$previous_sha" =~ ^[0-9a-f]{40}$ ]] || fail_check state_shape_invalid
 [[ -z "$previous_sha" || "$previous_sha" != "$current_sha" ]] || fail_check state_shape_invalid
@@ -185,11 +192,15 @@ for timer in frame-backup.timer frame-health.timer; do
 done
 printf 'timer_state: ok\n'
 
-trusted_regular_file "$BACKUP_MARKER" 600 backup_marker
-backup_metadata="$("$STAT" -c '%F|%u:%g|%a|%Y' -- "$BACKUP_MARKER" 2>/dev/null)" || fail_check backup_marker_uninspectable
-IFS='|' read -r backup_type backup_owner backup_mode backup_epoch <<< "$backup_metadata"
-[[ "$backup_type" == 'regular file' && "$backup_owner" == 0:0 && "$backup_mode" == 600 ]] \
-  || fail_check backup_marker_unsafe
+trusted_directory "${ROOT_PREFIX}/" backup_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/srv" backup_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/srv/frame" backup_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/srv/frame/backups" backup_ancestry_unsafe
+exec {BACKUP_FD}<"$BACKUP_MARKER" 2>/dev/null || fail_check backup_open_failed
+BACKUP_FD_PATH="/proc/self/fd/$BACKUP_FD"
+trusted_open_regular_file "$BACKUP_FD_PATH" 600 backup_marker
+same_open_identity "$BACKUP_MARKER" "$BACKUP_FD_PATH" backup_identity_changed
+backup_epoch="$("$STAT" -Lc '%Y' -- "$BACKUP_FD_PATH" 2>/dev/null)" || fail_check backup_marker_uninspectable
 [[ "$backup_epoch" =~ ^[0-9]+$ ]] || fail_check backup_time_invalid
 now_epoch="$("$DATE" +%s 2>/dev/null)" || fail_check current_time_unavailable
 [[ "$now_epoch" =~ ^[0-9]+$ ]] || fail_check current_time_invalid
@@ -197,6 +208,7 @@ now_epoch="$("$DATE" +%s 2>/dev/null)" || fail_check current_time_unavailable
 backup_age=$((now_epoch - backup_epoch))
 (( backup_age < 0 )) && backup_age=0
 (( backup_age <= BACKUP_MAX_AGE_SECONDS )) || fail_check backup_stale
+same_open_identity "$BACKUP_MARKER" "$BACKUP_FD_PATH" backup_identity_changed
 printf 'backup_freshness: ok\n'
 
 tcp_rows="$("$SS" -H -ltnp 2>/dev/null)" || fail_check listener_inspection_unavailable

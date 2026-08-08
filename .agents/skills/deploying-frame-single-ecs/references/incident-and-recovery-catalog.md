@@ -196,15 +196,15 @@ Object access or workspace-root authorization is not being enforced end-to-end f
 
 ### Read-only diagnosis
 
-Run the authorized A/B/admin maintenance probes and inspect only sanitized outcomes: A/B cross-access must fail, while administrator foreign business writes must fail with no side effect.
+Review only existing sanitized evidence and the recorded authorization state for the candidate SHA. Active probes are outside read-only diagnosis.
 
 ### Fix
 
-Keep object keys scoped to the authorized workspace root and serve private reads through authenticated application access; rerun the isolation probes on the same candidate SHA.
+Keep object keys scoped to the authorized workspace root and serve private reads through authenticated application access. Before A/B/admin upload, read, or delete probes, require disposable users and data, the Administrator or account mutation gate naming the account change and intended scope, and the OSS mutation gate naming the bucket, exact object scope, and mutation.
 
 ### Acceptance
 
-A and B cannot cross-read or cross-write; unauthorized private-image access is denied; administrator visibility remains read-only for foreign business data.
+With disposable users and data plus the same exact Administrator or account mutation and OSS mutation gates (bucket, object scope, and mutation), run A/B/admin upload, read, and delete probes on the same candidate SHA. A and B cannot cross-read or cross-write; unauthorized private-image access is denied; administrator visibility remains read-only for foreign business data.
 
 ### Forbidden actions
 
