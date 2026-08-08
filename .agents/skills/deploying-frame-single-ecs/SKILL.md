@@ -25,4 +25,4 @@ Use the repository copy as the authoritative source. Keep production access read
 
 ## Safety Boundary
 
-Read the routing reference before any request that could change Git, GitLab, ECS, PostgreSQL, OSS, provider, account, or network-routing state. Stop after read-only evidence when the applicable gate is absent. Keep production mutations separately gated; do not infer authorization from urgency, prior work, or another gate.
+Read the routing reference before any request that could change Git, GitLab, ECS, PostgreSQL, OSS, provider, account, or network-routing state. Stop after read-only evidence when the applicable gate is absent. For any data-bearing PostgreSQL image replacement or rebuild, stop unless read-only evidence confirms backup presence and freshness. That evidence does not authorize a backup write; the OSS mutation gate remains independent. Keep production mutations separately gated; do not infer authorization from urgency, prior work, or another gate.
