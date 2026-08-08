@@ -33,13 +33,32 @@ Mihomo must expose no public mixed, SOCKS, HTTP, DNS, TUN-control, or external-c
 
 ## APIMart-only, fail-closed policy
 
-Rules are ordered and narrow:
+Rules are ordered and narrow. The reviewed configuration must preserve this security shape (provider and node identifiers remain in the protected file):
 
-1. Private, loopback, link-local, SSH, GitLab, Docker, PostgreSQL, certificate, and host-management traffic remains `DIRECT`.
-2. Alibaba Cloud OSS endpoints and DashScope/Qwen endpoints remain `DIRECT`.
-3. `api.apimart.ai` and `DOMAIN-SUFFIX,apimart.ai` select the APIMart proxy group.
-4. An APIMart download hostname may join that group only after failed-request evidence identifies the exact hostname and the application download safety review accepts it.
-5. The terminal rule is `MATCH,DIRECT`; global proxying is forbidden.
+```yaml
+proxy-groups:
+  - name: APIMART
+    type: fallback
+    use:
+      - protected-subscription-provider
+    proxies:
+      - REJECT
+
+rules:
+  - DOMAIN,api.apimart.ai,APIMART
+  - DOMAIN-SUFFIX,apimart.ai,APIMART
+  - DOMAIN-SUFFIX,dashscope.aliyuncs.com,DIRECT
+  - DOMAIN-SUFFIX,aliyuncs.com,DIRECT
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
+  - IP-CIDR6,fc00::/7,DIRECT,no-resolve
+  - MATCH,DIRECT
+```
+
+The APIMart domain rules precede every resolved-IP `DIRECT` rule. Every IP/CIDR `DIRECT` rule also carries `no-resolve`, so a resolved APIMart address cannot bypass its domain rule. Alibaba Cloud OSS and DashScope/Qwen domain rules remain `DIRECT`. An APIMart download hostname may join the APIMart group only after failed-request evidence identifies the exact hostname and the application download safety review accepts it. The terminal `MATCH,DIRECT` prevents global proxying.
 
 The APIMart group may use only subscription nodes that pass the non-billed Stage A probe. Its terminal fallback is rejection, not `DIRECT`: when every eligible node fails, APIMart traffic must fail closed. Do not add `APIMART_PROXY_URL`; explicit application proxying changes the existing generated-image download safety boundary.
 

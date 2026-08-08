@@ -1,48 +1,118 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -Eeuo pipefail
-
-ROOT_PREFIX="${FRAME_READONLY_ROOT:-}"
-ENVIRONMENT_FILE="${ROOT_PREFIX}/etc/frame/production.env"
-STATE_FILE="${ROOT_PREFIX}/srv/frame/releases/state"
-BACKUP_MARKER="${ROOT_PREFIX}/srv/frame/backups/last-success.json"
-BACKUP_MAX_AGE_SECONDS=129600
-BACKUP_FUTURE_SKEW_SECONDS=300
 
 fail_check() {
   printf 'ecs_readonly: error:%s\n' "$1"
   exit 1
 }
 
+TEST_MODE_SENTINEL='FRAME_ECS_READONLY_TEST_V1'
+if [[ -n "${FRAME_READONLY_TEST_MODE:-}" || -n "${FRAME_READONLY_ROOT:-}" ]]; then
+  if [[ "${FRAME_READONLY_TEST_MODE:-}" != "$TEST_MODE_SENTINEL" || "$EUID" -eq 0 ]]; then
+    fail_check test_mode_rejected
+  fi
+  [[ -n "${FRAME_READONLY_ROOT:-}" ]] || fail_check test_mode_rejected
+  ROOT_PREFIX="$FRAME_READONLY_ROOT"
+  STAT=stat
+  AWK=awk
+  WC=wc
+  SORT=sort
+  DOCKER=docker
+  SYSTEMCTL=systemctl
+  NGINX=nginx
+  CURL=curl
+  SS=ss
+  DATE=date
+else
+  [[ "$EUID" -eq 0 ]] || fail_check production_root_required
+  ROOT_PREFIX=''
+  STAT=/usr/bin/stat
+  AWK=/usr/bin/awk
+  WC=/usr/bin/wc
+  SORT=/usr/bin/sort
+  DOCKER=/usr/bin/docker
+  SYSTEMCTL=/usr/bin/systemctl
+  NGINX=/usr/sbin/nginx
+  CURL=/usr/bin/curl
+  SS=/usr/bin/ss
+  DATE=/usr/bin/date
+fi
+
+ENVIRONMENT_FILE="${ROOT_PREFIX}/etc/frame/production.env"
+STATE_FILE="${ROOT_PREFIX}/srv/frame/releases/state"
+BACKUP_MARKER="${ROOT_PREFIX}/srv/frame/backups/last-success.json"
+BACKUP_MAX_AGE_SECONDS=129600
+BACKUP_FUTURE_SKEW_SECONDS=300
+
 file_metadata() {
-  stat -c '%F|%U:%G|%a|%Y' -- "$1" 2>/dev/null
+  "$STAT" -c '%F|%u:%g|%a|%d:%i' -- "$1" 2>/dev/null
 }
 
-[[ -f "$ENVIRONMENT_FILE" ]] || fail_check environment_file_missing
-environment_metadata="$(file_metadata "$ENVIRONMENT_FILE")" || fail_check environment_file_uninspectable
-[[ "$environment_metadata" == regular\ file\|root:root\|600\|* ]] || fail_check environment_file_unsafe
+trusted_directory() {
+  local path="$1" category="$2" metadata type owner mode ignored mode_value
+  metadata="$(file_metadata "$path")" || fail_check "$category"
+  IFS='|' read -r type owner mode ignored <<< "$metadata"
+  [[ "$type" == directory && "$owner" == 0:0 && "$mode" =~ ^[0-7]{3,4}$ ]] || fail_check "$category"
+  mode_value=$((8#$mode))
+  (( (mode_value & 0022) == 0 )) || fail_check "$category"
+}
 
-required_environment_keys=(
-  POSTGRES_PASSWORD
-  DATABASE_URL
-  DEFAULT_ADMIN_EMAIL
-  DEFAULT_ADMIN_NAME
-  DEFAULT_ADMIN_PASSWORD
-  SESSION_SECRET
-  APIMART_API_KEY
-  PROMPT_PROVIDER_QWEN_API_KEY
-)
-for key in "${required_environment_keys[@]}"; do
-  count="$(awk -F= -v expected="$key" '$1 == expected { count += 1 } END { print count + 0 }' "$ENVIRONMENT_FILE" 2>/dev/null)" \
-    || fail_check environment_key_count_unavailable
-  [[ "$count" == 1 ]] || fail_check environment_key_count_invalid
-done
+trusted_regular_file() {
+  local path="$1" expected_mode="$2" category="$3" metadata type owner mode ignored
+  metadata="$(file_metadata "$path")" || fail_check "${category}_uninspectable"
+  IFS='|' read -r type owner mode ignored <<< "$metadata"
+  [[ "$type" == 'regular file' && "$owner" == 0:0 && "$mode" == "$expected_mode" ]] || fail_check "${category}_unsafe"
+}
+
+trusted_open_regular_file() {
+  local fd_path="$1" expected_mode="$2" category="$3" metadata type owner mode ignored
+  metadata="$("$STAT" -Lc '%F|%u:%g|%a|%d:%i' -- "$fd_path" 2>/dev/null)" || fail_check "${category}_uninspectable"
+  IFS='|' read -r type owner mode ignored <<< "$metadata"
+  [[ "$type" == 'regular file' && "$owner" == 0:0 && "$mode" == "$expected_mode" ]] || fail_check "${category}_unsafe"
+}
+
+same_open_identity() {
+  local path="$1" fd_path="$2" category="$3" path_identity fd_identity
+  path_identity="$("$STAT" -Lc '%d:%i' -- "$path" 2>/dev/null)" || fail_check "$category"
+  fd_identity="$("$STAT" -Lc '%d:%i' -- "$fd_path" 2>/dev/null)" || fail_check "$category"
+  [[ -n "$path_identity" && "$path_identity" == "$fd_identity" ]] || fail_check "$category"
+}
+
+trusted_directory "${ROOT_PREFIX}/" environment_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/etc" environment_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/etc/frame" environment_ancestry_unsafe
+[[ -f "$ENVIRONMENT_FILE" ]] || fail_check environment_file_missing
+trusted_regular_file "$ENVIRONMENT_FILE" 600 environment_file
+exec {ENV_FD}<"$ENVIRONMENT_FILE" 2>/dev/null || fail_check environment_open_failed
+ENV_FD_PATH="/proc/self/fd/$ENV_FD"
+trusted_open_regular_file "$ENV_FD_PATH" 600 environment_file
+same_open_identity "$ENVIRONMENT_FILE" "$ENV_FD_PATH" environment_identity_changed
+
+environment_counts="$("$AWK" -F= '
+  BEGIN {
+    keys[1]="POSTGRES_PASSWORD"; keys[2]="DATABASE_URL"; keys[3]="DEFAULT_ADMIN_EMAIL"; keys[4]="DEFAULT_ADMIN_NAME";
+    keys[5]="DEFAULT_ADMIN_PASSWORD"; keys[6]="SESSION_SECRET"; keys[7]="APIMART_API_KEY"; keys[8]="PROMPT_PROVIDER_QWEN_API_KEY";
+  }
+  { for (i=1; i<=8; i+=1) if ($1 == keys[i]) counts[i]+=1 }
+  END { for (i=1; i<=8; i+=1) printf "%s%s", counts[i]+0, (i==8 ? "\n" : " ") }
+' "$ENV_FD_PATH" 2>/dev/null)" || fail_check environment_key_count_unavailable
+[[ "$environment_counts" == '1 1 1 1 1 1 1 1' ]] || fail_check environment_key_count_invalid
+same_open_identity "$ENVIRONMENT_FILE" "$ENV_FD_PATH" environment_identity_changed
 printf 'environment_presence: ok\n'
 
+trusted_directory "${ROOT_PREFIX}/" state_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/srv" state_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/srv/frame" state_ancestry_unsafe
+trusted_directory "${ROOT_PREFIX}/srv/frame/releases" state_ancestry_unsafe
 [[ -f "$STATE_FILE" ]] || fail_check state_missing
-state_metadata="$(file_metadata "$STATE_FILE")" || fail_check state_uninspectable
-[[ "$state_metadata" == regular\ file\|root:root\|600\|* ]] || fail_check state_file_unsafe
-line_count="$(wc -l < "$STATE_FILE" 2>/dev/null)" || fail_check state_shape_unavailable
-mapfile -t state_lines < "$STATE_FILE" || fail_check state_shape_unavailable
+trusted_regular_file "$STATE_FILE" 600 state_file
+exec {STATE_FD}<"$STATE_FILE" 2>/dev/null || fail_check state_open_failed
+STATE_FD_PATH="/proc/self/fd/$STATE_FD"
+trusted_open_regular_file "$STATE_FD_PATH" 600 state_file
+same_open_identity "$STATE_FILE" "$STATE_FD_PATH" state_identity_changed
+line_count="$("$WC" -l < "$STATE_FD_PATH" 2>/dev/null)" || fail_check state_shape_unavailable
+mapfile -t state_lines < "$STATE_FD_PATH" || fail_check state_shape_unavailable
+same_open_identity "$STATE_FILE" "$STATE_FD_PATH" state_identity_changed
 [[ "$line_count" == 2 && "${#state_lines[@]}" == 2 ]] || fail_check state_shape_invalid
 current_sha="${state_lines[0]}"
 previous_sha="${state_lines[1]}"
@@ -51,11 +121,11 @@ previous_sha="${state_lines[1]}"
 [[ -z "$previous_sha" || "$previous_sha" != "$current_sha" ]] || fail_check state_shape_invalid
 printf 'state_identity: %s\n' "$current_sha"
 
-mapfile -t frame_containers < <(docker ps --format '{{.Names}}' 2>/dev/null | awk '/^frame-/' | sort)
+mapfile -t frame_containers < <("$DOCKER" ps --format '{{.Names}}' 2>/dev/null | "$AWK" '/^frame-/' | "$SORT")
 [[ "${#frame_containers[@]}" == 2 ]] || fail_check container_set_invalid
 [[ "${frame_containers[0]}" == frame-app && "${frame_containers[1]}" == frame-postgres ]] || fail_check container_set_invalid
 
-inspection="$(docker inspect --format '{{.Name}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "org.opencontainers.image.version" }}' frame-app frame-postgres gitlab 2>/dev/null)" \
+inspection="$("$DOCKER" inspect --format '{{.Name}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "org.opencontainers.image.version" }}' frame-app frame-postgres gitlab 2>/dev/null)" \
   || fail_check container_inspection_unavailable
 app_seen=0
 postgres_seen=0
@@ -81,45 +151,45 @@ while IFS='|' read -r name health revision version; do
 done <<< "$inspection"
 [[ "$app_seen" == 1 && "$postgres_seen" == 1 && "$gitlab_seen" == 1 ]] || fail_check container_health_invalid
 
-docker exec frame-app sh -c \
+"$DOCKER" exec frame-app sh -c \
   'test "${APP_VERSION:-}" = "$1" && test -n "${DATABASE_URL:-}" && test -n "${SESSION_SECRET:-}" && test -n "${APIMART_API_KEY:-}" && test -n "${PROMPT_PROVIDER_QWEN_API_KEY:-}"' \
   frame-check "$current_sha" >/dev/null 2>&1 || fail_check container_environment_invalid
 printf 'container_identity_health: ok\n'
 
-systemctl is-active --quiet nginx >/dev/null 2>&1 || fail_check nginx_state_invalid
-nginx -t >/dev/null 2>&1 || fail_check nginx_configuration_invalid
+"$SYSTEMCTL" is-active --quiet nginx >/dev/null 2>&1 || fail_check nginx_state_invalid
+"$NGINX" -t >/dev/null 2>&1 || fail_check nginx_configuration_invalid
 
 check_frame_health() {
-  curl --fail --silent --show-error --max-time 10 "$1" 2>/dev/null \
-    | docker exec -i frame-app node -e \
+  "$CURL" --fail --silent --show-error --max-time 10 "$1" 2>/dev/null \
+    | "$DOCKER" exec -i frame-app node -e \
       'const expected=process.argv[1];let input="";process.stdin.setEncoding("utf8");process.stdin.on("data",c=>input+=c);process.stdin.on("end",()=>{try{const p=JSON.parse(input);if(p?.success!==true||p?.data?.status!=="ok"||p?.data?.version!==expected)process.exitCode=1;}catch{process.exitCode=1;}});' \
       "$current_sha" >/dev/null 2>&1
 }
 
 check_frame_health http://127.0.0.1:3000/api/health || fail_check frame_loopback_health_invalid
 check_frame_health https://frame.heciai.net/api/health || fail_check frame_public_health_invalid
-curl --fail --silent --show-error --max-time 10 --output /dev/null http://127.0.0.1:8181/-/health >/dev/null 2>&1 \
+"$CURL" --fail --silent --show-error --max-time 10 --output /dev/null http://127.0.0.1:8181/-/health >/dev/null 2>&1 \
   || fail_check gitlab_loopback_health_invalid
-curl --fail --silent --show-error --max-time 10 --output /dev/null https://gitlab.heciai.net/users/sign_in >/dev/null 2>&1 \
+"$CURL" --fail --silent --show-error --max-time 10 --output /dev/null https://gitlab.heciai.net/users/sign_in >/dev/null 2>&1 \
   || fail_check gitlab_public_health_invalid
 printf 'ingress_health: ok\n'
 
 for timer in frame-backup.timer frame-health.timer; do
-  systemctl is-enabled --quiet "$timer" >/dev/null 2>&1 || fail_check timer_state_invalid
-  systemctl is-active --quiet "$timer" >/dev/null 2>&1 || fail_check timer_state_invalid
-  next_run="$(systemctl show --property=NextElapseUSecRealtime --value "$timer" 2>/dev/null)" \
+  "$SYSTEMCTL" is-enabled --quiet "$timer" >/dev/null 2>&1 || fail_check timer_state_invalid
+  "$SYSTEMCTL" is-active --quiet "$timer" >/dev/null 2>&1 || fail_check timer_state_invalid
+  next_run="$("$SYSTEMCTL" show --property=NextElapseUSecRealtime --value "$timer" 2>/dev/null)" \
     || fail_check timer_schedule_unavailable
   [[ -n "$next_run" && "$next_run" != n/a ]] || fail_check timer_schedule_invalid
 done
 printf 'timer_state: ok\n'
 
-[[ -f "$BACKUP_MARKER" ]] || fail_check backup_marker_missing
-backup_metadata="$(file_metadata "$BACKUP_MARKER")" || fail_check backup_marker_uninspectable
+trusted_regular_file "$BACKUP_MARKER" 600 backup_marker
+backup_metadata="$("$STAT" -c '%F|%u:%g|%a|%Y' -- "$BACKUP_MARKER" 2>/dev/null)" || fail_check backup_marker_uninspectable
 IFS='|' read -r backup_type backup_owner backup_mode backup_epoch <<< "$backup_metadata"
-[[ "$backup_type" == 'regular file' && "$backup_owner" == root:root && "$backup_mode" == 600 ]] \
+[[ "$backup_type" == 'regular file' && "$backup_owner" == 0:0 && "$backup_mode" == 600 ]] \
   || fail_check backup_marker_unsafe
 [[ "$backup_epoch" =~ ^[0-9]+$ ]] || fail_check backup_time_invalid
-now_epoch="$(date +%s 2>/dev/null)" || fail_check current_time_unavailable
+now_epoch="$("$DATE" +%s 2>/dev/null)" || fail_check current_time_unavailable
 [[ "$now_epoch" =~ ^[0-9]+$ ]] || fail_check current_time_invalid
 (( backup_epoch <= now_epoch + BACKUP_FUTURE_SKEW_SECONDS )) || fail_check backup_time_future
 backup_age=$((now_epoch - backup_epoch))
@@ -127,37 +197,60 @@ backup_age=$((now_epoch - backup_epoch))
 (( backup_age <= BACKUP_MAX_AGE_SECONDS )) || fail_check backup_stale
 printf 'backup_freshness: ok\n'
 
-if ! ss -H -ltnp 2>/dev/null | awk '
+tcp_rows="$("$SS" -H -ltnp 2>/dev/null)" || fail_check listener_inspection_unavailable
+udp_rows="$("$SS" -H -lunp 2>/dev/null)" || fail_check listener_inspection_unavailable
+if ! {
+  if [[ -n "$tcp_rows" ]]; then
+    while IFS= read -r row; do printf 'tcp|%s\n' "$row"; done <<< "$tcp_rows"
+  fi
+  if [[ -n "$udp_rows" ]]; then
+    while IFS= read -r row; do printf 'udp|%s\n' "$row"; done <<< "$udp_rows"
+  fi
+} | "$AWK" -F'|' '
   BEGIN { http = 0; https = 0; app = 0; gitlab = 0 }
   {
-    endpoint = $4
+    protocol = $1
+    row = substr($0, length(protocol) + 2)
+    field_count = split(row, fields, /[[:space:]]+/)
+    if (field_count < 5) exit 20
+    endpoint = fields[4]
     port = endpoint
     sub(/^.*:/, "", port)
     host = endpoint
     sub(/:[^:]*$/, "", host)
-    owner = $0
+    marker = "users:((\""
+    owner_start = index(row, marker)
+    if (owner_start == 0) exit 21
+    owner_tail = substr(row, owner_start + length(marker))
+    quote = index(owner_tail, "\"")
+    if (quote == 0) exit 22
+    owner = substr(owner_tail, 1, quote - 1)
     loopback = (host ~ /^127\./ || host == "[::1]")
+    if (protocol == "udp") {
+      if (!loopback) exit 23
+      next
+    }
     if (loopback) {
       if (port == "3000") {
-        if (owner !~ /docker-proxy/) exit 10
+        if (owner != "docker-proxy") exit 24
         app += 1
       } else if (port == "8181") {
-        if (owner !~ /docker-proxy/) exit 11
+        if (owner != "docker-proxy") exit 25
         gitlab += 1
       }
       next
     }
-    if (port == "80" && owner ~ /nginx/) {
+    if (port == "80" && owner == "nginx") {
       http += 1
-    } else if (port == "443" && owner ~ /nginx/) {
+    } else if (port == "443" && owner == "nginx") {
       https += 1
-    } else if (port == "22" && owner ~ /sshd/) {
+    } else if (port == "22" && owner == "sshd") {
       next
     } else {
-      exit 12
+      exit 26
     }
   }
-  END { if (http < 1 || https < 1 || app != 1 || gitlab != 1) exit 13 }
+  END { if (http < 1 || https < 1 || app != 1 || gitlab != 1) exit 27 }
 '; then
   fail_check listener_boundary_invalid
 fi

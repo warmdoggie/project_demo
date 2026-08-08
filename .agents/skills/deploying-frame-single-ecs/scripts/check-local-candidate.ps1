@@ -14,7 +14,7 @@ function Stop-Check([string] $Category) {
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
 
 function Invoke-ReadOnlyGit([string[]] $Arguments) {
-    $result = & git -c "safe.directory=$repositoryRoot" -C $repositoryRoot @Arguments 2>$null
+    $result = & git --no-optional-locks -c "safe.directory=$repositoryRoot" -C $repositoryRoot @Arguments 2>$null
     if ($LASTEXITCODE -ne 0) {
         Stop-Check 'git_evidence_unavailable'
     }
@@ -22,7 +22,7 @@ function Invoke-ReadOnlyGit([string[]] $Arguments) {
 }
 
 function Test-Ancestry([string] $OlderSha, [string] $NewerSha) {
-    & git -c "safe.directory=$repositoryRoot" -C $repositoryRoot merge-base --is-ancestor $OlderSha $NewerSha *> $null
+    & git --no-optional-locks -c "safe.directory=$repositoryRoot" -C $repositoryRoot merge-base --is-ancestor $OlderSha $NewerSha *> $null
     $status = $LASTEXITCODE
     if ($status -eq 0) { return $true }
     if ($status -eq 1) { return $false }
@@ -53,6 +53,15 @@ $candidateResult = Invoke-ReadOnlyGit @('rev-parse', '--verify', "$CandidateSha^
 $resolvedCandidate = ([string] $candidateResult).Trim()
 if ($resolvedCandidate -cne $CandidateSha) {
     Stop-Check 'candidate_sha_unresolved'
+}
+
+$headResult = Invoke-ReadOnlyGit @('rev-parse', '--verify', 'HEAD^{commit}')
+$headSha = ([string] $headResult).Trim()
+if ($headSha -cnotmatch '^[0-9a-f]{40}$') {
+    Stop-Check 'head_sha_invalid'
+}
+if ($resolvedCandidate -cne $headSha) {
+    Stop-Check 'candidate_head_mismatch'
 }
 
 $mainResult = Invoke-ReadOnlyGit @('rev-parse', '--verify', 'main^{commit}')
