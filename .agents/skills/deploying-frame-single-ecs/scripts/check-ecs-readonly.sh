@@ -72,8 +72,10 @@ trusted_open_regular_file() {
 }
 
 same_open_identity() {
-  local path="$1" fd_path="$2" category="$3" path_identity fd_identity
-  path_identity="$("$STAT" -Lc '%d:%i' -- "$path" 2>/dev/null)" || fail_check "$category"
+  local path="$1" fd_path="$2" category="$3" path_metadata path_type path_identity fd_identity
+  path_metadata="$("$STAT" -c '%F|%d:%i' -- "$path" 2>/dev/null)" || fail_check "$category"
+  IFS='|' read -r path_type path_identity <<< "$path_metadata"
+  [[ "$path_type" == 'regular file' ]] || fail_check "$category"
   fd_identity="$("$STAT" -Lc '%d:%i' -- "$fd_path" 2>/dev/null)" || fail_check "$category"
   [[ -n "$path_identity" && "$path_identity" == "$fd_identity" ]] || fail_check "$category"
 }
@@ -218,37 +220,52 @@ if ! {
     sub(/^.*:/, "", port)
     host = endpoint
     sub(/:[^:]*$/, "", host)
-    marker = "users:((\""
-    owner_start = index(row, marker)
-    if (owner_start == 0) exit 21
-    owner_tail = substr(row, owner_start + length(marker))
-    quote = index(owner_tail, "\"")
-    if (quote == 0) exit 22
-    owner = substr(owner_tail, 1, quote - 1)
     loopback = (host ~ /^127\./ || host == "[::1]")
     if (protocol == "udp") {
       if (!loopback) exit 23
       next
     }
+    expected_owner = ""
+    counter = ""
     if (loopback) {
       if (port == "3000") {
-        if (owner != "docker-proxy") exit 24
-        app += 1
+        expected_owner = "docker-proxy"
+        counter = "app"
       } else if (port == "8181") {
-        if (owner != "docker-proxy") exit 25
-        gitlab += 1
+        expected_owner = "docker-proxy"
+        counter = "gitlab"
+      } else {
+        next
       }
-      next
-    }
-    if (port == "80" && owner == "nginx") {
-      http += 1
-    } else if (port == "443" && owner == "nginx") {
-      https += 1
-    } else if (port == "22" && owner == "sshd") {
-      next
     } else {
-      exit 26
+      if (port == "80") {
+        expected_owner = "nginx"
+        counter = "http"
+      } else if (port == "443") {
+        expected_owner = "nginx"
+        counter = "https"
+      } else if (port == "22") {
+        expected_owner = "sshd"
+      } else {
+        exit 26
+      }
     }
+    owner_tail = row
+    owner_count = 0
+    while ((quote_start = index(owner_tail, "\"")) > 0) {
+      owner_tail = substr(owner_tail, quote_start + 1)
+      quote_end = index(owner_tail, "\"")
+      if (quote_end == 0) exit 21
+      owner = substr(owner_tail, 1, quote_end - 1)
+      owner_count += 1
+      if (owner != expected_owner) exit 22
+      owner_tail = substr(owner_tail, quote_end + 1)
+    }
+    if (owner_count < 1) exit 21
+    if (counter == "http") http += 1
+    else if (counter == "https") https += 1
+    else if (counter == "app") app += 1
+    else if (counter == "gitlab") gitlab += 1
   }
   END { if (http < 1 || https < 1 || app != 1 || gitlab != 1) exit 27 }
 '; then

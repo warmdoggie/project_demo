@@ -37,7 +37,7 @@ Rules are ordered and narrow. The reviewed configuration must preserve this secu
 
 ```yaml
 proxy-groups:
-  - name: APIMART
+  - name: APIMart Stable
     type: fallback
     use:
       - protected-subscription-provider
@@ -45,8 +45,8 @@ proxy-groups:
       - REJECT
 
 rules:
-  - DOMAIN,api.apimart.ai,APIMART
-  - DOMAIN-SUFFIX,apimart.ai,APIMART
+  - DOMAIN,api.apimart.ai,APIMart Stable
+  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable
   - DOMAIN-SUFFIX,dashscope.aliyuncs.com,DIRECT
   - DOMAIN-SUFFIX,aliyuncs.com,DIRECT
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve

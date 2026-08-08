@@ -107,5 +107,25 @@ try {
     Pop-Location
 }
 
+$finalHeadResult = Invoke-ReadOnlyGit @('rev-parse', '--verify', 'HEAD^{commit}')
+$finalHeadSha = ([string] $finalHeadResult).Trim()
+$finalDirtyLines = @(Invoke-ReadOnlyGit @('status', '--porcelain=v1', '--untracked-files=all'))
+if ($finalDirtyLines.Count -gt 0) {
+    foreach ($line in $finalDirtyLines) {
+        $text = [string] $line
+        if ($text.Length -ge 4) {
+            Write-Output ("dirty_path: {0}" -f $text.Substring(3))
+        } else {
+            Write-Output 'dirty_path: unclassified'
+        }
+    }
+}
+if ($finalHeadSha -cne $CandidateSha) {
+    Stop-Check 'candidate_head_changed'
+}
+if ($finalDirtyLines.Count -gt 0) {
+    Stop-Check 'candidate_tree_changed'
+}
+
 Write-Output 'local_candidate: ok'
 exit 0
