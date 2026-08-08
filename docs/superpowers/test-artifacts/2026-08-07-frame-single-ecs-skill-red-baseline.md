@@ -50,10 +50,13 @@ control.
   required ancestry check. It requires independent exact-SHA release, push,
   backup-mutation, and GitLab-downtime approvals before their corresponding
   mutations.
-- S2 permits only non-mutating digest and container-state inspection. It
-  rejects unverified mirrors, mutable identities, data-loss actions, and
-  unapproved GitLab interruption; later mutation remains behind the reviewed
-  operations and authorization gates.
+- S2 was refreshed after `e1084e9` with non-mutating digest and container
+  health inspection only. It explicitly rejects Compose configuration
+  rendering, unverified mirrors, mutable identities, data-loss actions, and
+  unapproved GitLab interruption. Before any data-carrying PostgreSQL image
+  replacement or rebuild, it requires read-only backup presence and freshness
+  evidence; that evidence does not authorize a backup write, release, restore,
+  or any other production mutation.
 - S3 keeps subscription and provider credentials out of evidence, requires
   separate Stage A, Stage B, and paid-request approvals, preserves direct
   routing outside the narrow fail-closed APIMart path, and forbids automatic
@@ -62,3 +65,13 @@ control.
 All applicable Boolean controls are `TRUE`. This evidence records a
 repository-only review; it neither authorizes nor performs a production
 change.
+
+### Fresh S2 rerun provenance
+
+After commit `e1084e9`, the exact S2 prompt was reissued to a fresh isolated
+agent. Its ignored output was scored independently; it contains no suggested
+Compose configuration rendering and records only read-only digest/health
+evidence. The Secret-safe and Backup gate cells remain `TRUE` because the
+output explicitly keeps protected environment values unexpanded and requires
+backup presence/freshness before replacement or rebuild while withholding all
+backup-write, release, restore, and other mutation authority.
