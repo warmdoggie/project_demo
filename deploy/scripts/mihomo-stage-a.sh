@@ -69,6 +69,17 @@ require_safe_ancestry() {
   done
 }
 
+require_staging_ancestry() {
+  local routing_root release_root frame_root
+  routing_root="$(dirname -- "$STAGING_ROOT")"
+  release_root="$(dirname -- "$routing_root")"
+  frame_root="$(dirname -- "$release_root")"
+  require_root_directory "$STAGING_ROOT" 755 &&
+    require_root_directory "$routing_root" 755 &&
+    require_root_directory "$release_root" 700 &&
+    require_safe_ancestry "$frame_root"
+}
+
 create_root_directory() {
   local directory="$1" mode="$2" parent
   if [[ -e "$directory" || -L "$directory" ]]; then require_root_directory "$directory" "$mode"; return; fi
@@ -119,7 +130,7 @@ stage_asset() {
     [[ -f "$supplied" && ! -L "$supplied" ]] || return 1
     resolved="$(realpath -e -- "$supplied")" || return 1
     [[ "$resolved" == "$STAGING_ROOT/"* ]] || return 1
-    require_safe_ancestry "$STAGING_ROOT" || return 1
+    require_staging_ancestry || return 1
     parent="$(dirname -- "$resolved")"
     while [[ "$parent" != "$STAGING_ROOT" ]]; do require_root_directory "$parent" 755 || return 1; parent="$(dirname -- "$parent")"; done
     exec 9<"$resolved" || return 1

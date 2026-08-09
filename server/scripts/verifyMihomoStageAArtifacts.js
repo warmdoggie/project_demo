@@ -237,6 +237,7 @@ case "$format" in
   %F:%u:%g:%a) printf 'regular file:0:0:600\n' ;;
   %u:%g:%a)
     case "$target" in
+      */srv/frame/releases) printf '0:0:700\n' ;;
       */authorizations/mihomo-stage-a|*/providers|*/mihomo-routing/stage-a) printf '0:0:700\n' ;;
       */snapshot-sha|*/candidate-sha|*/manifest.sha256) printf '0:0:444\n' ;;
       */subscription.curl.conf|*/subscription.yaml|*/.subscription.*|*/.stage-a.*) printf '0:0:600\n' ;;
