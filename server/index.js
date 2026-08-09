@@ -55,13 +55,13 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
 
 app.set("trust proxy", trustProxyHops(process.env));
 app.disable("x-powered-by");
-app.use(isProduction ? helmet({
+app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       imgSrc: ["'self'", "data:", "blob:", "https://heci-002.oss-cn-heyuan.aliyuncs.com"]
     }
   }
-}) : helmet());
+}));
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
 app.use(session(createSessionOptions({
   env: process.env,
