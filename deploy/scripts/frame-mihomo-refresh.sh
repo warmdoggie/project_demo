@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 
-TEST_ROOT="${MIHOMO_TEST_ROOT:-}"
-CURL_CONFIG="${TEST_ROOT}/etc/mihomo/subscription.curl.conf"
-PROVIDER_DIRECTORY="${TEST_ROOT}/var/lib/mihomo/providers"
-PROVIDER_CACHE="${PROVIDER_DIRECTORY}/subscription.yaml"
-MIHOMO_BINARY="${TEST_ROOT}/usr/local/sbin/mihomo"
+CURL_CONFIG=/etc/mihomo/subscription.curl.conf
+PROVIDER_DIRECTORY=/var/lib/mihomo/providers
+PROVIDER_CACHE=/var/lib/mihomo/providers/subscription.yaml
+MIHOMO_BINARY=/usr/local/sbin/mihomo
 DOWNLOAD=""
 VALIDATION_CONFIG=""
 
@@ -21,40 +21,29 @@ fail_refresh() {
   exit 1
 }
 
-current_uid() {
-  if [[ "${MIHOMO_TEST_MODE:-}" == 1 ]]; then printf '%s\n' "${MIHOMO_TEST_UID:-0}"; else id -u; fi
-}
-
-stat_value() {
-  if [[ "${MIHOMO_TEST_MODE:-}" == 1 ]]; then "${MIHOMO_TEST_STAT:?}" "$@"; else stat "$@"; fi
-}
-
-own_root() {
-  if [[ "${MIHOMO_TEST_MODE:-}" == 1 ]]; then return 0; else chown root:root "$@"; fi
-}
-
-run_curl() {
-  if [[ "${MIHOMO_TEST_MODE:-}" == 1 ]]; then "${MIHOMO_TEST_CURL:?}" "$@"; else curl "$@"; fi
+reject_test_environment() {
+  env | grep -q '^MIHOMO_TEST_' && return 1
+  return 0
 }
 
 require_root_directory() {
   local directory="$1" mode="$2"
   [[ -d "$directory" && ! -L "$directory" ]] || return 1
   [[ "$(realpath -e -- "$directory")" == "$directory" ]] || return 1
-  [[ "$(stat_value -c '%u:%g:%a' "$directory")" == "0:0:${mode}" ]]
+  [[ "$(stat -c '%u:%g:%a' "$directory")" == "0:0:${mode}" ]]
 }
 
 require_root_regular() {
   local file="$1" mode="$2"
   [[ -f "$file" && ! -L "$file" ]] || return 1
-  [[ "$(stat_value -c '%u:%g:%a' "$file")" == "0:0:${mode}" ]]
+  [[ "$(stat -c '%u:%g:%a' "$file")" == "0:0:${mode}" ]]
 }
 
 require_safe_ancestry() {
-  local directory="$1" root="${TEST_ROOT:-/}" parent
+  local directory="$1" parent
   while :; do
     require_root_directory "$directory" 755 || return 1
-    [[ "$directory" == "$root" ]] && return 0
+    [[ "$directory" == / ]] && return 0
     parent="$(dirname -- "$directory")"
     [[ "$parent" != "$directory" ]] || return 1
     directory="$parent"
@@ -81,21 +70,22 @@ EOF
 }
 
 main() {
-  [[ "$(current_uid)" == 0 ]] || fail_refresh
-  require_safe_ancestry "${TEST_ROOT}/etc/mihomo" || fail_refresh
-  require_safe_ancestry "${TEST_ROOT}/var/lib/mihomo" || fail_refresh
+  reject_test_environment || fail_refresh
+  [[ "$(id -u)" == 0 ]] || fail_refresh
+  require_safe_ancestry /etc/mihomo || fail_refresh
+  require_safe_ancestry /var/lib/mihomo || fail_refresh
   require_root_directory "$PROVIDER_DIRECTORY" 700 || fail_refresh
   require_root_regular "$CURL_CONFIG" 600 || fail_refresh
-  [[ ! -L "$PROVIDER_CACHE" ]] || fail_refresh
+  if [[ -e "$PROVIDER_CACHE" || -L "$PROVIDER_CACHE" ]]; then require_root_regular "$PROVIDER_CACHE" 600 || fail_refresh; fi
 
   DOWNLOAD="$(mktemp "${PROVIDER_DIRECTORY}/.subscription.XXXXXX")" || fail_refresh
-  own_root "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
+  chown root:root "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
   chmod 0600 "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
-  run_curl --config "$CURL_CONFIG" --fail --silent --show-error --location --proto '=https' --output "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
+  curl --config "$CURL_CONFIG" --fail --silent --show-error --location --proto '=https' --output "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
   validate_provider || fail_refresh
-  own_root "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
+  chown root:root "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
   chmod 0600 "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
-  mv -f -- "$DOWNLOAD" "$PROVIDER_CACHE" || fail_refresh
+  mv -T -- "$DOWNLOAD" "$PROVIDER_CACHE" >/dev/null 2>&1 || fail_refresh
   DOWNLOAD=""
 }
 

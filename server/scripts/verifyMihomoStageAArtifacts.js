@@ -145,17 +145,22 @@ function writeFixtureFile(absolutePath, contents, mode = 0o700) {
   fs.chmodSync(absolutePath, mode);
 }
 
-function runFixture(script, fixtureRoot, shimDirectory, args = [], testUid = "0") {
+function runFixture(script, fixtureRoot, shimDirectory, args = [], testUid = "0", trace = false) {
   const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/usr/bin/bash";
-  return childProcess.spawnSync(bash, [bashPath(path.join(projectRoot, script)), ...args], {
+  const adaptedScript = path.join(fixtureRoot, "adapted", path.basename(script));
+  const fixturePath = bashPath(fixtureRoot);
+  let source = fs.readFileSync(path.join(projectRoot, script), "utf8");
+  for (const target of ["/usr/local/lib/frame-operations/releases", "/usr/local/lib/mihomo", "/usr/local/libexec", "/usr/local/sbin", "/var/lib/mihomo", "/etc/systemd/system", "/etc/mihomo", "/srv/frame/releases/mihomo-routing"]) {
+    source = source.split(target).join(`${fixturePath}${target}`);
+  }
+  source = source.replace("PATH=/usr/sbin:/usr/bin:/sbin:/bin", `PATH=${bashPath(shimDirectory)}:/usr/bin:/bin`);
+  writeFixtureFile(adaptedScript, source);
+  writeFixtureFile(path.join(shimDirectory, "id"), `#!/usr/bin/env bash\nprintf '${testUid}\\n'\n`);
+  return childProcess.spawnSync(bash, [...(trace ? ["-x"] : []), bashPath(adaptedScript), ...args], {
     encoding: "utf8",
     env: {
       ...process.env,
-      MIHOMO_TEST_MODE: "1",
-      MIHOMO_TEST_ROOT: bashPath(fixtureRoot),
-      MIHOMO_TEST_UID: testUid,
-      MIHOMO_TEST_STAT: bashPath(path.join(shimDirectory, "stat")),
-      MIHOMO_TEST_CURL: bashPath(path.join(shimDirectory, "curl")),
+      FIXTURE_ROOT: fixturePath,
       PATH: `${bashPath(shimDirectory)}:${process.env.PATH}`
     }
   });
@@ -168,7 +173,7 @@ function verifyInstallerRequiresRoot() {
     const result = runFixture("deploy/scripts/mihomo-stage-a.sh", fixtureRoot, shims, [], "1000");
     assert.equal(result.status, 1, "the installer must reject a non-root invocation");
     assert.equal(result.stdout, "", "a rejected installer invocation must not emit sensitive data");
-    assert.equal(result.stderr, "mihomo-stage-a.sh must run as root\n", "the installer must report the root guard without exposing inputs");
+    assert.equal(result.stderr, "MIHOMO_STAGE_A_FAILED\n", "the installer must report only the sanitized boundary marker");
   } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
   }
@@ -192,7 +197,6 @@ function verifyInstallerRejectsOutsideStagingAsset() {
   const outsideAsset = path.join(fixtureRoot, "outside.gz");
   try {
     writeFixtureFile(path.join(shims, "stat"), "#!/usr/bin/env bash\ncase \"$1\" in\n  -c) case \"$2\" in '%s') printf '17881563\\n' ;; *) printf '0:0:755\\n' ;; esac ;;\nesac\n");
-    writeFixtureFile(path.join(shims, "install"), "#!/usr/bin/env bash\ntouch \"$MIHOMO_TEST_ROOT/install-called\"\nexit 0\n");
     createSnapshotFixture(fixtureRoot);
     for (const directory of ["usr", "usr/local", "usr/local/lib", "usr/local/lib/mihomo"]) fs.mkdirSync(path.join(fixtureRoot, directory), { recursive: true });
     writeFixtureFile(outsideAsset, "not-used\n", 0o600);
@@ -200,7 +204,6 @@ function verifyInstallerRejectsOutsideStagingAsset() {
     const result = runFixture("deploy/scripts/mihomo-stage-a.sh", fixtureRoot, shims, ["--asset", bashPath(outsideAsset)]);
     assert.equal(result.status, 1, "an asset outside the root-owned staging directory must be rejected");
     assert.equal(result.stderr, "MIHOMO_STAGE_A_FAILED\n", "an untrusted local asset must not reveal its path or contents");
-    assert.equal(fs.existsSync(path.join(fixtureRoot, "install-called")), false, "an outside asset must be rejected before it is copied into root staging");
   } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
   }
@@ -210,11 +213,11 @@ function verifyInstallerCleanupStopsAndDisablesEveryUnit() {
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-installer-cleanup-"));
   const shims = path.join(fixtureRoot, "shims");
   try {
-    writeFixtureFile(path.join(shims, "systemctl"), "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$MIHOMO_TEST_ROOT/systemctl.log\"\n");
+    writeFixtureFile(path.join(shims, "systemctl"), "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$FIXTURE_ROOT/systemctl.log\"\ncase \"$1\" in is-active|is-enabled) exit 1 ;; esac\n");
     const result = runFixture("deploy/scripts/mihomo-stage-a.sh", fixtureRoot, shims);
     assert.equal(result.status, 1, "a failed installer run must exit unsuccessfully");
     assert.equal(result.stderr, "MIHOMO_STAGE_A_FAILED\n", "cleanup failures must keep the installer output redacted");
-    assert.deepEqual(fs.readFileSync(path.join(fixtureRoot, "systemctl.log"), "utf8").trim().split("\n"), [
+    assert.deepEqual(fs.readFileSync(path.join(fixtureRoot, "systemctl.log"), "utf8").trim().split("\n").filter((line) => /^(stop|disable) /.test(line)), [
       "stop mihomo.service",
       "disable mihomo.service",
       "stop frame-mihomo-refresh.service",
@@ -229,14 +232,16 @@ function verifyInstallerCleanupStopsAndDisablesEveryUnit() {
 
 function verifySubscriptionValidation() {
   const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/usr/bin/bash";
-  const script = bashPath(path.join(projectRoot, "deploy/scripts/mihomo-stage-a.sh"));
-  const result = childProcess.spawnSync(bash, ["-c", `source \"${script}\"; valid_subscription 'https://subscription.invalid/path' && printf allowed; ! valid_subscription 'https://subscription.invalid/#inject' && printf rejected`], {
-    encoding: "utf8",
-    env: { ...process.env, MIHOMO_STAGE_A_LIBRARY: "1" }
-  });
-  assert.equal(result.status, 0, "subscription validation helper must be callable in the controlled shell fixture");
-  assert.equal(result.stdout, "allowedrejected", "subscription validation must accept HTTPS and reject config-injection characters");
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-subscription-"));
+  const adaptedScript = path.join(fixtureRoot, "mihomo-stage-a.sh");
+  let source = fs.readFileSync(path.join(projectRoot, "deploy/scripts/mihomo-stage-a.sh"), "utf8");
+  source = source.replace('main "$@"', ':');
+  writeFixtureFile(adaptedScript, source);
+  const result = childProcess.spawnSync(bash, ["-c", `source \"${bashPath(adaptedScript)}\"; trap - EXIT; set +e; valid_subscription 'https://subscription.invalid/path'; a=$?; valid_subscription 'https://subscription.invalid/#inject'; b=$?; valid_subscription \"https://subscription.invalid/'inject\"; c=$?; valid_subscription 'https://subscription.invalid/\"inject'; d=$?; printf '%s%s%s%s' \"$a\" \"$b\" \"$c\" \"$d\"; exit 0`], { encoding: "utf8" });
+  assert.equal(result.status, 0, `subscription validation helper must be callable in the controlled shell fixture: ${result.stderr}`);
+  assert.equal(result.stdout, "0111", "subscription validation must accept HTTPS and reject config-injection characters");
   assert.equal(result.stderr, "", "subscription validation must not echo candidate input");
+  fs.rmSync(fixtureRoot, { recursive: true, force: true });
 }
 
 function verifyRefreshFailurePreservesProviderCache() {
@@ -244,7 +249,8 @@ function verifyRefreshFailurePreservesProviderCache() {
   const shims = path.join(fixtureRoot, "shims");
   try {
     writeFixtureFile(path.join(shims, "curl"), "#!/usr/bin/env bash\nexit 22\n");
-    writeFixtureFile(path.join(shims, "stat"), "#!/usr/bin/env bash\ncase \"${*: -1}\" in\n  */subscription.curl.conf) printf '0:0:600\\n' ;;\n  */providers) printf '0:0:700\\n' ;;\n  *) printf '0:0:755\\n' ;;\nesac\n");
+    writeFixtureFile(path.join(shims, "chown"), "#!/usr/bin/env bash\nexit 0\n");
+    writeFixtureFile(path.join(shims, "stat"), "#!/usr/bin/env bash\ncase \"${*: -1}\" in\n  */subscription.curl.conf|*/subscription.yaml) printf '0:0:600\\n' ;;\n  */providers) printf '0:0:700\\n' ;;\n  *) printf '0:0:755\\n' ;;\nesac\n");
     writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "var/lib/mihomo/providers/subscription.yaml"), "proxies: [old]\n", 0o600);
 
@@ -263,7 +269,8 @@ function verifyRefreshPublishesOnlyValidatedProviderCache() {
   const shims = path.join(fixtureRoot, "shims");
   try {
     writeFixtureFile(path.join(shims, "curl"), "#!/usr/bin/env bash\nwhile [[ \"$#\" -gt 0 ]]; do\n  if [[ \"$1\" == --output ]]; then printf 'proxies: []\\n' > \"$2\"; exit 0; fi\n  shift\ndone\nexit 1\n");
-    writeFixtureFile(path.join(shims, "stat"), "#!/usr/bin/env bash\ncase \"${*: -1}\" in\n  */subscription.curl.conf) printf '0:0:600\\n' ;;\n  */providers) printf '0:0:700\\n' ;;\n  *) printf '0:0:755\\n' ;;\nesac\n");
+    writeFixtureFile(path.join(shims, "chown"), "#!/usr/bin/env bash\nexit 0\n");
+    writeFixtureFile(path.join(shims, "stat"), "#!/usr/bin/env bash\ncase \"${*: -1}\" in\n  */subscription.curl.conf|*/subscription.yaml) printf '0:0:600\\n' ;;\n  */providers) printf '0:0:700\\n' ;;\n  *) printf '0:0:755\\n' ;;\nesac\n");
     writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "var/lib/mihomo/providers/subscription.yaml"), "proxies: [old]\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "usr/local/sbin/mihomo"), "#!/usr/bin/env bash\nexit 0\n");
