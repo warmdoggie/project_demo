@@ -14,6 +14,7 @@ LOGROTATE_PATH="/etc/logrotate.d/frame-nginx"
 NGINX_SNIPPETS_DIRECTORY="/etc/nginx/snippets"
 CERTBOT_DEPLOY_DIRECTORY="/etc/letsencrypt/renewal-hooks/deploy"
 LOCK_DIRECTORY="/run/lock/frame-operations-install.lock.d"
+MIHOMO_AUTHORIZATION_ROOT="$OPERATIONS_ROOT/authorizations/mihomo-stage-a"
 
 ASSETS=(
   "deploy/docker-compose.production.yml"
@@ -31,6 +32,8 @@ ASSETS=(
   "deploy/scripts/certbot-deploy-hook.sh"
   "deploy/scripts/check-frame.sh"
   "deploy/scripts/frame-operations.sh"
+  "deploy/scripts/frame-mihomo-refresh.sh"
+  "deploy/scripts/mihomo-stage-a.sh"
   "deploy/scripts/release.sh"
   "deploy/scripts/restore-postgres.sh"
   "deploy/scripts/switch-shared-ingress.sh"
@@ -38,12 +41,18 @@ ASSETS=(
   "deploy/systemd/frame-backup.timer"
   "deploy/systemd/frame-health.service"
   "deploy/systemd/frame-health.timer"
+  "deploy/mihomo/config.stage-a.yaml"
+  "deploy/systemd/mihomo.service"
+  "deploy/systemd/frame-mihomo-refresh.service"
+  "deploy/systemd/frame-mihomo-refresh.timer"
 )
 
 STAGING_DIRECTORY=""
 CURRENT_TEMPORARY=""
 CANDIDATE_INSTALLER=""
 IDENTITY_TEMPORARY=""
+MIHOMO_AUTHORIZED_SHA_TEMPORARY=""
+MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY=""
 LOCK_HELD=false
 
 die() {
@@ -80,6 +89,12 @@ cleanup() {
   fi
   if [[ -n "$IDENTITY_TEMPORARY" && -e "$IDENTITY_TEMPORARY" ]]; then
     rm -f -- "$IDENTITY_TEMPORARY" || exit_code=1
+  fi
+  if [[ -n "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" && -e "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" ]]; then
+    rm -f -- "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" || exit_code=1
+  fi
+  if [[ -n "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" && -e "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" ]]; then
+    rm -f -- "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || exit_code=1
   fi
   if [[ "$LOCK_HELD" == true ]]; then
     rmdir -- "$LOCK_DIRECTORY" || exit_code=1
@@ -147,8 +162,8 @@ validate_snapshot() {
 }
 
 atomic_install() {
-  local source="$1" target="$2" mode="$3" temporary
-  install -d -o root -g root -m 0755 "$(dirname "$target")" || return 1
+  local source="$1" target="$2" mode="$3" parent_mode="${4:-0755}" temporary
+  install -d -o root -g root -m "$parent_mode" "$(dirname "$target")" || return 1
   temporary="$(mktemp "$(dirname "$target")/.frame-operations.XXXXXX")" || return 1
   install -o root -g root -m "$mode" "$source" "$temporary" || {
     rm -f -- "$temporary"
@@ -159,6 +174,42 @@ atomic_install() {
     return 1
   }
   mv -f -- "$temporary" "$target"
+}
+
+ensure_root_directory_mode() {
+  local directory="$1" mode="$2"
+  if [[ -e "$directory" || -L "$directory" ]]; then
+    require_root_directory_mode "$directory" "$mode"
+    return
+  fi
+  install -d -o root -g root -m "$mode" "$directory" && require_root_directory_mode "$directory" "$mode"
+}
+
+authorize_mihomo_stage_a() {
+  local candidate manifest_digest
+  candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
+  is_full_sha "$candidate" || die "Mihomo Stage A snapshot name is invalid"
+  validate_snapshot "$OPERATIONS_SNAPSHOT_ROOT" "$candidate" || die "Mihomo Stage A snapshot validation failed"
+  ensure_root_directory_mode "$OPERATIONS_ROOT/authorizations" 755 || die "cannot protect Mihomo authorization ancestry"
+  ensure_root_directory_mode "$MIHOMO_AUTHORIZATION_ROOT" 700 || die "cannot protect Mihomo authorization envelope"
+  manifest_digest="$(sha256sum "$OPERATIONS_SNAPSHOT_ROOT/manifest.sha256" | awk '{print $1}')" || die "cannot hash Mihomo operations manifest"
+  [[ "$manifest_digest" =~ ^[a-f0-9]{64}$ ]] || die "Mihomo operations manifest digest is invalid"
+
+  MIHOMO_AUTHORIZED_SHA_TEMPORARY="$(mktemp "$OPERATIONS_ROOT/.mihomo-authorized-sha.$candidate.XXXXXX")" || die "cannot stage Mihomo authorized SHA"
+  printf '%s\n' "$candidate" > "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" || die "cannot record Mihomo authorized SHA"
+  chown root:root "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" || die "cannot own Mihomo authorized SHA"
+  chmod 0444 "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" || die "cannot protect Mihomo authorized SHA"
+
+  MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY="$(mktemp "$OPERATIONS_ROOT/.mihomo-authorized-manifest.$candidate.XXXXXX")" || die "cannot stage Mihomo authorized manifest"
+  printf '%s  %s/manifest.sha256\n' "$manifest_digest" "$candidate" > "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || die "cannot record Mihomo authorized manifest"
+  chown root:root "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || die "cannot own Mihomo authorized manifest"
+  chmod 0444 "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || die "cannot protect Mihomo authorized manifest"
+
+  atomic_install "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" "$MIHOMO_AUTHORIZATION_ROOT/snapshot-sha" 0444 0700 || die "cannot publish Mihomo authorized SHA"
+  atomic_install "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" "$MIHOMO_AUTHORIZATION_ROOT/manifest.sha256" 0444 0700 || die "cannot publish Mihomo authorized manifest"
+  rm -f -- "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || die "cannot remove Mihomo authorization staging"
+  MIHOMO_AUTHORIZED_SHA_TEMPORARY=""
+  MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY=""
 }
 
 install_snapshot() {
@@ -279,6 +330,12 @@ dispatch() {
     restore) script="deploy/scripts/restore-postgres.sh" ;;
     check) script="deploy/scripts/check-frame.sh" ;;
     switch) script="deploy/scripts/switch-shared-ingress.sh" ;;
+    mihomo-stage-a)
+      [[ "$#" -eq 0 || ( "$#" -eq 2 && "$1" == --asset ) ]] || die "mihomo-stage-a accepts only an optional --asset path"
+      local candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
+      authorize_mihomo_stage_a
+      exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-a.sh" --snapshot-sha "$candidate" "$@"
+      ;;
     *) die "unknown root operations command: $verb" ;;
   esac
   exec /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/$script" "$@"
@@ -301,7 +358,7 @@ dispatch_from_published_snapshot() {
 
 main() {
   [[ "$(id -u)" == 0 ]] || die "frame-operations must run as root"
-  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap <full-sha> | release|backup|restore|check|switch [arguments]"
+  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap <full-sha> | release|backup|restore|check|switch|mihomo-stage-a [arguments]"
   case "$1" in
     install)
       [[ "$#" -eq 2 ]] || die "install requires one approved full lowercase 40-character Git SHA"
@@ -329,7 +386,7 @@ main() {
         dispatch_current "$@"
       fi
       ;;
-    release|backup|restore|check|switch)
+    release|backup|restore|check|switch|mihomo-stage-a)
       if running_from_published_snapshot; then dispatch_from_published_snapshot "$@"; else dispatch_current "$@"; fi
       ;;
     *) die "unknown root operations command: $1" ;;

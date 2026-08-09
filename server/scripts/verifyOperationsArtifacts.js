@@ -601,13 +601,19 @@ const rootOperationAssets = [
   "deploy/scripts/certbot-deploy-hook.sh",
   "deploy/scripts/check-frame.sh",
   "deploy/scripts/frame-operations.sh",
+  "deploy/scripts/frame-mihomo-refresh.sh",
+  "deploy/scripts/mihomo-stage-a.sh",
   "deploy/scripts/release.sh",
   "deploy/scripts/restore-postgres.sh",
   "deploy/scripts/switch-shared-ingress.sh",
   "deploy/systemd/frame-backup.service",
   "deploy/systemd/frame-backup.timer",
   "deploy/systemd/frame-health.service",
-  "deploy/systemd/frame-health.timer"
+  "deploy/systemd/frame-health.timer",
+  "deploy/mihomo/config.stage-a.yaml",
+  "deploy/systemd/mihomo.service",
+  "deploy/systemd/frame-mihomo-refresh.service",
+  "deploy/systemd/frame-mihomo-refresh.timer"
 ];
 
 function verifyRootOperationsArtifact() {
@@ -628,10 +634,14 @@ function verifyRootOperationsArtifact() {
   requireStatement(statements, ["require_checkout_candidate", "$2"], "Launcher bootstrap dispatch must require an explicit exact checkout candidate");
   requireStatement(statements, ["atomic_install", "$release_directory/deploy/nginx/shared-tls.conf", "$NGINX_SNIPPETS_DIRECTORY/frame-shared-tls.conf", "0644"], "The installer must publish the reviewed TLS policy from the approved snapshot");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", "$CERTBOT_DEPLOY_DIRECTORY"], "The installer must create trusted Certbot deploy-hook ancestry without installing checkout bytes");
+  requireStatement(statements, ["/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "/usr/bin/bash", "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-a.sh", "--snapshot-sha", "$candidate", "$@"], "Mihomo Stage A must execute only the snapshot-owned script with a clean fixed environment and exact snapshot SHA");
+  requireStatement(statements, ["atomic_install", "$MIHOMO_AUTHORIZED_SHA_TEMPORARY", "$MIHOMO_AUTHORIZATION_ROOT/snapshot-sha", "0444"], "Mihomo Stage A authorization must publish the exact validated snapshot SHA outside the candidate snapshot");
+  requireStatement(statements, ["atomic_install", "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY", "$MIHOMO_AUTHORIZATION_ROOT/manifest.sha256", "0444"], "Mihomo Stage A authorization must publish the validated snapshot-manifest digest outside the candidate snapshot");
   assert.doesNotMatch(source, /git\s+(?:archive|checkout-index)|find\s+"?\$REPO_DIR|exec\s+[^\n]*\$REPO_DIR/, "The fixed installer must not discover or execute arbitrary checkout paths");
+  assert.doesNotMatch(source, /\/srv\/frame\/app\/deploy\/scripts\/mihomo-stage-a\.sh/, "Mihomo Stage A must never execute the mutable checkout script");
   for (const asset of rootOperationAssets) assert(source.includes(`"${asset}"`), `Root operations manifest must include ${asset}`);
   assert.match(source, /^\s*install\)$/m, "Root operations launcher must expose the fixed install dispatch");
-  for (const verb of ["bootstrap", "release", "backup", "restore", "check", "switch"]) {
+  for (const verb of ["bootstrap", "release", "backup", "restore", "check", "switch", "mihomo-stage-a"]) {
     assert.match(source, new RegExp(`^\\s*${verb}\\)` , "m"), `Root operations launcher must explicitly dispatch ${verb}`);
   }
 }
@@ -673,6 +683,7 @@ function verifyRootOperationsRuntime(temporaryRoot) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     if (asset === "deploy/scripts/frame-operations.sh") fs.writeFileSync(target, rewritten);
     else if (asset === "deploy/scripts/check-frame.sh") fs.writeFileSync(target, "#!/usr/bin/env bash\nprintf 'approved-check\\n'\n");
+    else if (asset === "deploy/scripts/mihomo-stage-a.sh") fs.writeFileSync(target, "#!/usr/bin/env bash\n[[ -z \"${MIHOMO_TEST_ESCAPE:-}\" ]] || exit 82\nprintf 'mihomo-stage-a %s\\n' \"$*\"\n");
     else if (asset.endsWith(".sh")) fs.writeFileSync(target, "#!/usr/bin/env bash\nexit 0\n");
     else fs.copyFileSync(path.join(projectRoot, asset), target);
   }
@@ -764,9 +775,13 @@ realpath() {
 }
 stat() {
   if [[ "$1 $2" == "-c %u:%g:%a" ]]; then
-    local mode
-    mode="$(command stat -c '%a' "\${@: -1}")" || return 1
-    printf '0:0:%s\\n' "$mode"
+    local mode target="\${@: -1}"
+    if [[ "$target" == "$OPERATIONS_ROOT/authorizations/mihomo-stage-a" ]]; then
+      printf '0:0:700\\n'
+    else
+      mode="$(command stat -c '%a' "$target")" || return 1
+      printf '0:0:%s\\n' "$mode"
+    fi
   else
     command stat "$@"
   fi
@@ -824,6 +839,23 @@ ${launcherSource}
   assert.equal(dispatched.stdout, "approved-check\n", "Changing current during dispatch must not change the pinned script version");
   const unknown = runBashHarness(legacyHarness, ["../../bin/sh"]);
   assert.notEqual(unknown.status, 0, "The root launcher must reject arbitrary dispatch paths");
+
+  const optionVerb = runBashHarness(legacyHarness, ["--mihomo-stage-a"]);
+  assert.notEqual(optionVerb.status, 0, "The root launcher must reject options as operation verbs");
+  const forgedSha = runBashHarness(legacyHarness, ["mihomo-stage-a", "--snapshot-sha", futureSha]);
+  assert.notEqual(forgedSha.status, 0, "Mihomo Stage A must reject caller-supplied snapshot authorization");
+
+  fs.writeFileSync(path.join(operationsRoot, "current"), `releases/${approvedSha}\n`);
+  const mihomoDispatch = runBashHarness(`export MIHOMO_TEST_ESCAPE=1\n${legacyHarness}`, ["mihomo-stage-a"]);
+  assert.equal(mihomoDispatch.status, 0, `Mihomo Stage A snapshot dispatch must succeed: ${mihomoDispatch.stderr}`);
+  assert.equal(mihomoDispatch.stdout, `mihomo-stage-a --snapshot-sha ${approvedSha}\n`,
+    "Mihomo Stage A must receive only the pinned snapshot SHA and preserve its inherited terminal descriptors");
+  const authorizationRoot = path.join(operationsRoot, "authorizations", "mihomo-stage-a");
+  assert.equal(fs.readFileSync(path.join(authorizationRoot, "snapshot-sha"), "utf8"), `${approvedSha}\n`,
+    "Mihomo Stage A authorization must bind the exact current snapshot SHA");
+  const manifestDigest = crypto.createHash("sha256").update(fs.readFileSync(path.join(releaseDirectory, "manifest.sha256"))).digest("hex");
+  assert.equal(fs.readFileSync(path.join(authorizationRoot, "manifest.sha256"), "utf8"), `${manifestDigest}  ${approvedSha}/manifest.sha256\n`,
+    "Mihomo Stage A authorization must bind the validated current snapshot manifest outside the snapshot");
 }
 
 function verifyCertbotDeployHookRuntime() {

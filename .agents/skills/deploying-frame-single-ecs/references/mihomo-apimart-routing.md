@@ -23,6 +23,12 @@ Stage A and Stage B are separate operations with separate approvals:
 
 Absent the applicable gate, stop after read-only evidence. Do not infer approval from the earlier failed smoke, urgency, or successful non-billed TLS.
 
+## Repository-owned execution boundary
+
+Complete the repository Stage A implementation plan and its verification before requesting installation. Root execution must use an immutable, manifest-validated operations snapshot and the exact launcher verb `frame-operations mihomo-stage-a`; never run `deploy/scripts/mihomo-stage-a.sh` from a mutable checkout. The launcher binds the execution to the current snapshot SHA and its manifest authorization, clears the inherited environment except for a fixed system `PATH`, and preserves the terminal descriptors required for hidden subscription input.
+
+The only optional Stage A launcher argument is `--asset <path>`, where the installer independently requires a root-owned regular file below the fixed Mihomo staging root. Do not pass the subscription URL, provider credentials, an alternate snapshot SHA, or any environment override through the command line.
+
 ## Subscription and credential boundary
 
 The subscription URL and all provider node credentials are secrets. Enter the subscription URL only through hidden input in the protected ECS session during Stage A. Store the URL or generated provider configuration only in a real `root:root 0600` file; keep provider caches in a real `root:root 0700` directory.
@@ -66,7 +72,7 @@ Qwen Prompt Agent traffic to DashScope always stays direct. Route evidence must 
 
 ## Stage A: install without route takeover
 
-1. Confirm the Stage A gate and target; record only the pinned version, asset name, bytes, and digest.
+1. Confirm the Stage A gate, target, and immutable operations snapshot; record only the snapshot SHA, pinned version, asset name, bytes, and digest.
 2. Verify the artifact twice, install root-owned files, and keep the unit disabled and stopped.
 3. Enter and validate the secret subscription without displaying it. Require the exact expected key/provider counts and safe ownership/modes.
 4. Validate Mihomo configuration syntax without TUN or automatic routing.
