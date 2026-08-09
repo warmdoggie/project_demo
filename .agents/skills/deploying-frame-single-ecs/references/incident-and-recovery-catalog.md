@@ -313,3 +313,29 @@ All three Prompt Agent roles load `qwen3.7-plus`, DashScope model authentication
 ### Forbidden actions
 
 Do not expose the Qwen key, edit protected configuration in place, rebuild unrelated services, or run model inference to prove configuration acceptance.
+
+## Windows local verification stops on expected stderr or fixture timeout
+
+### Symptom
+
+A local `npm.cmd run verify` wrapper stops at an expected negative-test `API error` even though the test runner has not returned a failing exit code, or a Git Bash artifact/ingress fixture repeatedly reaches its per-probe timeout while creating files below the Windows user temporary directory.
+
+### Root cause
+
+PowerShell error preference can promote stderr from a native `.cmd` process to a terminating wrapper error. Separately, a sandboxed Windows process and Git Bash may not share writable, trusted ancestry for the selected temporary directory.
+
+### Read-only diagnosis
+
+Distinguish wrapper termination from the native process exit code. Check only generic process identity, selected temporary-directory ancestry, and owned fixture residue; do not print environment values or terminate unrelated Node processes.
+
+### Fix
+
+Capture native output with non-terminating PowerShell error handling, then decide success only from `$LASTEXITCODE`. For fixture checks, select a uniquely owned writable temporary directory whose Windows and Git Bash ancestry is trusted. After a timeout, remove only the verified fixture directory and stop only a process whose full command identity proves it belongs to that run.
+
+### Acceptance
+
+The native verifier returns zero, expected negative-test stderr does not abort the wrapper, all owned temporary containers/directories/processes are absent, and no real provider request ran.
+
+### Forbidden actions
+
+Do not treat stderr text alone as a failed test, disable assertions, reuse a protected production environment, delete a broad temporary root, or terminate unrelated Node processes.

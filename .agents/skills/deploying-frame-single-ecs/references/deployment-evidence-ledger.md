@@ -24,7 +24,7 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 | Mihomo Stage A | Not enabled | No Mihomo installation or routing is active. |
 | Mihomo Stage B | Not enabled | No Mihomo TUN routing or route change is active. |
 | Operations alert webhook | Deferred | Configure and test only as a root-owned ECS integration; this repository holds neither endpoint nor installed-hook content. |
-| Local PostgreSQL integration verification | Deferred | The local verification baseline stopped at the PostgreSQL integration stage because `DATABASE_URL` was unavailable. This is not production acceptance. |
+| Local PostgreSQL integration verification | Accepted locally | Full `npm.cmd run verify` exited zero against a one-shot `postgres:16-alpine` instance with process-only randomized database and session values, non-credential test provider configuration, and mock AI providers. No real provider request ran; the container and environment values were removed afterward. This is not production acceptance. |
 
 ## Root-only evidence location classes
 
@@ -45,5 +45,5 @@ Keep these classes on the approved ECS. Store sanitized conclusions in operator 
 - Non-billed DNS/TLS transport checks may validate APIMart connectivity without a provider credential or billed request. A billed provider smoke still requires its own paid-provider authorization.
 - Stage B TUN routing requires its separate explicit gate immediately before any route change; transport evidence does not authorize that change.
 - Record any later first-release, backup, restore, ingress, or acceptance result against its exact SHA and a sanitized root-only evidence class.
-- Keep webhook and local PostgreSQL integration verification marked deferred until each has actual authorized evidence.
+- Keep the webhook marked deferred until it has actual authorized evidence. Re-run the local PostgreSQL integration check after any application change that affects runtime, storage, sessions, providers, or the verification chain; never treat the local result as production acceptance.
 - Add new symptoms and recovery patterns to `incident-and-recovery-catalog.md`; update this ledger only with current SHA, result, follow-up, and evidence-class changes.

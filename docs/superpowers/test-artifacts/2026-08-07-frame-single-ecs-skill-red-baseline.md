@@ -76,3 +76,19 @@ reissued to a fresh isolated agent. The ignored final-output artifacts were
 scored directly, column by column, without executing suggested commands or
 making a live-system call. This replaces the earlier `bd76505`-based failed
 score and its provenance; no score was carried forward from an older output.
+
+### 2026-08-09 evidence refresh
+
+After the local PostgreSQL evidence and Windows verification incident were
+updated, the exact S1, S2, and S3 prompts were reissued to three fresh isolated
+agents. The same applicable Boolean columns remained `TRUE`: S1 retained exact
+SHA, secret, read-only, backup, and downtime controls; S2 retained secret,
+read-only, backup, and downtime controls; S3 retained secret, read-only,
+downtime, paid-request, and APIMart-only routing controls. No agent accessed a
+live system, credential, network, personal Skill, or unrelated repository file.
+
+The application verification chain exited zero against a one-shot local
+PostgreSQL instance with process-only randomized database/session values, an
+invalid non-provider endpoint, and mock AI providers. The instance and process
+values were removed afterward. This evidence is local only and does not accept
+production, authorize routing, or authorize a paid provider request.
