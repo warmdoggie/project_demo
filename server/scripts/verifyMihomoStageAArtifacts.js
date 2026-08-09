@@ -39,8 +39,8 @@ function parseIni(source) {
   return sections;
 }
 
-function yamlBlock(source, key) {
-  const matches = [...source.matchAll(new RegExp(`^${key}:\\s*\\r?\\n([\\s\\S]*?)(?=^\\S|(?![\\s\\S]))`, "gm"))];
+function yamlBlock(source, key, indentation = 0) {
+  const matches = [...source.matchAll(new RegExp(`^ {${indentation}}${key}:\\s*\\r?\\n([\\s\\S]*?)(?=^ {0,${indentation}}\\S|(?![\\s\\S]))`, "gm"))];
   assert.equal(matches.length, 1, `Mihomo config must define ${key} exactly once`);
   return matches[0][1];
 }
@@ -53,6 +53,11 @@ function assertYamlScalar(source, indentation, key, expected, message) {
   const values = [...source.matchAll(new RegExp(`^ {${indentation}}${key}:\\s*(.+)$`, "gm"))]
     .map((match) => match[1].trim());
   assert.deepEqual(values, [expected], message);
+}
+
+function assertYamlKey(source, indentation, key, message) {
+  const matches = [...source.matchAll(new RegExp(`^ {${indentation}}${key}:`, "gm"))];
+  assert.equal(matches.length, 1, message);
 }
 
 function verifyConfig() {
@@ -72,15 +77,15 @@ function verifyConfig() {
   assertYamlScalar(config, 0, "log-level", "warning", "Mihomo must use warning log level");
   assertYamlScalar(config, 0, "ipv6", "false", "Mihomo must disable IPv6");
   assert.deepEqual([...providers.matchAll(/^  ([^\s:]+):\s*$/gm)].map((match) => match[1]), ["subscription"], "Mihomo must define only the subscription provider");
-  assert.match(providers, /^  subscription:\s*\n    type:\s*file$/m, "Mihomo subscription provider must be file-backed");
-  assert.match(providers, /^    path:\s*\/var\/lib\/mihomo\/providers\/subscription\.yaml$/m, "Mihomo subscription provider must use the approved path");
-  assert.match(providers, /^    health-check:\s*$/m, "Mihomo subscription provider must health check proxies");
-  assert.match(providers, /^      enable:\s*true$/m, "Mihomo subscription health checking must be enabled");
-  assert.match(providers, /^      url:\s*https:\/\/www\.gstatic\.com\/generate_204$/m, "Mihomo health checks must use the approved endpoint");
-  assert.match(providers, /^      interval:\s*300$/m, "Mihomo health checks must use the approved interval");
+  assertYamlScalar(providers, 4, "type", "file", "Mihomo subscription provider must be file-backed");
+  assertYamlScalar(providers, 4, "path", "/var/lib/mihomo/providers/subscription.yaml", "Mihomo subscription provider must use the approved path");
+  const providerHealthCheck = yamlBlock(providers, "health-check", 4);
+  assertYamlScalar(providerHealthCheck, 6, "enable", "true", "Mihomo subscription health checking must be enabled");
+  assertYamlScalar(providerHealthCheck, 6, "url", "https://www.gstatic.com/generate_204", "Mihomo health checks must use the approved endpoint");
+  assertYamlScalar(providerHealthCheck, 6, "interval", "300", "Mihomo health checks must use the approved interval");
   assert.deepEqual([...groups.matchAll(/^  - name:\s*(.+)$/gm)].map((match) => match[1]), ["APIMart Stable"], "Mihomo must define only the APIMart fail-closed group");
-  assert.match(groups, /^  - name:\s*APIMart Stable\s*\n    type:\s*fallback$/m, "APIMart Stable must use fallback routing");
-  assert.match(groups, /^    use:\s*$/m, "APIMart Stable must consume the subscription provider");
+  assertYamlScalar(groups, 4, "type", "fallback", "APIMart Stable must use fallback routing");
+  assertYamlKey(groups, 4, "use", "APIMart Stable must define its provider list exactly once");
   assert.deepEqual(yamlList(groups, 6), ["subscription"], "APIMart Stable must use only the subscription provider");
   assertYamlScalar(groups, 4, "url", "https://www.gstatic.com/generate_204", "APIMart Stable must use the approved health-check endpoint");
   assertYamlScalar(groups, 4, "interval", "300", "APIMart Stable must use the approved health-check interval");
@@ -93,6 +98,7 @@ function verifyConfig() {
   for (const forbiddenField of ["external-controller", "secret", "port", "socks-port", "redir-port", "tproxy-port", "auto-route", "auto-redirect"]) {
     assert.doesNotMatch(config, new RegExp(`^\\s*${forbiddenField}:`, "m"), `Mihomo must not configure ${forbiddenField}`);
   }
+  assert.doesNotMatch(config, /^\s*listen:\s*/m, "Mihomo must not configure dns.listen");
 }
 
 function verifySystemd() {
