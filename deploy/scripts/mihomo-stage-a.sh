@@ -9,6 +9,7 @@ ASSET_URL=https://github.com/MetaCubeX/mihomo/releases/download/v1.19.29/mihomo-
 ASSET_BYTES=17881563
 ASSET_SHA256=5612e698e96c8b8ad15abc4c0a4f098eba9234354b4f248cb97f2528e215b094
 OPERATIONS_ROOT=/usr/local/lib/frame-operations/releases
+AUTHORIZATION_ENVELOPE=/usr/local/lib/frame-operations/authorizations/mihomo-stage-a
 STAGING_ROOT=/srv/frame/releases/mihomo-routing/staging
 EVIDENCE_DIRECTORY=/srv/frame/releases/mihomo-routing/stage-a
 RELEASE_DIRECTORY=/usr/local/lib/mihomo/releases/v1.19.29
@@ -34,7 +35,7 @@ ACCEPTED=false
 
 fail_stage_a() { printf 'MIHOMO_STAGE_A_FAILED\n' >&2; exit 1; }
 
-reject_test_environment() { env | grep -q '^MIHOMO_TEST_' && return 1; return 0; }
+reject_test_environment() { local name ignored; while IFS='=' read -r name ignored; do [[ "$name" == MIHOMO_TEST_* ]] && return 1; done < <(env); return 0; }
 
 require_root_directory() {
   local directory="$1" mode="$2"
@@ -85,9 +86,17 @@ atomic_install() {
 hash_line() { grep -Fx "$(sha256sum "$2" | awk '{print $1}')  $1" "$SNAPSHOT/manifest.sha256" >/dev/null; }
 
 validate_snapshot() {
-  local required path expected actual
+  local required path expected authorized_manifest
   [[ "$SNAPSHOT_SHA" =~ ^[a-f0-9]{40}$ ]] || return 1
   SNAPSHOT="$OPERATIONS_ROOT/$SNAPSHOT_SHA"
+  require_safe_ancestry "$(dirname -- "$AUTHORIZATION_ENVELOPE")" || return 1
+  require_root_directory "$AUTHORIZATION_ENVELOPE" 700 || return 1
+  require_root_regular "$AUTHORIZATION_ENVELOPE/snapshot-sha" 444 || return 1
+  require_root_regular "$AUTHORIZATION_ENVELOPE/manifest.sha256" 444 || return 1
+  IFS= read -r expected < "$AUTHORIZATION_ENVELOPE/snapshot-sha" || return 1
+  [[ "$expected" == "$SNAPSHOT_SHA" ]] || return 1
+  authorized_manifest="$(sha256sum "$SNAPSHOT/manifest.sha256" | awk '{print $1}')" || return 1
+  grep -Fqx "${authorized_manifest}  ${SNAPSHOT_SHA}/manifest.sha256" "$AUTHORIZATION_ENVELOPE/manifest.sha256" || return 1
   require_safe_ancestry "$SNAPSHOT" || return 1
   require_root_regular "$SNAPSHOT/candidate-sha" 444 || return 1
   require_root_regular "$SNAPSHOT/manifest.sha256" 444 || return 1
@@ -126,7 +135,7 @@ validate_binary() {
   BINARY_TEMPORARY="$(mktemp /usr/local/lib/mihomo/.mihomo-binary.XXXXXX)" || return 1
   gzip -dc -- "$ASSET_TEMPORARY" > "$BINARY_TEMPORARY" && chmod 0755 "$BINARY_TEMPORARY" || return 1
   file -b "$BINARY_TEMPORARY" | grep -Eq '^ELF 64-bit .*x86-64.*executable' || return 1
-  "$BINARY_TEMPORARY" -v 2>/dev/null | grep -Fqx "Mihomo Meta ${VERSION}"
+  "$BINARY_TEMPORARY" -v 2>/dev/null | grep -Eq '^Mihomo Meta v1\.19\.29([[:space:]].*)?$'
 }
 
 install_binary() {
@@ -146,6 +155,7 @@ valid_subscription() {
     https://*) ;;
     *) return 1 ;;
   esac
+  (( ${#1} > 8 )) || return 1
   case "$1" in
     *[[:cntrl:]]*|*[[:space:]]*|*\"*|*\'*|*\\*|*\#*|*\;*) return 1 ;;
   esac
@@ -169,7 +179,7 @@ ensure_stopped_disabled() {
 }
 write_evidence() { local status="$1" temporary; create_root_directory "$EVIDENCE_DIRECTORY" 700 || return 1; temporary="$(mktemp "$EVIDENCE_DIRECTORY/.stage-a.XXXXXX")" || return 1; printf '{"status":"%s","route4Sha256":"%s","route6Sha256":"%s","rulesSha256":"%s"}\n' "$status" "$ROUTE4_BASELINE" "$ROUTE6_BASELINE" "$RULE_BASELINE" > "$temporary"; chown root:root "$temporary" && chmod 0600 "$temporary" && mv -T -- "$temporary" "$EVIDENCE_DIRECTORY/latest.json"; }
 
-cleanup() { local status="$?" listener; trap - EXIT; ensure_stopped_disabled || status=1; listener="$(ss -lntup 2>/dev/null)" || status=1; grep -Eq '(^|[:.])7890([[:space:]]|$)' <<<"$listener" && status=1; ip -o link show type tun >/dev/null 2>&1 || status=1; [[ -z "$(ip -o link show type tun 2>/dev/null)" ]] || status=1; [[ -z "$(ip rule show 2>/dev/null | grep -Ei 'mihomo|tun')" ]] || status=1; [[ -z "$(ip route show table all 2>/dev/null | grep -Ei 'mihomo|tun')" ]] || status=1; if [[ "$status" == 0 && "$ACCEPTED" == true ]]; then write_evidence accepted >/dev/null 2>&1 || status=1; else write_evidence failed >/dev/null 2>&1 || status=1; fi; rm -f -- "${ASSET_TEMPORARY:-}" "${BINARY_TEMPORARY:-}" >/dev/null 2>&1 || status=1; exit "$status"; }
+cleanup() { local status="$?" listener; trap - EXIT; ensure_stopped_disabled || status=1; listener="$(ss -lntup 2>/dev/null)" || status=1; grep -Eqi 'mihomo|(^|[:.])7890([[:space:]]|$)' <<<"$listener" && status=1; ip -o link show type tun >/dev/null 2>&1 || status=1; [[ -z "$(ip -o link show type tun 2>/dev/null)" ]] || status=1; [[ -z "$(ip rule show 2>/dev/null | grep -Ei 'mihomo|tun')" ]] || status=1; [[ -z "$(ip route show table all 2>/dev/null | grep -Ei 'mihomo|tun')" ]] || status=1; rm -f -- "${ASSET_TEMPORARY:-}" "${BINARY_TEMPORARY:-}" >/dev/null 2>&1 || status=1; if [[ "$status" == 0 && "$ACCEPTED" == true ]]; then write_evidence accepted >/dev/null 2>&1 || status=1; else write_evidence failed >/dev/null 2>&1 || status=1; fi; exit "$status"; }
 trap cleanup EXIT
 
 main() {

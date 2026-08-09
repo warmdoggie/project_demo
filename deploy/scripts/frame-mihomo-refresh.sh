@@ -22,7 +22,8 @@ fail_refresh() {
 }
 
 reject_test_environment() {
-  env | grep -q '^MIHOMO_TEST_' && return 1
+  local name ignored
+  while IFS='=' read -r name ignored; do [[ "$name" == MIHOMO_TEST_* ]] && return 1; done < <(env)
   return 0
 }
 

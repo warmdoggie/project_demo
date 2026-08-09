@@ -237,9 +237,9 @@ function verifySubscriptionValidation() {
   let source = fs.readFileSync(path.join(projectRoot, "deploy/scripts/mihomo-stage-a.sh"), "utf8");
   source = source.replace('main "$@"', ':');
   writeFixtureFile(adaptedScript, source);
-  const result = childProcess.spawnSync(bash, ["-c", `source \"${bashPath(adaptedScript)}\"; trap - EXIT; set +e; valid_subscription 'https://subscription.invalid/path'; a=$?; valid_subscription 'https://subscription.invalid/#inject'; b=$?; valid_subscription \"https://subscription.invalid/'inject\"; c=$?; valid_subscription 'https://subscription.invalid/\"inject'; d=$?; printf '%s%s%s%s' \"$a\" \"$b\" \"$c\" \"$d\"; exit 0`], { encoding: "utf8" });
+  const result = childProcess.spawnSync(bash, ["-c", `source \"${bashPath(adaptedScript)}\"; trap - EXIT; set +e; valid_subscription 'https://subscription.invalid/path'; a=$?; valid_subscription 'https://subscription.invalid/#inject'; b=$?; valid_subscription \"https://subscription.invalid/'inject\"; c=$?; valid_subscription 'https://subscription.invalid/\"inject'; d=$?; valid_subscription 'https://'; e=$?; printf '%s%s%s%s%s' \"$a\" \"$b\" \"$c\" \"$d\" \"$e\"; exit 0`], { encoding: "utf8" });
   assert.equal(result.status, 0, `subscription validation helper must be callable in the controlled shell fixture: ${result.stderr}`);
-  assert.equal(result.stdout, "0111", "subscription validation must accept HTTPS and reject config-injection characters");
+  assert.equal(result.stdout, "01111", "subscription validation must accept HTTPS and reject empty or config-injection values");
   assert.equal(result.stderr, "", "subscription validation must not echo candidate input");
   fs.rmSync(fixtureRoot, { recursive: true, force: true });
 }
