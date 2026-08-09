@@ -40,13 +40,19 @@ function parseIni(source) {
 }
 
 function yamlBlock(source, key) {
-  const match = source.match(new RegExp(`^${key}:\\s*\\r?\\n([\\s\\S]*?)(?=^\\S|(?![\\s\\S]))`, "m"));
-  assert(match, `Mihomo config must define ${key}`);
-  return match[1];
+  const matches = [...source.matchAll(new RegExp(`^${key}:\\s*\\r?\\n([\\s\\S]*?)(?=^\\S|(?![\\s\\S]))`, "gm"))];
+  assert.equal(matches.length, 1, `Mihomo config must define ${key} exactly once`);
+  return matches[0][1];
 }
 
 function yamlList(block, indentation) {
   return [...block.matchAll(new RegExp(`^ {${indentation}}-\\s+(.+)$`, "gm"))].map((match) => match[1].trim());
+}
+
+function assertYamlScalar(source, indentation, key, expected, message) {
+  const values = [...source.matchAll(new RegExp(`^ {${indentation}}${key}:\\s*(.+)$`, "gm"))]
+    .map((match) => match[1].trim());
+  assert.deepEqual(values, [expected], message);
 }
 
 function verifyConfig() {
@@ -59,12 +65,12 @@ function verifyConfig() {
   assert.match(source, /^# Mihomo asset: mihomo-linux-amd64-compatible-v1\.19\.29\.gz$/m, "Config must record the pinned Mihomo asset");
   assert.match(source, /^# Mihomo asset bytes: 17881563$/m, "Config must record the pinned Mihomo asset size");
   assert.match(source, /^# Mihomo asset SHA-256: 5612e698e96c8b8ad15abc4c0a4f098eba9234354b4f248cb97f2528e215b094$/m, "Config must record the pinned Mihomo asset digest");
-  assert.match(config, /^mixed-port:\s*7890$/m, "Mihomo must expose only the approved mixed proxy port");
-  assert.match(config, /^allow-lan:\s*false$/m, "Mihomo must not allow LAN clients");
-  assert.match(config, /^bind-address:\s*127\.0\.0\.1$/m, "Mihomo must bind its mixed proxy to loopback");
-  assert.match(config, /^mode:\s*rule$/m, "Mihomo must use rule mode");
-  assert.match(config, /^log-level:\s*warning$/m, "Mihomo must use warning log level");
-  assert.match(config, /^ipv6:\s*false$/m, "Mihomo must disable IPv6");
+  assertYamlScalar(config, 0, "mixed-port", "7890", "Mihomo must expose only the approved mixed proxy port");
+  assertYamlScalar(config, 0, "allow-lan", "false", "Mihomo must not allow LAN clients");
+  assertYamlScalar(config, 0, "bind-address", "127.0.0.1", "Mihomo must bind its mixed proxy to loopback");
+  assertYamlScalar(config, 0, "mode", "rule", "Mihomo must use rule mode");
+  assertYamlScalar(config, 0, "log-level", "warning", "Mihomo must use warning log level");
+  assertYamlScalar(config, 0, "ipv6", "false", "Mihomo must disable IPv6");
   assert.deepEqual([...providers.matchAll(/^  ([^\s:]+):\s*$/gm)].map((match) => match[1]), ["subscription"], "Mihomo must define only the subscription provider");
   assert.match(providers, /^  subscription:\s*\n    type:\s*file$/m, "Mihomo subscription provider must be file-backed");
   assert.match(providers, /^    path:\s*\/var\/lib\/mihomo\/providers\/subscription\.yaml$/m, "Mihomo subscription provider must use the approved path");
@@ -76,13 +82,15 @@ function verifyConfig() {
   assert.match(groups, /^  - name:\s*APIMart Stable\s*\n    type:\s*fallback$/m, "APIMart Stable must use fallback routing");
   assert.match(groups, /^    use:\s*$/m, "APIMart Stable must consume the subscription provider");
   assert.deepEqual(yamlList(groups, 6), ["subscription"], "APIMart Stable must use only the subscription provider");
+  assertYamlScalar(groups, 4, "url", "https://www.gstatic.com/generate_204", "APIMart Stable must use the approved health-check endpoint");
+  assertYamlScalar(groups, 4, "interval", "300", "APIMart Stable must use the approved health-check interval");
   assert.match(groups, /^    lazy:\s*true$/m, "APIMart Stable must use lazy fallback health checks");
   assert.deepEqual(yamlList(yamlBlock(config, "rules"), 2), [
     "DOMAIN-SUFFIX,apimart.ai,APIMart Stable",
     "MATCH,DIRECT"
   ], "Mihomo rules must route APIMart through the fail-closed group before the final direct fallback");
-  assert.match(config, /^tun:\s*\n\s+enable:\s*false$/m, "Mihomo TUN must remain disabled");
-  for (const forbiddenField of ["external-controller", "secret", "redir-port", "tproxy-port", "auto-route", "auto-redirect"]) {
+  assertYamlScalar(yamlBlock(config, "tun"), 2, "enable", "false", "Mihomo TUN must remain disabled");
+  for (const forbiddenField of ["external-controller", "secret", "port", "socks-port", "redir-port", "tproxy-port", "auto-route", "auto-redirect"]) {
     assert.doesNotMatch(config, new RegExp(`^\\s*${forbiddenField}:`, "m"), `Mihomo must not configure ${forbiddenField}`);
   }
 }
