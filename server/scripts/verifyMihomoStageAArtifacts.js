@@ -89,7 +89,7 @@ function verifyConfig() {
   assert.deepEqual(yamlList(groups, 6), ["subscription"], "APIMart Stable must use only the subscription provider");
   assertYamlScalar(groups, 4, "url", "https://www.gstatic.com/generate_204", "APIMart Stable must use the approved health-check endpoint");
   assertYamlScalar(groups, 4, "interval", "300", "APIMart Stable must use the approved health-check interval");
-  assert.match(groups, /^    lazy:\s*true$/m, "APIMart Stable must use lazy fallback health checks");
+  assertYamlScalar(groups, 4, "lazy", "true", "APIMart Stable must use lazy fallback health checks");
   assert.deepEqual(yamlList(yamlBlock(config, "rules"), 2), [
     "DOMAIN-SUFFIX,apimart.ai,APIMart Stable",
     "MATCH,DIRECT"
