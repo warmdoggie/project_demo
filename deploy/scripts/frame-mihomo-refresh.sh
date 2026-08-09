@@ -14,10 +14,8 @@ VALIDATION_CONFIG=""
 cleanup() {
   rm -f -- "${DOWNLOAD:-}" "${VALIDATION_CONFIG:-}" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
 
 fail_refresh() {
-  printf 'MIHOMO_SUBSCRIPTION_REFRESH_FAILED\n' >&2
   exit 1
 }
 
@@ -90,4 +88,10 @@ main() {
   DOWNLOAD=""
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if (trap cleanup EXIT; main "$@") >/dev/null 2>&1; then
+    exit 0
+  fi
+  printf 'MIHOMO_SUBSCRIPTION_REFRESH_FAILED\n' >&2
+  exit 1
+fi

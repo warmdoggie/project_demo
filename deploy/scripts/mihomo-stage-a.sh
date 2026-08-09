@@ -20,9 +20,11 @@ CURL_CONFIG=/etc/mihomo/subscription.curl.conf
 REFRESH_PATH=/usr/local/libexec/frame-mihomo-refresh
 PROVIDER_DIRECTORY=/var/lib/mihomo/providers
 SYSTEMD_DIRECTORY=/etc/systemd/system
-SCRIPT_DIRECTORY="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_DIRECTORY=""
 ASSET_TEMPORARY=""
 BINARY_TEMPORARY=""
+SUBSCRIPTION_TEMPORARY=""
+LINK_TEMPORARY=""
 SNAPSHOT=""
 SNAPSHOT_SHA=""
 ROUTE4_BASELINE=""
@@ -33,7 +35,7 @@ UNIT_BASELINE=""
 SUBSCRIPTION_URL=""
 ACCEPTED=false
 
-fail_stage_a() { printf 'MIHOMO_STAGE_A_FAILED\n' >&2; exit 1; }
+fail_stage_a() { exit 1; }
 
 reject_test_environment() { local name ignored; while IFS='=' read -r name ignored; do [[ "$name" == MIHOMO_TEST_* ]] && return 1; done < <(env); return 0; }
 
@@ -150,7 +152,9 @@ install_binary() {
   fi
   [[ ! -e "$MIHOMO_LINK" && ! -L "$MIHOMO_LINK" ]] || return 1
   create_root_directory /usr/local/sbin 755 || return 1
-  ln -s -- "$MIHOMO_BINARY" /usr/local/sbin/.mihomo-link.$$ && chown -h root:root /usr/local/sbin/.mihomo-link.$$ && mv -T -- /usr/local/sbin/.mihomo-link.$$ "$MIHOMO_LINK"
+  LINK_TEMPORARY="/usr/local/sbin/.mihomo-link.$$"
+  ln -s -- "$MIHOMO_BINARY" "$LINK_TEMPORARY" && chown -h root:root "$LINK_TEMPORARY" && mv -T -- "$LINK_TEMPORARY" "$MIHOMO_LINK" || return 1
+  LINK_TEMPORARY=""
 }
 
 valid_subscription() {
@@ -166,37 +170,128 @@ valid_subscription() {
 
 read_subscription() { IFS= read -r -s SUBSCRIPTION_URL < /dev/tty || return 1; valid_subscription "$SUBSCRIPTION_URL"; }
 
-write_subscription_config() { local temporary; create_root_directory /etc/mihomo 755 || return 1; temporary="$(mktemp /etc/mihomo/.subscription.XXXXXX)" || return 1; printf 'url = %s\n' "$SUBSCRIPTION_URL" > "$temporary"; chown root:root "$temporary" && chmod 0600 "$temporary" && mv -T -- "$temporary" "$CURL_CONFIG"; }
+write_subscription_config() {
+  create_root_directory /etc/mihomo 755 || return 1
+  if [[ -e "$CURL_CONFIG" || -L "$CURL_CONFIG" ]]; then require_root_regular "$CURL_CONFIG" 600 || return 1; fi
+  SUBSCRIPTION_TEMPORARY="$(mktemp /etc/mihomo/.subscription.XXXXXX)" || return 1
+  printf 'url = %s\n' "$SUBSCRIPTION_URL" > "$SUBSCRIPTION_TEMPORARY"
+  chown root:root "$SUBSCRIPTION_TEMPORARY" && chmod 0600 "$SUBSCRIPTION_TEMPORARY" && mv -T -- "$SUBSCRIPTION_TEMPORARY" "$CURL_CONFIG" || return 1
+  SUBSCRIPTION_TEMPORARY=""
+}
 
 hash_command() { local output; output="$("$@" 2>/dev/null)" || return 1; printf '%s\n' "$output" | sha256sum | awk '{print $1}'; }
-capture_baseline() { ROUTE4_BASELINE="$(hash_command ip -4 route show table all)"; ROUTE6_BASELINE="$(hash_command ip -6 route show table all)"; RULE_BASELINE="$(hash_command ip rule show)"; LISTENER_BASELINE="$(hash_command ss -lntup)"; UNIT_BASELINE="$(systemctl show -p ActiveState -p UnitFileState --value mihomo.service frame-mihomo-refresh.service frame-mihomo-refresh.timer 2>/dev/null | sha256sum | awk '{print $1}')"; [[ "$ROUTE4_BASELINE$ROUTE6_BASELINE$RULE_BASELINE$LISTENER_BASELINE$UNIT_BASELINE" =~ ^[a-f0-9]{320}$ ]] && docker inspect frame-app frame-postgres gitlab >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; }
-verify_baseline() { [[ "$(hash_command ip -4 route show table all)" == "$ROUTE4_BASELINE" && "$(hash_command ip -6 route show table all)" == "$ROUTE6_BASELINE" && "$(hash_command ip rule show)" == "$RULE_BASELINE" ]] && docker inspect frame-app frame-postgres gitlab >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; }
+baseline_ready() {
+  [[ "$ROUTE4_BASELINE" =~ ^[a-f0-9]{64}$ ]] &&
+    [[ "$ROUTE6_BASELINE" =~ ^[a-f0-9]{64}$ ]] &&
+    [[ "$RULE_BASELINE" =~ ^[a-f0-9]{64}$ ]] &&
+    [[ "$LISTENER_BASELINE" =~ ^[a-f0-9]{64}$ ]] &&
+    [[ "$UNIT_BASELINE" =~ ^[a-f0-9]{64}$ ]]
+}
+verify_health() {
+  local frame_states gitlab_state
+  frame_states="$(docker inspect --format '{{.Name}} {{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-app frame-postgres 2>/dev/null)" || return 1
+  [[ "$frame_states" == $'/frame-app healthy\n/frame-postgres healthy' ]] || return 1
+  gitlab_state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' gitlab 2>/dev/null)" || return 1
+  [[ "$gitlab_state" == healthy ]] || return 1
+  systemctl is-active --quiet nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1
+}
+capture_baseline() {
+  ROUTE4_BASELINE="$(hash_command ip -4 route show table all)" || return 1
+  ROUTE6_BASELINE="$(hash_command ip -6 route show table all)" || return 1
+  RULE_BASELINE="$(hash_command ip rule show)" || return 1
+  LISTENER_BASELINE="$(hash_command ss -lntup)" || return 1
+  UNIT_BASELINE="$(hash_command systemctl show -p ActiveState -p UnitFileState --value mihomo.service frame-mihomo-refresh.service frame-mihomo-refresh.timer)" || return 1
+  baseline_ready && verify_health
+}
+verify_network_baseline() {
+  [[ "$(hash_command ip -4 route show table all)" == "$ROUTE4_BASELINE" ]] &&
+    [[ "$(hash_command ip -6 route show table all)" == "$ROUTE6_BASELINE" ]] &&
+    [[ "$(hash_command ip rule show)" == "$RULE_BASELINE" ]]
+}
+verify_baseline() {
+  verify_network_baseline &&
+    [[ "$(hash_command ss -lntup)" == "$LISTENER_BASELINE" ]] &&
+    [[ "$(hash_command systemctl show -p ActiveState -p UnitFileState --value mihomo.service frame-mihomo-refresh.service frame-mihomo-refresh.timer)" == "$UNIT_BASELINE" ]] &&
+    verify_health
+}
+validate_stage_a_config() {
+  awk '
+    /^[[:space:]]*#/ { next }
+    /^mixed-port:[[:space:]]*7890[[:space:]]*$/ { mixed++ }
+    /^allow-lan:[[:space:]]*false[[:space:]]*$/ { lan++ }
+    /^bind-address:[[:space:]]*127[.]0[.]0[.]1[[:space:]]*$/ { bind++ }
+    /^tun:[[:space:]]*$/ { tun++; in_tun=1; next }
+    /^[^[:space:]]/ { in_tun=0 }
+    in_tun && /^[[:space:]]+enable:[[:space:]]*false[[:space:]]*$/ { tun_off++ }
+    /^[[:space:]]*(external-controller|secret|port|socks-port|redir-port|tproxy-port|listen|auto-route|auto-redirect):/ { bad=1 }
+    END { exit !(mixed == 1 && lan == 1 && bind == 1 && tun == 1 && tun_off == 1 && !bad) }
+  ' "$CONFIG_PATH"
+}
+verify_no_tun() { local links; links="$(ip -o link show type tun 2>/dev/null)" || return 1; [[ -z "$links" ]]; }
+verify_live_boundary() {
+  local listeners line count=0 matched=0
+  listeners="$(ss -lntup 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    [[ "$line" == *mihomo* ]] || continue
+    ((count += 1))
+    [[ "$line" =~ 127[.]0[.]0[.]1:7890[[:space:]].*mihomo ]] && matched=1
+  done <<< "$listeners"
+  [[ "$count" == 1 && "$matched" == 1 ]] && verify_no_tun && verify_network_baseline
+}
 ensure_stopped_disabled() {
-  local unit status=0 active enabled
+  local unit status=0 active enabled expected
   for unit in mihomo.service frame-mihomo-refresh.service frame-mihomo-refresh.timer; do
     systemctl stop "$unit" >/dev/null 2>&1 || status=1
     systemctl disable "$unit" >/dev/null 2>&1 || status=1
     active="$(systemctl show --property=ActiveState --value "$unit" 2>/dev/null)" || status=1
     enabled="$(systemctl show --property=UnitFileState --value "$unit" 2>/dev/null)" || status=1
+    expected=disabled
+    [[ "$unit" == frame-mihomo-refresh.service ]] && expected=static
     [[ "$active" == inactive ]] || status=1
-    [[ "$enabled" == disabled ]] || status=1
+    [[ "$enabled" == "$expected" ]] || status=1
   done
   return "$status"
 }
 write_evidence() { local status="$1" temporary; create_root_directory "$EVIDENCE_DIRECTORY" 700 || return 1; temporary="$(mktemp "$EVIDENCE_DIRECTORY/.stage-a.XXXXXX")" || return 1; printf '{"status":"%s","route4Sha256":"%s","route6Sha256":"%s","rulesSha256":"%s"}\n' "$status" "$ROUTE4_BASELINE" "$ROUTE6_BASELINE" "$RULE_BASELINE" > "$temporary"; chown root:root "$temporary" && chmod 0600 "$temporary" && mv -T -- "$temporary" "$EVIDENCE_DIRECTORY/latest.json"; }
 
-cleanup() { local status="$?" listener; trap - EXIT; ensure_stopped_disabled || status=1; listener="$(ss -lntup 2>/dev/null)" || status=1; grep -Eqi 'mihomo|(^|[:.])7890([[:space:]]|$)' <<<"$listener" && status=1; ip -o link show type tun >/dev/null 2>&1 || status=1; [[ -z "$(ip -o link show type tun 2>/dev/null)" ]] || status=1; [[ -z "$(ip rule show 2>/dev/null | grep -Ei 'mihomo|tun')" ]] || status=1; [[ -z "$(ip route show table all 2>/dev/null | grep -Ei 'mihomo|tun')" ]] || status=1; rm -f -- "${ASSET_TEMPORARY:-}" "${BINARY_TEMPORARY:-}" >/dev/null 2>&1 || status=1; if [[ "$status" == 0 && "$ACCEPTED" == true ]]; then write_evidence accepted >/dev/null 2>&1 || status=1; else write_evidence failed >/dev/null 2>&1 || status=1; fi; exit "$status"; }
-trap cleanup EXIT
+cleanup() {
+  local status="$?" listener
+  trap - EXIT
+  ensure_stopped_disabled || status=1
+  listener="$(ss -lntup 2>/dev/null)" || status=1
+  [[ "$listener" != *mihomo* ]] || status=1
+  verify_no_tun || status=1
+  if baseline_ready; then verify_baseline || status=1; fi
+  rm -f -- "${ASSET_TEMPORARY:-}" "${BINARY_TEMPORARY:-}" "${SUBSCRIPTION_TEMPORARY:-}" "${LINK_TEMPORARY:-}" >/dev/null 2>&1 || status=1
+  if [[ "$status" == 0 && "$ACCEPTED" == true ]]; then write_evidence accepted >/dev/null 2>&1 || status=1; else write_evidence failed >/dev/null 2>&1 || status=1; fi
+  exit "$status"
+}
 
 main() {
+  SCRIPT_DIRECTORY="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || fail_stage_a
   reject_test_environment || fail_stage_a; [[ "$(id -u)" == 0 ]] || fail_stage_a
   [[ "$#" == 2 || "$#" == 4 ]] || fail_stage_a; [[ "$1" == --snapshot-sha && "$2" =~ ^[a-f0-9]{40}$ ]] || fail_stage_a; SNAPSHOT_SHA="$2"; local asset=""
   if [[ "$#" == 4 ]]; then [[ "$3" == --asset ]] || fail_stage_a; asset="$4"; fi
   validate_snapshot || fail_stage_a; stage_asset "$asset" || fail_stage_a; validate_binary || fail_stage_a; install_binary || fail_stage_a
   atomic_install "$SNAPSHOT/deploy/mihomo/config.stage-a.yaml" "$CONFIG_PATH" 644 || fail_stage_a; atomic_install "$SNAPSHOT/deploy/scripts/frame-mihomo-refresh.sh" "$REFRESH_PATH" 755 || fail_stage_a
   local unit; for unit in mihomo.service frame-mihomo-refresh.service frame-mihomo-refresh.timer; do atomic_install "$SNAPSHOT/deploy/systemd/$unit" "$SYSTEMD_DIRECTORY/$unit" 644 || fail_stage_a; done
-  create_root_directory "$PROVIDER_DIRECTORY" 700 || fail_stage_a; ensure_stopped_disabled || fail_stage_a; "$MIHOMO_LINK" -t -d /var/lib/mihomo -f "$CONFIG_PATH" >/dev/null 2>&1 || fail_stage_a; capture_baseline || fail_stage_a; read_subscription || fail_stage_a; write_subscription_config || fail_stage_a; "$REFRESH_PATH" >/dev/null 2>&1 || fail_stage_a; systemctl daemon-reload >/dev/null 2>&1 || fail_stage_a; systemctl start mihomo.service >/dev/null 2>&1 || fail_stage_a
-  ss -lntup 2>/dev/null | grep -Eq '127\.0\.0\.1:7890.*mihomo' || fail_stage_a; getent ahosts api.apimart.ai >/dev/null 2>&1 || fail_stage_a; openssl s_client -proxy 127.0.0.1:7890 -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || fail_stage_a; verify_baseline || fail_stage_a; ACCEPTED=true
+  create_root_directory "$PROVIDER_DIRECTORY" 700 || fail_stage_a
+  ensure_stopped_disabled || fail_stage_a
+  validate_stage_a_config || fail_stage_a
+  capture_baseline || fail_stage_a
+  read_subscription || fail_stage_a
+  write_subscription_config || fail_stage_a
+  "$REFRESH_PATH" >/dev/null 2>&1 || fail_stage_a
+  "$MIHOMO_LINK" -t -d /var/lib/mihomo -f "$CONFIG_PATH" >/dev/null 2>&1 || fail_stage_a
+  systemctl daemon-reload >/dev/null 2>&1 || fail_stage_a
+  systemctl start mihomo.service >/dev/null 2>&1 || fail_stage_a
+  verify_live_boundary || fail_stage_a; getent ahosts api.apimart.ai >/dev/null 2>&1 || fail_stage_a; openssl s_client -proxy 127.0.0.1:7890 -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || fail_stage_a; verify_live_boundary || fail_stage_a; verify_health || fail_stage_a; ACCEPTED=true
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if (trap cleanup EXIT; main "$@") >/dev/null 2>&1; then
+    exit 0
+  fi
+  printf 'MIHOMO_STAGE_A_FAILED\n' >&2
+  exit 1
+fi
