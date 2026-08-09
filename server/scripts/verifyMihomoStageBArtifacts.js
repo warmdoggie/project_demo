@@ -73,6 +73,13 @@ function verifyScripts() {
   assert.match(stageB, /openssl s_client[^\n]*api\.apimart\.ai:443/);
   assert.match(stageB, /docker exec frame-app node -e[^\n]*api\.apimart\.ai/);
   assert.doesNotMatch(stageB, /APIMART_API_KEY|gpt-image|\/images\/generations|curl[^\n]*api\.apimart\.ai/);
+  assert.match(stageB, /last-failure\.json/, "Stage B must preserve a sanitized failure-stage record across rollback");
+  for (const stage of [
+    "snapshot", "stage-a-evidence", "baseline", "install-artifacts", "config",
+    "watchdog", "apply", "tun", "listeners", "host-apimart-tls",
+    "host-qwen-tls", "container-apimart-tls", "health", "disarm", "evidence"
+  ]) assert(stageB.includes(`CURRENT_STAGE=${stage}`), `Stage B must identify the sanitized ${stage} boundary`);
+  assert.doesNotMatch(stageB, /failureStage[^\n]*(?:\$\(|`|journalctl|ss |ip |docker |openssl )/, "Failure evidence must contain only a fixed stage label");
   assert.match(rollback, /systemctl stop mihomo\.service/);
   assert.match(rollback, /config\.stage-a\.yaml/);
   assert.doesNotMatch(rollback, /nft\s+flush|iptables\s+-F|systemctl\s+(?:restart|stop)\s+(?:docker|gitlab|nginx|postgres|frame)/);

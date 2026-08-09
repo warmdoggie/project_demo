@@ -17,8 +17,21 @@ SNAPSHOT_SHA=""
 ROUTE4_BASELINE=""
 ROUTE6_BASELINE=""
 RULE_BASELINE=""
+CURRENT_STAGE=entry
 
-fail() { printf 'MIHOMO_STAGE_B_FAILED\n' >&2; exit 1; }
+write_failure_evidence() {
+  local temporary
+  case "$CURRENT_STAGE" in
+    entry|snapshot|stage-a-evidence|baseline|install-artifacts|config|watchdog|apply|tun|listeners|host-apimart-tls|host-qwen-tls|container-apimart-tls|health|disarm|evidence) ;;
+    *) CURRENT_STAGE=unknown ;;
+  esac
+  install -d -o root -g root -m 0700 "$EVIDENCE_DIRECTORY" 2>/dev/null || return 1
+  temporary="$(mktemp "$EVIDENCE_DIRECTORY/.stage-b-failure.XXXXXX")" || return 1
+  printf '{"status":"failed","failureStage":"%s"}\n' "$CURRENT_STAGE" > "$temporary"
+  chown root:root "$temporary" && chmod 0600 "$temporary" && mv -T -- "$temporary" "$EVIDENCE_DIRECTORY/last-failure.json"
+}
+
+fail() { write_failure_evidence >/dev/null 2>&1 || true; printf 'MIHOMO_STAGE_B_FAILED\n' >&2; exit 1; }
 
 require_root_regular() {
   [[ -f "$1" && ! -L "$1" && "$(stat -c '%u:%g:%a' "$1")" == "0:0:$2" ]]
@@ -112,13 +125,19 @@ apply_stage_b() {
 
 verify_stage_b() {
   local listeners
+  CURRENT_STAGE=tun
   systemctl is-active --quiet mihomo.service || return 1
   [[ -n "$(ip -o link show type tun 2>/dev/null)" ]] || return 1
+  CURRENT_STAGE=listeners
   listeners="$(ss -lntup 2>/dev/null)" || return 1
   ! grep -E 'mihomo.*(0\.0\.0\.0|\[::\]):' <<< "$listeners" || return 1
+  CURRENT_STAGE=host-apimart-tls
   timeout 30 openssl s_client -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
+  CURRENT_STAGE=host-qwen-tls
   timeout 30 openssl s_client -connect dashscope.aliyuncs.com:443 -servername dashscope.aliyuncs.com -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
+  CURRENT_STAGE=container-apimart-tls
   docker exec frame-app node -e 'const tls=require("tls");const s=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",rejectUnauthorized:true},()=>{s.end();process.exit(0)});s.setTimeout(30000,()=>s.destroy(new Error("timeout")));s.on("error",()=>process.exit(1));' || return 1
+  CURRENT_STAGE=health
   verify_health
 }
 
@@ -139,15 +158,24 @@ write_evidence() {
 main() {
   [[ "$(id -u)" == 0 && "$#" == 2 && "$1" == --snapshot-sha && "$2" =~ ^[a-f0-9]{40}$ ]] || fail
   SNAPSHOT_SHA="$2"
+  CURRENT_STAGE=snapshot
   validate_snapshot || fail
+  CURRENT_STAGE=stage-a-evidence
   validate_stage_a_evidence || fail
+  CURRENT_STAGE=baseline
   capture_baseline || fail
+  CURRENT_STAGE=install-artifacts
   install_stage_b_artifacts || fail
+  CURRENT_STAGE=config
   validate_stage_b_config || fail
+  CURRENT_STAGE=watchdog
   arm_watchdog || fail
+  CURRENT_STAGE=apply
   apply_stage_b || fail
   verify_stage_b || fail
+  CURRENT_STAGE=disarm
   disarm_watchdog || fail
+  CURRENT_STAGE=evidence
   write_evidence accepted || fail
   printf 'MIHOMO_STAGE_B_PASS\n'
 }
