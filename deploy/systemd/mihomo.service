@@ -1,0 +1,12 @@
+[Unit]
+Description=Mihomo loopback proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/mihomo -d /var/lib/mihomo -f /etc/mihomo/config.yaml
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

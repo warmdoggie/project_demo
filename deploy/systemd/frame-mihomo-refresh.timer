@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Mihomo subscription provider every five minutes
+
+[Timer]
+Unit=frame-mihomo-refresh.service
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
