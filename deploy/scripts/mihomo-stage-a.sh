@@ -95,11 +95,11 @@ validate_snapshot() {
   require_root_regular "$AUTHORIZATION_ENVELOPE/manifest.sha256" 444 || return 1
   IFS= read -r expected < "$AUTHORIZATION_ENVELOPE/snapshot-sha" || return 1
   [[ "$expected" == "$SNAPSHOT_SHA" ]] || return 1
-  authorized_manifest="$(sha256sum "$SNAPSHOT/manifest.sha256" | awk '{print $1}')" || return 1
-  grep -Fqx "${authorized_manifest}  ${SNAPSHOT_SHA}/manifest.sha256" "$AUTHORIZATION_ENVELOPE/manifest.sha256" || return 1
   require_safe_ancestry "$SNAPSHOT" || return 1
   require_root_regular "$SNAPSHOT/candidate-sha" 444 || return 1
   require_root_regular "$SNAPSHOT/manifest.sha256" 444 || return 1
+  authorized_manifest="$(sha256sum "$SNAPSHOT/manifest.sha256" | awk '{print $1}')" || return 1
+  grep -Fqx "${authorized_manifest}  ${SNAPSHOT_SHA}/manifest.sha256" "$AUTHORIZATION_ENVELOPE/manifest.sha256" || return 1
   IFS= read -r expected < "$SNAPSHOT/candidate-sha" || return 1
   [[ "$expected" == "$SNAPSHOT_SHA" && "${SNAPSHOT##*/}" == "$SNAPSHOT_SHA" ]] || return 1
   (cd "$SNAPSHOT" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
@@ -110,7 +110,7 @@ validate_snapshot() {
 }
 
 stage_asset() {
-  local supplied="$1" resolved
+  local supplied="$1" resolved parent metadata
   create_root_directory /usr/local/lib/mihomo 755 || return 1
   ASSET_TEMPORARY="$(mktemp /usr/local/lib/mihomo/.mihomo-asset.XXXXXX)" || return 1
   if [[ -n "$supplied" ]]; then
@@ -118,9 +118,12 @@ stage_asset() {
     resolved="$(realpath -e -- "$supplied")" || return 1
     [[ "$resolved" == "$STAGING_ROOT/"* ]] || return 1
     require_safe_ancestry "$STAGING_ROOT" || return 1
-    require_root_nonwritable_regular "$resolved" || return 1
+    parent="$(dirname -- "$resolved")"
+    while [[ "$parent" != "$STAGING_ROOT" ]]; do require_root_directory "$parent" 755 || return 1; parent="$(dirname -- "$parent")"; done
     exec 9<"$resolved" || return 1
-    [[ -f "/proc/self/fd/9" ]] || return 1
+    metadata="$(stat -Lc '%F:%u:%g:%a' /proc/self/fd/9)" || return 1
+    [[ "$metadata" =~ ^regular\ file:0:0:([0-7]{3,4})$ ]] || return 1
+    (( (8#${BASH_REMATCH[1]} & 0022) == 0 )) || return 1
     dd if=/proc/self/fd/9 of="$ASSET_TEMPORARY" status=none || return 1
     exec 9<&-
   else
@@ -165,17 +168,20 @@ read_subscription() { IFS= read -r -s SUBSCRIPTION_URL < /dev/tty || return 1; v
 
 write_subscription_config() { local temporary; create_root_directory /etc/mihomo 755 || return 1; temporary="$(mktemp /etc/mihomo/.subscription.XXXXXX)" || return 1; printf 'url = %s\n' "$SUBSCRIPTION_URL" > "$temporary"; chown root:root "$temporary" && chmod 0600 "$temporary" && mv -T -- "$temporary" "$CURL_CONFIG"; }
 
-hash_command() { "$@" 2>/dev/null | sha256sum | awk '{print $1}'; }
+hash_command() { local output; output="$("$@" 2>/dev/null)" || return 1; printf '%s\n' "$output" | sha256sum | awk '{print $1}'; }
 capture_baseline() { ROUTE4_BASELINE="$(hash_command ip -4 route show table all)"; ROUTE6_BASELINE="$(hash_command ip -6 route show table all)"; RULE_BASELINE="$(hash_command ip rule show)"; LISTENER_BASELINE="$(hash_command ss -lntup)"; UNIT_BASELINE="$(systemctl show -p ActiveState -p UnitFileState --value mihomo.service frame-mihomo-refresh.service frame-mihomo-refresh.timer 2>/dev/null | sha256sum | awk '{print $1}')"; [[ "$ROUTE4_BASELINE$ROUTE6_BASELINE$RULE_BASELINE$LISTENER_BASELINE$UNIT_BASELINE" =~ ^[a-f0-9]{320}$ ]] && docker inspect frame-app frame-postgres gitlab >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; }
 verify_baseline() { [[ "$(hash_command ip -4 route show table all)" == "$ROUTE4_BASELINE" && "$(hash_command ip -6 route show table all)" == "$ROUTE6_BASELINE" && "$(hash_command ip rule show)" == "$RULE_BASELINE" ]] && docker inspect frame-app frame-postgres gitlab >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; }
 ensure_stopped_disabled() {
-  local unit
+  local unit status=0 active enabled
   for unit in mihomo.service frame-mihomo-refresh.service frame-mihomo-refresh.timer; do
-    systemctl stop "$unit" >/dev/null 2>&1 || return 1
-    systemctl disable "$unit" >/dev/null 2>&1 || return 1
-    if systemctl is-active --quiet "$unit" >/dev/null 2>&1; then return 1; fi
-    if systemctl is-enabled --quiet "$unit" >/dev/null 2>&1; then return 1; fi
+    systemctl stop "$unit" >/dev/null 2>&1 || status=1
+    systemctl disable "$unit" >/dev/null 2>&1 || status=1
+    active="$(systemctl show --property=ActiveState --value "$unit" 2>/dev/null)" || status=1
+    enabled="$(systemctl show --property=UnitFileState --value "$unit" 2>/dev/null)" || status=1
+    [[ "$active" == inactive ]] || status=1
+    [[ "$enabled" == disabled ]] || status=1
   done
+  return "$status"
 }
 write_evidence() { local status="$1" temporary; create_root_directory "$EVIDENCE_DIRECTORY" 700 || return 1; temporary="$(mktemp "$EVIDENCE_DIRECTORY/.stage-a.XXXXXX")" || return 1; printf '{"status":"%s","route4Sha256":"%s","route6Sha256":"%s","rulesSha256":"%s"}\n' "$status" "$ROUTE4_BASELINE" "$ROUTE6_BASELINE" "$RULE_BASELINE" > "$temporary"; chown root:root "$temporary" && chmod 0600 "$temporary" && mv -T -- "$temporary" "$EVIDENCE_DIRECTORY/latest.json"; }
 
