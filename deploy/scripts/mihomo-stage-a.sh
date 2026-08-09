@@ -137,9 +137,11 @@ stage_asset() {
 }
 
 validate_binary() {
+  local metadata
   BINARY_TEMPORARY="$(mktemp /usr/local/lib/mihomo/.mihomo-binary.XXXXXX)" || return 1
   gzip -dc -- "$ASSET_TEMPORARY" > "$BINARY_TEMPORARY" && chmod 0755 "$BINARY_TEMPORARY" || return 1
-  file -b "$BINARY_TEMPORARY" | grep -Eq '^ELF 64-bit .*x86-64.*executable' || return 1
+  metadata="$(file -b "$BINARY_TEMPORARY")" || return 1
+  [[ "$metadata" == ELF\ 64-bit* && "$metadata" == *x86-64* && "$metadata" == *executable* ]] || return 1
   "$BINARY_TEMPORARY" -v 2>/dev/null | grep -Eq '^Mihomo Meta v1\.19\.29([[:space:]].*)?$'
 }
 

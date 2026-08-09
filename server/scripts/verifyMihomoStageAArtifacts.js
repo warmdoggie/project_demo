@@ -252,7 +252,7 @@ if [[ "$target" == */.mihomo-asset.* ]]; then printf '${pinnedAssetSha256}  %s\n
 `);
   writeShim(shimDirectory, "gzip", shell`printf '%s\n' '#!/usr/bin/bash' 'if [[ "\${1:-}" == -v ]]; then printf "Mihomo Meta v1.19.29 linux amd64\\n"; exit 0; fi' 'if [[ "$*" == *"/etc/mihomo/config.yaml"* && ! -f "$FIXTURE_ROOT/var/lib/mihomo/providers/subscription.yaml" ]]; then exit 7; fi' 'exit 0'
 `);
-  writeShim(shimDirectory, "file", "printf 'ELF 64-bit LSB x86-64 executable\\n'\n");
+  writeShim(shimDirectory, "file", "printf 'ELF 64-bit LSB executable, x86-64, statically linked, stripped\\n'\n");
   writeShim(shimDirectory, "curl", shell`printf 'curl %s\n' "$*" >> "$FIXTURE_ROOT/curl.log"
 [[ "\${FIXTURE_FAIL_CURL:-0}" == 1 ]] && exit 22
 output=''
