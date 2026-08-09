@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 umask 022
 
-FRAME_OPERATIONS_TRAMPOLINE_VERSION=2
+FRAME_OPERATIONS_TRAMPOLINE_VERSION=3
 
 REPO_DIR="/srv/frame/app"
 OPERATIONS_ROOT="/usr/local/lib/frame-operations"
@@ -268,6 +268,9 @@ install_snapshot() {
   atomic_install "$release_directory/deploy/nginx/shared-tls.conf" "$NGINX_SNIPPETS_DIRECTORY/frame-shared-tls.conf" 0644 || die "cannot install the reviewed shared TLS policy"
   install -d -o root -g root -m 0755 "$CERTBOT_DEPLOY_DIRECTORY" || die "cannot create Certbot deploy-hook ancestry"
   systemctl daemon-reload || die "cannot reload systemd units"
+  atomic_install "$release_directory/deploy/scripts/frame-operations.sh" "$LAUNCHER_PATH" 0755 || die "cannot publish the root operations launcher"
+  require_root_regular_mode "$LAUNCHER_PATH" 755 || die "published root operations launcher is unsafe"
+  cmp -s -- "$release_directory/deploy/scripts/frame-operations.sh" "$LAUNCHER_PATH" || die "published root operations launcher bytes differ"
 
   current_temporary="$OPERATIONS_ROOT/.current.$$.tmp"
   CURRENT_TEMPORARY="$current_temporary"
@@ -389,7 +392,14 @@ main() {
     release|backup|restore|check|switch|mihomo-stage-a)
       if running_from_published_snapshot; then dispatch_from_published_snapshot "$@"; else dispatch_current "$@"; fi
       ;;
-    *) die "unknown root operations command: $1" ;;
+    *)
+      if running_from_published_snapshot; then
+        dispatch_from_published_snapshot "$@"
+      else
+        [[ "$1" =~ ^[a-z][a-z0-9-]*$ ]] || die "unknown root operations command: $1"
+        dispatch_current "$@"
+      fi
+      ;;
   esac
 }
 

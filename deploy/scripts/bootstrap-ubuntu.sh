@@ -118,7 +118,7 @@ ensure_root_launcher() {
       printf '%s must remain root:root mode 755\n' "$ROOT_LAUNCHER" >&2
       return 1
     }
-    if grep -qx 'FRAME_OPERATIONS_TRAMPOLINE_VERSION=2' "$ROOT_LAUNCHER"; then
+    if grep -qx 'FRAME_OPERATIONS_TRAMPOLINE_VERSION=3' "$ROOT_LAUNCHER"; then
       return
     fi
   fi
