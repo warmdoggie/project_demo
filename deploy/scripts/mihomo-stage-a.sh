@@ -247,14 +247,21 @@ validate_stage_a_config() {
 }
 verify_no_tun() { local links; links="$(ip -o link show type tun 2>/dev/null)" || return 1; [[ -z "$links" ]]; }
 verify_live_boundary() {
-  local listeners line count=0 matched=0
+  local listeners line tcp_loopback=0 udp_loopback=0 forbidden=0
   listeners="$(ss -lntup 2>/dev/null)" || return 1
   while IFS= read -r line; do
     [[ "$line" == *mihomo* ]] || continue
-    ((count += 1))
-    [[ "$line" =~ 127[.]0[.]0[.]1:7890[[:space:]].*mihomo ]] && matched=1
+    if [[ "$line" =~ ^tcp[[:space:]]+LISTEN.*[[:space:]]127[.]0[.]0[.]1:7890[[:space:]].*mihomo ]]; then
+      ((tcp_loopback += 1))
+    elif [[ "$line" =~ ^udp[[:space:]]+UNCONN.*[[:space:]]127[.]0[.]0[.]1:7890[[:space:]].*mihomo ]]; then
+      ((udp_loopback += 1))
+    elif [[ "$line" =~ ^udp[[:space:]]+UNCONN ]]; then
+      : # Provider probes use ephemeral outbound UDP sockets; config validation owns ingress policy.
+    else
+      ((forbidden += 1))
+    fi
   done <<< "$listeners"
-  [[ "$count" == 1 && "$matched" == 1 ]] && verify_no_tun && verify_network_baseline
+  [[ "$tcp_loopback" == 1 && "$udp_loopback" == 1 && "$forbidden" == 0 ]] && verify_no_tun && verify_network_baseline
 }
 ensure_stopped_disabled() {
   local unit status=0 active enabled expected

@@ -319,6 +319,8 @@ elif [[ "$*" == 'rule show' ]]; then printf '0: from all lookup local\n32766: fr
 printf 'tcp LISTEN 0 4096 127.0.0.1:3000 0.0.0.0:* users:(("node",pid=2,fd=3))\n'
 if [[ -f "$FIXTURE_ROOT/state/running" ]]; then
   printf 'tcp LISTEN 0 4096 127.0.0.1:7890 0.0.0.0:* users:(("mihomo",pid=3,fd=4))\n'
+  printf 'udp UNCONN 0 0 127.0.0.1:7890 0.0.0.0:* users:(("mihomo",pid=3,fd=7))\n'
+  printf 'udp UNCONN 0 0 0.0.0.0:45000 0.0.0.0:* users:(("mihomo",pid=3,fd=8))\n'
   [[ "\${FIXTURE_EXTRA_MIHOMO_LISTENER:-0}" == 1 ]] && printf 'tcp LISTEN 0 4096 0.0.0.0:9090 0.0.0.0:* users:(("mihomo",pid=3,fd=5))\n'
 elif [[ -f "$FIXTURE_ROOT/state/cleanup" && "\${FIXTURE_MUTATE_LISTENER_AFTER_CLEANUP:-0}" == 1 ]]; then
   printf 'tcp LISTEN 0 4096 127.0.0.1:8181 0.0.0.0:* users:(("gitlab",pid=4,fd=6))\n'
