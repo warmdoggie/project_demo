@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+OPERATIONS_ROOT=/usr/local/lib/frame-operations/releases
+AUTHORIZATION_ENVELOPE=/usr/local/lib/frame-operations/authorizations/mihomo-stage-b
+STAGE_A_EVIDENCE=/srv/frame/releases/mihomo-routing/stage-a/latest.json
+EVIDENCE_DIRECTORY=/srv/frame/releases/mihomo-routing/stage-b
+CONFIG_PATH=/etc/mihomo/config.yaml
+STAGED_CONFIG=/etc/mihomo/config.stage-b.yaml
+ROLLBACK_PATH=/usr/local/libexec/frame-mihomo-rollback
+SYSTEMD_DIRECTORY=/etc/systemd/system
+SNAPSHOT=""
+SNAPSHOT_SHA=""
+ROUTE4_BASELINE=""
+ROUTE6_BASELINE=""
+RULE_BASELINE=""
+
+fail() { printf 'MIHOMO_STAGE_B_FAILED\n' >&2; exit 1; }
+
+require_root_regular() {
+  [[ -f "$1" && ! -L "$1" && "$(stat -c '%u:%g:%a' "$1")" == "0:0:$2" ]]
+}
+
+atomic_install() {
+  local source="$1" target="$2" mode="$3" temporary
+  [[ ! -L "$target" ]] || return 1
+  install -d -o root -g root -m 0755 "$(dirname -- "$target")" || return 1
+  temporary="$(mktemp "$(dirname -- "$target")/.mihomo-stage-b.XXXXXX")" || return 1
+  install -o root -g root -m "$mode" "$source" "$temporary" &&
+    cmp -s -- "$source" "$temporary" && mv -T -- "$temporary" "$target" || {
+      rm -f -- "$temporary"
+      return 1
+    }
+}
+
+hash_command() {
+  local output
+  output="$("$@" 2>/dev/null)" || return 1
+  printf '%s\n' "$output" | sha256sum | awk '{print $1}'
+}
+
+validate_snapshot() {
+  local manifest_digest required
+  [[ "$SNAPSHOT_SHA" =~ ^[a-f0-9]{40}$ ]] || return 1
+  SNAPSHOT="$OPERATIONS_ROOT/$SNAPSHOT_SHA"
+  require_root_regular "$AUTHORIZATION_ENVELOPE/snapshot-sha" 444 || return 1
+  require_root_regular "$AUTHORIZATION_ENVELOPE/manifest.sha256" 444 || return 1
+  grep -Fqx "$SNAPSHOT_SHA" "$AUTHORIZATION_ENVELOPE/snapshot-sha" || return 1
+  require_root_regular "$SNAPSHOT/manifest.sha256" 444 || return 1
+  manifest_digest="$(sha256sum "$SNAPSHOT/manifest.sha256" | awk '{print $1}')" || return 1
+  grep -Fqx "$manifest_digest  $SNAPSHOT_SHA/manifest.sha256" "$AUTHORIZATION_ENVELOPE/manifest.sha256" || return 1
+  (cd "$SNAPSHOT" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
+  for required in deploy/mihomo/config.stage-a.yaml deploy/mihomo/config.stage-b.yaml deploy/scripts/mihomo-stage-b.sh deploy/scripts/frame-mihomo-rollback.sh deploy/systemd/frame-mihomo-rollback.service deploy/systemd/frame-mihomo-rollback.timer; do
+    [[ -f "$SNAPSHOT/$required" && ! -L "$SNAPSHOT/$required" ]] || return 1
+  done
+}
+
+validate_stage_a_evidence() {
+  require_root_regular "$STAGE_A_EVIDENCE" 600 && grep -Fq '"status":"accepted"' "$STAGE_A_EVIDENCE" &&
+    require_root_regular /var/lib/mihomo/providers/subscription.yaml 600 &&
+    cmp -s -- "$SNAPSHOT/deploy/mihomo/config.stage-a.yaml" "$CONFIG_PATH"
+}
+
+validate_stage_b_config() {
+  /usr/local/sbin/mihomo -t -d /var/lib/mihomo -f "$STAGED_CONFIG" >/dev/null 2>&1 || return 1
+  grep -Fqx '  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable' "$STAGED_CONFIG" || return 1
+  [[ "$(grep -Ec 'APIMart Stable$' "$STAGED_CONFIG")" == 3 ]] || return 1
+  ! grep -Eq '^[[:space:]]*(external-controller|secret|listen):' "$STAGED_CONFIG"
+}
+
+verify_health() {
+  local frame_states gitlab_state
+  frame_states="$(docker inspect --format '{{.Name}} {{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' frame-app frame-postgres 2>/dev/null)" || return 1
+  [[ "$frame_states" == $'/frame-app healthy\n/frame-postgres healthy' ]] || return 1
+  gitlab_state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' gitlab 2>/dev/null)" || return 1
+  [[ "$gitlab_state" == healthy ]] || return 1
+  systemctl is-active --quiet nginx && nginx -t >/dev/null 2>&1
+}
+
+capture_baseline() {
+  [[ "$(systemctl show --property=ActiveState --value mihomo.service)" == inactive ]] || return 1
+  [[ -z "$(ip -o link show type tun 2>/dev/null || true)" ]] || return 1
+  ROUTE4_BASELINE="$(hash_command ip -4 route show table all)" || return 1
+  ROUTE6_BASELINE="$(hash_command ip -6 route show table all)" || return 1
+  RULE_BASELINE="$(hash_command ip rule show)" || return 1
+  verify_health
+}
+
+install_stage_b_artifacts() {
+  atomic_install "$SNAPSHOT/deploy/mihomo/config.stage-b.yaml" "$STAGED_CONFIG" 0644 &&
+    atomic_install "$SNAPSHOT/deploy/scripts/frame-mihomo-rollback.sh" "$ROLLBACK_PATH" 0755 &&
+    atomic_install "$SNAPSHOT/deploy/systemd/frame-mihomo-rollback.service" "$SYSTEMD_DIRECTORY/frame-mihomo-rollback.service" 0644 &&
+    atomic_install "$SNAPSHOT/deploy/systemd/frame-mihomo-rollback.timer" "$SYSTEMD_DIRECTORY/frame-mihomo-rollback.timer" 0644 &&
+    systemctl daemon-reload
+}
+
+arm_watchdog() {
+  systemctl stop frame-mihomo-rollback.timer >/dev/null 2>&1 || true
+  systemctl reset-failed frame-mihomo-rollback.service >/dev/null 2>&1 || true
+  systemctl start frame-mihomo-rollback.timer
+  systemctl is-active --quiet frame-mihomo-rollback.timer
+}
+
+apply_stage_b() {
+  atomic_install "$STAGED_CONFIG" "$CONFIG_PATH" 0644 &&
+    systemctl enable --now mihomo.service &&
+    systemctl enable --now frame-mihomo-refresh.timer
+}
+
+verify_stage_b() {
+  local listeners
+  systemctl is-active --quiet mihomo.service || return 1
+  [[ -n "$(ip -o link show type tun 2>/dev/null)" ]] || return 1
+  listeners="$(ss -lntup 2>/dev/null)" || return 1
+  ! grep -E 'mihomo.*(0\.0\.0\.0|\[::\]):' <<< "$listeners" || return 1
+  timeout 30 openssl s_client -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
+  timeout 30 openssl s_client -connect dashscope.aliyuncs.com:443 -servername dashscope.aliyuncs.com -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
+  docker exec frame-app node -e 'const tls=require("tls");const s=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",rejectUnauthorized:true},()=>{s.end();process.exit(0)});s.setTimeout(30000,()=>s.destroy(new Error("timeout")));s.on("error",()=>process.exit(1));' || return 1
+  verify_health
+}
+
+disarm_watchdog() {
+  systemctl stop frame-mihomo-rollback.timer &&
+    systemctl disable frame-mihomo-rollback.timer >/dev/null 2>&1 || true
+  [[ "$(systemctl show --property=ActiveState --value frame-mihomo-rollback.timer)" == inactive ]]
+}
+
+write_evidence() {
+  local status="$1" temporary
+  install -d -o root -g root -m 0700 "$EVIDENCE_DIRECTORY" || return 1
+  temporary="$(mktemp "$EVIDENCE_DIRECTORY/.stage-b.XXXXXX")" || return 1
+  printf '{"status":"%s","route4Sha256":"%s","route6Sha256":"%s","rulesSha256":"%s"}\n' "$status" "$ROUTE4_BASELINE" "$ROUTE6_BASELINE" "$RULE_BASELINE" > "$temporary"
+  chown root:root "$temporary" && chmod 0600 "$temporary" && mv -T -- "$temporary" "$EVIDENCE_DIRECTORY/latest.json"
+}
+
+main() {
+  [[ "$(id -u)" == 0 && "$#" == 2 && "$1" == --snapshot-sha && "$2" =~ ^[a-f0-9]{40}$ ]] || fail
+  SNAPSHOT_SHA="$2"
+  validate_snapshot || fail
+  validate_stage_a_evidence || fail
+  capture_baseline || fail
+  install_stage_b_artifacts || fail
+  validate_stage_b_config || fail
+  arm_watchdog || fail
+  apply_stage_b || fail
+  verify_stage_b || fail
+  disarm_watchdog || fail
+  write_evidence accepted || fail
+  printf 'MIHOMO_STAGE_B_PASS\n'
+}
+
+main "$@"
