@@ -251,7 +251,7 @@ esac
 target="\${!#}"
 if [[ "$target" == */.mihomo-asset.* ]]; then printf '${pinnedAssetSha256}  %s\n' "$target"; else exec /usr/bin/sha256sum "$@"; fi
 `);
-  writeShim(shimDirectory, "gzip", shell`printf '%s\n' '#!/usr/bin/bash' 'if [[ "\${1:-}" == -v ]]; then printf "Mihomo Meta v1.19.29 linux amd64\\n"; exit 0; fi' 'config="\${!#}"' 'if [[ "$config" == *".mihomo-provider-config."* ]]; then provider=$(/usr/bin/sed -n "s/^[[:space:]]*path:[[:space:]]*//p" "$config" | /usr/bin/head -n1); grep -Eq "^[[:space:]]*proxies:" "$provider" || exit 8; fi' 'if [[ "$*" == *"/etc/mihomo/config.yaml"* && ! -f "$FIXTURE_ROOT/var/lib/mihomo/providers/subscription.yaml" ]]; then exit 7; fi' 'exit 0'
+  writeShim(shimDirectory, "gzip", shell`printf '%s\n' '#!/usr/bin/bash' 'if [[ "\${1:-}" == -v ]]; then printf "Mihomo Meta v1.19.29 linux amd64\\n"; exit 0; fi' 'config="\${!#}"' 'if [[ "$config" == *".mihomo-provider-config."* ]]; then [[ "$*" == *"-d $FIXTURE_ROOT/var/lib/mihomo"* ]] || exit 9; provider=$(/usr/bin/sed -n "s/^[[:space:]]*path:[[:space:]]*//p" "$config" | /usr/bin/head -n1); grep -Eq "^[[:space:]]*proxies:" "$provider" || exit 8; fi' 'if [[ "$*" == *"/etc/mihomo/config.yaml"* && ! -f "$FIXTURE_ROOT/var/lib/mihomo/providers/subscription.yaml" ]]; then exit 7; fi' 'exit 0'
 `);
   writeShim(shimDirectory, "file", "printf 'ELF 64-bit LSB executable, x86-64, statically linked, stripped\\n'\n");
   writeShim(shimDirectory, "curl", shell`printf 'curl %s\n' "$*" >> "$FIXTURE_ROOT/curl.log"

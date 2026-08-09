@@ -65,7 +65,7 @@ proxy-groups:
 rules:
   - MATCH,DIRECT
 EOF
-  "$MIHOMO_BINARY" -t -f "$VALIDATION_CONFIG" >/dev/null 2>&1
+  "$MIHOMO_BINARY" -t -d /var/lib/mihomo -f "$VALIDATION_CONFIG" >/dev/null 2>&1
 }
 
 main() {
