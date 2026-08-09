@@ -251,16 +251,20 @@ esac
 target="\${!#}"
 if [[ "$target" == */.mihomo-asset.* ]]; then printf '${pinnedAssetSha256}  %s\n' "$target"; else exec /usr/bin/sha256sum "$@"; fi
 `);
-  writeShim(shimDirectory, "gzip", shell`printf '%s\n' '#!/usr/bin/bash' 'if [[ "\${1:-}" == -v ]]; then printf "Mihomo Meta v1.19.29 linux amd64\\n"; exit 0; fi' 'if [[ "$*" == *"/etc/mihomo/config.yaml"* && ! -f "$FIXTURE_ROOT/var/lib/mihomo/providers/subscription.yaml" ]]; then exit 7; fi' 'exit 0'
+  writeShim(shimDirectory, "gzip", shell`printf '%s\n' '#!/usr/bin/bash' 'if [[ "\${1:-}" == -v ]]; then printf "Mihomo Meta v1.19.29 linux amd64\\n"; exit 0; fi' 'config="\${!#}"' 'if [[ "$config" == *".mihomo-provider-config."* ]]; then provider=$(/usr/bin/sed -n "s/^[[:space:]]*path:[[:space:]]*//p" "$config" | /usr/bin/head -n1); grep -Eq "^[[:space:]]*proxies:" "$provider" || exit 8; fi' 'if [[ "$*" == *"/etc/mihomo/config.yaml"* && ! -f "$FIXTURE_ROOT/var/lib/mihomo/providers/subscription.yaml" ]]; then exit 7; fi' 'exit 0'
 `);
   writeShim(shimDirectory, "file", "printf 'ELF 64-bit LSB executable, x86-64, statically linked, stripped\\n'\n");
   writeShim(shimDirectory, "curl", shell`printf 'curl %s\n' "$*" >> "$FIXTURE_ROOT/curl.log"
 [[ "\${FIXTURE_FAIL_CURL:-0}" == 1 ]] && exit 22
 output=''
+config=''
 while [[ "$#" -gt 0 ]]; do
-  if [[ "$1" == --output ]]; then output="$2"; shift 2; else shift; fi
+  if [[ "$1" == --output ]]; then output="$2"; shift 2
+  elif [[ "$1" == --config ]]; then config="$2"; shift 2
+  else shift; fi
 done
 [[ -n "$output" ]] || exit 90
+[[ -n "$config" ]] && grep -Fqx 'user-agent = clash.meta' "$config" || { printf 'dGVzdA==\n' > "$output"; exit 0; }
 printf 'proxies: []\n' > "$output"
 `);
   writeShim(shimDirectory, "systemctl", shell`printf 'systemctl %s\n' "$*" >> "$FIXTURE_ROOT/events.log"
@@ -404,7 +408,7 @@ function createInstallerFixture(options = {}) {
 function withInstallerFixture(options, check) {
   const fixture = createInstallerFixture(options);
   try {
-    check(fixture.run(), fixture.fixtureRoot);
+    check(fixture.run(), fixture.fixtureRoot, fixture.run);
   } finally {
     if (process.env.MIHOMO_PRESERVE_FIXTURE === "1") console.error(`preserved fixture ${fixture.fixtureRoot}`);
     else fs.rmSync(fixture.fixtureRoot, { recursive: true, force: true });
@@ -535,7 +539,7 @@ function verifyLinkTemporaryCleanup() {
 }
 
 function verifyAuthorizedDenyByDefaultAcceptance() {
-  withInstallerFixture({}, (result, fixtureRoot) => {
+  withInstallerFixture({}, (result, fixtureRoot, retryRun) => {
     assert.equal(result.status, 0, `a valid exact-SHA and independently authorized candidate must pass: ${result.stderr}`);
     assert.equal(result.stdout, "", "accepted Stage A must remain silent");
     assert.equal(result.stderr, "", "accepted Stage A must remain silent");
@@ -549,6 +553,16 @@ function verifyAuthorizedDenyByDefaultAcceptance() {
     const temporaryRemoval = events.findIndex((line) => line.startsWith("rm ") && line.includes(".mihomo-asset."));
     const acceptedEvidence = events.findIndex((line) => line.startsWith("mv ") && line.endsWith("/stage-a/latest.json"));
     assert(temporaryRemoval >= 0 && acceptedEvidence > temporaryRemoval, "accepted evidence must be the final publication after transient cleanup");
+    if (process.platform !== "win32") {
+      const retry = retryRun();
+      assert.equal(retry.status, 0, `an accepted immutable Stage A installation must be safely retryable: ${retry.stderr}`);
+    }
+  });
+}
+
+function verifyClashSubscriptionNegotiation() {
+  withInstallerFixture({}, (result) => {
+    assert.equal(result.status, 0, `Stage A must request a Mihomo-compatible YAML subscription representation: ${result.stderr}`);
   });
 }
 
@@ -557,7 +571,7 @@ function verifyRefreshFailurePreservesProviderCache() {
   const shims = path.join(fixtureRoot, "shims");
   try {
     createCommandShims(fixtureRoot, shims, {});
-    writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\n", 0o600);
+    writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\nuser-agent = clash.meta\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "var/lib/mihomo/providers/subscription.yaml"), "proxies: [old]\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "usr/local/sbin/mihomo"), "#!/usr/bin/bash\nexit 0\n");
     const adapted = path.join(fixtureRoot, "adapted/frame-mihomo-refresh.sh");
@@ -579,7 +593,7 @@ function verifyRefreshPublishesOnlyValidatedProviderCache() {
   const shims = path.join(fixtureRoot, "shims");
   try {
     createCommandShims(fixtureRoot, shims, {});
-    writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\n", 0o600);
+    writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\nuser-agent = clash.meta\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "var/lib/mihomo/providers/subscription.yaml"), "proxies: [old]\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "usr/local/sbin/mihomo"), "#!/usr/bin/bash\nexit 0\n");
     const adapted = path.join(fixtureRoot, "adapted/frame-mihomo-refresh.sh");
@@ -613,6 +627,7 @@ function main() {
     ["subscription-target", verifyExistingSubscriptionTargetSafety],
     ["subscription-temp-cleanup", verifySubscriptionTemporaryCleanup],
     ["link-temp-cleanup", verifyLinkTemporaryCleanup],
+    ["clash-subscription", verifyClashSubscriptionNegotiation],
     ["authorized-acceptance", verifyAuthorizedDenyByDefaultAcceptance]
   ]) {
     if (process.env.MIHOMO_VERIFIER_ONLY && process.env.MIHOMO_VERIFIER_ONLY !== name) continue;

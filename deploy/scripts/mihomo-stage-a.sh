@@ -163,7 +163,12 @@ install_binary() {
     create_root_directory "$RELEASE_DIRECTORY" 755 || return 1
     atomic_install "$BINARY_TEMPORARY" "$MIHOMO_BINARY" 755 || return 1
   fi
-  [[ ! -e "$MIHOMO_LINK" && ! -L "$MIHOMO_LINK" ]] || return 1
+  if [[ -L "$MIHOMO_LINK" ]]; then
+    [[ "$(readlink -- "$MIHOMO_LINK")" == "$MIHOMO_BINARY" ]] || return 1
+    [[ "$(stat -c '%F:%u:%g' "$MIHOMO_LINK")" == "symbolic link:0:0" ]] || return 1
+    return 0
+  fi
+  [[ ! -e "$MIHOMO_LINK" ]] || return 1
   create_root_directory /usr/local/sbin 755 || return 1
   LINK_TEMPORARY="/usr/local/sbin/.mihomo-link.$$"
   ln -s -- "$MIHOMO_BINARY" "$LINK_TEMPORARY" && chown -h root:root "$LINK_TEMPORARY" && mv -T -- "$LINK_TEMPORARY" "$MIHOMO_LINK" || return 1
@@ -187,7 +192,7 @@ write_subscription_config() {
   create_root_directory /etc/mihomo 755 || return 1
   if [[ -e "$CURL_CONFIG" || -L "$CURL_CONFIG" ]]; then require_root_regular "$CURL_CONFIG" 600 || return 1; fi
   SUBSCRIPTION_TEMPORARY="$(mktemp /etc/mihomo/.subscription.XXXXXX)" || return 1
-  printf 'url = %s\n' "$SUBSCRIPTION_URL" > "$SUBSCRIPTION_TEMPORARY"
+  printf 'url = %s\nuser-agent = clash.meta\n' "$SUBSCRIPTION_URL" > "$SUBSCRIPTION_TEMPORARY"
   chown root:root "$SUBSCRIPTION_TEMPORARY" && chmod 0600 "$SUBSCRIPTION_TEMPORARY" && mv -T -- "$SUBSCRIPTION_TEMPORARY" "$CURL_CONFIG" || return 1
   SUBSCRIPTION_TEMPORARY=""
 }
