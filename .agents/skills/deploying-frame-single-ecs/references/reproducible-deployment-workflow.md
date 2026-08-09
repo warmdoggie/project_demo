@@ -1,6 +1,6 @@
 # Reproducible Single-ECS Deployment Workflow
 
-Use this workflow only for the approved Ubuntu 24.04 ECS that cohosts FRAME and GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `1bf028dbd81efc70eed6c61ce42034e55989b412`; the approved application rollback is `469908fea8a76d1335e5ff9fe0b5b42474928458`.
+Use this workflow only for the approved Ubuntu 24.04 ECS that cohosts FRAME and GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `0068f3de29d5fa8870ae6aab50df6f2d67d41822`; the approved application rollback is `469908fea8a76d1335e5ff9fe0b5b42474928458`.
 
 Every privileged FRAME deployment action after bootstrap is dispatched through `sudo /usr/local/sbin/frame-operations`; do not run a checkout `deploy/scripts/*`, Compose release command, backup, restore, or ingress-switch script directly. Use the authoritative [production runbook](../../../../docs/operations/frame-production-runbook.md) and [shared-ingress runbook](../../../../docs/operations/frame-gitlab-cohost-runbook.md) for their full, reviewed command blocks.
 
