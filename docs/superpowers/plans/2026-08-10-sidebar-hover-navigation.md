@@ -14,7 +14,7 @@
 - Do not change navigation order, labels, routes, permissions, badges, or click behavior.
 - Do not add an icon package, external asset, network request, build step, or bitmap.
 - Keep the existing `.sidebar-collapsed` click toggle and `aria-expanded` update in `app.js` unchanged.
-- Hover expansion applies only inside `@media (hover: hover)`; `:focus-within` expansion remains available to keyboard users.
+- Hover expansion applies only inside `@media (hover: hover)`; `.sidebar :focus-visible` expansion remains available to keyboard users without treating mouse-click focus as a preview request.
 - Inline SVGs use one `viewBox`, consistent rounded strokes, `currentColor`, and `aria-hidden="true"`.
 - Respect `prefers-reduced-motion: reduce` by disabling the new sidebar transitions.
 - Limit production changes to `index.html`, `styles.css`, and `server/scripts/verifyUiV2.js`.
@@ -187,7 +187,7 @@ Insert these checks after the Task 1 sidebar assertions in `server/scripts/verif
 
 ```js
 expect(/@media\s*\(hover:\s*hover\)[\s\S]*?\.app-shell\.sidebar-collapsed:has\(\.sidebar:hover\)/.test(css), "Collapsed sidebar should preview-expand on hover-capable devices");
-expect(/\.app-shell\.sidebar-collapsed:has\(\.sidebar:focus-within\)/.test(css), "Collapsed sidebar should preview-expand for keyboard focus");
+expect(/\.app-shell\.sidebar-collapsed:has\(\.sidebar :focus-visible\)/.test(css), "Collapsed sidebar should preview-expand for keyboard focus");
 expect(/\.app-shell[^{]*\{[^}]*transition:\s*grid-template-columns\s+\.2s/.test(css), "Sidebar grid width should transition smoothly");
 expect(/\.nav-icon\s+svg\s*\{[^}]*stroke:\s*currentColor;[^}]*stroke-linecap:\s*round;[^}]*stroke-linejoin:\s*round;/.test(css), "Sidebar SVG icons should share the semantic line-icon style");
 expect(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.app-shell[\s\S]*?transition:\s*none/.test(css), "Sidebar transitions should respect reduced-motion preferences");
@@ -281,44 +281,44 @@ Do not change the existing `.app-shell.sidebar-collapsed` width, sidebar toggle 
 Add this block immediately after the existing collapsed sidebar rules. It mirrors the normal expanded state while keyboard focus remains inside the sidebar:
 
 ```css
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) {
   grid-template-columns: 220px minmax(0, 1fr);
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .sidebar {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .sidebar {
   padding-right: 16px;
   padding-left: 16px;
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .brand {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .brand {
   justify-content: flex-start;
   padding: 0 8px;
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .brand > span:last-child,
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .nav-label {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .brand > span:last-child,
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .nav-label {
   display: inline;
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .user-card > span:nth-child(2) {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card > span:nth-child(2) {
   display: flex;
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .user-card button {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card button {
   display: block;
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .nav-item {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .nav-item {
   justify-content: flex-start;
   padding-right: 15px;
   padding-left: 15px;
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .generation-task-sidebar {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-sidebar {
   display: grid;
 }
 
-.app-shell.sidebar-collapsed:has(.sidebar:focus-within) .user-card {
+.app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card {
   justify-content: flex-start;
   padding-right: 11px;
   padding-left: 11px;

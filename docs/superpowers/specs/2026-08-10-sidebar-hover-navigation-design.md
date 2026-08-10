@@ -101,7 +101,7 @@ SVG 统一使用相同的 `viewBox`、线宽、圆角端点和圆角连接。图
 - 圆形按钮初始 `aria-expanded="false"`，现有点击切换逻辑仍存在。
 - 九个导航入口均包含 `.nav-icon`、内嵌 SVG 和 `.nav-label`。
 - 不再使用原有字符作为九个入口的导航图标。
-- CSS 包含整栏悬停展开、`focus-within` 展开和 `prefers-reduced-motion` 规则。
+- CSS 包含整栏悬停展开、`:focus-visible` 键盘展开和 `prefers-reduced-motion` 规则。鼠标点击圆形开关产生的普通焦点不得阻止侧栏恢复自动收起。
 
 ### 浏览器检查
 
