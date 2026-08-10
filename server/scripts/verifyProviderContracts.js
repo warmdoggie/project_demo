@@ -189,6 +189,20 @@ async function main() {
       ssrfFailures.push("Pinned dispatcher was not closed after response body failure");
     }
 
+    const failedFetchError = await captureError(downloadGeneratedImage(
+      "https://download-failure.example.test/private/signed.png?token=secret",
+      {
+        lookup: publicLookup,
+        dispatcherFactory: () => ({ close: async () => {} }),
+        fetchImpl: async () => { throw new TypeError("fetch failed"); }
+      }
+    ));
+    if (!failedFetchError?.message.includes("download-failure.example.test")
+      || failedFetchError?.message.includes("/private/")
+      || failedFetchError?.message.includes("token=")) {
+      ssrfFailures.push("Generated-image connection failures did not identify only the safe download hostname");
+    }
+
     const proxyBeforePinning = process.env.APIMART_PROXY_URL;
     let proxyFetchCalls = 0;
     process.env.APIMART_PROXY_URL = "http://127.0.0.1:7897";

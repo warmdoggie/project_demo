@@ -847,7 +847,7 @@ async function fetchGeneratedImage(target, options) {
       });
     } catch (error) {
       await closeDispatcher(dispatcher);
-      throw error;
+      throw new Error(`generated image download connection failed for host ${validated.hostname}`, { cause: error });
     }
     if (![301, 302, 303, 307, 308].includes(response.status)) return { response, dispatcher };
     try {
