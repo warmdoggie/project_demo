@@ -1,5 +1,27 @@
 # FRAME 当前架构
 
+## 多任务生成边界
+
+```text
+当前浏览器 IndexedDB（按 userId 分区）
+  └─ 未提交套图/单图草稿、表单状态、File/Blob
+
+FRAME 单 Node.js 进程
+  ├─ 任务侧栏摘要（3 秒）与当前详情（1 秒）
+  ├─ 公平调度器：全局最多 4 个 Provider 请求
+  └─ 同一 taskId 最多 1 个活跃 Provider 请求
+
+PostgreSQL
+  └─ 已提交 Task、GenerationJob、slot、版本、商品卡与历史
+
+私有 OSS（heci-002/frame/）
+  └─ 正式源图与生成图；应用鉴权后返回 300 秒签名读取地址
+```
+
+浏览器的 AbortController 只取消旧工作区的详情请求和 UI 轮询，不改变 PostgreSQL 中的排队/运行状态。服务器图片不缓存到 ECS 内存或磁盘；响应处理结束后由浏览器直接读取私有 OSS 签名地址。
+
+调度器使用 `GENERATION_GLOBAL_CONCURRENCY=4`，生产允许 `1..8`。当前部署范围是单 ECS 上的单 FRAME Node.js 进程，因此进程内队列和幂等预留足够覆盖本阶段；多进程/多 ECS 需要 PostgreSQL 唯一约束与跨进程调度所有权，尚未实现。
+
 FRAME 是面向内部图片制作流程的 Alpha 系统。当前目标是可靠完成任务创建、素材管理、图片生成、版本返修、审核和历史追溯，再进入小范围内部试用。
 
 ## 运行边界

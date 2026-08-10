@@ -3,6 +3,11 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 
 const scripts = [
+  ["task workspace summaries", "verifyTaskWorkspaceSummaries.js", 0],
+  ["task submission idempotency", "verifyTaskSubmissionIdempotency.js", 21],
+  ["local workspace drafts", "verifyWorkspaceDrafts.js", 8],
+  ["workspace coordinator isolation", "verifyWorkspaceCoordinator.js", 7],
+  ["multi-task workspace UI", "verifyMultiTaskWorkspaceUi.js", 15],
   ["authenticated workspace summaries and idempotency", "verifyWorkspaceIsolationHttp.js", 61],
   ["task-fair global scheduling", "verifyGenerationScheduler.js", 12],
   ["background generation and restart recovery", "verifyAsyncGeneration.js", 64]
