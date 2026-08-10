@@ -72,13 +72,14 @@ function verifyScripts() {
   ], "Stage B must arm rollback before routing and disarm only after acceptance");
   assert.match(stageB, /systemctl start frame-mihomo-rollback\.timer/);
   assert.match(stageB, /openssl s_client -4[^\n]*api\.apimart\.ai:443/);
+  assert.match(stageB, /openssl s_client -proxy 127\.0\.0\.1:7890[^\n]*api\.apimart\.ai:443/);
   assert.match(stageB, /openssl s_client -4[^\n]*dashscope\.aliyuncs\.com:443/);
   assert.match(stageB, /docker exec frame-app node -e[^\n]*api\.apimart\.ai[^\n]*family:4/);
   assert.doesNotMatch(stageB, /APIMART_API_KEY|gpt-image|\/images\/generations|curl[^\n]*api\.apimart\.ai/);
   assert.match(stageB, /last-failure\.json/, "Stage B must preserve a sanitized failure-stage record across rollback");
   for (const stage of [
     "snapshot", "stage-a-evidence", "baseline", "install-artifacts", "config",
-    "watchdog", "apply", "tun", "listeners", "host-apimart-tls",
+    "watchdog", "apply", "tun", "listeners", "loopback-apimart-tls", "host-apimart-tls",
     "host-qwen-tls", "container-apimart-tls", "health", "disarm", "evidence"
   ]) assert(stageB.includes(`CURRENT_STAGE=${stage}`), `Stage B must identify the sanitized ${stage} boundary`);
   assert.doesNotMatch(stageB, /failureStage[^\n]*(?:\$\(|`|journalctl|ss |ip |docker |openssl )/, "Failure evidence must contain only a fixed stage label");
