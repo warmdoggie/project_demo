@@ -14,7 +14,7 @@
 - Do not change navigation order, labels, routes, permissions, badges, or click behavior.
 - Do not add an icon package, external asset, network request, build step, or bitmap.
 - Keep the existing `.sidebar-collapsed` click toggle and `aria-expanded` update in `app.js` unchanged.
-- Hover expansion applies only inside `@media (hover: hover)`; `.sidebar :focus-visible` expansion remains available to keyboard users without treating mouse-click focus as a preview request.
+- Hover expansion applies only inside `@media (min-width: 761px) and (hover: hover)`; `.sidebar :focus-visible:not(.sidebar-toggle)` expansion remains available to keyboard users without treating pin-toggle focus as a preview request.
 - Inline SVGs use one `viewBox`, consistent rounded strokes, `currentColor`, and `aria-hidden="true"`.
 - Respect `prefers-reduced-motion: reduce` by disabling the new sidebar transitions.
 - Limit production changes to `index.html`, `styles.css`, and `server/scripts/verifyUiV2.js`.
@@ -193,7 +193,7 @@ expect(/\.nav-icon\s+svg\s*\{[^}]*stroke:\s*currentColor;[^}]*stroke-linecap:\s*
 expect(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.app-shell[\s\S]*?transition:\s*none/.test(css), "Sidebar transitions should respect reduced-motion preferences");
 ```
 
-Update the final summary from `cases: 50` to `cases: 55`.
+Update the final summary from `cases: 50`; browser-discovered responsive regressions bring the completed contract total to `cases: 62`.
 
 - [ ] **Step 2: Run the interaction contract and verify it fails**
 
@@ -402,7 +402,7 @@ npm run verify:visual-annotation-ui
 npm run encoding:check
 ```
 
-Expected: all four commands pass; `verify:ui-v2` reports `"cases": 55`; existing generation and visual-annotation navigation checks remain green.
+Expected: all four commands pass; the completed `verify:ui-v2` contract reports `"cases": 62`; existing generation and visual-annotation navigation checks remain green.
 
 - [ ] **Step 9: Start the local app and perform desktop browser verification**
 
@@ -428,7 +428,7 @@ Expected: all seven checks pass without clipping, horizontal overflow, or conten
 
 Using the same browser session:
 
-1. Emulate a narrow viewport at 390px wide and a touch-capable pointer; confirm pointer hover is not required and the circular toggle controls expansion.
+1. Emulate a narrow viewport at 390px wide; confirm the existing top navigation remains compact and its position, hidden labels, and scroll width do not change when the circular toggle state changes.
 2. Emulate `prefers-reduced-motion: reduce`; confirm the rail changes width without animation.
 3. Return to the desktop viewport and confirm no navigation label is truncated at 220px.
 
@@ -450,7 +450,7 @@ Expected: no whitespace errors; production changes remain limited to the three g
 
 ## Final Verification
 
-- [ ] Run `npm run verify:ui-v2` and confirm `"ok": true`, `"cases": 55`.
+- [ ] Run `npm run verify:ui-v2` and confirm `"ok": true`, `"cases": 62`.
 - [ ] Run `npm run verify:generation-ui` and confirm it passes.
 - [ ] Run `npm run verify:visual-annotation-ui` and confirm it passes.
 - [ ] Run `npm run encoding:check` and confirm it passes.
