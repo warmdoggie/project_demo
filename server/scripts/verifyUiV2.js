@@ -69,6 +69,18 @@ expect(!/<span>[＋✦◇⌖▦▣◷✓]<\/span>/.test(navigationSection), "Sid
 for (const label of navigationLabels) {
   expect(navigationSection.includes(`<span class="nav-label">${label}</span>`), `Sidebar should expose the ${label} label`);
 }
+expect(/@media\s*\(max-width:\s*1050px\)\s*\{\s*\.app-shell\.sidebar-collapsed\s*\{/.test(css), "Responsive sidebar styles should preserve manual expanded mode");
+expect(/@media\s*\(min-width:\s*761px\)\s*and\s*\(hover:\s*hover\)[\s\S]*?\.app-shell\.sidebar-collapsed:has\(\.sidebar:hover\)/.test(css), "Collapsed sidebar should preview-expand on hover-capable desktop devices");
+expect(/\.app-shell\.sidebar-collapsed:has\(\.sidebar :focus-visible:not\(\.sidebar-toggle\)\)/.test(css), "Collapsed sidebar should preview-expand for keyboard focus without treating the pin toggle as a preview request");
+expect(/\.app-shell[^{]*\{[^}]*transition:\s*grid-template-columns\s+\.2s/.test(css), "Sidebar grid width should transition smoothly");
+expect(/\.app-shell:not\(\.sidebar-collapsed\)\s*\{[^}]*grid-template-columns:\s*220px\s+minmax\(0,\s*1fr\);/.test(css), "Pinned sidebar should use the approved 220px width");
+expect(/\.nav-icon\s+svg\s*\{[^}]*stroke:\s*currentColor;[^}]*stroke-linecap:\s*round;[^}]*stroke-linejoin:\s*round;/.test(css), "Sidebar SVG icons should share the semantic line-icon style");
+expect(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.app-shell[\s\S]*?transition:\s*none/.test(css), "Sidebar transitions should respect reduced-motion preferences");
+expect(/\.app-shell\.sidebar-collapsed\s+\.sidebar-toggle\s*\{[^}]*left:\s*58px;[^}]*right:\s*auto;/.test(css), "Collapsed sidebar toggle should stay clickable while the rail preview-expands");
+expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.nav-label\s*\{\s*display:\s*none;/.test(css), "Mobile top navigation should stay compact when the pin state changes");
+expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.sidebar-toggle\s*\{[^}]*left:\s*58px;[^}]*right:\s*auto;/.test(css), "Mobile sidebar toggle should not move when its state changes");
+expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.brand\s*\{[^}]*padding:\s*0;/.test(css), "Mobile brand spacing should not shift navigation when pin state changes");
+expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\.sidebar-collapsed\s+\.sidebar,\s*\.app-shell:not\(\.sidebar-collapsed\)\s+\.sidebar\s*\{[^}]*padding:\s*9px\s+10px;/.test(css), "Mobile sidebar padding should stay stable across pin states");
 const authControlsSection = appJs.slice(
   appJs.indexOf("function initAuthControls()"),
   appJs.indexOf("function workflowAssets")
@@ -85,4 +97,4 @@ expect(
   "Single-image workspace should allow page-level wheel scrolling while keeping a bounded three-pane shell"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 50 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 62 }, null, 2));

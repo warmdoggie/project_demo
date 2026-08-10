@@ -177,6 +177,7 @@ textarea,
   min-height: 100vh;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
+  transition: grid-template-columns .2s var(--ease);
 }
 
 /* Sidebar */
@@ -296,11 +297,30 @@ textarea,
   transition: background-color .2s ease, height .25s var(--ease);
 }
 
-.nav-item > span {
-  width: 18px;
+.nav-icon {
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
   color: #5d5963;
-  font-size: 18px;
-  text-align: center;
+}
+
+.nav-icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nav-item:hover {
@@ -318,7 +338,7 @@ textarea,
   background: var(--accent);
 }
 
-.nav-item.active > span {
+.nav-item.active .nav-icon {
   color: var(--accent);
 }
 
@@ -4454,13 +4474,9 @@ textarea {
 }
 
 .nav-item {
-  gap: 0;
+  gap: 12px;
   padding-right: 15px;
   padding-left: 15px;
-}
-
-.nav-item > span {
-  display: none;
 }
 
 .user-card {
@@ -5210,12 +5226,14 @@ textarea {
 .app-shell.sidebar-collapsed .nav-item {
   justify-content: center;
   padding: 0;
-  font-size: 0;
 }
 
-.app-shell.sidebar-collapsed .nav-item > span {
-  display: block;
-  font-size: 18px;
+.app-shell.sidebar-collapsed .nav-icon {
+  display: grid;
+}
+
+.app-shell.sidebar-collapsed .nav-label {
+  display: none;
 }
 
 .app-shell.sidebar-collapsed .theme-switch {
@@ -5617,7 +5635,8 @@ textarea {
 
 .app-shell.sidebar-collapsed .sidebar-toggle {
   top: 50%;
-  right: -18px;
+  left: 58px;
+  right: auto;
 }
 
 .app-shell.sidebar-collapsed .sidebar-toggle span {
@@ -5889,52 +5908,54 @@ body[data-view="single"] .ai-assistant .assistant-thread {
 }
 
 @media (max-width: 1050px) {
-  .app-shell {
+  .app-shell.sidebar-collapsed {
     grid-template-columns: 76px minmax(0, 1fr);
   }
 
-  .sidebar {
+  .app-shell.sidebar-collapsed .sidebar {
     padding: 25px 10px 18px;
   }
 
-  .brand {
+  .app-shell.sidebar-collapsed .brand {
     justify-content: center;
     padding: 0;
   }
 
-  .brand > span:last-child,
-  .workspace-card > span:last-child,
-  .sidebar-tip,
-  .user-card > span:nth-child(2),
-  .user-card button {
+  .app-shell.sidebar-collapsed .brand > span:last-child,
+  .app-shell.sidebar-collapsed .workspace-card > span:last-child,
+  .app-shell.sidebar-collapsed .sidebar-tip,
+  .app-shell.sidebar-collapsed .user-card > span:nth-child(2),
+  .app-shell.sidebar-collapsed .user-card button {
     display: none;
   }
 
-  .workspace-card {
+  .app-shell.sidebar-collapsed .workspace-card {
     justify-content: center;
     padding: 10px 0;
   }
 
-  .nav-item {
+  .app-shell.sidebar-collapsed .nav-item {
     justify-content: center;
     padding: 0;
-    font-size: 0;
   }
 
-  .nav-item::before {
+  .app-shell.sidebar-collapsed .nav-item::before {
     left: -10px;
   }
 
-  .nav-item > span {
-    display: block;
-    font-size: 18px;
+  .app-shell.sidebar-collapsed .nav-icon {
+    display: grid;
   }
 
-  .nav-badge {
+  .app-shell.sidebar-collapsed .nav-label {
     display: none;
   }
 
-  .user-card {
+  .app-shell.sidebar-collapsed .nav-badge {
+    display: none;
+  }
+
+  .app-shell.sidebar-collapsed .user-card {
     justify-content: center;
   }
 
@@ -6372,7 +6393,7 @@ html[data-theme="day"] .theme-switch strong {
 }
 
 html[data-theme="day"] .nav-item,
-html[data-theme="day"] .nav-item > span,
+html[data-theme="day"] .nav-icon,
 html[data-theme="day"] .theme-switch,
 html[data-theme="day"] .status-pill {
   color: #403d39;
@@ -9721,5 +9742,139 @@ html[data-theme="day"] .history-select-visible {
 @media (max-width: 640px) {
   .sku-image-candidate-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Sidebar semantic icons and temporary expansion */
+
+.app-shell:not(.sidebar-collapsed) {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+@media (min-width: 761px) {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .sidebar {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .brand {
+    justify-content: flex-start;
+    padding: 0 8px;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .brand > span:last-child,
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .nav-label {
+    display: inline;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .user-card > span:nth-child(2) {
+    display: flex;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .user-card button {
+    display: block;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .nav-item {
+    justify-content: flex-start;
+    padding-right: 15px;
+    padding-left: 15px;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .generation-task-sidebar {
+    display: grid;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .user-card {
+    justify-content: flex-start;
+    padding-right: 7px;
+    padding-left: 7px;
+  }
+}
+
+@media (min-width: 761px) and (hover: hover) {
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .sidebar {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .brand {
+    justify-content: flex-start;
+    padding: 0 8px;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .brand > span:last-child,
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .nav-label {
+    display: inline;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .user-card > span:nth-child(2) {
+    display: flex;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .user-card button {
+    display: block;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .nav-item {
+    justify-content: flex-start;
+    padding-right: 15px;
+    padding-left: 15px;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-sidebar {
+    display: grid;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .user-card {
+    justify-content: flex-start;
+    padding-right: 7px;
+    padding-left: 7px;
+  }
+}
+
+@media (max-width: 760px) {
+  .app-shell.sidebar-collapsed .sidebar,
+  .app-shell:not(.sidebar-collapsed) .sidebar {
+    padding: 9px 10px;
+  }
+
+  .app-shell .brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .app-shell .brand > span:last-child,
+  .app-shell .nav-label {
+    display: none;
+  }
+
+  .app-shell .sidebar-toggle {
+    left: 58px;
+    right: auto;
+  }
+
+  .app-shell .nav-item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .app-shell .generation-task-sidebar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .nav-label {
+    transition: none;
   }
 }
