@@ -174,6 +174,23 @@ async function main() {
       ssrfFailures.push("Validated DNS addresses were not pinned to the fetch dispatcher and closed after consumption");
     }
 
+    const { MockAgent } = require("undici");
+    const defaultFetchAgent = new MockAgent();
+    defaultFetchAgent.disableNetConnect();
+    defaultFetchAgent.get("https://download-default.example.test")
+      .intercept({ path: "/result.png", method: "GET" })
+      .reply(200, Buffer.from("png"), { headers: { "content-type": "image/png" } });
+    const previousGlobalFetch = global.fetch;
+    global.fetch = async () => { throw new Error("global fetch must not handle a package-undici dispatcher"); };
+    const defaultFetchResult = await downloadGeneratedImage("https://download-default.example.test/result.png", {
+      lookup: publicLookup,
+      dispatcherFactory: () => defaultFetchAgent
+    }).then((value) => value, (error) => error);
+    global.fetch = previousGlobalFetch;
+    if (defaultFetchResult instanceof Error || defaultFetchResult.mimeType !== "image/png") {
+      ssrfFailures.push("Generated-image downloads did not use package undici fetch with the package dispatcher");
+    }
+
     let failedBodyCloseCalls = 0;
     const failedBodyError = await captureError(downloadGeneratedImage("https://body-failure.example.test/result.png", {
       lookup: publicLookup,
@@ -330,6 +347,7 @@ async function main() {
         filePrefix: "limit-contract",
         useFetch: true,
         downloadExternalImages: true,
+        downloadFetchImpl: global.fetch,
         maxImagesPerRequest: 20,
         maxOutputCount: 2
       });
@@ -591,7 +609,7 @@ async function main() {
     };
     const downloadedResult = await apimartProvider.generate({
       prompt: { userPrompt: "download bytes" }, modelConfig: {}, requestedCount: 1
-    });
+    }, { downloadFetchImpl: global.fetch });
     expect(Buffer.isBuffer(downloadedResult.outputs[0].body), "Downloaded provider output should return bytes");
     expect(downloadedResult.outputs[0].body.toString() === "png", "Downloaded bytes should be preserved");
     expect(downloadedResult.outputs[0].url === undefined, "Downloaded provider output must not create /uploads records");
@@ -607,7 +625,10 @@ async function main() {
         arrayBuffer: async () => Buffer.from("large")
       };
     };
-    await apimartProvider.generate({ prompt: { userPrompt: "reject oversize" }, modelConfig: {}, requestedCount: 1 }).then(
+    await apimartProvider.generate(
+      { prompt: { userPrompt: "reject oversize" }, modelConfig: {}, requestedCount: 1 },
+      { downloadFetchImpl: global.fetch }
+    ).then(
       () => { throw new Error("Oversized generated downloads should fail"); },
       (error) => expect(error.message.includes("size limit"), "Generated downloads should enforce GENERATED_IMAGE_MAX_BYTES")
     );
@@ -620,7 +641,10 @@ async function main() {
           headers: { get: (name) => name.toLowerCase() === "content-type" ? "text/html" : null },
           arrayBuffer: async () => Buffer.from("html")
         };
-    await apimartProvider.generate({ prompt: { userPrompt: "reject MIME" }, modelConfig: {}, requestedCount: 1 }).then(
+    await apimartProvider.generate(
+      { prompt: { userPrompt: "reject MIME" }, modelConfig: {}, requestedCount: 1 },
+      { downloadFetchImpl: global.fetch }
+    ).then(
       () => { throw new Error("Non-image generated downloads should fail"); },
       (error) => expect(error.message.includes("MIME type"), "Generated downloads should reject non-image MIME types")
     );
@@ -628,7 +652,10 @@ async function main() {
     global.fetch = async (url) => String(url).includes("/images/generations")
       ? jsonResponse({ data: [{ url: "https://93.184.216.34/status-failure.png" }] })
       : { ok: false, status: 502, headers: { get: () => null } };
-    await apimartProvider.generate({ prompt: { userPrompt: "reject status" }, modelConfig: {}, requestedCount: 1 }).then(
+    await apimartProvider.generate(
+      { prompt: { userPrompt: "reject status" }, modelConfig: {}, requestedCount: 1 },
+      { downloadFetchImpl: global.fetch }
+    ).then(
       () => { throw new Error("Failed generated downloads should fail"); },
       (error) => expect(error.message.includes("502"), "Generated downloads should reject unsuccessful HTTP status")
     );
@@ -644,7 +671,10 @@ async function main() {
         reject(error);
       }, { once: true }));
     };
-    await apimartProvider.generate({ prompt: { userPrompt: "reject timeout" }, modelConfig: {}, requestedCount: 1 }).then(
+    await apimartProvider.generate(
+      { prompt: { userPrompt: "reject timeout" }, modelConfig: {}, requestedCount: 1 },
+      { downloadFetchImpl: global.fetch }
+    ).then(
       () => { throw new Error("Timed out generated downloads should fail"); },
       (error) => expect(error.message.includes("timed out"), "Generated downloads should enforce a timeout")
     );

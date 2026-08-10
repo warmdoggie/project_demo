@@ -1,7 +1,7 @@
 const dns = require("dns").promises;
 const net = require("net");
 const OpenAI = require("openai");
-const { Agent, ProxyAgent, setGlobalDispatcher } = require("undici");
+const { Agent, ProxyAgent, fetch: undiciFetch, setGlobalDispatcher } = require("undici");
 const { createHttpError } = require("../utils/errors");
 const { assetToDataUrl } = require("../services/imageContentService");
 const {
@@ -866,7 +866,7 @@ async function downloadGeneratedImage(url, options = {}) {
   if (String(process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL || "").trim()) {
     throw new Error("generated image download cannot guarantee DNS pinning while a proxy is configured");
   }
-  const fetchImpl = options.fetchImpl || fetch;
+  const fetchImpl = options.fetchImpl || undiciFetch;
   const maxBytes = Math.max(1, Number(options.maxBytes ?? process.env.GENERATED_IMAGE_MAX_BYTES) || 30 * 1024 * 1024);
   const timeoutMs = Math.max(1, Number(options.timeoutMs ?? process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS) || 120_000);
   const controller = new AbortController();
@@ -1068,7 +1068,8 @@ async function generateWithConfig(input, config = {}) {
       if (config.downloadExternalImages) {
         const image = await downloadGeneratedImage(payload.url, {
           index,
-          prefix: config.filePrefix || providerLabel
+          prefix: config.filePrefix || providerLabel,
+          fetchImpl: config.downloadFetchImpl
         });
         return {
           ...image,
