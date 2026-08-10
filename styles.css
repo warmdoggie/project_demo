@@ -5654,7 +5654,7 @@ textarea {
 }
 
 .app-shell.sidebar-collapsed .sidebar-toggle {
-  top: 50%;
+  top: 74px;
   left: 58px;
   right: auto;
 }
@@ -9877,7 +9877,9 @@ html[data-theme="day"] .history-select-visible {
     display: none;
   }
 
-  .app-shell .sidebar-toggle {
+  .app-shell.sidebar-collapsed .sidebar-toggle,
+  .app-shell:not(.sidebar-collapsed) .sidebar-toggle {
+    top: 50%;
     left: 58px;
     right: auto;
   }

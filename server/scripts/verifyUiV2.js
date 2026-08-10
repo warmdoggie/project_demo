@@ -77,8 +77,10 @@ expect(/\.app-shell:not\(\.sidebar-collapsed\)\s*\{[^}]*grid-template-columns:\s
 expect(/\.nav-icon\s+svg\s*\{[^}]*stroke:\s*currentColor;[^}]*stroke-linecap:\s*round;[^}]*stroke-linejoin:\s*round;/.test(css), "Sidebar SVG icons should share the semantic line-icon style");
 expect(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.app-shell[\s\S]*?transition:\s*none/.test(css), "Sidebar transitions should respect reduced-motion preferences");
 expect(/\.app-shell\.sidebar-collapsed\s+\.sidebar-toggle\s*\{[^}]*left:\s*58px;[^}]*right:\s*auto;/.test(css), "Collapsed sidebar toggle should stay clickable while the rail preview-expands");
+expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\.sidebar-collapsed\s+\.sidebar-toggle,\s*\.app-shell:not\(\.sidebar-collapsed\)\s+\.sidebar-toggle\s*\{[^}]*top:\s*50%;/.test(css), "Mobile sidebar toggle should remain vertically centered");
+expect(/\.app-shell\.sidebar-collapsed\s+\.sidebar-toggle\s*\{[^}]*top:\s*74px;[^}]*left:\s*58px;/.test(css), "Collapsed sidebar toggle should stay above the navigation list while the rail preview-expands");
 expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.nav-label\s*\{\s*display:\s*none;/.test(css), "Mobile top navigation should stay compact when the pin state changes");
-expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.sidebar-toggle\s*\{[^}]*left:\s*58px;[^}]*right:\s*auto;/.test(css), "Mobile sidebar toggle should not move when its state changes");
+expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\.sidebar-collapsed\s+\.sidebar-toggle,\s*\.app-shell:not\(\.sidebar-collapsed\)\s+\.sidebar-toggle\s*\{[^}]*left:\s*58px;[^}]*right:\s*auto;/.test(css), "Mobile sidebar toggle should not move when its state changes");
 expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.brand\s*\{[^}]*padding:\s*0;/.test(css), "Mobile brand spacing should not shift navigation when pin state changes");
 expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\.sidebar-collapsed\s+\.sidebar,\s*\.app-shell:not\(\.sidebar-collapsed\)\s+\.sidebar\s*\{[^}]*padding:\s*9px\s+10px;/.test(css), "Mobile sidebar padding should stay stable across pin states");
 const authControlsSection = appJs.slice(
@@ -97,4 +99,4 @@ expect(
   "Single-image workspace should allow page-level wheel scrolling while keeping a bounded three-pane shell"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 62 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 64 }, null, 2));
