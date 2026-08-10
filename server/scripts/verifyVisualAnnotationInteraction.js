@@ -15,8 +15,9 @@ function staleError() {
 
 function deferred() {
   let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function cloneBody(value) {
@@ -342,6 +343,70 @@ async function verify() {
   lateIdentitySave.resolve({ draft: { ...initialDraft, revision: 1 } });
   await pendingIdentitySave;
   assert.equal(identityController.getAnnotationState().sample, null, "a late prior-user response must remain fenced after account change");
+
+  const lateSubmitSuccess = deferred();
+  let submitSuccessUser = { id: "submit-success-a", role: "operator" };
+  const submitSuccessController = workspace.create({
+    getCurrentUser: () => submitSuccessUser,
+    request: async (requestPath) => {
+      if (requestPath.endsWith("/queue")) {
+        return { samples: [{ id: requestPath.includes("submit-success-project-b") ? "sample-b" : "sample-a", status: "draft" }] };
+      }
+      if (/\/samples\/sample-a$/.test(requestPath)) return { sample: { id: "sample-a" }, annotationInput: { imageUrl: "/private-a", applicableFields: fields }, draft: initialDraft };
+      if (/\/samples\/sample-b$/.test(requestPath)) return { sample: { id: "sample-b" }, annotationInput: { imageUrl: "/private-b", applicableFields: fields }, draft: { ...initialDraft, openDescription: "User B draft" } };
+      if (requestPath.endsWith("/submit")) return lateSubmitSuccess.promise;
+      throw new Error(`Unexpected path: ${requestPath}`);
+    }
+  });
+  await submitSuccessController.onCurrentUserChanged(submitSuccessUser);
+  await submitSuccessController.loadAnnotationQueue("submit-success-project-a");
+  await submitSuccessController.openAnnotationSample("sample-a");
+  submitSuccessController.markImageLoaded();
+  const pendingSubmitSuccess = submitSuccessController.completeAnnotation();
+  await new Promise((resolve) => setImmediate(resolve));
+  submitSuccessUser = { id: "submit-success-b", role: "operator" };
+  await submitSuccessController.onCurrentUserChanged(submitSuccessUser);
+  await submitSuccessController.loadAnnotationQueue("submit-success-project-b");
+  await submitSuccessController.openAnnotationSample("sample-b");
+  lateSubmitSuccess.resolve({ submission: { id: "submission-a" } });
+  assert.deepEqual(await pendingSubmitSuccess, { id: "submission-a" }, "a stale success may still return the original server submission");
+  assert.equal(submitSuccessController.getAnnotationState().sample.id, "sample-b");
+  assert.equal(submitSuccessController.getAnnotationState().queue[0].status, "draft", "a late prior-user submit success must not mark the new account's sample submitted");
+  assert.equal(submitSuccessController.getAnnotationState().openDescription, "User B draft");
+
+  const lateSubmitFailure = deferred();
+  let submitFailureUser = { id: "submit-failure-a", role: "operator" };
+  const submitFailureRoot = workbenchRoot();
+  const submitFailureController = workspace.create({
+    root: submitFailureRoot,
+    getCurrentUser: () => submitFailureUser,
+    request: async (requestPath) => {
+      if (requestPath.endsWith("/queue")) {
+        return { samples: [{ id: requestPath.includes("submit-failure-project-b") ? "sample-b" : "sample-a", status: "draft" }] };
+      }
+      if (/\/samples\/sample-a$/.test(requestPath)) return { sample: { id: "sample-a" }, annotationInput: { imageUrl: "/private-a", applicableFields: fields }, draft: initialDraft };
+      if (/\/samples\/sample-b$/.test(requestPath)) return { sample: { id: "sample-b" }, annotationInput: { imageUrl: "/private-b", applicableFields: fields }, draft: { ...initialDraft, openDescription: "User B failure draft" } };
+      if (requestPath.endsWith("/submit")) return lateSubmitFailure.promise;
+      throw new Error(`Unexpected path: ${requestPath}`);
+    }
+  });
+  await submitFailureController.onCurrentUserChanged(submitFailureUser);
+  await submitFailureController.loadAnnotationQueue("submit-failure-project-a");
+  await submitFailureController.openAnnotationSample("sample-a");
+  submitFailureController.markImageLoaded();
+  const pendingSubmitFailure = submitFailureController.completeAnnotation();
+  await new Promise((resolve) => setImmediate(resolve));
+  submitFailureUser = { id: "submit-failure-b", role: "operator" };
+  await submitFailureController.onCurrentUserChanged(submitFailureUser);
+  await submitFailureController.loadAnnotationQueue("submit-failure-project-b");
+  await submitFailureController.openAnnotationSample("sample-b");
+  const delayedSubmitError = Object.assign(new Error("Prior-user evidence required"), { details: { fieldIds: [numberField.fieldId] } });
+  lateSubmitFailure.reject(delayedSubmitError);
+  await assert.rejects(() => pendingSubmitFailure, (error) => error === delayedSubmitError, "a stale failure must still reject the original caller");
+  assert.equal(submitFailureController.getAnnotationState().sample.id, "sample-b");
+  assert.equal(submitFailureController.getAnnotationState().expandedDomainId, "D01", "a late prior-user submit failure must not expand the new account's validation domain");
+  assert.equal(submitFailureRoot.scroll.visibleAtScroll, false, "a late prior-user submit failure must not scroll the new account's form");
+  assert.equal(submitFailureController.getAnnotationState().openDescription, "User B failure draft");
 
   const lateQueue = deferred();
   let queueUser = { id: "queue-a", role: "operator" };

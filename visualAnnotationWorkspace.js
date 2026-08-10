@@ -382,10 +382,18 @@
       if (annotation.save.status === "pending" || annotation.save.status === "saving" || annotation.savePromise) await flushAutosave();
       if (annotation.save.stale) throw new Error("Draft is stale; reload the server version before completion");
       if (annotation.save.status === "failed") throw new Error("Draft save failed; completion is blocked");
+      const submitContext = {
+        identityEpoch,
+        contextEpoch: annotation.contextEpoch,
+        projectId: annotation.projectId,
+        sampleId: annotation.sample.id
+      };
       try {
-        const result = await request(annotationSamplePath(annotation.sample.id, "submit"), {
+        const result = await request(annotationSamplePath(submitContext.sampleId, "submit"), {
           method: "POST", body: { expectedRevision: annotation.draft.revision }
         });
+        if (submitContext.identityEpoch !== identityEpoch || submitContext.contextEpoch !== annotation.contextEpoch
+          || submitContext.projectId !== annotation.projectId || submitContext.sampleId !== annotation.sample?.id) return result.submission;
         annotation.draft.status = "submitted";
         annotation.queue = annotation.queue.map((sample) => sample.id === annotation.sample.id ? { ...sample, status: "submitted" } : sample);
         renderAnnotation();
@@ -399,6 +407,8 @@
         }
         return result.submission;
       } catch (error) {
+        if (submitContext.identityEpoch !== identityEpoch || submitContext.contextEpoch !== annotation.contextEpoch
+          || submitContext.projectId !== annotation.projectId || submitContext.sampleId !== annotation.sample?.id) throw error;
         const ids = validationFieldIds(error);
         annotation.errors = Object.fromEntries(ids.map((fieldId) => [fieldId, error.message]));
         const firstField = annotation.fields.find((field) => ids.includes(field.fieldId));
