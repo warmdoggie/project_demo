@@ -122,6 +122,9 @@ async function deleteReferenceAsset(id, actorInput, options = {}) {
 
   await updateDatabase((db) => {
     deleted = findReferenceForAccess(db, normalizedId, actor, "write");
+    if ((db.visualAnnotationSamples || []).some((sample) => sample.referenceAssetId === deleted.id)) {
+      throw createHttpError(409, "REFERENCE_ASSET_VISUAL_ANNOTATION_RETAINED", "Reference asset is retained by visual annotation samples");
+    }
 
     const remainingReferences = (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
     const remainingAssets = [...remainingReferences, ...(db.assets || [])];
@@ -156,6 +159,10 @@ async function deleteReferenceAsset(id, actorInput, options = {}) {
 
   if (markedPending) {
     const latest = await readDatabase();
+    if ((latest.visualAnnotationSamples || []).some((sample) => sample.referenceAssetId === deleted.id)) {
+      await updateDatabase((db) => ({ ...db, referenceAssets: (db.referenceAssets || []).map((asset) => asset.id === deleted.id ? { ...asset, deletionPending: false } : asset) }));
+      throw createHttpError(409, "REFERENCE_ASSET_VISUAL_ANNOTATION_RETAINED", "Reference asset is retained by visual annotation samples");
+    }
     const latestReferences = (latest.referenceAssets || []).filter((asset) => asset.id !== normalizedId);
     if (isReferencedBy(deleted, [...latestReferences, ...(latest.assets || [])])) {
       isStillReferenced = true;
@@ -179,6 +186,9 @@ async function deleteReferenceAsset(id, actorInput, options = {}) {
     await updateDatabase((db) => {
       const pending = (db.referenceAssets || []).find((asset) => asset.id === normalizedId);
       if (!pending) return db;
+      if ((db.visualAnnotationSamples || []).some((sample) => sample.referenceAssetId === deleted.id)) {
+        return { ...db, referenceAssets: (db.referenceAssets || []).map((asset) => asset.id === deleted.id ? { ...asset, deletionPending: false } : asset) };
+      }
       return appendAuditLog({
         ...db,
         referenceAssets: (db.referenceAssets || []).filter((asset) => asset.id !== normalizedId)

@@ -96,6 +96,11 @@ const views = {
     el: document.querySelector("#reviewView"),
     eyebrow: "审核返修",
     title: "审核与返修"
+  },
+  visualAnnotation: {
+    el: document.querySelector("#visualAnnotationView"),
+    eyebrow: "视觉本体",
+    title: "视觉标注"
   }
 };
 
@@ -205,6 +210,7 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || localStorage.getItem("frame-api-base-url")
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
+let visualAnnotationWorkspace = null;
 const FrameWorkspaceAccess = {
   canMutate(ownerUserId) {
     return Boolean(currentUser?.id && ownerUserId && currentUser.id === ownerUserId);
@@ -324,6 +330,14 @@ function showView(requestedName) {
   if (name === "productLibrary") loadProductCards();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
+  if (name === "visualAnnotation" && !visualAnnotationWorkspace) {
+    visualAnnotationWorkspace = window.FrameVisualAnnotationWorkspace.create({
+      request: apiRequest,
+      getCurrentUser: () => currentUser,
+      root: views.visualAnnotation.el
+    });
+  }
+  if (name === "visualAnnotation") visualAnnotationWorkspace.activate();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -2190,7 +2204,11 @@ function roleLabel(role) {
 }
 
 function updateAuthUI(user) {
+  const previousIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   currentUser = user || null;
+  const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
+  visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
+  if (previousIdentityKey !== nextIdentityKey && views.visualAnnotation.el.classList.contains("active")) showView("workspace");
   const avatar = document.querySelector("#authAvatar");
   const name = document.querySelector("#authUserName");
   const role = document.querySelector("#authUserRole");

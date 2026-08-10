@@ -38,6 +38,7 @@
           <span>⌖</span>精确需求制作
         </button>
         <button class="nav-item" data-view="productLibrary"><span>▦</span>商品库</button>
+        <button class="nav-item" data-view="visualAnnotation"><span>▣</span>视觉标注</button>
         <button class="nav-item" data-view="history">
           <span>◷</span>保存历史
         </button>
@@ -1113,6 +1114,163 @@
           </section>
         </div>
       </section>
+
+      <section id="visualAnnotationView" class="view visual-annotation-view">
+        <section class="visual-annotation-section" data-visual-annotation-section="project" hidden>
+          <header class="visual-annotation-section-heading">
+            <p>VISUAL ONTOLOGY</p>
+            <h2>视觉标注项目</h2>
+          </header>
+          <div class="visual-annotation-section-body" id="visualAnnotationProjectHost">
+            <p>选择项目后进入样本准备与标注流程。</p>
+          </div>
+        </section>
+
+        <section class="visual-annotation-section" data-visual-annotation-section="import" hidden>
+          <header class="visual-annotation-section-heading">
+            <p>SAMPLE IMPORT</p>
+            <h2>导入样本</h2>
+          </header>
+          <div class="visual-annotation-section-body" id="visualAnnotationImportHost">
+            <p>样本元数据与图片将在此处准备。</p>
+          </div>
+        </section>
+
+        <section class="visual-annotation-section" data-visual-annotation-section="prefill" hidden>
+          <header class="visual-annotation-section-heading">
+            <p>PREFILL REVIEW</p>
+            <h2>预填审批</h2>
+          </header>
+          <div class="visual-annotation-section-body" id="visualAnnotationPrefillHost">
+            <p>模拟预填范围与费用估算将在此处确认。</p>
+          </div>
+        </section>
+
+        <section class="visual-annotation-section" data-visual-annotation-section="workbench" hidden>
+          <header class="visual-annotation-workbench-heading">
+            <div>
+              <p>ANNOTATION WORKBENCH</p>
+              <h2>商品图视觉标注</h2>
+            </div>
+            <span id="visualAnnotationAutosaveStatus" role="status" aria-live="polite">尚未修改</span>
+          </header>
+
+          <div class="visual-annotation-workbench-layout">
+            <figure class="visual-annotation-evidence-stage">
+              <div class="visual-annotation-image-frame">
+                <img id="visualAnnotationImage" alt="待标注商品图" hidden>
+                <span class="visual-annotation-image-placeholder">选择样本后显示商品图</span>
+                <svg class="visual-annotation-evidence-overlay" viewBox="0 0 1 1" preserveAspectRatio="none" aria-label="证据区域">
+                  <rect x="0" y="0" width="1" height="1" fill="transparent"></rect>
+                </svg>
+              </div>
+              <figcaption>在图片上框选支持当前字段判断的区域。</figcaption>
+            </figure>
+
+            <nav class="visual-annotation-domain-accordion" aria-label="15 个视觉本体域">
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading">
+                  <button type="button" class="visual-annotation-domain-toggle" aria-expanded="true" aria-controls="visualAnnotationDomainD01">
+                    <span><b>D01</b> 商品身份与保真</span><small>0 / 0</small>
+                  </button>
+                </h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD01">
+                  <article class="visual-annotation-field" data-field-id="D01.F001">
+                    <label for="visualAnnotationFieldState">字段状态</label>
+                    <select id="visualAnnotationFieldState">
+                      <option value="">请选择</option>
+                      <option value="observed">已观察</option>
+                      <option value="unknown">未知</option>
+                      <option value="not_observable">不可观察</option>
+                      <option value="not_applicable">不适用</option>
+                    </select>
+                    <label for="visualAnnotationFieldValue">人工确认值</label>
+                    <input id="visualAnnotationFieldValue" type="text" autocomplete="off">
+                  </article>
+                </div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD02"><span><b>D02</b> 图片角色与传播目标</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD02" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD03"><span><b>D03</b> 构图与视觉层级</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD03" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD04"><span><b>D04</b> 商品呈现方式</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD04" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD05"><span><b>D05</b> 镜头与透视</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD05" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD06"><span><b>D06</b> 光线与阴影</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD06" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD07"><span><b>D07</b> 色彩与影调</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD07" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD08"><span><b>D08</b> 背景与空间环境</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD08" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD09"><span><b>D09</b> 材质与细节表现</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD09" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD10"><span><b>D10</b> 道具、人物与交互</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD10" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD11"><span><b>D11</b> 文案与信息设计</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD11" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD12"><span><b>D12</b> 风格、情绪与品牌感</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD12" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD13"><span><b>D13</b> 商业说服结构</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD13" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD14"><span><b>D14</b> 技术质量与平台适配</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD14" hidden></div>
+              </section>
+              <section class="visual-annotation-domain">
+                <h3 class="visual-annotation-domain-heading"><button type="button" class="visual-annotation-domain-toggle" aria-expanded="false" aria-controls="visualAnnotationDomainD15"><span><b>D15</b> 套图结构与跨图一致性</span><small>0 / 0</small></button></h3>
+                <div class="visual-annotation-domain-fields" id="visualAnnotationDomainD15" hidden></div>
+              </section>
+            </nav>
+          </div>
+
+          <footer class="visual-annotation-progress" aria-label="标注进度">
+            <div class="visual-annotation-progress-item">
+              <span>当前图片 <b>0 / 0</b></span>
+              <progress value="0" max="1">0%</progress>
+            </div>
+            <div class="visual-annotation-progress-item">
+              <span>当前批次 <b>0 / 0</b></span>
+              <progress value="0" max="1">0%</progress>
+            </div>
+            <button type="button" class="primary-button visual-annotation-complete" id="visualAnnotationCompleteNext" disabled>完成并下一张</button>
+          </footer>
+        </section>
+
+        <section class="visual-annotation-section" data-visual-annotation-section="adjudication" hidden>
+          <header class="visual-annotation-section-heading">
+            <p>ADJUDICATION</p>
+            <h2>分歧裁决</h2>
+          </header>
+          <div class="visual-annotation-section-body" id="visualAnnotationAdjudicationHost">
+            <p>双方提交完成后在此处处理分歧字段。</p>
+          </div>
+        </section>
+      </section>
     </main>
   </div>
 
@@ -1221,6 +1379,8 @@
   <script src="productCardUiAdapters.js"></script>
   <script src="historySelection.js"></script>
   <script src="skuImageWorkspace.js"></script>
+  <script src="visualAnnotationState.js"></script>
+  <script src="visualAnnotationWorkspace.js"></script>
   <script src="app.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionSourceMetadata.js"></script>

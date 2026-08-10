@@ -63,6 +63,12 @@ expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVer
 
 const observedValues = missingValues.map((entry, index) => index === 0 ? { ...entry, state: "observed", value: "confirmed_category", confidence: 1, evidenceRegions: [{ x: 0, y: 0, width: 1, height: 1 }] } : entry);
 expect(validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: observedValues }, heroContext).values[0].value === "confirmed_category", "Observed values must be retained");
+const ordinaryFieldIndex = fields.findIndex((field) => field.constraintStrength !== "hard" && field.errorSeverity !== "critical");
+const ordinaryObservedValues = missingValues.map((entry, index) => index === ordinaryFieldIndex
+  ? { ...entry, state: "observed", value: fields[index].allowedValues[0], confidence: 0.8, evidenceRegions: [] }
+  : entry);
+expect(validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: ordinaryObservedValues }, heroContext).values[ordinaryFieldIndex].evidenceRegions.length === 0,
+  "Ordinary observed fields may omit evidence regions at the base schema layer");
 expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: [{ ...missingValues[0], state: "observed" }, ...missingValues.slice(1)] }, heroContext), "VISUAL_ANNOTATION_VALUE_REQUIRED");
 expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVersion: "visual-ontology-v0.1", values: [{ ...missingValues[0], value: "forbidden" }, ...missingValues.slice(1)] }, heroContext), "VISUAL_ANNOTATION_VALUE_FORBIDDEN");
 

@@ -35,6 +35,14 @@ router.get("/me", requireAuthAlways, (req, res) => {
   sendSuccess(res, { user: req.currentUser || null });
 });
 
+router.get("/users", requireRoleAlways("admin"), async (req, res, next) => {
+  try {
+    sendSuccess(res, { users: await authService.listUsers() });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.patch("/users/:id/status", requireRoleAlways("admin"), async (req, res, next) => {
   try {
     const user = await authService.updateUserStatus(
