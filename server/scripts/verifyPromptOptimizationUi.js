@@ -1,5 +1,7 @@
 const fs = require("fs");
 const path = require("path");
+const assert = require("assert/strict");
+const vm = require("vm");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -133,4 +135,70 @@ expect(
   "A started job switches to explicit regeneration before opening the result pane"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 78 }, null, 2));
+function createFakeElement() {
+  return {
+    classList: { add() {}, remove() {}, toggle() {} },
+    dataset: {},
+    disabled: false,
+    files: [],
+    hidden: false,
+    innerHTML: "",
+    textContent: "",
+    value: "",
+    addEventListener() {},
+    append() {},
+    closest() { return this; },
+    querySelector() { return createFakeElement(); },
+    querySelectorAll() { return []; },
+    scrollIntoView() {}
+  };
+}
+
+async function verifyInjectedRequestBehavior() {
+  const elements = new Map();
+  const rootElement = createFakeElement();
+  const elementFor = (selector) => {
+    if (selector === "#promptOptimizationView") return rootElement;
+    if (!elements.has(selector)) elements.set(selector, createFakeElement());
+    return elements.get(selector);
+  };
+  const document = {
+    querySelector: elementFor,
+    querySelectorAll() { return []; }
+  };
+  const window = {
+    FrameProductCardChooser: {},
+    FrameProductCardUiAdapters: {
+      async runPromptOptimizationPlanCreation(options) {
+        window.capturedRequest = options.apiRequest;
+        throw new Error("behavior harness stop");
+      }
+    },
+    location: { origin: "https://example.test", protocol: "https:" }
+  };
+  window.window = window;
+  const context = {
+    FormData,
+    Map,
+    Promise,
+    Set,
+    URL,
+    document,
+    localStorage: { getItem() { return null; } },
+    window
+  };
+  vm.runInNewContext(workspace, context, { filename: "promptOptimizationWorkspace.js" });
+
+  const injectedRequest = async () => ({ ok: true });
+  assert.equal(typeof window.FramePromptOptimizationWorkspace?.mount, "function", "Prompt workspace exposes an explicit mount API");
+  window.FramePromptOptimizationWorkspace.mount({ request: injectedRequest });
+  await window.TemuPromptOptimization.createPromptOptimizationPlan();
+  assert.strictEqual(window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
+}
+
+verifyInjectedRequestBehavior()
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 79 }, null, 2)))
+  .catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });

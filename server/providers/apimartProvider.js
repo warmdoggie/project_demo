@@ -10,7 +10,7 @@ function numberFromEnv(name, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-async function generate(input) {
+async function generate(input, dependencies = {}) {
   if (!process.env.APIMART_BASE_URL) {
     throw new Error("APIMART_BASE_URL is required when AI_PROVIDER=apimart");
   }
@@ -45,6 +45,7 @@ async function generate(input) {
     maxOutputCount: numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6),
     useFetch: true,
     downloadExternalImages: process.env.APIMART_DOWNLOAD_IMAGES !== "false",
+    downloadFetchImpl: dependencies.downloadFetchImpl,
     imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
     imageSizeParameter: process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio",
     referenceImagesParameter: process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",

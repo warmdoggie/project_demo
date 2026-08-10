@@ -262,6 +262,32 @@ After the explicit Stage B route-change gate, host and `frame-app` TLS succeed, 
 
 Do not retry paid smoke automatically, disclose a subscription URL, configure `APIMART_PROXY_URL`, enable global routing, or restart Docker or GitLab.
 
+## 固定 launcher 与 operations snapshot 版本错位
+
+### 现象
+
+已成功安装包含新运维命令的 exact-SHA snapshot，`current` 和 manifest 校验也通过，但执行固定入口仍返回 `unknown root operations command: <verb>`。典型情况是 snapshot 已包含 `mihomo-stage-a`，而 `/usr/local/sbin/frame-operations` 仍为 trampoline v2。
+
+### 根因
+
+旧 installer 只发布 snapshot 并切换 `current`，不会升级固定 launcher。旧固定 launcher 在委派给 `current` 前使用自己的 verb 白名单，因此新命令根本没有到达已验证 snapshot。
+
+### 只读诊断
+
+分别核对固定 launcher 的 `FRAME_OPERATIONS_TRAMPOLINE_VERSION`、`current` 解析出的 exact SHA、snapshot manifest，以及固定 launcher 和当前 snapshot launcher 是否为同一受信版本。只记录版本、SHA 和 PASS/FAIL；不要输出环境文件、订阅、provider 凭据或公网地址。
+
+### 修复
+
+不要绕过固定入口。为 trampoline v3 修复生成并完整验证新的 exact SHA：installer 从已经验证的 release snapshot 原子发布固定 launcher，成功后才切换 `current`；固定 v3 对合法未来 verb 只委派给完整校验的 `current`，snapshot 自身仍对未实现 verb fail-closed。随后分别取得新 SHA 的 Git push、root snapshot install 和目标运维动作授权。
+
+### 验收
+
+固定 launcher 为 v3、`root:root 0755`，字节等于当前已验证 snapshot 中的 launcher；`current` 指向获批 SHA且 manifest 通过。新 verb 能到达 snapshot dispatcher，非法 option/路径和 snapshot 未实现的 verb 仍被拒绝。launcher 发布故障不会切换 `current`。
+
+### 禁止操作
+
+不得直接执行 snapshot 内部 `--dispatch`、从 checkout 或 staging 手工复制 launcher、手改 `current`、重跑完整 bootstrap，或把旧 SHA 的授权套用到修复后的新 SHA。
+
 ## Undici and Node runtime incompatibility
 
 ### Symptom

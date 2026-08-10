@@ -1,0 +1,79 @@
+# Mihomo version: v1.19.29
+# APIMart-only transparent routing; every unmatched flow remains DIRECT.
+mixed-port: 7890
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: warning
+ipv6: false
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter-mode: whitelist
+  fake-ip-filter:
+    - +.apimart.ai
+  nameserver:
+    - 223.5.5.5
+    - 223.6.6.6
+
+sniffer:
+  enable: true
+  override-destination: true
+  sniff:
+    TLS:
+      ports:
+        - 443
+
+proxy-providers:
+  subscription:
+    type: file
+    path: /var/lib/mihomo/providers/subscription.yaml
+    health-check:
+      enable: true
+      url: https://www.gstatic.com/generate_204
+      interval: 300
+
+proxy-groups:
+  - name: APIMart Stable
+    type: fallback
+    use:
+      - subscription
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    lazy: true
+
+rules:
+  - DOMAIN,api.apimart.ai,APIMart Stable
+  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable
+  - DOMAIN-SUFFIX,getapib.org,APIMart Stable
+  - DOMAIN-SUFFIX,dashscope.aliyuncs.com,DIRECT
+  - DOMAIN-SUFFIX,aliyuncs.com,DIRECT
+  - DOMAIN-SUFFIX,gitlab.com,DIRECT
+  - DOMAIN-SUFFIX,github.com,DIRECT
+  - DOMAIN-SUFFIX,npmjs.org,DIRECT
+  - DOMAIN-SUFFIX,docker.com,DIRECT
+  - DOMAIN-SUFFIX,docker.io,DIRECT
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
+  - IP-CIDR6,fc00::/7,DIRECT,no-resolve
+  - IP-CIDR6,fe80::/10,DIRECT,no-resolve
+  - MATCH,DIRECT
+
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+  strict-route: true
+  dns-hijack:
+    - any:53
+    - tcp://any:53

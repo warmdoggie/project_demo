@@ -4,6 +4,8 @@
 
 **Goal:** Restore APIMart connectivity through a pinned Mihomo installation while keeping every non-APIMart flow direct and preserving automatic host-routing rollback.
 
+**Repository prerequisite:** Complete and verify [the repository-owned Stage A implementation plan](./2026-08-09-mihomo-stage-a-repository-implementation.md), install its separately approved exact SHA as an immutable root operations snapshot, and invoke Stage A only through `frame-operations mihomo-stage-a`. Never execute the mutable checkout script with root privileges.
+
 **Architecture:** Stage A installs and validates the official binary, a root-only subscription refresh path, a file-based provider, and a loopback-only mixed proxy with TUN disabled. Stage B is a separate authorization gate that arms a systemd rollback watchdog before enabling TUN/auto-redirect; rules send only APIMart domains to a fail-closed stable fallback group and explicitly keep FRAME, GitLab, DashScope, OSS, registries, private networks, SSH, and all unmatched traffic direct.
 
 **Tech Stack:** Mihomo `v1.19.29`, systemd, curl, gzip, Bash, Docker, Linux TUN, nftables managed by Mihomo, TLS/SNI rules.
@@ -110,9 +112,9 @@ rules:
 
 The service binds no public listener and has no TUN or auto-route capability in Stage A.
 
-- [ ] **Step 5: Validate before enabling services**
+- [ ] **Step 5: Validate without enabling persistent services**
 
-Run `mihomo -t -d /var/lib/mihomo -f /etc/mihomo/config.yaml`, verify file ancestry/modes, verify `ss` has no public Mihomo listener, then enable the refresh timer and start `mihomo.service`. Do not enable Stage B settings.
+Run `mihomo -t -d /var/lib/mihomo -f /etc/mihomo/config.yaml` only after the provider cache is refreshed, verify file ancestry/modes and configuration invariants, and verify `ss` has no public Mihomo listener. Keep `mihomo.service` and `frame-mihomo-refresh.timer` disabled/stopped; the refresh service remains static/inactive. Do not enable Stage B settings.
 
 ### Task 3: Accept Stage A without model calls
 
@@ -129,7 +131,7 @@ Require the provider cache to be root-only, nonempty, parseable, and accepted by
 
 - [ ] **Step 2: Verify APIMart TLS through the loopback proxy**
 
-Use curl with `--proxy http://127.0.0.1:7890` and no APIMart API key. Accept any HTTP response after a successful TLS handshake; do not submit an image or chat request.
+Use a TLS-only connection through `127.0.0.1:7890` to `api.apimart.ai:443` with no APIMart API key, HTTP request, prompt, retry, image request, or chat request.
 
 - [ ] **Step 3: Prove routing is unchanged**
 
@@ -137,11 +139,11 @@ Compare the before/after hashes and structural counts of `ip rule`, default rout
 
 - [ ] **Step 4: Re-run the complete service baseline**
 
-Require GitLab, FRAME, PostgreSQL, Nginx, DashScope direct TLS, OSS direct TLS without object access, npm registry TLS, current exact SHA, timers, SSH/Workbench session, and Docker/containerd process identities to remain healthy/unchanged.
+Require FRAME, PostgreSQL, GitLab, and Nginx to remain healthy; require the exact IPv4/IPv6 route, policy-rule, listener, and Mihomo unit-state baselines to be restored after the transient service stops. Do not infer Stage B routing readiness from Stage A.
 
 - [ ] **Step 5: Record the Stage A gate**
 
-Write only `STAGE_A_PASS`, pinned version/digest, timestamp, structural routing hashes, and service conclusions. Stop here until the user explicitly authorizes Stage B TUN routing.
+Write only the sanitized accepted/failed marker, pinned version/digest, structural routing hashes, and service conclusions. On both success and failure, stop/disable the Mihomo service and refresh timer, leave the refresh service static/inactive, require no Mihomo listener or TUN link, and stop here until the user explicitly authorizes Stage B TUN routing.
 
 ### Task 4: Prepare the Stage B rollback watchdog
 

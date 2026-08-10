@@ -1,0 +1,8 @@
+[Unit]
+Description=FRAME Mihomo Stage B automatic rollback
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/frame-mihomo-rollback
+UMask=0077

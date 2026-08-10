@@ -9,6 +9,7 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-region-http-"));
   process.env.AUTH_REQUIRED = "false";
   process.env.AI_PROVIDER = "mock";
+  process.env.SESSION_SECRET = "precision-region-http-verification-secret";
 
   const { app, ready } = require("../index");
   ready.catch(() => undefined);

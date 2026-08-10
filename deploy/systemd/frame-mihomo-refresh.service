@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh Mihomo subscription provider
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/frame-mihomo-refresh

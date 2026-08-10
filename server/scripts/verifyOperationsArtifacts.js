@@ -601,13 +601,24 @@ const rootOperationAssets = [
   "deploy/scripts/certbot-deploy-hook.sh",
   "deploy/scripts/check-frame.sh",
   "deploy/scripts/frame-operations.sh",
+  "deploy/scripts/frame-mihomo-refresh.sh",
+  "deploy/scripts/frame-mihomo-rollback.sh",
+  "deploy/scripts/mihomo-stage-a.sh",
+  "deploy/scripts/mihomo-stage-b.sh",
   "deploy/scripts/release.sh",
   "deploy/scripts/restore-postgres.sh",
   "deploy/scripts/switch-shared-ingress.sh",
   "deploy/systemd/frame-backup.service",
   "deploy/systemd/frame-backup.timer",
   "deploy/systemd/frame-health.service",
-  "deploy/systemd/frame-health.timer"
+  "deploy/systemd/frame-health.timer",
+  "deploy/mihomo/config.stage-a.yaml",
+  "deploy/mihomo/config.stage-b.yaml",
+  "deploy/systemd/mihomo.service",
+  "deploy/systemd/frame-mihomo-refresh.service",
+  "deploy/systemd/frame-mihomo-refresh.timer",
+  "deploy/systemd/frame-mihomo-rollback.service",
+  "deploy/systemd/frame-mihomo-rollback.timer"
 ];
 
 function verifyRootOperationsArtifact() {
@@ -622,16 +633,26 @@ function verifyRootOperationsArtifact() {
   requireStatement(statements, ["cat-file", "blob", "$candidate:deploy/scripts/frame-operations.sh"], "The fixed launcher must export the candidate's own installer before interpreting its asset list");
   requireStatement(statements, ["/usr/bin/bash", "$CANDIDATE_INSTALLER", "--install-candidate", "$candidate"], "The fixed launcher must execute the exact candidate installer");
   requireStatement(statements, ["cat-file", "blob", "$candidate:$asset"], "The installer must export each fixed asset from the approved exact object");
-  requireStatement(statements, ["mv", "-T", "--", "$current_temporary", "$CURRENT_LINK"], "The current snapshot pointer must publish atomically");
-  assert.doesNotMatch(source, /mv[^\n]*\$LAUNCHER_PATH/, "Candidate publication must never replace the fixed root trampoline");
+  const launcherPublish = requireStatement(statements,
+    ["atomic_install", "$release_directory/deploy/scripts/frame-operations.sh", "$LAUNCHER_PATH", "0755"],
+    "The candidate installer must atomically publish the validated snapshot launcher");
+  const currentPublish = requireStatement(statements,
+    ["mv", "-T", "--", "$current_temporary", "$CURRENT_LINK"],
+    "The current snapshot pointer must publish atomically");
+  assert(launcherPublish < currentPublish, "The validated v3 launcher must publish before the current snapshot pointer changes");
   requireStatement(statements, ["exec", "/usr/bin/bash", "$snapshot/deploy/scripts/frame-operations.sh", "$@"], "The fixed trampoline must delegate dispatch to the published candidate launcher without interpreting future verbs");
   requireStatement(statements, ["require_checkout_candidate", "$2"], "Launcher bootstrap dispatch must require an explicit exact checkout candidate");
   requireStatement(statements, ["atomic_install", "$release_directory/deploy/nginx/shared-tls.conf", "$NGINX_SNIPPETS_DIRECTORY/frame-shared-tls.conf", "0644"], "The installer must publish the reviewed TLS policy from the approved snapshot");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", "$CERTBOT_DEPLOY_DIRECTORY"], "The installer must create trusted Certbot deploy-hook ancestry without installing checkout bytes");
+  requireStatement(statements, ["/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "/usr/bin/bash", "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-a.sh", "--snapshot-sha", "$candidate", "$@"], "Mihomo Stage A must execute only the snapshot-owned script with a clean fixed environment and exact snapshot SHA");
+  requireStatement(statements, ["/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "/usr/bin/bash", "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-b.sh", "--snapshot-sha", "$candidate"], "Mihomo Stage B must execute only the snapshot-owned script with a clean fixed environment and exact snapshot SHA");
+  requireStatement(statements, ["atomic_install", "$MIHOMO_AUTHORIZED_SHA_TEMPORARY", "$MIHOMO_AUTHORIZATION_ROOT/snapshot-sha", "0444"], "Mihomo Stage A authorization must publish the exact validated snapshot SHA outside the candidate snapshot");
+  requireStatement(statements, ["atomic_install", "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY", "$MIHOMO_AUTHORIZATION_ROOT/manifest.sha256", "0444"], "Mihomo Stage A authorization must publish the validated snapshot-manifest digest outside the candidate snapshot");
   assert.doesNotMatch(source, /git\s+(?:archive|checkout-index)|find\s+"?\$REPO_DIR|exec\s+[^\n]*\$REPO_DIR/, "The fixed installer must not discover or execute arbitrary checkout paths");
+  assert.doesNotMatch(source, /\/srv\/frame\/app\/deploy\/scripts\/mihomo-stage-a\.sh/, "Mihomo Stage A must never execute the mutable checkout script");
   for (const asset of rootOperationAssets) assert(source.includes(`"${asset}"`), `Root operations manifest must include ${asset}`);
   assert.match(source, /^\s*install\)$/m, "Root operations launcher must expose the fixed install dispatch");
-  for (const verb of ["bootstrap", "release", "backup", "restore", "check", "switch"]) {
+  for (const verb of ["bootstrap", "release", "backup", "restore", "check", "switch", "mihomo-stage-a", "mihomo-stage-b"]) {
     assert.match(source, new RegExp(`^\\s*${verb}\\)` , "m"), `Root operations launcher must explicitly dispatch ${verb}`);
   }
 }
@@ -664,15 +685,23 @@ function verifyRootOperationsRuntime(temporaryRoot) {
     .replace(/^LOCK_DIRECTORY=.*$/m, `LOCK_DIRECTORY="${bashPath(lockDirectory)}"`)
     .replace('[[ -L "$CURRENT_LINK" ]] || die "current root operations pointer is missing or not a symlink"',
       '[[ -f "$CURRENT_LINK" ]] || die "current root operations pointer is missing or not a symlink"');
-  const legacyTrampoline = rewritten.replace('  "deploy/scripts/certbot-deploy-hook.sh"\n', "");
+  const legacyTrampoline = rewritten
+    .replace(/^FRAME_OPERATIONS_TRAMPOLINE_VERSION=.*$/m, "FRAME_OPERATIONS_TRAMPOLINE_VERSION=2")
+    .replace('  "deploy/scripts/certbot-deploy-hook.sh"\n', "");
   assert.notEqual(legacyTrampoline, rewritten, "Cross-version fixture must remove one future asset from the old trampoline");
+  const futureSnapshotLauncher = rewritten.replace(
+    "    mihomo-stage-a)\n",
+    "    future-operation)\n      [[ \"$#\" -eq 1 ]] || die \"future-operation requires one argument\"\n      printf 'future-operation %s\\n' \"$1\"\n      return\n      ;;\n    mihomo-stage-a)\n"
+  );
+  assert.notEqual(futureSnapshotLauncher, rewritten, "Future-verb fixture must add one snapshot-only operation");
   fs.writeFileSync(launcherPath, legacyTrampoline, { mode: 0o755 });
 
   for (const asset of rootOperationAssets) {
     const target = path.join(repository, asset);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    if (asset === "deploy/scripts/frame-operations.sh") fs.writeFileSync(target, rewritten);
+    if (asset === "deploy/scripts/frame-operations.sh") fs.writeFileSync(target, futureSnapshotLauncher);
     else if (asset === "deploy/scripts/check-frame.sh") fs.writeFileSync(target, "#!/usr/bin/env bash\nprintf 'approved-check\\n'\n");
+    else if (asset === "deploy/scripts/mihomo-stage-a.sh") fs.writeFileSync(target, "#!/usr/bin/env bash\n[[ -z \"${MIHOMO_TEST_ESCAPE:-}\" ]] || exit 82\nprintf 'mihomo-stage-a %s\\n' \"$*\"\n");
     else if (asset.endsWith(".sh")) fs.writeFileSync(target, "#!/usr/bin/env bash\nexit 0\n");
     else fs.copyFileSync(path.join(projectRoot, asset), target);
   }
@@ -719,6 +748,7 @@ run_trusted_git --no-optional-locks status --porcelain --untracked-files=normal
 HARNESS_EVENTS='${bashPath(eventFile)}'
 HARNESS_MUTATE_CURRENT="\${HARNESS_MUTATE_CURRENT:-false}"
 HARNESS_FAIL_CURRENT_PUBLICATION="\${HARNESS_FAIL_CURRENT_PUBLICATION:-false}"
+HARNESS_FAIL_LAUNCHER_PUBLICATION="\${HARNESS_FAIL_LAUNCHER_PUBLICATION:-false}"
 id() { [[ "\${1:-}" == -u ]] && printf '0\\n'; }
 sudo() {
   printf 'sudo %s\\n' "$*" >> "$HARNESS_EVENTS"
@@ -764,9 +794,13 @@ realpath() {
 }
 stat() {
   if [[ "$1 $2" == "-c %u:%g:%a" ]]; then
-    local mode
-    mode="$(command stat -c '%a' "\${@: -1}")" || return 1
-    printf '0:0:%s\\n' "$mode"
+    local mode target="\${@: -1}"
+    if [[ "$target" == "$OPERATIONS_ROOT/authorizations/mihomo-stage-a" ]]; then
+      printf '0:0:700\\n'
+    else
+      mode="$(command stat -c '%a' "$target")" || return 1
+      printf '0:0:%s\\n' "$mode"
+    fi
   else
     command stat "$@"
   fi
@@ -774,9 +808,10 @@ stat() {
 systemctl() { printf 'systemctl %s\\n' "$*" >> "$HARNESS_EVENTS"; }
 mv() {
   if [[ "$HARNESS_FAIL_CURRENT_PUBLICATION" == true && "\${@: -1}" == "$CURRENT_LINK" ]]; then return 97; fi
+  if [[ "$HARNESS_FAIL_LAUNCHER_PUBLICATION" == true && "\${@: -1}" == "$LAUNCHER_PATH" ]]; then return 98; fi
   command mv "$@"
 }
-export HARNESS_EVENTS HARNESS_MUTATE_CURRENT HARNESS_FAIL_CURRENT_PUBLICATION
+export HARNESS_EVENTS HARNESS_MUTATE_CURRENT HARNESS_FAIL_CURRENT_PUBLICATION HARNESS_FAIL_LAUNCHER_PUBLICATION
 export -f id sudo chown install ln realpath stat systemctl mv
 ${launcherSource}
 `;
@@ -803,7 +838,10 @@ ${launcherSource}
   assert(gitEvents.every((line) => line.includes(` git -c safe.directory=${bashPath(repository)} --no-replace-objects -C `)),
     "Every installer Git invocation must narrowly trust the checkout and disable replacement objects");
   assert.equal(fs.readFileSync(path.join(operationsRoot, "current"), "utf8"), `releases/${approvedSha}\n`, "Current must point at the approved immutable release");
-  assert.equal(fs.readFileSync(launcherPath, "utf8"), legacyTrampoline, "Candidate installation must leave the fixed live trampoline unchanged");
+  assert.equal(fs.readFileSync(launcherPath, "utf8"), futureSnapshotLauncher,
+    "A v2 fixed trampoline must atomically upgrade to the validated candidate's v3 launcher");
+  assert.match(fs.readFileSync(launcherPath, "utf8"), /^FRAME_OPERATIONS_TRAMPOLINE_VERSION=3$/m,
+    "The installed fixed trampoline must advertise the v3 delegation contract");
 
   fs.writeFileSync(path.join(repository, "deploy", "scripts", "check-frame.sh"), "#!/usr/bin/env bash\nprintf 'future-check\\n'\n");
   git(["add", "deploy/scripts/check-frame.sh"]);
@@ -813,8 +851,16 @@ ${launcherSource}
   assert.notEqual(failedPublication.status, 0, "A failed atomic current publication must fail candidate installation");
   assert.equal(fs.readFileSync(path.join(operationsRoot, "current"), "utf8"), `releases/${approvedSha}\n`,
     "A publication fault must leave the previous current snapshot authoritative");
+  assert.equal(fs.readFileSync(launcherPath, "utf8"), futureSnapshotLauncher,
+    "A current publication fault must retain the already validated v3 trampoline");
+
+  fs.writeFileSync(launcherPath, legacyTrampoline, { mode: 0o755 });
+  const failedLauncherPublication = runBashHarness(`export HARNESS_FAIL_LAUNCHER_PUBLICATION=true\n${legacyHarness}`, ["install", futureSha]);
+  assert.notEqual(failedLauncherPublication.status, 0, "A failed atomic launcher publication must fail candidate installation");
+  assert.equal(fs.readFileSync(path.join(operationsRoot, "current"), "utf8"), `releases/${approvedSha}\n`,
+    "A launcher publication fault must leave the previous current snapshot authoritative");
   assert.equal(fs.readFileSync(launcherPath, "utf8"), legacyTrampoline,
-    "A publication fault must never replace the fixed trampoline");
+    "A launcher publication fault must retain the previous fixed trampoline bytes");
 
   const maliciousDirectory = path.join(operationsRoot, "releases", "malicious", "deploy", "scripts");
   fs.mkdirSync(maliciousDirectory, { recursive: true });
@@ -824,6 +870,35 @@ ${launcherSource}
   assert.equal(dispatched.stdout, "approved-check\n", "Changing current during dispatch must not change the pinned script version");
   const unknown = runBashHarness(legacyHarness, ["../../bin/sh"]);
   assert.notEqual(unknown.status, 0, "The root launcher must reject arbitrary dispatch paths");
+
+  fs.writeFileSync(path.join(operationsRoot, "current"), `releases/${approvedSha}\n`);
+  fs.writeFileSync(launcherPath, futureSnapshotLauncher, { mode: 0o755 });
+  const installedHarness = harnessFor(fs.readFileSync(launcherPath, "utf8"));
+  const futureVerb = runBashHarness(installedHarness, ["future-operation", "accepted"]);
+  assert.equal(futureVerb.status, 0, `The v3 trampoline must delegate a future snapshot verb: ${futureVerb.stderr}`);
+  assert.equal(futureVerb.stdout, "future-operation accepted\n");
+  const snapshotUnknown = runBashHarness(installedHarness, ["not-implemented"]);
+  assert.notEqual(snapshotUnknown.status, 0, "The current snapshot must remain fail-closed for an unimplemented verb");
+  assert.match(snapshotUnknown.stderr, /unknown root operations command: not-implemented/);
+  const invalidUppercaseVerb = runBashHarness(installedHarness, ["Future-Operation"]);
+  assert.notEqual(invalidUppercaseVerb.status, 0, "The fixed trampoline must reject a future verb containing uppercase characters");
+
+  const optionVerb = runBashHarness(legacyHarness, ["--mihomo-stage-a"]);
+  assert.notEqual(optionVerb.status, 0, "The root launcher must reject options as operation verbs");
+  const forgedSha = runBashHarness(legacyHarness, ["mihomo-stage-a", "--snapshot-sha", futureSha]);
+  assert.notEqual(forgedSha.status, 0, "Mihomo Stage A must reject caller-supplied snapshot authorization");
+
+  fs.writeFileSync(path.join(operationsRoot, "current"), `releases/${approvedSha}\n`);
+  const mihomoDispatch = runBashHarness(`export MIHOMO_TEST_ESCAPE=1\n${legacyHarness}`, ["mihomo-stage-a"]);
+  assert.equal(mihomoDispatch.status, 0, `Mihomo Stage A snapshot dispatch must succeed: ${mihomoDispatch.stderr}`);
+  assert.equal(mihomoDispatch.stdout, `mihomo-stage-a --snapshot-sha ${approvedSha}\n`,
+    "Mihomo Stage A must receive only the pinned snapshot SHA and preserve its inherited terminal descriptors");
+  const authorizationRoot = path.join(operationsRoot, "authorizations", "mihomo-stage-a");
+  assert.equal(fs.readFileSync(path.join(authorizationRoot, "snapshot-sha"), "utf8"), `${approvedSha}\n`,
+    "Mihomo Stage A authorization must bind the exact current snapshot SHA");
+  const manifestDigest = crypto.createHash("sha256").update(fs.readFileSync(path.join(releaseDirectory, "manifest.sha256"))).digest("hex");
+  assert.equal(fs.readFileSync(path.join(authorizationRoot, "manifest.sha256"), "utf8"), `${manifestDigest}  ${approvedSha}/manifest.sha256\n`,
+    "Mihomo Stage A authorization must bind the validated current snapshot manifest outside the snapshot");
 }
 
 function verifyCertbotDeployHookRuntime() {
@@ -998,6 +1073,11 @@ function verifyBootstrapArtifact() {
   requireStatement(statements, ["useradd", "--system", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "frame-deploy"], "Bootstrap must create a non-login deployment account");
   const launcherInstall = requireStatement(statements, ["install", "-o", "root", "-g", "root", "-m", "0755", "$ROOT_LAUNCHER_SOURCE", "$ROOT_LAUNCHER_TEMP"], "Bootstrap must stage the trusted fixed root launcher outside the checkout");
   const launcherPublish = requireStatement(statements, ["mv", "-f", "--", "$ROOT_LAUNCHER_TEMP", "$ROOT_LAUNCHER"], "Bootstrap must atomically publish the backwards-compatible fixed trampoline");
+  const rootLauncherFunction = extractShellFunction(source, "ensure_root_launcher");
+  assert.match(rootLauncherFunction, /FRAME_OPERATIONS_TRAMPOLINE_VERSION=3/,
+    "Bootstrap must recognize the current v3 root trampoline as already installed");
+  assert.doesNotMatch(rootLauncherFunction, /FRAME_OPERATIONS_TRAMPOLINE_VERSION=2/,
+    "Bootstrap must not preserve the obsolete v2 root trampoline contract");
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "frame-deploy", "-m", "0750", "/srv/frame/app"], "Bootstrap must retain root ownership while granting the deployment identity read access before handoff");
   const snapshotInstall = requireStatement(statements, ["$ROOT_LAUNCHER", "install", "$FRAME_OPERATIONS_CANDIDATE_SHA"], "Bootstrap must install an approved root-owned operational snapshot");
   const ownershipRepair = requireStatement(statements, ["exec", "/usr/bin/find", "/srv/frame/app", "-xdev", "-exec", "chown", "-h", "frame-deploy:frame-deploy", "{}", "+"], "Bootstrap must make checkout ownership handoff its terminal command");

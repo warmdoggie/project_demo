@@ -105,8 +105,8 @@ function loadScripts() {
     "productCardUiAdapters.js",
     "historySelection.js",
     "skuImageWorkspace.js",
-    "app.js",
     "promptOptimizationWorkspace.js",
+    "app.js",
     "precisionSourceMetadata.js",
     "precisionWorkspace.js"
   ]) {
