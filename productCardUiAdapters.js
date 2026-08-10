@@ -23,6 +23,41 @@
     return Array.isArray(value) ? value.map(text).filter(Boolean).join("; ") : text(value);
   }
 
+  function buildProductCardMaterialFeedback(workflow, result) {
+    const inputId = {
+      promptOptimization: "temuStandardFiles",
+      single: "singleProductFile"
+    }[workflow] || "";
+    if (!inputId) return { inputId: "", items: [] };
+    return {
+      inputId,
+      items: (Array.isArray(result?.images) ? result.images : []).map((image) => ({
+        id: text(image?.id),
+        fileName: text(image?.fileName) || "商品卡图片",
+        thumbnailUrl: text(image?.thumbnailUrl || image?.url),
+        sourceLabel: "来自商品卡",
+        removable: false
+      }))
+    };
+  }
+
+  function mergeProductCardMaterialFeedback(libraryAssets = [], productCardItems = []) {
+    return [
+      ...(Array.isArray(libraryAssets) ? libraryAssets : []).map((asset) => ({
+        id: text(asset?.id),
+        fileName: text(asset?.fileName) || "素材图",
+        thumbnailUrl: text(asset?.thumbnailUrl || asset?.url),
+        sourceLabel: "来自素材库",
+        removable: true,
+        origin: "library"
+      })),
+      ...(Array.isArray(productCardItems) ? productCardItems : []).map((item) => ({
+        ...item,
+        origin: "productCard"
+      }))
+    ];
+  }
+
   function differingEmptyFields(skuFacts) {
     return new Set([...TEXT_FACT_FIELDS, ...ARRAY_FACT_FIELDS].filter((field) => {
       const values = skuFacts.map((entry) => renderedFactValue(entry?.facts?.[field]));
@@ -475,6 +510,7 @@
     ARRAY_FACT_FIELDS,
     TEXT_FACT_FIELDS,
     appendSkuFactsToPrompt,
+    buildProductCardMaterialFeedback,
     buildPromptOptimizationFacts,
     buildReviewedSubmissionFacts,
     buildSkuReviewRows,
@@ -482,6 +518,7 @@
     chooserOwnerIsCurrent,
     formatSkuFactGroups,
     mergeCommittedProductCardDetail,
+    mergeProductCardMaterialFeedback,
     prepareReviewedProductCardSubmission,
     resetChooserOperationControls,
     reviewStepAfterRefresh,

@@ -3,12 +3,14 @@ const fs = require("fs");
 const path = require("path");
 const {
   appendSkuFactsToPrompt,
+  buildProductCardMaterialFeedback,
   buildUploadFeedback,
   buildReviewedSubmissionFacts,
   buildSkuReviewRows,
   buildPromptOptimizationFacts,
   chooserOwnerIsCurrent,
   mergeCommittedProductCardDetail,
+  mergeProductCardMaterialFeedback,
   prepareReviewedProductCardSubmission,
   resetChooserOperationControls,
   reviewStepAfterRefresh,
@@ -27,6 +29,37 @@ const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const promptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
+
+const confirmedImages = [
+  { id: "image_primary", fileName: "primary.png", url: "/uploads/primary.png", thumbnailUrl: "/uploads/thumb-primary.png" },
+  { id: "image_angle", fileName: "angle.png", url: "/uploads/angle.png" }
+];
+const confirmedResult = { images: confirmedImages };
+
+assert.deepEqual(buildProductCardMaterialFeedback("promptOptimization", confirmedResult), {
+  inputId: "temuStandardFiles",
+  items: [
+    { id: "image_primary", fileName: "primary.png", thumbnailUrl: "/uploads/thumb-primary.png", sourceLabel: "来自商品卡", removable: false },
+    { id: "image_angle", fileName: "angle.png", thumbnailUrl: "/uploads/angle.png", sourceLabel: "来自商品卡", removable: false }
+  ]
+});
+assert.equal(buildProductCardMaterialFeedback("single", confirmedResult).inputId, "singleProductFile");
+assert.deepEqual(buildProductCardMaterialFeedback("single", confirmedResult).items.map((item) => item.id), ["image_primary", "image_angle"]);
+assert.deepEqual(buildProductCardMaterialFeedback("precision", confirmedResult), { inputId: "", items: [] });
+assert.deepEqual(buildProductCardMaterialFeedback("single", null), { inputId: "singleProductFile", items: [] });
+assert.deepEqual(confirmedImages, [
+  { id: "image_primary", fileName: "primary.png", url: "/uploads/primary.png", thumbnailUrl: "/uploads/thumb-primary.png" },
+  { id: "image_angle", fileName: "angle.png", url: "/uploads/angle.png" }
+]);
+
+assert.deepEqual(mergeProductCardMaterialFeedback(
+  [{ id: "reference_1", fileName: "library.png", thumbnailUrl: "/library.png" }],
+  buildProductCardMaterialFeedback("single", confirmedResult).items
+), [
+  { id: "reference_1", fileName: "library.png", thumbnailUrl: "/library.png", sourceLabel: "来自素材库", removable: true, origin: "library" },
+  { id: "image_primary", fileName: "primary.png", thumbnailUrl: "/uploads/thumb-primary.png", sourceLabel: "来自商品卡", removable: false, origin: "productCard" },
+  { id: "image_angle", fileName: "angle.png", thumbnailUrl: "/uploads/angle.png", sourceLabel: "来自商品卡", removable: false, origin: "productCard" }
+]);
 
 for (const required of [
   'data-view="productLibrary"', 'id="productLibraryView"', 'id="productCardSearch"',
