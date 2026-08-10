@@ -70,8 +70,9 @@ function verifyScripts() {
     "write_evidence accepted"
   ], "Stage B must arm rollback before routing and disarm only after acceptance");
   assert.match(stageB, /systemctl start frame-mihomo-rollback\.timer/);
-  assert.match(stageB, /openssl s_client[^\n]*api\.apimart\.ai:443/);
-  assert.match(stageB, /docker exec frame-app node -e[^\n]*api\.apimart\.ai/);
+  assert.match(stageB, /openssl s_client -4[^\n]*api\.apimart\.ai:443/);
+  assert.match(stageB, /openssl s_client -4[^\n]*dashscope\.aliyuncs\.com:443/);
+  assert.match(stageB, /docker exec frame-app node -e[^\n]*api\.apimart\.ai[^\n]*family:4/);
   assert.doesNotMatch(stageB, /APIMART_API_KEY|gpt-image|\/images\/generations|curl[^\n]*api\.apimart\.ai/);
   assert.match(stageB, /last-failure\.json/, "Stage B must preserve a sanitized failure-stage record across rollback");
   for (const stage of [

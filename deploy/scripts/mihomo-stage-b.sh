@@ -132,11 +132,11 @@ verify_stage_b() {
   listeners="$(ss -lntup 2>/dev/null)" || return 1
   ! grep -E 'mihomo.*(0\.0\.0\.0|\[::\]):' <<< "$listeners" || return 1
   CURRENT_STAGE=host-apimart-tls
-  timeout 30 openssl s_client -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
+  timeout 30 openssl s_client -4 -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
   CURRENT_STAGE=host-qwen-tls
-  timeout 30 openssl s_client -connect dashscope.aliyuncs.com:443 -servername dashscope.aliyuncs.com -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
+  timeout 30 openssl s_client -4 -connect dashscope.aliyuncs.com:443 -servername dashscope.aliyuncs.com -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
   CURRENT_STAGE=container-apimart-tls
-  docker exec frame-app node -e 'const tls=require("tls");const s=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",rejectUnauthorized:true},()=>{s.end();process.exit(0)});s.setTimeout(30000,()=>s.destroy(new Error("timeout")));s.on("error",()=>process.exit(1));' || return 1
+  docker exec frame-app node -e 'const tls=require("tls");const s=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",family:4,rejectUnauthorized:true},()=>{s.end();process.exit(0)});s.setTimeout(30000,()=>s.destroy(new Error("timeout")));s.on("error",()=>process.exit(1));' || return 1
   CURRENT_STAGE=health
   verify_health
 }
