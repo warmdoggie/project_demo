@@ -262,31 +262,31 @@ After the explicit Stage B route-change gate, host and `frame-app` TLS succeed, 
 
 Do not retry paid smoke automatically, disclose a subscription URL, configure `APIMART_PROXY_URL`, enable global routing, or restart Docker or GitLab.
 
-## 固定 launcher 与 operations snapshot 版本错位
+## Fixed launcher and operations snapshot version skew
 
-### 现象
+### Symptom
 
-已成功安装包含新运维命令的 exact-SHA snapshot，`current` 和 manifest 校验也通过，但执行固定入口仍返回 `unknown root operations command: <verb>`。典型情况是 snapshot 已包含 `mihomo-stage-a`，而 `/usr/local/sbin/frame-operations` 仍为 trampoline v2。
+An exact-SHA snapshot containing a new operations verb is installed and its `current` link and manifest pass, but the fixed entry point returns `unknown root operations command: <verb>`. The observed case had `mihomo-stage-a` in the snapshot while `/usr/local/sbin/frame-operations` was still trampoline v2.
 
-### 根因
+### Root cause
 
-旧 installer 只发布 snapshot 并切换 `current`，不会升级固定 launcher。旧固定 launcher 在委派给 `current` 前使用自己的 verb 白名单，因此新命令根本没有到达已验证 snapshot。
+The older installer published the snapshot and switched `current` without upgrading the fixed launcher. The v2 launcher applied its own verb allowlist before delegating, so a new verb never reached the verified snapshot.
 
-### 只读诊断
+### Read-only diagnosis
 
-分别核对固定 launcher 的 `FRAME_OPERATIONS_TRAMPOLINE_VERSION`、`current` 解析出的 exact SHA、snapshot manifest，以及固定 launcher 和当前 snapshot launcher 是否为同一受信版本。只记录版本、SHA 和 PASS/FAIL；不要输出环境文件、订阅、provider 凭据或公网地址。
+Compare the fixed launcher's `FRAME_OPERATIONS_TRAMPOLINE_VERSION`, the exact SHA resolved by `current`, the snapshot manifest, and byte identity between the fixed launcher and the launcher in the current snapshot. Record only version, SHA, and PASS/FAIL.
 
-### 修复
+### Fix
 
-不要绕过固定入口。为 trampoline v3 修复生成并完整验证新的 exact SHA：installer 从已经验证的 release snapshot 原子发布固定 launcher，成功后才切换 `current`；固定 v3 对合法未来 verb 只委派给完整校验的 `current`，snapshot 自身仍对未实现 verb fail-closed。随后分别取得新 SHA 的 Git push、root snapshot install 和目标运维动作授权。
+Create and fully verify a new exact SHA with trampoline v3. Its installer atomically publishes the fixed launcher from the verified release snapshot before switching `current`; v3 delegates valid future verbs only to the fully verified snapshot, whose dispatcher still rejects unimplemented verbs. Obtain separate push, root-snapshot install, and target-operation gates for the new SHA.
 
-### 验收
+### Acceptance
 
-固定 launcher 为 v3、`root:root 0755`，字节等于当前已验证 snapshot 中的 launcher；`current` 指向获批 SHA且 manifest 通过。新 verb 能到达 snapshot dispatcher，非法 option/路径和 snapshot 未实现的 verb 仍被拒绝。launcher 发布故障不会切换 `current`。
+The fixed launcher is v3, `root:root 0755`, byte-identical to the launcher in the current verified snapshot, and `current` resolves to the approved SHA with a valid manifest. New verbs reach the dispatcher, invalid options and paths remain rejected, and launcher publication failure leaves `current` unchanged.
 
-### 禁止操作
+### Forbidden actions
 
-不得直接执行 snapshot 内部 `--dispatch`、从 checkout 或 staging 手工复制 launcher、手改 `current`、重跑完整 bootstrap，或把旧 SHA 的授权套用到修复后的新 SHA。
+Do not execute an internal snapshot `--dispatch` directly, copy a launcher manually from checkout or staging, hand-edit `current`, rerun full bootstrap, or reuse an older SHA's authorization for the repaired SHA.
 
 ## Undici and Node runtime incompatibility
 
@@ -365,3 +365,159 @@ The native verifier returns zero, expected negative-test stderr does not abort t
 ### Forbidden actions
 
 Do not treat stderr text alone as a failed test, disable assertions, reuse a protected production environment, delete a broad temporary root, or terminate unrelated Node processes.
+
+## Prompt workspace request client injection
+
+### Symptom
+
+The suite-prompt workspace fails in the browser with `apiRequest is not defined`, even though other application requests work.
+
+### Root cause
+
+The workspace referenced a request helper as an implicit global. The workspace script could also load after the main application script, so initialization ran before a supported request client was available.
+
+### Read-only diagnosis
+
+Inspect the exact deployed SHA's script order and workspace factory arguments. Confirm whether the workspace consumes an explicit `request` function and whether its script loads before the main application entry. Use local fixture requests only; do not call a live provider.
+
+### Fix
+
+Inject the request client explicitly, load the workspace before the main application script, and add a runtime regression that exercises the real initialization boundary. Produce and approve a new exact SHA before release.
+
+### Acceptance
+
+The workspace initializes through the explicit client, the regression runs against the actual script order, the full local verification exits zero, and no real provider call occurs.
+
+### Forbidden actions
+
+Do not add another mutable global, hide the exception, reorder unrelated scripts, or use a paid generation request as the regression test.
+
+## Visual artifact authority configuration missing
+
+### Symptom
+
+The candidate image builds and starts, but its container never becomes healthy and the release recovers the recorded application. An isolated startup reports `Artifact approval secret is required`.
+
+### Root cause
+
+The visual-annotation services construct their HMAC artifact authority during application initialization. The protected production environment lacked `VISUAL_PILOT_APPROVAL_KEY_ID` and `VISUAL_PILOT_APPROVAL_SECRET`, although the local verification fixtures supplied them.
+
+### Read-only diagnosis
+
+Confirm the failed release preserved the authoritative state, the recorded app recovered, and the candidate image labels identify the approved SHA. Check only whether both protected keys exist and whether the secret matches the approved format; never print either value. Reproduce candidate startup only with disposable PostgreSQL and an overridden diagnostic `DATABASE_URL`.
+
+### Fix
+
+Obtain the protected-environment gate. Validate `/etc/frame` and `production.env` ancestry, owner, and mode; retain a root-only pre-apply copy; generate or enter the secret without echo; replace keys through a root-owned mode-0600 temporary file and atomic rename; verify presence and format only; then run the isolated candidate probe before retrying the same exact SHA. Restore the pre-apply copy if any configuration check fails.
+
+### Acceptance
+
+The isolated exact-SHA candidate returns the SHA-bound PostgreSQL health contract, all disposable resources are absent afterward, the release completes, release state and both OCI labels identify the SHA, and loopback plus public HTTPS health pass.
+
+### Forbidden actions
+
+Do not print or persist the secret outside the protected file, edit the file in place, infer a protected-configuration gate from release approval, connect a diagnostic candidate to production PostgreSQL, or publish release state manually.
+
+## Diagnostic PostgreSQL readiness assumption
+
+### Symptom
+
+An isolated candidate probe exits with a Docker template error such as `map has no entry for key "Health"` before the application starts.
+
+### Root cause
+
+The probe assumed the `postgres:16-alpine` image exposed `.State.Health`, but a plain `docker run` of that image has no Docker healthcheck unless the caller defines one.
+
+### Read-only diagnosis
+
+Inspect only whether the disposable PostgreSQL container has a healthcheck definition. Distinguish a missing healthcheck from a PostgreSQL readiness failure and verify that no production container or network is selected.
+
+### Fix
+
+Poll `pg_isready -U <diagnostic-user> -d <diagnostic-database>` inside the uniquely named disposable container with a bounded loop. Keep its password process-only and remove the container and network through the probe's EXIT trap.
+
+### Acceptance
+
+`pg_isready` succeeds before candidate startup, the candidate health check is SHA-bound, the probe reports its own exit status, and every uniquely named disposable resource is absent afterward.
+
+### Forbidden actions
+
+Do not treat a missing Docker health object as database failure, add a permanent production health override for a disposable probe, expose port 5432, or inspect protected database credentials.
+
+## Workbench strict-shell disconnect
+
+### Symptom
+
+An Aliyun Workbench terminal closes after a diagnostic command fails, forcing the operator to reconnect even though the ECS and production application remain healthy.
+
+### Root cause
+
+`set -Eeuo pipefail` was applied to the interactive parent shell. A probe assertion failed, so strict mode terminated the Workbench shell instead of only the diagnostic process.
+
+### Read-only diagnosis
+
+Confirm public and loopback health still identify the recorded SHA, then check for only the probe's exact container and network names. Do not assume a terminal disconnect means ECS or application downtime.
+
+### Fix
+
+Run strict diagnostics inside a bounded child `bash` supplied through a reviewed script body. Keep cleanup in the child EXIT trap and print one sanitized return marker after the child exits. Reconnect Workbench through its normal password or approved credential flow if the parent session is already gone.
+
+### Acceptance
+
+A deliberately failing child probe returns nonzero without closing the interactive shell, cleanup markers are emitted, disposable resources are absent, and the production health baseline remains unchanged.
+
+### Forbidden actions
+
+Do not disable strict mode inside the diagnostic child, run broad cleanup after reconnecting, expose login credentials, or interpret Workbench reconnection as authorization for a production mutation.
+
+## Mihomo subscription format and routing failures
+
+### Symptom
+
+Stage A or Stage B fails while accepting a subscription, validating provider data, starting Mihomo, proving APIMart routing, or preserving direct service traffic. Observed boundaries included YAML content supplied where a URL was expected, noncanonical provider paths, rejected ELF metadata, outbound UDP ambiguity, IPv6-only probe behavior, missed sniffed domains, and DNS fake-IP interception requirements.
+
+### Root cause
+
+Subscription acquisition, immutable binary validation, provider data ancestry, protocol classification, DNS capture, and APIMart-only policy are separate trust boundaries. Treating any one success as proof of the whole route caused later stages to fail closed.
+
+### Read-only diagnosis
+
+Use [mihomo-apimart-routing.md](mihomo-apimart-routing.md) to inspect the installed snapshot, launcher version, provider path ancestry, service state, listener and route baselines, current DNS mode, and sanitized rule evidence. Use non-billed DNS/TLS probes only. Never display subscription content, provider credentials, public addresses, or signed URLs.
+
+### Fix
+
+Negotiate URL versus YAML input explicitly; keep subscription bytes in the approved data root; validate the canonical Mihomo ELF and snapshot manifest; classify TCP, UDP, IPv4, and sniffed-domain behavior separately; force IPv4 only where the approved probe requires it; and use DNS fake-IP capture only under the Stage B gate that accepts ECS DNS impact. Keep non-APIMart traffic DIRECT and preserve the watchdog's exact rollback baseline.
+
+### Acceptance
+
+Stage A proves installation, provider validation, listeners, non-billed APIMart TLS, health, and cleanup. Stage B separately proves TUN and DNS interception, APIMart rule selection, required download-host routing, Qwen/direct-service baselines, watchdog evidence, and rollback. Each accepted record is tied to the installed exact SHA and contains no secret values.
+
+### Forbidden actions
+
+Do not accept raw subscription material in logs, use a provider path outside the approved root, enable global proxying, infer Stage B from Stage A, retry a paid request, restart Docker or GitLab, or leave TUN/DNS changes active after failed acceptance.
+
+## Interactive credential and reconnection checkpoint
+
+### Symptom
+
+An exact-SHA fetch pauses at a GitLab username/password prompt, or a Workbench session ends between deployment stages.
+
+### Root cause
+
+The deployment intentionally uses command-scoped credentials and does not persist a token. Browser-hosted terminal sessions are also independent of Git authorization and may expire or close.
+
+### Read-only diagnosis
+
+Identify the exact prompt or connection state without reading browser password storage, shell history, credential helpers, URLs with embedded credentials, or token values. After input or reconnection, verify the fetched commit object, clean checkout, installed snapshot, and current release state independently.
+
+### Fix
+
+Stop at the prompt and let the user enter the credential in the intended terminal. Resume only after a non-secret completion signal. If Workbench disconnects, reconnect through the approved login flow, rerun read-only health and cleanup checks, and continue from the recorded checkpoint rather than repeating completed mutations.
+
+### Acceptance
+
+The exact approved commit resolves locally, the checkout is clean, no credential is embedded in remote configuration or evidence, production health is known after reconnection, and only the unfinished authorized stage runs.
+
+### Forbidden actions
+
+Do not type, copy, inspect, store, or echo the user's credential; do not add a token to a remote URL or environment file; do not treat successful authentication as a push, release, OSS, provider, or network authorization.
