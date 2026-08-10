@@ -50,6 +50,13 @@
           <b class="nav-badge muted">2</b>
         </button>
       </nav>
+      <section class="generation-task-sidebar" id="generationTaskSidebar" aria-label="生成任务">
+        <div class="generation-task-actions">
+          <button type="button" id="newSuiteTask">新建套图</button>
+          <button type="button" id="newSingleTask">新建单图</button>
+        </div>
+        <div class="generation-task-list" data-generation-task-list></div>
+      </section>
 <div class="sidebar-tip">
         <strong>PROTOTYPE · 01</strong>
         <p>Local routing. No data uploaded.</p>
@@ -1219,6 +1226,7 @@
   <script src="workspaceDraftModel.js"></script>
   <script src="workspaceDraftStore.js"></script>
   <script src="workspaceCoordinator.js"></script>
+  <script src="workspaceTaskList.js"></script>
   <script src="productImageStandardization.js"></script>
   <script src="productCardSelection.js"></script>
   <script src="productCardUiAdapters.js"></script>

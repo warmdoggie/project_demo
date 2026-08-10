@@ -104,6 +104,10 @@
     return entries.length > 0 && entries.every((entry) => PROMPT_SUITE_TERMINAL.has(entry.status));
   }
 
+  function isTaskSummaryTerminal(state) {
+    return new Set(["waiting_review", "partial_failed", "failed", "completed"]).has(state);
+  }
+
   async function pollPromptSuiteTask({ taskId, fetchTask, onUpdate, signal, intervalMs = 1000 }) {
     while (!signal?.aborted) {
       const detail = await fetchTask(taskId);
@@ -125,6 +129,7 @@
     hasGeneratedVersion,
     jobProgressCopy,
     latestVersionsBySlot,
+    isTaskSummaryTerminal,
     versionForSlot,
     pollJob,
     pollPromptSuiteTask,

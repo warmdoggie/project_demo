@@ -52,6 +52,76 @@ html[data-theme="day"] {
   color-scheme: light;
 }
 
+.generation-task-sidebar {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.generation-task-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.generation-task-actions button,
+.generation-task-entry {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-soft);
+}
+
+.generation-task-actions button {
+  padding: 7px 5px;
+  font-size: 12px;
+}
+
+.generation-task-list {
+  display: grid;
+  gap: 6px;
+  max-height: 34vh;
+  overflow: auto;
+}
+
+.generation-task-entry {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  text-align: left;
+}
+
+.generation-task-entry strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.generation-task-entry small { color: var(--muted); }
+.generation-task-entry[data-state="generating"] { border-color: var(--accent); }
+.generation-task-entry[data-state="failed"],
+.generation-task-entry[data-state="partial_failed"] { border-color: var(--danger); }
+
+.generation-task-unread {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.app-shell.sidebar-collapsed .generation-task-sidebar { display: none; }
+
+@media (max-width: 760px) {
+  .generation-task-list { max-height: 24vh; }
+}
+
 * {
   box-sizing: border-box;
 }

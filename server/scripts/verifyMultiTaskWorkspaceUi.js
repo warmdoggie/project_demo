@@ -1,0 +1,87 @@
+const assert = require("assert/strict");
+const fs = require("fs");
+const path = require("path");
+const { mergeWorkspaceEntries, mountWorkspaceTaskList } = require("../../workspaceTaskList");
+const lifecycle = require("../../generationLifecycle");
+
+const projectRoot = path.join(__dirname, "..", "..");
+const entries = mergeWorkspaceEntries({
+  drafts: [{
+    id: "draft_a", title: "Same title", workflowType: "suite", status: "draft",
+    updatedAt: "2026-08-07T01:00:00.000Z"
+  }],
+  tasks: [{
+    id: "task_b", title: "Same title", workflowType: "single", state: "generating",
+    updatedAt: "2026-08-07T02:00:00.000Z", progress: 40
+  }],
+  unreadTaskIds: new Set(["task_b"])
+});
+
+assert.equal(entries.length, 2, "entries with the same title must remain isolated");
+assert.deepEqual(entries.map((entry) => entry.id), ["task_b", "draft_a"]);
+assert.equal(entries[0].source, "server-task");
+assert.equal(entries[0].unread, true);
+assert.equal(entries[1].source, "local-draft");
+assert.equal(entries[1].state, "draft");
+assert.equal(lifecycle.isTaskSummaryTerminal("completed"), true);
+assert.equal(lifecycle.isTaskSummaryTerminal("waiting_review"), true);
+assert.equal(lifecycle.isTaskSummaryTerminal("generating"), false);
+
+const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
+const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
+const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+assert(html.includes('id="generationTaskSidebar"'));
+assert(html.includes('id="newSuiteTask"'));
+assert(html.includes('id="newSingleTask"'));
+assert(styles.includes('.generation-task-entry[data-state="generating"]'));
+assert(styles.includes(".generation-task-unread"));
+assert(app.includes("intervalMs: 3000"));
+assert(app.includes("disposeGenerationWorkspace"));
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
+}
+
+async function verifyDisposedRefreshCannotRender() {
+  const drafts = deferred();
+  const summaries = deferred();
+  let renderCount = 0;
+  const listElement = { replaceChildren: () => { renderCount += 1; } };
+  const root = {
+    querySelector: () => listElement,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    contains: () => true
+  };
+  const originalDocument = global.document;
+  global.document = {
+    createDocumentFragment: () => ({ append: () => {} }),
+    createElement: () => ({ dataset: {}, append: () => {}, setAttribute: () => {} })
+  };
+  try {
+    const controller = mountWorkspaceTaskList({
+      root,
+      userId: "user_a",
+      draftStore: { list: () => drafts.promise },
+      fetchSummaries: () => summaries.promise,
+      coordinator: { activate: () => {} }
+    });
+    const refresh = controller.refresh();
+    controller.dispose();
+    drafts.resolve([]);
+    summaries.resolve({ tasks: [] });
+    await refresh;
+    assert.equal(renderCount, 0, "a disposed user session must ignore its late summary response");
+  } finally {
+    global.document = originalDocument;
+  }
+}
+
+verifyDisposedRefreshCannotRender()
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 15 })}\n`))
+  .catch((error) => {
+    process.stderr.write(`${error.stack || error.message}\n`);
+    process.exitCode = 1;
+  });

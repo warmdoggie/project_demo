@@ -205,6 +205,80 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || localStorage.getItem("frame-api-base-url")
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
+let generationDraftStore = null;
+let generationWorkspaceCoordinator = null;
+let generationWorkspaceTaskList = null;
+let generationActiveWorkspaceRef = null;
+
+function disposeGenerationWorkspace() {
+  generationWorkspaceTaskList?.dispose();
+  generationWorkspaceCoordinator?.dispose();
+  generationWorkspaceTaskList = null;
+  generationWorkspaceCoordinator = null;
+  generationDraftStore = null;
+  generationActiveWorkspaceRef = null;
+  const suiteButton = document.querySelector("#newSuiteTask");
+  const singleButton = document.querySelector("#newSingleTask");
+  if (suiteButton) suiteButton.onclick = null;
+  if (singleButton) singleButton.onclick = null;
+}
+
+async function initializeGenerationWorkspace(user) {
+  disposeGenerationWorkspace();
+  const root = document.querySelector("#generationTaskSidebar");
+  if (!root || !window.FrameWorkspaceDraftStore || !window.FrameWorkspaceCoordinator || !window.FrameWorkspaceTaskList) return;
+
+  const userId = user.id;
+  generationDraftStore = window.FrameWorkspaceDraftStore.create({ indexedDB });
+  generationWorkspaceCoordinator = window.FrameWorkspaceCoordinator.createWorkspaceCoordinator({
+    draftStore: generationDraftStore,
+    currentUserId: userId,
+    loadServerTask: (taskId, { signal } = {}) => apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal }),
+    saveActiveView: async (workspaceRef) => {
+      if (workspaceRef.source !== "local-draft") return;
+      const draft = await generationDraftStore.get(userId, workspaceRef.id);
+      if (!draft) return;
+      const captured = draft.workflowType === "suite"
+        ? window.TemuPromptOptimization?.captureDraft?.()
+        : window.FrameSingleWorkspace?.captureSingleDraft?.();
+      if (!captured) return;
+      await generationDraftStore.put(userId, {
+        ...draft,
+        title: captured.title ?? draft.title,
+        formState: captured.formState || captured,
+        selectedAssets: captured.selectedAssets || draft.selectedAssets,
+        attachments: captured.attachments || draft.attachments,
+        updatedAt: new Date().toISOString(),
+        lastViewedAt: new Date().toISOString()
+      });
+    },
+    renderWorkspace: async (workspace, context) => {
+      generationActiveWorkspaceRef = context.workspaceRef;
+      const workflowType = workspace.workflowType || workspace.task?.workflowType;
+      if (workflowType === "suite") {
+        showView("promptOptimization");
+        if (context.workspaceRef.source === "local-draft") window.TemuPromptOptimization?.restoreDraft?.(workspace);
+        else (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
+      } else {
+        showView("single");
+        if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
+        else window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
+      }
+    }
+  });
+  generationWorkspaceTaskList = window.FrameWorkspaceTaskList.mountWorkspaceTaskList({
+    root,
+    userId,
+    draftStore: generationDraftStore,
+    coordinator: generationWorkspaceCoordinator,
+    fetchSummaries: () => apiRequest("/api/tasks/summaries", { method: "GET" }),
+    getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
+    intervalMs: 3000
+  });
+  document.querySelector("#newSuiteTask").onclick = () => generationWorkspaceCoordinator.createDraft("suite");
+  document.querySelector("#newSingleTask").onclick = () => generationWorkspaceCoordinator.createDraft("single");
+  generationWorkspaceTaskList.start();
+}
 const FrameWorkspaceAccess = {
   canMutate(ownerUserId) {
     return Boolean(currentUser?.id && ownerUserId && currentUser.id === ownerUserId);
@@ -2205,6 +2279,7 @@ function updateAuthUI(user) {
     toggle.textContent = "退出";
     toggle.setAttribute("aria-label", "退出登录");
     if (views.workspace.el.classList.contains("active")) renderWorkspace();
+    initializeGenerationWorkspace(currentUser).catch((error) => console.error("[generation-workspace]", error));
     return;
   }
 
@@ -2214,6 +2289,7 @@ function updateAuthUI(user) {
   toggle.textContent = "登录";
   toggle.setAttribute("aria-label", "登录");
   if (views.workspace.el.classList.contains("active")) renderWorkspace();
+  disposeGenerationWorkspace();
 }
 
 function showAuthModal(message = "") {
