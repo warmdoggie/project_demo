@@ -6,7 +6,7 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 
 | Item | Value |
 | --- | --- |
-| Current production SHA | `0068f3de29d5fa8870ae6aab50df6f2d67d41822` |
+| Current production SHA | `51b4609ae52c48d49cc59e8f4b8891db7955c2b7` |
 | Approved application rollback SHA | `469908fea8a76d1335e5ff9fe0b5b42474928458` |
 | FRAME domain | `frame.heciai.net` |
 | GitLab domain | `gitlab.heciai.net` |
@@ -63,11 +63,12 @@ Mihomo is deliberately split: **Stage A installation** approval names the Stage 
 | APIMart provider | `AI_PROVIDER=apimart`; `APIMART_BASE_URL=https://api.apimart.ai/v1`; `APIMART_IMAGE_MODEL=gpt-image-2`; `APIMART_IMAGE_SIZE_PARAMETER=size`; `APIMART_DOWNLOAD_IMAGES=true`. |
 | Qwen transport | `PROMPT_PROVIDER_QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`; direct routing, not proxy routing. |
 | Qwen role mapping | `VISUAL_ANALYZER_PROVIDER=qwen`, `VISUAL_ANALYZER_MODEL=qwen3.7-plus`; `CREATIVE_PLANNER_PROVIDER=qwen`, `CREATIVE_PLANNER_MODEL=qwen3.7-plus`; `COPY_AGENT_PROVIDER=qwen`, `COPY_AGENT_MODEL=qwen3.7-plus`. |
+| Visual artifact authority | `VISUAL_PILOT_APPROVAL_KEY_ID=frame-prod-visual-approval-v1`; `VISUAL_PILOT_APPROVAL_SECRET` is configured root-only and is never recorded or displayed. |
 | Disabled features | `APIMART_EXACT_EDIT_ENABLED=false`; `FIDELITY_VERIFICATION_ENABLED=false`; `FIDELITY_PROVIDER=mock`; `PRECISION_FIDELITY_PROVIDER=mock`; `BACKGROUND_REMOVAL_ENABLED=false`. |
 
 ## Secret-valued settings
 
-`POSTGRES_PASSWORD`, the password component of `DATABASE_URL`, `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_NAME`, `DEFAULT_ADMIN_PASSWORD`, `SESSION_SECRET`, `APIMART_API_KEY`, and `PROMPT_PROVIDER_QWEN_API_KEY` are **configured root-only**. Any other provider credential, notification destination, certificate private key, GitLab credential, RAM credential, webhook, subscription URL, public IP address, or signed URL is also **configured root-only** or external to this repository.
+`POSTGRES_PASSWORD`, the password component of `DATABASE_URL`, `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_NAME`, `DEFAULT_ADMIN_PASSWORD`, `SESSION_SECRET`, `APIMART_API_KEY`, `PROMPT_PROVIDER_QWEN_API_KEY`, and `VISUAL_PILOT_APPROVAL_SECRET` are **configured root-only**. Any other provider credential, notification destination, certificate private key, GitLab credential, RAM credential, webhook, subscription URL, public IP address, or signed URL is also **configured root-only** or external to this repository.
 
 ## Backup, restore, evidence, and timers
 
@@ -87,6 +88,7 @@ Mihomo is deliberately split: **Stage A installation** approval names the Stage 
 
 ## Review invariants
 
+- Compare local `main`, GitLab `main`, GitHub `main`, and `/srv/frame/releases/state` independently. A match between any two does not imply that all four are synchronized.
 - Only `frame-app` and `frame-postgres` are the long-lived FRAME production containers; background-removal and Python containers are absent.
 - OSS bucket `heci-002` is private with Block Public Access, AES256 default encryption, versioning, and `frame/` prefix-scoped RAM access.
 - The shared-ingress path requires the two-phase `--prepare-first` -> ingress cutover -> `--resume-first` release sequence.
