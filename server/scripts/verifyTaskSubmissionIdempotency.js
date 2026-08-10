@@ -9,12 +9,12 @@ const {
 const SUBMISSION_ID = "3d25f350-6c35-4f7f-9121-d8086909cc48";
 const PRODUCT_SUBMISSION_ID = "88b7445e-7b5d-47c2-a976-4ab501679357";
 
-function productCardRequest() {
+function productCardRequest(clientSubmissionId = PRODUCT_SUBMISSION_ID) {
   return {
     task: {
       title: "Lip set from product card",
       workflowType: "suite",
-      clientSubmissionId: PRODUCT_SUBMISSION_ID,
+      clientSubmissionId,
       brief: {
         productCardSource: {
           productCardId: "card_lip",
@@ -60,6 +60,12 @@ async function main() {
     assert.equal(duplicate.id, first.id, "same owner and submission ID reuse a task reservation");
     assert.equal(database.current.tasks.filter((task) => task.clientSubmissionId === SUBMISSION_ID && task.ownerUserId === userA.id).length, 1);
 
+    const caseDuplicate = await taskService.createTask({
+      title: "Lip set", workflowType: "suite", clientSubmissionId: SUBMISSION_ID.toUpperCase()
+    }, userA);
+    assert.equal(caseDuplicate.id, first.id, "UUID casing reuses the same task reservation");
+    assert.equal(caseDuplicate.clientSubmissionId, SUBMISSION_ID, "stored submission IDs use lowercase canonical form");
+
     const beforeConflict = clone(database.current);
     await assert.rejects(
       () => taskService.createTask({ title: "Changed", workflowType: "suite", clientSubmissionId: SUBMISSION_ID }, userA),
@@ -73,11 +79,35 @@ async function main() {
     assert.notEqual(otherOwner.id, first.id, "another owner may reuse the UUID without seeing the first task");
     assert.equal(otherOwner.ownerUserId, userB.id);
 
+    const concurrentSubmissionId = "6a76c73b-4387-4abf-956a-92b138c59583";
+    const [concurrentFirst, concurrentDuplicate] = await Promise.all([
+      taskService.createTask({ title: "Concurrent task", workflowType: "single", clientSubmissionId: concurrentSubmissionId }, userA),
+      taskService.createTask({ title: "Concurrent task", workflowType: "single", clientSubmissionId: concurrentSubmissionId }, userA)
+    ]);
+    assert.equal(concurrentDuplicate.id, concurrentFirst.id, "concurrent task reservations reuse one task");
+    assert.equal(database.current.tasks.filter((task) => task.clientSubmissionId === concurrentSubmissionId).length, 1);
+
+    const concurrentProductSubmissionId = "dbbc19f1-d8ae-4692-8297-43a520646738";
+    const [concurrentProductFirst, concurrentProductDuplicate] = await Promise.all([
+      taskService.createTaskFromProductCard(productCardRequest(concurrentProductSubmissionId), userA),
+      taskService.createTaskFromProductCard(productCardRequest(concurrentProductSubmissionId), userA)
+    ]);
+    assert.equal(concurrentProductDuplicate.task.id, concurrentProductFirst.task.id, "concurrent product-card reservations reuse one task");
+    assert.deepEqual(concurrentProductDuplicate.assets.map((asset) => asset.id), concurrentProductFirst.assets.map((asset) => asset.id));
+    assert.equal(database.current.assets.filter((asset) => asset.taskId === concurrentProductFirst.task.id).length, 1);
+
     const productFirst = await taskService.createTaskFromProductCard(productCardRequest(), userA);
+    database.current.assets.push({
+      id: "asset_unrelated",
+      taskId: productFirst.task.id,
+      type: "reference_layout",
+      metadata: {},
+      createdAt: "2026-08-07T02:00:00.000Z"
+    });
     const productDuplicate = await taskService.createTaskFromProductCard(productCardRequest(), userA);
     assert.equal(productDuplicate.task.id, productFirst.task.id, "product-card retry reuses its task");
-    assert.deepEqual(productDuplicate.assets.map((asset) => asset.id), productFirst.assets.map((asset) => asset.id));
-    assert.equal(database.current.assets.filter((asset) => asset.taskId === productFirst.task.id).length, 1, "product-card retry does not duplicate assets");
+    assert.deepEqual(productDuplicate.assets.map((asset) => asset.id), productFirst.assets.map((asset) => asset.id), "product-card retry returns only its original source assets");
+    assert.equal(database.current.assets.filter((asset) => asset.taskId === productFirst.task.id).length, 2, "product-card retry does not duplicate source assets");
 
     const generationInput = {
       imageType: "main",
@@ -110,7 +140,7 @@ async function main() {
     assert.equal(parallelDuplicate.job.id, parallelFirst.job.id, "concurrent retries reuse the same generation job");
     assert.equal(database.current.generationJobs.filter((job) => job.taskId === parallelTask.id).length, 1);
 
-    process.stdout.write(`${JSON.stringify({ ok: true, cases: 14 })}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: true, cases: 21 })}\n`);
   } finally {
     restoreStorage();
   }

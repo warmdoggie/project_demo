@@ -41,7 +41,7 @@ function normalizeClientSubmissionId(value) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientSubmissionId)) {
     throw createHttpError(400, "VALIDATION_ERROR", "clientSubmissionId must be a UUID string");
   }
-  return clientSubmissionId;
+  return clientSubmissionId.toLowerCase();
 }
 
 function productCardSelectionStale() {
@@ -245,7 +245,8 @@ async function createTaskFromProductCard(input, actorInput) {
     if (existing) {
       if (existing.submissionFingerprint !== submissionFingerprint) throw submissionIdempotencyConflict();
       createdTask = existing;
-      createdAssets = db.assets.filter((asset) => asset.taskId === existing.id);
+      const originalAssetIds = new Set(existing.submissionAssetIds || []);
+      createdAssets = db.assets.filter((asset) => originalAssetIds.has(asset.id));
       return db;
     }
     const expectedCard = input?.expectedSelection?.card || {};
@@ -314,6 +315,7 @@ async function createTaskFromProductCard(input, actorInput) {
       createdBy: normalizedInput.createdBy,
       createdAt: now
     }));
+    createdTask.submissionAssetIds = createdAssets.map((asset) => asset.id);
     let next = appendAuditLog({
       ...db,
       tasks: [createdTask, ...db.tasks],
