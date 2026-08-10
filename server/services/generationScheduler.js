@@ -97,11 +97,20 @@ function createGenerationScheduler({
       onError(error);
     } finally {
       dispatching = false;
-      resolveIdleWaiters();
+      if (dispatchPending) {
+        dispatchPending = false;
+        requestDispatch();
+      } else {
+        resolveIdleWaiters();
+      }
     }
   }
 
   function requestDispatch() {
+    if (dispatching) {
+      dispatchPending = true;
+      return;
+    }
     if (dispatchPending) return;
     dispatchPending = true;
     queueMicrotask(dispatch);

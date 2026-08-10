@@ -9,7 +9,7 @@ const scripts = [
   ["workspace coordinator isolation", "verifyWorkspaceCoordinator.js", 7],
   ["multi-task workspace UI", "verifyMultiTaskWorkspaceUi.js", 15],
   ["authenticated workspace summaries and idempotency", "verifyWorkspaceIsolationHttp.js", 61],
-  ["task-fair global scheduling", "verifyGenerationScheduler.js", 12],
+  ["task-fair global scheduling", "verifyGenerationScheduler.js", 14],
   ["background generation and restart recovery", "verifyAsyncGeneration.js", 64]
 ];
 

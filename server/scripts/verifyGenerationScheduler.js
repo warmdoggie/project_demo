@@ -128,11 +128,31 @@ async function verifyResolutionRetry() {
   assert.equal(runCount, 1, "a task lookup failure must not permanently suppress the job ID");
 }
 
+async function verifyImmediateStepsReachIdle() {
+  let runCount = 0;
+  let idleResolved = false;
+  const scheduler = createGenerationScheduler({
+    globalConcurrency: 4,
+    resolveTaskId: async (jobId) => jobId,
+    runStep: async () => {
+      runCount += 1;
+      return { hasMore: false };
+    }
+  });
+  for (let index = 0; index < 20; index += 1) scheduler.enqueue(`immediate_${index}`);
+  scheduler.whenIdle().then(() => { idleResolved = true; });
+  for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+
+  assert.equal(runCount, 20);
+  assert.equal(idleResolved, true, "immediately completed steps must clear pending dispatch state");
+}
+
 async function main() {
   await verifyGlobalFairness();
   await verifyTailRequeue();
   await verifyResolutionRetry();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 12 })}\n`);
+  await verifyImmediateStepsReachIdle();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 14 })}\n`);
 }
 
 main().catch((error) => {
