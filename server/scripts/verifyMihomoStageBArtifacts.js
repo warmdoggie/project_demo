@@ -31,6 +31,7 @@ function verifyConfig() {
     "  auto-redirect: true",
     "  auto-detect-interface: true",
     "  strict-route: true",
+    "  override-destination: true",
     "  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable",
     "  - MATCH,DIRECT"
   ]) assert(source.includes(line), `Stage B config must contain ${line}`);

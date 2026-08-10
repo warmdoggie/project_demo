@@ -9,6 +9,7 @@ ipv6: false
 
 sniffer:
   enable: true
+  override-destination: true
   sniff:
     TLS:
       ports:
