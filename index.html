@@ -27,27 +27,60 @@
       </div>
 
       <nav class="nav-list" aria-label="主导航">
-        <button class="nav-item active" data-view="request">
-          <span>＋</span>选择制作方式
+        <button class="nav-item active" data-view="request" aria-label="选择制作方式">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M12 8v8M8 12h8"></path></svg>
+          </span>
+          <span class="nav-label">选择制作方式</span>
         </button>
-        <button class="nav-item" data-view="promptOptimization"><span>✦</span>AI 套图策划</button>
-        <button class="nav-item" data-view="single">
-          <span>◇</span>AI 单张制作
+        <button class="nav-item" data-view="promptOptimization" aria-label="AI 套图策划">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.4 4.1 4.1 1.4-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3Z"></path><path d="m18 15 .8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15Z"></path></svg>
+          </span>
+          <span class="nav-label">AI 套图策划</span>
         </button>
-        <button class="nav-item" data-view="precision">
-          <span>⌖</span>精确需求制作
+        <button class="nav-item" data-view="single" aria-label="AI 单张制作">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="1.5"></circle><path d="m5.5 18 4.5-4.5 3 3 2.5-2.5 3 3"></path></svg>
+          </span>
+          <span class="nav-label">AI 单张制作</span>
         </button>
-        <button class="nav-item" data-view="productLibrary"><span>▦</span>商品库</button>
-        <button class="nav-item" data-view="visualAnnotation"><span>▣</span>视觉标注</button>
-        <button class="nav-item" data-view="history">
-          <span>◷</span>保存历史
+        <button class="nav-item" data-view="precision" aria-label="精确需求制作">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path><circle cx="12" cy="12" r="1"></circle></svg>
+          </span>
+          <span class="nav-label">精确需求制作</span>
         </button>
-        <button class="nav-item" data-view="workspace">
-          <span>▦</span>美工工作台
+        <button class="nav-item" data-view="productLibrary" aria-label="商品库">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 8 8-4 8 4-8 4-8-4Z"></path><path d="m4 8 8 4 8-4v8l-8 4-8-4V8Z"></path><path d="M12 12v8"></path></svg>
+          </span>
+          <span class="nav-label">商品库</span>
+        </button>
+        <button class="nav-item" data-view="visualAnnotation" aria-label="视觉标注">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M9 4v16M15 4v16M4 9h16M4 15h16"></path><circle cx="15" cy="9" r="1.5"></circle></svg>
+          </span>
+          <span class="nav-label">视觉标注</span>
+        </button>
+        <button class="nav-item" data-view="history" aria-label="保存历史">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5M12 7v5l3 2"></path></svg>
+          </span>
+          <span class="nav-label">保存历史</span>
+        </button>
+        <button class="nav-item" data-view="workspace" aria-label="美工工作台">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
+          </span>
+          <span class="nav-label">美工工作台</span>
           <b class="nav-badge">3</b>
         </button>
-        <button class="nav-item" data-view="review">
-          <span>✓</span>审核返修
+        <button class="nav-item" data-view="review" aria-label="审核返修">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 12 4 4 7-8"></path><path d="m10 16 3 3 8-10"></path></svg>
+          </span>
+          <span class="nav-label">审核返修</span>
           <b class="nav-badge muted">2</b>
         </button>
       </nav>

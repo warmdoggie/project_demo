@@ -47,6 +47,28 @@ expect(!serverIndex.includes('app.use("/ui-legacy"'), "The obsolete legacy UI ro
 expect(html.includes('<div class="app-shell sidebar-collapsed">'), "Sidebar should be collapsed in the initial HTML");
 expect(/id="sidebarToggle"[^>]*aria-expanded="false"/.test(html), "Collapsed sidebar toggle should start with accurate accessibility state");
 expect(appJs.includes('classList.toggle("sidebar-collapsed")'), "Sidebar should remain manually expandable after the initial collapse");
+const navigationLabels = [
+  "选择制作方式",
+  "AI 套图策划",
+  "AI 单张制作",
+  "精确需求制作",
+  "商品库",
+  "视觉标注",
+  "保存历史",
+  "美工工作台",
+  "审核返修"
+];
+const navigationSection = html.slice(
+  html.indexOf('<nav class="nav-list"'),
+  html.indexOf("</nav>", html.indexOf('<nav class="nav-list"')) + 6
+);
+expect((navigationSection.match(/class="nav-icon"/g) || []).length === 9, "Sidebar should render nine semantic navigation icons");
+expect((navigationSection.match(/class="nav-label"/g) || []).length === 9, "Sidebar should render nine navigation labels");
+expect((navigationSection.match(/<svg[^>]+aria-hidden="true"/g) || []).length === 9, "Sidebar SVG icons should be decorative to assistive technology");
+expect(!/<span>[＋✦◇⌖▦▣◷✓]<\/span>/.test(navigationSection), "Sidebar should not use ambiguous character glyphs as navigation icons");
+for (const label of navigationLabels) {
+  expect(navigationSection.includes(`<span class="nav-label">${label}</span>`), `Sidebar should expose the ${label} label`);
+}
 const authControlsSection = appJs.slice(
   appJs.indexOf("function initAuthControls()"),
   appJs.indexOf("function workflowAssets")
@@ -63,4 +85,4 @@ expect(
   "Single-image workspace should allow page-level wheel scrolling while keeping a bounded three-pane shell"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 50 }, null, 2));
