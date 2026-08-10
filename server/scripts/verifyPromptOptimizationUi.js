@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { createPromptOptimizationWorkspaceState } = require("../../promptOptimizationWorkspace");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -10,6 +11,14 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const workspace = fs.readFileSync(path.join(root, "promptOptimizationWorkspace.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+const workspaceA = createPromptOptimizationWorkspaceState();
+const workspaceB = createPromptOptimizationWorkspaceState();
+workspaceA.restore({ productName: "A", suiteSlotDrafts: [{ slotType: "hero" }] });
+workspaceB.restore({ productName: "B", suiteSlotDrafts: [{ slotType: "comparison" }] });
+expect(workspaceA.capture().productName === "A", "Suite workspace A retains its own product name");
+expect(workspaceB.capture().productName === "B", "Suite workspace B retains its own product name");
+expect(workspaceA.capture().suiteSlotDrafts[0].slotType === "hero", "Suite workspace A retains its own slots");
+expect(workspaceB.capture().suiteSlotDrafts[0].slotType === "comparison", "Suite workspace B retains its own slots");
 expect(html.includes('id="promptOptimizationView"'), "Prompt optimization workspace exists");
 expect(html.includes('data-view="promptOptimization"'), "Sidebar exposes prompt optimization workspace");
 expect(html.includes('id="temuWorkspaceStages"'), "Unified workspace exposes three stages");
@@ -29,6 +38,10 @@ expect(workspace.includes('setWorkspaceStage("prompts")'), "Generated Prompt pla
 expect(workspace.includes('setWorkspaceStage("results")'), "Suite generation advances immediately to result stage");
 expect(workspace.includes("function focusPromptItem"), "Result selection can focus its Prompt card");
 expect(workspace.includes("function openFidelityReview"), "Unified workspace loads a selected fidelity report");
+expect(workspace.includes("captureDraft"), "Unified workspace captures the active local draft");
+expect(workspace.includes("restoreDraft"), "Unified workspace restores an isolated local draft");
+expect(workspace.includes("openServerTask"), "Unified workspace opens persisted tasks in coordinator context");
+expect(workspace.includes("disposeActiveTask"), "Unified workspace disposes only its active task poller");
 expect(workspace.includes("onApproved"), "Manual approval refreshes the task projection");
 expect(!workspace.includes('class="temu-generation-result"'), "Prompt cards no longer embed generated images");
 expect(workspace.includes("data-suite-slot-direction"), "Each suite slot accepts a user direction");
@@ -49,7 +62,11 @@ expect(!generateSuiteSection.includes("Promise.allSettled"), "Prompt suite resul
 expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
 expect(workspace.includes('class="temu-standard-evidence"'), "Product standards should be collapsed into fidelity evidence");
 expect(workspace.includes("verificationCheckLabels"), "Fidelity check names should be readable Chinese labels");
-const verificationRenderSection = workspace.slice(workspace.indexOf("function renderVerificationReport"), workspace.indexOf("renderSuitePositions();"));
+const verificationRenderStart = workspace.indexOf("function renderVerificationReport");
+const verificationRenderSection = workspace.slice(
+  verificationRenderStart,
+  workspace.indexOf("renderSuitePositions();", verificationRenderStart)
+);
 expect(
   verificationRenderSection.includes('<div class="temu-verification-images">${generatedImage}</div>'),
   "Generated output should be the only image in the default result view"
@@ -87,6 +104,8 @@ expect(workspace.includes("技术详情"), "Machine creative fields are hidden i
 expect(workspace.includes('button.textContent = "正在规划套图差异…"'), "Approval button exposes its working state");
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "Workspace delegates task, asset, plan, and analysis creation to the tested orchestration seam");
+expect(workspace.includes("clientSubmissionId"), "Suite task reservation reuses the local draft submission ID");
+expect(generateSuiteSection.includes("FrameGenerationWorkspace?.markQueued"), "Suite draft is handed off only after generation jobs are queued");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
 expect(workspace.includes("/assets/from-reference-library"), "TEMU library images become task assets without re-uploading");
@@ -133,4 +152,4 @@ expect(
   "A started job switches to explicit regeneration before opening the result pane"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 78 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 86 }, null, 2));

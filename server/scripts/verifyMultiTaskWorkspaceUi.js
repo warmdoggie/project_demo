@@ -37,6 +37,14 @@ assert(styles.includes('.generation-task-entry[data-state="generating"]'));
 assert(styles.includes(".generation-task-unread"));
 assert(app.includes("intervalMs: 3000"));
 assert(app.includes("disposeGenerationWorkspace"));
+const promptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
+assert(promptWorkspace.includes("createPromptOptimizationWorkspaceState"));
+assert(promptWorkspace.includes("captureDraft"));
+assert(promptWorkspace.includes("restoreDraft"));
+assert(promptWorkspace.includes("openServerTask"));
+assert(promptWorkspace.includes("disposeActiveTask"));
+assert(!app.includes("currentSuiteGeneration"));
+assert(!app.includes("suiteTaskPollController"));
 
 function deferred() {
   let resolve;

@@ -107,9 +107,7 @@ let currentPromptTab = "model";
 let selectedSuiteImage = null;
 const selectedSuiteImages = new Set();
 let suiteGenerated = false;
-let currentSuiteGeneration = null;
-let suiteOpenToken = 0;
-let suiteTaskPollController = null;
+const suiteWorkspaceRuntime = { generation: null, openToken: 0, pollController: null };
 const suiteUi = Object.freeze({
   revisionPrompt: "#temuSuiteRevisionPrompt",
   applyRevision: "#temuApplySuiteRevision",
@@ -211,6 +209,8 @@ let generationWorkspaceTaskList = null;
 let generationActiveWorkspaceRef = null;
 
 function disposeGenerationWorkspace() {
+  window.TemuPromptOptimization?.disposeActiveTask?.();
+  window.FrameSingleWorkspace?.disposeSingleTask?.();
   generationWorkspaceTaskList?.dispose();
   generationWorkspaceCoordinator?.dispose();
   generationWorkspaceTaskList = null;
@@ -257,7 +257,7 @@ async function initializeGenerationWorkspace(user) {
       const workflowType = workspace.workflowType || workspace.task?.workflowType;
       if (workflowType === "suite") {
         showView("promptOptimization");
-        if (context.workspaceRef.source === "local-draft") window.TemuPromptOptimization?.restoreDraft?.(workspace);
+        if (context.workspaceRef.source === "local-draft") await window.TemuPromptOptimization?.restoreDraft?.(workspace);
         else (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
       } else {
         showView("single");
@@ -279,6 +279,16 @@ async function initializeGenerationWorkspace(user) {
   document.querySelector("#newSingleTask").onclick = () => generationWorkspaceCoordinator.createDraft("single");
   generationWorkspaceTaskList.start();
 }
+
+window.FrameGenerationWorkspace = {
+  async markQueued(taskId) {
+    const localRef = generationActiveWorkspaceRef;
+    if (!generationWorkspaceCoordinator || localRef?.source !== "local-draft") return;
+    await generationWorkspaceCoordinator.markQueued(localRef.id, taskId);
+    generationActiveWorkspaceRef = { source: "server-task", id: taskId };
+    await generationWorkspaceTaskList?.refresh();
+  }
+};
 const FrameWorkspaceAccess = {
   canMutate(ownerUserId) {
     return Boolean(currentUser?.id && ownerUserId && currentUser.id === ownerUserId);
@@ -2245,6 +2255,7 @@ document.querySelector("#referenceLibraryUpload").addEventListener("change", asy
 
 window.FrameAssetLibrary = {
   get: (inputId) => assetLibrarySelection.get(inputId),
+  replace: (inputId, assets) => assetLibrarySelection.replace(inputId, assets),
   remove: (inputId, assetId) => assetLibrarySelection.replace(
     inputId,
     assetLibrarySelection.get(inputId).filter((asset) => asset.id !== assetId)
@@ -2917,7 +2928,7 @@ function resetSuiteGeneratedPreviews() {
     delete artboard.dataset.assetId;
     delete artboard.dataset.imageUrl;
   });
-  currentSuiteGeneration = null;
+  suiteWorkspaceRuntime.generation = null;
 }
 
 function renderSingleGeneratedImage(assets = []) {
@@ -3270,10 +3281,10 @@ function renderTaskRows(tasks) {
   });
 }
 
-async function openTask(taskId) {
-  suiteTaskPollController?.abort();
-  const openToken = ++suiteOpenToken;
-  const detail = await apiRequest(`/api/tasks/${taskId}`, { method: "GET" });
+async function openTask(taskId, context = {}) {
+  suiteWorkspaceRuntime.pollController?.abort();
+  const openToken = ++suiteWorkspaceRuntime.openToken;
+  const detail = context.detail || await apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal: context.signal });
   const { task, jobs = [], versions = [], assets = [] } = detail;
   setGenerationReadOnly(task.ownerUserId);
   const latestJob = task.workflowType === "suite"
@@ -3291,21 +3302,22 @@ async function openTask(taskId) {
     window.TemuPromptOptimization?.openTask?.(detail);
     window.TemuPromptOptimization?.setStage("results");
     document.querySelector("#suiteArtboards").hidden = false;
-    currentSuiteGeneration = { task, ...suiteDetail };
+    suiteWorkspaceRuntime.generation = { task, ...suiteDetail };
     suiteGenerated = suiteDetail.versions.length > 0;
     renderSuiteJob({ ...suiteDetail, task });
     if (promptSuite && !GenerationLifecycle.promptSuiteIsTerminal(detail)) {
-      suiteTaskPollController = new AbortController();
+      suiteWorkspaceRuntime.pollController = new AbortController();
+      context.signal?.addEventListener("abort", () => suiteWorkspaceRuntime.pollController?.abort(), { once: true });
       GenerationLifecycle.pollPromptSuiteTask({
         taskId,
-        signal: suiteTaskPollController.signal,
-        intervalMs: 700,
+        signal: suiteWorkspaceRuntime.pollController.signal,
+        intervalMs: 1000,
         fetchTask: (id) => apiRequest(`/api/tasks/${id}`, { method: "GET" }),
         onUpdate: (taskDetail) => {
-          if (openToken !== suiteOpenToken) return;
+          if (openToken !== suiteWorkspaceRuntime.openToken || context.signal?.aborted) return;
           const refreshedSuite = promptSuiteDetail(taskDetail);
           if (!refreshedSuite) return;
-          currentSuiteGeneration = { task: taskDetail.task, ...refreshedSuite };
+          suiteWorkspaceRuntime.generation = { task: taskDetail.task, ...refreshedSuite };
           suiteGenerated = refreshedSuite.versions.length > 0;
           renderSuiteJob({ ...refreshedSuite, task: taskDetail.task });
         }
@@ -3314,13 +3326,16 @@ async function openTask(taskId) {
       });
     }
     if (!promptSuite && latestJob && !["succeeded", "manual_review_required", "partial_failed", "failed"].includes(latestJob.status)) {
+      suiteWorkspaceRuntime.pollController = new AbortController();
+      context.signal?.addEventListener("abort", () => suiteWorkspaceRuntime.pollController?.abort(), { once: true });
       GenerationLifecycle.pollJob({
         jobId: latestJob.id,
         fetchJob: loadBackendGeneration,
-        intervalMs: 700,
+        signal: suiteWorkspaceRuntime.pollController.signal,
+        intervalMs: 1000,
         onUpdate: (jobDetail) => {
-          if (openToken !== suiteOpenToken) return;
-          currentSuiteGeneration = { task, ...jobDetail };
+          if (openToken !== suiteWorkspaceRuntime.openToken || context.signal?.aborted) return;
+          suiteWorkspaceRuntime.generation = { task, ...jobDetail };
           suiteGenerated = jobDetail.versions.length > 0;
           renderSuiteJob({ ...jobDetail, task });
         }
@@ -3357,7 +3372,13 @@ async function openTask(taskId) {
   setGenerationReadOnly(task.ownerUserId);
 }
 
-window.FrameSuiteWorkspace = { openTask };
+function disposeActiveSuiteTask() {
+  suiteWorkspaceRuntime.openToken += 1;
+  suiteWorkspaceRuntime.pollController?.abort();
+  suiteWorkspaceRuntime.pollController = null;
+}
+
+window.FrameSuiteWorkspace = { openTask, disposeActiveTask: disposeActiveSuiteTask };
 
 document.querySelector("#taskList")?.addEventListener("click", (event) => {
   const descriptionToggle = event.target.closest("[data-task-description-toggle]");
@@ -3900,14 +3921,14 @@ async function generateSuite() {
       imageType: "main",
       size: document.querySelector("#suiteRatio")?.value || "1:1"
     });
-    currentSuiteGeneration = { task, ...generation };
+    suiteWorkspaceRuntime.generation = { task, ...generation };
     renderSuiteJob({ job: generation.job, assets: [], versions: [] });
     const completed = await GenerationLifecycle.pollJob({
       jobId: generation.job.id,
       fetchJob: loadBackendGeneration,
       intervalMs: 700,
       onUpdate: (detail) => {
-        currentSuiteGeneration = { task, ...detail };
+        suiteWorkspaceRuntime.generation = { task, ...detail };
         suiteGenerated = detail.versions.length > 0;
         renderSuiteJob(detail);
       }

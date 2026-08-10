@@ -64,10 +64,10 @@ expect((html.match(/class="suite-artboard generation-slot/g) || []).length === 6
 expect(html.includes("data-slot-status=\"idle\""), "Generation slots should expose a truthful status state");
 expect(html.includes("保存当前单张"), "Single-image save action remains available");
 expect(app.includes("data-task-id"), "Workspace actions should carry a task ID");
-expect(app.includes("async function openTask(taskId)"), "Workspace should open a specific persisted task");
+expect(app.includes("async function openTask(taskId, context = {})"), "Workspace should open a specific persisted task in coordinator context");
 expect(app.includes("function promptSuiteDetail"), "Suite canvas should adapt independent Prompt jobs into its render contract");
 expect(app.includes("detail.promptSuite"), "Suite canvas should consume the persisted Prompt-suite projection");
-const openTaskSection = app.slice(app.indexOf("async function openTask(taskId)"), app.indexOf("window.FrameSuiteWorkspace"));
+const openTaskSection = app.slice(app.indexOf("async function openTask(taskId, context = {})"), app.indexOf("window.FrameSuiteWorkspace"));
 expect(openTaskSection.includes('showView("promptOptimization")'), "Suite tasks open in the unified workspace");
 expect(openTaskSection.includes('window.TemuPromptOptimization?.setStage("results")'), "Reopened suite tasks enter the result stage");
 expect(!openTaskSection.includes('showView("suite")'), "No task opens the removed standalone suite view");
@@ -123,8 +123,9 @@ expect(app.includes("fidelity-retry-action"), "Failed fidelity slots should expo
 expect(app.includes('selector.disabled = readOnly || slot.status !== "succeeded" || !fidelityAccepted'), "Only writable, policy-accepted succeeded slots should become selectable candidates");
 expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");
 expect(app.includes("/assets/from-reference-library"), "Generation should reuse library files without uploading them again");
-expect(app.includes("suiteOpenToken"), "Suite polling should ignore stale task updates");
-expect(app.includes("openToken !== suiteOpenToken"), "Suite polling should guard against cross-task rerenders");
+expect(!app.includes("suiteOpenToken"), "Suite polling should not retain the legacy global token");
+expect(app.includes("openToken !== suiteWorkspaceRuntime.openToken"), "Suite polling should guard against cross-task rerenders");
+expect(app.includes("context.signal?.aborted"), "Suite polling should reject stale coordinator contexts");
 expect(app.includes("suiteGenerated = detail.versions.length > 0;"), "Partially generated suite images should become previewable before the job finishes");
 expect(app.includes("/api/revision-batches"), "AI repair should use persisted revision batches");
 expect(app.includes("/selection"), "Adopted versions should be persisted through the API");
