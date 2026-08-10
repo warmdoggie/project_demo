@@ -1,6 +1,6 @@
 # Reproducible Single-ECS Deployment Workflow
 
-Use this workflow only for the approved Ubuntu 24.04 ECS that cohosts FRAME and GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `0068f3de29d5fa8870ae6aab50df6f2d67d41822`; the approved application rollback is `469908fea8a76d1335e5ff9fe0b5b42474928458`.
+Use this workflow only for the approved Ubuntu 24.04 ECS that cohosts FRAME and GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `51b4609ae52c48d49cc59e8f4b8891db7955c2b7`; the approved application rollback is `469908fea8a76d1335e5ff9fe0b5b42474928458`.
 
 Every privileged FRAME deployment action after bootstrap is dispatched through `sudo /usr/local/sbin/frame-operations`; do not run a checkout `deploy/scripts/*`, Compose release command, backup, restore, or ingress-switch script directly. Use the authoritative [production runbook](../../../../docs/operations/frame-production-runbook.md) and [shared-ingress runbook](../../../../docs/operations/frame-gitlab-cohost-runbook.md) for their full, reviewed command blocks.
 
@@ -47,6 +47,32 @@ The [architecture and authorization gates](architecture-and-authorization-gates.
 | 20. Update release | Exact-SHA release approval naming a new immutable SHA, target ECS environment, and `release` action; clean fetched checkout, validated root snapshot, and verified pre-update backup. The release backup also requires OSS-mutation approval naming bucket `heci-002`, object scope `frame/backups/postgres/...`, and `PutObject`. Run `sudo /usr/local/sbin/frame-operations release <sha>` (or the tag form with independent `APPROVED_RELEASE_SHA`). | Exact archive build evidence, healthy matching labels/health, verified backup, and atomically updated release state. | Release recovers the recorded app/state or stops explicitly; database restore is not part of update rollback. | Missing release/OSS gate, SHA/archive/label/health/backup/state mismatch, or destructive schema requirement. |
 | 21. Roll back application | Exact-SHA rollback approval naming immutable SHA `469908fea8a76d1335e5ff9fe0b5b42474928458`, target ECS environment, and `rollback` action; the approved local rollback image exists. Run `sudo /usr/local/sbin/frame-operations release --rollback 469908fea8a76d1335e5ff9fe0b5b42474928458`. | Both OCI labels, health, and atomically published state identify the rollback SHA. | The release script restores original app version/state on activation failure or stops the app if recovery cannot be proven. | Missing rollback gate, image absent/unverified, a database restore is implied, or state/health recovery fails. |
 | 22. Clean evidence safely | Completed or stopped stage with a non-secret evidence record. Remove only transient credential helpers, temporary build/restore files, and operator-session secret copies through their owning procedure. | Required root-only evidence, release state, checksums, backups, manifests, logs, and exact ingress rollback directory remain available. | No rollback for deleted transients; never delete authoritative evidence as cleanup. | Cleanup would remove a backup, manifest, release state, rollback directory, root-only evidence, or could expose a secret. |
+
+## Pre-activation protected-key preflight
+
+Before any image build or activation, derive the required protected key names from the exact candidate's runtime initialization paths and the reviewed production inventory. Validate only these facts:
+
+- `/etc/frame` and `/etc/frame/production.env` retain their required real-path, owner, and mode boundary;
+- every required key occurs exactly once;
+- non-secret identifiers equal their approved values;
+- secret-valued entries are nonempty and match only their approved length or character-class contract;
+- the candidate SHA, installed operations snapshot, and clean checkout still agree.
+
+Never print an environment value, run `env`, source the file into an evidence-producing shell, or use `docker compose config` as proof. A missing key stops before build and activation. Adding or replacing a key consumes the protected-environment modification gate and uses a root-only pre-apply copy, a root-owned mode-0600 temporary file, atomic rename, presence/format-only verification, and rollback on failure.
+
+## Isolated candidate-startup probe
+
+Use this checkpoint after a candidate startup or health failure and before any production retry:
+
+1. Require the exact already-built image and confirm the recorded production app is healthy. Do not stop or replace it.
+2. Create uniquely named disposable Docker network, PostgreSQL, and candidate containers. Generate the database password in the child process only.
+3. Override the candidate's diagnostic `DATABASE_URL` so it can never reach production PostgreSQL. Preserve the rest of the protected environment without printing it.
+4. Use bounded `pg_isready` inside the disposable PostgreSQL container. Do not assume a plain `postgres:16-alpine` container has a Docker healthcheck.
+5. Bind the disposable candidate only to a different loopback port. Validate the complete health JSON, PostgreSQL storage identity, and the expected exact SHA. Make zero provider requests.
+6. Run strict mode inside a bounded child shell, not the interactive Workbench parent. An EXIT trap removes only the exact disposable containers and network and unsets the process secret.
+7. Require an explicit cleanup marker and independent absence checks. Preserve only a sanitized classification such as missing required key, storage initialization failure, health mismatch, or PASS.
+
+An isolated PASS narrows the failure boundary; it is not release authorization. Before retrying production, obtain every applicable mutation gate again or confirm that the existing gate explicitly remains valid for the same target, action, and exact SHA. A failed release must keep the authoritative release state unchanged and recover the recorded app without a database restore.
 
 ## Invariants
 
