@@ -23,6 +23,24 @@
     return Array.isArray(value) ? value.map(text).filter(Boolean).join("; ") : text(value);
   }
 
+  function buildProductCardMaterialFeedback(workflow, result) {
+    const inputId = {
+      promptOptimization: "temuStandardFiles",
+      single: "singleProductFile"
+    }[workflow] || "";
+    if (!inputId) return { inputId: "", items: [] };
+    return {
+      inputId,
+      items: (Array.isArray(result?.images) ? result.images : []).map((image) => ({
+        id: text(image?.id),
+        fileName: text(image?.fileName) || "商品卡图片",
+        thumbnailUrl: text(image?.thumbnailUrl || image?.url),
+        sourceLabel: "来自商品卡",
+        removable: false
+      }))
+    };
+  }
+
   function differingEmptyFields(skuFacts) {
     return new Set([...TEXT_FACT_FIELDS, ...ARRAY_FACT_FIELDS].filter((field) => {
       const values = skuFacts.map((entry) => renderedFactValue(entry?.facts?.[field]));
@@ -475,6 +493,7 @@
     ARRAY_FACT_FIELDS,
     TEXT_FACT_FIELDS,
     appendSkuFactsToPrompt,
+    buildProductCardMaterialFeedback,
     buildPromptOptimizationFacts,
     buildReviewedSubmissionFacts,
     buildSkuReviewRows,
