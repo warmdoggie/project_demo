@@ -48,6 +48,7 @@ proxy-groups:
 rules:
   - DOMAIN,api.apimart.ai,APIMart Stable
   - DOMAIN-SUFFIX,apimart.ai,APIMart Stable
+  - DOMAIN-SUFFIX,getapib.org,APIMart Stable
   - DOMAIN-SUFFIX,dashscope.aliyuncs.com,DIRECT
   - DOMAIN-SUFFIX,aliyuncs.com,DIRECT
   - DOMAIN-SUFFIX,gitlab.com,DIRECT

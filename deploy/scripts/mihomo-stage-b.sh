@@ -22,7 +22,7 @@ CURRENT_STAGE=entry
 write_failure_evidence() {
   local temporary
   case "$CURRENT_STAGE" in
-    entry|snapshot|stage-a-evidence|baseline|install-artifacts|config|watchdog|apply|tun|listeners|dns-apimart-fake|dns-direct-real|loopback-apimart-tls|host-apimart-tls|host-qwen-tls|container-apimart-tls|health|disarm|evidence) ;;
+    entry|snapshot|stage-a-evidence|baseline|install-artifacts|config|watchdog|apply|tun|listeners|dns-apimart-fake|dns-direct-real|loopback-apimart-tls|host-apimart-tls|host-download-tls|host-qwen-tls|container-apimart-tls|health|disarm|evidence) ;;
     *) CURRENT_STAGE=unknown ;;
   esac
   install -d -o root -g root -m 0700 "$EVIDENCE_DIRECTORY" 2>/dev/null || return 1
@@ -80,7 +80,8 @@ validate_stage_a_evidence() {
 validate_stage_b_config() {
   /usr/local/sbin/mihomo -t -d /var/lib/mihomo -f "$STAGED_CONFIG" >/dev/null 2>&1 || return 1
   grep -Fqx '  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable' "$STAGED_CONFIG" || return 1
-  [[ "$(grep -Ec 'APIMart Stable$' "$STAGED_CONFIG")" == 3 ]] || return 1
+  grep -Fqx '  - DOMAIN-SUFFIX,getapib.org,APIMart Stable' "$STAGED_CONFIG" || return 1
+  [[ "$(grep -Ec 'APIMart Stable$' "$STAGED_CONFIG")" == 4 ]] || return 1
   ! grep -Eq '^[[:space:]]*(external-controller|secret|listen):' "$STAGED_CONFIG"
 }
 
@@ -141,6 +142,10 @@ verify_stage_b() {
   timeout 30 openssl s_client -proxy 127.0.0.1:7890 -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
   CURRENT_STAGE=host-apimart-tls
   timeout 30 openssl s_client -4 -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
+  CURRENT_STAGE=host-download-tls
+  resolved_address="$(getent ahostsv4 getapib.org 2>/dev/null | awk 'NR == 1 { print $1 }')" || return 1
+  [[ "$resolved_address" =~ ^[0-9]+([.][0-9]+){3}$ && "$resolved_address" != 198.18.* && "$resolved_address" != 198.19.* ]] || return 1
+  timeout 30 openssl s_client -4 -connect getapib.org:443 -servername getapib.org -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
   CURRENT_STAGE=host-qwen-tls
   timeout 30 openssl s_client -4 -connect dashscope.aliyuncs.com:443 -servername dashscope.aliyuncs.com -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK' || return 1
   CURRENT_STAGE=container-apimart-tls

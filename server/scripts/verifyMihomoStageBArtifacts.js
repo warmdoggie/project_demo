@@ -40,6 +40,7 @@ function verifyConfig() {
     "    - any:53",
     "    - tcp://any:53",
     "  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable",
+    "  - DOMAIN-SUFFIX,getapib.org,APIMart Stable",
     "  - MATCH,DIRECT"
   ]) assert(source.includes(line), `Stage B config must contain ${line}`);
   assert(!/^\s*(?:external-controller|secret):/m.test(source), "Stage B must not expose a controller");
@@ -50,6 +51,7 @@ function verifyConfig() {
   const rules = source.slice(source.indexOf("rules:"));
   requireOrdered(rules, [
     "DOMAIN-SUFFIX,apimart.ai,APIMart Stable",
+    "DOMAIN-SUFFIX,getapib.org,APIMart Stable",
     "DOMAIN-SUFFIX,dashscope.aliyuncs.com,DIRECT",
     "DOMAIN-SUFFIX,aliyuncs.com,DIRECT",
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
@@ -82,13 +84,14 @@ function verifyScripts() {
   assert.match(stageB, /systemctl start frame-mihomo-rollback\.timer/);
   assert.match(stageB, /openssl s_client -4[^\n]*api\.apimart\.ai:443/);
   assert.match(stageB, /openssl s_client -proxy 127\.0\.0\.1:7890[^\n]*api\.apimart\.ai:443/);
+  assert.match(stageB, /openssl s_client -4[^\n]*getapib\.org:443/);
   assert.match(stageB, /openssl s_client -4[^\n]*dashscope\.aliyuncs\.com:443/);
   assert.match(stageB, /docker exec frame-app node -e[^\n]*api\.apimart\.ai[^\n]*family:4/);
   assert.doesNotMatch(stageB, /APIMART_API_KEY|gpt-image|\/images\/generations|curl[^\n]*api\.apimart\.ai/);
   assert.match(stageB, /last-failure\.json/, "Stage B must preserve a sanitized failure-stage record across rollback");
   for (const stage of [
     "snapshot", "stage-a-evidence", "baseline", "install-artifacts", "config",
-    "watchdog", "apply", "tun", "listeners", "dns-apimart-fake", "dns-direct-real", "loopback-apimart-tls", "host-apimart-tls",
+    "watchdog", "apply", "tun", "listeners", "dns-apimart-fake", "dns-direct-real", "loopback-apimart-tls", "host-apimart-tls", "host-download-tls",
     "host-qwen-tls", "container-apimart-tls", "health", "disarm", "evidence"
   ]) assert(stageB.includes(`CURRENT_STAGE=${stage}`), `Stage B must identify the sanitized ${stage} boundary`);
   assert.doesNotMatch(stageB, /failureStage[^\n]*(?:\$\(|`|journalctl|ss |ip |docker |openssl )/, "Failure evidence must contain only a fixed stage label");
