@@ -34,6 +34,8 @@ function verifyConfig() {
     "  override-destination: true",
     "  enhanced-mode: fake-ip",
     "  fake-ip-range: 198.18.0.1/16",
+    "  fake-ip-filter-mode: whitelist",
+    "    - +.apimart.ai",
     "  dns-hijack:",
     "    - any:53",
     "    - tcp://any:53",
@@ -86,7 +88,7 @@ function verifyScripts() {
   assert.match(stageB, /last-failure\.json/, "Stage B must preserve a sanitized failure-stage record across rollback");
   for (const stage of [
     "snapshot", "stage-a-evidence", "baseline", "install-artifacts", "config",
-    "watchdog", "apply", "tun", "listeners", "loopback-apimart-tls", "host-apimart-tls",
+    "watchdog", "apply", "tun", "listeners", "dns-apimart-fake", "dns-direct-real", "loopback-apimart-tls", "host-apimart-tls",
     "host-qwen-tls", "container-apimart-tls", "health", "disarm", "evidence"
   ]) assert(stageB.includes(`CURRENT_STAGE=${stage}`), `Stage B must identify the sanitized ${stage} boundary`);
   assert.doesNotMatch(stageB, /failureStage[^\n]*(?:\$\(|`|journalctl|ss |ip |docker |openssl )/, "Failure evidence must contain only a fixed stage label");
