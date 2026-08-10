@@ -7,6 +7,15 @@ mode: rule
 log-level: warning
 ipv6: false
 
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - 223.5.5.5
+    - 223.6.6.6
+
 sniffer:
   enable: true
   override-destination: true
@@ -61,3 +70,6 @@ tun:
   auto-redirect: true
   auto-detect-interface: true
   strict-route: true
+  dns-hijack:
+    - any:53
+    - tcp://any:53

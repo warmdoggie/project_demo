@@ -32,11 +32,18 @@ function verifyConfig() {
     "  auto-detect-interface: true",
     "  strict-route: true",
     "  override-destination: true",
+    "  enhanced-mode: fake-ip",
+    "  fake-ip-range: 198.18.0.1/16",
+    "  dns-hijack:",
+    "    - any:53",
+    "    - tcp://any:53",
     "  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable",
     "  - MATCH,DIRECT"
   ]) assert(source.includes(line), `Stage B config must contain ${line}`);
   assert(!/^\s*(?:external-controller|secret):/m.test(source), "Stage B must not expose a controller");
   assert(!/^\s*listen:/m.test(source), "Stage B must not expose a DNS listener");
+  assert.match(source, /^dns:\s*\n\s+enable: true$/m, "Stage B must enable internal DNS for fake-IP routing");
+  assert.match(source, /^\s+nameserver:\s*\n(?:\s+-\s+\d{1,3}(?:\.\d{1,3}){3}\s*\n){2}/m, "Stage B must use two fixed DNS resolvers");
   assert(!/APIMart Stable[\s\S]*?\n\s+- DIRECT\s*$/m.test(source), "APIMart fallback must fail closed");
   const rules = source.slice(source.indexOf("rules:"));
   requireOrdered(rules, [
