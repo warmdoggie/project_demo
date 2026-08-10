@@ -1,0 +1,4 @@
+interface:
+  display_name: "阿里云容量管理"
+  short_description: "安全执行阿里云 ECS、云盘扩容并规划 OSS 容量计费"
+  default_prompt: "使用 $managing-aliyun-capacity 安全规划并执行阿里云 ECS、云盘或 OSS 容量变更。"
