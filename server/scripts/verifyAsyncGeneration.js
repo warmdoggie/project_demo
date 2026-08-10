@@ -5,7 +5,7 @@ const path = require("path");
 process.env.STORAGE_DRIVER = "json";
 process.env.AI_PROVIDER = "mock";
 process.env.MOCK_GENERATION_DELAY_MS = "80";
-process.env.GENERATION_CONCURRENCY = "2";
+process.env.GENERATION_GLOBAL_CONCURRENCY = "4";
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);

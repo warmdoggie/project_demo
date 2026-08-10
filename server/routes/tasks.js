@@ -32,6 +32,12 @@ router.get("/", requireAuth, async (req, res, next) => {
   }
 });
 
+router.get("/summaries", requireAuth, async (req, res, next) => {
+  try {
+    sendSuccess(res, { tasks: await taskService.listTaskWorkspaceSummaries(req.currentUser) });
+  } catch (error) { next(error); }
+});
+
 router.get("/:id", requireAuth, async (req, res, next) => {
   try {
     const detail = await taskService.getTaskDetail(req.params.id, req.currentUser);

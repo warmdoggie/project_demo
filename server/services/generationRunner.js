@@ -4,8 +4,8 @@ const generationService = require("./generationService");
 const { summarizeSlots } = require("./generationState");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 const { createHttpError } = require("../utils/errors");
+const { createGenerationScheduler } = require("./generationScheduler");
 
-const activeJobs = new Map();
 const recoveryTimers = new Map();
 
 async function jobContext(jobId) {
@@ -86,23 +86,31 @@ function mayStartNewAttempt(currentAttempt, error) {
     && currentAttempt < maxAttempts;
 }
 
-async function runWithConcurrency(items, limit, worker) {
-  let cursor = 0;
-  async function consume() {
-    while (cursor < items.length) await worker(items[cursor++]);
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, consume));
-}
-
-async function runJob(jobId) {
+async function runOneJobStep(jobId) {
   const { job } = await jobContext(jobId);
   const now = Date.now();
-  const runnable = job.slots.filter((slot) => slot.status === "queued"
-    || slot.status === "polling"
-    || slot.status === "verifying"
-    || (slot.status === "waiting_recovery" && Date.parse(slot.nextRetryAt || 0) <= now));
-  await runWithConcurrency(runnable, Math.max(1, Number(process.env.GENERATION_CONCURRENCY || 2)), (slot) => runSlot(jobId, slot.id));
+  const slot = job.slots.find((item) => item.status === "queued"
+    || item.status === "polling"
+    || item.status === "verifying"
+    || (item.status === "waiting_recovery" && Date.parse(item.nextRetryAt || 0) <= now));
+  if (!slot) return { hasMore: false };
+  await runSlot(jobId, slot.id);
+  const refreshed = await jobContext(jobId);
+  const checkedAt = Date.now();
+  return {
+    hasMore: refreshed.job.slots.some((item) => item.status === "queued"
+      || item.status === "polling"
+      || item.status === "verifying"
+      || (item.status === "waiting_recovery" && Date.parse(item.nextRetryAt || 0) <= checkedAt))
+  };
 }
+
+const scheduler = createGenerationScheduler({
+  globalConcurrency: Math.max(1, Number(process.env.GENERATION_GLOBAL_CONCURRENCY || 4)),
+  resolveTaskId: async (jobId) => (await jobContext(jobId)).task.id,
+  runStep: runOneJobStep,
+  onError: (error, jobId) => console.error(`[generation-runner] ${jobId}`, error)
+});
 
 function scheduleJob(jobId, nextRetryAt) {
   const existing = recoveryTimers.get(jobId);
@@ -110,22 +118,14 @@ function scheduleJob(jobId, nextRetryAt) {
   const delayMs = Math.max(0, Date.parse(nextRetryAt) - Date.now());
   const timer = setTimeout(() => {
     recoveryTimers.delete(jobId);
-    const active = activeJobs.get(jobId);
-    if (active) active.finally(() => enqueueGenerationJob(jobId));
-    else enqueueGenerationJob(jobId);
+    enqueueGenerationJob(jobId);
   }, delayMs);
   timer.unref?.();
   recoveryTimers.set(jobId, timer);
 }
 
 function enqueueGenerationJob(jobId) {
-  if (activeJobs.has(jobId)) return activeJobs.get(jobId);
-  const running = new Promise((resolve) => queueMicrotask(resolve))
-    .then(() => runJob(jobId))
-    .catch((error) => console.error(`[generation-runner] ${jobId}`, error))
-    .finally(() => activeJobs.delete(jobId));
-  activeJobs.set(jobId, running);
-  return running;
+  return scheduler.enqueue(jobId);
 }
 
 async function retryGenerationSlot(jobId, slotId, actorInput) {
@@ -145,9 +145,7 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
         providerStatus: slot.providerStatus || "submitted"
       })
     : await generationService.resetSlot(jobId, slotId);
-  const active = activeJobs.get(jobId);
-  if (active) active.finally(() => enqueueGenerationJob(jobId));
-  else enqueueGenerationJob(jobId);
+  enqueueGenerationJob(jobId);
   return { job };
 }
 
@@ -188,7 +186,7 @@ async function recoverInterruptedJobs() {
       })
     };
   });
-  resumable.forEach((jobId) => enqueueGenerationJob(jobId));
+  scheduler.recover(resumable);
   scheduled.forEach(({ jobId, nextRetryAt }) => scheduleJob(jobId, nextRetryAt));
   return recovered;
 }

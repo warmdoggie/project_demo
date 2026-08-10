@@ -337,6 +337,7 @@
     const taskInput = {
       title: `${input.productName} · TEMU Prompt 优化`,
       productName: input.productName,
+      clientSubmissionId: input.clientSubmissionId,
       imageTypes: input.suiteSlots.map((slot) => slot.slotType),
       visualStyle: input.visualStyle,
       sellingPoints: input.claims.join("；")

@@ -39,6 +39,8 @@ function validateRuntimeConfig(env = process.env) {
 
   const generatedImageMaxBytesError = positiveInteger(env, "GENERATED_IMAGE_MAX_BYTES", 31457280, 1);
   if (generatedImageMaxBytesError) errors.push(generatedImageMaxBytesError);
+  const generationConcurrencyError = positiveInteger(env, "GENERATION_GLOBAL_CONCURRENCY", 4, 1);
+  if (generationConcurrencyError) errors.push(generationConcurrencyError);
 
   for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
     if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
@@ -125,7 +127,6 @@ function validateRuntimeConfig(env = process.env) {
   }
   if (aiProvider === "apimart") {
     const numericSettings = [
-      ["GENERATION_CONCURRENCY", 2, 1],
       ["APIMART_SUBMIT_MAX_ATTEMPTS", 3, 1],
       ["APIMART_POLL_ERROR_RETRIES", 5, 1],
       ["APIMART_TASK_RECOVERY_WINDOW_MS", 1800000, 60000],
@@ -164,6 +165,7 @@ function validateRuntimeConfig(env = process.env) {
     if (Number(env.SESSION_TTL_MS || 28800000) !== 28800000) errors.push("SESSION_TTL_MS must be 28800000 in production");
     if (String(env.TRUST_PROXY_HOPS || "") !== "1") errors.push("TRUST_PROXY_HOPS must be 1 in production");
     for (const [key, fallback, maximum] of [
+      ["GENERATION_GLOBAL_CONCURRENCY", 4, 8],
       ["UPLOAD_MAX_SIZE", 10485760, 10485760],
       ["UPLOAD_MAX_FILES", 8, 8],
       ["UPLOAD_MAX_PIXELS", 40000000, 40000000],

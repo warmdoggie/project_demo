@@ -188,6 +188,9 @@ async function createGenerationJob(taskId, input, actorInput) {
   if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
   requireOwnerWrite(actor, task.ownerUserId);
   const normalized = normalizeInput(task, { ...input, createdBy: actor.id });
+  if (task.clientSubmissionId && !normalized.idempotencyKey) {
+    throw createHttpError(400, "VALIDATION_ERROR", "idempotencyKey is required for a workspace task submission");
+  }
   const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
   if (["exact_edit", "guided_edit"].includes(normalized.operationMode)) {
@@ -226,19 +229,32 @@ async function createGenerationJob(taskId, input, actorInput) {
     createdAt: now
   }, createSlots(id, normalized.requestedCount));
 
-  await updateDatabase((current) => appendAuditLog({
-    ...current,
-    tasks: current.tasks.map((item) => item.id === taskId ? { ...item, status: "generating", updatedAt: now } : item),
-    generationJobs: [job, ...current.generationJobs]
-  }, {
-    actorId: job.createdBy,
-    action: "generation.queued",
-    entityType: "generationJob",
-    entityId: id,
-    metadata: { taskId, requestedCount: job.requestedCount },
-    createdAt: now
-  }));
-  return { job };
+  let queuedJob;
+  await updateDatabase((current) => {
+    const existing = normalized.idempotencyKey && current.generationJobs.find((item) => (
+      item.taskId === taskId && item.idempotencyKey === normalized.idempotencyKey
+    ));
+    if (existing) {
+      queuedJob = existing;
+      return current;
+    }
+    queuedJob = job;
+    return appendAuditLog({
+      ...current,
+      tasks: current.tasks.map((item) => item.id === taskId
+        ? { ...item, status: "generating", submissionStatus: "queued", updatedAt: now }
+        : item),
+      generationJobs: [job, ...current.generationJobs]
+    }, {
+      actorId: job.createdBy,
+      action: "generation.queued",
+      entityType: "generationJob",
+      entityId: id,
+      metadata: { taskId, requestedCount: job.requestedCount },
+      createdAt: now
+    });
+  });
+  return { job: queuedJob };
 }
 
 async function updateSlot(jobId, slotId, status, extra = {}) {

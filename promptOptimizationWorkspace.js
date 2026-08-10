@@ -1,4 +1,45 @@
-(function definePromptOptimizationWorkspace(global) {
+function createPromptOptimizationWorkspaceState(initial = {}) {
+  let value = {};
+
+  function restore(draft = {}) {
+    const source = draft.formState && typeof draft.formState === "object"
+      ? {
+          ...draft.formState,
+          id: draft.id,
+          clientSubmissionId: draft.clientSubmissionId || draft.formState.clientSubmissionId,
+          selectedAssets: draft.selectedAssets,
+          attachments: draft.attachments
+        }
+      : draft;
+    value = {
+      ...source,
+      productName: String(source.productName || ""),
+      suiteSlotDrafts: Array.isArray(source.suiteSlotDrafts)
+        ? source.suiteSlotDrafts.map((slot) => ({ ...slot }))
+        : [],
+      selectedAssets: Array.isArray(source.selectedAssets) ? [...source.selectedAssets] : [],
+      attachments: Array.isArray(source.attachments) ? [...source.attachments] : []
+    };
+  }
+
+  function capture() {
+    return {
+      ...value,
+      suiteSlotDrafts: value.suiteSlotDrafts.map((slot) => ({ ...slot })),
+      selectedAssets: [...value.selectedAssets],
+      attachments: [...value.attachments]
+    };
+  }
+
+  restore(initial);
+  return { capture, restore };
+}
+
+if (typeof module === "object" && module.exports) {
+  module.exports = { createPromptOptimizationWorkspaceState };
+}
+
+if (typeof document !== "undefined") (function definePromptOptimizationWorkspace(global) {
   function mount({ request } = {}) {
   if (typeof request !== "function") throw new TypeError("Prompt optimization request is required");
   const root = document.querySelector("#promptOptimizationView");
@@ -6,6 +47,12 @@
   const apiRequest = request;
 
   const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [], readOnly: false };
+  let activeWorkspaceState = createPromptOptimizationWorkspaceState();
+  const workspaceFieldIds = [
+    "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
+    "temuClaims", "temuIngredients", "temuAccessories", "temuCraft", "temuUsageAdvice",
+    "temuAfterSales", "temuModelProfile", "temuVisualStyle"
+  ];
   const readOnlyControlIds = [
     "temuCreatePlan", "temuApproveAnalysis", "temuConfirmPlan", "temuGenerateSuite",
     "temuAddSuiteSlot", "temuStandardFiles", "temuStyleReferenceFiles"
@@ -68,6 +115,64 @@
       const [id, ...labelParts] = line.split("|").map((part) => part.trim());
       return { id, label: labelParts.join(" | ") || id };
     });
+  }
+
+  function captureDraft() {
+    syncSuiteSlotDraftsFromDom();
+    const formValues = Object.fromEntries(workspaceFieldIds.map((id) => [id, document.querySelector(`#${id}`)?.value || ""]));
+    const selectedAssets = ["temuStandardFiles", "temuStyleReferenceFiles"].map((inputId) => ({
+      inputId,
+      assetIds: (window.FrameAssetLibrary?.get(inputId) || []).map((asset) => asset.id)
+    }));
+    const attachments = ["temuStandardFiles", "temuStyleReferenceFiles"].flatMap((inputId) => (
+      [...(document.querySelector(`#${inputId}`)?.files || [])].map((file) => ({ inputId, file }))
+    ));
+    activeWorkspaceState.restore({
+      productName: formValues.temuProductName,
+      title: formValues.temuProductName,
+      formValues,
+      suiteSlotDrafts,
+      selectedAssets,
+      attachments,
+      stage: root.dataset.temuStage || "facts",
+      plan: state.plan,
+      items: state.items
+    });
+    return activeWorkspaceState.capture();
+  }
+
+  async function restoreDraft(draft) {
+    activeWorkspaceState = createPromptOptimizationWorkspaceState(draft);
+    const snapshot = activeWorkspaceState.capture();
+    Object.entries(snapshot.formValues || {}).forEach(([id, fieldValue]) => {
+      const field = document.querySelector(`#${id}`);
+      if (field) field.value = fieldValue;
+    });
+    suiteSlotDrafts = snapshot.suiteSlotDrafts.length
+      ? snapshot.suiteSlotDrafts.map((slot) => ({ ...slot }))
+      : DEFAULT_SUITE_TYPES.map((slotType) => ({ slotType, userDirection: "" }));
+    const selectedIds = new Set(snapshot.selectedAssets.flatMap((entry) => entry.assetIds || []));
+    let availableAssets = [];
+    if (selectedIds.size) {
+      try {
+        availableAssets = (await apiRequest("/api/reference-assets?limit=200", { method: "GET" })).assets || [];
+      } catch {
+        availableAssets = [];
+      }
+    }
+    ["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => {
+      const input = document.querySelector(`#${inputId}`);
+      if (input) input.value = "";
+      const selection = snapshot.selectedAssets.find((entry) => entry.inputId === inputId);
+      const inputIds = new Set(selection?.assetIds || []);
+      window.FrameAssetLibrary?.replace?.(inputId, availableAssets.filter((asset) => inputIds.has(asset.id)));
+    });
+    state.plan = snapshot.plan || null;
+    state.items = Array.isArray(snapshot.items) ? snapshot.items : [];
+    state.task = null;
+    setReadOnly(false);
+    renderSuitePositions();
+    setWorkspaceStage(snapshot.stage || "facts");
   }
 
   function escape(valueToEscape) {
@@ -166,9 +271,17 @@
     return collectSuiteSlots().map((slot) => slot.slotType);
   }
 
+  function workspaceFiles(inputId) {
+    const liveFiles = [...(document.querySelector(`#${inputId}`)?.files || [])];
+    if (liveFiles.length) return liveFiles;
+    return activeWorkspaceState.capture().attachments
+      .filter((entry) => entry.inputId === inputId)
+      .map((entry) => entry.file);
+  }
+
   function collectPromptOptimizationInput() {
     const productName = value("temuProductName");
-    const standardFiles = [...document.querySelector("#temuStandardFiles").files];
+    const standardFiles = workspaceFiles("temuStandardFiles");
     const standardLibraryAssets = window.FrameAssetLibrary?.get("temuStandardFiles") || [];
     const productCardAssets = window.FrameProductCardChooser?.productCardAssetsForWorkflow("promptOptimization") || [];
     const styleLibraryAssets = window.FrameAssetLibrary?.get("temuStyleReferenceFiles") || [];
@@ -195,10 +308,11 @@
     }
     return {
       productName,
+      clientSubmissionId: activeWorkspaceState.capture().clientSubmissionId,
       standardFiles,
       standardLibraryAssets,
       productCardAssets,
-      styleFiles: [...document.querySelector("#temuStyleReferenceFiles").files],
+      styleFiles: workspaceFiles("temuStyleReferenceFiles"),
       styleLibraryAssets,
       suiteSlots,
       selectedSlotIds: slots,
@@ -573,6 +687,7 @@
         method: "POST", body: { modelConfig: { size: "1:1", quality: "high" } }
       });
       button.dataset.generated = "true";
+      await window.FrameGenerationWorkspace?.markQueued?.(state.task.id);
       button.textContent = "重新生成此图";
       status.textContent = "已启动，前往成片查看进度";
       setWorkspaceStage("results");
@@ -596,6 +711,7 @@
         method: "POST",
         body: { modelConfig: { size: "1:1", quality: "high" } }
       });
+      await window.FrameGenerationWorkspace?.markQueued?.(state.task.id);
       setWorkspaceStage("results");
       progress.textContent = `已启动 ${started.jobs.length} 个图位，图片完成后会逐张显示。`;
       await window.FrameSuiteWorkspace.openTask(state.task.id);
@@ -730,6 +846,9 @@
   });
 
   global.TemuPromptOptimization = {
+    createPromptOptimizationWorkspaceState,
+    captureDraft,
+    restoreDraft,
     collectPromptOptimizationInput,
     collectSuiteSlots,
     createPromptOptimizationPlan,
@@ -745,6 +864,13 @@
     openFidelityReview,
     setReadOnly,
     isReadOnly,
+    openServerTask(detail, context = {}) {
+      if (detail?.task) state.task = detail.task;
+      return window.FrameSuiteWorkspace?.openTask(detail.task.id, { ...context, detail });
+    },
+    disposeActiveTask() {
+      window.FrameSuiteWorkspace?.disposeActiveTask?.();
+    },
     openTask(detail) {
       if (detail?.task) state.task = detail.task;
       const readOnly = Boolean(
