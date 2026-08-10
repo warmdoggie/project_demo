@@ -15,6 +15,8 @@ async function main() {
   process.env.SESSION_SECRET = "precision-http-session-secret";
   process.env.FIDELITY_VERIFICATION_ENABLED = "true";
   process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+  process.env.APIMART_API_KEY = "precision-http-test-key";
+  process.env.APIMART_BASE_URL = "https://example.invalid/v1";
   process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
   process.env.DEFAULT_ADMIN_EMAIL = "precision-http-admin@example.com";
   process.env.DEFAULT_ADMIN_PASSWORD = "PrecisionHttpPassword-2026!";

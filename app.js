@@ -4601,6 +4601,7 @@ renderResult(collectFormData(), workflowDefinitions.method2);
 initAuthControls();
 initProductCardChooser();
 initProductLibrary();
+window.FramePromptOptimizationWorkspace?.mount({ request: apiRequest });
 window.FrameSkuImageWorkspace?.mount({ request: apiRequest, pollJob: GenerationLifecycle.pollJob });
 productStandardizationAvailability.initialize();
 

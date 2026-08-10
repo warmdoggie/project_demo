@@ -20,18 +20,21 @@ function baseDatabase() {
   };
 }
 
-function loadGenerationService({ objectStorage, database, failDatabaseWrite = false, allocatedIds }) {
+function loadGenerationService({ objectStorage, database, failDatabaseWrite = false, allocatedIds, downloadGeneratedImage }) {
   const storageRepositoryPath = require.resolve("../repositories/storageRepository");
   const objectStoragePath = require.resolve("../storage/objectStorage");
+  const providerPath = require.resolve("../providers/openaiCompatibleProvider");
   const idsPath = require.resolve("../utils/ids");
   const generationServicePath = require.resolve("../services/generationService");
   const storageRepository = require(storageRepositoryPath);
   const objectStorageModule = require(objectStoragePath);
+  const provider = require(providerPath);
   const ids = require(idsPath);
   const originals = {
     readDatabase: storageRepository.readDatabase,
     updateDatabase: storageRepository.updateDatabase,
     createObjectStorage: objectStorageModule.createObjectStorage,
+    downloadGeneratedImage: provider.downloadGeneratedImage,
     createId: ids.createId
   };
   let current = database;
@@ -52,6 +55,7 @@ function loadGenerationService({ objectStorage, database, failDatabaseWrite = fa
     return mutation;
   };
   objectStorageModule.createObjectStorage = () => objectStorage;
+  if (downloadGeneratedImage) provider.downloadGeneratedImage = downloadGeneratedImage;
   ids.createId = () => allocated.shift();
   delete require.cache[generationServicePath];
   const generationService = require(generationServicePath);
@@ -59,6 +63,7 @@ function loadGenerationService({ objectStorage, database, failDatabaseWrite = fa
   storageRepository.readDatabase = originals.readDatabase;
   storageRepository.updateDatabase = originals.updateDatabase;
   objectStorageModule.createObjectStorage = originals.createObjectStorage;
+  provider.downloadGeneratedImage = originals.downloadGeneratedImage;
   ids.createId = originals.createId;
 
   return {
@@ -112,27 +117,25 @@ async function main() {
   assert.equal(success.database().generatedVersions.length, 1);
 
   const descriptorObjects = fakeObjectStorage();
-  const descriptor = loadGenerationService({ objectStorage: descriptorObjects.storage, database: baseDatabase() });
-  const originalFetch = global.fetch;
-  global.fetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: (name) => name.toLowerCase() === "content-type" ? "image/png" : name.toLowerCase() === "content-length" ? "10" : null },
-    arrayBuffer: async () => Buffer.from("downloaded")
-  });
-  try {
-    const descriptorResult = await descriptor.generationService.completeSlot("job_1", "slot_1", {
-      downloadUrl: "https://93.184.216.34/temporary.png",
-      fileName: "temporary.png",
+  const descriptor = loadGenerationService({
+    objectStorage: descriptorObjects.storage,
+    database: baseDatabase(),
+    downloadGeneratedImage: async () => ({
+      body: Buffer.from("downloaded"),
+      fileName: "apimart-generated-1.png",
       mimeType: "image/png",
-      metadata: { provider: "apimart" }
-    });
-    assert.equal(descriptorObjects.putCalls[0].body.toString(), "downloaded");
-    assert.equal(descriptorResult.asset.url, "/api/stored-objects/assets/asset_1");
-    assert.equal(descriptorResult.asset.downloadUrl, undefined);
-  } finally {
-    global.fetch = originalFetch;
-  }
+      size: 10
+    })
+  });
+  const descriptorResult = await descriptor.generationService.completeSlot("job_1", "slot_1", {
+    downloadUrl: "https://93.184.216.34/temporary.png",
+    fileName: "temporary.png",
+    mimeType: "image/png",
+    metadata: { provider: "apimart" }
+  });
+  assert.equal(descriptorObjects.putCalls[0].body.toString(), "downloaded");
+  assert.equal(descriptorResult.asset.url, "/api/stored-objects/assets/asset_1");
+  assert.equal(descriptorResult.asset.downloadUrl, undefined);
 
   const concurrentObjects = fakeObjectStorage();
   const concurrent = loadGenerationService({

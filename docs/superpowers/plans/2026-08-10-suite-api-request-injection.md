@@ -20,6 +20,9 @@
 
 **Files:**
 - Modify: `server/scripts/verifyPromptOptimizationUi.js`
+- Modify: `server/scripts/verifyWorkspaceIsolationUi.js`
+- Modify: `server/scripts/verifyGeneratedObjectPersistence.js` (keep the pre-existing downloader fixture offline under the npm Undici transport baseline)
+- Modify: `server/scripts/verifyPrecisionHttp.js` and `server/scripts/verifyPrecisionRegionSelectionHttp.js` (make pre-existing HTTP fixtures self-contained and non-credentialed)
 - Modify: `promptOptimizationWorkspace.js`
 - Modify: `index.html`
 - Modify: `app.js`
@@ -28,17 +31,17 @@
 - Consumes: `window.FramePromptOptimizationWorkspace.mount({ request })`, where `request(path, options)` returns the standard API payload promise.
 - Produces: `window.TemuPromptOptimization` with the existing public methods after a successful mount.
 
-- [ ] **Step 1: Write the failing behavior test**
+- [x] **Step 1: Write the failing behavior test**
 
 Add a VM harness to `server/scripts/verifyPromptOptimizationUi.js` that evaluates the real workspace with a generic fake DOM and no `apiRequest` global. Inject `injectedRequest` through `FramePromptOptimizationWorkspace.mount({ request: injectedRequest })`, call `TemuPromptOptimization.createPromptOptimizationPlan()`, and assert that the product-card orchestration seam receives the exact injected function as its `apiRequest` option.
 
-- [ ] **Step 2: Run the test to verify RED**
+- [x] **Step 2: Run the test to verify RED**
 
 Run: `npm.cmd run verify:prompt-optimization-ui`
 
 Expected: non-zero exit because `FramePromptOptimizationWorkspace.mount` does not exist in the production code.
 
-- [ ] **Step 3: Implement the minimal component boundary**
+- [x] **Step 3: Implement the minimal component boundary**
 
 Change the workspace wrapper to:
 
@@ -64,7 +67,7 @@ Load `promptOptimizationWorkspace.js` immediately before `app.js` in `index.html
 window.FramePromptOptimizationWorkspace?.mount({ request: apiRequest });
 ```
 
-- [ ] **Step 4: Run focused GREEN verification**
+- [x] **Step 4: Run focused GREEN verification**
 
 Run:
 
@@ -77,7 +80,7 @@ npm.cmd run encoding:check
 
 Expected: every command exits zero.
 
-- [ ] **Step 5: Run the complete verifier and inspect the diff**
+- [x] **Step 5: Run the complete verifier and inspect the diff**
 
 Run: `npm.cmd run verify`
 

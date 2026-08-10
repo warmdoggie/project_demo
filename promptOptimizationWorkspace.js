@@ -1,6 +1,9 @@
-(function setupPromptOptimizationWorkspace() {
+(function definePromptOptimizationWorkspace(global) {
+  function mount({ request } = {}) {
+  if (typeof request !== "function") throw new TypeError("Prompt optimization request is required");
   const root = document.querySelector("#promptOptimizationView");
-  if (!root) return;
+  if (!root) return null;
+  const apiRequest = request;
 
   const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [], readOnly: false };
   const readOnlyControlIds = [
@@ -726,7 +729,7 @@
     button.addEventListener("click", () => setWorkspaceStage(button.dataset.temuStage));
   });
 
-  window.TemuPromptOptimization = {
+  global.TemuPromptOptimization = {
     collectPromptOptimizationInput,
     collectSuiteSlots,
     createPromptOptimizationPlan,
@@ -752,4 +755,8 @@
       setWorkspaceStage("results");
     }
   };
-}());
+  return global.TemuPromptOptimization;
+  }
+
+  global.FramePromptOptimizationWorkspace = { mount };
+}(window));
