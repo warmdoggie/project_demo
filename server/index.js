@@ -122,7 +122,7 @@ app.use("/api", skuImageRoutes);
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/historySelection.js", "/productImageStandardization.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceCoordinator.js", "/historySelection.js", "/productImageStandardization.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

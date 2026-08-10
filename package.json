@@ -50,6 +50,7 @@
     "verify:generation-state": "node server/scripts/verifyGenerationState.js",
     "verify:generation-scheduler": "node server/scripts/verifyGenerationScheduler.js",
     "verify:workspace-drafts": "node server/scripts/verifyWorkspaceDrafts.js",
+    "verify:workspace-coordinator": "node server/scripts/verifyWorkspaceCoordinator.js",
     "verify:image-processing-state": "node server/scripts/verifyImageProcessingState.js",
     "verify:image-processing-postgres-claim": "node server/scripts/verifyImageProcessingPostgresClaim.js",
     "verify:background-removal-provider": "node server/scripts/verifyBackgroundRemovalProvider.js",
