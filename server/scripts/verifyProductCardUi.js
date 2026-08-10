@@ -10,6 +10,7 @@ const {
   buildPromptOptimizationFacts,
   chooserOwnerIsCurrent,
   mergeCommittedProductCardDetail,
+  mergeProductCardMaterialFeedback,
   prepareReviewedProductCardSubmission,
   resetChooserOperationControls,
   reviewStepAfterRefresh,
@@ -49,6 +50,15 @@ assert.deepEqual(buildProductCardMaterialFeedback("single", null), { inputId: "s
 assert.deepEqual(confirmedImages, [
   { id: "image_primary", fileName: "primary.png", url: "/uploads/primary.png", thumbnailUrl: "/uploads/thumb-primary.png" },
   { id: "image_angle", fileName: "angle.png", url: "/uploads/angle.png" }
+]);
+
+assert.deepEqual(mergeProductCardMaterialFeedback(
+  [{ id: "reference_1", fileName: "library.png", thumbnailUrl: "/library.png" }],
+  buildProductCardMaterialFeedback("single", confirmedResult).items
+), [
+  { id: "reference_1", fileName: "library.png", thumbnailUrl: "/library.png", sourceLabel: "来自素材库", removable: true, origin: "library" },
+  { id: "image_primary", fileName: "primary.png", thumbnailUrl: "/uploads/thumb-primary.png", sourceLabel: "来自商品卡", removable: false, origin: "productCard" },
+  { id: "image_angle", fileName: "angle.png", thumbnailUrl: "/uploads/angle.png", sourceLabel: "来自商品卡", removable: false, origin: "productCard" }
 ]);
 
 for (const required of [

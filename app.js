@@ -1728,6 +1728,8 @@ function applyProductCardFill(workflow, result) {
     input.value = productCardValueText(result.fieldValues[field]);
   });
   updateProductCardSourceBadge(workflow, result);
+  const feedback = FrameProductCardUiAdapters.buildProductCardMaterialFeedback(workflow, result);
+  if (feedback.inputId) renderLibrarySelectionSummary(feedback.inputId);
 }
 
 function productCardAssetsForWorkflow(workflow) {
@@ -2031,44 +2033,74 @@ function librarySelectionForInput(inputId) {
 }
 
 function renderTemuLibrarySelectionSummary(inputId, summaryId, defaultHint) {
-  const assets = librarySelectionForInput(inputId);
+  const libraryAssets = librarySelectionForInput(inputId);
+  const productCardFeedback = FrameProductCardUiAdapters.buildProductCardMaterialFeedback(
+    "promptOptimization",
+    productCardWorkflowState.promptOptimization?.result
+  );
+  const productCardItems = productCardFeedback.inputId === inputId ? productCardFeedback.items : [];
   const summary = document.querySelector(`#${summaryId}`);
   const field = document.querySelector(`#${inputId}`)?.closest(".temu-upload-field");
   const hint = field?.querySelector("small");
   const button = document.querySelector(`[data-reference-library-target="${inputId}"]`);
   if (!summary || !hint || !button) return;
   button.dataset.defaultLabel ||= button.textContent;
-  hint.textContent = assets.length ? `已从素材库选择 ${assets.length} 张` : defaultHint;
-  button.textContent = assets.length ? `已从素材库选择 ${assets.length} 张` : button.dataset.defaultLabel;
-  summary.hidden = !assets.length;
-  summary.innerHTML = assets.map((asset) => `<span class="temu-library-selection-item"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></span>`).join("");
+  hint.textContent = libraryAssets.length ? `已从素材库选择 ${libraryAssets.length} 张` : defaultHint;
+  button.textContent = libraryAssets.length ? `已从素材库选择 ${libraryAssets.length} 张` : button.dataset.defaultLabel;
+  summary.hidden = !libraryAssets.length && !productCardItems.length;
+  summary.innerHTML = [
+    ...libraryAssets.map((asset) => `<span class="temu-library-selection-item"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></span>`),
+    ...productCardItems.map((item) => `
+      <span class="temu-library-selection-item from-product-card">
+        <img src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(`${item.fileName}，${item.sourceLabel}`)}">
+        <span>${escapeHtml(item.fileName)}<small class="product-card-material-source">${escapeHtml(item.sourceLabel)}</small></span>
+      </span>`)
+  ].join("");
 }
 
 function renderSingleMaterialSelection(inputId) {
   const selectionList = document.querySelector(`[data-single-material-list="${inputId}"]`);
   if (!selectionList) return;
   selectionList.innerHTML = "";
-  librarySelectionForInput(inputId).forEach((asset) => {
+  const productCardFeedback = FrameProductCardUiAdapters.buildProductCardMaterialFeedback(
+    "single",
+    productCardWorkflowState.single?.result
+  );
+  const productCardItems = productCardFeedback.inputId === inputId ? productCardFeedback.items : [];
+  const items = FrameProductCardUiAdapters.mergeProductCardMaterialFeedback(
+    librarySelectionForInput(inputId),
+    productCardItems
+  );
+  items.forEach((asset) => {
     const item = document.createElement("span");
-    item.className = "single-material-selection-item";
+    item.className = `single-material-selection-item${asset.origin === "productCard" ? " from-product-card" : ""}`;
 
     const image = document.createElement("img");
-    image.src = backendAssetUrl(asset.thumbnailUrl || asset.url || "");
-    image.alt = asset.fileName || "素材图";
+    image.src = backendAssetUrl(asset.thumbnailUrl);
+    image.alt = `${asset.fileName}，${asset.sourceLabel}`;
 
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "single-material-selection-remove";
-    remove.setAttribute("aria-label", `删除 ${asset.fileName || "素材图"}`);
-    remove.textContent = "×";
-    remove.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      FrameAssetLibrary.remove(inputId, asset.id);
-      renderLibrarySelectionSummary(inputId);
-    });
+    item.append(image);
 
-    item.append(image, remove);
+    if (asset.removable) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "single-material-selection-remove";
+      remove.setAttribute("aria-label", `删除 ${asset.fileName}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        FrameAssetLibrary.remove(inputId, asset.id);
+        renderLibrarySelectionSummary(inputId);
+      });
+      item.append(remove);
+    } else {
+      const source = document.createElement("small");
+      source.className = "product-card-material-source";
+      source.textContent = "商品卡";
+      item.append(source);
+    }
+
     selectionList.append(item);
   });
 }

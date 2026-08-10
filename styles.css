@@ -5395,6 +5395,26 @@ textarea {
 .single-material-selection-remove:hover,
 .single-material-selection-remove:focus-visible { background: var(--danger); }
 
+.product-card-material-source {
+  display: block;
+  margin-top: 2px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.single-material-selection-item.from-product-card .product-card-material-source {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  margin: 0;
+  padding: 1px 3px;
+  border-radius: 4px;
+  color: #fff;
+  background: rgba(51, 78, 170, .86);
+  line-height: 1.2;
+}
+
 .reference-thumb-stack {
   display: none;
 }

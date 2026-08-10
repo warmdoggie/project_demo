@@ -41,6 +41,23 @@
     };
   }
 
+  function mergeProductCardMaterialFeedback(libraryAssets = [], productCardItems = []) {
+    return [
+      ...(Array.isArray(libraryAssets) ? libraryAssets : []).map((asset) => ({
+        id: text(asset?.id),
+        fileName: text(asset?.fileName) || "素材图",
+        thumbnailUrl: text(asset?.thumbnailUrl || asset?.url),
+        sourceLabel: "来自素材库",
+        removable: true,
+        origin: "library"
+      })),
+      ...(Array.isArray(productCardItems) ? productCardItems : []).map((item) => ({
+        ...item,
+        origin: "productCard"
+      }))
+    ];
+  }
+
   function differingEmptyFields(skuFacts) {
     return new Set([...TEXT_FACT_FIELDS, ...ARRAY_FACT_FIELDS].filter((field) => {
       const values = skuFacts.map((entry) => renderedFactValue(entry?.facts?.[field]));
@@ -501,6 +518,7 @@
     chooserOwnerIsCurrent,
     formatSkuFactGroups,
     mergeCommittedProductCardDetail,
+    mergeProductCardMaterialFeedback,
     prepareReviewedProductCardSubmission,
     resetChooserOperationControls,
     reviewStepAfterRefresh,
