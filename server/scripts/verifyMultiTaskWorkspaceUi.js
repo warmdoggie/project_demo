@@ -45,6 +45,11 @@ assert(promptWorkspace.includes("openServerTask"));
 assert(promptWorkspace.includes("disposeActiveTask"));
 assert(!app.includes("currentSuiteGeneration"));
 assert(!app.includes("suiteTaskPollController"));
+assert(app.includes("captureSingleDraft"));
+assert(app.includes("restoreSingleDraft"));
+assert(app.includes("openSingleServerTask"));
+assert(app.includes("disposeSingleTask"));
+assert(!app.includes("currentSingleGeneration"));
 
 function deferred() {
   let resolve;

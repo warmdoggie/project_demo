@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { createSingleWorkspaceState } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 function expect(condition, message) {
@@ -43,6 +44,14 @@ expect(lifecycle.hasGeneratedVersion([{ status: "generated" }]), "A generated su
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const singleA = createSingleWorkspaceState();
+const singleB = createSingleWorkspaceState();
+singleA.restore({ productFacts: { productName: "A" }, prompt: "Prompt A", selectedTargets: ["background"] });
+singleB.restore({ productFacts: { productName: "B" }, prompt: "Prompt B", selectedTargets: ["copy"] });
+expect(singleA.capture().productFacts.productName === "A", "Single workspace A retains its own facts");
+expect(singleB.capture().productFacts.productName === "B", "Single workspace B retains its own facts");
+expect(singleA.capture().prompt === "Prompt A", "Single workspace A retains its own prompt");
+expect(singleB.capture().selectedTargets[0] === "copy", "Single workspace B retains its own revision targets");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 expect(!html.includes('data-view="suite"'), "Standalone suite navigation is removed");
 expect(!html.includes('id="suiteView"'), "Standalone suite view is removed");
@@ -172,14 +181,19 @@ expect(
     && /body:\s*\{[\s\S]*?creativeDirection[\s\S]*?\}/.test(singleDraftSection),
   "AI optimization uses the user's current description as its creative direction"
 );
-expect(singleDraftSection.includes('singlePromptSource = "ai"'), "AI optimization records the inferred AI prompt source");
+expect(singleDraftSection.includes('singleWorkspaceRuntime.promptSource = "ai"'), "AI optimization records the inferred AI prompt source");
 expect(singleDraftSection.includes('apiRequest("/api/single-prompt-drafts"'), "The existing AI draft action still uses the prompt draft API");
 const singleGenerationSection = app.slice(app.indexOf("async function generateSingle()"), app.indexOf('document.querySelector("#generateSingle").addEventListener'));
 expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
 expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
-expect(singleGenerationSection.includes("promptSource: singlePromptSource"), "Single generation uses the inferred prompt source state");
+expect(singleGenerationSection.includes("promptSource: singleWorkspaceRuntime.promptSource"), "Single generation uses the inferred prompt source state");
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
-expect(app.includes('currentSingleGeneration?.fidelityVerificationEnabled === false'), "Single save accepts not-required versions only while fidelity remains paused");
+expect(singleGenerationSection.includes("clientSubmissionId"), "Single generation reuses the local draft submission ID");
+expect(singleGenerationSection.includes('`${clientSubmissionId}:generation:single`'), "Single generation uses a stable job idempotency key");
+expect(singleGenerationSection.includes("FrameGenerationWorkspace?.markQueued"), "Single draft is handed off only after its job is queued");
+expect(app.includes("captureSingleDraft") && app.includes("restoreSingleDraft") && app.includes("openSingleServerTask") && app.includes("disposeSingleTask"), "Single workspace exposes capture, restore, server-open, and dispose adapters");
+expect(!app.includes("currentSingleGeneration") && !app.includes("selectedSingleTargets"), "Single workspace no longer uses legacy singleton generation state");
+expect(app.includes('singleWorkspaceRuntime.generation?.fidelityVerificationEnabled === false'), "Single save accepts not-required versions only while fidelity remains paused");
 expect(app.includes('version?.verificationStatus === "not_required" && fidelityVerificationPaused'), "Single result copy distinguishes currently paused fidelity");
 expect(app.includes('document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId'), "Single fidelity report is hidden when no report exists");
 expect(app.includes('GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled)'), "Suite selection uses the current backend fidelity policy");

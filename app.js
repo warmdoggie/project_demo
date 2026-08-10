@@ -1,5 +1,39 @@
 const PRODUCT_STANDARDIZATION_UNAVAILABLE = "\u5546\u54c1\u56fe\u6807\u51c6\u5316\u6682\u672a\u5f00\u653e";
 
+function createSingleWorkspaceState(initial = {}) {
+  let value = {};
+  function restore(draft = {}) {
+    const source = draft.formState && typeof draft.formState === "object"
+      ? {
+          ...draft.formState,
+          id: draft.id,
+          clientSubmissionId: draft.clientSubmissionId || draft.formState.clientSubmissionId,
+          selectedAssets: draft.selectedAssets,
+          attachments: draft.attachments
+        }
+      : draft;
+    value = {
+      ...source,
+      productFacts: { ...(source.productFacts || {}) },
+      prompt: String(source.prompt || ""),
+      selectedTargets: Array.isArray(source.selectedTargets) ? [...source.selectedTargets] : [],
+      selectedAssets: Array.isArray(source.selectedAssets) ? [...source.selectedAssets] : [],
+      attachments: Array.isArray(source.attachments) ? [...source.attachments] : []
+    };
+  }
+  function capture() {
+    return {
+      ...value,
+      productFacts: { ...value.productFacts },
+      selectedTargets: [...value.selectedTargets],
+      selectedAssets: [...value.selectedAssets],
+      attachments: [...value.attachments]
+    };
+  }
+  restore(initial);
+  return { capture, restore };
+}
+
 function createProductStandardizationAvailability({ request, statusElement, open }) {
   const triggers = new Set();
   let enabled = false;
@@ -42,7 +76,7 @@ function createProductStandardizationAvailability({ request, statusElement, open
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { createProductStandardizationAvailability };
+  module.exports = { createProductStandardizationAvailability, createSingleWorkspaceState };
 }
 
 if (typeof document !== "undefined") {
@@ -115,10 +149,16 @@ const suiteUi = Object.freeze({
   selectedCount: "#temuSelectedCount",
   resultStatus: "#temuResultStatus"
 });
-let singleGenerated = false;
-let currentSingleGeneration = null;
-let selectedSingleTargets = new Set();
-let singlePromptSource = "manual";
+const singleWorkspaceRuntime = {
+  generated: false,
+  generation: null,
+  selectedTargets: new Set(),
+  promptSource: "manual",
+  openToken: 0,
+  pollController: null,
+  state: createSingleWorkspaceState()
+};
+const singleSubmissionRegistry = new Map();
 const suiteRevisionDrafts = new Map();
 let currentHistoryFilter = "all";
 const historySelectionState = window.HistorySelection.createState();
@@ -236,6 +276,8 @@ async function initializeGenerationWorkspace(user) {
     loadServerTask: (taskId, { signal } = {}) => apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal }),
     saveActiveView: async (workspaceRef) => {
       if (workspaceRef.source !== "local-draft") return;
+      window.TemuPromptOptimization?.disposeActiveTask?.();
+      window.FrameSingleWorkspace?.disposeSingleTask?.();
       const draft = await generationDraftStore.get(userId, workspaceRef.id);
       if (!draft) return;
       const captured = draft.workflowType === "suite"
@@ -281,6 +323,20 @@ async function initializeGenerationWorkspace(user) {
 }
 
 window.FrameGenerationWorkspace = {
+  async updateActiveDraft(changes) {
+    const localRef = generationActiveWorkspaceRef;
+    if (!generationDraftStore || localRef?.source !== "local-draft") return null;
+    const draft = await generationDraftStore.get(currentUser.id, localRef.id);
+    if (!draft) return null;
+    const updated = {
+      ...draft,
+      ...changes,
+      updatedAt: new Date().toISOString()
+    };
+    await generationDraftStore.put(currentUser.id, updated);
+    await generationWorkspaceTaskList?.refresh();
+    return updated;
+  },
   async markQueued(taskId) {
     const localRef = generationActiveWorkspaceRef;
     if (!generationWorkspaceCoordinator || localRef?.source !== "local-draft") return;
@@ -2451,6 +2507,7 @@ function workflowAssets(workflowType, { includeProductCard = true } = {}) {
 function backendTaskInput(workflowType, input) {
   const productName = input.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
   return {
+    clientSubmissionId: input.clientSubmissionId,
     title: input.title || productName,
     productName,
     sku: input.sku || "",
@@ -3343,12 +3400,15 @@ async function openTask(taskId, context = {}) {
     }
     return;
   }
+  disposeSingleTask();
+  const singleOpenToken = singleWorkspaceRuntime.openToken;
+  context.signal?.addEventListener("abort", disposeSingleTask, { once: true });
   document.querySelector("#singleProduct").value = task.productName || task.title || "";
   document.querySelector("#singlePrompt").value = latestJob?.prompt?.userPrompt || task.brief?.promptText || "";
   restoreSingleProductFacts(task.brief?.productFacts || {});
-  singlePromptSource = task.brief?.promptSource === "ai" ? "ai" : "manual";
+  singleWorkspaceRuntime.promptSource = task.brief?.promptSource === "ai" ? "ai" : "manual";
   showView("single");
-  currentSingleGeneration = {
+  singleWorkspaceRuntime.generation = {
     task, job: latestJob, versions, assets, fidelityVerificationEnabled: detail.fidelityVerificationEnabled
   };
   if (versions.length) {
@@ -3356,7 +3416,7 @@ async function openTask(taskId, context = {}) {
     renderSingleGeneratedImage(assets.filter((asset) => asset.id === version?.assetId));
     document.querySelector("#singleOutputEmpty").hidden = true;
     document.querySelector("#singleGeneratedArt").hidden = false;
-    singleGenerated = true;
+    singleWorkspaceRuntime.generated = true;
     document.querySelector(".single-creator-shell").classList.add("revision-open");
     document.querySelector("#singleAssistantMessage").hidden = false;
     document.querySelector("#singleAssistantTitle").textContent = version?.isSaved || version?.isSelected ? "已加载保存的单张" : "已加载尚未保存的候选图";
@@ -3368,6 +3428,24 @@ async function openTask(taskId, context = {}) {
     document.querySelector("#singleRevisionPrompt").disabled = false;
     document.querySelector("#applySingleRevision").disabled = false;
     updateSingleSaveButton();
+  }
+  if (latestJob && !["succeeded", "manual_review_required", "partial_failed", "failed"].includes(latestJob.status)) {
+    singleWorkspaceRuntime.pollController = new AbortController();
+    GenerationLifecycle.pollJob({
+      jobId: latestJob.id,
+      fetchJob: loadBackendGeneration,
+      signal: singleWorkspaceRuntime.pollController.signal,
+      intervalMs: 1000,
+      onUpdate: (jobDetail) => {
+        if (singleOpenToken !== singleWorkspaceRuntime.openToken || context.signal?.aborted) return;
+        singleWorkspaceRuntime.generation = { task, ...jobDetail };
+        singleWorkspaceRuntime.generated = jobDetail.versions.length > 0;
+        if (singleWorkspaceRuntime.generated) renderSingleGeneratedImage(jobDetail.assets || []);
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(jobDetail.job);
+      }
+    }).catch((error) => {
+      if (error.name !== "AbortError") setSingleFeedback(error.message);
+    });
   }
   setGenerationReadOnly(task.ownerUserId);
 }
@@ -4102,6 +4180,96 @@ function restoreSingleProductFacts(facts = {}) {
   });
 }
 
+function captureSingleDraft() {
+  const previous = singleWorkspaceRuntime.state.capture();
+  const selectedAssets = ["singleProductFile", "singleReferenceFile"].map((inputId) => ({
+    inputId,
+    assetIds: FrameAssetLibrary.get(inputId).map((asset) => asset.id)
+  }));
+  const attachments = ["singleProductFile", "singleReferenceFile"].flatMap((inputId) => {
+    const input = document.querySelector(`#${inputId}`);
+    const files = selectedUploadFiles.get(input) || [...(input?.files || [])];
+    return files.map((file) => ({ inputId, file }));
+  });
+  singleWorkspaceRuntime.state.restore({
+    ...previous,
+    title: document.querySelector("#singleProduct").value.trim(),
+    productFacts: collectSingleProductFacts(),
+    prompt: document.querySelector("#singlePrompt").value,
+    imageType: document.querySelector("#singleImageType").value,
+    layout: document.querySelector("#singleLayout")?.value || "flexible",
+    revisionText: document.querySelector("#singleRevisionPrompt").value,
+    promptSource: singleWorkspaceRuntime.promptSource,
+    selectedTargets: [...singleWorkspaceRuntime.selectedTargets],
+    selectedAssets,
+    attachments
+  });
+  return singleWorkspaceRuntime.state.capture();
+}
+
+async function restoreSingleDraft(draft) {
+  disposeSingleTask();
+  singleWorkspaceRuntime.state = createSingleWorkspaceState(draft);
+  const snapshot = singleWorkspaceRuntime.state.capture();
+  restoreSingleProductFacts(snapshot.productFacts);
+  document.querySelector("#singlePrompt").value = snapshot.prompt || "";
+  document.querySelector("#singleImageType").value = snapshot.imageType || "main";
+  if (document.querySelector("#singleLayout")) document.querySelector("#singleLayout").value = snapshot.layout || "flexible";
+  document.querySelector("#singleRevisionPrompt").value = snapshot.revisionText || "";
+  singleWorkspaceRuntime.promptSource = snapshot.promptSource === "ai" ? "ai" : "manual";
+  singleWorkspaceRuntime.selectedTargets = new Set(snapshot.selectedTargets);
+  document.querySelectorAll("[data-revision-target]").forEach((button) => {
+    button.classList.toggle("active", singleWorkspaceRuntime.selectedTargets.has(button.dataset.revisionTarget));
+  });
+  for (const inputId of ["singleProductFile", "singleReferenceFile"]) {
+    const input = document.querySelector(`#${inputId}`);
+    if (input) input.value = "";
+    const files = snapshot.attachments.filter((entry) => entry.inputId === inputId).map((entry) => entry.file);
+    selectedUploadFiles.set(input, files);
+    persistUploadedAssets(input, files);
+    updateUploadLabel(input, files);
+  }
+  const selectedIds = new Set(snapshot.selectedAssets.flatMap((entry) => entry.assetIds || []));
+  let availableAssets = [];
+  if (selectedIds.size) {
+    try {
+      availableAssets = (await apiRequest("/api/reference-assets?limit=200", { method: "GET" })).assets || [];
+    } catch {
+      availableAssets = [];
+    }
+  }
+  ["singleProductFile", "singleReferenceFile"].forEach((inputId) => {
+    const selection = snapshot.selectedAssets.find((entry) => entry.inputId === inputId);
+    const inputIds = new Set(selection?.assetIds || []);
+    FrameAssetLibrary.replace(inputId, availableAssets.filter((asset) => inputIds.has(asset.id)));
+  });
+  singleWorkspaceRuntime.generated = false;
+  singleWorkspaceRuntime.generation = null;
+  const generateButton = document.querySelector("#generateSingle");
+  generateButton.disabled = false;
+  generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
+  document.querySelector("#singleOutputLoading").hidden = true;
+  document.querySelector("#singleOutputEmpty").hidden = false;
+  document.querySelector("#singleGeneratedArt").hidden = true;
+}
+
+function openSingleServerTask(detail, context = {}) {
+  return openTask(detail.task.id, { ...context, detail });
+}
+
+function disposeSingleTask() {
+  singleWorkspaceRuntime.openToken += 1;
+  singleWorkspaceRuntime.pollController?.abort();
+  singleWorkspaceRuntime.pollController = null;
+}
+
+window.FrameSingleWorkspace = {
+  captureSingleDraft,
+  restoreSingleDraft,
+  openSingleServerTask,
+  disposeSingleTask
+};
+
 document.querySelector("#generateSinglePromptDraft").addEventListener("click", async () => {
   if (activeGenerationReadOnly) return;
   const button = document.querySelector("#generateSinglePromptDraft");
@@ -4127,7 +4295,7 @@ document.querySelector("#generateSinglePromptDraft").addEventListener("click", a
       }
     });
     document.querySelector("#singlePrompt").value = data.promptText;
-    singlePromptSource = "ai";
+    singleWorkspaceRuntime.promptSource = "ai";
     setSingleFeedback(creativeDirection
       ? "AI 已根据你的描述优化提示词，可继续修改或直接生成。"
       : "AI 已根据产品资料生成提示词，可继续修改或直接生成。");
@@ -4140,7 +4308,7 @@ document.querySelector("#generateSinglePromptDraft").addEventListener("click", a
 });
 
 function currentSingleVersion() {
-  return [...(currentSingleGeneration?.versions || [])]
+  return [...(singleWorkspaceRuntime.generation?.versions || [])]
     .sort((a, b) => Number(b.versionNumber || 0) - Number(a.versionNumber || 0))[0] || null;
 }
 
@@ -4152,8 +4320,8 @@ function updateSingleSaveButton() {
   }
   const version = currentSingleVersion();
   const isSaved = Boolean(version?.isSaved || version?.isSelected);
-  const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, currentSingleGeneration?.fidelityVerificationEnabled);
-  button.disabled = !singleGenerated || !version || !fidelityAccepted || isSaved;
+  const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, singleWorkspaceRuntime.generation?.fidelityVerificationEnabled);
+  button.disabled = !singleWorkspaceRuntime.generated || !version || !fidelityAccepted || isSaved;
   button.textContent = isSaved ? "已保存到保存历史" : fidelityAccepted ? "保存当前单张" : "保真未通过，暂不可保存";
   document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId;
 }
@@ -4196,8 +4364,8 @@ async function generateSingle() {
     setSingleFeedback("请先上传或从素材库选择标准产品图；它是保真验证的唯一视觉基准。");
     return;
   }
-  singleGenerated = false;
-  selectedSingleTargets.clear();
+  singleWorkspaceRuntime.generated = false;
+  singleWorkspaceRuntime.selectedTargets.clear();
   document.querySelector(".single-creator-shell").classList.remove("revision-open");
   document.querySelectorAll("[data-revision-target]").forEach((button) => button.classList.remove("active"));
   generateButton.disabled = true;
@@ -4218,19 +4386,29 @@ async function generateSingle() {
   document.querySelector("#singleFeedback").classList.remove("show");
   updateSingleSaveButton();
 
+  const workspaceToken = singleWorkspaceRuntime.openToken;
   try {
+    const singleDraft = captureSingleDraft();
+    const clientSubmissionId = singleDraft.clientSubmissionId || crypto.randomUUID();
+    await window.FrameGenerationWorkspace?.updateActiveDraft?.({
+      status: "uploading",
+      formState: { ...singleDraft, clientSubmissionId },
+      selectedAssets: singleDraft.selectedAssets,
+      attachments: singleDraft.attachments
+    });
     const productCardSubmission = await prepareProductCardSubmission("single", collectSingleProductFacts);
     const finalProductFacts = productCardSubmission.productFacts;
     const generationPrompt = FrameProductCardUiAdapters.appendSkuFactsToPrompt(prompt, finalProductFacts.skuFacts);
     const productName = finalProductFacts.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
     const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
     const taskInput = {
+      clientSubmissionId,
       title: `${productName} \u00b7 ${imageType}`,
       productName,
       platform: "TEMU",
       prompt: generationPrompt,
       productFacts: finalProductFacts,
-      promptSource: singlePromptSource,
+      promptSource: singleWorkspaceRuntime.promptSource,
       promptReviewed: true,
       sellingPoints: (finalProductFacts.claims || []).join("\n"),
       targetAudience: finalProductFacts.modelProfile,
@@ -4254,32 +4432,39 @@ async function generateSingle() {
       task.id,
       workflowAssets("single", { includeProductCard: false })
     ));
+    await window.FrameGenerationWorkspace?.updateActiveDraft?.({ status: "creating", serverTaskId: task.id });
     const generation = await createBackendGeneration(task, assets, {
       prompt: generationPrompt,
       requestedCount: 1,
       imageType,
-      size: "1:1"
+      size: "1:1",
+      idempotencyKey: `${clientSubmissionId}:generation:single`
     });
-    currentSingleGeneration = { task, ...generation };
-    const completed = await GenerationLifecycle.pollJob({
+    await window.FrameGenerationWorkspace?.markQueued?.(task.id);
+    singleWorkspaceRuntime.generation = { task, ...generation };
+    const polling = GenerationLifecycle.pollJob({
       jobId: generation.job.id,
       fetchJob: loadBackendGeneration,
-      intervalMs: 700,
+      intervalMs: 1000,
       onUpdate: (detail) => {
-        currentSingleGeneration = { task, ...detail };
+        if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
+        singleWorkspaceRuntime.generation = { task, ...detail };
         document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
       }
     });
+    singleSubmissionRegistry.set(clientSubmissionId, polling);
+    const completed = await polling.finally(() => singleSubmissionRegistry.delete(clientSubmissionId));
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     renderSingleGeneratedImage(completed.assets || []);
-    currentSingleGeneration = { task, ...completed };
+    singleWorkspaceRuntime.generation = { task, ...completed };
 
-    singleGenerated = (completed.versions || []).length > 0;
+    singleWorkspaceRuntime.generated = (completed.versions || []).length > 0;
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleGeneratedArt").hidden = false;
     document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
     const version = currentSingleVersion();
-    const fidelityVerificationPaused = currentSingleGeneration?.fidelityVerificationEnabled === false;
-    const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, currentSingleGeneration?.fidelityVerificationEnabled);
+    const fidelityVerificationPaused = singleWorkspaceRuntime.generation?.fidelityVerificationEnabled === false;
+    const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, singleWorkspaceRuntime.generation?.fidelityVerificationEnabled);
     const fidelitySkipped = version?.verificationStatus === "not_required" && fidelityVerificationPaused;
     const fidelityReenabled = version?.verificationStatus === "not_required" && !fidelityVerificationPaused;
     document.querySelector("#singleCanvasStatus").textContent = fidelitySkipped
@@ -4301,6 +4486,7 @@ async function generateSingle() {
     generateButton.innerHTML = "\u91cd\u65b0\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>OK</b>";
     setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u5f53\u524d\u7ed3\u679c\u5df2\u81ea\u52a8\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002");
   } catch (error) {
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     document.querySelector("#singleOutputLoading").hidden = true;
     document.querySelector("#singleOutputEmpty").hidden = false;
     generateButton.disabled = false;
@@ -4320,16 +4506,16 @@ document.querySelector("#singlePrompt").addEventListener("keydown", (event) => {
 
 document.querySelectorAll("[data-revision-target]").forEach((button) => {
   button.addEventListener("click", () => {
-    if (!singleGenerated) {
+    if (!singleWorkspaceRuntime.generated) {
       setSingleFeedback("\u8bf7\u5148\u751f\u6210\u5f53\u524d\u5355\u5f20\uff0c\u518d\u9009\u62e9\u9700\u8981\u4fee\u6539\u7684\u4f4d\u7f6e\u3002");
       return;
     }
     const target = button.dataset.revisionTarget;
-    if (selectedSingleTargets.has(target)) {
-      selectedSingleTargets.delete(target);
+    if (singleWorkspaceRuntime.selectedTargets.has(target)) {
+      singleWorkspaceRuntime.selectedTargets.delete(target);
       button.classList.remove("active");
     } else {
-      selectedSingleTargets.add(target);
+      singleWorkspaceRuntime.selectedTargets.add(target);
       button.classList.add("active");
     }
   });
@@ -4339,8 +4525,8 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
   if (activeGenerationReadOnly) return;
   const revision = document.querySelector("#singleRevisionPrompt").value.trim();
   const button = document.querySelector("#applySingleRevision");
-  if (!singleGenerated) return;
-  if (!selectedSingleTargets.size) {
+  if (!singleWorkspaceRuntime.generated) return;
+  if (!singleWorkspaceRuntime.selectedTargets.size) {
     setSingleFeedback("\u8bf7\u5148\u9009\u62e9\u4fee\u6539\u8303\u56f4\u3002");
     return;
   }
@@ -4350,7 +4536,7 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
     return;
   }
 
-  const revisionTargets = [...selectedSingleTargets];
+  const revisionTargets = [...singleWorkspaceRuntime.selectedTargets];
   const originalVersion = currentSingleVersion();
   if (!originalVersion) {
     setSingleFeedback("当前图片缺少可编辑版本，请重新打开任务后再试。");
@@ -4370,7 +4556,7 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
       onUpdate: ({ job }) => { document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job); }
     });
     if (detail.job.status !== "succeeded") throw new Error("新版本生成失败");
-    currentSingleGeneration = { ...currentSingleGeneration, ...detail };
+    singleWorkspaceRuntime.generation = { ...singleWorkspaceRuntime.generation, ...detail };
     renderSingleGeneratedImage(detail.assets);
     const newVersion = detail.versions[0];
     document.querySelector("#singleVersion").textContent = `新版本 V${newVersion.versionNumber}`;
@@ -4434,7 +4620,7 @@ document.querySelector("#approveSingle").addEventListener("click", async () => {
     updateSingleSaveButton();
     return setSingleFeedback(`保存失败：${error.message}`);
   }
-  currentSingleGeneration.versions = currentSingleGeneration.versions.map((item) => item.id === version.id ? savedVersion : item);
+  singleWorkspaceRuntime.generation.versions = singleWorkspaceRuntime.generation.versions.map((item) => item.id === version.id ? savedVersion : item);
   updateSingleSaveButton();
   document.querySelector("#singleCanvasStatus").textContent = "当前单张已保存 · 可在保存历史查看";
   document.querySelector("#singleAssistantTitle").textContent = "当前单张已保存";

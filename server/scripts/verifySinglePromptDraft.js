@@ -2,10 +2,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { createSingleWorkspaceState } = require("../../app");
 process.env.STORAGE_DRIVER = "json";
 process.env.CREATIVE_PLANNER_PROVIDER = "mock";
 
 async function verify() {
+  const attachmentA = new Blob(["a"], { type: "image/png" });
+  const workspaceA = createSingleWorkspaceState({
+    productFacts: { productName: "A" }, prompt: "Prompt A", promptSource: "manual",
+    selectedTargets: ["background"], revisionText: "More light", attachments: [attachmentA]
+  });
+  const workspaceB = createSingleWorkspaceState({
+    productFacts: { productName: "B" }, prompt: "Prompt B", promptSource: "ai",
+    selectedTargets: ["copy"], revisionText: "Less copy", attachments: []
+  });
+  assert.equal(workspaceA.capture().attachments[0], attachmentA);
+  assert.equal(workspaceA.capture().revisionText, "More light");
+  assert.equal(workspaceB.capture().productFacts.productName, "B");
+  assert.deepEqual(workspaceB.capture().selectedTargets, ["copy"]);
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-single-prompt-draft-"));
   const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { generateSinglePromptDraft } = require("../services/singlePromptDraftService");
@@ -178,7 +192,7 @@ async function verify() {
     (error) => error?.code === "INPUT_TOO_LARGE"
   );
   await assert.rejects(() => generateSinglePromptDraft({ productFacts: {} }), /产品名/);
-  console.log(JSON.stringify({ ok: true, cases: 33 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));
 }
 
 verify().catch((error) => {
