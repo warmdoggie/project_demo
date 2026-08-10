@@ -86,7 +86,7 @@ Run: `npm.cmd run verify`
 
 Expected: exit zero with no failed verifier. Then run `git diff --check` and inspect `git diff --stat` to confirm only the four implementation/test files and this approved documentation changed.
 
-- [ ] **Step 6: Commit the verified implementation**
+- [x] **Step 6: Commit the verified implementation**
 
 ```powershell
 git add -- app.js index.html promptOptimizationWorkspace.js server/scripts/verifyPromptOptimizationUi.js
