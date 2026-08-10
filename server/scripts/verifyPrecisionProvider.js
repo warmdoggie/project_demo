@@ -11,8 +11,22 @@ async function main() {
     assertPrecisionCapabilities,
     getPrecisionCapabilities
   } = require("../providers/precisionProviderCapabilities");
+  const { buildApimartGuidedEditFields } = require("../providers/apimartPrecisionContract");
   const generationProvider = require("../providers/generationProvider");
   const { assertLivePrecisionReady } = require("./smokePrecisionProviderLive");
+
+  assert.deepEqual(
+    buildApimartGuidedEditFields({}, { referenceImageUrls: ["source"] }),
+    { size: "1:1", resolution: "1K" }
+  );
+  assert.deepEqual(
+    buildApimartGuidedEditFields({}, { referenceImageUrls: ["source", "reference"] }),
+    { size: "1:1", resolution: "1K" }
+  );
+  assert.throws(
+    () => buildApimartGuidedEditFields({}, { referenceImageUrls: [] }),
+    (error) => error.code === "VALIDATION_ERROR"
+  );
 
   process.env.AI_PROVIDER = "mock";
   assert.equal(generationProvider.resolveProviderName({
@@ -194,7 +208,7 @@ async function main() {
 
   delete process.env.APIMART_EXACT_EDIT_ENABLED;
   delete process.env.APIMART_IMAGE_MODEL;
-  console.log(JSON.stringify({ ok: true, cases: 20, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 23, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

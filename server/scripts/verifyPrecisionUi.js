@@ -89,9 +89,9 @@ function createPrecisionBehaviorHarness(failedJob = {
   slots: [{
     status: "failed",
     failureCategory: "unknown",
-    errorMessage: "APIMart guided edit requires source and replacement reference images"
+    errorMessage: "APIMart rejected the guided edit request"
   }]
-}) {
+}, { includeSource = true } = {}) {
   const elements = new Map();
   const byId = (id) => {
     if (!elements.has(id)) elements.set(id, createFakeElement(id));
@@ -140,10 +140,11 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
   const workspaceFixture = {
     items: [{ id: "item-1" }],
-    assets: [sourceAsset, persistedA, persistedB, persistedAngle, persistedLayout],
+    assets: [...(includeSource ? [sourceAsset] : []), persistedA, persistedB, persistedAngle, persistedLayout],
     versions: []
   };
   const requests = [];
+  const pollFeedback = [];
   const selectionStore = createSelectionStore();
   selectionStore.configure("precisionReplacementFile", { multiple: true });
   selectionStore.replace("precisionReplacementFile", [sharedA]);
@@ -183,7 +184,10 @@ function createPrecisionBehaviorHarness(failedJob = {
     FormData,
     GenerationLifecycle: {
       jobProgressCopy: () => "生成失败",
-      pollJob: async () => ({ job: failedJob })
+      pollJob: async () => {
+        pollFeedback.push(byId("precisionFeedback").textContent);
+        return { job: failedJob };
+      }
     },
     Image: class {},
     Map,
@@ -204,6 +208,7 @@ function createPrecisionBehaviorHarness(failedJob = {
 
   return {
     byId,
+    pollFeedback,
     referenceList: (inputId) => byId(`${inputId}List`),
     requests,
     workspace: window.PrecisionWorkspace
@@ -217,7 +222,7 @@ async function settleAsyncEvents() {
 }
 
 async function verifyFailedGenerationErrorDisplay() {
-  const providerError = "APIMart guided edit requires source and replacement reference images";
+  const providerError = "APIMart rejected the guided edit request";
   const harness = createPrecisionBehaviorHarness();
   await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
   harness.byId("precisionRunEdit").click();
@@ -231,6 +236,7 @@ async function verifyFailedGenerationErrorDisplay() {
     harness.byId("precisionCanvasStatus").textContent === `精修失败：${providerError}`,
     "Precision canvas status shows the failed slot error"
   );
+  expect(harness.pollFeedback[0].includes("多参考图引导编辑"), "Referenced guided editing exposes multi-reference progress copy");
 
   const fallbackHarness = createPrecisionBehaviorHarness({ status: "failed", slots: [{ status: "failed" }] });
   await fallbackHarness.workspace.open({ taskId: "task-1", itemId: "item-1" });
@@ -256,6 +262,17 @@ async function verifyFailedGenerationErrorDisplay() {
 }
 
 async function verifyReplacementReferenceBehavior() {
+  const noSourceHarness = createPrecisionBehaviorHarness(undefined, { includeSource: false });
+  await noSourceHarness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  let missingSourceError = null;
+  try {
+    await noSourceHarness.workspace.createExactEdit();
+  } catch (error) {
+    missingSourceError = error;
+  }
+  expect(missingSourceError?.message === "请先上传待精修原稿", "Precision editing rejects submission without a source image");
+  expect(noSourceHarness.requests.filter((request) => request.url.endsWith("/exact-edits")).length === 0, "Missing source validation sends no exact-edit request");
+
   const harness = createPrecisionBehaviorHarness();
   await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
 
@@ -289,14 +306,15 @@ async function verifyReplacementReferenceBehavior() {
   list.children[0].children[1].click();
   expect(list.children.length === 0, "Removing the final reference clears the visible list");
   expect(harness.byId("precisionReplacementLabel").textContent === "从素材库选择", "Removing the final reference resets the summary");
-  let validationError = null;
-  try {
-    await harness.workspace.createExactEdit();
-  } catch (error) {
-    validationError = error;
-  }
-  expect(validationError?.message === "指定物体替换必须上传准确替换参照", "Object replacement rejects submission without a reference");
-  expect(harness.requests.filter((request) => request.url.endsWith("/exact-edits")).length === 1, "Validation blocks a second exact-edit request");
+  harness.referenceList("precisionLayoutFile").children[0].children[1].click();
+  expect(harness.referenceList("precisionLayoutFile").children.length === 0, "Source-only precision removes the final optional reference");
+  await harness.workspace.createExactEdit();
+  const sourceOnlySubmission = harness.requests.filter((request) => request.url.endsWith("/exact-edits"))[1];
+  expect(sourceOnlySubmission.options.body.replacementReferenceIds.length === 0, "Object replacement can submit without a replacement reference");
+  expect(sourceOnlySubmission.options.body.referenceIds.length === 0, "Source-only precision submits without optional references");
+  harness.byId("precisionRunEdit").click();
+  await settleAsyncEvents();
+  expect(harness.pollFeedback[0].includes("未提供额外参考图"), "Source-only guided editing exposes source-only progress copy");
 }
 
 expect(html.includes('id="precisionView"'), "Precision production workspace exists");
@@ -339,6 +357,9 @@ expect(
   "Reference thumbnails share a single-row horizontally scrolling list style"
 );
 expect(workspace.includes("function renderReferenceList(inputId, assets)"), "Precision workspace shares reference rendering across roles");
+expect(workspace.includes('if (!state.sourceAsset) throw new Error("请先上传待精修原稿")'), "Precision editing still requires a source image");
+expect(!workspace.includes("指定物体替换必须上传准确替换参照"), "Precision editing no longer requires a replacement reference");
+expect(workspace.includes("未提供额外参考图"), "Source-only guided editing exposes accurate progress copy");
 expect(workspace.includes("function syncReferenceLibrarySelection(inputId, assets)"), "Library reference changes synchronize resolved task assets by role");
 expect(workspace.includes("window.FrameAssetLibrary?.remove(inputId, referenceAssetId)"), "Removing a reference updates the matching shared selection");
 expect(
@@ -488,7 +509,7 @@ expect(librarySubscription.includes("updateReferenceLabel(inputId, references.le
 
 verifyReplacementReferenceBehavior()
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 99 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 103 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;

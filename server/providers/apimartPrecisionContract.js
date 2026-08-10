@@ -66,8 +66,8 @@ function buildApimartPrecisionFields(input, context = {}, env = process.env) {
 }
 
 function buildApimartGuidedEditFields(input, context = {}, env = process.env) {
-  if (!Array.isArray(context.referenceImageUrls) || context.referenceImageUrls.length < 2) {
-    const error = new Error("APIMart guided edit requires source and replacement reference images");
+  if (!Array.isArray(context.referenceImageUrls) || context.referenceImageUrls.length < 1) {
+    const error = new Error("APIMart guided edit requires a source image");
     error.code = "VALIDATION_ERROR";
     throw error;
   }

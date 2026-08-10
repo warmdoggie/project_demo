@@ -462,9 +462,6 @@
   async function createExactEdit() {
     if (state.readOnly) return null;
     if (!state.sourceAsset) throw new Error("请先上传待精修原稿");
-    if (byId("precisionOperationType").value === "object_replacement" && !state.replacementAssets.length) {
-      throw new Error("指定物体替换必须上传准确替换参照");
-    }
     const input = {
       editMode: window.FRAME_PRECISION_EDIT_MODE || "guided_edit",
       sourceImageId: state.currentAsset?.id || state.sourceAsset.id,
@@ -488,7 +485,12 @@
       await resolveLibrarySelections();
       const result = await createExactEdit();
       if ((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit") {
-        feedback("正在执行多参考图引导编辑；区域仅为语义约束，不代表像素级锁定。", "");
+        feedback(
+          state.replacementAssets.length || state.referenceAssets.length
+            ? "正在执行多参考图引导编辑；区域仅为语义约束，不代表像素级锁定。"
+            : "正在根据原稿和精确修改指令执行精修；未提供额外参考图。",
+          ""
+        );
       }
       const completed = await GenerationLifecycle.pollJob({
         jobId: result.job.id,
