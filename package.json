@@ -48,6 +48,7 @@
     "verify:postgres": "node server/scripts/verifyPostgresStorage.js",
     "verify:postgres-sessions": "node server/scripts/verifyPostgresSessions.js",
     "verify:generation-state": "node server/scripts/verifyGenerationState.js",
+    "verify:generation-scheduler": "node server/scripts/verifyGenerationScheduler.js",
     "verify:image-processing-state": "node server/scripts/verifyImageProcessingState.js",
     "verify:image-processing-postgres-claim": "node server/scripts/verifyImageProcessingPostgresClaim.js",
     "verify:background-removal-provider": "node server/scripts/verifyBackgroundRemovalProvider.js",
