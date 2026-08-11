@@ -251,6 +251,34 @@ async function main() {
   expect(result.meta.contractVersion === "creative_ir.v1" && result.meta.attempts.length === 1, "Planner result retains contract provenance");
   expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
 
+  const repairIdentityBodies = [];
+  const repairedIdentity = await planSlotsWithConfig(input(), {
+    provider: "qwen",
+    baseUrl: "https://example.com/v1",
+    apiKey: "secret-test-key",
+    model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      repairIdentityBodies.push(JSON.parse(options.body));
+      const item = creativeItem();
+      if (repairIdentityBodies.length === 1) delete item.strategyId;
+      else {
+        delete item.slotType;
+        delete item.slotInstanceId;
+        delete item.slotIndex;
+      }
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  expect(repairIdentityBodies.length === 2, "A missing strategy id triggers one schema repair request");
+  expect(repairIdentityBodies[1].messages[0].content.includes('"slotInstanceId":"requested slot instance id"'), "Creative IR repair instructions include slot instance identity");
+  expect(repairedIdentity.items[0].slotType === "hero"
+    && repairedIdentity.items[0].slotInstanceId === "suite_slot_01"
+    && repairedIdentity.items[0].slotIndex === 1,
+  "Server-owned slot identity is restored when the repaired model response omits it");
+
   const defaultBatchInput = input();
   defaultBatchInput.slots = ["hero", "core_selling_point", "usage_scene"].map((id, index) => ({
     id,

@@ -76,6 +76,22 @@ function normalizeCreativeItems(parsed, slots) {
   return undefined;
 }
 
+function restoreMissingSlotIdentity(items, slots) {
+  if (!Array.isArray(items)) return items;
+  return items.map((item, index) => {
+    const slot = slots[index];
+    if (!item || typeof item !== "object" || Array.isArray(item) || !slot?.slotInstanceId) return item;
+    const slotType = String(slot.slotType || slot.id || "");
+    if (item.slotId !== slotType) return item;
+    return {
+      ...item,
+      ...(!Object.hasOwn(item, "slotType") ? { slotType } : {}),
+      ...(!Object.hasOwn(item, "slotInstanceId") ? { slotInstanceId: slot.slotInstanceId } : {}),
+      ...(!Object.hasOwn(item, "slotIndex") ? { slotIndex: slot.slotIndex } : {})
+    };
+  });
+}
+
 function plannerInput(input, factRegistry) {
   const strategies = Object.fromEntries(input.slots.map((slot) => [slot.slotInstanceId || slot.id, resolvePromptStrategy({
     platform: input.platform || "TEMU",
@@ -408,7 +424,7 @@ async function planSlotsWithConfig(input, config = {}) {
       rawContent: first.rawContent,
       validate: (value) => {
         const validated = validateCreativeIr(normalizeCreativeIrFactReferences(
-          normalizeCreativeItems(value, input.slots),
+          restoreMissingSlotIdentity(normalizeCreativeItems(value, input.slots), input.slots),
           factRegistry
         ), input.slots, factRegistry, {
           approvedCopy: input.approvedCopy || {},

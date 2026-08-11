@@ -33,6 +33,9 @@ const COPY_EXAMPLE = Object.freeze({
 const CREATIVE_EXAMPLE = Object.freeze({
   items: [{
     slotId: "requested slot id",
+    slotType: "requested slot type",
+    slotInstanceId: "requested slot instance id",
+    slotIndex: 1,
     objective: "short intent",
     creativeDirection: "short visual direction",
     strategyId: "resolved strategy id",
