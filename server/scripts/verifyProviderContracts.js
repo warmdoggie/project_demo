@@ -222,16 +222,28 @@ async function main() {
 
     const proxyBeforePinning = process.env.APIMART_PROXY_URL;
     let proxyFetchCalls = 0;
+    let proxyDispatcherSeen;
+    let proxyDispatcherCloseCalls = 0;
+    const proxyDirectDispatcher = {
+      close: async () => { proxyDispatcherCloseCalls += 1; }
+    };
     process.env.APIMART_PROXY_URL = "http://127.0.0.1:7897";
-    const proxyPinningError = await captureError(downloadGeneratedImage("https://proxy.example.test/result.png", {
+    const proxyPinnedResult = await downloadGeneratedImage("https://proxy.example.test/result.png", {
       lookup: publicLookup,
-      dispatcherFactory: () => pinnedDispatcher,
-      fetchImpl: async () => { proxyFetchCalls += 1; return imageDownloadResponse(); }
-    }));
+      dispatcherFactory: () => proxyDirectDispatcher,
+      fetchImpl: async (url, options) => {
+        proxyFetchCalls += 1;
+        proxyDispatcherSeen = options.dispatcher;
+        return imageDownloadResponse();
+      }
+    }).then((value) => value, (error) => error);
     if (proxyBeforePinning === undefined) delete process.env.APIMART_PROXY_URL;
     else process.env.APIMART_PROXY_URL = proxyBeforePinning;
-    if (!proxyPinningError?.message.includes("proxy") || proxyFetchCalls !== 0) {
-      ssrfFailures.push("Configured proxy did not fail closed before an unpinned fetch");
+    if (proxyPinnedResult instanceof Error
+      || proxyFetchCalls !== 1
+      || proxyDispatcherSeen !== proxyDirectDispatcher
+      || proxyDispatcherCloseCalls !== 1) {
+      ssrfFailures.push("Configured provider proxy prevented a pinned direct generated-image download");
     }
 
     for (const mappedPublicAddress of ["::ffff:93.184.216.34", "::ffff:5db8:d822"]) {
