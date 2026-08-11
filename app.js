@@ -352,6 +352,12 @@ window.FrameGenerationWorkspace = {
   }
 };
 const FrameWorkspaceAccess = {
+  canRead(ownerUserId) {
+    return Boolean(
+      currentUser?.id
+      && (currentUser.role === "admin" || ownerUserId && currentUser.id === ownerUserId)
+    );
+  },
   canMutate(ownerUserId) {
     return Boolean(currentUser?.id && ownerUserId && currentUser.id === ownerUserId);
   },
@@ -2216,6 +2222,7 @@ function renderReferenceLibrary(assets = referenceLibraryAssets) {
     const card = document.createElement("article");
     card.className = "reference-library-card";
     card.classList.toggle("selected", referenceLibrarySelectedIds.has(asset.id));
+    const canSelect = FrameWorkspaceAccess.canRead(asset.ownerUserId);
     const canMutate = FrameWorkspaceAccess.canMutate(asset.ownerUserId);
     const ownerLabel = currentUser?.role === "admin" && asset.owner
       ? `<small class="workspace-owner">${escapeHtml(asset.owner.name || asset.owner.email || asset.owner.id)}${asset.owner.email ? ` · ${escapeHtml(asset.owner.email)}` : ""}</small>`
@@ -2229,10 +2236,10 @@ function renderReferenceLibrary(assets = referenceLibraryAssets) {
     const deleteControl = canMutate
       ? `<button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`
       : "";
-    card.innerHTML = `<button type="button" class="reference-library-select"${canMutate ? "" : " disabled"}><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span>${ownerLabel}${readOnlyBadge}</button>${standardizeControl}${deleteControl}`;
+    card.innerHTML = `<button type="button" class="reference-library-select"${canSelect ? "" : " disabled"}><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span>${ownerLabel}${readOnlyBadge}</button>${standardizeControl}${deleteControl}`;
     const standardizationTrigger = card.querySelector(".reference-library-standardize");
     if (standardizationTrigger) productStandardizationAvailability.registerTrigger(standardizationTrigger);
-    if (canMutate) {
+    if (canSelect) {
       card.querySelector(".reference-library-select").addEventListener("click", () => {
         if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
         else {

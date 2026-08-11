@@ -168,7 +168,7 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorInput) {
     const references = referenceAssetIds.map((id) => {
       const reference = referencesById.get(id);
       if (!reference) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
-      findReferenceForAccess(db, id, actor, "write");
+      findReferenceForAccess(db, id, actor, "read");
       return reference;
     });
     const baseMetadata = input?.metadata && typeof input.metadata === "object" && !Array.isArray(input.metadata)

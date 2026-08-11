@@ -89,7 +89,14 @@ async function main() {
     reset();
     await verify(() => unchanged(() => assetService.createAssetsFromReferenceLibrary("task_b", { referenceAssetIds: ["reference_b"], type: "product_standard" }, userA), 404, "NOT_FOUND"));
     await verify(() => unchanged(() => assetService.createAssetsFromReferenceLibrary("task_a", { referenceAssetIds: ["reference_b"], type: "product_standard" }, userA), 404, "NOT_FOUND"));
-    await verify(() => unchanged(() => assetService.createAssetsFromReferenceLibrary("task_admin", { referenceAssetIds: ["reference_b"], type: "product_standard" }, admin), 403, "READ_ONLY_ADMIN_ACCESS"));
+    await verify(() => unchanged(() => assetService.createAssetsFromReferenceLibrary("task_b", { referenceAssetIds: ["reference_b"], type: "product_standard" }, admin), 403, "READ_ONLY_ADMIN_ACCESS"));
+    await verify(async () => {
+      const sourceBefore = clone(database.current.referenceAssets.find((asset) => asset.id === "reference_b"));
+      const [copied] = await assetService.createAssetsFromReferenceLibrary("task_admin", { referenceAssetIds: ["reference_b"], type: "product_standard" }, admin);
+      assert.equal(copied.createdBy, "user_admin");
+      assert.equal(copied.metadata.referenceAssetId, "reference_b");
+      assert.deepEqual(database.current.referenceAssets.find((asset) => asset.id === "reference_b"), sourceBefore);
+    });
     await verify(async () => assert.equal((await assetService.createAssetsFromReferenceLibrary("task_a", { referenceAssetIds: ["reference_a"], type: "product_standard" }, userA))[0].createdBy, "user_a"));
 
     reset();
@@ -173,7 +180,7 @@ async function main() {
       assert.equal(actorIds.includes("user_a"), true);
     });
 
-    assert.equal(cases, 39);
+    assert.equal(cases, 40);
     console.log(JSON.stringify({ ok: true, cases }, null, 2));
   } finally {
     restore();

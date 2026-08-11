@@ -125,7 +125,9 @@ async function main() {
   const userA = { id: "user_a", role: "designer", name: "A" };
 
   check(() => assert.equal(typeof access?.canMutate, "function"));
+  check(() => assert.equal(typeof access?.canRead, "function"));
   ui.setCurrentUser(admin);
+  check(() => assert.equal(access.canRead("user_b"), true));
   check(() => assert.equal(access.canMutate("user_admin"), true));
   check(() => assert.equal(access.canMutate("user_b"), false));
   check(() => assert.equal(access.isForeignAdmin("user_b"), true));
@@ -138,6 +140,7 @@ async function main() {
     assert.equal(elements.get("#applySingleRevision").disabled, true);
   });
   ui.setCurrentUser(userA);
+  check(() => assert.equal(access.canRead("user_b"), false));
   check(() => assert.equal(access.canMutate("user_b"), false));
 
   ui.setCurrentUser(admin);
@@ -158,7 +161,7 @@ async function main() {
   check(() => assert.match(foreignCard.innerHTML, /B User/));
   check(() => assert.equal(foreignCard.querySelector(".reference-library-delete"), null));
   check(() => assert.equal(foreignCard.querySelector(".reference-library-standardize"), null));
-  check(() => assert.match(foreignCard.innerHTML, /reference-library-select[^>]*disabled/));
+  check(() => assert.doesNotMatch(foreignCard.innerHTML, /reference-library-select[^>]*disabled/));
   ui.renderReferenceLibrary([{ ...foreignReference, id: "reference_admin", ownerUserId: "user_admin" }]);
   const ownCard = elements.get("#referenceLibraryGrid").children[0];
   check(() => assert.notEqual(ownCard.querySelector(".reference-library-delete"), null));
@@ -190,7 +193,7 @@ async function main() {
   precision.setReadOnly(false);
   check(() => assert.equal(precision.isReadOnly(), false));
 
-  assert.equal(cases, 28);
+  assert.equal(cases, 31);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 
