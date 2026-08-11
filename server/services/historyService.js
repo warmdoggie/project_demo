@@ -60,12 +60,16 @@ async function getSavedHistoryItem(versionId, actorInput) {
     throw createHttpError(404, "NOT_FOUND", "Saved history item was not found");
   }
 
+  const asset = db.assets.find((entry) => entry.id === version.assetId);
   const item = buildHistoryItem(version, db, actor);
   if (!item.assetId || !item.url) {
     throw createHttpError(404, "NOT_FOUND", "Saved history image was not found");
   }
 
-  return item;
+  return {
+    ...item,
+    objectKey: normalizeString(asset?.objectKey)
+  };
 }
 
 async function listHistory(filters = {}, actorInput) {

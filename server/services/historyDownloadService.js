@@ -3,6 +3,7 @@ const path = require("path");
 const { uploadsDir } = require("../config/storagePaths");
 const { createHttpError } = require("../utils/errors");
 const historyService = require("./historyService");
+const imageContentService = require("./imageContentService");
 const { renderMockGeneratedImage } = require("./mockGeneratedImage");
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
@@ -101,11 +102,16 @@ async function getDownload(versionId, options = {}) {
   const item = await historyService.getSavedHistoryItem(versionId, options.actor);
   const mockMatch = String(item.url || "").match(/^\/mock\/generated-(\d+)\.(?:svg|png)(?:\?|$)/);
   const isRemoteUrl = /^https:\/\//i.test(String(item.url || "")) || item.storageType === "external";
-  const bytes = mockMatch
-    ? Buffer.from(renderMockGeneratedImage(mockMatch[1]))
-    : isRemoteUrl
-      ? await readExternal(item, options)
-      : await fs.readFile(localAssetPath(item.url)).catch((error) => {
+  const storedImage = item.objectKey
+    ? await imageContentService.readImageAsset(item, { maxBytes: MAX_DOWNLOAD_BYTES })
+    : null;
+  const bytes = storedImage
+    ? storedImage.body
+    : mockMatch
+      ? Buffer.from(renderMockGeneratedImage(mockMatch[1]))
+      : isRemoteUrl
+        ? await readExternal(item, options)
+        : await fs.readFile(localAssetPath(item.url)).catch((error) => {
       if (error.status) throw error;
       if (error.code === "ENOENT") {
         throw createHttpError(404, "NOT_FOUND", "Saved history image was not found");
@@ -116,7 +122,7 @@ async function getDownload(versionId, options = {}) {
   return {
     bytes,
     fileName: attachmentName(item),
-    mimeType: item.mimeType || "application/octet-stream"
+    mimeType: storedImage?.mimeType || item.mimeType || "application/octet-stream"
   };
 }
 
