@@ -19,16 +19,15 @@ async function main() {
   state.reconcile([records[0], records[2]]);
   expect(state.snapshot().length === 0, "Missing and non-downloadable records are removed during reconciliation");
 
-  const saved = [];
+  const triggered = [];
   const result = await downloadSequential(records.slice(0, 2), {
-    fetchDownload: async (record) => {
+    download: async (record) => {
       if (record.id === "single-1") throw Object.assign(new Error("upstream failed"), { status: 502 });
-      return { blob: new Blob(["png"], { type: "image/png" }), fileName: "suite-1.png" };
+      triggered.push(record.id);
     },
-    saveBlob: async (_blob, fileName) => saved.push(fileName),
     wait: async () => undefined
   });
-  expect(saved.join(",") === "suite-1.png", "Successful files are saved independently");
+  expect(triggered.join(",") === "suite-1", "Successful downloads are triggered independently");
   expect(
     result.succeeded.join(",") === "suite-1" && result.failed[0].id === "single-1",
     "Partial failure is reported without aborting later records"
@@ -36,11 +35,10 @@ async function main() {
 
   let calls = 0;
   const unauthorized = await downloadSequential(records.slice(0, 2), {
-    fetchDownload: async () => {
+    download: async () => {
       calls += 1;
       throw Object.assign(new Error("login required"), { status: 401 });
     },
-    saveBlob: async () => undefined,
     wait: async () => undefined
   });
   expect(calls === 1 && unauthorized.unauthorized, "Authentication failure stops the remaining batch");

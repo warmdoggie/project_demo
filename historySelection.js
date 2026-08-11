@@ -46,8 +46,7 @@
 
     for (const record of records) {
       try {
-        const result = await options.fetchDownload(record);
-        await options.saveBlob(result.blob, result.fileName);
+        await options.download(record);
         succeeded.push(record.id);
       } catch (error) {
         failed.push({ id: record.id, error });
