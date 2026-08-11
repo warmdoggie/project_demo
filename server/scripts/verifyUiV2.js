@@ -90,9 +90,19 @@ const loginUserSection = appJs.slice(
 expect(!authControlsSection.includes('document.querySelector("#authModal")'), "Auth controls should not bind backdrop dismissal");
 expect(authControlsSection.includes('close?.addEventListener("click", hideAuthModal)'), "Auth close button should remain the manual dismissal control");
 expect(loginUserSection.includes("hideAuthModal();"), "Successful login should still dismiss the auth modal");
+const singleCreatorShellRule = css.match(
+  /body\[data-view="single"\]\s+\.single-creator-shell,\s*body\[data-view="single"\]\s+\.single-creator-shell\.revision-open\s*\{([^}]*)\}/
+)?.[1] || "";
+expect(/height:\s*auto;/.test(singleCreatorShellRule), "Single-image workspace should allow the square preview to extend the page");
+expect(/body\[data-view="single"\]\s*\{[^}]*overflow-y:\s*auto;/.test(css), "Single-image workspace should scroll vertically");
+const squarePreviewCss = css.slice(css.indexOf("/* Single-image square preview */"));
 expect(
-  /body\[data-view="single"\]\s*\{[^}]*overflow-y:\s*auto;[^}]*\}[\s\S]*?body\[data-view="single"\]\s+\.main\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*visible;[^}]*\}[\s\S]*?body\[data-view="single"\]\s+#singleView\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*visible;[^}]*\}[\s\S]*?body\[data-view="single"\]\s+\.single-creator-shell,[\s\S]*?height:\s*calc\(100vh\s*-\s*40px\);[^}]*min-height:\s*680px;/.test(css),
-  "Single-image workspace should allow page-level wheel scrolling while keeping a bounded three-pane shell"
+  /@media\s*\(max-width:\s*1280px\)[\s\S]*?body\[data-view="single"\]\s+\.single-creator-shell,[\s\S]*?grid-template-columns:\s*220px minmax\(0,\s*1fr\)/.test(squarePreviewCss),
+  "Single-image workspace should preserve a usable canvas column below 1280 pixels"
+);
+expect(
+  /@media\s*\(max-width:\s*900px\)[\s\S]*?body\[data-view="single"\]\s+\.single-creator-shell,[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(squarePreviewCss),
+  "Single-image workspace should stack into one column at 900 pixels"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 60 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 63 }, null, 2));

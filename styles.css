@@ -5722,7 +5722,7 @@ body[data-view="single"] #singleView .suite-page-head {
 
 body[data-view="single"] .single-creator-shell,
 body[data-view="single"] .single-creator-shell.revision-open {
-  height: calc(100vh - 40px);
+  height: auto;
   min-height: 680px;
   grid-template-columns: var(--creator-left-column) minmax(0, 1fr) var(--creator-right-column);
 }
@@ -5738,19 +5738,19 @@ body[data-view="single"] .ai-assistant {
 }
 
 body[data-view="single"] .single-workspace {
-  height: 100%;
+  height: auto;
   min-height: 0;
-  grid-template-rows: 56px minmax(0, 1fr) auto;
+  grid-template-rows: 56px auto auto;
 }
 
 body[data-view="single"] .single-canvas-area,
 body[data-view="single"] #singleView .single-canvas-area {
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
   gap: 12px;
   padding: 10px 14px 14px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 body[data-view="single"] .single-materials-frame {
@@ -9819,5 +9819,50 @@ html[data-theme="day"] .history-select-visible {
   .app-shell,
   .nav-label {
     transition: none;
+  }
+}
+
+/* Single-image square preview */
+body[data-view="single"] .output-frame {
+  width: min(100%, 620px);
+  min-width: 0;
+  min-height: 0;
+  justify-self: center;
+  justify-content: stretch;
+}
+
+body[data-view="single"] :is(.single-output-empty, .single-generated-art, .output-frame > .canvas-loading) {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: 1 / 1;
+  flex: none;
+}
+
+html[data-theme="day"] body[data-view="single"] .single-generated-art {
+  background: var(--surface-soft);
+  background-image: none;
+}
+
+@media (max-width: 1280px) {
+  body[data-view="single"] .single-creator-shell,
+  body[data-view="single"] .single-creator-shell.revision-open {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+
+  body[data-view="single"] .ai-assistant {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 900px) {
+  body[data-view="single"] .single-creator-shell,
+  body[data-view="single"] .single-creator-shell.revision-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body[data-view="single"] :is(.brief-inspector, .canvas-workspace, .ai-assistant) {
+    grid-column: auto;
   }
 }

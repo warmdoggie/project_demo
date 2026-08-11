@@ -71,9 +71,14 @@ const fittedSingleCanvasCss = css.slice(
   css.indexOf('body[data-view="single"] .single-canvas-area'),
   css.indexOf('body[data-view="single"] .reference-visual')
 );
-assert(/grid-template-rows:\s*auto minmax\(0,\s*1fr\)/.test(fittedSingleCanvasCss), "single output should consume remaining height");
+assert(/grid-template-rows:\s*auto auto/.test(fittedSingleCanvasCss), "single output should size from its square content");
 assert(/gap:\s*12px/.test(fittedSingleCanvasCss), "single canvas sections should use compact spacing");
 assert(/padding:\s*10px 14px 14px/.test(fittedSingleCanvasCss), "single materials should align with precision padding");
+const squarePreviewCss = css.slice(css.indexOf("/* Single-image square preview */"));
+assert(/\.output-frame\s*\{[\s\S]*?width:\s*min\(100%,\s*620px\)/.test(squarePreviewCss), "single output frame should be responsive and capped at 620 pixels");
+assert(/justify-self:\s*center/.test(squarePreviewCss), "single output frame should be horizontally centered");
+assert(/:is\(\.single-output-empty,\s*\.single-generated-art,\s*\.output-frame\s*>\s*\.canvas-loading\)[\s\S]*?aspect-ratio:\s*1\s*\/\s*1/.test(squarePreviewCss), "all single output states should remain square");
+assert(/\.single-generated-art[\s\S]*?background-image:\s*none/.test(squarePreviewCss), "single generated art should use a neutral background without decorative side fills");
 const singleMaterialCss = css.slice(css.indexOf(".single-materials-frame"), css.indexOf(".reference-thumb-stack"));
 assert(/\.single-material-picker\s*\{[\s\S]*?min-height:\s*66px/.test(singleMaterialCss), "single pickers should match precision height");
 assert(/\.single-material-selection-list\s*\{[\s\S]*?grid-auto-flow:\s*column/.test(singleMaterialCss), "single thumbnails should stay in one row");
@@ -112,4 +117,4 @@ assert(
   libraryUploadHandler.indexOf('event.target.value = "";') < libraryUploadHandler.indexOf("try {"),
   "library upload input should reset before the request so the same file can be retried"
 );
-console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 53 }, null, 2));
