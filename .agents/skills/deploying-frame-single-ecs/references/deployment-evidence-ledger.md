@@ -30,6 +30,11 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 | Operations alert webhook | Deferred | Configure and test only as a root-owned ECS integration; this repository holds neither endpoint nor installed-hook content. |
 | Local PostgreSQL integration verification | Accepted locally | Full `npm.cmd run verify` exited zero against a one-shot `postgres:16-alpine` instance with process-only randomized database and session values, non-credential test provider configuration, and mock AI providers. No real provider request ran; the container and environment values were removed afterward. This is not production acceptance. |
 
+## Validation-environment limitations
+
+- On Windows, `verify:cohost-ingress` reached the outer ten-minute timeout in three isolated fixture runs, including runs with workspace-local temporary directories and a unified Windows/Git Bash temporary directory. Owned Bash processes and fixture directories were identity-checked and cleaned after each run. No production system was accessed.
+- This is an approved local validation-environment waiver only. It does not establish cohost-ingress acceptance, replace Linux or production evidence, or authorize a GitLab, ingress, ECS, or network mutation. Re-run the fixture in a compatible environment before using it as acceptance evidence.
+
 ## Root-only evidence location classes
 
 Keep these classes on the approved ECS. Store sanitized conclusions in operator evidence; do not copy raw logs, configuration values, credential-bearing filenames, object keys, URLs, or private contents into this ledger.
