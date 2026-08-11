@@ -4,7 +4,7 @@
 
 **Goal:** Replace the unreliable history-image Blob download path with direct same-origin requests to the existing protected attachment endpoint.
 
-**Architecture:** Keep the current history selection state and sequential coordinator, but change its dependency from `fetchDownload` plus `saveBlob` to one `download(record)` callback. The browser callback creates a temporary same-origin anchor for `/api/history/:versionId/download`; the server remains responsible for authorization, private OSS reads, MIME type, and attachment filename.
+**Architecture:** Keep the current history selection state and sequential coordinator, but change its dependency from `fetchDownload` plus `saveBlob` to one `download(record)` callback. The browser callback navigates directly to `/api/history/:versionId/download`; the server attachment response keeps the history page in place and remains responsible for authorization, private OSS reads, MIME type, and filename.
 
 **Tech Stack:** Browser JavaScript, Node.js CommonJS verification scripts, Express attachment endpoint
 
@@ -115,7 +115,7 @@ git commit -m "refactor: trigger history downloads directly"
 
 - [ ] **Step 1: Write the failing UI contract assertions**
 
-Create a focused source slice after the existing normalizer slices, add these assertions after the persisted-version-endpoint assertion, and update the final case count from `18` to `23`:
+Create a focused source slice after the existing normalizer slices, add these assertions after the persisted-version-endpoint assertion, and update the final case count from `18` to `24`:
 
 ```js
 const historyDownloadSection = app.slice(
@@ -125,6 +125,7 @@ const historyDownloadSection = app.slice(
 expect(historyDownloadSection.includes("function historyDownloadUrl(record)"), "History exposes a direct protected download URL helper");
 expect(historyDownloadSection.includes("function triggerHistoryDownload(record)"), "History exposes a direct browser download trigger");
 expect(historyDownloadSection.includes("download: triggerHistoryDownload"), "Sequential downloads use the direct trigger");
+expect(historyDownloadSection.includes("window.location.assign(historyDownloadUrl(record))"), "History downloads navigate directly to the protected attachment");
 expect(!historyDownloadSection.includes("URL.createObjectURL("), "History downloads do not create Blob URLs");
 expect(!historyDownloadSection.includes("response.blob()"), "History downloads do not buffer image responses in the page");
 ```
@@ -139,7 +140,7 @@ node server/scripts/verifyHistoryUi.js
 
 Expected: exit nonzero at `History exposes a direct protected download URL helper`.
 
-- [ ] **Step 3: Implement the direct URL and anchor trigger**
+- [ ] **Step 3: Implement the direct URL navigation trigger**
 
 Delete `historyDownloadFileName`, `fetchHistoryDownload`, and `saveHistoryBlob`. Add:
 
@@ -149,13 +150,7 @@ function historyDownloadUrl(record) {
 }
 
 function triggerHistoryDownload(record) {
-  const link = document.createElement("a");
-  link.href = historyDownloadUrl(record);
-  link.download = "";
-  link.hidden = true;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  window.location.assign(historyDownloadUrl(record));
 }
 ```
 
@@ -191,7 +186,7 @@ node server/scripts/verifyHistorySelection.js
 node server/scripts/verifyHistoryUi.js
 ```
 
-Expected: both commands exit `0`; history selection reports 6 cases and history UI reports 23 cases.
+Expected: both commands exit `0`; history selection reports 6 cases and history UI reports 24 cases.
 
 - [ ] **Step 6: Commit the browser fix**
 
@@ -222,7 +217,7 @@ npm.cmd run verify:history-ui
 npm.cmd run encoding:check
 ```
 
-Expected: all five commands exit `0`; outputs report 6 coordinator cases, 14 download-service cases, 3 route cases, and 23 UI cases.
+Expected: all five commands exit `0`; outputs report 6 coordinator cases, 14 download-service cases, 3 route cases, and 24 UI cases.
 
 - [ ] **Step 2: Check the exact diff and repository hygiene**
 
