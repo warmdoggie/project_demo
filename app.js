@@ -3928,13 +3928,7 @@ function historyDownloadUrl(record) {
 }
 
 function triggerHistoryDownload(record) {
-  const link = document.createElement("a");
-  link.href = historyDownloadUrl(record);
-  link.download = "";
-  link.hidden = true;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  window.location.assign(historyDownloadUrl(record));
 }
 
 document.querySelector("#historyDownloadSelected").addEventListener("click", async () => {

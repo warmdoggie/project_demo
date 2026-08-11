@@ -41,6 +41,7 @@ expect(
 expect(historyDownloadSection.includes("function historyDownloadUrl(record)"), "History exposes a direct protected download URL helper");
 expect(historyDownloadSection.includes("function triggerHistoryDownload(record)"), "History exposes a direct browser download trigger");
 expect(historyDownloadSection.includes("download: triggerHistoryDownload"), "Sequential downloads use the direct trigger");
+expect(historyDownloadSection.includes("window.location.assign(historyDownloadUrl(record))"), "History downloads navigate directly to the protected attachment");
 expect(!historyDownloadSection.includes("URL.createObjectURL("), "History downloads do not create Blob URLs");
 expect(!historyDownloadSection.includes("response.blob()"), "History downloads do not buffer image responses in the page");
 expect(
@@ -71,4 +72,4 @@ expect(
   "History rendering passes the result image type into its label"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 24 }, null, 2));
