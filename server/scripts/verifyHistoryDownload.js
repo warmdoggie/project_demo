@@ -28,6 +28,15 @@ async function main() {
 
   const { updateDatabase } = require("../repositories/storageRepository");
   const historyDownloadService = require("../services/historyDownloadService");
+  const historyService = require("../services/historyService");
+  const { createObjectStorage } = require("../storage/objectStorage");
+
+  const privateObjectKey = "frame/tasks/task_download/generations/version_private.png";
+  await createObjectStorage().putObject({
+    key: privateObjectKey,
+    body: Buffer.from("private-oss-image"),
+    contentType: "image/png"
+  });
 
   const actor = { id: "history-owner", role: "designer" };
   const otherActor = { id: "history-other", role: "designer" };
@@ -61,7 +70,14 @@ async function main() {
       { ...baseAsset, id: "asset_traversal", url: "/uploads/../secret.png" },
       { ...baseAsset, id: "asset_mock", fileName: "mock-generated-2.svg", mimeType: "image/svg+xml", url: "/mock/generated-2.svg?size=1%3A1" },
       { ...baseAsset, id: "asset_external", storageType: "external", url: "https://cdn.example.test/result.png" },
-      { ...baseAsset, id: "asset_oss", storageType: "oss", url: "https://assets.example.test/result.png" }
+      { ...baseAsset, id: "asset_oss", storageType: "oss", url: "https://assets.example.test/result.png" },
+      {
+        ...baseAsset,
+        id: "asset_private_oss",
+        storageType: "oss",
+        objectKey: privateObjectKey,
+        url: "/api/stored-objects/assets/asset_private_oss"
+      }
     ],
     generatedVersions: [
       baseVersion,
@@ -70,7 +86,8 @@ async function main() {
       { ...baseVersion, id: "version_traversal", assetId: "asset_traversal" },
       { ...baseVersion, id: "version_mock", assetId: "asset_mock", candidateIndex: 2 },
       { ...baseVersion, id: "version_external", assetId: "asset_external" },
-      { ...baseVersion, id: "version_oss", assetId: "asset_oss" }
+      { ...baseVersion, id: "version_oss", assetId: "asset_oss" },
+      { ...baseVersion, id: "version_private_oss", assetId: "asset_private_oss" }
     ]
   }));
 
@@ -98,6 +115,12 @@ async function main() {
     })
   });
   expect(ossDownload.bytes.toString() === "oss-image", "Allowlisted OSS history image is proxied as a remote asset");
+  const privateDownload = await historyDownloadService.getDownload("version_private_oss", { actor });
+  expect(privateDownload.bytes.toString() === "private-oss-image", "Private OSS history bytes are returned");
+  expect(privateDownload.mimeType === "image/png", "Private OSS history MIME type is returned");
+
+  const publicHistory = await historyService.listHistory({}, actor);
+  expect(publicHistory.every((item) => !Object.hasOwn(item, "objectKey")), "History list does not expose object keys");
 
   await expectError(() => historyDownloadService.getDownload("version_missing", { actor }), 404, "Missing version is rejected");
   await expectError(() => historyDownloadService.getDownload("version_deleted", { actor }), 404, "Deleted version is rejected");
@@ -109,7 +132,7 @@ async function main() {
     "Unapproved external host is rejected"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 14 }, null, 2));
 }
 
 main().catch((error) => {
