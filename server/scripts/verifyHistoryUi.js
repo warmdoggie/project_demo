@@ -18,6 +18,10 @@ const backendHistoryNormalizer = app.slice(
   app.indexOf("function backendHistoryItemToRecord"),
   app.indexOf("async function loadBackendHistoryRecords")
 );
+const historyDownloadSection = app.slice(
+  app.indexOf("function setHistoryDownloadFeedback"),
+  app.indexOf("function setSuiteFeedback")
+);
 
 expect(html.includes('id="historySelectVisible"'), "History exposes select-visible control");
 expect(html.includes('id="historySelectedCount"'), "History exposes selected count");
@@ -34,6 +38,11 @@ expect(
   app.includes('/api/history/${encodeURIComponent(record.id)}/download'),
   "Downloads use the persisted version endpoint"
 );
+expect(historyDownloadSection.includes("function historyDownloadUrl(record)"), "History exposes a direct protected download URL helper");
+expect(historyDownloadSection.includes("function triggerHistoryDownload(record)"), "History exposes a direct browser download trigger");
+expect(historyDownloadSection.includes("download: triggerHistoryDownload"), "Sequential downloads use the direct trigger");
+expect(!historyDownloadSection.includes("URL.createObjectURL("), "History downloads do not create Blob URLs");
+expect(!historyDownloadSection.includes("response.blob()"), "History downloads do not buffer image responses in the page");
 expect(
   styles.includes(".history-thumb.remote img") && /object-fit:\s*contain/.test(styles),
   "Real history images are contained without cropping"
@@ -62,4 +71,4 @@ expect(
   "History rendering passes the result image type into its label"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));

@@ -3760,7 +3760,7 @@ function updateHistorySelectionControls() {
   selectVisible.disabled = historyDownloadInProgress || visibleDownloadable.length === 0;
   selectedCount.textContent = `已选 ${selectedIds.size} 张`;
   downloadButton.disabled = historyDownloadInProgress || selectedIds.size === 0;
-  downloadButton.textContent = historyDownloadInProgress ? `正在保存 ${selectedIds.size} 张` : "保存到本地";
+  downloadButton.textContent = historyDownloadInProgress ? `正在发起 ${selectedIds.size} 张下载` : "保存到本地";
 
   document.querySelectorAll("[data-history-id]").forEach((card) => {
     const selected = selectedIds.has(card.dataset.historyId);
@@ -3923,44 +3923,18 @@ function setHistoryDownloadFeedback(message) {
   document.querySelector("#historyDownloadFeedback").textContent = message;
 }
 
-function historyDownloadFileName(response, record) {
-  const disposition = response.headers.get("content-disposition") || "";
-  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-  const plain = disposition.match(/filename="?([^";]+)"?/i)?.[1];
-  if (encoded) {
-    try {
-      return decodeURIComponent(encoded);
-    } catch {
-      // Fall through to the plain or generated filename.
-    }
-  }
-  return plain || `${record.title || "generated-image"}.png`;
+function historyDownloadUrl(record) {
+  return `${API_BASE_URL}/api/history/${encodeURIComponent(record.id)}/download`;
 }
 
-async function fetchHistoryDownload(record) {
-  const response = await fetch(`${API_BASE_URL}/api/history/${encodeURIComponent(record.id)}/download`, {
-    credentials: "include"
-  });
-  if (!response.ok) {
-    const error = new Error(response.status === 401 ? "登录已失效，请重新登录" : `图片下载失败（${response.status}）`);
-    error.status = response.status;
-    throw error;
-  }
-  return {
-    blob: await response.blob(),
-    fileName: historyDownloadFileName(response, record)
-  };
-}
-
-async function saveHistoryBlob(blob, fileName) {
-  const url = URL.createObjectURL(blob);
+function triggerHistoryDownload(record) {
   const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
+  link.href = historyDownloadUrl(record);
+  link.download = "";
+  link.hidden = true;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 document.querySelector("#historyDownloadSelected").addEventListener("click", async () => {
@@ -3971,13 +3945,12 @@ document.querySelector("#historyDownloadSelected").addEventListener("click", asy
   if (!records.length) return;
 
   historyDownloadInProgress = true;
-  setHistoryDownloadFeedback(`正在保存 ${records.length} 张图片…`);
+  setHistoryDownloadFeedback(`正在发起 ${records.length} 张图片下载…`);
   updateHistorySelectionControls();
 
   try {
     const result = await window.HistorySelection.downloadSequential(records, {
-      fetchDownload: fetchHistoryDownload,
-      saveBlob: saveHistoryBlob,
+      download: triggerHistoryDownload,
       wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
     });
     result.succeeded.forEach((id) => historySelectionState.remove(id));
@@ -3985,12 +3958,12 @@ document.querySelector("#historyDownloadSelected").addEventListener("click", asy
     if (result.unauthorized) {
       setHistoryDownloadFeedback("登录已失效，未完成的图片仍保持选中。");
     } else if (result.failed.length) {
-      setHistoryDownloadFeedback(`已保存 ${result.succeeded.length} 张，${result.failed.length} 张失败，可再次重试。`);
+      setHistoryDownloadFeedback(`已发起 ${result.succeeded.length} 张，${result.failed.length} 张未能触发，可再次重试。`);
     } else {
-      setHistoryDownloadFeedback(`已保存 ${result.succeeded.length} 张图片。`);
+      setHistoryDownloadFeedback(`已发起 ${result.succeeded.length} 张图片下载。`);
     }
   } catch (error) {
-    setHistoryDownloadFeedback(`保存失败：${error.message}`);
+    setHistoryDownloadFeedback(`发起下载失败：${error.message}`);
   } finally {
     historyDownloadInProgress = false;
     updateHistorySelectionControls();
