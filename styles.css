@@ -5167,34 +5167,6 @@ textarea {
   justify-content: flex-end;
 }
 
-.sidebar-toggle {
-  position: absolute;
-  top: 28px;
-  right: 14px;
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: var(--control-radius);
-  color: var(--muted);
-  background: var(--surface);
-}
-
-.sidebar-toggle span,
-.sidebar-toggle span::before {
-  display: block;
-  width: 12px;
-  height: 2px;
-  border-radius: 2px;
-  background: currentColor;
-}
-
-.sidebar-toggle span::before {
-  content: "";
-  transform: rotate(90deg);
-}
-
 .app-shell.sidebar-collapsed {
   grid-template-columns: 76px minmax(0, 1fr);
 }
@@ -5216,11 +5188,6 @@ textarea {
 .app-shell.sidebar-collapsed .user-card > span:nth-child(2),
 .app-shell.sidebar-collapsed .user-card button {
   display: none;
-}
-
-.app-shell.sidebar-collapsed .sidebar-toggle {
-  top: 74px;
-  right: 23px;
 }
 
 .app-shell.sidebar-collapsed .nav-item {
@@ -5622,45 +5589,10 @@ textarea {
   background: rgba(255, 232, 233, .78);
 }
 
-/* Sidebar collapse handle and creator form cleanup */
+/* Creator form cleanup */
 
 .brief-inspector .inspector-title {
   display: none;
-}
-
-.sidebar-toggle {
-  top: 50%;
-  right: -18px;
-  z-index: 30;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  transform: translateY(-50%);
-  box-shadow: 0 8px 22px rgba(0,0,0,.12);
-}
-
-.sidebar-toggle span {
-  width: 10px;
-  height: 10px;
-  border-top: 2px solid currentColor;
-  border-left: 2px solid currentColor;
-  border-radius: 1px;
-  background: transparent;
-  transform: translateX(2px) rotate(-45deg);
-}
-
-.sidebar-toggle span::before {
-  display: none;
-}
-
-.app-shell.sidebar-collapsed .sidebar-toggle {
-  top: 74px;
-  left: 58px;
-  right: auto;
-}
-
-.app-shell.sidebar-collapsed .sidebar-toggle span {
-  transform: translateX(-2px) rotate(135deg);
 }
 
 .history-card .history-delete {
@@ -9767,49 +9699,45 @@ html[data-theme="day"] .history-select-visible {
 
 /* Sidebar semantic icons and temporary expansion */
 
-.app-shell:not(.sidebar-collapsed) {
-  grid-template-columns: 220px minmax(0, 1fr);
-}
-
 @media (min-width: 761px) {
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) {
     grid-template-columns: 220px minmax(0, 1fr);
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .sidebar {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .sidebar {
     padding-right: 16px;
     padding-left: 16px;
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .brand {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .brand {
     justify-content: flex-start;
     padding: 0 8px;
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .brand > span:last-child,
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .nav-label {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .brand > span:last-child,
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .nav-label {
     display: inline;
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .user-card > span:nth-child(2) {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card > span:nth-child(2) {
     display: flex;
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .user-card button {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card button {
     display: block;
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .nav-item {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .nav-item {
     justify-content: flex-start;
     padding-right: 15px;
     padding-left: 15px;
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .generation-task-sidebar {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-sidebar {
     display: grid;
   }
 
-  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible:not(.sidebar-toggle)) .user-card {
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card {
     justify-content: flex-start;
     padding-right: 7px;
     padding-left: 7px;
@@ -9875,13 +9803,6 @@ html[data-theme="day"] .history-select-visible {
   .app-shell .brand > span:last-child,
   .app-shell .nav-label {
     display: none;
-  }
-
-  .app-shell.sidebar-collapsed .sidebar-toggle,
-  .app-shell:not(.sidebar-collapsed) .sidebar-toggle {
-    top: 50%;
-    left: 58px;
-    right: auto;
   }
 
   .app-shell .nav-item {

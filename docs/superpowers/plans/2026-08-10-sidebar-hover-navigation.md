@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the nine ambiguous character icons with semantic inline SVG icons and make the collapsed FRAME sidebar temporarily expand on hover or keyboard focus while retaining the existing manual pin-open toggle.
+**Goal:** Replace the nine ambiguous character icons with semantic inline SVG icons and make the collapsed FRAME sidebar temporarily expand on hover or keyboard focus without a separate manual expand toggle.
 
-**Architecture:** Keep the current static HTML/CSS/JavaScript structure. `index.html` owns accessible navigation markup, `styles.css` owns both temporary expansion states, and the existing `app.js` class toggle remains the single source of persistent expanded state. Static UI contract checks in `server/scripts/verifyUiV2.js` drive both changes before browser-level verification.
+**Architecture:** Keep the current static HTML/CSS/JavaScript structure. `index.html` owns accessible navigation markup and `styles.css` owns hover/focus expansion. No persistent expanded state or manual toggle is exposed. Static UI contract checks in `server/scripts/verifyUiV2.js` drive the changes before browser-level verification.
 
 **Tech Stack:** HTML5, inline SVG, CSS Grid, CSS `:has()`, media queries, vanilla JavaScript contract checks on Node.js 22.19+
 
@@ -13,18 +13,18 @@
 - Initial sidebar width remains 76px and expanded width remains 220px.
 - Do not change navigation order, labels, routes, permissions, badges, or click behavior.
 - Do not add an icon package, external asset, network request, build step, or bitmap.
-- Keep the existing `.sidebar-collapsed` click toggle and `aria-expanded` update in `app.js` unchanged.
-- Hover expansion applies only inside `@media (min-width: 761px) and (hover: hover)`; `.sidebar :focus-visible:not(.sidebar-toggle)` expansion remains available to keyboard users without treating pin-toggle focus as a preview request.
+- Remove the manual expand-toggle markup, binding, and styles.
+- Hover expansion applies only inside `@media (min-width: 761px) and (hover: hover)`; `.sidebar :focus-visible` expansion remains available to keyboard users.
 - Inline SVGs use one `viewBox`, consistent rounded strokes, `currentColor`, and `aria-hidden="true"`.
 - Respect `prefers-reduced-motion: reduce` by disabling the new sidebar transitions.
-- Limit production changes to `index.html`, `styles.css`, and `server/scripts/verifyUiV2.js`.
+- Limit production changes to `index.html`, `app.js`, `styles.css`, and `server/scripts/verifyUiV2.js`.
 
 ---
 
 ## File Structure
 
 - Modify `index.html`: give every navigation button a `.nav-icon` inline SVG, a `.nav-label`, and a stable Chinese accessible name.
-- Modify `styles.css`: style semantic icons and labels; implement hover/focus temporary expansion; preserve manual expansion and touch behavior.
+- Modify `styles.css`: style semantic icons and labels; implement hover/focus temporary expansion; remove manual-toggle styles.
 - Modify `server/scripts/verifyUiV2.js`: encode the markup, interaction, and reduced-motion contracts as static assertions.
 - Reference `docs/superpowers/specs/2026-08-10-sidebar-hover-navigation-design.md`: approved behavior and acceptance criteria; no implementation edits.
 
@@ -178,8 +178,8 @@ Expected: one commit containing only Task 1 files.
 - Modify: `styles.css:5182-5226`
 
 **Interfaces:**
-- Consumes: Task 1 `.nav-icon` and `.nav-label` markup; existing `.app-shell.sidebar-collapsed`, `.sidebar`, and `#sidebarToggle` state.
-- Produces: CSS-only hover and focus preview states. The existing JavaScript toggle continues to control persistent expansion without a second state variable.
+- Consumes: Task 1 `.nav-icon` and `.nav-label` markup plus existing `.app-shell.sidebar-collapsed` and `.sidebar` state.
+- Produces: CSS-only hover and focus expansion states, with no manual toggle or persistent expansion state.
 
 - [ ] **Step 1: Add failing CSS interaction contract checks**
 
@@ -274,7 +274,7 @@ In the collapse block, replace the current font-size-based hiding rules with:
 }
 ```
 
-Do not change the existing `.app-shell.sidebar-collapsed` width, sidebar toggle position, user card, or brand rules in this step.
+Do not change the existing `.app-shell.sidebar-collapsed` width, user card, or brand rules in this step.
 
 - [ ] **Step 5: Add focus preview expansion outside the hover media query**
 
@@ -418,7 +418,7 @@ Open `http://localhost:3000` using the in-app browser and verify at a desktop vi
 2. Hovering anywhere inside the rail expands the grid column to 220px and reveals all labels.
 3. Moving between navigation buttons does not collapse or flicker.
 4. Leaving the sidebar restores 76px and the main content reclaims the space.
-5. Clicking the circular toggle pins 220px after pointer exit; clicking again restores temporary expansion.
+5. Confirm no separate circular expand toggle is rendered.
 6. Clicking each navigation button still changes to its original view and preserves the active orange icon.
 7. Tabbing through sidebar controls expands it with visible focus and readable labels.
 
@@ -428,7 +428,7 @@ Expected: all seven checks pass without clipping, horizontal overflow, or conten
 
 Using the same browser session:
 
-1. Emulate a narrow viewport at 390px wide; confirm the existing top navigation remains compact and its position, hidden labels, and scroll width do not change when the circular toggle state changes.
+1. Emulate a narrow viewport at 390px wide; confirm the existing horizontally scrollable top navigation remains compact and no expand toggle appears.
 2. Emulate `prefers-reduced-motion: reduce`; confirm the rail changes width without animation.
 3. Return to the desktop viewport and confirm no navigation label is truncated at 220px.
 

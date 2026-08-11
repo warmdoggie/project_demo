@@ -392,14 +392,6 @@ function setGenerationReadOnly(ownerUserId) {
     });
 }
 const appShell = document.querySelector(".app-shell");
-const sidebarToggle = document.querySelector("#sidebarToggle");
-
-if (sidebarToggle) {
-  sidebarToggle.addEventListener("click", () => {
-    const isCollapsed = appShell.classList.toggle("sidebar-collapsed");
-    sidebarToggle.setAttribute("aria-expanded", String(!isCollapsed));
-  });
-}
 const workflowDefinitions = {
   method1: {
     number: "01",
