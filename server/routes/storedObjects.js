@@ -1,4 +1,5 @@
 const express = require("express");
+const { pipeline } = require("stream/promises");
 const { requireAuthAlways } = require("../middleware/auth");
 const storedImageService = require("../services/storedImageService");
 const { createHttpError } = require("../utils/errors");
@@ -16,6 +17,36 @@ function createStoredObjectRouter(options = {}) {
       expiresSeconds
     })
     : options.createSignedReadUrl || storedImageService.createSignedReadUrl;
+  const getObjectStream = options.objectStorage?.getObjectStream
+    ? ({ objectKey }) => options.objectStorage.getObjectStream({ key: objectKey })
+    : options.getObjectStream || storedImageService.getObjectStream;
+
+  async function streamLocalObject(record, res, next) {
+    let object;
+    try {
+      object = await getObjectStream(record);
+    } catch (_) {
+      next(privateObjectUnavailable());
+      return;
+    }
+
+    res.set("Cache-Control", "private, no-store");
+    if (object.contentType) res.set("Content-Type", object.contentType);
+    if (Number.isFinite(Number(object.size)) && Number(object.size) >= 0) {
+      res.set("Content-Length", String(object.size));
+    }
+    if (object.etag) {
+      const etag = String(object.etag);
+      res.set("ETag", etag.startsWith('"') || etag.startsWith('W/"') ? etag : `"${etag}"`);
+    }
+
+    try {
+      await pipeline(object.body, res);
+    } catch (_) {
+      if (!res.headersSent) next(privateObjectUnavailable());
+      else res.destroy();
+    }
+  }
 
   async function redirectStoredObject(kind, req, res, next) {
     let record;
@@ -25,6 +56,11 @@ function createStoredObjectRouter(options = {}) {
       const expectedError = (error.status === 404 && error.code === "NOT_FOUND")
         || (error.status === 409 && ["OBJECT_NOT_MIGRATED", "OWNERSHIP_INCONSISTENT"].includes(error.code));
       next(expectedError ? error : privateObjectUnavailable());
+      return;
+    }
+
+    if (record.storageType === "local") {
+      await streamLocalObject(record, res, next);
       return;
     }
 

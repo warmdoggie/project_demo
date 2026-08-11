@@ -2,6 +2,7 @@ const assert = require("assert/strict");
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const { Readable } = require("stream");
 require("../config/env");
 
 const CREDENTIAL_SENTINELS = [
@@ -28,6 +29,7 @@ async function main() {
   const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-private-object-http-"));
   const previousEnv = { ...process.env };
   const signCalls = [];
+  const readCalls = [];
   const deleteCalls = [];
   const loggedErrors = [];
   const originalConsoleError = console.error;
@@ -64,6 +66,15 @@ async function main() {
       signCalls.push(input);
       if (signingError) throw signingError;
       return `https://heci-002.oss-cn-heyuan.aliyuncs.com/${input.key}?Expires=${input.expiresSeconds}&Signature=test`;
+    },
+    async getObjectStream(input) {
+      readCalls.push(input);
+      return {
+        body: Readable.from([Buffer.from("local-image-bytes")]),
+        contentType: "image/png",
+        etag: "local-image-etag",
+        size: 17
+      };
     },
     async deleteObject(input) {
       deleteCalls.push(input);
@@ -149,9 +160,17 @@ async function main() {
       assets: [{
         id: "asset_private",
         taskId: "task_private",
+        storageType: "oss",
         bucket: "heci-002",
         objectKey: "frame/tasks/task_1/sources/asset_private.png",
         url: "/api/stored-objects/assets/asset_private"
+      }, {
+        id: "asset_local",
+        taskId: "task_private",
+        storageType: "local",
+        bucket: "local",
+        objectKey: "frame/tasks/task_private/generations/job_1/slot_1/version_1.png",
+        url: "/api/stored-objects/assets/asset_local"
       }, {
         id: "asset_shared_identity",
         taskId: "task_private",
@@ -275,6 +294,16 @@ async function main() {
     assert.equal(authenticated.response.headers.get("cache-control"), "private, no-store");
     assert.equal(signCalls[0].expiresSeconds, 300);
     assert.equal(signCalls[0].key, "frame/tasks/task_1/sources/asset_private.png");
+
+    const local = await request(baseUrl, "/api/stored-objects/assets/asset_local", {
+      headers: { Cookie: cookie }
+    });
+    assert.equal(local.response.status, 200, "authenticated local objects must stream from the protected asset route");
+    assert.equal(local.response.headers.get("content-type"), "image/png");
+    assert.equal(local.response.headers.get("content-length"), "17");
+    assert.equal(local.response.headers.get("location"), null);
+    assert.equal(local.text, "local-image-bytes");
+    assert.deepEqual(readCalls, [{ key: "frame/tasks/task_private/generations/job_1/slot_1/version_1.png" }]);
 
     const reference = await request(baseUrl, "/api/stored-objects/reference-assets/reference_private", {
       headers: { Cookie: cookie }

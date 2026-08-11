@@ -131,8 +131,14 @@ function createStoredImageService(options = {}) {
 
     return {
       bucket: String(record.bucket || "").trim(),
-      objectKey
+      objectKey,
+      storageType: String(record.storageType
+        || (record.bucket && record.bucket !== "local" ? "oss" : storageType)).trim().toLowerCase()
     };
+  }
+
+  function getObjectStream({ objectKey }) {
+    return objectStorage.getObjectStream({ key: objectKey });
   }
 
   function createSignedReadUrl({ objectKey, expiresSeconds }) {
@@ -141,6 +147,7 @@ function createStoredImageService(options = {}) {
 
   return {
     createSignedReadUrl,
+    getObjectStream,
     persistTaskUpload,
     persistReferenceUpload,
     resolveStoredRecord
@@ -152,6 +159,7 @@ const defaultService = createStoredImageService();
 module.exports = {
   createSignedReadUrl: defaultService.createSignedReadUrl,
   createStoredImageService,
+  getObjectStream: defaultService.getObjectStream,
   persistTaskUpload: defaultService.persistTaskUpload,
   persistReferenceUpload: defaultService.persistReferenceUpload,
   resolveStoredRecord: defaultService.resolveStoredRecord
