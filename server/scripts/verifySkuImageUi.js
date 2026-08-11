@@ -1,7 +1,9 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createController, mount, skuProgressCopy, skuSlotProgress } = require("../../skuImageWorkspace.js");
+const skuWorkspace = require("../../skuImageWorkspace.js");
+const { createController, mount, openServerTask, skuProgressCopy, skuSlotProgress } = skuWorkspace;
+const { dispatchGenerationWorkspace } = require("../../app.js");
 
 class TestFormData {
   constructor() {
@@ -29,6 +31,29 @@ function completedDetail(jobId, prefix = jobId) {
     versions: [1, 2].map((index) => ({ id: `${prefix}_v${index}`, assetId: `${prefix}_asset_${index}` })),
     assets: [1, 2].map((index) => ({ id: `${prefix}_asset_${index}`, url: `/${prefix}-${index}.png` }))
   };
+}
+
+function verifySkuTaskUsesSkuWorkspace() {
+  assert.equal(typeof dispatchGenerationWorkspace, "function", "Generation workspace dispatch must support workflow-specific routing");
+  const opened = [];
+  const result = dispatchGenerationWorkspace(
+    { task: { id: "task_sku", workflowType: "sku_image" } },
+    { workspaceRef: { source: "server-task", id: "task_sku" } },
+    {
+      suite: () => opened.push("suite"),
+      single: () => opened.push("single"),
+      sku_image: (workspace) => {
+        opened.push(`sku:${workspace.task.id}`);
+        return "sku-opened";
+      }
+    }
+  );
+  assert.equal(result, "sku-opened");
+  assert.deepEqual(opened, ["sku:task_sku"]);
+  assert.throws(
+    () => dispatchGenerationWorkspace({ task: { workflowType: "precision" } }, {}, {}),
+    /Unsupported generation workflow type: precision/
+  );
 }
 
 function verifyProgressCopy() {
@@ -241,6 +266,132 @@ function createScenario(pollJobOverride) {
     failures,
     requests
   };
+}
+
+async function verifyServerTaskRestorationAndRetry() {
+  const requests = [];
+  const controller = createController({
+    request: async (url, options = {}) => {
+      requests.push({ url, body: options.body });
+      if (url === "/api/sku-images/task_sku/generations") {
+        return { jobs: [{ kind: "texture", job: { id: "job_retry", imageType: "sku", status: "queued" } }] };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    },
+    pollJob: async ({ jobId, onUpdate }) => {
+      const detail = completedDetail(jobId, "retry");
+      onUpdate(detail);
+      return detail;
+    },
+    createFormData: () => new TestFormData()
+  });
+  assert.equal(typeof controller.restoreServerTask, "function", "SKU controller must restore an existing server task");
+
+  await controller.restoreServerTask({
+    task: {
+      id: "task_sku",
+      workflowType: "sku_image",
+      brief: {
+        skuImagePrompt: "Keep the package exact and add a coral texture swatch.",
+        skuImageFacts: {
+          productType: "lip gloss",
+          skuName: "03 Coral",
+          colorDescription: "warm coral",
+          colorValue: "#ef725d",
+          textureType: "glossy",
+          notes: "white background"
+        }
+      }
+    },
+    jobs: [{
+      id: "job_failed",
+      taskId: "task_sku",
+      imageType: "sku",
+      status: "failed",
+      requestedCount: 2,
+      completedCount: 1,
+      failedCount: 1,
+      slots: [{ index: 2, status: "failed", errorMessage: "provider rejected result" }]
+    }],
+    versions: [{ id: "version_1", jobId: "job_failed", assetId: "result_1", imageType: "sku" }],
+    assets: [
+      { id: "product_1", type: "product_white_bg", url: "/product.png" },
+      { id: "result_1", type: "generated", url: "/result.png" }
+    ]
+  });
+
+  const restored = controller.getState();
+  assert.equal(restored.taskId, "task_sku");
+  assert.equal(restored.userPrompt, "Keep the package exact and add a coral texture swatch.");
+  assert.deepEqual(restored.facts, {
+    productType: "lip gloss",
+    skuName: "03 Coral",
+    colorDescription: "warm coral",
+    colorValue: "#ef725d",
+    textureType: "glossy",
+    notes: "white background"
+  });
+  assert.deepEqual(restored.assets.map((asset) => asset.id), ["product_1"]);
+  assert.equal(restored.groups.texture.job.id, "job_failed");
+  assert.deepEqual(restored.groups.texture.versions.map((version) => version.id), ["version_1"]);
+  assert.deepEqual(restored.groups.texture.assets.map((asset) => asset.id), ["result_1"]);
+  assert.equal(restored.groups.texture.phase, "failed");
+
+  await controller.regenerate();
+  const retry = requests.find((request) => request.url === "/api/sku-images/task_sku/generations");
+  assert.deepEqual(retry.body.assetIds, ["product_1"]);
+  assert.equal(retry.body.userPrompt, "Keep the package exact and add a coral texture swatch.");
+}
+
+async function verifyRestoredLiveTaskPollIgnoresStaleCompletion() {
+  const completion = createDeferred();
+  let polledJobId = null;
+  const controller = createController({
+    request: async () => { throw new Error("The poll double owns external fetching"); },
+    pollJob: async ({ jobId, onUpdate }) => {
+      polledJobId = jobId;
+      const detail = await completion.promise;
+      onUpdate(detail);
+      return detail;
+    }
+  });
+  const openingTaskA = controller.restoreServerTask({
+    task: {
+      id: "task_A",
+      workflowType: "sku_image",
+      brief: { skuImagePrompt: "Task A", skuImageFacts: { skuName: "A" } }
+    },
+    jobs: [{ id: "job_A", imageType: "sku", status: "running", requestedCount: 2 }],
+    versions: [],
+    assets: [{ id: "product_A", type: "product_white_bg", url: "/a.png" }]
+  });
+  await Promise.resolve();
+  assert.equal(polledJobId, "job_A", "Opening a live SKU task must continue its latest generation poll");
+
+  await controller.restoreServerTask({
+    task: {
+      id: "task_B",
+      workflowType: "sku_image",
+      brief: { skuImagePrompt: "Task B", skuImageFacts: { skuName: "B" } }
+    },
+    jobs: [{ id: "job_B", imageType: "sku", status: "succeeded", requestedCount: 2, completedCount: 2 }],
+    versions: [
+      { id: "version_B_1", jobId: "job_B", assetId: "result_B_1", imageType: "sku" },
+      { id: "version_B_2", jobId: "job_B", assetId: "result_B_2", imageType: "sku" }
+    ],
+    assets: [
+      { id: "product_B", type: "product_white_bg", url: "/b.png" },
+      { id: "result_B_1", type: "generated", url: "/b-1.png" },
+      { id: "result_B_2", type: "generated", url: "/b-2.png" }
+    ]
+  });
+  completion.resolve(completedDetail("job_A", "stale_A"));
+  await openingTaskA;
+
+  const current = controller.getState();
+  assert.equal(current.taskId, "task_B");
+  assert.equal(current.groups.texture.job.id, "job_B");
+  assert.deepEqual(current.groups.texture.versions.map((version) => version.id), ["version_B_1", "version_B_2"]);
 }
 
 async function verifySubmittingGenerationTransition() {
@@ -870,6 +1021,42 @@ function createMountedAdapterHarness(controller) {
   return { byId, destroy: mounted.destroy };
 }
 
+async function verifyMountedServerTaskRestoresStoredPreview() {
+  const controller = createController({
+    request: async () => { throw new Error("No request expected for a completed task"); },
+    pollJob: async () => { throw new Error("No poll expected for a completed task"); }
+  });
+  const { byId, destroy } = createMountedAdapterHarness(controller);
+  assert.equal(typeof openServerTask, "function", "Mounted SKU workspace must expose server-task restoration");
+  await openServerTask({
+    task: {
+      id: "task_mounted",
+      workflowType: "sku_image",
+      brief: { skuImagePrompt: "Restore this task", skuImageFacts: { skuName: "Mounted SKU" } }
+    },
+    jobs: [{ id: "job_mounted", imageType: "sku", status: "succeeded", requestedCount: 2, completedCount: 2 }],
+    versions: [
+      { id: "version_mounted_1", jobId: "job_mounted", assetId: "result_mounted_1", imageType: "sku" },
+      { id: "version_mounted_2", jobId: "job_mounted", assetId: "result_mounted_2", imageType: "sku" }
+    ],
+    assets: [
+      { id: "product_mounted", type: "product_white_bg", thumbnailUrl: "/product-thumb.png", url: "/product.png" },
+      { id: "result_mounted_1", type: "generated", url: "/result-1.png" },
+      { id: "result_mounted_2", type: "generated", url: "/result-2.png" }
+    ]
+  });
+
+  const previews = byId("skuImageFilePreviews").children;
+  assert.equal(previews.length, 1);
+  assert.equal(previews[0].src, "/product-thumb.png");
+  assert.equal(byId("skuImageUserPrompt").value, "Restore this task");
+  assert.equal(byId("skuImageSkuName").value, "Mounted SKU");
+  assert.equal(byId("skuImageGenerate").disabled, false);
+  assert.equal(byId("skuImageInputStatus").textContent, "");
+  assert.equal(byId("skuImageTextureResults").children.length, 2);
+  destroy();
+}
+
 async function verifyMountedLiveProgressAndPartialResults() {
   const pollCompletion = createDeferred();
   const liveUpdateApplied = createDeferred();
@@ -1035,7 +1222,10 @@ function verifyStaticUiContracts() {
 }
 
 async function main() {
+  verifySkuTaskUsesSkuWorkspace();
   verifyProgressCopy();
+  await verifyServerTaskRestorationAndRetry();
+  await verifyRestoredLiveTaskPollIgnoresStaleCompletion();
   await verifySubmittingGenerationTransition();
   await verifyOneClickTextureLifecycle();
   await verifyUploadFailureRetainsInputsForRetry();
@@ -1050,6 +1240,7 @@ async function main() {
   await verifyLiveGenerationDetailIsRetained();
   await verifyTerminalPartialFailurePreservesCountsAndFinalError();
   await verifyTerminalTimeoutHeadlinesUseSafeSlotCopy();
+  await verifyMountedServerTaskRestoresStoredPreview();
   await verifyMountedLiveProgressAndPartialResults();
   verifyMountedResultBounds();
   await verifyMountedOneClickReadinessAndResults();

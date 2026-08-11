@@ -75,8 +75,17 @@ function createProductStandardizationAvailability({ request, statusElement, open
   };
 }
 
+function dispatchGenerationWorkspace(workspace, context, handlers = {}) {
+  const workflowType = workspace?.workflowType || workspace?.task?.workflowType;
+  const handler = handlers[workflowType];
+  if (typeof handler !== "function") {
+    throw new Error(`Unsupported generation workflow type: ${workflowType || "unknown"}`);
+  }
+  return handler(workspace, context);
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { createProductStandardizationAvailability, createSingleWorkspaceState };
+  module.exports = { createProductStandardizationAvailability, createSingleWorkspaceState, dispatchGenerationWorkspace };
 }
 
 if (typeof document !== "undefined") {
@@ -302,16 +311,22 @@ async function initializeGenerationWorkspace(user) {
     },
     renderWorkspace: async (workspace, context) => {
       generationActiveWorkspaceRef = context.workspaceRef;
-      const workflowType = workspace.workflowType || workspace.task?.workflowType;
-      if (workflowType === "suite") {
-        showView("promptOptimization");
-        if (context.workspaceRef.source === "local-draft") await window.TemuPromptOptimization?.restoreDraft?.(workspace);
-        else (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
-      } else {
-        showView("single");
-        if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
-        else window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
-      }
+      return dispatchGenerationWorkspace(workspace, context, {
+        suite: async () => {
+          showView("promptOptimization");
+          if (context.workspaceRef.source === "local-draft") await window.TemuPromptOptimization?.restoreDraft?.(workspace);
+          else (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
+        },
+        single: () => {
+          showView("single");
+          if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
+          else window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
+        },
+        sku_image: async () => {
+          showView("skuImage");
+          await window.FrameSkuImageWorkspace?.openServerTask?.(workspace, context);
+        }
+      });
     }
   });
   generationWorkspaceTaskList = window.FrameWorkspaceTaskList.mountWorkspaceTaskList({

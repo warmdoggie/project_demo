@@ -6,7 +6,10 @@
   if (root) root.FrameSkuImageWorkspace = api;
 }(typeof window !== "undefined" ? window : globalThis, (lifecycle) => {
   let mountedController = null;
+  let mountedRestoreServerTask = null;
   let mountedView = null;
+  const PRODUCT_ASSET_TYPES = new Set(["product_white_bg", "product_angle", "product_standard"]);
+  const TERMINAL_JOB_STATUSES = new Set(["succeeded", "manual_review_required", "partial_failed", "failed"]);
 
   const requestedCount = (job) => Number(job?.requestedCount || job?.slots?.length || 2);
 
@@ -116,6 +119,81 @@
 
     function setPrompt(value) {
       update({ userPrompt: String(value || "") });
+    }
+
+    async function restoreServerTask(detail = {}, context = {}) {
+      const task = detail.task;
+      if (!task?.id || task.workflowType !== "sku_image") {
+        throw new Error("SKU image task detail is invalid");
+      }
+      inputRevision += 1;
+      uploadRun += 1;
+      const run = ++groupRun;
+      files = [];
+      const isCurrent = () => run === groupRun && task.id === state.taskId && !context.signal?.aborted;
+      const allAssets = Array.isArray(detail.assets) ? detail.assets : [];
+      const productAssets = allAssets.filter((asset) => PRODUCT_ASSET_TYPES.has(asset.type)).slice(0, 2);
+      const latestJob = (Array.isArray(detail.jobs) ? detail.jobs : []).find((job) => job.imageType === "sku") || null;
+      const versions = (Array.isArray(detail.versions) ? detail.versions : [])
+        .filter((version) => version.imageType === "sku" && (!latestJob || version.jobId === latestJob.id));
+      const resultAssetIds = new Set(versions.map((version) => version.assetId));
+      const resultAssets = allAssets.filter((asset) => resultAssetIds.has(asset.id));
+      const facts = task.brief?.skuImageFacts || {};
+      const terminal = !latestJob || TERMINAL_JOB_STATUSES.has(latestJob.status);
+      const failed = latestJob && ["partial_failed", "failed"].includes(latestJob.status);
+      update({
+        phase: terminal ? "ready" : "generating",
+        taskId: task.id,
+        assets: productAssets,
+        userPrompt: String(task.brief?.skuImagePrompt || ""),
+        facts: {
+          productType: String(facts.productType || ""),
+          skuName: String(facts.skuName || ""),
+          colorDescription: String(facts.colorDescription || ""),
+          colorValue: String(facts.colorValue || ""),
+          textureType: String(facts.textureType || ""),
+          notes: String(facts.notes || "")
+        },
+        groups: {
+          texture: {
+            phase: failed ? "failed" : terminal ? "ready" : "generating",
+            job: latestJob,
+            versions,
+            assets: resultAssets,
+            error: failed ? jobFailureCopy(latestJob, versions.length) : ""
+          }
+        },
+        message: ""
+      });
+      if (!latestJob || terminal) return snapshot();
+      try {
+        const refreshed = await pollJob({
+          jobId: latestJob.id,
+          fetchJob: (id) => request(`/api/generation-jobs/${id}`, { method: "GET" }),
+          signal: context.signal,
+          intervalMs: 1000,
+          onUpdate: (next) => {
+            if (isCurrent()) applyJobDetail("texture", next);
+          }
+        });
+        if (isCurrent() && refreshed) {
+          applyJobDetail("texture", refreshed);
+          const currentGroup = state.groups.texture;
+          const pollFailed = ["partial_failed", "failed"].includes(refreshed.job?.status);
+          updateGroup("texture", {
+            phase: pollFailed ? "failed" : "ready",
+            error: pollFailed ? jobFailureCopy(refreshed.job, currentGroup.versions.length) : ""
+          });
+          update({ phase: "ready", message: "" });
+        }
+      } catch (error) {
+        if (isCurrent() && error?.name !== "AbortError") {
+          const message = error.message || "\u751f\u6210\u5931\u8d25";
+          updateGroup("texture", { phase: "failed", error: message });
+          update({ phase: "ready", message });
+        }
+      }
+      return snapshot();
     }
 
     async function ensureUploaded() {
@@ -241,6 +319,7 @@
       generate,
       getState: snapshot,
       regenerate,
+      restoreServerTask,
       setField,
       setFiles,
       setPrompt,
@@ -334,7 +413,11 @@
       const previewTarget = byId("skuImageFilePreviews");
       if (previewTarget) {
         previewTarget.replaceChildren();
-        previewUrls.forEach((url, index) => {
+        const storedPreviewUrls = state.assets
+          .map((asset) => asset.thumbnailUrl || asset.url)
+          .filter(Boolean);
+        const effectivePreviewUrls = previewUrls.length ? previewUrls : storedPreviewUrls;
+        effectivePreviewUrls.forEach((url, index) => {
           const image = documentRef.createElement("img");
           image.src = url;
           image.alt = `待上传商品图 ${index + 1}`;
@@ -355,10 +438,11 @@
       });
       const prompt = byId("skuImageUserPrompt");
       if (prompt && documentRef.activeElement !== prompt) prompt.value = state.userPrompt;
-      const generationReady = Boolean(selectedFileCount && state.userPrompt.trim());
+      const hasProductInput = Boolean(selectedFileCount || state.assets.length);
+      const generationReady = Boolean(hasProductInput && state.userPrompt.trim());
       const generate = byId("skuImageGenerate");
       if (generate) generate.disabled = !generationReady || ["uploading", "submitting", "generating"].includes(state.phase);
-      setStatus("skuImageInputStatus", state.message || (!selectedFileCount ? "请选择 1–2 张商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : "")));
+      setStatus("skuImageInputStatus", state.message || (!hasProductInput ? "请选择 1–2 张商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : "")));
       const group = state.groups.texture;
       const status = group.error || ({ submitting: "正在提交生成任务…", generating: "正在生成 2 张结果…", ready: "2 张结果已保存到历史", failed: "生成失败" }[group.phase]) || "固定生成 2 张结果";
       setStatus("skuImageTextureStatus", status);
@@ -398,9 +482,26 @@
       run(() => controller.generate(), "skuImageInputStatus");
     });
     bind("skuImageRetryTexture", "click", () => run(() => controller.regenerate(), "skuImageTextureStatus"));
+    const restoreMountedServerTask = (detail, context) => {
+      revokePreviews();
+      selectedFileCount = 0;
+      return controller.restoreServerTask(detail, context);
+    };
     mountedController = controller;
+    mountedRestoreServerTask = restoreMountedServerTask;
     mountedView = view;
-    return { controller, destroy() { unsubscribe(); revokePreviews(); } };
+    return {
+      controller,
+      destroy() {
+        unsubscribe();
+        revokePreviews();
+        if (mountedController === controller) {
+          mountedController = null;
+          mountedRestoreServerTask = null;
+          mountedView = null;
+        }
+      }
+    };
   }
 
   function open() {
@@ -409,5 +510,11 @@
     return mountedController;
   }
 
-  return { createController, mount, open, skuProgressCopy, skuSlotProgress };
+  function openServerTask(detail, context) {
+    if (!mountedView || !mountedRestoreServerTask) throw new Error("SKU image workspace is not mounted");
+    mountedView.hidden = false;
+    return mountedRestoreServerTask(detail, context);
+  }
+
+  return { createController, mount, open, openServerTask, skuProgressCopy, skuSlotProgress };
 }));
