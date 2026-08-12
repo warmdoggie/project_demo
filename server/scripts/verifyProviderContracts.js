@@ -825,8 +825,45 @@ async function main() {
     expect(acceptedTask?.upstreamTaskId === "task_resume_contract", "APIMart should expose an accepted task before polling");
     expect(durableSubmitCalls === 1 && durablePollCalls === 1, "Normal generation should submit once and poll once");
 
+    const progressEvents = [];
+    let progressPollCalls = 0;
+    const progressResponses = [
+      { data: { id: "task_progress_contract", status: "processing", progress: 37.4 } },
+      { status: "processing", result: { percentage: 0 } },
+      { status: "processing", data: { result: { percent: 100 } } },
+      { status: "processing", progress: "51", percentage: -1, percent: 101 },
+      { status: "processing", completion_ratio: 88 },
+      { data: { id: "task_progress_contract", status: "completed", result: { images: [{ url: "https://cdn.example.test/progress.png" }] } } }
+    ];
+    process.env.APIMART_TASK_POLL_INTERVAL_MS = "1";
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_progress_contract" }] });
+      }
+      progressPollCalls += 1;
+      return jsonResponse(progressResponses[progressPollCalls - 1]);
+    };
+    await apimartProvider.generate({
+      prompt: { userPrompt: "report real progress" }, modelConfig: {}, requestedCount: 1,
+      onTaskProgress: async (event) => progressEvents.push(event)
+    });
+    expect(progressEvents.some((event) => event.upstreamTaskId === "task_progress_contract"
+      && event.providerStatus === "processing" && event.providerProgress === 37),
+    "APIMart polling should expose normalized real progress");
+    expect(JSON.stringify(progressEvents.map((event) => event.providerProgress)) === JSON.stringify([37, 0, 100]),
+      "APIMart polling should accept only finite numeric progress from the explicit field whitelist");
+    delete process.env.APIMART_TASK_POLL_INTERVAL_MS;
+
     durableSubmitCalls = 0;
     durablePollCalls = 0;
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        durableSubmitCalls += 1;
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_resume_contract" }] });
+      }
+      durablePollCalls += 1;
+      return jsonResponse({ data: { id: "task_resume_contract", status: "completed", result: { images: [{ url: "https://cdn.example.test/resumed.png" }] } } });
+    };
     await apimartProvider.generate({
       prompt: { userPrompt: "resume task" }, modelConfig: {}, requestedCount: 1,
       upstreamTaskId: "task_resume_contract"
