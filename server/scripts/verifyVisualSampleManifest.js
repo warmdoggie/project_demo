@@ -22,7 +22,7 @@ function copy(value) {
 }
 
 function realManifest() {
-  const categories = ["cosmetics", "home", "electronics", "apparel", "sports"];
+  const categories = ["face", "brow", "eye", "lip", "skincare"];
   return {
     schemaVersion: "visual-pilot-manifest-v1",
     datasetVersion: "sample-manifest-verifier-v2",
@@ -234,12 +234,13 @@ const resignedSummary = authority.sign({
 expectError(() => validatePreparedManifestArtifact(resignedSummary, authority), "VISUAL_PREPARED_MANIFEST_CONTENT_INVALID");
 
 function corpusWithCounts(listingCount, categoryCount) {
+  const categories = ["face", "brow", "eye", "lip", "skincare", "hair"];
   const corpus = copy(real);
   corpus.samples.forEach((sample, index) => {
     const listingIndex = index % listingCount;
     sample.listingId = `boundary_listing_${String(listingIndex + 1).padStart(3, "0")}`;
     sample.productFamilyId = `boundary_family_${String(listingIndex + 1).padStart(3, "0")}`;
-    sample.normalizedCategory = `boundary_category_${listingIndex % categoryCount}`;
+    sample.normalizedCategory = categories[listingIndex % categoryCount];
   });
   return corpus;
 }
@@ -247,7 +248,7 @@ function oneSplitAssignments(corpus) {
   return Object.fromEntries([...new Set(corpus.samples.map((sample) => sample.listingId))].map((listingId) => [listingId, "discovery"]));
 }
 
-const boundaryCorpora = [[12, 4], [12, 6], [20, 4], [20, 6]].map(([listingCount, categoryCount]) => {
+const boundaryCorpora = [[12, 4], [12, 5], [20, 4], [20, 5]].map(([listingCount, categoryCount]) => {
   const corpus = corpusWithCounts(listingCount, categoryCount);
   expect(validateRealPilotManifest(corpus).samples.length === 30, `${listingCount}-listing/${categoryCount}-category raw boundary must pass`);
   const artifact = createPreparedManifestArtifact(corpus, oneSplitAssignments(corpus), {
@@ -260,8 +261,10 @@ const boundaryCorpora = [[12, 4], [12, 6], [20, 4], [20, 6]].map(([listingCount,
   return validated;
 });
 
-const tooManyListings = corpusWithCounts(21, 6);
-const tooManyCategories = corpusWithCounts(20, 7);
+const tooFewCategories = corpusWithCounts(12, 3);
+const tooManyListings = corpusWithCounts(21, 5);
+const tooManyCategories = corpusWithCounts(20, 6);
+expectError(() => validateRealPilotManifest(tooFewCategories), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
 expectError(() => validateRealPilotManifest(tooManyListings), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
 expectError(() => validateRealPilotManifest(tooManyCategories), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
 const resignedTooManyListings = copy(preparedArtifact);
@@ -278,6 +281,6 @@ console.log(JSON.stringify({
   corpusBounds: {
     listings: [Math.min(...boundaryCorpora.map((item) => item.summary.listingCount)), Math.max(...boundaryCorpora.map((item) => item.summary.listingCount))],
     categories: [Math.min(...boundaryCorpora.map((item) => item.summary.categoryCount)), Math.max(...boundaryCorpora.map((item) => item.summary.categoryCount))],
-    rejected: { listings: 21, categories: 7 }
+    rejected: { listings: 21, categories: [3, 6] }
   }
 }, null, 2));
