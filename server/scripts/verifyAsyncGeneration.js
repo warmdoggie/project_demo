@@ -57,6 +57,24 @@ async function main() {
     }
   }
 
+  const enqueueErrors = [];
+  const unhandledEnqueueRejections = [];
+  const originalConsoleError = console.error;
+  const onUnhandledEnqueueRejection = (error) => unhandledEnqueueRejections.push(error);
+  process.on("unhandledRejection", onUnhandledEnqueueRejection);
+  console.error = (...args) => enqueueErrors.push(args);
+  try {
+    const enqueueResult = generationRunner.enqueueGenerationJob("job_missing_fire_and_forget");
+    expect(!enqueueResult?.then, "Fire-and-forget enqueue should not expose a rejecting Promise to route callers");
+    await waitFor(() => enqueueErrors.length > 0);
+    expect(unhandledEnqueueRejections.length === 0, "A failed job expansion must not emit unhandledRejection");
+    expect(enqueueErrors.some((args) => String(args[0]).includes("job_missing_fire_and_forget")),
+      "A failed job expansion should be logged with its job ID");
+  } finally {
+    console.error = originalConsoleError;
+    process.removeListener("unhandledRejection", onUnhandledEnqueueRejection);
+  }
+
   expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
   expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
   expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "network", "TLS disconnect should be network");
@@ -677,7 +695,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 64 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 67 }, null, 2));
 }
 
 main().catch((error) => {

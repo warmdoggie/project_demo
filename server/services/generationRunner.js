@@ -132,7 +132,7 @@ function scheduleSlot(jobId, slotId, nextRetryAt) {
   recoveryTimers.set(value, timer);
 }
 
-async function enqueueGenerationJob(jobId) {
+async function expandGenerationJob(jobId) {
   const { job } = await jobContext(jobId);
   const now = Date.now();
   job.slots.forEach((slot) => {
@@ -140,6 +140,13 @@ async function enqueueGenerationJob(jobId) {
     else if (["queued", "waiting_recovery"].includes(slot.status) && slot.nextRetryAt) {
       scheduleSlot(jobId, slot.id, slot.nextRetryAt);
     }
+  });
+  return scheduler.snapshot();
+}
+
+function enqueueGenerationJob(jobId) {
+  void expandGenerationJob(jobId).catch((error) => {
+    console.error(`[generation-runner] enqueue ${jobId}`, error);
   });
   return scheduler.snapshot();
 }
@@ -161,7 +168,7 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
         providerStatus: slot.providerStatus || "submitted"
       })
     : await generationService.resetSlot(jobId, slotId);
-  await enqueueGenerationJob(jobId);
+  await expandGenerationJob(jobId);
   return { job };
 }
 
