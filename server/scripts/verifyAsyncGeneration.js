@@ -603,8 +603,8 @@ async function main() {
   const originalFutureRetryGenerate = generationProvider.generate;
   let futureRetryCalls = 0;
   try {
-    generationProvider.generate = async () => {
-      futureRetryCalls += 1;
+    generationProvider.generate = async (input) => {
+      if (input.task.id === futureRetryTask.id) futureRetryCalls += 1;
       return { outputs: [{ body: Buffer.from("too-early"), fileName: "too-early.png", mimeType: "image/png" }] };
     };
     const futureRetryTask = await taskService.createTask({
