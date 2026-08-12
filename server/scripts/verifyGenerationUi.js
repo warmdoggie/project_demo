@@ -167,7 +167,13 @@ expect(app.includes('eyebrow: "保存历史"') && app.includes('title: "保存�
 expect(!html.includes("先上传参考方向"), "Single assistant should not show the initial reference-direction card");
 expect(/id="singleAssistantMessage"[^>]*\bhidden\b/.test(html), "Single assistant status card should start hidden");
 expect(/id="singleAssistantActions"(?![^>]*\bhidden\b)/.test(html), "Single save action must remain visible before generation");
-expect(html.includes('id="singlePackageText"') && html.includes('id="singleSkus"') && html.includes('id="singleIngredients"'), "Single workflow collects product facts before generation");
+expect(html.includes('id="singlePackageText"') && html.includes('id="singleSkus"'), "Single workflow collects retained product facts before generation");
+expect(html.includes('id="singleUsageAdvice"') && html.includes('id="singleModelProfile"'), "Single workflow retains usage advice and model requirements");
+expect(
+  !["singleIngredients", "singleAccessories", "singleCraft", "singleAfterSales"]
+    .some((id) => html.includes(`id="${id}"`) || app.includes(`"${id}"`) || app.includes(`#${id}`)),
+  "Single workflow removes the four retired product fact fields and references"
+);
 expect(!html.includes('id="singleAssistScopes"') && !html.includes("需要 AI 辅助的部分"), "Single workflow should not expose the redundant AI assist scope controls");
 expect(!html.includes('name="singlePromptSource"'), "Single prompt source is inferred without redundant radio controls");
 expect(!html.includes('id="singlePromptReviewed"'), "Generating the current image implicitly confirms the edited prompt");

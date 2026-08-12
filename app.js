@@ -225,11 +225,7 @@ const PRODUCT_FACT_FIELD_MAPS = {
     packageText: "singlePackageText",
     skus: "singleSkus",
     claims: "singleSellingPoint",
-    ingredients: "singleIngredients",
-    accessories: "singleAccessories",
-    craft: "singleCraft",
-    usageAdvice: "singleUsageAdvice",
-    afterSales: "singleAfterSales"
+    usageAdvice: "singleUsageAdvice"
   }
 };
 const PRODUCT_CARD_ARRAY_FIELDS = new Set([
@@ -389,8 +385,7 @@ let activeGenerationReadOnly = false;
 const generationMutationControlIds = [
   "temuSuiteRevisionPrompt", "temuApplySuiteRevision", "temuSaveSelectedSuite",
   "singleProduct", "singleBrand", "singleDimensions", "singlePackageText", "singleSkus",
-  "singleImageType", "singleSellingPoint", "singleIngredients", "singleAccessories",
-  "singleCraft", "singleUsageAdvice", "singleAfterSales", "singleModelProfile", "singleAudience",
+  "singleImageType", "singleSellingPoint", "singleUsageAdvice", "singleModelProfile", "singleAudience",
   "singleProductFile", "singleReferenceFile", "generateSinglePromptDraft", "singlePrompt",
   "singlePromptReviewed", "generateSingle", "singleRevisionPrompt", "applySingleRevision", "approveSingle"
 ];
@@ -4180,11 +4175,7 @@ function collectSingleProductFacts() {
     packageText: singleFactLines("#singlePackageText"),
     skus: singleFactLines("#singleSkus"),
     claims: singleFactLines("#singleSellingPoint"),
-    ingredients: singleFactLines("#singleIngredients"),
-    accessories: singleFactLines("#singleAccessories"),
-    craft: singleFactLines("#singleCraft"),
     usageAdvice: singleFactLines("#singleUsageAdvice"),
-    afterSales: singleFactLines("#singleAfterSales"),
     modelProfile: document.querySelector("#singleModelProfile").value.trim()
   };
 }
@@ -4197,11 +4188,7 @@ function restoreSingleProductFacts(facts = {}) {
     singlePackageText: facts.packageText,
     singleSkus: facts.skus,
     singleSellingPoint: facts.claims,
-    singleIngredients: facts.ingredients,
-    singleAccessories: facts.accessories,
-    singleCraft: facts.craft,
     singleUsageAdvice: facts.usageAdvice,
-    singleAfterSales: facts.afterSales,
     singleModelProfile: facts.modelProfile
   };
   Object.entries(values).forEach(([id, value]) => {
