@@ -5,7 +5,7 @@
 - 套图和单图草稿按登录用户保存在当前浏览器的 IndexedDB；草稿中的 File/Blob 不上传，因此换电脑或浏览器配置后不会出现未提交草稿。
 - 一旦任务已提交，商品卡、Task、GenerationJob、生成版本和历史记录由 PostgreSQL 持久化；关闭页面或切换电脑不会取消服务器工作。
 - 正式素材和生成图写入私有 OSS 的 `frame/` 前缀，通过应用鉴权和 300 秒签名 URL 读取；ECS 不保存图片缓存，运行时内存只承担请求处理。
-- 每个任务内部一次只运行一个 Provider slot，不同任务公平并行；`GENERATION_GLOBAL_CONCURRENCY=4` 控制当前单个 FRAME Node.js 进程的全局 Provider 并发，生产配置允许 `1` 到 `8`。
+- 每个任务最多同时运行 6 个 Provider slot，不同任务公平并行；`GENERATION_GLOBAL_CONCURRENCY=12` 控制单个 FRAME Node.js 进程的全局 Provider 并发，`GENERATION_TASK_CONCURRENCY=6` 控制单任务并发。超过上限的图位继续排队，不阻止美工创建或提交其他任务。
 - 侧栏摘要约每 3 秒刷新，当前任务详情约每 1 秒刷新。切换任务或关闭浏览器只停止前端轮询，不取消已经提交的服务器任务。
 - 首版仍是单 ECS、单 Node.js 进程。跨进程调度锁和 PostgreSQL 唯一约束不在本次范围；扩为多进程或多 ECS 前必须补齐这两项。
 
@@ -41,16 +41,17 @@ Windows 安装、启动、健康检查、Docker 和阿里云内网部署说明�
 
 ### APIMart 生成稳定性
 
-FRAME 为每个生成 slot 单独请求一张图片。`GENERATION_GLOBAL_CONCURRENCY=4` 表示单进程全局最多同时处理四个不同任务的 slot；同一任务始终只占一个 Provider 槽。它不表示 APIMart 单次请求生成四张，也不会改变用户要求的图片总数。
+FRAME 为每个生成 slot 单独请求一张图片。`GENERATION_GLOBAL_CONCURRENCY=12` 表示单进程全局最多同时处理 12 个 slot；`GENERATION_TASK_CONCURRENCY=6` 表示同一任务最多占 6 个 Provider 槽。它不表示 APIMart 单次请求生成多张，也不会改变用户要求的图片总数。当前 APIMart 账号控制台显示 500 RPM，但 RPM 不是固定的图片生成并发数。
 
-APIMart 使用 Node.js 原生 `fetch` 发送请求，因此重试由项目代码负责，而不是由 OpenAI SDK 自动完成：提交阶段的瞬时网络、超时、限流和上游错误最多尝试 `APIMART_SUBMIT_MAX_ATTEMPTS` 次；鉴权和参数错误不会重试。
+APIMart 使用 Node.js 原生 `fetch` 发送请求，因此重试由项目代码负责，而不是由 OpenAI SDK 自动完成：提交阶段只有明确的 429 限流会在 `APIMART_SUBMIT_MAX_ATTEMPTS` 内按 `Retry-After` 退避；网络或超时导致提交结果未知时不会自动重提，以免产生第二个计费任务。鉴权和参数错误也不会重试。
 
 配置本地代理时，系统会在付费请求前检查代理端口。代理未启动时会直接提示用户，并且不会向 APIMart 提交任务。拿到 APIMart `upstreamTaskId` 后会先保存到数据库；之后即使代理中断或服务重启，也只查询原任务，不会重新提交和重复计费。只有 APIMart 明确返回任务失败时，才会在 `APIMART_SLOT_MAX_ATTEMPTS` 限制内安全补图。无法确认上游终态时不会自动重提。
 
 恢复相关默认配置：
 
 ```env
-GENERATION_GLOBAL_CONCURRENCY=4
+GENERATION_GLOBAL_CONCURRENCY=12
+GENERATION_TASK_CONCURRENCY=6
 APIMART_SUBMIT_MAX_ATTEMPTS=3
 APIMART_POLL_ERROR_RETRIES=5
 APIMART_TASK_RECOVERY_WINDOW_MS=1800000

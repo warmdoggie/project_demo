@@ -8,8 +8,8 @@
 
 FRAME 单 Node.js 进程
   ├─ 任务侧栏摘要（3 秒）与当前详情（1 秒）
-  ├─ 公平调度器：全局最多 4 个 Provider 请求
-  └─ 同一 taskId 最多 1 个活跃 Provider 请求
+  ├─ 公平调度器：全局最多 12 个 Provider 图位请求
+  └─ 同一 taskId 最多 6 个活跃 Provider 图位请求
 
 PostgreSQL
   └─ 已提交 Task、GenerationJob、slot、版本、商品卡与历史
@@ -20,7 +20,7 @@ PostgreSQL
 
 浏览器的 AbortController 只取消旧工作区的详情请求和 UI 轮询，不改变 PostgreSQL 中的排队/运行状态。服务器图片不缓存到 ECS 内存或磁盘；响应处理结束后由浏览器直接读取私有 OSS 签名地址。
 
-调度器使用 `GENERATION_GLOBAL_CONCURRENCY=4`，生产允许 `1..8`。当前部署范围是单 ECS 上的单 FRAME Node.js 进程，因此进程内队列和幂等预留足够覆盖本阶段；多进程/多 ECS 需要 PostgreSQL 唯一约束与跨进程调度所有权，尚未实现。
+调度器使用 `GENERATION_GLOBAL_CONCURRENCY=12` 和 `GENERATION_TASK_CONCURRENCY=6`，生产分别允许 `1..12` 和 `1..6`，且单任务值不得超过全局值。每个执行名额对应一个持久化图位和一张 Provider 图片请求；超出的图位保持排队。当前部署范围是单 ECS 上的单 FRAME Node.js 进程，因此进程内队列和幂等预留足够覆盖本阶段；多进程/多 ECS 需要 PostgreSQL 唯一约束与跨进程调度所有权，尚未实现。
 
 FRAME 是面向内部图片制作流程的 Alpha 系统。当前目标是可靠完成任务创建、素材管理、图片生成、版本返修、审核和历史追溯，再进入小范围内部试用。
 
