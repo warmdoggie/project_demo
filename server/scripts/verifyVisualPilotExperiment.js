@@ -237,10 +237,11 @@ function categoryPlan(plan) {
 
 const exactThresholdFixture = fixture("expand", "exact-threshold-secret", 4, {
   preferenceForPair: categoryPlan({
-    cosmetics: ["optimized", "optimized", "optimized", "optimized", "baseline", "baseline", "tie", "tie"],
-    home: ["optimized", "optimized", "optimized", "optimized", "baseline", "baseline", "tie", "tie"],
-    electronics: ["optimized", "optimized", "optimized", "baseline"],
-    apparel: ["optimized", "optimized", "baseline", "baseline"]
+    face: ["optimized", "optimized", "optimized", "optimized", "baseline", "baseline", "tie", "tie"],
+    brow: ["optimized", "optimized", "optimized", "optimized"],
+    eye: ["optimized", "optimized", "optimized", "baseline"],
+    lip: ["optimized", "optimized", "baseline", "baseline"],
+    skincare: ["baseline", "baseline", "tie", "tie"]
   })
 });
 const exactThreshold = calculateExperimentOutcome(exactThresholdFixture, authority);
@@ -250,14 +251,15 @@ expect(exactThreshold.optimizedPreferenceRate === 0.65
 
 const twoCategoryFixture = fixture("expand", "two-category-secret", 3, {
   preferenceForPair: categoryPlan({
-    cosmetics: Array(6).fill("optimized"),
-    home: Array(6).fill("optimized"),
-    electronics: Array(3).fill("baseline"),
-    apparel: Array(3).fill("tie")
+    face: Array(6).fill("optimized"),
+    brow: Array(3).fill("optimized"),
+    eye: Array(3).fill("baseline"),
+    lip: Array(3).fill("tie"),
+    skincare: Array(3).fill("tie")
   })
 });
 const twoCategory = calculateExperimentOutcome(twoCategoryFixture, authority);
-expect(twoCategory.optimizedPreferenceRate === 0.8
+expect(twoCategory.optimizedPreferenceRate === 0.75
   && twoCategory.categoryTrends.filter((trend) => trend.direction === "positive").length === 2
   && twoCategory.decision === "revise", "Two positive categories must revise even above the preference threshold");
 
