@@ -48,7 +48,8 @@ async function runSlot(jobId, slotId) {
       assetRoles: job.assetRoles, editRegion: job.editRegion,
       lockedElements: job.lockedElements, allowedChanges: job.allowedChanges,
       upstreamTaskId: upstreamTaskId || undefined,
-      onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState)
+      onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState),
+      onTaskProgress: (taskState) => generationService.markSlotProgress(jobId, slotId, taskState)
     });
     await generationService.markSlotSaving(jobId, slotId);
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);

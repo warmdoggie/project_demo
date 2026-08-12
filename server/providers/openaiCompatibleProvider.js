@@ -476,6 +476,23 @@ function taskStatusFromResponse(response) {
     || response?.data?.state;
 }
 
+function normalizedTaskProgress(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100
+    ? Math.round(value)
+    : undefined;
+}
+
+function taskProgressFromResponse(response) {
+  const containers = [response, response?.data, response?.result, response?.data?.result];
+  for (const key of ["progress", "percentage", "percent"]) {
+    for (const container of containers) {
+      const progress = normalizedTaskProgress(container?.[key]);
+      if (progress !== undefined) return progress;
+    }
+  }
+  return undefined;
+}
+
 function taskErrorFromResponse(response) {
   return response?.error?.message
     || response?.result?.error?.message
@@ -666,6 +683,15 @@ async function resolveAsyncImageTask(response, config, input = {}) {
 
     const status = taskStatusFromResponse(statusResponse);
     const taskError = taskErrorFromResponse(statusResponse);
+    const providerProgress = taskProgressFromResponse(statusResponse);
+
+    if (providerProgress !== undefined) {
+      await input.onTaskProgress?.({
+        upstreamTaskId: String(taskId),
+        providerStatus: status || "processing",
+        providerProgress
+      });
+    }
 
     if (taskIsFailed(status) || taskError) {
       throw providerError(`task ${taskId} failed${status ? ` with status ${status}` : ""}${taskError ? `: ${taskError}` : ""}`, {
