@@ -15,13 +15,14 @@ const admin = { id: "admin_1", role: "admin" };
 const annotatorA = { id: "annotator_a", role: "operator" };
 const annotatorB = { id: "annotator_b", role: "designer" };
 const adjudicator = { id: "adjudicator_1", role: "reviewer" };
+const BEAUTY_AREAS = ["face", "brow", "eye", "lip", "skincare"];
 function rows(count = 30, listingCount = 15, categoryCount = 5) {
   return Array.from({ length: count }, (_, index) => ({
     sampleId: `sample_${String(index + 1).padStart(3, "0")}`,
     imageFileName: `sample_${String(index + 1).padStart(3, "0")}.png`,
     listingId: `listing_${String((index % listingCount) + 1).padStart(3, "0")}`,
     productFamilyId: `family_${String((index % listingCount) + 1).padStart(3, "0")}`,
-    category: `category_${index % categoryCount}`,
+    category: BEAUTY_AREAS[index % categoryCount],
     slot: index % 2 ? "detail" : "hero",
     suiteId: index === 0 ? "" : `suite_${String(Math.floor(index / 2) + 1).padStart(3, "0")}`,
     sourceType: "internal_catalog",
@@ -100,6 +101,24 @@ async function verify() {
   const missingRights = rows();
   missingRights[0].rightsStatus = "";
   await expectError(() => parseMetadataWorkbook(csvBuffer(missingRights), "metadata.csv"), "VISUAL_ANNOTATION_METADATA_REQUIRED");
+  const legacy = rows();
+  legacy[0].category = "cosmetics";
+  await assert.rejects(
+    () => parseMetadataWorkbook(csvBuffer(legacy), "metadata.csv"),
+    (error) => error.code === "VISUAL_ANNOTATION_METADATA_CATEGORY_INVALID"
+      && error.details.row === 2
+      && error.details.column === "category"
+      && error.details.value === "cosmetics"
+  );
+  const unknown = rows();
+  unknown[1].category = "hair";
+  await assert.rejects(
+    () => parseMetadataWorkbook(csvBuffer(unknown), "metadata.csv"),
+    (error) => error.code === "VISUAL_ANNOTATION_METADATA_CATEGORY_INVALID"
+      && error.details.row === 3
+      && error.details.column === "category"
+      && error.details.value === "hair"
+  );
 
   let db = databaseFor(input);
   const readDatabase = async () => db;
@@ -163,7 +182,7 @@ async function verify() {
   await expectError(() => service.activateSamples({ projectId: "project_1", rows: [{ row: input[0], referenceAssetId: `reference_${input[0].sampleId}` }, { row: input[0], referenceAssetId: `reference_${input[0].sampleId}` }], actor: admin }), "SAMPLE_ID_DUPLICATE");
   await expectError(() => service.activateSamples({ projectId: "project_1", rows: rows(29).map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })), actor: admin }), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
   await expectError(() => service.activateSamples({ projectId: "project_1", rows: rows(30, 21).map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })), actor: admin }), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
-  await expectError(() => service.activateSamples({ projectId: "project_1", rows: rows(30, 15, 7).map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })), actor: admin }), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
+  await expectError(() => service.activateSamples({ projectId: "project_1", rows: rows(30, 15, 3).map((row) => ({ row, referenceAssetId: `reference_${row.sampleId}` })), actor: admin }), "SAMPLE_REAL_PILOT_ENVELOPE_INVALID");
 
   const activated = await service.activateSamples({
     projectId: "project_1",

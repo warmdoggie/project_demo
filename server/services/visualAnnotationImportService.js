@@ -7,6 +7,7 @@ const { createHttpError } = require("../utils/errors");
 const { findReferenceForAccess } = require("./workspaceAccessService");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
+const { getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
 const { createPreparedManifestArtifact, validateRealPilotManifest } = require("../visualOntology/sampleManifest");
 
 const REQUIRED_COLUMNS = [
@@ -16,6 +17,7 @@ const REQUIRED_COLUMNS = [
 ];
 const SPLITS = ["discovery", "validation", "golden"];
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const BEAUTY_AREA_CATEGORIES = new Set(getOntologyCatalog().supportedCategories);
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -41,6 +43,14 @@ function normalizeRow(raw, index) {
   }
   const missing = REQUIRED_COLUMNS.find((column) => column !== "suiteId" && !text(row[column]));
   if (missing) metadataError("VISUAL_ANNOTATION_METADATA_REQUIRED", "Metadata contains a required empty value", { row: index + 2, column: missing });
+  if (!BEAUTY_AREA_CATEGORIES.has(row.category)) {
+    metadataError("VISUAL_ANNOTATION_METADATA_CATEGORY_INVALID", "Metadata category must be a supported beauty area", {
+      row: index + 2,
+      column: "category",
+      value: row.category,
+      allowedValues: [...BEAUTY_AREA_CATEGORIES]
+    });
+  }
   return row;
 }
 
@@ -61,7 +71,7 @@ function normalizeWorksheet(worksheet) {
     const worksheetRow = worksheet.getRow(index);
     const raw = Object.fromEntries(REQUIRED_COLUMNS.map((column) => [column, cellText(worksheetRow.getCell(positions[headerName(column)]))]));
     if (Object.values(raw).every((value) => value === "")) continue;
-    rows.push(normalizeRow(raw, index - 1));
+    rows.push(normalizeRow(raw, index - 2));
   }
   if (!rows.length) metadataError("VISUAL_ANNOTATION_METADATA_ROWS_INVALID", "Metadata must include at least one row");
   return rows;
