@@ -86,12 +86,34 @@ async function verifyResolutionRetry() {
   });
 
   scheduler.enqueue("retryable");
-  await scheduler.whenIdle();
-  scheduler.enqueue("retryable");
-  await scheduler.whenIdle();
+  for (let turn = 0; turn < 100 && runCount === 0; turn += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 
   assert.deepEqual(errors, [{ message: "temporary lookup failure", workId: "retryable" }]);
-  assert.equal(runCount, 1, "a task lookup failure must not permanently suppress the job ID");
+  assert.equal(runCount, 1, "a transient task lookup failure should retry without another external enqueue");
+}
+
+async function verifyCompletedWorkReleasesTaskCache() {
+  let taskId = "A";
+  let resolutionAttempts = 0;
+  const scheduler = createGenerationScheduler({
+    globalConcurrency: 1,
+    taskConcurrency: 1,
+    resolveTaskId: async () => {
+      resolutionAttempts += 1;
+      return taskId;
+    },
+    runWork: async () => {}
+  });
+
+  scheduler.enqueue("reusable");
+  await scheduler.whenIdle();
+  taskId = "B";
+  scheduler.enqueue("reusable");
+  await scheduler.whenIdle();
+
+  assert.equal(resolutionAttempts, 2, "completed work must release its cached task assignment");
 }
 
 async function verifyImmediateStepsReachIdle() {
@@ -116,8 +138,9 @@ async function verifyImmediateStepsReachIdle() {
 async function main() {
   await verifyGlobalFairness();
   await verifyResolutionRetry();
+  await verifyCompletedWorkReleasesTaskCache();
   await verifyImmediateStepsReachIdle();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 14 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 16 })}\n`);
 }
 
 main().catch((error) => {

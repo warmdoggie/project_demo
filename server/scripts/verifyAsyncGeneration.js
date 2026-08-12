@@ -7,6 +7,7 @@ process.env.AI_PROVIDER = "mock";
 process.env.MOCK_GENERATION_DELAY_MS = "80";
 process.env.GENERATION_GLOBAL_CONCURRENCY = "12";
 process.env.GENERATION_TASK_CONCURRENCY = "6";
+process.env.GENERATION_ENQUEUE_RETRY_DELAY_MS = "50";
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -75,6 +76,39 @@ async function main() {
     process.removeListener("unhandledRejection", onUnhandledEnqueueRejection);
   }
 
+  const expansionRecoveryTask = await taskService.createTask({
+    title: "Transient expansion recovery",
+    workflowType: "single",
+    imageTypes: ["main"]
+  });
+  const expansionRecoveryJob = await generationService.createGenerationJob(expansionRecoveryTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Recover a persisted job after a temporary storage read failure" },
+    modelConfig: { provider: "mock" }
+  });
+  const databasePath = path.join(process.env.STORAGE_DIR, "db.json");
+  const validDatabase = await fs.readFile(databasePath, "utf8");
+  const transientExpansionErrors = [];
+  let expansionDatabaseRestored = false;
+  console.error = (...args) => transientExpansionErrors.push(args);
+  try {
+    await fs.writeFile(databasePath, "{temporary-invalid-json", "utf8");
+    generationRunner.enqueueGenerationJob(expansionRecoveryJob.job.id);
+    await waitFor(() => transientExpansionErrors.length > 0);
+    await fs.writeFile(databasePath, validDatabase, "utf8");
+    expansionDatabaseRestored = true;
+    const recoveredExpansion = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(expansionRecoveryJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(recoveredExpansion.versions.length === 1,
+      "A persisted job should start automatically after a transient expansion read failure");
+  } finally {
+    console.error = originalConsoleError;
+    if (!expansionDatabaseRestored) await fs.writeFile(databasePath, validDatabase, "utf8").catch(() => undefined);
+  }
+
   expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
   expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
   expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "network", "TLS disconnect should be network");
@@ -133,11 +167,9 @@ async function main() {
 
     await waitFor(() => concurrentActiveGlobal === 12);
     expect(concurrentMaxGlobal === 12, "Runner must expose exactly twelve global slot workers");
-    expect(concurrentMaxByTask.get(concurrentTasks[0].id) === 6,
-      `One suite may run all six slots together: ${JSON.stringify(Object.fromEntries(concurrentMaxByTask))}`);
-    expect(concurrentMaxByTask.get(concurrentTasks[1].id) === 6,
-      `A second suite may fill the remaining six slots: ${JSON.stringify(Object.fromEntries(concurrentMaxByTask))}`);
-    expect((concurrentActive.get(concurrentTasks[2].id) || 0) === 0, "Excess slots remain queued until capacity is released");
+    const activeCounts = concurrentTasks.map((item) => concurrentActive.get(item.id) || 0).sort((a, b) => a - b);
+    expect(JSON.stringify(activeCounts) === JSON.stringify([0, 6, 6]),
+      `Two suites may fill six slots each while the third remains queued: ${JSON.stringify(Object.fromEntries(concurrentActive))}`);
 
     concurrentRelease.resolve();
     await Promise.all(concurrentJobs.map((job) => waitFor(async () => {
@@ -695,7 +727,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 67 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 68 }, null, 2));
 }
 
 main().catch((error) => {

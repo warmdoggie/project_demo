@@ -7,6 +7,7 @@ const { createHttpError } = require("../utils/errors");
 const { createGenerationScheduler } = require("./generationScheduler");
 
 const recoveryTimers = new Map();
+const expansionRetryTimers = new Map();
 const workId = (jobId, slotId) => `${jobId}:${slotId}`;
 
 function parseWorkId(value) {
@@ -25,7 +26,11 @@ function slotIsRunnable(slot, now = Date.now()) {
 async function jobContext(jobId) {
   const db = await readDatabase();
   const job = db.generationJobs.find((item) => item.id === jobId);
-  if (!job) throw new Error(`Generation job ${jobId} was not found`);
+  if (!job) {
+    const error = new Error(`Generation job ${jobId} was not found`);
+    error.code = "GENERATION_JOB_NOT_FOUND";
+    throw error;
+  }
   const task = db.tasks.find((item) => item.id === job.taskId);
   if (!task) throw createHttpError(409, "OWNERSHIP_INCONSISTENT", "Generation job parent task is missing");
   return {
@@ -147,6 +152,16 @@ async function expandGenerationJob(jobId) {
 function enqueueGenerationJob(jobId) {
   void expandGenerationJob(jobId).catch((error) => {
     console.error(`[generation-runner] enqueue ${jobId}`, error);
+    const terminalExpansionFailure = error.code === "GENERATION_JOB_NOT_FOUND"
+      || (Number(error.status) >= 400 && Number(error.status) < 500);
+    if (terminalExpansionFailure || expansionRetryTimers.has(jobId)) return;
+    const delayMs = Math.max(100, Number(process.env.GENERATION_ENQUEUE_RETRY_DELAY_MS || 1000));
+    const timer = setTimeout(() => {
+      expansionRetryTimers.delete(jobId);
+      enqueueGenerationJob(jobId);
+    }, delayMs);
+    timer.unref?.();
+    expansionRetryTimers.set(jobId, timer);
   });
   return scheduler.snapshot();
 }

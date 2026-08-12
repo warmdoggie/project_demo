@@ -23,6 +23,7 @@ function createGenerationScheduler({
   const activeTaskCounts = new Map();
   const taskIds = new Map();
   const idleWaiters = [];
+  const resolutionRetryDelayMs = 100;
   let activeCount = 0;
   let dispatching = false;
   let dispatchPending = false;
@@ -64,6 +65,7 @@ function createGenerationScheduler({
       .finally(() => {
         activeCount -= 1;
         activeWorkIds.delete(workId);
+        taskIds.delete(workId);
         const remaining = (activeTaskCounts.get(taskId) || 1) - 1;
         if (remaining) activeTaskCounts.set(taskId, remaining);
         else activeTaskCounts.delete(taskId);
@@ -85,10 +87,18 @@ function createGenerationScheduler({
           try {
             taskId = await taskIdFor(workId);
           } catch (error) {
-            queuedIds.delete(workId);
             taskIds.delete(workId);
             onError(error, workId);
-            continue;
+            const terminalLookupFailure = error.code === "GENERATION_JOB_NOT_FOUND"
+              || (Number(error.status) >= 400 && Number(error.status) < 500);
+            if (terminalLookupFailure) {
+              queuedIds.delete(workId);
+              continue;
+            }
+            queue.push(workId);
+            const timer = setTimeout(requestDispatch, resolutionRetryDelayMs);
+            timer.unref?.();
+            return;
           }
           if (!taskHasCapacity(taskId)) {
             queue.push(workId);
