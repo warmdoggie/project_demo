@@ -24,7 +24,7 @@ function expectError(action, code) {
   throw new Error(`Expected ${code} to be thrown`);
 }
 
-const heroContext = { category: "cosmetics", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
+const heroContext = { category: "face", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
 const fields = selectApplicableFields(heroContext);
 expect(fields.length >= 35 && fields.length <= 70, "A simple hero must activate 35-70 fields");
 expect(!fields.some((field) => field.activationTags.includes("has_person")), "Person-only fields must stay inactive");
@@ -82,7 +82,7 @@ expectError(() => validateAnnotationRecord({ sampleId: "sample_001", ontologyVer
 
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
 function realManifest(datasetVersion = "annotation-schema-verifier-v2") {
-  const categories = ["cosmetics", "home", "electronics", "apparel", "sports"];
+  const categories = ["face", "brow", "eye", "lip", "skincare"];
   return {
     schemaVersion: "visual-pilot-manifest-v1",
     datasetVersion,
@@ -183,7 +183,7 @@ const invalidEvidence = copy(batch);
 invalidEvidence.records[0].values[0].evidenceRegions = [{ x: 0.9, y: 0, width: 0.2, height: 1 }];
 expectError(() => createAnnotationBatchArtifact(invalidEvidence, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
 const wrongCategory = copy(batch);
-wrongCategory.records[0].context.category = "home";
+wrongCategory.records[0].context.category = "eye";
 expectError(() => createAnnotationBatchArtifact(wrongCategory, review, preparedManifestArtifact, authority), "VISUAL_ANNOTATION_SAMPLE_CONTEXT_MISMATCH");
 const wrongSlot = copy(batch);
 wrongSlot.records[0].context.slotId = "product_detail";

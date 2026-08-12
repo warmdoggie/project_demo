@@ -11,7 +11,7 @@ const APPLICABILITY_MODEL_VERSION = "visual-applicability-v2";
 const ACTIVATION_TAGS = ["has_copy", "has_person", "has_props", "is_suite", "is_comparison", "is_sku_series"];
 const CONTEXT_FLAGS = ["hasCopy", "hasPerson", "hasProps", "isSuite", "isComparison", "isSkuSeries"];
 const CONTEXT_ACTIVATION_TAGS = Object.fromEntries(CONTEXT_FLAGS.map((flag, index) => [flag, ACTIVATION_TAGS[index]]));
-const SUPPORTED_CATEGORIES = ["cosmetics", "home", "electronics", "apparel", "sports"];
+const SUPPORTED_CATEGORIES = ["face", "brow", "eye", "lip", "skincare"];
 const SUPPORTED_SLOTS = ["hero", "product_detail"];
 
 function fail(message, details) { throw createHttpError(500, "VISUAL_ONTOLOGY_INVALID", message, details); }

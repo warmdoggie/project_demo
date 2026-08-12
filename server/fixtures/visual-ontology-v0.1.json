@@ -2,7 +2,7 @@
   "version": "visual-ontology-v0.1",
   "platform": "TEMU",
   "applicabilityModelVersion": "visual-applicability-v2",
-  "supportedCategories": ["cosmetics", "home", "electronics", "apparel", "sports"],
+  "supportedCategories": ["face", "brow", "eye", "lip", "skincare"],
   "supportedSlots": ["hero", "product_detail"],
   "genericFallback": {"categories":["*"],"slots":["*"]},
   "missingValueStates": ["not_applicable", "not_observable", "unknown"],
