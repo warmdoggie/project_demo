@@ -4917,6 +4917,7 @@ initProductCardChooser();
 initProductLibrary();
 window.FramePromptOptimizationWorkspace?.mount({ request: apiRequest });
 window.FrameSkuImageWorkspace?.mount({ request: apiRequest, pollJob: GenerationLifecycle.pollJob });
+window.PrecisionWorkspace?.mount({ request: apiRequest });
 productStandardizationAvailability.initialize();
 
 const requestedView = new URLSearchParams(window.location.search).get("view");

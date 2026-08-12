@@ -179,6 +179,14 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
   window.window = window;
 
+  const request = async (url, options = {}) => {
+    requests.push({ url, options });
+    if (url === "/api/tasks/task-1/precision-workspace") return workspaceFixture;
+    if (url === "/api/tasks/task-1/assets/from-reference-library") return { assets: [persistedA] };
+    if (url === "/api/precision-items/item-1/exact-edits") return { job: { id: "job-1" } };
+    throw new Error(`Unexpected behavior-harness request: ${url}`);
+  };
+
   const context = {
     Blob,
     FormData,
@@ -194,17 +202,11 @@ function createPrecisionBehaviorHarness(failedJob = {
     Promise,
     Set,
     URL,
-    apiRequest: async (url, options = {}) => {
-      requests.push({ url, options });
-      if (url === "/api/tasks/task-1/precision-workspace") return workspaceFixture;
-      if (url === "/api/tasks/task-1/assets/from-reference-library") return { assets: [persistedA] };
-      if (url === "/api/precision-items/item-1/exact-edits") return { job: { id: "job-1" } };
-      throw new Error(`Unexpected behavior-harness request: ${url}`);
-    },
     document,
     window
   };
   vm.runInNewContext(workspace, context, { filename: "precisionWorkspace.js" });
+  window.PrecisionWorkspace.mount({ request });
 
   return {
     byId,
@@ -213,6 +215,29 @@ function createPrecisionBehaviorHarness(failedJob = {
     requests,
     workspace: window.PrecisionWorkspace
   };
+}
+
+async function verifyInjectedRequestClientBoundary() {
+  const harness = createPrecisionBehaviorHarness();
+  await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  expect(
+    harness.requests[0]?.url === "/api/tasks/task-1/precision-workspace",
+    "Precision workspace initialization uses the explicitly injected request client"
+  );
+}
+
+function verifyMissingRequestClientFailsClosed() {
+  const harness = createPrecisionBehaviorHarness();
+  let mountError = null;
+  try {
+    harness.workspace.mount();
+  } catch (error) {
+    mountError = error;
+  }
+  expect(
+    mountError?.message === "Precision workspace request client is required",
+    "Precision workspace rejects mounting without a request client"
+  );
 }
 
 async function settleAsyncEvents() {
@@ -441,6 +466,14 @@ expect(
   html.indexOf('<script src="precisionSourceMetadata.js"></script>') < html.indexOf('<script src="precisionWorkspace.js"></script>'),
   "Precision source metadata loads before the workspace"
 );
+expect(
+  html.indexOf('<script src="precisionWorkspace.js"></script>') < html.indexOf('<script src="app.js"></script>'),
+  "Precision workspace loads before the application composition root"
+);
+expect(
+  app.includes("window.PrecisionWorkspace?.mount({ request: apiRequest })"),
+  "Application composition injects its authenticated request client into precision"
+);
 const briefSection = workspace.slice(workspace.indexOf("function brief()"), workspace.indexOf("async function ensureWorkspace()"));
 expect(briefSection.includes("PrecisionSourceMetadata.automaticBrief"), "Precision brief derives internal fields from source metadata");
 const registerSourceSection = workspace.slice(workspace.indexOf("async function registerSource"), workspace.indexOf("async function registerReferences"));
@@ -507,9 +540,11 @@ for (const [inputId, labelId] of [
 }
 expect(librarySubscription.includes("updateReferenceLabel(inputId, references.length)"), "Multi-reference selections share label updates");
 
-verifyReplacementReferenceBehavior()
+verifyMissingRequestClientFailsClosed();
+verifyInjectedRequestClientBoundary()
+  .then(verifyReplacementReferenceBehavior)
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 103 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 107 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;

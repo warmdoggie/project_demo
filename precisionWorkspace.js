@@ -1,5 +1,6 @@
 (function precisionWorkspaceModule() {
   const FULL_IMAGE_REGION = Object.freeze({ x: 0, y: 0, width: 1, height: 1 });
+  let requestClient = null;
 
   const state = {
     opened: false,
@@ -188,7 +189,7 @@
     feedback("正在建立精确制作单……");
     try {
       const input = brief();
-      const taskData = await apiRequest("/api/tasks", {
+      const taskData = await requestClient("/api/tasks", {
         method: "POST",
         body: {
           title: input.title || "精确需求制作",
@@ -208,7 +209,7 @@
         }
       });
       state.taskId = taskData.task.id;
-      const itemData = await apiRequest(`/api/tasks/${state.taskId}/precision-items`, {
+      const itemData = await requestClient(`/api/tasks/${state.taskId}/precision-items`, {
         method: "POST",
         body: { ...input, operationType: byId("precisionOperationType").value }
       });
@@ -230,7 +231,7 @@
     files.forEach((file) => formData.append("files", file));
     formData.append("type", input.dataset.precisionRole);
     formData.append("metadata", JSON.stringify({ precisionItemId: state.itemId }));
-    const data = await apiRequest(`/api/tasks/${state.taskId}/assets/upload`, { method: "POST", body: formData });
+    const data = await requestClient(`/api/tasks/${state.taskId}/assets/upload`, { method: "POST", body: formData });
     return data.assets || [];
   }
 
@@ -245,7 +246,7 @@
         const cacheKey = `${inputId}:${reference.id}`;
         let taskAsset = state.libraryTaskAssets.get(cacheKey);
         if (!taskAsset) {
-          const data = await apiRequest(`/api/tasks/${state.taskId}/assets/from-reference-library`, {
+          const data = await requestClient(`/api/tasks/${state.taskId}/assets/from-reference-library`, {
             method: "POST",
             body: {
               referenceAssetIds: [reference.id],
@@ -262,7 +263,7 @@
       if (role === "source_image" && resolved[0] && state.sourceAsset?.id !== resolved[0].id) {
         state.sourceAsset = resolved[0];
         state.currentAsset = resolved[0];
-        const data = await apiRequest(`/api/precision-items/${state.itemId}/source-versions`, {
+        const data = await requestClient(`/api/precision-items/${state.itemId}/source-versions`, {
           method: "POST",
           body: { assetId: resolved[0].id, title: "素材库原稿 V1" }
         });
@@ -397,7 +398,7 @@
 
   async function refreshWorkspace() {
     if (!state.taskId) return;
-    state.workspace = await apiRequest(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
+    state.workspace = await requestClient(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
     const versions = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
       .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber));
     if (versions[0]) {
@@ -425,7 +426,7 @@
       const assets = await uploadRoleFiles(input);
       if (!assets[0]) throw new Error("原稿上传未返回可用素材");
       state.sourceAsset = assets[0];
-      const data = await apiRequest(`/api/precision-items/${state.itemId}/source-versions`, {
+      const data = await requestClient(`/api/precision-items/${state.itemId}/source-versions`, {
         method: "POST",
         body: { assetId: state.sourceAsset.id, title: "外部原稿 V1" }
       });
@@ -472,7 +473,7 @@
       allowedChanges: list(byId("precisionAllowedChanges").value),
       editRegion: FULL_IMAGE_REGION
     };
-    return apiRequest(`/api/precision-items/${state.itemId}/exact-edits`, { method: "POST", body: input });
+    return requestClient(`/api/precision-items/${state.itemId}/exact-edits`, { method: "POST", body: input });
   }
 
   async function runEdit() {
@@ -494,7 +495,7 @@
       }
       const completed = await GenerationLifecycle.pollJob({
         jobId: result.job.id,
-        fetchJob: (jobId) => apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" }),
+        fetchJob: (jobId) => requestClient(`/api/generation-jobs/${jobId}`, { method: "GET" }),
         onUpdate: (detail) => {
           byId("precisionCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
         }
@@ -503,7 +504,7 @@
         const failure = precisionJobFailure(completed.job);
         throw Object.assign(new Error(failure.message), failure);
       }
-      state.workspace = await apiRequest(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
+      state.workspace = await requestClient(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
       const latest = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
         .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber))[0];
       state.currentVersion = latest;
@@ -532,7 +533,7 @@
     try {
       const assets = await uploadRoleFiles(input);
       state.manualAsset = assets[0];
-      await apiRequest(`/api/precision-items/${state.itemId}/manual-versions`, {
+      await requestClient(`/api/precision-items/${state.itemId}/manual-versions`, {
         method: "POST",
         body: { assetId: state.manualAsset.id, parentVersionId: state.currentVersion.id, title: "人工精修交付" }
       });
@@ -584,7 +585,7 @@
       reset();
       state.opened = true;
       state.taskId = taskId;
-      state.workspace = await apiRequest(`/api/tasks/${taskId}/precision-workspace`, { method: "GET" });
+      state.workspace = await requestClient(`/api/tasks/${taskId}/precision-workspace`, { method: "GET" });
       setReadOnly(Boolean(
         state.workspace?.readOnly
         || (state.workspace?.task && !window.FrameWorkspaceAccess?.canMutate(state.workspace.task.ownerUserId))
@@ -623,7 +624,14 @@
     updateDeliverySummary(null);
   }
 
+  function mount({ request } = {}) {
+    if (typeof request !== "function") throw new Error("Precision workspace request client is required");
+    requestClient = request;
+    return window.PrecisionWorkspace;
+  }
+
   window.PrecisionWorkspace = {
+    mount,
     open,
     refresh: refreshWorkspace,
     reset,
