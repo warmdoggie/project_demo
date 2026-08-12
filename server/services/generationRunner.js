@@ -172,18 +172,23 @@ async function recoverInterruptedJobs() {
   await updateDatabase((db) => {
     const generationJobs = db.generationJobs.map((job) => {
       const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
-      const hasQueuedSlot = job.slots?.some((slot) => slot.status === "queued");
+      const recoveryNow = Date.now();
+      const queuedSlots = job.slots?.filter((slot) => slot.status === "queued") || [];
+      const dueQueuedSlots = queuedSlots.filter((slot) => !slot.nextRetryAt || Date.parse(slot.nextRetryAt) <= recoveryNow);
+      const delayedQueuedSlots = queuedSlots.filter((slot) => slot.nextRetryAt && Date.parse(slot.nextRetryAt) > recoveryNow);
+      const hasQueuedSlot = queuedSlots.length > 0;
       const hasPollingSlot = job.slots?.some((slot) => slot.status === "polling" && slot.upstreamTaskId);
       const hasVerifyingSlot = job.slots?.some((slot) => slot.status === "verifying" && slot.versionId && slot.assetId);
       const waitingSlots = job.slots?.filter((slot) => slot.status === "waiting_recovery" && slot.upstreamTaskId) || [];
       if (!hasInterruptedSlot && !hasQueuedSlot && !hasPollingSlot && !hasVerifyingSlot && !waitingSlots.length) return job;
       if (hasInterruptedSlot) recovered.push(job.id);
-      if (hasQueuedSlot || hasPollingSlot || hasVerifyingSlot) {
-        job.slots.filter((slot) => slot.status === "queued"
+      if (dueQueuedSlots.length || hasPollingSlot || hasVerifyingSlot) {
+        job.slots.filter((slot) => dueQueuedSlots.some((queuedSlot) => queuedSlot.id === slot.id)
           || (slot.status === "polling" && slot.upstreamTaskId)
           || (slot.status === "verifying" && slot.versionId && slot.assetId))
           .forEach((slot) => resumable.push(workId(job.id, slot.id)));
       }
+      delayedQueuedSlots.forEach((slot) => scheduled.push({ jobId: job.id, slotId: slot.id, nextRetryAt: slot.nextRetryAt }));
       waitingSlots.forEach((slot) => scheduled.push({ jobId: job.id, slotId: slot.id, nextRetryAt: slot.nextRetryAt || new Date().toISOString() }));
       const slots = job.slots.map((slot) => {
         if (slot.status === "submitting" && !slot.upstreamTaskId) {

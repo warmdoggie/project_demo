@@ -512,6 +512,41 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
+  const originalFutureRetryGenerate = generationProvider.generate;
+  let futureRetryCalls = 0;
+  try {
+    generationProvider.generate = async () => {
+      futureRetryCalls += 1;
+      return { outputs: [{ body: Buffer.from("too-early"), fileName: "too-early.png", mimeType: "image/png" }] };
+    };
+    const futureRetryTask = await taskService.createTask({
+      title: "Future retry remains delayed",
+      workflowType: "single",
+      imageTypes: ["main"]
+    });
+    const futureRetryJob = await generationService.createGenerationJob(futureRetryTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not bypass a persisted retry delay" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    const futureRetryAt = new Date(Date.now() + 60_000).toISOString();
+    await generationService.queueSlotAttempt(
+      futureRetryJob.job.id,
+      futureRetryJob.job.slots[0].id,
+      Object.assign(new Error("rate limited"), { provider: "apimart", failureCategory: "rate_limit" }),
+      futureRetryAt
+    );
+    await generationRunner.recoverInterruptedJobs();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const delayed = await generationService.getGenerationJob(futureRetryJob.job.id);
+    expect(futureRetryCalls === 0, "Restart recovery must not bypass a persisted future retry time");
+    expect(delayed.job.slots[0].status === "queued" && delayed.job.slots[0].nextRetryAt === futureRetryAt,
+      "A future retry remains queued with its persisted schedule");
+  } finally {
+    generationProvider.generate = originalFutureRetryGenerate;
+  }
+
   const interruptedTask = await taskService.createTask({
     title: "Interrupted single",
     workflowType: "single",
