@@ -71,7 +71,7 @@ function cookieFrom(result) {
 }
 
 function metadataRows() {
-  const categories = ["cosmetics", "home", "electronics", "apparel"];
+  const categories = ["face", "brow", "eye", "lip"];
   return Array.from({ length: 30 }, (_, index) => ({
     sampleId: `workbench_sample_${String(index + 1).padStart(3, "0")}`,
     imageFileName: `workbench_sample_${String(index + 1).padStart(3, "0")}.png`,

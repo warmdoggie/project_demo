@@ -27,9 +27,9 @@ const bSecondValues = [
 const database = {
   visualAnnotationProjects: [project],
   visualAnnotationSamples: [
-    { id: "sample_1", projectId: project.id, sampleId: "source_1", manifestSample: { normalizedCategory: "apparel", slot: "hero" }, contextFlags: {} },
-    { id: "sample_2", projectId: project.id, sampleId: "source_2", manifestSample: { normalizedCategory: "electronics", slot: "hero" }, contextFlags: {} },
-    { id: "sample_3", projectId: project.id, sampleId: "source_3", manifestSample: { normalizedCategory: "apparel", slot: "hero" }, contextFlags: {} }
+    { id: "sample_1", projectId: project.id, sampleId: "source_1", manifestSample: { normalizedCategory: "lip", slot: "hero" }, contextFlags: {} },
+    { id: "sample_2", projectId: project.id, sampleId: "source_2", manifestSample: { normalizedCategory: "eye", slot: "hero" }, contextFlags: {} },
+    { id: "sample_3", projectId: project.id, sampleId: "source_3", manifestSample: { normalizedCategory: "lip", slot: "hero" }, contextFlags: {} }
   ],
   visualAnnotationDrafts: [
     { id: "a_1", projectId: project.id, sampleId: "sample_1", annotationSide: "annotator_a", annotatorId: "annotator_a_user", version: 1, status: "submitted", submissionId: "submission_a_1", values: aFirstValues, confirmedFieldIds: ["D01.F001", "D02.F010"] },

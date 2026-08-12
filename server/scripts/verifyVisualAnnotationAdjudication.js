@@ -35,7 +35,7 @@ function observedValue(field, offset = 0) {
 }
 
 function manifest() {
-  const categories = ["cosmetics", "home", "electronics", "apparel", "sports"];
+  const categories = ["face", "brow", "eye", "lip", "skincare"];
   return {
     schemaVersion: "visual-pilot-manifest-v1",
     datasetVersion: "visual-annotation-adjudication-v1",

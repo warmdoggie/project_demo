@@ -77,7 +77,7 @@ expectError(() => summarizeAgreement([{ sampleId: "sample_005", comparisons: [{ 
 
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
 function realManifest() {
-  const categories = ["cosmetics", "home", "electronics", "apparel", "sports"];
+  const categories = ["face", "brow", "eye", "lip", "skincare"];
   return {
     schemaVersion: "visual-pilot-manifest-v1",
     datasetVersion: "annotation-agreement-verifier-v2",
