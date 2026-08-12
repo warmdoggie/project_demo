@@ -568,7 +568,8 @@ async function fetchImageGeneration(config, body) {
     maxAttempts: config.submitMaxAttempts,
     delaysMs: config.submitRetryDelaysMs || [1000, 2000],
     sleep: config.retrySleep,
-    proxyUrl: config.proxyUrl
+    proxyUrl: config.proxyUrl,
+    shouldRetry: (_error, diagnostic) => diagnostic.failureCategory === "rate_limit"
   });
 }
 

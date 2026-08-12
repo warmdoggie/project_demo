@@ -73,7 +73,10 @@ async function withTransientRetry(operation, options = {}) {
       return await operation(attempt);
     } catch (error) {
       const diagnostic = classifyTransportError(error, options);
-      if (!diagnostic.retryable || attempt === maxAttempts) throw error;
+      const shouldRetry = typeof options.shouldRetry === "function"
+        ? options.shouldRetry(error, diagnostic)
+        : diagnostic.retryable;
+      if (!shouldRetry || attempt === maxAttempts) throw error;
       const delay = Math.min(30000, Number(error.retryAfterMs) || Number(delaysMs[attempt - 1]) || 0);
       await sleep(delay);
     }
