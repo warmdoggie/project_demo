@@ -149,7 +149,7 @@ const BLINDING_SECRET = "task-7-test-only-blinding-secret";
 const authority = createHmacArtifactAuthority({ keyId: KEY_ID, secret: APPROVAL_SECRET });
 
 function buildManifest(datasetVersion = "task-7-valid-chain-v2") {
-  const categories = ["cosmetics", "home", "electronics", "apparel"];
+  const categories = ["face", "brow", "eye", "lip", "skincare"];
   const samples = Array.from({ length: 30 }, (_, index) => {
     const listingIndex = index % 12;
     const sampleId = `task7_sample_${String(index + 1).padStart(3, "0")}`;
@@ -452,7 +452,7 @@ const compiled = pilotRunner.compileTaskBatch({
     signedAt: chain.matrixOptions.signedAt
   }
 }, authority);
-expect(compiled.tasks.length === 6 && new Set(compiled.tasks.map((task) => task.category)).size === 4, "Valid chain must compile six tasks across four categories");
+expect(compiled.tasks.length === 6 && new Set(compiled.tasks.map((task) => task.category)).size === 5, "Valid chain must compile six tasks across five beauty areas");
 expect(compiled.tasks.every((task) => task.baseline.executionPackage.versions.compilerVersion === "prompt-compiler-v3"
   && task.optimized.executionPackage.versions.compilerVersion === "prompt-compiler-v3"), "Valid chain must use production prompt compilation for both arms");
 const sourceTasksById = new Map(chain.taskBatchArtifact.payload.tasks.map((task) => [task.taskId, task]));
@@ -586,7 +586,7 @@ expectCode(() => createPatternSelectionArtifact({
 adversarial.inventedPattern = true;
 
 const categoryMismatchTasks = copy(chain.tasks);
-categoryMismatchTasks[0].category = "home";
+categoryMismatchTasks[0].category = "eye";
 expectCode(() => createTaskBatchArtifact({ platform: "TEMU", tasks: categoryMismatchTasks }, {
   reviewerId: "task7_task_reviewer",
   signedAt: "2026-08-05T03:00:00.000Z"
@@ -821,7 +821,7 @@ console.log(JSON.stringify({
   },
   applicability: { contexts: contexts.length, minimum: Math.min(...contextCounts), maximum: Math.max(...contextCounts) },
   contracts: {
-    corpus: { images: [30, 60], listings: [12, 20], categories: [4, 6] },
+    corpus: { images: [30, 60], listings: [12, 20], categories: [4, 5] },
     constraintPackRules: { minimum: Math.min(...packRuleCounts), maximum: Math.max(...packRuleCounts), approvedBounds: [15, 30] },
     task4ResolvedGate2Only: true,
     publicAgreementRestrictedCustody: true

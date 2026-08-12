@@ -11,7 +11,7 @@ function sample(index) {
     sampleId: `sample_${String(index).padStart(3, "0")}`,
     referenceAssetId: `reference_${String(index).padStart(2, "0")}`,
     manifestSample: {
-      normalizedCategory: "cosmetics",
+      normalizedCategory: "face",
       slot: "hero",
       suiteId: index % 2 === 0 ? `suite_${index}` : undefined
     },

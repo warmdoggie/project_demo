@@ -14,7 +14,7 @@ const annotatorA = { id: "annotator_a", role: "operator" };
 const annotatorB = { id: "annotator_b", role: "designer" };
 const adjudicator = { id: "adjudicator_1", role: "reviewer" };
 const outsider = { id: "outsider_1", role: "operator" };
-const context = { category: "cosmetics", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
+const context = { category: "face", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
 const fields = selectApplicableFields(context);
 const allFieldIds = fields.map((field) => field.fieldId);
 const criticalField = fields.find(isCriticalField);
@@ -48,7 +48,7 @@ function sample(id, sourceSampleId, referenceAssetId) {
     projectId,
     sampleId: sourceSampleId,
     referenceAssetId,
-    manifestSample: { sampleId: sourceSampleId, normalizedCategory: "cosmetics", slot: "hero" },
+    manifestSample: { sampleId: sourceSampleId, normalizedCategory: "face", slot: "hero" },
     contextFlags: { hasCopy: false, hasPerson: false, hasProps: false, isComparison: false, isSkuSeries: false }
   };
 }

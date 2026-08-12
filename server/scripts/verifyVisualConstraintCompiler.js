@@ -101,7 +101,7 @@ expect(adaptedAnnotations.styleDirections.some((rule) => rule.fieldId === "D02.F
   && !adaptedAnnotations.compositionTargets.some((rule) => rule.fieldId === "D02.F011"), "Inference evidence must remain direction-only");
 
 const invalidCategoryTasks = copy(fixture.tasks);
-invalidCategoryTasks[0].category = "home";
+invalidCategoryTasks[0].category = "eye";
 expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidCategoryTasks }, {
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"
@@ -113,7 +113,7 @@ expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidSlot
   signedAt: "2026-08-04T04:00:00.000Z"
 }, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_SAMPLE_CONTEXT_MISMATCH");
 const invalidBaselineCategoryTasks = copy(fixture.tasks);
-invalidBaselineCategoryTasks[0].baselineInput.constraints.category = "home";
+invalidBaselineCategoryTasks[0].baselineInput.constraints.category = "eye";
 expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidBaselineCategoryTasks }, {
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"
@@ -126,7 +126,7 @@ expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidBase
   signedAt: "2026-08-04T04:00:00.000Z"
 }, fixture.taskBatchParents, fixture.authority), "VISUAL_TASK_BASELINE_SCOPE_INVALID");
 const invalidOptimizedCategoryTasks = copy(fixture.tasks);
-invalidOptimizedCategoryTasks[0].optimizedRequest.category = "home";
+invalidOptimizedCategoryTasks[0].optimizedRequest.category = "eye";
 expectError(() => createTaskBatchArtifact({ platform: "TEMU", tasks: invalidOptimizedCategoryTasks }, {
   reviewerId: "task_batch_reviewer",
   signedAt: "2026-08-04T04:00:00.000Z"
@@ -169,7 +169,7 @@ expect(VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION === "visual-constraint-pack-v2"
   && pack.schemaVersion === VISUAL_CONSTRAINT_PACK_SCHEMA_VERSION
   && pack.compilerVersion === VISUAL_CONSTRAINT_COMPILER_VERSION, "Constraint pack must carry exact v2 versions");
 expect(rules.length >= 15 && rules.length <= 30, "Constraint pack must contain 15-30 real rules");
-expect(pack.taskId === fixture.selectedTask.taskId && pack.category === "cosmetics" && pack.slotId === "hero", "Pack scope must come from the authenticated task");
+expect(pack.taskId === fixture.selectedTask.taskId && pack.category === fixture.selectedTask.category && pack.slotId === "hero", "Pack scope must come from the authenticated task");
 expect(pack.parentArtifactDigests.length === 8 && artifact.parentDigests.join("|") === pack.parentArtifactDigests.join("|"), "Pack envelope and payload must bind the complete eight-artifact resolved Gate 2 chain");
 expect(pack.ruleDigest === contentDigest(Object.fromEntries([
   "identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules", "negativeConstraints", "evaluationRules", "manualReviewTriggers"
@@ -181,7 +181,9 @@ expect(!pack.compositionTargets.some((rule) => rule.fieldId === "D02.F011"), "In
 expect(pack.evaluationRules.some((rule) => rule.fieldId === "D03.F020")
   && !pack.compositionTargets.some((rule) => rule.fieldId === "D03.F020"), "Evaluation annotations must not become composition targets");
 expect(!rules.some((rule) => rule.code === "annotation_D01.F002"), "Fact annotations must not override authoritative facts");
-expect(pack.negativeConstraints.some((rule) => rule.code === "competitor_identity"), "Approved pattern competitor identity must remain a negative constraint");
+expect(pack.evaluationRules.some((rule) => rule.code === "evaluate_no_pattern_control")
+  && !rules.some((rule) => rule.sourceRef?.startsWith("pattern:")),
+"Beauty-area tasks without reviewed cards must use a no-pattern control without injecting pattern rules");
 expect(COMMON_PRODUCT_IDENTITY_LOCKS.every((lock) => pack.identityLocks.some((rule) => rule.code === `identity_lock_${lock}`))
   && Object.values(fixture.factRegistry.byId).filter((fact) => fact.lockLevel === "exact").every((fact) => pack.identityLocks.some((rule) => rule.code === `fact_${fact.factId}`)),
 "The 30-rule budget must retain every hard product identity requirement");
@@ -233,13 +235,13 @@ const wrongManifest = copy(fixture.dependencies);
 wrongManifest.preparedManifestArtifact.payload.samples[0].normalizedCategory = "home";
 expectError(() => validateVisualConstraintPack(artifact, wrongManifest, fixture.authority), "VISUAL_ARTIFACT_SIGNATURE_INVALID");
 
-const homeTask = fixture.tasks.find((task) => task.category === "home");
-const homeDependencies = {
+const browTask = fixture.tasks.find((task) => task.category === "brow");
+const browDependencies = {
   ...fixture.dependencies,
-  taskId: homeTask.taskId
+  taskId: browTask.taskId
 };
-const homePack = validateVisualConstraintPack(compileVisualConstraintPack(homeDependencies, fixture.authority), homeDependencies, fixture.authority);
-expect(homePack.evaluationRules.some((rule) => rule.code === "evaluate_no_pattern_control"), "Unsupported scopes must compile an explicit signed no-pattern control");
+const browPack = validateVisualConstraintPack(compileVisualConstraintPack(browDependencies, fixture.authority), browDependencies, fixture.authority);
+expect(browPack.evaluationRules.some((rule) => rule.code === "evaluate_no_pattern_control"), "Beauty-area scopes without reviewed cards must compile an explicit signed no-pattern control");
 
 const collisionFixture = createVisualConstraintFixture({ claimId: "brand_name" });
 const collisionPack = validateVisualConstraintPack(

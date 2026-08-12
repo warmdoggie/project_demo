@@ -19,7 +19,7 @@ function roundtrip(value) {
 }
 
 function buildRealManifestInput() {
-  const categories = ["cosmetics", "home", "electronics", "apparel"];
+  const categories = ["face", "brow", "eye", "lip", "skincare"];
   const samples = Array.from({ length: 30 }, (_, index) => {
     const listingIndex = index % 12;
     const sampleId = `real_sample_${String(index + 1).padStart(3, "0")}`;
