@@ -78,7 +78,7 @@
         const title = document.createElement("strong");
         title.textContent = entry.title;
         const status = document.createElement("small");
-        status.textContent = entry.state === "generating"
+        status.textContent = ["generating", "partial_completed"].includes(entry.state)
           ? `${STATUS_LABELS[entry.state]} ${entry.progress}%`
           : (STATUS_LABELS[entry.state] || entry.state);
         button.append(title, status);
