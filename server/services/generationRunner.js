@@ -7,11 +7,30 @@ const { createHttpError } = require("../utils/errors");
 const { createGenerationScheduler } = require("./generationScheduler");
 
 const recoveryTimers = new Map();
+const expansionRetryTimers = new Map();
+const workId = (jobId, slotId) => `${jobId}:${slotId}`;
+
+function parseWorkId(value) {
+  const separator = value.indexOf(":");
+  return { jobId: value.slice(0, separator), slotId: value.slice(separator + 1) };
+}
+
+function slotIsRunnable(slot, now = Date.now()) {
+  if (["polling", "verifying"].includes(slot.status)) return true;
+  if (["queued", "waiting_recovery"].includes(slot.status)) {
+    return !slot.nextRetryAt || Date.parse(slot.nextRetryAt) <= now;
+  }
+  return false;
+}
 
 async function jobContext(jobId) {
   const db = await readDatabase();
   const job = db.generationJobs.find((item) => item.id === jobId);
-  if (!job) throw new Error(`Generation job ${jobId} was not found`);
+  if (!job) {
+    const error = new Error(`Generation job ${jobId} was not found`);
+    error.code = "GENERATION_JOB_NOT_FOUND";
+    throw error;
+  }
   const task = db.tasks.find((item) => item.id === job.taskId);
   if (!task) throw createHttpError(409, "OWNERSHIP_INCONSISTENT", "Generation job parent task is missing");
   return {
@@ -67,13 +86,14 @@ async function runSlot(jobId, slotId) {
       const delayMs = Math.max(100, Number(process.env.APIMART_RECOVERY_DELAY_MS || 1000));
       const nextRetryAt = new Date(Date.now() + delayMs).toISOString();
       await generationService.markSlotWaitingRecovery(jobId, slotId, error, nextRetryAt);
-      scheduleJob(jobId, nextRetryAt);
+      scheduleSlot(jobId, slotId, nextRetryAt);
       return;
     }
     const currentAttempt = Number(slot.attemptCount || 0) + (slot.upstreamTaskId ? 0 : 1);
     if (mayStartNewAttempt(currentAttempt, error)) {
-      await generationService.queueSlotAttempt(jobId, slotId, error);
-      scheduleJob(jobId, new Date(Date.now() + 10).toISOString());
+      const nextRetryAt = new Date(Date.now() + retryDelayMs(error, currentAttempt)).toISOString();
+      await generationService.queueSlotAttempt(jobId, slotId, error, nextRetryAt);
+      scheduleSlot(jobId, slotId, nextRetryAt);
       return;
     }
     await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
@@ -87,46 +107,71 @@ function mayStartNewAttempt(currentAttempt, error) {
     && currentAttempt < maxAttempts;
 }
 
-async function runOneJobStep(jobId) {
-  const { job } = await jobContext(jobId);
-  const now = Date.now();
-  const slot = job.slots.find((item) => item.status === "queued"
-    || item.status === "polling"
-    || item.status === "verifying"
-    || (item.status === "waiting_recovery" && Date.parse(item.nextRetryAt || 0) <= now));
-  if (!slot) return { hasMore: false };
-  await runSlot(jobId, slot.id);
-  const refreshed = await jobContext(jobId);
-  const checkedAt = Date.now();
-  return {
-    hasMore: refreshed.job.slots.some((item) => item.status === "queued"
-      || item.status === "polling"
-      || item.status === "verifying"
-      || (item.status === "waiting_recovery" && Date.parse(item.nextRetryAt || 0) <= checkedAt))
-  };
+function retryDelayMs(error, currentAttempt) {
+  const exponential = Math.min(30000, 1000 * (2 ** Math.max(0, currentAttempt - 1)));
+  return Math.min(30000, Math.max(1000, Number(error.retryAfterMs) || exponential));
+}
+
+async function runWork(value) {
+  const { jobId, slotId } = parseWorkId(value);
+  try {
+    await runSlot(jobId, slotId);
+  } catch (error) {
+    const status = Number(error.status || error.statusCode);
+    error.retryBeforeExecution = error.code !== "GENERATION_JOB_NOT_FOUND"
+      && !(status >= 400 && status < 500);
+    throw error;
+  }
 }
 
 const scheduler = createGenerationScheduler({
-  globalConcurrency: Math.max(1, Number(process.env.GENERATION_GLOBAL_CONCURRENCY || 4)),
-  resolveTaskId: async (jobId) => (await jobContext(jobId)).task.id,
-  runStep: runOneJobStep,
-  onError: (error, jobId) => console.error(`[generation-runner] ${jobId}`, error)
+  globalConcurrency: Math.max(1, Number(process.env.GENERATION_GLOBAL_CONCURRENCY || 12)),
+  taskConcurrency: Math.max(1, Number(process.env.GENERATION_TASK_CONCURRENCY || 6)),
+  resolveTaskId: async (value) => (await jobContext(parseWorkId(value).jobId)).task.id,
+  runWork,
+  onError: (error, value) => console.error(`[generation-runner] ${value}`, error)
 });
 
-function scheduleJob(jobId, nextRetryAt) {
-  const existing = recoveryTimers.get(jobId);
+function scheduleSlot(jobId, slotId, nextRetryAt) {
+  const value = workId(jobId, slotId);
+  const existing = recoveryTimers.get(value);
   if (existing) clearTimeout(existing);
   const delayMs = Math.max(0, Date.parse(nextRetryAt) - Date.now());
   const timer = setTimeout(() => {
-    recoveryTimers.delete(jobId);
-    enqueueGenerationJob(jobId);
+    recoveryTimers.delete(value);
+    scheduler.enqueue(value);
   }, delayMs);
   timer.unref?.();
-  recoveryTimers.set(jobId, timer);
+  recoveryTimers.set(value, timer);
+}
+
+async function expandGenerationJob(jobId) {
+  const { job } = await jobContext(jobId);
+  const now = Date.now();
+  job.slots.forEach((slot) => {
+    if (slotIsRunnable(slot, now)) scheduler.enqueue(workId(jobId, slot.id));
+    else if (["queued", "waiting_recovery"].includes(slot.status) && slot.nextRetryAt) {
+      scheduleSlot(jobId, slot.id, slot.nextRetryAt);
+    }
+  });
+  return scheduler.snapshot();
 }
 
 function enqueueGenerationJob(jobId) {
-  return scheduler.enqueue(jobId);
+  void expandGenerationJob(jobId).catch((error) => {
+    console.error(`[generation-runner] enqueue ${jobId}`, error);
+    const terminalExpansionFailure = error.code === "GENERATION_JOB_NOT_FOUND"
+      || (Number(error.status) >= 400 && Number(error.status) < 500);
+    if (terminalExpansionFailure || expansionRetryTimers.has(jobId)) return;
+    const delayMs = Math.max(100, Number(process.env.GENERATION_ENQUEUE_RETRY_DELAY_MS || 1000));
+    const timer = setTimeout(() => {
+      expansionRetryTimers.delete(jobId);
+      enqueueGenerationJob(jobId);
+    }, delayMs);
+    timer.unref?.();
+    expansionRetryTimers.set(jobId, timer);
+  });
+  return scheduler.snapshot();
 }
 
 async function retryGenerationSlot(jobId, slotId, actorInput) {
@@ -146,7 +191,7 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
         providerStatus: slot.providerStatus || "submitted"
       })
     : await generationService.resetSlot(jobId, slotId);
-  enqueueGenerationJob(jobId);
+  await expandGenerationJob(jobId);
   return { job };
 }
 
@@ -157,14 +202,24 @@ async function recoverInterruptedJobs() {
   await updateDatabase((db) => {
     const generationJobs = db.generationJobs.map((job) => {
       const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
-      const hasQueuedSlot = job.slots?.some((slot) => slot.status === "queued");
+      const recoveryNow = Date.now();
+      const queuedSlots = job.slots?.filter((slot) => slot.status === "queued") || [];
+      const dueQueuedSlots = queuedSlots.filter((slot) => !slot.nextRetryAt || Date.parse(slot.nextRetryAt) <= recoveryNow);
+      const delayedQueuedSlots = queuedSlots.filter((slot) => slot.nextRetryAt && Date.parse(slot.nextRetryAt) > recoveryNow);
+      const hasQueuedSlot = queuedSlots.length > 0;
       const hasPollingSlot = job.slots?.some((slot) => slot.status === "polling" && slot.upstreamTaskId);
       const hasVerifyingSlot = job.slots?.some((slot) => slot.status === "verifying" && slot.versionId && slot.assetId);
       const waitingSlots = job.slots?.filter((slot) => slot.status === "waiting_recovery" && slot.upstreamTaskId) || [];
       if (!hasInterruptedSlot && !hasQueuedSlot && !hasPollingSlot && !hasVerifyingSlot && !waitingSlots.length) return job;
       if (hasInterruptedSlot) recovered.push(job.id);
-      if (hasQueuedSlot || hasPollingSlot || hasVerifyingSlot) resumable.push(job.id);
-      waitingSlots.forEach((slot) => scheduled.push({ jobId: job.id, nextRetryAt: slot.nextRetryAt || new Date().toISOString() }));
+      if (dueQueuedSlots.length || hasPollingSlot || hasVerifyingSlot) {
+        job.slots.filter((slot) => dueQueuedSlots.some((queuedSlot) => queuedSlot.id === slot.id)
+          || (slot.status === "polling" && slot.upstreamTaskId)
+          || (slot.status === "verifying" && slot.versionId && slot.assetId))
+          .forEach((slot) => resumable.push(workId(job.id, slot.id)));
+      }
+      delayedQueuedSlots.forEach((slot) => scheduled.push({ jobId: job.id, slotId: slot.id, nextRetryAt: slot.nextRetryAt }));
+      waitingSlots.forEach((slot) => scheduled.push({ jobId: job.id, slotId: slot.id, nextRetryAt: slot.nextRetryAt || new Date().toISOString() }));
       const slots = job.slots.map((slot) => {
         if (slot.status === "submitting" && !slot.upstreamTaskId) {
           return { ...slot, status: "failed", errorCode: "SUBMISSION_OUTCOME_UNKNOWN", errorMessage: "Generation submission was interrupted; retry manually to avoid duplicate billing", completedAt: new Date().toISOString() };
@@ -188,7 +243,7 @@ async function recoverInterruptedJobs() {
     };
   });
   scheduler.recover(resumable);
-  scheduled.forEach(({ jobId, nextRetryAt }) => scheduleJob(jobId, nextRetryAt));
+  scheduled.forEach(({ jobId, slotId, nextRetryAt }) => scheduleSlot(jobId, slotId, nextRetryAt));
   return recovered;
 }
 

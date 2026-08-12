@@ -545,6 +545,15 @@ function endpointPath(baseURL, template) {
   return new URL(relativeWithoutDuplicateVersion, base).toString();
 }
 
+function parseRetryAfterMs(response, now = Date.now()) {
+  const value = String(response.headers?.get?.("retry-after") || "").trim();
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const retryAt = Date.parse(value);
+  return Number.isFinite(retryAt) ? Math.max(0, retryAt - now) : undefined;
+}
+
 async function fetchImageGeneration(config, body) {
   const endpoint = endpointPath(config.baseURL, config.imageGenerationPath || "/images/generations");
   configureProxy(config.proxyUrl);
@@ -572,12 +581,11 @@ async function fetchImageGeneration(config, body) {
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      const retryAfterSeconds = Number(response.headers?.get?.("retry-after"));
       throw providerError(payload?.error?.message || `image generation request failed: ${response.status}`, {
         provider: config.providerLabel,
         statusCode: response.status,
         failureCategory: failureCategoryFromStatus(response.status),
-        retryAfterMs: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds * 1000 : undefined
+        retryAfterMs: parseRetryAfterMs(response)
       });
     }
     return payload;
@@ -585,7 +593,8 @@ async function fetchImageGeneration(config, body) {
     maxAttempts: config.submitMaxAttempts,
     delaysMs: config.submitRetryDelaysMs || [1000, 2000],
     sleep: config.retrySleep,
-    proxyUrl: config.proxyUrl
+    proxyUrl: config.proxyUrl,
+    shouldRetry: (_error, diagnostic) => diagnostic.failureCategory === "rate_limit"
   });
 }
 
@@ -615,13 +624,12 @@ async function fetchTaskStatus(config, taskId) {
 
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        const retryAfterSeconds = Number(response.headers?.get?.("retry-after"));
         throw providerError(payload?.error?.message || `task status request failed: ${response.status}`, {
           provider: config.providerLabel,
           statusCode: response.status,
           upstreamTaskId: taskId,
           failureCategory: failureCategoryFromStatus(response.status),
-          retryAfterMs: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds * 1000 : undefined
+          retryAfterMs: parseRetryAfterMs(response)
         });
       }
       return payload;

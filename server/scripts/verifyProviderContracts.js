@@ -11,11 +11,11 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function jsonResponse(payload, status = 200) {
+function jsonResponse(payload, status = 200, headers = {}) {
   return {
     ok: status >= 200 && status < 300,
     status,
-    headers: { get: () => "application/json" },
+    headers: { get: (name) => headers[String(name).toLowerCase()] ?? "application/json" },
     json: async () => payload
   };
 }
@@ -87,6 +87,79 @@ async function main() {
     const geminiProvider = require("../providers/geminiProvider");
     const apimartProvider = require("../providers/apimartProvider");
     const { downloadGeneratedImage, generateWithConfig } = require("../providers/openaiCompatibleProvider");
+
+    let throttledSubmissionCalls = 0;
+    const throttledSubmissionDelays = [];
+    global.fetch = async () => {
+      throttledSubmissionCalls += 1;
+      return throttledSubmissionCalls === 1
+        ? jsonResponse({ error: { message: "slow down" } }, 429, { "retry-after": "7" })
+        : jsonResponse({ data: [{ url: "https://cdn.example.test/retried.png" }] });
+    };
+    const throttledSubmission = await generateWithConfig({
+      prompt: { userPrompt: "retry explicit rate limit" }, modelConfig: {}, requestedCount: 1
+    }, {
+      apiKey: "contract-key",
+      baseURL: "https://api.example.test/v1",
+      imageModel: "contract-image-model",
+      imageGenerationPath: "/images/generations",
+      providerLabel: "apimart",
+      useFetch: true,
+      downloadExternalImages: false,
+      submitMaxAttempts: 3,
+      retrySleep: async (delayMs) => throttledSubmissionDelays.push(delayMs)
+    });
+    expect(throttledSubmissionCalls === 2, "An explicit 429 may retry the APIMart submission once");
+    expect(JSON.stringify(throttledSubmissionDelays) === JSON.stringify([7000]), "APIMart submission honors Retry-After");
+    expect(throttledSubmission.outputs.length === 1, "A throttled submission may complete after backoff");
+
+    let datedThrottleCalls = 0;
+    const datedThrottleDelays = [];
+    global.fetch = async () => {
+      datedThrottleCalls += 1;
+      return datedThrottleCalls === 1
+        ? jsonResponse({ error: { message: "wait until later" } }, 429, { "retry-after": new Date(Date.now() + 7000).toUTCString() })
+        : jsonResponse({ data: [{ url: "https://cdn.example.test/retried-date.png" }] });
+    };
+    await generateWithConfig({
+      prompt: { userPrompt: "retry HTTP-date rate limit" }, modelConfig: {}, requestedCount: 1
+    }, {
+      apiKey: "contract-key",
+      baseURL: "https://api.example.test/v1",
+      imageModel: "contract-image-model",
+      imageGenerationPath: "/images/generations",
+      providerLabel: "apimart",
+      useFetch: true,
+      downloadExternalImages: false,
+      submitMaxAttempts: 3,
+      retrySleep: async (delayMs) => datedThrottleDelays.push(delayMs)
+    });
+    expect(datedThrottleCalls === 2, "An HTTP-date Retry-After may retry the APIMart submission once");
+    expect(datedThrottleDelays[0] >= 5000 && datedThrottleDelays[0] <= 7000,
+      `APIMart submission honors HTTP-date Retry-After: ${datedThrottleDelays[0]}`);
+
+    let unknownOutcomeCalls = 0;
+    global.fetch = async () => {
+      unknownOutcomeCalls += 1;
+      const error = new Error("Client network socket disconnected after request upload");
+      error.failureCategory = "network";
+      throw error;
+    };
+    const unknownOutcome = await generateWithConfig({
+      prompt: { userPrompt: "do not duplicate an unknown submission" }, modelConfig: {}, requestedCount: 1
+    }, {
+      apiKey: "contract-key",
+      baseURL: "https://api.example.test/v1",
+      imageModel: "contract-image-model",
+      imageGenerationPath: "/images/generations",
+      providerLabel: "apimart",
+      useFetch: true,
+      downloadExternalImages: false,
+      submitMaxAttempts: 3,
+      retrySleep: async () => {}
+    }).then(() => null, (error) => error);
+    expect(unknownOutcomeCalls === 1, "An unknown POST outcome must not submit a second billed task");
+    expect(unknownOutcome.failureCategory === "network", "Unknown POST outcome retains its network category");
 
     const ssrfFailures = [];
     const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -899,7 +972,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 71, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 73, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

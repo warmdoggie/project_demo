@@ -229,18 +229,34 @@ function verify() {
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_SUBMIT_MAX_ATTEMPTS: "0" }).errors.some((item) => item.includes("APIMART_SUBMIT_MAX_ATTEMPTS")), "Submit attempts must be positive");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_POLL_ERROR_RETRIES: "abc" }).errors.some((item) => item.includes("APIMART_POLL_ERROR_RETRIES")), "Poll retry count must be numeric");
   expect(validateRuntimeConfig({ ...validApimartEnv, APIMART_TASK_RECOVERY_WINDOW_MS: "30000" }).errors.some((item) => item.includes("APIMART_TASK_RECOVERY_WINDOW_MS")), "Recovery window must be at least one minute");
-  expect(validateRuntimeConfig({ ...validApimartEnv, GENERATION_GLOBAL_CONCURRENCY: "4", APIMART_SLOT_MAX_ATTEMPTS: "3" }).errors.length === 0, "Valid retry settings should pass");
-  for (const value of ["1", "8"]) {
-    expect(
-      !validateRuntimeConfig({ ...productionBase, GENERATION_GLOBAL_CONCURRENCY: value }).errors.some((item) => item.includes("GENERATION_GLOBAL_CONCURRENCY")),
-      `Production global generation concurrency ${value} should be accepted`
-    );
-  }
-  for (const value of ["0", "9"]) {
-    expect(
-      validateRuntimeConfig({ ...productionBase, GENERATION_GLOBAL_CONCURRENCY: value }).errors.some((item) => item.includes("GENERATION_GLOBAL_CONCURRENCY")),
-      `Production global generation concurrency ${value} should be rejected`
-    );
+  expect(validateRuntimeConfig({
+    ...validApimartEnv,
+    GENERATION_GLOBAL_CONCURRENCY: "12",
+    GENERATION_TASK_CONCURRENCY: "6",
+    APIMART_SLOT_MAX_ATTEMPTS: "3"
+  }).errors.length === 0, "Valid retry and concurrency settings should pass");
+  expect(validateRuntimeConfig({
+    ...productionBase,
+    GENERATION_GLOBAL_CONCURRENCY: "12",
+    GENERATION_TASK_CONCURRENCY: "6"
+  }).errors.length === 0, "Production accepts the 12/6 generation baseline");
+  expect(validateRuntimeConfig({
+    ...productionBase,
+    GENERATION_GLOBAL_CONCURRENCY: "1",
+    GENERATION_TASK_CONCURRENCY: "1"
+  }).errors.length === 0, "Production retains a valid 1/1 low-concurrency setting");
+  for (const [globalValue, taskValue, rejectedKey] of [
+    ["13", "6", "GENERATION_GLOBAL_CONCURRENCY"],
+    ["12", "7", "GENERATION_TASK_CONCURRENCY"],
+    ["4", "6", "GENERATION_TASK_CONCURRENCY"],
+    ["12", "0", "GENERATION_TASK_CONCURRENCY"]
+  ]) {
+    const errors = validateRuntimeConfig({
+      ...productionBase,
+      GENERATION_GLOBAL_CONCURRENCY: globalValue,
+      GENERATION_TASK_CONCURRENCY: taskValue
+    }).errors;
+    expect(errors.some((item) => item.includes(rejectedKey)), `${globalValue}/${taskValue} must reject ${rejectedKey}`);
   }
   const unsupportedPrecisionModel = validateRuntimeConfig({
     ...validApimartEnv,

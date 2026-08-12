@@ -2728,8 +2728,8 @@ async function createBackendGeneration(task, assets, input) {
   return data;
 }
 
-async function loadBackendGeneration(jobId) {
-  return apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET" });
+async function loadBackendGeneration(jobId, options = {}) {
+  return apiRequest(`/api/generation-jobs/${jobId}`, { method: "GET", ...options });
 }
 
 function legacySuiteArtboardCount() {
@@ -4473,10 +4473,13 @@ async function generateSingle() {
     });
     await window.FrameGenerationWorkspace?.markQueued?.(task.id);
     singleWorkspaceRuntime.generation = { task, ...generation };
+    singleWorkspaceRuntime.pollController?.abort();
+    singleWorkspaceRuntime.pollController = new AbortController();
     const polling = GenerationLifecycle.pollJob({
       jobId: generation.job.id,
       fetchJob: loadBackendGeneration,
       intervalMs: 1000,
+      signal: singleWorkspaceRuntime.pollController.signal,
       onUpdate: (detail) => {
         if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
         singleWorkspaceRuntime.generation = { task, ...detail };
@@ -4484,8 +4487,11 @@ async function generateSingle() {
       }
     });
     singleSubmissionRegistry.set(clientSubmissionId, polling);
-    const completed = await polling.finally(() => singleSubmissionRegistry.delete(clientSubmissionId));
-    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
+    const completed = await polling.catch((error) => {
+      if (error.name === "AbortError") return undefined;
+      throw error;
+    }).finally(() => singleSubmissionRegistry.delete(clientSubmissionId));
+    if (!completed || workspaceToken !== singleWorkspaceRuntime.openToken) return;
     renderSingleGeneratedImage(completed.assets || []);
     singleWorkspaceRuntime.generation = { task, ...completed };
 
@@ -4573,6 +4579,7 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
     setSingleFeedback("当前图片缺少可编辑版本，请重新打开任务后再试。");
     return;
   }
+  const workspaceToken = singleWorkspaceRuntime.openToken;
   button.disabled = true;
   button.textContent = "正在生成新版本";
   try {
@@ -4580,12 +4587,20 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
       method: "POST",
       body: { versionIds: [originalVersion.id], instruction: revision, targetScopes: revisionTargetScopes(revisionTargets) }
     });
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
+    singleWorkspaceRuntime.pollController?.abort();
+    singleWorkspaceRuntime.pollController = new AbortController();
     const detail = await GenerationLifecycle.pollJob({
       jobId: batch.jobs[0].id,
       fetchJob: loadBackendGeneration,
       intervalMs: 700,
-      onUpdate: ({ job }) => { document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job); }
+      signal: singleWorkspaceRuntime.pollController.signal,
+      onUpdate: ({ job }) => {
+        if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job);
+      }
     });
+    if (!detail || workspaceToken !== singleWorkspaceRuntime.openToken) return;
     if (detail.job.status !== "succeeded") throw new Error("新版本生成失败");
     singleWorkspaceRuntime.generation = { ...singleWorkspaceRuntime.generation, ...detail };
     renderSingleGeneratedImage(detail.assets);
@@ -4598,8 +4613,10 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
     updateSingleSaveButton();
     setSingleFeedback(`新版本 V${newVersion.versionNumber} 已生成，原版未被覆盖。`);
   } catch (error) {
+    if (error.name === "AbortError" || workspaceToken !== singleWorkspaceRuntime.openToken) return;
     setSingleFeedback(`修改失败：${error.message}`);
   } finally {
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     button.disabled = false;
     button.textContent = "继续修改当前图片";
   }

@@ -13,6 +13,7 @@
     save_failed: "failed"
   };
   const STATUS_LABELS = {
+    partial_completed: "部分完成",
     draft: "草稿",
     submitting: "提交中",
     queued: "排队中",
@@ -77,7 +78,7 @@
         const title = document.createElement("strong");
         title.textContent = entry.title;
         const status = document.createElement("small");
-        status.textContent = entry.state === "generating"
+        status.textContent = ["generating", "partial_completed"].includes(entry.state)
           ? `${STATUS_LABELS[entry.state]} ${entry.progress}%`
           : (STATUS_LABELS[entry.state] || entry.state);
         button.append(title, status);
@@ -141,5 +142,5 @@
     return { start, refresh, dispose };
   }
 
-  return { mergeWorkspaceEntries, mountWorkspaceTaskList };
+  return { mergeWorkspaceEntries, mountWorkspaceTaskList, STATUS_LABELS };
 }));

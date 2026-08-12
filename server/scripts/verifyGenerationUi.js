@@ -191,6 +191,9 @@ expect(singleGenerationSection.includes("createBackendGeneration(task, assets"),
 expect(singleGenerationSection.includes("clientSubmissionId"), "Single generation reuses the local draft submission ID");
 expect(singleGenerationSection.includes('`${clientSubmissionId}:generation:single`'), "Single generation uses a stable job idempotency key");
 expect(singleGenerationSection.includes("FrameGenerationWorkspace?.markQueued"), "Single draft is handed off only after its job is queued");
+expect(singleGenerationSection.indexOf("FrameGenerationWorkspace?.markQueued") < singleGenerationSection.indexOf("GenerationLifecycle.pollJob"), "Single draft handoff precedes detail polling");
+expect(singleGenerationSection.includes("signal: singleWorkspaceRuntime.pollController.signal"), "Single detail polling is cancellable after workspace handoff");
+expect(singleGenerationSection.includes('if (error.name === "AbortError") return undefined'), "Leaving a single workspace ignores its polling abort");
 expect(app.includes("captureSingleDraft") && app.includes("restoreSingleDraft") && app.includes("openSingleServerTask") && app.includes("disposeSingleTask"), "Single workspace exposes capture, restore, server-open, and dispose adapters");
 expect(!app.includes("currentSingleGeneration") && !app.includes("selectedSingleTargets"), "Single workspace no longer uses legacy singleton generation state");
 expect(app.includes('singleWorkspaceRuntime.generation?.fidelityVerificationEnabled === false'), "Single save accepts not-required versions only while fidelity remains paused");

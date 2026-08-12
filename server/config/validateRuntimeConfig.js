@@ -39,8 +39,10 @@ function validateRuntimeConfig(env = process.env) {
 
   const generatedImageMaxBytesError = positiveInteger(env, "GENERATED_IMAGE_MAX_BYTES", 31457280, 1);
   if (generatedImageMaxBytesError) errors.push(generatedImageMaxBytesError);
-  const generationConcurrencyError = positiveInteger(env, "GENERATION_GLOBAL_CONCURRENCY", 4, 1);
+  const generationConcurrencyError = positiveInteger(env, "GENERATION_GLOBAL_CONCURRENCY", 12, 1);
   if (generationConcurrencyError) errors.push(generationConcurrencyError);
+  const generationTaskConcurrencyError = positiveInteger(env, "GENERATION_TASK_CONCURRENCY", 6, 1);
+  if (generationTaskConcurrencyError) errors.push(generationTaskConcurrencyError);
 
   for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
     if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
@@ -165,7 +167,8 @@ function validateRuntimeConfig(env = process.env) {
     if (Number(env.SESSION_TTL_MS || 28800000) !== 28800000) errors.push("SESSION_TTL_MS must be 28800000 in production");
     if (String(env.TRUST_PROXY_HOPS || "") !== "1") errors.push("TRUST_PROXY_HOPS must be 1 in production");
     for (const [key, fallback, maximum] of [
-      ["GENERATION_GLOBAL_CONCURRENCY", 4, 8],
+      ["GENERATION_GLOBAL_CONCURRENCY", 12, 12],
+      ["GENERATION_TASK_CONCURRENCY", 6, 6],
       ["UPLOAD_MAX_SIZE", 10485760, 10485760],
       ["UPLOAD_MAX_FILES", 8, 8],
       ["UPLOAD_MAX_PIXELS", 40000000, 40000000],
@@ -173,6 +176,9 @@ function validateRuntimeConfig(env = process.env) {
     ]) {
       const error = boundedProductionInteger(env, key, fallback, maximum);
       if (error) errors.push(error);
+    }
+    if (Number(env.GENERATION_TASK_CONCURRENCY ?? 6) > Number(env.GENERATION_GLOBAL_CONCURRENCY ?? 12)) {
+      errors.push("GENERATION_TASK_CONCURRENCY must not exceed GENERATION_GLOBAL_CONCURRENCY");
     }
     if (!/^[a-f0-9]{40}$/.test(String(env.APP_VERSION || ""))) {
       errors.push("APP_VERSION must be a full lowercase 40-character Git SHA in production");

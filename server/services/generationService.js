@@ -388,7 +388,7 @@ const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", {
   nextRetryAt: undefined,
   completedAt: undefined
 });
-const queueSlotAttempt = (jobId, slotId, error) => {
+const queueSlotAttempt = (jobId, slotId, error, nextRetryAt) => {
   const diagnostic = createFailureDiagnostic(error);
   return updateSlot(jobId, slotId, "queued", {
     upstreamTaskId: undefined,
@@ -398,7 +398,7 @@ const queueSlotAttempt = (jobId, slotId, error) => {
     lastErrorMessage: diagnostic.errorMessage,
     errorMessage: undefined,
     pollErrorCount: 0,
-    nextRetryAt: undefined,
+    nextRetryAt,
     completedAt: undefined
   });
 };

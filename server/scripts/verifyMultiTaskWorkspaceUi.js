@@ -23,6 +23,9 @@ assert.equal(entries[0].source, "server-task");
 assert.equal(entries[0].unread, true);
 assert.equal(entries[1].source, "local-draft");
 assert.equal(entries[1].state, "draft");
+assert.equal(mergeWorkspaceEntries({
+  tasks: [{ id: "task_partial", title: "Partial", workflowType: "suite", state: "partial_completed", progress: 33 }]
+})[0].state, "partial_completed");
 assert.equal(lifecycle.isTaskSummaryTerminal("completed"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("waiting_review"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("generating"), false);
@@ -37,6 +40,7 @@ assert(styles.includes('.generation-task-entry[data-state="generating"]'));
 assert(styles.includes(".generation-task-unread"));
 assert(app.includes("intervalMs: 3000"));
 assert(app.includes("disposeGenerationWorkspace"));
+assert(require("../../workspaceTaskList").STATUS_LABELS.partial_completed === "部分完成");
 const promptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(promptWorkspace.includes("createPromptOptimizationWorkspaceState"));
 assert(promptWorkspace.includes("captureDraft"));
@@ -50,6 +54,44 @@ assert(app.includes("restoreSingleDraft"));
 assert(app.includes("openSingleServerTask"));
 assert(app.includes("disposeSingleTask"));
 assert(!app.includes("currentSingleGeneration"));
+
+async function verifyPartialProgressRendering() {
+  const renderedStatuses = [];
+  const originalDocument = global.document;
+  global.document = {
+    createDocumentFragment: () => ({ append: () => {} }),
+    createElement: (tag) => {
+      const element = {
+        dataset: {},
+        append: (...children) => {
+          if (tag === "button") renderedStatuses.push(children[1]?.textContent);
+        },
+        setAttribute: () => {}
+      };
+      return element;
+    }
+  };
+  try {
+    const controller = mountWorkspaceTaskList({
+      root: {
+        querySelector: () => ({ replaceChildren: () => {} }),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        contains: () => true
+      },
+      userId: "user_a",
+      draftStore: { list: async () => [] },
+      fetchSummaries: async () => ({
+        tasks: [{ id: "task_partial", title: "Partial", workflowType: "suite", state: "partial_completed", progress: 33 }]
+      }),
+      coordinator: { activate: () => {} }
+    });
+    await controller.refresh();
+    assert.match(renderedStatuses[0], /33%/, "A partially completed task should show its exact progress");
+  } finally {
+    global.document = originalDocument;
+  }
+}
 
 function deferred() {
   let resolve;
@@ -92,8 +134,11 @@ async function verifyDisposedRefreshCannotRender() {
   }
 }
 
-verifyDisposedRefreshCannotRender()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 15 })}\n`))
+(async () => {
+  await verifyDisposedRefreshCannotRender();
+  await verifyPartialProgressRendering();
+})()
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 16 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

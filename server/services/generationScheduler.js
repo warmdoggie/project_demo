@@ -1,23 +1,29 @@
 function createGenerationScheduler({
   globalConcurrency,
-  runStep,
+  taskConcurrency,
+  runWork,
   resolveTaskId,
-  onError = (error, jobId) => console.error(`[generation-scheduler] ${jobId}`, error)
+  onError = (error, workId) => console.error(`[generation-scheduler] ${workId}`, error)
 }) {
   const concurrency = Number(globalConcurrency);
+  const perTaskConcurrency = Number(taskConcurrency);
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new TypeError("globalConcurrency must be a positive integer");
   }
-  if (typeof runStep !== "function" || typeof resolveTaskId !== "function") {
-    throw new TypeError("runStep and resolveTaskId must be functions");
+  if (!Number.isInteger(perTaskConcurrency) || perTaskConcurrency < 1 || perTaskConcurrency > concurrency) {
+    throw new TypeError("taskConcurrency must be a positive integer no greater than globalConcurrency");
+  }
+  if (typeof runWork !== "function" || typeof resolveTaskId !== "function") {
+    throw new TypeError("runWork and resolveTaskId must be functions");
   }
 
   const queue = [];
   const queuedIds = new Set();
-  const activeJobIds = new Set();
-  const activeTaskIds = new Set();
+  const activeWorkIds = new Set();
+  const activeTaskCounts = new Map();
   const taskIds = new Map();
   const idleWaiters = [];
+  const resolutionRetryDelayMs = 100;
   let activeCount = 0;
   let dispatching = false;
   let dispatchPending = false;
@@ -26,7 +32,7 @@ function createGenerationScheduler({
     return {
       activeCount,
       queuedCount: queue.length,
-      activeTaskIds: [...activeTaskIds]
+      activeTaskCounts: Object.fromEntries(activeTaskCounts)
     };
   }
 
@@ -35,30 +41,40 @@ function createGenerationScheduler({
     idleWaiters.splice(0).forEach((resolve) => resolve());
   }
 
-  async function taskIdFor(jobId) {
-    if (!taskIds.has(jobId)) taskIds.set(jobId, await resolveTaskId(jobId));
-    return taskIds.get(jobId);
+  async function taskIdFor(workId) {
+    if (!taskIds.has(workId)) taskIds.set(workId, await resolveTaskId(workId));
+    return taskIds.get(workId);
   }
 
-  function queueAtTail(jobId) {
-    queue.push(jobId);
-    queuedIds.add(jobId);
+  function queueAtTail(workId) {
+    queue.push(workId);
+    queuedIds.add(workId);
   }
 
-  function start(jobId, taskId) {
+  function taskHasCapacity(taskId) {
+    return (activeTaskCounts.get(taskId) || 0) < perTaskConcurrency;
+  }
+
+  function start(workId, taskId) {
     activeCount += 1;
-    activeJobIds.add(jobId);
-    activeTaskIds.add(taskId);
+    activeWorkIds.add(workId);
+    activeTaskCounts.set(taskId, (activeTaskCounts.get(taskId) || 0) + 1);
     Promise.resolve()
-      .then(() => runStep(jobId))
-      .then((result) => {
-        if (result?.hasMore) queueAtTail(jobId);
+      .then(() => runWork(workId))
+      .catch((error) => {
+        onError(error, workId);
+        if (error.retryBeforeExecution) {
+          const timer = setTimeout(() => enqueue(workId), resolutionRetryDelayMs);
+          timer.unref?.();
+        }
       })
-      .catch((error) => onError(error, jobId))
       .finally(() => {
         activeCount -= 1;
-        activeJobIds.delete(jobId);
-        activeTaskIds.delete(taskId);
+        activeWorkIds.delete(workId);
+        taskIds.delete(workId);
+        const remaining = (activeTaskCounts.get(taskId) || 1) - 1;
+        if (remaining) activeTaskCounts.set(taskId, remaining);
+        else activeTaskCounts.delete(taskId);
         requestDispatch();
       });
   }
@@ -72,22 +88,30 @@ function createGenerationScheduler({
         const scanLength = queue.length;
         let started = false;
         for (let index = 0; index < scanLength; index += 1) {
-          const jobId = queue.shift();
+          const workId = queue.shift();
           let taskId;
           try {
-            taskId = await taskIdFor(jobId);
+            taskId = await taskIdFor(workId);
           } catch (error) {
-            queuedIds.delete(jobId);
-            taskIds.delete(jobId);
-            onError(error, jobId);
+            taskIds.delete(workId);
+            onError(error, workId);
+            const terminalLookupFailure = error.code === "GENERATION_JOB_NOT_FOUND"
+              || (Number(error.status) >= 400 && Number(error.status) < 500);
+            if (terminalLookupFailure) {
+              queuedIds.delete(workId);
+              continue;
+            }
+            queue.push(workId);
+            const timer = setTimeout(requestDispatch, resolutionRetryDelayMs);
+            timer.unref?.();
+            return;
+          }
+          if (!taskHasCapacity(taskId)) {
+            queue.push(workId);
             continue;
           }
-          if (activeTaskIds.has(taskId)) {
-            queue.push(jobId);
-            continue;
-          }
-          queuedIds.delete(jobId);
-          start(jobId, taskId);
+          queuedIds.delete(workId);
+          start(workId, taskId);
           started = true;
           break;
         }
@@ -116,15 +140,15 @@ function createGenerationScheduler({
     queueMicrotask(dispatch);
   }
 
-  function enqueue(jobId) {
-    if (!jobId || queuedIds.has(jobId) || activeJobIds.has(jobId)) return snapshot();
-    queueAtTail(jobId);
+  function enqueue(workId) {
+    if (!workId || queuedIds.has(workId) || activeWorkIds.has(workId)) return snapshot();
+    queueAtTail(workId);
     requestDispatch();
     return snapshot();
   }
 
-  function recover(jobIds) {
-    jobIds.forEach(enqueue);
+  function recover(workIds) {
+    workIds.forEach(enqueue);
     return snapshot();
   }
 

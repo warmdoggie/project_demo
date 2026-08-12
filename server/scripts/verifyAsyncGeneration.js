@@ -5,7 +5,9 @@ const path = require("path");
 process.env.STORAGE_DRIVER = "json";
 process.env.AI_PROVIDER = "mock";
 process.env.MOCK_GENERATION_DELAY_MS = "80";
-process.env.GENERATION_GLOBAL_CONCURRENCY = "4";
+process.env.GENERATION_GLOBAL_CONCURRENCY = "12";
+process.env.GENERATION_TASK_CONCURRENCY = "6";
+process.env.GENERATION_ENQUEUE_RETRY_DELAY_MS = "50";
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -19,6 +21,16 @@ async function waitFor(predicate, timeoutMs = 5000) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("Timed out waiting for asynchronous generation state");
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 async function main() {
@@ -46,10 +58,129 @@ async function main() {
     }
   }
 
+  const enqueueErrors = [];
+  const unhandledEnqueueRejections = [];
+  const originalConsoleError = console.error;
+  const onUnhandledEnqueueRejection = (error) => unhandledEnqueueRejections.push(error);
+  process.on("unhandledRejection", onUnhandledEnqueueRejection);
+  console.error = (...args) => enqueueErrors.push(args);
+  try {
+    const enqueueResult = generationRunner.enqueueGenerationJob("job_missing_fire_and_forget");
+    expect(!enqueueResult?.then, "Fire-and-forget enqueue should not expose a rejecting Promise to route callers");
+    await waitFor(() => enqueueErrors.length > 0);
+    expect(unhandledEnqueueRejections.length === 0, "A failed job expansion must not emit unhandledRejection");
+    expect(enqueueErrors.some((args) => String(args[0]).includes("job_missing_fire_and_forget")),
+      "A failed job expansion should be logged with its job ID");
+  } finally {
+    console.error = originalConsoleError;
+    process.removeListener("unhandledRejection", onUnhandledEnqueueRejection);
+  }
+
+  const expansionRecoveryTask = await taskService.createTask({
+    title: "Transient expansion recovery",
+    workflowType: "single",
+    imageTypes: ["main"]
+  });
+  const expansionRecoveryJob = await generationService.createGenerationJob(expansionRecoveryTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Recover a persisted job after a temporary storage read failure" },
+    modelConfig: { provider: "mock" }
+  });
+  const databasePath = path.join(process.env.STORAGE_DIR, "db.json");
+  const validDatabase = await fs.readFile(databasePath, "utf8");
+  const transientExpansionErrors = [];
+  let expansionDatabaseRestored = false;
+  console.error = (...args) => transientExpansionErrors.push(args);
+  try {
+    await fs.writeFile(databasePath, "{temporary-invalid-json", "utf8");
+    generationRunner.enqueueGenerationJob(expansionRecoveryJob.job.id);
+    await waitFor(() => transientExpansionErrors.length > 0);
+    await fs.writeFile(databasePath, validDatabase, "utf8");
+    expansionDatabaseRestored = true;
+    const recoveredExpansion = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(expansionRecoveryJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(recoveredExpansion.versions.length === 1,
+      "A persisted job should start automatically after a transient expansion read failure");
+  } finally {
+    console.error = originalConsoleError;
+    if (!expansionDatabaseRestored) await fs.writeFile(databasePath, validDatabase, "utf8").catch(() => undefined);
+  }
+
   expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
   expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
   expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "network", "TLS disconnect should be network");
   expect(createFailureDiagnostic(Object.assign(new Error("proxy closed"), { failureCategory: "proxy_unavailable" })).failureCategory === "proxy_unavailable", "Proxy preflight should remain actionable");
+
+  const originalConcurrentGenerate = generationProvider.generate;
+  const concurrentRelease = deferred();
+  const concurrentCalls = new Map();
+  const concurrentActive = new Map();
+  const concurrentMaxByTask = new Map();
+  let concurrentActiveGlobal = 0;
+  let concurrentMaxGlobal = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      const taskId = input.task.id;
+      const callKey = `${taskId}:${input.slotIndex}`;
+      concurrentCalls.set(callKey, (concurrentCalls.get(callKey) || 0) + 1);
+      concurrentActiveGlobal += 1;
+      concurrentActive.set(taskId, (concurrentActive.get(taskId) || 0) + 1);
+      concurrentMaxGlobal = Math.max(concurrentMaxGlobal, concurrentActiveGlobal);
+      concurrentMaxByTask.set(taskId, Math.max(
+        concurrentMaxByTask.get(taskId) || 0,
+        concurrentActive.get(taskId)
+      ));
+      await concurrentRelease.promise;
+      concurrentActiveGlobal -= 1;
+      concurrentActive.set(taskId, concurrentActive.get(taskId) - 1);
+      return {
+        outputs: [{
+          body: Buffer.from(`parallel-${callKey}`),
+          fileName: `parallel-${input.slotIndex}.png`,
+          mimeType: "image/png"
+        }]
+      };
+    };
+
+    const concurrentTasks = [];
+    const concurrentJobs = [];
+    for (const label of ["A", "B", "C"]) {
+      const concurrentTask = await taskService.createTask({
+        title: `Parallel suite ${label}`,
+        workflowType: "suite",
+        imageTypes: ["main"]
+      });
+      const concurrentJob = await generationService.createGenerationJob(concurrentTask.id, {
+        requestedCount: 6,
+        imageType: "main",
+        prompt: { userPrompt: `Run parallel suite ${label}` },
+        modelConfig: { provider: "mock" }
+      });
+      concurrentTasks.push(concurrentTask);
+      concurrentJobs.push(concurrentJob.job);
+    }
+    for (const job of concurrentJobs) await generationRunner.enqueueGenerationJob(job.id);
+    for (const job of concurrentJobs) await generationRunner.enqueueGenerationJob(job.id);
+
+    await waitFor(() => concurrentActiveGlobal === 12);
+    expect(concurrentMaxGlobal === 12, "Runner must expose exactly twelve global slot workers");
+    const activeCounts = concurrentTasks.map((item) => concurrentActive.get(item.id) || 0).sort((a, b) => a - b);
+    expect(JSON.stringify(activeCounts) === JSON.stringify([0, 6, 6]),
+      `Two suites may fill six slots each while the third remains queued: ${JSON.stringify(Object.fromEntries(concurrentActive))}`);
+
+    concurrentRelease.resolve();
+    await Promise.all(concurrentJobs.map((job) => waitFor(async () => {
+      const detail = await generationService.getGenerationJob(job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    })));
+    expect([...concurrentCalls.values()].every((count) => count === 1), "Duplicate job enqueue must not run a slot twice");
+  } finally {
+    concurrentRelease.resolve();
+    generationProvider.generate = originalConcurrentGenerate;
+  }
 
   const task = await taskService.createTask({
     title: "Async suite",
@@ -469,6 +600,41 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
+  const originalFutureRetryGenerate = generationProvider.generate;
+  let futureRetryCalls = 0;
+  try {
+    generationProvider.generate = async () => {
+      futureRetryCalls += 1;
+      return { outputs: [{ body: Buffer.from("too-early"), fileName: "too-early.png", mimeType: "image/png" }] };
+    };
+    const futureRetryTask = await taskService.createTask({
+      title: "Future retry remains delayed",
+      workflowType: "single",
+      imageTypes: ["main"]
+    });
+    const futureRetryJob = await generationService.createGenerationJob(futureRetryTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not bypass a persisted retry delay" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    const futureRetryAt = new Date(Date.now() + 60_000).toISOString();
+    await generationService.queueSlotAttempt(
+      futureRetryJob.job.id,
+      futureRetryJob.job.slots[0].id,
+      Object.assign(new Error("rate limited"), { provider: "apimart", failureCategory: "rate_limit" }),
+      futureRetryAt
+    );
+    await generationRunner.recoverInterruptedJobs();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const delayed = await generationService.getGenerationJob(futureRetryJob.job.id);
+    expect(futureRetryCalls === 0, "Restart recovery must not bypass a persisted future retry time");
+    expect(delayed.job.slots[0].status === "queued" && delayed.job.slots[0].nextRetryAt === futureRetryAt,
+      "A future retry remains queued with its persisted schedule");
+  } finally {
+    generationProvider.generate = originalFutureRetryGenerate;
+  }
+
   const interruptedTask = await taskService.createTask({
     title: "Interrupted single",
     workflowType: "single",
@@ -599,7 +765,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 64 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 68 }, null, 2));
 }
 
 main().catch((error) => {
