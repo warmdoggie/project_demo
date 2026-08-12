@@ -113,7 +113,14 @@ function retryDelayMs(error, currentAttempt) {
 
 async function runWork(value) {
   const { jobId, slotId } = parseWorkId(value);
-  await runSlot(jobId, slotId);
+  try {
+    await runSlot(jobId, slotId);
+  } catch (error) {
+    const status = Number(error.status || error.statusCode);
+    error.retryBeforeExecution = error.code !== "GENERATION_JOB_NOT_FOUND"
+      && !(status >= 400 && status < 500);
+    throw error;
+  }
 }
 
 const scheduler = createGenerationScheduler({

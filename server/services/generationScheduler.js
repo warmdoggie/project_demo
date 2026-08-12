@@ -61,7 +61,13 @@ function createGenerationScheduler({
     activeTaskCounts.set(taskId, (activeTaskCounts.get(taskId) || 0) + 1);
     Promise.resolve()
       .then(() => runWork(workId))
-      .catch((error) => onError(error, workId))
+      .catch((error) => {
+        onError(error, workId);
+        if (error.retryBeforeExecution) {
+          const timer = setTimeout(() => enqueue(workId), resolutionRetryDelayMs);
+          timer.unref?.();
+        }
+      })
       .finally(() => {
         activeCount -= 1;
         activeWorkIds.delete(workId);

@@ -116,6 +116,36 @@ async function verifyCompletedWorkReleasesTaskCache() {
   assert.equal(resolutionAttempts, 2, "completed work must release its cached task assignment");
 }
 
+async function verifyPreExecutionLookupRetry() {
+  let runAttempts = 0;
+  let providerSubmissions = 0;
+  const errors = [];
+  const scheduler = createGenerationScheduler({
+    globalConcurrency: 1,
+    taskConcurrency: 1,
+    resolveTaskId: async () => "A",
+    runWork: async () => {
+      runAttempts += 1;
+      if (runAttempts === 1) {
+        const error = new Error("temporary pre-execution lookup failure");
+        error.retryBeforeExecution = true;
+        throw error;
+      }
+      providerSubmissions += 1;
+    },
+    onError: (error, workId) => errors.push({ message: error.message, workId })
+  });
+
+  scheduler.enqueue("pre-execution-retry");
+  for (let turn = 0; turn < 100 && providerSubmissions === 0; turn += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  assert.equal(runAttempts, 2, "a tagged pre-execution lookup failure should retry automatically");
+  assert.equal(providerSubmissions, 1, "pre-execution recovery must not duplicate a provider submission");
+  assert.deepEqual(errors, [{ message: "temporary pre-execution lookup failure", workId: "pre-execution-retry" }]);
+}
+
 async function verifyImmediateStepsReachIdle() {
   let runCount = 0;
   let idleResolved = false;
@@ -139,8 +169,9 @@ async function main() {
   await verifyGlobalFairness();
   await verifyResolutionRetry();
   await verifyCompletedWorkReleasesTaskCache();
+  await verifyPreExecutionLookupRetry();
   await verifyImmediateStepsReachIdle();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 16 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 18 })}\n`);
 }
 
 main().catch((error) => {
