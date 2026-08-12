@@ -38,7 +38,13 @@
   }
 
   function skuSlotProgress(slot = {}) {
-    const lifecycleStatus = lifecycle?.slotStatusCopy(slot);
+    const hasProviderProgress = slot.status === "polling"
+      && Number.isInteger(slot.providerProgress)
+      && slot.providerProgress >= 0
+      && slot.providerProgress <= 100;
+    const lifecycleStatus = hasProviderProgress
+      ? `已生成 ${slot.providerProgress}% · 剩余 ${100 - slot.providerProgress}%`
+      : lifecycle?.slotStatusCopy(slot);
     const status = slot.status === "failed" && slot.failureCategory === "timeout"
       ? (slot.upstreamTaskId
         ? "APIMart 已接收，查询结果超时，请稍后重试。"

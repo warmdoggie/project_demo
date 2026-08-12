@@ -230,6 +230,42 @@ async function main() {
   expect(structuredAudit?.metadata.upstreamTaskId === "task_audit_contract", "Failure audit should retain the APIMart task_id");
   expect(structuredAudit?.metadata.providerStatus === "failed", "Failure audit should retain the APIMart terminal status");
 
+  const progressTask = await taskService.createTask({
+    title: "Per-image APIMart progress",
+    workflowType: "single",
+    imageTypes: ["main"]
+  });
+  const progressJob = await generationService.createGenerationJob(progressTask.id, {
+    requestedCount: 2,
+    imageType: "main",
+    prompt: { userPrompt: "Keep upstream task progress isolated by image" },
+    modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+  });
+  const [firstProgressSlot, secondProgressSlot] = progressJob.job.slots;
+  for (const [slot, upstreamTaskId] of [[firstProgressSlot, "task_progress_1"], [secondProgressSlot, "task_progress_2"]]) {
+    await generationService.markSlotSubmitting(progressJob.job.id, slot.id);
+    await generationService.markSlotPolling(progressJob.job.id, slot.id, { upstreamTaskId, providerStatus: "submitted" });
+  }
+  await generationService.markSlotProgress(progressJob.job.id, firstProgressSlot.id, {
+    upstreamTaskId: "task_progress_1", providerStatus: "processing", providerProgress: 62
+  });
+  await generationService.markSlotProgress(progressJob.job.id, secondProgressSlot.id, {
+    upstreamTaskId: "task_progress_2", providerStatus: "processing", providerProgress: 29
+  });
+  let progressDetail = await generationService.getGenerationJob(progressJob.job.id);
+  expect(progressDetail.job.slots[0].providerProgress === 62 && progressDetail.job.slots[1].providerProgress === 29,
+    "Different APIMart task IDs should persist independent per-image progress");
+  await generationService.markSlotProgress(progressJob.job.id, firstProgressSlot.id, {
+    upstreamTaskId: "task_progress_2", providerStatus: "processing", providerProgress: 91
+  });
+  progressDetail = await generationService.getGenerationJob(progressJob.job.id);
+  expect(progressDetail.job.slots[0].providerProgress === 62 && progressDetail.job.slots[1].providerProgress === 29,
+    "A progress event from another APIMart task ID must not update the slot");
+  await generationService.resetSlot(progressJob.job.id, firstProgressSlot.id);
+  progressDetail = await generationService.getGenerationJob(progressJob.job.id);
+  expect(progressDetail.job.slots[0].providerProgress === undefined,
+    "Resetting a slot for a new generation attempt should clear old Provider progress");
+
   const originalRecoveryGenerate = generationProvider.generate;
   let durableSubmissions = 0;
   let durableResumes = 0;
@@ -238,6 +274,7 @@ async function main() {
       if (!input.upstreamTaskId) {
         durableSubmissions += 1;
         await input.onTaskAccepted({ upstreamTaskId: "task_durable_resume", providerStatus: "submitted" });
+        await input.onTaskProgress({ upstreamTaskId: "task_durable_resume", providerStatus: "processing", providerProgress: 62 });
         const error = new Error("temporary poll disconnect");
         Object.assign(error, {
           provider: "apimart",
@@ -267,6 +304,7 @@ async function main() {
       return detail.job.slots[0].status === "waiting_recovery" ? detail : null;
     });
     expect(waitingRecovery.job.slots[0].upstreamTaskId === "task_durable_resume", "Accepted task ID should be durable before recovery");
+    expect(waitingRecovery.job.slots[0].providerProgress === 62, "Recovery should retain the last real APIMart progress value");
     await generationRunner.retryGenerationSlot(durableJob.job.id, waitingRecovery.job.slots[0].id);
     const durableComplete = await waitFor(async () => {
       const detail = await generationService.getGenerationJob(durableJob.job.id);

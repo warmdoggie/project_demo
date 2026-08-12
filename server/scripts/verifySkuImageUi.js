@@ -171,6 +171,37 @@ function verifyProgressCopy() {
     { label: "结果 2", status: "任务已提交，正在等待 APIMart 生成结果", taskId: "task_apimart_2", tone: "active" }
   );
   assert.deepEqual(
+    skuSlotProgress({ index: 1, status: "polling", upstreamTaskId: "task_apimart_1", providerProgress: 62 }),
+    { label: "结果 1", status: "已生成 62% · 剩余 38%", taskId: "task_apimart_1", tone: "active" }
+  );
+  assert.deepEqual(
+    [
+      skuSlotProgress({ index: 1, status: "polling", upstreamTaskId: "task_apimart_1", providerProgress: 62 }).status,
+      skuSlotProgress({ index: 2, status: "polling", upstreamTaskId: "task_apimart_2", providerProgress: 29 }).status
+    ],
+    ["已生成 62% · 剩余 38%", "已生成 29% · 剩余 71%"]
+  );
+  assert.deepEqual(
+    [
+      skuSlotProgress({ index: 1, status: "polling", upstreamTaskId: "task_valid", providerProgress: 62 }).status,
+      skuSlotProgress({ index: 2, status: "polling", upstreamTaskId: "task_missing" }).status,
+      skuSlotProgress({ index: 3, status: "polling", upstreamTaskId: "task_invalid", providerProgress: "29" }).status
+    ],
+    [
+      "已生成 62% · 剩余 38%",
+      "任务已提交，正在等待 APIMart 生成结果",
+      "任务已提交，正在等待 APIMart 生成结果"
+    ]
+  );
+  assert.equal(
+    skuSlotProgress({ index: 1, status: "waiting_recovery", upstreamTaskId: "task_recovery_progress", providerProgress: 62 }).status,
+    "APIMart 任务已提交，网络暂时中断，正在恢复查询；不会重复提交"
+  );
+  assert.equal(
+    skuSlotProgress({ index: 1, status: "saving", upstreamTaskId: "task_saving_progress", providerProgress: 100 }).status,
+    "正在保存图片"
+  );
+  assert.deepEqual(
     skuSlotProgress({ index: 1, status: "waiting_recovery", upstreamTaskId: "task_recovery_1" }),
     {
       label: "结果 1",
@@ -1069,7 +1100,7 @@ async function verifyMountedLiveProgressAndPartialResults() {
       failedCount: 0,
       slots: [
         { index: 1, status: "succeeded", upstreamTaskId: "task_live_1" },
-        { index: 2, status: "polling", upstreamTaskId: "task_live_2", apiKey: "must-not-render" }
+        { index: 2, status: "polling", upstreamTaskId: "task_live_2", providerProgress: 29, apiKey: "must-not-render" }
       ]
     },
     versions: [{ id: "version_live_dom_1", assetId: "asset_live_dom_1" }],
@@ -1090,12 +1121,13 @@ async function verifyMountedLiveProgressAndPartialResults() {
   const rows = byId("skuImageSlotProgress").children;
   assert.equal(rows.length, 2);
   assert.equal(rows[1].children.length, 2);
-  assert.equal(rows[1].children[0].textContent, "结果 2 · 任务已提交，正在等待 APIMart 生成结果");
+  assert.equal(rows[1].children[0].textContent, "结果 2 · 已生成 29% · 剩余 71%");
   assert.equal(rows[1].children[1].className, "sku-image-slot-task-id");
   assert.equal(rows[1].children[1].textContent, "APIMart 任务：task_live_2");
   const renderedRowText = rows[1].children.map((child) => child.textContent).join(" ");
   assert.ok(!renderedRowText.includes("apiKey"));
   assert.ok(!renderedRowText.includes("must-not-render"));
+  assert.ok(!byId("skuImageProgressSummary").textContent.includes("%"));
 
   const candidates = byId("skuImageTextureResults").children;
   assert.equal(candidates.length, 2);

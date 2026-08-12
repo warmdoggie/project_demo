@@ -285,13 +285,42 @@ const markSlotSubmitting = (jobId, slotId) => updateSlot(jobId, slotId, "submitt
   failureCategory: undefined,
   completedAt: undefined
 }));
-const markSlotPolling = (jobId, slotId, taskState = {}) => updateSlot(jobId, slotId, "polling", {
+const markSlotPolling = (jobId, slotId, taskState = {}) => updateSlot(jobId, slotId, "polling", (slot) => ({
   upstreamTaskId: taskState.upstreamTaskId,
   providerStatus: taskState.providerStatus || "submitted",
+  providerProgress: slot.upstreamTaskId === taskState.upstreamTaskId ? slot.providerProgress : undefined,
   pollErrorCount: 0,
   nextRetryAt: undefined,
   lastPolledAt: new Date().toISOString()
-});
+}));
+async function markSlotProgress(jobId, slotId, taskState = {}) {
+  let result;
+  await updateDatabase((db) => {
+    const job = db.generationJobs.find((item) => item.id === jobId);
+    if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+    const slot = job.slots.find((item) => item.id === slotId);
+    if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    const progress = taskState.providerProgress;
+    if (slot.status !== "polling"
+      || slot.upstreamTaskId !== taskState.upstreamTaskId
+      || !Number.isInteger(progress) || progress < 0 || progress > 100) {
+      result = job;
+      return db;
+    }
+    const slots = patchSlot(job.slots, slotId, {
+      status: "polling",
+      providerStatus: taskState.providerStatus || slot.providerStatus,
+      providerProgress: progress,
+      lastPolledAt: new Date().toISOString()
+    });
+    result = withSummary(job, slots);
+    return {
+      ...db,
+      generationJobs: db.generationJobs.map((item) => item.id === jobId ? result : item)
+    };
+  });
+  return result;
+}
 const markSlotWaitingRecovery = (jobId, slotId, error, nextRetryAt) => {
   const diagnostic = createFailureDiagnostic(error);
   return updateSlot(jobId, slotId, "waiting_recovery", (slot) => ({
@@ -351,6 +380,7 @@ async function failSlot(jobId, slotId, error, context = {}) {
 const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", {
   upstreamTaskId: undefined,
   providerStatus: undefined,
+  providerProgress: undefined,
   failureCategory: undefined,
   lastErrorMessage: undefined,
   errorMessage: undefined,
@@ -363,6 +393,7 @@ const queueSlotAttempt = (jobId, slotId, error) => {
   return updateSlot(jobId, slotId, "queued", {
     upstreamTaskId: undefined,
     providerStatus: undefined,
+    providerProgress: undefined,
     failureCategory: diagnostic.failureCategory,
     lastErrorMessage: diagnostic.errorMessage,
     errorMessage: undefined,
@@ -687,7 +718,7 @@ async function getGenerationJob(id, actorInput) {
 
 module.exports = {
   completeSlot, createGenerationJob, failSlot, getGenerationJob,
-  markSlotPolling, markSlotRunning, markSlotSaving, markSlotSubmitting,
+  markSlotPolling, markSlotProgress, markSlotRunning, markSlotSaving, markSlotSubmitting,
   markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification,
   persistGeneratedOutput, retryPromptVerification
 };
