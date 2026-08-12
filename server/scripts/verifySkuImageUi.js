@@ -174,6 +174,25 @@ function verifyProgressCopy() {
     skuSlotProgress({ index: 1, status: "polling", upstreamTaskId: "task_apimart_1", providerProgress: 62 }),
     { label: "结果 1", status: "已生成 62% · 剩余 38%", taskId: "task_apimart_1", tone: "active" }
   );
+  assert.deepEqual(
+    [
+      skuSlotProgress({ index: 1, status: "polling", upstreamTaskId: "task_apimart_1", providerProgress: 62 }).status,
+      skuSlotProgress({ index: 2, status: "polling", upstreamTaskId: "task_apimart_2", providerProgress: 29 }).status
+    ],
+    ["已生成 62% · 剩余 38%", "已生成 29% · 剩余 71%"]
+  );
+  assert.deepEqual(
+    [
+      skuSlotProgress({ index: 1, status: "polling", upstreamTaskId: "task_valid", providerProgress: 62 }).status,
+      skuSlotProgress({ index: 2, status: "polling", upstreamTaskId: "task_missing" }).status,
+      skuSlotProgress({ index: 3, status: "polling", upstreamTaskId: "task_invalid", providerProgress: "29" }).status
+    ],
+    [
+      "已生成 62% · 剩余 38%",
+      "任务已提交，正在等待 APIMart 生成结果",
+      "任务已提交，正在等待 APIMart 生成结果"
+    ]
+  );
   assert.equal(
     skuSlotProgress({ index: 1, status: "waiting_recovery", upstreamTaskId: "task_recovery_progress", providerProgress: 62 }).status,
     "APIMart 任务已提交，网络暂时中断，正在恢复查询；不会重复提交"
