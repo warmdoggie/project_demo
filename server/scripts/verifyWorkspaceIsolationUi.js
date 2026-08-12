@@ -16,15 +16,25 @@ class Element {
     this.files = [];
     this.textContent = "";
     this._innerHTML = "";
+    this.listeners = new Map();
     this.classList = { add() {}, remove() {}, toggle() { return true; }, contains() { return false; } };
   }
   set innerHTML(value) { this._innerHTML = String(value); this.children = []; }
   get innerHTML() { return this._innerHTML; }
-  addEventListener() {}
+  addEventListener(type, listener) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(listener);
+  }
+  dispatchEvent(event) {
+    const pending = (this.listeners.get(event.type) || []).map((listener) => listener.call(this, event));
+    return Promise.all(pending);
+  }
+  click() { return this.dispatchEvent({ type: "click", target: this, preventDefault() {} }); }
   setAttribute(name, value) { this[name] = value; }
   getAttribute(name) { return this[name]; }
   append(child) { this.children.push(child); child.parentElement = this; }
   appendChild(child) { this.append(child); }
+  prepend(child) { this.children.unshift(child); child.parentElement = this; }
   replaceChildren(...children) { this.children = children; }
   closest() { return null; }
   matches() { return false; }
@@ -46,6 +56,8 @@ function createDom() {
     if (!elements.has(key)) elements.set(key, new Element(key));
     return elements.get(key);
   };
+  const revisionTarget = get("[data-revision-target=background]");
+  revisionTarget.dataset.revisionTarget = "background";
   return {
     elements,
     document: {
@@ -53,10 +65,16 @@ function createDom() {
       createElement: () => new Element(),
       getElementById: (id) => get(`#${id}`),
       querySelector: (selector) => get(selector),
-      querySelectorAll: () => [],
+      querySelectorAll: (selector) => selector === "[data-revision-target]" ? [revisionTarget] : [],
       addEventListener() {}
     }
   };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
 }
 
 function loadScripts() {
@@ -193,7 +211,52 @@ async function main() {
   precision.setReadOnly(false);
   check(() => assert.equal(precision.isReadOnly(), false));
 
-  assert.equal(cases, 31);
+  await new Promise((resolve) => setImmediate(resolve));
+  ui.setCurrentUser(admin);
+  const lateRevision = deferred();
+  let revisionPollStarted = false;
+  let revisionPollSignal;
+  context.fetch = async (url, options = {}) => {
+    if (String(url).endsWith("/api/revision-batches") && options.method === "POST") {
+      return { ok: true, status: 200, json: async () => ({ success: true, data: { jobs: [{ id: "job_revision_old" }] } }) };
+    }
+    if (String(url).endsWith("/api/generation-jobs/job_revision_old")) {
+      revisionPollStarted = true;
+      revisionPollSignal = options.signal;
+      return lateRevision.promise;
+    }
+    throw new Error(`Unexpected workspace isolation request: ${url}`);
+  };
+  await context.FrameSingleWorkspace.openSingleServerTask({
+    task: { id: "task_old", title: "Old", productName: "Old", workflowType: "single", ownerUserId: "user_admin" },
+    jobs: [{ id: "job_old", status: "succeeded", requestedCount: 1, prompt: { userPrompt: "Old" } }],
+    versions: [{ id: "version_old", versionNumber: 1, assetId: "asset_old", isSaved: true }],
+    assets: [{ id: "asset_old", url: "/old.png" }]
+  });
+  elements.get("[data-revision-target=background]").click();
+  elements.get("#singleRevisionPrompt").value = "Change background";
+  const applyingRevision = elements.get("#applySingleRevision").click();
+  while (!revisionPollStarted) await new Promise((resolve) => setImmediate(resolve));
+  context.FrameSingleWorkspace.disposeSingleTask();
+  assert.equal(revisionPollSignal?.aborted, true, "Switching workspaces should abort revision polling");
+  elements.get("#singleCanvasStatus").textContent = "NEW WORKSPACE";
+  lateRevision.resolve({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      success: true,
+      data: {
+        job: { id: "job_revision_old", status: "succeeded" },
+        versions: [{ id: "version_revision_old", versionNumber: 2, assetId: "asset_revision_old" }],
+        assets: [{ id: "asset_revision_old", url: "/revision-old.png" }]
+      }
+    })
+  });
+  await applyingRevision;
+  check(() => assert.equal(elements.get("#singleCanvasStatus").textContent, "NEW WORKSPACE",
+    "A late revision result must not overwrite the newly active workspace"));
+
+  assert.equal(cases, 32);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

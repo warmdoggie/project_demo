@@ -85,7 +85,8 @@
 
   async function pollJob({ jobId, fetchJob, onUpdate, signal, intervalMs = 1000 }) {
     while (!signal?.aborted) {
-      const detail = await fetchJob(jobId);
+      const detail = await fetchJob(jobId, { signal });
+      if (signal?.aborted) return undefined;
       onUpdate(detail);
       if (TERMINAL.has(detail.job.status)) return detail;
       await new Promise((resolve, reject) => {
