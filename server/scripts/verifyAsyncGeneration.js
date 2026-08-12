@@ -5,7 +5,8 @@ const path = require("path");
 process.env.STORAGE_DRIVER = "json";
 process.env.AI_PROVIDER = "mock";
 process.env.MOCK_GENERATION_DELAY_MS = "80";
-process.env.GENERATION_GLOBAL_CONCURRENCY = "4";
+process.env.GENERATION_GLOBAL_CONCURRENCY = "12";
+process.env.GENERATION_TASK_CONCURRENCY = "6";
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -19,6 +20,16 @@ async function waitFor(predicate, timeoutMs = 5000) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("Timed out waiting for asynchronous generation state");
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 async function main() {
@@ -50,6 +61,76 @@ async function main() {
   expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
   expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "network", "TLS disconnect should be network");
   expect(createFailureDiagnostic(Object.assign(new Error("proxy closed"), { failureCategory: "proxy_unavailable" })).failureCategory === "proxy_unavailable", "Proxy preflight should remain actionable");
+
+  const originalConcurrentGenerate = generationProvider.generate;
+  const concurrentRelease = deferred();
+  const concurrentCalls = new Map();
+  const concurrentActive = new Map();
+  const concurrentMaxByTask = new Map();
+  let concurrentActiveGlobal = 0;
+  let concurrentMaxGlobal = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      const taskId = input.task.id;
+      const callKey = `${taskId}:${input.slotIndex}`;
+      concurrentCalls.set(callKey, (concurrentCalls.get(callKey) || 0) + 1);
+      concurrentActiveGlobal += 1;
+      concurrentActive.set(taskId, (concurrentActive.get(taskId) || 0) + 1);
+      concurrentMaxGlobal = Math.max(concurrentMaxGlobal, concurrentActiveGlobal);
+      concurrentMaxByTask.set(taskId, Math.max(
+        concurrentMaxByTask.get(taskId) || 0,
+        concurrentActive.get(taskId)
+      ));
+      await concurrentRelease.promise;
+      concurrentActiveGlobal -= 1;
+      concurrentActive.set(taskId, concurrentActive.get(taskId) - 1);
+      return {
+        outputs: [{
+          body: Buffer.from(`parallel-${callKey}`),
+          fileName: `parallel-${input.slotIndex}.png`,
+          mimeType: "image/png"
+        }]
+      };
+    };
+
+    const concurrentTasks = [];
+    const concurrentJobs = [];
+    for (const label of ["A", "B", "C"]) {
+      const concurrentTask = await taskService.createTask({
+        title: `Parallel suite ${label}`,
+        workflowType: "suite",
+        imageTypes: ["main"]
+      });
+      const concurrentJob = await generationService.createGenerationJob(concurrentTask.id, {
+        requestedCount: 6,
+        imageType: "main",
+        prompt: { userPrompt: `Run parallel suite ${label}` },
+        modelConfig: { provider: "mock" }
+      });
+      concurrentTasks.push(concurrentTask);
+      concurrentJobs.push(concurrentJob.job);
+    }
+    for (const job of concurrentJobs) await generationRunner.enqueueGenerationJob(job.id);
+    for (const job of concurrentJobs) await generationRunner.enqueueGenerationJob(job.id);
+
+    await waitFor(() => concurrentActiveGlobal === 12);
+    expect(concurrentMaxGlobal === 12, "Runner must expose exactly twelve global slot workers");
+    expect(concurrentMaxByTask.get(concurrentTasks[0].id) === 6,
+      `One suite may run all six slots together: ${JSON.stringify(Object.fromEntries(concurrentMaxByTask))}`);
+    expect(concurrentMaxByTask.get(concurrentTasks[1].id) === 6,
+      `A second suite may fill the remaining six slots: ${JSON.stringify(Object.fromEntries(concurrentMaxByTask))}`);
+    expect((concurrentActive.get(concurrentTasks[2].id) || 0) === 0, "Excess slots remain queued until capacity is released");
+
+    concurrentRelease.resolve();
+    await Promise.all(concurrentJobs.map((job) => waitFor(async () => {
+      const detail = await generationService.getGenerationJob(job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    })));
+    expect([...concurrentCalls.values()].every((count) => count === 1), "Duplicate job enqueue must not run a slot twice");
+  } finally {
+    concurrentRelease.resolve();
+    generationProvider.generate = originalConcurrentGenerate;
+  }
 
   const task = await taskService.createTask({
     title: "Async suite",
