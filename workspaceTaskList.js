@@ -13,6 +13,7 @@
     save_failed: "failed"
   };
   const STATUS_LABELS = {
+    partial_completed: "部分完成",
     draft: "草稿",
     submitting: "提交中",
     queued: "排队中",
@@ -141,5 +142,5 @@
     return { start, refresh, dispose };
   }
 
-  return { mergeWorkspaceEntries, mountWorkspaceTaskList };
+  return { mergeWorkspaceEntries, mountWorkspaceTaskList, STATUS_LABELS };
 }));

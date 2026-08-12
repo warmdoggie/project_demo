@@ -4473,10 +4473,13 @@ async function generateSingle() {
     });
     await window.FrameGenerationWorkspace?.markQueued?.(task.id);
     singleWorkspaceRuntime.generation = { task, ...generation };
+    singleWorkspaceRuntime.pollController?.abort();
+    singleWorkspaceRuntime.pollController = new AbortController();
     const polling = GenerationLifecycle.pollJob({
       jobId: generation.job.id,
       fetchJob: loadBackendGeneration,
       intervalMs: 1000,
+      signal: singleWorkspaceRuntime.pollController.signal,
       onUpdate: (detail) => {
         if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
         singleWorkspaceRuntime.generation = { task, ...detail };
@@ -4484,8 +4487,11 @@ async function generateSingle() {
       }
     });
     singleSubmissionRegistry.set(clientSubmissionId, polling);
-    const completed = await polling.finally(() => singleSubmissionRegistry.delete(clientSubmissionId));
-    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
+    const completed = await polling.catch((error) => {
+      if (error.name === "AbortError") return undefined;
+      throw error;
+    }).finally(() => singleSubmissionRegistry.delete(clientSubmissionId));
+    if (!completed || workspaceToken !== singleWorkspaceRuntime.openToken) return;
     renderSingleGeneratedImage(completed.assets || []);
     singleWorkspaceRuntime.generation = { task, ...completed };
 

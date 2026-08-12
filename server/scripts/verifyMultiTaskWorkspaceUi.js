@@ -23,6 +23,9 @@ assert.equal(entries[0].source, "server-task");
 assert.equal(entries[0].unread, true);
 assert.equal(entries[1].source, "local-draft");
 assert.equal(entries[1].state, "draft");
+assert.equal(mergeWorkspaceEntries({
+  tasks: [{ id: "task_partial", title: "Partial", workflowType: "suite", state: "partial_completed", progress: 33 }]
+})[0].state, "partial_completed");
 assert.equal(lifecycle.isTaskSummaryTerminal("completed"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("waiting_review"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("generating"), false);
@@ -37,6 +40,7 @@ assert(styles.includes('.generation-task-entry[data-state="generating"]'));
 assert(styles.includes(".generation-task-unread"));
 assert(app.includes("intervalMs: 3000"));
 assert(app.includes("disposeGenerationWorkspace"));
+assert(require("../../workspaceTaskList").STATUS_LABELS.partial_completed === "部分完成");
 const promptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(promptWorkspace.includes("createPromptOptimizationWorkspaceState"));
 assert(promptWorkspace.includes("captureDraft"));

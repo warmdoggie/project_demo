@@ -15,6 +15,7 @@ assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "generated" 
 const stateCases = [
   [{ status: "generating" }, [{ status: "queued", slots: [{ status: "queued" }] }], "queued"],
   [{ status: "generating" }, [{ status: "running", slots: [{ status: "saving" }] }], "generating"],
+  [{ status: "generating" }, [{ completedCount: 2, requestedCount: 6, slots: [{ status: "succeeded" }, { status: "polling" }, { status: "queued" }] }], "partial_completed"],
   [{ status: "generating" }, [{ status: "manual_review_required" }], "waiting_review"],
   [{ status: "generating" }, [{ status: "manual_review_required", slots: [{ status: "manual_review_required" }, { status: "running" }] }], "generating"],
   [{ status: "generating" }, [{ status: "manual_review_required", slots: [{ status: "manual_review_required" }, { status: "queued" }] }], "queued"],
