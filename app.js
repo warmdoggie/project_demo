@@ -84,8 +84,34 @@ function dispatchGenerationWorkspace(workspace, context, handlers = {}) {
   return handler(workspace, context);
 }
 
+async function saveLocalDraftBeforeDispose({ userId, draft, capture, dispose = () => {}, put, now = () => new Date().toISOString() }) {
+  const captured = capture?.();
+  if (!captured) {
+    dispose();
+    return null;
+  }
+  const timestamp = now();
+  const updated = {
+    ...draft,
+    title: captured.title ?? draft.title,
+    formState: captured.formState || captured,
+    selectedAssets: captured.selectedAssets || draft.selectedAssets,
+    attachments: captured.attachments || draft.attachments,
+    updatedAt: timestamp,
+    lastViewedAt: timestamp
+  };
+  await put(userId, updated);
+  dispose();
+  return updated;
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { createProductStandardizationAvailability, createSingleWorkspaceState, dispatchGenerationWorkspace };
+  module.exports = {
+    createProductStandardizationAvailability,
+    createSingleWorkspaceState,
+    dispatchGenerationWorkspace,
+    saveLocalDraftBeforeDispose
+  };
 }
 
 if (typeof document !== "undefined") {
@@ -286,22 +312,20 @@ async function initializeGenerationWorkspace(user) {
     loadServerTask: (taskId, { signal } = {}) => apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal }),
     saveActiveView: async (workspaceRef) => {
       if (workspaceRef.source !== "local-draft") return;
-      window.TemuPromptOptimization?.disposeActiveTask?.();
-      window.FrameSingleWorkspace?.disposeSingleTask?.();
       const draft = await generationDraftStore.get(userId, workspaceRef.id);
       if (!draft) return;
-      const captured = draft.workflowType === "suite"
-        ? window.TemuPromptOptimization?.captureDraft?.()
-        : window.FrameSingleWorkspace?.captureSingleDraft?.();
-      if (!captured) return;
-      await generationDraftStore.put(userId, {
-        ...draft,
-        title: captured.title ?? draft.title,
-        formState: captured.formState || captured,
-        selectedAssets: captured.selectedAssets || draft.selectedAssets,
-        attachments: captured.attachments || draft.attachments,
-        updatedAt: new Date().toISOString(),
-        lastViewedAt: new Date().toISOString()
+      const capture = draft.workflowType === "suite"
+        ? () => window.TemuPromptOptimization?.captureDraft?.()
+        : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
+      const dispose = draft.workflowType === "suite"
+        ? () => window.TemuPromptOptimization?.disposeActiveTask?.()
+        : () => window.FrameSingleWorkspace?.disposeSingleTask?.();
+      await saveLocalDraftBeforeDispose({
+        userId,
+        draft,
+        capture,
+        dispose,
+        put: (ownerId, updated) => generationDraftStore.put(ownerId, updated)
       });
     },
     renderWorkspace: async (workspace, context) => {

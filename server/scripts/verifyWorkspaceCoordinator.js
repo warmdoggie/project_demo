@@ -1,5 +1,6 @@
 const assert = require("assert/strict");
 const { createWorkspaceCoordinator } = require("../../workspaceCoordinator");
+const { saveLocalDraftBeforeDispose } = require("../../app");
 
 function deferred() {
   let resolve;
@@ -88,10 +89,52 @@ async function verifyQueuedHandoff() {
   assert.match(drafts.get("draft_fail").submissionError.message, /not readable/);
 }
 
+async function verifyLocalDraftSavedBeforeDispose() {
+  const events = [];
+  let persisted = null;
+  const draft = {
+    id: "draft_suite", userId: "user_a", workflowType: "suite", title: "Old title",
+    selectedAssets: ["asset_old"], attachments: [], formState: {}, updatedAt: "old"
+  };
+
+  const saved = await saveLocalDraftBeforeDispose({
+    userId: "user_a",
+    draft,
+    capture: () => {
+      events.push("capture");
+      return { title: "Rose suite", formState: { productName: "Rose" }, selectedAssets: ["asset_new"] };
+    },
+    dispose: () => events.push("dispose"),
+    put: async (_userId, value) => { events.push("put"); persisted = value; },
+    now: () => "2026-08-13T10:00:00.000Z"
+  });
+
+  assert.deepEqual(events, ["capture", "put", "dispose"]);
+  assert.equal(persisted.formState.productName, "Rose");
+  assert.deepEqual(persisted.selectedAssets, ["asset_new"]);
+  assert.equal(persisted.updatedAt, "2026-08-13T10:00:00.000Z");
+  assert.deepEqual(saved, persisted);
+}
+
+async function verifyFailedDraftSaveKeepsWorkspaceAttached() {
+  let disposed = false;
+  await assert.rejects(() => saveLocalDraftBeforeDispose({
+    userId: "user_a",
+    draft: { id: "draft_single", selectedAssets: [], attachments: [] },
+    capture: () => ({ formState: { prompt: "keep me" } }),
+    dispose: () => { disposed = true; },
+    put: async () => { throw new Error("quota full"); },
+    now: () => "2026-08-13T10:00:00.000Z"
+  }), /quota full/);
+  assert.equal(disposed, false);
+}
+
 async function main() {
   await verifySwitchIsolation();
+  await verifyLocalDraftSavedBeforeDispose();
+  await verifyFailedDraftSaveKeepsWorkspaceAttached();
   await verifyQueuedHandoff();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 7 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 9 })}\n`);
 }
 
 main().catch((error) => {
