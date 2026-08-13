@@ -394,6 +394,16 @@ textarea,
   backdrop-filter: blur(16px);
 }
 
+.sidebar-scroll-area {
+  min-height: 0;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -620,9 +630,12 @@ textarea,
 
 .user-card {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 9px;
   padding: 17px 7px 0;
+  border-top: 1px solid var(--line);
+  background: var(--sidebar);
 }
 
 .avatar {
@@ -4679,7 +4692,7 @@ textarea {
 }
 
 .user-card {
-  margin-top: auto;
+  margin-top: 0;
 }
 
 .method-card {
