@@ -48,7 +48,7 @@ async function createRevisionBatch(input = {}, actorInput) {
     } : undefined;
     const inputAssetIds = isPrecision
       ? [original.assetId, ...selectedReferenceAssets.map((asset) => asset.id)]
-      : taskReferenceAssetIds.length ? taskReferenceAssetIds : [original.assetId].filter(Boolean);
+      : uniqueStrings([original.assetId, ...taskReferenceAssetIds]);
     if (isPrecision) {
       generationProvider.assertSupports({
         operationMode: "exact_edit",

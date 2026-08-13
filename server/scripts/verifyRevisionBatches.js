@@ -53,14 +53,24 @@ async function main() {
   expect(batch.jobs.length === 3, "Three selected images should create three independent jobs");
   expect(new Set(batch.items.map((item) => item.originalVersionId)).size === 3, "Every item should retain its own original version");
   expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
-  expect(batch.jobs.every((job) => job.inputAssetIds.includes(productAsset.id) && job.inputAssetIds.includes(referenceAsset.id)), "Every revision must retain the task product and reference assets");
-  expect(batch.jobs.every((job) => originalAssetIds.every((assetId) => !job.inputAssetIds.includes(assetId))), "Product-fidelity revisions must not pass the previously generated image when original references exist");
-  expect(batch.jobs.every((job) => job.inputAssetIds.length === 2), "Every product-fidelity revision must use only the two task source references");
+  batch.jobs.forEach((job, index) => {
+    expect(job.inputAssetIds[0] === originalAssetIds[index], "Each revision must send its selected generated image first");
+    expect(job.inputAssetIds.includes(productAsset.id), "Each revision must retain the task product reference");
+    expect(job.inputAssetIds.includes(referenceAsset.id), "Each revision must retain the task style reference");
+    expect(job.inputAssetIds.length === 3, "Each revision must contain one target image and two base references");
+    const otherTargets = originalAssetIds.filter((assetId) => assetId !== originalAssetIds[index]);
+    expect(otherTargets.every((assetId) => !job.inputAssetIds.includes(assetId)), "A revision must not receive another selected target image");
+  });
   batch.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));
   const completed = await waitForJobs(generationService, batch.jobs.map((job) => job.id), actor);
   const newVersions = completed.flatMap((detail) => detail.versions);
   expect(newVersions.length === 3, "Every selected original should create one new version");
   expect(newVersions.every((version) => version.versionNumber === 2), "Every original V1 should receive an independent V2");
+  const followUp = await revisionBatchService.createRevisionBatch({
+    versionIds: [newVersions[0].id],
+    instruction: "Reduce the highlight again"
+  }, actor);
+  expect(followUp.jobs[0].inputAssetIds[0] === newVersions[0].assetId, "A later revision must edit the currently selected version");
 
   const reopened = await taskService.getTaskDetail(task.id, actor);
   expect(originalIds.every((id) => reopened.versions.some((version) => version.id === id)), "Original versions must remain stored");
