@@ -110,6 +110,25 @@
     return new Set(["waiting_review", "partial_failed", "failed", "partial_cancelled", "cancelled", "completed"]).has(state);
   }
 
+  function summarizeRevisionResults(results = []) {
+    const succeeded = results.filter((result) => (
+      result.status === "fulfilled" && result.value?.detail?.job?.status === "succeeded"
+    )).length;
+    const failures = results.filter((result) => !(
+      result.status === "fulfilled" && result.value?.detail?.job?.status === "succeeded"
+    ));
+    const timedOut = failures.filter((result) => (
+      result.status === "fulfilled" && result.value?.detail?.job?.failureCategory === "timeout"
+    )).length;
+    const failed = failures.length;
+    let message;
+    if (!failed) message = `修改完成：${succeeded} 张图片已分别生成独立新版本。`;
+    else if (succeeded) message = `部分修改完成：成功 ${succeeded} 张，失败 ${failed} 张。`;
+    else if (timedOut === failed) message = "修改超时（已等待10分钟），请重试";
+    else message = `修改失败：${failures[0]?.reason?.message || failures[0]?.value?.detail?.job?.errorMessage || "生成失败"}`;
+    return { succeeded, failed, timedOut, message };
+  }
+
   async function pollPromptSuiteTask({ taskId, fetchTask, onUpdate, signal, intervalMs = 1000 }) {
     while (!signal?.aborted) {
       const detail = await fetchTask(taskId);
@@ -137,6 +156,7 @@
     pollPromptSuiteTask,
     promptSuiteIsTerminal,
     revisionSelectionCopy,
+    summarizeRevisionResults,
     slotStatusCopy
   };
 }));

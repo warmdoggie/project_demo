@@ -43,6 +43,21 @@ expect(!lifecycle.revisionSelectionCopy(1).includes("父版本"), "Public copy m
 expect(!lifecycle.hasGeneratedVersion([]), "An empty suite has no generated image history");
 expect(!lifecycle.hasGeneratedVersion([{ status: "deleted" }]), "Deleted suite versions do not expose image history");
 expect(lifecycle.hasGeneratedVersion([{ status: "generated" }]), "A generated suite version exposes image history");
+const succeededRevision = (status = "succeeded", failureCategory) => ({
+  status: "fulfilled",
+  value: { detail: { job: { status, failureCategory } } }
+});
+const rejectedRevision = (message) => ({ status: "rejected", reason: new Error(message) });
+expect(JSON.stringify(lifecycle.summarizeRevisionResults([succeededRevision(), succeededRevision()])) === JSON.stringify({
+  succeeded: 2, failed: 0, timedOut: 0,
+  message: "修改完成：2 张图片已分别生成独立新版本。"
+}), "Successful revisions should report the exact success count");
+expect(JSON.stringify(lifecycle.summarizeRevisionResults([succeededRevision(), succeededRevision("failed", "upstream")])) === JSON.stringify({
+  succeeded: 1, failed: 1, timedOut: 0,
+  message: "部分修改完成：成功 1 张，失败 1 张。"
+}), "Partial revision failure should not claim full completion");
+expect(lifecycle.summarizeRevisionResults([succeededRevision("failed", "timeout")]).message === "修改超时（已等待10分钟），请重试", "Revision timeout should be actionable");
+expect(lifecycle.summarizeRevisionResults([rejectedRevision("network unavailable")]).message === "修改失败：network unavailable", "Rejected revision polling should expose its safe error");
 
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -142,6 +157,12 @@ expect(app.includes("suiteGenerated = detail.versions.length > 0;"), "Partially 
 expect(app.includes("/api/revision-batches"), "AI repair should use persisted revision batches");
 expect(app.includes("/selection"), "Adopted versions should be persisted through the API");
 expect(app.includes("selectedSuiteImages"), "Suite repair should support selecting multiple images");
+const suiteRevisionHandler = app.slice(
+  app.indexOf('document.querySelector(suiteUi.applyRevision).addEventListener'),
+  app.indexOf("function setSingleFeedback")
+);
+expect(suiteRevisionHandler.includes("const settled = await Promise.allSettled"), "Suite revision handler should retain every terminal result");
+expect(suiteRevisionHandler.includes("GenerationLifecycle.summarizeRevisionResults(settled)"), "Suite revision handler should summarize success and failure truthfully");
 expect(app.includes("slot-select"), "Suite cards should expose a separate selection control");
 expect(html.includes("slot-preview"), "Suite cards should keep preview separate from selection");
 expect(app.includes("imageLightboxScale"), "Image preview should support zoom state");

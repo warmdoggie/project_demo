@@ -4192,7 +4192,7 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
       method: "POST",
       body: { versionIds: targets.map((artboard) => artboard.dataset.versionId), instruction: revision, targetScopes: ["local_effect"] }
     });
-    await Promise.allSettled(result.items.map(async (item) => {
+    const settled = await Promise.allSettled(result.items.map(async (item) => {
       const artboard = targets.find((target) => target.dataset.versionId === item.originalVersionId);
       const detail = await GenerationLifecycle.pollJob({
         jobId: item.jobId,
@@ -4200,7 +4200,12 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
         intervalMs: 700,
         onUpdate: ({ job }) => { artboard.dataset.slotStatus = job.status === "running" ? "running" : job.status; artboard.dataset.slotLabel = job.status === "failed" ? "新版本生成失败" : "正在生成新版本"; }
       });
-      if (detail.job.status !== "succeeded") return;
+      if (detail.job.status !== "succeeded") {
+        const failedSlot = detail.job.slots?.[0] || detail.job;
+        artboard.dataset.slotStatus = "failed";
+        artboard.dataset.slotLabel = GenerationLifecycle.slotStatusCopy(failedSlot);
+        return { detail, artboard };
+      }
       const version = detail.versions[0];
       const asset = detail.assets.find((entry) => entry.id === version.assetId);
       clearGeneratedPreview(artboard);
@@ -4213,8 +4218,10 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
       artboard.dataset.slotStatus = "succeeded";
       artboard.querySelector(".artboard-version").textContent = `新版本 V${version.versionNumber}`;
       artboard.classList.add("has-generated-preview", "revised");
+      return { detail, artboard };
     }));
-    setSuiteFeedback(`修改完成：${targets.length} 张图片已分别生成独立新版本。`);
+    const summary = GenerationLifecycle.summarizeRevisionResults(settled);
+    setSuiteFeedback(summary.message);
   } catch (error) {
     setSuiteFeedback(`修改失败：${error.message}`);
   } finally {
