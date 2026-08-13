@@ -77,6 +77,17 @@ for (const workflow of ["suite", "single", "precision"]) {
 }
 assert(html.includes('id="generationTaskDeleteDialog"'));
 assert(html.includes("data-confirm-task-delete"));
+assert(html.includes("data-task-delete-title"));
+assert(html.includes("data-task-delete-message"));
+assert(app.includes('/sidebar-removal`, { method: "POST" }'));
+assert.equal(
+  /api\/tasks\/\$\{encodeURIComponent\(taskId\)\}`[^\n]*method: "DELETE"/.test(app),
+  false,
+  "Sidebar tasks must not use destructive DELETE"
+);
+assert(html.includes("暂停并从侧栏移除？"));
+assert(html.includes("未开始的图片将取消；正在生成的图片可能继续完成并保留到保存历史。"));
+assert(html.includes("暂停并移除"));
 assert.equal(html.includes('class="generation-task-actions"'), false);
 assert(styles.includes('.generation-task-entry[data-state="generating"]'));
 assert(styles.includes(".generation-task-unread"));

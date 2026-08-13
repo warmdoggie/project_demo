@@ -23,6 +23,9 @@ expect(
   lifecycle.slotStatusCopy({ status: "failed", failureCategory: "proxy_unavailable" }).includes("代理未启动"),
   "Proxy failures should be actionable"
 );
+expect(lifecycle.slotStatusCopy({ status: "cancelled" }) === "已暂停", "Cancelled slots should show paused copy");
+expect(lifecycle.isTaskSummaryTerminal("cancelled"), "Cancelled summaries should stop sidebar polling");
+expect(lifecycle.isTaskSummaryTerminal("partial_cancelled"), "Partially cancelled summaries should stop sidebar polling");
 expect(lifecycle.fidelityAcceptedForVersion({ verificationStatus: "passed" }, true), "Passed fidelity remains adoptable when verification is enabled");
 expect(lifecycle.fidelityAcceptedForVersion({ verificationStatus: "not_required" }, false), "Not-required fidelity is adoptable while verification is paused");
 expect(!lifecycle.fidelityAcceptedForVersion({ verificationStatus: "not_required" }, true), "Not-required fidelity is blocked after verification is re-enabled");

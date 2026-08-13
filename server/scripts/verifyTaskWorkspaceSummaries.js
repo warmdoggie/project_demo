@@ -21,7 +21,9 @@ const stateCases = [
   [{ status: "generating" }, [{ status: "manual_review_required", slots: [{ status: "manual_review_required" }, { status: "queued" }] }], "queued"],
   [{ status: "generating" }, [{ status: "partial_failed", slots: [{ status: "succeeded" }, { status: "queued" }] }], "queued"],
   [{ status: "generating" }, [{ status: "partial_failed" }], "partial_failed"],
-  [{ status: "generating" }, [{ status: "failed" }], "failed"]
+  [{ status: "generating" }, [{ status: "failed" }], "failed"],
+  [{ status: "cancelled" }, [{ status: "cancelled", slots: [{ status: "cancelled" }] }], "cancelled"],
+  [{ status: "cancelled" }, [{ status: "partial_cancelled", slots: [{ status: "succeeded" }, { status: "cancelled" }] }], "partial_cancelled"]
 ];
 for (const [task, jobs, state] of stateCases) {
   assert.equal(projectTaskWorkspaceSummary({ task, jobs }).state, state);

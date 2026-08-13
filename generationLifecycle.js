@@ -3,7 +3,7 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.GenerationLifecycle = api;
 }(typeof window !== "undefined" ? window : globalThis, () => {
-  const TERMINAL = new Set(["succeeded", "manual_review_required", "partial_failed", "failed"]);
+  const TERMINAL = new Set(["succeeded", "manual_review_required", "partial_failed", "failed", "partial_cancelled", "cancelled"]);
   const PROMPT_SUITE_TERMINAL = new Set(["succeeded", "manual_review_required", "failed"]);
 
   function jobProgressCopy(job) {
@@ -32,7 +32,8 @@
       waiting_recovery: "APIMart 任务已提交，网络暂时中断，正在恢复查询；不会重复提交",
       saving: "正在保存图片",
       verifying: "正在核验产品保真",
-      succeeded: "已完成"
+      succeeded: "已完成",
+      cancelled: "已暂停"
     };
     if (slot.status === "manual_review_required") return "图片已生成，产品保真需要人工确认";
     if (slot.status !== "failed") return labels[slot.status] || "等待生成";
@@ -106,7 +107,7 @@
   }
 
   function isTaskSummaryTerminal(state) {
-    return new Set(["waiting_review", "partial_failed", "failed", "completed"]).has(state);
+    return new Set(["waiting_review", "partial_failed", "failed", "partial_cancelled", "cancelled", "completed"]).has(state);
   }
 
   async function pollPromptSuiteTask({ taskId, fetchTask, onUpdate, signal, intervalMs = 1000 }) {

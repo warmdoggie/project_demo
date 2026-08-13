@@ -18,6 +18,8 @@ function workspaceState(task, job) {
   if (hasQueuedSlot) return "queued";
   if (job.status === "manual_review_required" || slotStatuses.includes("manual_review_required")) return "waiting_review";
   if (job.status === "partial_failed") return "partial_failed";
+  if (job.status === "partial_cancelled") return "partial_cancelled";
+  if (job.status === "cancelled") return "cancelled";
   if (job.status === "failed") return "failed";
   if (job.status === "succeeded") return "completed";
   return "generating";
