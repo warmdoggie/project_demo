@@ -23,6 +23,7 @@
     failed: "失败",
     completed: "已完成"
   };
+  const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "precision"]);
 
   function mergeWorkspaceEntries({ drafts = [], tasks = [], unreadTaskIds = new Set() }) {
     const localEntries = drafts.map((draft) => ({
@@ -47,6 +48,28 @@
     }));
     return [...localEntries, ...serverEntries]
       .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+  }
+
+  function groupWorkspaceEntries(entries = []) {
+    const grouped = Object.fromEntries(GROUPED_WORKFLOWS.map((workflowType) => [workflowType, {
+      workflowType,
+      count: 0,
+      latest: null,
+      entries: []
+    }]));
+    entries.forEach((entry) => {
+      if (grouped[entry.workflowType]) grouped[entry.workflowType].entries.push(entry);
+    });
+    GROUPED_WORKFLOWS.forEach((workflowType) => {
+      const group = grouped[workflowType];
+      group.entries.sort((a, b) => (
+        String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
+        || String(a.id || "").localeCompare(String(b.id || ""))
+      ));
+      group.count = group.entries.length;
+      group.latest = group.entries[0] || null;
+    });
+    return grouped;
   }
 
   function mountWorkspaceTaskList({
@@ -142,5 +165,5 @@
     return { start, refresh, dispose };
   }
 
-  return { mergeWorkspaceEntries, mountWorkspaceTaskList, STATUS_LABELS };
+  return { groupWorkspaceEntries, mergeWorkspaceEntries, mountWorkspaceTaskList, STATUS_LABELS };
 }));

@@ -318,6 +318,13 @@ async function initializeGenerationWorkspace(user) {
           if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
           else window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
         },
+        precision: async () => {
+          showView("precision");
+          if (context.workspaceRef.source === "local-draft") {
+            throw new Error("Precision local drafts are not supported");
+          }
+          await window.PrecisionWorkspace?.open?.({ taskId: workspace.task.id });
+        },
         sku_image: async () => {
           showView("skuImage");
           await window.FrameSkuImageWorkspace?.openServerTask?.(workspace, context);

@@ -1,7 +1,8 @@
 const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { mergeWorkspaceEntries, mountWorkspaceTaskList } = require("../../workspaceTaskList");
+const { groupWorkspaceEntries, mergeWorkspaceEntries, mountWorkspaceTaskList } = require("../../workspaceTaskList");
+const { dispatchGenerationWorkspace } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -29,6 +30,28 @@ assert.equal(mergeWorkspaceEntries({
 assert.equal(lifecycle.isTaskSummaryTerminal("completed"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("waiting_review"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("generating"), false);
+
+const grouped = groupWorkspaceEntries([
+  { id: "suite_old", workflowType: "suite", updatedAt: "2026-08-01T01:00:00Z" },
+  { id: "precision_new", workflowType: "precision", updatedAt: "2026-08-01T03:00:00Z" },
+  { id: "suite_new", workflowType: "suite", updatedAt: "2026-08-01T02:00:00Z" },
+  { id: "sku_hidden", workflowType: "sku_image", updatedAt: "2026-08-01T04:00:00Z" }
+]);
+assert.equal(grouped.suite.count, 2);
+assert.equal(grouped.suite.latest.id, "suite_new");
+assert.deepEqual(grouped.suite.entries.map((entry) => entry.id), ["suite_new", "suite_old"]);
+assert.equal(grouped.single.count, 0);
+assert.equal(grouped.single.latest, null);
+assert.equal(grouped.precision.latest.id, "precision_new");
+assert.equal(Object.hasOwn(grouped, "sku_image"), false);
+
+let dispatchedPrecision = null;
+const precisionWorkspace = { task: { id: "precision_task", workflowType: "precision" } };
+const precisionContext = { workspaceRef: { source: "server-task", id: "precision_task" } };
+dispatchGenerationWorkspace(precisionWorkspace, precisionContext, {
+  precision: (workspace, context) => { dispatchedPrecision = { workspace, context }; }
+});
+assert.deepEqual(dispatchedPrecision, { workspace: precisionWorkspace, context: precisionContext });
 
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
