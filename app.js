@@ -2267,15 +2267,10 @@ function renderReferenceLibrary(assets = referenceLibraryAssets) {
     const readOnlyBadge = currentUser?.role === "admin" && !FrameWorkspaceAccess.canMutate(asset.ownerUserId)
       ? '<span class="workspace-read-only">\u53ea\u8bfb</span>'
       : "";
-    const standardizeControl = canMutate
-      ? `<button type="button" class="reference-library-standardize" data-standardize-asset="${escapeHtml(asset.id)}" hidden>产品图标准化</button>`
-      : "";
     const deleteControl = canMutate
       ? `<button type="button" class="reference-library-delete" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button>`
       : "";
-    card.innerHTML = `<button type="button" class="reference-library-select"${canSelect ? "" : " disabled"}><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span>${ownerLabel}${readOnlyBadge}</button>${standardizeControl}${deleteControl}`;
-    const standardizationTrigger = card.querySelector(".reference-library-standardize");
-    if (standardizationTrigger) productStandardizationAvailability.registerTrigger(standardizationTrigger);
+    card.innerHTML = `<button type="button" class="reference-library-select"${canSelect ? "" : " disabled"}><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span>${ownerLabel}${readOnlyBadge}</button>${deleteControl}`;
     if (canSelect) {
       card.querySelector(".reference-library-select").addEventListener("click", () => {
         if (referenceLibrarySelectedIds.has(asset.id)) referenceLibrarySelectedIds.delete(asset.id);
@@ -2296,10 +2291,6 @@ function renderReferenceLibrary(assets = referenceLibraryAssets) {
       }
       removeReferenceAssetFromSelections(asset.id);
       await refreshReferenceLibrary();
-    });
-    standardizationTrigger?.addEventListener("click", async (event) => {
-      event.stopPropagation();
-      await productStandardizationAvailability.tryOpen(asset, event.currentTarget);
     });
     grid.append(card);
   });

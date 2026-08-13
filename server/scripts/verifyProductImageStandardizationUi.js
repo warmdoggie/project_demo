@@ -106,7 +106,10 @@ async function main() {
     'id="productStandardizationConfirm"',
     'aria-live="polite"'
   ]) assert.ok(html.includes(required), `Missing standardization UI contract: ${required}`);
-  assert.ok(appSource.includes('data-standardize-asset="${escapeHtml(asset.id)}"'), "Reference cards expose product standardization action");
+  assert.ok(
+    !appSource.includes('data-standardize-asset="${escapeHtml(asset.id)}"'),
+    "Reference cards do not expose the paused product standardization action"
+  );
   assert.ok(appSource.includes("openProductStandardization"), "App connects reference assets to the standardization controller");
   assert.ok(styles.includes(".product-standardization-modal"), "Standardization modal has scoped styling");
   assert.ok(styles.includes(".standardization-preview.checkerboard"), "Checkerboard preview is visibly distinct");
