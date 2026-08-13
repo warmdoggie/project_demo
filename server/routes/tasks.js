@@ -38,6 +38,14 @@ router.get("/summaries", requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+router.delete("/:id", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    sendSuccess(res, await taskService.deleteTask(req.params.id, req.currentUser));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/:id", requireAuth, async (req, res, next) => {
   try {
     const detail = await taskService.getTaskDetail(req.params.id, req.currentUser);

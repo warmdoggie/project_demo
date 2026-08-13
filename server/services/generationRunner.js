@@ -174,6 +174,21 @@ function enqueueGenerationJob(jobId) {
   return scheduler.snapshot();
 }
 
+function cancelGenerationJobs(jobIds = []) {
+  const ids = new Set(jobIds.map(String));
+  for (const [value, timer] of recoveryTimers) {
+    if (!ids.has(parseWorkId(value).jobId)) continue;
+    clearTimeout(timer);
+    recoveryTimers.delete(value);
+  }
+  for (const [jobId, timer] of expansionRetryTimers) {
+    if (!ids.has(jobId)) continue;
+    clearTimeout(timer);
+    expansionRetryTimers.delete(jobId);
+  }
+  scheduler.cancel((value) => ids.has(parseWorkId(value).jobId));
+}
+
 async function retryGenerationSlot(jobId, slotId, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
@@ -247,4 +262,4 @@ async function recoverInterruptedJobs() {
   return recovered;
 }
 
-module.exports = { enqueueGenerationJob, recoverInterruptedJobs, retryGenerationSlot };
+module.exports = { cancelGenerationJobs, enqueueGenerationJob, recoverInterruptedJobs, retryGenerationSlot };

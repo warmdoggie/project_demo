@@ -11,6 +11,8 @@ const { uploadsDir } = require("../config/storagePaths");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 const { projectTaskWorkspaceSummary } = require("./taskWorkspaceSummary");
 const { stableValue } = require("./promptExecutionPackage");
+const { createObjectStorage } = require("../storage/objectStorage");
+const defaultGenerationRunner = require("./generationRunner");
 const {
   filterTasksForRead,
   findTaskForAccess,
@@ -427,9 +429,75 @@ async function getTaskById(id) {
   return db.tasks.find((task) => task.id === id) || null;
 }
 
+async function deleteTask(id, actorInput, options = {}) {
+  const actor = normalizeActor(actorInput);
+  const generationRunner = options.generationRunner || defaultGenerationRunner;
+  const objectStorage = options.objectStorage || createObjectStorage();
+  const logger = options.logger || console;
+  let jobIds = [];
+  let objectKeys = [];
+
+  await updateDatabase((db) => {
+    const task = findTaskForAccess(db, id, actor, "write");
+    const taskId = task.id;
+    const jobs = db.generationJobs.filter((item) => item.taskId === taskId);
+    const assets = db.assets.filter((item) => item.taskId === taskId);
+    const versions = db.generatedVersions.filter((item) => item.taskId === taskId);
+    const batches = db.revisionBatches.filter((item) => item.taskId === taskId);
+    jobIds = jobs.map((item) => item.id);
+    objectKeys = [...new Set(assets.map((item) => normalizeString(item.objectKey)).filter(Boolean))];
+    const jobIdSet = new Set(jobIds);
+    const assetIdSet = new Set(assets.map((item) => item.id));
+    const versionIdSet = new Set(versions.map((item) => item.id));
+    const batchIdSet = new Set(batches.map((item) => item.id));
+    const belongsToTask = (item) => item.taskId === taskId
+      || jobIdSet.has(item.jobId)
+      || assetIdSet.has(item.assetId)
+      || assetIdSet.has(item.sourceAssetId)
+      || versionIdSet.has(item.versionId)
+      || batchIdSet.has(item.batchId);
+    const next = {
+      ...db,
+      tasks: db.tasks.filter((item) => item.id !== taskId),
+      assets: db.assets.filter((item) => !belongsToTask(item)),
+      imageProcessingJobs: db.imageProcessingJobs.filter((item) => !belongsToTask(item)),
+      generationJobs: db.generationJobs.filter((item) => !belongsToTask(item)),
+      generatedVersions: db.generatedVersions.filter((item) => !belongsToTask(item)),
+      promptOptimizationPlans: db.promptOptimizationPlans.filter((item) => !belongsToTask(item)),
+      promptOptimizationItems: db.promptOptimizationItems.filter((item) => !belongsToTask(item)),
+      verificationReports: db.verificationReports.filter((item) => !belongsToTask(item)),
+      revisionBatches: db.revisionBatches.filter((item) => !belongsToTask(item)),
+      revisionRequests: db.revisionRequests.filter((item) => !belongsToTask(item)),
+      reviewRecords: db.reviewRecords.filter((item) => !belongsToTask(item)),
+      precisionItems: db.precisionItems.filter((item) => !belongsToTask(item)),
+      precisionOperations: db.precisionOperations.filter((item) => !belongsToTask(item)),
+      performanceFeedback: db.performanceFeedback.filter((item) => !belongsToTask(item))
+    };
+    return appendAuditLog(next, {
+      actorId: actor.id,
+      action: "task.deleted",
+      entityType: "task",
+      entityId: taskId,
+      metadata: { workflowType: task.workflowType },
+      createdAt: new Date().toISOString()
+    });
+  });
+
+  generationRunner.cancelGenerationJobs(jobIds);
+  await Promise.all(objectKeys.map(async (objectKey) => {
+    try {
+      await objectStorage.deleteObject({ key: objectKey });
+    } catch (error) {
+      logger.error("Task object cleanup failed", { taskId: id, objectKey, error });
+    }
+  }));
+  return { taskId: id, deleted: true };
+}
+
 module.exports = {
   createTask,
   createTaskFromProductCard,
+  deleteTask,
   getTaskById,
   getTaskDetail,
   listTaskWorkspaceSummaries,

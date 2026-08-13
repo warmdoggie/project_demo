@@ -165,13 +165,38 @@ async function verifyImmediateStepsReachIdle() {
   assert.equal(idleResolved, true, "immediately completed steps must clear pending dispatch state");
 }
 
+async function verifyQueuedWorkCanBeCancelled() {
+  let releaseActive;
+  const started = [];
+  const scheduler = createGenerationScheduler({
+    globalConcurrency: 1,
+    taskConcurrency: 1,
+    resolveTaskId: async (workId) => workId.split(":")[0],
+    runWork: async (workId) => {
+      started.push(workId);
+      if (workId === "task_a:active") await new Promise((resolve) => { releaseActive = resolve; });
+    }
+  });
+  scheduler.enqueue("task_a:active");
+  scheduler.enqueue("task_a:queued");
+  scheduler.enqueue("task_b:queued");
+  for (let turn = 0; turn < 50 && !releaseActive; turn += 1) await Promise.resolve();
+
+  assert.deepEqual(scheduler.cancel((workId) => workId.startsWith("task_a:")), ["task_a:queued"]);
+  assert.equal(scheduler.snapshot().queuedCount, 1);
+  releaseActive();
+  await scheduler.whenIdle();
+  assert.deepEqual(started, ["task_a:active", "task_b:queued"]);
+}
+
 async function main() {
   await verifyGlobalFairness();
   await verifyResolutionRetry();
   await verifyCompletedWorkReleasesTaskCache();
   await verifyPreExecutionLookupRetry();
   await verifyImmediateStepsReachIdle();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 18 })}\n`);
+  await verifyQueuedWorkCanBeCancelled();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 21 })}\n`);
 }
 
 main().catch((error) => {
