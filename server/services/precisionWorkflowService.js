@@ -191,7 +191,7 @@ async function registerVersion(itemId, input, actorInput, options) {
       sourceType: options.sourceType,
       status: "generated",
       isSelected: false,
-      isSaved: true,
+      isSaved: options.isSaved !== false,
       verificationStatus: options.verificationStatus,
       title: text(input.title) || `${item.title} V${nextItemVersionNumber(db, itemId)}`,
       createdBy: actor.id,
@@ -219,6 +219,7 @@ function registerSourceVersion(itemId, input = {}, actorInput) {
   return registerVersion(itemId, input, actorInput, {
     assetType: "source_image",
     sourceType: "external",
+    isSaved: false,
     verificationStatus: "manual_review_required",
     itemStatus: "ready",
     parentRequired: false,

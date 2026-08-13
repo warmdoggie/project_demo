@@ -11,6 +11,12 @@ function normalizeLimit(value) {
   return Math.min(Math.max(limit, 1), 100);
 }
 
+function isSavedHistoryVersion(version) {
+  return version.status !== "deleted"
+    && version.isSaved !== false
+    && version.sourceType !== "external";
+}
+
 function buildHistoryItem(version, db, actor) {
   const task = db.tasks.find((item) => item.id === version.taskId);
   const asset = db.assets.find((item) => item.id === version.assetId);
@@ -51,7 +57,7 @@ async function getSavedHistoryItem(versionId, actorInput) {
   const db = await readDatabase();
   const version = db.generatedVersions.find((item) => item.id === normalizedId);
 
-  if (!version || version.status === "deleted" || version.isSaved === false) {
+  if (!version || !isSavedHistoryVersion(version)) {
     throw createHttpError(404, "NOT_FOUND", "Saved history item was not found");
   }
 
@@ -83,8 +89,7 @@ async function listHistory(filters = {}, actorInput) {
   const readableTaskIds = new Set(filterTasksForRead(db.tasks, actor).map((task) => task.id));
   return db.generatedVersions
     .filter((version) => readableTaskIds.has(version.taskId))
-    .filter((version) => version.status !== "deleted")
-    .filter((version) => version.isSaved !== false)
+    .filter(isSavedHistoryVersion)
     .map((version) => buildHistoryItem(version, db, actor))
     .filter((item) => !workflowType || item.workflowType === workflowType)
     .filter((item) => !status || item.status === status)

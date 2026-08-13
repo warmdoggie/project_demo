@@ -100,6 +100,7 @@ async function main() {
   }, "designer-1");
   assert.equal(sourceVersion.versionNumber, 1);
   assert.equal(sourceVersion.sourceType, "external");
+  assert.equal(sourceVersion.isSaved, false);
 
   const deliveryAsset = await assetService.createAsset(task.id, {
     type: "manual_delivery",

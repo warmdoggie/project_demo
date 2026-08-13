@@ -70,6 +70,7 @@ async function main() {
       { ...baseAsset, id: "asset_traversal", url: "/uploads/../secret.png" },
       { ...baseAsset, id: "asset_mock", fileName: "mock-generated-2.svg", mimeType: "image/svg+xml", url: "/mock/generated-2.svg?size=1%3A1" },
       { ...baseAsset, id: "asset_external", storageType: "external", url: "https://cdn.example.test/result.png" },
+      { ...baseAsset, id: "asset_precision_source", type: "source_image" },
       { ...baseAsset, id: "asset_oss", storageType: "oss", url: "https://assets.example.test/result.png" },
       {
         ...baseAsset,
@@ -86,6 +87,7 @@ async function main() {
       { ...baseVersion, id: "version_traversal", assetId: "asset_traversal" },
       { ...baseVersion, id: "version_mock", assetId: "asset_mock", candidateIndex: 2 },
       { ...baseVersion, id: "version_external", assetId: "asset_external" },
+      { ...baseVersion, id: "version_precision_source", assetId: "asset_precision_source", sourceType: "external" },
       { ...baseVersion, id: "version_oss", assetId: "asset_oss" },
       { ...baseVersion, id: "version_private_oss", assetId: "asset_private_oss" }
     ]
@@ -121,10 +123,12 @@ async function main() {
 
   const publicHistory = await historyService.listHistory({}, actor);
   expect(publicHistory.every((item) => !Object.hasOwn(item, "objectKey")), "History list does not expose object keys");
+  expect(!publicHistory.some((item) => item.versionId === "version_precision_source"), "Precision input sources are excluded from saved history");
 
   await expectError(() => historyDownloadService.getDownload("version_missing", { actor }), 404, "Missing version is rejected");
   await expectError(() => historyDownloadService.getDownload("version_deleted", { actor }), 404, "Deleted version is rejected");
   await expectError(() => historyDownloadService.getDownload("version_unsaved", { actor }), 404, "Unsaved version is rejected");
+  await expectError(() => historyDownloadService.getDownload("version_precision_source", { actor }), 404, "Precision input source download is rejected");
   await expectError(() => historyDownloadService.getDownload("version_traversal", { actor }), 400, "Local traversal is rejected");
   await expectError(
     () => historyDownloadService.getDownload("version_external", { actor, allowedExternalHosts: new Set() }),
@@ -132,7 +136,7 @@ async function main() {
     "Unapproved external host is rejected"
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 14 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
 }
 
 main().catch((error) => {
