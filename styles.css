@@ -211,18 +211,59 @@ html[data-theme="day"] {
 
 .generation-task-delete-dialog {
   width: min(360px, calc(100% - 32px));
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  padding: 22px;
+  border: 1px solid color-mix(in srgb, white 70%, var(--line));
+  border-radius: 18px;
   color: var(--text);
-  background: var(--surface-raised);
+  background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
+  box-shadow: 0 22px 60px rgba(25, 35, 54, .22);
+  backdrop-filter: blur(18px) saturate(125%);
 }
 
-.generation-task-delete-dialog::backdrop { background: rgba(0, 0, 0, .42); }
-.generation-task-delete-dialog h2 { margin-top: 0; }
-.generation-task-delete-dialog p { color: var(--muted); }
-.generation-task-delete-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.generation-task-delete-feedback { min-height: 20px; margin-bottom: 0; color: var(--danger); }
+.generation-task-delete-dialog::backdrop { background: rgba(24, 31, 43, .36); }
+.generation-task-delete-heading { display: flex; align-items: center; gap: 10px; }
+.generation-task-delete-heading h2 { margin: 0; font-size: 22px; line-height: 1.25; }
+.generation-task-delete-icon {
+  display: grid;
+  flex: 0 0 34px;
+  place-items: center;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+}
+.generation-task-delete-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.generation-task-delete-copy { display: grid; gap: 8px; margin: 16px 0 18px; color: var(--muted); }
+.generation-task-delete-name {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, white 52%, var(--line));
+  border-radius: 10px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-raised) 58%, transparent);
+}
+.generation-task-delete-actions { display: flex; justify-content: flex-end; gap: 9px; }
+.generation-task-delete-actions button { min-height: 36px; padding: 0 14px; border-radius: 9px; }
+.generation-task-delete-feedback { min-height: 20px; margin: 10px 0 0; color: var(--danger); }
+
+html[data-theme="dark"] .generation-task-delete-dialog {
+  border-color: color-mix(in srgb, white 16%, var(--line));
+  background: color-mix(in srgb, var(--surface-raised) 84%, transparent);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .48);
+}
+
+html[data-theme="dark"] .generation-task-delete-name {
+  border-color: color-mix(in srgb, white 10%, var(--line));
+  background: color-mix(in srgb, white 5%, transparent);
+}
 
 .app-shell.sidebar-collapsed .generation-task-sidebar { display: grid; }
 .app-shell.sidebar-collapsed .generation-task-group-panel,

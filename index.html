@@ -1390,11 +1390,14 @@
 
   <dialog id="generationTaskDeleteDialog" class="generation-task-delete-dialog">
     <form method="dialog">
-      <h2>删除这个任务？</h2>
-      <p><strong data-task-delete-name></strong> 将从任务列表移除，此操作不可撤销。</p>
+      <div class="generation-task-delete-heading">
+        <span class="generation-task-delete-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"></path></svg></span>
+        <h2>删除这个任务？</h2>
+      </div>
+      <p class="generation-task-delete-copy"><strong class="generation-task-delete-name" data-task-delete-name></strong><span>任务将从列表中移除，此操作不可撤销。</span></p>
       <div class="generation-task-delete-actions">
         <button type="submit" value="cancel" data-cancel-task-delete>取消</button>
-        <button type="button" class="danger-button" data-confirm-task-delete>确认删除</button>
+        <button type="button" class="danger-button" data-confirm-task-delete>删除任务</button>
       </div>
       <p class="generation-task-delete-feedback" data-task-delete-feedback aria-live="polite"></p>
     </form>
