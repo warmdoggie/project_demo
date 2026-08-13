@@ -262,6 +262,7 @@ let generationActiveWorkspaceRef = null;
 function disposeGenerationWorkspace() {
   window.TemuPromptOptimization?.disposeActiveTask?.();
   window.FrameSingleWorkspace?.disposeSingleTask?.();
+  window.PrecisionWorkspace?.reset?.();
   generationWorkspaceTaskList?.dispose();
   generationWorkspaceCoordinator?.dispose();
   generationWorkspaceTaskList = null;

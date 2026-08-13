@@ -22,6 +22,7 @@ assert.equal(entries.length, 2, "entries with the same title must remain isolate
 assert.deepEqual(entries.map((entry) => entry.id), ["task_b", "draft_a"]);
 assert.equal(entries[0].source, "server-task");
 assert.equal(entries[0].unread, true);
+assert.equal(mergeWorkspaceEntries({ tasks: [{ id: "owned", workflowType: "single", ownerUserId: "user_a" }] })[0].ownerUserId, "user_a");
 assert.equal(entries[1].source, "local-draft");
 assert.equal(entries[1].state, "draft");
 assert.equal(mergeWorkspaceEntries({
