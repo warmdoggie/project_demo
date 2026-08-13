@@ -55,6 +55,31 @@ async function verifySwitchIsolation() {
   coordinator.dispose();
 }
 
+async function verifyDeactivateSavesAndAbortsActiveWorkspace() {
+  const saved = [];
+  const rendered = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "suite" }),
+      put: async () => {},
+      delete: async () => {}
+    },
+    loadServerTask: async () => { throw new Error("No server task expected"); },
+    saveActiveView: async (ref) => saved.push(ref.id),
+    renderWorkspace: async (workspace) => rendered.push(workspace.id)
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_active" });
+  await coordinator.deactivate();
+  await coordinator.refreshActive();
+
+  assert.deepEqual(saved, ["draft_active"]);
+  assert.deepEqual(rendered, ["draft_active"]);
+  assert.equal(coordinator.getActiveRef(), null);
+  coordinator.dispose();
+}
+
 async function verifyQueuedHandoff() {
   const drafts = new Map([
     ["draft_ok", { id: "draft_ok", userId: "user_a", workflowType: "suite", status: "creating" }],
@@ -131,10 +156,11 @@ async function verifyFailedDraftSaveKeepsWorkspaceAttached() {
 
 async function main() {
   await verifySwitchIsolation();
+  await verifyDeactivateSavesAndAbortsActiveWorkspace();
   await verifyLocalDraftSavedBeforeDispose();
   await verifyFailedDraftSaveKeepsWorkspaceAttached();
   await verifyQueuedHandoff();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 9 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 10 })}\n`);
 }
 
 main().catch((error) => {

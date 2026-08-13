@@ -12,6 +12,21 @@ assert.deepEqual(summary, {
 assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "draft", submissionStatus: "preparing" }, jobs: [] }).state, "submitting");
 assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "generated" }, jobs: [{ status: "succeeded" }] }).state, "completed");
 
+const parallelSkuSummaries = [
+  projectTaskWorkspaceSummary({
+    task: { id: "sku_a", title: "03 Rose", ownerUserId: "user_a", workflowType: "sku_image", status: "generating", updatedAt: "2026-08-13T08:00:00.000Z" },
+    jobs: [{ id: "job_sku_a", taskId: "sku_a", status: "running", progress: 25, createdAt: "2026-08-13T08:00:00.000Z" }]
+  }),
+  projectTaskWorkspaceSummary({
+    task: { id: "sku_b", title: "04 Coral", ownerUserId: "user_a", workflowType: "sku_image", status: "generating", updatedAt: "2026-08-13T08:01:00.000Z" },
+    jobs: [{ id: "job_sku_b", taskId: "sku_b", status: "running", progress: 75, createdAt: "2026-08-13T08:01:00.000Z" }]
+  })
+].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+assert.deepEqual(
+  parallelSkuSummaries.map(({ id, progress }) => ({ id, progress })),
+  [{ id: "sku_b", progress: 75 }, { id: "sku_a", progress: 25 }]
+);
+
 const stateCases = [
   [{ status: "generating" }, [{ status: "queued", slots: [{ status: "queued" }] }], "queued"],
   [{ status: "generating" }, [{ status: "running", slots: [{ status: "saving" }] }], "generating"],

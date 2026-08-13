@@ -79,6 +79,17 @@
       return workspace;
     }
 
+    async function deactivate() {
+      if (disposed) return;
+      const token = ++activeToken;
+      const previousRef = activeRef;
+      if (previousRef) await saveActiveView(previousRef);
+      if (disposed || token !== activeToken) return;
+      activeAbort?.abort();
+      activeAbort = null;
+      activeRef = null;
+    }
+
     async function createDraft(workflowType) {
       const draft = draftModel.createDraft({ userId: currentUserId, workflowType });
       await draftStore.put(currentUserId, draft);
@@ -115,7 +126,7 @@
       activeRef = null;
     }
 
-    return { createDraft, activate, refreshActive, markQueued, dispose };
+    return { createDraft, activate, deactivate, refreshActive, getActiveRef: () => activeRef, markQueued, dispose };
   }
 
   return { createWorkspaceCoordinator };

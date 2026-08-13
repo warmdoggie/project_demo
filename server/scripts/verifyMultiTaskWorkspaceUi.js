@@ -68,15 +68,17 @@ dispatchGenerationWorkspace(precisionWorkspace, precisionContext, {
 });
 assert.deepEqual(dispatchedPrecision, { workspace: precisionWorkspace, context: precisionContext });
 
-const newWorkflowEffects = [];
-startNewGenerationWorkflow("sku_image", {
-  clearActive: () => newWorkflowEffects.push("clear"),
-  createDraft: (workflowType) => newWorkflowEffects.push(`draft:${workflowType}`),
-  resetPrecision: () => newWorkflowEffects.push("precision"),
-  resetSku: () => newWorkflowEffects.push("sku"),
-  showView: (view) => newWorkflowEffects.push(`view:${view}`)
-});
-assert.deepEqual(newWorkflowEffects, ["clear", "sku", "view:skuImage"]);
+async function verifyNewSkuWaitsForWorkspaceDeactivation() {
+  const newWorkflowEffects = [];
+  await startNewGenerationWorkflow("sku_image", {
+    clearActive: async () => newWorkflowEffects.push("clear"),
+    createDraft: (workflowType) => newWorkflowEffects.push(`draft:${workflowType}`),
+    resetPrecision: () => newWorkflowEffects.push("precision"),
+    resetSku: () => newWorkflowEffects.push("sku"),
+    showView: (view) => newWorkflowEffects.push(`view:${view}`)
+  });
+  assert.deepEqual(newWorkflowEffects, ["clear", "sku", "view:skuImage"]);
+}
 
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
@@ -236,6 +238,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
 }
 
 (async () => {
+  await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();

@@ -105,17 +105,17 @@ async function saveLocalDraftBeforeDispose({ userId, draft, capture, dispose = (
   return updated;
 }
 
-function startNewGenerationWorkflow(workflowType, {
+async function startNewGenerationWorkflow(workflowType, {
   clearActive = () => {}, createDraft, resetPrecision = () => {}, resetSku = () => {}, showView: showTargetView = () => {}
 }) {
   if (workflowType === "precision") {
-    clearActive();
+    await clearActive();
     resetPrecision();
     showTargetView("precision");
     return;
   }
   if (workflowType === "sku_image") {
-    clearActive();
+    await clearActive();
     resetSku();
     showTargetView("skuImage");
     return;
@@ -389,7 +389,10 @@ async function initializeGenerationWorkspace(user) {
     })[document.body.dataset.view] || null,
     createWorkflow: (workflowType) => {
       return startNewGenerationWorkflow(workflowType, {
-        clearActive: () => { generationActiveWorkspaceRef = null; },
+        clearActive: async () => {
+          await generationWorkspaceCoordinator.deactivate();
+          generationActiveWorkspaceRef = null;
+        },
         createDraft: (nextWorkflowType) => generationWorkspaceCoordinator.createDraft(nextWorkflowType),
         resetPrecision: () => window.PrecisionWorkspace?.reset?.(),
         resetSku: () => window.FrameSkuImageWorkspace?.newTask?.(),
