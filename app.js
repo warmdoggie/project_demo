@@ -4194,12 +4194,19 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
     });
     const settled = await Promise.allSettled(result.items.map(async (item) => {
       const artboard = targets.find((target) => target.dataset.versionId === item.originalVersionId);
-      const detail = await GenerationLifecycle.pollJob({
-        jobId: item.jobId,
-        fetchJob: loadBackendGeneration,
-        intervalMs: 700,
-        onUpdate: ({ job }) => { artboard.dataset.slotStatus = job.status === "running" ? "running" : job.status; artboard.dataset.slotLabel = job.status === "failed" ? "新版本生成失败" : "正在生成新版本"; }
-      });
+      let detail;
+      try {
+        detail = await GenerationLifecycle.pollJob({
+          jobId: item.jobId,
+          fetchJob: loadBackendGeneration,
+          intervalMs: 700,
+          onUpdate: ({ job }) => { artboard.dataset.slotStatus = job.status === "running" ? "running" : job.status; artboard.dataset.slotLabel = job.status === "failed" ? "新版本生成失败" : "正在生成新版本"; }
+        });
+      } catch (error) {
+        artboard.dataset.slotStatus = "failed";
+        artboard.dataset.slotLabel = error.message || "新版本生成失败";
+        throw error;
+      }
       if (detail.job.status !== "succeeded") {
         const failedSlot = detail.job.slots?.[0] || detail.job;
         artboard.dataset.slotStatus = "failed";

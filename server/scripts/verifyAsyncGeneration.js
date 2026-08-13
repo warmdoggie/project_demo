@@ -60,10 +60,16 @@ async function main() {
 
   const originalExpiredRevisionGenerate = generationProvider.generate;
   let expiredRevisionProviderCalls = 0;
+  let expiredRevisionAborted = false;
   try {
-    generationProvider.generate = async () => {
+    generationProvider.generate = async ({ signal }) => {
       expiredRevisionProviderCalls += 1;
-      return { outputs: [{ body: Buffer.from("late"), fileName: "late.png", mimeType: "image/png" }] };
+      await new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          expiredRevisionAborted = true;
+          reject(signal.reason);
+        }, { once: true });
+      });
     };
     const expiredRevisionTask = await taskService.createTask({
       title: "Expired suite revision",
@@ -75,19 +81,39 @@ async function main() {
       imageType: "main",
       prompt: { userPrompt: "Do not invoke the Provider after the revision deadline" },
       modelConfig: { provider: "apimart", model: "gpt-image-2" },
-      revisionDeadlineAt: new Date(Date.now() - 1).toISOString()
+      revisionBudgetMs: 20
     });
     generationRunner.enqueueGenerationJob(expiredRevisionJob.job.id);
     const expiredRevision = await waitFor(async () => {
       const detail = await generationService.getGenerationJob(expiredRevisionJob.job.id);
       return detail.job.status === "failed" ? detail : null;
     });
-    expect(expiredRevisionProviderCalls === 0, "An expired revision must fail before invoking the Provider");
+    expect(expiredRevisionProviderCalls === 1, "A revision budget must start when its Provider execution starts");
+    expect(expiredRevisionAborted, "A revision timeout must abort the active Provider operation");
     expect(expiredRevision.job.slots[0].failureCategory === "timeout", "An expired revision must retain timeout classification");
     expect(expiredRevision.job.slots[0].errorMessage === "修改超时（已等待10分钟），请重试", "An expired revision must expose actionable timeout copy");
   } finally {
     generationProvider.generate = originalExpiredRevisionGenerate;
   }
+
+  const restartExpiredTask = await taskService.createTask({
+    title: "Restarted expired revision",
+    workflowType: "suite",
+    imageTypes: ["main"]
+  });
+  const restartExpiredJob = await generationService.createGenerationJob(restartExpiredTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Recover as timeout after restart" },
+    modelConfig: { provider: "apimart", model: "gpt-image-2" },
+    revisionBudgetMs: 10
+  });
+  await generationService.markSlotSubmitting(restartExpiredJob.job.id, restartExpiredJob.job.slots[0].id);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await generationRunner.recoverInterruptedJobs();
+  const restartExpired = await generationService.getGenerationJob(restartExpiredJob.job.id);
+  expect(restartExpired.job.slots[0].failureCategory === "timeout", "Restart recovery must retain the revision timeout terminal state");
+  expect(restartExpired.job.slots[0].errorMessage === "修改超时（已等待10分钟），请重试", "Restart recovery must expose revision timeout copy");
 
   const enqueueErrors = [];
   const unhandledEnqueueRejections = [];

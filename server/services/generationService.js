@@ -133,7 +133,8 @@ function normalizeInput(task, input = {}) {
     editRegion,
     lockedElements,
     allowedChanges,
-    revisionDeadlineAt: normalizeString(input.revisionDeadlineAt),
+    revisionBudgetMs: Number.isFinite(Number(input.revisionBudgetMs)) && Number(input.revisionBudgetMs) > 0
+      ? Number(input.revisionBudgetMs) : undefined,
     createdBy: normalizeString(input.createdBy)
   };
 }
@@ -231,7 +232,7 @@ async function createGenerationJob(taskId, input, actorInput) {
     editRegion: normalized.editRegion,
     lockedElements: normalized.lockedElements,
     allowedChanges: normalized.allowedChanges,
-    revisionDeadlineAt: normalized.revisionDeadlineAt || undefined,
+    revisionBudgetMs: normalized.revisionBudgetMs,
     versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
     createdBy: normalized.createdBy,
     createdAt: now

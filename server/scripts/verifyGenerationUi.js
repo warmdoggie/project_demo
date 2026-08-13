@@ -45,7 +45,7 @@ expect(!lifecycle.hasGeneratedVersion([{ status: "deleted" }]), "Deleted suite v
 expect(lifecycle.hasGeneratedVersion([{ status: "generated" }]), "A generated suite version exposes image history");
 const succeededRevision = (status = "succeeded", failureCategory) => ({
   status: "fulfilled",
-  value: { detail: { job: { status, failureCategory } } }
+  value: { detail: { job: { status, slots: [{ failureCategory }] } } }
 });
 const rejectedRevision = (message) => ({ status: "rejected", reason: new Error(message) });
 expect(JSON.stringify(lifecycle.summarizeRevisionResults([succeededRevision(), succeededRevision()])) === JSON.stringify({
@@ -163,6 +163,7 @@ const suiteRevisionHandler = app.slice(
 );
 expect(suiteRevisionHandler.includes("const settled = await Promise.allSettled"), "Suite revision handler should retain every terminal result");
 expect(suiteRevisionHandler.includes("GenerationLifecycle.summarizeRevisionResults(settled)"), "Suite revision handler should summarize success and failure truthfully");
+expect(suiteRevisionHandler.includes('artboard.dataset.slotStatus = "failed"'), "Rejected revision polling should mark its own artboard failed");
 expect(app.includes("slot-select"), "Suite cards should expose a separate selection control");
 expect(html.includes("slot-preview"), "Suite cards should keep preview separate from selection");
 expect(app.includes("imageLightboxScale"), "Image preview should support zoom state");

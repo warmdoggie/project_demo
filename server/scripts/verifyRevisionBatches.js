@@ -51,7 +51,7 @@ async function main() {
     targetScopes: ["background"]
   }, actor);
   expect(batch.jobs.length === 3, "Three selected images should create three independent jobs");
-  expect(batch.jobs.every((job) => Date.parse(job.revisionDeadlineAt) - Date.parse(batch.batch.createdAt) === 600000), "Every revision Job gets one persisted ten-minute deadline");
+  expect(batch.jobs.every((job) => job.revisionBudgetMs === 600000 && !job.revisionDeadlineAt), "Every suite revision Job gets a persisted ten-minute execution budget without counting queue time");
   expect(new Set(batch.items.map((item) => item.originalVersionId)).size === 3, "Every item should retain its own original version");
   expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
   batch.jobs.forEach((job, index) => {
@@ -116,7 +116,7 @@ async function main() {
   expect(precisionBatch.jobs[0].inputAssetIds.includes(appleReference.id), "Precision revision must include selected replacement references");
   expect(precisionBatch.jobs[0].operationMode === "exact_edit", "Precision revision must use exact_edit mode");
   expect(precisionBatch.jobs[0].assetRoles.sourceImageId === precisionVersion.assetId, "Precision revision must retain the source role");
-  expect(!precisionBatch.jobs[0].revisionDeadlineAt, "Precision exact edits must keep their existing timeout behavior");
+  expect(!precisionBatch.jobs[0].revisionBudgetMs, "Precision exact edits must keep their existing timeout behavior");
 
   console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
 }

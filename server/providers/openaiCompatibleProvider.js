@@ -441,13 +441,21 @@ function responseShape(value, depth = 0) {
   }));
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal) {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason || new DOMException("Aborted", "AbortError"));
+    }, { once: true });
+  });
 }
 
-function requestTimeoutSignal(timeoutMs) {
+function requestTimeoutSignal(timeoutMs, signal) {
   const normalized = Math.max(1, Number(timeoutMs) || 300000);
-  return AbortSignal.timeout(normalized);
+  const timeoutSignal = AbortSignal.timeout(normalized);
+  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 }
 
 function taskIdFromResponse(response) {
@@ -554,7 +562,7 @@ function parseRetryAfterMs(response, now = Date.now()) {
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - now) : undefined;
 }
 
-async function fetchImageGeneration(config, body) {
+async function fetchImageGeneration(config, body, signal) {
   const endpoint = endpointPath(config.baseURL, config.imageGenerationPath || "/images/generations");
   configureProxy(config.proxyUrl);
   await assertLocalProxyAvailable(config.proxyUrl);
@@ -569,7 +577,7 @@ async function fetchImageGeneration(config, body) {
           "Content-Type": "application/json"
         },
         body: JSON.stringify(body),
-        signal: requestTimeoutSignal(config.timeoutMs)
+        signal: requestTimeoutSignal(config.timeoutMs, signal)
       });
     } catch (error) {
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
@@ -598,7 +606,7 @@ async function fetchImageGeneration(config, body) {
   });
 }
 
-async function fetchTaskStatus(config, taskId) {
+async function fetchTaskStatus(config, taskId, signal) {
   const endpoint = taskStatusPath(
     config.baseURL,
     config.taskStatusPath || "/images/generations/{task_id}",
@@ -611,7 +619,7 @@ async function fetchTaskStatus(config, taskId) {
       try {
         response = await fetch(endpoint, {
           headers: { Authorization: `Bearer ${config.apiKey}` },
-          signal: requestTimeoutSignal(config.timeoutMs)
+          signal: requestTimeoutSignal(config.timeoutMs, signal)
         });
       } catch (error) {
         const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
@@ -683,7 +691,7 @@ async function resolveAsyncImageTask(response, config, input = {}) {
   const intervalMs = Math.max(500, Number(config.taskPollIntervalMs) || 3000);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const statusResponse = await fetchTaskStatus(config, taskId);
+    const statusResponse = await fetchTaskStatus(config, taskId, input.signal);
     const directImages = imageItemsFromResponse(statusResponse);
     const images = directImages.filter((item) => imagePayloadFromItem(item));
 
@@ -719,7 +727,7 @@ async function resolveAsyncImageTask(response, config, input = {}) {
       });
     }
 
-    await sleep(intervalMs);
+    await sleep(intervalMs, input.signal);
   }
 
   throw providerError(`task ${taskId} did not finish before timeout`, {
@@ -1046,7 +1054,7 @@ async function generateWithConfig(input, config = {}) {
           referenceImageCount = Math.max(referenceImageCount, body[config.referenceImagesParameter].length);
         }
         response = config.useFetch
-          ? await fetchImageGeneration(config, body)
+          ? await fetchImageGeneration(config, body, input.signal)
           : await client.images.generate(body);
         const remaining = requestedCount - images.length;
         images.push(...(await resolveAsyncImageTask(response, config, input)).slice(0, remaining));
