@@ -638,6 +638,7 @@
     setReadOnly,
     isReadOnly,
     createExactEdit,
-    registerManualVersion
+    registerManualVersion,
+    currentTaskId: () => state.taskId
   };
 }());

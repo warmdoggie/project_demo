@@ -2,11 +2,11 @@ const assert = require("assert/strict");
 const { projectTaskWorkspaceSummary } = require("../services/taskWorkspaceSummary");
 
 const summary = projectTaskWorkspaceSummary({
-  task: { id: "task_a", title: "Lip set", workflowType: "suite", status: "generating", updatedAt: "2026-08-07T01:00:00.000Z" },
+  task: { id: "task_a", title: "Lip set", ownerUserId: "user_a", workflowType: "suite", status: "generating", updatedAt: "2026-08-07T01:00:00.000Z" },
   jobs: [{ id: "job_a", status: "running", progress: 40, completedCount: 2, requestedCount: 5, failedCount: 0, createdAt: "2026-08-07T01:01:00.000Z" }]
 });
 assert.deepEqual(summary, {
-  id: "task_a", title: "Lip set", workflowType: "suite", updatedAt: "2026-08-07T01:01:00.000Z",
+  id: "task_a", title: "Lip set", ownerUserId: "user_a", workflowType: "suite", updatedAt: "2026-08-07T01:01:00.000Z",
   state: "generating", progress: 40, completedCount: 2, requestedCount: 5, failedCount: 0, latestJobId: "job_a"
 });
 assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "draft", submissionStatus: "preparing" }, jobs: [] }).state, "submitting");

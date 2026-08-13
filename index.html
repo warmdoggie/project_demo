@@ -29,24 +29,20 @@
           </span>
           <span class="nav-label">选择制作方式</span>
         </button>
-        <button class="nav-item" data-view="promptOptimization" aria-label="AI 套图策划">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.4 4.1 4.1 1.4-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3Z"></path><path d="m18 15 .8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15Z"></path></svg>
-          </span>
-          <span class="nav-label">AI 套图策划</span>
-        </button>
-        <button class="nav-item" data-view="single" aria-label="AI 单张制作">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="1.5"></circle><path d="m5.5 18 4.5-4.5 3 3 2.5-2.5 3 3"></path></svg>
-          </span>
-          <span class="nav-label">AI 单张制作</span>
-        </button>
-        <button class="nav-item" data-view="precision" aria-label="精确需求制作">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path><circle cx="12" cy="12" r="1"></circle></svg>
-          </span>
-          <span class="nav-label">精确需求制作</span>
-        </button>
+        <div class="generation-task-sidebar" id="generationTaskSidebar">
+          <div class="generation-nav-group" data-generation-task-group="suite">
+            <button class="nav-item" data-view="promptOptimization" data-task-workflow="suite" aria-label="AI 套图策划"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.4 4.1 4.1 1.4-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3Z"></path><path d="m18 15 .8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15Z"></path></svg></span><span class="nav-label">AI 套图策划</span><b class="generation-task-count" data-task-group-count hidden>0</b><span class="generation-task-chevron" data-task-group-toggle aria-hidden="true">›</span></button>
+            <section class="generation-task-group-panel" hidden><button type="button" class="generation-task-new" id="newSuiteTask" data-task-group-new>＋ 新建套图</button><div class="generation-task-list" data-task-group-list></div><button type="button" class="generation-task-all" data-task-group-all hidden>查看全部 0 个任务</button></section>
+          </div>
+          <div class="generation-nav-group" data-generation-task-group="single">
+            <button class="nav-item" data-view="single" data-task-workflow="single" aria-label="AI 单张制作"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="1.5"></circle><path d="m5.5 18 4.5-4.5 3 3 2.5-2.5 3 3"></path></svg></span><span class="nav-label">AI 单张制作</span><b class="generation-task-count" data-task-group-count hidden>0</b><span class="generation-task-chevron" data-task-group-toggle aria-hidden="true">›</span></button>
+            <section class="generation-task-group-panel" hidden><button type="button" class="generation-task-new" id="newSingleTask" data-task-group-new>＋ 新建单图</button><div class="generation-task-list" data-task-group-list></div><button type="button" class="generation-task-all" data-task-group-all hidden>查看全部 0 个任务</button></section>
+          </div>
+          <div class="generation-nav-group" data-generation-task-group="precision">
+            <button class="nav-item" data-view="precision" data-task-workflow="precision" aria-label="精确需求制作"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path><circle cx="12" cy="12" r="1"></circle></svg></span><span class="nav-label">精确需求制作</span><b class="generation-task-count" data-task-group-count hidden>0</b><span class="generation-task-chevron" data-task-group-toggle aria-hidden="true">›</span></button>
+            <section class="generation-task-group-panel" hidden><button type="button" class="generation-task-new" id="newPrecisionTask" data-task-group-new>＋ 新建精修</button><div class="generation-task-list" data-task-group-list></div><button type="button" class="generation-task-all" data-task-group-all hidden>查看全部 0 个任务</button></section>
+          </div>
+        </div>
         <button class="nav-item" data-view="productLibrary" aria-label="商品库">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 8 8-4 8 4-8 4-8-4Z"></path><path d="m4 8 8 4 8-4v8l-8 4-8-4V8Z"></path><path d="M12 12v8"></path></svg>
@@ -80,13 +76,6 @@
           <b class="nav-badge muted">2</b>
         </button>
       </nav>
-      <section class="generation-task-sidebar" id="generationTaskSidebar" aria-label="生成任务">
-        <div class="generation-task-actions">
-          <button type="button" id="newSuiteTask">新建套图</button>
-          <button type="button" id="newSingleTask">新建单图</button>
-        </div>
-        <div class="generation-task-list" data-generation-task-list></div>
-      </section>
 <div class="sidebar-tip">
         <strong>PROTOTYPE · 01</strong>
         <p>Local routing. No data uploaded.</p>
@@ -1398,6 +1387,18 @@
       </div>
     </div>
   </div>
+
+  <dialog id="generationTaskDeleteDialog" class="generation-task-delete-dialog">
+    <form method="dialog">
+      <h2>删除这个任务？</h2>
+      <p><strong data-task-delete-name></strong> 将从任务列表移除，此操作不可撤销。</p>
+      <div class="generation-task-delete-actions">
+        <button type="submit" value="cancel" data-cancel-task-delete>取消</button>
+        <button type="button" class="danger-button" data-confirm-task-delete>确认删除</button>
+      </div>
+      <p class="generation-task-delete-feedback" data-task-delete-feedback aria-live="polite"></p>
+    </form>
+  </dialog>
 
   <script src="uploadFileCollection.js"></script>
   <script src="assetLibrarySelection.js"></script>

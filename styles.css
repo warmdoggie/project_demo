@@ -54,19 +54,19 @@ html[data-theme="day"] {
 
 .generation-task-sidebar {
   display: grid;
-  gap: 10px;
-  min-height: 0;
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
+  gap: 4px;
 }
 
-.generation-task-actions {
+.generation-nav-group { min-width: 0; }
+
+.generation-task-group-panel {
   display: grid;
-  grid-template-columns: 1fr 1fr;
   gap: 6px;
+  padding: 3px 4px 8px 28px;
 }
 
-.generation-task-actions button,
+.generation-task-new,
+.generation-task-all,
 .generation-task-entry {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -74,28 +74,43 @@ html[data-theme="day"] {
   background: var(--surface-soft);
 }
 
-.generation-task-actions button {
+.generation-task-new,
+.generation-task-all {
+  width: 100%;
   padding: 7px 5px;
   font-size: 12px;
+  text-align: left;
 }
 
 .generation-task-list {
   display: grid;
   gap: 6px;
-  max-height: 34vh;
+}
+
+.generation-nav-group.show-all .generation-task-list {
+  max-height: min(34vh, 360px);
   overflow: auto;
 }
 
 .generation-task-entry {
   position: relative;
   display: grid;
-  gap: 3px;
+  grid-template-columns: minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 6px;
   width: 100%;
-  padding: 9px 10px;
+  padding: 7px;
   text-align: left;
 }
 
-.generation-task-entry strong {
+.generation-task-entry-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.generation-task-entry strong,
+.generation-task-entry small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -116,7 +131,71 @@ html[data-theme="day"] {
   background: var(--accent);
 }
 
-.app-shell.sidebar-collapsed .generation-task-sidebar { display: none; }
+.generation-task-count {
+  min-width: 18px;
+  margin-left: auto;
+  padding: 2px 5px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 11px;
+  text-align: center;
+}
+
+.generation-task-chevron {
+  color: var(--muted);
+  transition: transform .2s var(--ease);
+}
+
+.generation-nav-group.expanded .generation-task-chevron { transform: rotate(90deg); }
+
+.generation-task-delete {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+}
+
+.generation-task-delete:hover,
+.generation-task-delete:focus-visible {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.generation-task-delete svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.generation-task-delete-dialog {
+  width: min(360px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.generation-task-delete-dialog::backdrop { background: rgba(0, 0, 0, .42); }
+.generation-task-delete-dialog h2 { margin-top: 0; }
+.generation-task-delete-dialog p { color: var(--muted); }
+.generation-task-delete-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.generation-task-delete-feedback { min-height: 20px; margin-bottom: 0; color: var(--danger); }
+
+.app-shell.sidebar-collapsed .generation-task-sidebar { display: grid; }
+.app-shell.sidebar-collapsed .generation-task-group-panel,
+.app-shell.sidebar-collapsed .generation-task-count,
+.app-shell.sidebar-collapsed .generation-task-chevron { display: none; }
 
 @media (max-width: 760px) {
   .generation-task-list { max-height: 24vh; }
@@ -9739,6 +9818,15 @@ html[data-theme="day"] .history-select-visible {
     display: grid;
   }
 
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-count,
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-chevron {
+    display: inline;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-group-panel:not([hidden]) {
+    display: grid;
+  }
+
   .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card {
     justify-content: flex-start;
     padding-right: 7px;
@@ -9781,6 +9869,15 @@ html[data-theme="day"] .history-select-visible {
   }
 
   .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-sidebar {
+    display: grid;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-count,
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-chevron {
+    display: inline;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-group-panel:not([hidden]) {
     display: grid;
   }
 

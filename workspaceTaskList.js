@@ -5,142 +5,301 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameWorkspaceTaskList = api;
 }(typeof window !== "undefined" ? window : globalThis, (lifecycle) => {
-  const LOCAL_STATES = {
-    draft: "draft",
-    uploading: "submitting",
-    creating: "submitting",
-    queued: "queued",
-    save_failed: "failed"
-  };
+  const LOCAL_STATES = { draft: "draft", uploading: "submitting", creating: "submitting", queued: "queued", save_failed: "failed" };
   const STATUS_LABELS = {
-    partial_completed: "部分完成",
-    draft: "草稿",
-    submitting: "提交中",
-    queued: "排队中",
-    generating: "生成中",
-    waiting_review: "待确认",
-    partial_failed: "部分失败",
-    failed: "失败",
-    completed: "已完成"
+    partial_completed: "部分完成", draft: "草稿", submitting: "提交中", queued: "排队中",
+    generating: "生成中", waiting_review: "待确认", partial_failed: "部分失败", failed: "失败", completed: "已完成"
   };
+  const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "precision"]);
+  const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", precision: "未命名精修" };
 
   function mergeWorkspaceEntries({ drafts = [], tasks = [], unreadTaskIds = new Set() }) {
     const localEntries = drafts.map((draft) => ({
-      id: draft.id,
-      source: "local-draft",
-      title: draft.title || (draft.workflowType === "suite" ? "未命名套图" : "未命名单图"),
-      workflowType: draft.workflowType,
-      updatedAt: draft.updatedAt,
-      state: LOCAL_STATES[draft.status] || "draft",
-      progress: 0,
-      unread: false
+      id: draft.id, source: "local-draft", title: draft.title || DEFAULT_TITLES[draft.workflowType],
+      workflowType: draft.workflowType, updatedAt: draft.updatedAt, state: LOCAL_STATES[draft.status] || "draft",
+      progress: 0, unread: false
     }));
     const serverEntries = tasks.map((task) => ({
-      id: task.id,
-      source: "server-task",
-      title: task.title || (task.workflowType === "suite" ? "未命名套图" : "未命名单图"),
-      workflowType: task.workflowType,
-      updatedAt: task.updatedAt,
-      state: task.state,
-      progress: Number(task.progress || 0),
-      unread: unreadTaskIds.has(task.id)
+      id: task.id, source: "server-task", title: task.title || DEFAULT_TITLES[task.workflowType],
+      workflowType: task.workflowType, ownerUserId: task.ownerUserId, updatedAt: task.updatedAt,
+      state: task.state, progress: Number(task.progress || 0), unread: unreadTaskIds.has(task.id)
     }));
     return [...localEntries, ...serverEntries]
       .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
   }
 
+  function groupWorkspaceEntries(entries = []) {
+    const grouped = Object.fromEntries(GROUPED_WORKFLOWS.map((workflowType) => [workflowType, {
+      workflowType, count: 0, latest: null, entries: []
+    }]));
+    entries.forEach((entry) => { if (grouped[entry.workflowType]) grouped[entry.workflowType].entries.push(entry); });
+    GROUPED_WORKFLOWS.forEach((workflowType) => {
+      const group = grouped[workflowType];
+      group.entries.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
+        || String(a.id || "").localeCompare(String(b.id || "")));
+      group.count = group.entries.length;
+      group.latest = group.entries[0] || null;
+    });
+    return grouped;
+  }
+
+  function visibleGroupEntries(group, showAll) {
+    if (!group) return [];
+    return showAll ? group.entries : [group.latest].filter(Boolean);
+  }
+
+  function createLatestRefreshController({ load, apply }) {
+    let requestedVersion = 0;
+    let running = null;
+    async function drain() {
+      while (true) {
+        const version = requestedVersion;
+        const value = await load();
+        if (version === requestedVersion) {
+          await apply(value);
+          return;
+        }
+      }
+    }
+    function refresh() {
+      requestedVersion += 1;
+      if (!running) running = drain().finally(() => { running = null; });
+      return running;
+    }
+    return { refresh };
+  }
+
+  async function deleteWorkspaceEntry({ remove, commit = async () => {}, onDeleted, refresh }) {
+    await remove();
+    await commit();
+    let syncError = null;
+    try {
+      await onDeleted();
+    } catch (error) {
+      syncError = error;
+    }
+    try {
+      await refresh();
+    } catch (error) {
+      syncError ||= error;
+    }
+    return { deleted: true, syncError };
+  }
+
   function mountWorkspaceTaskList({
-    root: rootElement,
-    fetchSummaries,
-    draftStore,
-    coordinator,
-    userId,
-    intervalMs = 3000,
-    getActiveWorkspaceRef = () => null
+    root: rootElement, fetchSummaries, draftStore, coordinator, userId, intervalMs = 3000,
+    getActiveWorkspaceRef = () => null, getActiveWorkflowType = () => null,
+    createWorkflow = () => {}, deleteServerTask = async () => {}, canDeleteServerTask = () => true,
+    onDeleted = () => {}
   }) {
-    const listElement = rootElement.querySelector("[data-generation-task-list]") || rootElement;
+    const groupElements = new Map(GROUPED_WORKFLOWS.map((workflowType) => [
+      workflowType, rootElement.querySelector(`[data-generation-task-group="${workflowType}"]`)
+    ]));
+    const hasGroupMarkup = [...groupElements.values()].every((element) => element?.classList && element?.querySelector);
+    const legacyListElement = hasGroupMarkup
+      ? null : (rootElement.querySelector("[data-generation-task-list]") || rootElement);
+    const dialog = document.querySelector?.("#generationTaskDeleteDialog") || rootElement.querySelector?.("#generationTaskDeleteDialog");
+    const expanded = new Map();
+    const showAll = new Map();
     const unreadTaskIds = new Set();
     const previousStates = new Map();
+    let initializedExpansion = false;
+    let lastGroups = groupWorkspaceEntries();
+    let pendingDelete = null;
     let timer = null;
-    let refreshing = false;
     let disposed = false;
 
-    function render(entries) {
-      const fragment = document.createDocumentFragment();
-      entries.forEach((entry) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "generation-task-entry";
-        button.dataset.workspaceSource = entry.source;
-        button.dataset.workspaceId = entry.id;
-        button.dataset.state = entry.state;
-
-        const title = document.createElement("strong");
-        title.textContent = entry.title;
-        const status = document.createElement("small");
-        status.textContent = ["generating", "partial_completed"].includes(entry.state)
-          ? `${STATUS_LABELS[entry.state]} ${entry.progress}%`
-          : (STATUS_LABELS[entry.state] || entry.state);
-        button.append(title, status);
-        if (entry.unread) {
-          const unread = document.createElement("i");
-          unread.className = "generation-task-unread";
-          unread.setAttribute("aria-label", "有新结果");
-          button.append(unread);
-        }
-        fragment.append(button);
-      });
-      listElement.replaceChildren(fragment);
+    function renderEntry(entry) {
+      const article = document.createElement("article");
+      article.className = "generation-task-entry";
+      article.dataset.workspaceSource = entry.source;
+      article.dataset.workspaceId = entry.id;
+      article.dataset.workflowType = entry.workflowType;
+      article.dataset.state = entry.state;
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "generation-task-entry-copy";
+      open.dataset.openWorkspace = "";
+      const title = document.createElement("strong");
+      title.textContent = entry.title;
+      const status = document.createElement("small");
+      status.textContent = ["generating", "partial_completed"].includes(entry.state)
+        ? `${STATUS_LABELS[entry.state]} ${entry.progress}%` : (STATUS_LABELS[entry.state] || entry.state);
+      open.append(title, status);
+      if (entry.unread) {
+        const unread = document.createElement("i");
+        unread.className = "generation-task-unread";
+        unread.setAttribute("aria-label", "有新结果");
+        open.append(unread);
+      }
+      article.append(open);
+      if (entry.source === "local-draft" || canDeleteServerTask(entry)) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "generation-task-delete";
+        remove.dataset.deleteWorkspace = "";
+        remove.setAttribute("aria-label", `删除${entry.title}`);
+        remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"></path></svg>';
+        article.append(remove);
+      }
+      return article;
     }
 
-    async function refresh() {
-      if (disposed || refreshing) return;
-      refreshing = true;
-      try {
-        const [drafts, response] = await Promise.all([
-          draftStore.list(userId),
-          fetchSummaries()
-        ]);
+    function render(groups) {
+      lastGroups = groups;
+      if (legacyListElement) {
+        legacyListElement.replaceChildren(...Object.values(groups).flatMap((group) => group.entries).map(renderEntry));
+        return;
+      }
+      GROUPED_WORKFLOWS.forEach((workflowType) => {
+        const root = groupElements.get(workflowType);
+        if (!root) return;
+        const group = groups[workflowType];
+        const isExpanded = expanded.get(workflowType) === true;
+        const isShowAll = showAll.get(workflowType) === true;
+        root.classList.toggle("expanded", isExpanded);
+        root.classList.toggle("show-all", isShowAll);
+        const panel = root.querySelector(".generation-task-group-panel");
+        panel.hidden = !isExpanded;
+        const count = root.querySelector("[data-task-group-count]");
+        count.textContent = String(group.count);
+        count.hidden = group.count === 0;
+        const list = root.querySelector("[data-task-group-list]");
+        list.replaceChildren(...visibleGroupEntries(group, isShowAll).map(renderEntry));
+        const all = root.querySelector("[data-task-group-all]");
+        all.hidden = group.count <= 1;
+        all.textContent = isShowAll ? "收起，仅显示最近任务" : `查看全部 ${group.count} 个任务`;
+      });
+    }
+
+    const refreshController = createLatestRefreshController({
+      load: () => Promise.all([draftStore.list(userId), fetchSummaries()]),
+      apply: async ([drafts, response]) => {
         if (disposed) return;
         const tasks = response?.tasks || [];
         const active = getActiveWorkspaceRef();
         tasks.forEach((task) => {
           const previous = previousStates.get(task.id);
-          const transitioned = previous && !lifecycle.isTaskSummaryTerminal(previous)
-            && lifecycle.isTaskSummaryTerminal(task.state);
-          const isActive = active?.source === "server-task" && active.id === task.id;
-          if (transitioned && !isActive) unreadTaskIds.add(task.id);
+          const transitioned = previous && !lifecycle.isTaskSummaryTerminal(previous) && lifecycle.isTaskSummaryTerminal(task.state);
+          if (transitioned && !(active?.source === "server-task" && active.id === task.id)) unreadTaskIds.add(task.id);
           previousStates.set(task.id, task.state);
         });
-        render(mergeWorkspaceEntries({ drafts, tasks, unreadTaskIds }));
+        if (!initializedExpansion) {
+          const activeWorkflow = getActiveWorkflowType();
+          GROUPED_WORKFLOWS.forEach((workflowType) => expanded.set(workflowType, workflowType === activeWorkflow));
+          initializedExpansion = true;
+        }
+        render(groupWorkspaceEntries(mergeWorkspaceEntries({ drafts, tasks, unreadTaskIds })));
+      }
+    });
+
+    function refresh() {
+      if (disposed) return Promise.resolve();
+      return refreshController.refresh();
+    }
+
+    function setExpanded(workflowType, value) {
+      if (!GROUPED_WORKFLOWS.includes(workflowType)) return;
+      initializedExpansion = true;
+      expanded.set(workflowType, Boolean(value));
+      render(lastGroups);
+    }
+
+    function setShowAll(workflowType, value) {
+      if (!GROUPED_WORKFLOWS.includes(workflowType)) return;
+      showAll.set(workflowType, Boolean(value));
+      render(lastGroups);
+    }
+
+    function stopEvent(event) { event.preventDefault?.(); event.stopPropagation?.(); }
+
+    function openDelete(entryElement) {
+      pendingDelete = {
+        source: entryElement.dataset.workspaceSource, id: entryElement.dataset.workspaceId,
+        workflowType: entryElement.dataset.workflowType,
+        title: entryElement.querySelector("strong")?.textContent || "任务"
+      };
+      dialog.querySelector("[data-task-delete-name]").textContent = pendingDelete.title;
+      dialog.querySelector("[data-task-delete-feedback]").textContent = "";
+      dialog.showModal();
+    }
+
+    async function confirmDelete() {
+      if (!pendingDelete) return;
+      const target = pendingDelete;
+      const confirm = dialog.querySelector("[data-confirm-task-delete]");
+      const feedback = dialog.querySelector("[data-task-delete-feedback]");
+      confirm.disabled = true;
+      try {
+        const result = await deleteWorkspaceEntry({
+          remove: () => target.source === "local-draft"
+            ? draftStore.delete(userId, target.id)
+            : deleteServerTask(target.id),
+          commit: async () => {
+            const group = lastGroups[target.workflowType];
+            if (group) {
+              group.entries = group.entries.filter((entry) => !(entry.source === target.source && entry.id === target.id));
+              group.count = group.entries.length;
+              group.latest = group.entries[0] || null;
+              render(lastGroups);
+            }
+            pendingDelete = null;
+            dialog.close();
+          },
+          onDeleted: () => onDeleted(target),
+          refresh
+        });
+        if (result.syncError) console.error("Deleted task list refresh failed", result.syncError);
+      } catch (error) {
+        feedback.textContent = `删除失败：${error.message}`;
       } finally {
-        refreshing = false;
+        confirm.disabled = false;
       }
     }
 
     function onClick(event) {
+      const remove = event.target.closest?.("[data-delete-workspace]");
+      if (remove) { stopEvent(event); openDelete(remove.closest(".generation-task-entry")); return; }
+      if (event.target.closest?.("[data-confirm-task-delete]")) { stopEvent(event); void confirmDelete(); return; }
+      if (event.target.closest?.("[data-cancel-task-delete]")) { pendingDelete = null; return; }
+      const groupRoot = event.target.closest?.("[data-generation-task-group]");
+      const workflowType = groupRoot?.dataset.generationTaskGroup;
+      if (event.target.closest?.("[data-task-group-all]")) { stopEvent(event); setShowAll(workflowType, !showAll.get(workflowType)); return; }
+      if (event.target.closest?.("[data-task-group-new]")) { stopEvent(event); createWorkflow(workflowType); return; }
       const entry = event.target.closest?.("[data-workspace-source][data-workspace-id]");
-      if (!entry || !rootElement.contains(entry)) return;
-      unreadTaskIds.delete(entry.dataset.workspaceId);
-      coordinator.activate({ source: entry.dataset.workspaceSource, id: entry.dataset.workspaceId });
+      if (entry) {
+        stopEvent(event);
+        unreadTaskIds.delete(entry.dataset.workspaceId);
+        coordinator.activate({ source: entry.dataset.workspaceSource, id: entry.dataset.workspaceId });
+        return;
+      }
+      if (event.target.closest?.("[data-task-workflow]")) setExpanded(workflowType, !expanded.get(workflowType));
     }
 
     function start() {
       if (disposed || timer) return;
       rootElement.addEventListener("click", onClick);
+      dialog?.addEventListener?.("click", onClick);
       refresh();
       timer = setInterval(refresh, intervalMs);
     }
-
     function dispose() {
       disposed = true;
       if (timer) clearInterval(timer);
       timer = null;
       rootElement.removeEventListener("click", onClick);
+      dialog?.removeEventListener?.("click", onClick);
     }
-
-    return { start, refresh, dispose };
+    return { dispose, refresh, setExpanded, setShowAll, start };
   }
 
-  return { mergeWorkspaceEntries, mountWorkspaceTaskList, STATUS_LABELS };
+  return {
+    createLatestRefreshController,
+    deleteWorkspaceEntry,
+    groupWorkspaceEntries,
+    mergeWorkspaceEntries,
+    mountWorkspaceTaskList,
+    visibleGroupEntries,
+    STATUS_LABELS
+  };
 }));

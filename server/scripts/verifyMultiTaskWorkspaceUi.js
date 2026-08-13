@@ -1,7 +1,15 @@
 const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { mergeWorkspaceEntries, mountWorkspaceTaskList } = require("../../workspaceTaskList");
+const {
+  createLatestRefreshController,
+  deleteWorkspaceEntry,
+  groupWorkspaceEntries,
+  mergeWorkspaceEntries,
+  mountWorkspaceTaskList,
+  visibleGroupEntries
+} = require("../../workspaceTaskList");
+const { dispatchGenerationWorkspace } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -21,6 +29,7 @@ assert.equal(entries.length, 2, "entries with the same title must remain isolate
 assert.deepEqual(entries.map((entry) => entry.id), ["task_b", "draft_a"]);
 assert.equal(entries[0].source, "server-task");
 assert.equal(entries[0].unread, true);
+assert.equal(mergeWorkspaceEntries({ tasks: [{ id: "owned", workflowType: "single", ownerUserId: "user_a" }] })[0].ownerUserId, "user_a");
 assert.equal(entries[1].source, "local-draft");
 assert.equal(entries[1].state, "draft");
 assert.equal(mergeWorkspaceEntries({
@@ -30,12 +39,45 @@ assert.equal(lifecycle.isTaskSummaryTerminal("completed"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("waiting_review"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("generating"), false);
 
+const grouped = groupWorkspaceEntries([
+  { id: "suite_old", workflowType: "suite", updatedAt: "2026-08-01T01:00:00Z" },
+  { id: "precision_new", workflowType: "precision", updatedAt: "2026-08-01T03:00:00Z" },
+  { id: "suite_new", workflowType: "suite", updatedAt: "2026-08-01T02:00:00Z" },
+  { id: "sku_hidden", workflowType: "sku_image", updatedAt: "2026-08-01T04:00:00Z" }
+]);
+assert.equal(grouped.suite.count, 2);
+assert.equal(grouped.suite.latest.id, "suite_new");
+assert.deepEqual(grouped.suite.entries.map((entry) => entry.id), ["suite_new", "suite_old"]);
+assert.equal(grouped.single.count, 0);
+assert.equal(grouped.single.latest, null);
+assert.equal(grouped.precision.latest.id, "precision_new");
+assert.equal(Object.hasOwn(grouped, "sku_image"), false);
+assert.deepEqual(visibleGroupEntries(grouped.suite, false).map((entry) => entry.id), ["suite_new"]);
+assert.deepEqual(visibleGroupEntries(grouped.suite, true).map((entry) => entry.id), ["suite_new", "suite_old"]);
+assert.deepEqual(visibleGroupEntries(grouped.single, false), []);
+
+let dispatchedPrecision = null;
+const precisionWorkspace = { task: { id: "precision_task", workflowType: "precision" } };
+const precisionContext = { workspaceRef: { source: "server-task", id: "precision_task" } };
+dispatchGenerationWorkspace(precisionWorkspace, precisionContext, {
+  precision: (workspace, context) => { dispatchedPrecision = { workspace, context }; }
+});
+assert.deepEqual(dispatchedPrecision, { workspace: precisionWorkspace, context: precisionContext });
+
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 assert(html.includes('id="generationTaskSidebar"'));
 assert(html.includes('id="newSuiteTask"'));
 assert(html.includes('id="newSingleTask"'));
+assert(html.includes('id="newPrecisionTask"'));
+for (const workflow of ["suite", "single", "precision"]) {
+  assert(html.includes(`data-generation-task-group="${workflow}"`));
+  assert(html.includes(`data-task-workflow="${workflow}"`));
+}
+assert(html.includes('id="generationTaskDeleteDialog"'));
+assert(html.includes("data-confirm-task-delete"));
+assert.equal(html.includes('class="generation-task-actions"'), false);
 assert(styles.includes('.generation-task-entry[data-state="generating"]'));
 assert(styles.includes(".generation-task-unread"));
 assert(app.includes("intervalMs: 3000"));
@@ -134,11 +176,44 @@ async function verifyDisposedRefreshCannotRender() {
   }
 }
 
+async function verifyNewestRefreshWins() {
+  const first = deferred();
+  const second = deferred();
+  const applied = [];
+  let calls = 0;
+  const controller = createLatestRefreshController({
+    load: () => (++calls === 1 ? first.promise : second.promise),
+    apply: (value) => applied.push(value)
+  });
+  const oldRefresh = controller.refresh();
+  const newRefresh = controller.refresh();
+  first.resolve("old");
+  await Promise.resolve();
+  second.resolve("new");
+  await Promise.all([oldRefresh, newRefresh]);
+  assert.deepEqual(applied, ["new"], "a stale poll cannot restore a deleted task");
+}
+
+async function verifyDeleteSuccessSurvivesRefreshFailure() {
+  const effects = [];
+  const result = await deleteWorkspaceEntry({
+    remove: async () => effects.push("removed"),
+    commit: async () => effects.push("committed"),
+    onDeleted: async () => effects.push("cleaned"),
+    refresh: async () => { throw new Error("refresh unavailable"); }
+  });
+  assert.deepEqual(effects, ["removed", "committed", "cleaned"]);
+  assert.equal(result.deleted, true);
+  assert.equal(result.syncError.message, "refresh unavailable");
+}
+
 (async () => {
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
+  await verifyNewestRefreshWins();
+  await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 16 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 21 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

@@ -152,12 +152,27 @@ function createGenerationScheduler({
     return snapshot();
   }
 
+  function cancel(predicate) {
+    if (typeof predicate !== "function") throw new TypeError("cancel predicate must be a function");
+    const removed = [];
+    for (let index = queue.length - 1; index >= 0; index -= 1) {
+      const workId = queue[index];
+      if (!predicate(workId)) continue;
+      queue.splice(index, 1);
+      queuedIds.delete(workId);
+      taskIds.delete(workId);
+      removed.unshift(workId);
+    }
+    resolveIdleWaiters();
+    return removed;
+  }
+
   function whenIdle() {
     if (!activeCount && !queue.length && !dispatching && !dispatchPending) return Promise.resolve();
     return new Promise((resolve) => idleWaiters.push(resolve));
   }
 
-  return { enqueue, recover, snapshot, whenIdle };
+  return { cancel, enqueue, recover, snapshot, whenIdle };
 }
 
 module.exports = { createGenerationScheduler };

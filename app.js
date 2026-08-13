@@ -258,6 +258,7 @@ let generationActiveWorkspaceRef = null;
 function disposeGenerationWorkspace() {
   window.TemuPromptOptimization?.disposeActiveTask?.();
   window.FrameSingleWorkspace?.disposeSingleTask?.();
+  window.PrecisionWorkspace?.reset?.();
   generationWorkspaceTaskList?.dispose();
   generationWorkspaceCoordinator?.dispose();
   generationWorkspaceTaskList = null;
@@ -266,8 +267,10 @@ function disposeGenerationWorkspace() {
   generationActiveWorkspaceRef = null;
   const suiteButton = document.querySelector("#newSuiteTask");
   const singleButton = document.querySelector("#newSingleTask");
+  const precisionButton = document.querySelector("#newPrecisionTask");
   if (suiteButton) suiteButton.onclick = null;
   if (singleButton) singleButton.onclick = null;
+  if (precisionButton) precisionButton.onclick = null;
 }
 
 async function initializeGenerationWorkspace(user) {
@@ -314,6 +317,13 @@ async function initializeGenerationWorkspace(user) {
           if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
           else window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
         },
+        precision: async () => {
+          showView("precision");
+          if (context.workspaceRef.source === "local-draft") {
+            throw new Error("Precision local drafts are not supported");
+          }
+          await window.PrecisionWorkspace?.open?.({ taskId: workspace.task.id });
+        },
         sku_image: async () => {
           showView("skuImage");
           await window.FrameSkuImageWorkspace?.openServerTask?.(workspace, context);
@@ -328,10 +338,31 @@ async function initializeGenerationWorkspace(user) {
     coordinator: generationWorkspaceCoordinator,
     fetchSummaries: () => apiRequest("/api/tasks/summaries", { method: "GET" }),
     getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
+    getActiveWorkflowType: () => ({
+      promptOptimization: "suite",
+      single: "single",
+      precision: "precision"
+    })[document.body.dataset.view] || null,
+    createWorkflow: (workflowType) => {
+      if (workflowType === "precision") {
+        generationActiveWorkspaceRef = null;
+        window.PrecisionWorkspace?.reset?.();
+        showView("precision");
+        return;
+      }
+      generationWorkspaceCoordinator.createDraft(workflowType);
+    },
+    deleteServerTask: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" }),
+    canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
+    onDeleted: async (deleted) => {
+      if (generationActiveWorkspaceRef?.id !== deleted.id) return;
+      if (deleted.workflowType === "suite") window.TemuPromptOptimization?.disposeActiveTask?.();
+      if (deleted.workflowType === "single") window.FrameSingleWorkspace?.disposeSingleTask?.();
+      if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
+      generationActiveWorkspaceRef = null;
+    },
     intervalMs: 3000
   });
-  document.querySelector("#newSuiteTask").onclick = () => generationWorkspaceCoordinator.createDraft("suite");
-  document.querySelector("#newSingleTask").onclick = () => generationWorkspaceCoordinator.createDraft("single");
   generationWorkspaceTaskList.start();
 }
 

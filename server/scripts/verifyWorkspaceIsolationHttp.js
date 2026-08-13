@@ -449,7 +449,22 @@ async function main() {
       assert.equal(response.body.data.auditLogs.some((entry) => entry.action === "workspace.identity_override_rejected"), true);
     });
 
-    assert.equal(cases, 61);
+    await verify(() => rejectedWithoutSideEffects(userA, "DELETE", "/api/tasks/task_b", undefined, 404, "NOT_FOUND"));
+    await verify(() => rejectedWithoutSideEffects(admin, "DELETE", "/api/tasks/task_b", undefined, 403, "READ_ONLY_ADMIN_ACCESS"));
+    await verify(async () => {
+      const created = await userA.request("POST", "/api/tasks", {
+        title: "Delete through HTTP",
+        workflowType: "single"
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const taskId = created.body.data.task.id;
+      const response = await userA.request("DELETE", `/api/tasks/${taskId}`);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.deepEqual(response.body.data, { taskId, deleted: true });
+      assert.equal(database.current.tasks.some((task) => task.id === taskId), false);
+    });
+
+    assert.equal(cases, 64);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
   } finally {
     await close(server);

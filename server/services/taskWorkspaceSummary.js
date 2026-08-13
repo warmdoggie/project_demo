@@ -30,6 +30,7 @@ function projectTaskWorkspaceSummary({ task, jobs = [], owner }) {
   const result = {
     id: task.id,
     title: task.title,
+    ownerUserId: task.ownerUserId,
     workflowType: task.workflowType,
     updatedAt: latestTimestamp(task, latestJob),
     state: workspaceState(task, latestJob),
