@@ -9,7 +9,7 @@ const {
   mountWorkspaceTaskList,
   visibleGroupEntries
 } = require("../../workspaceTaskList");
-const { dispatchGenerationWorkspace } = require("../../app");
+const { dispatchGenerationWorkspace, startNewGenerationWorkflow } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -43,7 +43,8 @@ const grouped = groupWorkspaceEntries([
   { id: "suite_old", workflowType: "suite", updatedAt: "2026-08-01T01:00:00Z" },
   { id: "precision_new", workflowType: "precision", updatedAt: "2026-08-01T03:00:00Z" },
   { id: "suite_new", workflowType: "suite", updatedAt: "2026-08-01T02:00:00Z" },
-  { id: "sku_hidden", workflowType: "sku_image", updatedAt: "2026-08-01T04:00:00Z" }
+  { id: "sku_old", workflowType: "sku_image", updatedAt: "2026-08-01T03:30:00Z" },
+  { id: "sku_new", workflowType: "sku_image", updatedAt: "2026-08-01T04:00:00Z" }
 ]);
 assert.equal(grouped.suite.count, 2);
 assert.equal(grouped.suite.latest.id, "suite_new");
@@ -51,7 +52,10 @@ assert.deepEqual(grouped.suite.entries.map((entry) => entry.id), ["suite_new", "
 assert.equal(grouped.single.count, 0);
 assert.equal(grouped.single.latest, null);
 assert.equal(grouped.precision.latest.id, "precision_new");
-assert.equal(Object.hasOwn(grouped, "sku_image"), false);
+assert.equal(grouped.sku_image.count, 2);
+assert.equal(grouped.sku_image.latest.id, "sku_new");
+assert.deepEqual(grouped.sku_image.entries.map((entry) => entry.id), ["sku_new", "sku_old"]);
+assert.deepEqual(visibleGroupEntries(grouped.sku_image, false).map((entry) => entry.id), ["sku_new"]);
 assert.deepEqual(visibleGroupEntries(grouped.suite, false).map((entry) => entry.id), ["suite_new"]);
 assert.deepEqual(visibleGroupEntries(grouped.suite, true).map((entry) => entry.id), ["suite_new", "suite_old"]);
 assert.deepEqual(visibleGroupEntries(grouped.single, false), []);
@@ -64,17 +68,32 @@ dispatchGenerationWorkspace(precisionWorkspace, precisionContext, {
 });
 assert.deepEqual(dispatchedPrecision, { workspace: precisionWorkspace, context: precisionContext });
 
+async function verifyNewSkuWaitsForWorkspaceDeactivation() {
+  const newWorkflowEffects = [];
+  await startNewGenerationWorkflow("sku_image", {
+    clearActive: async () => newWorkflowEffects.push("clear"),
+    createDraft: (workflowType) => newWorkflowEffects.push(`draft:${workflowType}`),
+    resetPrecision: () => newWorkflowEffects.push("precision"),
+    resetSku: () => newWorkflowEffects.push("sku"),
+    showView: (view) => newWorkflowEffects.push(`view:${view}`)
+  });
+  assert.deepEqual(newWorkflowEffects, ["clear", "sku", "view:skuImage"]);
+}
+
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 assert(html.includes('id="generationTaskSidebar"'));
 assert(html.includes('id="newSuiteTask"'));
 assert(html.includes('id="newSingleTask"'));
+assert(html.includes('id="newSkuImageTask"'));
 assert(html.includes('id="newPrecisionTask"'));
-for (const workflow of ["suite", "single", "precision"]) {
+for (const workflow of ["suite", "single", "sku_image", "precision"]) {
   assert(html.includes(`data-generation-task-group="${workflow}"`));
   assert(html.includes(`data-task-workflow="${workflow}"`));
 }
+assert(html.indexOf('data-generation-task-group="single"') < html.indexOf('data-generation-task-group="sku_image"'));
+assert(html.indexOf('data-generation-task-group="sku_image"') < html.indexOf('data-generation-task-group="precision"'));
 assert(html.includes('id="generationTaskDeleteDialog"'));
 assert(html.includes("data-confirm-task-delete"));
 assert(html.includes("data-task-delete-title"));
@@ -219,6 +238,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
 }
 
 (async () => {
+  await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();

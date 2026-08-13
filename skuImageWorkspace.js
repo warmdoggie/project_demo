@@ -7,6 +7,7 @@
 }(typeof window !== "undefined" ? window : globalThis, (lifecycle) => {
   let mountedController = null;
   let mountedRestoreServerTask = null;
+  let mountedNewTask = null;
   let mountedView = null;
   const PRODUCT_ASSET_TYPES = new Set(["product_white_bg", "product_angle", "product_standard"]);
   const TERMINAL_JOB_STATUSES = new Set(["succeeded", "manual_review_required", "partial_failed", "failed"]);
@@ -125,6 +126,24 @@
 
     function setPrompt(value) {
       update({ userPrompt: String(value || "") });
+    }
+
+    function reset() {
+      inputRevision += 1;
+      uploadRun += 1;
+      groupRun += 1;
+      files = [];
+      state = {
+        phase: "idle",
+        taskId: null,
+        assets: [],
+        userPrompt: "",
+        facts: { productType: "", skuName: "", colorDescription: "", colorValue: "", textureType: "", notes: "" },
+        groups: { texture: { phase: "idle", job: null, versions: [], assets: [], error: "" } },
+        message: ""
+      };
+      listeners.forEach((listener) => listener(snapshot()));
+      return snapshot();
     }
 
     async function restoreServerTask(detail = {}, context = {}) {
@@ -325,6 +344,7 @@
       generate,
       getState: snapshot,
       regenerate,
+      reset,
       restoreServerTask,
       setField,
       setFiles,
@@ -493,8 +513,16 @@
       selectedFileCount = 0;
       return controller.restoreServerTask(detail, context);
     };
+    const resetMountedWorkspace = () => {
+      revokePreviews();
+      selectedFileCount = 0;
+      const fileInput = byId("skuImageFiles");
+      if (fileInput) fileInput.value = "";
+      return controller.reset();
+    };
     mountedController = controller;
     mountedRestoreServerTask = restoreMountedServerTask;
+    mountedNewTask = resetMountedWorkspace;
     mountedView = view;
     return {
       controller,
@@ -504,6 +532,7 @@
         if (mountedController === controller) {
           mountedController = null;
           mountedRestoreServerTask = null;
+          mountedNewTask = null;
           mountedView = null;
         }
       }
@@ -522,5 +551,11 @@
     return mountedRestoreServerTask(detail, context);
   }
 
-  return { createController, mount, open, openServerTask, skuProgressCopy, skuSlotProgress };
+  function newTask() {
+    if (!mountedView || !mountedNewTask) return null;
+    mountedView.hidden = false;
+    return mountedNewTask();
+  }
+
+  return { createController, mount, newTask, open, openServerTask, skuProgressCopy, skuSlotProgress };
 }));

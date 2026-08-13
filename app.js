@@ -84,8 +84,53 @@ function dispatchGenerationWorkspace(workspace, context, handlers = {}) {
   return handler(workspace, context);
 }
 
+async function saveLocalDraftBeforeDispose({ userId, draft, capture, dispose = () => {}, put, now = () => new Date().toISOString() }) {
+  const captured = capture?.();
+  if (!captured) {
+    dispose();
+    return null;
+  }
+  const timestamp = now();
+  const updated = {
+    ...draft,
+    title: captured.title ?? draft.title,
+    formState: captured.formState || captured,
+    selectedAssets: captured.selectedAssets || draft.selectedAssets,
+    attachments: captured.attachments || draft.attachments,
+    updatedAt: timestamp,
+    lastViewedAt: timestamp
+  };
+  await put(userId, updated);
+  dispose();
+  return updated;
+}
+
+async function startNewGenerationWorkflow(workflowType, {
+  clearActive = () => {}, createDraft, resetPrecision = () => {}, resetSku = () => {}, showView: showTargetView = () => {}
+}) {
+  if (workflowType === "precision") {
+    await clearActive();
+    resetPrecision();
+    showTargetView("precision");
+    return;
+  }
+  if (workflowType === "sku_image") {
+    await clearActive();
+    resetSku();
+    showTargetView("skuImage");
+    return;
+  }
+  return createDraft(workflowType);
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { createProductStandardizationAvailability, createSingleWorkspaceState, dispatchGenerationWorkspace };
+  module.exports = {
+    createProductStandardizationAvailability,
+    createSingleWorkspaceState,
+    dispatchGenerationWorkspace,
+    saveLocalDraftBeforeDispose,
+    startNewGenerationWorkflow
+  };
 }
 
 if (typeof document !== "undefined") {
@@ -286,22 +331,20 @@ async function initializeGenerationWorkspace(user) {
     loadServerTask: (taskId, { signal } = {}) => apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal }),
     saveActiveView: async (workspaceRef) => {
       if (workspaceRef.source !== "local-draft") return;
-      window.TemuPromptOptimization?.disposeActiveTask?.();
-      window.FrameSingleWorkspace?.disposeSingleTask?.();
       const draft = await generationDraftStore.get(userId, workspaceRef.id);
       if (!draft) return;
-      const captured = draft.workflowType === "suite"
-        ? window.TemuPromptOptimization?.captureDraft?.()
-        : window.FrameSingleWorkspace?.captureSingleDraft?.();
-      if (!captured) return;
-      await generationDraftStore.put(userId, {
-        ...draft,
-        title: captured.title ?? draft.title,
-        formState: captured.formState || captured,
-        selectedAssets: captured.selectedAssets || draft.selectedAssets,
-        attachments: captured.attachments || draft.attachments,
-        updatedAt: new Date().toISOString(),
-        lastViewedAt: new Date().toISOString()
+      const capture = draft.workflowType === "suite"
+        ? () => window.TemuPromptOptimization?.captureDraft?.()
+        : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
+      const dispose = draft.workflowType === "suite"
+        ? () => window.TemuPromptOptimization?.disposeActiveTask?.()
+        : () => window.FrameSingleWorkspace?.disposeSingleTask?.();
+      await saveLocalDraftBeforeDispose({
+        userId,
+        draft,
+        capture,
+        dispose,
+        put: (ownerId, updated) => generationDraftStore.put(ownerId, updated)
       });
     },
     renderWorkspace: async (workspace, context) => {
@@ -341,16 +384,20 @@ async function initializeGenerationWorkspace(user) {
     getActiveWorkflowType: () => ({
       promptOptimization: "suite",
       single: "single",
+      skuImage: "sku_image",
       precision: "precision"
     })[document.body.dataset.view] || null,
     createWorkflow: (workflowType) => {
-      if (workflowType === "precision") {
-        generationActiveWorkspaceRef = null;
-        window.PrecisionWorkspace?.reset?.();
-        showView("precision");
-        return;
-      }
-      generationWorkspaceCoordinator.createDraft(workflowType);
+      return startNewGenerationWorkflow(workflowType, {
+        clearActive: async () => {
+          await generationWorkspaceCoordinator.deactivate();
+          generationActiveWorkspaceRef = null;
+        },
+        createDraft: (nextWorkflowType) => generationWorkspaceCoordinator.createDraft(nextWorkflowType),
+        resetPrecision: () => window.PrecisionWorkspace?.reset?.(),
+        resetSku: () => window.FrameSkuImageWorkspace?.newTask?.(),
+        showView
+      });
     },
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
@@ -359,6 +406,7 @@ async function initializeGenerationWorkspace(user) {
       if (deleted.workflowType === "suite") window.TemuPromptOptimization?.disposeActiveTask?.();
       if (deleted.workflowType === "single") window.FrameSingleWorkspace?.disposeSingleTask?.();
       if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
+      if (deleted.workflowType === "sku_image") window.FrameSkuImageWorkspace?.newTask?.();
       generationActiveWorkspaceRef = null;
     },
     intervalMs: 3000

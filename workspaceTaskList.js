@@ -11,8 +11,8 @@
     generating: "生成中", waiting_review: "待确认", partial_failed: "部分失败", failed: "失败",
     partial_cancelled: "部分完成后暂停", cancelled: "已暂停", completed: "已完成"
   };
-  const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "precision"]);
-  const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", precision: "未命名精修" };
+  const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "sku_image", "precision"]);
+  const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", sku_image: "未命名 SKU 图", precision: "未命名精修" };
 
   function mergeWorkspaceEntries({ drafts = [], tasks = [], unreadTaskIds = new Set() }) {
     const localEntries = drafts.map((draft) => ({

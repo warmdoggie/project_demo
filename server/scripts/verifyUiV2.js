@@ -52,6 +52,7 @@ const navigationLabels = [
   "选择制作方式",
   "AI 套图策划",
   "AI 单张制作",
+  "AI SKU 图",
   "精确需求制作",
   "商品库",
   "视觉标注",
@@ -63,9 +64,9 @@ const navigationSection = html.slice(
   html.indexOf('<nav class="nav-list"'),
   html.indexOf("</nav>", html.indexOf('<nav class="nav-list"')) + 6
 );
-expect((navigationSection.match(/class="nav-icon"/g) || []).length === 9, "Sidebar should render nine semantic navigation icons");
-expect((navigationSection.match(/class="nav-label"/g) || []).length === 9, "Sidebar should render nine navigation labels");
-expect((navigationSection.match(/<svg[^>]+aria-hidden="true"/g) || []).length === 9, "Sidebar SVG icons should be decorative to assistive technology");
+expect((navigationSection.match(/class="nav-icon"/g) || []).length === 10, "Sidebar should render ten semantic navigation icons");
+expect((navigationSection.match(/class="nav-label"/g) || []).length === 10, "Sidebar should render ten navigation labels");
+expect((navigationSection.match(/<svg[^>]+aria-hidden="true"/g) || []).length === 10, "Sidebar SVG icons should be decorative to assistive technology");
 expect(!/<span>[＋✦◇⌖▦▣◷✓]<\/span>/.test(navigationSection), "Sidebar should not use ambiguous character glyphs as navigation icons");
 for (const label of navigationLabels) {
   expect(navigationSection.includes(`<span class="nav-label">${label}</span>`), `Sidebar should expose the ${label} label`);

@@ -32,13 +32,16 @@ async function main() {
     const fixture = path.join(temporaryRoot, "fixture.html");
     const stylesheet = pathToFileURL(path.join(projectRoot, "styles.css")).href;
     const html = `<!doctype html><html data-theme="day"><head><meta charset="utf-8"><link rel="stylesheet" href="${stylesheet}"><style>body{margin:0}.fixture{width:214px}.generation-task-group-panel{padding-left:8px}</style></head><body>
-    <div class="fixture generation-task-group-panel">
-      <button class="generation-task-new">＋ 新建套图</button>
-      <article class="generation-task-entry" data-state="generating">
+    <div class="fixture generation-nav-group expanded" data-generation-task-group="sku_image">
+      <button class="nav-item" data-task-workflow="sku_image"><span class="nav-label">AI SKU 图</span><b class="generation-task-count">2</b></button>
+      <section class="generation-task-group-panel">
+      <button class="generation-task-new">＋ 新建 SKU 图</button>
+      <article class="generation-task-entry" data-state="generating" data-sku-task>
         <button class="generation-task-entry-copy"><strong>EYEBROW 美妆夏日场景与资产统一超长标题</strong><small>生成中 42% · 等待预览</small></button>
         <button class="generation-task-delete"><svg viewBox="0 0 24 24"><path d="M4 7h16"></path></svg></button>
       </article>
       <button class="generation-task-all">查看全部 18 个任务</button>
+      </section>
     </div>
     <dialog class="generation-task-delete-dialog">
       <form method="dialog">
@@ -68,6 +71,7 @@ async function main() {
       const fixture = document.querySelector('.fixture');
       const rowElement = document.querySelector('.generation-task-entry');
       const titleElement = document.querySelector('.generation-task-entry strong');
+      const copyElement = document.querySelector('.generation-task-entry-copy');
       const trashElement = document.querySelector('.generation-task-delete');
       const defaultTrashBackground = trash.backgroundColor;
       const defaultTrashColor = trash.color;
@@ -136,7 +140,10 @@ async function main() {
         darkCopyBackgroundColor: darkCopy.backgroundColor,
         darkDialogSurfaceIsOpaque: style('.generation-task-delete-dialog').backgroundColor !== 'rgba(0, 0, 0, 0)',
         darkFixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
-        darkRowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right
+        darkRowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right,
+        skuGroupVisible: document.querySelector('[data-generation-task-group="sku_image"]').getBoundingClientRect().height > 0,
+        skuTaskVisible: document.querySelector('[data-sku-task]').getBoundingClientRect().height > 0,
+        skuTaskOverlapsDelete: copyElement.getBoundingClientRect().right > trashElement.getBoundingClientRect().left
       });
     </script>
   </body></html>`;
@@ -198,7 +205,10 @@ async function main() {
       darkCopyBackgroundColor: "rgba(0, 0, 0, 0)",
       darkDialogSurfaceIsOpaque: true,
       darkFixtureOverflowX: false,
-      darkRowWithinFixture: true
+      darkRowWithinFixture: true,
+      skuGroupVisible: true,
+      skuTaskVisible: true,
+      skuTaskOverlapsDelete: false
     });
     const narrowResult = renderFixture(480);
     if (narrowResult.error) throw narrowResult.error;
