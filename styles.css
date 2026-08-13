@@ -77,6 +77,7 @@ html[data-theme="day"] {
 .generation-task-new,
 .generation-task-all {
   width: 100%;
+  padding: 7px 5px;
   font-size: 12px;
   text-align: left;
 }
@@ -86,8 +87,6 @@ html[data-theme="day"] {
   padding: 0 9px;
   font-weight: 500;
 }
-
-.generation-task-all { padding: 4px 2px; }
 
 .generation-task-list {
   display: grid;
@@ -195,7 +194,7 @@ html[data-theme="day"] {
 }
 
 .generation-task-delete:hover,
-.generation-task-delete:focus-visible {
+.generation-task-delete:focus {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }

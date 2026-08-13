@@ -27,16 +27,18 @@ async function findBrowser() {
 async function main() {
   const browser = await findBrowser();
   const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "frame-sidebar-task-visual-"));
-  const profile = path.join(temporaryRoot, "profile");
-  const fixture = path.join(temporaryRoot, "fixture.html");
-  const stylesheet = pathToFileURL(path.join(projectRoot, "styles.css")).href;
-  const html = `<!doctype html><html data-theme="day"><head><meta charset="utf-8"><link rel="stylesheet" href="${stylesheet}"></head><body>
-    <div class="generation-task-group-panel">
+  try {
+    const profile = path.join(temporaryRoot, "profile");
+    const fixture = path.join(temporaryRoot, "fixture.html");
+    const stylesheet = pathToFileURL(path.join(projectRoot, "styles.css")).href;
+    const html = `<!doctype html><html data-theme="day"><head><meta charset="utf-8"><link rel="stylesheet" href="${stylesheet}"><style>body{margin:0}.fixture{width:214px}.generation-task-group-panel{padding-left:8px}</style></head><body>
+    <div class="fixture generation-task-group-panel">
       <button class="generation-task-new">＋ 新建套图</button>
       <article class="generation-task-entry" data-state="generating">
-        <button class="generation-task-entry-copy"><strong>未命名套图</strong><small>草稿</small></button>
+        <button class="generation-task-entry-copy"><strong>EYEBROW 美妆夏日场景与资产统一超长标题</strong><small>生成中 42% · 等待预览</small></button>
         <button class="generation-task-delete"><svg viewBox="0 0 24 24"><path d="M4 7h16"></path></svg></button>
       </article>
+      <button class="generation-task-all">查看全部 18 个任务</button>
     </div>
     <pre id="result"></pre>
     <script>
@@ -48,6 +50,19 @@ async function main() {
       const trash = style('.generation-task-delete');
       const trashIcon = style('.generation-task-delete svg');
       const newTask = style('.generation-task-new');
+      const all = style('.generation-task-all');
+      const fixture = document.querySelector('.fixture');
+      const rowElement = document.querySelector('.generation-task-entry');
+      const titleElement = document.querySelector('.generation-task-entry strong');
+      const trashElement = document.querySelector('.generation-task-delete');
+      const defaultTrashBackground = trash.backgroundColor;
+      const defaultTrashColor = trash.color;
+      trashElement.focus();
+      const focusedTrash = style('.generation-task-delete');
+      const focusedTrashBackground = focusedTrash.backgroundColor;
+      const focusedTrashColor = focusedTrash.color;
+      document.documentElement.dataset.theme = 'dark';
+      const darkCopy = style('.generation-task-entry-copy');
       document.querySelector('#result').textContent = JSON.stringify({
         rowMinHeight: row.minHeight,
         rowPaddingTop: row.paddingTop,
@@ -63,12 +78,22 @@ async function main() {
         trashWidth: trash.width,
         trashIconWidth: trashIcon.width,
         newTaskHeight: newTask.height,
-        newTaskFontSize: newTask.fontSize
+        newTaskFontSize: newTask.fontSize,
+        viewAllPaddingTop: all.paddingTop,
+        viewAllPaddingRight: all.paddingRight,
+        rowBorderTopWidth: row.borderTopWidth,
+        fixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
+        titleOverflows: titleElement.scrollWidth > titleElement.clientWidth,
+        rowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right,
+        focusBackgroundChanged: focusedTrashBackground !== defaultTrashBackground,
+        focusColorChanged: focusedTrashColor !== defaultTrashColor,
+        darkCopyBackgroundColor: darkCopy.backgroundColor,
+        darkFixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
+        darkRowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right
       });
     </script>
   </body></html>`;
-  await fs.writeFile(fixture, html, "utf8");
-  try {
+    await fs.writeFile(fixture, html, "utf8");
     const result = spawnSync(browser, [
       "--headless=new", "--disable-gpu", "--no-first-run", "--allow-file-access-from-files",
       `--user-data-dir=${profile}`, "--dump-dom", pathToFileURL(fixture).href
@@ -93,7 +118,18 @@ async function main() {
       trashWidth: "26px",
       trashIconWidth: "14px",
       newTaskHeight: "30px",
-      newTaskFontSize: "12px"
+      newTaskFontSize: "12px",
+      viewAllPaddingTop: "7px",
+      viewAllPaddingRight: "5px",
+      rowBorderTopWidth: "1px",
+      fixtureOverflowX: false,
+      titleOverflows: true,
+      rowWithinFixture: true,
+      focusBackgroundChanged: true,
+      focusColorChanged: true,
+      darkCopyBackgroundColor: "rgba(0, 0, 0, 0)",
+      darkFixtureOverflowX: false,
+      darkRowWithinFixture: true
     });
     process.stdout.write(`${JSON.stringify({ ok: true, taskVisual }, null, 2)}\n`);
   } finally {
