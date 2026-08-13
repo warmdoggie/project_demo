@@ -1,17 +1,18 @@
 const { createId } = require("../utils/ids");
 
-const TERMINAL_STATUSES = new Set(["succeeded", "manual_review_required", "failed"]);
+const TERMINAL_STATUSES = new Set(["succeeded", "manual_review_required", "failed", "cancelled"]);
 const STATUS_TRANSITIONS = {
-  queued: new Set(["running", "submitting", "failed"]),
+  queued: new Set(["running", "submitting", "failed", "cancelled"]),
   running: new Set(["saving", "failed"]),
-  submitting: new Set(["polling", "saving", "queued", "failed"]),
-  polling: new Set(["waiting_recovery", "saving", "queued", "failed"]),
-  waiting_recovery: new Set(["polling", "failed"]),
+  submitting: new Set(["polling", "saving", "queued", "failed", "cancelled"]),
+  polling: new Set(["waiting_recovery", "saving", "queued", "failed", "cancelled"]),
+  waiting_recovery: new Set(["polling", "failed", "cancelled"]),
   saving: new Set(["verifying", "succeeded", "failed"]),
   verifying: new Set(["succeeded", "manual_review_required", "failed"]),
   manual_review_required: new Set(["succeeded", "queued"]),
   succeeded: new Set(),
-  failed: new Set(["queued", "polling"])
+  failed: new Set(["queued", "polling"]),
+  cancelled: new Set()
 };
 
 function createSlots(jobId, count) {
@@ -48,6 +49,7 @@ function summarizeSlots(slots) {
   const succeededCount = slots.filter((slot) => slot.status === "succeeded").length;
   const failedCount = slots.filter((slot) => slot.status === "failed").length;
   const manualReviewCount = slots.filter((slot) => slot.status === "manual_review_required").length;
+  const cancelledCount = slots.filter((slot) => slot.status === "cancelled").length;
   const completedCount = succeededCount;
   const terminalCount = slots.filter((slot) => TERMINAL_STATUSES.has(slot.status)).length;
   const progress = requestedCount
@@ -56,11 +58,15 @@ function summarizeSlots(slots) {
 
   let status = slots.some((slot) => slot.status !== "queued") ? "running" : "queued";
   if (requestedCount > 0 && terminalCount === requestedCount) {
-    status = failedCount === 0
-      ? manualReviewCount > 0 ? "manual_review_required" : "succeeded"
-      : succeededCount === 0 && manualReviewCount === 0
-        ? "failed"
-        : "partial_failed";
+    if (cancelledCount > 0) {
+      status = succeededCount > 0 || manualReviewCount > 0 ? "partial_cancelled" : "cancelled";
+    } else {
+      status = failedCount === 0
+        ? manualReviewCount > 0 ? "manual_review_required" : "succeeded"
+        : succeededCount === 0 && manualReviewCount === 0
+          ? "failed"
+          : "partial_failed";
+    }
   }
 
   return {
@@ -69,6 +75,7 @@ function summarizeSlots(slots) {
     succeededCount,
     failedCount,
     manualReviewCount,
+    cancelledCount,
     terminalCount,
     progress,
     status

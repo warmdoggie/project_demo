@@ -352,7 +352,7 @@ async function initializeGenerationWorkspace(user) {
       }
       generationWorkspaceCoordinator.createDraft(workflowType);
     },
-    deleteServerTask: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" }),
+    removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
     onDeleted: async (deleted) => {
       if (generationActiveWorkspaceRef?.id !== deleted.id) return;

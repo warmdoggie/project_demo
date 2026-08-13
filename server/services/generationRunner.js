@@ -1,7 +1,7 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const generationProvider = require("../providers/generationProvider");
 const generationService = require("./generationService");
-const { summarizeSlots } = require("./generationState");
+const { patchSlot, summarizeSlots } = require("./generationState");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 const { createHttpError } = require("../utils/errors");
 const { createGenerationScheduler } = require("./generationScheduler");
@@ -58,7 +58,8 @@ async function runSlot(jobId, slotId) {
         providerStatus: slot.providerStatus || "submitted"
       });
     } else {
-      await generationService.markSlotSubmitting(jobId, slotId);
+      const claimedJob = await generationService.markSlotSubmitting(jobId, slotId);
+      if (!claimedJob) return;
     }
     const providerResult = await generationProvider.generate({
       task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
@@ -92,8 +93,8 @@ async function runSlot(jobId, slotId) {
     const currentAttempt = Number(slot.attemptCount || 0) + (slot.upstreamTaskId ? 0 : 1);
     if (mayStartNewAttempt(currentAttempt, error)) {
       const nextRetryAt = new Date(Date.now() + retryDelayMs(error, currentAttempt)).toISOString();
-      await generationService.queueSlotAttempt(jobId, slotId, error, nextRetryAt);
-      scheduleSlot(jobId, slotId, nextRetryAt);
+      const queuedJob = await generationService.queueSlotAttempt(jobId, slotId, error, nextRetryAt);
+      if (queuedJob) scheduleSlot(jobId, slotId, nextRetryAt);
       return;
     }
     await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
@@ -189,23 +190,56 @@ function cancelGenerationJobs(jobIds = []) {
   scheduler.cancel((value) => ids.has(parseWorkId(value).jobId));
 }
 
+function cancelGenerationSlots(slots = []) {
+  const values = new Set(slots.map(({ jobId, slotId }) => workId(String(jobId), String(slotId))));
+  for (const value of values) {
+    const timer = recoveryTimers.get(value);
+    if (timer) clearTimeout(timer);
+    recoveryTimers.delete(value);
+  }
+  return scheduler.cancel((value) => values.has(value));
+}
+
 async function retryGenerationSlot(jobId, slotId, actorInput) {
   const actor = normalizeActor(actorInput);
-  const db = await readDatabase();
-  const jobRecord = db.generationJobs.find((item) => item.id === jobId);
-  if (!jobRecord) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
-  const task = db.tasks.find((item) => item.id === jobRecord.taskId);
-  if (!task) ownershipInconsistent(actor, "Generation job parent task is missing");
-  requireOwnerWrite(actor, task.ownerUserId);
-  const slot = jobRecord.slots.find((item) => item.id === slotId);
-  if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
-  const shouldResumeAcceptedTask = Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
-  const job = shouldResumeAcceptedTask
-    ? await generationService.markSlotPolling(jobId, slotId, {
-        upstreamTaskId: slot.upstreamTaskId,
-        providerStatus: slot.providerStatus || "submitted"
-      })
-    : await generationService.resetSlot(jobId, slotId);
+  let job;
+  await updateDatabase((db) => {
+    const jobRecord = db.generationJobs.find((item) => item.id === jobId);
+    if (!jobRecord) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+    const task = db.tasks.find((item) => item.id === jobRecord.taskId);
+    if (!task) ownershipInconsistent(actor, "Generation job parent task is missing");
+    requireOwnerWrite(actor, task.ownerUserId);
+    if (task.sidebarHiddenAt) {
+      throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+    }
+    const slot = jobRecord.slots.find((item) => item.id === slotId);
+    if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    const shouldResumeAcceptedTask = Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
+    const slots = patchSlot(jobRecord.slots, slotId, shouldResumeAcceptedTask ? {
+      status: "polling",
+      providerStatus: slot.providerStatus || "submitted",
+      nextRetryAt: undefined
+    } : {
+      status: "queued",
+      upstreamTaskId: undefined,
+      providerStatus: undefined,
+      providerProgress: undefined,
+      failureCategory: undefined,
+      lastErrorMessage: undefined,
+      errorMessage: undefined,
+      pollErrorCount: 0,
+      nextRetryAt: undefined,
+      completedAt: undefined
+    });
+    job = { ...jobRecord, slots, ...summarizeSlots(slots) };
+    return {
+      ...db,
+      generationJobs: db.generationJobs.map((item) => item.id === jobId ? job : item),
+      tasks: db.tasks.map((item) => item.id === task.id ? {
+        ...item, status: "generating", updatedAt: new Date().toISOString()
+      } : item)
+    };
+  });
   await expandGenerationJob(jobId);
   return { job };
 }
@@ -262,4 +296,4 @@ async function recoverInterruptedJobs() {
   return recovered;
 }
 
-module.exports = { cancelGenerationJobs, enqueueGenerationJob, recoverInterruptedJobs, retryGenerationSlot };
+module.exports = { cancelGenerationJobs, cancelGenerationSlots, enqueueGenerationJob, recoverInterruptedJobs, retryGenerationSlot };

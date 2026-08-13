@@ -38,9 +38,9 @@ router.get("/summaries", requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-router.delete("/:id", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+router.post("/:id/sidebar-removal", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
-    sendSuccess(res, await taskService.deleteTask(req.params.id, req.currentUser));
+    sendSuccess(res, await taskService.removeTaskFromSidebar(req.params.id, req.currentUser));
   } catch (error) {
     next(error);
   }

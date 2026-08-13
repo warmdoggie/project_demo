@@ -8,7 +8,8 @@
   const LOCAL_STATES = { draft: "draft", uploading: "submitting", creating: "submitting", queued: "queued", save_failed: "failed" };
   const STATUS_LABELS = {
     partial_completed: "部分完成", draft: "草稿", submitting: "提交中", queued: "排队中",
-    generating: "生成中", waiting_review: "待确认", partial_failed: "部分失败", failed: "失败", completed: "已完成"
+    generating: "生成中", waiting_review: "待确认", partial_failed: "部分失败", failed: "失败",
+    partial_cancelled: "部分完成后暂停", cancelled: "已暂停", completed: "已完成"
   };
   const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "precision"]);
   const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", precision: "未命名精修" };
@@ -89,7 +90,7 @@
   function mountWorkspaceTaskList({
     root: rootElement, fetchSummaries, draftStore, coordinator, userId, intervalMs = 3000,
     getActiveWorkspaceRef = () => null, getActiveWorkflowType = () => null,
-    createWorkflow = () => {}, deleteServerTask = async () => {}, canDeleteServerTask = () => true,
+    createWorkflow = () => {}, removeServerTaskFromSidebar = async () => {}, canDeleteServerTask = () => true,
     onDeleted = () => {}
   }) {
     const groupElements = new Map(GROUPED_WORKFLOWS.map((workflowType) => [
@@ -220,6 +221,12 @@
         title: entryElement.querySelector("strong")?.textContent || "任务"
       };
       dialog.querySelector("[data-task-delete-name]").textContent = pendingDelete.title;
+      const isDraft = pendingDelete.source === "local-draft";
+      dialog.querySelector("[data-task-delete-title]").textContent = isDraft ? "删除草稿？" : "暂停并从侧栏移除？";
+      dialog.querySelector("[data-task-delete-message]").textContent = isDraft
+        ? "此草稿尚未提交，不包含生成图片。"
+        : "未开始的图片将取消；正在生成的图片可能继续完成并保留到保存历史。";
+      dialog.querySelector("[data-confirm-task-delete]").textContent = isDraft ? "删除草稿" : "暂停并移除";
       dialog.querySelector("[data-task-delete-feedback]").textContent = "";
       dialog.showModal();
     }
@@ -234,7 +241,7 @@
         const result = await deleteWorkspaceEntry({
           remove: () => target.source === "local-draft"
             ? draftStore.delete(userId, target.id)
-            : deleteServerTask(target.id),
+            : removeServerTaskFromSidebar(target.id),
           commit: async () => {
             const group = lastGroups[target.workflowType];
             if (group) {
@@ -249,9 +256,9 @@
           onDeleted: () => onDeleted(target),
           refresh
         });
-        if (result.syncError) console.error("Deleted task list refresh failed", result.syncError);
+        if (result.syncError) console.error("Removed task list refresh failed", result.syncError);
       } catch (error) {
-        feedback.textContent = `删除失败：${error.message}`;
+        feedback.textContent = `${target.source === "local-draft" ? "删除" : "移除"}失败：${error.message}`;
       } finally {
         confirm.disabled = false;
       }

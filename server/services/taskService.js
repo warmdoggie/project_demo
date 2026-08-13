@@ -11,6 +11,7 @@ const { uploadsDir } = require("../config/storagePaths");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 const { projectTaskWorkspaceSummary } = require("./taskWorkspaceSummary");
 const { stableValue } = require("./promptExecutionPackage");
+const { summarizeSlots } = require("./generationState");
 const { createObjectStorage } = require("../storage/objectStorage");
 const defaultGenerationRunner = require("./generationRunner");
 const {
@@ -380,6 +381,7 @@ async function listTaskWorkspaceSummaries(actorInput) {
   const db = await readDatabase();
 
   return filterTasksForRead(db.tasks, actor)
+    .filter((task) => !task.sidebarHiddenAt)
     .map((task) => {
       const owner = ownerSummary(db, task.ownerUserId, actor);
       return projectTaskWorkspaceSummary({
@@ -427,6 +429,89 @@ async function getTaskDetail(id, actorInput) {
 async function getTaskById(id) {
   const db = await readDatabase();
   return db.tasks.find((task) => task.id === id) || null;
+}
+
+async function removeTaskFromSidebar(id, actorInput, options = {}) {
+  const actor = normalizeActor(actorInput);
+  const generationRunner = options.generationRunner || defaultGenerationRunner;
+  let result;
+  let cancelledSlots = [];
+
+  await updateDatabase((db) => {
+    const task = findTaskForAccess(db, id, actor, "write");
+    const jobs = db.generationJobs.filter((job) => job.taskId === task.id);
+    const continuingStatuses = new Set(["running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
+    if (task.sidebarHiddenAt) {
+      const cancelledSlotCount = jobs.flatMap((job) => job.slots || [])
+        .filter((slot) => slot.cancellationReason === "sidebar_removal").length;
+      const continuingSlotCount = jobs.flatMap((job) => job.slots || [])
+        .filter((slot) => continuingStatuses.has(slot.status)).length;
+      result = {
+        taskId: task.id,
+        sidebarHidden: true,
+        cancelledSlotCount,
+        continuingSlotCount
+      };
+      return db;
+    }
+
+    const now = new Date().toISOString();
+    const generationJobs = db.generationJobs.map((job) => {
+      if (job.taskId !== task.id) return job;
+      const slots = (job.slots || []).map((slot) => {
+        const cancellable = slot.status === "queued"
+          || (slot.status === "waiting_recovery" && !normalizeString(slot.upstreamTaskId));
+        if (!cancellable) return slot;
+        cancelledSlots.push({ jobId: job.id, slotId: slot.id });
+        return {
+          ...slot,
+          status: "cancelled",
+          cancelledAt: now,
+          cancellationReason: "sidebar_removal",
+          nextRetryAt: undefined
+        };
+      });
+      return { ...job, slots, ...summarizeSlots(slots), updatedAt: now };
+    });
+    const continuingSlotCount = generationJobs.filter((job) => job.taskId === task.id)
+      .flatMap((job) => job.slots || [])
+      .filter((slot) => continuingStatuses.has(slot.status)).length;
+    result = {
+      taskId: task.id,
+      sidebarHidden: true,
+      cancelledSlotCount: cancelledSlots.length,
+      continuingSlotCount
+    };
+    const next = {
+      ...db,
+      generationJobs,
+      tasks: db.tasks.map((item) => item.id === task.id ? {
+        ...item,
+        sidebarHiddenAt: now,
+        sidebarHiddenBy: actor.id,
+        cancellationRequestedAt: now,
+        cancellationRequestedBy: actor.id,
+        status: continuingSlotCount > 0 ? "cancelling" : "cancelled",
+        updatedAt: now
+      } : item)
+    };
+    return appendAuditLog(next, {
+      actorId: actor.id,
+      action: "task.sidebar_hidden",
+      entityType: "task",
+      entityId: task.id,
+      metadata: {
+        workflowType: task.workflowType,
+        generationJobCount: jobs.length,
+        cancelledSlotCount: cancelledSlots.length,
+        continuingSlotCount
+      },
+      createdAt: now
+    });
+  });
+
+  if (cancelledSlots.length) generationRunner.cancelGenerationSlots(cancelledSlots);
+  return result;
 }
 
 async function deleteTask(id, actorInput, options = {}) {
@@ -501,5 +586,6 @@ module.exports = {
   getTaskById,
   getTaskDetail,
   listTaskWorkspaceSummaries,
-  listTasks
+  listTasks,
+  removeTaskFromSidebar
 };

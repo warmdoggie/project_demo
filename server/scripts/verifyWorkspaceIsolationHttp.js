@@ -449,19 +449,21 @@ async function main() {
       assert.equal(response.body.data.auditLogs.some((entry) => entry.action === "workspace.identity_override_rejected"), true);
     });
 
-    await verify(() => rejectedWithoutSideEffects(userA, "DELETE", "/api/tasks/task_b", undefined, 404, "NOT_FOUND"));
-    await verify(() => rejectedWithoutSideEffects(admin, "DELETE", "/api/tasks/task_b", undefined, 403, "READ_ONLY_ADMIN_ACCESS"));
+    await verify(() => rejectedWithoutSideEffects(userA, "POST", "/api/tasks/task_b/sidebar-removal", undefined, 404, "NOT_FOUND"));
+    await verify(() => rejectedWithoutSideEffects(admin, "POST", "/api/tasks/task_b/sidebar-removal", undefined, 403, "READ_ONLY_ADMIN_ACCESS"));
     await verify(async () => {
       const created = await userA.request("POST", "/api/tasks", {
-        title: "Delete through HTTP",
+        title: "Remove from sidebar through HTTP",
         workflowType: "single"
       });
       assert.equal(created.status, 201, JSON.stringify(created.body));
       const taskId = created.body.data.task.id;
-      const response = await userA.request("DELETE", `/api/tasks/${taskId}`);
+      const response = await userA.request("POST", `/api/tasks/${taskId}/sidebar-removal`);
       assert.equal(response.status, 200, JSON.stringify(response.body));
-      assert.deepEqual(response.body.data, { taskId, deleted: true });
-      assert.equal(database.current.tasks.some((task) => task.id === taskId), false);
+      assert.deepEqual(response.body.data, {
+        taskId, sidebarHidden: true, cancelledSlotCount: 0, continuingSlotCount: 0
+      });
+      assert.ok(database.current.tasks.find((task) => task.id === taskId)?.sidebarHiddenAt);
     });
 
     assert.equal(cases, 64);

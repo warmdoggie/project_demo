@@ -81,4 +81,39 @@ expect(summarizeSlots(verifyingSlots).progress < 100, "A report must exist befor
 verifyingSlots = patchSlot(verifyingSlots, verifyingSlots[0].id, { status: "succeeded" });
 expect(summarizeSlots(verifyingSlots).status === "succeeded", "Verified slots can complete");
 
-console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+let cancelledSlots = createSlots("job_cancelled", 3);
+cancelledSlots = patchSlot(cancelledSlots, cancelledSlots[0].id, {
+  status: "cancelled", cancelledAt: new Date().toISOString()
+});
+cancelledSlots = patchSlot(cancelledSlots, cancelledSlots[1].id, { status: "running" });
+cancelledSlots = patchSlot(cancelledSlots, cancelledSlots[1].id, { status: "saving" });
+cancelledSlots = patchSlot(cancelledSlots, cancelledSlots[1].id, { status: "succeeded" });
+cancelledSlots = patchSlot(cancelledSlots, cancelledSlots[2].id, {
+  status: "cancelled", cancelledAt: new Date().toISOString()
+});
+const partialCancelled = summarizeSlots(cancelledSlots);
+expect(partialCancelled.cancelledCount === 2, "Cancelled slots should be counted separately");
+expect(partialCancelled.status === "partial_cancelled", "Success plus cancellation should be partial_cancelled");
+expect(partialCancelled.terminalCount === 3 && partialCancelled.progress === 100, "Cancellation should be terminal");
+
+const allCancelled = summarizeSlots(createSlots("job_all_cancelled", 2).map((slot) => ({
+  ...slot, status: "cancelled"
+})));
+expect(allCancelled.status === "cancelled", "Cancellation without success should finish as cancelled");
+
+let waitingCancellation = createSlots("job_waiting_cancelled", 1);
+waitingCancellation = patchSlot(waitingCancellation, waitingCancellation[0].id, { status: "submitting" });
+waitingCancellation = patchSlot(waitingCancellation, waitingCancellation[0].id, { status: "polling" });
+waitingCancellation = patchSlot(waitingCancellation, waitingCancellation[0].id, { status: "waiting_recovery" });
+waitingCancellation = patchSlot(waitingCancellation, waitingCancellation[0].id, { status: "cancelled" });
+expect(summarizeSlots(waitingCancellation).status === "cancelled", "Local recovery can be cancelled");
+
+let cancelledTransitionRejected = false;
+try {
+  patchSlot(waitingCancellation, waitingCancellation[0].id, { status: "succeeded" });
+} catch {
+  cancelledTransitionRejected = true;
+}
+expect(cancelledTransitionRejected, "Cancelled slots must never revive");
+
+console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));

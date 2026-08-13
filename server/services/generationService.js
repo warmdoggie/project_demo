@@ -156,7 +156,18 @@ function taskStatusFor(job) {
   if (job.status === "manual_review_required") return "generation_manual_review_required";
   if (job.status === "partial_failed") return "generation_partial_failed";
   if (job.status === "failed") return "generation_failed";
+  if (["partial_cancelled", "cancelled"].includes(job.status)) return "cancelled";
   return "generating";
+}
+
+function taskStatusAfterJobUpdate(db, task, updatedJob) {
+  if (!task.sidebarHiddenAt) return taskStatusFor(updatedJob);
+  const jobs = db.generationJobs.map((job) => job.id === updatedJob.id ? updatedJob : job)
+    .filter((job) => job.taskId === task.id);
+  const terminalStatuses = new Set([
+    "succeeded", "manual_review_required", "partial_failed", "failed", "partial_cancelled", "cancelled"
+  ]);
+  return jobs.length > 0 && jobs.every((job) => terminalStatuses.has(job.status)) ? "cancelled" : "cancelling";
 }
 
 function syncRevisionState(db, jobId, status, resultVersionId) {
@@ -199,11 +210,6 @@ async function createGenerationJob(taskId, input, actorInput) {
       throw createHttpError(400, "VALIDATION_ERROR", `Every ${normalized.operationMode} asset role must appear in inputAssetIds`);
     }
   }
-  if (normalized.idempotencyKey) {
-    const existing = db.generationJobs.find((job) => job.taskId === taskId && job.idempotencyKey === normalized.idempotencyKey);
-    if (existing) return { job: existing };
-  }
-
   const now = new Date().toISOString();
   const id = createId("job");
   const job = withSummary({
@@ -231,6 +237,12 @@ async function createGenerationJob(taskId, input, actorInput) {
 
   let queuedJob;
   await updateDatabase((current) => {
+    const currentTask = current.tasks.find((item) => item.id === taskId);
+    if (!currentTask) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+    requireOwnerWrite(actor, currentTask.ownerUserId);
+    if (currentTask.sidebarHiddenAt) {
+      throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+    }
     const existing = normalized.idempotencyKey && current.generationJobs.find((item) => (
       item.taskId === taskId && item.idempotencyKey === normalized.idempotencyKey
     ));
@@ -270,7 +282,9 @@ async function updateSlot(jobId, slotId, status, extra = {}) {
     const nextDb = {
       ...db,
       generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item),
-      tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: new Date().toISOString() } : item)
+      tasks: db.tasks.map((item) => item.id === job.taskId ? {
+        ...item, status: taskStatusAfterJobUpdate(db, item, updatedJob), updatedAt: new Date().toISOString()
+      } : item)
     };
     return status === "failed" ? syncRevisionState(nextDb, jobId, "failed") : nextDb;
   });
@@ -278,13 +292,33 @@ async function updateSlot(jobId, slotId, status, extra = {}) {
 }
 
 const markSlotRunning = (jobId, slotId) => updateSlot(jobId, slotId, "running", { startedAt: new Date().toISOString(), errorMessage: undefined });
-const markSlotSubmitting = (jobId, slotId) => updateSlot(jobId, slotId, "submitting", (slot) => ({
-  attemptCount: Number(slot.attemptCount || 0) + 1,
-  startedAt: slot.startedAt || new Date().toISOString(),
-  errorMessage: undefined,
-  failureCategory: undefined,
-  completedAt: undefined
-}));
+async function markSlotSubmitting(jobId, slotId) {
+  let updatedJob = null;
+  await updateDatabase((db) => {
+    const job = db.generationJobs.find((item) => item.id === jobId);
+    if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+    const slot = job.slots.find((item) => item.id === slotId);
+    if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    if (slot.status !== "queued") return db;
+    const slots = patchSlot(job.slots, slotId, {
+      status: "submitting",
+      attemptCount: Number(slot.attemptCount || 0) + 1,
+      startedAt: slot.startedAt || new Date().toISOString(),
+      errorMessage: undefined,
+      failureCategory: undefined,
+      completedAt: undefined
+    });
+    updatedJob = withSummary(job, slots);
+    return {
+      ...db,
+      generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item),
+      tasks: db.tasks.map((item) => item.id === job.taskId ? {
+        ...item, status: taskStatusAfterJobUpdate(db, item, updatedJob), updatedAt: new Date().toISOString()
+      } : item)
+    };
+  });
+  return updatedJob;
+}
 const markSlotPolling = (jobId, slotId, taskState = {}) => updateSlot(jobId, slotId, "polling", (slot) => ({
   upstreamTaskId: taskState.upstreamTaskId,
   providerStatus: taskState.providerStatus || "submitted",
@@ -363,7 +397,9 @@ async function failSlot(jobId, slotId, error, context = {}) {
     const nextDb = syncRevisionState({
       ...db,
       generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item),
-      tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: completedAt } : item)
+      tasks: db.tasks.map((item) => item.id === job.taskId ? {
+        ...item, status: taskStatusAfterJobUpdate(db, item, updatedJob), updatedAt: completedAt
+      } : item)
     }, jobId, "failed");
     // Persist the same sanitized diagnostic in the audit trail; entityId is the jobId used by audit-log filtering.
     return appendAuditLog(nextDb, {
@@ -388,19 +424,47 @@ const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", {
   nextRetryAt: undefined,
   completedAt: undefined
 });
-const queueSlotAttempt = (jobId, slotId, error, nextRetryAt) => {
+const queueSlotAttempt = async (jobId, slotId, error, nextRetryAt) => {
   const diagnostic = createFailureDiagnostic(error);
-  return updateSlot(jobId, slotId, "queued", {
-    upstreamTaskId: undefined,
-    providerStatus: undefined,
-    providerProgress: undefined,
-    failureCategory: diagnostic.failureCategory,
-    lastErrorMessage: diagnostic.errorMessage,
-    errorMessage: undefined,
-    pollErrorCount: 0,
-    nextRetryAt,
-    completedAt: undefined
+  let updatedJob = null;
+  await updateDatabase((db) => {
+    const job = db.generationJobs.find((item) => item.id === jobId);
+    if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+    const slot = job.slots.find((item) => item.id === slotId);
+    if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    const task = db.tasks.find((item) => item.id === job.taskId);
+    if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
+    const hidden = Boolean(task.sidebarHiddenAt);
+    const slots = patchSlot(job.slots, slotId, hidden ? {
+      status: "cancelled",
+      cancelledAt: new Date().toISOString(),
+      cancellationReason: "sidebar_removal",
+      nextRetryAt: undefined
+    } : {
+      status: "queued",
+      upstreamTaskId: undefined,
+      providerStatus: undefined,
+      providerProgress: undefined,
+      failureCategory: diagnostic.failureCategory,
+      lastErrorMessage: diagnostic.errorMessage,
+      errorMessage: undefined,
+      pollErrorCount: 0,
+      nextRetryAt,
+      completedAt: undefined
+    });
+    const summarizedJob = withSummary(job, slots);
+    if (!hidden) updatedJob = summarizedJob;
+    return {
+      ...db,
+      generationJobs: db.generationJobs.map((item) => item.id === jobId ? summarizedJob : item),
+      tasks: db.tasks.map((item) => item.id === task.id ? {
+        ...item,
+        status: taskStatusAfterJobUpdate(db, item, summarizedJob),
+        updatedAt: new Date().toISOString()
+      } : item)
+    };
   });
+  return updatedJob;
 };
 
 async function finishPromptVerification(jobId, slotId, versionId, assetId) {
@@ -471,7 +535,7 @@ async function finishWithoutVerification(jobId, slotId) {
     const nextDb = syncRevisionState({
       ...db,
       tasks: db.tasks.map((item) => item.id === job.taskId
-        ? { ...item, status: taskStatusFor(updatedJob), updatedAt: completedAt }
+        ? { ...item, status: taskStatusAfterJobUpdate(db, item, updatedJob), updatedAt: completedAt }
         : item),
       generatedVersions: db.generatedVersions.map((candidate) => candidate.id === version.id ? updatedVersion : candidate),
       generationJobs: db.generationJobs.map((candidate) => candidate.id === jobId ? updatedJob : candidate)
@@ -647,7 +711,9 @@ async function completeSlot(jobId, slotId, output) {
       result = { job: updatedJob, asset, version };
       const nextDb = {
         ...db,
-        tasks: db.tasks.map((item) => item.id === job.taskId ? { ...item, status: taskStatusFor(updatedJob), updatedAt: now } : item),
+        tasks: db.tasks.map((item) => item.id === job.taskId ? {
+          ...item, status: taskStatusAfterJobUpdate(db, item, updatedJob), updatedAt: now
+        } : item),
         assets: [asset, ...db.assets],
         generatedVersions: [version, ...db.generatedVersions],
         generationJobs: db.generationJobs.map((item) => item.id === jobId ? updatedJob : item)
