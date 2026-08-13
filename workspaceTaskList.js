@@ -48,6 +48,44 @@
     return showAll ? group.entries : [group.latest].filter(Boolean);
   }
 
+  function createLatestRefreshController({ load, apply }) {
+    let requestedVersion = 0;
+    let running = null;
+    async function drain() {
+      while (true) {
+        const version = requestedVersion;
+        const value = await load();
+        if (version === requestedVersion) {
+          await apply(value);
+          return;
+        }
+      }
+    }
+    function refresh() {
+      requestedVersion += 1;
+      if (!running) running = drain().finally(() => { running = null; });
+      return running;
+    }
+    return { refresh };
+  }
+
+  async function deleteWorkspaceEntry({ remove, commit = async () => {}, onDeleted, refresh }) {
+    await remove();
+    await commit();
+    let syncError = null;
+    try {
+      await onDeleted();
+    } catch (error) {
+      syncError = error;
+    }
+    try {
+      await refresh();
+    } catch (error) {
+      syncError ||= error;
+    }
+    return { deleted: true, syncError };
+  }
+
   function mountWorkspaceTaskList({
     root: rootElement, fetchSummaries, draftStore, coordinator, userId, intervalMs = 3000,
     getActiveWorkspaceRef = () => null, getActiveWorkflowType = () => null,
@@ -69,7 +107,6 @@
     let lastGroups = groupWorkspaceEntries();
     let pendingDelete = null;
     let timer = null;
-    let refreshing = false;
     let disposed = false;
 
     function renderEntry(entry) {
@@ -135,11 +172,9 @@
       });
     }
 
-    async function refresh() {
-      if (disposed || refreshing) return;
-      refreshing = true;
-      try {
-        const [drafts, response] = await Promise.all([draftStore.list(userId), fetchSummaries()]);
+    const refreshController = createLatestRefreshController({
+      load: () => Promise.all([draftStore.list(userId), fetchSummaries()]),
+      apply: async ([drafts, response]) => {
         if (disposed) return;
         const tasks = response?.tasks || [];
         const active = getActiveWorkspaceRef();
@@ -155,9 +190,12 @@
           initializedExpansion = true;
         }
         render(groupWorkspaceEntries(mergeWorkspaceEntries({ drafts, tasks, unreadTaskIds })));
-      } finally {
-        refreshing = false;
       }
+    });
+
+    function refresh() {
+      if (disposed) return Promise.resolve();
+      return refreshController.refresh();
     }
 
     function setExpanded(workflowType, value) {
@@ -193,12 +231,25 @@
       const feedback = dialog.querySelector("[data-task-delete-feedback]");
       confirm.disabled = true;
       try {
-        if (target.source === "local-draft") await draftStore.delete(userId, target.id);
-        else await deleteServerTask(target.id);
-        await onDeleted(target);
-        pendingDelete = null;
-        dialog.close();
-        await refresh();
+        const result = await deleteWorkspaceEntry({
+          remove: () => target.source === "local-draft"
+            ? draftStore.delete(userId, target.id)
+            : deleteServerTask(target.id),
+          commit: async () => {
+            const group = lastGroups[target.workflowType];
+            if (group) {
+              group.entries = group.entries.filter((entry) => !(entry.source === target.source && entry.id === target.id));
+              group.count = group.entries.length;
+              group.latest = group.entries[0] || null;
+              render(lastGroups);
+            }
+            pendingDelete = null;
+            dialog.close();
+          },
+          onDeleted: () => onDeleted(target),
+          refresh
+        });
+        if (result.syncError) console.error("Deleted task list refresh failed", result.syncError);
       } catch (error) {
         feedback.textContent = `删除失败：${error.message}`;
       } finally {
@@ -242,5 +293,13 @@
     return { dispose, refresh, setExpanded, setShowAll, start };
   }
 
-  return { groupWorkspaceEntries, mergeWorkspaceEntries, mountWorkspaceTaskList, visibleGroupEntries, STATUS_LABELS };
+  return {
+    createLatestRefreshController,
+    deleteWorkspaceEntry,
+    groupWorkspaceEntries,
+    mergeWorkspaceEntries,
+    mountWorkspaceTaskList,
+    visibleGroupEntries,
+    STATUS_LABELS
+  };
 }));

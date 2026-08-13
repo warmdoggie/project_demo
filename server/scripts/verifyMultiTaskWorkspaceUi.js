@@ -1,7 +1,14 @@
 const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { groupWorkspaceEntries, mergeWorkspaceEntries, mountWorkspaceTaskList, visibleGroupEntries } = require("../../workspaceTaskList");
+const {
+  createLatestRefreshController,
+  deleteWorkspaceEntry,
+  groupWorkspaceEntries,
+  mergeWorkspaceEntries,
+  mountWorkspaceTaskList,
+  visibleGroupEntries
+} = require("../../workspaceTaskList");
 const { dispatchGenerationWorkspace } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
@@ -169,11 +176,44 @@ async function verifyDisposedRefreshCannotRender() {
   }
 }
 
+async function verifyNewestRefreshWins() {
+  const first = deferred();
+  const second = deferred();
+  const applied = [];
+  let calls = 0;
+  const controller = createLatestRefreshController({
+    load: () => (++calls === 1 ? first.promise : second.promise),
+    apply: (value) => applied.push(value)
+  });
+  const oldRefresh = controller.refresh();
+  const newRefresh = controller.refresh();
+  first.resolve("old");
+  await Promise.resolve();
+  second.resolve("new");
+  await Promise.all([oldRefresh, newRefresh]);
+  assert.deepEqual(applied, ["new"], "a stale poll cannot restore a deleted task");
+}
+
+async function verifyDeleteSuccessSurvivesRefreshFailure() {
+  const effects = [];
+  const result = await deleteWorkspaceEntry({
+    remove: async () => effects.push("removed"),
+    commit: async () => effects.push("committed"),
+    onDeleted: async () => effects.push("cleaned"),
+    refresh: async () => { throw new Error("refresh unavailable"); }
+  });
+  assert.deepEqual(effects, ["removed", "committed", "cleaned"]);
+  assert.equal(result.deleted, true);
+  assert.equal(result.syncError.message, "refresh unavailable");
+}
+
 (async () => {
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
+  await verifyNewestRefreshWins();
+  await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 16 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 21 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;
