@@ -58,6 +58,37 @@ async function main() {
     }
   }
 
+  const originalExpiredRevisionGenerate = generationProvider.generate;
+  let expiredRevisionProviderCalls = 0;
+  try {
+    generationProvider.generate = async () => {
+      expiredRevisionProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("late"), fileName: "late.png", mimeType: "image/png" }] };
+    };
+    const expiredRevisionTask = await taskService.createTask({
+      title: "Expired suite revision",
+      workflowType: "suite",
+      imageTypes: ["main"]
+    });
+    const expiredRevisionJob = await generationService.createGenerationJob(expiredRevisionTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not invoke the Provider after the revision deadline" },
+      modelConfig: { provider: "apimart", model: "gpt-image-2" },
+      revisionDeadlineAt: new Date(Date.now() - 1).toISOString()
+    });
+    generationRunner.enqueueGenerationJob(expiredRevisionJob.job.id);
+    const expiredRevision = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(expiredRevisionJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(expiredRevisionProviderCalls === 0, "An expired revision must fail before invoking the Provider");
+    expect(expiredRevision.job.slots[0].failureCategory === "timeout", "An expired revision must retain timeout classification");
+    expect(expiredRevision.job.slots[0].errorMessage === "修改超时（已等待10分钟），请重试", "An expired revision must expose actionable timeout copy");
+  } finally {
+    generationProvider.generate = originalExpiredRevisionGenerate;
+  }
+
   const enqueueErrors = [];
   const unhandledEnqueueRejections = [];
   const originalConsoleError = console.error;

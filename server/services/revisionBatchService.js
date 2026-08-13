@@ -4,6 +4,7 @@ const generationProvider = require("../providers/generationProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
+const { revisionDeadlineAt } = require("./revisionDeadline");
 
 const clean = (value) => typeof value === "string" ? value.trim() : "";
 const uniqueStrings = (value) => Array.isArray(value) ? [...new Set(value.map(clean).filter(Boolean))] : [];
@@ -83,6 +84,7 @@ async function createRevisionBatch(input = {}, actorInput) {
       editRegion: isPrecision ? input.editRegion : undefined,
       lockedElements: isPrecision ? uniqueStrings(input.lockedElements) : undefined,
       allowedChanges: isPrecision ? uniqueStrings(input.allowedChanges) : undefined,
+      revisionDeadlineAt: revisionDeadlineAt(now),
       imageType: original.imageType || "main",
       requestedCount: 1,
       prompt: { userPrompt: instruction, assistScopes: targetScopes },

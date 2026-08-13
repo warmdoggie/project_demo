@@ -51,6 +51,7 @@ async function main() {
     targetScopes: ["background"]
   }, actor);
   expect(batch.jobs.length === 3, "Three selected images should create three independent jobs");
+  expect(batch.jobs.every((job) => Date.parse(job.revisionDeadlineAt) - Date.parse(batch.batch.createdAt) === 600000), "Every revision Job gets one persisted ten-minute deadline");
   expect(new Set(batch.items.map((item) => item.originalVersionId)).size === 3, "Every item should retain its own original version");
   expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
   batch.jobs.forEach((job, index) => {

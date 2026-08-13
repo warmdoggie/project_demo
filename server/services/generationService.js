@@ -133,6 +133,7 @@ function normalizeInput(task, input = {}) {
     editRegion,
     lockedElements,
     allowedChanges,
+    revisionDeadlineAt: normalizeString(input.revisionDeadlineAt),
     createdBy: normalizeString(input.createdBy)
   };
 }
@@ -230,6 +231,7 @@ async function createGenerationJob(taskId, input, actorInput) {
     editRegion: normalized.editRegion,
     lockedElements: normalized.lockedElements,
     allowedChanges: normalized.allowedChanges,
+    revisionDeadlineAt: normalized.revisionDeadlineAt || undefined,
     versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
     createdBy: normalized.createdBy,
     createdAt: now
