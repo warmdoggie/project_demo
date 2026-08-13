@@ -59,6 +59,14 @@ const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 assert(html.includes('id="generationTaskSidebar"'));
 assert(html.includes('id="newSuiteTask"'));
 assert(html.includes('id="newSingleTask"'));
+assert(html.includes('id="newPrecisionTask"'));
+for (const workflow of ["suite", "single", "precision"]) {
+  assert(html.includes(`data-generation-task-group="${workflow}"`));
+  assert(html.includes(`data-task-workflow="${workflow}"`));
+}
+assert(html.includes('id="generationTaskDeleteDialog"'));
+assert(html.includes("data-confirm-task-delete"));
+assert.equal(html.includes('class="generation-task-actions"'), false);
 assert(styles.includes('.generation-task-entry[data-state="generating"]'));
 assert(styles.includes(".generation-task-unread"));
 assert(app.includes("intervalMs: 3000"));
