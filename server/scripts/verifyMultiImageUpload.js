@@ -32,6 +32,26 @@ const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const helper = fs.readFileSync(path.join(projectRoot, "uploadFileCollection.js"), "utf8");
 
+const referenceLibraryGridCss = css.slice(
+  css.indexOf(".reference-library-grid {"),
+  css.indexOf(".reference-library-card {")
+);
+const referenceLibraryImageStart = css.indexOf(".reference-library-select img {");
+const referenceLibraryImageCss = css.slice(
+  referenceLibraryImageStart,
+  css.indexOf("}", referenceLibraryImageStart) + 1
+);
+assert(
+  /grid-auto-rows:\s*max-content/.test(referenceLibraryGridCss),
+  "reference library rows should retain their content height"
+);
+assert(
+  /align-content:\s*start/.test(referenceLibraryGridCss),
+  "reference library rows should stay aligned to the top"
+);
+assert(/aspect-ratio:\s*1/.test(referenceLibraryImageCss), "reference library thumbnails should remain square");
+assert(/object-fit:\s*cover/.test(referenceLibraryImageCss), "reference library thumbnails should fill their square viewport");
+
 assert(html.includes('<script src="uploadFileCollection.js"></script>'), "the helper should load before the app");
 assert(html.includes('<script src="assetLibrarySelection.js"></script>'), "the asset library selection helper should load before the app");
 assert(/const selectedUploadFiles = new Map\(\)/.test(app), "the app should retain per-input file collections");
