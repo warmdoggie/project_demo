@@ -66,6 +66,7 @@
     "verify:workspace-drafts": "node server/scripts/verifyWorkspaceDrafts.js",
     "verify:workspace-coordinator": "node server/scripts/verifyWorkspaceCoordinator.js",
     "verify:multi-task-workspace-ui": "node server/scripts/verifyMultiTaskWorkspaceUi.js",
+    "verify:sidebar-task-visual": "node server/scripts/verifySidebarTaskVisual.js",
     "verify:image-processing-state": "node server/scripts/verifyImageProcessingState.js",
     "verify:image-processing-postgres-claim": "node server/scripts/verifyImageProcessingPostgresClaim.js",
     "verify:background-removal-provider": "node server/scripts/verifyBackgroundRemovalProvider.js",

@@ -77,10 +77,17 @@ html[data-theme="day"] {
 .generation-task-new,
 .generation-task-all {
   width: 100%;
-  padding: 7px 5px;
   font-size: 12px;
   text-align: left;
 }
+
+.generation-task-new {
+  height: 30px;
+  padding: 0 9px;
+  font-weight: 500;
+}
+
+.generation-task-all { padding: 4px 2px; }
 
 .generation-task-list {
   display: grid;
@@ -95,11 +102,14 @@ html[data-theme="day"] {
 .generation-task-entry {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 30px;
+  grid-template-columns: minmax(0, 1fr) 26px;
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 7px;
+  min-height: 48px;
+  padding: 6px 5px 6px 9px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--surface-soft) 72%, transparent);
   text-align: left;
 }
 
@@ -107,6 +117,13 @@ html[data-theme="day"] {
   display: grid;
   gap: 3px;
   min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
 }
 
 .generation-task-entry strong,
@@ -116,10 +133,26 @@ html[data-theme="day"] {
   white-space: nowrap;
 }
 
-.generation-task-entry small { color: var(--muted); }
-.generation-task-entry[data-state="generating"] { border-color: var(--accent); }
+.generation-task-entry strong {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.generation-task-entry small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.generation-task-entry[data-state="generating"] {
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
 .generation-task-entry[data-state="failed"],
-.generation-task-entry[data-state="partial_failed"] { border-color: var(--danger); }
+.generation-task-entry[data-state="partial_failed"] {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
 
 .generation-task-unread {
   position: absolute;
@@ -152,12 +185,12 @@ html[data-theme="day"] {
 .generation-task-delete {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: 7px;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
   background: transparent;
 }
 
@@ -168,8 +201,8 @@ html[data-theme="day"] {
 }
 
 .generation-task-delete svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
