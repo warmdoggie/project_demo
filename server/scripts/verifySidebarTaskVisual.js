@@ -48,8 +48,8 @@ async function main() {
         </div>
         <p class="generation-task-delete-copy"><strong class="generation-task-delete-name">Untitled suite</strong><span>Task will be removed from the list. This action cannot be undone.</span></p>
         <div class="generation-task-delete-actions">
-          <button type="submit" value="cancel">Cancel</button>
-          <button type="button" class="danger-button">Delete task</button>
+          <button type="submit" value="cancel" data-cancel-task-delete>Cancel</button>
+          <button type="button" class="danger-button" data-confirm-task-delete>Delete task</button>
         </div>
         <p class="generation-task-delete-feedback" aria-live="polite"></p>
       </form>
@@ -83,6 +83,10 @@ async function main() {
       const cancelAction = style('.generation-task-delete-actions button:first-child');
       const dangerAction = style('.generation-task-delete-actions .danger-button');
       const dialogBounds = dialogElement.getBoundingClientRect();
+      const cancelElement = document.querySelector('.generation-task-delete-actions button:first-child');
+      const dangerElement = document.querySelector('.generation-task-delete-actions .danger-button');
+      cancelElement.focus();
+      const focusedCancel = style('.generation-task-delete-actions button:first-child');
       document.documentElement.dataset.theme = 'dark';
       const darkCopy = style('.generation-task-entry-copy');
       document.querySelector('#result').textContent = JSON.stringify({
@@ -111,12 +115,24 @@ async function main() {
         focusColorChanged: focusedTrashColor !== defaultTrashColor,
         dialogWidth: dialog.width,
         dialogRadius: dialog.borderRadius,
+        dialogPadding: dialog.paddingTop,
         dialogBackdropFilter: dialog.backdropFilter,
         dialogSurfaceIsOpaque: dialog.backgroundColor !== 'rgba(0, 0, 0, 0)',
         dialogActionsAlignment: dialogActions.justifyContent,
         dialogNameHasSurface: dialogName.backgroundColor !== 'rgba(0, 0, 0, 0)',
         dangerActionIsFilled: dangerAction.backgroundColor !== cancelAction.backgroundColor,
+        actionGap: dialogActions.gap,
+        cancelHeight: cancelAction.height,
+        cancelRadius: cancelAction.borderRadius,
+        cancelHasSurface: cancelAction.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        dangerHeight: dangerAction.height,
+        dangerRadius: dangerAction.borderRadius,
+        dangerTextIsWhite: dangerAction.color === 'rgb(255, 255, 255)',
+        dangerHasShadow: dangerAction.boxShadow !== 'none',
+        cancelFocusOutlineWidth: focusedCancel.outlineWidth,
+        cancelFocusOutlineOffset: focusedCancel.outlineOffset,
         dialogWithinViewport: dialogBounds.left >= 16 && dialogBounds.right <= innerWidth - 16,
+        narrowActionsEqual: innerWidth > 520 ? null : Math.abs(cancelElement.getBoundingClientRect().width - dangerElement.getBoundingClientRect().width) < 1,
         darkCopyBackgroundColor: darkCopy.backgroundColor,
         darkDialogSurfaceIsOpaque: style('.generation-task-delete-dialog').backgroundColor !== 'rgba(0, 0, 0, 0)',
         darkFixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
@@ -125,10 +141,11 @@ async function main() {
     </script>
   </body></html>`;
     await fs.writeFile(fixture, html, "utf8");
-    const result = spawnSync(browser, [
+    const renderFixture = (width) => spawnSync(browser, [
       "--headless=new", "--disable-gpu", "--no-first-run", "--allow-file-access-from-files",
-      `--user-data-dir=${profile}`, "--dump-dom", pathToFileURL(fixture).href
+      `--user-data-dir=${profile}-${width}`, `--window-size=${width},720`, "--dump-dom", pathToFileURL(fixture).href
     ], { encoding: "utf8", timeout: 30000 });
+    const result = renderFixture(800);
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(result.stderr || `Browser exited with ${result.status}`);
     const match = result.stdout.match(/<pre id="result">([^<]+)<\/pre>/);
@@ -158,19 +175,39 @@ async function main() {
       rowWithinFixture: true,
       focusBackgroundChanged: true,
       focusColorChanged: true,
-      dialogWidth: "360px",
-      dialogRadius: "18px",
+      dialogWidth: "440px",
+      dialogRadius: "20px",
+      dialogPadding: "26px",
       dialogBackdropFilter: "blur(18px) saturate(1.25)",
       dialogSurfaceIsOpaque: true,
       dialogActionsAlignment: "flex-end",
       dialogNameHasSurface: true,
       dangerActionIsFilled: true,
+      actionGap: "12px",
+      cancelHeight: "40px",
+      cancelRadius: "12px",
+      cancelHasSurface: true,
+      dangerHeight: "40px",
+      dangerRadius: "12px",
+      dangerTextIsWhite: true,
+      dangerHasShadow: true,
+      cancelFocusOutlineWidth: "3px",
+      cancelFocusOutlineOffset: "2px",
       dialogWithinViewport: true,
+      narrowActionsEqual: null,
       darkCopyBackgroundColor: "rgba(0, 0, 0, 0)",
       darkDialogSurfaceIsOpaque: true,
       darkFixtureOverflowX: false,
       darkRowWithinFixture: true
     });
+    const narrowResult = renderFixture(480);
+    if (narrowResult.error) throw narrowResult.error;
+    if (narrowResult.status !== 0) throw new Error(narrowResult.stderr || `Browser exited with ${narrowResult.status}`);
+    const narrowMatch = narrowResult.stdout.match(/<pre id="result">([^<]+)<\/pre>/);
+    if (!narrowMatch) throw new Error("Narrow computed style result was not rendered");
+    const narrowVisual = JSON.parse(narrowMatch[1].replaceAll("&quot;", '"'));
+    assert.equal(narrowVisual.dialogWithinViewport, true);
+    assert.equal(narrowVisual.narrowActionsEqual, true);
     process.stdout.write(`${JSON.stringify({ ok: true, taskVisual }, null, 2)}\n`);
   } finally {
     await fs.rm(temporaryRoot, { recursive: true, force: true });
