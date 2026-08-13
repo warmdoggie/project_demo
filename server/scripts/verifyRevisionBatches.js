@@ -116,6 +116,7 @@ async function main() {
   expect(precisionBatch.jobs[0].inputAssetIds.includes(appleReference.id), "Precision revision must include selected replacement references");
   expect(precisionBatch.jobs[0].operationMode === "exact_edit", "Precision revision must use exact_edit mode");
   expect(precisionBatch.jobs[0].assetRoles.sourceImageId === precisionVersion.assetId, "Precision revision must retain the source role");
+  expect(!precisionBatch.jobs[0].revisionDeadlineAt, "Precision exact edits must keep their existing timeout behavior");
 
   console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
 }

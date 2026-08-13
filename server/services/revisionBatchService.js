@@ -84,7 +84,7 @@ async function createRevisionBatch(input = {}, actorInput) {
       editRegion: isPrecision ? input.editRegion : undefined,
       lockedElements: isPrecision ? uniqueStrings(input.lockedElements) : undefined,
       allowedChanges: isPrecision ? uniqueStrings(input.allowedChanges) : undefined,
-      revisionDeadlineAt: revisionDeadlineAt(now),
+      revisionDeadlineAt: isPrecision ? undefined : revisionDeadlineAt(now),
       imageType: original.imageType || "main",
       requestedCount: 1,
       prompt: { userPrompt: instruction, assistScopes: targetScopes },
