@@ -31,7 +31,7 @@ async function main() {
     const profile = path.join(temporaryRoot, "profile");
     const fixture = path.join(temporaryRoot, "fixture.html");
     const stylesheet = pathToFileURL(path.join(projectRoot, "styles.css")).href;
-    const html = `<!doctype html><html data-theme="day"><head><meta charset="utf-8"><link rel="stylesheet" href="${stylesheet}"><style>body{margin:0}.fixture{width:214px}.generation-task-group-panel{padding-left:8px}</style></head><body>
+    const html = `<!doctype html><html data-theme="day"><head><meta charset="utf-8"><link rel="stylesheet" href="${stylesheet}"><style>body{margin:0}.fixture{width:214px}.generation-task-group-panel{padding-left:8px}.generation-task-entry{transition:none}</style></head><body>
     <div class="fixture generation-nav-group expanded" data-generation-task-group="sku_image">
       <button class="nav-item" data-task-workflow="sku_image"><span class="nav-label">AI SKU 图</span><b class="generation-task-count">2</b></button>
       <section class="generation-task-group-panel">
@@ -39,6 +39,14 @@ async function main() {
       <article class="generation-task-entry" data-state="generating" data-sku-task>
         <button class="generation-task-entry-copy"><strong>EYEBROW 美妆夏日场景与资产统一超长标题</strong><small>生成中 42% · 等待预览</small></button>
         <button class="generation-task-delete"><svg viewBox="0 0 24 24"><path d="M4 7h16"></path></svg></button>
+      </article>
+      <article class="generation-task-entry" data-state="completed">
+        <button class="generation-task-entry-copy"><strong>Normal task</strong><small>Completed</small></button>
+        <button class="generation-task-delete" aria-label="Delete normal task"></button>
+      </article>
+      <article class="generation-task-entry" data-state="failed">
+        <button class="generation-task-entry-copy"><strong>Failed task</strong><small>Failed</small></button>
+        <button class="generation-task-delete" aria-label="Delete failed task"></button>
       </article>
       <button class="generation-task-all">查看全部 18 个任务</button>
       </section>
@@ -68,6 +76,13 @@ async function main() {
       const trashIcon = style('.generation-task-delete svg');
       const newTask = style('.generation-task-new');
       const all = style('.generation-task-all');
+      const normalRow = style('.generation-task-entry[data-state="completed"]');
+      const failedRow = style('.generation-task-entry[data-state="failed"]');
+      const normalRowBackgroundColor = normalRow.backgroundColor;
+      const normalRowBorderColor = normalRow.borderTopColor;
+      const normalRowBoxShadow = normalRow.boxShadow;
+      const generatingBorderDiffersFromNormal = row.borderTopColor !== normalRow.borderTopColor;
+      const failedBorderDiffersFromNormal = failedRow.borderTopColor !== normalRow.borderTopColor;
       const fixture = document.querySelector('.fixture');
       const rowElement = document.querySelector('.generation-task-entry');
       const titleElement = document.querySelector('.generation-task-entry strong');
@@ -93,6 +108,7 @@ async function main() {
       const focusedCancel = style('.generation-task-delete-actions button:first-child');
       document.documentElement.dataset.theme = 'dark';
       const darkCopy = style('.generation-task-entry-copy');
+      const darkNormalRowBackgroundColor = style('.generation-task-entry[data-state="completed"]').backgroundColor;
       document.querySelector('#result').textContent = JSON.stringify({
         rowMinHeight: row.minHeight,
         rowPaddingTop: row.paddingTop,
@@ -112,6 +128,11 @@ async function main() {
         viewAllPaddingTop: all.paddingTop,
         viewAllPaddingRight: all.paddingRight,
         rowBorderTopWidth: row.borderTopWidth,
+        normalRowBackgroundColor,
+        normalRowBorderColor,
+        normalRowBoxShadow,
+        generatingBorderDiffersFromNormal,
+        failedBorderDiffersFromNormal,
         fixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
         titleOverflows: titleElement.scrollWidth > titleElement.clientWidth,
         rowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right,
@@ -138,6 +159,7 @@ async function main() {
         dialogWithinViewport: dialogBounds.left >= 16 && dialogBounds.right <= innerWidth - 16,
         narrowActionsEqual: innerWidth > 520 ? null : Math.abs(cancelElement.getBoundingClientRect().width - dangerElement.getBoundingClientRect().width) < 1,
         darkCopyBackgroundColor: darkCopy.backgroundColor,
+        darkNormalRowBackgroundColor,
         darkDialogSurfaceIsOpaque: style('.generation-task-delete-dialog').backgroundColor !== 'rgba(0, 0, 0, 0)',
         darkFixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
         darkRowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right,
@@ -177,6 +199,11 @@ async function main() {
       viewAllPaddingTop: "7px",
       viewAllPaddingRight: "5px",
       rowBorderTopWidth: "1px",
+      normalRowBackgroundColor: "rgb(255, 255, 255)",
+      normalRowBorderColor: "rgba(213, 222, 236, 0.88)",
+      normalRowBoxShadow: "rgba(59, 76, 108, 0.08) 0px 5px 14px 0px",
+      generatingBorderDiffersFromNormal: true,
+      failedBorderDiffersFromNormal: true,
       fixtureOverflowX: false,
       titleOverflows: true,
       rowWithinFixture: true,
@@ -203,6 +230,7 @@ async function main() {
       dialogWithinViewport: true,
       narrowActionsEqual: null,
       darkCopyBackgroundColor: "rgba(0, 0, 0, 0)",
+      darkNormalRowBackgroundColor: "rgba(30, 30, 35, 0.72)",
       darkDialogSurfaceIsOpaque: true,
       darkFixtureOverflowX: false,
       darkRowWithinFixture: true,

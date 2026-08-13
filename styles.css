@@ -107,8 +107,9 @@ html[data-theme="day"] {
   width: 100%;
   min-height: 48px;
   padding: 6px 5px 6px 9px;
-  border-color: transparent;
-  background: color-mix(in srgb, var(--surface-soft) 72%, transparent);
+  border-color: color-mix(in srgb, var(--line-strong) 44%, transparent);
+  background: var(--surface-raised);
+  box-shadow: 0 4px 12px rgba(41, 55, 82, .06);
   text-align: left;
 }
 
@@ -7445,6 +7446,33 @@ html[data-theme="day"] .sidebar {
   border-radius: 24px;
   background: linear-gradient(165deg, rgba(255, 255, 255, .74), rgba(237, 244, 253, .45));
   box-shadow: var(--glass-edge-highlight), 0 28px 60px rgba(48, 66, 96, .15);
+}
+
+html[data-theme="day"] .generation-task-entry {
+  border-color: rgba(213, 222, 236, .88);
+  background: rgb(255, 255, 255);
+  box-shadow: 0 5px 14px rgba(59, 76, 108, .08);
+}
+
+html[data-theme="day"] .generation-task-entry[data-state="generating"] {
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+html[data-theme="day"] :is(.generation-task-entry[data-state="failed"], .generation-task-entry[data-state="partial_failed"]) {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+html[data-theme="dark"] .generation-task-entry {
+  border-color: rgba(82, 82, 94, .72);
+  background: rgba(30, 30, 35, .72);
+}
+
+html[data-theme="dark"] .generation-task-entry[data-state="generating"] {
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+html[data-theme="dark"] :is(.generation-task-entry[data-state="failed"], .generation-task-entry[data-state="partial_failed"]) {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
 }
 
 html[data-theme="day"] .topbar {
