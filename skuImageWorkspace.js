@@ -1,10 +1,12 @@
 (function expose(root, factory) {
   const lifecycle = root?.GenerationLifecycle
     || (typeof require === "function" ? require("./generationLifecycle.js") : null);
-  const api = factory(lifecycle);
+  const fileUploadUi = root?.FrameFileUploadUi
+    || (typeof require === "function" ? require("./fileUploadUi.js") : null);
+  const api = factory(lifecycle, fileUploadUi);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSkuImageWorkspace = api;
-}(typeof window !== "undefined" ? window : globalThis, (lifecycle) => {
+}(typeof window !== "undefined" ? window : globalThis, (lifecycle, fileUploadUi) => {
   let mountedController = null;
   let mountedRestoreServerTask = null;
   let mountedNewTask = null;
@@ -364,6 +366,7 @@
     const controller = options.controller || createController(options);
     const byId = (id) => view.querySelector(`#${id}`);
     let previews = [];
+    let selectedFiles = [];
     let selectedFileCount = 0;
     const revokePreviews = () => {
       previews.forEach((url) => globalThis.URL?.revokeObjectURL?.(url));
@@ -372,6 +375,16 @@
     const setStatus = (id, value) => {
       const element = byId(id);
       if (element) element.textContent = value;
+    };
+    const removeSelectedFile = (index) => {
+      const removedPreview = previews[index];
+      if (removedPreview) globalThis.URL?.revokeObjectURL?.(removedPreview);
+      selectedFiles = selectedFiles.filter((_, fileIndex) => fileIndex !== index);
+      previews = previews.filter((_, fileIndex) => fileIndex !== index);
+      selectedFileCount = selectedFiles.length;
+      const fileInput = byId("skuImageFiles");
+      if (fileInput) fileUploadUi?.replaceInputFiles(fileInput, selectedFiles);
+      controller.setFiles(selectedFiles);
     };
     const run = (action, statusId) => Promise.resolve().then(action).catch((error) => {
       setStatus(statusId, error.message || "操作失败");
@@ -438,16 +451,17 @@
     const defaultRender = (state, previewUrls) => {
       const previewTarget = byId("skuImageFilePreviews");
       if (previewTarget) {
-        previewTarget.replaceChildren();
         const storedPreviewUrls = state.assets
           .map((asset) => asset.thumbnailUrl || asset.url)
           .filter(Boolean);
         const effectivePreviewUrls = previewUrls.length ? previewUrls : storedPreviewUrls;
-        effectivePreviewUrls.forEach((url, index) => {
-          const image = documentRef.createElement("img");
-          image.src = url;
-          image.alt = `待上传商品图 ${index + 1}`;
-          previewTarget.append(image);
+        fileUploadUi?.renderThumbnailPreviews({
+          document: documentRef,
+          target: previewTarget,
+          items: effectivePreviewUrls.map((url) => ({ url })),
+          altPrefix: "待上传商品图",
+          onRemove: removeSelectedFile,
+          removable: Boolean(previewUrls.length)
         });
       }
       const fields = {
@@ -499,8 +513,9 @@
     bind("skuImageFiles", "change", (event) => {
       revokePreviews();
       const nextFiles = [...(event.target.files || [])].slice(0, 2);
+      selectedFiles = nextFiles;
       selectedFileCount = nextFiles.length;
-      previews = nextFiles.map((file) => globalThis.URL?.createObjectURL?.(file)).filter(Boolean);
+      previews = nextFiles.map((file) => globalThis.URL?.createObjectURL?.(file) || "");
       controller.setFiles(nextFiles);
     });
     bind("skuImageForm", "submit", (event) => {
@@ -511,11 +526,13 @@
     const restoreMountedServerTask = (detail, context) => {
       revokePreviews();
       selectedFileCount = 0;
+      selectedFiles = [];
       return controller.restoreServerTask(detail, context);
     };
     const resetMountedWorkspace = () => {
       revokePreviews();
       selectedFileCount = 0;
+      selectedFiles = [];
       const fileInput = byId("skuImageFiles");
       if (fileInput) fileInput.value = "";
       return controller.reset();

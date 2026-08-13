@@ -78,6 +78,18 @@ expect(singleGenerationSection.includes("status.textContent = error.message"), "
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
+for (const previewId of ["temuStandardFilePreviews", "temuStyleFilePreviews"]) {
+  expect(html.includes(`id="${previewId}"`), `Local preview region exists: ${previewId}`);
+}
+expect((html.match(/class="temu-upload-card-control"/g) || []).length === 2, "Both TEMU file inputs use card controls");
+expect((html.match(/class="file-upload-native-input"/g) || []).length >= 3, "Native file inputs are visually hidden");
+expect(html.includes('src="fileUploadUi.js"'), "Shared thumbnail helper loads before workspaces");
+expect(workspace.includes("renderLocalFilePreviews"), "Workspace renders local file thumbnails");
+expect(workspace.includes("removeLocalFile"), "Workspace removes one selected local file");
+expect(workspace.includes("localFilesByInput"), "Workspace owns removable local file collections");
+expect(workspace.includes("replaceInputFiles(input, nextFiles)"), "TEMU deletion keeps the native FileList synchronized");
+expect(workspace.includes('["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => setLocalFiles(inputId, []))'), "Workspace disposal clears local files and rendered previews");
+expect(styles.includes(".temu-upload-card-control"), "TEMU card controls have explicit styles");
 expect(html.includes('id="temuStandardLibrarySummary"'), "Prompt product library selection has a visible summary");
 expect(html.includes('id="temuStyleLibrarySummary"'), "Prompt style library selection has a visible summary");
 expect(app.includes('inputId === "temuStandardFiles"'), "Shared summary renderer handles Prompt product assets");

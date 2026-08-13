@@ -13,6 +13,7 @@
     "verify:sku-image-service": "node server/scripts/verifySkuImageService.js",
     "verify:sku-image-http": "node server/scripts/verifySkuImageHttp.js",
     "verify:sku-image-ui": "node server/scripts/verifySkuImageUi.js",
+    "verify:file-upload-ui": "node server/scripts/verifyFileUploadUi.js",
     "verify:visual-ontology-catalog": "node server/scripts/verifyVisualOntologyCatalog.js",
     "verify:visual-annotation-schema": "node server/scripts/verifyVisualAnnotationSchema.js",
     "verify:visual-fabe-registry": "node server/scripts/verifyVisualFabeRegistry.js",
