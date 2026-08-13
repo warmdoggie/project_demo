@@ -40,6 +40,20 @@ async function main() {
       </article>
       <button class="generation-task-all">查看全部 18 个任务</button>
     </div>
+    <dialog class="generation-task-delete-dialog">
+      <form method="dialog">
+        <div class="generation-task-delete-heading">
+          <span class="generation-task-delete-icon"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"></path></svg></span>
+          <h2>Delete this task?</h2>
+        </div>
+        <p class="generation-task-delete-copy"><strong class="generation-task-delete-name">Untitled suite</strong><span>Task will be removed from the list. This action cannot be undone.</span></p>
+        <div class="generation-task-delete-actions">
+          <button type="submit" value="cancel">Cancel</button>
+          <button type="button" class="danger-button">Delete task</button>
+        </div>
+        <p class="generation-task-delete-feedback" aria-live="polite"></p>
+      </form>
+    </dialog>
     <pre id="result"></pre>
     <script>
       const style = (selector) => getComputedStyle(document.querySelector(selector));
@@ -61,6 +75,14 @@ async function main() {
       const focusedTrash = style('.generation-task-delete');
       const focusedTrashBackground = focusedTrash.backgroundColor;
       const focusedTrashColor = focusedTrash.color;
+      const dialogElement = document.querySelector('.generation-task-delete-dialog');
+      dialogElement.showModal();
+      const dialog = style('.generation-task-delete-dialog');
+      const dialogName = style('.generation-task-delete-name');
+      const dialogActions = style('.generation-task-delete-actions');
+      const cancelAction = style('.generation-task-delete-actions button:first-child');
+      const dangerAction = style('.generation-task-delete-actions .danger-button');
+      const dialogBounds = dialogElement.getBoundingClientRect();
       document.documentElement.dataset.theme = 'dark';
       const darkCopy = style('.generation-task-entry-copy');
       document.querySelector('#result').textContent = JSON.stringify({
@@ -87,7 +109,16 @@ async function main() {
         rowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right,
         focusBackgroundChanged: focusedTrashBackground !== defaultTrashBackground,
         focusColorChanged: focusedTrashColor !== defaultTrashColor,
+        dialogWidth: dialog.width,
+        dialogRadius: dialog.borderRadius,
+        dialogBackdropFilter: dialog.backdropFilter,
+        dialogSurfaceIsOpaque: dialog.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        dialogActionsAlignment: dialogActions.justifyContent,
+        dialogNameHasSurface: dialogName.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        dangerActionIsFilled: dangerAction.backgroundColor !== cancelAction.backgroundColor,
+        dialogWithinViewport: dialogBounds.left >= 16 && dialogBounds.right <= innerWidth - 16,
         darkCopyBackgroundColor: darkCopy.backgroundColor,
+        darkDialogSurfaceIsOpaque: style('.generation-task-delete-dialog').backgroundColor !== 'rgba(0, 0, 0, 0)',
         darkFixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
         darkRowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right
       });
@@ -127,7 +158,16 @@ async function main() {
       rowWithinFixture: true,
       focusBackgroundChanged: true,
       focusColorChanged: true,
+      dialogWidth: "360px",
+      dialogRadius: "18px",
+      dialogBackdropFilter: "blur(18px) saturate(1.25)",
+      dialogSurfaceIsOpaque: true,
+      dialogActionsAlignment: "flex-end",
+      dialogNameHasSurface: true,
+      dangerActionIsFilled: true,
+      dialogWithinViewport: true,
       darkCopyBackgroundColor: "rgba(0, 0, 0, 0)",
+      darkDialogSurfaceIsOpaque: true,
       darkFixtureOverflowX: false,
       darkRowWithinFixture: true
     });
