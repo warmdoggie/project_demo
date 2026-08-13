@@ -50,8 +50,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   let activeWorkspaceState = createPromptOptimizationWorkspaceState();
   const workspaceFieldIds = [
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
-    "temuClaims", "temuIngredients", "temuAccessories", "temuCraft", "temuUsageAdvice",
-    "temuAfterSales", "temuModelProfile", "temuVisualStyle"
+    "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle"
   ];
   const readOnlyControlIds = [
     "temuCreatePlan", "temuApproveAnalysis", "temuConfirmPlan", "temuGenerateSuite",
@@ -88,9 +87,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     ["hero", "商品主图"], ["usage_scene", "使用场景图"], ["multi_angle", "多角度图"],
     ["ambient_scene", "场景氛围图"], ["model", "模特图"], ["core_selling_point", "核心卖点 / 效果图"],
     ["product_detail", "商品细节图"], ["comparison", "对比图"], ["dimensions", "规格尺寸图"],
-    ["specification_table", "规格参数表"], ["accessories", "配件 / 赠品图"], ["craft", "工艺制作图"],
-    ["sku_series", "系列展示图"], ["ingredients", "商品成分图"], ["usage_advice", "使用建议图"],
-    ["after_sales", "售后保障图"], ["purchase_guide", "购买引导图"]
+    ["specification_table", "规格参数表"], ["sku_series", "系列展示图"],
+    ["usage_advice", "使用建议图"], ["purchase_guide", "购买引导图"]
   ]);
   const DEFAULT_SUITE_TYPES = Object.freeze([
     "hero", "core_selling_point", "usage_scene", "product_detail", "comparison", "dimensions"
@@ -297,11 +295,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (!productCardAssets.length && slots.includes("sku_series") && !parseSkus().length) throw new Error("系列展示图需要填写 SKU / 色号。");
     const requiredInputs = [
       [["core_selling_point", "comparison"], "temuClaims", "核心卖点图或对比图需要填写可证明的卖点。"],
-      [["ingredients"], "temuIngredients", "成分图需要填写已确认成分或材质。"],
-      [["accessories"], "temuAccessories", "配件图需要填写实际包装内物品。"],
-      [["craft"], "temuCraft", "工艺图需要填写可证明的工艺事实。"],
-      [["usage_advice"], "temuUsageAdvice", "使用建议图需要填写已确认的用法与注意事项。"],
-      [["after_sales"], "temuAfterSales", "售后保障图需要填写真实售后政策。"]
+      [["usage_advice"], "temuUsageAdvice", "使用建议图需要填写已确认的用法与注意事项。"]
     ];
     for (const [slotIds, fieldId, message] of requiredInputs) {
       if (!productCardAssets.length && slots.some((slot) => slotIds.includes(slot)) && !lines(fieldId).length) throw new Error(message);
@@ -321,11 +315,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       packageText: lines("temuPackageText"),
       skus: parseSkus(),
       claims: lines("temuClaims"),
-      ingredients: lines("temuIngredients"),
-      accessories: lines("temuAccessories"),
-      craft: lines("temuCraft"),
       usageAdvice: lines("temuUsageAdvice"),
-      afterSales: lines("temuAfterSales"),
       modelProfile: value("temuModelProfile"),
       visualStyle: value("temuVisualStyle")
     };

@@ -130,6 +130,17 @@ expect(styles.includes(".temu-verification-status"), "Verification states have e
 expect(!styles.includes('[data-slot-status="manual_review_required"]::before'), "Manual review never covers the generated image");
 expect(styles.includes(".suite-fidelity-badge"), "Manual review uses a compact badge");
 expect(html.includes('<script src="promptOptimizationWorkspace.js"></script>'), "Workspace script is loaded");
+expect(
+  !["temuIngredients", "temuAccessories", "temuCraft", "temuAfterSales"]
+    .some((id) => html.includes(`id="${id}"`) || app.includes(`"${id}"`) || workspace.includes(`"${id}"`)),
+  "TEMU workspace removes the four retired product fact fields and references"
+);
+expect(
+  !['["accessories",', '["craft",', '["ingredients",', '["after_sales",']
+    .some((option) => workspace.includes(option)),
+  "TEMU workspace removes slot choices that require retired product facts"
+);
+expect(html.includes('id="temuUsageAdvice"') && html.includes('id="temuModelProfile"'), "TEMU workspace retains usage advice and model requirements");
 expect(workspace.includes("if (!saved) throw new Error"), "Plan confirmation stops when a prompt revision cannot be saved");
 expect(!workspace.includes('provider: "mock"'), "Workspace must not force paid deployments back to the mock image provider");
 expect(workspace.includes("report.standardAssets"), "Verification UI renders standard product references");

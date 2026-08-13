@@ -212,11 +212,7 @@ const PRODUCT_FACT_FIELD_MAPS = {
     packageText: "temuPackageText",
     skus: "temuSkus",
     claims: "temuClaims",
-    ingredients: "temuIngredients",
-    accessories: "temuAccessories",
-    craft: "temuCraft",
-    usageAdvice: "temuUsageAdvice",
-    afterSales: "temuAfterSales"
+    usageAdvice: "temuUsageAdvice"
   },
   single: {
     productName: "singleProduct",
