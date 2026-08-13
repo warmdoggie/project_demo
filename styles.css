@@ -192,7 +192,10 @@ html[data-theme="day"] {
 .generation-task-delete-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .generation-task-delete-feedback { min-height: 20px; margin-bottom: 0; color: var(--danger); }
 
-.app-shell.sidebar-collapsed .generation-task-sidebar { display: none; }
+.app-shell.sidebar-collapsed .generation-task-sidebar { display: grid; }
+.app-shell.sidebar-collapsed .generation-task-group-panel,
+.app-shell.sidebar-collapsed .generation-task-count,
+.app-shell.sidebar-collapsed .generation-task-chevron { display: none; }
 
 @media (max-width: 760px) {
   .generation-task-list { max-height: 24vh; }
@@ -9815,6 +9818,15 @@ html[data-theme="day"] .history-select-visible {
     display: grid;
   }
 
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-count,
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-chevron {
+    display: inline;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .generation-task-group-panel:not([hidden]) {
+    display: grid;
+  }
+
   .app-shell.sidebar-collapsed:has(.sidebar :focus-visible) .user-card {
     justify-content: flex-start;
     padding-right: 7px;
@@ -9857,6 +9869,15 @@ html[data-theme="day"] .history-select-visible {
   }
 
   .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-sidebar {
+    display: grid;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-count,
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-chevron {
+    display: inline;
+  }
+
+  .app-shell.sidebar-collapsed:has(.sidebar:hover) .generation-task-group-panel:not([hidden]) {
     display: grid;
   }
 

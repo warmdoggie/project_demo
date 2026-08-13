@@ -1,7 +1,7 @@
 const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { groupWorkspaceEntries, mergeWorkspaceEntries, mountWorkspaceTaskList } = require("../../workspaceTaskList");
+const { groupWorkspaceEntries, mergeWorkspaceEntries, mountWorkspaceTaskList, visibleGroupEntries } = require("../../workspaceTaskList");
 const { dispatchGenerationWorkspace } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
@@ -44,6 +44,9 @@ assert.equal(grouped.single.count, 0);
 assert.equal(grouped.single.latest, null);
 assert.equal(grouped.precision.latest.id, "precision_new");
 assert.equal(Object.hasOwn(grouped, "sku_image"), false);
+assert.deepEqual(visibleGroupEntries(grouped.suite, false).map((entry) => entry.id), ["suite_new"]);
+assert.deepEqual(visibleGroupEntries(grouped.suite, true).map((entry) => entry.id), ["suite_new", "suite_old"]);
+assert.deepEqual(visibleGroupEntries(grouped.single, false), []);
 
 let dispatchedPrecision = null;
 const precisionWorkspace = { task: { id: "precision_task", workflowType: "precision" } };
