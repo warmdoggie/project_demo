@@ -425,6 +425,70 @@ async function verifyRestoredLiveTaskPollIgnoresStaleCompletion() {
   assert.deepEqual(current.groups.texture.versions.map((version) => version.id), ["version_B_1", "version_B_2"]);
 }
 
+async function verifyResetClearsRestoredTask() {
+  const controller = createController({
+    request: async () => { throw new Error("No request expected for completed restoration"); },
+    pollJob: async () => { throw new Error("No poll expected for completed restoration"); }
+  });
+  await controller.restoreServerTask({
+    task: {
+      id: "task_sku_old", workflowType: "sku_image",
+      brief: {
+        skuImagePrompt: "Glossy rose texture",
+        skuImageFacts: { skuName: "03 Rose", colorDescription: "dusty rose" }
+      }
+    },
+    jobs: [{ id: "job_old", imageType: "sku", status: "succeeded", requestedCount: 2, completedCount: 2 }],
+    versions: [{ id: "version_old", jobId: "job_old", assetId: "result_old", imageType: "sku" }],
+    assets: [
+      { id: "asset_product", type: "product_white_bg", url: "/old.png" },
+      { id: "result_old", type: "generated", url: "/result-old.png" }
+    ]
+  });
+
+  const blank = controller.reset();
+  assert.equal(blank.taskId, null);
+  assert.equal(blank.userPrompt, "");
+  assert.deepEqual(blank.assets, []);
+  assert.deepEqual(blank.facts, {
+    productType: "", skuName: "", colorDescription: "", colorValue: "", textureType: "", notes: ""
+  });
+  assert.equal(blank.phase, "idle");
+  assert.equal(blank.groups.texture.job, null);
+  assert.deepEqual(blank.groups.texture.versions, []);
+}
+
+async function verifyResetIgnoresLateOldPoll() {
+  const pollStarted = createDeferred();
+  const oldPoll = createDeferred();
+  const controller = createController({
+    request: async () => { throw new Error("The poll double owns external fetching"); },
+    pollJob: async ({ onUpdate }) => {
+      pollStarted.resolve();
+      const detail = await oldPoll.promise;
+      onUpdate(detail);
+      return detail;
+    }
+  });
+  const restoring = controller.restoreServerTask({
+    task: {
+      id: "task_sku_old", workflowType: "sku_image",
+      brief: { skuImagePrompt: "Old task", skuImageFacts: { skuName: "Old" } }
+    },
+    jobs: [{ id: "job_old", imageType: "sku", status: "running", requestedCount: 2 }],
+    versions: [],
+    assets: [{ id: "product_old", type: "product_white_bg", url: "/old.png" }]
+  });
+  await pollStarted.promise;
+  controller.reset();
+  oldPoll.resolve(completedDetail("job_old", "late_old"));
+  await restoring;
+
+  const latest = controller.getState();
+  assert.equal(latest.taskId, null);
+  assert.deepEqual(latest.groups.texture.versions, []);
+}
+
 async function verifySubmittingGenerationTransition() {
   const generationAcceptance = createDeferred();
   const generationRequested = createDeferred();
@@ -1258,6 +1322,8 @@ async function main() {
   verifyProgressCopy();
   await verifyServerTaskRestorationAndRetry();
   await verifyRestoredLiveTaskPollIgnoresStaleCompletion();
+  await verifyResetClearsRestoredTask();
+  await verifyResetIgnoresLateOldPoll();
   await verifySubmittingGenerationTransition();
   await verifyOneClickTextureLifecycle();
   await verifyUploadFailureRetainsInputsForRetry();
@@ -1278,7 +1344,7 @@ async function main() {
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
-  console.log(JSON.stringify({ ok: true, cases: 146 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 148 }, null, 2));
 }
 
 main().catch((error) => {

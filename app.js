@@ -105,12 +105,31 @@ async function saveLocalDraftBeforeDispose({ userId, draft, capture, dispose = (
   return updated;
 }
 
+function startNewGenerationWorkflow(workflowType, {
+  clearActive = () => {}, createDraft, resetPrecision = () => {}, resetSku = () => {}, showView: showTargetView = () => {}
+}) {
+  if (workflowType === "precision") {
+    clearActive();
+    resetPrecision();
+    showTargetView("precision");
+    return;
+  }
+  if (workflowType === "sku_image") {
+    clearActive();
+    resetSku();
+    showTargetView("skuImage");
+    return;
+  }
+  return createDraft(workflowType);
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
     dispatchGenerationWorkspace,
-    saveLocalDraftBeforeDispose
+    saveLocalDraftBeforeDispose,
+    startNewGenerationWorkflow
   };
 }
 
@@ -365,16 +384,17 @@ async function initializeGenerationWorkspace(user) {
     getActiveWorkflowType: () => ({
       promptOptimization: "suite",
       single: "single",
+      skuImage: "sku_image",
       precision: "precision"
     })[document.body.dataset.view] || null,
     createWorkflow: (workflowType) => {
-      if (workflowType === "precision") {
-        generationActiveWorkspaceRef = null;
-        window.PrecisionWorkspace?.reset?.();
-        showView("precision");
-        return;
-      }
-      generationWorkspaceCoordinator.createDraft(workflowType);
+      return startNewGenerationWorkflow(workflowType, {
+        clearActive: () => { generationActiveWorkspaceRef = null; },
+        createDraft: (nextWorkflowType) => generationWorkspaceCoordinator.createDraft(nextWorkflowType),
+        resetPrecision: () => window.PrecisionWorkspace?.reset?.(),
+        resetSku: () => window.FrameSkuImageWorkspace?.newTask?.(),
+        showView
+      });
     },
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
@@ -383,6 +403,7 @@ async function initializeGenerationWorkspace(user) {
       if (deleted.workflowType === "suite") window.TemuPromptOptimization?.disposeActiveTask?.();
       if (deleted.workflowType === "single") window.FrameSingleWorkspace?.disposeSingleTask?.();
       if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
+      if (deleted.workflowType === "sku_image") window.FrameSkuImageWorkspace?.newTask?.();
       generationActiveWorkspaceRef = null;
     },
     intervalMs: 3000

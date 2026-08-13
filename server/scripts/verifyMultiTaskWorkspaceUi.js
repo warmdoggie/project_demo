@@ -9,7 +9,7 @@ const {
   mountWorkspaceTaskList,
   visibleGroupEntries
 } = require("../../workspaceTaskList");
-const { dispatchGenerationWorkspace } = require("../../app");
+const { dispatchGenerationWorkspace, startNewGenerationWorkflow } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -67,6 +67,16 @@ dispatchGenerationWorkspace(precisionWorkspace, precisionContext, {
   precision: (workspace, context) => { dispatchedPrecision = { workspace, context }; }
 });
 assert.deepEqual(dispatchedPrecision, { workspace: precisionWorkspace, context: precisionContext });
+
+const newWorkflowEffects = [];
+startNewGenerationWorkflow("sku_image", {
+  clearActive: () => newWorkflowEffects.push("clear"),
+  createDraft: (workflowType) => newWorkflowEffects.push(`draft:${workflowType}`),
+  resetPrecision: () => newWorkflowEffects.push("precision"),
+  resetSku: () => newWorkflowEffects.push("sku"),
+  showView: (view) => newWorkflowEffects.push(`view:${view}`)
+});
+assert.deepEqual(newWorkflowEffects, ["clear", "sku", "view:skuImage"]);
 
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
