@@ -26,7 +26,7 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 | Prompt workspace request injection | Accepted | The suite prompt workspace uses an explicitly injected request client and loads before the main application script; the exact release includes the regression coverage. |
 | Qwen Prompt Agents | Accepted | Visual Analyzer, Creative Planner, and Copy Agent load `qwen3.7-plus`; DashScope model authentication succeeded; the release SHA did not change; no inference was run. |
 | APIMart paid generation | Requires result-specific evidence | Earlier paid-request authorization and transport work do not make a later paid generation pass. Use the paid-provider gate and current root-only evidence before claiming acceptance. |
-| Mihomo Stage A / Stage B | Requires current-state evidence | Repository and production history contain Stage A/B implementation work. Before changing or claiming the current route, run the approved read-only checks and consume the separate Stage A or Stage B gate as applicable. |
+| Mihomo Stage B operations snapshot | Accepted operations/network evidence | Accepted root-only Mihomo evidence for operations snapshot `282d4c9365052edb204b17a9676024e249e545bb` records `MIHOMO_STAGE_B_PASS`: APIMart DNS fake-IP, host and `frame-app` APIMart TLS, and Qwen TLS passed; Mihomo and systemd-resolved were active; the rollback watchdog was inactive; and `frame-operations` check status was `ok`. This is operations/network evidence only and does not change the application release identity. |
 | Operations alert webhook | Deferred | Configure and test only as a root-owned ECS integration; this repository holds neither endpoint nor installed-hook content. |
 | Local PostgreSQL integration verification | Accepted locally | Full `npm.cmd run verify` exited zero against a one-shot `postgres:16-alpine` instance with process-only randomized database and session values, non-credential test provider configuration, and mock AI providers. No real provider request ran; the container and environment values were removed afterward. This is not production acceptance. |
 
@@ -48,7 +48,7 @@ Keep these classes on the approved ECS. Store sanitized conclusions in operator 
 | Backup checksum and restore-drill evidence | Root-owned backup and restore evidence area |
 | Shared-ingress manifest and rollback proof | Root-owned GitLab administrative backup area |
 | Certificate issuance and renewal proof | Root-only certificate and renewal evidence area |
-| Mihomo baseline, routing, watchdog, and rollback evidence | Root-only Mihomo-routing evidence under `/srv/frame/releases/` |
+| Mihomo baseline, routing, systemd-resolved DNS handoff, watchdog, and rollback evidence | Root-only Mihomo-routing evidence under `/srv/frame/releases/`; the accepted operations snapshot is recorded by SHA only in this ledger. |
 
 ## Open follow-up rules
 

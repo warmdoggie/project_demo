@@ -51,6 +51,7 @@ ASSETS=(
   "deploy/systemd/frame-mihomo-refresh.timer"
   "deploy/systemd/frame-mihomo-rollback.service"
   "deploy/systemd/frame-mihomo-rollback.timer"
+  "deploy/systemd/resolved-frame-mihomo.conf"
 )
 
 STAGING_DIRECTORY=""

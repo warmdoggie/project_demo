@@ -262,6 +262,32 @@ After the explicit Stage B route-change gate, host and `frame-app` TLS succeed, 
 
 Do not retry paid smoke automatically, disclose a subscription URL, configure `APIMART_PROXY_URL`, enable global routing, or restart Docker or GitLab.
 
+## systemd-resolved stub bypasses Mihomo DNS hijack
+
+### Symptom
+
+The loopback proxy completes APIMart TLS, but the ECS host or `frame-app` container still fails APIMart TLS after Stage B is enabled.
+
+### Root cause
+
+`systemd-resolved` sends DNS queries through its loopback stub, which does not enter Mihomo's TUN path and therefore bypasses the Stage B DNS hijack.
+
+### Read-only diagnosis
+
+Compare the loopback proxy TLS result with the host and `frame-app` TLS results. Inspect the resolved stub and the installed Stage B configuration without editing resolver state, then confirm whether the affected DNS path reaches Mihomo.
+
+### Fix
+
+With the separate explicit Stage B TUN-routing gate, apply the reviewed `systemd-resolved` Stage B drop-in through the immutable operations snapshot and rerun the non-billed DNS, TLS, rule-selection, direct-service, watchdog, and rollback checks.
+
+### Acceptance
+
+The host and `frame-app` complete the approved non-billed APIMart TLS checks through the intended Mihomo rule, required direct services retain their baseline, and the watchdog rollback restores the recorded resolver, route, and DNS baseline.
+
+### Forbidden actions
+
+Do not hand-edit `/etc/resolv.conf`, enable a global proxy, restart Docker or GitLab blindly, or use a paid APIMart probe to diagnose or accept the change.
+
 ## Fixed launcher and operations snapshot version skew
 
 ### Symptom

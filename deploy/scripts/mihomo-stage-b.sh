@@ -8,6 +8,9 @@ OPERATIONS_ROOT=/usr/local/lib/frame-operations/releases
 AUTHORIZATION_ENVELOPE=/usr/local/lib/frame-operations/authorizations/mihomo-stage-b
 STAGE_A_EVIDENCE=/srv/frame/releases/mihomo-routing/stage-a/latest.json
 EVIDENCE_DIRECTORY=/srv/frame/releases/mihomo-routing/stage-b
+RESOLVED_DROPIN_DIRECTORY=/etc/systemd/resolved.conf.d
+RESOLVED_DROPIN_PATH=$RESOLVED_DROPIN_DIRECTORY/frame-mihomo.conf
+RESOLVED_BASELINE_DIRECTORY=$EVIDENCE_DIRECTORY/resolved-baseline
 CONFIG_PATH=/etc/mihomo/config.yaml
 STAGED_CONFIG=/etc/mihomo/config.stage-b.yaml
 ROLLBACK_PATH=/usr/local/libexec/frame-mihomo-rollback
@@ -22,7 +25,7 @@ CURRENT_STAGE=entry
 write_failure_evidence() {
   local temporary
   case "$CURRENT_STAGE" in
-    entry|snapshot|stage-a-evidence|baseline|install-artifacts|config|watchdog|apply|tun|listeners|dns-apimart-fake|dns-direct-real|loopback-apimart-tls|host-apimart-tls|host-download-tls|host-qwen-tls|container-apimart-tls|health|disarm|evidence) ;;
+    entry|snapshot|stage-a-evidence|baseline|resolved-baseline|install-artifacts|config|resolved-install|watchdog|apply|mihomo-dns-listener|resolved-activate|resolved-verify|tun|listeners|dns-apimart-fake|dns-direct-real|loopback-apimart-tls|host-apimart-tls|host-download-tls|host-qwen-tls|container-apimart-tls|health|disarm|evidence) ;;
     *) CURRENT_STAGE=unknown ;;
   esac
   install -d -o root -g root -m 0700 "$EVIDENCE_DIRECTORY" 2>/dev/null || return 1
@@ -66,7 +69,7 @@ validate_snapshot() {
   manifest_digest="$(sha256sum "$SNAPSHOT/manifest.sha256" | awk '{print $1}')" || return 1
   grep -Fqx "$manifest_digest  $SNAPSHOT_SHA/manifest.sha256" "$AUTHORIZATION_ENVELOPE/manifest.sha256" || return 1
   (cd "$SNAPSHOT" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
-  for required in deploy/mihomo/config.stage-a.yaml deploy/mihomo/config.stage-b.yaml deploy/scripts/mihomo-stage-b.sh deploy/scripts/frame-mihomo-rollback.sh deploy/systemd/frame-mihomo-rollback.service deploy/systemd/frame-mihomo-rollback.timer; do
+  for required in deploy/mihomo/config.stage-a.yaml deploy/mihomo/config.stage-b.yaml deploy/scripts/mihomo-stage-b.sh deploy/scripts/frame-mihomo-rollback.sh deploy/systemd/frame-mihomo-rollback.service deploy/systemd/frame-mihomo-rollback.timer deploy/systemd/resolved-frame-mihomo.conf; do
     [[ -f "$SNAPSHOT/$required" && ! -L "$SNAPSHOT/$required" ]] || return 1
   done
 }
@@ -82,7 +85,13 @@ validate_stage_b_config() {
   grep -Fqx '  - DOMAIN-SUFFIX,apimart.ai,APIMart Stable' "$STAGED_CONFIG" || return 1
   grep -Fqx '  - DOMAIN-SUFFIX,getapib.org,APIMart Stable' "$STAGED_CONFIG" || return 1
   [[ "$(grep -Ec 'APIMart Stable$' "$STAGED_CONFIG")" == 4 ]] || return 1
-  ! grep -Eq '^[[:space:]]*(external-controller|secret|listen):' "$STAGED_CONFIG"
+  ! grep -Eq '^[[:space:]]*(external-controller|secret):' "$STAGED_CONFIG" &&
+    awk '
+      /^[^[:space:]#][^:]*:[[:space:]]*$/ { in_dns = ($0 ~ /^dns:[[:space:]]*$/) }
+      in_dns && /^  listen:[[:space:]]+127[.]0[.]0[.]1:1053$/ { count += 1 }
+      END { exit count == 1 ? 0 : 1 }
+    ' "$STAGED_CONFIG" &&
+    [[ "$(grep -Ec '^[[:space:]]*listen:' "$STAGED_CONFIG")" == 1 ]]
 }
 
 verify_health() {
@@ -103,6 +112,21 @@ capture_baseline() {
   verify_health
 }
 
+capture_resolved_baseline() {
+  install -d -o root -g root -m 0700 "$RESOLVED_BASELINE_DIRECTORY" || return 1
+  if [[ -e "$RESOLVED_DROPIN_PATH" || -L "$RESOLVED_DROPIN_PATH" ]]; then
+    require_root_regular "$RESOLVED_DROPIN_PATH" 644 || return 1
+    atomic_install "$RESOLVED_DROPIN_PATH" "$RESOLVED_BASELINE_DIRECTORY/original.conf" 0600 || return 1
+    printf 'present\n' > "$RESOLVED_BASELINE_DIRECTORY/state"
+  else
+    printf 'absent\n' > "$RESOLVED_BASELINE_DIRECTORY/state"
+  fi
+  chown root:root "$RESOLVED_BASELINE_DIRECTORY/state" && chmod 0600 "$RESOLVED_BASELINE_DIRECTORY/state"
+  [[ -L /etc/resolv.conf ]] || return 1
+  readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}' > "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256"
+  chown root:root "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256" && chmod 0600 "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256"
+}
+
 install_stage_b_artifacts() {
   atomic_install "$SNAPSHOT/deploy/mihomo/config.stage-b.yaml" "$STAGED_CONFIG" 0644 &&
     atomic_install "$SNAPSHOT/deploy/scripts/frame-mihomo-rollback.sh" "$ROLLBACK_PATH" 0755 &&
@@ -111,8 +135,13 @@ install_stage_b_artifacts() {
     systemctl daemon-reload
 }
 
+install_resolved_handoff() {
+  install -d -o root -g root -m 0755 "$RESOLVED_DROPIN_DIRECTORY" || return 1
+  atomic_install "$SNAPSHOT/deploy/systemd/resolved-frame-mihomo.conf" "$RESOLVED_DROPIN_PATH" 0644
+}
+
 arm_watchdog() {
-  systemctl stop frame-mihomo-rollback.timer >/dev/null 2>&1 || true
+  systemctl stop -- frame-mihomo-rollback.timer >/dev/null 2>&1 || true
   systemctl reset-failed frame-mihomo-rollback.service >/dev/null 2>&1 || true
   systemctl start frame-mihomo-rollback.timer
   systemctl is-active --quiet frame-mihomo-rollback.timer
@@ -122,6 +151,39 @@ apply_stage_b() {
   atomic_install "$STAGED_CONFIG" "$CONFIG_PATH" 0644 &&
     systemctl enable --now mihomo.service &&
     systemctl enable --now frame-mihomo-refresh.timer
+}
+
+verify_mihomo_dns_listener() {
+  local protocol
+  for protocol in -lunp -ltnp; do
+    ss -H "$protocol" | awk '
+      {
+        endpoint = 0
+        port = 0
+        for (field = 1; field <= NF; field += 1) {
+          if ($field == "127.0.0.1:1053") endpoint = 1
+          if ($field ~ /:1053$/) port = 1
+        }
+        if (port) {
+          relevant += 1
+          if (endpoint && /users:\(\("mihomo",/) approved += 1
+        }
+      }
+      END { exit relevant == 1 && approved == 1 ? 0 : 1 }
+    ' || return 1
+  done
+}
+
+activate_resolved_handoff() {
+  systemctl restart systemd-resolved.service &&
+    systemctl is-active --quiet systemd-resolved.service &&
+    resolvectl flush-caches
+}
+
+verify_resolved_handoff() {
+  local address
+  address="$(getent ahostsv4 api.apimart.ai 2>/dev/null | awk 'NR == 1 { print $1 }')" || return 1
+  [[ "$address" == 198.18.* || "$address" == 198.19.* ]]
 }
 
 verify_stage_b() {
@@ -155,7 +217,7 @@ verify_stage_b() {
 }
 
 disarm_watchdog() {
-  systemctl stop frame-mihomo-rollback.timer &&
+  systemctl stop -- frame-mihomo-rollback.timer &&
     systemctl disable frame-mihomo-rollback.timer >/dev/null 2>&1 || true
   [[ "$(systemctl show --property=ActiveState --value frame-mihomo-rollback.timer)" == inactive ]]
 }
@@ -177,6 +239,8 @@ main() {
   validate_stage_a_evidence || fail
   CURRENT_STAGE=baseline
   capture_baseline || fail
+  CURRENT_STAGE=resolved-baseline
+  capture_resolved_baseline || fail
   CURRENT_STAGE=install-artifacts
   install_stage_b_artifacts || fail
   CURRENT_STAGE=config
@@ -185,6 +249,14 @@ main() {
   arm_watchdog || fail
   CURRENT_STAGE=apply
   apply_stage_b || fail
+  CURRENT_STAGE=mihomo-dns-listener
+  verify_mihomo_dns_listener || fail
+  CURRENT_STAGE=resolved-install
+  install_resolved_handoff || fail
+  CURRENT_STAGE=resolved-activate
+  activate_resolved_handoff || fail
+  CURRENT_STAGE=resolved-verify
+  verify_resolved_handoff || fail
   verify_stage_b || fail
   CURRENT_STAGE=disarm
   disarm_watchdog || fail
