@@ -1,21 +1,28 @@
 from datetime import date
+from dataclasses import fields
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 from reportlab.pdfgen import canvas as pdf_canvas
+from reportlab.lib.pagesizes import A4
 
 from scripts.software_copyright.build_text_materials import (
+    ManualSection,
     build_application_fields,
+    build_manual_sections,
     render_application_docx,
+    render_manual_docx,
     render_submission_checklist,
 )
 
 from scripts.software_copyright.build_source_material import (
     SourceLine,
+    _register_font,
     collect_source_lines,
     load_manifest,
     render_source_pdf,
@@ -24,6 +31,7 @@ from scripts.software_copyright.build_source_material import (
 )
 from scripts.software_copyright.verify_materials import (
     inspect_application_pdf,
+    inspect_manual_materials,
     inspect_submission_checklist,
     inspect_source_pdf,
     load_metadata,
@@ -40,6 +48,14 @@ APPLICATION_PDF_PATH = (
     / "frame-v1.0"
     / "01-申请信息表.pdf"
 )
+MANUAL_DOCX_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "docs"
+    / "software-copyright"
+    / "frame-v1.0"
+    / "03-软件说明书.docx"
+)
+MANUAL_PDF_PATH = MANUAL_DOCX_PATH.with_suffix(".pdf")
 
 
 class MetadataValidationTests(unittest.TestCase):
@@ -430,6 +446,232 @@ class TextMaterialTests(unittest.TestCase):
         )
         header_fill = table.rows[0].cells[0]._tc.tcPr.find(qn("w:shd"))
         self.assertEqual(header_fill.get(qn("w:fill")), "E8EEF5")
+
+
+class ManualTests(unittest.TestCase):
+    @staticmethod
+    def plain_text(sections):
+        return "\n".join(
+            text
+            for section in sections
+            for text in (section.title, *section.paragraphs, *section.steps)
+        )
+
+    def test_manual_has_required_text_only_sections(self):
+        sections = build_manual_sections(load_metadata(METADATA_PATH))
+
+        self.assertEqual(
+            [section.title for section in sections],
+            [
+                "1 软件概述",
+                "2 运行环境",
+                "3 系统架构",
+                "4 功能说明",
+                "5 操作流程",
+                "6 数据与安全",
+                "7 异常处理",
+            ],
+        )
+        self.assertEqual(
+            [field.name for field in fields(ManualSection)],
+            ["title", "paragraphs", "steps"],
+        )
+        self.assertTrue(all(not hasattr(section, "images") for section in sections))
+
+    def test_manual_uses_exact_identity_and_supported_workflow(self):
+        sections = build_manual_sections(load_metadata(METADATA_PATH))
+        text = self.plain_text(sections)
+
+        self.assertIn("FRAME电商商品图智能制作系统 V1.0", text)
+        self.assertIn("杭州悠觅科技有限公司", text)
+        workflow = ["登录", "商品或素材", "创建任务", "生成", "结果复核", "返修或审核", "历史记录", "下载"]
+        operation_text = "\n".join(sections[4].steps)
+        positions = [operation_text.index(label) for label in workflow]
+        self.assertEqual(positions, sorted(positions))
+        for forbidden in (
+            "OpenAI",
+            "Gemini",
+            "APIMart",
+            "Aliyun",
+            "阿里云",
+            "多ECS",
+            "多 ECS",
+            "自动保证视觉质量",
+        ):
+            self.assertNotIn(forbidden, text)
+        self.assertIn("外部图片生成服务", text)
+        self.assertIn("单个服务进程", text)
+        self.assertIn("人工复核", text)
+
+    def test_manual_docx_uses_a4_preset_real_lists_and_zero_images(self):
+        from docx import Document
+        from docx.oxml.ns import qn
+
+        sections = build_manual_sections(load_metadata(METADATA_PATH))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "manual.docx"
+            render_manual_docx(sections, output)
+            document = Document(output)
+            with zipfile.ZipFile(output) as package:
+                members = package.namelist()
+                relationships = "\n".join(
+                    package.read(name).decode("utf-8")
+                    for name in members
+                    if name.endswith(".rels")
+                )
+
+        section = document.sections[0]
+        self.assertEqual(section.page_width.twips, 11906)
+        self.assertEqual(section.page_height.twips, 16838)
+        self.assertEqual(
+            [
+                section.top_margin.twips,
+                section.right_margin.twips,
+                section.bottom_margin.twips,
+                section.left_margin.twips,
+            ],
+            [1440, 1440, 1440, 1440],
+        )
+        self.assertEqual(section.header_distance.twips, 708)
+        self.assertEqual(section.footer_distance.twips, 708)
+        self.assertEqual(
+            section.header.paragraphs[0].text,
+            "FRAME电商商品图智能制作系统 V1.0",
+        )
+        self.assertIsNotNone(
+            section.footer.paragraphs[0]._p.find(qn("w:fldSimple"))
+        )
+
+        expected_styles = {
+            "Normal": (22, 0, 120, 300, None),
+            "Heading 1": (32, 360, 200, None, "2E74B5"),
+            "Heading 2": (26, 280, 140, None, "2E74B5"),
+            "Heading 3": (24, 200, 100, None, "1F4D78"),
+        }
+        for style_name, expected in expected_styles.items():
+            style = document.styles[style_name]
+            spacing = style.element.get_or_add_pPr().get_or_add_spacing()
+            actual_color = (
+                str(style.font.color.rgb) if style.font.color.rgb is not None else None
+            )
+            self.assertEqual(
+                (
+                    round(style.font.size.pt * 2),
+                    style.paragraph_format.space_before.twips,
+                    style.paragraph_format.space_after.twips,
+                    int(spacing.get(qn("w:line"))) if spacing.get(qn("w:line")) else None,
+                    actual_color,
+                ),
+                expected,
+            )
+            self.assertEqual(style.font.name, "Calibri")
+
+        self.assertEqual(document.paragraphs[0].text, "FRAME电商商品图智能制作系统 V1.0")
+        self.assertEqual(document.paragraphs[0].style.name, "Title")
+        self.assertIsNone(document.paragraphs[0]._p.pPr.find(qn("w:pBdr")))
+        self.assertIn("纯文字版软件说明书", document.paragraphs[1].text)
+        self.assertEqual(document.paragraphs[2].text, "著作权人：杭州悠觅科技有限公司")
+        self.assertIn("开发完成日期状态：暂定", document.paragraphs[3].text)
+
+        headings = [
+            paragraph.text
+            for paragraph in document.paragraphs
+            if paragraph.style.name == "Heading 1"
+        ]
+        self.assertEqual(headings, [section.title for section in sections])
+        numbered = [
+            paragraph
+            for paragraph in document.paragraphs
+            if paragraph.style.name == "Manual Step"
+        ]
+        self.assertGreaterEqual(len(numbered), 8)
+        self.assertTrue(
+            all(paragraph._p.pPr.find(qn("w:numPr")) is not None for paragraph in numbered)
+        )
+        self.assertTrue(all(not paragraph.text.startswith(("-", "•")) for paragraph in numbered))
+
+        section_list_starts = []
+        offset = 0
+        for manual_section in sections:
+            if manual_section.steps:
+                section_list_starts.append(
+                    numbered[offset]._p.pPr.numPr.numId.val
+                )
+                offset += len(manual_section.steps)
+        self.assertEqual(len(section_list_starts), len(set(section_list_starts)))
+
+        numbering_root = document.part.numbering_part.element
+        manual_num_id = numbered[0]._p.pPr.numPr.numId.val
+        num = next(
+            item
+            for item in numbering_root.findall(qn("w:num"))
+            if int(item.get(qn("w:numId"))) == manual_num_id
+        )
+        abstract_id = num.find(qn("w:abstractNumId")).get(qn("w:val"))
+        abstract = next(
+            item
+            for item in numbering_root.findall(qn("w:abstractNum"))
+            if item.get(qn("w:abstractNumId")) == abstract_id
+        )
+        level = abstract.find(qn("w:lvl"))
+        indent = level.find(qn("w:pPr")).find(qn("w:ind"))
+        spacing = level.find(qn("w:pPr")).find(qn("w:spacing"))
+        tab = level.find(qn("w:pPr")).find(qn("w:tabs")).find(qn("w:tab"))
+        self.assertEqual(
+            (indent.get(qn("w:left")), indent.get(qn("w:hanging"))),
+            ("540", "271"),
+        )
+        self.assertEqual(tab.get(qn("w:pos")), "540")
+        self.assertEqual(
+            (spacing.get(qn("w:after")), spacing.get(qn("w:line"))),
+            ("80", "300"),
+        )
+        self.assertFalse(any(name.startswith("word/media/") for name in members))
+        self.assertNotIn("/relationships/image", relationships)
+
+    def test_manual_verifier_accepts_final_artifacts(self):
+        report = inspect_manual_materials(
+            MANUAL_DOCX_PATH,
+            MANUAL_PDF_PATH,
+            load_metadata(METADATA_PATH),
+        )
+
+        self.assertTrue(report.required_headings_present)
+        self.assertTrue(report.zero_images)
+        self.assertTrue(report.identity_valid)
+        self.assertTrue(report.forbidden_content_clean)
+        self.assertTrue(report.text_within_page_bounds)
+        self.assertGreater(report.page_count, 1)
+        self.assertEqual(report.blank_pages, [])
+
+    def test_manual_verifier_rejects_vendor_name_and_header_footer_only_page(self):
+        from docx import Document
+
+        metadata = load_metadata(METADATA_PATH)
+        header = f'{metadata["software_name"]} {metadata["version"]}'
+        with tempfile.TemporaryDirectory() as temp_dir:
+            docx_path = Path(temp_dir) / "manual.docx"
+            pdf_path = Path(temp_dir) / "manual.pdf"
+            document = Document()
+            document.add_paragraph("图片服务：Qwen")
+            document.save(docx_path)
+
+            font_name = _register_font()
+            pdf = pdf_canvas.Canvas(str(pdf_path), pagesize=A4)
+            pdf.setFont(font_name, 10)
+            pdf.drawString(72, 800, header)
+            pdf.drawString(72, 760, metadata["copyright_owner"])
+            pdf.drawString(500, 36, "第 1 页")
+            pdf.showPage()
+            pdf.setFont(font_name, 10)
+            pdf.drawString(72, 800, header)
+            pdf.drawString(500, 36, "第 2 页")
+            pdf.save()
+
+            report = inspect_manual_materials(docx_path, pdf_path, metadata)
+
+        self.assertFalse(report.forbidden_content_clean)
+        self.assertEqual(report.blank_pages, [2])
 
 
 if __name__ == "__main__":
