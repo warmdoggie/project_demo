@@ -1,0 +1,118 @@
+const assert = require("node:assert/strict");
+const {
+  buildVisualResearchEvidenceIndex,
+  validateVisualResearchSynthesis
+} = require("../visualResearch/synthesisSchema");
+const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
+
+const denominators = { curated: 8, included: 7, ready: 6, failed: 1, excluded: 1 };
+const samples = Array.from({ length: 6 }, (_, index) => {
+  const number = index + 1;
+  return {
+    sampleId: `s${number}`,
+    category: "face",
+    slot: number <= 4 ? "hero" : "detail",
+    productFamily: "serum",
+    suiteRole: number === 6 ? "supporting" : "primary",
+    privateUrl: `https://private.invalid/s${number}.png`,
+    objectKey: `private/research/s${number}.png`
+  };
+});
+const observations = samples.map(({ sampleId, slot }) => ({
+  sampleId,
+  openDescription: slot === "hero"
+    ? "A centered face and product on a restrained studio background."
+    : "A close product detail with visible material texture.",
+  values: [
+    {
+      fieldId: "D03.F017",
+      state: "observed",
+      value: sampleId === "s6" ? "asymmetric" : "centered",
+      confidence: 0.9,
+      evidenceRegions: [{ x: 0.2, y: 0.1, width: 0.6, height: 0.8 }]
+    },
+    {
+      fieldId: "D04.F030",
+      state: "observed",
+      value: slot === "hero" ? "restrained" : "close_detail",
+      confidence: 0.85,
+      evidenceRegions: [{ x: 0, y: 0, width: 1, height: 1 }]
+    }
+  ],
+  modelMeta: { provider: "mock", privateUrl: `https://private.invalid/result/${sampleId}` }
+}));
+
+const fixture = {
+  schemaVersion: "visual-research-synthesis-v1",
+  summary: "The curated set favors centered hero compositions and restrained props.",
+  clusters: [{ id: "cluster-hero-centered", label: "Centered hero", sampleIds: ["s1", "s2", "s3"] }],
+  outliers: [{ sampleId: "s6", note: "Uses a scene background instead of a solid studio background." }],
+  rules: [{
+    ruleId: "rule-hero-centered",
+    section: "compositionTargets",
+    statement: "For face hero images, keep the primary face and product centrally dominant.",
+    appliesTo: { categories: ["face"], slots: ["hero"] },
+    supportingEvidence: [{ sampleId: "s1", fieldIds: ["D03.F017"] }, { sampleId: "s2", fieldIds: ["D03.F017"] }],
+    contradictingEvidence: [{ sampleId: "s6", fieldIds: ["D03.F017"] }],
+    confidence: 0.86,
+    evidenceStrength: "curated_correlation",
+    rationale: "Five of six hero images use central dominance."
+  }]
+};
+
+function copy(value) { return JSON.parse(JSON.stringify(value)); }
+
+function expectInvalid(mutate, message) {
+  const evidenceIndex = buildVisualResearchEvidenceIndex({ samples, observations, denominators });
+  assert.throws(
+    () => validateVisualResearchSynthesis(mutate(copy({ ...fixture, denominators })), evidenceIndex),
+    (error) => error?.code === "VISUAL_RESEARCH_SYNTHESIS_INVALID",
+    message
+  );
+}
+
+async function main() {
+  let calls = 0;
+  let captured;
+  const synthesizer = createVisualResearchSynthesizer({
+    requestStructuredText: async (request) => {
+      calls += 1;
+      captured = request;
+      return { data: fixture };
+    }
+  });
+  const synthesis = await synthesizer.synthesizeVisualResearch({ run: { denominators }, samples, observations });
+  assert.equal(calls, 1, "a successful synthesis uses one structured-text request");
+  assert.equal(captured.task.samples.length, 6, "all six ready observations reach synthesis");
+  assert.equal(captured.task.samples.filter((sample) => sample.metadata.slot === "hero").length, 4, "hero/detail metadata remains available");
+  assert.equal(captured.task.samples[0].fields[0].evidenceRegions[0].width, 0.6, "evidence coordinates reach synthesis");
+  assert.equal(JSON.stringify(captured).includes("private.invalid"), false, "private URLs never reach text synthesis");
+  assert.equal(JSON.stringify(captured).includes("private/research"), false, "private object keys never reach text synthesis");
+  assert.deepEqual(synthesis.denominators, denominators, "failed and excluded counts are preserved");
+  assert.equal(synthesis.rules.length, 1);
+
+  expectInvalid((value) => { value.rules[0].supportingEvidence[0].sampleId = "missing"; return value; }, "missing sample citations must fail");
+  expectInvalid((value) => { value.rules[0].supportingEvidence[0].fieldIds = ["D99.F999"]; return value; }, "missing field citations must fail");
+  expectInvalid((value) => { value.rules.push(copy(value.rules[0])); return value; }, "duplicate rule IDs must fail");
+  expectInvalid((value) => { value.rules[0].section = "inventedRules"; return value; }, "unsupported sections must fail");
+  expectInvalid((value) => { value.rules[0].confidence = 1.01; return value; }, "confidence above one must fail");
+  expectInvalid((value) => { value.rules[0].supportingEvidence = []; return value; }, "empty support must fail");
+  expectInvalid((value) => { value.rules[0].evidenceStrength = "verified_performance"; return value; }, "verified performance without business evidence must fail");
+  expectInvalid((value) => { value.rules[0].statement = "This composition increases sales."; return value; }, "unsupported causality must fail");
+  expectInvalid((value) => { value.denominators.failed = 0; return value; }, "denominator drift must fail");
+
+  const performance = copy({ ...fixture, denominators });
+  performance.rules[0].evidenceStrength = "verified_performance";
+  performance.rules[0].businessEvidenceRef = "experiment:hero-2026-08";
+  assert.equal(validateVisualResearchSynthesis(
+    performance,
+    buildVisualResearchEvidenceIndex({ samples, observations, denominators })
+  ).rules[0].businessEvidenceRef, "experiment:hero-2026-08");
+
+  console.log(JSON.stringify({ ok: true, sampleCount: captured.task.samples.length, acceptedRuleCount: synthesis.rules.length, rejectedMutationCount: 9, transportCalls: calls }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

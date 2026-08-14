@@ -2,6 +2,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { sanitizeVisualResearchModelMeta, validateVisualResearchObservation } = require("../visualResearch/observationSchema");
+const { buildVisualResearchEvidenceIndex, validateVisualResearchSynthesis } = require("../visualResearch/synthesisSchema");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
@@ -12,7 +13,6 @@ const SAFE_FAILURE_CATEGORIES = new Set([
 ]);
 const PRIVATE_LOCATION = /(?:\b(?:https?|file):\/\/|\b[A-Za-z]:[\\/]|(?:^|\s)\/[\w.-]+)/i;
 const RESTRICTED_CREDENTIAL_VALUE = /\bauthorization\s*:\s*bearer\b|\bbearer\s+[A-Za-z0-9._~+\/-]{4,}/i;
-const UNSUPPORTED_CAUSALITY = /\b(?:causes?|drives?|increases?|improves?|boosts?|raises?|makes?)\b.{0,60}\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|buy|purchase)\b|\bleads?\s+to\s+(?:(?:higher|increased|more)\s+)?(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|purchases?)\b|\bwill\s+sell\s+(?:better|more)\b|\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue)\b.{0,60}\b(?:increases?|improves?|boosts?|raises?)\b|(?:这种|该|此)?(?:构图|布局|图像|图片|设计).{0,30}(?:会|将|能够|可以)?(?:提高|提升|增加|促进|带来).{0,20}(?:转化率|点击率|销量|销售额|成交率|营收|购买率)|(?:转化率|点击率|销量|销售额|成交率|营收|购买率).{0,30}(?:提高|提升|增加|改善|增长)/i;
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -107,115 +107,14 @@ function plainObject(value) {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-function synthesisInvalid(message) {
-  throw createHttpError(400, "VISUAL_RESEARCH_SYNTHESIS_INVALID", message);
-}
-
-function allowedShape(value, allowed, required, label) {
-  if (!plainObject(value)
-    || Object.keys(value).some((key) => !allowed.includes(key))
-    || required.some((key) => !Object.prototype.hasOwnProperty.call(value, key))) {
-    synthesisInvalid(`${label} has an invalid shape`);
-  }
-}
-
-function safeSynthesisText(value, label) {
-  const normalized = text(value);
-  if (!normalized || UNSUPPORTED_CAUSALITY.test(normalized)) synthesisInvalid(`${label} is invalid or makes an unsupported causal claim`);
-  assertSafeTextValue(normalized);
-  return normalized;
-}
-
-function safeStringList(value, label) {
-  if (!Array.isArray(value) || value.some((item) => !text(item))) synthesisInvalid(`${label} must be a string array`);
-  const normalized = value.map(text);
-  if (new Set(normalized).size !== normalized.length) synthesisInvalid(`${label} must not contain duplicates`);
-  normalized.forEach((item) => assertSafeTextValue(item));
-  return normalized;
-}
-
-function normalizeEvidence(value, run, label) {
-  if (!Array.isArray(value)) synthesisInvalid(`${label} must be an evidence array`);
-  return value.map((citation) => {
-    allowedShape(citation, ["sampleId", "fieldIds"], ["sampleId", "fieldIds"], label);
-    const sampleId = text(citation.sampleId);
-    const sample = run.samples.find((item) => item.sampleId === sampleId && item.status === "ready" && item.observation);
-    const fieldIds = safeStringList(citation.fieldIds, `${label} field IDs`);
-    const observedFields = new Set((sample?.observation?.values || []).map((field) => field.fieldId));
-    if (!sample || !fieldIds.length || fieldIds.some((fieldId) => !observedFields.has(fieldId))) {
-      synthesisInvalid(`${label} must cite ready observations and observed fields`);
-    }
-    return { sampleId, fieldIds };
-  });
-}
-
 function normalizeSynthesis(input, run) {
-  allowedShape(input, ["schemaVersion", "summary", "clusters", "outliers", "rules", "denominators"], ["schemaVersion", "summary", "rules"], "Synthesis");
-  if (input.schemaVersion !== "visual-research-synthesis-v1" || !Array.isArray(input.rules)) {
-    synthesisInvalid("Synthesis version and rules are invalid");
-  }
-  const rules = input.rules.map((rule) => {
-    allowedShape(rule, [
-      "ruleId", "section", "statement", "appliesTo", "supportingEvidence", "contradictingEvidence",
-      "confidence", "evidenceStrength", "rationale"
-    ], ["ruleId", "statement", "supportingEvidence"], "Synthesis rule");
-    const normalized = {
-      ruleId: safeSynthesisText(rule.ruleId, "Rule ID"),
-      statement: safeSynthesisText(rule.statement, "Rule statement"),
-      supportingEvidence: normalizeEvidence(rule.supportingEvidence, run, "Supporting evidence")
-    };
-    if (!normalized.supportingEvidence.length) synthesisInvalid("Every rule requires supporting evidence");
-    if (rule.section !== undefined) normalized.section = safeSynthesisText(rule.section, "Rule section");
-    if (rule.appliesTo !== undefined) {
-      allowedShape(rule.appliesTo, ["categories", "slots"], ["categories", "slots"], "Rule applicability");
-      normalized.appliesTo = {
-        categories: safeStringList(rule.appliesTo.categories, "Rule categories"),
-        slots: safeStringList(rule.appliesTo.slots, "Rule slots")
-      };
-    }
-    if (rule.contradictingEvidence !== undefined) {
-      normalized.contradictingEvidence = normalizeEvidence(rule.contradictingEvidence, run, "Contradicting evidence");
-    }
-    if (rule.confidence !== undefined) {
-      if (!Number.isFinite(rule.confidence) || rule.confidence < 0 || rule.confidence > 1) synthesisInvalid("Rule confidence is invalid");
-      normalized.confidence = rule.confidence;
-    }
-    if (rule.evidenceStrength !== undefined) normalized.evidenceStrength = safeSynthesisText(rule.evidenceStrength, "Evidence strength");
-    if (rule.rationale !== undefined) normalized.rationale = safeSynthesisText(rule.rationale, "Rule rationale");
-    return normalized;
+  const readySamples = run.samples.filter((sample) => sample.status === "ready" && sample.observation);
+  const evidenceIndex = buildVisualResearchEvidenceIndex({
+    samples: readySamples,
+    observations: readySamples.map((sample) => sample.observation),
+    denominators: denominators(run)
   });
-  if (new Set(rules.map((rule) => rule.ruleId)).size !== rules.length) synthesisInvalid("Rule IDs must be unique");
-
-  const normalized = {
-    schemaVersion: "visual-research-synthesis-v1",
-    summary: safeSynthesisText(input.summary, "Synthesis summary"),
-    rules
-  };
-  if (input.clusters !== undefined) {
-    if (!Array.isArray(input.clusters)) synthesisInvalid("Clusters must be an array");
-    normalized.clusters = input.clusters.map((cluster) => {
-      allowedShape(cluster, ["id", "label", "sampleIds"], ["id", "label", "sampleIds"], "Synthesis cluster");
-      const sampleIds = safeStringList(cluster.sampleIds, "Cluster sample IDs");
-      if (sampleIds.some((sampleId) => !run.samples.some((sample) => sample.sampleId === sampleId))) synthesisInvalid("Cluster sample IDs are unknown");
-      return { id: safeSynthesisText(cluster.id, "Cluster ID"), label: safeSynthesisText(cluster.label, "Cluster label"), sampleIds };
-    });
-  }
-  if (input.outliers !== undefined) {
-    if (!Array.isArray(input.outliers)) synthesisInvalid("Outliers must be an array");
-    normalized.outliers = input.outliers.map((outlier) => {
-      allowedShape(outlier, ["sampleId", "note"], ["sampleId", "note"], "Synthesis outlier");
-      const sampleId = text(outlier.sampleId);
-      if (!run.samples.some((sample) => sample.sampleId === sampleId)) synthesisInvalid("Outlier sample ID is unknown");
-      return { sampleId, note: safeSynthesisText(outlier.note, "Outlier note") };
-    });
-  }
-  if (input.denominators !== undefined) {
-    const expected = denominators(run);
-    allowedShape(input.denominators, Object.keys(expected), Object.keys(expected), "Synthesis denominators");
-    if (Object.keys(expected).some((key) => input.denominators[key] !== expected[key])) synthesisInvalid("Synthesis denominators do not match the run");
-    normalized.denominators = expected;
-  }
-  return normalized;
+  return validateVisualResearchSynthesis(input, evidenceIndex);
 }
 
 function normalizeKnowledgeSnapshot(input, run) {
