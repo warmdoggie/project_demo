@@ -48,6 +48,7 @@ class SourcePdfReport:
     source_lines_per_page: list[int]
     header_valid: bool
     page_numbering_valid: bool
+    transition_labels_valid: bool
     forbidden_content_clean: bool
     a4_portrait_valid: bool
     embedded_chinese_fixed_width_font_valid: bool
@@ -127,14 +128,20 @@ def _replace_artifact_metrics(
     return replace(artifact, **metrics)
 
 
-def _identity_valid(text: str, metadata: dict) -> bool:
-    return all(
-        value in text
-        for value in (
-            metadata["software_name"],
-            metadata["version"],
-            metadata["copyright_owner"],
-        )
+def _application_docx_identity_valid(document: Document, metadata: dict) -> bool:
+    if not document.tables:
+        return False
+    rows = {
+        row.cells[0].text: row.cells[1].text
+        for row in document.tables[0].rows[1:]
+        if len(row.cells) >= 2
+    }
+    return (
+        rows.get("软件全称") == metadata["software_name"]
+        and rows.get("版本号") == metadata["version"]
+        and rows.get("著作权人") == metadata["copyright_owner"]
+        and rows.get("材料统一标识")
+        == f'{metadata["software_name"]} {metadata["version"]}'
     )
 
 
@@ -203,7 +210,7 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
                 files_by_name[application_docx.name],
                 embedded_images=image_count,
             )
-            if not _identity_valid(application_docx_text, metadata):
+            if not _application_docx_identity_valid(document, metadata):
                 errors.append("01-申请信息表.docx身份信息不一致")
             if MANUAL_FORBIDDEN_VENDOR_PATTERN.search(application_docx_text):
                 errors.append("01-申请信息表.docx包含禁用内容")
@@ -258,6 +265,7 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
                 "每页必须为50行源代码": source_report.source_lines_per_page == [50] * 60,
                 "页眉不一致": source_report.header_valid,
                 "页码不连续": source_report.page_numbering_valid,
+                "前后30页标识不准确": source_report.transition_labels_valid,
                 "包含禁用内容": source_report.forbidden_content_clean,
                 "页面必须为A4纵向": source_report.a4_portrait_valid,
                 "未使用嵌入式中文等宽字体": source_report.embedded_chinese_fixed_width_font_valid,
@@ -421,6 +429,41 @@ def _source_rows_from_page_texts(page_texts: list[str]) -> list[tuple[str, str]]
     return rows
 
 
+def _pdf_text_runs(page) -> list[tuple[str, float, float, float, dict | None]]:
+    runs = []
+
+    def collect(text, _cm, text_matrix, font, font_size) -> None:
+        normalized = text.rstrip("\r\n")
+        if normalized:
+            runs.append(
+                (
+                    normalized,
+                    float(text_matrix[4]),
+                    float(text_matrix[5]),
+                    float(font_size),
+                    font,
+                )
+            )
+
+    page.extract_text(visitor_text=collect)
+    return runs
+
+
+def _has_exact_text_run(
+    runs: list[tuple[str, float, float, float, dict | None]],
+    expected_text: str,
+    expected_y: float,
+    expected_size: float,
+) -> bool:
+    located_text = [
+        text
+        for text, _x, y, font_size, _font in runs
+        if abs(y - expected_y) <= 0.1
+        and abs(font_size - expected_size) <= 0.1
+    ]
+    return located_text == [expected_text]
+
+
 def inspect_source_pdf(
     path: Path,
     expected_source_lines: list | None = None,
@@ -434,12 +477,35 @@ def inspect_source_pdf(
     with pdfplumber.open(path) as document:
         page_texts = [page.extract_text() or "" for page in document.pages]
     reader = PdfReader(path)
+    page_runs = [_pdf_text_runs(page) for page in reader.pages]
 
     line_counts = [len(re.findall(r"\bSRC\s", text)) for text in page_texts]
-    header_valid = all(EXPECTED_SOURCE_HEADER in text for text in page_texts)
+    header_valid = all(
+        _has_exact_text_run(
+            runs,
+            EXPECTED_SOURCE_HEADER,
+            float(page.mediabox.height) - 30,
+            10,
+        )
+        for page, runs in zip(reader.pages, page_runs)
+    )
     page_numbering_valid = all(
-        f"第 {page_number} 页 / 共 60 页" in text
-        for page_number, text in enumerate(page_texts, start=1)
+        _has_exact_text_run(
+            runs,
+            f"第 {page_number} 页 / 共 60 页",
+            22,
+            7,
+        )
+        for page_number, runs in enumerate(page_runs, start=1)
+    )
+    transition_labels_valid = all(
+        _has_exact_text_run(
+            runs,
+            "鉴别段：前30页" if page_number <= 30 else "鉴别段：后30页",
+            22,
+            6.5,
+        )
+        for page_number, runs in enumerate(page_runs, start=1)
     )
     forbidden_content_clean = not any(
         FORBIDDEN_VENDOR_PATTERN.search(text)
@@ -455,12 +521,19 @@ def inspect_source_pdf(
         and float(page.mediabox.height) > float(page.mediabox.width)
         for page in reader.pages
     )
-    embedded_font_valid = bool(reader.pages) and all(
-        any(
-            _font_supports_embedded_fixed_width_chinese(reference.get_object())
-            for reference in page.get("/Resources", {}).get("/Font", {}).values()
+    source_text_fonts = [
+        font
+        for runs in page_runs
+        for text, _x, _y, font_size, font in runs
+        if text and (abs(font_size - 3.6) <= 0.1 or abs(font_size - 5.8) <= 0.1)
+    ]
+    embedded_font_valid = (
+        len(source_text_fonts) == 6000
+        and all(
+            font is not None
+            and _font_supports_embedded_fixed_width_chinese(font)
+            for font in source_text_fonts
         )
-        for page in reader.pages
     )
     exact_page_texts = [page.extract_text() or "" for page in reader.pages]
     actual_rows = _source_rows_from_page_texts(exact_page_texts)
@@ -479,6 +552,7 @@ def inspect_source_pdf(
         source_lines_per_page=line_counts,
         header_valid=header_valid,
         page_numbering_valid=page_numbering_valid,
+        transition_labels_valid=transition_labels_valid,
         forbidden_content_clean=forbidden_content_clean,
         a4_portrait_valid=a4_portrait_valid,
         embedded_chinese_fixed_width_font_valid=embedded_font_valid,
@@ -536,13 +610,13 @@ def inspect_application_pdf(
     normalized_table_text = "\n".join(table_cells)
     rows = _application_rows(path)
 
-    identity_valid = all(
-        value in text
-        for value in (
-            metadata["software_name"],
-            metadata["version"],
-            metadata["copyright_owner"],
-        )
+    identity_valid = (
+        rows.get("软件全称", (None, None, None))[0] == metadata["software_name"]
+        and rows.get("版本号", (None, None, None))[0] == metadata["version"]
+        and rows.get("著作权人", (None, None, None))[0]
+        == metadata["copyright_owner"]
+        and rows.get("材料统一标识", (None, None, None))[0]
+        == f'{metadata["software_name"]}{metadata["version"]}'
     )
     required_fields_present = all(
         label in normalized_table_text
@@ -672,13 +746,12 @@ def inspect_manual_materials(
             for word in page.extract_words()
         )
     pdf_text = "\n".join(page_texts)
-    identity_valid = all(
-        value in pdf_text
-        for value in (
-            metadata["software_name"],
-            metadata["version"],
-            metadata["copyright_owner"],
-        )
+    identity = f'{metadata["software_name"]} {metadata["version"]}'
+    identity_valid = (
+        len(document.paragraphs) >= 3
+        and document.paragraphs[0].text == identity
+        and document.paragraphs[2].text
+        == f'著作权人：{metadata["copyright_owner"]}'
     )
     combined_text = f"{docx_text}\n{pdf_text}"
     return ManualMaterialReport(
@@ -688,8 +761,10 @@ def inspect_manual_materials(
         forbidden_content_clean=not bool(
             MANUAL_FORBIDDEN_VENDOR_PATTERN.search(combined_text)
         ),
-        header_valid=bool(page_texts) and all(
-            EXPECTED_SOURCE_HEADER in text for text in page_texts
+        header_valid=bool(page_texts)
+        and all(
+            bool(text.splitlines()) and text.splitlines()[0] == EXPECTED_SOURCE_HEADER
+            for text in page_texts
         ),
         page_numbering_valid=bool(page_texts) and all(
             re.search(rf"第\s*{page_number}\s*页", text)
@@ -766,6 +841,7 @@ def main() -> None:
             and report.source_lines_per_page == [50] * 60
             and report.header_valid
             and report.page_numbering_valid
+            and report.transition_labels_valid
             and report.forbidden_content_clean
             and report.a4_portrait_valid
             and report.embedded_chinese_fixed_width_font_valid

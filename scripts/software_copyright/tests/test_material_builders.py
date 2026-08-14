@@ -3,6 +3,7 @@ from dataclasses import fields
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,8 @@ import unittest
 import zipfile
 
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
+import pdfplumber
 from reportlab.pdfgen import canvas as pdf_canvas
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Table
@@ -34,6 +37,7 @@ from scripts.software_copyright.build_source_material import (
     validate_deposit_lines,
 )
 from scripts.software_copyright.verify_materials import (
+    EXPECTED_SOURCE_HEADER,
     inspect_application_pdf,
     inspect_manual_materials,
     inspect_submission_checklist,
@@ -72,6 +76,18 @@ EXPECTED_BUNDLE_FILENAMES = (
     "03-软件说明书.pdf",
     "04-提交检查清单.md",
 )
+
+
+def _write_pdf_with_mutated_page_streams(source: Path, output: Path, mutate) -> None:
+    reader = PdfReader(source)
+    writer = PdfWriter()
+    writer.clone_document_from_reader(reader)
+    for page_number, page in enumerate(writer.pages, start=1):
+        stream = DecodedStreamObject()
+        stream.set_data(mutate(page.get_contents().get_data(), page_number))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    with output.open("wb") as output_file:
+        writer.write(output_file)
 
 
 class MetadataValidationTests(unittest.TestCase):
@@ -303,11 +319,18 @@ class SourceMaterialTests(unittest.TestCase):
                 output,
                 expected_source_lines=select_deposit_lines(lines),
             )
+            with pdfplumber.open(output) as document:
+                page_30 = document.pages[29].extract_text() or ""
+                page_31 = document.pages[30].extract_text() or ""
 
         self.assertEqual(report.page_count, 60)
         self.assertEqual(report.source_lines_per_page, [50] * 60)
         self.assertTrue(report.header_valid)
         self.assertTrue(report.page_numbering_valid)
+        self.assertTrue(report.transition_labels_valid)
+
+        self.assertIn("鉴别段：前30页", page_30)
+        self.assertIn("鉴别段：后30页", page_31)
 
     def test_real_manifest_collects_a_clean_deposit(self):
         repo = Path(__file__).resolve().parents[3]
@@ -361,6 +384,91 @@ class SourceMaterialTests(unittest.TestCase):
         self.assertFalse(malformed.source_sequence_valid)
         self.assertFalse(malformed.source_fidelity_valid)
         self.assertTrue(malformed.source_rows_unique)
+
+    def test_source_pdf_verifier_rejects_an_actual_duplicate_gutter_row(self):
+        lines = [
+            SourceLine("a.js", line_number, f"const value{line_number} = {line_number};")
+            for line_number in range(1, 3001)
+        ]
+        lines[1] = lines[0]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "duplicate-source-row.pdf"
+            render_source_pdf(lines, output, EXPECTED_SOURCE_HEADER)
+            report = inspect_source_pdf(output, expected_source_lines=lines)
+
+        self.assertTrue(report.source_sequence_valid)
+        self.assertTrue(report.source_fidelity_valid)
+        self.assertFalse(report.source_rows_unique)
+
+    def test_source_pdf_font_check_uses_the_font_rendering_source_rows(self):
+        repo = Path(__file__).resolve().parents[3]
+        expected = select_deposit_lines(
+            collect_source_lines(repo, load_manifest(MANIFEST_PATH))
+        )
+
+        def use_helvetica_for_page_one(data: bytes, page_number: int) -> bytes:
+            if page_number != 1:
+                return data
+            return data.replace(b"/F2+0", b"/F1")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "invalid-source-font.pdf"
+            _write_pdf_with_mutated_page_streams(
+                SOURCE_PDF_PATH,
+                output,
+                use_helvetica_for_page_one,
+            )
+            report = inspect_source_pdf(output, expected_source_lines=expected)
+            reader = PdfReader(output)
+            fonts = reader.pages[0]["/Resources"]["/Font"]
+
+        self.assertIn("/F2+0", fonts)
+        descriptor = fonts["/F2+0"].get_object()["/FontDescriptor"].get_object()
+        self.assertIn("/FontFile2", descriptor)
+        self.assertFalse(report.embedded_chinese_fixed_width_font_valid)
+
+    def test_source_identity_and_page_numbers_must_be_exact_at_their_locations(self):
+        repo = Path(__file__).resolve().parents[3]
+        expected = select_deposit_lines(
+            collect_source_lines(repo, load_manifest(MANIFEST_PATH))
+        )
+
+        def move_exact_footer_and_extend_header(data: bytes, page_number: int) -> bytes:
+            header = re.search(
+                rb"BT 1 0 0 1 [^\r\n]+ Tm /F2\+0 10 Tf.*? Tj T\* ET",
+                data,
+            )
+            footer = re.search(
+                rb"BT 1 0 0 1 [^\r\n]+ 22 Tm /F2\+0 7 Tf.*? Tj T\* ET",
+                data,
+            )
+            self.assertIsNotNone(header)
+            self.assertIsNotNone(footer)
+            longer_header = header.group(0).replace(b") Tj", b" WRONG) Tj")
+            moved_footer = footer.group(0).replace(b" 22 Tm", b" 100 Tm")
+            wrong_footer = re.sub(rb"\([^\r\n]*\) Tj", b"(WRONG) Tj", footer.group(0))
+            return (
+                data[: header.start()]
+                + longer_header
+                + data[header.end() : footer.start()]
+                + wrong_footer
+                + b"\n"
+                + moved_footer
+                + data[footer.end() :]
+            )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "misplaced-identity.pdf"
+            _write_pdf_with_mutated_page_streams(
+                SOURCE_PDF_PATH,
+                output,
+                move_exact_footer_and_extend_header,
+            )
+            report = inspect_source_pdf(output, expected_source_lines=expected)
+
+        self.assertFalse(report.header_valid)
+        self.assertFalse(report.page_numbering_valid)
 
 
 class TextMaterialTests(unittest.TestCase):
@@ -489,6 +597,50 @@ class TextMaterialTests(unittest.TestCase):
         self.assertFalse(report.source_line_count_valid)
         self.assertFalse(report.applicant_actions_valid)
         self.assertFalse(report.forbidden_content_clean)
+
+    def test_application_identity_must_equal_the_designated_table_cells(self):
+        metadata = load_metadata(METADATA_PATH)
+        repo = Path(__file__).resolve().parents[3]
+        source_count = len(collect_source_lines(repo, load_manifest(MANIFEST_PATH)))
+        display_status = {
+            "confirmed": "已确认",
+            "applicant_action": "申请人补充",
+            "submission_blocker": "提交阻断",
+        }
+        table_rows = [["字段", "建议填写内容", "状态", "说明"]]
+        for row in build_application_fields(metadata, source_count):
+            value = row.value
+            note = row.note
+            if row.label == "软件全称":
+                value = f"错误前缀{value}错误后缀"
+                note = metadata["software_name"]
+            elif row.label == "版本号":
+                value = f"错误{value}"
+                note = metadata["version"]
+            elif row.label == "著作权人":
+                value = f"错误{value}"
+                note = metadata["copyright_owner"]
+            table_rows.append([row.label, value, display_status[row.status], note])
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "wrong-identity-cells.pdf"
+            font_name = _register_font()
+            document = SimpleDocTemplate(str(output), pagesize=A4)
+            table = Table(table_rows, repeatRows=1)
+            table.setStyle(
+                [
+                    ("FONTNAME", (0, 0), (-1, -1), font_name),
+                    ("FONTSIZE", (0, 0), (-1, -1), 6),
+                ]
+            )
+            document.build([table])
+            report = inspect_application_pdf(
+                output,
+                metadata,
+                source_line_count=source_count,
+            )
+
+        self.assertFalse(report.identity_valid)
 
     def test_application_docx_uses_required_preset_and_table_geometry(self):
         from docx import Document
@@ -794,6 +946,39 @@ class ManualTests(unittest.TestCase):
 
         self.assertFalse(report.forbidden_content_clean)
         self.assertEqual(report.blank_pages, [2])
+
+    def test_manual_identity_and_header_must_match_designated_locations_exactly(self):
+        from docx import Document
+
+        metadata = load_metadata(METADATA_PATH)
+        identity = f'{metadata["software_name"]} {metadata["version"]}'
+        with tempfile.TemporaryDirectory() as temp_dir:
+            docx_path = Path(temp_dir) / "wrong-manual-identity.docx"
+            pdf_path = Path(temp_dir) / "wrong-manual-identity.pdf"
+            document = Document()
+            document.add_paragraph(f"错误{identity}错误")
+            document.add_paragraph("纯文字版软件说明书")
+            document.add_paragraph(f'著作权人：错误{metadata["copyright_owner"]}')
+            document.add_paragraph(identity)
+            document.add_paragraph(f'著作权人：{metadata["copyright_owner"]}')
+            document.save(docx_path)
+
+            font_name = _register_font()
+            pdf = pdf_canvas.Canvas(str(pdf_path), pagesize=A4)
+            for page_number in (1, 2):
+                pdf.setFont(font_name, 10)
+                pdf.drawString(72, 800, f"错误{identity}错误")
+                pdf.drawString(72, 760, identity)
+                pdf.drawString(72, 740, metadata["copyright_owner"])
+                pdf.drawString(500, 36, f"第 {page_number} 页")
+                if page_number == 1:
+                    pdf.showPage()
+            pdf.save()
+
+            report = inspect_manual_materials(docx_path, pdf_path, metadata)
+
+        self.assertFalse(report.identity_valid)
+        self.assertFalse(report.header_valid)
 
 
 class BundleTests(unittest.TestCase):

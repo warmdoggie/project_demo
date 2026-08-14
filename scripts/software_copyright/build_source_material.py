@@ -234,6 +234,12 @@ def render_source_pdf(lines: list[SourceLine], output: Path, header: str) -> Non
         pdf.setStrokeColor(HexColor("#CBD5E1"))
         pdf.line(left, 36, page_width - right, 36)
         pdf.setFillColor(HexColor("#475569"))
+        pdf.setFont(font_name, 6.5)
+        pdf.drawString(
+            left,
+            22,
+            "鉴别段：前30页" if page_index < 30 else "鉴别段：后30页",
+        )
         pdf.setFont(font_name, 7)
         pdf.drawCentredString(
             page_width / 2,
