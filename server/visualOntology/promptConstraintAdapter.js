@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { CONSTRAINT_PACK_ARTIFACT_TYPE, validateResearchConstraintPack } = require("../visualResearch/constraintAdapter");
 const { validateVisualConstraintPack } = require("./constraintCompiler");
 
 function renderSection(title, lines) {
@@ -21,7 +22,9 @@ function verificationInput(artifact, dependencies, authority) {
 function renderVisualConstraintSections(artifact, dependencies, authority) {
   if (artifact == null) return null;
   const context = verificationInput(artifact, dependencies, authority);
-  const pack = validateVisualConstraintPack(context.artifact, context.dependencies, context.authority);
+  const pack = context.artifact?.artifactType === CONSTRAINT_PACK_ARTIFACT_TYPE
+    ? validateResearchConstraintPack(context.artifact, context.dependencies, context.authority)
+    : validateVisualConstraintPack(context.artifact, context.dependencies, context.authority);
   return {
     visualRequirements: renderSection("结构化视觉要求", [
       "商品身份与事实优先。",

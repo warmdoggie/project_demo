@@ -1,0 +1,197 @@
+const assert = require("node:assert/strict");
+const { createVisualResearchService } = require("../services/visualResearchService");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
+const {
+  compileResearchConstraintPack,
+  validateResearchConstraintPack,
+  validateVisualResearchKnowledge
+} = require("../visualResearch/constraintAdapter");
+
+const owner = { id: "owner-research-1", role: "operator" };
+const authority = createHmacArtifactAuthority({
+  keyId: "visual-research-knowledge-test-key",
+  secret: "test-only-visual-research-knowledge-secret"
+});
+const publishedAt = "2026-08-14T08:00:00.000Z";
+const manifestDigest = "a".repeat(64);
+
+function rule({ ruleId, section, statement, fieldId, appliesTo }) {
+  return {
+    ruleId,
+    section,
+    statement,
+    ...(appliesTo ? { appliesTo } : {}),
+    supportingEvidence: [{ sampleId: "sample-1", fieldIds: [fieldId] }],
+    contradictingEvidence: [],
+    confidence: 0.9,
+    evidenceStrength: "curated_correlation",
+    rationale: `Observed support for ${ruleId}.`
+  };
+}
+
+const synthesis = {
+  schemaVersion: "visual-research-synthesis-v1",
+  summary: "Owner-reviewed visual research fixture.",
+  clusters: [],
+  outliers: [],
+  denominators: { curated: 1, included: 1, ready: 1, failed: 0, excluded: 0 },
+  rules: [
+    rule({ ruleId: "critical-accepted", section: "identityLocks", statement: "Keep the confirmed product category unchanged.", fieldId: "D01.F001" }),
+    rule({ ruleId: "scoped-edited", section: "compositionTargets", statement: "Place the product on the left.", fieldId: "D03.F017", appliesTo: { categories: ["face"], slots: ["hero"] } }),
+    rule({ ruleId: "rejected", section: "copyRules", statement: "Add a promotional headline.", fieldId: "D03.F017" }),
+    rule({ ruleId: "uncertain", section: "negativeConstraints", statement: "Avoid secondary props.", fieldId: "D03.F017" }),
+    rule({ ruleId: "ordinary-undecided", section: "styleDirections", statement: "Use a restrained studio mood.", fieldId: "D03.F017" })
+  ]
+};
+
+function decision(ruleId, value, extra = {}) {
+  const source = synthesis.rules.find((item) => item.ruleId === ruleId);
+  return {
+    ruleId,
+    decision: value,
+    machineStatement: source.statement,
+    ...extra,
+    decidedBy: owner.id,
+    decidedAt: "2026-08-14T07:59:00.000Z"
+  };
+}
+
+function storedRun(id, { decisions, rules = synthesis.rules } = {}) {
+  return {
+    id,
+    projectId: "project-research-1",
+    ownerUserId: owner.id,
+    researchQuestion: "Which visual patterns should be reused?",
+    status: "awaiting_decisions",
+    manifestDigest,
+    model: { provider: "mock", requestedModel: "vision-test", estimatedCostPerCallCny: 0 },
+    approvals: {
+      smoke: { approvedBy: owner.id, approvedAt: publishedAt, provider: "mock", requestedModel: "vision-test", imageCount: 1, estimatedCalls: 1, estimatedCostCny: 0 },
+      remaining: { approvedBy: owner.id, approvedAt: publishedAt, provider: "mock", requestedModel: "vision-test", imageCount: 0, estimatedCalls: 0, estimatedCostCny: 0 }
+    },
+    samples: [{ sampleId: "sample-1", manifestSampleId: "manifest-sample-1", referenceAssetId: "asset-1", status: "ready", attempts: 1, observation: { sampleId: "sample-1", values: [] } }],
+    synthesis: { ...synthesis, rules },
+    decisions,
+    createdBy: owner.id,
+    createdAt: "2026-08-14T07:00:00.000Z",
+    updatedAt: "2026-08-14T07:59:00.000Z"
+  };
+}
+
+async function main() {
+  const accepted = decision("critical-accepted", "accepted", { rationale: "Identity evidence is authoritative." });
+  const edited = decision("scoped-edited", "edited", { editedStatement: "Place the product centrally with clear breathing room.", rationale: "Owner adjustment." });
+  const rejected = decision("rejected", "rejected", { rationale: "Copy is not approved." });
+  const uncertain = decision("uncertain", "uncertain", { rationale: "Evidence is mixed." });
+  const criticalRule = rule({ ruleId: "critical-undecided", section: "identityLocks", statement: "Keep the confirmed product category unchanged.", fieldId: "D01.F001" });
+  const criticalUncertain = {
+    ruleId: criticalRule.ruleId,
+    decision: "uncertain",
+    machineStatement: criticalRule.statement,
+    rationale: "Owner has not resolved the critical evidence.",
+    decidedBy: owner.id,
+    decidedAt: "2026-08-14T07:59:00.000Z"
+  };
+  let db = {
+    visualResearchRuns: [
+      storedRun("run-publish", { decisions: [accepted, edited, rejected, uncertain] }),
+      storedRun("run-critical-undecided", {
+        decisions: [],
+        rules: [criticalRule]
+      }),
+      storedRun("run-critical-uncertain", { decisions: [criticalUncertain], rules: [criticalRule] })
+    ],
+    visualResearchKnowledgeSnapshots: []
+  };
+  const service = createVisualResearchService({
+    readDatabase: async () => db,
+    updateDatabase: async (updater) => { db = await updater(db); return db; },
+    createId: (prefix) => `${prefix}-1`,
+    clock: () => new Date(publishedAt),
+    projectService: { getProjectInternal: async () => null },
+    artifactAuthority: authority
+  });
+
+  await assert.rejects(
+    () => service.publishKnowledge({ runId: "run-critical-undecided", actor: owner }),
+    { code: "VISUAL_RESEARCH_CRITICAL_DECISIONS_INCOMPLETE" },
+    "critical D01 evidence requires an explicit owner decision"
+  );
+  await assert.rejects(
+    () => service.publishKnowledge({ runId: "run-critical-uncertain", actor: owner }),
+    { code: "VISUAL_RESEARCH_CRITICAL_DECISIONS_INCOMPLETE" },
+    "critical D01 evidence cannot remain uncertain"
+  );
+
+  const knowledgeArtifact = await service.publishKnowledge({ runId: "run-publish", actor: owner });
+  const knowledge = validateVisualResearchKnowledge(knowledgeArtifact, authority);
+  assert.equal(knowledge.manifestDigest, manifestDigest);
+  assert.equal(knowledge.ownerId, owner.id);
+  assert.equal(knowledge.decisionTimestamp, publishedAt);
+  assert.match(knowledge.observationBatchDigest, /^[a-f0-9]{64}$/);
+  assert.match(knowledge.synthesisDigest, /^[a-f0-9]{64}$/);
+  assert.equal(Object.isFrozen(knowledgeArtifact) && Object.isFrozen(knowledgeArtifact.payload.rules), true, "published knowledge is immutable");
+  assert.equal(db.visualResearchKnowledgeSnapshots.length, 1, "one signed knowledge snapshot is persisted atomically");
+  assert.equal(db.visualResearchRuns.find((run) => run.id === "run-publish").status, "published");
+
+  const byId = new Map(knowledge.rules.map((item) => [item.ruleId, item]));
+  assert.equal(byId.get("critical-accepted").machineStatement, "Keep the confirmed product category unchanged.");
+  assert.equal(byId.get("scoped-edited").machineStatement, "Place the product on the left.", "edited rules preserve the machine statement");
+  assert.equal(byId.get("scoped-edited").ownerDecision.editedStatement, "Place the product centrally with clear breathing room.");
+  assert.equal(byId.get("rejected").ownerDecision.decision, "rejected", "rejected rules remain in signed audit data");
+  assert.equal(byId.get("uncertain").ownerDecision.decision, "uncertain", "uncertain rules remain in signed audit data");
+  assert.equal(byId.get("ordinary-undecided").ownerDecision, null, "non-critical D03 rules may remain undecided");
+
+  const task = { taskId: "generation-face-hero", category: "face", slotId: "hero" };
+  const packArtifact = compileResearchConstraintPack({ knowledgeArtifact, task, authority });
+  const pack = validateResearchConstraintPack(packArtifact, { knowledgeArtifact, task }, authority);
+  assert.throws(
+    () => validateResearchConstraintPack(packArtifact, undefined, authority),
+    { code: "VISUAL_RESEARCH_CONSTRAINT_CONTEXT_INVALID" },
+    "research packs require explicit signed-knowledge verification context"
+  );
+  assert.deepEqual(pack.identityLocks.map((item) => item.code), ["critical-accepted"], "accepted rules are copied into their section");
+  assert.deepEqual(pack.compositionTargets.map((item) => item.code), ["scoped-edited"], "matching edited rules enter the scoped pack");
+  assert.equal(pack.compositionTargets[0].machineStatement, "Place the product on the left.");
+  assert.equal(pack.compositionTargets[0].text, "Place the product centrally with clear breathing room.");
+  assert.equal(JSON.stringify(pack).includes("Add a promotional headline."), false, "rejected rules never enter compiled packs");
+  assert.equal(JSON.stringify(pack).includes("Avoid secondary props."), false, "uncertain rules never enter compiled packs");
+  assert.equal(JSON.stringify(pack).includes("Use a restrained studio mood."), false, "undecided rules never enter compiled packs");
+
+  const otherTask = { taskId: "generation-skincare-detail", category: "skincare", slotId: "product_detail" };
+  const otherPack = validateResearchConstraintPack(
+    compileResearchConstraintPack({ knowledgeArtifact, task: otherTask, authority }),
+    { knowledgeArtifact, task: otherTask },
+    authority
+  );
+  assert.equal(otherPack.compositionTargets.length, 0, "category and slot scope exclude non-matching rules");
+  assert.deepEqual(otherPack.identityLocks.map((item) => item.code), ["critical-accepted"], "unscoped accepted rules remain applicable");
+
+  const sections = renderVisualConstraintSections(packArtifact, { knowledgeArtifact, task }, authority);
+  const rendered = Object.values(sections).join("\n");
+  assert.match(rendered, /Keep the confirmed product category unchanged\./);
+  assert.match(rendered, /Place the product centrally with clear breathing room\./);
+  assert.doesNotMatch(rendered, /Add a promotional headline\.|Avoid secondary props\.|Use a restrained studio mood\./);
+
+  const tampered = JSON.parse(JSON.stringify(packArtifact));
+  tampered.payload.compositionTargets[0].text = "Tampered research rule.";
+  assert.throws(
+    () => renderVisualConstraintSections(tampered, { knowledgeArtifact, task }, authority),
+    { code: "VISUAL_ARTIFACT_SIGNATURE_INVALID" },
+    "research prompt rendering verifies the signed pack"
+  );
+
+  console.log(JSON.stringify({
+    ok: true,
+    auditedRules: knowledge.rules.length,
+    compiledRules: pack.identityLocks.length + pack.compositionTargets.length,
+    criticalField: "D01.F001",
+    ordinaryField: "D03.F017"
+  }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

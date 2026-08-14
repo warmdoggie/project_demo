@@ -4,6 +4,8 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { sanitizeVisualResearchModelMeta, validateVisualResearchObservation } = require("../visualResearch/observationSchema");
 const { buildVisualResearchEvidenceIndex, validateVisualResearchSynthesis } = require("../visualResearch/synthesisSchema");
+const { createVisualResearchKnowledgeArtifact } = require("../visualResearch/constraintAdapter");
+const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
@@ -127,27 +129,6 @@ function normalizeSynthesis(input, run) {
     denominators: denominators(run)
   });
   return validateVisualResearchSynthesis(input, evidenceIndex);
-}
-
-function normalizeKnowledgeSnapshot(input, run) {
-  const keys = ["schemaVersion", "acceptedRuleIds"];
-  if (!plainObject(input) || Object.keys(input).length !== keys.length
-    || keys.some((key) => !Object.prototype.hasOwnProperty.call(input, key))
-    || input.schemaVersion !== "visual-research-knowledge-snapshot-v1"
-    || !Array.isArray(input.acceptedRuleIds)) {
-    throw createHttpError(400, "VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Knowledge snapshot has an invalid shape");
-  }
-  const acceptedRuleIds = input.acceptedRuleIds.map(text);
-  if (acceptedRuleIds.some((ruleId) => !ruleId) || new Set(acceptedRuleIds).size !== acceptedRuleIds.length) {
-    throw createHttpError(400, "VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Accepted rule IDs are invalid");
-  }
-  acceptedRuleIds.forEach((ruleId) => assertSafeTextValue(ruleId));
-  const rules = new Set((run.synthesis?.rules || []).map((rule) => rule.ruleId));
-  const decisions = new Map((run.decisions || []).map((decision) => [decision.ruleId, decision.decision]));
-  if (acceptedRuleIds.some((ruleId) => !rules.has(ruleId) || !["accepted", "edited"].includes(decisions.get(ruleId)))) {
-    throw createHttpError(400, "VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Accepted rule IDs must reference accepted or edited decisions");
-  }
-  return { schemaVersion: "visual-research-knowledge-snapshot-v1", acceptedRuleIds };
 }
 
 function sampleCounts(run) {
@@ -316,7 +297,8 @@ function createVisualResearchService({
   createId: id = createId,
   clock = () => new Date(),
   projectService = createVisualAnnotationProjectService({ readDatabase: read, updateDatabase: update }),
-  validateObservation = validateVisualResearchObservation
+  validateObservation = validateVisualResearchObservation,
+  artifactAuthority
 } = {}) {
   let mutationTail = Promise.resolve();
 
@@ -652,43 +634,39 @@ function createVisualResearchService({
     return publicRun(result);
   }
 
-  async function publishKnowledge({ runId, knowledgeSnapshot, actor } = {}) {
+  async function publishKnowledge({ runId, actor } = {}) {
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
       assertAccess(run, actor);
-      if (run.status === "published") { result = run; return db; }
-      if (!run.synthesis || !knowledgeSnapshot || typeof knowledgeSnapshot !== "object" || Array.isArray(knowledgeSnapshot)) {
+      if (run.status === "published") {
+        result = (db.visualResearchKnowledgeSnapshots || []).find((artifact) => artifact.payloadDigest === run.knowledgeSnapshotId);
+        if (!result) throw createHttpError(409, "VISUAL_RESEARCH_KNOWLEDGE_NOT_READY", "Published visual research knowledge is unavailable");
+        return db;
+      }
+      if (!run.synthesis) {
         throw createHttpError(409, "VISUAL_RESEARCH_KNOWLEDGE_NOT_READY", "A synthesized knowledge snapshot is required");
       }
       if (run.samples.some((sample) => !["ready", "excluded"].includes(sample.status))) {
         throw createHttpError(409, "VISUAL_RESEARCH_OBSERVATIONS_INCOMPLETE", "Failed observations must be retried or explicitly excluded before publication");
       }
-      const validatedKnowledge = normalizeKnowledgeSnapshot(knowledgeSnapshot, run);
-      const ruleIds = (run.synthesis.rules || []).map((rule) => rule.ruleId);
-      const decided = new Set((run.decisions || []).map((decision) => decision.ruleId));
-      if (ruleIds.some((ruleId) => !decided.has(ruleId))) {
-        throw createHttpError(409, "VISUAL_RESEARCH_DECISIONS_INCOMPLETE", "Every synthesized rule requires an owner decision");
-      }
       const now = nowDate(clock).toISOString();
-      const snapshot = {
-        id: id("visual_research_knowledge"),
-        runId: run.id,
-        projectId: run.projectId,
-        ownerUserId: run.ownerUserId,
-        manifestDigest: run.manifestDigest,
-        knowledge: validatedKnowledge,
-        publishedBy: actor.id,
-        publishedAt: now,
-        createdAt: now
-      };
-      result = { ...run, status: "published", knowledgeSnapshotId: snapshot.id, publishedAt: now, updatedAt: now };
+      const authority = artifactAuthority || createArtifactAuthorityFromEnv(process.env);
+      const knowledgeArtifact = createVisualResearchKnowledgeArtifact({
+        run,
+        actor,
+        authority,
+        signedAt: now,
+        observationBatchDigest: visualResearchObservationDigest(run)
+      });
+      result = knowledgeArtifact;
+      const publishedRun = { ...run, status: "published", knowledgeSnapshotId: knowledgeArtifact.payloadDigest, publishedAt: now, updatedAt: now };
       return {
-        ...replaceRun(db, result),
-        visualResearchKnowledgeSnapshots: [snapshot, ...(db.visualResearchKnowledgeSnapshots || [])]
+        ...replaceRun(db, publishedRun),
+        visualResearchKnowledgeSnapshots: [knowledgeArtifact, ...(db.visualResearchKnowledgeSnapshots || [])]
       };
     });
-    return publicRun(result);
+    return result;
   }
 
   async function getRunInternal(runId) {

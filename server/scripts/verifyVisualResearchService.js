@@ -9,12 +9,15 @@ process.env.STORAGE_DIR = storageDir;
 const { createVisualResearchService, visualResearchObservationDigest } = require("../services/visualResearchService");
 const jsonRepository = require("../repositories/jsonRepository");
 const { selectApplicableFields } = require("../visualOntology/annotationSchema");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { validateVisualResearchKnowledge } = require("../visualResearch/constraintAdapter");
 
 const owner = { id: "owner-1", role: "operator" };
 const admin = { id: "admin-1", role: "admin" };
 const outsider = { id: "outsider-1", role: "operator" };
 const manifestDigest = "a".repeat(64);
+const artifactAuthority = createHmacArtifactAuthority({ keyId: "visual-research-service-test-key", secret: "test-only-visual-research-service-secret" });
 let now = "2026-08-14T00:00:00.000Z";
 let sequence = 0;
 
@@ -67,7 +70,8 @@ const service = createVisualResearchService({
   updateDatabase: async (updater) => { db = await updater(db); return db; },
   createId: (prefix) => `${prefix}-${++sequence}`,
   clock: () => new Date(now),
-  projectService
+  projectService,
+  artifactAuthority
 });
 
 function contextFor(sampleRecord) {
@@ -336,7 +340,6 @@ async function verifyLifecycle() {
   await assert.rejects(
     () => service.publishKnowledge({
       runId: created.id,
-      knowledgeSnapshot: { schemaVersion: "visual-research-knowledge-snapshot-v1", acceptedRuleIds: [] },
       actor: owner
     }),
     { code: "VISUAL_RESEARCH_OBSERVATIONS_INCOMPLETE" }
@@ -480,26 +483,14 @@ async function verifyLifecycle() {
   );
   const decided = await service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "Matches the curated set", actor: owner });
   assert.equal(decided.decisions[0].machineStatement, synthesis.rules[0].statement);
-  await assert.rejects(
-    () => service.publishKnowledge({
-      runId: created.id,
-      knowledgeSnapshot: {
-        schemaVersion: "visual-research-knowledge-snapshot-v1",
-        acceptedRuleIds: ["rule-1"],
-        providerPayload: { responseBody: { choices: [], token: "visual-research-secret" } }
-      },
-      actor: owner
-    }),
-    { code: "VISUAL_RESEARCH_KNOWLEDGE_INVALID" }
-  );
-  const published = await service.publishKnowledge({
-    runId: created.id,
-    knowledgeSnapshot: { schemaVersion: "visual-research-knowledge-snapshot-v1", acceptedRuleIds: ["rule-1"] },
-    actor: owner
-  });
-  assert.equal(published.status, "published");
+  const published = await service.publishKnowledge({ runId: created.id, actor: owner });
+  const publishedKnowledge = validateVisualResearchKnowledge(published, artifactAuthority);
+  assert.equal(publishedKnowledge.rules[0].ownerDecision.decision, "accepted");
+  assert.equal(publishedKnowledge.ownerId, owner.id);
   assert.equal(db.visualResearchKnowledgeSnapshots.length, 1);
   const publishedInternal = await service.getRunInternal(created.id);
+  assert.equal(publishedInternal.status, "published");
+  assert.equal(publishedInternal.knowledgeSnapshotId, published.payloadDigest);
   await assert.rejects(
     () => service.saveSynthesis({ runId: created.id, synthesis: { ...synthesis, summary: "Changed after publication." } }),
     { code: "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE" }
