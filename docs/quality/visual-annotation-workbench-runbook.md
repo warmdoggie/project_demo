@@ -45,6 +45,20 @@ The readiness summary must be exactly `{"samples":30,"assisted":24,"manual":6,"p
 7. After both annotators have explicitly completed every sample, the service signs each independent batch and opens adjudication. Autosave alone does not complete a sample.
 8. The adjudicator resolves every disagreement by selecting A, selecting B, or entering one complete ontology-valid canonical value. Finalize only after every disagreement has a resolution bound to the current signed A and B digests.
 
+## Development-only administrator visual prefill
+
+This is a development aid for a prepared project, available only to an authenticated administrator while `NODE_ENV === "development"`. It neither replaces nor changes the formal Annotator A/Annotator B/adjudication process above. Do not use its output as A/B evidence, an agreement result, an adjudication result, or a model-superiority claim.
+
+1. Open the prepared project and choose **Test real prefill on one image**. Review the image and explicitly approve exactly one potential provider call. The call is never automatic.
+2. Inspect only the sanitized smoke result: provider, requested/resolved model, contract-validity result, latency, available token usage, and projected remaining image and call counts. Do not expose a credential, authorization header, session value, private image URL, or raw provider response.
+3. To process the remaining images, make a second explicit approval with the displayed exact remaining image and projected call counts. The smoke test never advances to a batch on its own. Each individual retry may incur another provider call and requires its own explicit action.
+4. Review exceptions first. A field is an exception when confidence is below `0.80`, its state is `unknown` or `not_observable`, its severity is `critical`, repair was used, required evidence is missing, or server validation/normalization found an anomaly. Use **View all** only when the complete validated model result is needed.
+5. Resolve every required-review field, then select **Confirm image and next**. This whole-image confirmation atomically accepts the remaining valid model fields and records the administrator and confirmation time. A ready image with zero exceptions may be bulk-confirmed only after an exact-count confirmation.
+6. Failed images show only a sanitized failure category. Retry one failed image when appropriate; completed results survive interruption and restart, and expired running leases are resumable. Ready or confirmed images are not called again unless an administrator explicitly retries them before report finalization. A manifest or ontology mismatch invalidates stale prefill data. Do not generate a report with pending, running, or unconfirmed successful images; failed images must be retried successfully or explicitly excluded and counted as failures.
+7. Generate the development report only when the batch is eligible. It must prominently carry these labels: `Development validation`, `AI prefill`, `Single human review`, and `Not a blind A/B experiment`.
+
+Automated verification uses injected mock transports and makes zero paid calls; no provider request reaches a real host. A real call is never automatic and requires the two approvals above. The normal `npm run verify` chain retains the current service, HTTP, concurrency, and production-artifact gates; do not add or restore a stale `verify:postgres` gate.
+
 ## Annotator visibility and recovery
 
 Annotator A and Annotator B can read the same project images and ontology context but only their own drafts, submissions, and progress. They cannot read the other annotator's work, formal assignment labels, or the restricted sample-to-group mapping. Prefill presence can still reveal the likely group; this is partial blinding, not strict blinding.
