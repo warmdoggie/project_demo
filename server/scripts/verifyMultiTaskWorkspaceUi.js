@@ -149,6 +149,36 @@ assert(app.includes("restoreSingleDraft"));
 assert(app.includes("openSingleServerTask"));
 assert(app.includes("disposeSingleTask"));
 assert(!app.includes("currentSingleGeneration"));
+assert(app.includes("async updateDraft(localDraftId, changes)"));
+assert(app.includes("async markQueued(localDraftId, taskId)"));
+assert(!app.includes("updateActiveDraft(changes)"));
+assert.match(app, /updateDraft\?\.\(localDraftId,/);
+assert.match(app, /markQueued\?\.\(localDraftId, task\.id\)/);
+const renderWorkspaceSection = app.slice(
+  app.indexOf("renderWorkspace: async (workspace, context)"),
+  app.indexOf("generationWorkspaceTaskList =", app.indexOf("renderWorkspace: async (workspace, context)"))
+);
+assert.match(renderWorkspaceSection, /const rendered = await dispatchGenerationWorkspace/);
+assert(
+  renderWorkspaceSection.indexOf("generationActiveWorkspaceRef = context.workspaceRef")
+    > renderWorkspaceSection.indexOf("await dispatchGenerationWorkspace"),
+  "The externally visible workspace ref must commit only after rendering"
+);
+const restoreSingleSection = app.slice(
+  app.indexOf("async function restoreSingleDraft"),
+  app.indexOf("function openSingleServerTask")
+);
+assert.match(restoreSingleSection, /disposeSingleTask\(\);\s*const workspaceToken = singleWorkspaceRuntime\.openToken/);
+assert(
+  restoreSingleSection.indexOf("if (workspaceToken !== singleWorkspaceRuntime.openToken) return")
+    > restoreSingleSection.indexOf('apiRequest("/api/reference-assets?limit=200"'),
+  "Single draft restoration must reject a late asset response"
+);
+assert(
+  restoreSingleSection.indexOf("if (workspaceToken !== singleWorkspaceRuntime.openToken) return")
+    < restoreSingleSection.indexOf("FrameAssetLibrary.replace"),
+  "Single draft restoration must validate its token before asset DOM state writes"
+);
 
 async function verifyPartialProgressRendering() {
   const renderedStatuses = [];

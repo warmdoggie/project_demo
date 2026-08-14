@@ -50,7 +50,7 @@ async function verifySwitchIsolation() {
   await slow;
 
   assert.deepEqual(renderedIds, ["draft_a", "draft_b"]);
-  assert.deepEqual(savedIds, ["draft_a"]);
+  assert.deepEqual(savedIds, ["draft_a", "draft_a"]);
   assert.equal(taskSignals[0].signal.aborted, true);
   coordinator.dispose();
 }
@@ -114,6 +114,118 @@ async function verifyQueuedHandoff() {
   assert.match(drafts.get("draft_fail").submissionError.message, /not readable/);
 }
 
+async function verifyBackgroundHandoffDoesNotReplaceActiveDraft() {
+  const drafts = new Map([
+    ["draft_a", { id: "draft_a", userId: "user_a", workflowType: "single" }],
+    ["draft_b", { id: "draft_b", userId: "user_a", workflowType: "single" }]
+  ]);
+  const rendered = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id),
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async (id) => ({ id, workflowType: "single" }),
+    saveActiveView: async () => {},
+    renderWorkspace: async (workspace) => rendered.push(workspace.id)
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_b" });
+  const handoff = await coordinator.markQueued("draft_a", "task_a");
+  assert.equal(handoff.promoted, false);
+  await coordinator.refreshActive();
+
+  assert.deepEqual(rendered, ["draft_b", "draft_b"]);
+  assert.equal(drafts.has("draft_a"), false);
+  assert.equal(drafts.has("draft_b"), true);
+}
+
+async function verifyActiveDraftPromotesToServerTask() {
+  const drafts = new Map([
+    ["draft_a", { id: "draft_a", userId: "user_a", workflowType: "single" }]
+  ]);
+  const rendered = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id),
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async (id) => ({ id, workflowType: "single" }),
+    saveActiveView: async () => {},
+    renderWorkspace: async (workspace) => rendered.push(workspace.id)
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a" });
+  const handoff = await coordinator.markQueued("draft_a", "task_a");
+  assert.equal(handoff.promoted, true);
+  await coordinator.refreshActive();
+
+  assert.deepEqual(rendered, ["draft_a", "task_a"]);
+}
+
+async function verifySaveFailureKeepsPreviousWorkspaceActive() {
+  const rendered = [];
+  let rejectSave = false;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "single" }),
+      put: async () => {},
+      delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ id, workflowType: "single" }),
+    saveActiveView: async () => {
+      if (rejectSave) throw new Error("draft save failed");
+    },
+    renderWorkspace: async (workspace) => rendered.push(workspace.id)
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a" });
+  rejectSave = true;
+  await assert.rejects(
+    () => coordinator.activate({ source: "server-task", id: "task_b" }),
+    /draft save failed/
+  );
+  rejectSave = false;
+  await coordinator.refreshActive();
+
+  assert.deepEqual(rendered, ["draft_a", "draft_a"]);
+}
+
+async function verifyRenderFailureKeepsPreviousWorkspaceActive() {
+  const rendered = [];
+  let rejectedWorkspaceId = null;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "single" }),
+      put: async () => {},
+      delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ id, workflowType: "single" }),
+    saveActiveView: async () => {},
+    renderWorkspace: async (workspace) => {
+      if (workspace.id === rejectedWorkspaceId) throw new Error("render failed");
+      rendered.push(workspace.id);
+    }
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a" });
+  rejectedWorkspaceId = "task_b";
+  await assert.rejects(
+    () => coordinator.activate({ source: "server-task", id: "task_b" }),
+    /render failed/
+  );
+  rejectedWorkspaceId = null;
+  await coordinator.refreshActive();
+
+  assert.deepEqual(rendered, ["draft_a", "draft_a"]);
+}
+
 async function verifyLocalDraftSavedBeforeDispose() {
   const events = [];
   let persisted = null;
@@ -160,7 +272,11 @@ async function main() {
   await verifyLocalDraftSavedBeforeDispose();
   await verifyFailedDraftSaveKeepsWorkspaceAttached();
   await verifyQueuedHandoff();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 10 })}\n`);
+  await verifyBackgroundHandoffDoesNotReplaceActiveDraft();
+  await verifyActiveDraftPromotesToServerTask();
+  await verifySaveFailureKeepsPreviousWorkspaceActive();
+  await verifyRenderFailureKeepsPreviousWorkspaceActive();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 22 })}\n`);
 }
 
 main().catch((error) => {

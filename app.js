@@ -348,17 +348,16 @@ async function initializeGenerationWorkspace(user) {
       });
     },
     renderWorkspace: async (workspace, context) => {
-      generationActiveWorkspaceRef = context.workspaceRef;
-      return dispatchGenerationWorkspace(workspace, context, {
+      const rendered = await dispatchGenerationWorkspace(workspace, context, {
         suite: async () => {
           showView("promptOptimization");
           if (context.workspaceRef.source === "local-draft") await window.TemuPromptOptimization?.restoreDraft?.(workspace);
-          else (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
+          else await (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
         },
-        single: () => {
+        single: async () => {
           showView("single");
-          if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
-          else window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
+          if (context.workspaceRef.source === "local-draft") await window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
+          else await window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
         },
         precision: async () => {
           showView("precision");
@@ -372,6 +371,8 @@ async function initializeGenerationWorkspace(user) {
           await window.FrameSkuImageWorkspace?.openServerTask?.(workspace, context);
         }
       });
+      if (!context.signal.aborted) generationActiveWorkspaceRef = context.workspaceRef;
+      return rendered;
     }
   });
   generationWorkspaceTaskList = window.FrameWorkspaceTaskList.mountWorkspaceTaskList({
@@ -415,10 +416,9 @@ async function initializeGenerationWorkspace(user) {
 }
 
 window.FrameGenerationWorkspace = {
-  async updateActiveDraft(changes) {
-    const localRef = generationActiveWorkspaceRef;
-    if (!generationDraftStore || localRef?.source !== "local-draft") return null;
-    const draft = await generationDraftStore.get(currentUser.id, localRef.id);
+  async updateDraft(localDraftId, changes) {
+    if (!generationDraftStore || !localDraftId) return null;
+    const draft = await generationDraftStore.get(currentUser.id, localDraftId);
     if (!draft) return null;
     const updated = {
       ...draft,
@@ -429,12 +429,18 @@ window.FrameGenerationWorkspace = {
     await generationWorkspaceTaskList?.refresh();
     return updated;
   },
-  async markQueued(taskId) {
-    const localRef = generationActiveWorkspaceRef;
-    if (!generationWorkspaceCoordinator || localRef?.source !== "local-draft") return;
-    await generationWorkspaceCoordinator.markQueued(localRef.id, taskId);
-    generationActiveWorkspaceRef = { source: "server-task", id: taskId };
+  async markQueued(localDraftId, taskId) {
+    if (!generationWorkspaceCoordinator || !localDraftId) return null;
+    const handoff = await generationWorkspaceCoordinator.markQueued(localDraftId, taskId);
+    if (
+      handoff.promoted
+      && generationActiveWorkspaceRef?.source === "local-draft"
+      && generationActiveWorkspaceRef.id === localDraftId
+    ) {
+      generationActiveWorkspaceRef = { source: "server-task", id: taskId };
+    }
     await generationWorkspaceTaskList?.refresh();
+    return handoff;
   }
 };
 const FrameWorkspaceAccess = {
@@ -4307,6 +4313,7 @@ function captureSingleDraft() {
 
 async function restoreSingleDraft(draft) {
   disposeSingleTask();
+  const workspaceToken = singleWorkspaceRuntime.openToken;
   singleWorkspaceRuntime.state = createSingleWorkspaceState(draft);
   const snapshot = singleWorkspaceRuntime.state.capture();
   restoreSingleProductFacts(snapshot.productFacts);
@@ -4336,6 +4343,7 @@ async function restoreSingleDraft(draft) {
       availableAssets = [];
     }
   }
+  if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
   ["singleProductFile", "singleReferenceFile"].forEach((inputId) => {
     const selection = snapshot.selectedAssets.find((entry) => entry.inputId === inputId);
     const inputIds = new Set(selection?.assetIds || []);
@@ -4381,6 +4389,7 @@ document.querySelector("#generateSinglePromptDraft").addEventListener("click", a
     return;
   }
   const creativeDirection = document.querySelector("#singlePrompt").value.trim();
+  const workspaceToken = singleWorkspaceRuntime.openToken;
   button.disabled = true;
   button.textContent = "AI 正在优化…";
   try {
@@ -4392,16 +4401,20 @@ document.querySelector("#generateSinglePromptDraft").addEventListener("click", a
         creativeDirection
       }
     });
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     document.querySelector("#singlePrompt").value = data.promptText;
     singleWorkspaceRuntime.promptSource = "ai";
     setSingleFeedback(creativeDirection
       ? "AI 已根据你的描述优化提示词，可继续修改或直接生成。"
       : "AI 已根据产品资料生成提示词，可继续修改或直接生成。");
   } catch (error) {
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     setSingleFeedback(`AI 提示词优化失败：${error.message}`);
   } finally {
-    button.disabled = false;
-    button.textContent = "AI 优化提示词";
+    if (workspaceToken === singleWorkspaceRuntime.openToken) {
+      button.disabled = false;
+      button.textContent = "AI 优化提示词";
+    }
   }
 });
 
@@ -4487,8 +4500,10 @@ async function generateSingle() {
   const workspaceToken = singleWorkspaceRuntime.openToken;
   try {
     const singleDraft = captureSingleDraft();
+    const localDraftId = singleDraft.id;
+    if (!localDraftId) throw new Error("当前单图草稿缺少工作区标识");
     const clientSubmissionId = singleDraft.clientSubmissionId || crypto.randomUUID();
-    await window.FrameGenerationWorkspace?.updateActiveDraft?.({
+    await window.FrameGenerationWorkspace?.updateDraft?.(localDraftId, {
       status: "uploading",
       formState: { ...singleDraft, clientSubmissionId },
       selectedAssets: singleDraft.selectedAssets,
@@ -4530,7 +4545,7 @@ async function generateSingle() {
       task.id,
       workflowAssets("single", { includeProductCard: false })
     ));
-    await window.FrameGenerationWorkspace?.updateActiveDraft?.({ status: "creating", serverTaskId: task.id });
+    await window.FrameGenerationWorkspace?.updateDraft?.(localDraftId, { status: "creating", serverTaskId: task.id });
     const generation = await createBackendGeneration(task, assets, {
       prompt: generationPrompt,
       requestedCount: 1,
@@ -4538,7 +4553,7 @@ async function generateSingle() {
       size: "1:1",
       idempotencyKey: `${clientSubmissionId}:generation:single`
     });
-    await window.FrameGenerationWorkspace?.markQueued?.(task.id);
+    await window.FrameGenerationWorkspace?.markQueued?.(localDraftId, task.id);
     singleWorkspaceRuntime.generation = { task, ...generation };
     singleWorkspaceRuntime.pollController?.abort();
     singleWorkspaceRuntime.pollController = new AbortController();

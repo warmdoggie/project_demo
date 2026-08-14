@@ -56,6 +56,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     ["temuStyleReferenceFiles", []]
   ]);
   let activeWorkspaceState = createPromptOptimizationWorkspaceState();
+  let activeLocalDraftId = null;
+  let workspaceEpoch = 0;
   const workspaceFieldIds = [
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
     "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle"
@@ -148,8 +150,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   }
 
   async function restoreDraft(draft) {
+    workspaceEpoch += 1;
+    const epoch = workspaceEpoch;
     activeWorkspaceState = createPromptOptimizationWorkspaceState(draft);
     const snapshot = activeWorkspaceState.capture();
+    activeLocalDraftId = snapshot.id || null;
     Object.entries(snapshot.formValues || {}).forEach(([id, fieldValue]) => {
       const field = document.querySelector(`#${id}`);
       if (field) field.value = fieldValue;
@@ -166,6 +171,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         availableAssets = [];
       }
     }
+    if (epoch !== workspaceEpoch) return;
     ["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => {
       const input = document.querySelector(`#${inputId}`);
       if (input) input.value = "";
@@ -589,6 +595,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   async function createPromptOptimizationPlan() {
     if (state.readOnly) return;
+    const epoch = workspaceEpoch;
     const button = document.querySelector("#temuCreatePlan");
     try {
       button.disabled = true;
@@ -600,16 +607,18 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         reuseAssets,
         apiRequest,
         onTaskCreated(task) {
-          state.task = task;
+          if (epoch === workspaceEpoch) state.task = task;
         },
         onAssetsReady({ standardAssets, styleAssets }) {
+          if (epoch !== workspaceEpoch) return;
           state.standardAssets = standardAssets;
           state.styleAssets = styleAssets;
         },
         onPlanCreated(plan) {
-          state.plan = plan;
+          if (epoch === workspaceEpoch) state.plan = plan;
         }
       });
+      if (epoch !== workspaceEpoch) return;
       state.task = creation.task;
       state.standardAssets = creation.standardAssets;
       state.styleAssets = creation.styleAssets;
@@ -624,10 +633,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       document.querySelector("#temuPlanState").textContent = "等待人工审核";
       setFormStatus("分析完成，请先确认商品观察和卖点文案。", "success");
     } catch (error) {
+      if (epoch !== workspaceEpoch) return;
       setFormStatus(error.message || "方案生成失败，请重试。", "error");
       await refreshPromptExecutionLog(error.details?.stageRunId);
     } finally {
-      button.disabled = false;
+      if (epoch === workspaceEpoch) button.disabled = false;
     }
   }
 
@@ -708,6 +718,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const itemId = card.dataset.temuItemId;
     const button = card.querySelector("[data-temu-generate]");
     const status = card.querySelector("[data-temu-item-status]");
+    const localDraftId = activeLocalDraftId;
+    const epoch = workspaceEpoch;
     button.disabled = true;
     status.textContent = "正在启动生成…";
     try {
@@ -715,17 +727,20 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
         method: "POST", body: { modelConfig: { size: "1:1", quality: "high" } }
       });
+      if (epoch !== workspaceEpoch) return;
       button.dataset.generated = "true";
-      await window.FrameGenerationWorkspace?.markQueued?.(state.task.id);
+      if (localDraftId) await window.FrameGenerationWorkspace?.markQueued?.(localDraftId, state.task.id);
+      if (epoch !== workspaceEpoch) return;
       button.textContent = "重新生成此图";
       status.textContent = "已启动，前往成片查看进度";
       setWorkspaceStage("results");
       await window.FrameSuiteWorkspace?.openTask(state.task.id);
     } catch (error) {
+      if (epoch !== workspaceEpoch) return;
       status.textContent = error.message || "生成失败";
       if (button.dataset.generated === "true") button.textContent = "重新生成此图";
     } finally {
-      button.disabled = false;
+      if (epoch === workspaceEpoch) button.disabled = false;
     }
   }
 
@@ -733,6 +748,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (state.readOnly) return;
     const button = document.querySelector("#temuGenerateSuite");
     const progress = document.querySelector("#temuSuiteProgress");
+    const localDraftId = activeLocalDraftId;
+    const epoch = workspaceEpoch;
     button.disabled = true;
     progress.textContent = "正在启动 6 个独立图位任务…";
     try {
@@ -740,14 +757,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         method: "POST",
         body: { modelConfig: { size: "1:1", quality: "high" } }
       });
-      await window.FrameGenerationWorkspace?.markQueued?.(state.task.id);
+      if (epoch !== workspaceEpoch) return;
+      if (localDraftId) await window.FrameGenerationWorkspace?.markQueued?.(localDraftId, state.task.id);
+      if (epoch !== workspaceEpoch) return;
       setWorkspaceStage("results");
       progress.textContent = `已启动 ${started.jobs.length} 个图位，图片完成后会逐张显示。`;
       await window.FrameSuiteWorkspace.openTask(state.task.id);
     } catch (error) {
+      if (epoch !== workspaceEpoch) return;
       progress.textContent = error.message || "整套生成启动失败。";
     } finally {
-      button.disabled = false;
+      if (epoch === workspaceEpoch) button.disabled = false;
     }
   }
 
@@ -900,10 +920,13 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     setReadOnly,
     isReadOnly,
     openServerTask(detail, context = {}) {
+      workspaceEpoch += 1;
+      activeLocalDraftId = null;
       if (detail?.task) state.task = detail.task;
       return window.FrameSuiteWorkspace?.openTask(detail.task.id, { ...context, detail });
     },
     disposeActiveTask() {
+      workspaceEpoch += 1;
       ["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => setLocalFiles(inputId, []));
       window.FrameSuiteWorkspace?.disposeActiveTask?.();
     },

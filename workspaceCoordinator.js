@@ -40,7 +40,6 @@
       const nextRef = normalizeRef(workspaceRef);
       const token = ++activeToken;
       const previousRef = activeRef;
-      activeRef = null;
       if (previousRef) await saveActiveView(previousRef);
       if (disposed || token !== activeToken) return;
 
@@ -55,8 +54,9 @@
         throw error;
       }
       if (disposed || token !== activeToken || controller.signal.aborted) return;
-      activeRef = nextRef;
       await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
+      if (disposed || token !== activeToken || controller.signal.aborted) return;
+      activeRef = nextRef;
       return workspace;
     }
 
@@ -102,7 +102,9 @@
         const task = await loadServerTask(taskId, { signal: new AbortController().signal });
         if (!task) throw new Error(`Server task ${taskId} was not found`);
         await draftStore.delete(currentUserId, localDraftId);
-        return task;
+        const promoted = activeRef?.source === "local-draft" && activeRef.id === localDraftId;
+        if (promoted) activeRef = { source: "server-task", id: taskId };
+        return { task, promoted };
       } catch (error) {
         const draft = await draftStore.get(currentUserId, localDraftId);
         if (draft) {

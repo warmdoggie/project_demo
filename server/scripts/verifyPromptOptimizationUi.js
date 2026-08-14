@@ -44,6 +44,12 @@ expect(workspace.includes("captureDraft"), "Unified workspace captures the activ
 expect(workspace.includes("restoreDraft"), "Unified workspace restores an isolated local draft");
 expect(workspace.includes("openServerTask"), "Unified workspace opens persisted tasks in coordinator context");
 expect(workspace.includes("disposeActiveTask"), "Unified workspace disposes only its active task poller");
+expect(workspace.includes("let workspaceEpoch = 0"), "Suite workspace owns an async epoch");
+expect(workspace.includes("const epoch = workspaceEpoch"), "Suite async actions capture their workspace epoch");
+expect(workspace.includes("if (epoch !== workspaceEpoch) return"), "Suite late responses are ignored");
+expect(/async function restoreDraft[\s\S]*?workspaceEpoch \+= 1/.test(workspace), "Draft restore invalidates prior suite responses");
+expect(/openServerTask\(detail[\s\S]*?workspaceEpoch \+= 1/.test(workspace), "Server task open invalidates prior suite responses");
+expect(/disposeActiveTask\(\)[\s\S]*?workspaceEpoch \+= 1/.test(workspace), "Suite disposal invalidates prior responses");
 expect(workspace.includes("onApproved"), "Manual approval refreshes the task projection");
 expect(!workspace.includes('class="temu-generation-result"'), "Prompt cards no longer embed generated images");
 expect(workspace.includes("data-suite-slot-direction"), "Each suite slot accepts a user direction");
@@ -75,6 +81,27 @@ expect(
 );
 const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function generatePromptSuite"));
 expect(singleGenerationSection.includes("status.textContent = error.message"), "Single Prompt generation exposes the Provider error beside its action");
+expect(singleGenerationSection.includes("markQueued?.(localDraftId, state.task.id)"), "Single suite slot hands off its originating draft");
+expect(
+  singleGenerationSection.indexOf("if (epoch !== workspaceEpoch) return")
+    < singleGenerationSection.indexOf('button.dataset.generated = "true"'),
+  "Single suite slot validates its epoch before DOM writes"
+);
+expect(
+  generateSuiteSection.indexOf("markQueued?.(localDraftId, state.task.id)") > -1,
+  "Suite generation hands off its originating draft"
+);
+expect(
+  generateSuiteSection.indexOf("if (epoch !== workspaceEpoch) return")
+    < generateSuiteSection.indexOf('setWorkspaceStage("results")'),
+  "Suite generation validates its epoch before final rendering"
+);
+const planCreationSection = workspace.slice(
+  workspace.indexOf("async function createPromptOptimizationPlan"),
+  workspace.indexOf("function itemCardMarkup")
+);
+expect(planCreationSection.includes("if (epoch === workspaceEpoch) state.task = task"), "Task creation callback is epoch guarded");
+expect(planCreationSection.includes("if (epoch !== workspaceEpoch) return"), "Plan creation validates its epoch before final module-state writes");
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");

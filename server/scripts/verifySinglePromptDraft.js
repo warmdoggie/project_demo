@@ -20,6 +20,21 @@ async function verify() {
   assert.equal(workspaceA.capture().revisionText, "More light");
   assert.equal(workspaceB.capture().productFacts.productName, "B");
   assert.deepEqual(workspaceB.capture().selectedTargets, ["copy"]);
+  const appSource = await fs.readFile(path.join(__dirname, "..", "..", "app.js"), "utf8");
+  const promptDraftHandler = appSource.slice(
+    appSource.indexOf('document.querySelector("#generateSinglePromptDraft")'),
+    appSource.indexOf("function currentSingleVersion")
+  );
+  const requestIndex = promptDraftHandler.indexOf('apiRequest("/api/single-prompt-drafts"');
+  const responseGuardIndex = promptDraftHandler.indexOf("if (workspaceToken !== singleWorkspaceRuntime.openToken) return");
+  assert.match(promptDraftHandler, /const workspaceToken = singleWorkspaceRuntime\.openToken/);
+  assert(requestIndex > promptDraftHandler.indexOf("const workspaceToken = singleWorkspaceRuntime.openToken"));
+  assert(responseGuardIndex > requestIndex, "The prompt response must be guarded after the request resolves");
+  assert(
+    responseGuardIndex < promptDraftHandler.indexOf('document.querySelector("#singlePrompt").value = data.promptText'),
+    "The prompt response token must be checked before writing the active form"
+  );
+  assert.match(promptDraftHandler, /if \(workspaceToken === singleWorkspaceRuntime\.openToken\) \{\s*button\.disabled = false/);
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-single-prompt-draft-"));
   const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { generateSinglePromptDraft } = require("../services/singlePromptDraftService");
