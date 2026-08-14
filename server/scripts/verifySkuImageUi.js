@@ -1153,6 +1153,29 @@ function verifyMountedPendingPreviewsCanBeRemoved() {
   destroy();
 }
 
+function verifyMountedSelectionsAppendUntilTwo() {
+  const { controller } = createScenario();
+  const { byId, destroy } = createMountedAdapterHarness(controller);
+  const files = byId("skuImageFiles");
+  const first = Object.assign(new Blob(["first"], { type: "image/png" }), { name: "first.png" });
+  const second = Object.assign(new Blob(["second"], { type: "image/png" }), { name: "second.png" });
+  const third = Object.assign(new Blob(["third"], { type: "image/png" }), { name: "third.png" });
+
+  files.files = [first];
+  files.dispatchEvent({ type: "change" });
+  files.files = [second];
+  files.dispatchEvent({ type: "change" });
+
+  assert.deepEqual(files.files, [first, second]);
+  assert.equal(byId("skuImageFilePreviews").children.length, 2);
+
+  files.files = [third];
+  files.dispatchEvent({ type: "change" });
+  assert.deepEqual(files.files, [first, second], "a third selection does not replace retained files");
+  assert.equal(byId("skuImageFilePreviews").children.length, 2);
+  destroy();
+}
+
 async function verifyMountedServerTaskRestoresStoredPreview() {
   const controller = createController({
     request: async () => { throw new Error("No request expected for a completed task"); },
@@ -1384,10 +1407,11 @@ async function main() {
   await verifyMountedLiveProgressAndPartialResults();
   verifyMountedResultBounds();
   verifyMountedPendingPreviewsCanBeRemoved();
+  verifyMountedSelectionsAppendUntilTwo();
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
-  console.log(JSON.stringify({ ok: true, cases: 154 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 155 }, null, 2));
 }
 
 main().catch((error) => {

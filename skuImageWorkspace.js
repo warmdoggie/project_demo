@@ -3,10 +3,12 @@
     || (typeof require === "function" ? require("./generationLifecycle.js") : null);
   const fileUploadUi = root?.FrameFileUploadUi
     || (typeof require === "function" ? require("./fileUploadUi.js") : null);
-  const api = factory(lifecycle, fileUploadUi);
+  const uploadFiles = root?.FrameUploadFiles
+    || (typeof require === "function" ? require("./uploadFileCollection.js") : null);
+  const api = factory(lifecycle, fileUploadUi, uploadFiles);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSkuImageWorkspace = api;
-}(typeof window !== "undefined" ? window : globalThis, (lifecycle, fileUploadUi) => {
+}(typeof window !== "undefined" ? window : globalThis, (lifecycle, fileUploadUi, uploadFiles) => {
   let mountedController = null;
   let mountedRestoreServerTask = null;
   let mountedNewTask = null;
@@ -511,12 +513,15 @@
     Object.entries(fields).forEach(([id, key]) => bind(id, "input", (event) => controller.setField(key, event.target.value)));
     bind("skuImageUserPrompt", "input", (event) => controller.setPrompt(event.target.value));
     bind("skuImageFiles", "change", (event) => {
+      const incomingFiles = [...(event.target.files || [])];
+      const merged = uploadFiles?.mergeImageFiles(selectedFiles, incomingFiles, 2)
+        || { files: [...selectedFiles, ...incomingFiles].slice(0, 2) };
       revokePreviews();
-      const nextFiles = [...(event.target.files || [])].slice(0, 2);
-      selectedFiles = nextFiles;
-      selectedFileCount = nextFiles.length;
-      previews = nextFiles.map((file) => globalThis.URL?.createObjectURL?.(file) || "");
-      controller.setFiles(nextFiles);
+      selectedFiles = merged.files;
+      selectedFileCount = selectedFiles.length;
+      previews = selectedFiles.map((file) => globalThis.URL?.createObjectURL?.(file) || "");
+      fileUploadUi?.replaceInputFiles(event.target, selectedFiles);
+      controller.setFiles(selectedFiles);
     });
     bind("skuImageForm", "submit", (event) => {
       event.preventDefault();
