@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const express = require("express");
+const { isDeepStrictEqual } = require("node:util");
 const { createHttpError } = require("../utils/errors");
 const { sendError } = require("../utils/response");
 
@@ -51,6 +52,14 @@ function close(server) {
 
 function createFakeService() {
   const calls = [];
+  const modelValues = [{
+    fieldId: "surface_finish",
+    state: "observed",
+    value: "matte",
+    confidence: 0.93,
+    evidenceRegions: [],
+    note: "Model-visible finish note"
+  }];
   const batch = {
     id: "batch-http",
     projectId: "project-http",
@@ -70,7 +79,12 @@ function createFakeService() {
   return {
     calls,
     markSmokeReady() {
-      batch.samples[0] = { ...batch.samples[0], state: "ready", modelResult: { values: [] }, reviewFlags: [] };
+      batch.samples[0] = {
+        ...batch.samples[0],
+        state: "ready",
+        modelResult: { values: modelValues, repaired: false, provenance: {} },
+        reviewFlags: []
+      };
     },
     markSmokeRunning() {
       batch.samples[0] = {
@@ -104,7 +118,12 @@ function createFakeService() {
     },
     async confirmSample(input) {
       calls.push(["confirmSample", input]);
-      batch.samples[0] = { ...batch.samples[0], state: "confirmed", finalValues: input.values };
+      batch.samples[0] = {
+        ...batch.samples[0],
+        state: "confirmed",
+        finalValues: input.values,
+        changedFieldIds: isDeepStrictEqual(input.values, modelValues) ? [] : modelValues.map((entry) => entry.fieldId)
+      };
       return batch;
     },
     async bulkConfirmZeroException(input) {
@@ -273,10 +292,17 @@ async function verifyInjectedRouter() {
     const retry = await request(listening.baseUrl, `${CANONICAL_PREFIX}/samples/sample-retry/retry`, jsonOptions("POST", {}, "admin"));
     assert.equal(retry.response.status, 200);
     assertNoClaimOwnership(retry.payload, "mutation batch projection");
+
+    service.markSmokeReady();
+    const confirmationSource = await request(listening.baseUrl, `${CANONICAL_PREFIX}/`, jsonOptions("GET", undefined, "admin"));
+    assert.equal(confirmationSource.response.status, 200);
+    const projectedValues = confirmationSource.payload.data.batch.samples[0].modelResult.values;
+    assert.equal(projectedValues[0].note, "Model-visible finish note", "GET preserves the complete confirmation note");
     const confirmed = await request(listening.baseUrl, `${CANONICAL_PREFIX}/samples/sample-smoke/confirm`, jsonOptions("PATCH", {
-      values: [], resolvedFieldIds: []
+      values: projectedValues, resolvedFieldIds: []
     }, "admin"));
     assert.equal(confirmed.response.status, 200);
+    assert.deepEqual(confirmed.payload.data.batch.samples[0].changedFieldIds, [], "unchanged projected values remain unchanged on confirmation");
 
     for (const confirm of [undefined, false, 1, "true"]) {
       const denied = await request(listening.baseUrl, `${CANONICAL_PREFIX}/bulk-confirm`, jsonOptions("POST", {
@@ -309,7 +335,14 @@ async function verifyInjectedRouter() {
       projectId: "project-http",
       sampleId: "sample-smoke",
       actor: actorFor("admin"),
-      values: [],
+      values: [{
+        fieldId: "surface_finish",
+        state: "observed",
+        value: "matte",
+        confidence: 0.93,
+        evidenceRegions: [],
+        note: "Model-visible finish note"
+      }],
       resolvedFieldIds: []
     });
   } finally {
@@ -322,7 +355,7 @@ async function main() {
   await verifyInjectedRouter();
   console.log(JSON.stringify({
     ok: true,
-    cases: 67,
+    cases: 70,
     authorization: true,
     lifecycle: true,
     providerCalls: 0

@@ -28,7 +28,7 @@ function publicAnnotationValue(value) {
 }
 
 function publicAnnotationEntry(entry) {
-  const projection = publicScalars(entry, ["fieldId", "state", "confidence"]);
+  const projection = publicScalars(entry, ["fieldId", "state", "confidence", "note"]);
   const value = publicAnnotationValue(entry?.value);
   if (value !== undefined) projection.value = value;
   projection.evidenceRegions = Array.isArray(entry?.evidenceRegions)
