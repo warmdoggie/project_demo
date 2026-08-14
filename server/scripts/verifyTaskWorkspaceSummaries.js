@@ -7,10 +7,66 @@ const summary = projectTaskWorkspaceSummary({
 });
 assert.deepEqual(summary, {
   id: "task_a", title: "Lip set", ownerUserId: "user_a", workflowType: "suite", updatedAt: "2026-08-07T01:01:00.000Z",
-  state: "generating", progress: 40, completedCount: 2, requestedCount: 5, failedCount: 0, latestJobId: "job_a"
+  resultUpdatedAt: null, state: "generating", progress: 40, completedCount: 2, requestedCount: 5, failedCount: 0, latestJobId: "job_a"
 });
 assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "draft", submissionStatus: "preparing" }, jobs: [] }).state, "submitting");
 assert.equal(projectTaskWorkspaceSummary({ task: { id: "t", status: "generated" }, jobs: [{ status: "succeeded" }] }).state, "completed");
+
+const completedSummary = projectTaskWorkspaceSummary({
+  task: { id: "task_complete", status: "generated", updatedAt: "2026-08-12T01:00:00.000Z" },
+  jobs: [{
+    id: "job_complete",
+    status: "succeeded",
+    createdAt: "2026-08-12T01:01:00.000Z",
+    updatedAt: "2026-08-12T01:02:00.000Z",
+    completedAt: "2026-08-12T01:03:00.000Z"
+  }]
+});
+assert.equal(completedSummary.resultUpdatedAt, "2026-08-12T01:03:00.000Z");
+
+const runningSummary = projectTaskWorkspaceSummary({
+  task: { id: "task_running", status: "generating", updatedAt: "2026-08-12T02:00:00.000Z" },
+  jobs: [{ id: "job_running", status: "running", updatedAt: "2026-08-12T02:01:00.000Z" }]
+});
+assert.equal(runningSummary.resultUpdatedAt, null);
+
+const revisionSummary = projectTaskWorkspaceSummary({
+  task: { id: "task_revision", status: "generating", updatedAt: "2026-08-12T04:00:00.000Z" },
+  jobs: [
+    {
+      id: "job_original",
+      status: "succeeded",
+      createdAt: "2026-08-12T03:00:00.000Z",
+      completedAt: "2026-08-12T03:05:00.000Z"
+    },
+    {
+      id: "job_revision",
+      status: "running",
+      createdAt: "2026-08-12T04:00:00.000Z",
+      updatedAt: "2026-08-12T04:01:00.000Z"
+    }
+  ]
+});
+assert.equal(revisionSummary.state, "generating");
+assert.equal(revisionSummary.resultUpdatedAt, "2026-08-12T03:05:00.000Z");
+
+const failedWithoutResultSummary = projectTaskWorkspaceSummary({
+  task: { id: "task_failed", status: "generation_failed" },
+  jobs: [{ id: "job_failed", status: "failed", completedAt: "2026-08-12T05:00:00.000Z" }]
+});
+assert.equal(failedWithoutResultSummary.resultUpdatedAt, null);
+
+const pausedWithResultSummary = projectTaskWorkspaceSummary({
+  task: { id: "task_paused", status: "cancelled" },
+  jobs: [{
+    id: "job_paused",
+    status: "partial_cancelled",
+    completedAt: "2026-08-12T06:00:00.000Z",
+    completedCount: 1,
+    slots: [{ status: "succeeded", completedAt: "2026-08-12T05:59:00.000Z" }, { status: "cancelled" }]
+  }]
+});
+assert.equal(pausedWithResultSummary.resultUpdatedAt, "2026-08-12T06:00:00.000Z");
 
 const parallelSkuSummaries = [
   projectTaskWorkspaceSummary({

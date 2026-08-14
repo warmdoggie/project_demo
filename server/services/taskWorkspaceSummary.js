@@ -1,7 +1,21 @@
+const RESULT_JOB_STATUSES = new Set(["succeeded", "manual_review_required", "partial_failed", "partial_cancelled"]);
+
 function latestTimestamp(task, job) {
   return [task?.updatedAt, job?.updatedAt, job?.completedAt, job?.createdAt]
     .filter(Boolean)
     .sort((a, b) => String(a) < String(b) ? 1 : String(a) > String(b) ? -1 : 0)[0];
+}
+
+function resultTimestamp(jobs) {
+  return jobs
+    .filter((job) => RESULT_JOB_STATUSES.has(job?.status))
+    .flatMap((job) => [
+      job.completedAt,
+      job.updatedAt,
+      job.createdAt,
+      ...(Array.isArray(job.slots) ? job.slots.flatMap((slot) => [slot.completedAt, slot.updatedAt]) : [])
+    ].filter(Boolean))
+    .sort((a, b) => String(b).localeCompare(String(a)))[0] || null;
 }
 
 function workspaceState(task, job) {
@@ -35,6 +49,7 @@ function projectTaskWorkspaceSummary({ task, jobs = [], owner }) {
     ownerUserId: task.ownerUserId,
     workflowType: task.workflowType,
     updatedAt: latestTimestamp(task, latestJob),
+    resultUpdatedAt: resultTimestamp(jobs),
     state: workspaceState(task, latestJob),
     progress: Number(latestJob?.progress || 0),
     completedCount: Number(latestJob?.completedCount || 0),

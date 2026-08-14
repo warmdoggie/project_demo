@@ -7,6 +7,7 @@ const {
   groupWorkspaceEntries,
   mergeWorkspaceEntries,
   mountWorkspaceTaskList,
+  taskHasUnreadResult,
   visibleGroupEntries
 } = require("../../workspaceTaskList");
 const { dispatchGenerationWorkspace, startNewGenerationWorkflow } = require("../../app");
@@ -38,6 +39,25 @@ assert.equal(mergeWorkspaceEntries({
 assert.equal(lifecycle.isTaskSummaryTerminal("completed"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("waiting_review"), true);
 assert.equal(lifecycle.isTaskSummaryTerminal("generating"), false);
+
+const completedTask = {
+  id: "task_b",
+  state: "completed",
+  resultUpdatedAt: "2026-08-12T03:00:00.000Z"
+};
+assert.equal(taskHasUnreadResult(completedTask, null, { source: "server-task", id: "task_a" }), true);
+assert.equal(
+  taskHasUnreadResult(completedTask, "2026-08-12T03:00:00.000Z", { source: "server-task", id: "task_a" }),
+  false
+);
+assert.equal(
+  taskHasUnreadResult(completedTask, "2026-08-12T02:00:00.000Z", { source: "server-task", id: "task_a" }),
+  true,
+  "a newer result revision must become unread"
+);
+assert.equal(taskHasUnreadResult(completedTask, null, { source: "server-task", id: "task_b" }), false);
+assert.equal(taskHasUnreadResult({ ...completedTask, state: "generating" }, null, null), true);
+assert.equal(taskHasUnreadResult({ ...completedTask, resultUpdatedAt: null }, null, null), false);
 
 const grouped = groupWorkspaceEntries([
   { id: "suite_old", workflowType: "suite", updatedAt: "2026-08-01T01:00:00Z" },
@@ -110,6 +130,9 @@ assert(html.includes("暂停并移除"));
 assert.equal(html.includes('class="generation-task-actions"'), false);
 assert(styles.includes('.generation-task-entry[data-state="generating"]'));
 assert(styles.includes(".generation-task-unread"));
+assert.match(styles, /\.generation-task-unread\s*\{[^}]*background:\s*var\(--danger\)/s);
+assert(html.indexOf('<script src="workspaceDraftStore.js"></script>') < html.indexOf('<script src="workspaceResultReadStore.js"></script>'));
+assert(html.indexOf('<script src="workspaceResultReadStore.js"></script>') < html.indexOf('<script src="workspaceTaskList.js"></script>'));
 assert(app.includes("intervalMs: 3000"));
 assert(app.includes("disposeGenerationWorkspace"));
 assert(require("../../workspaceTaskList").STATUS_LABELS.partial_completed === "部分完成");
@@ -153,6 +176,7 @@ async function verifyPartialProgressRendering() {
       },
       userId: "user_a",
       draftStore: { list: async () => [] },
+      resultReadStore: { list: async () => [], markSeen: async () => {} },
       fetchSummaries: async () => ({
         tasks: [{ id: "task_partial", title: "Partial", workflowType: "suite", state: "partial_completed", progress: 33 }]
       }),
@@ -192,6 +216,7 @@ async function verifyDisposedRefreshCannotRender() {
       root,
       userId: "user_a",
       draftStore: { list: () => drafts.promise },
+      resultReadStore: { list: async () => [], markSeen: async () => {} },
       fetchSummaries: () => summaries.promise,
       coordinator: { activate: () => {} }
     });
@@ -237,14 +262,204 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   assert.equal(result.syncError.message, "refresh unavailable");
 }
 
+function fakeTaskListDom() {
+  let clickHandler;
+  let rendered = [];
+  const listElement = {
+    replaceChildren(...children) { rendered = children; }
+  };
+  const root = {
+    querySelector: (selector) => selector === "[data-generation-task-list]" ? listElement : null,
+    addEventListener: (_name, handler) => { clickHandler = handler; },
+    removeEventListener: () => {},
+    contains: () => true
+  };
+  const document = {
+    querySelector: () => null,
+    createElement: (tagName) => ({
+      tagName,
+      dataset: {},
+      children: [],
+      append(...children) { this.children.push(...children); },
+      setAttribute(name, value) { this[name] = value; }
+    })
+  };
+  return {
+    document,
+    root,
+    rendered: () => rendered,
+    click: (entry) => clickHandler({
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      target: {
+        closest: (selector) => selector === "[data-workspace-source][data-workspace-id]" ? entry : null
+      }
+    })
+  };
+}
+
+function entryHasUnread(entry) {
+  return entry.children.some((child) => child.children?.some((nested) => nested.className === "generation-task-unread"));
+}
+
+async function verifyUnreadClearsOnlyAfterSuccessfulOpen() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  global.document = dom.document;
+  const task = {
+    id: "task_b",
+    title: "Background task",
+    workflowType: "single",
+    state: "completed",
+    updatedAt: "2026-08-12T03:00:00.000Z",
+    resultUpdatedAt: "2026-08-12T03:00:00.000Z"
+  };
+  const seen = [];
+  const readRecords = [];
+  const activationErrors = [];
+  let activationOutcome = "reject";
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks: [task] }),
+    resultReadStore: {
+      list: async () => readRecords.map((record) => ({ ...record })),
+      markSeen: async (...args) => {
+        seen.push(args);
+        const record = { userId: args[0], taskId: args[1], resultUpdatedAt: args[2] };
+        readRecords.splice(0, readRecords.length, record);
+        return record;
+      }
+    },
+    coordinator: {
+      activate: async () => {
+        if (activationOutcome === "reject") throw new Error("detail failed");
+        if (activationOutcome === "missing") return null;
+        return { task };
+      }
+    },
+    onActivationError: (error) => activationErrors.push(error.message),
+    intervalMs: 60_000
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    const entry = dom.rendered()[0];
+    assert.equal(entryHasUnread(entry), true, "a background result must render an unread dot");
+
+    await dom.click(entry);
+    assert.deepEqual(seen, [], "a rejected activation must not move the read marker");
+    assert.deepEqual(activationErrors, ["detail failed"]);
+
+    activationOutcome = "missing";
+    await dom.click(entry);
+    assert.deepEqual(seen, [], "an empty activation must not move the read marker");
+    assert.equal(activationErrors.length, 2, "an empty activation must use the activation-error path");
+
+    activationOutcome = "success";
+    await dom.click(entry);
+    assert.deepEqual(seen, [["user_a", "task_b", "2026-08-12T03:00:00.000Z"]]);
+    assert.equal(entryHasUnread(dom.rendered()[0]), false);
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
+async function verifyActiveResultIsSeenWithoutUnreadDot() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  global.document = dom.document;
+  const seen = [];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks: [{
+      id: "task_a",
+      title: "Active task",
+      workflowType: "single",
+      state: "completed",
+      updatedAt: "2026-08-12T04:00:00.000Z",
+      resultUpdatedAt: "2026-08-12T04:00:00.000Z"
+    }] }),
+    resultReadStore: {
+      list: async () => [],
+      markSeen: async (...args) => {
+        seen.push(args);
+        return { userId: args[0], taskId: args[1], resultUpdatedAt: args[2] };
+      }
+    },
+    coordinator: { activate: async () => ({}) },
+    getActiveWorkspaceRef: () => ({ source: "server-task", id: "task_a" })
+  });
+  try {
+    await controller.refresh();
+    assert.deepEqual(seen, [["user_a", "task_a", "2026-08-12T04:00:00.000Z"]]);
+    assert.equal(entryHasUnread(dom.rendered()[0]), false);
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
+async function verifyClickMarksOnlyTheRenderedMarker() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  global.document = dom.document;
+  let tasks = [{
+    id: "task_race",
+    title: "Race task",
+    workflowType: "single",
+    state: "completed",
+    updatedAt: "2026-08-12T05:00:00.000Z",
+    resultUpdatedAt: "2026-08-12T05:00:00.000Z"
+  }];
+  const activation = deferred();
+  const seen = [];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks }),
+    resultReadStore: {
+      list: async () => [],
+      markSeen: async (...args) => {
+        seen.push(args);
+        return { userId: args[0], taskId: args[1], resultUpdatedAt: args[2] };
+      }
+    },
+    coordinator: { activate: async () => activation.promise },
+    intervalMs: 60_000
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    const clickedEntry = dom.rendered()[0];
+    const clickPromise = dom.click(clickedEntry);
+    tasks = [{ ...tasks[0], updatedAt: "2026-08-12T06:00:00.000Z", resultUpdatedAt: "2026-08-12T06:00:00.000Z" }];
+    await controller.refresh();
+    activation.resolve({ task: tasks[0] });
+    await clickPromise;
+    assert.deepEqual(seen, [["user_a", "task_race", "2026-08-12T05:00:00.000Z"]]);
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
 (async () => {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
+  await verifyUnreadClearsOnlyAfterSuccessfulOpen();
+  await verifyActiveResultIsSeenWithoutUnreadDot();
+  await verifyClickMarksOnlyTheRenderedMarker();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 21 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 30 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

@@ -158,10 +158,12 @@ html[data-theme="day"] {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--surface-soft);
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--danger);
+  box-shadow: 0 0 0 2px rgba(235, 94, 40, .14);
 }
 
 .generation-task-count {
