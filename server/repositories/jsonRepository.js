@@ -33,6 +33,8 @@ const emptyDatabase = {
   visualAnnotationSubmissions: [],
   visualPrefillBatches: [],
   visualAnnotationAdjudications: [],
+  visualResearchRuns: [],
+  visualResearchKnowledgeSnapshots: [],
   auditLogs: []
 };
 
@@ -63,6 +65,8 @@ function normalizeDatabase(data) {
     visualAnnotationSubmissions: Array.isArray(data?.visualAnnotationSubmissions) ? data.visualAnnotationSubmissions : [],
     visualPrefillBatches: Array.isArray(data?.visualPrefillBatches) ? data.visualPrefillBatches : [],
     visualAnnotationAdjudications: Array.isArray(data?.visualAnnotationAdjudications) ? data.visualAnnotationAdjudications : [],
+    visualResearchRuns: Array.isArray(data?.visualResearchRuns) ? data.visualResearchRuns : [],
+    visualResearchKnowledgeSnapshots: Array.isArray(data?.visualResearchKnowledgeSnapshots) ? data.visualResearchKnowledgeSnapshots : [],
     auditLogs: Array.isArray(data?.auditLogs) ? data.auditLogs : []
   };
 }

@@ -1,0 +1,347 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+const storageDir = path.join(os.tmpdir(), `frame-visual-research-service-${process.pid}`);
+process.env.STORAGE_DIR = storageDir;
+
+const { createVisualResearchService } = require("../services/visualResearchService");
+const jsonRepository = require("../repositories/jsonRepository");
+const { selectApplicableFields } = require("../visualOntology/annotationSchema");
+const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+
+const owner = { id: "owner-1", role: "operator" };
+const admin = { id: "admin-1", role: "admin" };
+const outsider = { id: "outsider-1", role: "operator" };
+const manifestDigest = "a".repeat(64);
+let now = "2026-08-14T00:00:00.000Z";
+let sequence = 0;
+
+function sample(id, referenceAssetId) {
+  return {
+    id,
+    projectId: "project-1",
+    sampleId: `${id}-manifest`,
+    referenceAssetId,
+    manifestSample: { normalizedCategory: "face", slot: "hero" },
+    contextFlags: { hasCopy: true, hasPerson: true, hasProps: false }
+  };
+}
+
+const project = {
+  id: "project-1",
+  ownerUserId: owner.id,
+  status: "prepared",
+  preparedManifestDigest: manifestDigest,
+  preparedManifest: { payloadDigest: manifestDigest }
+};
+
+let db = {
+  visualAnnotationProjects: [project],
+  visualAnnotationSamples: [
+    sample("sample-1", "asset-1"),
+    sample("sample-2", "asset-2"),
+    sample("sample-3", "asset-3")
+  ],
+  referenceAssets: [1, 2, 3].map((number) => ({
+    id: `asset-${number}`,
+    ownerUserId: owner.id,
+    objectKey: `private/reference/sample-${number}.png`,
+    privateUrl: `https://private.invalid/sample-${number}`
+  })),
+  visualResearchRuns: [],
+  visualResearchKnowledgeSnapshots: []
+};
+
+const projectService = {
+  getProjectInternal: async (projectId) => {
+    const found = db.visualAnnotationProjects.find((item) => item.id === projectId);
+    if (!found) throw Object.assign(new Error("not found"), { code: "NOT_FOUND" });
+    return found;
+  }
+};
+
+const service = createVisualResearchService({
+  readDatabase: async () => db,
+  updateDatabase: async (updater) => { db = await updater(db); return db; },
+  createId: (prefix) => `${prefix}-${++sequence}`,
+  clock: () => new Date(now),
+  projectService
+});
+
+function contextFor(sampleRecord) {
+  return {
+    category: sampleRecord.manifestSample.normalizedCategory,
+    slotId: sampleRecord.manifestSample.slot,
+    hasCopy: true,
+    hasPerson: true,
+    hasProps: false,
+    isSuite: false,
+    isComparison: false,
+    isSkuSeries: false
+  };
+}
+
+function observationFor(sampleId) {
+  const sampleRecord = db.visualAnnotationSamples.find((item) => item.id === sampleId);
+  const context = contextFor(sampleRecord);
+  return {
+    schemaVersion: "visual-research-observation-v1",
+    sampleId,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    openDescription: `Direct visual description for ${sampleId}.`,
+    values: selectApplicableFields(context).map((field) => ({
+      fieldId: field.fieldId,
+      state: "unknown",
+      value: null,
+      confidence: 0,
+      evidenceRegions: []
+    })),
+    anomalies: [],
+    modelMeta: {
+      provider: "mock",
+      requestedModel: "vision-test",
+      resolvedModel: "vision-test-v1",
+      latencyMs: 12,
+      usage: { totalTokens: 10 }
+    }
+  };
+}
+
+async function verifyJsonNormalization() {
+  await jsonRepository.writeDatabase({ users: [{ id: "normalization-user" }] });
+  const normalized = await jsonRepository.readDatabase();
+  assert.deepEqual(normalized.visualResearchRuns, [], "legacy databases normalize missing research runs");
+  assert.deepEqual(normalized.visualResearchKnowledgeSnapshots, [], "legacy databases normalize missing knowledge snapshots");
+}
+
+async function verifyLifecycle() {
+  await assert.rejects(
+    () => service.createRun({ projectId: project.id, researchQuestion: "Extract reusable hero rules", actor: outsider }),
+    { code: "VISUAL_RESEARCH_FORBIDDEN" }
+  );
+
+  db = {
+    ...db,
+    referenceAssets: db.referenceAssets.map((asset) => asset.id === "asset-3"
+      ? { ...asset, ownerUserId: outsider.id } : asset)
+  };
+  await assert.rejects(
+    () => service.createRun({ projectId: project.id, researchQuestion: "Foreign asset", actor: owner }),
+    { code: "VISUAL_RESEARCH_OWNERSHIP_INCONSISTENT" }
+  );
+  db = {
+    ...db,
+    referenceAssets: db.referenceAssets.map((asset) => asset.id === "asset-3"
+      ? { ...asset, ownerUserId: "" } : { ...asset, ownerUserId: owner.id })
+  };
+  await assert.rejects(
+    () => service.createRun({ projectId: project.id, researchQuestion: "Unowned asset", actor: owner }),
+    { code: "VISUAL_RESEARCH_OWNERSHIP_INCONSISTENT" }
+  );
+  db = {
+    ...db,
+    referenceAssets: db.referenceAssets.map((asset) => ({ ...asset, ownerUserId: owner.id }))
+  };
+  const threeSamples = db.visualAnnotationSamples;
+  const threeAssets = db.referenceAssets;
+  db = {
+    ...db,
+    visualAnnotationSamples: [
+      ...threeSamples,
+      ...Array.from({ length: 58 }, (_, index) => sample(`sample-${index + 4}`, `asset-${index + 4}`))
+    ],
+    referenceAssets: [
+      ...threeAssets,
+      ...Array.from({ length: 58 }, (_, index) => ({ id: `asset-${index + 4}`, ownerUserId: owner.id }))
+    ]
+  };
+  await assert.rejects(
+    () => service.createRun({ projectId: project.id, researchQuestion: "Too many paid calls", actor: owner }),
+    { code: "VISUAL_RESEARCH_SAMPLE_COUNT_INVALID" }
+  );
+  db = { ...db, visualAnnotationSamples: threeSamples, referenceAssets: threeAssets };
+  await assert.rejects(
+    () => service.createRun({ projectId: project.id, researchQuestion: "Inspect https://private.invalid/source", actor: owner }),
+    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
+  await assert.rejects(
+    () => service.createRun({
+      projectId: project.id,
+      researchQuestion: "Safe question",
+      modelConfig: { provider: "https://private.invalid/provider", model: "vision-test" },
+      actor: owner
+    }),
+    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
+
+  const created = await service.createRun({
+    projectId: project.id,
+    researchQuestion: "Extract reusable hero rules",
+    modelConfig: { provider: "mock", model: "vision-test", estimatedCostPerCallCny: 0.25, apiKey: "must-not-persist" },
+    actor: owner
+  });
+  assert.equal(created.counts.waiting, 3);
+  assert.deepEqual(created.model, { provider: "mock", requestedModel: "vision-test" });
+  assert.equal(JSON.stringify(db.visualResearchRuns).includes("must-not-persist"), false, "model secrets never persist");
+  assert.equal((await service.getRunPublic(created.id, admin)).id, created.id, "administrators can read owner runs");
+  await assert.rejects(() => service.getRunPublic(created.id, outsider), { code: "VISUAL_RESEARCH_FORBIDDEN" });
+  await assert.rejects(
+    () => service.createRun({ projectId: project.id, researchQuestion: "Duplicate", modelConfig: { provider: "mock", model: "vision-test" }, actor: owner }),
+    { code: "VISUAL_RESEARCH_RUN_ACTIVE" }
+  );
+  await assert.rejects(() => service.approveSmoke({ runId: created.id, confirm: false, actor: owner }), { code: "VISUAL_RESEARCH_CONFIRMATION_REQUIRED" });
+
+  const smokeApproved = await service.approveSmoke({ runId: created.id, confirm: true, actor: owner });
+  assert.equal(smokeApproved.approvals.smoke.imageCount, 1);
+  assert.equal(smokeApproved.approvals.smoke.estimatedCalls, 1);
+  assert.equal(smokeApproved.approvals.smoke.estimatedCostCny, 0.25);
+  assert.deepEqual((await service.getRunInternal(created.id)).samples.map(({ status }) => status), ["pending", "waiting", "waiting"]);
+  const repeatedSmoke = await service.approveSmoke({ runId: created.id, confirm: true, actor: owner });
+  assert.deepEqual(repeatedSmoke.approvals.smoke, smokeApproved.approvals.smoke, "smoke approval retries are idempotent");
+
+  const smokeClaims = await Promise.all([
+    service.claimNextObservation(created.id),
+    service.claimNextObservation(created.id)
+  ]);
+  const smokeClaim = smokeClaims.find(Boolean);
+  assert.equal(smokeClaim.sampleId, "sample-1");
+  assert.equal(smokeClaims.filter(Boolean).length, 1, "simultaneous claims cannot own the same smoke sample");
+  assert.equal(smokeClaim.leaseExpiresAt, "2026-08-14T00:05:00.000Z");
+  await assert.rejects(
+    () => service.approveRemaining({ runId: created.id, confirm: true, actor: owner }),
+    { code: "VISUAL_RESEARCH_SMOKE_NOT_READY" }
+  );
+  await assert.rejects(
+    () => service.completeObservation({ runId: created.id, sampleId: "sample-1", claimId: "stale-claim", observation: observationFor("sample-1") }),
+    { code: "VISUAL_RESEARCH_CLAIM_STALE" }
+  );
+  await service.completeObservation({ ...smokeClaim, runId: created.id, observation: observationFor("sample-1") });
+
+  const remainingApproved = await service.approveRemaining({ runId: created.id, confirm: true, actor: owner });
+  assert.equal(remainingApproved.approvals.remaining.imageCount, 2);
+  assert.equal(remainingApproved.approvals.remaining.estimatedCalls, 2);
+  assert.equal(remainingApproved.approvals.remaining.estimatedCostCny, 0.5);
+  const repeatedRemaining = await service.approveRemaining({ runId: created.id, confirm: true, actor: owner });
+  assert.deepEqual(repeatedRemaining.approvals.remaining, remainingApproved.approvals.remaining, "remaining approval retries are idempotent");
+
+  const [secondClaim, thirdClaim] = await Promise.all([
+    service.claimNextObservation(created.id),
+    service.claimNextObservation(created.id)
+  ]);
+  assert.equal(secondClaim.sampleId, "sample-2");
+  assert.equal(thirdClaim.sampleId, "sample-3");
+  assert.notEqual(secondClaim.claimId, thirdClaim.claimId, "concurrent work items have distinct claims");
+  assert.equal(await service.claimNextObservation(created.id), null);
+
+  now = "2026-08-14T00:06:00.000Z";
+  await assert.rejects(
+    () => service.completeObservation({ ...secondClaim, runId: created.id, observation: observationFor("sample-2") }),
+    { code: "VISUAL_RESEARCH_CLAIM_STALE" }
+  );
+  const reclaimed = await service.claimNextObservation(created.id);
+  assert.equal(reclaimed.sampleId, "sample-2");
+  assert.notEqual(reclaimed.claimId, secondClaim.claimId);
+  await assert.rejects(
+    () => service.failObservation({ ...secondClaim, runId: created.id, failure: { category: "network", retryable: true } }),
+    { code: "VISUAL_RESEARCH_CLAIM_STALE" }
+  );
+  await service.failObservation({
+    ...reclaimed,
+    runId: created.id,
+    failure: { category: "network", retryable: true, message: "secret upstream body", privateUrl: "https://private.invalid/failure" }
+  });
+  assert.equal(JSON.stringify(await service.getRunInternal(created.id)).includes("secret upstream body"), false, "raw failure details never persist");
+
+  const reclaimedThird = await service.claimNextObservation(created.id);
+  assert.equal(reclaimedThird.sampleId, "sample-3");
+  await service.failObservation({ ...reclaimedThird, runId: created.id, failure: { category: "invalid_response", retryable: false } });
+  await service.saveSynthesis({
+    runId: created.id,
+    synthesis: { schemaVersion: "visual-research-synthesis-v1", summary: "Preliminary synthesis.", rules: [] }
+  });
+  const retried = await service.retryObservation({ runId: created.id, sampleId: "sample-2", actor: owner });
+  assert.equal(retried.synthesis, null, "retrying evidence invalidates stale synthesis");
+  assert.deepEqual(retried.decisions, []);
+  assert.equal(retried.status, "analyzing_remaining");
+  const retryClaim = await service.claimNextObservation(created.id);
+  assert.equal(retryClaim.sampleId, "sample-2");
+  await service.completeObservation({ ...retryClaim, runId: created.id, observation: observationFor("sample-2") });
+  await assert.rejects(
+    () => service.excludeObservation({ runId: created.id, sampleId: "sample-1", reason: "Ready evidence", actor: owner }),
+    { code: "VISUAL_RESEARCH_SAMPLE_NOT_FAILED" }
+  );
+  await service.saveSynthesis({
+    runId: created.id,
+    synthesis: { schemaVersion: "visual-research-synthesis-v1", summary: "Synthesis before exclusion.", rules: [] }
+  });
+  await assert.rejects(
+    () => service.excludeObservation({ runId: created.id, sampleId: "sample-3", reason: "See https://private.invalid/source", actor: owner }),
+    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
+  const excluded = await service.excludeObservation({ runId: created.id, sampleId: "sample-3", reason: "Not in the intended hero set", actor: owner });
+  assert.equal(excluded.synthesis, null, "excluding failed evidence invalidates stale synthesis");
+  assert.deepEqual(excluded.decisions, []);
+
+  const internal = await service.getRunInternal(created.id);
+  assert.equal(internal.samples.find(({ sampleId }) => sampleId === "sample-2").attempts, 3, "retry retains individual attempt history");
+  assert.equal(Object.hasOwn(internal.samples.find(({ sampleId }) => sampleId === "sample-3"), "observation"), false, "excluded samples retain no observation");
+  const projected = await service.getRunPublic(created.id, owner);
+  assert.deepEqual(projected.denominators, { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 });
+  assert.equal(projected.counts.analysisDenominator, 2);
+  assert.equal(JSON.stringify(projected).includes("private/reference"), false);
+  assert.equal(JSON.stringify(projected).includes("private.invalid"), false);
+  assert.equal(projected.samples.find(({ sampleId }) => sampleId === "sample-1").modelMeta.resolvedModel, "vision-test-v1");
+
+  await assert.rejects(
+    () => service.saveSynthesis({
+      runId: created.id,
+      synthesis: { summary: "See https://private.invalid/raw-result", rules: [] }
+    }),
+    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
+  const synthesis = {
+    schemaVersion: "visual-research-synthesis-v1",
+    summary: "Centered hero compositions recur in the included set.",
+    rules: [{ ruleId: "rule-1", statement: "Keep the hero subject centrally dominant." }]
+  };
+  await service.saveSynthesis({ runId: created.id, synthesis });
+  await assert.rejects(
+    () => service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "See https://private.invalid/review", actor: owner }),
+    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
+  const decided = await service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "Matches the curated set", actor: owner });
+  assert.equal(decided.decisions[0].machineStatement, synthesis.rules[0].statement);
+  const published = await service.publishKnowledge({
+    runId: created.id,
+    knowledgeSnapshot: { schemaVersion: "visual-research-knowledge-snapshot-v1", acceptedRuleIds: ["rule-1"] },
+    actor: owner
+  });
+  assert.equal(published.status, "published");
+  assert.equal(db.visualResearchKnowledgeSnapshots.length, 1);
+  const publishedInternal = await service.getRunInternal(created.id);
+  await assert.rejects(
+    () => service.saveSynthesis({ runId: created.id, synthesis: { ...synthesis, summary: "Changed after publication." } }),
+    { code: "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE" }
+  );
+  await assert.rejects(
+    () => service.excludeObservation({ runId: created.id, sampleId: "sample-1", actor: owner }),
+    { code: "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE" }
+  );
+  assert.deepEqual(await service.getRunInternal(created.id), publishedInternal, "publication freezes observations, synthesis, decisions, and snapshot binding");
+
+  return { runId: created.id, attempts: internal.samples.find(({ sampleId }) => sampleId === "sample-2").attempts };
+}
+
+async function main() {
+  try {
+    await verifyJsonNormalization();
+    const result = await verifyLifecycle();
+    console.log(JSON.stringify({ ok: true, samples: 3, included: 2, ...result }, null, 2));
+  } finally {
+    await fs.rm(storageDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });

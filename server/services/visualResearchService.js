@@ -1,0 +1,600 @@
+const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { createId } = require("../utils/ids");
+const { createHttpError } = require("../utils/errors");
+const { validateVisualResearchObservation } = require("../visualResearch/observationSchema");
+const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
+
+const CLAIM_LEASE_MS = 5 * 60 * 1000;
+const DECISIONS = new Set(["accepted", "edited", "rejected", "uncertain"]);
+const SAFE_FAILURE_CATEGORIES = new Set([
+  "authentication", "configuration", "invalid_request", "invalid_response", "network",
+  "not_found", "provider", "rate_limit", "timeout", "unavailable", "unknown"
+]);
+const RESTRICTED_KEY = /apiKey|authorization|rawResponse|privateUrl|signedUrl|session|objectKey|storageKey/i;
+const PRIVATE_LOCATION = /(?:\b(?:https?|file):\/\/|\b[A-Za-z]:[\\/]|(?:^|\s)\/[\w.-]+)/i;
+
+function text(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function clone(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function nowDate(clock) {
+  const value = clock();
+  const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (Number.isNaN(date.getTime())) throw new Error("clock must return a valid date");
+  return date;
+}
+
+function requireActor(actor) {
+  if (!text(actor?.id)) throw createHttpError(401, "UNAUTHORIZED", "Login is required");
+  return actor;
+}
+
+function assertAccess(run, actor) {
+  const normalized = requireActor(actor);
+  if (normalized.role !== "admin" && normalized.id !== run.ownerUserId) {
+    throw createHttpError(403, "VISUAL_RESEARCH_FORBIDDEN", "Visual research access is not allowed");
+  }
+}
+
+function assertMutable(run) {
+  if (run.status === "published") {
+    throw createHttpError(409, "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE", "Published visual research runs are immutable");
+  }
+}
+
+function confirmationRequired(confirm) {
+  if (confirm !== true) {
+    throw createHttpError(400, "VISUAL_RESEARCH_CONFIRMATION_REQUIRED", "Explicit confirmation is required");
+  }
+}
+
+function annotationContext(sample) {
+  const manifest = sample.manifestSample || {};
+  const flags = sample.contextFlags || {};
+  return {
+    category: manifest.normalizedCategory,
+    slotId: manifest.slot,
+    hasCopy: Boolean(flags.hasCopy),
+    hasPerson: Boolean(flags.hasPerson),
+    hasProps: Boolean(flags.hasProps),
+    isSuite: Boolean(manifest.suiteId),
+    isComparison: Boolean(flags.isComparison),
+    isSkuSeries: Boolean(flags.isSkuSeries)
+  };
+}
+
+function modelContract(input, project) {
+  const source = input?.modelConfig || input?.modelContract || project?.visualResearchModel || {};
+  const provider = text(source.provider) || "mock";
+  const requestedModel = text(source.requestedModel) || text(source.model) || "visual-research-mock-v1";
+  const unitCost = Number(source.estimatedCostPerCallCny);
+  assertNoRestrictedKeys({ provider, requestedModel });
+  return {
+    provider,
+    requestedModel,
+    estimatedCostPerCallCny: Number.isFinite(unitCost) && unitCost >= 0 ? unitCost : 0
+  };
+}
+
+function sameContract(run, projectId, manifestDigest, model) {
+  return run.projectId === projectId
+    && run.manifestDigest === manifestDigest
+    && run.model?.provider === model.provider
+    && run.model?.requestedModel === model.requestedModel;
+}
+
+function sanitizeFailure(input) {
+  const category = text(input?.category).toLowerCase();
+  return {
+    category: SAFE_FAILURE_CATEGORIES.has(category) ? category : "unknown",
+    retryable: input?.retryable === true
+  };
+}
+
+function assertNoRestrictedKeys(value) {
+  if (typeof value === "string" && PRIVATE_LOCATION.test(value)) {
+    throw createHttpError(400, "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED", "Private provider or storage data is not allowed");
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, child] of Object.entries(value)) {
+    if (RESTRICTED_KEY.test(key)) {
+      throw createHttpError(400, "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED", "Private provider or storage data is not allowed");
+    }
+    assertNoRestrictedKeys(child);
+  }
+}
+
+function sampleCounts(run) {
+  const counts = { total: run.samples.length, waiting: 0, pending: 0, running: 0, ready: 0, failed: 0, excluded: 0 };
+  for (const sample of run.samples) counts[sample.status] += 1;
+  counts.analysisDenominator = counts.total - counts.excluded;
+  return counts;
+}
+
+function denominators(run) {
+  const counts = sampleCounts(run);
+  return {
+    curated: counts.total,
+    included: counts.analysisDenominator,
+    ready: counts.ready,
+    failed: counts.failed,
+    excluded: counts.excluded
+  };
+}
+
+function derivedStatus(run) {
+  if (run.status === "published") return "published";
+  if (run.synthesis) return "awaiting_decisions";
+  const counts = sampleCounts(run);
+  if (!run.approvals.smoke) return "awaiting_smoke_approval";
+  if (!run.approvals.remaining) {
+    if (run.samples[0]?.status === "ready") return "awaiting_remaining_approval";
+    if (run.samples[0]?.status === "failed" || run.samples[0]?.status === "excluded") return "smoke_failed";
+    return "analyzing_smoke";
+  }
+  if (counts.pending || counts.running || counts.waiting) return "analyzing_remaining";
+  return "awaiting_synthesis";
+}
+
+function withDerivedStatus(run) {
+  return { ...run, status: derivedStatus(run) };
+}
+
+function publicSample(sample) {
+  return {
+    sampleId: sample.sampleId,
+    manifestSampleId: sample.manifestSampleId,
+    referenceAssetId: sample.referenceAssetId,
+    status: sample.status,
+    attempts: sample.attempts,
+    ...(sample.failure ? { failure: sanitizeFailure(sample.failure) } : {}),
+    ...(sample.observation?.modelMeta ? { modelMeta: clone(sample.observation.modelMeta) } : {}),
+    ...(sample.exclusion ? { exclusion: clone(sample.exclusion) } : {})
+  };
+}
+
+function publicRun(run) {
+  const current = withDerivedStatus(run);
+  return {
+    id: current.id,
+    projectId: current.projectId,
+    ownerUserId: current.ownerUserId,
+    researchQuestion: current.researchQuestion,
+    status: current.status,
+    manifestDigest: current.manifestDigest,
+    model: { provider: current.model.provider, requestedModel: current.model.requestedModel },
+    approvals: clone(current.approvals),
+    counts: sampleCounts(current),
+    denominators: denominators(current),
+    samples: current.samples.map(publicSample),
+    synthesis: clone(current.synthesis || null),
+    decisions: clone(current.decisions || []),
+    knowledgeSnapshotId: current.knowledgeSnapshotId || null,
+    createdAt: current.createdAt,
+    updatedAt: current.updatedAt
+  };
+}
+
+function findRun(db, runId) {
+  const run = (db.visualResearchRuns || []).find((item) => item.id === text(runId));
+  if (!run) throw createHttpError(404, "NOT_FOUND", "Visual research run was not found");
+  return run;
+}
+
+function replaceRun(db, nextRun) {
+  return {
+    ...db,
+    visualResearchRuns: (db.visualResearchRuns || []).map((run) => run.id === nextRun.id ? nextRun : run)
+  };
+}
+
+function projectOwner(project, samples, assets) {
+  const explicitOwner = text(project.ownerUserId);
+  const ownerIds = samples.map((sample) => text(assets.get(sample.referenceAssetId)?.ownerUserId));
+  const owners = new Set(ownerIds);
+  if (ownerIds.some((ownerId) => !ownerId)) {
+    throw createHttpError(409, "VISUAL_RESEARCH_OWNERSHIP_INCONSISTENT", "Prepared samples must belong to one owner workspace");
+  }
+  if (owners.size === 1) {
+    const assetOwner = [...owners][0];
+    if (!explicitOwner || explicitOwner === assetOwner) return explicitOwner || assetOwner;
+  }
+  throw createHttpError(409, "VISUAL_RESEARCH_OWNERSHIP_INCONSISTENT", "Prepared samples must belong to one owner workspace");
+}
+
+function requirePreparedProject(project) {
+  const digest = text(project?.preparedManifestDigest) || text(project?.preparedManifest?.payloadDigest);
+  if (!project || project.status !== "prepared" || !digest) {
+    throw createHttpError(409, "VISUAL_RESEARCH_PROJECT_NOT_READY", "Prepared visual annotation samples are required");
+  }
+  return digest;
+}
+
+function createVisualResearchService({
+  readDatabase: read = readDatabase,
+  updateDatabase: update = updateDatabase,
+  createId: id = createId,
+  clock = () => new Date(),
+  projectService = createVisualAnnotationProjectService({ readDatabase: read, updateDatabase: update }),
+  validateObservation = validateVisualResearchObservation
+} = {}) {
+  let mutationTail = Promise.resolve();
+
+  function mutate(updater) {
+    const mutation = mutationTail.then(() => update(updater));
+    mutationTail = mutation.catch(() => undefined);
+    return mutation;
+  }
+
+  async function createRun(input = {}) {
+    const actor = requireActor(input.actor);
+    const projectId = text(input.projectId);
+    const researchQuestion = text(input.researchQuestion);
+    if (!projectId || !researchQuestion) {
+      throw createHttpError(400, "VISUAL_RESEARCH_RUN_INVALID", "Project and research question are required");
+    }
+    assertNoRestrictedKeys(researchQuestion);
+    await projectService.getProjectInternal(projectId);
+
+    let created;
+    await mutate((db) => {
+      const project = (db.visualAnnotationProjects || []).find((item) => item.id === projectId);
+      if (!project) throw createHttpError(404, "NOT_FOUND", "Visual annotation project was not found");
+      const manifestDigest = requirePreparedProject(project);
+      const samples = (db.visualAnnotationSamples || []).filter((sample) => sample.projectId === projectId);
+      if (!samples.length || samples.length > 60) {
+        throw createHttpError(409, "VISUAL_RESEARCH_SAMPLE_COUNT_INVALID", "Visual research requires 1 to 60 prepared samples");
+      }
+      const assets = new Map((db.referenceAssets || []).map((asset) => [asset.id, asset]));
+      if (samples.some((sample) => !assets.has(sample.referenceAssetId))) {
+        throw createHttpError(409, "VISUAL_RESEARCH_REFERENCE_ASSET_MISSING", "Every prepared sample must retain its reference asset");
+      }
+      const ownerUserId = projectOwner(project, samples, assets);
+      if (actor.role !== "admin" && actor.id !== ownerUserId) {
+        throw createHttpError(403, "VISUAL_RESEARCH_FORBIDDEN", "Visual research access is not allowed");
+      }
+      const model = modelContract(input, project);
+      const active = (db.visualResearchRuns || []).find((run) => run.status !== "published"
+        && sameContract(run, projectId, manifestDigest, model));
+      if (active) {
+        throw createHttpError(409, "VISUAL_RESEARCH_RUN_ACTIVE", "An active visual research run already exists for this manifest and model");
+      }
+      const now = nowDate(clock).toISOString();
+      created = {
+        id: id("visual_research_run"),
+        projectId,
+        ownerUserId,
+        researchQuestion,
+        status: "awaiting_smoke_approval",
+        manifestDigest,
+        model,
+        approvals: { smoke: null, remaining: null },
+        samples: samples.map((sample) => ({
+          sampleId: sample.id,
+          manifestSampleId: sample.sampleId,
+          referenceAssetId: sample.referenceAssetId,
+          status: "waiting",
+          attempts: 0
+        })),
+        synthesis: null,
+        decisions: [],
+        createdBy: actor.id,
+        createdAt: now,
+        updatedAt: now
+      };
+      return { ...db, visualResearchRuns: [created, ...(db.visualResearchRuns || [])] };
+    });
+    return publicRun(created);
+  }
+
+  function approvalFor(run, actor, imageCount, now) {
+    return {
+      approvedBy: actor.id,
+      approvedAt: now,
+      provider: run.model.provider,
+      requestedModel: run.model.requestedModel,
+      imageCount,
+      estimatedCalls: imageCount,
+      estimatedCostCny: Number((run.model.estimatedCostPerCallCny * imageCount).toFixed(6))
+    };
+  }
+
+  async function approveSmoke({ runId, confirm, actor } = {}) {
+    confirmationRequired(confirm);
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertAccess(run, actor);
+      if (run.approvals.smoke) { result = run; return db; }
+      if (!run.samples.length) throw createHttpError(409, "VISUAL_RESEARCH_PROJECT_NOT_READY", "Prepared samples are required");
+      const now = nowDate(clock).toISOString();
+      const samples = run.samples.map((sample, index) => index === 0 ? { ...sample, status: "pending" } : sample);
+      result = withDerivedStatus({
+        ...run,
+        approvals: { ...run.approvals, smoke: approvalFor(run, actor, 1, now) },
+        samples,
+        updatedAt: now
+      });
+      return replaceRun(db, result);
+    });
+    return publicRun(result);
+  }
+
+  async function approveRemaining({ runId, confirm, actor } = {}) {
+    confirmationRequired(confirm);
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertAccess(run, actor);
+      if (run.approvals.remaining) { result = run; return db; }
+      if (!run.approvals.smoke || run.samples[0]?.status !== "ready") {
+        throw createHttpError(409, "VISUAL_RESEARCH_SMOKE_NOT_READY", "The smoke observation must be ready before approving remaining calls");
+      }
+      const now = nowDate(clock).toISOString();
+      const imageCount = Math.max(0, run.samples.length - 1);
+      const samples = run.samples.map((sample, index) => index > 0 && sample.status === "waiting"
+        ? { ...sample, status: "pending" } : sample);
+      result = withDerivedStatus({
+        ...run,
+        approvals: { ...run.approvals, remaining: approvalFor(run, actor, imageCount, now) },
+        samples,
+        updatedAt: now
+      });
+      return replaceRun(db, result);
+    });
+    return publicRun(result);
+  }
+
+  async function claimNextObservation(runId) {
+    let claimed = null;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      const now = nowDate(clock);
+      const nowIso = now.toISOString();
+      const index = run.samples.findIndex((sample) => sample.status === "pending"
+        || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso));
+      if (index < 0) return db;
+      const sample = run.samples[index];
+      const claimId = id("visual_research_claim");
+      const leaseExpiresAt = new Date(now.getTime() + CLAIM_LEASE_MS).toISOString();
+      const nextSample = {
+        ...sample,
+        status: "running",
+        attempts: sample.attempts + 1,
+        claim: { claimId, claimedAt: nowIso, leaseExpiresAt }
+      };
+      const samples = [...run.samples];
+      samples[index] = nextSample;
+      const nextRun = withDerivedStatus({ ...run, samples, updatedAt: nowIso });
+      claimed = {
+        runId: run.id,
+        sampleId: sample.sampleId,
+        manifestSampleId: sample.manifestSampleId,
+        referenceAssetId: sample.referenceAssetId,
+        context: annotationContext((db.visualAnnotationSamples || []).find((item) => item.id === sample.sampleId) || {}),
+        claimId,
+        claimedAt: nowIso,
+        leaseExpiresAt,
+        attempt: nextSample.attempts
+      };
+      return replaceRun(db, nextRun);
+    });
+    return claimed;
+  }
+
+  function claimedSample(run, input, now) {
+    const index = run.samples.findIndex((sample) => sample.sampleId === text(input.sampleId));
+    const sample = run.samples[index];
+    if (index < 0) throw createHttpError(404, "NOT_FOUND", "Visual research sample was not found");
+    if (sample.status !== "running" || sample.claim?.claimId !== text(input.claimId)
+      || text(sample.claim?.leaseExpiresAt) <= now) {
+      throw createHttpError(409, "VISUAL_RESEARCH_CLAIM_STALE", "The visual research observation claim is stale");
+    }
+    return { index, sample };
+  }
+
+  async function completeObservation(input = {}) {
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, input.runId);
+      assertMutable(run);
+      const now = nowDate(clock).toISOString();
+      const { index, sample } = claimedSample(run, input, now);
+      const sourceSample = (db.visualAnnotationSamples || []).find((item) => item.id === sample.sampleId);
+      if (!sourceSample) throw createHttpError(409, "VISUAL_RESEARCH_PROJECT_NOT_READY", "Prepared sample context is unavailable");
+      const observation = validateObservation(input.observation, {
+        sampleId: sample.sampleId,
+        context: annotationContext(sourceSample)
+      });
+      const { claim, failure, exclusion, ...base } = sample;
+      const samples = [...run.samples];
+      samples[index] = { ...base, status: "ready", observation: clone(observation) };
+      result = withDerivedStatus({ ...run, samples, updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return clone(result.samples.find((sample) => sample.sampleId === text(input.sampleId)));
+  }
+
+  async function failObservation(input = {}) {
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, input.runId);
+      assertMutable(run);
+      const now = nowDate(clock).toISOString();
+      const { index, sample } = claimedSample(run, input, now);
+      const { claim, observation, exclusion, ...base } = sample;
+      const samples = [...run.samples];
+      samples[index] = { ...base, status: "failed", failure: sanitizeFailure(input.failure) };
+      result = withDerivedStatus({ ...run, samples, updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return clone(result.samples.find((sample) => sample.sampleId === text(input.sampleId)));
+  }
+
+  async function retryObservation({ runId, sampleId, actor } = {}) {
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertAccess(run, actor);
+      assertMutable(run);
+      const index = run.samples.findIndex((sample) => sample.sampleId === text(sampleId));
+      const sample = run.samples[index];
+      if (!sample) throw createHttpError(404, "NOT_FOUND", "Visual research sample was not found");
+      if (sample.status !== "failed") {
+        throw createHttpError(409, "VISUAL_RESEARCH_SAMPLE_NOT_FAILED", "Only a failed observation can be retried");
+      }
+      const { failure, claim, observation, exclusion, ...base } = sample;
+      const samples = [...run.samples];
+      samples[index] = { ...base, status: "pending" };
+      const now = nowDate(clock).toISOString();
+      result = withDerivedStatus({ ...run, samples, synthesis: null, decisions: [], updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return publicRun(result);
+  }
+
+  async function excludeObservation({ runId, sampleId, reason, actor } = {}) {
+    assertNoRestrictedKeys(reason);
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertAccess(run, actor);
+      assertMutable(run);
+      const index = run.samples.findIndex((sample) => sample.sampleId === text(sampleId));
+      const sample = run.samples[index];
+      if (!sample) throw createHttpError(404, "NOT_FOUND", "Visual research sample was not found");
+      if (sample.status === "excluded") { result = run; return db; }
+      if (sample.status !== "failed") {
+        throw createHttpError(409, "VISUAL_RESEARCH_SAMPLE_NOT_FAILED", "Only a failed observation can be excluded");
+      }
+      const { claim, failure, observation, ...base } = sample;
+      const now = nowDate(clock).toISOString();
+      const samples = [...run.samples];
+      samples[index] = {
+        ...base,
+        status: "excluded",
+        exclusion: { reason: text(reason) || "Excluded by owner", excludedBy: actor.id, excludedAt: now }
+      };
+      result = withDerivedStatus({ ...run, samples, synthesis: null, decisions: [], updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return publicRun(result);
+  }
+
+  async function saveSynthesis({ runId, synthesis } = {}) {
+    assertNoRestrictedKeys(synthesis);
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertMutable(run);
+      const counts = sampleCounts(run);
+      if (!run.approvals.remaining || counts.waiting || counts.pending || counts.running || !counts.ready) {
+        throw createHttpError(409, "VISUAL_RESEARCH_BATCH_NOT_READY", "All approved observations must be terminal before synthesis");
+      }
+      if (!synthesis || typeof synthesis !== "object" || Array.isArray(synthesis)) {
+        throw createHttpError(400, "VISUAL_RESEARCH_SYNTHESIS_INVALID", "A validated synthesis is required");
+      }
+      const now = nowDate(clock).toISOString();
+      result = withDerivedStatus({ ...run, synthesis: clone(synthesis), decisions: [], updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return clone(result.synthesis);
+  }
+
+  async function recordRuleDecision({ runId, ruleId, decision, editedStatement, rationale, actor } = {}) {
+    assertNoRestrictedKeys({ editedStatement, rationale });
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertAccess(run, actor);
+      if (run.status === "published") throw createHttpError(409, "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE", "Published decisions are immutable");
+      const rule = (run.synthesis?.rules || []).find((item) => item.ruleId === text(ruleId));
+      if (!rule) throw createHttpError(404, "NOT_FOUND", "Visual research rule was not found");
+      if (!DECISIONS.has(decision) || (decision === "edited" && !text(editedStatement))) {
+        throw createHttpError(400, "VISUAL_RESEARCH_DECISION_INVALID", "A valid owner rule decision is required");
+      }
+      const now = nowDate(clock).toISOString();
+      const recorded = {
+        ruleId: rule.ruleId,
+        decision,
+        machineStatement: text(rule.statement),
+        ...(decision === "edited" ? { editedStatement: text(editedStatement) } : {}),
+        ...(text(rationale) ? { rationale: text(rationale) } : {}),
+        decidedBy: actor.id,
+        decidedAt: now
+      };
+      const decisions = [...(run.decisions || []).filter((item) => item.ruleId !== rule.ruleId), recorded];
+      result = withDerivedStatus({ ...run, decisions, updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return publicRun(result);
+  }
+
+  async function publishKnowledge({ runId, knowledgeSnapshot, actor } = {}) {
+    assertNoRestrictedKeys(knowledgeSnapshot);
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertAccess(run, actor);
+      if (run.status === "published") { result = run; return db; }
+      if (!run.synthesis || !knowledgeSnapshot || typeof knowledgeSnapshot !== "object" || Array.isArray(knowledgeSnapshot)) {
+        throw createHttpError(409, "VISUAL_RESEARCH_KNOWLEDGE_NOT_READY", "A synthesized knowledge snapshot is required");
+      }
+      const ruleIds = (run.synthesis.rules || []).map((rule) => rule.ruleId);
+      const decided = new Set((run.decisions || []).map((decision) => decision.ruleId));
+      if (ruleIds.some((ruleId) => !decided.has(ruleId))) {
+        throw createHttpError(409, "VISUAL_RESEARCH_DECISIONS_INCOMPLETE", "Every synthesized rule requires an owner decision");
+      }
+      const now = nowDate(clock).toISOString();
+      const snapshot = {
+        id: id("visual_research_knowledge"),
+        runId: run.id,
+        projectId: run.projectId,
+        ownerUserId: run.ownerUserId,
+        manifestDigest: run.manifestDigest,
+        knowledge: clone(knowledgeSnapshot),
+        publishedBy: actor.id,
+        publishedAt: now,
+        createdAt: now
+      };
+      result = { ...run, status: "published", knowledgeSnapshotId: snapshot.id, publishedAt: now, updatedAt: now };
+      return {
+        ...replaceRun(db, result),
+        visualResearchKnowledgeSnapshots: [snapshot, ...(db.visualResearchKnowledgeSnapshots || [])]
+      };
+    });
+    return publicRun(result);
+  }
+
+  async function getRunInternal(runId) {
+    return clone(findRun(await read(), runId));
+  }
+
+  async function getRunPublic(runId, actor) {
+    const run = findRun(await read(), runId);
+    assertAccess(run, actor);
+    return publicRun(run);
+  }
+
+  return {
+    createRun,
+    approveSmoke,
+    approveRemaining,
+    claimNextObservation,
+    completeObservation,
+    failObservation,
+    retryObservation,
+    excludeObservation,
+    saveSynthesis,
+    recordRuleDecision,
+    publishKnowledge,
+    getRunInternal,
+    getRunPublic
+  };
+}
+
+module.exports = { CLAIM_LEASE_MS, createVisualResearchService };
