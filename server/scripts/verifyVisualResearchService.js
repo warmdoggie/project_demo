@@ -6,7 +6,7 @@ const path = require("node:path");
 const storageDir = path.join(os.tmpdir(), `frame-visual-research-service-${process.pid}`);
 process.env.STORAGE_DIR = storageDir;
 
-const { createVisualResearchService } = require("../services/visualResearchService");
+const { createVisualResearchService, visualResearchObservationDigest } = require("../services/visualResearchService");
 const jsonRepository = require("../repositories/jsonRepository");
 const { selectApplicableFields } = require("../visualOntology/annotationSchema");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
@@ -263,6 +263,31 @@ async function verifyLifecycle() {
   );
   await service.completeObservation({ ...smokeClaim, runId: created.id, observation: observationFor("sample-1") });
 
+  db = {
+    ...db,
+    visualResearchRuns: db.visualResearchRuns.map((run) => run.id === created.id ? {
+      ...run,
+      samples: run.samples.map((item) => item.sampleId === "sample-2" ? { ...item, status: "pending" } : item)
+    } : run)
+  };
+  assert.equal(await service.claimNextObservation(created.id), null, "remaining samples cannot be claimed before remaining approval even in a mixed pending state");
+  db = {
+    ...db,
+    visualResearchRuns: db.visualResearchRuns.map((run) => run.id === created.id ? {
+      ...run,
+      approvals: { ...run.approvals, remaining: { ...run.approvals.smoke, provider: "different-provider" } }
+    } : run)
+  };
+  assert.equal(await service.claimNextObservation(created.id), null, "a phase approval whose provider/model no longer matches the run cannot authorize a claim");
+  db = {
+    ...db,
+    visualResearchRuns: db.visualResearchRuns.map((run) => run.id === created.id ? {
+      ...run,
+      approvals: { ...run.approvals, remaining: null },
+      samples: run.samples.map((item) => item.sampleId === "sample-2" ? { ...item, status: "waiting" } : item)
+    } : run)
+  };
+
   const remainingApproved = await service.approveRemaining({ runId: created.id, confirm: true, actor: owner });
   assert.equal(remainingApproved.approvals.remaining.imageCount, 2);
   assert.equal(remainingApproved.approvals.remaining.estimatedCalls, 2);
@@ -339,9 +364,22 @@ async function verifyLifecycle() {
     () => service.excludeObservation({ runId: created.id, sampleId: "sample-3", reason: "See https://private.invalid/source", actor: owner }),
     { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
   );
+  const preExclusionDigest = visualResearchObservationDigest(await service.getRunInternal(created.id));
   const excluded = await service.excludeObservation({ runId: created.id, sampleId: "sample-3", reason: "Not in the intended hero set", actor: owner });
   assert.equal(excluded.synthesis, null, "excluding failed evidence invalidates stale synthesis");
   assert.deepEqual(excluded.decisions, []);
+  await assert.rejects(
+    () => service.saveSynthesis({
+      runId: created.id,
+      expectedObservationDigest: preExclusionDigest,
+      synthesis: synthesisFixture({
+        summary: "Stale synthesis after exclusion.",
+        denominators: { curated: 3, included: 3, ready: 2, failed: 1, excluded: 0 }
+      })
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_STALE" },
+    "atomic synthesis save rejects an observation digest invalidated by exclusion"
+  );
 
   const internal = await service.getRunInternal(created.id);
   assert.equal(internal.samples.find(({ sampleId }) => sampleId === "sample-2").attempts, 3, "retry retains individual attempt history");

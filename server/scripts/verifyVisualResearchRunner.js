@@ -115,7 +115,7 @@ async function main() {
   let db = {
     visualResearchRuns: [
       runFixture("run-1", mainSampleIds.map((sampleId) => storedSample(sampleId, "pending"))),
-      runFixture("run-smoke", smokeSampleIds.map((sampleId, index) => storedSample(sampleId, index === 0 ? "pending" : "waiting")), { smoke: approval, remaining: null }, "project-smoke"),
+      runFixture("run-smoke", smokeSampleIds.map((sampleId, index) => storedSample(sampleId, index < 2 ? "pending" : "waiting")), { smoke: approval, remaining: null }, "project-smoke"),
       runFixture("run-recovery-pending", [storedSample("recovery-pending", "pending")], undefined, "project-recovery-pending"),
       runFixture("run-recovery-expired", [storedSample("recovery-expired", "running", {
         claim: { claimId: "interrupted-claim", claimedAt: "2026-08-13T23:00:00.000Z", leaseExpiresAt: "2026-08-13T23:05:00.000Z" }
@@ -284,11 +284,124 @@ async function main() {
   assert.ok(digestRun.synthesis, "stale synthesis is discarded and the new terminal digest is synthesized");
   assert.equal(digestSynthesisCalls, 2, "the changed observation digest is synthesized exactly once after retry completion");
 
+  const saveRaceReadyObservation = { ...structuredClone(firstObservation), sampleId: "save-race-ready", openDescription: "Direct visual observation for save-race-ready." };
+  db = {
+    ...db,
+    visualResearchRuns: [...db.visualResearchRuns, runFixture("run-save-race", [
+      { ...storedSample("save-race-ready", "ready"), observation: saveRaceReadyObservation },
+      { ...storedSample("save-race-failed", "failed"), failure: { category: "invalid_response", retryable: false } }
+    ], undefined, "project-save-race")],
+    visualAnnotationSamples: [...db.visualAnnotationSamples,
+      sourceSample("save-race-ready", "project-save-race"),
+      sourceSample("save-race-failed", "project-save-race")]
+  };
+  let saveRaceSynthesisCalls = 0;
+  let saveRaceMutations = 0;
+  const saveRaceSynthesizer = createVisualResearchSynthesizer({
+    requestStructuredText: async () => {
+      saveRaceSynthesisCalls += 1;
+      return {
+        data: {
+          schemaVersion: "visual-research-synthesis-v1",
+          summary: saveRaceSynthesisCalls === 1 ? "Stale pre-exclusion synthesis." : "Current post-exclusion synthesis.",
+          clusters: [],
+          outliers: [],
+          rules: []
+        }
+      };
+    }
+  });
+  const saveRaceRunner = createVisualResearchRunner({
+    service: {
+      ...service,
+      saveSynthesis: async (input) => {
+        if (saveRaceMutations++ === 0) {
+          await service.excludeObservation({ runId: "run-save-race", sampleId: "save-race-failed", reason: "Excluded during compare-and-save race", actor: { id: "owner-1", role: "user" } });
+        }
+        return service.saveSynthesis(input);
+      }
+    },
+    observationAdapter,
+    synthesizer: saveRaceSynthesizer,
+    readDatabase,
+    assetToDataUrl: async () => "data:image/png;base64,aW1hZ2U=",
+    clock: () => new Date(now)
+  });
+  await saveRaceRunner.wake("run-save-race");
+  const saveRaceRun = await service.getRunInternal("run-save-race");
+  assert.equal(saveRaceRun.samples[1].status, "excluded");
+  assert.equal(saveRaceRun.synthesis.summary, "Current post-exclusion synthesis.", "atomic save rejects stale synthesis and loops on the new digest");
+  assert.equal(saveRaceSynthesisCalls, 2);
+
   await runner.wake("run-smoke");
   const smokeRun = await service.getRunInternal("run-smoke");
-  assert.deepEqual(smokeRun.samples.map(({ status }) => status), ["ready", "waiting", "waiting"]);
+  assert.deepEqual(smokeRun.samples.map(({ status }) => status), ["ready", "pending", "waiting"]);
   assert.equal(smokeRun.synthesis, null, "a run waiting for remaining approval stops after smoke");
   assert.equal(transportCalls.filter(({ runId }) => runId === "run-smoke").length, 1);
+
+  db = {
+    ...db,
+    visualResearchRuns: [...db.visualResearchRuns, runFixture("run-cross-owner", [storedSample("cross-owner", "pending")], { smoke: approval, remaining: null }, "project-cross-owner")],
+    visualAnnotationSamples: [...db.visualAnnotationSamples, sourceSample("cross-owner", "project-cross-owner")],
+    referenceAssets: [...db.referenceAssets, {
+      id: "asset-cross-owner",
+      ownerUserId: "owner-2",
+      objectKey: "private/visual-research/cross-owner.png",
+      mimeType: "image/png"
+    }]
+  };
+  const callsBeforeCrossOwner = transportCalls.length;
+  const resolutionsBeforeCrossOwner = resolvedAssetIds.length;
+  await runner.wake("run-cross-owner");
+  const crossOwnerRun = await service.getRunInternal("run-cross-owner");
+  assert.equal(transportCalls.length, callsBeforeCrossOwner, "cross-owner assets cause zero provider calls");
+  assert.equal(resolvedAssetIds.length, resolutionsBeforeCrossOwner, "cross-owner assets are rejected before bytes are resolved");
+  assert.equal(crossOwnerRun.samples[0].status, "failed");
+  assert.equal(crossOwnerRun.samples[0].failure.category, "invalid_request");
+
+  db = {
+    ...db,
+    visualResearchRuns: [...db.visualResearchRuns, runFixture("run-approval-race", [storedSample("approval-race", "pending")], { smoke: approval, remaining: null }, "project-approval-race")],
+    visualAnnotationSamples: [...db.visualAnnotationSamples, sourceSample("approval-race", "project-approval-race")],
+    referenceAssets: [...db.referenceAssets, {
+      id: "asset-approval-race",
+      ownerUserId: "owner-1",
+      objectKey: "private/visual-research/approval-race.png",
+      mimeType: "image/png"
+    }]
+  };
+  const callsBeforeApprovalRace = transportCalls.length;
+  const resolutionsBeforeApprovalRace = resolvedAssetIds.length;
+  const approvalRaceRunner = createVisualResearchRunner({
+    service: {
+      ...service,
+      claimNextObservation: async (runId) => {
+        const claim = await service.claimNextObservation(runId);
+        if (claim) {
+          db = {
+            ...db,
+            visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
+              ...run,
+              approvals: { ...run.approvals, smoke: { ...run.approvals.smoke, requestedModel: "changed-after-claim" } }
+            } : run)
+          };
+        }
+        return claim;
+      }
+    },
+    observationAdapter,
+    synthesizer: null,
+    readDatabase,
+    assetToDataUrl: async (asset) => {
+      resolvedAssetIds.push(asset.id);
+      return `data:${asset.mimeType};base64,aW1hZ2U=`;
+    },
+    clock: () => new Date(now)
+  });
+  await approvalRaceRunner.wake("run-approval-race");
+  assert.equal(transportCalls.length, callsBeforeApprovalRace, "approval changes after claim cause zero provider calls");
+  assert.equal(resolvedAssetIds.length, resolutionsBeforeApprovalRace, "approval is revalidated before bytes are resolved");
+  assert.equal((await service.getRunInternal("run-approval-race")).samples[0].failure.category, "configuration");
 
   const recovered = await runner.recoverInterruptedRuns();
   assert.deepEqual(recovered.sort(), ["run-recovery-expired", "run-recovery-pending"]);
@@ -297,6 +410,48 @@ async function main() {
   const unapproved = await service.getRunInternal("run-recovery-unapproved");
   assert.equal(unapproved.samples[0].status, "pending", "recovery does not run unapproved work");
   assert.equal(unapproved.approvals.smoke, null, "recovery never creates provider approval");
+
+  const recoverySynthesisIds = ["recovery-synthesis-fail", "recovery-synthesis-success"];
+  db = {
+    ...db,
+    visualResearchRuns: [...db.visualResearchRuns, ...recoverySynthesisIds.map((sampleId) => runFixture(`run-${sampleId}`, [{
+      ...storedSample(sampleId, "ready"),
+      observation: { ...structuredClone(firstObservation), sampleId, openDescription: `Direct visual observation for ${sampleId}.` }
+    }], undefined, `project-${sampleId}`))],
+    visualAnnotationSamples: [...db.visualAnnotationSamples, ...recoverySynthesisIds.map((sampleId) => sourceSample(sampleId, `project-${sampleId}`))]
+  };
+  const isolatedRecoveryErrors = [];
+  const recoverySynthesizer = createVisualResearchSynthesizer({
+    requestStructuredText: async (request) => {
+      if (request.task.samples[0].sampleId === "recovery-synthesis-fail") {
+        throw Object.assign(new Error("temporary provider outage with raw body"), { category: "unavailable", retryable: true });
+      }
+      return {
+        data: {
+          schemaVersion: "visual-research-synthesis-v1",
+          summary: "Recovery synthesis succeeded independently.",
+          clusters: [],
+          outliers: [],
+          rules: []
+        }
+      };
+    }
+  });
+  const isolatedRecoveryRunner = createVisualResearchRunner({
+    service,
+    observationAdapter,
+    synthesizer: recoverySynthesizer,
+    readDatabase,
+    assetToDataUrl: async () => "data:image/png;base64,aW1hZ2U=",
+    clock: () => new Date(now),
+    onRecoveryError: (failure) => isolatedRecoveryErrors.push(failure)
+  });
+  const isolatedRecovered = await isolatedRecoveryRunner.recoverInterruptedRuns();
+  assert.deepEqual(isolatedRecovered.sort(), ["run-recovery-synthesis-fail", "run-recovery-synthesis-success"]);
+  assert.equal((await service.getRunInternal("run-recovery-synthesis-fail")).synthesis, null, "provider outage leaves synthesis retryable");
+  assert.ok((await service.getRunInternal("run-recovery-synthesis-success")).synthesis, "one recovery failure does not block another run");
+  assert.deepEqual(isolatedRecoveryErrors, [{ runId: "run-recovery-synthesis-fail", category: "unavailable", retryable: true }]);
+  assert.equal(JSON.stringify(isolatedRecoveryErrors).includes("raw body"), false, "recovery diagnostics remain sanitized");
 
   assert.ok(transportCalls.every(({ asset }) => asset.url.startsWith("data:image/png;base64,")), "provider inputs contain resolved bytes rather than private storage locations");
   assert.equal(JSON.stringify(transportCalls).includes("private/visual-research"), false, "private object keys never reach the observation adapter");

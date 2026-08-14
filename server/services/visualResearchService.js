@@ -1,3 +1,4 @@
+const crypto = require("node:crypto");
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
@@ -20,6 +21,17 @@ function text(value) {
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function visualResearchObservationDigest(run) {
+  const evidence = (run?.samples || []).map((sample) => ({
+    sampleId: sample.sampleId,
+    status: sample.status,
+    observation: sample.observation || null,
+    failure: sample.failure || null,
+    exclusion: sample.exclusion || null
+  }));
+  return crypto.createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
 }
 
 function nowDate(clock) {
@@ -387,6 +399,17 @@ function createVisualResearchService({
     };
   }
 
+  function approvedPhase(run, index) {
+    const phase = index === 0 ? "smoke" : "remaining";
+    const approval = run.approvals?.[phase];
+    if (!approval
+      || text(approval.provider) !== text(run.model?.provider)
+      || text(approval.requestedModel) !== text(run.model?.requestedModel)) {
+      return null;
+    }
+    return { phase, approval };
+  }
+
   async function approveSmoke({ runId, confirm, actor } = {}) {
     confirmationRequired(confirm);
     let result;
@@ -439,10 +462,13 @@ function createVisualResearchService({
       const run = findRun(db, runId);
       const now = nowDate(clock);
       const nowIso = now.toISOString();
-      const index = run.samples.findIndex((sample) => sample.status === "pending"
-        || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso));
+      const index = run.samples.findIndex((sample, sampleIndex) => Boolean(approvedPhase(run, sampleIndex)) && (
+        sample.status === "pending"
+        || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso)
+      ));
       if (index < 0) return db;
       const sample = run.samples[index];
+      const { phase, approval } = approvedPhase(run, index);
       const claimId = id("visual_research_claim");
       const leaseExpiresAt = new Date(now.getTime() + CLAIM_LEASE_MS).toISOString();
       const nextSample = {
@@ -463,7 +489,13 @@ function createVisualResearchService({
         claimId,
         claimedAt: nowIso,
         leaseExpiresAt,
-        attempt: nextSample.attempts
+        attempt: nextSample.attempts,
+        phase,
+        approval: {
+          provider: approval.provider,
+          requestedModel: approval.requestedModel,
+          approvedAt: approval.approvedAt
+        }
       };
       return replaceRun(db, nextRun);
     });
@@ -569,13 +601,17 @@ function createVisualResearchService({
     return publicRun(result);
   }
 
-  async function saveSynthesis({ runId, synthesis } = {}) {
+  async function saveSynthesis({ runId, synthesis, expectedObservationDigest } = {}) {
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
       assertMutable(run);
+      if (expectedObservationDigest !== undefined
+        && text(expectedObservationDigest) !== visualResearchObservationDigest(run)) {
+        throw createHttpError(409, "VISUAL_RESEARCH_SYNTHESIS_STALE", "Visual research observations changed before synthesis could be saved");
+      }
       const counts = sampleCounts(run);
-      if (!run.approvals.remaining || counts.waiting || counts.pending || counts.running || !counts.ready) {
+      if (!approvedPhase(run, 1) || counts.waiting || counts.pending || counts.running || !counts.ready) {
         throw createHttpError(409, "VISUAL_RESEARCH_BATCH_NOT_READY", "All approved observations must be terminal before synthesis");
       }
       const validatedSynthesis = normalizeSynthesis(synthesis, run);
@@ -682,4 +718,4 @@ function createVisualResearchService({
   };
 }
 
-module.exports = { CLAIM_LEASE_MS, createVisualResearchService };
+module.exports = { CLAIM_LEASE_MS, createVisualResearchService, visualResearchObservationDigest };

@@ -1,10 +1,9 @@
-const crypto = require("node:crypto");
 const observationAdapter = require("../agents/visualResearchObservationAdapter");
 const synthesisTransport = require("../agents/visualResearchSynthesisTransport");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { readDatabase } = require("../repositories/storageRepository");
 const { assetToDataUrl } = require("./imageContentService");
-const { createVisualResearchService } = require("./visualResearchService");
+const { createVisualResearchService, visualResearchObservationDigest } = require("./visualResearchService");
 const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
 
 const SAFE_FAILURE_CATEGORIES = new Set([
@@ -55,20 +54,12 @@ function createConfiguredSynthesizer() {
   };
 }
 
-function observationDigest(run) {
-  const evidence = run.samples.map((sample) => ({
-    sampleId: sample.sampleId,
-    status: sample.status,
-    observation: sample.observation || null,
-    failure: sample.failure || null,
-    exclusion: sample.exclusion || null
-  }));
-  return crypto.createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
-}
-
 function terminalForSynthesis(run) {
+  const approval = run?.approvals?.remaining;
   return Boolean(
-    run?.approvals?.remaining
+    approval
+    && text(approval.provider) === text(run.model?.provider)
+    && text(approval.requestedModel) === text(run.model?.requestedModel)
     && !run.synthesis
     && run.samples.some((sample) => sample.status === "ready" && sample.observation)
     && run.samples.every((sample) => ["ready", "failed", "excluded"].includes(sample.status))
@@ -90,7 +81,8 @@ function createVisualResearchRunner({
   readDatabase: read = readDatabase,
   assetToDataUrl: resolveAssetContent = assetToDataUrl,
   providerConfigForRun = configuredProviderForRun,
-  clock = () => new Date()
+  clock = () => new Date(),
+  onRecoveryError = ({ runId, category, retryable }) => console.error("Visual research recovery failed", { runId, category, retryable })
 } = {}) {
   if (typeof service?.claimNextObservation !== "function"
     || typeof service?.completeObservation !== "function"
@@ -106,18 +98,44 @@ function createVisualResearchRunner({
     throw new TypeError("synthesizer must implement synthesizeVisualResearch");
   }
   if (typeof read !== "function" || typeof resolveAssetContent !== "function"
-    || typeof providerConfigForRun !== "function" || typeof clock !== "function") {
+    || typeof providerConfigForRun !== "function" || typeof clock !== "function" || typeof onRecoveryError !== "function") {
     throw new TypeError("runner dependencies must be functions");
   }
 
   const inFlight = new Map();
 
-  async function inputForClaim(run, claim) {
+  async function executionRunForClaim(claim) {
+    const run = await service.getRunInternal(claim.runId);
+    const index = run.samples.findIndex((sample) => sample.sampleId === claim.sampleId);
+    const sample = run.samples[index];
+    const phase = index === 0 ? "smoke" : "remaining";
+    const approval = run.approvals?.[phase];
+    if (!sample || sample.status !== "running" || sample.claim?.claimId !== claim.claimId
+      || claim.phase !== phase || !approval
+      || text(approval.provider) !== text(run.model?.provider)
+      || text(approval.requestedModel) !== text(run.model?.requestedModel)
+      || text(claim.approval?.provider) !== text(approval.provider)
+      || text(claim.approval?.requestedModel) !== text(approval.requestedModel)
+      || text(claim.approval?.approvedAt) !== text(approval.approvedAt)) {
+      const error = new Error("Visual research claim approval is no longer valid");
+      error.category = "configuration";
+      throw error;
+    }
+    return run;
+  }
+
+  async function inputForClaim(claim) {
+    const run = await executionRunForClaim(claim);
     const db = await read();
     const storedAsset = (db.referenceAssets || []).find((asset) => asset.id === claim.referenceAssetId);
     if (!storedAsset) {
       const error = new Error("Reference asset is unavailable");
       error.category = "not_found";
+      throw error;
+    }
+    if (text(storedAsset.ownerUserId) !== text(run.ownerUserId)) {
+      const error = new Error("Reference asset owner does not match the visual research run");
+      error.category = "invalid_request";
       throw error;
     }
     const url = await resolveAssetContent(storedAsset);
@@ -129,11 +147,11 @@ function createVisualResearchRunner({
     };
   }
 
-  async function analyzeClaim(run, claim) {
+  async function analyzeClaim(claim) {
     try {
-      const observation = await analyzer.analyzeVisualResearchImage(await inputForClaim(run, claim));
+      const observation = await analyzer.analyzeVisualResearchImage(await inputForClaim(claim));
       await service.completeObservation({
-        runId: run.id,
+        runId: claim.runId,
         sampleId: claim.sampleId,
         claimId: claim.claimId,
         observation
@@ -141,7 +159,7 @@ function createVisualResearchRunner({
     } catch (error) {
       try {
         await service.failObservation({
-          runId: run.id,
+          runId: claim.runId,
           sampleId: claim.sampleId,
           claimId: claim.claimId,
           failure: failureFor(error)
@@ -165,22 +183,26 @@ function createVisualResearchRunner({
 
   async function synthesizeStableRun(run) {
     if (!synthesizer || !terminalForSynthesis(run)) return false;
-    const digest = observationDigest(run);
+    const digest = visualResearchObservationDigest(run);
     const synthesis = await synthesizer.synthesizeVisualResearch(await synthesisInput(run));
     const current = await service.getRunInternal(run.id);
     if (current.synthesis) return true;
-    if (observationDigest(current) !== digest) return false;
+    if (visualResearchObservationDigest(current) !== digest) return false;
     if (!terminalForSynthesis(current)) return true;
-    await service.saveSynthesis({ runId: run.id, synthesis });
+    try {
+      await service.saveSynthesis({ runId: run.id, synthesis, expectedObservationDigest: digest });
+    } catch (error) {
+      if (error?.code === "VISUAL_RESEARCH_SYNTHESIS_STALE") return false;
+      throw error;
+    }
     return true;
   }
 
   async function runLoop(runId) {
     while (true) {
-      const run = await service.getRunInternal(runId);
       const claim = await service.claimNextObservation(runId);
       if (claim) {
-        await analyzeClaim(run, claim);
+        await analyzeClaim(claim);
         continue;
       }
       if (!synthesizer) return service.getRunInternal(runId);
@@ -188,7 +210,10 @@ function createVisualResearchRunner({
         return service.getRunInternal(runId);
       }
       const current = await service.getRunInternal(runId);
-      if (current.samples.some((sample) => ["pending", "running"].includes(sample.status))) continue;
+      const nowValue = clock();
+      const nowDate = nowValue instanceof Date ? nowValue : new Date(nowValue);
+      if (Number.isNaN(nowDate.getTime())) throw new Error("clock must return a valid date");
+      if (current.samples.some((sample, index) => approvedWork(current, sample, index, nowDate.toISOString()))) continue;
       if (!terminalForSynthesis(current)) return current;
     }
   }
@@ -217,7 +242,16 @@ function createVisualResearchRunner({
         || (synthesizer && terminalForSynthesis(run))
       )
     )).map((run) => run.id);
-    await Promise.all(runIds.map(wake));
+    const settled = await Promise.allSettled(runIds.map(wake));
+    settled.forEach((result, index) => {
+      if (result.status !== "rejected") return;
+      const failure = failureFor(result.reason);
+      try {
+        onRecoveryError({ runId: runIds[index], ...failure });
+      } catch {
+        // Recovery diagnostics must not prevent application readiness.
+      }
+    });
     return runIds;
   }
 
