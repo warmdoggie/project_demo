@@ -62,7 +62,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const unifiedWorkspace = root.querySelector(".temu-unified-workspace");
   const workspaceScrollColumn = root.querySelector(".temu-stage-column");
 
-  const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [], activity: {}, readOnly: false };
+  const state = { plan: null, items: [], jobs: [], versions: [], task: null, standardAssets: [], styleAssets: [], activity: {}, readOnly: false };
   const localFilesByInput = new Map([
     ["temuStandardFiles", []],
     ["temuStyleReferenceFiles", []]
@@ -419,6 +419,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
     state.plan = snapshot.plan || null;
     state.items = Array.isArray(snapshot.items) ? snapshot.items : [];
+    state.jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+    state.versions = Array.isArray(snapshot.versions) ? snapshot.versions : [];
     state.task = snapshot.task || snapshot.resultDetail?.task || null;
     state.standardAssets = [...(snapshot.standardAssets || [])];
     state.styleAssets = [...(snapshot.styleAssets || [])];
@@ -789,14 +791,21 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         apiRequest,
         onTaskCreated(task) {
           updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, task }));
-          taskPromotion = (async () => {
-            const promoted = await global.FrameGenerationWorkspace.promoteDraft(operation.workspaceRef, task.id);
-            const nextRef = promoted.workspaceRef;
+          if (operation.workspaceRef.source === "local-draft") {
+            taskPromotion = (async () => {
+              const promoted = await global.FrameGenerationWorkspace.promoteDraft(operation.workspaceRef, task.id);
+              const nextRef = promoted.workspaceRef;
+              const nextKey = suiteStore.rekey(operation.key, nextRef);
+              operation.key = nextKey;
+              operation.workspaceRef = nextRef;
+            })();
+            taskPromotion.catch(() => {});
+          } else {
+            const nextRef = { source: "server-task", id: task.id };
             const nextKey = suiteStore.rekey(operation.key, nextRef);
             operation.key = nextKey;
             operation.workspaceRef = nextRef;
-          })();
-          taskPromotion.catch(() => {});
+          }
         },
         onAssetsReady({ standardAssets, styleAssets }) {
           updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, standardAssets, styleAssets }));
@@ -842,10 +851,13 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const lockedFacts = item.lockedFacts.map((fact) => `<span>${escape(fact)}</span>`).join("");
     const saving = state.activity.savingItemId === item.id;
     const generating = state.activity.generatingItemId === item.id;
+    const generated = [...state.jobs, ...state.versions].some((entry) => (
+      (entry?.job || entry)?.promptOptimizationItemId === item.id
+    ));
     const itemStatus = saving ? "保存中…" : generating ? "正在启动生成…" : "等待审核";
     const actions = state.readOnly
       ? '<div class="temu-item-actions"><span data-temu-item-status>\u53ea\u8bfb</span></div>'
-      : `<div class="temu-item-actions"><span data-temu-item-status>${itemStatus}</span><button type="button" class="secondary-button" data-temu-save ${saving ? "disabled" : ""}>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" && !generating ? "" : "disabled"}>生成此图</button></div>`;
+      : `<div class="temu-item-actions"><span data-temu-item-status>${itemStatus}</span><button type="button" class="secondary-button" data-temu-save ${saving ? "disabled" : ""}>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate${generated ? ' data-generated="true"' : ""} ${state.plan?.status === "confirmed" && !generating ? "" : "disabled"}>${generated ? "重新生成此图" : "生成此图"}</button></div>`;
     return `<article class="temu-plan-item" data-temu-item-id="${escape(item.id)}" data-slot-instance-id="${escape(item.slotInstanceId)}">
       <header><div><small>第 ${escape(item.slotIndex)} 张 · ${escape(item.slotType || item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
@@ -908,11 +920,14 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const actionPath = draft.generated ? "regenerate" : "generation-jobs";
     updateOperationActivity(operation, { generating: true, generatingItemId: itemId, message: "正在启动生成…", tone: "working" });
     try {
-      await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
+      const started = await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
         method: "POST", body: { modelConfig: { size: "1:1", quality: "high" } }
       });
+      const startedJob = started.job || started;
       updateSuiteOperation(operation, (current) => ({
         ...current,
+        jobs: [...current.jobs.filter((job) => (job?.job || job)?.id !== startedJob.id), startedJob],
+        resultDetail: null,
         stage: "results",
         activity: {
           ...(current.activity || {}), generating: false, generatingItemId: null,
@@ -960,7 +975,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       updateSuiteOperation(operation, (current) => ({
         ...current,
         plan,
-        jobs: started.jobs,
+        jobs: started.jobs.map((entry) => entry.job || entry),
+        resultDetail: null,
         stage: "results",
         activity: {
           ...(current.activity || {}), generating: false,
@@ -1064,6 +1080,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         const data = await apiRequest(`/api/versions/${versionId}/verification-report/retry`, { method: "POST" });
         updateSuiteOperation(operation, (current) => ({
           ...current,
+          resultDetail: null,
           verificationReview: {
             ...(current.verificationReview || {}), versionId, report: data.report, loading: false, error: null
           },
@@ -1089,6 +1106,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         const data = await apiRequest(`/api/versions/${versionId}/verification-report/manual-approve`, { method: "POST", body: { reason } });
         updateSuiteOperation(operation, (current) => ({
           ...current,
+          resultDetail: null,
           verificationReview: {
             ...(current.verificationReview || {}), versionId, report: data.report, loading: false, error: null
           },
@@ -1146,6 +1164,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     collectPromptOptimizationInput,
     collectSuiteSlots,
     createPromptOptimizationPlan,
+    approvePromptAnalysis,
+    savePromptCard,
+    generatePromptItem,
+    generatePromptSuite,
     collectClaimReview,
     renderPromptAnalysisReview,
     renderPromptExecutionLog,

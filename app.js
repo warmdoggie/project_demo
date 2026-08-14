@@ -170,12 +170,21 @@ function createGenerationWorkspaceFacade({
   return { updateActiveDraft, promoteDraft, markQueued };
 }
 
+async function resolveCurrentTaskOpen({ runtime, taskId, context = {}, load }) {
+  runtime.pollController?.abort();
+  const openToken = ++runtime.openToken;
+  const detail = context.detail || await load(taskId, context);
+  if (openToken !== runtime.openToken || context.signal?.aborted) return null;
+  return { detail, openToken };
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
     dispatchGenerationWorkspace,
+    resolveCurrentTaskOpen,
     saveLocalDraftBeforeDispose,
     startNewGenerationWorkflow
   };
@@ -3523,9 +3532,14 @@ function renderTaskRows(tasks) {
 }
 
 async function openTask(taskId, context = {}) {
-  suiteWorkspaceRuntime.pollController?.abort();
-  const openToken = ++suiteWorkspaceRuntime.openToken;
-  const detail = context.detail || await apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal: context.signal });
+  const opened = await resolveCurrentTaskOpen({
+    runtime: suiteWorkspaceRuntime,
+    taskId,
+    context,
+    load: (id, openContext) => apiRequest(`/api/tasks/${id}`, { method: "GET", signal: openContext.signal })
+  });
+  if (!opened) return;
+  const { detail, openToken } = opened;
   const { task, jobs = [], versions = [], assets = [] } = detail;
   setGenerationReadOnly(task.ownerUserId);
   const latestJob = task.workflowType === "suite"

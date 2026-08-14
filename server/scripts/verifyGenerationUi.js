@@ -1,10 +1,68 @@
 const fs = require("fs");
 const path = require("path");
-const { createSingleWorkspaceState } = require("../../app");
+const { createSingleWorkspaceState, resolveCurrentTaskOpen } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
+}
+
+async function verifyLatestTaskOpenWins() {
+  expect(typeof resolveCurrentTaskOpen === "function", "Task opening exposes its latest-request guard for behavioral verification");
+  const taskA = deferred();
+  const runtime = { openToken: 0, pollController: null };
+  let visibleTaskId = "";
+  const open = async (taskId, context = {}) => {
+    const opened = await resolveCurrentTaskOpen({
+      runtime,
+      taskId,
+      context,
+      load: () => taskA.promise
+    });
+    if (opened) visibleTaskId = opened.detail.task.id;
+  };
+
+  const openA = open("task_a");
+  await open("task_b", { detail: { task: { id: "task_b" } } });
+  taskA.resolve({ task: { id: "task_a" } });
+  await openA;
+
+  expect(visibleTaskId === "task_b", "A delayed task GET must not overwrite the newer task view");
+}
+
+async function verifyMissingDetailFetchesAuthoritativeTask() {
+  let fetchedTaskId = "";
+  const opened = await resolveCurrentTaskOpen({
+    runtime: { openToken: 0, pollController: null },
+    taskId: "task_fresh",
+    context: { detail: null },
+    load: async (taskId) => {
+      fetchedTaskId = taskId;
+      return { task: { id: taskId }, jobs: [{ id: "job_fresh" }] };
+    }
+  });
+  expect(fetchedTaskId === "task_fresh", "Invalidated result detail must fetch the authoritative task");
+  expect(opened.detail.jobs[0].id === "job_fresh", "The freshly fetched task detail reaches rendering");
+}
+
+async function verifyAbortedTaskOpenCannotApply() {
+  const loading = deferred();
+  const controller = new AbortController();
+  const opening = resolveCurrentTaskOpen({
+    runtime: { openToken: 0, pollController: null },
+    taskId: "task_aborted",
+    context: { signal: controller.signal },
+    load: () => loading.promise
+  });
+  controller.abort();
+  loading.resolve({ task: { id: "task_aborted" } });
+  expect(await opening === null, "An aborted task GET cannot apply its detail after await");
 }
 
 expect(
@@ -251,4 +309,12 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 85 }, null, 2));
+(async () => {
+  await verifyLatestTaskOpenWins();
+  await verifyMissingDetailFetchesAuthoritativeTask();
+  await verifyAbortedTaskOpenCannotApply();
+  console.log(JSON.stringify({ ok: true, cases: 88 }, null, 2));
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

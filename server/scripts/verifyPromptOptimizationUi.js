@@ -353,6 +353,48 @@ function planResultFor(taskId, promptLabel) {
   };
 }
 
+function promptItemFor(taskId, overrides = {}) {
+  return {
+    id: `${taskId}_item`,
+    slotInstanceId: `${taskId}_slot`,
+    slotIndex: 1,
+    slotType: "hero",
+    objective: `${taskId} objective`,
+    promptVersion: 1,
+    lockedFacts: [],
+    chinesePrompt: `${taskId} prompt`,
+    englishAdCopy: `${taskId} copy`,
+    creativePlan: {},
+    ...overrides
+  };
+}
+
+function taskDetailFor(taskId, productName, { plan = null, items = [], jobs = [], versions = [] } = {}) {
+  return {
+    task: { id: taskId, workflowType: "suite", productName, ownerUserId: "user_a", brief: {} },
+    assets: [],
+    promptOptimization: { plan, items },
+    jobs,
+    versions
+  };
+}
+
+function promptCardFor(item, generated = false) {
+  const generateButton = createFakeElement();
+  generateButton.dataset.generated = generated ? "true" : "false";
+  const prompt = { value: item.chinesePrompt };
+  const copy = { value: item.englishAdCopy };
+  return {
+    dataset: { temuItemId: item.id },
+    querySelector(selector) {
+      if (selector === "[data-temu-generate]") return generateButton;
+      if (selector === "[data-temu-prompt]") return prompt;
+      if (selector === "[data-temu-english-copy]") return copy;
+      return createFakeElement();
+    }
+  };
+}
+
 async function activateDraft(workspaceApi, id, productName) {
   await workspaceApi.restoreDraft({
     id,
@@ -482,6 +524,149 @@ async function verifyRapidSwitchesKeepLatestWorkspaceVisible() {
   assert.equal(harness.byId("temuAnalysisReview").hidden, true);
   assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_rapid").plan.id, "plan_rapid");
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_rapid_b").plan, null);
+}
+
+async function verifyServerTaskPlanningRetrySkipsDraftPromotion() {
+  const firstPlanning = deferred();
+  const secondPlanning = deferred();
+  let attempt = 0;
+  const plan = planResultFor("task_retry", "Retry prompt");
+  const harness = createWorkspaceBehaviorHarness({
+    async promoteDraft(originRef, taskId) {
+      if (originRef.source !== "local-draft") return null;
+      return { workspaceRef: { source: "server-task", id: taskId } };
+    },
+    async runPromptOptimizationPlanCreation(options) {
+      attempt += 1;
+      const task = { id: "task_retry" };
+      options.onTaskCreated(task);
+      if (attempt === 1) {
+        await firstPlanning.promise;
+        throw new Error("analysis failed after task creation");
+      }
+      await secondPlanning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_retry", "Retry Product");
+  const firstAttempt = workspaceApi.createPromptOptimizationPlan();
+  firstPlanning.resolve();
+  await firstAttempt;
+  const retry = workspaceApi.createPromptOptimizationPlan();
+  secondPlanning.resolve();
+  await retry;
+
+  assert.deepEqual(harness.promotions, [{ originRef: { source: "local-draft", id: "draft_retry" }, taskId: "task_retry" }]);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_retry").plan.id, "plan_retry");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_retry").activity.tone, "success");
+}
+
+async function verifyDelayedApprovalStaysWithOrigin() {
+  const review = deferred();
+  const plan = planResultFor("task_approval", "Approval A");
+  const plannedItem = promptItemFor("task_approval");
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      if (apiPath.endsWith("/review")) return review.promise;
+      if (apiPath.endsWith("/generate")) return { plan: { ...plan, status: "generated" }, items: [plannedItem] };
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_approval", "Approval Product A", { plan }), {
+    workspaceRef: { source: "server-task", id: "task_approval" }
+  });
+
+  const approval = workspaceApi.approvePromptAnalysis();
+  await activateDraft(workspaceApi, "draft_approval_b", "Approval Product B");
+  review.resolve({ plan });
+  await approval;
+
+  assert.equal(harness.byId("temuProductName").value, "Approval Product B");
+  assert.equal(harness.byId("temuPlanItems").innerHTML.includes("task_approval prompt"), false);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_approval").items[0].id, plannedItem.id);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_approval_b").items.length, 0);
+}
+
+async function verifyDelayedSaveStaysWithOrigin() {
+  const saving = deferred();
+  const item = promptItemFor("task_save");
+  const plan = { ...planResultFor("task_save", "Save A"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async (apiPath) => apiPath.includes("/prompt") ? saving.promise : { assets: [] } });
+  await workspaceApi.openServerTask(taskDetailFor("task_save", "Save Product A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_save" }
+  });
+
+  assert.equal(typeof workspaceApi.savePromptCard, "function", "Prompt save exposes its behavior seam");
+  const save = workspaceApi.savePromptCard(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_save_b", "Save Product B");
+  saving.resolve({ item: { ...item, promptVersion: 2, chinesePrompt: "Saved A prompt" } });
+  await save;
+
+  assert.equal(harness.byId("temuProductName").value, "Save Product B");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_save").items[0].promptVersion, 2);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_save_b").items.length, 0);
+}
+
+async function verifyGenerationInvalidatesDetailAndPersistsRegenerationState() {
+  const generation = deferred();
+  const requestPaths = [];
+  const item = promptItemFor("task_generate");
+  const plan = { ...planResultFor("task_generate", "Generate A"), status: "confirmed" };
+  const staleDetail = taskDetailFor("task_generate", "Generate Product A", { plan, items: [item] });
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      requestPaths.push(apiPath);
+      if (apiPath.includes("/generation-jobs")) return generation.promise;
+      if (apiPath.includes("/regenerate")) return { job: { id: "job_regenerated", promptOptimizationItemId: item.id } };
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(staleDetail, { workspaceRef: { source: "server-task", id: "task_generate" } });
+
+  assert.equal(typeof workspaceApi.generatePromptItem, "function", "Single-item generation exposes its behavior seam");
+  const generate = workspaceApi.generatePromptItem(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_generate_b", "Generate Product B");
+  generation.resolve({ job: { id: "job_generated", promptOptimizationItemId: item.id } });
+  await generate;
+
+  const generatedSnapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_generate");
+  assert.equal(harness.byId("temuProductName").value, "Generate Product B");
+  assert.equal(harness.openedDetails.length, 0, "Offscreen generation must not navigate away from B");
+  assert.equal(generatedSnapshot.resultDetail, null, "Generation invalidates the pre-generation task detail");
+  assert.equal(generatedSnapshot.jobs[0].id, "job_generated");
+
+  await workspaceApi.prepareWorkspace({ source: "server-task", id: "task_generate" });
+  assert.equal(harness.openedDetails.at(-1).detail, null, "Reactivating generated A requests an authoritative task detail");
+  assert.match(harness.byId("temuPlanItems").innerHTML, /data-generated="true"/);
+  await workspaceApi.generatePromptItem(promptCardFor(item, true));
+  assert.equal(requestPaths.at(-1), `/api/prompt-optimization-items/${item.id}/regenerate`);
+}
+
+async function verifyDelayedVerificationStaysWithOrigin() {
+  const verification = deferred();
+  const item = promptItemFor("task_verify");
+  const plan = { ...planResultFor("task_verify", "Verify A"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async (apiPath) => apiPath.includes("verification-report") ? verification.promise : { assets: [] } });
+  await workspaceApi.openServerTask(taskDetailFor("task_verify", "Verify Product A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_verify" }
+  });
+
+  const verify = workspaceApi.openFidelityReview({ versionId: "version_a", slotInstanceId: item.slotInstanceId });
+  await activateDraft(workspaceApi, "draft_verify_b", "Verify Product B");
+  verification.resolve({ report: { status: "passed", score: 1, checks: [], standardAssets: [] } });
+  await verify;
+
+  assert.equal(harness.byId("temuProductName").value, "Verify Product B");
+  assert.equal(harness.byId("temuSelectedFidelityReview").innerHTML, "");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_verify").verificationReview.report.status, "passed");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_verify_b").verificationReview, undefined);
 }
 
 async function verifyBlankRestoreAndCompleteServerTask() {
@@ -639,15 +824,32 @@ async function verifyInjectedRequestBehavior() {
 }
 
 (async () => {
-  await verifyBlankRestoreAndCompleteServerTask();
-  await verifySameKeyNewestRenderWins();
-  await verifyInjectedRequestBehavior();
-  await verifyDelayedPlanningStaysWithOrigin();
-  await verifyDelayedUploadStaysWithOrigin();
-  await verifyRejectedPlanningStaysWithOrigin();
-  await verifyRapidSwitchesKeepLatestWorkspaceVisible();
+  const tests = [
+    verifyBlankRestoreAndCompleteServerTask,
+    verifySameKeyNewestRenderWins,
+    verifyInjectedRequestBehavior,
+    verifyDelayedPlanningStaysWithOrigin,
+    verifyDelayedUploadStaysWithOrigin,
+    verifyRejectedPlanningStaysWithOrigin,
+    verifyRapidSwitchesKeepLatestWorkspaceVisible,
+    verifyServerTaskPlanningRetrySkipsDraftPromotion,
+    verifyDelayedApprovalStaysWithOrigin,
+    verifyDelayedSaveStaysWithOrigin,
+    verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
+    verifyDelayedVerificationStaysWithOrigin
+  ];
+  const failures = [];
+  for (const test of tests) {
+    try {
+      await test();
+    } catch (error) {
+      failures.push(error);
+      console.error(`${test.name}: ${error.stack || error.message}`);
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 122 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 127 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
