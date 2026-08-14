@@ -349,13 +349,29 @@ async function verifySidebarHandlesRejectedActivation() {
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+function generationInitializationUsesRuntime(source) {
+  const initializationStart = source.indexOf("async function initializeGenerationWorkspace(user)");
+  const initializationEnd = source.indexOf("window.FrameGenerationWorkspace =", initializationStart);
+  if (initializationStart < 0 || initializationEnd < 0) return false;
+  return source.slice(initializationStart, initializationEnd)
+    .includes("const runtime = createGenerationWorkspaceRuntime({");
+}
+const appWithoutRuntimeInvocation = app.replace(
+  "const runtime = createGenerationWorkspaceRuntime({",
+  "const runtime = removedGenerationWorkspaceRuntime({"
+);
 assert(
   app.includes("workspaceRoot: window"),
   "Production activation reporting must pass the real workspace root into tested dependency assembly"
 );
 assert(
-  app.includes("createGenerationWorkspaceRuntime({"),
+  generationInitializationUsesRuntime(app),
   "Generation workspace initialization must use the behavior-tested runtime assembly"
+);
+assert.equal(
+  generationInitializationUsesRuntime(appWithoutRuntimeInvocation),
+  false,
+  "Deleting only the production runtime invocation must fail initialization coverage"
 );
 const suitePromptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(
@@ -543,7 +559,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 69 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 70 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

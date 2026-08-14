@@ -531,6 +531,57 @@ async function verifyRejectedFailurePutStillWaitsForWriterAndPreservesOriginalEr
   coordinator.dispose();
 }
 
+async function verifyImmediateWriterAfterLoadRejectionReappliesFailure() {
+  const loadGate = deferred();
+  const loadStarted = deferred();
+  const events = [];
+  const drafts = new Map([
+    ["draft_immediate_writer", {
+      id: "draft_immediate_writer", userId: "user_a", workflowType: "suite", status: "draft"
+    }]
+  ]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => {
+        events.push(draft.status === "save_failed" ? "failure:put" : "writer:put");
+        drafts.set(draft.id, draft);
+      },
+      delete: async () => { events.push("delete"); }
+    },
+    loadServerTask: (id) => {
+      if (id !== "task_immediate_failure") return Promise.resolve({ task: { id }, workflowType: "suite" });
+      loadStarted.resolve();
+      return loadGate.promise;
+    },
+    saveActiveView: async (ref) => {
+      drafts.set(ref.id, {
+        ...drafts.get(ref.id), status: "draft", writerCompleted: true
+      });
+      events.push("writer:put");
+    },
+    renderWorkspace: async () => {},
+    onActivationError: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_immediate_writer", workflowType: "suite" });
+  const promotion = coordinator.promoteDraft("draft_immediate_writer", "task_immediate_failure")
+    .then(() => null, (error) => error);
+  await loadStarted.promise;
+  loadGate.reject(new Error("original immediate load error"));
+  const switching = coordinator.activate({ source: "server-task", id: "task_switch", workflowType: "suite" });
+
+  const error = await promotion;
+  await switching;
+  assert.match(error?.message || "", /original immediate load error/);
+  assert.deepEqual(events, ["failure:put", "writer:put", "failure:put"]);
+  assert.equal(drafts.get("draft_immediate_writer").status, "save_failed");
+  assert.equal(drafts.get("draft_immediate_writer").writerCompleted, true);
+  assert.match(drafts.get("draft_immediate_writer").submissionError.message, /original immediate load error/);
+  coordinator.dispose();
+}
+
 async function verifyActivationPreservesWorkflowType() {
   const coordinator = createWorkspaceCoordinator({
     currentUserId: "user_a",
@@ -715,11 +766,12 @@ async function main() {
   await verifySecondSaveCannotOverwriteFailureMapping();
   await verifyWriterDuringFailurePutReappliesOriginalFailure();
   await verifyRejectedFailurePutStillWaitsForWriterAndPreservesOriginalError();
+  await verifyImmediateWriterAfterLoadRejectionReappliesFailure();
   await verifyActivationPreservesWorkflowType();
   await verifyTargetPreparedBeforeFailingServerLoad();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 47 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 52 })}\n`);
 }
 
 main().catch((error) => {

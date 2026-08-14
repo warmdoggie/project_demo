@@ -73,7 +73,7 @@
           } catch (error) {
             saveError = error;
           }
-          if (failureState) await writeDraftFailure(ref.id, failureState);
+          if (failureState?.error) await writeDraftFailure(ref.id, failureState);
           if (saveError) throw saveError;
         });
       });
@@ -196,6 +196,8 @@
     async function promoteDraft(localDraftId, taskId) {
       const initialSave = pendingSaveForDraft(localDraftId);
       let deletionSave = null;
+      const failureState = { error: null, taskId, writers: new Set() };
+      draftFailureStates.set(localDraftId, failureState);
       try {
         const task = await loadServerTask(taskId, { signal: new AbortController().signal });
         if (!task) throw new Error(`Server task ${taskId} was not found`);
@@ -203,10 +205,10 @@
         deletionSave = pendingSaveForDraft(localDraftId);
         if (deletionSave && deletionSave !== initialSave) await deletionSave;
         await serializeDraftMutation(localDraftId, () => draftStore.delete(currentUserId, localDraftId));
+        if (draftFailureStates.get(localDraftId) === failureState) draftFailureStates.delete(localDraftId);
         return task;
       } catch (error) {
-        const failureState = { error, taskId, writers: new Set() };
-        draftFailureStates.set(localDraftId, failureState);
+        failureState.error = error;
         try {
           await serializeDraftMutation(localDraftId, () => writeDraftFailure(localDraftId, failureState));
         } catch {
