@@ -889,8 +889,10 @@
         if (developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion)) {
           renderProject();
           renderPrefill();
-          scheduleDevelopmentPolling();
         }
+        if (pending === developmentPrefill.pending
+          && developmentContextMatches(projectId, expectedIdentityEpoch)
+          && !developmentMutationInFlight()) scheduleDevelopmentPolling();
       }
     }
 

@@ -441,6 +441,7 @@ async function verify() {
   let writeReads = 0;
   let writeBatch = twoExceptionBatch(["ready", "pending", "failed"]);
   let writeMutation = deferred();
+  let writeRetry = deferred();
   const writeController = workspace.create({
     root: writeRoot,
     getCurrentUser: () => ({ id: "admin-write", role: "admin" }),
@@ -461,6 +462,7 @@ async function verify() {
         return { batch: writeBatch };
       }
       if (requestPath.includes("/samples/sample-exception/confirm")) return writeMutation.promise;
+      if (requestPath.includes("/samples/sample-failed/retry")) return writeRetry.promise;
       return {};
     }
   });
@@ -499,6 +501,25 @@ async function verify() {
   const rejectedWriteState = writeController.getDevelopmentPrefillState();
   assert.equal(rejectedWriteState.error, "confirmation validation failed", "mutation rejection remains visible and cannot be superseded by a poll");
   assert.equal(rejectedWriteState.batch.samples[0].state, "ready");
+
+  writeBatch = twoExceptionBatch(["ready", "pending", "failed"]);
+  await writeController.reloadDevelopmentPrefill();
+  writeMutation = deferred();
+  writeRetry = deferred();
+  writeRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception" }
+  }));
+  writeRoot.dispatch("click", eventTarget("[data-development-prefill-retry]", {
+    dataset: { developmentPrefillRetry: "sample-failed" }
+  }));
+  await settle();
+  assert.equal(writeTimers.size, 0, "concurrent mutations keep polling suspended");
+  writeRetry.resolve({ batch: twoExceptionBatch(["ready", "pending", "pending"]) });
+  await settle();
+  assert.equal(writeTimers.size, 0, "newest-first settlement stays suspended while the older mutation remains");
+  writeMutation.resolve({ batch: twoExceptionBatch(["confirmed", "pending", "failed"]) });
+  await settle();
+  assert.equal(writeTimers.size, 1, "the final stale mutation settlement resumes polling for remaining work");
 
   const pollRoot = fakeRoot();
   const pollProject = { id: "project-poll", name: "Poll", status: "prepared", activePrefillBatchId: "formal-poll" };
