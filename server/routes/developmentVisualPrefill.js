@@ -6,21 +6,117 @@ const { assertDevelopmentAdmin } = require("../services/developmentVisualPrefill
 const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
 
-const PRIVATE_PROJECTION_KEYS = new Set([
-  "apikey",
-  "api_key",
-  "authorization",
-  "rawresponse",
-  "raw_response",
-  "secret"
-]);
+function publicScalars(value, keys) {
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(keys.flatMap((key) => {
+    const child = value[key];
+    return child === null || ["string", "number", "boolean"].includes(typeof child) ? [[key, child]] : [];
+  }));
+}
 
-function publicProjection(value) {
-  if (Array.isArray(value)) return value.map(publicProjection);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value)
-    .filter(([key]) => !PRIVATE_PROJECTION_KEYS.has(key.toLowerCase()))
-    .map(([key, child]) => [key, publicProjection(child)]));
+function publicStrings(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
+function publicAnnotationValue(value) {
+  if (value === null || ["string", "number", "boolean"].includes(typeof value)) return value;
+  if (Array.isArray(value)) return value.flatMap((item) => {
+    const projected = publicAnnotationValue(item);
+    return projected === undefined ? [] : [projected];
+  });
+  return undefined;
+}
+
+function publicAnnotationEntry(entry) {
+  const projection = publicScalars(entry, ["fieldId", "state", "confidence"]);
+  const value = publicAnnotationValue(entry?.value);
+  if (value !== undefined) projection.value = value;
+  projection.evidenceRegions = Array.isArray(entry?.evidenceRegions)
+    ? entry.evidenceRegions.map((region) => publicScalars(region, ["x", "y", "width", "height"]))
+    : [];
+  return projection;
+}
+
+function publicUsage(usage) {
+  return publicScalars(usage, ["available", "promptTokens", "completionTokens", "totalTokens"]);
+}
+
+function publicAttempt(attempt) {
+  const projection = publicScalars(attempt, [
+    "attemptId", "recordedAt", "attemptNumber", "repairAttempt", "status", "contractVersion",
+    "responseHash", "providerRequestId", "providerLatencyMs"
+  ]);
+  projection.responseKeys = publicStrings(attempt?.responseKeys);
+  projection.validationIssues = publicStrings(attempt?.validationIssues);
+  return projection;
+}
+
+function publicProvenance(provenance) {
+  const projection = publicScalars(provenance, [
+    "provider", "requestedModel", "resolvedModel", "finishReason", "providerRequestId",
+    "contractVersion", "providerLatencyMs"
+  ]);
+  projection.usage = publicUsage(provenance?.usage);
+  projection.providerRequestIds = publicStrings(provenance?.providerRequestIds);
+  projection.attempts = Array.isArray(provenance?.attempts) ? provenance.attempts.map(publicAttempt) : [];
+  return projection;
+}
+
+function publicModelResult(modelResult) {
+  const projection = publicScalars(modelResult, ["repaired"]);
+  projection.values = Array.isArray(modelResult?.values) ? modelResult.values.map(publicAnnotationEntry) : [];
+  projection.provenance = publicProvenance(modelResult?.provenance);
+  return projection;
+}
+
+function publicFailure(failure) {
+  return publicScalars(failure, ["category", "retryable"]);
+}
+
+function publicSample(sample) {
+  const projection = publicScalars(sample, [
+    "sampleId", "state", "attemptCount", "confirmedBy", "confirmedAt"
+  ]);
+  if (sample?.modelResult) projection.modelResult = publicModelResult(sample.modelResult);
+  if (Array.isArray(sample?.finalValues)) projection.finalValues = sample.finalValues.map(publicAnnotationEntry);
+  if (Array.isArray(sample?.reviewFlags)) projection.reviewFlags = sample.reviewFlags.map((flag) => ({
+    ...publicScalars(flag, ["fieldId"]),
+    reasons: publicStrings(flag?.reasons)
+  }));
+  if (Array.isArray(sample?.changedFieldIds)) projection.changedFieldIds = publicStrings(sample.changedFieldIds);
+  if (sample?.failure) projection.failure = publicFailure(sample.failure);
+  return projection;
+}
+
+function publicReport(report) {
+  if (!report || typeof report !== "object") return null;
+  const projection = publicScalars(report, [
+    "id", "batchId", "projectId", "totalImageCount", "successfulImageCount", "failedImageCount",
+    "humanConfirmedImageCount", "totalFieldCount", "reviewedFieldCount", "acceptedFieldCount",
+    "changedFieldCount", "reviewRatio", "modificationRate", "provider", "requestedModel",
+    "resolvedModel", "totalLatencyMs", "averageLatencyMs", "createdBy", "createdAt"
+  ]);
+  projection.labels = publicStrings(report.labels);
+  projection.usage = publicUsage(report.usage);
+  projection.reviewReasonCounts = Object.fromEntries(Object.entries(report.reviewReasonCounts || {})
+    .filter(([, count]) => Number.isFinite(count)));
+  projection.failures = Array.isArray(report.failures) ? report.failures.map((failure) => ({
+    ...publicScalars(failure, ["sampleId", "attemptCount"]),
+    ...publicFailure(failure)
+  })) : [];
+  return projection;
+}
+
+function publicBatch(batch) {
+  if (!batch || typeof batch !== "object") return null;
+  const projection = publicScalars(batch, [
+    "id", "projectId", "ontologyVersion", "smokeSampleId", "smokeApprovedBy", "smokeApprovedAt",
+    "totalImageCount", "projectedRemainingCallCount", "createdAt", "updatedAt", "remainingApprovedBy",
+    "remainingApprovedAt", "provider", "requestedModel", "resolvedModel", "reportId"
+  ]);
+  projection.samples = Array.isArray(batch.samples) ? batch.samples.map(publicSample) : [];
+  if (batch.report) projection.report = publicReport(batch.report);
+  return projection;
 }
 
 function route(handler) {
@@ -64,7 +160,7 @@ function createDevelopmentVisualPrefillRouter({
     const projectId = req.params.projectId;
     const batch = await service.startSmoke({ projectId, actor: req.currentUser });
     void runner.wake(projectId);
-    sendSuccess(res, { batch: publicProjection(batch) }, 202);
+    sendSuccess(res, { batch: publicBatch(batch) }, 202);
   }));
 
   router.post("/approve-remaining", route(async (req, res) => {
@@ -76,12 +172,12 @@ function createDevelopmentVisualPrefillRouter({
     const projectId = req.params.projectId;
     const batch = await service.approveRemaining({ projectId, actor: req.currentUser });
     void runner.wake(projectId);
-    sendSuccess(res, { batch: publicProjection(batch) }, 202);
+    sendSuccess(res, { batch: publicBatch(batch) }, 202);
   }));
 
   router.get("/", route(async (req, res) => {
     const batch = await service.getBatch({ projectId: req.params.projectId, actor: req.currentUser });
-    sendSuccess(res, { batch: publicProjection(batch) });
+    sendSuccess(res, { batch: publicBatch(batch) });
   }));
 
   router.post("/samples/:sampleId/retry", route(async (req, res) => {
@@ -92,7 +188,7 @@ function createDevelopmentVisualPrefillRouter({
       actor: req.currentUser
     });
     void runner.wake(projectId);
-    sendSuccess(res, { batch: publicProjection(batch) });
+    sendSuccess(res, { batch: publicBatch(batch) });
   }));
 
   router.patch("/samples/:sampleId/confirm", route(async (req, res) => {
@@ -103,7 +199,7 @@ function createDevelopmentVisualPrefillRouter({
       values: req.body?.values,
       resolvedFieldIds: req.body?.resolvedFieldIds
     });
-    sendSuccess(res, { batch: publicProjection(batch) });
+    sendSuccess(res, { batch: publicBatch(batch) });
   }));
 
   router.post("/bulk-confirm", route(async (req, res) => {
@@ -118,17 +214,17 @@ function createDevelopmentVisualPrefillRouter({
       confirm: req.body.confirm,
       sampleIds: req.body?.sampleIds
     });
-    sendSuccess(res, { batch: publicProjection(batch) });
+    sendSuccess(res, { batch: publicBatch(batch) });
   }));
 
   router.post("/report", route(async (req, res) => {
     const report = await service.createReport({ projectId: req.params.projectId, actor: req.currentUser });
-    sendSuccess(res, { report: publicProjection(report) });
+    sendSuccess(res, { report: publicReport(report) });
   }));
 
   router.get("/report", route(async (req, res) => {
     const batch = await service.getBatch({ projectId: req.params.projectId, actor: req.currentUser });
-    sendSuccess(res, { report: publicProjection(batch?.report || null) });
+    sendSuccess(res, { report: publicReport(batch?.report || null) });
   }));
 
   return router;

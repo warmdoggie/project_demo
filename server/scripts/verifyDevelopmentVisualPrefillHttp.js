@@ -72,6 +72,15 @@ function createFakeService() {
     markSmokeReady() {
       batch.samples[0] = { ...batch.samples[0], state: "ready", modelResult: { values: [] }, reviewFlags: [] };
     },
+    markSmokeRunning() {
+      batch.samples[0] = {
+        ...batch.samples[0],
+        state: "running",
+        claimId: "claim-ownership-token-must-not-leak",
+        leaseExpiresAt: "2026-08-14T00:05:00.000Z",
+        workerState: { rawResponse: "internal-worker-response" }
+      };
+    },
     async startSmoke(input) {
       calls.push(["startSmoke", input]);
       return batch;
@@ -174,6 +183,14 @@ function buildTestApp(router) {
   return app;
 }
 
+function assertNoClaimOwnership(payload, label) {
+  const serialized = JSON.stringify(payload);
+  assert.equal(serialized.includes("claim-ownership-token-must-not-leak"), false, `${label} omits the claim ownership token`);
+  assert.equal(serialized.includes("claimId"), false, `${label} omits the claim ownership field`);
+  assert.equal(serialized.includes("leaseExpiresAt"), false, `${label} omits lease ownership state`);
+  assert.equal(serialized.includes("workerState"), false, `${label} omits unknown worker state`);
+}
+
 async function verifyInjectedRouter() {
   const { createDevelopmentVisualPrefillRouter } = require("../routes/developmentVisualPrefill");
   const service = createFakeService();
@@ -246,13 +263,16 @@ async function verifyInjectedRouter() {
     }, "admin"));
     assert.equal(approved.response.status, 202);
 
+    service.markSmokeRunning();
     const batch = await request(listening.baseUrl, `${CANONICAL_PREFIX}/`, jsonOptions("GET", undefined, "admin"));
     assert.equal(batch.response.status, 200);
     assert.equal(JSON.stringify(batch.payload).includes("apiKey"), false);
     assert.equal(JSON.stringify(batch.payload).includes("rawResponse"), false);
+    assertNoClaimOwnership(batch.payload, "GET batch projection");
 
     const retry = await request(listening.baseUrl, `${CANONICAL_PREFIX}/samples/sample-retry/retry`, jsonOptions("POST", {}, "admin"));
     assert.equal(retry.response.status, 200);
+    assertNoClaimOwnership(retry.payload, "mutation batch projection");
     const confirmed = await request(listening.baseUrl, `${CANONICAL_PREFIX}/samples/sample-smoke/confirm`, jsonOptions("PATCH", {
       values: [], resolvedFieldIds: []
     }, "admin"));
@@ -302,7 +322,7 @@ async function main() {
   await verifyInjectedRouter();
   console.log(JSON.stringify({
     ok: true,
-    cases: 59,
+    cases: 67,
     authorization: true,
     lifecycle: true,
     providerCalls: 0
