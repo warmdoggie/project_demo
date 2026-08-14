@@ -49,7 +49,7 @@ async function generate(input, dependencies = {}) {
     imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
     imageSizeParameter: process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio",
     referenceImagesParameter: process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",
-    maxReferenceImages: numberFromEnv("APIMART_MAX_REFERENCE_IMAGES", 4),
+    maxReferenceImages: numberFromEnv("APIMART_MAX_REFERENCE_IMAGES", 10),
     maxReferenceImageBytes: numberFromEnv("APIMART_MAX_REFERENCE_IMAGE_BYTES", 10 * 1024 * 1024),
     includeQuality: process.env.APIMART_INCLUDE_QUALITY === "true",
     pollTask: true,
