@@ -32,6 +32,18 @@ const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const helper = fs.readFileSync(path.join(projectRoot, "uploadFileCollection.js"), "utf8");
 
+const referenceLibraryDialogStart = css.indexOf(".reference-library-dialog {");
+const referenceLibraryDialogCss = css.slice(
+  referenceLibraryDialogStart,
+  css.indexOf("}", referenceLibraryDialogStart) + 1
+);
+assert(
+  /grid-template-rows:\s*auto\s+auto\s+auto\s+auto\s+auto\s+minmax\(160px,\s*1fr\)\s+auto/.test(
+    referenceLibraryDialogCss
+  ),
+  "reference library upload feedback should not consume the asset grid's flexible row"
+);
+
 const referenceLibraryGridCss = css.slice(
   css.indexOf(".reference-library-grid {"),
   css.indexOf(".reference-library-card {")
