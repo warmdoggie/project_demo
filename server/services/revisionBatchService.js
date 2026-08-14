@@ -46,7 +46,9 @@ async function createRevisionBatch(input = {}, actorInput) {
       sourceImageId: original.assetId,
       replacementReferenceIds: selectedReferenceAssets.filter((asset) => asset.type === "replacement_reference").map((asset) => asset.id),
       referenceIds: selectedReferenceAssets.filter((asset) => asset.type !== "replacement_reference").map((asset) => asset.id)
-    } : undefined;
+    } : {
+      sourceImageId: original.assetId
+    };
     const inputAssetIds = isPrecision
       ? [original.assetId, ...selectedReferenceAssets.map((asset) => asset.id)]
       : uniqueStrings([original.assetId, ...taskReferenceAssetIds]);

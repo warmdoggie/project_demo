@@ -2,11 +2,60 @@ const fs = require("fs");
 const path = require("path");
 const assert = require("assert/strict");
 const vm = require("vm");
-const { createPromptOptimizationWorkspaceState } = require("../../promptOptimizationWorkspace");
+const {
+  createPromptOptimizationWorkspaceState,
+  routePromptWorkspaceWheel
+} = require("../../promptOptimizationWorkspace");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
+
+function wheelEvent({ deltaX = 0, deltaY, insideColumn = false }) {
+  return {
+    deltaX,
+    deltaY,
+    defaultPrevented: false,
+    target: { insideColumn },
+    preventDefault() { this.defaultPrevented = true; }
+  };
+}
+
+const scrollColumn = {
+  scrollTop: 120,
+  scrollHeight: 1000,
+  clientHeight: 400,
+  contains(target) { return target.insideColumn; }
+};
+
+const rightPaneUp = wheelEvent({ deltaY: -80 });
+assert.equal(routePromptWorkspaceWheel(rightPaneUp, scrollColumn), true);
+assert.equal(scrollColumn.scrollTop, 40);
+assert.equal(rightPaneUp.defaultPrevented, true);
+
+const rightPaneDown = wheelEvent({ deltaY: 90 });
+assert.equal(routePromptWorkspaceWheel(rightPaneDown, scrollColumn), true);
+assert.equal(scrollColumn.scrollTop, 130);
+assert.equal(rightPaneDown.defaultPrevented, true);
+
+const insideColumn = wheelEvent({ deltaY: 80, insideColumn: true });
+assert.equal(routePromptWorkspaceWheel(insideColumn, scrollColumn), false);
+assert.equal(scrollColumn.scrollTop, 130);
+assert.equal(insideColumn.defaultPrevented, false);
+
+const horizontalWheel = wheelEvent({ deltaX: 80, deltaY: 0 });
+assert.equal(routePromptWorkspaceWheel(horizontalWheel, scrollColumn), false);
+assert.equal(horizontalWheel.defaultPrevented, false);
+
+scrollColumn.scrollTop = 0;
+const atTop = wheelEvent({ deltaY: -80 });
+assert.equal(routePromptWorkspaceWheel(atTop, scrollColumn), false);
+assert.equal(atTop.defaultPrevented, false);
+
+scrollColumn.scrollTop = 600;
+const atBottom = wheelEvent({ deltaY: 80 });
+assert.equal(routePromptWorkspaceWheel(atBottom, scrollColumn), false);
+assert.equal(atBottom.defaultPrevented, false);
 
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -63,8 +112,15 @@ expect(workspace.includes("formatSuiteDiversityError"), "Remaining suite conflic
 expect(workspace.includes("系统已自动调整一次但仍未通过"), "Terminal diversity copy should explain the automatic repair attempt");
 const analysisApprovalSection = workspace.slice(workspace.indexOf("async function approvePromptAnalysis"), workspace.indexOf("async function createPromptOptimizationPlan"));
 expect(analysisApprovalSection.includes("button.disabled = false") && analysisApprovalSection.includes("button.textContent = originalLabel"), "Prompt planning always restores the action button after failure");
+expect(analysisApprovalSection.includes('document.querySelector("#temuGenerateBar").hidden = false'), "Planned Prompts immediately expose suite generation");
+expect(analysisApprovalSection.includes("待生成"), "Planned Prompts use a generation-ready state");
 expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
 const generateSuiteSection = workspace.slice(workspace.indexOf("async function generatePromptSuite"), workspace.indexOf("function renderVerificationReport"));
+const savePosition = generateSuiteSection.indexOf("await savePromptCard(card)");
+const confirmPosition = generateSuiteSection.indexOf("/confirm");
+const generatePosition = generateSuiteSection.indexOf("/generate-suite");
+expect(savePosition >= 0 && savePosition < confirmPosition, "Suite generation saves dirty Prompt cards before confirmation");
+expect(confirmPosition >= 0 && confirmPosition < generatePosition, "Suite generation confirms the plan before starting jobs");
 expect(generateSuiteSection.includes("window.FrameSuiteWorkspace.openTask"), "Prompt suite should open the shared result pane after jobs are created");
 expect(!generateSuiteSection.includes("Promise.allSettled"), "Prompt suite result updates use one task-level poller");
 expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
@@ -116,15 +172,19 @@ expect((approvalSection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).
 expect(approvalSection.includes("if (epoch === workspaceEpoch)"), "Analysis approval guards its final button write");
 const savePromptSection = workspace.slice(
   workspace.indexOf("async function savePromptCard"),
-  workspace.indexOf("async function confirmCurrentPlan")
-);
-expect(savePromptSection.indexOf("if (epoch !== workspaceEpoch) return") < savePromptSection.indexOf("state.items ="), "Prompt save guards module-state writes");
-const confirmPlanSection = workspace.slice(
-  workspace.indexOf("async function confirmCurrentPlan"),
   workspace.indexOf("async function generatePromptItem")
 );
-expect((confirmPlanSection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).length >= 3, "Plan confirmation guards every awaited boundary and failure path");
-expect(confirmPlanSection.includes("if (epoch === workspaceEpoch) button.disabled = false"), "Plan confirmation guards its final button write");
+expect(savePromptSection.indexOf("if (epoch !== workspaceEpoch) return") < savePromptSection.indexOf("state.items ="), "Prompt save guards module-state writes");
+expect(
+  generateSuiteSection.indexOf("if (epoch !== workspaceEpoch) return", savePosition)
+    < generateSuiteSection.indexOf("if (!saved) throw new Error"),
+  "Suite generation rejects stale work after saving Prompt cards"
+);
+expect(
+  generateSuiteSection.indexOf("if (epoch !== workspaceEpoch) return", confirmPosition)
+    < generateSuiteSection.indexOf("state.plan = confirmed.plan"),
+  "Suite generation rejects stale plan confirmation responses"
+);
 const fidelitySection = workspace.slice(
   workspace.indexOf("async function openFidelityReview"),
   workspace.indexOf("renderSuitePositions();", workspace.indexOf("async function openFidelityReview"))
@@ -132,6 +192,8 @@ const fidelitySection = workspace.slice(
 expect((fidelitySection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).length >= 6, "Fidelity load, retry, approval, and errors reject stale epochs");
 expect(fidelitySection.includes("epoch,"), "Fidelity rendering carries the originating epoch into callbacks");
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
+expect(!html.includes('id="temuConfirmPlan"'), "Workspace removes the standalone plan confirmation action");
+expect(!html.includes('id="temuConfirmBar"'), "Workspace removes the standalone plan confirmation bar");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
 for (const previewId of ["temuStandardFilePreviews", "temuStyleFilePreviews"]) {
@@ -156,6 +218,7 @@ expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escap
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
 expect(workspace.includes("data-temu-english-copy") && !workspace.includes('data-temu-english-copy readonly'), "English ad copy is editable");
 expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt save persists English ad copy");
+expect(workspace.includes('state.plan?.status === "confirmed" ? "" : "disabled"'), "Per-item generation keeps its confirmation gate");
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
 const renderSuiteJobSection = app.slice(app.indexOf("function renderSuiteJob(detail)"), app.indexOf("function renderPromptSuite"));
@@ -428,14 +491,14 @@ async function verifyInjectedRequestBehavior() {
   assert.equal(window.TemuPromptOptimization.captureDraft().items.length, 0, "Late A prompt save cannot enter B module state");
 
   await window.TemuPromptOptimization.restoreDraft({ id: "draft_confirm_a", workflowType: "suite", plan, items: [item] });
-  const staleConfirm = elementFor("#temuConfirmPlan").listeners.click();
+  const staleConfirm = elementFor("#temuGenerateSuite").listeners.click();
   await confirmStarted.promise;
   await window.TemuPromptOptimization.restoreDraft({ id: "draft_confirm_b", workflowType: "suite" });
   elementFor("#temuPlanState").textContent = "workspace-b-confirm";
   confirmResponse.resolve({ plan: { ...plan, status: "confirmed" } });
   await staleConfirm;
-  assert.equal(elementFor("#temuPlanState").textContent, "workspace-b-confirm", "Late A confirmation cannot replace B plan status");
-  assert.equal(window.TemuPromptOptimization.captureDraft().plan, null, "Late A confirmation cannot enter B plan state");
+  assert.equal(elementFor("#temuPlanState").textContent, "workspace-b-confirm", "Late A inline confirmation cannot replace B plan status");
+  assert.equal(window.TemuPromptOptimization.captureDraft().plan, null, "Late A inline confirmation cannot enter B plan state");
 
   const retryButton = createFakeElement();
   const manualButton = createFakeElement();
@@ -476,7 +539,7 @@ async function verifyInjectedRequestBehavior() {
 }
 
 verifyInjectedRequestBehavior()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 102 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 108 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
