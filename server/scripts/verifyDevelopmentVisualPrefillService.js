@@ -227,6 +227,38 @@ async function verifyLifecycle() {
     resolvedFieldIds: [fields[0].fieldId]
   });
   assert.equal(harness.getDatabase().auditLogs.length, confirmationAuditCount, "repeated whole-image confirmation must be idempotent");
+  const confirmedReplayBaseline = JSON.parse(JSON.stringify(harness.getDatabase()));
+  await assert.rejects(
+    () => service.confirmSample({
+      projectId: "project-1",
+      sampleId: "sample-1",
+      actor: admin,
+      values: changedResolution(flaggedSample.modelResult.values),
+      resolvedFieldIds: []
+    }),
+    (error) => error.code === "DEVELOPMENT_VISUAL_REVIEW_INCOMPLETE"
+  );
+  await assert.rejects(
+    () => service.confirmSample({
+      projectId: "project-1",
+      sampleId: "sample-1",
+      actor: admin,
+      values: flaggedSample.modelResult.values.slice(1),
+      resolvedFieldIds: [fields[0].fieldId]
+    }),
+    (error) => error.code === "VISUAL_ANNOTATION_FIELD_SET_INVALID"
+  );
+  await assert.rejects(
+    () => service.confirmSample({
+      projectId: "project-1",
+      sampleId: "sample-1",
+      actor: admin,
+      values: flaggedSample.modelResult.values,
+      resolvedFieldIds: [fields[0].fieldId]
+    }),
+    (error) => error.code === "DEVELOPMENT_VISUAL_CONFIRMATION_CONFLICT"
+  );
+  assert.deepEqual(harness.getDatabase(), confirmedReplayBaseline, "invalid confirmed-sample replays must not mutate state or audits");
 
   await assert.rejects(
     () => service.bulkConfirmZeroException({ projectId: "project-1", actor: admin, confirm: false, sampleIds: ["sample-2"] }),

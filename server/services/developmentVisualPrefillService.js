@@ -436,14 +436,9 @@ function createDevelopmentVisualPrefillService({
     await update((db) => {
       const batch = activeBatch(db, projectId);
       assertProjectBinding(db, batch);
-      if (batch.reportId) throw createHttpError(409, "DEVELOPMENT_VISUAL_REPORT_FINALIZED", "A finalized development report cannot be changed");
       const sample = batch.samples.find((item) => item.sampleId === text(sampleId));
       if (!sample) throw createHttpError(404, "DEVELOPMENT_VISUAL_SAMPLE_NOT_FOUND", "Development visual prefill sample was not found");
-      if (sample.state === "confirmed") {
-        selected = batch;
-        return db;
-      }
-      if (sample.state !== "ready") throw createHttpError(409, "DEVELOPMENT_VISUAL_SAMPLE_NOT_READY", "Only ready samples can be confirmed");
+      if (!["ready", "confirmed"].includes(sample.state)) throw createHttpError(409, "DEVELOPMENT_VISUAL_SAMPLE_NOT_READY", "Only ready samples can be confirmed");
       const flaggedIds = new Set((sample.reviewFlags || []).map((flag) => flag.fieldId));
       const resolved = Array.isArray(resolvedFieldIds) ? resolvedFieldIds.map(text).filter(Boolean) : [];
       const resolvedSet = new Set(resolved);
@@ -453,6 +448,14 @@ function createDevelopmentVisualPrefillService({
       }
       const storedSample = sampleRecord(db, batch.projectId, sample.sampleId);
       const finalRecord = validateAnnotationRecord({ sampleId: sample.sampleId, ontologyVersion: batch.ontologyVersion, values }, annotationContext(storedSample));
+      if (sample.state === "confirmed") {
+        if (!isDeepStrictEqual(finalRecord.values, sample.finalValues)) {
+          throw createHttpError(409, "DEVELOPMENT_VISUAL_CONFIRMATION_CONFLICT", "Confirmed sample replay does not match the accepted final record");
+        }
+        selected = batch;
+        return db;
+      }
+      if (batch.reportId) throw createHttpError(409, "DEVELOPMENT_VISUAL_REPORT_FINALIZED", "A finalized development report cannot be changed");
       const modelValues = new Map(sample.modelResult.values.map((value) => [value.fieldId, value]));
       const changedFieldIds = finalRecord.values
         .filter((value) => !isDeepStrictEqual(value, modelValues.get(value.fieldId)))
