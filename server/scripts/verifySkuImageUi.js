@@ -5,6 +5,14 @@ const skuWorkspace = require("../../skuImageWorkspace.js");
 const { createController, mount, openServerTask, skuProgressCopy, skuSlotProgress } = skuWorkspace;
 const { dispatchGenerationWorkspace } = require("../../app.js");
 
+global.DataTransfer = class TestDataTransfer {
+  constructor() {
+    const values = [];
+    this.items = { add(file) { values.push(file); } };
+    Object.defineProperty(this, "files", { get: () => values });
+  }
+};
+
 class TestFormData {
   constructor() {
     this.entries = [];
@@ -1080,6 +1088,7 @@ function createMountedAdapterHarness(controller) {
       disabled: false,
       files: [],
       hidden: false,
+      type: "",
       textContent: "",
       value: "",
       addEventListener(type, listener) {
@@ -1090,7 +1099,7 @@ function createMountedAdapterHarness(controller) {
         this.children.push(...children);
       },
       dispatchEvent(event) {
-        const dispatched = { preventDefault() {}, ...event, target: event.target || this };
+        const dispatched = { preventDefault() {}, stopPropagation() {}, ...event, target: event.target || this };
         (listeners.get(dispatched.type) || []).forEach((listener) => listener(dispatched));
       },
       listenerCount(type) {
@@ -1114,6 +1123,34 @@ function createMountedAdapterHarness(controller) {
   };
   const mounted = mount({ controller, document });
   return { byId, destroy: mounted.destroy };
+}
+
+function verifyMountedPendingPreviewsCanBeRemoved() {
+  const { controller } = createScenario();
+  const { byId, destroy } = createMountedAdapterHarness(controller);
+  const prompt = byId("skuImageUserPrompt");
+  prompt.value = "Create a clean SKU image.";
+  prompt.dispatchEvent({ type: "input" });
+  const first = Object.assign(new Blob(["first"], { type: "image/png" }), { name: "first.png" });
+  const second = Object.assign(new Blob(["second"], { type: "image/png" }), { name: "second.png" });
+  const files = byId("skuImageFiles");
+  files.files = [first, second];
+  files.dispatchEvent({ type: "change" });
+
+  const previews = byId("skuImageFilePreviews");
+  assert.equal(previews.children.length, 2);
+  assert.ok(previews.children.every((item) => item.className === "file-upload-preview-item"));
+  assert.ok(previews.children.every((item) => item.children[1].className === "file-upload-preview-remove"));
+
+  previews.children[0].children[1].dispatchEvent({ type: "click" });
+  assert.equal(previews.children.length, 1);
+  assert.deepEqual(files.files, [second]);
+  assert.equal(byId("skuImageGenerate").disabled, false);
+
+  previews.children[0].children[1].dispatchEvent({ type: "click" });
+  assert.equal(previews.children.length, 0);
+  assert.equal(byId("skuImageGenerate").disabled, true);
+  destroy();
 }
 
 async function verifyMountedServerTaskRestoresStoredPreview() {
@@ -1143,7 +1180,8 @@ async function verifyMountedServerTaskRestoresStoredPreview() {
 
   const previews = byId("skuImageFilePreviews").children;
   assert.equal(previews.length, 1);
-  assert.equal(previews[0].src, "/product-thumb.png");
+  assert.equal(previews[0].children[0].src, "/product-thumb.png");
+  assert.equal(previews[0].children.length, 1, "Stored product previews are display-only");
   assert.equal(byId("skuImageUserPrompt").value, "Restore this task");
   assert.equal(byId("skuImageSkuName").value, "Mounted SKU");
   assert.equal(byId("skuImageGenerate").disabled, false);
@@ -1290,6 +1328,8 @@ function verifyStaticUiContracts() {
   for (const required of [
     'class="method-home-layout"', 'class="method-creation-zone"', 'class="method-tool-zone"',
     'data-method="productLibrary"', 'data-method="skuImage"', 'id="skuImageView"',
+    'class="sku-image-upload-control"', 'class="sku-image-upload-trigger"',
+    'class="file-upload-native-input"', 'src="fileUploadUi.js"',
     'id="skuImageFiles"', 'id="skuImageProductType"', 'id="skuImageSkuName"',
     'id="skuImageColorDescription"', 'id="skuImageColorValue"', 'id="skuImageTextureType"',
     'id="skuImageNotes"', 'id="skuImageGenerate"', 'id="skuImageProgressSummary"',
@@ -1304,6 +1344,8 @@ function verifyStaticUiContracts() {
   assert.ok(styles.includes(".method-home-layout"));
   assert.ok(styles.includes(".tool-method > p"));
   assert.ok(styles.includes(".sku-image-layout"));
+  assert.ok(styles.includes(".file-upload-preview-remove"));
+  assert.ok(styles.includes(":focus-within"), "Hidden file inputs expose a visible focus state");
   assert.ok(workspaceSource.includes('bind("skuImageUserPrompt", "input"'), "Workspace binds prompt input changes");
   assert.ok(workspaceSource.includes('documentRef.createElement("article")'), "Generated cards are display-only articles");
   assert.ok(!workspaceSource.includes("controller.select("), "Workspace has no candidate selection binding");
@@ -1341,10 +1383,11 @@ async function main() {
   await verifyMountedServerTaskRestoresStoredPreview();
   await verifyMountedLiveProgressAndPartialResults();
   verifyMountedResultBounds();
+  verifyMountedPendingPreviewsCanBeRemoved();
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
-  console.log(JSON.stringify({ ok: true, cases: 148 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 154 }, null, 2));
 }
 
 main().catch((error) => {
