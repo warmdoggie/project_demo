@@ -2,9 +2,99 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const vm = require("node:vm");
 const { createSingleWorkspaceState } = require("../../app");
 process.env.STORAGE_DRIVER = "json";
 process.env.CREATIVE_PLANNER_PROVIDER = "mock";
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
+}
+
+function createHandlerElement() {
+  return {
+    disabled: false,
+    hidden: false,
+    listeners: {},
+    textContent: "",
+    addEventListener(name, handler) { this.listeners[name] = handler; }
+  };
+}
+
+async function verifySingleAsyncHandlersRejectLateResponses(appSource) {
+  const elements = new Map();
+  const elementFor = (selector) => {
+    if (!elements.has(selector)) elements.set(selector, createHandlerElement());
+    return elements.get(selector);
+  };
+  const document = { querySelector: elementFor };
+
+  const reportRequest = deferred();
+  const reportStarted = deferred();
+  const reportRuntime = { openToken: 1 };
+  let reportFeedback = "";
+  const reportContext = {
+    apiRequest: () => {
+      reportStarted.resolve();
+      return reportRequest.promise;
+    },
+    currentSingleVersion: () => ({ id: "version_a" }),
+    document,
+    setSingleFeedback: (message) => { reportFeedback = message; },
+    singleWorkspaceRuntime: reportRuntime
+  };
+  const reportHandlerSource = appSource.slice(
+    appSource.indexOf('document.querySelector("#singleFidelityReport").addEventListener'),
+    appSource.indexOf("async function generateSingle()")
+  );
+  vm.runInNewContext(reportHandlerSource, reportContext, { filename: "singleFidelity.behavior.js" });
+  const staleReport = elementFor("#singleFidelityReport").listeners.click();
+  await reportStarted.promise;
+  reportRuntime.openToken += 1;
+  reportFeedback = "workspace-b-feedback";
+  reportRequest.resolve({ report: { checks: [], score: 1 } });
+  await staleReport;
+  assert.equal(reportFeedback, "workspace-b-feedback", "Late A fidelity response cannot replace B feedback");
+
+  const saveRequest = deferred();
+  const saveStarted = deferred();
+  const generationA = { versions: [{ id: "version_a" }] };
+  const generationB = { versions: [{ id: "version_b" }] };
+  const saveRuntime = { generation: generationA, openToken: 1 };
+  let saveFeedback = "";
+  let saveButtonRefreshes = 0;
+  const saveContext = {
+    activeGenerationReadOnly: false,
+    apiRequest: () => {
+      saveStarted.resolve();
+      return saveRequest.promise;
+    },
+    currentSingleVersion: () => ({ id: "version_a" }),
+    document,
+    setSingleFeedback: (message) => { saveFeedback = message; },
+    singleWorkspaceRuntime: saveRuntime,
+    updateSingleSaveButton: () => { saveButtonRefreshes += 1; }
+  };
+  const saveHandlerSource = appSource.slice(
+    appSource.indexOf('document.querySelector("#approveSingle").addEventListener'),
+    appSource.indexOf("function collectFormData")
+  );
+  vm.runInNewContext(saveHandlerSource, saveContext, { filename: "approveSingle.behavior.js" });
+  const staleSave = elementFor("#approveSingle").listeners.click();
+  await saveStarted.promise;
+  saveRuntime.openToken += 1;
+  saveRuntime.generation = generationB;
+  saveFeedback = "workspace-b-save";
+  elementFor("#singleCanvasStatus").textContent = "workspace-b-canvas";
+  saveRequest.resolve({ version: { id: "version_a", isSelected: true } });
+  await staleSave;
+  assert.strictEqual(saveRuntime.generation, generationB, "Late A save cannot mutate B generation versions");
+  assert.equal(saveFeedback, "workspace-b-save", "Late A save cannot replace B feedback");
+  assert.equal(elementFor("#singleCanvasStatus").textContent, "workspace-b-canvas", "Late A save cannot replace B canvas status");
+  assert.equal(saveButtonRefreshes, 0, "Late A save cannot refresh B controls");
+}
 
 async function verify() {
   const attachmentA = new Blob(["a"], { type: "image/png" });
@@ -49,6 +139,7 @@ async function verify() {
   assert.match(approveSingleHandler, /const workspaceToken = singleWorkspaceRuntime\.openToken/);
   assert.match(approveSingleHandler, /await apiRequest[\s\S]*if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return[\s\S]*singleWorkspaceRuntime\.generation\.versions/);
   assert.match(approveSingleHandler, /catch \(error\) \{\s*if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return/);
+  await verifySingleAsyncHandlersRejectLateResponses(appSource);
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-single-prompt-draft-"));
   const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { generateSinglePromptDraft } = require("../services/singlePromptDraftService");
@@ -221,7 +312,7 @@ async function verify() {
     (error) => error?.code === "INPUT_TOO_LARGE"
   );
   await assert.rejects(() => generateSinglePromptDraft({ productFacts: {} }), /产品名/);
-  console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 42 }, null, 2));
 }
 
 verify().catch((error) => {

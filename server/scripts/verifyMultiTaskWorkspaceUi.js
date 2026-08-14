@@ -1,6 +1,7 @@
 const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 const {
   createLatestRefreshController,
   deleteWorkspaceEntry,
@@ -204,6 +205,215 @@ assert.equal(
   "Both suite polling rejection handlers must reject stale feedback"
 );
 assert.match(openTaskSection, /catch\(\(error\) => \{\s*if \(singleOpenToken !== singleWorkspaceRuntime\.openToken \|\| context\.signal\?\.aborted\) return/);
+
+async function verifySingleGenerationCannotCrossWorkspace() {
+  let generateSingleSource = generateSingleSection;
+  if (process.env.FRAME_VERIFY_MUTATED_WORKSPACE_GUARDS === "1") {
+    generateSingleSource = generateSingleSource.replace(
+      /await window\.FrameGenerationWorkspace\?\.markQueued\?\.\(localDraftId, task\.id\);\s*if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return/,
+      "await window.FrameGenerationWorkspace?.markQueued?.(localDraftId, task.id);"
+    );
+  }
+  const elements = new Map();
+  const elementFor = (selector) => {
+    if (!elements.has(selector)) {
+      elements.set(selector, {
+        classList: { add() {}, remove() {} },
+        disabled: false,
+        hidden: false,
+        innerHTML: "",
+        textContent: "",
+        value: "",
+        focus() {}
+      });
+    }
+    return elements.get(selector);
+  };
+  elementFor("#singlePrompt").value = "prompt-a";
+  elementFor("#singleProduct").value = "product-a";
+  elementFor("#singleImageType").value = "main";
+  elementFor("#singleLayout").value = "layout-a";
+  const document = {
+    querySelector: elementFor,
+    querySelectorAll() { return []; }
+  };
+  const markQueuedStarted = deferred();
+  const markQueuedResult = deferred();
+  const controllerB = { abortCount: 0, abort() { this.abortCount += 1; } };
+  const generationB = { task: { id: "task_b" }, job: { id: "job_b" }, versions: [], assets: [] };
+  const singleWorkspaceRuntime = {
+    generated: false,
+    generation: null,
+    openToken: 1,
+    pollController: null,
+    promptSource: "manual",
+    selectedTargets: new Set()
+  };
+  let factsReads = 0;
+  let capturedTaskInput = null;
+  let pollStarted = false;
+  const window = {
+    FrameGenerationWorkspace: {
+      async updateDraft() {},
+      markQueued() {
+        markQueuedStarted.resolve();
+        return markQueuedResult.promise;
+      }
+    }
+  };
+  const context = {
+    activeGenerationReadOnly: false,
+    captureSingleDraft: () => ({
+      id: "draft_a", clientSubmissionId: "submission_a", selectedAssets: [], attachments: []
+    }),
+    collectSingleProductFacts: () => {
+      factsReads += 1;
+      return { productName: elementFor("#singleProduct").value, claims: [], modelProfile: "audience-a", skuFacts: [] };
+    },
+    createBackendAssets: async () => [],
+    createBackendGeneration: async () => ({ job: { id: "job_a" }, versions: [], assets: [] }),
+    createBackendProductCardTask: async () => { throw new Error("atomic path not expected"); },
+    createBackendTask: async (_workflow, taskInput) => {
+      capturedTaskInput = taskInput;
+      return { id: "task_a" };
+    },
+    crypto: { randomUUID: () => "unused" },
+    document,
+    FrameProductCardUiAdapters: { appendSkuFactsToPrompt: (prompt) => prompt },
+    GenerationLifecycle: {
+      pollJob() {
+        pollStarted = true;
+        return new Promise(() => {});
+      }
+    },
+    normalizeImageType: (value) => value,
+    prepareProductCardSubmission: async (_workflow, readFacts) => ({
+      productFacts: readFacts(), productCardSource: null
+    }),
+    renderSingleGeneratedImage() {},
+    setSingleFeedback() {},
+    singleSubmissionRegistry: new Map(),
+    singleWorkspaceRuntime,
+    updateSingleSaveButton() {},
+    window,
+    workflowAssets: () => [{ id: "asset_a", type: "product_standard" }]
+  };
+  context.globalThis = context;
+  vm.runInNewContext(`${generateSingleSource}\nglobalThis.testGenerateSingle = generateSingle;`, context, { filename: "generateSingle.behavior.js" });
+
+  const run = context.testGenerateSingle();
+  run.catch(() => {});
+  await markQueuedStarted.promise;
+  elementFor("#singleProduct").value = "product-b";
+  elementFor("#singleImageType").value = "comparison";
+  elementFor("#singleLayout").value = "layout-b";
+  singleWorkspaceRuntime.openToken += 1;
+  singleWorkspaceRuntime.generation = generationB;
+  singleWorkspaceRuntime.pollController = controllerB;
+  markQueuedResult.resolve({ promoted: true });
+  for (let index = 0; index < 6; index += 1) await Promise.resolve();
+
+  assert.strictEqual(singleWorkspaceRuntime.generation, generationB, "Late A generation cannot replace B module state");
+  assert.strictEqual(singleWorkspaceRuntime.pollController, controllerB, "Late A generation cannot replace B poll controller");
+  assert.equal(controllerB.abortCount, 0, "Late A generation cannot abort B polling");
+  assert.equal(pollStarted, false, "Late A generation cannot start polling in B");
+  assert.equal(factsReads, 1, "A task input must not reread B product facts after awaiting");
+  assert.equal(capturedTaskInput.productName, "product-a");
+  assert.equal(capturedTaskInput.imageTypes[0], "main");
+  assert.equal(capturedTaskInput.layoutRequirement, "layout-a");
+}
+
+async function verifyPollingRejectionsCannotCrossWorkspace() {
+  const elements = new Map();
+  const elementFor = (selector) => {
+    if (!elements.has(selector)) {
+      elements.set(selector, {
+        classList: { add() {}, remove() {} },
+        hidden: false,
+        querySelector() { return { textContent: "" }; },
+        textContent: "",
+        value: ""
+      });
+    }
+    return elements.get(selector);
+  };
+  const suitePoll = {};
+  suitePoll.promise = new Promise((_resolve, reject) => { suitePoll.reject = reject; });
+  const singlePoll = {};
+  singlePoll.promise = new Promise((_resolve, reject) => { singlePoll.reject = reject; });
+  const suiteWorkspaceRuntime = { generation: null, openToken: 0, pollController: null };
+  const singleWorkspaceRuntime = {
+    generated: false, generation: null, openToken: 0, pollController: null, promptSource: "manual"
+  };
+  let suiteFeedback = "";
+  let singleFeedback = "";
+  const context = {
+    apiRequest: async () => { throw new Error("unexpected request"); },
+    AbortController,
+    currentSingleVersion: () => null,
+    disposeSingleTask: () => {
+      singleWorkspaceRuntime.openToken += 1;
+      singleWorkspaceRuntime.pollController?.abort?.();
+      singleWorkspaceRuntime.pollController = null;
+    },
+    document: { querySelector: elementFor },
+    GenerationLifecycle: {
+      pollJob: () => singlePoll.promise,
+      pollPromptSuiteTask: () => suitePoll.promise,
+      promptSuiteIsTerminal: () => false
+    },
+    loadBackendGeneration: async () => ({}),
+    promptSuiteDetail: (detail) => detail.promptSuite,
+    renderSingleGeneratedImage() {},
+    renderSuiteJob() {},
+    resetSuiteSelection() {},
+    restoreSingleProductFacts() {},
+    setGenerationReadOnly() {},
+    setSingleFeedback: (message) => { singleFeedback = message; },
+    setSuiteArtboardCount() {},
+    setSuiteFeedback: (message) => { suiteFeedback = message; },
+    showView() {},
+    singleWorkspaceRuntime,
+    suiteGenerated: false,
+    suiteWorkspaceRuntime,
+    updateSingleSaveButton() {},
+    window: {
+      TemuPromptOptimization: { openTask() {}, setStage() {} }
+    }
+  };
+  context.globalThis = context;
+  vm.runInNewContext(`${openTaskSection}\nglobalThis.testOpenTask = openTask;`, context, { filename: "openTask.behavior.js" });
+  const signal = { aborted: false, addEventListener() {} };
+
+  await context.testOpenTask("suite_a", {
+    signal,
+    detail: {
+      task: { id: "suite_a", workflowType: "suite" },
+      jobs: [], versions: [], assets: [],
+      promptSuite: { job: { id: "suite_job", requestedCount: 6 }, versions: [], assets: [] }
+    }
+  });
+  suiteWorkspaceRuntime.openToken += 1;
+  suiteFeedback = "workspace-b-suite-feedback";
+  suitePoll.reject(new Error("late suite failure"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(suiteFeedback, "workspace-b-suite-feedback", "Late A suite polling rejection cannot replace B feedback");
+
+  await context.testOpenTask("single_a", {
+    signal,
+    detail: {
+      task: { id: "single_a", workflowType: "single", brief: {} },
+      jobs: [{ id: "single_job", status: "running" }], versions: [], assets: []
+    }
+  });
+  singleWorkspaceRuntime.openToken += 1;
+  singleFeedback = "workspace-b-single-feedback";
+  singlePoll.reject(new Error("late single failure"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(singleFeedback, "workspace-b-single-feedback", "Late A single polling rejection cannot replace B feedback");
+}
 
 async function verifyPartialProgressRendering() {
   const renderedStatuses = [];
@@ -650,6 +860,8 @@ async function verifyClickMarksOnlyTheRenderedMarker() {
   await verifyActiveMarkerWriteFailureStillRendersTask();
   await verifyReadMarkerListFailureStillRendersTasks();
   await verifyNewSkuWaitsForWorkspaceDeactivation();
+  await verifySingleGenerationCannotCrossWorkspace();
+  await verifyPollingRejectionsCannotCrossWorkspace();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();
@@ -659,7 +871,7 @@ async function verifyClickMarksOnlyTheRenderedMarker() {
   await verifyActiveResultIsSeenWithoutUnreadDot();
   await verifyClickMarksOnlyTheRenderedMarker();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 34 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 44 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

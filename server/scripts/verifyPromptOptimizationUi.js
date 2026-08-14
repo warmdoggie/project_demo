@@ -261,6 +261,7 @@ function deferred() {
 
 async function verifyInjectedRequestBehavior() {
   const elements = new Map();
+  let promptCards = [];
   const rootElement = createFakeElement();
   const elementFor = (selector) => {
     if (selector === "#promptOptimizationView") return rootElement;
@@ -270,7 +271,10 @@ async function verifyInjectedRequestBehavior() {
   rootElement.querySelector = elementFor;
   const document = {
     querySelector: elementFor,
-    querySelectorAll() { return []; }
+    querySelectorAll(selector) {
+      if (selector === "[data-temu-item-id]") return promptCards;
+      return [];
+    }
   };
   const plan = {
     id: "plan_a",
@@ -283,6 +287,17 @@ async function verifyInjectedRequestBehavior() {
   const creation = { task: { id: "task_a" }, standardAssets: [], styleAssets: [], plan };
   const reportResponse = deferred();
   const generatedPlanResponse = deferred();
+  const auditResponse = deferred();
+  const auditStarted = deferred();
+  const promptSaveResponse = deferred();
+  const promptSaveStarted = deferred();
+  const confirmResponse = deferred();
+  const confirmStarted = deferred();
+  const retryResponse = deferred();
+  const retryStarted = deferred();
+  const manualResponse = deferred();
+  const manualStarted = deferred();
+  let failPlanCreation = false;
   const window = {
     FrameProductCardChooser: {},
     FrameProductCardUiAdapters: {
@@ -291,6 +306,11 @@ async function verifyInjectedRequestBehavior() {
         options.onTaskCreated(creation.task);
         options.onAssetsReady(creation);
         options.onPlanCreated(plan);
+        if (failPlanCreation) {
+          const error = new Error("plan failed");
+          error.details = { stageRunId: "stage_a" };
+          throw error;
+        }
         return creation;
       }
     },
@@ -310,9 +330,29 @@ async function verifyInjectedRequestBehavior() {
   vm.runInNewContext(workspace, context, { filename: "promptOptimizationWorkspace.js" });
 
   const injectedRequest = async (url) => {
+    if (url.includes("/verification-report/retry")) {
+      retryStarted.resolve();
+      return retryResponse.promise;
+    }
+    if (url.includes("/verification-report/manual-approve")) {
+      manualStarted.resolve();
+      return manualResponse.promise;
+    }
     if (url.includes("/verification-report")) return reportResponse.promise;
+    if (url.includes("/prompt-optimization-items/") && url.endsWith("/prompt")) {
+      promptSaveStarted.resolve();
+      return promptSaveResponse.promise;
+    }
+    if (url.endsWith("/confirm")) {
+      confirmStarted.resolve();
+      return confirmResponse.promise;
+    }
     if (url.endsWith("/review")) return { plan: { id: "plan_a" } };
     if (url.endsWith("/generate")) return generatedPlanResponse.promise;
+    if (url.endsWith("/prompt-optimizations/plan_a")) {
+      auditStarted.resolve();
+      return auditResponse.promise;
+    }
     return { assets: [] };
   };
   assert.equal(typeof window.FramePromptOptimizationWorkspace?.mount, "function", "Prompt workspace exposes an explicit mount API");
@@ -336,10 +376,107 @@ async function verifyInjectedRequestBehavior() {
   generatedPlanResponse.resolve({ plan, items: [] });
   await staleApproval;
   assert.equal(elementFor("#temuPlanState").textContent, "workspace-c-plan", "A late analysis approval cannot overwrite workspace C");
+
+  await window.TemuPromptOptimization.createPromptOptimizationPlan();
+  failPlanCreation = true;
+  const staleAudit = window.TemuPromptOptimization.createPromptOptimizationPlan();
+  await auditStarted.promise;
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_d", workflowType: "suite" });
+  elementFor("#temuPromptRunSummary").textContent = "workspace-d-audit";
+  elementFor("#temuPromptRunTimeline").innerHTML = "workspace-d-timeline";
+  auditResponse.resolve({ plan: { ...plan, id: "plan_a", promptExecutions: [{ id: "late-a" }] } });
+  await staleAudit;
+  failPlanCreation = false;
+  assert.equal(elementFor("#temuPromptRunSummary").textContent, "workspace-d-audit", "Late A audit cannot replace D summary");
+  assert.equal(elementFor("#temuPromptRunTimeline").innerHTML, "workspace-d-timeline", "Late A audit cannot replace D timeline");
+
+  const item = {
+    id: "item_a",
+    slotInstanceId: "slot_a",
+    slotIndex: 1,
+    slotType: "hero",
+    objective: "Hero",
+    promptVersion: 1,
+    chinesePrompt: "prompt-a",
+    englishAdCopy: "copy-a",
+    creativePlan: {},
+    lockedFacts: []
+  };
+  const cardElements = {
+    "[data-temu-item-status]": createFakeElement(),
+    "[data-temu-prompt]": { ...createFakeElement(), value: "prompt-a" },
+    "[data-temu-english-copy]": { ...createFakeElement(), value: "copy-a" },
+    "[data-temu-save]": createFakeElement(),
+    "[data-temu-generate]": createFakeElement(),
+    "header > span": createFakeElement()
+  };
+  const card = {
+    dataset: { temuItemId: "item_a" },
+    querySelector(selector) { return cardElements[selector]; }
+  };
+  promptCards = [card];
+  elementFor("#temuPlanItems").querySelectorAll = () => promptCards;
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_save_a", workflowType: "suite", plan, items: [item] });
+  window.TemuPromptOptimization.renderPromptOptimizationItems({ items: [item] });
+  const stalePromptSave = cardElements["[data-temu-save]"].listeners.click();
+  await promptSaveStarted.promise;
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_save_b", workflowType: "suite" });
+  cardElements["[data-temu-item-status]"].textContent = "workspace-b-prompt-status";
+  promptSaveResponse.resolve({ item: { ...item, promptVersion: 2 } });
+  await stalePromptSave;
+  assert.equal(cardElements["[data-temu-item-status]"].textContent, "workspace-b-prompt-status", "Late A prompt save cannot replace B card status");
+  assert.equal(window.TemuPromptOptimization.captureDraft().items.length, 0, "Late A prompt save cannot enter B module state");
+
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_confirm_a", workflowType: "suite", plan, items: [item] });
+  const staleConfirm = elementFor("#temuConfirmPlan").listeners.click();
+  await confirmStarted.promise;
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_confirm_b", workflowType: "suite" });
+  elementFor("#temuPlanState").textContent = "workspace-b-confirm";
+  confirmResponse.resolve({ plan: { ...plan, status: "confirmed" } });
+  await staleConfirm;
+  assert.equal(elementFor("#temuPlanState").textContent, "workspace-b-confirm", "Late A confirmation cannot replace B plan status");
+  assert.equal(window.TemuPromptOptimization.captureDraft().plan, null, "Late A confirmation cannot enter B plan state");
+
+  const retryButton = createFakeElement();
+  const manualButton = createFakeElement();
+  const manualInput = { ...createFakeElement(), value: "checked" };
+  const verificationContainer = createFakeElement();
+  verificationContainer.querySelector = (selector) => ({
+    ".fidelity-auto-retry": retryButton,
+    ".fidelity-manual-approve": manualButton,
+    ".temu-manual-review input": manualInput
+  })[selector] || null;
+  const manualReport = { checks: [], standardAssets: [], status: "manual_review_required", score: 0.5 };
+  let approvedCallbacks = 0;
+  window.TemuPromptOptimization.renderVerificationReport(verificationContainer, manualReport, {
+    version: { id: "version_retry_a" },
+    onApproved: async () => { approvedCallbacks += 1; }
+  });
+  const staleRetry = retryButton.listeners.click();
+  await retryStarted.promise;
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_retry_b", workflowType: "suite" });
+  verificationContainer.innerHTML = "workspace-b-retry";
+  retryResponse.resolve({ report: { checks: [], standardAssets: [], status: "passed", score: 1 } });
+  await staleRetry;
+  assert.equal(verificationContainer.innerHTML, "workspace-b-retry", "Late A retry cannot replace B fidelity DOM");
+  assert.equal(approvedCallbacks, 0, "Late A retry cannot invoke B approval follow-up");
+
+  window.TemuPromptOptimization.renderVerificationReport(verificationContainer, manualReport, {
+    version: { id: "version_manual_b" },
+    onApproved: async () => { approvedCallbacks += 1; }
+  });
+  const staleManualApproval = manualButton.listeners.click();
+  await manualStarted.promise;
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_manual_c", workflowType: "suite" });
+  verificationContainer.innerHTML = "workspace-c-manual";
+  manualResponse.resolve({ report: { checks: [], standardAssets: [], status: "passed", score: 1 } });
+  await staleManualApproval;
+  assert.equal(verificationContainer.innerHTML, "workspace-c-manual", "Late B manual approval cannot replace C fidelity DOM");
+  assert.equal(approvedCallbacks, 0, "Late B manual approval cannot invoke C approval follow-up");
 }
 
 verifyInjectedRequestBehavior()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 90 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 102 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
