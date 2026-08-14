@@ -54,9 +54,13 @@ function createDevelopmentVisualPrefillRunner({
   service = createDevelopmentVisualPrefillService(),
   readDatabase: read = readDatabase,
   analyzeVisualAnnotation: analyze = analyzeVisualAnnotation,
-  clock = () => new Date()
+  clock = () => new Date(),
+  setTimeout: scheduleTimeout = setTimeout,
+  clearTimeout: cancelTimeout = clearTimeout,
+  onError = (summary) => console.error("[development-visual-prefill-runner]", summary)
 } = {}) {
   const running = new Map();
+  const recoveryTimers = new Map();
 
   async function loadInput(claim) {
     const db = await read();
@@ -84,26 +88,98 @@ function createDevelopmentVisualPrefillRunner({
     }
   }
 
+  async function drainProject(projectId, entry) {
+    try {
+      for (;;) {
+        entry.dirty = false;
+        await runProject(projectId);
+        if (entry.dirty) continue;
+        running.delete(projectId);
+        return;
+      }
+    } catch (error) {
+      const rerun = entry.dirty;
+      running.delete(projectId);
+      if (rerun) wake(projectId);
+      throw error;
+    }
+  }
+
+  function observeBackground(promise, projectId, phase) {
+    void promise.catch((error) => {
+      try {
+        onError({ projectId, phase, failure: sanitizedFailure(error) });
+      } catch {
+        // Background error ownership must not depend on the reporter succeeding.
+      }
+    });
+    return promise;
+  }
+
   function wake(projectId) {
     const normalized = text(projectId);
     if (!normalized) return Promise.resolve();
-    if (running.has(normalized)) return running.get(normalized);
-    const promise = runProject(normalized).finally(() => running.delete(normalized));
-    running.set(normalized, promise);
-    return promise;
+    const active = running.get(normalized);
+    if (active) {
+      active.dirty = true;
+      return active.promise;
+    }
+    const entry = { dirty: false, promise: null };
+    entry.promise = Promise.resolve().then(() => drainProject(normalized, entry));
+    running.set(normalized, entry);
+    return observeBackground(entry.promise, normalized, "run");
+  }
+
+  function cancelRecovery(projectId) {
+    const scheduled = recoveryTimers.get(projectId);
+    if (!scheduled) return;
+    cancelTimeout(scheduled.timer);
+    recoveryTimers.delete(projectId);
+  }
+
+  function scheduleRecovery(projectId, leaseExpiresAt, now) {
+    const expiresAt = Date.parse(leaseExpiresAt);
+    if (!Number.isFinite(expiresAt)) return;
+    const existing = recoveryTimers.get(projectId);
+    if (existing && existing.expiresAt <= expiresAt) return;
+    if (existing) cancelTimeout(existing.timer);
+    const scheduled = { expiresAt, timer: null };
+    scheduled.timer = scheduleTimeout(() => {
+      if (recoveryTimers.get(projectId) === scheduled) recoveryTimers.delete(projectId);
+      return observeBackground(recoverInterruptedBatches(), projectId, "recovery");
+    }, Math.max(0, expiresAt - now));
+    scheduled.timer?.unref?.();
+    recoveryTimers.set(projectId, scheduled);
   }
 
   async function recoverInterruptedBatches() {
     const db = await read();
     const now = new Date(clock()).getTime();
-    const projectIds = [...new Set((db.developmentVisualPrefillBatches || []).filter((batch) => {
-      if (!text(batch?.projectId) || !batch.smokeApprovedAt || batch.reportId) return false;
-      const runnable = (batch.samples || []).filter((sample) => sample.state === "pending"
+    const projectIds = [];
+    for (const batch of db.developmentVisualPrefillBatches || []) {
+      const projectId = text(batch?.projectId);
+      if (!projectId || !batch.smokeApprovedAt || batch.reportId) {
+        if (projectId) cancelRecovery(projectId);
+        continue;
+      }
+      const samples = batch.remainingApprovedAt
+        ? (batch.samples || [])
+        : (batch.samples || []).filter((sample) => sample.sampleId === batch.smokeSampleId);
+      const runnable = samples.some((sample) => sample.state === "pending"
         || (sample.state === "running" && Number.isFinite(Date.parse(sample.leaseExpiresAt)) && Date.parse(sample.leaseExpiresAt) <= now));
-      if (batch.remainingApprovedAt) return runnable.length > 0;
-      return runnable.some((sample) => sample.sampleId === batch.smokeSampleId);
-    }).map((batch) => batch.projectId))];
-    await Promise.all(projectIds.map((projectId) => wake(projectId)));
+      if (runnable) {
+        cancelRecovery(projectId);
+        if (!projectIds.includes(projectId)) projectIds.push(projectId);
+        continue;
+      }
+      const activeLeaseExpiries = samples
+        .filter((sample) => sample.state === "running" && Number.isFinite(Date.parse(sample.leaseExpiresAt)) && Date.parse(sample.leaseExpiresAt) > now)
+        .map((sample) => sample.leaseExpiresAt)
+        .sort();
+      if (activeLeaseExpiries.length) scheduleRecovery(projectId, activeLeaseExpiries[0], now);
+      else cancelRecovery(projectId);
+    }
+    projectIds.forEach((projectId) => wake(projectId));
     return projectIds;
   }
 

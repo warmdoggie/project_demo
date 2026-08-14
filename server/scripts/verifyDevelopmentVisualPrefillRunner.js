@@ -132,6 +132,48 @@ async function verifySequentialWakeAndSafeInputs() {
   assert.deepEqual(harness.completions.map((entry) => entry.sampleId), ["sample-1", "sample-2"], "a later wake must retry only requeued work");
 }
 
+async function verifyWakeAtDrainBoundaryIsNotLost() {
+  const database = {
+    visualAnnotationSamples: [
+      sample("boundary-1", "boundary-asset-1"),
+      sample("boundary-2", "boundary-asset-2")
+    ],
+    referenceAssets: [
+      { id: "boundary-asset-1", objectKey: "private/boundary-1.png", mimeType: "image/png" },
+      { id: "boundary-asset-2", objectKey: "private/boundary-2.png", mimeType: "image/png" }
+    ],
+    developmentVisualPrefillBatches: []
+  };
+  const claims = [{ projectId: "project-1", sampleId: "boundary-1", claimId: "boundary-claim-1" }];
+  const completions = [];
+  let boundaryReached = false;
+  let boundaryWake;
+  let runner;
+  const service = {
+    async claimNext() {
+      if (claims.length) return claims.shift();
+      if (!boundaryReached) {
+        boundaryReached = true;
+        claims.push({ projectId: "project-1", sampleId: "boundary-2", claimId: "boundary-claim-2" });
+        queueMicrotask(() => { boundaryWake = runner.wake("project-1"); });
+      }
+      return null;
+    },
+    async completeClaim(value) { completions.push(value.sampleId); },
+    async failClaim(error) { throw error; }
+  };
+  runner = createDevelopmentVisualPrefillRunner({
+    service,
+    readDatabase: async () => database,
+    analyzeVisualAnnotation: async () => ({ values: [], repaired: false, provenance: {} })
+  });
+
+  const firstWake = runner.wake("project-1");
+  await firstWake;
+  assert.strictEqual(boundaryWake, firstWake, "the boundary wake must retain the shared in-flight promise");
+  assert.deepEqual(completions, ["boundary-1", "boundary-2"], "work queued at the final-null boundary must be drained without another wake");
+}
+
 async function verifyUnsafeRecordsFailBeforeAnalysis() {
   const database = {
     visualAnnotationSamples: [sample("missing-asset-sample", "asset-missing")],
@@ -198,6 +240,81 @@ async function verifyRecoveryGates() {
   ], "recovery must skip second-approval waits, active leases, terminal failures, and reports");
 }
 
+async function verifyActiveLeaseIsRecoveredAtExpiry() {
+  let nowMs = Date.parse("2026-08-14T00:00:00.000Z");
+  const leaseExpiresAt = new Date(nowMs + 25).toISOString();
+  const timers = [];
+  const database = {
+    visualAnnotationSamples: [sample("leased-smoke", "leased-asset")],
+    referenceAssets: [{ id: "leased-asset", objectKey: "private/leased.png", mimeType: "image/png" }],
+    developmentVisualPrefillBatches: [{
+      id: "leased-batch",
+      projectId: "project-1",
+      smokeSampleId: "leased-smoke",
+      smokeApprovedAt: new Date(nowMs - 1000).toISOString(),
+      samples: [{ sampleId: "leased-smoke", state: "running", leaseExpiresAt }]
+    }]
+  };
+  const harness = createServiceHarness({
+    "project-1": [{ projectId: "project-1", sampleId: "leased-smoke", claimId: "recovered-claim" }]
+  });
+  const runner = createDevelopmentVisualPrefillRunner({
+    service: harness.service,
+    readDatabase: async () => database,
+    analyzeVisualAnnotation: async () => ({ values: [], repaired: false, provenance: {} }),
+    clock: () => new Date(nowMs),
+    setTimeout: (callback, delay) => {
+      const timer = { callback, delay, cleared: false, unref() {} };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => { timer.cleared = true; }
+  });
+
+  await runner.recoverInterruptedBatches();
+  assert.deepEqual(harness.claimCalls, [], "an active lease must not be claimed before expiry");
+  assert.equal(timers.length, 1, "an active approved lease must receive a future recovery trigger");
+  assert.equal(timers[0].delay, 25);
+
+  nowMs += 25;
+  await timers[0].callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(harness.completions.map((entry) => entry.sampleId), ["leased-smoke"], "the scheduled recovery must claim the sample at lease expiry");
+}
+
+async function verifyFireAndForgetOwnsInfrastructureRejection() {
+  const unhandled = [];
+  const backgroundErrors = [];
+  const onUnhandled = (error) => { unhandled.push(error); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const runner = createDevelopmentVisualPrefillRunner({
+      service: {
+        async claimNext() { throw new Error("secret database diagnostics"); },
+        async completeClaim() {},
+        async failClaim() {}
+      },
+      readDatabase: async () => ({ visualAnnotationSamples: [], referenceAssets: [] }),
+      analyzeVisualAnnotation: async () => ({ values: [] }),
+      onError: (summary) => {
+        backgroundErrors.push(summary);
+        throw new Error("observer callback failed");
+      }
+    });
+    runner.wake("project-1");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.deepEqual(unhandled, [], "ignored wake promises must retain an internal rejection owner");
+  assert.deepEqual(backgroundErrors, [{
+    projectId: "project-1",
+    phase: "run",
+    failure: { category: "unknown", retryable: false }
+  }], "background reporting must receive only a sanitized infrastructure-failure summary");
+}
+
 async function verifyStartupRecoveryUsesSharedSingleton() {
   const storagePath = require.resolve("../repositories/storageRepository");
   const authPath = require.resolve("../services/authService");
@@ -210,17 +327,56 @@ async function verifyStartupRecoveryUsesSharedSingleton() {
   const originalImageProcessingRunner = require(imageProcessingRunnerPath);
   const originalRecovery = developmentVisualPrefillRunner.recoverInterruptedBatches;
   const calls = [];
+  const recoveryDatabase = {
+    visualAnnotationSamples: [sample("startup-smoke", "startup-asset")],
+    referenceAssets: [{ id: "startup-asset", objectKey: "private/startup.png", mimeType: "image/png" }],
+    developmentVisualPrefillBatches: [{
+      id: "startup-batch",
+      projectId: "project-1",
+      smokeSampleId: "startup-smoke",
+      smokeApprovedAt: "2026-08-14T00:00:00.000Z",
+      samples: [{ sampleId: "startup-smoke", state: "pending" }]
+    }]
+  };
+  const recoveryService = createServiceHarness({
+    "project-1": [{ projectId: "project-1", sampleId: "startup-smoke", claimId: "startup-claim" }]
+  });
+  let releaseAnalysis;
+  let analysisStarted = false;
+  const analysisBlocked = new Promise((resolve) => { releaseAnalysis = resolve; });
+  const backgroundRunner = createDevelopmentVisualPrefillRunner({
+    service: recoveryService.service,
+    readDatabase: async () => recoveryDatabase,
+    analyzeVisualAnnotation: async () => {
+      analysisStarted = true;
+      await analysisBlocked;
+      return { values: [], repaired: false, provenance: {} };
+    }
+  });
+  let readinessTimeout;
   try {
     require.cache[storagePath].exports = { ...storage, ensureDatabase: async () => { calls.push("database"); } };
     require.cache[authPath].exports = { ...auth, ensureDefaultUser: async () => { calls.push("user"); } };
     require.cache[generationRunnerPath].exports = { recoverInterruptedJobs: async () => { calls.push("generation"); } };
     require.cache[imageProcessingRunnerPath].exports = { recoverInterruptedJobs: async () => { calls.push("image-processing"); } };
-    developmentVisualPrefillRunner.recoverInterruptedBatches = async () => { calls.push("development-visual-prefill"); };
+    developmentVisualPrefillRunner.recoverInterruptedBatches = async () => {
+      calls.push("development-visual-prefill");
+      return backgroundRunner.recoverInterruptedBatches();
+    };
     delete require.cache[indexPath];
-    await require(indexPath).ready;
+    await Promise.race([
+      require(indexPath).ready,
+      new Promise((_, reject) => {
+        readinessTimeout = setTimeout(() => reject(new Error("startup readiness waited for provider drain")), 50);
+      })
+    ]);
     assert.deepEqual(calls, ["database", "user", "generation", "image-processing", "development-visual-prefill"],
       "startup must recover the shared development runner after existing recovery work");
+    assert.equal(analysisStarted, true, "startup recovery must dispatch provider work before readiness resolves");
   } finally {
+    clearTimeout(readinessTimeout);
+    releaseAnalysis();
+    await new Promise((resolve) => setImmediate(resolve));
     require.cache[storagePath].exports = storage;
     require.cache[authPath].exports = auth;
     require.cache[generationRunnerPath].exports = originalGenerationRunner;
@@ -233,10 +389,13 @@ async function verifyStartupRecoveryUsesSharedSingleton() {
 async function main() {
   assert.equal(typeof developmentVisualPrefillRunner?.wake, "function", "the shared singleton must be exported for HTTP consumers");
   await verifySequentialWakeAndSafeInputs();
+  await verifyWakeAtDrainBoundaryIsNotLost();
   await verifyUnsafeRecordsFailBeforeAnalysis();
   await verifyRecoveryGates();
+  await verifyActiveLeaseIsRecoveredAtExpiry();
+  await verifyFireAndForgetOwnsInfrastructureRejection();
   await verifyStartupRecoveryUsesSharedSingleton();
-  console.log(JSON.stringify({ ok: true, cases: 19, sequential: true, sanitized: true, recovery: true }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 23, sequential: true, sanitized: true, recovery: true }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });
