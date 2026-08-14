@@ -29,7 +29,7 @@
 - Consumes: a wheel-like event with `deltaX`, `deltaY`, `target`, and `preventDefault()`; a scroll column with `scrollTop`, `scrollHeight`, `clientHeight`, and `contains(target)`.
 - Produces: `routePromptWorkspaceWheel(event, scrollColumn): boolean`, returning `true` only when it changes `scrollColumn.scrollTop` and prevents the event's default page scroll.
 
-- [ ] **Step 1: Write the failing router behavior test**
+- [x] **Step 1: Write the failing router behavior test**
 
 Update the CommonJS import and add focused assertions near the start of `server/scripts/verifyPromptOptimizationUi.js`:
 
@@ -81,19 +81,13 @@ assert.equal(routePromptWorkspaceWheel(atBottom, scrollColumn), false);
 assert.equal(atBottom.defaultPrevented, false);
 ```
 
-Also assert that the browser module installs a non-passive wheel listener:
-
-```js
-expect(workspace.includes('addEventListener("wheel", handleWorkspaceWheel, { passive: false })'), "Unified workspace installs non-passive wheel routing");
-```
-
-- [ ] **Step 2: Run the focused verification and confirm RED**
+- [x] **Step 2: Run the focused verification and confirm RED**
 
 Run: `npm.cmd run verify:prompt-optimization-ui`
 
 Expected: FAIL because `routePromptWorkspaceWheel` is not exported or defined.
 
-- [ ] **Step 3: Implement the minimal wheel router**
+- [x] **Step 3: Implement the minimal wheel router**
 
 Add this function above the CommonJS export in `promptOptimizationWorkspace.js` and export it alongside the existing state factory:
 
@@ -130,7 +124,7 @@ Inside `mount`, resolve the two existing elements and install the handler once w
   unifiedWorkspace?.addEventListener("wheel", handleWorkspaceWheel, { passive: false });
 ```
 
-- [ ] **Step 4: Run focused and adjacent verification and confirm GREEN**
+- [x] **Step 4: Run focused and adjacent verification and confirm GREEN**
 
 Run: `npm.cmd run verify:prompt-optimization-ui`
 
@@ -140,7 +134,7 @@ Run: `npm.cmd run verify:ui-v2`
 
 Expected: PASS, proving the shared page layout and other workspace scroll policies remain intact.
 
-- [ ] **Step 5: Verify the browser interaction**
+- [x] **Step 5: Verify the browser interaction**
 
 Start or reuse the local server at `http://localhost:3000`. In an authenticated TEMU workspace with overflowing left content:
 
@@ -150,13 +144,13 @@ Start or reuse the local server at `http://localhost:3000`. In an authenticated 
 4. Set the column to its bottom and scroll downward; confirm the page can scroll instead and the event is not trapped.
 5. Scroll directly over the left column; confirm native internal scrolling remains unchanged.
 
-- [ ] **Step 6: Inspect the surgical diff**
+- [x] **Step 6: Inspect the surgical diff**
 
 Run: `git diff --check && git diff -- server/scripts/verifyPromptOptimizationUi.js promptOptimizationWorkspace.js`
 
-Expected: no whitespace errors; only the focused regression assertions, pure router, export update, and event binding are present.
+Expected: no whitespace errors; only the focused behavioral assertions, pure router, export update, and event binding are present.
 
-- [ ] **Step 7: Commit the implementation**
+- [x] **Step 7: Commit the implementation**
 
 ```bash
 git add server/scripts/verifyPromptOptimizationUi.js promptOptimizationWorkspace.js

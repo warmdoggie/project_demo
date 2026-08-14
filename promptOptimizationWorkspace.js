@@ -35,8 +35,22 @@ function createPromptOptimizationWorkspaceState(initial = {}) {
   return { capture, restore };
 }
 
+function routePromptWorkspaceWheel(event, scrollColumn) {
+  if (!event || !scrollColumn || !Number.isFinite(event.deltaY) || event.deltaY === 0) return false;
+  if (scrollColumn.contains(event.target)) return false;
+
+  const currentScrollTop = scrollColumn.scrollTop;
+  const maxScrollTop = Math.max(0, scrollColumn.scrollHeight - scrollColumn.clientHeight);
+  const nextScrollTop = Math.min(maxScrollTop, Math.max(0, currentScrollTop + event.deltaY));
+  if (nextScrollTop === currentScrollTop) return false;
+
+  scrollColumn.scrollTop = nextScrollTop;
+  event.preventDefault();
+  return true;
+}
+
 if (typeof module === "object" && module.exports) {
-  module.exports = { createPromptOptimizationWorkspaceState };
+  module.exports = { createPromptOptimizationWorkspaceState, routePromptWorkspaceWheel };
 }
 
 if (typeof document !== "undefined") (function definePromptOptimizationWorkspace(global) {
@@ -45,6 +59,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const root = document.querySelector("#promptOptimizationView");
   if (!root) return null;
   const apiRequest = request;
+  const unifiedWorkspace = root.querySelector(".temu-unified-workspace");
+  const workspaceScrollColumn = root.querySelector(".temu-stage-column");
 
   const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [], readOnly: false };
   const localFilesByInput = new Map([
@@ -90,6 +106,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   function isReadOnly() {
     return state.readOnly;
+  }
+
+  function handleWorkspaceWheel(event) {
+    routePromptWorkspaceWheel(event, workspaceScrollColumn);
   }
   const TEMU_SLOT_OPTIONS = Object.freeze([
     ["hero", "商品主图"], ["usage_scene", "使用场景图"], ["multi_angle", "多角度图"],
@@ -879,6 +899,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   root.querySelectorAll("[data-temu-stage]").forEach((button) => {
     button.addEventListener("click", () => setWorkspaceStage(button.dataset.temuStage));
   });
+  unifiedWorkspace?.addEventListener("wheel", handleWorkspaceWheel, { passive: false });
 
   global.TemuPromptOptimization = {
     createPromptOptimizationWorkspaceState,
