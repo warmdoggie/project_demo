@@ -1,0 +1,33 @@
+(function exposeSingleOutputState(root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.FrameSingleOutputState = api;
+}(typeof window !== "undefined" ? window : globalThis, () => {
+  const TERMINAL = new Set(["succeeded", "manual_review_required", "partial_failed", "failed"]);
+  const STATES = new Set(["empty", "loading", "result"]);
+
+  function stateForJob({ job, versions = [] } = {}) {
+    if (versions.some((version) => version?.status !== "deleted")) return "result";
+    if (job && !TERMINAL.has(job.status)) return "loading";
+    return "empty";
+  }
+
+  function terminalFailureMessage({ job, versions = [] } = {}) {
+    if (stateForJob({ job, versions }) === "result" || job?.status !== "failed") return null;
+    const failedSlot = (job.slots || []).find((slot) => slot?.status === "failed");
+    return failedSlot?.lastErrorMessage || failedSlot?.errorMessage || "生成任务未返回可用图片";
+  }
+
+  function apply(elements, state) {
+    if (!STATES.has(state)) throw new TypeError(`Unsupported single output state: ${state}`);
+    if (!elements?.empty || !elements?.loading || !elements?.result) {
+      throw new TypeError("Single output elements are required");
+    }
+    elements.empty.hidden = state !== "empty";
+    elements.loading.hidden = state !== "loading";
+    elements.result.hidden = state !== "result";
+    return state;
+  }
+
+  return { apply, stateForJob, terminalFailureMessage };
+}));

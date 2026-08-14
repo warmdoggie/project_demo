@@ -3135,6 +3135,14 @@ function renderSingleGeneratedImage(assets = []) {
   container.classList.add("has-generated-preview");
 }
 
+function setSingleOutputState(state) {
+  return window.FrameSingleOutputState.apply({
+    empty: document.querySelector("#singleOutputEmpty"),
+    loading: document.querySelector("#singleOutputLoading"),
+    result: document.querySelector("#singleGeneratedArt")
+  }, state);
+}
+
 function createEmptyWorkflowData() {
   return {
     tasks: [],
@@ -3547,12 +3555,12 @@ async function openTask(taskId, context = {}) {
   singleWorkspaceRuntime.generation = {
     task, job: latestJob, versions, assets, fidelityVerificationEnabled: detail.fidelityVerificationEnabled
   };
-  if (versions.length) {
+  const outputState = window.FrameSingleOutputState.stateForJob({ job: latestJob, versions });
+  singleWorkspaceRuntime.generated = outputState === "result";
+  setSingleOutputState(outputState);
+  if (outputState === "result") {
     const version = currentSingleVersion();
     renderSingleGeneratedImage(assets.filter((asset) => asset.id === version?.assetId));
-    document.querySelector("#singleOutputEmpty").hidden = true;
-    document.querySelector("#singleGeneratedArt").hidden = false;
-    singleWorkspaceRuntime.generated = true;
     document.querySelector(".single-creator-shell").classList.add("revision-open");
     document.querySelector("#singleAssistantMessage").hidden = false;
     document.querySelector("#singleAssistantTitle").textContent = version?.isSaved || version?.isSelected ? "已加载保存的单张" : "已加载尚未保存的候选图";
@@ -3575,8 +3583,10 @@ async function openTask(taskId, context = {}) {
       onUpdate: (jobDetail) => {
         if (singleOpenToken !== singleWorkspaceRuntime.openToken || context.signal?.aborted) return;
         singleWorkspaceRuntime.generation = { task, ...jobDetail };
-        singleWorkspaceRuntime.generated = jobDetail.versions.length > 0;
-        if (singleWorkspaceRuntime.generated) renderSingleGeneratedImage(jobDetail.assets || []);
+        const outputState = window.FrameSingleOutputState.stateForJob(jobDetail);
+        singleWorkspaceRuntime.generated = outputState === "result";
+        if (outputState === "result") renderSingleGeneratedImage(jobDetail.assets || []);
+        setSingleOutputState(outputState);
         document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(jobDetail.job);
       }
     }).catch((error) => {
@@ -4360,9 +4370,7 @@ async function restoreSingleDraft(draft) {
   const generateButton = document.querySelector("#generateSingle");
   generateButton.disabled = false;
   generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
-  document.querySelector("#singleOutputLoading").hidden = true;
-  document.querySelector("#singleOutputEmpty").hidden = false;
-  document.querySelector("#singleGeneratedArt").hidden = true;
+  setSingleOutputState("empty");
 }
 
 function openSingleServerTask(detail, context = {}) {
@@ -4480,7 +4488,6 @@ async function generateSingle() {
   const singleSubmissionAssets = workflowAssets("single", { includeProductCard: false });
   const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
   const layoutRequirement = document.querySelector("#singleLayout")?.value || "flexible";
-  const promptSource = singleWorkspaceRuntime.promptSource;
   const hasSingleProductAsset = singleAssets.some((asset) =>
     asset.type === "product_white_bg" || asset.type === "product_standard"
   );
@@ -4494,9 +4501,7 @@ async function generateSingle() {
   document.querySelectorAll("[data-revision-target]").forEach((button) => button.classList.remove("active"));
   generateButton.disabled = true;
   generateButton.innerHTML = "\u6b63\u5728\u751f\u6210 <b>...</b>";
-  document.querySelector("#singleOutputEmpty").hidden = true;
-  document.querySelector("#singleGeneratedArt").hidden = true;
-  document.querySelector("#singleOutputLoading").hidden = false;
+  setSingleOutputState("loading");
   document.querySelector("#singleGeneratedArt").classList.remove("revised");
   document.querySelector("#singleVersion").textContent = "\u751f\u6210\u4e2d";
   document.querySelector("#singleCanvasStatus").textContent = "\u6b63\u5728\u63d0\u4ea4\u540e\u7aef\u5355\u5f20\u4efb\u52a1";
@@ -4535,7 +4540,7 @@ async function generateSingle() {
       platform: "TEMU",
       prompt: generationPrompt,
       productFacts: finalProductFacts,
-      promptSource,
+      promptSource: singleWorkspaceRuntime.promptSource,
       promptReviewed: true,
       sellingPoints: (finalProductFacts.claims || []).join("\n"),
       targetAudience: finalProductFacts.modelProfile,
@@ -4593,12 +4598,26 @@ async function generateSingle() {
       throw error;
     }).finally(() => singleSubmissionRegistry.delete(clientSubmissionId));
     if (!completed || workspaceToken !== singleWorkspaceRuntime.openToken) return;
-    renderSingleGeneratedImage(completed.assets || []);
     singleWorkspaceRuntime.generation = { task, ...completed };
-
-    singleWorkspaceRuntime.generated = (completed.versions || []).length > 0;
-    document.querySelector("#singleOutputLoading").hidden = true;
-    document.querySelector("#singleGeneratedArt").hidden = false;
+    const completedOutputState = window.FrameSingleOutputState.stateForJob(completed);
+    singleWorkspaceRuntime.generated = completedOutputState === "result";
+    if (completedOutputState === "result") renderSingleGeneratedImage(completed.assets || []);
+    setSingleOutputState(completedOutputState);
+    const terminalFailureMessage = window.FrameSingleOutputState.terminalFailureMessage(completed);
+    if (terminalFailureMessage) {
+      document.querySelector("#singleVersion").textContent = "生成失败";
+      document.querySelector("#singleCanvasStatus").textContent = "未生成可用图片";
+      document.querySelector("#singleAssistantTitle").textContent = "单张图生成失败";
+      document.querySelector("#singleAssistantText").textContent = terminalFailureMessage;
+      document.querySelector("#singleResultMeta").hidden = true;
+      document.querySelector("#singleRevisionPrompt").disabled = true;
+      document.querySelector("#applySingleRevision").disabled = true;
+      updateSingleSaveButton();
+      generateButton.disabled = false;
+      generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
+      setSingleFeedback(`生成失败：${terminalFailureMessage}`);
+      return;
+    }
     document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
     const version = currentSingleVersion();
     const fidelityVerificationPaused = singleWorkspaceRuntime.generation?.fidelityVerificationEnabled === false;
@@ -4625,8 +4644,7 @@ async function generateSingle() {
     setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u5f53\u524d\u7ed3\u679c\u5df2\u81ea\u52a8\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002");
   } catch (error) {
     if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
-    document.querySelector("#singleOutputLoading").hidden = true;
-    document.querySelector("#singleOutputEmpty").hidden = false;
+    setSingleOutputState("empty");
     generateButton.disabled = false;
     generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
     setSingleFeedback(`\u751f\u6210\u5931\u8d25\uff1a${error.message}`);

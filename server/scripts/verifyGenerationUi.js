@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { createSingleWorkspaceState } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
+const singleOutput = require("../../singleOutputState");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -43,6 +44,35 @@ expect(!lifecycle.revisionSelectionCopy(1).includes("父版本"), "Public copy m
 expect(!lifecycle.hasGeneratedVersion([]), "An empty suite has no generated image history");
 expect(!lifecycle.hasGeneratedVersion([{ status: "deleted" }]), "Deleted suite versions do not expose image history");
 expect(lifecycle.hasGeneratedVersion([{ status: "generated" }]), "A generated suite version exposes image history");
+expect(singleOutput.stateForJob({}) === "empty", "A new single workspace starts empty");
+expect(singleOutput.stateForJob({ job: { status: "running" }, versions: [] }) === "loading", "A running single job shows loading");
+expect(singleOutput.stateForJob({ job: { status: "failed" }, versions: [] }) === "empty", "A failed single job returns to empty");
+expect(
+  singleOutput.stateForJob({ job: { status: "failed" }, versions: [{ id: "version_a", status: "generated" }] }) === "result",
+  "A failed job keeps a usable version visible"
+);
+expect(
+  singleOutput.stateForJob({ job: { status: "succeeded" }, versions: [{ id: "version_a", status: "deleted" }] }) === "empty",
+  "Deleted single versions do not expose a result"
+);
+expect(singleOutput.terminalFailureMessage({
+  job: { status: "failed", slots: [{ status: "failed", lastErrorMessage: "Provider rejected image" }] },
+  versions: []
+}) === "Provider rejected image", "A failed terminal single job exposes its slot error");
+expect(singleOutput.terminalFailureMessage({
+  job: { status: "failed", slots: [{ status: "failed", errorMessage: "Provider timed out" }] },
+  versions: []
+}) === "Provider timed out", "A failed terminal single job uses the slot fallback error");
+expect(singleOutput.terminalFailureMessage({ job: { status: "failed" }, versions: [] }) === "生成任务未返回可用图片", "A failed terminal single job has fallback copy");
+expect(singleOutput.terminalFailureMessage({ job: { status: "failed" }, versions: [{ id: "version_a" }] }) === null, "A usable version suppresses a terminal failure message");
+for (const state of ["empty", "loading", "result"]) {
+  const outputElements = { empty: {}, loading: {}, result: {} };
+  singleOutput.apply(outputElements, state);
+  expect(
+    Object.values(outputElements).filter((element) => !element.hidden).length === 1,
+    `The ${state} output state shows exactly one panel`
+  );
+}
 const succeededRevision = (status = "succeeded", failureCategory) => ({
   status: "fulfilled",
   value: { detail: { job: { status, slots: [{ failureCategory }] } } }
@@ -215,6 +245,12 @@ expect(
 expect(singleDraftSection.includes('singleWorkspaceRuntime.promptSource = "ai"'), "AI optimization records the inferred AI prompt source");
 expect(singleDraftSection.includes('apiRequest("/api/single-prompt-drafts"'), "The existing AI draft action still uses the prompt draft API");
 const singleGenerationSection = app.slice(app.indexOf("async function generateSingle()"), app.indexOf('document.querySelector("#generateSingle").addEventListener'));
+expect(html.includes('<script src="singleOutputState.js"></script>'), "Single output state loads before the application");
+expect(app.includes("function setSingleOutputState(state)"), "Single output panels use one state application wrapper");
+expect(!/singleOutput(?:Empty|Loading|GeneratedArt)"\)\.hidden\s*=/.test(app), "Single output panels are not toggled independently");
+expect(singleGenerationSection.includes("FrameSingleOutputState.stateForJob(completed)"), "Single completion derives output state from the terminal payload");
+expect(singleGenerationSection.includes("FrameSingleOutputState.terminalFailureMessage(completed)"), "Single completion stops on terminal failure before success UI");
+expect(!singleGenerationSection.includes('setSingleOutputState("result")'), "Failed single completion is never forced into a result panel");
 expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
 expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
 expect(singleGenerationSection.includes("promptSource: singleWorkspaceRuntime.promptSource"), "Single generation uses the inferred prompt source state");
