@@ -145,6 +145,13 @@ function normalizeImageModel(model) {
   return value;
 }
 
+function sourceAssetOrder(left, right, sourceImageId) {
+  if (!sourceImageId || left.id === right.id) return 0;
+  if (left.id === sourceImageId) return -1;
+  if (right.id === sourceImageId) return 1;
+  return 0;
+}
+
 function sortedInputAssets(input) {
   const assets = Array.isArray(input.assets) ? [...input.assets] : [];
   if (input.operationMode === "exact_edit") {
@@ -159,18 +166,21 @@ function sortedInputAssets(input) {
     });
   }
 
+  const sourceImageId = input.assetRoles?.sourceImageId;
   const manifestOrder = new Map((input.prompt?.assetManifest || []).map((item, index) => (
     [item.assetId, Number.isInteger(item.order) ? item.order : index]
   )));
   if (manifestOrder.size) {
     return assets.sort((a, b) => (
-      (manifestOrder.has(a.id) ? manifestOrder.get(a.id) : referenceAssetPriority(a) + 1000)
-      - (manifestOrder.has(b.id) ? manifestOrder.get(b.id) : referenceAssetPriority(b) + 1000)
+      sourceAssetOrder(a, b, sourceImageId)
+      || (manifestOrder.has(a.id) ? manifestOrder.get(a.id) : referenceAssetPriority(a) + 1000)
+        - (manifestOrder.has(b.id) ? manifestOrder.get(b.id) : referenceAssetPriority(b) + 1000)
       || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)
     ));
   }
   return assets.sort((a, b) => (
-    referenceAssetPriority(a) - referenceAssetPriority(b)
+    sourceAssetOrder(a, b, sourceImageId)
+    || referenceAssetPriority(a) - referenceAssetPriority(b)
     || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)
   ));
 }

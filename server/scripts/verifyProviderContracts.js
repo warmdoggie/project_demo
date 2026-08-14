@@ -690,6 +690,31 @@ async function main() {
       "APIMart should send up to ten reference images by default"
     );
 
+    const revisionTarget = {
+      id: "asset_revision_target",
+      type: "generated_output",
+      fileName: "revision-target.png",
+      mimeType: "image/png",
+      storageType: "local",
+      objectKey: "frame/tasks/provider-contracts/sources/source.png"
+    };
+    await apimartProvider.generate({
+      assets: [...twelveReferences.slice(0, 10), revisionTarget],
+      assetRoles: { sourceImageId: revisionTarget.id },
+      imageType: "main",
+      requestedCount: 1,
+      prompt: { userPrompt: "revise the selected source image" },
+      modelConfig: { size: "1:1" }
+    });
+    expect(
+      apimartRequest.body.image_urls.length === 10,
+      "APIMart should retain the ten-image revision limit"
+    );
+    expect(
+      apimartRequest.body.image_urls[0] === "data:image/png;base64,c291cmNl",
+      "APIMart should send the suite revision source first before truncation"
+    );
+
     global.fetch = async () => jsonResponse({
       data: [{ b64_json: Buffer.from("openai-compatible-image").toString("base64"), mime_type: "image/png" }]
     });
