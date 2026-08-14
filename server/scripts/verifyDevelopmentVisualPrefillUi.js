@@ -9,6 +9,7 @@ const stylesSource = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8
 
 function fakeRoot() {
   const listeners = new Map();
+  let active = true;
   const sections = ["project", "import", "prefill", "workbench", "adjudication"].map((name) => ({
     dataset: { visualAnnotationSection: name },
     hidden: false
@@ -21,6 +22,11 @@ function fakeRoot() {
   ].map((id) => [id, { id, innerHTML: "" }]));
   return {
     hosts,
+    classList: {
+      add(name) { if (name === "active") active = true; },
+      remove(name) { if (name === "active") active = false; },
+      contains(name) { return name === "active" && active; }
+    },
     addEventListener(type, listener) {
       listeners.set(type, [...(listeners.get(type) || []), listener]);
     },
@@ -49,8 +55,9 @@ function eventTarget(selectors, properties = {}) {
 
 function deferred() {
   let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise; });
+  return { promise, reject, resolve };
 }
 
 async function settle() {
@@ -122,6 +129,17 @@ function reviewBatch(states = ["ready", "ready", "failed"]) {
   };
 }
 
+function twoExceptionBatch(states = ["ready", "ready", "failed"]) {
+  const batch = reviewBatch(states);
+  const second = batch.samples[1];
+  second.sampleId = "sample-exception-2";
+  second.reviewFlags = [{ fieldId: "number-field", reasons: ["low_confidence"] }];
+  second.modelResult.values = second.modelResult.values.map((entry) => entry.fieldId === "number-field"
+    ? { ...entry, confidence: 0.65 }
+    : entry);
+  return batch;
+}
+
 async function verify() {
   const operatorRoot = fakeRoot();
   workspace.create({
@@ -131,6 +149,32 @@ async function verify() {
   });
   assert.doesNotMatch(operatorRoot.hosts.visualAnnotationPrefillHost.innerHTML, /data-development-prefill-smoke/, "non-admin UI must not expose development paid-call controls");
 
+  const deniedRoot = fakeRoot();
+  const deniedCapability = deferred();
+  const deniedProject = { id: "project-denied", name: "Denied", status: "prepared", activePrefillBatchId: "formal-denied" };
+  const deniedController = workspace.create({
+    root: deniedRoot,
+    getCurrentUser: () => ({ id: "admin-denied", role: "admin" }),
+    request: async (requestPath) => {
+      if (requestPath === "/api/auth/users") return { users: [] };
+      if (requestPath === "/api/visual-annotations/projects?summary=true") return { projects: [deniedProject] };
+      if (/\/metrics$/.test(requestPath)) return { metrics: null };
+      if (requestPath.endsWith("/development-prefill/")) return deniedCapability.promise;
+      if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
+      return {};
+    }
+  });
+  await deniedController.activate();
+  const deniedOpen = deniedController.openAdminProject("project-denied");
+  await settle();
+  assert.equal(deniedController.getDevelopmentPrefillState().capability, "unknown");
+  assert.doesNotMatch(deniedRoot.hosts.visualAnnotationPrefillHost.innerHTML, /data-development-prefill-smoke/, "unknown capability never exposes paid controls");
+  assert.doesNotMatch(deniedRoot.hosts.visualAnnotationProjectHost.innerHTML, /data-development-prefill-smoke/, "unknown capability stays hidden in every host");
+  deniedCapability.reject(Object.assign(new Error("development access denied"), { status: 403 }));
+  await deniedOpen;
+  assert.equal(deniedController.getDevelopmentPrefillState().capability, "denied");
+  assert.doesNotMatch(deniedRoot.hosts.visualAnnotationPrefillHost.innerHTML, /data-development-prefill-smoke/, "a deferred 403 never exposes paid controls");
+
   const root = fakeRoot();
   const requests = [];
   const confirmations = [];
@@ -138,6 +182,7 @@ async function verify() {
   let timerSequence = 0;
   let currentBatch = null;
   let report = null;
+  let initialBatchMissing = true;
   const projects = [
     { id: "project-1", name: "Prepared One", status: "prepared", activePrefillBatchId: "formal-batch" },
     { id: "project-2", name: "Prepared Two", status: "prepared", activePrefillBatchId: "formal-batch-2" }
@@ -179,7 +224,13 @@ async function verify() {
       return { report };
     }
     if (requestPath.endsWith("/development-prefill/report")) return { report };
-    if (requestPath.endsWith("/development-prefill/")) return { batch: currentBatch };
+    if (requestPath.endsWith("/development-prefill/")) {
+      if (initialBatchMissing) {
+        initialBatchMissing = false;
+        throw Object.assign(new Error("batch not found"), { status: 404, code: "DEVELOPMENT_VISUAL_BATCH_NOT_FOUND" });
+      }
+      return { batch: currentBatch };
+    }
     if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
     return {};
   };
@@ -198,6 +249,7 @@ async function verify() {
   });
   await controller.activate();
   await controller.openAdminProject("project-1");
+  assert.equal(controller.getDevelopmentPrefillState().capability, "allowed", "an authorized batch-not-found response proves development capability");
   assert.match(root.hosts.visualAnnotationPrefillHost.innerHTML, /测试真实预标注/, "prepared admin projects expose the development capability");
   assert.match(root.hosts.visualAnnotationPrefillHost.innerHTML, /Simulation mode/, "formal simulation UI remains present");
 
@@ -295,6 +347,115 @@ async function verify() {
   assert.equal(timers.size, 1);
   controller.showSection("workbench");
   assert.equal(timers.size, 0, "leaving the prefill panel cancels polling");
+
+  const raceRoot = fakeRoot();
+  const raceProject = { id: "project-race", name: "Race", status: "prepared", activePrefillBatchId: "formal-race" };
+  let raceMode = "initial";
+  const staleGet = deferred();
+  const firstMutation = deferred();
+  const secondMutation = deferred();
+  const raceController = workspace.create({
+    root: raceRoot,
+    getCurrentUser: () => ({ id: "admin-race", role: "admin" }),
+    confirm: () => true,
+    request: async (requestPath) => {
+      if (requestPath === "/api/auth/users") return { users: [] };
+      if (requestPath === "/api/visual-annotations/projects?summary=true") return { projects: [raceProject] };
+      if (/\/metrics$/.test(requestPath)) return { metrics: null };
+      if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
+      if (requestPath.endsWith("/development-prefill/")) {
+        if (raceMode === "stale-get") return staleGet.promise;
+        return { batch: twoExceptionBatch() };
+      }
+      if (requestPath.includes("/samples/sample-exception/confirm")) return firstMutation.promise;
+      if (requestPath.includes("/samples/sample-exception-2/confirm")) return secondMutation.promise;
+      return {};
+    }
+  });
+  await raceController.activate();
+  await raceController.openAdminProject("project-race");
+  raceMode = "stale-get";
+  const oldReload = raceController.reloadDevelopmentPrefill();
+  await settle();
+  raceRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception" }
+  }));
+  await settle();
+  firstMutation.resolve({ batch: twoExceptionBatch(["confirmed", "ready", "failed"]) });
+  await settle();
+  assert.equal(raceController.getDevelopmentPrefillState().batch.samples[0].state, "confirmed");
+  assert.equal(raceController.getDevelopmentPrefillState().selectedSampleId, "sample-exception-2", "confirm image and next advances to the next ready exception");
+  staleGet.resolve({ batch: twoExceptionBatch(["ready", "ready", "failed"]) });
+  await oldReload;
+  assert.equal(raceController.getDevelopmentPrefillState().batch.samples[0].state, "confirmed", "an older same-project GET cannot overwrite a newer mutation");
+
+  raceMode = "initial";
+  await raceController.reloadDevelopmentPrefill();
+  const firstLateError = deferred();
+  const secondSuccess = deferred();
+  // Replace the settled deferreds for the mutation/mutation ordering case.
+  firstMutation.promise = firstLateError.promise;
+  secondMutation.promise = secondSuccess.promise;
+  raceRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception" }
+  }));
+  raceRoot.dispatch("click", eventTarget("[data-development-prefill-select-sample]", {
+    dataset: { developmentPrefillSelectSample: "sample-exception-2" }
+  }));
+  raceRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception-2" }
+  }));
+  await settle();
+  secondSuccess.resolve({ batch: twoExceptionBatch(["ready", "confirmed", "failed"]) });
+  await settle();
+  firstLateError.reject(new Error("older mutation failed"));
+  await settle();
+  const orderedState = raceController.getDevelopmentPrefillState();
+  assert.equal(orderedState.batch.samples[1].state, "confirmed", "an older mutation cannot overwrite a newer mutation response");
+  assert.equal(orderedState.error, "", "an older mutation error cannot overwrite newer success state");
+
+  const pollRoot = fakeRoot();
+  const pollProject = { id: "project-poll", name: "Poll", status: "prepared", activePrefillBatchId: "formal-poll" };
+  const pollFailure = deferred();
+  const pollTimers = new Map();
+  let pollTimerId = 0;
+  let pollRead = 0;
+  const pollController = workspace.create({
+    root: pollRoot,
+    getCurrentUser: () => ({ id: "admin-poll", role: "admin" }),
+    setTimeout: (callback, delay) => {
+      const id = ++pollTimerId;
+      pollTimers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout: (id) => pollTimers.delete(id),
+    request: async (requestPath) => {
+      if (requestPath === "/api/auth/users") return { users: [] };
+      if (requestPath === "/api/visual-annotations/projects?summary=true") return { projects: [pollProject] };
+      if (/\/metrics$/.test(requestPath)) return { metrics: null };
+      if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
+      if (requestPath.endsWith("/development-prefill/")) {
+        pollRead += 1;
+        if (pollRead === 1) return { batch: twoExceptionBatch(["pending", "ready", "failed"]) };
+        return pollFailure.promise;
+      }
+      return {};
+    }
+  });
+  await pollController.activate();
+  await pollController.openAdminProject("project-poll");
+  assert.equal(pollTimers.size, 1, "a pending batch schedules one poll");
+  const deferredPoll = [...pollTimers.values()][0];
+  pollTimers.clear();
+  const pollOperation = deferredPoll.callback();
+  await settle();
+  pollRoot.classList.remove("active");
+  pollFailure.reject(new Error("late poll failure"));
+  await pollOperation;
+  const deactivatedPollState = pollController.getDevelopmentPrefillState();
+  assert.equal(deactivatedPollState.error, "", "a rejected poll cannot write an error after view deactivation");
+  assert.equal(deactivatedPollState.polling, false, "a rejected poll cannot reschedule after view deactivation");
+  assert.doesNotMatch(pollRoot.hosts.visualAnnotationProjectHost.innerHTML, /late poll failure/, "a rejected stale poll cannot rerender obsolete errors");
 
   const staleRoot = fakeRoot();
   const staleBatch = deferred();

@@ -101,7 +101,8 @@
     const developmentPrefill = {
       projectId: "", batch: null, report: null,
       selectedSampleId: "", showAll: false,
-      pending: new Set(), error: "", pollTimer: null
+      pending: new Set(), error: "", pollTimer: null,
+      capability: "unknown", requestVersion: 0
     };
     let activeSection = null;
     let currentIdentityKey = null;
@@ -621,6 +622,11 @@
         && options.getCurrentUser()?.role === "admin";
     }
 
+    function developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion) {
+      return developmentContextMatches(projectId, expectedIdentityEpoch)
+        && requestVersion === developmentPrefill.requestVersion;
+    }
+
     function developmentHasWork(batch = developmentPrefill.batch) {
       return (batch?.samples || []).some((sample) => sample.state === "pending" || sample.state === "running");
     }
@@ -720,7 +726,8 @@
     }
 
     function developmentPrefillMarkup() {
-      if (options.getCurrentUser()?.role !== "admin" || !developmentPrefill.projectId || developmentPrefill.projectId !== admin.projectId) return "";
+      if (options.getCurrentUser()?.role !== "admin" || developmentPrefill.capability !== "allowed"
+        || !developmentPrefill.projectId || developmentPrefill.projectId !== admin.projectId) return "";
       const batch = developmentPrefill.batch;
       const counts = developmentCounts();
       const samples = batch?.samples || [];
@@ -781,6 +788,7 @@
 
     function resetDevelopmentPrefill(projectId = "") {
       cancelDevelopmentPolling();
+      developmentPrefill.requestVersion += 1;
       developmentPrefill.projectId = String(projectId || "").trim();
       developmentPrefill.batch = null;
       developmentPrefill.report = null;
@@ -788,33 +796,47 @@
       developmentPrefill.showAll = false;
       developmentPrefill.pending = new Set();
       developmentPrefill.error = "";
+      developmentPrefill.capability = "unknown";
     }
 
     async function reloadDevelopmentPrefill({ polling = false } = {}) {
       const projectId = developmentPrefill.projectId;
       if (!projectId || developmentPrefill.pending.has("reload")) return developmentPrefill.batch;
       const expectedIdentityEpoch = identityEpoch;
-      developmentPrefill.pending.add("reload");
+      const requestVersion = ++developmentPrefill.requestVersion;
+      const pending = developmentPrefill.pending;
+      pending.add("reload");
       if (!polling) { renderProject(); renderPrefill(); }
       try {
         const result = await request(developmentPath(""), { method: "GET" });
-        if (!developmentContextMatches(projectId, expectedIdentityEpoch) || !developmentViewIsActive()) return null;
+        if (!developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion) || !developmentViewIsActive()) return null;
+        developmentPrefill.capability = "allowed";
         developmentPrefill.error = "";
         return setDevelopmentBatch(result?.batch || null);
       } catch (error) {
-        if (!developmentContextMatches(projectId, expectedIdentityEpoch)) return null;
+        if (!developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion)) return null;
+        if (polling && !developmentViewIsActive()) return null;
         if (error?.status === 404 || error?.code === "DEVELOPMENT_VISUAL_BATCH_NOT_FOUND") {
+          developmentPrefill.capability = "allowed";
           developmentPrefill.error = "";
           return setDevelopmentBatch(null);
         }
-        if (error?.status === 403) resetDevelopmentPrefill();
+        if (error?.status === 403) {
+          cancelDevelopmentPolling();
+          developmentPrefill.capability = "denied";
+          developmentPrefill.batch = null;
+          developmentPrefill.report = null;
+          developmentPrefill.selectedSampleId = "";
+          developmentPrefill.error = "";
+        }
         else developmentPrefill.error = error.message;
         renderProject();
         renderPrefill();
         return null;
       } finally {
-        if (developmentContextMatches(projectId, expectedIdentityEpoch)) {
-          developmentPrefill.pending.delete("reload");
+        pending.delete("reload");
+        if (developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion)
+          && (!polling || developmentViewIsActive())) {
           renderProject();
           renderPrefill();
           scheduleDevelopmentPolling();
@@ -827,34 +849,38 @@
       return typeof confirm === "function" && confirm(message) === true;
     }
 
-    async function developmentMutation(key, segments, requestOptions, responseKey = "batch") {
+    async function developmentMutation(key, segments, requestOptions, responseKey = "batch", advanceFromSampleId = "") {
       if (developmentPrefill.pending.has(key)) return null;
       const projectId = developmentPrefill.projectId;
       const expectedIdentityEpoch = identityEpoch;
-      developmentPrefill.pending.add(key);
+      const requestVersion = ++developmentPrefill.requestVersion;
+      const pending = developmentPrefill.pending;
+      pending.add(key);
       developmentPrefill.error = "";
       renderProject();
       renderPrefill();
       try {
         const result = await request(developmentPath(...segments), requestOptions);
-        if (!developmentContextMatches(projectId, expectedIdentityEpoch)) return null;
+        if (!developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion)) return null;
         if (responseKey === "report") {
           developmentPrefill.report = clone(result?.report || null);
           renderProject();
           renderPrefill();
           return developmentPrefill.report;
         }
-        return setDevelopmentBatch(result?.batch || null);
+        const batch = setDevelopmentBatch(result?.batch || null);
+        if (advanceFromSampleId) advanceDevelopmentSample(advanceFromSampleId);
+        return batch;
       } catch (error) {
-        if (developmentContextMatches(projectId, expectedIdentityEpoch)) {
+        if (developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion)) {
           developmentPrefill.error = error.message;
           renderProject();
           renderPrefill();
         }
         return null;
       } finally {
-        if (developmentContextMatches(projectId, expectedIdentityEpoch)) {
-          developmentPrefill.pending.delete(key);
+        pending.delete(key);
+        if (developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion)) {
           renderProject();
           renderPrefill();
           scheduleDevelopmentPolling();
@@ -896,6 +922,18 @@
       return developmentPrefill.showAll;
     }
 
+    function advanceDevelopmentSample(confirmedSampleId) {
+      const next = (developmentPrefill.batch?.samples || []).find((sample) => sample.sampleId !== confirmedSampleId
+        && sample.state === "ready" && sample.reviewFlags?.length);
+      if (!next) return selectDevelopmentSample();
+      developmentPrefill.selectedSampleId = next.sampleId;
+      developmentPrefill.showAll = false;
+      developmentSampleValues(next);
+      renderProject();
+      renderPrefill();
+      return next;
+    }
+
     function setDevelopmentFieldValue(fieldId, patch = {}) {
       const sample = selectDevelopmentSample();
       if (!sample || sample.state !== "ready") throw new Error("A ready development sample is required");
@@ -917,7 +955,7 @@
       return developmentMutation(`confirm:${sampleId}`, ["samples", encodeURIComponent(sampleId), "confirm"], {
         method: "PATCH",
         body: { values: clone(developmentSampleValues(sample)), resolvedFieldIds }
-      });
+      }, "batch", sampleId);
     }
 
     function bulkConfirmDevelopmentSamples() {
@@ -1594,6 +1632,8 @@
         selectedSampleId: developmentPrefill.selectedSampleId,
         showAll: developmentPrefill.showAll,
         error: developmentPrefill.error,
+        capability: developmentPrefill.capability,
+        requestVersion: developmentPrefill.requestVersion,
         polling: developmentPrefill.pollTimer !== null
       }),
       getAdjudicationState,
