@@ -1,15 +1,19 @@
 from datetime import date
 from dataclasses import fields
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 
+from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas as pdf_canvas
 from reportlab.lib.pagesizes import A4
+from reportlab.platypus import SimpleDocTemplate, Table
 
 from scripts.software_copyright.build_text_materials import (
     ManualSection,
@@ -36,6 +40,8 @@ from scripts.software_copyright.verify_materials import (
     inspect_source_pdf,
     load_metadata,
     validate_metadata,
+    verify_bundle,
+    write_build_manifest,
 )
 
 
@@ -48,6 +54,7 @@ APPLICATION_PDF_PATH = (
     / "frame-v1.0"
     / "01-申请信息表.pdf"
 )
+SOURCE_PDF_PATH = APPLICATION_PDF_PATH.with_name("02-源代码鉴别材料.pdf")
 MANUAL_DOCX_PATH = (
     Path(__file__).resolve().parents[3]
     / "docs"
@@ -56,6 +63,15 @@ MANUAL_DOCX_PATH = (
     / "03-软件说明书.docx"
 )
 MANUAL_PDF_PATH = MANUAL_DOCX_PATH.with_suffix(".pdf")
+BUNDLE_PATH = APPLICATION_PDF_PATH.parent
+EXPECTED_BUNDLE_FILENAMES = (
+    "01-申请信息表.docx",
+    "01-申请信息表.pdf",
+    "02-源代码鉴别材料.pdf",
+    "03-软件说明书.docx",
+    "03-软件说明书.pdf",
+    "04-提交检查清单.md",
+)
 
 
 class MetadataValidationTests(unittest.TestCase):
@@ -283,7 +299,10 @@ class SourceMaterialTests(unittest.TestCase):
                 output,
                 "FRAME电商商品图智能制作系统 V1.0",
             )
-            report = inspect_source_pdf(output)
+            report = inspect_source_pdf(
+                output,
+                expected_source_lines=select_deposit_lines(lines),
+            )
 
         self.assertEqual(report.page_count, 60)
         self.assertEqual(report.source_lines_per_page, [50] * 60)
@@ -298,6 +317,50 @@ class SourceMaterialTests(unittest.TestCase):
         validate_deposit_lines(selected)
 
         self.assertEqual(len(selected), 3000)
+
+    def test_source_pdf_verifier_rejects_wrong_geometry_font_and_source_rows(self):
+        repo = Path(__file__).resolve().parents[3]
+        expected = select_deposit_lines(
+            collect_source_lines(repo, load_manifest(MANIFEST_PATH))
+        )
+        report = inspect_source_pdf(SOURCE_PDF_PATH, expected_source_lines=expected)
+
+        self.assertTrue(report.a4_portrait_valid)
+        self.assertTrue(report.embedded_chinese_fixed_width_font_valid)
+        self.assertTrue(report.source_sequence_valid)
+        self.assertTrue(report.source_fidelity_valid)
+        self.assertTrue(report.source_rows_unique)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            malformed_path = Path(temp_dir) / "malformed-source.pdf"
+            reader = PdfReader(SOURCE_PDF_PATH)
+            writer = PdfWriter()
+            writer.clone_document_from_reader(reader)
+            writer.pages[0].mediabox.upper_right = (612, 792)
+            font = writer.pages[0]["/Resources"]["/Font"]["/F2+0"].get_object()
+            font["/FontDescriptor"].get_object().pop("/FontFile2")
+            with malformed_path.open("wb") as output:
+                writer.write(output)
+
+            malformed = inspect_source_pdf(
+                malformed_path,
+                expected_source_lines=[
+                    expected[0],
+                    expected[0],
+                    SourceLine(
+                        expected[2].source_path,
+                        expected[2].source_line,
+                        "altered source text",
+                    ),
+                    *expected[3:],
+                ],
+            )
+
+        self.assertFalse(malformed.a4_portrait_valid)
+        self.assertFalse(malformed.embedded_chinese_fixed_width_font_valid)
+        self.assertFalse(malformed.source_sequence_valid)
+        self.assertFalse(malformed.source_fidelity_valid)
+        self.assertTrue(malformed.source_rows_unique)
 
 
 class TextMaterialTests(unittest.TestCase):
@@ -360,13 +423,72 @@ class TextMaterialTests(unittest.TestCase):
         self.assertEqual(report.active_submission_blockers, 1)
 
     def test_generated_application_pdf_retains_required_fields(self):
+        repo = Path(__file__).resolve().parents[3]
+        current_source_count = len(
+            collect_source_lines(repo, load_manifest(MANIFEST_PATH))
+        )
         report = inspect_application_pdf(
             APPLICATION_PDF_PATH,
             load_metadata(METADATA_PATH),
+            source_line_count=current_source_count,
         )
 
         self.assertTrue(report.identity_valid)
         self.assertTrue(report.required_fields_present)
+        self.assertTrue(report.publication_status_valid)
+        self.assertTrue(report.source_line_count_valid)
+        self.assertTrue(report.applicant_actions_valid)
+        self.assertTrue(report.forbidden_content_clean)
+
+    def test_application_pdf_verifier_rejects_wrong_exact_values_and_statuses(self):
+        metadata = load_metadata(METADATA_PATH)
+        repo = Path(__file__).resolve().parents[3]
+        current_source_count = len(
+            collect_source_lines(repo, load_manifest(MANIFEST_PATH))
+        )
+        rows = build_application_fields(metadata, current_source_count)
+        display_status = {
+            "confirmed": "已确认",
+            "applicant_action": "申请人补充",
+            "submission_blocker": "提交阻断",
+        }
+        table_rows = [["字段", "建议填写内容", "状态", "说明"]]
+        for row in rows:
+            value = row.value
+            status = display_status[row.status]
+            if row.label == "发表状态":
+                value = "已发表"
+            elif row.label == "源程序量":
+                value = f"{current_source_count - 1}行"
+            elif row.label == "统一社会信用代码":
+                value = "91330100XXXXXXXXXX"
+                status = "已确认"
+            elif row.label == "技术特点":
+                value = "使用Qwen服务"
+            table_rows.append([row.label, value, status, row.note])
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "malformed-application.pdf"
+            font_name = _register_font()
+            document = SimpleDocTemplate(str(output), pagesize=A4)
+            table = Table(table_rows, repeatRows=1)
+            table.setStyle(
+                [
+                    ("FONTNAME", (0, 0), (-1, -1), font_name),
+                    ("FONTSIZE", (0, 0), (-1, -1), 6),
+                ]
+            )
+            document.build([table])
+            report = inspect_application_pdf(
+                output,
+                metadata,
+                source_line_count=current_source_count,
+            )
+
+        self.assertFalse(report.publication_status_valid)
+        self.assertFalse(report.source_line_count_valid)
+        self.assertFalse(report.applicant_actions_valid)
+        self.assertFalse(report.forbidden_content_clean)
 
     def test_application_docx_uses_required_preset_and_table_geometry(self):
         from docx import Document
@@ -672,6 +794,88 @@ class ManualTests(unittest.TestCase):
 
         self.assertFalse(report.forbidden_content_clean)
         self.assertEqual(report.blank_pages, [2])
+
+
+class BundleTests(unittest.TestCase):
+    def test_bundle_requires_every_declared_artifact(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            report = verify_bundle(Path(temp_dir), load_metadata(METADATA_PATH))
+
+        self.assertIn("缺少02-源代码鉴别材料.pdf", report.errors)
+
+    def test_manifest_records_hashes_and_submission_blocker_deterministically(self):
+        report = verify_bundle(BUNDLE_PATH, load_metadata(METADATA_PATH))
+        manifest = report.to_dict()
+
+        self.assertTrue(all(item["sha256"] for item in manifest["files"]))
+        self.assertEqual(manifest["errors"], [])
+        self.assertEqual(
+            manifest["submission_blockers"],
+            ["开发完成日期需在2026-08-31后复核"],
+        )
+        by_name = {item["filename"]: item for item in manifest["files"]}
+        self.assertEqual(list(by_name), list(EXPECTED_BUNDLE_FILENAMES))
+        self.assertEqual(by_name["01-申请信息表.pdf"]["page_count"], 3)
+        self.assertEqual(by_name["02-源代码鉴别材料.pdf"]["page_count"], 60)
+        self.assertEqual(
+            by_name["02-源代码鉴别材料.pdf"]["source_line_count"],
+            3000,
+        )
+        self.assertEqual(by_name["03-软件说明书.pdf"]["page_count"], 5)
+        self.assertEqual(by_name["03-软件说明书.docx"]["embedded_images"], 0)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            first = Path(temp_dir) / "first.json"
+            second = Path(temp_dir) / "second.json"
+            write_build_manifest(report, first)
+            write_build_manifest(report, second)
+
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            self.assertEqual(
+                json.loads(first.read_text(encoding="utf-8")),
+                manifest,
+            )
+
+    def test_bundle_rejects_an_unexpected_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bundle = Path(temp_dir)
+            for source in BUNDLE_PATH.iterdir():
+                if source.is_file():
+                    shutil.copy2(source, bundle / source.name)
+            (bundle / "unexpected.txt").write_text("unexpected", encoding="utf-8")
+
+            report = verify_bundle(bundle, load_metadata(METADATA_PATH))
+
+        self.assertIn("存在未声明文件unexpected.txt", report.errors)
+
+    def test_bundle_cli_separates_technical_errors_and_business_blockers(self):
+        repo = Path(__file__).resolve().parents[3]
+        script = repo / "scripts" / "software_copyright" / "verify_materials.py"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bundle = Path(temp_dir)
+            for source in BUNDLE_PATH.iterdir():
+                if source.is_file() and source.name != "BUILD-MANIFEST.json":
+                    shutil.copy2(source, bundle / source.name)
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--bundle",
+                    str(bundle),
+                    "--write-manifest",
+                ],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                check=False,
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertTrue((bundle / "BUILD-MANIFEST.json").is_file())
+        self.assertIn("技术错误: 0", completed.stdout)
+        self.assertIn("业务提交阻断项: 1", completed.stdout)
 
 
 if __name__ == "__main__":

@@ -1,13 +1,20 @@
 import argparse
-from dataclasses import dataclass
+from dataclasses import asdict
+from dataclasses import dataclass, replace
 from datetime import date
+import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 import zipfile
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from docx import Document
 import pdfplumber
+from pypdf import PdfReader
 
 
 EXPECTED_SOURCE_HEADER = "FRAME电商商品图智能制作系统 V1.0"
@@ -42,12 +49,21 @@ class SourcePdfReport:
     header_valid: bool
     page_numbering_valid: bool
     forbidden_content_clean: bool
+    a4_portrait_valid: bool
+    embedded_chinese_fixed_width_font_valid: bool
+    source_sequence_valid: bool
+    source_fidelity_valid: bool
+    source_rows_unique: bool
 
 
 @dataclass(frozen=True)
 class ApplicationPdfReport:
     identity_valid: bool
     required_fields_present: bool
+    publication_status_valid: bool
+    source_line_count_valid: bool
+    applicant_actions_valid: bool
+    forbidden_content_clean: bool
 
 
 @dataclass(frozen=True)
@@ -68,6 +84,260 @@ class ManualMaterialReport:
     text_within_page_bounds: bool
     page_count: int
     blank_pages: list[int]
+
+
+@dataclass(frozen=True)
+class ArtifactResult:
+    filename: str
+    sha256: str
+    size_bytes: int
+    page_count: int | None = None
+    source_line_count: int | None = None
+    embedded_images: int | None = None
+
+
+@dataclass(frozen=True)
+class VerificationReport:
+    files: list[ArtifactResult]
+    errors: list[str]
+    submission_blockers: list[str]
+
+    def to_dict(self) -> dict:
+        return {
+            "files": [asdict(item) for item in self.files],
+            "errors": list(self.errors),
+            "submission_blockers": list(self.submission_blockers),
+        }
+
+
+EXPECTED_BUNDLE_FILES = (
+    "01-申请信息表.docx",
+    "01-申请信息表.pdf",
+    "02-源代码鉴别材料.pdf",
+    "03-软件说明书.docx",
+    "03-软件说明书.pdf",
+    "04-提交检查清单.md",
+)
+
+
+def _replace_artifact_metrics(
+    artifact: ArtifactResult,
+    **metrics: int,
+) -> ArtifactResult:
+    return replace(artifact, **metrics)
+
+
+def _identity_valid(text: str, metadata: dict) -> bool:
+    return all(
+        value in text
+        for value in (
+            metadata["software_name"],
+            metadata["version"],
+            metadata["copyright_owner"],
+        )
+    )
+
+
+def _docx_image_count(path: Path) -> int:
+    with zipfile.ZipFile(path) as package:
+        return sum(
+            name.startswith("word/media/") and not name.endswith("/")
+            for name in package.namelist()
+        )
+
+
+def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
+    errors = []
+    files_by_name = {}
+    for filename in EXPECTED_BUNDLE_FILES:
+        path = output_dir / filename
+        if not path.is_file():
+            errors.append(f"缺少{filename}")
+            continue
+        files_by_name[filename] = ArtifactResult(
+            filename=filename,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            size_bytes=path.stat().st_size,
+        )
+    allowed = {*EXPECTED_BUNDLE_FILES, "BUILD-MANIFEST.json"}
+    if output_dir.is_dir():
+        for path in sorted(output_dir.iterdir(), key=lambda item: item.name):
+            if path.is_file() and path.name not in allowed:
+                errors.append(f"存在未声明文件{path.name}")
+
+    repo = Path(__file__).resolve().parents[2]
+    source_line_count = None
+    expected_source_lines = None
+    try:
+        from scripts.software_copyright.build_source_material import (
+            collect_source_lines,
+            load_manifest,
+            select_deposit_lines,
+        )
+
+        source_manifest = load_manifest(
+            Path(__file__).resolve().parent / "source_manifest.json"
+        )
+        collected_source_lines = collect_source_lines(repo, source_manifest)
+        source_line_count = len(collected_source_lines)
+        expected_source_lines = select_deposit_lines(collected_source_lines)
+    except (OSError, ValueError, KeyError) as exc:
+        errors.append(f"源代码清单校验失败:{exc}")
+
+    application_docx = output_dir / "01-申请信息表.docx"
+    application_pdf = output_dir / "01-申请信息表.pdf"
+    source_pdf = output_dir / "02-源代码鉴别材料.pdf"
+    manual_docx = output_dir / "03-软件说明书.docx"
+    manual_pdf = output_dir / "03-软件说明书.pdf"
+    checklist = output_dir / "04-提交检查清单.md"
+
+    if application_docx.is_file():
+        try:
+            document = Document(application_docx)
+            application_docx_text = "\n".join(
+                [paragraph.text for paragraph in document.paragraphs]
+                + [cell.text for table in document.tables for row in table.rows for cell in row.cells]
+            )
+            image_count = _docx_image_count(application_docx)
+            files_by_name[application_docx.name] = _replace_artifact_metrics(
+                files_by_name[application_docx.name],
+                embedded_images=image_count,
+            )
+            if not _identity_valid(application_docx_text, metadata):
+                errors.append("01-申请信息表.docx身份信息不一致")
+            if MANUAL_FORBIDDEN_VENDOR_PATTERN.search(application_docx_text):
+                errors.append("01-申请信息表.docx包含禁用内容")
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            errors.append(f"01-申请信息表.docx校验失败:{exc}")
+
+    if application_pdf.is_file() and source_line_count is not None:
+        try:
+            application_report = inspect_application_pdf(
+                application_pdf,
+                metadata,
+                source_line_count=source_line_count,
+            )
+            application_pages = len(PdfReader(application_pdf).pages)
+            files_by_name[application_pdf.name] = _replace_artifact_metrics(
+                files_by_name[application_pdf.name],
+                page_count=application_pages,
+                source_line_count=source_line_count,
+            )
+            if application_pages != 3:
+                errors.append(f"01-申请信息表.pdf页数应为3，实际为{application_pages}")
+            if not application_report.identity_valid:
+                errors.append("01-申请信息表.pdf身份信息不一致")
+            if not application_report.required_fields_present:
+                errors.append("01-申请信息表.pdf缺少必填字段")
+            if not application_report.publication_status_valid:
+                errors.append("01-申请信息表.pdf发表状态必须为未发表且状态为已确认")
+            if not application_report.source_line_count_valid:
+                errors.append(
+                    f"01-申请信息表.pdf源程序量必须为当前收集值{source_line_count}行"
+                )
+            if not application_report.applicant_actions_valid:
+                errors.append("01-申请信息表.pdf申请人补充字段值或状态不准确")
+            if not application_report.forbidden_content_clean:
+                errors.append("01-申请信息表.pdf包含禁用内容")
+        except Exception as exc:
+            errors.append(f"01-申请信息表.pdf校验失败:{exc}")
+
+    if source_pdf.is_file() and expected_source_lines is not None:
+        try:
+            source_report = inspect_source_pdf(
+                source_pdf,
+                expected_source_lines=expected_source_lines,
+            )
+            files_by_name[source_pdf.name] = _replace_artifact_metrics(
+                files_by_name[source_pdf.name],
+                page_count=source_report.page_count,
+                source_line_count=sum(source_report.source_lines_per_page),
+            )
+            source_checks = {
+                "页数必须为60": source_report.page_count == 60,
+                "每页必须为50行源代码": source_report.source_lines_per_page == [50] * 60,
+                "页眉不一致": source_report.header_valid,
+                "页码不连续": source_report.page_numbering_valid,
+                "包含禁用内容": source_report.forbidden_content_clean,
+                "页面必须为A4纵向": source_report.a4_portrait_valid,
+                "未使用嵌入式中文等宽字体": source_report.embedded_chinese_fixed_width_font_valid,
+                "源代码沟槽序列与当前清单不一致": source_report.source_sequence_valid,
+                "源代码正文与仓库不一致": source_report.source_fidelity_valid,
+                "源代码行不唯一": source_report.source_rows_unique,
+            }
+            errors.extend(
+                f"02-源代码鉴别材料.pdf{message}"
+                for message, valid in source_checks.items()
+                if not valid
+            )
+        except Exception as exc:
+            errors.append(f"02-源代码鉴别材料.pdf校验失败:{exc}")
+
+    if manual_docx.is_file() and manual_pdf.is_file():
+        try:
+            manual_report = inspect_manual_materials(manual_docx, manual_pdf, metadata)
+            files_by_name[manual_docx.name] = _replace_artifact_metrics(
+                files_by_name[manual_docx.name],
+                embedded_images=_docx_image_count(manual_docx),
+            )
+            files_by_name[manual_pdf.name] = _replace_artifact_metrics(
+                files_by_name[manual_pdf.name],
+                page_count=manual_report.page_count,
+            )
+            manual_checks = {
+                "标题层级不完整": manual_report.required_headings_present,
+                "必须为零图片": manual_report.zero_images,
+                "身份信息不一致": manual_report.identity_valid,
+                "包含禁用内容": manual_report.forbidden_content_clean,
+                "页眉不一致": manual_report.header_valid,
+                "页码不连续": manual_report.page_numbering_valid,
+                "文字超出页面边界": manual_report.text_within_page_bounds,
+                "页数必须为5": manual_report.page_count == 5,
+                "存在空白正文页": manual_report.blank_pages == [],
+            }
+            errors.extend(
+                f"03-软件说明书{message}"
+                for message, valid in manual_checks.items()
+                if not valid
+            )
+        except Exception as exc:
+            errors.append(f"03-软件说明书校验失败:{exc}")
+
+    if checklist.is_file():
+        try:
+            checklist_report = inspect_submission_checklist(checklist, metadata)
+            checklist_text = checklist.read_text(encoding="utf-8")
+            if not checklist_report.identity_valid:
+                errors.append("04-提交检查清单.md身份信息不一致")
+            if checklist_report.active_submission_blockers != 1:
+                errors.append("04-提交检查清单.md必须恰有一个活动提交阻断项")
+            if not checklist_report.signature_upload_present:
+                errors.append("04-提交检查清单.md缺少签章上传检查")
+            if MANUAL_FORBIDDEN_VENDOR_PATTERN.search(checklist_text):
+                errors.append("04-提交检查清单.md包含禁用内容")
+        except (OSError, UnicodeError) as exc:
+            errors.append(f"04-提交检查清单.md校验失败:{exc}")
+
+    blockers = []
+    if metadata.get("completion_date_status") == "tentative":
+        blockers.append(
+            f"开发完成日期需在{metadata['completion_date']}后复核"
+        )
+    files = [
+        files_by_name[filename]
+        for filename in EXPECTED_BUNDLE_FILES
+        if filename in files_by_name
+    ]
+    return VerificationReport(files, errors, blockers)
+
+
+def write_build_manifest(report: VerificationReport, output: Path) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(report.to_dict(), ensure_ascii=False, indent=2, sort_keys=True)
+        + "\n",
+        encoding="utf-8",
+    )
 
 
 def load_metadata(path: Path) -> dict:
@@ -108,9 +378,62 @@ def _contains_environment_configuration(text: str) -> bool:
     )
 
 
-def inspect_source_pdf(path: Path) -> SourcePdfReport:
+def _font_supports_embedded_fixed_width_chinese(font: dict) -> bool:
+    descriptor_reference = font.get("/FontDescriptor")
+    to_unicode_reference = font.get("/ToUnicode")
+    widths = font.get("/Widths")
+    if not descriptor_reference or not to_unicode_reference or not widths:
+        return False
+    descriptor = descriptor_reference.get_object()
+    if not any(descriptor.get(key) for key in ("/FontFile", "/FontFile2", "/FontFile3")):
+        return False
+
+    mappings = {
+        int(source, 16): int(target, 16)
+        for source, target in re.findall(
+            rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]{4,6})>",
+            to_unicode_reference.get_object().get_data(),
+        )
+    }
+    first_char = int(font.get("/FirstChar", 0))
+    unicode_widths = {
+        unicode_value: float(widths[char_code - first_char])
+        for char_code, unicode_value in mappings.items()
+        if first_char <= char_code < first_char + len(widths)
+    }
+    ascii_widths = {
+        width for code, width in unicode_widths.items() if 0x20 <= code <= 0x7E
+    }
+    chinese_widths = {
+        width for code, width in unicode_widths.items() if 0x3400 <= code <= 0x9FFF
+    }
+    return bool(chinese_widths) and len(ascii_widths) == 1 and len(chinese_widths) == 1
+
+
+def _source_rows_from_page_texts(page_texts: list[str]) -> list[tuple[str, str]]:
+    rows = []
+    for text in page_texts:
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if line.startswith("SRC "):
+                source_text = lines[index + 1] if index + 1 < len(lines) else ""
+                rows.append((line.removeprefix("SRC "), source_text))
+    return rows
+
+
+def inspect_source_pdf(
+    path: Path,
+    expected_source_lines: list | None = None,
+) -> SourcePdfReport:
+    if expected_source_lines is None:
+        from scripts.software_copyright.build_source_material import (
+            select_deposit_lines,
+        )
+
+        expected_source_lines = select_deposit_lines(_current_collected_source_lines())
     with pdfplumber.open(path) as document:
         page_texts = [page.extract_text() or "" for page in document.pages]
+    reader = PdfReader(path)
 
     line_counts = [len(re.findall(r"\bSRC\s", text)) for text in page_texts]
     header_valid = all(EXPECTED_SOURCE_HEADER in text for text in page_texts)
@@ -125,16 +448,82 @@ def inspect_source_pdf(path: Path) -> SourcePdfReport:
         or ENV_SOURCE_PATH_PATTERN.search(text)
         for text in page_texts
     )
+    a4_width, a4_height = 595.2756, 841.8898
+    a4_portrait_valid = bool(reader.pages) and all(
+        abs(float(page.mediabox.width) - a4_width) <= 0.1
+        and abs(float(page.mediabox.height) - a4_height) <= 0.1
+        and float(page.mediabox.height) > float(page.mediabox.width)
+        for page in reader.pages
+    )
+    embedded_font_valid = bool(reader.pages) and all(
+        any(
+            _font_supports_embedded_fixed_width_chinese(reference.get_object())
+            for reference in page.get("/Resources", {}).get("/Font", {}).values()
+        )
+        for page in reader.pages
+    )
+    exact_page_texts = [page.extract_text() or "" for page in reader.pages]
+    actual_rows = _source_rows_from_page_texts(exact_page_texts)
+    source_rows_unique = (
+        len(actual_rows) == 3000
+        and len({gutter for gutter, _ in actual_rows}) == 3000
+    )
+    expected_gutters = [
+        f"{line.source_path}:{line.source_line}" for line in expected_source_lines
+    ]
+    expected_texts = [line.text for line in expected_source_lines]
+    source_sequence_valid = [gutter for gutter, _ in actual_rows] == expected_gutters
+    source_fidelity_valid = [text for _, text in actual_rows] == expected_texts
     return SourcePdfReport(
         page_count=len(page_texts),
         source_lines_per_page=line_counts,
         header_valid=header_valid,
         page_numbering_valid=page_numbering_valid,
         forbidden_content_clean=forbidden_content_clean,
+        a4_portrait_valid=a4_portrait_valid,
+        embedded_chinese_fixed_width_font_valid=embedded_font_valid,
+        source_sequence_valid=source_sequence_valid,
+        source_fidelity_valid=source_fidelity_valid,
+        source_rows_unique=source_rows_unique,
     )
 
 
-def inspect_application_pdf(path: Path, metadata: dict) -> ApplicationPdfReport:
+def _application_rows(path: Path) -> dict[str, tuple[str, str, str]]:
+    rows = {}
+    with pdfplumber.open(path) as document:
+        for page in document.pages:
+            for table in page.extract_tables():
+                for raw_row in table:
+                    cells = [
+                        re.sub(r"\s+", "", cell)
+                        for cell in raw_row
+                        if cell and re.sub(r"\s+", "", cell)
+                    ]
+                    if len(cells) >= 4 and cells[0] not in {"字段", "None"}:
+                        rows[cells[0]] = (cells[1], cells[2], cells[3])
+    return rows
+
+
+def _current_collected_source_lines() -> list:
+    from scripts.software_copyright.build_source_material import (
+        collect_source_lines,
+        load_manifest,
+    )
+
+    repo = Path(__file__).resolve().parents[2]
+    manifest_path = Path(__file__).resolve().parent / "source_manifest.json"
+    return collect_source_lines(repo, load_manifest(manifest_path))
+
+
+def _current_source_line_count() -> int:
+    return len(_current_collected_source_lines())
+
+
+def inspect_application_pdf(
+    path: Path,
+    metadata: dict,
+    source_line_count: int | None = None,
+) -> ApplicationPdfReport:
     with pdfplumber.open(path) as document:
         text = "\n".join(page.extract_text() or "" for page in document.pages)
         table_cells = [
@@ -145,6 +534,7 @@ def inspect_application_pdf(path: Path, metadata: dict) -> ApplicationPdfReport:
             for cell in row
         ]
     normalized_table_text = "\n".join(table_cells)
+    rows = _application_rows(path)
 
     identity_valid = all(
         value in text
@@ -167,7 +557,45 @@ def inspect_application_pdf(path: Path, metadata: dict) -> ApplicationPdfReport:
             "运行环境",
         )
     )
-    return ApplicationPdfReport(identity_valid, required_fields_present)
+    if source_line_count is None:
+        source_line_count = _current_source_line_count()
+    publication_status_valid = rows.get("发表状态", (None, None, None))[:2] == (
+        "未发表",
+        "已确认",
+    )
+    source_line_count_valid = rows.get("源程序量", (None, None, None))[:2] == (
+        f"{source_line_count}行",
+        "已确认",
+    )
+    completion_date = date.fromisoformat(metadata["completion_date"])
+    completion_date_text = (
+        f"{completion_date.year}年{completion_date.month}月{completion_date.day}日"
+    )
+    expected_applicant_actions = {
+        "软件分类": "应用软件（建议）",
+        "开发完成日期": f"暂定{completion_date_text}",
+        "统一社会信用代码": "申请人根据营业执照填写",
+        "注册地址": "申请人根据营业执照填写",
+        "法定代表人": "申请人根据营业执照填写",
+        "联系人": "申请人填写实际经办人",
+        "联系电话": "申请人填写",
+        "联系邮箱": "申请人填写",
+    }
+    applicant_actions_valid = all(
+        rows.get(label, (None, None, None))[:2] == (value, "申请人补充")
+        for label, value in expected_applicant_actions.items()
+    )
+    forbidden_content_clean = not bool(
+        MANUAL_FORBIDDEN_VENDOR_PATTERN.search(text)
+    )
+    return ApplicationPdfReport(
+        identity_valid,
+        required_fields_present,
+        publication_status_valid,
+        source_line_count_valid,
+        applicant_actions_valid,
+        forbidden_content_clean,
+    )
 
 
 def inspect_submission_checklist(
@@ -285,6 +713,8 @@ def inspect_manual_materials(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="校验软件著作权材料")
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--write-manifest", action="store_true")
     parser.add_argument("--source-pdf", type=Path)
     parser.add_argument("--application-pdf", type=Path)
     parser.add_argument("--checklist", type=Path)
@@ -298,9 +728,36 @@ def main() -> None:
             args.checklist,
             args.manual_docx,
             args.manual_pdf,
+            args.bundle,
         )
     ):
         parser.error("至少提供一种待校验材料")
+    if args.write_manifest and not args.bundle:
+        parser.error("--write-manifest 只能与 --bundle 同时使用")
+    if args.bundle:
+        if any(
+            (
+                args.source_pdf,
+                args.application_pdf,
+                args.checklist,
+                args.manual_docx,
+                args.manual_pdf,
+            )
+        ):
+            parser.error("--bundle 不能与单项校验参数同时使用")
+        metadata_path = Path(__file__).resolve().parent / "frame_v1_metadata.json"
+        report = verify_bundle(args.bundle, load_metadata(metadata_path))
+        if args.write_manifest:
+            write_build_manifest(report, args.bundle / "BUILD-MANIFEST.json")
+        print(f"技术错误: {len(report.errors)}")
+        for error in report.errors:
+            print(f"- {error}")
+        print(f"业务提交阻断项: {len(report.submission_blockers)}")
+        for blocker in report.submission_blockers:
+            print(f"- {blocker}")
+        if report.errors:
+            raise SystemExit(1)
+        return
 
     if args.source_pdf:
         report = inspect_source_pdf(args.source_pdf)
@@ -310,6 +767,11 @@ def main() -> None:
             and report.header_valid
             and report.page_numbering_valid
             and report.forbidden_content_clean
+            and report.a4_portrait_valid
+            and report.embedded_chinese_fixed_width_font_valid
+            and report.source_sequence_valid
+            and report.source_fidelity_valid
+            and report.source_rows_unique
         )
         if not valid:
             raise SystemExit(f"源代码鉴别材料校验失败: {report}")
@@ -328,6 +790,10 @@ def main() -> None:
         valid = (
             application_report.identity_valid
             and application_report.required_fields_present
+            and application_report.publication_status_valid
+            and application_report.source_line_count_valid
+            and application_report.applicant_actions_valid
+            and application_report.forbidden_content_clean
             and checklist_report.identity_valid
             and checklist_report.active_submission_blockers == 1
             and checklist_report.signature_upload_present

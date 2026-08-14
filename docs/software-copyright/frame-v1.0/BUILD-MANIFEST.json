@@ -1,0 +1,56 @@
+{
+  "errors": [],
+  "files": [
+    {
+      "embedded_images": 0,
+      "filename": "01-申请信息表.docx",
+      "page_count": null,
+      "sha256": "3b6aa7e56a2ae6cadbd51988ed82d0122c24d4431403f2a13b68f185c57cf8f5",
+      "size_bytes": 40657,
+      "source_line_count": null
+    },
+    {
+      "embedded_images": null,
+      "filename": "01-申请信息表.pdf",
+      "page_count": 3,
+      "sha256": "2b396c1744b9cfda10f9ecb9d74ce825455670f99c6244a3aa345006d6e73780",
+      "size_bytes": 378774,
+      "source_line_count": 3995
+    },
+    {
+      "embedded_images": null,
+      "filename": "02-源代码鉴别材料.pdf",
+      "page_count": 60,
+      "sha256": "6ec4c385bffe84ec773688043cc94ea5826ea9f5d81fae6ef4525b3cc524c2f5",
+      "size_bytes": 220127,
+      "source_line_count": 3000
+    },
+    {
+      "embedded_images": 0,
+      "filename": "03-软件说明书.docx",
+      "page_count": null,
+      "sha256": "f8b35f4c28e2c4f59c9ac5e65f4c0e7fec24547ad18da7e19f2b1805854940d3",
+      "size_bytes": 42627,
+      "source_line_count": null
+    },
+    {
+      "embedded_images": null,
+      "filename": "03-软件说明书.pdf",
+      "page_count": 5,
+      "sha256": "ab00855fca0c1676c094eafb2991bbeb250eda09864f9859230956847222aa5a",
+      "size_bytes": 466840,
+      "source_line_count": null
+    },
+    {
+      "embedded_images": null,
+      "filename": "04-提交检查清单.md",
+      "page_count": null,
+      "sha256": "98a17d60ada165ec746ac812bf8df85079b7380aa7488c0e76fbb70b81234a65",
+      "size_bytes": 1672,
+      "source_line_count": null
+    }
+  ],
+  "submission_blockers": [
+    "开发完成日期需在2026-08-31后复核"
+  ]
+}
