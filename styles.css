@@ -7894,6 +7894,161 @@ html[data-theme="day"] .assistant-message :is(strong, p) {
   accent-color: var(--violet);
 }
 
+.development-visual-prefill-panel {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--card-radius);
+  background: var(--surface-raised);
+}
+
+.development-visual-prefill-panel > header,
+.development-visual-prefill-review > header,
+.development-visual-prefill-review > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.development-visual-prefill-panel h3,
+.development-visual-prefill-panel h4,
+.development-visual-prefill-panel p,
+.development-visual-prefill-panel figure {
+  margin: 0;
+}
+
+.development-visual-prefill-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.development-visual-prefill-progress span,
+.development-visual-prefill-report span,
+.development-visual-prefill-reason {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.development-visual-prefill-smoke-details {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.development-visual-prefill-smoke-details > div,
+.development-visual-prefill-report {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+
+.development-visual-prefill-smoke-details dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.development-visual-prefill-smoke-details dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.development-visual-prefill-failure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+.development-visual-prefill-review {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.development-visual-prefill-review-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, .7fr) minmax(0, 1.3fr);
+  gap: 14px;
+}
+
+.development-visual-prefill-review-grid figure {
+  align-self: start;
+}
+
+.development-visual-prefill-review-grid img {
+  display: block;
+  width: 100%;
+  max-height: 440px;
+  border-radius: var(--control-radius);
+  object-fit: contain;
+  background: var(--surface-soft);
+}
+
+.development-visual-prefill-fields,
+.development-visual-prefill-field,
+.development-visual-prefill-report {
+  display: grid;
+  gap: 10px;
+}
+
+.development-visual-prefill-field {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+}
+
+.development-visual-prefill-field-critical {
+  border-color: color-mix(in srgb, var(--danger) 64%, var(--line));
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.development-visual-prefill-field > header,
+.development-visual-prefill-reasons,
+.development-visual-prefill-evidence,
+.development-visual-prefill-report > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.development-visual-prefill-field > header {
+  justify-content: space-between;
+}
+
+.development-visual-prefill-field label {
+  display: grid;
+  gap: 4px;
+}
+
+.development-visual-prefill-reason {
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.development-visual-prefill-evidence {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.development-visual-prefill-error {
+  color: var(--danger);
+}
+
 @media (max-width: 760px) {
   .visual-annotation-workbench-layout {
     grid-template-columns: 1fr;
@@ -7911,6 +8066,18 @@ html[data-theme="day"] .assistant-message :is(strong, p) {
   }
 
   .visual-annotation-adjudication-values {
+    grid-template-columns: 1fr;
+  }
+
+  .development-visual-prefill-panel > header,
+  .development-visual-prefill-review > header,
+  .development-visual-prefill-review > footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .development-visual-prefill-smoke-details,
+  .development-visual-prefill-review-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -73,10 +73,20 @@ function publicFailure(failure) {
   return publicScalars(failure, ["category", "retryable"]);
 }
 
+function publicApplicableField(field) {
+  return {
+    ...publicScalars(field, ["fieldId", "domainId", "nameZh", "dataType", "evidenceType", "errorSeverity"]),
+    allowedValues: publicStrings(field?.allowedValues)
+  };
+}
+
 function publicSample(sample) {
   const projection = publicScalars(sample, [
     "sampleId", "state", "attemptCount", "confirmedBy", "confirmedAt"
   ]);
+  projection.applicableFields = Array.isArray(sample?.applicableFields)
+    ? sample.applicableFields.map(publicApplicableField)
+    : [];
   if (sample?.modelResult) projection.modelResult = publicModelResult(sample.modelResult);
   if (Array.isArray(sample?.finalValues)) projection.finalValues = sample.finalValues.map(publicAnnotationEntry);
   if (Array.isArray(sample?.reviewFlags)) projection.reviewFlags = sample.reviewFlags.map((flag) => ({

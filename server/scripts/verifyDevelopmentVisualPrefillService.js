@@ -157,6 +157,13 @@ async function verifyLifecycle() {
   const readySmoke = await service.getBatch({ projectId: "project-1", actor: admin });
   assert.equal(readySmoke.samples[0].state, "ready");
   assert.equal(readySmoke.samples[0].attemptCount, 2);
+  assert.deepEqual(
+    readySmoke.samples[0].applicableFields,
+    fields.map((field) => Object.fromEntries([
+      "fieldId", "domainId", "nameZh", "dataType", "allowedValues", "evidenceType", "errorSeverity"
+    ].filter((key) => field[key] !== undefined).map((key) => [key, field[key]]))),
+    "batch projections expose the canonical safe field metadata needed by administrator controls"
+  );
   assert.equal(JSON.stringify(readySmoke).includes("SECRET RAW PROVIDER RESPONSE"), false, "batch projections must omit raw provider content");
   assert.equal(JSON.stringify(readySmoke).includes("private.invalid"), false, "batch projections must omit private image locations");
 

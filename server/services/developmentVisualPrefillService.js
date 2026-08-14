@@ -147,11 +147,25 @@ function sanitizeFailure(failure) {
   };
 }
 
-function publicSample(sample) {
+function publicApplicableField(field) {
+  const projection = {};
+  ["fieldId", "domainId", "nameZh", "dataType", "evidenceType", "errorSeverity"].forEach((key) => {
+    if (typeof field?.[key] === "string") projection[key] = field[key];
+  });
+  projection.allowedValues = Array.isArray(field?.allowedValues)
+    ? field.allowedValues.filter((value) => typeof value === "string")
+    : [];
+  return projection;
+}
+
+function publicSample(sample, storedSample) {
   const projection = {
     sampleId: sample.sampleId,
     state: sample.state,
-    attemptCount: Number(sample.attemptCount || 0)
+    attemptCount: Number(sample.attemptCount || 0),
+    applicableFields: storedSample
+      ? selectApplicableFields(annotationContext(storedSample)).map(publicApplicableField)
+      : []
   };
   ["claimId", "leaseExpiresAt", "modelResult", "finalValues", "reviewFlags", "changedFieldIds", "confirmedBy", "confirmedAt", "failure"].forEach((key) => {
     if (sample[key] !== undefined) projection[key] = safeClone(sample[key]);
@@ -175,7 +189,10 @@ function publicBatch(batch, db) {
     smokeApprovedAt: batch.smokeApprovedAt,
     totalImageCount,
     projectedRemainingCallCount: Math.max(totalImageCount - 1, 0),
-    samples: batch.samples.map(publicSample),
+    samples: batch.samples.map((sample) => publicSample(
+      sample,
+      (db?.visualAnnotationSamples || []).find((item) => item.projectId === batch.projectId && item.id === sample.sampleId)
+    )),
     createdAt: batch.createdAt,
     updatedAt: batch.updatedAt
   };

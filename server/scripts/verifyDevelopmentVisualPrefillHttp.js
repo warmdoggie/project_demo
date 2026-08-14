@@ -60,6 +60,16 @@ function createFakeService() {
     evidenceRegions: [],
     note: "Model-visible finish note"
   }];
+  const applicableFields = [{
+    fieldId: "surface_finish",
+    domainId: "appearance",
+    nameZh: "表面处理",
+    dataType: "enum",
+    allowedValues: ["matte", "glossy"],
+    evidenceType: "observation",
+    errorSeverity: "critical",
+    privatePromptRule: "must-not-leak"
+  }];
   const batch = {
     id: "batch-http",
     projectId: "project-http",
@@ -68,7 +78,7 @@ function createFakeService() {
     totalImageCount: 2,
     projectedRemainingCallCount: 1,
     samples: [
-      { sampleId: "sample-smoke", state: "pending", attemptCount: 0 },
+      { sampleId: "sample-smoke", state: "pending", attemptCount: 0, applicableFields },
       { sampleId: "sample-retry", state: "failed", attemptCount: 1, failure: { category: "timeout", retryable: true } }
     ],
     apiKey: "must-not-leak",
@@ -288,6 +298,16 @@ async function verifyInjectedRouter() {
     assert.equal(JSON.stringify(batch.payload).includes("apiKey"), false);
     assert.equal(JSON.stringify(batch.payload).includes("rawResponse"), false);
     assertNoClaimOwnership(batch.payload, "GET batch projection");
+    assert.deepEqual(batch.payload.data.batch.samples[0].applicableFields, [{
+      fieldId: "surface_finish",
+      domainId: "appearance",
+      nameZh: "表面处理",
+      dataType: "enum",
+      allowedValues: ["matte", "glossy"],
+      evidenceType: "observation",
+      errorSeverity: "critical"
+    }], "GET exposes only the canonical public field metadata needed for schema-compatible controls");
+    assert.equal(JSON.stringify(batch.payload).includes("privatePromptRule"), false, "GET omits non-public ontology metadata");
 
     const retry = await request(listening.baseUrl, `${CANONICAL_PREFIX}/samples/sample-retry/retry`, jsonOptions("POST", {}, "admin"));
     assert.equal(retry.response.status, 200);
