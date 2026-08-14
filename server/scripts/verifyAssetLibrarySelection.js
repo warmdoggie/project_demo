@@ -1,5 +1,6 @@
 const assert = require("assert/strict");
 const { createSelectionStore } = require("../../assetLibrarySelection");
+const { subscribeAssetLibrarySummary } = require("../../app");
 
 const a = { id: "ref-a", fileName: "a.png" };
 const b = { id: "ref-b", fileName: "b.png" };
@@ -38,4 +39,15 @@ assert.deepEqual(store.get("single"), []);
 assert.deepEqual(changes, [["multi", ["ref-b"]], ["single", []]]);
 assert.deepEqual(store.removeAsset("missing"), []);
 
-console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
+const summaryStore = createSelectionStore();
+let renderedSummary = [];
+subscribeAssetLibrarySummary(summaryStore, (inputId) => {
+  renderedSummary = summaryStore.get(inputId).map((asset) => asset.fileName);
+});
+summaryStore.replace("temuStandardFiles", [a]);
+assert.deepEqual(renderedSummary, ["a.png"]);
+summaryStore.replace("temuStandardFiles", []);
+assert.deepEqual(summaryStore.get("temuStandardFiles"), []);
+assert.deepEqual(renderedSummary, [], "Clearing a suite asset selection must clear its visible summary");
+
+console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));

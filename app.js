@@ -178,6 +178,10 @@ async function resolveCurrentTaskOpen({ runtime, taskId, context = {}, load }) {
   return { detail, openToken };
 }
 
+function subscribeAssetLibrarySummary(selectionStore, renderSummary) {
+  return selectionStore.subscribe((inputId) => renderSummary(inputId));
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationWorkspaceFacade,
@@ -186,6 +190,7 @@ if (typeof module !== "undefined" && module.exports) {
     dispatchGenerationWorkspace,
     resolveCurrentTaskOpen,
     saveLocalDraftBeforeDispose,
+    subscribeAssetLibrarySummary,
     startNewGenerationWorkflow
   };
 }
@@ -2497,6 +2502,8 @@ document.querySelector("#referenceLibraryUpload").addEventListener("change", asy
     feedback.textContent = error.message || "上传失败，请重试";
   }
 });
+
+subscribeAssetLibrarySummary(assetLibrarySelection, renderLibrarySelectionSummary);
 
 window.FrameAssetLibrary = {
   get: (inputId) => assetLibrarySelection.get(inputId),
