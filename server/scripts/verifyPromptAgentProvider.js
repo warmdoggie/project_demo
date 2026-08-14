@@ -326,6 +326,8 @@ async function main() {
   expect(claimRepairRequests.length === 2, "Invalid claim references trigger one provider repair request");
   const claimRepairPayload = JSON.parse(claimRepairRequests[1].messages[1].content);
   expect(claimRepairRequests[1].messages[0].content.includes("change only invalid claimRefs"), "Claim repair policy is narrowly scoped");
+  expect(claimRepairRequests[1].messages[0].content.includes("Every copy.claimRefs entry must exactly copy an ID from allowedClaimIds"), "Claim repair policy requires exact claim allowlist copying");
+  expect(claimRepairRequests[1].messages[0].content.includes("Fact Registry IDs are not Claim Registry IDs"), "Claim repair policy distinguishes fact ids from claim ids");
   expect(claimRepairPayload.plannerContext.allowedClaimIds.join(",") === "claim_verified,claim_replacement", "Claim repair receives the trusted allowed claim ids");
   expect(claimRepairPayload.rawResponse === "", "Claim repair test exercises a fully truncated diagnostic preview");
   expect(claimRepairPayload.outputContract.items[0].slotInstanceId === "hero#0", "Claim repair receives the dynamic instance-aware output contract");
