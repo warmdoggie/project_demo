@@ -123,8 +123,56 @@ async function startNewGenerationWorkflow(workflowType, {
   return createDraft(workflowType);
 }
 
+function createGenerationWorkspaceFacade({
+  getActiveWorkspaceRef,
+  setActiveWorkspaceRef,
+  getDraftStore,
+  getCoordinator,
+  getCurrentUser,
+  refresh
+}) {
+  async function updateActiveDraft(changes) {
+    const localRef = getActiveWorkspaceRef();
+    const draftStore = getDraftStore();
+    const user = getCurrentUser();
+    if (!draftStore || !user || localRef?.source !== "local-draft") return null;
+    const draft = await draftStore.get(user.id, localRef.id);
+    if (!draft) return null;
+    const updated = {
+      ...draft,
+      ...changes,
+      updatedAt: new Date().toISOString()
+    };
+    await draftStore.put(user.id, updated);
+    await refresh();
+    return updated;
+  }
+
+  async function promoteDraft(workspaceRef, taskId) {
+    const coordinator = getCoordinator();
+    if (!coordinator || workspaceRef?.source !== "local-draft") return null;
+    const detail = await coordinator.promoteDraft(workspaceRef.id, taskId);
+    const nextRef = { source: "server-task", id: taskId };
+    const activeRef = getActiveWorkspaceRef();
+    if (activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
+      setActiveWorkspaceRef(nextRef);
+    }
+    await refresh();
+    return { workspaceRef: nextRef, detail };
+  }
+
+  async function markQueued(taskId) {
+    const localRef = getActiveWorkspaceRef();
+    if (localRef?.source !== "local-draft") return null;
+    return promoteDraft({ ...localRef }, taskId);
+  }
+
+  return { updateActiveDraft, promoteDraft, markQueued };
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
+    createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
     dispatchGenerationWorkspace,
@@ -402,7 +450,7 @@ async function initializeGenerationWorkspace(user) {
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
     onDeleted: async (deleted) => {
-      if (generationActiveWorkspaceRef?.id !== deleted.id) return;
+      if (generationActiveWorkspaceRef?.source !== deleted.source || generationActiveWorkspaceRef?.id !== deleted.id) return;
       if (deleted.workflowType === "suite") window.TemuPromptOptimization?.disposeActiveTask?.();
       if (deleted.workflowType === "single") window.FrameSingleWorkspace?.disposeSingleTask?.();
       if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
@@ -414,29 +462,14 @@ async function initializeGenerationWorkspace(user) {
   generationWorkspaceTaskList.start();
 }
 
-window.FrameGenerationWorkspace = {
-  async updateActiveDraft(changes) {
-    const localRef = generationActiveWorkspaceRef;
-    if (!generationDraftStore || localRef?.source !== "local-draft") return null;
-    const draft = await generationDraftStore.get(currentUser.id, localRef.id);
-    if (!draft) return null;
-    const updated = {
-      ...draft,
-      ...changes,
-      updatedAt: new Date().toISOString()
-    };
-    await generationDraftStore.put(currentUser.id, updated);
-    await generationWorkspaceTaskList?.refresh();
-    return updated;
-  },
-  async markQueued(taskId) {
-    const localRef = generationActiveWorkspaceRef;
-    if (!generationWorkspaceCoordinator || localRef?.source !== "local-draft") return;
-    await generationWorkspaceCoordinator.markQueued(localRef.id, taskId);
-    generationActiveWorkspaceRef = { source: "server-task", id: taskId };
-    await generationWorkspaceTaskList?.refresh();
-  }
-};
+window.FrameGenerationWorkspace = createGenerationWorkspaceFacade({
+  getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
+  setActiveWorkspaceRef: (workspaceRef) => { generationActiveWorkspaceRef = workspaceRef; },
+  getDraftStore: () => generationDraftStore,
+  getCoordinator: () => generationWorkspaceCoordinator,
+  getCurrentUser: () => currentUser,
+  refresh: () => generationWorkspaceTaskList?.refresh()
+});
 const FrameWorkspaceAccess = {
   canRead(ownerUserId) {
     return Boolean(

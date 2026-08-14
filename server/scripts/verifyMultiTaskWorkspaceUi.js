@@ -9,7 +9,7 @@ const {
   mountWorkspaceTaskList,
   visibleGroupEntries
 } = require("../../workspaceTaskList");
-const { dispatchGenerationWorkspace, startNewGenerationWorkflow } = require("../../app");
+const { createGenerationWorkspaceFacade, dispatchGenerationWorkspace, startNewGenerationWorkflow } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -78,6 +78,82 @@ async function verifyNewSkuWaitsForWorkspaceDeactivation() {
     showView: (view) => newWorkflowEffects.push(`view:${view}`)
   });
   assert.deepEqual(newWorkflowEffects, ["clear", "sku", "view:skuImage"]);
+}
+
+async function verifyPromotionKeepsAnotherDraftActive() {
+  let activeRef = { source: "local-draft", id: "draft_b" };
+  const promoted = [];
+  let refreshCount = 0;
+  const workspace = createGenerationWorkspaceFacade({
+    getActiveWorkspaceRef: () => activeRef,
+    setActiveWorkspaceRef: (nextRef) => { activeRef = nextRef; },
+    getCoordinator: () => ({
+      promoteDraft: async (draftId, taskId) => {
+        promoted.push([draftId, taskId]);
+        return { task: { id: taskId } };
+      }
+    }),
+    refresh: async () => { refreshCount += 1; }
+  });
+
+  const nonActive = await workspace.promoteDraft({ source: "local-draft", id: "draft_a" }, "task_a");
+  assert.deepEqual(promoted, [["draft_a", "task_a"]]);
+  assert.deepEqual(activeRef, { source: "local-draft", id: "draft_b" });
+  assert.deepEqual(nonActive.workspaceRef, { source: "server-task", id: "task_a" });
+
+  const active = await workspace.promoteDraft({ source: "local-draft", id: "draft_b" }, "task_b");
+  assert.deepEqual(active.workspaceRef, { source: "server-task", id: "task_b" });
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_b" });
+
+  activeRef = { source: "local-draft", id: "draft_c" };
+  await workspace.markQueued("task_c");
+  assert.deepEqual(promoted, [["draft_a", "task_a"], ["draft_b", "task_b"], ["draft_c", "task_c"]]);
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_c" });
+  assert.equal(refreshCount, 3);
+}
+
+async function verifySidebarActivationPreservesWorkflowType() {
+  let activatedRef = null;
+  let clickListener = null;
+  const originalDocument = global.document;
+  global.document = {
+    querySelector: () => null,
+    createElement: () => ({ dataset: {}, append: () => {}, setAttribute: () => {} })
+  };
+  try {
+    const root = {
+      querySelector: () => ({ replaceChildren: () => {} }),
+      addEventListener: (_event, listener) => { clickListener = listener; },
+      removeEventListener: () => {}
+    };
+    const controller = mountWorkspaceTaskList({
+      root,
+      userId: "user_a",
+      draftStore: { list: async () => [] },
+      fetchSummaries: async () => ({ tasks: [] }),
+      coordinator: { activate: (workspaceRef) => { activatedRef = workspaceRef; } }
+    });
+    controller.start();
+    await controller.refresh();
+    const entry = {
+      dataset: { workspaceSource: "server-task", workspaceId: "task_a", workflowType: "suite" }
+    };
+    clickListener({
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      target: {
+        closest: (selector) => selector === "[data-workspace-source][data-workspace-id]" ? entry : null
+      }
+    });
+    assert.deepEqual(activatedRef, {
+      source: "server-task",
+      id: "task_a",
+      workflowType: "suite"
+    });
+    controller.dispose();
+  } finally {
+    global.document = originalDocument;
+  }
 }
 
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
@@ -239,12 +315,14 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
 
 (async () => {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
+  await verifyPromotionKeepsAnotherDraftActive();
+  await verifySidebarActivationPreservesWorkflowType();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 21 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 24 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

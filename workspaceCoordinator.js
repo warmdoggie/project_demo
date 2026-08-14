@@ -6,12 +6,14 @@
   if (root) root.FrameWorkspaceCoordinator = api;
 }(typeof window !== "undefined" ? window : globalThis, (draftModel) => {
   const SOURCES = new Set(["local-draft", "server-task"]);
+  const WORKFLOW_TYPES = new Set(["suite", "single", "sku_image", "precision"]);
 
   function normalizeRef(workspaceRef) {
     const source = String(workspaceRef?.source || "");
     const id = String(workspaceRef?.id || "").trim();
     if (!SOURCES.has(source) || !id) throw new TypeError("workspaceRef must identify a local draft or server task");
-    return { source, id };
+    const workflowType = String(workspaceRef?.workflowType || "").trim();
+    return WORKFLOW_TYPES.has(workflowType) ? { source, id, workflowType } : { source, id };
   }
 
   function createWorkspaceCoordinator({
@@ -97,7 +99,7 @@
       return draft;
     }
 
-    async function markQueued(localDraftId, taskId) {
+    async function promoteDraft(localDraftId, taskId) {
       try {
         const task = await loadServerTask(taskId, { signal: new AbortController().signal });
         if (!task) throw new Error(`Server task ${taskId} was not found`);
@@ -126,7 +128,10 @@
       activeRef = null;
     }
 
-    return { createDraft, activate, deactivate, refreshActive, getActiveRef: () => activeRef, markQueued, dispose };
+    return {
+      createDraft, activate, deactivate, refreshActive, getActiveRef: () => activeRef,
+      promoteDraft, markQueued: promoteDraft, dispose
+    };
   }
 
   return { createWorkspaceCoordinator };

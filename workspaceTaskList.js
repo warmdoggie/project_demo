@@ -277,7 +277,11 @@
       if (entry) {
         stopEvent(event);
         unreadTaskIds.delete(entry.dataset.workspaceId);
-        coordinator.activate({ source: entry.dataset.workspaceSource, id: entry.dataset.workspaceId });
+        coordinator.activate({
+          source: entry.dataset.workspaceSource,
+          id: entry.dataset.workspaceId,
+          workflowType: entry.dataset.workflowType
+        });
         return;
       }
       if (event.target.closest?.("[data-task-workflow]")) setExpanded(workflowType, !expanded.get(workflowType));

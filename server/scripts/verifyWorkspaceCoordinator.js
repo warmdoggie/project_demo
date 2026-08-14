@@ -114,6 +114,55 @@ async function verifyQueuedHandoff() {
   assert.match(drafts.get("draft_fail").submissionError.message, /not readable/);
 }
 
+async function verifyNonActiveDraftPromotion() {
+  const drafts = new Map([
+    ["draft_a", { id: "draft_a", userId: "user_a", workflowType: "suite", status: "creating" }],
+    ["draft_b", { id: "draft_b", userId: "user_a", workflowType: "single", status: "draft" }]
+  ]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async (id) => ({ task: { id } }),
+    saveActiveView: async () => {},
+    renderWorkspace: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_b" });
+  const promoted = await coordinator.promoteDraft("draft_a", "task_a");
+
+  assert.equal(promoted.task.id, "task_a");
+  assert.equal(await coordinator.getActiveRef().id, "draft_b");
+  assert.equal(await drafts.get("draft_a"), undefined);
+  assert.equal((await drafts.get("draft_b")).id, "draft_b");
+  assert.deepEqual(coordinator.getActiveRef(), { source: "local-draft", id: "draft_b" });
+}
+
+async function verifyActivationPreservesWorkflowType() {
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async () => ({ id: "draft_a", userId: "user_a", workflowType: "suite" }),
+      put: async () => {},
+      delete: async () => {}
+    },
+    loadServerTask: async () => { throw new Error("No server task expected"); },
+    saveActiveView: async () => {},
+    renderWorkspace: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+
+  assert.deepEqual(coordinator.getActiveRef(), {
+    source: "local-draft",
+    id: "draft_a",
+    workflowType: "suite"
+  });
+}
+
 async function verifyLocalDraftSavedBeforeDispose() {
   const events = [];
   let persisted = null;
@@ -160,7 +209,9 @@ async function main() {
   await verifyLocalDraftSavedBeforeDispose();
   await verifyFailedDraftSaveKeepsWorkspaceAttached();
   await verifyQueuedHandoff();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 10 })}\n`);
+  await verifyNonActiveDraftPromotion();
+  await verifyActivationPreservesWorkflowType();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 12 })}\n`);
 }
 
 main().catch((error) => {
