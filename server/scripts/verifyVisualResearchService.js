@@ -365,17 +365,33 @@ async function verifyLifecycle() {
     }),
     { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
   );
-  await assert.rejects(
-    () => service.saveSynthesis({
-      runId: created.id,
-      synthesis: {
-        schemaVersion: "visual-research-synthesis-v1",
-        summary: "Unsupported causal fixture.",
-        rules: [{ ruleId: "rule-causal", statement: "This composition increases sales.", supportingEvidence }]
-      }
-    }),
-    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
-  );
+  for (const [index, statement] of [
+    "This composition increases sales.",
+    "This layout leads to higher conversion.",
+    "This image will sell better.",
+    "这种构图会提高转化率."
+  ].entries()) {
+    await assert.rejects(
+      () => service.saveSynthesis({
+        runId: created.id,
+        synthesis: {
+          schemaVersion: "visual-research-synthesis-v1",
+          summary: "Unsupported causal fixture.",
+          rules: [{ ruleId: `rule-causal-${index}`, statement, supportingEvidence }]
+        }
+      }),
+      { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
+    );
+  }
+  const allowedChinese = await service.saveSynthesis({
+    runId: created.id,
+    synthesis: {
+      schemaVersion: "visual-research-synthesis-v1",
+      summary: "这些图像采用清晰的主体层级。",
+      rules: [{ ruleId: "rule-neutral-chinese", statement: "这种构图采用居中主体和留白背景。", supportingEvidence }]
+    }
+  });
+  assert.equal(allowedChinese.rules[0].statement, "这种构图采用居中主体和留白背景。", "neutral Chinese visual descriptions remain allowed");
   const synthesis = {
     schemaVersion: "visual-research-synthesis-v1",
     summary: "Centered hero compositions recur in the included set.",

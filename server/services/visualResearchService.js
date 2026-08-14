@@ -12,7 +12,7 @@ const SAFE_FAILURE_CATEGORIES = new Set([
 ]);
 const PRIVATE_LOCATION = /(?:\b(?:https?|file):\/\/|\b[A-Za-z]:[\\/]|(?:^|\s)\/[\w.-]+)/i;
 const RESTRICTED_CREDENTIAL_VALUE = /\bauthorization\s*:\s*bearer\b|\bbearer\s+[A-Za-z0-9._~+\/-]{4,}/i;
-const UNSUPPORTED_CAUSALITY = /\b(?:causes?|drives?|increases?|improves?|boosts?|raises?|makes?)\b.{0,60}\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|buy|purchase)\b|\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue)\b.{0,60}\b(?:increases?|improves?|boosts?|raises?)\b/i;
+const UNSUPPORTED_CAUSALITY = /\b(?:causes?|drives?|increases?|improves?|boosts?|raises?|makes?)\b.{0,60}\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|buy|purchase)\b|\bleads?\s+to\s+(?:(?:higher|increased|more)\s+)?(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|purchases?)\b|\bwill\s+sell\s+(?:better|more)\b|\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue)\b.{0,60}\b(?:increases?|improves?|boosts?|raises?)\b|(?:这种|该|此)?(?:构图|布局|图像|图片|设计).{0,30}(?:会|将|能够|可以)?(?:提高|提升|增加|促进|带来).{0,20}(?:转化率|点击率|销量|销售额|成交率|营收|购买率)|(?:转化率|点击率|销量|销售额|成交率|营收|购买率).{0,30}(?:提高|提升|增加|改善|增长)/i;
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
