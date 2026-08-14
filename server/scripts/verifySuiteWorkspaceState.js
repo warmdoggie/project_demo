@@ -11,6 +11,7 @@ const {
 assert.equal(suiteWorkspaceKey({ source: "local-draft", id: "draft_a" }), "local-draft:draft_a");
 assert.equal(suiteWorkspaceKey({ source: "server-task", id: "task_a" }), "server-task:task_a");
 assert.throws(() => suiteWorkspaceKey({ source: "server-task", id: "" }), /workspace/i);
+assert.throws(() => suiteWorkspaceKey({ source: "anything", id: "task_a" }), /workspace/i);
 
 const blank = createEmptySuiteSnapshot({ source: "local-draft", id: "draft_b" });
 assert.equal(blank.formValues.temuProductName, "");
@@ -35,7 +36,11 @@ assert.equal(draft.stage, "prompts");
 
 const detail = {
   task: { id: "task_a", workflowType: "suite", productName: "Product A", brief: { productFacts: { brand: "Brand A", claims: ["Claim A"] } } },
-  assets: [{ id: "standard_a", type: "product_standard" }, { id: "style_a", type: "reference_layout" }],
+  assets: [
+    { id: "standard_a", type: "product_standard" },
+    { id: "style_a", type: "reference_layout" },
+    { id: "generated_a", type: "generated_output" }
+  ],
   promptOptimization: {
     plan: { id: "plan_a", status: "confirmed", suiteSlots: [{ slotType: "hero", userDirection: "Front view" }] },
     items: [{ id: "item_a", slotIndex: 1, chinesePrompt: "Prompt A" }]
@@ -46,9 +51,25 @@ const detail = {
 const restored = snapshotFromTaskDetail(detail);
 assert.equal(restored.formValues.temuProductName, "Product A");
 assert.equal(restored.formValues.temuBrand, "Brand A");
+assert.deepEqual(restored.selectedAssets.map((asset) => asset.id), ["standard_a", "style_a", "generated_a"]);
 assert.deepEqual(restored.standardAssets.map((asset) => asset.id), ["standard_a"]);
 assert.deepEqual(restored.styleAssets.map((asset) => asset.id), ["style_a"]);
+assert.deepEqual(restored.generatedAssets.map((asset) => asset.id), ["generated_a"]);
+assert.deepEqual(restored.generatedImages.map((asset) => asset.id), ["generated_a"]);
+assert.equal(restored.stage, "results");
 assert.equal(deriveSuiteStage(restored), "results");
+
+const mutablePlan = { suiteSlots: [{ slotType: "hero" }] };
+const isolated = snapshotFromDraft({ id: "draft_clone", formState: { plan: mutablePlan } });
+mutablePlan.suiteSlots[0].slotType = "comparison";
+assert.equal(isolated.plan.suiteSlots[0].slotType, "hero");
+isolated.plan.suiteSlots[0].slotType = "model";
+assert.equal(snapshotFromDraft({ id: "draft_clone", formState: { plan: isolated.plan } }).plan.suiteSlots[0].slotType, "model");
+const planStore = createSuiteWorkspaceStore();
+planStore.activate({ source: "local-draft", id: "draft_store_clone" }, isolated);
+const retrieved = planStore.get("local-draft:draft_store_clone");
+retrieved.plan.suiteSlots[0].slotType = "usage_scene";
+assert.equal(planStore.get("local-draft:draft_store_clone").plan.suiteSlots[0].slotType, "model");
 
 const renders = [];
 const store = createSuiteWorkspaceStore({ onActiveChange: (snapshot) => renders.push(snapshot.formValues.temuProductName) });
@@ -59,12 +80,22 @@ assert.equal(store.get("local-draft:draft_a").formValues.temuProductName, "A fin
 assert.equal(store.get("local-draft:draft_b").formValues.temuProductName, "");
 assert.deepEqual(renders, ["Product A", ""]);
 
+store.replace("local-draft:draft_a", { ...draft, formValues: { ...draft.formValues, temuProductName: "A replaced" } });
+store.update("local-draft:draft_a", (value) => ({ ...value, formValues: { ...value.formValues, temuProductName: "A inactive" } }));
+assert.deepEqual(renders, ["Product A", ""]);
+store.replace("local-draft:draft_b", { ...blank, formValues: { ...blank.formValues, temuProductName: "B replaced" } });
+store.update("local-draft:draft_b", (value) => ({ ...value, formValues: { ...value.formValues, temuProductName: "B updated" } }));
+assert.deepEqual(renders, ["Product A", "", "B replaced", "B updated"]);
+
 store.activate({ source: "server-task", id: "task_b" }, draft);
 assert.deepEqual(store.get("server-task:task_b").workspaceRef, { source: "server-task", id: "task_b" });
 
 store.rekey("local-draft:draft_a", { source: "server-task", id: "task_a" });
 assert.equal(store.get("local-draft:draft_a"), null);
-assert.equal(store.get("server-task:task_a").formValues.temuProductName, "A finished");
+assert.equal(store.get("server-task:task_a").formValues.temuProductName, "A inactive");
 assert.deepEqual(store.get("server-task:task_a").workspaceRef, { source: "server-task", id: "task_a" });
+store.rekey("server-task:task_b", { source: "server-task", id: "task_b_rekeyed" });
+assert.equal(store.getActiveKey(), "server-task:task_b_rekeyed");
+assert.deepEqual(renders, ["Product A", "", "B replaced", "B updated", "Product A", "Product A"]);
 
 console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));

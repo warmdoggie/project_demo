@@ -7,34 +7,44 @@
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
     "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle"
   ];
+  const workspaceSources = new Set(["local-draft", "server-task"]);
 
   function cloneArray(value) {
-    return Array.isArray(value) ? value.map((entry) => (
-      entry && typeof entry === "object" ? { ...entry } : entry
-    )) : [];
+    return Array.isArray(value) ? value.map(cloneValue) : [];
+  }
+
+  function cloneValue(value) {
+    if (Array.isArray(value)) return value.map(cloneValue);
+    if (value && Object.getPrototypeOf(value) === Object.prototype) {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cloneValue(entry)]));
+    }
+    return value;
   }
 
   function cloneSnapshot(snapshot = {}) {
     return {
       ...snapshot,
       workspaceRef: snapshot.workspaceRef ? { ...snapshot.workspaceRef } : undefined,
-      formValues: { ...(snapshot.formValues || {}) },
+      formValues: cloneValue(snapshot.formValues || {}),
       suiteSlotDrafts: cloneArray(snapshot.suiteSlotDrafts),
       selectedAssets: cloneArray(snapshot.selectedAssets),
       attachments: cloneArray(snapshot.attachments),
       standardAssets: cloneArray(snapshot.standardAssets),
       styleAssets: cloneArray(snapshot.styleAssets),
+      generatedAssets: cloneArray(snapshot.generatedAssets),
+      generatedImages: cloneArray(snapshot.generatedImages),
       items: cloneArray(snapshot.items),
       jobs: cloneArray(snapshot.jobs),
       versions: cloneArray(snapshot.versions),
-      activity: { ...(snapshot.activity || {}) }
+      plan: cloneValue(snapshot.plan),
+      activity: cloneValue(snapshot.activity || {})
     };
   }
 
   function suiteWorkspaceKey(ref = {}) {
     const source = String(ref.source || "").trim();
     const id = String(ref.id || "").trim();
-    if (!source || !id) throw new TypeError("workspace source and id are required");
+    if (!workspaceSources.has(source) || !id) throw new TypeError("workspace source and id are required");
     return `${source}:${id}`;
   }
 
@@ -48,6 +58,8 @@
       attachments: [],
       standardAssets: [],
       styleAssets: [],
+      generatedAssets: [],
+      generatedImages: [],
       plan: null,
       items: [],
       jobs: [],
@@ -79,7 +91,7 @@
     const snapshot = createEmptySuiteSnapshot({ source: "server-task", id: task.id });
     const facts = task.brief?.productFacts || {};
     const assets = cloneArray(detail.assets);
-    return cloneSnapshot({
+    const hydrated = {
       ...snapshot,
       formValues: {
         ...snapshot.formValues,
@@ -87,13 +99,17 @@
         temuBrand: String(facts.brand || ""),
         temuClaims: Array.isArray(facts.claims) ? facts.claims.join("\n") : String(facts.claims || "")
       },
+      selectedAssets: assets,
       standardAssets: assets.filter((asset) => asset.type === "product_standard"),
       styleAssets: assets.filter((asset) => asset.type === "reference_layout"),
+      generatedAssets: assets.filter((asset) => asset.type === "generated_output"),
+      generatedImages: assets.filter((asset) => asset.type === "generated_output"),
       plan: detail.promptOptimization?.plan || null,
       items: detail.promptOptimization?.items,
       jobs: detail.jobs,
       versions: detail.versions
-    });
+    };
+    return cloneSnapshot({ ...hydrated, stage: deriveSuiteStage(hydrated) });
   }
 
   function deriveSuiteStage(snapshot) {
@@ -147,7 +163,10 @@
         key: nextKey,
         workspaceRef: { source: String(nextRef.source).trim(), id: String(nextRef.id).trim() }
       }));
-      if (activeKey === oldKey) activeKey = nextKey;
+      if (activeKey === oldKey) {
+        activeKey = nextKey;
+        notify(nextKey);
+      }
       return nextKey;
     }
 
