@@ -5,7 +5,7 @@ const { assertLocalProxyAvailable, classifyTransportError } = require("../provid
 const { validateProductVisualIr, validateStyleIr } = require("./visualIrValidator");
 const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { contractInstruction } = require("./promptResponseContracts");
-const { runPromptContract } = require("./promptContractRunner");
+const { parseJsonContent, runPromptContract } = require("./promptContractRunner");
 
 const PRODUCT_POLICY = [
   "Return JSON observations only. Image observations are candidates, not verified product facts.",
@@ -19,6 +19,8 @@ const STYLE_POLICY = [
   "Never copy or describe the reference product identity, logo, package text, claims, people identity, or brand.",
   "Include excludedIdentity and every supplied style asset id."
 ].join(" ");
+
+const RESEARCH_POLICY = "Return one JSON value only, without Markdown or commentary. Follow the supplied visual-research observation task exactly.";
 
 function endpoint(baseUrl, requestPath = "/chat/completions") {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(requestPath).replace(/^\//, "")}`;
@@ -44,8 +46,9 @@ async function requestVisualAnalysis(kind, input, config) {
   if (!assets.length) throw providerError("Visual analysis requires at least one asset", { code: "VALIDATION_ERROR", failureCategory: "validation" });
   const imageBlocks = await Promise.all(assets.map(assetImageBlock));
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
+  const isResearch = kind === "research";
   const contractName = kind === "product" ? "product_visual_ir" : "style_ir";
-  const policy = kind === "product" ? PRODUCT_POLICY : STYLE_POLICY;
+  const policy = kind === "product" ? PRODUCT_POLICY : isResearch ? RESEARCH_POLICY : STYLE_POLICY;
   const providerMetas = [];
 
   async function requestCompletion(messages) {
@@ -109,15 +112,25 @@ async function requestVisualAnalysis(kind, input, config) {
   }
 
   const first = await requestCompletion([
-    { role: "system", content: `${policy} ${contractInstruction(contractName)}` },
+    { role: "system", content: isResearch ? policy : `${policy} ${contractInstruction(contractName)}` },
     {
       role: "user",
       content: [
-        { type: "text", text: JSON.stringify({ task: `${kind}_visual_ir`, suppliedAssetIds: assets.map((asset) => asset.id) }) },
+        { type: "text", text: JSON.stringify(isResearch ? input.task : { task: `${kind}_visual_ir`, suppliedAssetIds: assets.map((asset) => asset.id) }) },
         ...imageBlocks
       ]
     }
   ]);
+  if (isResearch) {
+    return {
+      data: parseJsonContent(first.rawContent),
+      meta: {
+        ...first.meta,
+        contractVersion: "visual_research_observation.v1",
+        attempts: [{ contractVersion: "visual_research_observation.v1", repairAttempt: false, providerRequestId: first.meta.providerRequestId, providerLatencyMs: first.meta.providerLatencyMs }]
+      }
+    };
+  }
   let contracted;
   try {
     contracted = await runPromptContract({
@@ -168,6 +181,10 @@ function analyzeStyleWithConfig(input, config) {
   return requestVisualAnalysis("style", input, config);
 }
 
+function analyzeResearchImageWithConfig(input, config) {
+  return requestVisualAnalysis("research", input, config);
+}
+
 function runtimeConfig() {
   const role = assertPromptRoleReady("visual_analyzer");
   return {
@@ -185,4 +202,8 @@ function analyzeStyle(input) {
   return analyzeStyleWithConfig(input, runtimeConfig());
 }
 
-module.exports = { PRODUCT_POLICY, STYLE_POLICY, analyzeProduct, analyzeProductWithConfig, analyzeStyle, analyzeStyleWithConfig };
+function analyzeResearchImage(input) {
+  return analyzeResearchImageWithConfig(input, runtimeConfig());
+}
+
+module.exports = { PRODUCT_POLICY, RESEARCH_POLICY, STYLE_POLICY, analyzeProduct, analyzeProductWithConfig, analyzeResearchImage, analyzeResearchImageWithConfig, analyzeStyle, analyzeStyleWithConfig };
