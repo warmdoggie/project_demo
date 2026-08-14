@@ -630,14 +630,148 @@ async function verifyTargetPreparedBeforeFailingServerLoad() {
   events.length = 0;
   const activation = coordinator.activate({ source: "server-task", id: "task_b", workflowType: "suite" });
   await loadStarted.promise;
+  assert.deepEqual(coordinator.getActivatingRef(), {
+    source: "server-task", id: "task_b", workflowType: "suite"
+  }, "The reporter must be able to identify the target whose load is in flight");
   assert.deepEqual(events, ["save:draft_a", "prepare:suite:task_b", "load:task_b"]);
   loadGate.reject(new Error("server unavailable"));
   await assert.rejects(() => activation, /server unavailable/);
+  assert.equal(coordinator.getActivatingRef(), null, "A failed activation must release its attempt marker");
   assert.deepEqual(rendered, ["draft_a"], "A failed target load must not render the previous workspace as the target");
   assert.deepEqual(activationErrors, [{
     message: "server unavailable",
     ref: { source: "server-task", id: "task_b", workflowType: "suite" }
   }]);
+  coordinator.dispose();
+}
+
+async function verifyFailedNewDraftSwitchRemovesCreatedDraft() {
+  const drafts = new Map([[
+    "draft_a", { id: "draft_a", userId: "user_a", workflowType: "suite" }
+  ]]);
+  const deleted = [];
+  let failSave = false;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => {
+        deleted.push(id);
+        drafts.delete(id);
+      }
+    },
+    loadServerTask: async () => { throw new Error("No server task expected"); },
+    saveActiveView: async () => { if (failSave) throw new Error("quota full"); },
+    renderWorkspace: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  failSave = true;
+  await assert.rejects(() => coordinator.createDraft("suite"), /quota full/);
+
+  assert.deepEqual([...drafts.keys()], ["draft_a"], "A failed switch must not leave the new blank draft stored");
+  assert.equal(deleted.length, 1);
+  assert.notEqual(deleted[0], "draft_a");
+  assert.deepEqual(coordinator.getActiveRef(), {
+    source: "local-draft", id: "draft_a", workflowType: "suite"
+  }, "A failed new-draft switch must keep the original workspace active");
+  coordinator.dispose();
+}
+
+async function verifySupersededNewDraftStillReportsSharedSaveFailure() {
+  const saveGate = deferred();
+  const saveStarted = deferred();
+  const drafts = new Map([[
+    "draft_a", { id: "draft_a", userId: "user_a", workflowType: "suite" }
+  ]]);
+  let deferSave = false;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async () => {
+      if (!deferSave) return;
+      saveStarted.resolve();
+      await saveGate.promise;
+    },
+    renderWorkspace: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  deferSave = true;
+  const creating = coordinator.createDraft("suite");
+  await saveStarted.promise;
+  const latest = coordinator.activate({ source: "server-task", id: "task_c", workflowType: "single" });
+  const creatingFailure = assert.rejects(() => creating, /quota full/,
+    "A superseded new-draft switch must still report the shared origin save failure");
+  const latestFailure = assert.rejects(() => latest, /quota full/);
+  saveGate.reject(new Error("quota full"));
+
+  await Promise.all([creatingFailure, latestFailure]);
+  assert.deepEqual([...drafts.keys()], ["draft_a"],
+    "A superseded new-draft switch must remove its uncommitted blank draft");
+  assert.deepEqual(coordinator.getActiveRef(), {
+    source: "local-draft", id: "draft_a", workflowType: "suite"
+  });
+  coordinator.dispose();
+}
+
+async function verifySupersededNewDraftCleanupWaitsForItsPendingSave() {
+  const renderBStarted = deferred();
+  const renderBGate = deferred();
+  const saveBStarted = deferred();
+  const saveBGate = deferred();
+  const drafts = new Map([[
+    "draft_a", { id: "draft_a", userId: "user_a", workflowType: "suite" }
+  ]]);
+  let createdDraftId = null;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => {
+        drafts.set(draft.id, draft);
+        if (draft.id !== "draft_a") createdDraftId ||= draft.id;
+      },
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async (ref) => {
+      if (ref.id === "draft_a") return;
+      const captured = { ...drafts.get(ref.id), saved: true };
+      saveBStarted.resolve();
+      await saveBGate.promise;
+      drafts.set(ref.id, captured);
+    },
+    renderWorkspace: async (workspace) => {
+      if (workspace.id === "draft_a") return;
+      if (workspace.id === createdDraftId) {
+        renderBStarted.resolve();
+        await renderBGate.promise;
+      }
+    }
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  const creatingB = coordinator.createDraft("suite");
+  await renderBStarted.promise;
+  const activatingC = coordinator.activate({ source: "server-task", id: "task_c", workflowType: "single" });
+  await saveBStarted.promise;
+  renderBGate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  saveBGate.resolve();
+  await Promise.all([creatingB, activatingC]);
+
+  assert.equal(drafts.has(createdDraftId), false,
+    "Superseded B cleanup must run after B's pending save so that save cannot recreate the blank draft");
+  assert.deepEqual(coordinator.getActiveRef(), {
+    source: "server-task", id: "task_c", workflowType: "single"
+  });
   coordinator.dispose();
 }
 
@@ -769,9 +903,12 @@ async function main() {
   await verifyImmediateWriterAfterLoadRejectionReappliesFailure();
   await verifyActivationPreservesWorkflowType();
   await verifyTargetPreparedBeforeFailingServerLoad();
+  await verifyFailedNewDraftSwitchRemovesCreatedDraft();
+  await verifySupersededNewDraftStillReportsSharedSaveFailure();
+  await verifySupersededNewDraftCleanupWaitsForItsPendingSave();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 52 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 64 })}\n`);
 }
 
 main().catch((error) => {

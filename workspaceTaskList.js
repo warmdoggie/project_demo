@@ -272,7 +272,14 @@
       const groupRoot = event.target.closest?.("[data-generation-task-group]");
       const workflowType = groupRoot?.dataset.generationTaskGroup;
       if (event.target.closest?.("[data-task-group-all]")) { stopEvent(event); setShowAll(workflowType, !showAll.get(workflowType)); return; }
-      if (event.target.closest?.("[data-task-group-new]")) { stopEvent(event); createWorkflow(workflowType); return; }
+      if (event.target.closest?.("[data-task-group-new]")) {
+        stopEvent(event);
+        void Promise.resolve()
+          .then(() => createWorkflow(workflowType))
+          .catch((error) => onActivationError(error, getActiveWorkspaceRef() || { workflowType }))
+          .catch(() => {});
+        return;
+      }
       const entry = event.target.closest?.("[data-workspace-source][data-workspace-id]");
       if (entry) {
         stopEvent(event);

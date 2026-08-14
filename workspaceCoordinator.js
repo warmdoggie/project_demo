@@ -28,6 +28,7 @@
     let activeRef = null;
     let activeAbort = null;
     let activeToken = 0;
+    let activationAttempt = null;
     let disposed = false;
     let pendingActiveSave = null;
     let pendingActiveSaveRef = null;
@@ -97,7 +98,7 @@
       return loadServerTask(workspaceRef.id, { signal: controller.signal });
     }
 
-    async function activate(workspaceRef) {
+    async function activate(workspaceRef, { propagateSupersededSaveError = false } = {}) {
       if (disposed) return;
       const nextRef = normalizeRef(workspaceRef);
       const token = ++activeToken;
@@ -106,7 +107,10 @@
         try {
           await save.promise;
         } catch (error) {
-          if (disposed || token !== activeToken) return;
+          if (disposed || token !== activeToken) {
+            if (!disposed && propagateSupersededSaveError) throw error;
+            return;
+          }
           activeRef = save.ref;
           await onActivationError(error, save.ref);
           throw error;
@@ -114,29 +118,35 @@
       }
       if (disposed || token !== activeToken) return;
 
-      activeAbort?.abort();
-      const controller = new AbortController();
-      activeAbort = controller;
-      let workspace;
+      const attempt = { token, ref: nextRef };
+      activationAttempt = attempt;
       try {
-        await prepareWorkspace(nextRef, { token, signal: controller.signal });
+        activeAbort?.abort();
+        const controller = new AbortController();
+        activeAbort = controller;
+        let workspace;
+        try {
+          await prepareWorkspace(nextRef, { token, signal: controller.signal });
+          if (disposed || token !== activeToken || controller.signal.aborted) return;
+          workspace = await loadWorkspace(nextRef, controller);
+        } catch (error) {
+          if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
+          await onActivationError(error, nextRef);
+          throw error;
+        }
         if (disposed || token !== activeToken || controller.signal.aborted) return;
-        workspace = await loadWorkspace(nextRef, controller);
-      } catch (error) {
-        if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
-        await onActivationError(error, nextRef);
-        throw error;
+        activeRef = nextRef;
+        try {
+          await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
+        } catch (error) {
+          if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
+          await onActivationError(error, nextRef);
+          throw error;
+        }
+        return workspace;
+      } finally {
+        if (activationAttempt === attempt) activationAttempt = null;
       }
-      if (disposed || token !== activeToken || controller.signal.aborted) return;
-      activeRef = nextRef;
-      try {
-        await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
-      } catch (error) {
-        if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
-        await onActivationError(error, nextRef);
-        throw error;
-      }
-      return workspace;
     }
 
     async function refreshActive() {
@@ -181,7 +191,22 @@
     async function createDraft(workflowType) {
       const draft = draftModel.createDraft({ userId: currentUserId, workflowType });
       await draftStore.put(currentUserId, draft);
-      await activate({ source: "local-draft", id: draft.id, workflowType });
+      async function removeIfInactive() {
+        const save = pendingSaveForDraft(draft.id);
+        if (save) await Promise.allSettled([save]);
+        if (activeRef?.source === "local-draft" && activeRef.id === draft.id) return;
+        await serializeDraftMutation(draft.id, () => draftStore.delete(currentUserId, draft.id));
+      }
+      try {
+        await activate(
+          { source: "local-draft", id: draft.id, workflowType },
+          { propagateSupersededSaveError: true }
+        );
+      } catch (error) {
+        await removeIfInactive();
+        throw error;
+      }
+      await removeIfInactive();
       return draft;
     }
 
@@ -227,10 +252,12 @@
       activeAbort?.abort();
       activeAbort = null;
       activeRef = null;
+      activationAttempt = null;
     }
 
     return {
-      createDraft, activate, deactivate, refreshActive, getActiveRef: () => activeRef,
+      createDraft, activate, deactivate, refreshActive,
+      getActiveRef: () => activeRef, getActivatingRef: () => activationAttempt?.ref || null,
       promoteDraft, markQueued: promoteDraft, dispose
     };
   }

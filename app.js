@@ -152,7 +152,11 @@ function createGenerationWorkspaceFacade({
     const coordinator = getCoordinator();
     if (!coordinator || workspaceRef?.source !== "local-draft") return null;
     const detail = await coordinator.promoteDraft(workspaceRef.id, taskId);
-    const nextRef = { source: "server-task", id: taskId };
+    const workflowType = detail?.task?.workflowType || detail?.workflowType || workspaceRef.workflowType;
+    const nextRef = {
+      source: "server-task", id: taskId,
+      ...(workflowType ? { workflowType } : {})
+    };
     const activeRef = getActiveWorkspaceRef();
     if (activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
       setActiveWorkspaceRef(nextRef);
@@ -232,6 +236,7 @@ async function handleGenerationActivationError(error, workspaceRef, {
   suiteWorkspace,
   taskList,
   getActiveWorkspaceRef = () => null,
+  getActivatingWorkspaceRef = () => null,
   setActiveWorkspaceRef = () => {},
   clearActiveProjection = () => {},
   showView: showTargetView = () => {}
@@ -241,12 +246,31 @@ async function handleGenerationActivationError(error, workspaceRef, {
   }
   if (workspaceRef.workflowType === "suite") {
     showTargetView("promptOptimization");
-    await suiteWorkspace?.evictWorkspace?.(workspaceRef);
+    try {
+      await suiteWorkspace?.evictWorkspace?.(workspaceRef);
+    } catch {
+      // Terminal identity cleanup must preserve the original activation error.
+    }
   }
   const activeRef = getActiveWorkspaceRef();
-  if (activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
-    await clearActiveProjection(workspaceRef);
-    setActiveWorkspaceRef(null);
+  const activatingRef = getActivatingWorkspaceRef();
+  const activeIsTarget = activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id;
+  const failedCurrentAttempt = activatingRef?.source === workspaceRef.source && activatingRef?.id === workspaceRef.id;
+  if (activeIsTarget || failedCurrentAttempt) {
+    const projectionRef = activeRef || workspaceRef;
+    try {
+      if (!(workspaceRef.workflowType === "suite" && activeIsTarget)) await clearActiveProjection(projectionRef);
+    } catch {
+      // Continue clearing identity and refreshing the sidebar after adapter cleanup failure.
+    } finally {
+      const currentActiveRef = getActiveWorkspaceRef();
+      const currentActivatingRef = getActivatingWorkspaceRef();
+      const projectionStillActive = currentActiveRef?.source === projectionRef.source
+        && currentActiveRef?.id === projectionRef.id;
+      const attemptStillFailing = currentActivatingRef?.source === workspaceRef.source
+        && currentActivatingRef?.id === workspaceRef.id;
+      if (projectionStillActive && (activeIsTarget || attemptStillFailing)) setActiveWorkspaceRef(null);
+    }
   }
   try {
     await taskList?.refresh?.();
@@ -260,6 +284,7 @@ function createGenerationActivationErrorReporter({
   workspaceRoot = {},
   getTaskList = () => null,
   getActiveWorkspaceRef = () => null,
+  getActivatingWorkspaceRef = () => null,
   setActiveWorkspaceRef = () => {},
   showView: showTargetView = () => {},
   showMessage = () => {}
@@ -275,9 +300,11 @@ function createGenerationActivationErrorReporter({
       suiteWorkspace,
       taskList: getTaskList(),
       getActiveWorkspaceRef,
+      getActivatingWorkspaceRef,
       setActiveWorkspaceRef,
       showView: showTargetView,
       clearActiveProjection(ref) {
+        if (ref.workflowType === "suite") return suiteWorkspace?.evictWorkspace?.(ref);
         if (ref.workflowType === "single") return workspaceRoot.FrameSingleWorkspace?.resetSingleTask?.();
         if (ref.workflowType === "precision") return workspaceRoot.PrecisionWorkspace?.reset?.();
         if (ref.workflowType === "sku_image") return workspaceRoot.FrameSkuImageWorkspace?.newTask?.();
@@ -305,8 +332,13 @@ function createGenerationWorkspaceRuntime({
   mountTaskList,
   taskListOptions = {}
 }) {
-  const reportActivationError = createActivationReporter(reporterOptions);
-  const coordinator = createCoordinator({ ...coordinatorOptions, onActivationError: reportActivationError });
+  let coordinator;
+  const reportActivationError = createActivationReporter({
+    ...reporterOptions,
+    getActivatingWorkspaceRef: reporterOptions.getActivatingWorkspaceRef
+      || (() => coordinator?.getActivatingRef?.())
+  });
+  coordinator = createCoordinator({ ...coordinatorOptions, onActivationError: reportActivationError });
   const taskList = mountTaskList({ ...taskListOptions, coordinator, onActivationError: reportActivationError });
   return { coordinator, taskList, reportActivationError };
 }

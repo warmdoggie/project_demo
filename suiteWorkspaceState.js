@@ -87,7 +87,7 @@
   function snapshotFromDraft(draft = {}) {
     const snapshot = createEmptySuiteSnapshot({ source: "local-draft", id: draft.id });
     const formState = draft.formState && typeof draft.formState === "object" ? draft.formState : {};
-    return cloneSnapshot({
+    const hydrated = {
       ...snapshot,
       formValues: { ...snapshot.formValues, ...(formState.formValues || {}) },
       suiteSlotDrafts: formState.suiteSlotDrafts,
@@ -95,10 +95,13 @@
       attachments: draft.attachments,
       plan: formState.plan || null,
       items: formState.items,
+      jobs: formState.jobs,
+      versions: formState.versions,
       stage: formState.stage || "facts",
       activity: formState.activity || snapshot.activity,
       clientSubmissionId: draft.clientSubmissionId || formState.clientSubmissionId || ""
-    });
+    };
+    return cloneSnapshot({ ...hydrated, stage: deriveSuiteStage(hydrated) });
   }
 
   function snapshotFromTaskDetail(detail = {}) {

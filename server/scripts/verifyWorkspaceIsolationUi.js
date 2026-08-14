@@ -151,6 +151,8 @@ function loadScripts() {
     "productCardUiAdapters.js",
     "historySelection.js",
     "skuImageWorkspace.js",
+    "workspaceDraftModel.js",
+    "workspaceCoordinator.js",
     "suiteWorkspaceState.js",
     "promptOptimizationWorkspace.js",
     "app.js",
@@ -376,7 +378,76 @@ async function main() {
   check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 0));
   check(() => assert.equal(activeWorkspaceRef, null));
 
-  assert.equal(cases, 59);
+  const terminalLifecycleCases = [
+    {
+      workflowType: "single",
+      error: Object.assign(new Error("single forbidden"), { status: 403 }),
+      seed() { elements.get("#singleProduct").value = "Visible task A"; },
+      verify() { assert.equal(elements.get("#singleProduct").value, ""); }
+    },
+    {
+      workflowType: "precision",
+      error: Object.assign(new Error("precision missing"), { status: 404 }),
+      seed() {
+        elements.get("#precisionCurrentPreview").src = "/visible-a.png";
+        elements.get("#precisionCurrentPreview").hidden = false;
+      },
+      verify() { assert.equal(elements.get("#precisionCurrentPreview").hidden, true); }
+    },
+    {
+      workflowType: "sku_image",
+      error: Object.assign(new Error("sku not found"), { code: "NOT_FOUND" }),
+      seed() { elements.get("#skuImageTextureResults").append(new Element("visible-sku-a")); },
+      verify() { assert.equal(elements.get("#skuImageTextureResults").children.length, 0); }
+    },
+    {
+      workflowType: "sku_image",
+      error: Object.assign(new Error("sku forbidden"), { code: "FORBIDDEN" }),
+      seed() { elements.get("#skuImageTextureResults").append(new Element("visible-sku-a")); },
+      verify() { assert.equal(elements.get("#skuImageTextureResults").children.length, 0); }
+    }
+  ];
+  for (const lifecycleCase of terminalLifecycleCases) {
+    let lifecycleActiveRef = null;
+    const runtime = context.createGenerationWorkspaceRuntime({
+      reporterOptions: {
+        workspaceRoot: context,
+        getTaskList: () => ({ refresh: async () => {} }),
+        getActiveWorkspaceRef: () => lifecycleActiveRef,
+        setActiveWorkspaceRef: (ref) => { lifecycleActiveRef = ref; },
+        showView() {},
+        showMessage() {}
+      },
+      createCoordinator: (options) => context.FrameWorkspaceCoordinator.createWorkspaceCoordinator(options),
+      coordinatorOptions: {
+        currentUserId: "user_admin",
+        draftStore: { get: async () => null, put: async () => {}, delete: async () => {} },
+        saveActiveView: async () => {},
+        loadServerTask: async (id) => {
+          if (id.endsWith("_b")) throw lifecycleCase.error;
+          return { task: { id, workflowType: lifecycleCase.workflowType } };
+        },
+        renderWorkspace: async (_workspace, activationContext) => {
+          lifecycleActiveRef = activationContext.workspaceRef;
+        }
+      },
+      mountTaskList: () => ({})
+    });
+    const coordinator = runtime.coordinator;
+    const activeA = { source: "server-task", id: `${lifecycleCase.workflowType}_a`, workflowType: lifecycleCase.workflowType };
+    const targetB = { source: "server-task", id: `${lifecycleCase.workflowType}_b`, workflowType: lifecycleCase.workflowType };
+    await coordinator.activate(activeA);
+    lifecycleCase.seed();
+    await assert.rejects(() => coordinator.activate(targetB), (error) => error === lifecycleCase.error);
+    check(() => assert.equal(coordinator.getActiveRef(), null,
+      `Terminal ${lifecycleCase.workflowType} activation must leave the coordinator detached`));
+    check(() => assert.equal(lifecycleActiveRef, null,
+      `Terminal ${lifecycleCase.workflowType} activation must clear the stale global task A ref`));
+    check(lifecycleCase.verify);
+    coordinator.dispose();
+  }
+
+  assert.equal(cases, 71);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

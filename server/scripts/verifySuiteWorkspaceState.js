@@ -34,6 +34,25 @@ assert.equal(draft.formValues.temuProductName, "Product A");
 assert.equal(draft.formValues.temuBrand, "");
 assert.equal(draft.stage, "prompts");
 
+const impossiblePromptResults = snapshotFromDraft({
+  id: "draft_impossible_prompts",
+  formState: { stage: "results", plan: { id: "plan_a" }, items: [{ id: "item_a" }] }
+});
+assert.equal(impossiblePromptResults.stage, "prompts",
+  "A result-stage draft without jobs or versions must restore to prompts when prompt work exists");
+const impossibleFactResults = snapshotFromDraft({
+  id: "draft_impossible_facts", formState: { stage: "results" }
+});
+assert.equal(impossibleFactResults.stage, "facts",
+  "A result-stage draft without prompt or result work must restore to facts");
+const resultBearingDraft = snapshotFromDraft({
+  id: "draft_with_results",
+  formState: { stage: "results", jobs: [{ id: "job_a" }], versions: [{ id: "version_a" }] }
+});
+assert.equal(resultBearingDraft.stage, "results", "A result-bearing draft must remain on results");
+assert.deepEqual(resultBearingDraft.jobs, [{ id: "job_a" }]);
+assert.deepEqual(resultBearingDraft.versions, [{ id: "version_a" }]);
+
 const detail = {
   task: {
     id: "task_a", workflowType: "suite", productName: "Stale task product",
@@ -120,4 +139,4 @@ store.rekey("server-task:task_b", { source: "server-task", id: "task_b_rekeyed" 
 assert.equal(store.getActiveKey(), "server-task:task_b_rekeyed");
 assert.deepEqual(renders, ["Product A", "", "B replaced", "B updated", "Product A", "Product A"]);
 
-console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));

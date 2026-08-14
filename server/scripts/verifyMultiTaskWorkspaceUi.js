@@ -152,6 +152,37 @@ async function verifyPromotionIdentitySurvivesRefreshFailure() {
   assert.deepEqual(promoted, [["draft_a", "task_a"], ["draft_b", "task_b"], ["draft_c", "task_c"]]);
 }
 
+async function verifyPromotedActiveTaskRetainsProjectionIdentity() {
+  let activeRef = { source: "local-draft", id: "draft_a", workflowType: "single" };
+  const projectionEffects = [];
+  const workspace = createGenerationWorkspaceFacade({
+    getActiveWorkspaceRef: () => activeRef,
+    setActiveWorkspaceRef: (nextRef) => { activeRef = nextRef; },
+    getCoordinator: () => ({
+      promoteDraft: async (_draftId, taskId) => ({ task: { id: taskId, workflowType: "single" } })
+    }),
+    refresh: async () => {}
+  });
+  await workspace.promoteDraft({ ...activeRef }, "task_a");
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_a", workflowType: "single" },
+    "Promotion must preserve the authoritative workflow type on the active server ref");
+
+  const targetB = { source: "server-task", id: "task_b", workflowType: "single" };
+  const reportActivationError = createGenerationActivationErrorReporter({
+    workspaceRoot: {
+      FrameSingleWorkspace: { resetSingleTask: () => projectionEffects.push("single:reset") }
+    },
+    getTaskList: () => ({ refresh: async () => {} }),
+    getActiveWorkspaceRef: () => activeRef,
+    getActivatingWorkspaceRef: () => targetB,
+    setActiveWorkspaceRef: (nextRef) => { activeRef = nextRef; }
+  });
+  await reportActivationError(Object.assign(new Error("task B removed"), { status: 404 }), targetB);
+  assert.deepEqual(projectionEffects, ["single:reset"],
+    "Terminal B must clear the visible projection owned by promoted task A");
+  assert.equal(activeRef, null);
+}
+
 async function verifyTerminalActivationEvictionAndTransientRetention() {
   const cached = new Set(["server-task:task_gone", "server-task:task_retry"]);
   const views = [];
@@ -221,13 +252,63 @@ async function verifyTerminalActivationEvictionAndTransientRetention() {
   );
 }
 
+async function verifyTerminalCleanupCannotEraseNewerActivation() {
+  const cleanupStarted = deferred();
+  const cleanupGate = deferred();
+  let cleanupError = null;
+  let waitForCleanup = true;
+  let refreshCount = 0;
+  let activeRef = { source: "server-task", id: "task_a", workflowType: "single" };
+  let activatingRef = { source: "server-task", id: "task_b", workflowType: "single" };
+  const reportActivationError = createGenerationActivationErrorReporter({
+    workspaceRoot: {
+      FrameSingleWorkspace: {
+        async resetSingleTask() {
+          cleanupStarted.resolve();
+          if (waitForCleanup) await cleanupGate.promise;
+          if (cleanupError) throw cleanupError;
+        }
+      }
+    },
+    getTaskList: () => ({ refresh: async () => { refreshCount += 1; } }),
+    getActiveWorkspaceRef: () => activeRef,
+    getActivatingWorkspaceRef: () => activatingRef,
+    setActiveWorkspaceRef: (ref) => { activeRef = ref; }
+  });
+  const targetB = { source: "server-task", id: "task_b", workflowType: "single" };
+  const terminalB = Object.assign(new Error("task B removed"), { status: 404 });
+  const reportingB = reportActivationError(terminalB, targetB);
+  await cleanupStarted.promise;
+  activeRef = { source: "server-task", id: "task_c", workflowType: "single" };
+  activatingRef = null;
+  cleanupGate.resolve();
+  const resultB = await reportingB;
+
+  assert.equal(resultB.evicted, true);
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_c", workflowType: "single" },
+    "Terminal cleanup for B must not erase a newer successful activation C");
+  assert.equal(refreshCount, 1);
+
+  waitForCleanup = false;
+  cleanupError = new Error("projection cleanup failed");
+  activeRef = { source: "server-task", id: "task_a2", workflowType: "single" };
+  activatingRef = { source: "server-task", id: "task_b2", workflowType: "single" };
+  const targetB2 = { source: "server-task", id: "task_b2", workflowType: "single" };
+  const terminalB2 = Object.assign(new Error("task B2 removed"), { status: 403 });
+  const resultB2 = await reportActivationError(terminalB2, targetB2);
+  assert.equal(resultB2.evicted, true, "Projection cleanup failure must not replace the terminal activation result");
+  assert.equal(activeRef, null, "Projection cleanup failure must still clear the stale global ref");
+  assert.equal(refreshCount, 2, "Projection cleanup failure must not skip sidebar synchronization");
+}
+
 async function verifyProductionRuntimeInstallsOneActivationReporter() {
   const reporterCalls = [];
   const reporter = async (error, ref) => { reporterCalls.push({ error, ref }); };
   let capturedReporterOptions = null;
   let coordinatorOptions = null;
   let taskListOptions = null;
-  const coordinator = { activate() {} };
+  const activatingRef = { source: "server-task", id: "task_loading", workflowType: "single" };
+  const coordinator = { activate() {}, getActivatingRef: () => activatingRef };
   const taskList = { start() {} };
   const runtime = createGenerationWorkspaceRuntime({
     createActivationReporter(options) {
@@ -247,7 +328,10 @@ async function verifyProductionRuntimeInstallsOneActivationReporter() {
     taskListOptions: { userId: "user_a" }
   });
 
-  assert.deepEqual(capturedReporterOptions, { workspaceRoot: { name: "production-root" } });
+  assert.deepEqual(capturedReporterOptions.workspaceRoot, { name: "production-root" });
+  assert.equal(typeof capturedReporterOptions.getActivatingWorkspaceRef, "function");
+  assert.strictEqual(capturedReporterOptions.getActivatingWorkspaceRef(), activatingRef,
+    "Runtime assembly must connect the production reporter to the coordinator activation attempt");
   assert.strictEqual(runtime.coordinator, coordinator);
   assert.strictEqual(runtime.taskList, taskList);
   assert.strictEqual(coordinatorOptions.onActivationError, reporter);
@@ -342,6 +426,64 @@ async function verifySidebarHandlesRejectedActivation() {
     }]);
     controller.dispose();
   } finally {
+    global.document = originalDocument;
+  }
+}
+
+async function verifySidebarHandlesRejectedWorkflowCreation() {
+  let clickListener = null;
+  let controller = null;
+  const errors = [];
+  let unhandledRejection = null;
+  const activeRef = { source: "local-draft", id: "draft_a", workflowType: "suite" };
+  const originalDocument = global.document;
+  const captureUnhandled = (error) => { unhandledRejection = error; };
+  process.on("unhandledRejection", captureUnhandled);
+  global.document = {
+    querySelector: () => null,
+    createElement: () => ({ dataset: {}, append: () => {}, setAttribute: () => {} })
+  };
+  try {
+    const root = {
+      querySelector: () => ({ replaceChildren: () => {} }),
+      addEventListener: (_event, listener) => { clickListener = listener; },
+      removeEventListener: () => {}
+    };
+    controller = mountWorkspaceTaskList({
+      root,
+      userId: "user_a",
+      draftStore: { list: async () => [] },
+      fetchSummaries: async () => ({ tasks: [] }),
+      coordinator: { activate: async () => {} },
+      getActiveWorkspaceRef: () => activeRef,
+      createWorkflow: async () => { throw new Error("new suite failed"); },
+      onActivationError: async (error, ref) => {
+        errors.push({ message: error.message, ref });
+        throw new Error("error channel unavailable");
+      }
+    });
+    controller.start();
+    await controller.refresh();
+    const group = { dataset: { generationTaskGroup: "suite" } };
+    clickListener({
+      preventDefault: () => {}, stopPropagation: () => {},
+      target: {
+        closest: (selector) => {
+          if (selector === "[data-generation-task-group]") return group;
+          if (selector === "[data-task-group-new]") return {};
+          return null;
+        }
+      }
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(errors, [{ message: "new suite failed", ref: activeRef }],
+      "A rejected new-workflow click must report through the existing activation error channel");
+    assert.equal(unhandledRejection, null,
+      "A rejected activation error channel must not turn a handled new-workflow failure into an unhandled rejection");
+  } finally {
+    controller?.dispose();
+    process.off("unhandledRejection", captureUnhandled);
     global.document = originalDocument;
   }
 }
@@ -550,16 +692,19 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
+  await verifyPromotedActiveTaskRetainsProjectionIdentity();
   await verifyTerminalActivationEvictionAndTransientRetention();
+  await verifyTerminalCleanupCannotEraseNewerActivation();
   await verifyProductionRuntimeInstallsOneActivationReporter();
   await verifySidebarActivationPreservesWorkflowType();
   await verifySidebarHandlesRejectedActivation();
+  await verifySidebarHandlesRejectedWorkflowCreation();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 70 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 81 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;
