@@ -120,6 +120,7 @@
     "verify:prompt-brief-claims": "node server/scripts/verifyPromptBriefAndClaims.js",
     "verify:prompt-visual-ir": "node server/scripts/verifyPromptVisualIr.js",
     "verify:prompt-visual-provider": "node server/scripts/verifyPromptVisualAnalyzerProvider.js",
+    "verify:vision-contract": "node server/scripts/verifyOpenAiCompatibleVisionContract.js",
     "verify:prompt-copy-agent": "node server/scripts/verifyPromptCopyAgent.js",
     "verify:prompt-model-diagnostics": "node server/scripts/verifyPromptModelDiagnostics.js",
     "verify:prompt-contract-runner": "node server/scripts/verifyPromptContractRunner.js",

@@ -1,0 +1,74 @@
+const assert = require("node:assert/strict");
+const { requestStructuredVision } = require("../agents/openaiCompatibleVisionContract");
+
+async function main() {
+  const calls = [];
+  const config = {
+    provider: "qwen", baseUrl: "https://vision.invalid/v1", apiKey: "test-only",
+    model: "vision-test", path: "/chat/completions", proxyUrl: "",
+    proxyPreflight: async () => {},
+    fetchImpl: async (url, options) => {
+      calls.push({ url, body: JSON.parse(options.body) });
+      return new Response(JSON.stringify({
+        model: "vision-test-resolved", usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ answer: "ok" }) } }]
+      }), { status: 200, headers: { "content-type": "application/json", "x-request-id": "req-1" } });
+    }
+  };
+  const result = await requestStructuredVision({
+    assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
+    config, contractName: "product_visual_ir", policy: "Observe only.", task: { kind: "test" },
+    contractExample: { answer: "ok" },
+    validate: (value) => {
+      assert.deepEqual(value, { answer: "ok" });
+      return value;
+    }
+  });
+  assert.equal(calls[0].body.response_format.type, "json_object");
+  assert.equal(calls[0].body.messages[1].content[1].type, "image_url");
+  assert.equal(result.meta.providerRequestId, "req-1");
+  assert.equal(result.meta.usage.totalTokens, 15);
+
+  const repairCalls = [];
+  const repairResult = await requestStructuredVision({
+    assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
+    config: {
+      ...config,
+      fetchImpl: async (url, options) => {
+        repairCalls.push(JSON.parse(options.body));
+        const content = repairCalls.length === 1 ? { unexpected: "field" } : { answer: "ok" };
+        return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(content) } }] }), { status: 200 });
+      }
+    },
+    contractName: "product_visual_ir", policy: "Observe only.", task: { kind: "test" }, contractExample: { answer: "ok" },
+    validate: (value) => {
+      if (!Object.hasOwn(value, "answer") || Object.keys(value).length !== 1) {
+        const error = new Error("Expected answer only");
+        error.code = "VALIDATION_ERROR";
+        error.details = { repairable: true };
+        throw error;
+      }
+      return value;
+    }
+  });
+  assert.equal(repairCalls.length, 2);
+  assert.equal(repairCalls[1].messages[1].content.includes("unexpected"), true);
+  assert.equal(repairCalls[1].messages[1].content.includes("image_url"), false);
+  assert.equal(repairResult.meta.attempts.length, 2);
+
+  await assert.rejects(
+    () => requestStructuredVision({
+      assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
+      config: { ...config, apiKey: "secret-value", fetchImpl: async () => new Response(JSON.stringify({ error: { message: "Authorization: Bearer secret-value" } }), { status: 401 }) },
+      contractName: "product_visual_ir", policy: "Observe only.", task: { kind: "test" }, contractExample: { answer: "ok" }, validate: (value) => value
+    }),
+    (error) => error.code === "INVALID_API_KEY" && !error.message.includes("secret-value")
+  );
+
+  console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
