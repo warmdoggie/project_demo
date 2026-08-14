@@ -65,7 +65,7 @@
         const value = await load();
         if (version === requestedVersion) {
           await apply(value);
-          return;
+          if (version === requestedVersion) return;
         }
       }
     }
@@ -100,7 +100,8 @@
     getActiveWorkspaceRef = () => null, getActiveWorkflowType = () => null,
     createWorkflow = () => {}, removeServerTaskFromSidebar = async () => {}, canDeleteServerTask = () => true,
     onDeleted = () => {},
-    onActivationError = (error) => console.error("Generation workspace activation failed", error)
+    onActivationError = (error) => console.error("Generation workspace activation failed", error),
+    onResultReadError = (error) => console.error("Generation result read storage failed", error)
   }) {
     const groupElements = new Map(GROUPED_WORKFLOWS.map((workflowType) => [
       workflowType, rootElement.querySelector(`[data-generation-task-group="${workflowType}"]`)
@@ -181,20 +182,34 @@
       });
     }
 
+    async function listResultReads() {
+      try {
+        return { records: await resultReadStore.list(userId), error: null };
+      } catch (error) {
+        return { records: [], error };
+      }
+    }
+
     const refreshController = createLatestRefreshController({
-      load: () => Promise.all([draftStore.list(userId), fetchSummaries(), resultReadStore.list(userId)]),
-      apply: async ([drafts, response, readRecords]) => {
+      load: () => Promise.all([draftStore.list(userId), fetchSummaries(), listResultReads()]),
+      apply: async ([drafts, response, readResult]) => {
         if (disposed) return;
+        if (readResult.error) onResultReadError(readResult.error);
         const tasks = response?.tasks || [];
         const active = getActiveWorkspaceRef();
-        const seenMarkers = new Map(readRecords.map((record) => [record.taskId, record.resultUpdatedAt]));
+        const seenMarkers = new Map(readResult.records.map((record) => [record.taskId, record.resultUpdatedAt]));
         const activeTask = active?.source === "server-task"
           ? tasks.find((task) => task.id === active.id)
           : null;
         if (activeTask?.resultUpdatedAt) {
-          const seen = await resultReadStore.markSeen(userId, activeTask.id, activeTask.resultUpdatedAt);
+          let seen = null;
+          try {
+            seen = await resultReadStore.markSeen(userId, activeTask.id, activeTask.resultUpdatedAt);
+          } catch (error) {
+            onResultReadError(error);
+          }
           if (disposed) return;
-          seenMarkers.set(activeTask.id, seen?.resultUpdatedAt || activeTask.resultUpdatedAt);
+          if (seen?.resultUpdatedAt) seenMarkers.set(activeTask.id, seen.resultUpdatedAt);
         }
         const unreadTaskIds = new Set(tasks
           .filter((task) => taskHasUnreadResult(task, seenMarkers.get(task.id), active))
@@ -291,22 +306,29 @@
       if (entry) {
         stopEvent(event);
         const clickedResultMarker = entry.dataset.resultUpdatedAt;
+        let workspace;
         try {
-          const workspace = await coordinator.activate({
+          workspace = await coordinator.activate({
             source: entry.dataset.workspaceSource,
             id: entry.dataset.workspaceId
           });
-          if (!workspace) {
-            onActivationError(new Error(`Workspace ${entry.dataset.workspaceId} could not be activated`));
-            return;
-          }
-          if (entry.dataset.workspaceSource !== "server-task") return;
-          if (clickedResultMarker) {
-            await resultReadStore.markSeen(userId, entry.dataset.workspaceId, clickedResultMarker);
-            await refresh();
-          }
         } catch (error) {
           onActivationError(error);
+          return;
+        }
+        if (!workspace) {
+          onActivationError(new Error(`Workspace ${entry.dataset.workspaceId} could not be activated`));
+          return;
+        }
+        if (entry.dataset.workspaceSource !== "server-task") return;
+        if (clickedResultMarker) {
+          try {
+            await resultReadStore.markSeen(userId, entry.dataset.workspaceId, clickedResultMarker);
+          } catch (error) {
+            onResultReadError(error);
+            return;
+          }
+          await refresh();
         }
         return;
       }

@@ -249,6 +249,30 @@ async function verifyNewestRefreshWins() {
   assert.deepEqual(applied, ["new"], "a stale poll cannot restore a deleted task");
 }
 
+async function verifyRefreshRequestedDuringApplyLoadsAgain() {
+  const applyStarted = deferred();
+  const releaseApply = deferred();
+  const applied = [];
+  let loads = 0;
+  const controller = createLatestRefreshController({
+    load: async () => ++loads === 1 ? "first" : "second",
+    apply: async (value) => {
+      applied.push(value);
+      if (value === "first") {
+        applyStarted.resolve();
+        await releaseApply.promise;
+      }
+    }
+  });
+  const firstRefresh = controller.refresh();
+  await applyStarted.promise;
+  const refreshDuringApply = controller.refresh();
+  releaseApply.resolve();
+  await Promise.all([firstRefresh, refreshDuringApply]);
+  assert.equal(loads, 2, "a refresh requested during apply must trigger a second serialized load");
+  assert.deepEqual(applied, ["first", "second"]);
+}
+
 async function verifyDeleteSuccessSurvivesRefreshFailure() {
   const effects = [];
   const result = await deleteWorkspaceEntry({
@@ -300,6 +324,123 @@ function fakeTaskListDom() {
 
 function entryHasUnread(entry) {
   return entry.children.some((child) => child.children?.some((nested) => nested.className === "generation-task-unread"));
+}
+
+async function verifyReadMarkerListFailureStillRendersTasks() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  global.document = dom.document;
+  const activationErrors = [];
+  const storageErrors = [];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks: [{
+      id: "task_storage_list",
+      title: "Storage list failure",
+      workflowType: "single",
+      state: "completed",
+      updatedAt: "2026-08-12T07:00:00.000Z",
+      resultUpdatedAt: "2026-08-12T07:00:00.000Z"
+    }] }),
+    resultReadStore: {
+      list: async () => { throw new Error("reads unavailable"); },
+      markSeen: async () => {}
+    },
+    coordinator: { activate: async () => ({}) },
+    onActivationError: (error) => activationErrors.push(error.message),
+    onResultReadError: (error) => storageErrors.push(error.message)
+  });
+  try {
+    await assert.doesNotReject(() => controller.refresh());
+    assert.equal(dom.rendered()[0].dataset.workspaceId, "task_storage_list");
+    assert.equal(entryHasUnread(dom.rendered()[0]), true, "unknown read state must not hide a background result");
+    assert.deepEqual(activationErrors, []);
+    assert.deepEqual(storageErrors, ["reads unavailable"]);
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
+async function verifyActiveMarkerWriteFailureStillRendersTask() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  global.document = dom.document;
+  const activationErrors = [];
+  const storageErrors = [];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks: [{
+      id: "task_storage_mark",
+      title: "Storage mark failure",
+      workflowType: "single",
+      state: "completed",
+      updatedAt: "2026-08-12T08:00:00.000Z",
+      resultUpdatedAt: "2026-08-12T08:00:00.000Z"
+    }] }),
+    resultReadStore: {
+      list: async () => [],
+      markSeen: async () => { throw new Error("writes unavailable"); }
+    },
+    coordinator: { activate: async () => ({}) },
+    getActiveWorkspaceRef: () => ({ source: "server-task", id: "task_storage_mark" }),
+    onActivationError: (error) => activationErrors.push(error.message),
+    onResultReadError: (error) => storageErrors.push(error.message)
+  });
+  try {
+    await assert.doesNotReject(() => controller.refresh());
+    assert.equal(dom.rendered()[0].dataset.workspaceId, "task_storage_mark");
+    assert.equal(entryHasUnread(dom.rendered()[0]), false, "the active task stays suppressed when persistence fails");
+    assert.deepEqual(activationErrors, []);
+    assert.deepEqual(storageErrors, ["writes unavailable"]);
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
+async function verifyClickedMarkerWriteFailureIsNotAnActivationError() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  global.document = dom.document;
+  const activationErrors = [];
+  const storageErrors = [];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks: [{
+      id: "task_clicked_storage_mark",
+      title: "Clicked storage mark failure",
+      workflowType: "single",
+      state: "completed",
+      updatedAt: "2026-08-12T09:00:00.000Z",
+      resultUpdatedAt: "2026-08-12T09:00:00.000Z"
+    }] }),
+    resultReadStore: {
+      list: async () => [],
+      markSeen: async () => { throw new Error("clicked write unavailable"); }
+    },
+    coordinator: { activate: async () => ({ task: { id: "task_clicked_storage_mark" } }) },
+    onActivationError: (error) => activationErrors.push(error.message),
+    onResultReadError: (error) => storageErrors.push(error.message),
+    intervalMs: 60_000
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    await dom.click(dom.rendered()[0]);
+    assert.deepEqual(activationErrors, [], "marker persistence failure must not be reported as activation failure");
+    assert.deepEqual(storageErrors, ["clicked write unavailable"]);
+    assert.equal(dom.rendered()[0].dataset.workspaceId, "task_clicked_storage_mark");
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
 }
 
 async function verifyUnreadClearsOnlyAfterSuccessfulOpen() {
@@ -450,16 +591,20 @@ async function verifyClickMarksOnlyTheRenderedMarker() {
 }
 
 (async () => {
+  await verifyClickedMarkerWriteFailureIsNotAnActivationError();
+  await verifyActiveMarkerWriteFailureStillRendersTask();
+  await verifyReadMarkerListFailureStillRendersTasks();
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();
+  await verifyRefreshRequestedDuringApplyLoadsAgain();
   await verifyDeleteSuccessSurvivesRefreshFailure();
   await verifyUnreadClearsOnlyAfterSuccessfulOpen();
   await verifyActiveResultIsSeenWithoutUnreadDot();
   await verifyClickMarksOnlyTheRenderedMarker();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 30 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 34 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;
