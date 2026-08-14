@@ -3143,6 +3143,22 @@ function setSingleOutputState(state) {
   }, state);
 }
 
+function setSingleEmptyTerminalState(message, title = "单张图未生成可用图片") {
+  singleWorkspaceRuntime.generated = false;
+  setSingleOutputState("empty");
+  document.querySelector(".single-creator-shell").classList.remove("revision-open");
+  document.querySelector("#singleVersion").textContent = "未生成可用图片";
+  document.querySelector("#singleCanvasStatus").textContent = "未生成可用图片";
+  document.querySelector("#singleAssistantMessage").hidden = false;
+  document.querySelector("#singleAssistantTitle").textContent = title;
+  document.querySelector("#singleAssistantText").textContent = message;
+  document.querySelector("#singleResultMeta").hidden = true;
+  document.querySelector("#singleRevisionPrompt").disabled = true;
+  document.querySelector("#applySingleRevision").disabled = true;
+  updateSingleSaveButton();
+  setSingleFeedback(message);
+}
+
 function createEmptyWorkflowData() {
   return {
     tasks: [],
@@ -3558,6 +3574,8 @@ async function openTask(taskId, context = {}) {
   const outputState = window.FrameSingleOutputState.stateForJob({ job: latestJob, versions });
   singleWorkspaceRuntime.generated = outputState === "result";
   setSingleOutputState(outputState);
+  const terminalFailureMessage = window.FrameSingleOutputState.terminalFailureMessage({ job: latestJob, versions });
+  if (terminalFailureMessage) setSingleEmptyTerminalState(terminalFailureMessage, "单张图生成失败");
   if (outputState === "result") {
     const version = currentSingleVersion();
     renderSingleGeneratedImage(assets.filter((asset) => asset.id === version?.assetId));
@@ -3585,8 +3603,16 @@ async function openTask(taskId, context = {}) {
         singleWorkspaceRuntime.generation = { task, ...jobDetail };
         const outputState = window.FrameSingleOutputState.stateForJob(jobDetail);
         singleWorkspaceRuntime.generated = outputState === "result";
-        if (outputState === "result") renderSingleGeneratedImage(jobDetail.assets || []);
+        if (outputState === "result") {
+          const version = currentSingleVersion();
+          renderSingleGeneratedImage((jobDetail.assets || []).filter((asset) => asset.id === version?.assetId));
+        }
         setSingleOutputState(outputState);
+        const terminalFailureMessage = window.FrameSingleOutputState.terminalFailureMessage(jobDetail);
+        if (terminalFailureMessage) {
+          setSingleEmptyTerminalState(terminalFailureMessage, "单张图生成失败");
+          return;
+        }
         document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(jobDetail.job);
       }
     }).catch((error) => {
@@ -4433,8 +4459,7 @@ document.querySelector("#generateSinglePromptDraft").addEventListener("click", a
 });
 
 function currentSingleVersion() {
-  return [...(singleWorkspaceRuntime.generation?.versions || [])]
-    .sort((a, b) => Number(b.versionNumber || 0) - Number(a.versionNumber || 0))[0] || null;
+  return window.FrameSingleOutputState.latestUsableVersion(singleWorkspaceRuntime.generation?.versions);
 }
 
 function updateSingleSaveButton() {
@@ -4472,6 +4497,7 @@ document.querySelector("#singleFidelityReport").addEventListener("click", async 
 async function generateSingle() {
   if (activeGenerationReadOnly) return;
   const prompt = document.querySelector("#singlePrompt").value.trim();
+  const promptSource = singleWorkspaceRuntime.promptSource;
   const generateButton = document.querySelector("#generateSingle");
   if (!prompt) {
     setSingleFeedback("\u8bf7\u5148\u63cf\u8ff0\u8fd9\u5f20\u56fe\u7684\u53c2\u8003\u65b9\u5411\u3002");
@@ -4540,7 +4566,7 @@ async function generateSingle() {
       platform: "TEMU",
       prompt: generationPrompt,
       productFacts: finalProductFacts,
-      promptSource: singleWorkspaceRuntime.promptSource,
+      promptSource,
       promptReviewed: true,
       sellingPoints: (finalProductFacts.claims || []).join("\n"),
       targetAudience: finalProductFacts.modelProfile,
@@ -4589,6 +4615,18 @@ async function generateSingle() {
       onUpdate: (detail) => {
         if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
         singleWorkspaceRuntime.generation = { task, ...detail };
+        const outputState = window.FrameSingleOutputState.stateForJob(detail);
+        singleWorkspaceRuntime.generated = outputState === "result";
+        if (outputState === "result") {
+          const version = currentSingleVersion();
+          renderSingleGeneratedImage((detail.assets || []).filter((asset) => asset.id === version?.assetId));
+        }
+        setSingleOutputState(outputState);
+        const terminalFailureMessage = window.FrameSingleOutputState.terminalFailureMessage(detail);
+        if (terminalFailureMessage) {
+          setSingleEmptyTerminalState(terminalFailureMessage, "单张图生成失败");
+          return;
+        }
         document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
       }
     });
@@ -4601,21 +4639,19 @@ async function generateSingle() {
     singleWorkspaceRuntime.generation = { task, ...completed };
     const completedOutputState = window.FrameSingleOutputState.stateForJob(completed);
     singleWorkspaceRuntime.generated = completedOutputState === "result";
-    if (completedOutputState === "result") renderSingleGeneratedImage(completed.assets || []);
+    if (completedOutputState === "result") {
+      const version = currentSingleVersion();
+      renderSingleGeneratedImage((completed.assets || []).filter((asset) => asset.id === version?.assetId));
+    }
     setSingleOutputState(completedOutputState);
     const terminalFailureMessage = window.FrameSingleOutputState.terminalFailureMessage(completed);
-    if (terminalFailureMessage) {
-      document.querySelector("#singleVersion").textContent = "生成失败";
-      document.querySelector("#singleCanvasStatus").textContent = "未生成可用图片";
-      document.querySelector("#singleAssistantTitle").textContent = "单张图生成失败";
-      document.querySelector("#singleAssistantText").textContent = terminalFailureMessage;
-      document.querySelector("#singleResultMeta").hidden = true;
-      document.querySelector("#singleRevisionPrompt").disabled = true;
-      document.querySelector("#applySingleRevision").disabled = true;
-      updateSingleSaveButton();
+    if (completedOutputState !== "result") {
+      setSingleEmptyTerminalState(
+        terminalFailureMessage || "生成任务未返回可用图片",
+        terminalFailureMessage ? "单张图生成失败" : "单张图未生成可用图片"
+      );
       generateButton.disabled = false;
       generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
-      setSingleFeedback(`生成失败：${terminalFailureMessage}`);
       return;
     }
     document.querySelector("#singleVersion").textContent = "原版 V1 · 单张方案";
@@ -4644,10 +4680,9 @@ async function generateSingle() {
     setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u5f53\u524d\u7ed3\u679c\u5df2\u81ea\u52a8\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002");
   } catch (error) {
     if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
-    setSingleOutputState("empty");
+    setSingleEmptyTerminalState(`生成失败：${error.message}`, "单张图生成失败");
     generateButton.disabled = false;
     generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
-    setSingleFeedback(`\u751f\u6210\u5931\u8d25\uff1a${error.message}`);
   }
 }
 

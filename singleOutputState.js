@@ -12,6 +12,12 @@
     return "empty";
   }
 
+  function latestUsableVersion(versions = []) {
+    return versions
+      .filter((version) => version?.status !== "deleted")
+      .sort((a, b) => Number(b.versionNumber || 0) - Number(a.versionNumber || 0))[0] || null;
+  }
+
   function terminalFailureMessage({ job, versions = [] } = {}) {
     if (stateForJob({ job, versions }) === "result" || job?.status !== "failed") return null;
     const failedSlot = (job.slots || []).find((slot) => slot?.status === "failed");
@@ -29,5 +35,5 @@
     return state;
   }
 
-  return { apply, stateForJob, terminalFailureMessage };
+  return { apply, latestUsableVersion, stateForJob, terminalFailureMessage };
 }));

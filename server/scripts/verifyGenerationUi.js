@@ -55,6 +55,24 @@ expect(
   singleOutput.stateForJob({ job: { status: "succeeded" }, versions: [{ id: "version_a", status: "deleted" }] }) === "empty",
   "Deleted single versions do not expose a result"
 );
+for (const status of ["succeeded", "manual_review_required", "partial_failed"]) {
+  expect(
+    singleOutput.stateForJob({ job: { status }, versions: [] }) === "empty",
+    `An empty ${status} single job does not expose success output`
+  );
+  expect(
+    singleOutput.stateForJob({ job: { status }, versions: [{ id: "version_deleted", status: "deleted" }] }) === "empty",
+    `A deleted-only ${status} single job does not expose success output`
+  );
+}
+expect(
+  singleOutput.latestUsableVersion([
+    { id: "version_1", status: "generated", versionNumber: 1 },
+    { id: "version_3", status: "deleted", versionNumber: 3 },
+    { id: "version_2", status: "generated", versionNumber: 2 }
+  ])?.id === "version_2",
+  "A mixed single history selects its newest usable version"
+);
 expect(singleOutput.terminalFailureMessage({
   job: { status: "failed", slots: [{ status: "failed", lastErrorMessage: "Provider rejected image" }] },
   versions: []
@@ -251,9 +269,21 @@ expect(!/singleOutput(?:Empty|Loading|GeneratedArt)"\)\.hidden\s*=/.test(app), "
 expect(singleGenerationSection.includes("FrameSingleOutputState.stateForJob(completed)"), "Single completion derives output state from the terminal payload");
 expect(singleGenerationSection.includes("FrameSingleOutputState.terminalFailureMessage(completed)"), "Single completion stops on terminal failure before success UI");
 expect(!singleGenerationSection.includes('setSingleOutputState("result")'), "Failed single completion is never forced into a result panel");
+expect(singleGenerationSection.includes('if (completedOutputState !== "result")'), "Empty terminal completion exits before the success UI");
+expect(singleGenerationSection.includes("setSingleEmptyTerminalState(terminalFailureMessage"), "Terminal completion clears stale output UI before returning");
+expect(singleGenerationSection.includes('const promptSource = singleWorkspaceRuntime.promptSource;'), "Single generation snapshots the prompt source before awaits");
+expect(singleGenerationSection.includes("promptSource,"), "Single task creation uses the captured prompt source");
+const singleTaskOpenSection = app.slice(app.indexOf("async function openTask(taskId, context = {})"), app.indexOf("function disposeActiveSuiteTask"));
+expect(singleTaskOpenSection.includes("setSingleEmptyTerminalState(terminalFailureMessage"), "Opening a failed task clears stale result UI and shows its terminal failure");
+expect(app.includes("FrameSingleOutputState.latestUsableVersion"), "Opening or polling a single task selects a usable version");
+const singlePollingSection = singleGenerationSection.slice(singleGenerationSection.indexOf("const polling = GenerationLifecycle.pollJob"), singleGenerationSection.indexOf("const completed = await polling"));
+expect(singlePollingSection.includes("FrameSingleOutputState.stateForJob(detail)"), "Fresh single polling derives output state on every update");
+expect(singlePollingSection.includes("setSingleOutputState(outputState)"), "Fresh single polling routes output changes through the shared wrapper");
+expect(singlePollingSection.includes("version?.assetId"), "Fresh single polling renders the selected usable version asset");
+expect(singleGenerationSection.includes("setSingleEmptyTerminalState(`生成失败：${error.message}`"), "Request failure clears generating copy and controls");
 expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
 expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
-expect(singleGenerationSection.includes("promptSource: singleWorkspaceRuntime.promptSource"), "Single generation uses the inferred prompt source state");
+expect(singleGenerationSection.includes("const promptSource = singleWorkspaceRuntime.promptSource;") && singleGenerationSection.includes("promptSource,"), "Single generation uses the inferred prompt source snapshot");
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
 expect(singleGenerationSection.includes("clientSubmissionId"), "Single generation reuses the local draft submission ID");
 expect(singleGenerationSection.includes('`${clientSubmissionId}:generation:single`'), "Single generation uses a stable job idempotency key");
