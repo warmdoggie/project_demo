@@ -5,17 +5,26 @@ process.env.NODE_ENV = "development";
 process.env.STORAGE_DRIVER = "postgres";
 process.env.DATABASE_URL = "postgresql://frame:unused@127.0.0.1:5432/frame";
 process.env.SESSION_SECRET = "development-security-test-secret";
+process.env.VISUAL_PILOT_APPROVAL_KEY_ID = "development-security-test-key";
+process.env.VISUAL_PILOT_APPROVAL_SECRET = "development-security-test-secret";
 process.env.AUTH_REQUIRED = "false";
 
 const storageRepository = require("../repositories/storageRepository");
 const authService = require("../services/authService");
 const generationRunner = require("../services/generationRunner");
 const imageProcessingRunner = require("../services/imageProcessingRunner");
+const visualResearchRunner = require("../services/visualResearchRunner");
+
+let visualResearchRecoveryCalls = 0;
 
 storageRepository.ensureDatabase = async () => ({});
 authService.ensureDefaultUser = async () => ({});
 generationRunner.recoverInterruptedJobs = async () => ({});
 imageProcessingRunner.recoverInterruptedJobs = async () => ({});
+visualResearchRunner.recoverInterruptedRuns = async () => {
+  visualResearchRecoveryCalls += 1;
+  return [];
+};
 
 function request(server, pathname) {
   const address = server.address();
@@ -37,6 +46,7 @@ function request(server, pathname) {
 async function main() {
   const { app, ready } = require("../index");
   await ready;
+  assert.equal(visualResearchRecoveryCalls, 1, "visual research recovery must be isolated during the security check");
   const server = await new Promise((resolve) => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });
