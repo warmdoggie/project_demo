@@ -16,11 +16,11 @@ function analyzeStyle(input) {
 }
 
 function analyzeResearchImage(input) {
-  if (input?.providerConfig?.provider === "mock") {
+  const config = input?.providerConfig || assertPromptRoleReady("visual_analyzer");
+  if (config.provider === "mock") {
     if (typeof input.deterministicAnalyzer !== "function") throw new TypeError("Mock visual research analysis requires a deterministic analyzer");
     return input.deterministicAnalyzer(input);
   }
-  const config = assertPromptRoleReady("visual_analyzer");
   return openaiCompatibleAnalyzer.analyzeResearchImageWithConfig(input, config);
 }
 

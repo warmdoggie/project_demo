@@ -3,7 +3,6 @@ const { selectApplicableFields } = require("../visualOntology/annotationSchema")
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { createVisualResearchObservationAdapter } = require("../agents/visualResearchObservationAdapter");
 const { analyzeResearchImage } = require("../agents/promptVisualAnalyzer");
-const { analyzeResearchImageWithConfig } = require("../agents/openaiCompatiblePromptVisualAnalyzer");
 
 const context = { category: "face", slotId: "hero", hasCopy: true, hasPerson: true, hasProps: false, isSuite: true, isComparison: false, isSkuSeries: false };
 const sample = { id: "sample-1" };
@@ -62,19 +61,39 @@ async function main() {
   assert.equal(deterministicCalls, 1, "mock research analysis uses the injected deterministic analyzer");
   assert.equal(mockTransportResult.data.sampleId, "sample-1");
 
+  const configKeys = ["VISUAL_ANALYZER_PROVIDER", "VISUAL_ANALYZER_MODEL", "PROMPT_PROVIDER_VISION_PROVIDER_BASE_URL", "PROMPT_PROVIDER_VISION_PROVIDER_API_KEY"];
+  const originalConfig = Object.fromEntries(configKeys.map((key) => [key, process.env[key]]));
+  configKeys.forEach((key) => delete process.env[key]);
   let providerRequest;
-  const providerTransportResult = await analyzeResearchImageWithConfig({ assets: [asset], task: captured.task }, {
-    provider: "vision-provider", baseUrl: "https://example.com/v1", apiKey: "test-key", model: "vision-test",
-    fetchImpl: async (url, options) => {
-      providerRequest = { url, body: JSON.parse(options.body) };
-      return { ok: true, status: 200, json: async () => ({ model: "vision-resolved", choices: [{ message: { content: JSON.stringify(validModelPayload) }, finish_reason: "stop" }] }) };
-    }
-  });
-  assert.equal(providerRequest.body.messages[1].content.length, 2, "configured analysis sends one text task and one image block through the existing transport");
-  assert.equal(providerRequest.body.messages[1].content[1].type, "image_url");
-  assert.deepEqual(JSON.parse(providerRequest.body.messages[1].content[0].text), captured.task);
-  assert.equal(providerTransportResult.data.sampleId, "sample-1");
-  assert.equal(providerTransportResult.meta.resolvedModel, "vision-resolved");
+  try {
+    const configuredResult = await createVisualResearchObservationAdapter().analyzeVisualResearchImage({
+      sample,
+      asset,
+      context,
+      providerConfig: {
+        provider: "vision-provider",
+        baseUrl: "https://caller.example/v1",
+        apiKey: "test-key",
+        model: "caller-model",
+        fetchImpl: async (url, options) => {
+          providerRequest = { url, body: JSON.parse(options.body) };
+          return { ok: true, status: 200, json: async () => ({ model: "vision-resolved", choices: [{ message: { content: JSON.stringify(validModelPayload) }, finish_reason: "stop" }] }) };
+        }
+      }
+    });
+    assert.equal(providerRequest.url, "https://caller.example/v1/chat/completions", "public analysis uses the caller-supplied provider endpoint");
+    assert.equal(providerRequest.body.model, "caller-model", "public analysis uses the caller-supplied model");
+    assert.equal(providerRequest.body.messages[1].content.length, 2, "configured analysis sends one text task and one image block through the existing transport");
+    assert.equal(providerRequest.body.messages[1].content[1].type, "image_url");
+    assert.equal(configuredResult.modelMeta.requestedModel, "caller-model");
+    assert.equal(configuredResult.modelMeta.resolvedModel, "vision-resolved");
+    assert.ok(Number.isFinite(configuredResult.modelMeta.latencyMs));
+  } finally {
+    configKeys.forEach((key) => {
+      if (originalConfig[key] === undefined) delete process.env[key];
+      else process.env[key] = originalConfig[key];
+    });
+  }
 
   const missingFieldAdapter = createVisualResearchObservationAdapter({
     requestVisionContract: async () => ({

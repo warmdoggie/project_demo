@@ -14,6 +14,17 @@ function sampleIdFor(sample) {
   return typeof sample?.sampleId === "string" ? sample.sampleId : sample?.id;
 }
 
+function canonicalModelMeta(meta) {
+  return {
+    provider: meta?.provider,
+    requestedModel: meta?.requestedModel,
+    resolvedModel: meta?.resolvedModel,
+    latencyMs: meta?.latencyMs ?? meta?.providerLatencyMs,
+    usage: meta?.usage,
+    repaired: meta?.repaired === true
+  };
+}
+
 function createVisualResearchObservationAdapter({ requestVisionContract = analyzeResearchImage, clock = () => new Date() } = {}) {
   if (typeof requestVisionContract !== "function") throw new TypeError("requestVisionContract must be a function");
   if (typeof clock !== "function") throw new TypeError("clock must be a function");
@@ -42,7 +53,7 @@ function createVisualResearchObservationAdapter({ requestVisionContract = analyz
       providerConfig
     });
     try {
-      return validateVisualResearchObservation(response?.data, { sampleId, context, modelMeta: response?.meta });
+      return validateVisualResearchObservation(response?.data, { sampleId, context, modelMeta: canonicalModelMeta(response?.meta) });
     } catch (error) {
       if (error?.code === "VISUAL_RESEARCH_OBSERVATION_INVALID") throw error;
       throw createHttpError(400, "VISUAL_RESEARCH_OBSERVATION_INVALID", "Visual research observation does not satisfy its contract");
@@ -54,4 +65,4 @@ function createVisualResearchObservationAdapter({ requestVisionContract = analyz
 
 const defaultAdapter = createVisualResearchObservationAdapter();
 
-module.exports = { OBSERVATION_INSTRUCTIONS, analyzeVisualResearchImage: defaultAdapter.analyzeVisualResearchImage, createVisualResearchObservationAdapter };
+module.exports = { OBSERVATION_INSTRUCTIONS, analyzeVisualResearchImage: defaultAdapter.analyzeVisualResearchImage, canonicalModelMeta, createVisualResearchObservationAdapter };
