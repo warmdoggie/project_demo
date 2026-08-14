@@ -435,6 +435,48 @@ async function verifyDelayedPlanningStaysWithOrigin() {
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_b").plan, null);
 }
 
+async function verifyPendingPromotionStaysWithOrigin() {
+  const promotionStarted = deferred();
+  const promotion = deferred();
+  const planning = deferred();
+  const plan = planResultFor("task_pending_promotion", "Pending promotion A");
+  const harness = createWorkspaceBehaviorHarness({
+    async promoteDraft(originRef, taskId) {
+      promotionStarted.resolve({ originRef, taskId });
+      return promotion.promise;
+    },
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_pending_promotion" };
+      options.onTaskCreated(task);
+      await planning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_pending_promotion_a", "Pending Product A");
+  const planA = workspaceApi.createPromptOptimizationPlan();
+  const started = await promotionStarted.promise;
+  assert.deepEqual(started, {
+    originRef: { source: "local-draft", id: "draft_pending_promotion_a" },
+    taskId: "task_pending_promotion"
+  });
+  await activateDraft(workspaceApi, "draft_pending_promotion_b", "Pending Product B");
+  assert.equal(harness.byId("temuProductName").value, "Pending Product B");
+
+  promotion.resolve({ workspaceRef: { source: "server-task", id: "task_pending_promotion" } });
+  planning.resolve();
+  await planA;
+
+  assert.equal(harness.byId("temuProductName").value, "Pending Product B");
+  assert.equal(harness.byId("temuAnalysisReview").hidden, true);
+  assert.equal(harness.openedDetails.length, 0, "A promotion completion must not navigate away from B");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_pending_promotion").plan.id, "plan_pending_promotion");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_pending_promotion_a"), null);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_pending_promotion_b").plan, null);
+}
+
 async function verifyDelayedUploadStaysWithOrigin() {
   const upload = deferred();
   const taskCreated = deferred();
@@ -829,6 +871,7 @@ async function verifyInjectedRequestBehavior() {
     verifySameKeyNewestRenderWins,
     verifyInjectedRequestBehavior,
     verifyDelayedPlanningStaysWithOrigin,
+    verifyPendingPromotionStaysWithOrigin,
     verifyDelayedUploadStaysWithOrigin,
     verifyRejectedPlanningStaysWithOrigin,
     verifyRapidSwitchesKeepLatestWorkspaceVisible,
@@ -849,7 +892,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 127 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 128 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
