@@ -2,11 +2,60 @@ const fs = require("fs");
 const path = require("path");
 const assert = require("assert/strict");
 const vm = require("vm");
-const { createPromptOptimizationWorkspaceState } = require("../../promptOptimizationWorkspace");
+const {
+  createPromptOptimizationWorkspaceState,
+  routePromptWorkspaceWheel
+} = require("../../promptOptimizationWorkspace");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
+
+function wheelEvent({ deltaX = 0, deltaY, insideColumn = false }) {
+  return {
+    deltaX,
+    deltaY,
+    defaultPrevented: false,
+    target: { insideColumn },
+    preventDefault() { this.defaultPrevented = true; }
+  };
+}
+
+const scrollColumn = {
+  scrollTop: 120,
+  scrollHeight: 1000,
+  clientHeight: 400,
+  contains(target) { return target.insideColumn; }
+};
+
+const rightPaneUp = wheelEvent({ deltaY: -80 });
+assert.equal(routePromptWorkspaceWheel(rightPaneUp, scrollColumn), true);
+assert.equal(scrollColumn.scrollTop, 40);
+assert.equal(rightPaneUp.defaultPrevented, true);
+
+const rightPaneDown = wheelEvent({ deltaY: 90 });
+assert.equal(routePromptWorkspaceWheel(rightPaneDown, scrollColumn), true);
+assert.equal(scrollColumn.scrollTop, 130);
+assert.equal(rightPaneDown.defaultPrevented, true);
+
+const insideColumn = wheelEvent({ deltaY: 80, insideColumn: true });
+assert.equal(routePromptWorkspaceWheel(insideColumn, scrollColumn), false);
+assert.equal(scrollColumn.scrollTop, 130);
+assert.equal(insideColumn.defaultPrevented, false);
+
+const horizontalWheel = wheelEvent({ deltaX: 80, deltaY: 0 });
+assert.equal(routePromptWorkspaceWheel(horizontalWheel, scrollColumn), false);
+assert.equal(horizontalWheel.defaultPrevented, false);
+
+scrollColumn.scrollTop = 0;
+const atTop = wheelEvent({ deltaY: -80 });
+assert.equal(routePromptWorkspaceWheel(atTop, scrollColumn), false);
+assert.equal(atTop.defaultPrevented, false);
+
+scrollColumn.scrollTop = 600;
+const atBottom = wheelEvent({ deltaY: 80 });
+assert.equal(routePromptWorkspaceWheel(atBottom, scrollColumn), false);
+assert.equal(atBottom.defaultPrevented, false);
 
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -239,7 +288,7 @@ async function verifyInjectedRequestBehavior() {
 }
 
 verifyInjectedRequestBehavior()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 86 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 92 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
