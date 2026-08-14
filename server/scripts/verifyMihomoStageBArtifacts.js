@@ -93,6 +93,75 @@ rules:
   }
 }
 
+function runResolvedBaselineDigestFailureFixture() {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-resolved-baseline-digest-"));
+  const shimDirectory = path.join(fixtureRoot, "bin");
+  const evidenceDirectory = path.join(fixtureRoot, "evidence");
+  const resolvedDirectory = path.join(fixtureRoot, "resolved.conf.d");
+  const harnessPath = path.join(fixtureRoot, "capture-resolved-baseline.sh");
+  fs.mkdirSync(shimDirectory);
+  writeExecutable(path.join(shimDirectory, "install"), [
+    "#!/usr/bin/env bash",
+    "args=()",
+    "directory=false",
+    "mode=",
+    'while [[ "$#" -gt 0 ]]; do',
+    '  case "$1" in',
+    "    -o|-g) shift 2 ;;",
+    '    -m) mode="$2"; shift 2 ;;',
+    "    -d) directory=true; shift ;;",
+    '    *) args+=("$1"); shift ;;',
+    "  esac",
+    "done",
+    'if [[ "$directory" == true ]]; then',
+    '  /usr/bin/mkdir -p "${args[0]}" || exit 1',
+    '  [[ -z "$mode" ]] || /usr/bin/chmod "$mode" "${args[0]}"',
+    "else",
+    '  /usr/bin/cp -- "${args[0]}" "${args[1]}" || exit 1',
+    '  [[ -z "$mode" ]] || /usr/bin/chmod "$mode" "${args[1]}"',
+    "fi"
+  ].join("\n"));
+  writeExecutable(path.join(shimDirectory, "chown"), "#!/usr/bin/env bash\nexit 0\n");
+  writeExecutable(path.join(shimDirectory, "sha256sum"), "#!/usr/bin/env bash\nexit 1\n");
+  let stageB = readRequired("deploy/scripts/mihomo-stage-b.sh");
+  stageB = replaceRequired(stageB, "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+    `PATH=${toBashPath(shimDirectory)}:/usr/sbin:/usr/bin:/sbin:/bin`);
+  stageB = replaceRequired(stageB, "EVIDENCE_DIRECTORY=/srv/frame/releases/mihomo-routing/stage-b",
+    `EVIDENCE_DIRECTORY=${toBashPath(evidenceDirectory)}`);
+  stageB = replaceRequired(stageB, "RESOLVED_DROPIN_DIRECTORY=/etc/systemd/resolved.conf.d",
+    `RESOLVED_DROPIN_DIRECTORY=${toBashPath(resolvedDirectory)}`);
+  stageB = replaceRequired(stageB, "/etc/resolv.conf", "/proc/self/exe");
+  stageB = replaceRequired(stageB, 'main "$@"', `
+id() { printf '0\\n'; }
+validate_snapshot() { :; }
+validate_stage_a_evidence() { :; }
+capture_baseline() { :; }
+install_stage_b_artifacts() { :; }
+validate_stage_b_config() { :; }
+arm_watchdog() { :; }
+apply_stage_b() { :; }
+verify_mihomo_dns_listener() { :; }
+install_resolved_handoff() { :; }
+activate_resolved_handoff() { :; }
+verify_resolved_handoff() { :; }
+verify_stage_b() { :; }
+disarm_watchdog() { :; }
+write_evidence() { :; }
+fail() { exit 1; }
+main --snapshot-sha ${"a".repeat(40)}
+`);
+  writeExecutable(harnessPath, stageB);
+  const result = runBash(harnessPath, {});
+  fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  return result;
+}
+
+function verifyResolvedBaselineDigestFailureFixture() {
+  const result = runResolvedBaselineDigestFailureFixture();
+  assert.notEqual(result.status, 0,
+    "Resolved baseline capture must fail when it cannot record the resolv.conf target digest");
+}
+
 function runMihomoDnsListenerFixture({ udp, tcp }) {
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-dns-listener-"));
   const shimDirectory = path.join(fixtureRoot, "bin");
@@ -131,7 +200,9 @@ function verifyMihomoDnsListenerFixtures() {
     [`${udp}${udp.replace("127.0.0.1:1053", "[::]:1053")}`, tcp,
       false, "valid plus IPv6 wildcard UDP listener"],
     [`${udp}${udp.replace('"mihomo"', '"dnsmasq"')}`, tcp,
-      false, "valid plus wrong-owner UDP listener"]
+      false, "valid plus wrong-owner UDP listener"],
+    [udp.replace('))', '),("dnsmasq",pid=124,fd=10))'), tcp,
+      false, "mixed-owner UDP listener"]
   ];
   for (const [udpRows, tcpRows, accepted, description] of cases) {
     const result = runMihomoDnsListenerFixture({ udp: udpRows, tcp: tcpRows });
@@ -538,7 +609,7 @@ function verifyScripts() {
   assert.match(rollback, /config\.stage-a\.yaml/);
   assert.deepEqual(stageB.match(/^.*\/etc\/resolv\.conf.*$/gm), [
     "  [[ -L /etc/resolv.conf ]] || return 1",
-    "  readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}' > \"$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256\""
+    "  readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}' > \"$digest_temporary\" || {"
   ], "Stage B may reference /etc/resolv.conf only through its exact read-only baseline checks");
   assert.deepEqual(rollback.match(/^.*\/etc\/resolv\.conf.*$/gm), [
     "  [[ -L /etc/resolv.conf ]] || return 1",
@@ -572,6 +643,7 @@ function verifyPackageScript() {
 function main() {
   verifyMainCallSequenceGuard();
   verifyStageBConfigValidationFixture();
+  verifyResolvedBaselineDigestFailureFixture();
   verifyMihomoDnsListenerFixtures();
   verifyArmWatchdogFailureFixtures();
   verifyResolvedRollbackFixtures();

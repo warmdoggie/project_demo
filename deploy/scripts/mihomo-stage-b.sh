@@ -113,18 +113,35 @@ capture_baseline() {
 }
 
 capture_resolved_baseline() {
+  local digest_temporary
   install -d -o root -g root -m 0700 "$RESOLVED_BASELINE_DIRECTORY" || return 1
   if [[ -e "$RESOLVED_DROPIN_PATH" || -L "$RESOLVED_DROPIN_PATH" ]]; then
     require_root_regular "$RESOLVED_DROPIN_PATH" 644 || return 1
     atomic_install "$RESOLVED_DROPIN_PATH" "$RESOLVED_BASELINE_DIRECTORY/original.conf" 0600 || return 1
-    printf 'present\n' > "$RESOLVED_BASELINE_DIRECTORY/state"
+    printf 'present\n' > "$RESOLVED_BASELINE_DIRECTORY/state" || return 1
   else
-    printf 'absent\n' > "$RESOLVED_BASELINE_DIRECTORY/state"
+    printf 'absent\n' > "$RESOLVED_BASELINE_DIRECTORY/state" || return 1
   fi
-  chown root:root "$RESOLVED_BASELINE_DIRECTORY/state" && chmod 0600 "$RESOLVED_BASELINE_DIRECTORY/state"
+  chown root:root "$RESOLVED_BASELINE_DIRECTORY/state" || return 1
+  chmod 0600 "$RESOLVED_BASELINE_DIRECTORY/state" || return 1
   [[ -L /etc/resolv.conf ]] || return 1
-  readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}' > "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256"
-  chown root:root "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256" && chmod 0600 "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256"
+  digest_temporary="$(mktemp "$RESOLVED_BASELINE_DIRECTORY/.resolv-link.sha256.XXXXXX")" || return 1
+  readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}' > "$digest_temporary" || {
+    rm -f -- "$digest_temporary"
+    return 1
+  }
+  chown root:root "$digest_temporary" || {
+    rm -f -- "$digest_temporary"
+    return 1
+  }
+  chmod 0600 "$digest_temporary" || {
+    rm -f -- "$digest_temporary"
+    return 1
+  }
+  mv -f -- "$digest_temporary" "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256" || {
+    rm -f -- "$digest_temporary"
+    return 1
+  }
 }
 
 install_stage_b_artifacts() {
@@ -166,7 +183,8 @@ verify_mihomo_dns_listener() {
         }
         if (port) {
           relevant += 1
-          if (endpoint && /users:\(\("mihomo",/) approved += 1
+          owners = gsub(/\("/, "&", $0)
+          if (endpoint && owners == 1 && /users:\(\("mihomo",/) approved += 1
         }
       }
       END { exit relevant == 1 && approved == 1 ? 0 : 1 }
