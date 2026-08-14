@@ -185,10 +185,15 @@ const views = {
     eyebrow: "审核返修",
     title: "审核与返修"
   },
+  visualResearch: {
+    el: document.querySelector("#visualResearchView"),
+    eyebrow: "视觉研究",
+    title: "AI 视觉研究"
+  },
   visualAnnotation: {
     el: document.querySelector("#visualAnnotationView"),
     eyebrow: "视觉本体",
-    title: "视觉标注"
+    title: "严格标注模式"
   }
 };
 
@@ -295,6 +300,7 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
 let visualAnnotationWorkspace = null;
+let visualResearchWorkspace = null;
 let generationDraftStore = null;
 let generationWorkspaceCoordinator = null;
 let generationWorkspaceTaskList = null;
@@ -544,6 +550,11 @@ const workflowDefinitions = {
 };
 function showView(requestedName) {
   const name = requestedName === "suite" ? "promptOptimization" : requestedName;
+  if (name === "visualAnnotation" && !window.FrameVisualAnnotationWorkspace?.isStrictModeAllowed(currentUser)) {
+    showView("visualResearch");
+    return;
+  }
+  if (name !== "visualResearch") visualResearchWorkspace?.hide();
   document.body.dataset.view = name;
   Object.entries(views).forEach(([key, view]) => {
     view.el.classList.toggle("active", key === name);
@@ -559,6 +570,13 @@ function showView(requestedName) {
   if (name === "productLibrary") loadProductCards();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
+  if (name === "visualResearch" && !visualResearchWorkspace) {
+    visualResearchWorkspace = window.FrameVisualResearchWorkspace.createVisualResearchWorkspace({
+      request: apiRequest,
+      root: views.visualResearch.el
+    });
+  }
+  if (name === "visualResearch") visualResearchWorkspace.show();
   if (name === "visualAnnotation" && !visualAnnotationWorkspace) {
     visualAnnotationWorkspace = window.FrameVisualAnnotationWorkspace.create({
       request: apiRequest,
@@ -2462,7 +2480,15 @@ function updateAuthUI(user) {
   currentUser = user || null;
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
-  if (previousIdentityKey !== nextIdentityKey && views.visualAnnotation.el.classList.contains("active")) showView("workspace");
+  if (previousIdentityKey !== nextIdentityKey) {
+    visualResearchWorkspace?.destroy();
+    visualResearchWorkspace = null;
+    if (views.visualAnnotation.el.classList.contains("active") || views.visualResearch.el.classList.contains("active")) showView("workspace");
+  }
+  const strictAnnotationNavigation = document.querySelector("[data-admin-visual-annotation]");
+  if (strictAnnotationNavigation) {
+    strictAnnotationNavigation.hidden = !window.FrameVisualAnnotationWorkspace?.isStrictModeAllowed(currentUser);
+  }
   const avatar = document.querySelector("#authAvatar");
   const name = document.querySelector("#authUserName");
   const role = document.querySelector("#authUserRole");

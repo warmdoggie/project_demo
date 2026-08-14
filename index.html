@@ -54,11 +54,17 @@
           </span>
           <span class="nav-label">商品库</span>
         </button>
-        <button class="nav-item" data-view="visualAnnotation" aria-label="视觉标注">
+        <button class="nav-item" data-view="visualResearch" aria-label="AI 视觉研究">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M9 4v16M15 4v16M4 9h16M4 15h16"></path><circle cx="15" cy="9" r="1.5"></circle></svg>
           </span>
-          <span class="nav-label">视觉标注</span>
+          <span class="nav-label">AI 视觉研究</span>
+        </button>
+        <button class="nav-item" data-view="visualAnnotation" data-admin-visual-annotation hidden aria-label="视觉标注 · 严格标注模式">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"></path><path d="M8 8h8M8 12h8M8 16h5"></path></svg>
+          </span>
+          <span class="nav-label">严格标注模式</span>
         </button>
         <button class="nav-item" data-view="history" aria-label="保存历史">
           <span class="nav-icon" aria-hidden="true">
@@ -1141,6 +1147,26 @@
         </div>
       </section>
 
+      <section id="visualResearchView" class="view visual-research-view">
+        <div class="visual-research-workspace">
+          <header class="visual-research-heading">
+            <div><p>OWNER-LED RESEARCH</p><h1>AI 视觉研究</h1></div>
+            <span>从图片证据到可审定规律</span>
+          </header>
+          <nav class="visual-research-stage-tabs" aria-label="视觉研究阶段">
+            <button type="button" data-visual-research-stage="images" aria-selected="true"><b>1</b><span>图片集</span></button>
+            <button type="button" data-visual-research-stage="analysis" aria-selected="false"><b>2</b><span>AI 分析</span></button>
+            <button type="button" data-visual-research-stage="rules" aria-selected="false"><b>3</b><span>规律总结</span></button>
+            <button type="button" data-visual-research-stage="validation" aria-selected="false"><b>4</b><span>应用验证</span></button>
+          </nav>
+          <section class="visual-research-stage-panel">
+            <header><p>STAGE 01</p><h2>图片集</h2><span>载入研究后，可先确认一张图片进行试分析。</span></header>
+            <details class="visual-research-analysis-details"><summary>查看分析细节</summary><p>分析开始后显示模型进度和异常图片。</p></details>
+            <details class="visual-research-ontology-inspector"><summary>本体检查器（只读）</summary><p>仅用于追溯结构化证据，不要求负责人逐字段确认。</p></details>
+          </section>
+        </div>
+      </section>
+
       <section id="visualAnnotationView" class="view visual-annotation-view">
         <section class="visual-annotation-section" data-visual-annotation-section="project" hidden>
           <header class="visual-annotation-section-heading">
@@ -1429,6 +1455,7 @@
   <script src="skuImageWorkspace.js"></script>
   <script src="visualAnnotationState.js"></script>
   <script src="visualAnnotationWorkspace.js"></script>
+  <script src="visualResearchWorkspace.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionSourceMetadata.js"></script>
   <script src="precisionWorkspace.js"></script>
