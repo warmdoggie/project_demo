@@ -56,6 +56,10 @@ async function main() {
   expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
   batch.jobs.forEach((job, index) => {
     expect(job.inputAssetIds[0] === originalAssetIds[index], "Each revision must send its selected generated image first");
+    expect(
+      job.assetRoles?.sourceImageId === originalAssetIds[index],
+      "Each suite revision must identify its selected generated image as the source"
+    );
     expect(job.inputAssetIds.includes(productAsset.id), "Each revision must retain the task product reference");
     expect(job.inputAssetIds.includes(referenceAsset.id), "Each revision must retain the task style reference");
     expect(job.inputAssetIds.length === 3, "Each revision must contain one target image and two base references");
