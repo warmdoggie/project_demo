@@ -245,7 +245,11 @@ async function handleGenerationActivationError(error, workspaceRef, {
     return { evicted: false };
   }
   if (workspaceRef.workflowType === "suite") {
-    showTargetView("promptOptimization");
+    try {
+      showTargetView("promptOptimization");
+    } catch {
+      // Continue terminal cleanup when the view adapter cannot switch surfaces.
+    }
     try {
       await suiteWorkspace?.evictWorkspace?.(workspaceRef);
     } catch {

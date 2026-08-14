@@ -380,6 +380,26 @@ async function main() {
 
   const terminalLifecycleCases = [
     {
+      workflowType: "suite",
+      error: Object.assign(new Error("suite forbidden"), { status: 403 }),
+      throwShowView: true,
+      async seed(activeA) {
+        await context.TemuPromptOptimization.openServerTask({
+          task: { id: activeA.id, workflowType: "suite", productName: "Visible suite A", ownerUserId: "user_admin" },
+          promptOptimization: { plan: null, items: [] }, jobs: [], versions: [], assets: []
+        }, { workspaceRef: activeA });
+      },
+      verify(activeA, targetB) {
+        assert.equal(
+          context.TemuPromptOptimization.getWorkspaceSnapshot(`server-task:${activeA.id}`).formValues.temuProductName,
+          "Visible suite A",
+          "Terminal B cleanup must retain cached suite A while clearing the failed visible B projection"
+        );
+        assert.equal(context.TemuPromptOptimization.getWorkspaceSnapshot(`server-task:${targetB.id}`), null);
+        assert.equal(elements.get("#temuProductName").value, "");
+      }
+    },
+    {
       workflowType: "single",
       error: Object.assign(new Error("single forbidden"), { status: 403 }),
       seed() { elements.get("#singleProduct").value = "Visible task A"; },
@@ -409,13 +429,16 @@ async function main() {
   ];
   for (const lifecycleCase of terminalLifecycleCases) {
     let lifecycleActiveRef = null;
+    let refreshCount = 0;
     const runtime = context.createGenerationWorkspaceRuntime({
       reporterOptions: {
         workspaceRoot: context,
-        getTaskList: () => ({ refresh: async () => {} }),
+        getTaskList: () => ({ refresh: async () => { refreshCount += 1; } }),
         getActiveWorkspaceRef: () => lifecycleActiveRef,
         setActiveWorkspaceRef: (ref) => { lifecycleActiveRef = ref; },
-        showView() {},
+        showView() {
+          if (lifecycleCase.throwShowView) throw new Error("view adapter failed");
+        },
         showMessage() {}
       },
       createCoordinator: (options) => context.FrameWorkspaceCoordinator.createWorkspaceCoordinator(options),
@@ -427,8 +450,16 @@ async function main() {
           if (id.endsWith("_b")) throw lifecycleCase.error;
           return { task: { id, workflowType: lifecycleCase.workflowType } };
         },
-        renderWorkspace: async (_workspace, activationContext) => {
+        prepareWorkspace: async (ref, activationContext) => {
+          if (ref.workflowType !== "suite") return;
+          lifecycleActiveRef = ref;
+          await context.TemuPromptOptimization.prepareWorkspace(ref, activationContext);
+        },
+        renderWorkspace: async (workspace, activationContext) => {
           lifecycleActiveRef = activationContext.workspaceRef;
+          if (activationContext.workspaceRef.workflowType === "suite") {
+            await context.TemuPromptOptimization.openServerTask(workspace, activationContext);
+          }
         }
       },
       mountTaskList: () => ({})
@@ -437,17 +468,206 @@ async function main() {
     const activeA = { source: "server-task", id: `${lifecycleCase.workflowType}_a`, workflowType: lifecycleCase.workflowType };
     const targetB = { source: "server-task", id: `${lifecycleCase.workflowType}_b`, workflowType: lifecycleCase.workflowType };
     await coordinator.activate(activeA);
-    lifecycleCase.seed();
+    await lifecycleCase.seed(activeA);
     await assert.rejects(() => coordinator.activate(targetB), (error) => error === lifecycleCase.error);
     check(() => assert.equal(coordinator.getActiveRef(), null,
       `Terminal ${lifecycleCase.workflowType} activation must leave the coordinator detached`));
     check(() => assert.equal(lifecycleActiveRef, null,
       `Terminal ${lifecycleCase.workflowType} activation must clear the stale global task A ref`));
-    check(lifecycleCase.verify);
+    check(() => lifecycleCase.verify(activeA, targetB));
+    check(() => assert.equal(refreshCount, 1,
+      `Terminal ${lifecycleCase.workflowType} activation must attempt sidebar refresh`));
     coordinator.dispose();
   }
 
-  assert.equal(cases, 71);
+  function suiteDetail(id, productName) {
+    return {
+      task: { id, workflowType: "suite", productName, ownerUserId: "user_admin" },
+      promptOptimization: { plan: null, items: [] }, jobs: [], versions: [], assets: []
+    };
+  }
+  function singleDetail(id, productName) {
+    return {
+      task: { id, workflowType: "single", title: productName, productName, ownerUserId: "user_admin" },
+      jobs: [], versions: [], assets: []
+    };
+  }
+
+  {
+    const activeA = { source: "server-task", id: "suite_transient_a", workflowType: "suite" };
+    const targetB = { source: "server-task", id: "suite_transient_b", workflowType: "suite" };
+    const transientError = Object.assign(new Error("suite network unavailable"), { status: 503 });
+    let lifecycleActiveRef = null;
+    let refreshCount = 0;
+    const runtime = context.createGenerationWorkspaceRuntime({
+      reporterOptions: {
+        workspaceRoot: context,
+        getTaskList: () => ({ refresh: async () => { refreshCount += 1; } }),
+        getActiveWorkspaceRef: () => lifecycleActiveRef,
+        setActiveWorkspaceRef: (ref) => { lifecycleActiveRef = ref; },
+        showView() {}, showMessage() {}
+      },
+      createCoordinator: (options) => context.FrameWorkspaceCoordinator.createWorkspaceCoordinator(options),
+      coordinatorOptions: {
+        currentUserId: "user_admin",
+        draftStore: { get: async () => null, put: async () => {}, delete: async () => {} },
+        saveActiveView: async () => {},
+        loadServerTask: async (id) => {
+          if (id === targetB.id) throw transientError;
+          return suiteDetail(id, "Transient suite A");
+        },
+        prepareWorkspace: async (ref, activationContext) => {
+          lifecycleActiveRef = ref;
+          await context.TemuPromptOptimization.prepareWorkspace(ref, activationContext);
+        },
+        renderWorkspace: async (workspace, activationContext) => {
+          lifecycleActiveRef = activationContext.workspaceRef;
+          await context.TemuPromptOptimization.openServerTask(workspace, activationContext);
+        }
+      },
+      mountTaskList: () => ({})
+    });
+    const coordinator = runtime.coordinator;
+    await coordinator.activate(activeA);
+    await context.TemuPromptOptimization.openServerTask(suiteDetail(targetB.id, "Cached suite B"), { workspaceRef: targetB });
+    await context.TemuPromptOptimization.openServerTask(suiteDetail(activeA.id, "Transient suite A"), { workspaceRef: activeA });
+    await assert.rejects(() => coordinator.activate(targetB), (error) => error === transientError);
+    const retainedB = context.TemuPromptOptimization.getWorkspaceSnapshot(`server-task:${targetB.id}`);
+    check(() => assert.equal(coordinator.getActiveRef(), null));
+    check(() => assert.deepEqual({ ...lifecycleActiveRef }, targetB,
+      "Transient suite B must retain the prepared global ref for retry"));
+    check(() => {
+      assert.equal(retainedB.formValues.temuProductName, "Cached suite B");
+      assert.equal(retainedB.loadError, "suite network unavailable");
+      assert.equal(elements.get("#temuProductName").value, "Cached suite B");
+    });
+    check(() => assert.equal(
+      context.TemuPromptOptimization.getWorkspaceSnapshot(`server-task:${activeA.id}`).formValues.temuProductName,
+      "Transient suite A"
+    ));
+    check(() => assert.equal(refreshCount, 0, "Transient activation must not run terminal sidebar cleanup"));
+    coordinator.dispose();
+  }
+
+  {
+    const activeA = { source: "server-task", id: "single_unauthorized_a", workflowType: "single" };
+    const targetB = { source: "server-task", id: "single_unauthorized_b", workflowType: "single" };
+    const unauthorizedError = Object.assign(new Error("session expired"), { status: 401, code: "UNAUTHORIZED" });
+    const messages = [];
+    let lifecycleActiveRef = null;
+    let refreshCount = 0;
+    const runtime = context.createGenerationWorkspaceRuntime({
+      reporterOptions: {
+        workspaceRoot: context,
+        getTaskList: () => ({ refresh: async () => { refreshCount += 1; } }),
+        getActiveWorkspaceRef: () => lifecycleActiveRef,
+        setActiveWorkspaceRef: (ref) => { lifecycleActiveRef = ref; },
+        showView() {},
+        showMessage: (error) => messages.push(error)
+      },
+      createCoordinator: (options) => context.FrameWorkspaceCoordinator.createWorkspaceCoordinator(options),
+      coordinatorOptions: {
+        currentUserId: "user_admin",
+        draftStore: { get: async () => null, put: async () => {}, delete: async () => {} },
+        saveActiveView: async () => {},
+        loadServerTask: async (id) => {
+          if (id === targetB.id) throw unauthorizedError;
+          return singleDetail(id, "Authorized task A");
+        },
+        renderWorkspace: async (workspace, activationContext) => {
+          lifecycleActiveRef = activationContext.workspaceRef;
+          await context.FrameSingleWorkspace.openSingleServerTask(workspace, activationContext);
+        }
+      },
+      mountTaskList: () => ({})
+    });
+    const coordinator = runtime.coordinator;
+    await coordinator.activate(activeA);
+    await assert.rejects(() => coordinator.activate(targetB), (error) => error === unauthorizedError);
+    check(() => assert.equal(coordinator.getActiveRef(), null));
+    check(() => assert.deepEqual({ ...lifecycleActiveRef }, activeA,
+      "401 activation must retain the prior global task A ref"));
+    check(() => assert.equal(elements.get("#singleProduct").value, "Authorized task A"));
+    check(() => assert.deepEqual(messages, [unauthorizedError]));
+    check(() => assert.equal(refreshCount, 0, "401 activation must not run terminal sidebar cleanup"));
+    coordinator.dispose();
+  }
+
+  {
+    const activeA = { source: "server-task", id: "single_race_a", workflowType: "single" };
+    const targetB = { source: "server-task", id: "single_race_b", workflowType: "single" };
+    const targetC = { source: "server-task", id: "single_race_c", workflowType: "single" };
+    const terminalError = Object.assign(new Error("race task B removed"), { status: 404 });
+    const cleanupStarted = deferred();
+    const cleanupGate = deferred();
+    const originalResetSingleTask = context.FrameSingleWorkspace.resetSingleTask;
+    let lifecycleActiveRef = null;
+    let refreshCount = 0;
+    let resetCount = 0;
+    let coordinator = null;
+    try {
+      context.FrameSingleWorkspace.resetSingleTask = async (...args) => {
+        resetCount += 1;
+        originalResetSingleTask.apply(context.FrameSingleWorkspace, args);
+        cleanupStarted.resolve();
+        await cleanupGate.promise;
+      };
+      const runtime = context.createGenerationWorkspaceRuntime({
+        reporterOptions: {
+          workspaceRoot: context,
+          getTaskList: () => ({ refresh: async () => { refreshCount += 1; } }),
+          getActiveWorkspaceRef: () => lifecycleActiveRef,
+          setActiveWorkspaceRef: (ref) => { lifecycleActiveRef = ref; },
+          showView() {}, showMessage() {}
+        },
+        createCoordinator: (options) => context.FrameWorkspaceCoordinator.createWorkspaceCoordinator(options),
+        coordinatorOptions: {
+          currentUserId: "user_admin",
+          draftStore: { get: async () => null, put: async () => {}, delete: async () => {} },
+          saveActiveView: async () => {},
+          loadServerTask: async (id) => {
+            if (id === targetB.id) throw terminalError;
+            return singleDetail(id, id === activeA.id ? "Race task A" : "Race task C");
+          },
+          renderWorkspace: async (workspace, activationContext) => {
+            lifecycleActiveRef = activationContext.workspaceRef;
+            await context.FrameSingleWorkspace.openSingleServerTask(workspace, activationContext);
+          }
+        },
+        mountTaskList: () => ({})
+      });
+      coordinator = runtime.coordinator;
+      await coordinator.activate(activeA);
+      const activatingB = coordinator.activate(targetB);
+      let activationBSettled = false;
+      activatingB.then(
+        () => { activationBSettled = true; },
+        () => { activationBSettled = true; }
+      );
+      const observedBFailure = assert.rejects(() => activatingB, (error) => error === terminalError);
+      await cleanupStarted.promise;
+      await new Promise((resolve) => setImmediate(resolve));
+      check(() => assert.equal(activationBSettled, false,
+        "B activation must remain unsettled while its terminal projection cleanup is gated"));
+      await coordinator.activate(targetC);
+      cleanupGate.resolve();
+      await observedBFailure;
+      check(() => assert.deepEqual({ ...coordinator.getActiveRef() }, targetC,
+        "A real coordinator activation C must remain internally active after B cleanup resumes"));
+      check(() => assert.deepEqual({ ...lifecycleActiveRef }, targetC,
+        "B cleanup must not clear C's global ref"));
+      check(() => assert.equal(elements.get("#singleProduct").value, "Race task C",
+        "B cleanup must not clear C's real visible projection"));
+      check(() => assert.equal(resetCount, 1));
+      check(() => assert.equal(refreshCount, 1));
+    } finally {
+      cleanupGate.resolve();
+      context.FrameSingleWorkspace.resetSingleTask = originalResetSingleTask;
+      coordinator?.dispose();
+    }
+  }
+
+  assert.equal(cases, 95);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 
