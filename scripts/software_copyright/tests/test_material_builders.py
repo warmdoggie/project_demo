@@ -153,6 +153,42 @@ class SourceMaterialTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "敏感配置"):
                     validate_deposit_lines([line])
 
+    def test_quoted_credential_keys_are_rejected(self):
+        cases = [
+            SourceLine("config.js", 1, '"password": "hardcoded"'),
+            SourceLine("config.js", 1, "'secret': process.env.SECRET"),
+            SourceLine("config.js", 1, '{"api_key": "hardcoded"}'),
+        ]
+
+        for line in cases:
+            with self.subTest(line=line):
+                with self.assertRaisesRegex(ValueError, "敏感配置"):
+                    validate_deposit_lines([line])
+
+    def test_environment_configuration_is_rejected(self):
+        cases = [
+            SourceLine(
+                "repository.js",
+                10,
+                'const value = String(process.env.DATABASE_URL || "").trim();',
+            ),
+            SourceLine(
+                "repository.js",
+                13,
+                'new Error("DATABASE_URL is required when STORAGE_DRIVER=postgres")',
+            ),
+        ]
+
+        for line in cases:
+            with self.subTest(line=line):
+                with self.assertRaisesRegex(ValueError, "环境配置"):
+                    validate_deposit_lines([line])
+
+    def test_uppercase_application_constant_is_not_environment_configuration(self):
+        lines = [SourceLine("coordinator.js", 1, "const SOURCES = new Set([]);")]
+
+        validate_deposit_lines(lines)
+
     def test_control_flow_token_counter_is_not_configuration(self):
         lines = [SourceLine("coordinator.js", 1, "const token = ++activeToken;")]
 
@@ -169,6 +205,31 @@ class SourceMaterialTests(unittest.TestCase):
             output = Path(temp_dir) / "sensitive.pdf"
             pdf = pdf_canvas.Canvas(str(output))
             pdf.drawString(36, 800, "const token = config.token;")
+            pdf.save()
+
+            report = inspect_source_pdf(output)
+
+        self.assertFalse(report.forbidden_content_clean)
+
+    def test_pdf_verifier_rejects_quoted_credential_keys(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "quoted-credentials.pdf"
+            pdf = pdf_canvas.Canvas(str(output))
+            pdf.drawString(36, 800, '"password": "hardcoded"')
+            pdf.drawString(36, 780, "'secret': process.env.SECRET")
+            pdf.drawString(36, 760, '{"api_key": "hardcoded"}')
+            pdf.save()
+
+            report = inspect_source_pdf(output)
+
+        self.assertFalse(report.forbidden_content_clean)
+
+    def test_pdf_verifier_rejects_environment_configuration(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "environment-config.pdf"
+            pdf = pdf_canvas.Canvas(str(output))
+            pdf.drawString(36, 800, "const value = process.env.DATABASE_URL;")
+            pdf.drawString(36, 780, 'new Error("STORAGE_DRIVER=postgres")')
             pdf.save()
 
             report = inspect_source_pdf(output)

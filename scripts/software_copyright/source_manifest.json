@@ -19,7 +19,7 @@
     "server/services/revisionBatchService.js",
     "server/services/historyService.js",
     "server/services/workspaceAccessService.js",
-    "server/repositories/postgresRepository.js"
+    "server/visualOntology/annotationAgreement.js"
   ],
   "exclude_globs": [
     "**/tests/**",

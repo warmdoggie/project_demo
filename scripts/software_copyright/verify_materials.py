@@ -14,12 +14,19 @@ FORBIDDEN_VENDOR_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SENSITIVE_ASSIGNMENT_PATTERN = re.compile(
-    r"(?:^|[^A-Za-z0-9_])(?P<name>password|secret|token|api_key)\s*"
+    r"(?:^|[^A-Za-z0-9_])(?P<quote>[\"']?)"
+    r"(?P<name>password|secret|token|api_key)(?P=quote)\s*"
     r"(?::|=(?!=))\s*(?P<value>\S+)",
     re.IGNORECASE,
 )
 COUNTER_TOKEN_VALUE_PATTERN = re.compile(r"[+-]{2}[A-Za-z_$][\w$]*;?")
 ENV_SOURCE_PATH_PATTERN = re.compile(r"\bSRC\s+\S*\.env:", re.IGNORECASE)
+ENVIRONMENT_REFERENCE_PATTERN = re.compile(
+    r"\bprocess\.env(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])"
+)
+ENVIRONMENT_LITERAL_ASSIGNMENT_PATTERN = re.compile(
+    r"\b[A-Z][A-Z0-9_]{2,}=(?!=)[A-Za-z0-9_.:/-]+"
+)
 
 
 @dataclass(frozen=True)
@@ -62,6 +69,13 @@ def _contains_sensitive_assignment(text: str) -> bool:
     return False
 
 
+def _contains_environment_configuration(text: str) -> bool:
+    return bool(
+        ENVIRONMENT_REFERENCE_PATTERN.search(text)
+        or ENVIRONMENT_LITERAL_ASSIGNMENT_PATTERN.search(text)
+    )
+
+
 def inspect_source_pdf(path: Path) -> SourcePdfReport:
     with pdfplumber.open(path) as document:
         page_texts = [page.extract_text() or "" for page in document.pages]
@@ -75,6 +89,7 @@ def inspect_source_pdf(path: Path) -> SourcePdfReport:
     forbidden_content_clean = not any(
         FORBIDDEN_VENDOR_PATTERN.search(text)
         or _contains_sensitive_assignment(text)
+        or _contains_environment_configuration(text)
         or ENV_SOURCE_PATH_PATTERN.search(text)
         for text in page_texts
     )
