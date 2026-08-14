@@ -5,8 +5,9 @@ const { deepFreeze } = require("../visualOntology/artifactSchema");
 const OBSERVATION_SCHEMA_VERSION = "visual-research-observation-v1";
 const ROOT_KEYS = ["schemaVersion", "sampleId", "ontologyVersion", "openDescription", "values", "anomalies", "modelMeta"];
 const ANOMALY_KEYS = ["code", "fieldId", "note"];
+const USAGE_KEYS = ["available", "promptTokens", "completionTokens", "totalTokens"];
 const FORBIDDEN_META_KEY = /apiKey|authorization|rawResponse|privateUrl|session/i;
-const CAUSAL_CLAIM = /\b(causes?|drives?|increases?|improves?|boosts?|raises?)\b.{0,48}\b(conversion|ctr|click(?:-| )?through|gmv|sales|revenue|performance)\b|\b(conversion|ctr|click(?:-| )?through|gmv|sales|revenue|performance)\b.{0,48}\b(increases?|improves?|boosts?|raises?)\b/i;
+const RESTRICTED_TEXT = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\b[A-Za-z]:[\\/]|(?:^|\s)\/[\w.-]+)|\b(causes?|drives?|increases?|improves?|boosts?|raises?|makes?|helps?|encourages?|persuades?)\b.{0,60}\b(conversion|ctr|click(?:-| )?through|gmv|sales|revenue|performance|buy|purchase|convert|click)\b|\b(conversion|ctr|click(?:-| )?through|gmv|sales|revenue|performance|buy|purchase|convert|click)\b.{0,60}\b(increases?|improves?|boosts?|raises?)\b|\bwill\s+sell\s+(?:better|more)\b/i;
 
 function hasExactKeys(value, keys) {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -26,9 +27,21 @@ function rejectSensitiveMetadata(value) {
 }
 
 function cloneUsage(usage) {
-  if (!usage || typeof usage !== "object" || Array.isArray(usage)) throw invalid("Model metadata usage must be an object");
-  return JSON.parse(JSON.stringify(usage));
+  if (!usage || typeof usage !== "object" || Array.isArray(usage) || Object.keys(usage).some((key) => !USAGE_KEYS.includes(key))) {
+    throw invalid("Model metadata usage must contain only safe token counts");
+  }
+  const tokenCount = (key) => usage[key] === undefined || usage[key] === null ? null : usage[key];
+  const promptTokens = tokenCount("promptTokens");
+  const completionTokens = tokenCount("completionTokens");
+  const totalTokens = tokenCount("totalTokens");
+  if (![promptTokens, completionTokens, totalTokens].every((value) => value === null || (Number.isInteger(value) && value >= 0))
+    || (usage.available !== undefined && typeof usage.available !== "boolean")) {
+    throw invalid("Model metadata usage must contain valid token counts");
+  }
+  return { available: usage.available === undefined ? [promptTokens, completionTokens, totalTokens].some((value) => value !== null) : usage.available, promptTokens, completionTokens, totalTokens };
 }
+
+function hasRestrictedText(value) { return RESTRICTED_TEXT.test(value); }
 
 function sanitizeVisualResearchModelMeta(meta) {
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw invalid("Model metadata is required");
@@ -52,7 +65,7 @@ function validateAnomalies(anomalies, fieldIds) {
   return anomalies.map((anomaly) => {
     if (!hasExactKeys(anomaly, ANOMALY_KEYS) || typeof anomaly.code !== "string" || !anomaly.code.trim()
       || !(anomaly.fieldId === null || (typeof anomaly.fieldId === "string" && fieldIds.has(anomaly.fieldId)))
-      || typeof anomaly.note !== "string" || !anomaly.note.trim() || CAUSAL_CLAIM.test(anomaly.note)) {
+      || typeof anomaly.note !== "string" || !anomaly.note.trim() || hasRestrictedText(anomaly.note)) {
       throw invalid("Anomalies must contain a code, applicable field ID or null, and non-causal note");
     }
     return { code: anomaly.code.trim(), fieldId: anomaly.fieldId, note: anomaly.note.trim() };
@@ -61,7 +74,7 @@ function validateAnomalies(anomalies, fieldIds) {
 
 function validateVisualResearchObservation(input, { sampleId, context, modelMeta } = {}) {
   if (!hasExactKeys(input, ROOT_KEYS) || input.schemaVersion !== OBSERVATION_SCHEMA_VERSION
-    || typeof input.openDescription !== "string" || !input.openDescription.trim() || CAUSAL_CLAIM.test(input.openDescription)) {
+    || typeof input.openDescription !== "string" || !input.openDescription.trim() || hasRestrictedText(input.openDescription)) {
     throw invalid("Observation root contract is invalid");
   }
   if (typeof sampleId !== "string" || !sampleId.trim() || input.sampleId !== sampleId) {

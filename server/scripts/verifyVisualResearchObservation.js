@@ -31,5 +31,12 @@ expectError((value) => { value.values[0] = { ...value.values[0], state: "observe
 expectError((value) => { value.values[0].evidenceRegions = [{ x: 0.9, y: 0, width: 0.2, height: 1 }]; return value; }, "invalid evidence regions must fail");
 expectError((value) => { value.modelMeta.privateUrl = "https://private.example/image"; return value; }, "private URLs must fail");
 expectError((value) => { value.openDescription = "This image increases conversion."; return value; }, "causal claims must fail");
+expectError((value) => { value.modelMeta.usage.token = "provider-token"; return value; }, "restricted usage keys must fail");
+expectError((value) => { value.modelMeta.usage.payload = { choices: [{ message: "raw provider response" }] }; return value; }, "raw usage payloads must fail");
+expectError((value) => { value.modelMeta.usage.imageUrl = "https://private.example/image"; return value; }, "usage URLs must fail");
+expectError((value) => { value.openDescription = "Source: https://private.example/image"; return value; }, "free-text URLs must fail");
+expectError((value) => { value.anomalies = [{ code: "source", fieldId: null, note: "C:\\private\\image.png" }]; return value; }, "free-text paths must fail");
+expectError((value) => { value.openDescription = "This design makes users more likely to buy."; return value; }, "purchase-likelihood claims must fail");
+expectError((value) => { value.openDescription = "The composition will sell better."; return value; }, "sales-superiority claims must fail");
 
-console.log(JSON.stringify({ ok: true, validObservationFieldCount: observation.values.length, rejectedMutationCount: 7 }, null, 2));
+console.log(JSON.stringify({ ok: true, validObservationFieldCount: observation.values.length, rejectedMutationCount: 14 }, null, 2));
