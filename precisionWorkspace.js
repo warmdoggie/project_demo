@@ -2,6 +2,7 @@
   const FULL_IMAGE_REGION = Object.freeze({ x: 0, y: 0, width: 1, height: 1 });
   let requestClient = null;
   let activeOpenToken = 0;
+  let completedOpen = null;
 
   const state = {
     opened: false,
@@ -611,6 +612,7 @@
     if (!taskId) return state.workspace;
     const canReuseLoadedWorkspace = taskId === state.taskId
       && state.workspace
+      && completedOpen?.taskId === taskId
       && (!itemId || itemId === state.itemId);
     if (canReuseLoadedWorkspace) {
       activeOpenToken += 1;
@@ -659,11 +661,13 @@
       await refreshWorkspace(openContext);
       if (!isCurrent()) return null;
     }
+    completedOpen = { taskId, itemId: state.itemId };
     return workspace;
   }
 
   function reset() {
     activeOpenToken += 1;
+    completedOpen = null;
     clearLocalSourcePreview();
     Object.assign(state, {
       loading: false, taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,

@@ -777,7 +777,132 @@ async function main() {
     check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 0));
   }
 
-  assert.equal(cases, 111);
+  {
+    const lifecycleUser = { id: "delete_race_user", role: "designer", name: "Delete Race" };
+    const suiteA = { source: "local-draft", id: "delete_suite_a", workflowType: "suite" };
+    const suiteC = { source: "local-draft", id: "delete_suite_c", workflowType: "suite" };
+    const singleA = { source: "local-draft", id: "delete_single_a", workflowType: "single" };
+    const singleC = { source: "local-draft", id: "delete_single_c", workflowType: "single" };
+    const drafts = new Map([
+      [suiteA.id, {
+        id: suiteA.id, userId: lifecycleUser.id, workflowType: "suite",
+        formState: { formValues: { temuProductName: "Delete suite A" }, suiteSlotDrafts: [], stage: "facts" },
+        selectedAssets: [], attachments: []
+      }],
+      [suiteC.id, {
+        id: suiteC.id, userId: lifecycleUser.id, workflowType: "suite",
+        formState: { formValues: { temuProductName: "Latest suite C" }, suiteSlotDrafts: [], stage: "facts" },
+        selectedAssets: [], attachments: []
+      }],
+      [singleA.id, {
+        id: singleA.id, userId: lifecycleUser.id, workflowType: "single",
+        formState: { productFacts: { productName: "Delete single A" }, prompt: "Single A" },
+        selectedAssets: [], attachments: []
+      }],
+      [singleC.id, {
+        id: singleC.id, userId: lifecycleUser.id, workflowType: "single",
+        formState: { productFacts: { productName: "Latest single C" }, prompt: "Single C" },
+        selectedAssets: [], attachments: []
+      }]
+    ]);
+    const draftStore = {
+      get: async (_userId, id) => drafts.get(id) || null,
+      list: async () => [...drafts.values()],
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => drafts.delete(id)
+    };
+    let taskListOptions = null;
+    const originalDraftStore = context.FrameWorkspaceDraftStore;
+    const originalTaskList = context.FrameWorkspaceTaskList;
+    const originalIndexedDb = context.indexedDB;
+    context.indexedDB = {};
+    context.FrameWorkspaceDraftStore = { create: () => draftStore };
+    context.FrameWorkspaceTaskList = {
+      mountWorkspaceTaskList(options) {
+        taskListOptions = options;
+        return { start() {}, dispose() {}, refresh: async () => {} };
+      }
+    };
+    let coordinator = null;
+    let suiteOutcome = null;
+    try {
+      ui.setCurrentUser(lifecycleUser);
+      await new Promise((resolve) => setImmediate(resolve));
+      coordinator = taskListOptions.coordinator;
+
+      await coordinator.activate(suiteA);
+      const suiteCleanupStarted = deferred();
+      const suiteCleanupGate = deferred();
+      const originalEvictWorkspace = context.TemuPromptOptimization.evictWorkspace;
+      context.TemuPromptOptimization.evictWorkspace = async (ref) => {
+        const result = await originalEvictWorkspace.call(context.TemuPromptOptimization, ref);
+        suiteCleanupStarted.resolve();
+        await suiteCleanupGate.promise;
+        return result;
+      };
+      try {
+        await draftStore.delete(lifecycleUser.id, suiteA.id);
+        await coordinator.discard(suiteA);
+        const deletingSuiteA = taskListOptions.onDeleted(suiteA);
+        await suiteCleanupStarted.promise;
+        await coordinator.activate(suiteC);
+        check(() => assert.equal(taskListOptions.getActiveWorkspaceRef().id, suiteC.id));
+        suiteCleanupGate.resolve();
+        await deletingSuiteA;
+        suiteOutcome = {
+          activeId: taskListOptions.getActiveWorkspaceRef()?.id,
+          view: context.document.body.dataset.view,
+          productName: elements.get("#temuProductName").value,
+          deletedSnapshot: context.TemuPromptOptimization.getWorkspaceSnapshot(`local-draft:${suiteA.id}`)
+        };
+      } finally {
+        suiteCleanupGate.resolve();
+        context.TemuPromptOptimization.evictWorkspace = originalEvictWorkspace;
+      }
+
+      await coordinator.activate(singleA);
+      const singleCleanupStarted = deferred();
+      const singleCleanupGate = deferred();
+      const originalResetSingleTask = context.FrameSingleWorkspace.resetSingleTask;
+      context.FrameSingleWorkspace.resetSingleTask = async (...args) => {
+        const result = await originalResetSingleTask.apply(context.FrameSingleWorkspace, args);
+        singleCleanupStarted.resolve();
+        await singleCleanupGate.promise;
+        return result;
+      };
+      try {
+        await draftStore.delete(lifecycleUser.id, singleA.id);
+        await coordinator.discard(singleA);
+        const deletingSingleA = taskListOptions.onDeleted(singleA);
+        await singleCleanupStarted.promise;
+        await coordinator.activate(singleC);
+        check(() => assert.equal(taskListOptions.getActiveWorkspaceRef().id, singleC.id));
+        singleCleanupGate.resolve();
+        await deletingSingleA;
+        check(() => assert.equal(taskListOptions.getActiveWorkspaceRef()?.id, singleC.id,
+          "Deleting single A must not clear newer single C identity after reset awaits"));
+        check(() => assert.equal(context.document.body.dataset.view, "single",
+          "Deleting single A must not navigate away from newer single C"));
+        check(() => assert.equal(elements.get("#singleProduct").value, "Latest single C"));
+        check(() => assert.equal(suiteOutcome.activeId, suiteC.id,
+          "Deleting suite A must not clear newer suite C identity after eviction awaits"));
+        check(() => assert.equal(suiteOutcome.view, "promptOptimization",
+          "Deleting suite A must not navigate away from newer suite C"));
+        check(() => assert.equal(suiteOutcome.productName, "Latest suite C"));
+        check(() => assert.equal(suiteOutcome.deletedSnapshot, null));
+      } finally {
+        singleCleanupGate.resolve();
+        context.FrameSingleWorkspace.resetSingleTask = originalResetSingleTask;
+      }
+    } finally {
+      coordinator?.dispose();
+      context.indexedDB = originalIndexedDb;
+      context.FrameWorkspaceDraftStore = originalDraftStore;
+      context.FrameWorkspaceTaskList = originalTaskList;
+    }
+  }
+
+  assert.equal(cases, 120);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

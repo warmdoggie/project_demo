@@ -655,13 +655,15 @@ async function initializeGenerationWorkspace(user) {
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
     onDeleted: async (deleted) => {
-      const wasActive = generationActiveWorkspaceRef?.source === deleted.source
+      const targetStillActive = () => generationActiveWorkspaceRef?.source === deleted.source
         && generationActiveWorkspaceRef?.id === deleted.id;
+      const wasActive = targetStillActive();
       if (deleted.workflowType === "suite") await window.TemuPromptOptimization?.evictWorkspace?.(deleted);
-      if (!wasActive) return;
+      if (!wasActive || !targetStillActive()) return;
       if (deleted.workflowType === "single") await window.FrameSingleWorkspace?.resetSingleTask?.();
       if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
       if (deleted.workflowType === "sku_image") window.FrameSkuImageWorkspace?.newTask?.();
+      if (!targetStillActive()) return;
       generationActiveWorkspaceRef = null;
       showView("request");
     },
