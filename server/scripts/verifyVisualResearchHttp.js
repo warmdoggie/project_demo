@@ -1,0 +1,144 @@
+const assert = require("node:assert/strict");
+const express = require("express");
+const { sendError } = require("../utils/response");
+const { createVisualResearchRouter } = require("../routes/visualResearch");
+const { createVisualResearchService } = require("../services/visualResearchService");
+
+const owner = { id: "owner-1", role: "operator" };
+const admin = { id: "admin-1", role: "admin" };
+const outsider = { id: "outsider-1", role: "operator" };
+const manifestDigest = "a".repeat(64);
+let sequence = 0;
+let db = {
+  visualAnnotationProjects: [{
+    id: "project-1", ownerUserId: owner.id, status: "prepared",
+    preparedManifestDigest: manifestDigest, preparedManifest: { payloadDigest: manifestDigest }
+  }],
+  visualAnnotationSamples: [
+    { id: "sample-1", projectId: "project-1", sampleId: "manifest-1", referenceAssetId: "asset-1", manifestSample: { normalizedCategory: "face", slot: "hero" }, contextFlags: { hasCopy: true, hasPerson: true, hasProps: false } },
+    { id: "sample-2", projectId: "project-1", sampleId: "manifest-2", referenceAssetId: "asset-2", manifestSample: { normalizedCategory: "face", slot: "hero" }, contextFlags: { hasCopy: true, hasPerson: true, hasProps: false } }
+  ],
+  referenceAssets: [
+    { id: "asset-1", ownerUserId: owner.id, objectKey: "private/asset-1.png", privateUrl: "https://private.invalid/asset-1" },
+    { id: "asset-2", ownerUserId: owner.id, objectKey: "private/asset-2.png", privateUrl: "https://private.invalid/asset-2" }
+  ],
+  visualResearchRuns: [],
+  visualResearchKnowledgeSnapshots: []
+};
+
+const service = createVisualResearchService({
+  readDatabase: async () => db,
+  updateDatabase: async (updater) => { db = await updater(db); return db; },
+  createId: (prefix) => `${prefix}-${++sequence}`,
+  projectService: { getProjectInternal: async () => db.visualAnnotationProjects[0] }
+});
+const wakes = [];
+const runner = { wake(runId) { wakes.push(runId); return Promise.resolve(); } };
+
+function createApp() {
+  const app = express();
+  app.use(express.json());
+  app.use((req, res, next) => {
+    const actors = { owner, admin, outsider };
+    req.currentUser = actors[req.headers["x-test-actor"]] || null;
+    next();
+  });
+  app.use("/api/visual-research", createVisualResearchRouter({ service, runner }));
+  app.use((error, req, res, next) => {
+    if (error.status && error.code) {
+      sendError(res, error.status, error.code, error.message, error.details);
+      return;
+    }
+    next(error);
+  });
+  return app;
+}
+
+async function request(baseUrl, method, route, actor, body) {
+  const response = await fetch(`${baseUrl}${route}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...(actor ? { "x-test-actor": actor } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+  return { response, payload: await response.json() };
+}
+
+async function main() {
+  const server = await new Promise((resolve) => {
+    const listening = createApp().listen(0, "127.0.0.1", () => resolve(listening));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const input = { projectId: "project-1", researchQuestion: "Extract visual rules", modelConfig: { provider: "mock", model: "vision-test" } };
+    assert.equal((await request(baseUrl, "POST", "/api/visual-research/runs", null, input)).response.status, 401);
+    assert.equal((await request(baseUrl, "POST", "/api/visual-research/runs", "outsider", input)).response.status, 403);
+
+    const created = await request(baseUrl, "POST", "/api/visual-research/runs", "owner", input);
+    assert.equal(created.response.status, 201);
+    const runId = created.payload.data.run.id;
+    assert.deepEqual(created.payload.data.run.model, { provider: "mock", requestedModel: "vision-test" });
+    assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "outsider")).response.status, 403);
+    assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "admin")).response.status, 200);
+
+    const unconfirmedSmoke = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "owner", { confirm: "true" });
+    assert.equal(unconfirmedSmoke.response.status, 400);
+    assert.equal(unconfirmedSmoke.payload.error.code, "VISUAL_RESEARCH_CONFIRMATION_REQUIRED");
+    const smoke = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "owner", { confirm: true });
+    assert.equal(smoke.response.status, 202);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(wakes, [runId]);
+
+    db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
+      ...run,
+      approvals: { ...run.approvals, smoke: { ...run.approvals.smoke, providerPayload: { rawResponse: "secret" } } },
+      samples: run.samples.map((sample, index) => index === 0 ? { ...sample, status: "ready" } : sample)
+    } : run) };
+    const publicRun = await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "owner");
+    assert.equal(publicRun.response.status, 200);
+    assert.equal(JSON.stringify(publicRun.payload.data.run).includes("secret"), false);
+    assert.equal(JSON.stringify(publicRun.payload.data.run).includes("private/asset-1.png"), false);
+
+    const unconfirmedRemaining = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/approve-remaining`, "owner", { confirm: 1 });
+    assert.equal(unconfirmedRemaining.response.status, 400);
+    const remaining = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/approve-remaining`, "owner", { confirm: true });
+    assert.equal(remaining.response.status, 202);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(wakes, [runId, runId]);
+
+    db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
+      ...run, samples: run.samples.map((sample, index) => index === 1 ? { ...sample, status: "failed", failure: { category: "network", retryable: true } } : sample)
+    } : run) };
+    const retried = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/samples/sample-2/retry`, "owner");
+    assert.equal(retried.response.status, 202);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(wakes, [runId, runId, runId]);
+
+    db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
+      ...run, samples: run.samples.map((sample, index) => index === 1 ? { ...sample, status: "failed", failure: { category: "network", retryable: true } } : sample)
+    } : run) };
+    const excluded = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/samples/sample-2/exclude`, "owner", { reason: "Unreadable image" });
+    assert.equal(excluded.response.status, 200);
+
+    const deniedDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/missing/decision`, "admin", { decision: "accepted" });
+    assert.equal(deniedDecision.response.status, 403);
+    db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? { ...run, status: "published" } : run) };
+    const immutableDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/missing/decision`, "owner", { decision: "accepted" });
+    assert.equal(immutableDecision.response.status, 409);
+    assert.equal(immutableDecision.payload.error.code, "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE");
+
+    const preview = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/compile-preview`, "owner", {});
+    assert.equal(preview.response.status, 409);
+    assert.equal(preview.payload.error.code, "GENERATION_APPROVAL_REQUIRED");
+    assert.deepEqual(wakes, [runId, runId, runId]);
+
+    console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

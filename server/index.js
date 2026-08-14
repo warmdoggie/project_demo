@@ -22,6 +22,7 @@ const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
 const verificationReportRoutes = require("./routes/verificationReports");
 const visualAnnotationRoutes = require("./routes/visualAnnotations");
+const visualResearchRoutes = require("./routes/visualResearch");
 const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
@@ -121,6 +122,7 @@ app.use("/api", verificationReportRoutes);
 app.use("/api", generationJobRoutes);
 app.use("/api", skuImageRoutes);
 app.use("/api/visual-annotations", visualAnnotationRoutes);
+app.use("/api/visual-research", visualResearchRoutes);
 
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
