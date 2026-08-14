@@ -980,6 +980,60 @@ class ManualTests(unittest.TestCase):
         self.assertFalse(report.identity_valid)
         self.assertFalse(report.header_valid)
 
+    def test_manual_pdf_identity_must_match_designated_locations_exactly(self):
+        metadata = load_metadata(METADATA_PATH)
+        header = f'{metadata["software_name"]} {metadata["version"]}'
+        cases = (
+            (
+                "title",
+                "FRAME 错误软件名称 V9.9",
+                "著作权人：杭州悠觅科技有限公司",
+            ),
+            (
+                "owner",
+                "FRAME 电商商品图智能制作系统 V1.0",
+                "著作权人：错误公司",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for invalid_field, designated_title, designated_owner in cases:
+                with self.subTest(invalid_field=invalid_field):
+                    pdf_path = Path(temp_dir) / f"wrong-{invalid_field}.pdf"
+                    font_name = _register_font()
+                    pdf = pdf_canvas.Canvas(str(pdf_path), pagesize=A4)
+                    for page_number in range(1, 6):
+                        pdf.setFont(font_name, 10)
+                        pdf.drawString(72, 800, header)
+                        if page_number == 1:
+                            pdf.drawString(72, 770, designated_title)
+                            pdf.drawString(72, 750, "纯文字版软件说明书")
+                            pdf.drawString(72, 730, designated_owner)
+                            pdf.drawString(
+                                72,
+                                710,
+                                "FRAME 电商商品图智能制作系统 V1.0",
+                            )
+                            pdf.drawString(
+                                72,
+                                690,
+                                "著作权人：杭州悠觅科技有限公司",
+                            )
+                        pdf.drawString(72, 650, f"第 {page_number} 页正文内容")
+                        pdf.drawString(500, 36, f"第 {page_number} 页")
+                        if page_number < 5:
+                            pdf.showPage()
+                    pdf.save()
+
+                    report = inspect_manual_materials(
+                        MANUAL_DOCX_PATH,
+                        pdf_path,
+                        metadata,
+                    )
+
+                    self.assertFalse(report.identity_valid)
+                    self.assertTrue(report.header_valid)
+                    self.assertTrue(report.page_numbering_valid)
+
 
 class BundleTests(unittest.TestCase):
     def test_bundle_requires_every_declared_artifact(self):

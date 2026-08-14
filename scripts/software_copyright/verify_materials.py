@@ -747,10 +747,22 @@ def inspect_manual_materials(
         )
     pdf_text = "\n".join(page_texts)
     identity = f'{metadata["software_name"]} {metadata["version"]}'
+    abbreviation = metadata["software_abbreviation"]
+    pdf_software_name = (
+        f'{abbreviation} {metadata["software_name"][len(abbreviation):]}'
+        if metadata["software_name"].startswith(abbreviation)
+        else metadata["software_name"]
+    )
+    expected_pdf_title = f'{pdf_software_name} {metadata["version"]}'
+    page_one_lines = page_texts[0].splitlines() if page_texts else []
     identity_valid = (
         len(document.paragraphs) >= 3
         and document.paragraphs[0].text == identity
         and document.paragraphs[2].text
+        == f'著作权人：{metadata["copyright_owner"]}'
+        and len(page_one_lines) >= 4
+        and page_one_lines[1] == expected_pdf_title
+        and page_one_lines[3]
         == f'著作权人：{metadata["copyright_owner"]}'
     )
     combined_text = f"{docx_text}\n{pdf_text}"
