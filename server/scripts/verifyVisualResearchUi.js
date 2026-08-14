@@ -482,6 +482,14 @@ async function main() {
   assert.match(css, /\.visual-research-decision-state\s*\{/);
   assert.match(css, /\.visual-research-confidence\s*\{/);
   assert.match(css, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.visual-research-rule-layout\s*\{[^}]*grid-template-columns:\s*1fr/s);
+  const browserQaFailures = [];
+  if (!/<button[^>]+class="secondary-button"[^>]+data-visual-research-open/.test(root.innerHTML)) {
+    browserQaFailures.push("open-existing action must use the secondary button treatment");
+  }
+  if (!/\.visual-research-start-panel\s*\{[^}]*grid-template-columns:\s*minmax\(240px,\s*1fr\)/s.test(css)) {
+    browserQaFailures.push("desktop start-panel intro column must reserve at least 240px");
+  }
+  assert.deepEqual(browserQaFailures, []);
 
   controller.destroy();
   console.log(JSON.stringify({ ok: true, stages: 4, evidenceThumbnails: 3, pollingLifecycle: "isolated" }, null, 2));

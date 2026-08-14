@@ -6220,7 +6220,7 @@ body[data-view="single"] .ai-assistant .assistant-thread {
 
 .visual-research-start-panel {
   display: grid;
-  grid-template-columns: minmax(180px, .8fr) minmax(180px, .8fr) minmax(240px, 1.4fr) auto;
+  grid-template-columns: minmax(240px, 1fr) minmax(180px, .8fr) minmax(240px, 1.4fr) auto;
   align-items: end;
   gap: 12px;
   padding: 18px;

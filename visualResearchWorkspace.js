@@ -102,7 +102,7 @@
         <label>已准备项目<select data-visual-research-project required${projects.length ? "" : " disabled"}>${optionsHtml}</select></label>
         <label>研究问题<textarea data-visual-research-question required placeholder="例如：总结这组主图稳定复现的构图与光线规律"></textarea></label>
         <button type="button" class="primary-button" data-visual-research-create${projects.length ? "" : " disabled"}>创建研究</button>
-        <div class="visual-research-open-existing"><label>已有研究 ID<input data-visual-research-open-id placeholder="输入 runId"></label><button type="button" data-visual-research-open>打开已有研究</button></div>
+        <div class="visual-research-open-existing"><label>已有研究 ID<input data-visual-research-open-id placeholder="输入 runId"></label><button type="button" class="secondary-button" data-visual-research-open>打开已有研究</button></div>
       </section>`;
     }
 
