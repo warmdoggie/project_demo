@@ -20,6 +20,29 @@ Remove-Item Env:VISUAL_PILOT_APPROVAL_KEY_ID -ErrorAction SilentlyContinue
 Remove-Item Env:VISUAL_PILOT_APPROVAL_SECRET -ErrorAction SilentlyContinue
 ```
 
+## Owner-led AI visual research
+
+Visual research starts only from a prepared visual-annotation project with a curated, rights-reviewed image set. The owner should select images that answer one stated research question, confirm that each prepared sample still has its private reference asset, and create the research run from that project. Do not add URLs, credentials, provider responses, or unreviewed images to the question, rule text, or rationale.
+
+This is an owner-led AI research workflow, not an inter-annotator agreement study. Owner review of AI-generated observations does not measure independent human agreement and does not prove commercial, conversion, revenue, or other causal effects.
+
+1. The project owner (or an administrator for operational access) creates the run and reviews the model, image count, estimated calls, and estimated CNY cost shown for the run. The first request is always a smoke batch of exactly one image. The owner explicitly approves that smoke call and waits for its observation to be ready before considering further calls.
+2. Review the smoke result against the chosen research question and the source image. If it is acceptable, explicitly approve the remaining batch; this approval covers only the remaining prepared images, model, and displayed call/cost estimate. Never treat creation, publication, or a prior approval as approval for another batch or model.
+3. Watch the image stage until every sample is `ready` or `excluded`. A failed sample may be retried only as a new attempt after its failure is understood. If it is intentionally omitted, exclude only the failed sample and record the owner’s reason; do not silently ignore failures. Retrying or excluding clears any prior synthesis and rule decisions, so repeat synthesis and review after the terminal set is stable.
+4. Review the synthesized rule cards as the owner. Each card identifies its scope, confidence, and supporting or contradicting image evidence; use that evidence to accept, edit and accept, reject, or mark the rule uncertain as appropriate. The ontology inspector is traceability support, not a requirement to approve every AI observation field. Owner decisions and publication are owner-only actions even when an administrator has read-only access.
+5. Publish only when the research run has a synthesis, no sample remains waiting, pending, running, or failed, and the required owner decisions are recorded. Publication creates the signed visual-research knowledge snapshot; record its digest with the run and project records. A published run and its decisions are immutable. Do not place raw annotations, image locations, private URLs, signatures, or secrets in downstream reports.
+6. A constraint preview may be used to inspect how a published, scoped knowledge snapshot would compile for a task. It is not image generation. The visual-research compile-preview route deliberately returns `GENERATION_APPROVAL_REQUIRED`; publication and preview never start a provider call. Generation requires its own later, explicit approval in the authorized generation workflow.
+
+Strict annotation is separate from owner-led research. Use the visual-annotation project routes and workbench only as an administrator when creating or administering the strict annotation project; do not use this owner-led research route to bypass the administrator-only strict annotation controls.
+
+For local verification of this workflow, run:
+
+```powershell
+npm.cmd run verify:visual-research
+```
+
+The aggregate verification uses fake transports. It must report zero real provider calls; it is a verification gate, not an authorization to contact a provider.
+
 Before an operating session, use the normal local PostgreSQL environment and run:
 
 ```powershell
