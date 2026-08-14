@@ -1,6 +1,7 @@
 import argparse
 from dataclasses import dataclass
 from datetime import date, datetime
+from html import escape
 from pathlib import Path
 import sys
 from typing import Literal
@@ -16,8 +17,15 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
+from reportlab.lib.colors import HexColor
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.pagesizes import A4 as REPORTLAB_A4, letter
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfgen import canvas as pdf_canvas
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from scripts.software_copyright.build_source_material import (
+    _register_font,
     collect_source_lines,
     load_manifest,
 )
@@ -337,7 +345,7 @@ def _configure_section(document: Document) -> None:
     header_paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
     header_paragraph.paragraph_format.space_before = Pt(0)
     header_paragraph.paragraph_format.space_after = Pt(0)
-    header_run = header_paragraph.add_run("FRAME电商商品图智能制作系统 V1.0 | 申请信息表")
+    header_run = header_paragraph.add_run(MANUAL_HEADER)
     _set_font(header_run.font, size=8, color="64748B")
     _set_east_asia_font(header_run)
 
@@ -687,6 +695,317 @@ def render_application_docx(rows: list[FieldRow], output: Path) -> None:
     document.save(output)
 
 
+def _invariant_canvas(filename, **kwargs):
+    kwargs["invariant"] = 1
+    return pdf_canvas.Canvas(filename, **kwargs)
+
+
+def _pdf_text(text: str, style: ParagraphStyle) -> Paragraph:
+    return Paragraph(escape(text), style)
+
+
+def _draw_application_pdf_page(pdf, document) -> None:
+    font_name = _register_font()
+    width, height = letter
+    pdf.saveState()
+    pdf.setTitle(f"{MANUAL_HEADER} 申请信息表")
+    pdf.setAuthor(MANUAL_OWNER)
+    pdf.setFillColor(HexColor("#64748B"))
+    pdf.setFont(font_name, 8)
+    pdf.drawString(document.leftMargin, height - 30, MANUAL_HEADER)
+    pdf.setStrokeColor(HexColor("#CBD5E1"))
+    pdf.line(document.leftMargin, height - 39, width - document.rightMargin, height - 39)
+    pdf.setFont(font_name, 8)
+    pdf.drawRightString(
+        width - document.rightMargin,
+        28,
+        f"第 {document.page} 页",
+    )
+    pdf.restoreState()
+
+
+def _application_pdf_table(
+    rows: list[FieldRow],
+    styles: dict[str, ParagraphStyle],
+) -> Table:
+    status_labels = {
+        "confirmed": "已确认",
+        "applicant_action": "申请人补充",
+        "submission_blocker": "提交前阻断",
+    }
+    data = [
+        [
+            _pdf_text("字段", styles["table_header"]),
+            _pdf_text("建议填写内容", styles["table_header"]),
+            _pdf_text("状态", styles["table_header"]),
+            _pdf_text("说明", styles["table_header"]),
+        ]
+    ]
+    for row in rows:
+        data.append(
+            [
+                _pdf_text(row.label, styles["table_label"]),
+                _pdf_text(row.value, styles["table_body"]),
+                _pdf_text(status_labels[row.status], styles[f"status_{row.status}"]),
+                _pdf_text(row.note, styles["table_note"]),
+            ]
+        )
+    table = Table(
+        data,
+        colWidths=[90, 174, 72, 132],
+        repeatRows=1,
+        hAlign="LEFT",
+        splitByRow=1,
+    )
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), HexColor("#E8EEF5")),
+                ("GRID", (0, 0), (-1, -1), 0.35, HexColor("#B8C4D1")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+    return table
+
+
+def render_application_pdf(rows: list[FieldRow], output: Path) -> None:
+    font_name = _register_font()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    styles = {
+        "title": ParagraphStyle(
+            "ApplicationPdfTitle",
+            fontName=font_name,
+            fontSize=18,
+            leading=22,
+            textColor=HexColor("#0B2545"),
+            alignment=TA_LEFT,
+            spaceAfter=5,
+            wordWrap="CJK",
+        ),
+        "subtitle": ParagraphStyle(
+            "ApplicationPdfSubtitle",
+            fontName=font_name,
+            fontSize=9,
+            leading=12,
+            textColor=HexColor("#475569"),
+            alignment=TA_LEFT,
+            spaceAfter=10,
+            wordWrap="CJK",
+        ),
+        "table_header": ParagraphStyle(
+            "ApplicationPdfTableHeader",
+            fontName=font_name,
+            fontSize=8,
+            leading=10.5,
+            textColor=HexColor("#0B2545"),
+            alignment=TA_LEFT,
+            wordWrap="CJK",
+        ),
+        "table_label": ParagraphStyle(
+            "ApplicationPdfTableLabel",
+            fontName=font_name,
+            fontSize=8,
+            leading=10.5,
+            textColor=HexColor("#1F4D78"),
+            alignment=TA_LEFT,
+            wordWrap="CJK",
+        ),
+        "table_body": ParagraphStyle(
+            "ApplicationPdfTableBody",
+            fontName=font_name,
+            fontSize=8,
+            leading=10.5,
+            textColor=HexColor("#111827"),
+            alignment=TA_LEFT,
+            wordWrap="CJK",
+        ),
+        "table_note": ParagraphStyle(
+            "ApplicationPdfTableNote",
+            fontName=font_name,
+            fontSize=7.5,
+            leading=10,
+            textColor=HexColor("#475569"),
+            alignment=TA_LEFT,
+            wordWrap="CJK",
+        ),
+    }
+    for status, color in (
+        ("confirmed", "#1F3A5F"),
+        ("applicant_action", "#7A5A00"),
+        ("submission_blocker", "#9B1C1C"),
+    ):
+        styles[f"status_{status}"] = ParagraphStyle(
+            f"ApplicationPdfStatus{status}",
+            fontName=font_name,
+            fontSize=7.5,
+            leading=10,
+            textColor=HexColor(color),
+            alignment=TA_CENTER,
+            wordWrap="CJK",
+        )
+
+    document = SimpleDocTemplate(
+        str(output),
+        pagesize=letter,
+        leftMargin=72,
+        rightMargin=72,
+        topMargin=54,
+        bottomMargin=48,
+        title=f"{MANUAL_HEADER} 申请信息表",
+        author=MANUAL_OWNER,
+    )
+    page_groups = (rows[:11], rows[11:20], rows[20:])
+    story = [
+        _pdf_text("软件著作权登记申请信息表", styles["title"]),
+        _pdf_text(
+            "登记字段整理参考 | 可编辑版本 | 待申请人补充企业证照、联系人及最终完成日期",
+            styles["subtitle"],
+        ),
+        _application_pdf_table(list(page_groups[0]), styles),
+        PageBreak(),
+        _application_pdf_table(list(page_groups[1]), styles),
+        PageBreak(),
+        _application_pdf_table(list(page_groups[2]), styles),
+    ]
+    document.build(
+        story,
+        onFirstPage=_draw_application_pdf_page,
+        onLaterPages=_draw_application_pdf_page,
+        canvasmaker=_invariant_canvas,
+    )
+
+
+def _draw_manual_pdf_page(pdf, document) -> None:
+    font_name = _register_font()
+    width, height = REPORTLAB_A4
+    pdf.saveState()
+    pdf.setTitle(MANUAL_HEADER)
+    pdf.setSubject(MANUAL_SUBTITLE)
+    pdf.setAuthor(MANUAL_OWNER)
+    pdf.setFillColor(HexColor("#64748B"))
+    pdf.setFont(font_name, 8)
+    pdf.drawString(document.leftMargin, height - 30, MANUAL_HEADER)
+    pdf.setStrokeColor(HexColor("#CBD5E1"))
+    pdf.line(document.leftMargin, height - 39, width - document.rightMargin, height - 39)
+    pdf.setFont(font_name, 8)
+    pdf.drawRightString(
+        width - document.rightMargin,
+        28,
+        f"第 {document.page} 页",
+    )
+    pdf.restoreState()
+
+
+def render_manual_pdf(sections: list[ManualSection], output: Path) -> None:
+    font_name = _register_font()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    styles = {
+        "title": ParagraphStyle(
+            "ManualPdfTitle",
+            fontName=font_name,
+            fontSize=26,
+            leading=31,
+            textColor=HexColor("#0B2545"),
+            alignment=TA_CENTER,
+            spaceAfter=10,
+            wordWrap="CJK",
+        ),
+        "subtitle": ParagraphStyle(
+            "ManualPdfSubtitle",
+            fontName=font_name,
+            fontSize=12,
+            leading=16,
+            textColor=HexColor("#1F4D78"),
+            alignment=TA_CENTER,
+            spaceAfter=28,
+            wordWrap="CJK",
+        ),
+        "cover": ParagraphStyle(
+            "ManualPdfCover",
+            fontName=font_name,
+            fontSize=10,
+            leading=14,
+            textColor=HexColor("#475569"),
+            alignment=TA_CENTER,
+            spaceAfter=6,
+            wordWrap="CJK",
+        ),
+        "heading": ParagraphStyle(
+            "ManualPdfHeading",
+            fontName=font_name,
+            fontSize=16,
+            leading=20,
+            textColor=HexColor("#2E74B5"),
+            alignment=TA_LEFT,
+            spaceBefore=14,
+            spaceAfter=8,
+            keepWithNext=True,
+            wordWrap="CJK",
+        ),
+        "body": ParagraphStyle(
+            "ManualPdfBody",
+            fontName=font_name,
+            fontSize=10.5,
+            leading=13.5,
+            textColor=HexColor("#111827"),
+            alignment=TA_LEFT,
+            spaceAfter=6,
+            wordWrap="CJK",
+        ),
+        "step": ParagraphStyle(
+            "ManualPdfStep",
+            fontName=font_name,
+            fontSize=10.5,
+            leading=13.5,
+            textColor=HexColor("#111827"),
+            alignment=TA_LEFT,
+            leftIndent=18,
+            firstLineIndent=-18,
+            spaceAfter=4,
+            wordWrap="CJK",
+        ),
+    }
+    document = SimpleDocTemplate(
+        str(output),
+        pagesize=REPORTLAB_A4,
+        leftMargin=72,
+        rightMargin=72,
+        topMargin=64,
+        bottomMargin=54,
+        title=MANUAL_HEADER,
+        author=MANUAL_OWNER,
+        subject=MANUAL_SUBTITLE,
+    )
+    story = [
+        Spacer(1, 96),
+        _pdf_text(MANUAL_HEADER, styles["title"]),
+        _pdf_text(MANUAL_SUBTITLE, styles["subtitle"]),
+        _pdf_text(f"著作权人：{MANUAL_OWNER}", styles["cover"]),
+        _pdf_text(MANUAL_COMPLETION_STATUS, styles["cover"]),
+        PageBreak(),
+    ]
+    for section_index, section in enumerate(sections):
+        if section_index in {3, 4, 6}:
+            story.append(PageBreak())
+        story.append(_pdf_text(section.title, styles["heading"]))
+        story.extend(_pdf_text(text, styles["body"]) for text in section.paragraphs)
+        story.extend(
+            _pdf_text(f"{index}. {text}", styles["step"])
+            for index, text in enumerate(section.steps, start=1)
+        )
+    document.build(
+        story,
+        onFirstPage=_draw_manual_pdf_page,
+        onLaterPages=_draw_manual_pdf_page,
+        canvasmaker=_invariant_canvas,
+    )
+
+
 def render_submission_checklist(metadata: dict, output: Path) -> None:
     completion_date = _format_chinese_date(metadata["completion_date"])
     header = f'{metadata["software_name"]} {metadata["version"]}'
@@ -750,11 +1069,11 @@ def build_text_materials(repo: Path, output_dir: Path) -> int:
     manifest = load_manifest(script_dir / "source_manifest.json")
     source_line_count = len(collect_source_lines(repo, manifest))
     rows = build_application_fields(metadata, source_line_count)
+    sections = build_manual_sections(metadata)
     render_application_docx(rows, output_dir / "01-申请信息表.docx")
-    render_manual_docx(
-        build_manual_sections(metadata),
-        output_dir / "03-软件说明书.docx",
-    )
+    render_application_pdf(rows, output_dir / "01-申请信息表.pdf")
+    render_manual_docx(sections, output_dir / "03-软件说明书.docx")
+    render_manual_pdf(sections, output_dir / "03-软件说明书.pdf")
     render_submission_checklist(metadata, output_dir / "04-提交检查清单.md")
     return source_line_count
 

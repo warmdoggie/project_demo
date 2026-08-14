@@ -6,7 +6,7 @@
     "workspaceTaskList.js",
     "assetLibrarySelection.js",
     "productCardSelection.js",
-    "productCardUiAdapters.js",
+    "server/visualOntology/annotationSchema.js",
     "productImageStandardization.js",
     "precisionRegionSelection.js",
     "precisionSourceMetadata.js",

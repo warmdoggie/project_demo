@@ -1,5 +1,8 @@
+from base64 import b64decode
 from datetime import date
 from dataclasses import fields
+import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -15,8 +18,11 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 import pdfplumber
 from reportlab.pdfgen import canvas as pdf_canvas
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, letter
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Table
+
+import scripts.software_copyright.verify_materials as materials_verifier
 
 from scripts.software_copyright.build_text_materials import (
     ManualSection,
@@ -88,6 +94,113 @@ def _write_pdf_with_mutated_page_streams(source: Path, output: Path, mutate) -> 
         page[NameObject("/Contents")] = writer._add_object(stream)
     with output.open("wb") as output_file:
         writer.write(output_file)
+
+
+def _independent_manifest_line_count(repo: Path) -> int:
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    return sum(
+        sum(bool(line.strip()) for line in (repo / relative).read_text(encoding="utf-8").splitlines())
+        for relative in manifest["include"]
+    )
+
+
+def _application_pdf_fixture(
+    output: Path,
+    rows,
+    *,
+    header: str = EXPECTED_SOURCE_HEADER,
+) -> None:
+    font_name = _register_font()
+    display_status = {
+        "confirmed": "已确认",
+        "applicant_action": "申请人补充",
+        "submission_blocker": "提交阻断",
+    }
+    table_rows = [["字段", "建议填写内容", "状态", "说明"]]
+    table_rows.extend(
+        [row.label, row.value, display_status[row.status], row.note]
+        for row in rows
+    )
+    document = SimpleDocTemplate(
+        str(output),
+        pagesize=(1300, letter[1]),
+        leftMargin=25,
+        rightMargin=25,
+        topMargin=54,
+        bottomMargin=36,
+    )
+    table = Table(
+        table_rows,
+        colWidths=[160, 520, 150, 420],
+        repeatRows=1,
+    )
+    table.setStyle(
+        [
+            ("FONTNAME", (0, 0), (-1, -1), font_name),
+            ("FONTSIZE", (0, 0), (-1, -1), 6),
+            ("GRID", (0, 0), (-1, -1), 0.25, "#B8C4D1"),
+        ]
+    )
+
+    def draw_header(pdf, _document) -> None:
+        pdf.setFont(font_name, 8)
+        pdf.drawString(25, letter[1] - 30, header)
+
+    document.build(
+        [table],
+        onFirstPage=draw_header,
+        onLaterPages=draw_header,
+    )
+
+
+def _manual_pdf_fixture(
+    output: Path,
+    metadata: dict,
+    *,
+    section_titles: list[str],
+    include_image: bool = False,
+) -> None:
+    font_name = _register_font()
+    pdf = pdf_canvas.Canvas(str(output), pagesize=A4)
+    header = f'{metadata["software_name"]} {metadata["version"]}'
+    section_index = 0
+    for page_number in range(1, 6):
+        pdf.setFont(font_name, 8)
+        pdf.drawString(54, A4[1] - 30, header)
+        pdf.setFont(font_name, 10)
+        if page_number == 1:
+            pdf.drawString(72, A4[1] - 70, "FRAME 电商商品图智能制作系统 V1.0")
+            pdf.drawString(72, A4[1] - 90, "纯文字版软件说明书")
+            pdf.drawString(
+                72,
+                A4[1] - 110,
+                f'著作权人：{metadata["copyright_owner"]}',
+            )
+            pdf.drawString(72, A4[1] - 130, "开发完成日期状态：暂定2026年8月31日，正式提交前须复核")
+        else:
+            y = A4[1] - 72
+            titles_on_page = 2 if page_number < 5 else 1
+            for _ in range(titles_on_page):
+                if section_index >= len(section_titles):
+                    break
+                pdf.drawString(72, y, section_titles[section_index])
+                pdf.drawString(72, y - 20, f"第{section_index + 1}节错误的替代正文。")
+                y -= 70
+                section_index += 1
+        if include_image and page_number == 2:
+            pixel = ImageReader(
+                BytesIO(
+                    b64decode(
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                    )
+                )
+            )
+            pdf.drawImage(pixel, 72, 72, width=8, height=8)
+        pdf.setFont(font_name, 8)
+        pdf.drawRightString(A4[0] - 54, 30, f"第 {page_number} 页")
+        if page_number < 5:
+            pdf.showPage()
+    pdf.save()
 
 
 class MetadataValidationTests(unittest.TestCase):
@@ -202,10 +315,30 @@ class SourceMaterialTests(unittest.TestCase):
                 )
 
     def test_forbidden_vendor_terms_are_rejected_case_insensitively(self):
-        lines = [SourceLine("service.js", 1, "const provider = 'OpenAI';")]
+        for term in ("OpenAI", "TeMu"):
+            with self.subTest(term=term):
+                lines = [SourceLine("service.js", 1, f"const provider = '{term}';")]
 
-        with self.assertRaisesRegex(ValueError, "openai"):
-            validate_deposit_lines(lines)
+                with self.assertRaisesRegex(ValueError, term.lower()):
+                    validate_deposit_lines(lines)
+
+    def test_real_selected_deposit_contains_no_prohibited_third_party_branding(self):
+        repo = Path(__file__).resolve().parents[3]
+        selected = select_deposit_lines(
+            collect_source_lines(repo, load_manifest(MANIFEST_PATH))
+        )
+        forbidden = re.compile(
+            r"openai|gemini|apimart|aliyun|ali-oss|temu",
+            re.IGNORECASE,
+        )
+
+        hits = [
+            f"{line.source_path}:{line.source_line}"
+            for line in selected
+            if forbidden.search(f"{line.source_path}\n{line.text}")
+        ]
+
+        self.assertEqual(hits, [])
 
     def test_assignment_like_credentials_are_rejected(self):
         cases = [
@@ -302,6 +435,17 @@ class SourceMaterialTests(unittest.TestCase):
 
         self.assertFalse(report.forbidden_content_clean)
 
+    def test_pdf_verifier_rejects_temu_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "third-party-brand.pdf"
+            pdf = pdf_canvas.Canvas(str(output))
+            pdf.drawString(36, 800, "const standard = 'tEmU';")
+            pdf.save()
+
+            report = inspect_source_pdf(output)
+
+        self.assertFalse(report.forbidden_content_clean)
+
     def test_source_pdf_has_sixty_pages_and_fifty_lines_per_page(self):
         lines = [
             SourceLine("a.js", n, f"const value{n} = {n};")
@@ -384,6 +528,32 @@ class SourceMaterialTests(unittest.TestCase):
         self.assertFalse(malformed.source_sequence_valid)
         self.assertFalse(malformed.source_fidelity_valid)
         self.assertTrue(malformed.source_rows_unique)
+
+    def test_source_pdf_verifier_uses_cropbox_and_effective_rotation(self):
+        repo = Path(__file__).resolve().parents[3]
+        expected = select_deposit_lines(
+            collect_source_lines(repo, load_manifest(MANIFEST_PATH))
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for mutation in ("cropbox", "rotate"):
+                with self.subTest(mutation=mutation):
+                    output = Path(temp_dir) / f"invalid-{mutation}.pdf"
+                    reader = PdfReader(SOURCE_PDF_PATH)
+                    writer = PdfWriter()
+                    writer.clone_document_from_reader(reader)
+                    if mutation == "cropbox":
+                        writer.pages[0].cropbox.upper_right = (612, 792)
+                    else:
+                        writer.pages[0].rotate(90)
+                    with output.open("wb") as output_file:
+                        writer.write(output_file)
+
+                    report = inspect_source_pdf(
+                        output,
+                        expected_source_lines=expected,
+                    )
+
+                    self.assertFalse(report.a4_portrait_valid)
 
     def test_source_pdf_verifier_rejects_an_actual_duplicate_gutter_row(self):
         lines = [
@@ -472,18 +642,64 @@ class SourceMaterialTests(unittest.TestCase):
 
 
 class TextMaterialTests(unittest.TestCase):
-    def test_builder_runs_as_the_documented_direct_script_command(self):
+    def test_clean_directory_cli_builds_all_text_outputs_and_verifies_bundle(self):
         repo = Path(__file__).resolve().parents[3]
         script = repo / "scripts" / "software_copyright" / "build_text_materials.py"
+        source_script = repo / "scripts" / "software_copyright" / "build_source_material.py"
+        verifier_script = repo / "scripts" / "software_copyright" / "verify_materials.py"
+        expected_text_outputs = {
+            "01-申请信息表.docx",
+            "01-申请信息表.pdf",
+            "03-软件说明书.docx",
+            "03-软件说明书.pdf",
+            "04-提交检查清单.md",
+        }
+        expected_source_count = _independent_manifest_line_count(repo)
         with tempfile.TemporaryDirectory() as temp_dir:
-            completed = subprocess.run(
+            first = Path(temp_dir) / "first"
+            second = Path(temp_dir) / "second"
+            for output_dir in (first, second):
+                output_dir.mkdir()
+                completed = subprocess.run(
+                    [
+                        sys.executable,
+                        str(script),
+                        "--repo",
+                        str(repo),
+                        "--output-dir",
+                        str(output_dir),
+                    ],
+                    cwd=repo,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                    check=False,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertIn(
+                    f"源程序量：{expected_source_count}行",
+                    completed.stdout,
+                )
+                self.assertEqual(
+                    {path.name for path in output_dir.iterdir()},
+                    expected_text_outputs,
+                )
+
+            for filename in ("01-申请信息表.pdf", "03-软件说明书.pdf"):
+                self.assertEqual(
+                    hashlib.sha256((first / filename).read_bytes()).digest(),
+                    hashlib.sha256((second / filename).read_bytes()).digest(),
+                )
+
+            source_build = subprocess.run(
                 [
                     sys.executable,
-                    str(script),
+                    str(source_script),
                     "--repo",
                     str(repo),
-                    "--output-dir",
-                    temp_dir,
+                    "--output",
+                    str(first / "02-源代码鉴别材料.pdf"),
                 ],
                 cwd=repo,
                 capture_output=True,
@@ -492,9 +708,35 @@ class TextMaterialTests(unittest.TestCase):
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 check=False,
             )
+            self.assertEqual(source_build.returncode, 0, source_build.stderr)
 
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn("源程序量：3995行", completed.stdout)
+            verification = subprocess.run(
+                [
+                    sys.executable,
+                    str(verifier_script),
+                    "--bundle",
+                    str(first),
+                    "--write-manifest",
+                ],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                check=False,
+            )
+            self.assertEqual(verification.returncode, 0, verification.stderr)
+            self.assertIn("技术错误: 0", verification.stdout)
+            self.assertIn("业务提交阻断项: 1", verification.stdout)
+            manifest = json.loads(
+                (first / "BUILD-MANIFEST.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(manifest["errors"], [])
+            self.assertEqual(len(manifest["submission_blockers"]), 1)
+            self.assertEqual(
+                [item["filename"] for item in manifest["files"]],
+                list(EXPECTED_BUNDLE_FILENAMES),
+            )
 
     def test_application_fields_never_guess_company_data(self):
         rows = build_application_fields(load_metadata(METADATA_PATH), 12345)
@@ -546,6 +788,10 @@ class TextMaterialTests(unittest.TestCase):
         self.assertTrue(report.publication_status_valid)
         self.assertTrue(report.source_line_count_valid)
         self.assertTrue(report.applicant_actions_valid)
+        self.assertTrue(report.development_method_valid)
+        self.assertTrue(report.rights_acquisition_valid)
+        self.assertTrue(report.row_model_valid)
+        self.assertTrue(report.header_valid)
         self.assertTrue(report.forbidden_content_clean)
 
     def test_application_pdf_verifier_rejects_wrong_exact_values_and_statuses(self):
@@ -566,6 +812,10 @@ class TextMaterialTests(unittest.TestCase):
             status = display_status[row.status]
             if row.label == "发表状态":
                 value = "已发表"
+            elif row.label == "开发方式":
+                value = "合作开发"
+            elif row.label == "权利取得方式":
+                value = "继受取得"
             elif row.label == "源程序量":
                 value = f"{current_source_count - 1}行"
             elif row.label == "统一社会信用代码":
@@ -594,9 +844,46 @@ class TextMaterialTests(unittest.TestCase):
             )
 
         self.assertFalse(report.publication_status_valid)
+        self.assertFalse(report.development_method_valid)
+        self.assertFalse(report.rights_acquisition_valid)
         self.assertFalse(report.source_line_count_valid)
         self.assertFalse(report.applicant_actions_valid)
+        self.assertFalse(report.row_model_valid)
         self.assertFalse(report.forbidden_content_clean)
+
+    def test_application_pdf_verifier_requires_exact_shared_rows_and_header(self):
+        metadata = load_metadata(METADATA_PATH)
+        repo = Path(__file__).resolve().parents[3]
+        source_count = _independent_manifest_line_count(repo)
+        rows = build_application_fields(metadata, source_count)
+        malformed_rows = [
+            row
+            if row.label != "技术特点"
+            else type(row)(row.label, "错误技术特点", row.status, row.note)
+            for row in rows
+        ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "stale-application.pdf"
+            _application_pdf_fixture(
+                output,
+                malformed_rows,
+                header=f"{EXPECTED_SOURCE_HEADER} | 申请信息表",
+            )
+            report = inspect_application_pdf(
+                output,
+                metadata,
+                source_line_count=source_count,
+            )
+
+        self.assertTrue(report.identity_valid)
+        self.assertTrue(report.publication_status_valid)
+        self.assertTrue(report.source_line_count_valid)
+        self.assertTrue(report.applicant_actions_valid)
+        self.assertTrue(report.development_method_valid)
+        self.assertTrue(report.rights_acquisition_valid)
+        self.assertFalse(report.row_model_valid)
+        self.assertFalse(report.header_valid)
 
     def test_application_identity_must_equal_the_designated_table_cells(self):
         metadata = load_metadata(METADATA_PATH)
@@ -642,6 +929,107 @@ class TextMaterialTests(unittest.TestCase):
 
         self.assertFalse(report.identity_valid)
 
+    def test_application_docx_verifier_rejects_every_required_exact_row(self):
+        from docx import Document
+
+        metadata = load_metadata(METADATA_PATH)
+        repo = Path(__file__).resolve().parents[3]
+        source_count = _independent_manifest_line_count(repo)
+        applicant_actions = (
+            "软件分类",
+            "开发完成日期",
+            "统一社会信用代码",
+            "注册地址",
+            "法定代表人",
+            "联系人",
+            "联系电话",
+            "联系邮箱",
+        )
+        mutations = [
+            ("软件全称", 1, "错误软件名称", "identity_valid"),
+            ("发表状态", 1, "已发表", "publication_status_valid"),
+            ("源程序量", 1, f"{source_count - 1}行", "source_line_count_valid"),
+            ("开发方式", 1, "合作开发", "development_method_valid"),
+            ("权利取得方式", 1, "继受取得", "rights_acquisition_valid"),
+        ]
+        mutations.extend(
+            (label, 2, "已确认", "applicant_actions_valid")
+            for label in applicant_actions
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for label, cell_index, replacement, property_name in mutations:
+                with self.subTest(label=label):
+                    output = Path(temp_dir) / f"invalid-{len(label)}-{cell_index}.docx"
+                    render_application_docx(
+                        build_application_fields(metadata, source_count),
+                        output,
+                    )
+                    document = Document(output)
+                    table_row = next(
+                        row
+                        for row in document.tables[0].rows
+                        if row.cells[0].text == label
+                    )
+                    table_row.cells[cell_index].text = replacement
+                    document.save(output)
+
+                    report = materials_verifier.inspect_application_docx(
+                        output,
+                        metadata,
+                        source_line_count=source_count,
+                    )
+
+                    self.assertFalse(getattr(report, property_name))
+                    self.assertFalse(report.row_model_valid)
+
+            invalid_header = Path(temp_dir) / "invalid-header.docx"
+            render_application_docx(
+                build_application_fields(metadata, source_count),
+                invalid_header,
+            )
+            document = Document(invalid_header)
+            document.sections[0].header.paragraphs[0].text = (
+                f"{EXPECTED_SOURCE_HEADER} | 申请信息表"
+            )
+            document.save(invalid_header)
+            report = materials_verifier.inspect_application_docx(
+                invalid_header,
+                metadata,
+                source_line_count=source_count,
+            )
+            self.assertFalse(report.header_valid)
+
+    def test_bundle_rejects_invalid_application_docx_with_valid_pdf_counterpart(self):
+        from docx import Document
+
+        metadata = load_metadata(METADATA_PATH)
+        repo = Path(__file__).resolve().parents[3]
+        source_count = _independent_manifest_line_count(repo)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bundle = Path(temp_dir)
+            docx_path = bundle / "01-申请信息表.docx"
+            render_application_docx(
+                build_application_fields(metadata, source_count),
+                docx_path,
+            )
+            document = Document(docx_path)
+            publication_row = next(
+                row
+                for row in document.tables[0].rows
+                if row.cells[0].text == "发表状态"
+            )
+            publication_row.cells[1].text = "已发表"
+            document.save(docx_path)
+            shutil.copy2(APPLICATION_PDF_PATH, bundle / "01-申请信息表.pdf")
+
+            report = verify_bundle(bundle, metadata)
+
+        self.assertTrue(
+            any(error.startswith("01-申请信息表.docx") for error in report.errors),
+            report.errors,
+        )
+
     def test_application_docx_uses_required_preset_and_table_geometry(self):
         from docx import Document
         from docx.oxml.ns import qn
@@ -666,6 +1054,10 @@ class TextMaterialTests(unittest.TestCase):
         )
         self.assertEqual(section.header_distance.twips, 708)
         self.assertEqual(section.footer_distance.twips, 708)
+        self.assertEqual(
+            section.header.paragraphs[0].text,
+            EXPECTED_SOURCE_HEADER,
+        )
 
         expected_styles = {
             "Normal": (22, 0, 120, 300, None),
@@ -912,6 +1304,11 @@ class ManualTests(unittest.TestCase):
 
         self.assertTrue(report.required_headings_present)
         self.assertTrue(report.zero_images)
+        self.assertTrue(report.docx_zero_images)
+        self.assertTrue(report.pdf_zero_images)
+        self.assertTrue(report.pdf_sections_exact)
+        self.assertTrue(report.body_equivalent)
+        self.assertTrue(report.a4_portrait_valid)
         self.assertTrue(report.identity_valid)
         self.assertTrue(report.forbidden_content_clean)
         self.assertTrue(report.text_within_page_bounds)
@@ -979,6 +1376,106 @@ class ManualTests(unittest.TestCase):
 
         self.assertFalse(report.identity_valid)
         self.assertFalse(report.header_valid)
+
+    def test_manual_pdf_verifier_uses_cropbox_and_effective_rotation(self):
+        metadata = load_metadata(METADATA_PATH)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for mutation in ("cropbox", "rotate"):
+                with self.subTest(mutation=mutation):
+                    output = Path(temp_dir) / f"invalid-manual-{mutation}.pdf"
+                    reader = PdfReader(MANUAL_PDF_PATH)
+                    writer = PdfWriter()
+                    writer.clone_document_from_reader(reader)
+                    if mutation == "cropbox":
+                        writer.pages[0].cropbox.upper_right = (612, 792)
+                    else:
+                        writer.pages[0].rotate(90)
+                    with output.open("wb") as output_file:
+                        writer.write(output_file)
+
+                    report = inspect_manual_materials(
+                        MANUAL_DOCX_PATH,
+                        output,
+                        metadata,
+                    )
+
+                    self.assertFalse(report.a4_portrait_valid)
+
+    def test_manual_pdf_verifier_rejects_images_and_wrong_section_set(self):
+        metadata = load_metadata(METADATA_PATH)
+        wrong_titles = [
+            "1 软件概述",
+            "2 运行环境",
+            "3 系统架构",
+            "4 功能说明",
+            "5 操作流程",
+            "6 数据与安全",
+            "7 错误章节",
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "image-bearing-wrong-sections.pdf"
+            _manual_pdf_fixture(
+                output,
+                metadata,
+                section_titles=wrong_titles,
+                include_image=True,
+            )
+            report = inspect_manual_materials(
+                MANUAL_DOCX_PATH,
+                output,
+                metadata,
+            )
+
+        self.assertTrue(report.docx_zero_images)
+        self.assertFalse(report.pdf_zero_images)
+        self.assertFalse(report.zero_images)
+        self.assertFalse(report.pdf_sections_exact)
+
+    def test_manual_body_equivalence_rejects_stale_docx_and_pdf_independently(self):
+        from docx import Document
+
+        metadata = load_metadata(METADATA_PATH)
+        exact_titles = [
+            "1 软件概述",
+            "2 运行环境",
+            "3 系统架构",
+            "4 功能说明",
+            "5 操作流程",
+            "6 数据与安全",
+            "7 异常处理",
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            stale_docx = Path(temp_dir) / "stale-manual.docx"
+            shutil.copy2(MANUAL_DOCX_PATH, stale_docx)
+            document = Document(stale_docx)
+            body_paragraph = next(
+                paragraph
+                for paragraph in document.paragraphs
+                if paragraph.style.name == "Normal" and paragraph.text
+            )
+            body_paragraph.text = "错误的说明书正文，只存在于DOCX。"
+            document.save(stale_docx)
+            stale_docx_report = inspect_manual_materials(
+                stale_docx,
+                MANUAL_PDF_PATH,
+                metadata,
+            )
+
+            stale_pdf = Path(temp_dir) / "stale-manual.pdf"
+            _manual_pdf_fixture(
+                stale_pdf,
+                metadata,
+                section_titles=exact_titles,
+            )
+            stale_pdf_report = inspect_manual_materials(
+                MANUAL_DOCX_PATH,
+                stale_pdf,
+                metadata,
+            )
+
+        self.assertFalse(stale_docx_report.body_equivalent)
+        self.assertTrue(stale_pdf_report.pdf_sections_exact)
+        self.assertFalse(stale_pdf_report.body_equivalent)
 
     def test_manual_pdf_identity_must_match_designated_locations_exactly(self):
         metadata = load_metadata(METADATA_PATH)
@@ -1086,6 +1583,32 @@ class BundleTests(unittest.TestCase):
             report = verify_bundle(bundle, load_metadata(METADATA_PATH))
 
         self.assertIn("存在未声明文件unexpected.txt", report.errors)
+
+    def test_bundle_rejects_invalid_application_pdf_with_valid_docx_counterpart(self):
+        metadata = load_metadata(METADATA_PATH)
+        repo = Path(__file__).resolve().parents[3]
+        source_count = _independent_manifest_line_count(repo)
+        rows = build_application_fields(metadata, source_count)
+        malformed_rows = [
+            row
+            if row.label != "权利取得方式"
+            else type(row)(row.label, "继受取得", row.status, row.note)
+            for row in rows
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bundle = Path(temp_dir)
+            render_application_docx(
+                rows,
+                bundle / "01-申请信息表.docx",
+            )
+            _application_pdf_fixture(
+                bundle / "01-申请信息表.pdf",
+                malformed_rows,
+            )
+
+            report = verify_bundle(bundle, metadata)
+
+        self.assertIn("01-申请信息表.pdf字段内容不准确", report.errors)
 
     def test_bundle_cli_separates_technical_errors_and_business_blockers(self):
         repo = Path(__file__).resolve().parents[3]

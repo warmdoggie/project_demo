@@ -18,12 +18,24 @@ from pypdf import PdfReader
 
 
 EXPECTED_SOURCE_HEADER = "FRAME电商商品图智能制作系统 V1.0"
+A4_WIDTH_POINTS = 595.2756
+A4_HEIGHT_POINTS = 841.8898
+A4_GEOMETRY_TOLERANCE = 0.5
+EXPECTED_MANUAL_HEADINGS = [
+    "1 软件概述",
+    "2 运行环境",
+    "3 系统架构",
+    "4 功能说明",
+    "5 操作流程",
+    "6 数据与安全",
+    "7 异常处理",
+]
 FORBIDDEN_VENDOR_PATTERN = re.compile(
-    r"openai|gemini|apimart|aliyun|ali-oss",
+    r"openai|gemini|apimart|aliyun|ali-oss|temu",
     re.IGNORECASE,
 )
 MANUAL_FORBIDDEN_VENDOR_PATTERN = re.compile(
-    r"openai|gemini|apimart|aliyun|ali-oss|阿里云|qwen|通义千问|千问|mihomo",
+    r"openai|gemini|apimart|aliyun|ali-oss|temu|阿里云|qwen|通义千问|千问|mihomo",
     re.IGNORECASE,
 )
 SENSITIVE_ASSIGNMENT_PATTERN = re.compile(
@@ -64,6 +76,24 @@ class ApplicationPdfReport:
     publication_status_valid: bool
     source_line_count_valid: bool
     applicant_actions_valid: bool
+    development_method_valid: bool
+    rights_acquisition_valid: bool
+    row_model_valid: bool
+    header_valid: bool
+    forbidden_content_clean: bool
+
+
+@dataclass(frozen=True)
+class ApplicationDocxReport:
+    identity_valid: bool
+    required_fields_present: bool
+    publication_status_valid: bool
+    source_line_count_valid: bool
+    applicant_actions_valid: bool
+    development_method_valid: bool
+    rights_acquisition_valid: bool
+    row_model_valid: bool
+    header_valid: bool
     forbidden_content_clean: bool
 
 
@@ -78,6 +108,12 @@ class SubmissionChecklistReport:
 class ManualMaterialReport:
     required_headings_present: bool
     zero_images: bool
+    docx_zero_images: bool
+    pdf_zero_images: bool
+    pdf_image_count: int
+    pdf_sections_exact: bool
+    body_equivalent: bool
+    a4_portrait_valid: bool
     identity_valid: bool
     forbidden_content_clean: bool
     header_valid: bool
@@ -128,20 +164,166 @@ def _replace_artifact_metrics(
     return replace(artifact, **metrics)
 
 
-def _application_docx_identity_valid(document: Document, metadata: dict) -> bool:
-    if not document.tables:
-        return False
-    rows = {
-        row.cells[0].text: row.cells[1].text
-        for row in document.tables[0].rows[1:]
-        if len(row.cells) >= 2
+def _normalize_application_cell(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+def _expected_application_row_items(
+    metadata: dict,
+    source_line_count: int,
+) -> list[tuple[str, tuple[str, str, str]]]:
+    from scripts.software_copyright.build_text_materials import (
+        build_application_fields,
+    )
+
+    status_labels = {
+        "confirmed": "已确认",
+        "applicant_action": "申请人补充",
+        "submission_blocker": "提交前阻断",
     }
-    return (
-        rows.get("软件全称") == metadata["software_name"]
-        and rows.get("版本号") == metadata["version"]
-        and rows.get("著作权人") == metadata["copyright_owner"]
-        and rows.get("材料统一标识")
-        == f'{metadata["software_name"]} {metadata["version"]}'
+    return [
+        (
+            _normalize_application_cell(row.label),
+            (
+                _normalize_application_cell(row.value),
+                _normalize_application_cell(status_labels[row.status]),
+                _normalize_application_cell(row.note),
+            ),
+        )
+        for row in build_application_fields(metadata, source_line_count)
+    ]
+
+
+def _application_validation_values(
+    actual_items: list[tuple[str, tuple[str, str, str]]],
+    expected_items: list[tuple[str, tuple[str, str, str]]],
+    metadata: dict,
+    source_line_count: int,
+) -> dict[str, bool]:
+    rows = dict(actual_items)
+    expected_rows = dict(expected_items)
+    applicant_action_labels = [
+        label
+        for label, (_value, status, _note) in expected_items
+        if status == "申请人补充"
+    ]
+    return {
+        "identity_valid": (
+            rows.get("软件全称", (None, None, None))[0]
+            == _normalize_application_cell(metadata["software_name"])
+            and rows.get("版本号", (None, None, None))[0]
+            == _normalize_application_cell(metadata["version"])
+            and rows.get("著作权人", (None, None, None))[0]
+            == _normalize_application_cell(metadata["copyright_owner"])
+            and rows.get("材料统一标识", (None, None, None))[0]
+            == _normalize_application_cell(
+                f'{metadata["software_name"]} {metadata["version"]}'
+            )
+        ),
+        "required_fields_present": (
+            [label for label, _values in actual_items]
+            == [label for label, _values in expected_items]
+        ),
+        "publication_status_valid": rows.get(
+            "发表状态",
+            (None, None, None),
+        )[:2]
+        == (
+            _normalize_application_cell(metadata["publication_status"]),
+            "已确认",
+        ),
+        "source_line_count_valid": rows.get(
+            "源程序量",
+            (None, None, None),
+        )[:2]
+        == (f"{source_line_count}行", "已确认"),
+        "applicant_actions_valid": all(
+            rows.get(label) == expected_rows[label]
+            for label in applicant_action_labels
+        ),
+        "development_method_valid": rows.get(
+            "开发方式",
+            (None, None, None),
+        )[:2]
+        == (
+            _normalize_application_cell(metadata["development_method"]),
+            "已确认",
+        ),
+        "rights_acquisition_valid": rows.get(
+            "权利取得方式",
+            (None, None, None),
+        )[:2]
+        == (
+            _normalize_application_cell(metadata["rights_acquisition"]),
+            "已确认",
+        ),
+        "row_model_valid": actual_items == expected_items,
+    }
+
+
+def _application_docx_row_items(
+    document: Document,
+) -> list[tuple[str, tuple[str, str, str]]]:
+    if not document.tables:
+        return []
+    return [
+        (
+            _normalize_application_cell(row.cells[0].text),
+            tuple(
+                _normalize_application_cell(row.cells[index].text)
+                for index in range(1, 4)
+            ),
+        )
+        for row in document.tables[0].rows[1:]
+        if len(row.cells) >= 4
+    ]
+
+
+def inspect_application_docx(
+    path: Path,
+    metadata: dict,
+    source_line_count: int | None = None,
+) -> ApplicationDocxReport:
+    if source_line_count is None:
+        source_line_count = _current_source_line_count()
+    document = Document(path)
+    actual_items = _application_docx_row_items(document)
+    expected_items = _expected_application_row_items(metadata, source_line_count)
+    values = _application_validation_values(
+        actual_items,
+        expected_items,
+        metadata,
+        source_line_count,
+    )
+    header_valid = bool(document.sections) and all(
+        "\n".join(
+            paragraph.text
+            for paragraph in section.header.paragraphs
+            if paragraph.text
+        )
+        == EXPECTED_SOURCE_HEADER
+        for section in document.sections
+    )
+    text = "\n".join(
+        [paragraph.text for paragraph in document.paragraphs]
+        + [
+            cell.text
+            for table in document.tables
+            for row in table.rows
+            for cell in row.cells
+        ]
+        + [
+            paragraph.text
+            for section in document.sections
+            for paragraph in section.header.paragraphs
+        ]
+    )
+    return ApplicationDocxReport(
+        **values,
+        header_valid=header_valid,
+        forbidden_content_clean=not bool(
+            MANUAL_FORBIDDEN_VENDOR_PATTERN.search(text)
+        ),
     )
 
 
@@ -198,21 +380,37 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
     manual_pdf = output_dir / "03-软件说明书.pdf"
     checklist = output_dir / "04-提交检查清单.md"
 
-    if application_docx.is_file():
+    if application_docx.is_file() and source_line_count is not None:
         try:
-            document = Document(application_docx)
-            application_docx_text = "\n".join(
-                [paragraph.text for paragraph in document.paragraphs]
-                + [cell.text for table in document.tables for row in table.rows for cell in row.cells]
+            application_docx_report = inspect_application_docx(
+                application_docx,
+                metadata,
+                source_line_count=source_line_count,
             )
             image_count = _docx_image_count(application_docx)
             files_by_name[application_docx.name] = _replace_artifact_metrics(
                 files_by_name[application_docx.name],
                 embedded_images=image_count,
             )
-            if not _application_docx_identity_valid(document, metadata):
+            if not application_docx_report.identity_valid:
                 errors.append("01-申请信息表.docx身份信息不一致")
-            if MANUAL_FORBIDDEN_VENDOR_PATTERN.search(application_docx_text):
+            if not application_docx_report.publication_status_valid:
+                errors.append("01-申请信息表.docx发表状态必须为未发表且状态为已确认")
+            if not application_docx_report.source_line_count_valid:
+                errors.append(
+                    f"01-申请信息表.docx源程序量必须为当前收集值{source_line_count}行"
+                )
+            if not application_docx_report.applicant_actions_valid:
+                errors.append("01-申请信息表.docx申请人补充字段值或状态不准确")
+            if not application_docx_report.development_method_valid:
+                errors.append("01-申请信息表.docx开发方式必须为独立开发且状态为已确认")
+            if not application_docx_report.rights_acquisition_valid:
+                errors.append("01-申请信息表.docx权利取得方式必须为原始取得且状态为已确认")
+            if not application_docx_report.row_model_valid:
+                errors.append("01-申请信息表.docx字段内容不准确")
+            if not application_docx_report.header_valid:
+                errors.append("01-申请信息表.docx页眉不一致")
+            if not application_docx_report.forbidden_content_clean:
                 errors.append("01-申请信息表.docx包含禁用内容")
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
             errors.append(f"01-申请信息表.docx校验失败:{exc}")
@@ -244,6 +442,14 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
                 )
             if not application_report.applicant_actions_valid:
                 errors.append("01-申请信息表.pdf申请人补充字段值或状态不准确")
+            if not application_report.development_method_valid:
+                errors.append("01-申请信息表.pdf开发方式必须为独立开发且状态为已确认")
+            if not application_report.rights_acquisition_valid:
+                errors.append("01-申请信息表.pdf权利取得方式必须为原始取得且状态为已确认")
+            if not application_report.row_model_valid:
+                errors.append("01-申请信息表.pdf字段内容不准确")
+            if not application_report.header_valid:
+                errors.append("01-申请信息表.pdf页眉不一致")
             if not application_report.forbidden_content_clean:
                 errors.append("01-申请信息表.pdf包含禁用内容")
         except Exception as exc:
@@ -291,10 +497,15 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
             files_by_name[manual_pdf.name] = _replace_artifact_metrics(
                 files_by_name[manual_pdf.name],
                 page_count=manual_report.page_count,
+                embedded_images=manual_report.pdf_image_count,
             )
             manual_checks = {
                 "标题层级不完整": manual_report.required_headings_present,
-                "必须为零图片": manual_report.zero_images,
+                "DOCX必须为零图片": manual_report.docx_zero_images,
+                "PDF必须为零图片": manual_report.pdf_zero_images,
+                "PDF章节必须为七个规定章节": manual_report.pdf_sections_exact,
+                "DOCX与PDF正文不一致": manual_report.body_equivalent,
+                "PDF页面必须为A4纵向且CropBox和旋转有效": manual_report.a4_portrait_valid,
                 "身份信息不一致": manual_report.identity_valid,
                 "包含禁用内容": manual_report.forbidden_content_clean,
                 "页眉不一致": manual_report.header_valid,
@@ -464,6 +675,30 @@ def _has_exact_text_run(
     return located_text == [expected_text]
 
 
+def _page_has_effective_a4_portrait_geometry(page) -> bool:
+    rotation = int(page.get("/Rotate", 0) or 0) % 360
+    if rotation != 0:
+        return False
+    media = tuple(float(value) for value in page.mediabox)
+    crop = tuple(float(value) for value in page.cropbox)
+    media_width = abs(media[2] - media[0])
+    media_height = abs(media[3] - media[1])
+    crop_width = abs(crop[2] - crop[0])
+    crop_height = abs(crop[3] - crop[1])
+    return (
+        abs(media_width - A4_WIDTH_POINTS) <= A4_GEOMETRY_TOLERANCE
+        and abs(media_height - A4_HEIGHT_POINTS) <= A4_GEOMETRY_TOLERANCE
+        and abs(crop_width - A4_WIDTH_POINTS) <= A4_GEOMETRY_TOLERANCE
+        and abs(crop_height - A4_HEIGHT_POINTS) <= A4_GEOMETRY_TOLERANCE
+        and media_height > media_width
+        and crop_height > crop_width
+        and all(
+            abs(media_coordinate - crop_coordinate) <= A4_GEOMETRY_TOLERANCE
+            for media_coordinate, crop_coordinate in zip(media, crop)
+        )
+    )
+
+
 def inspect_source_pdf(
     path: Path,
     expected_source_lines: list | None = None,
@@ -514,11 +749,8 @@ def inspect_source_pdf(
         or ENV_SOURCE_PATH_PATTERN.search(text)
         for text in page_texts
     )
-    a4_width, a4_height = 595.2756, 841.8898
     a4_portrait_valid = bool(reader.pages) and all(
-        abs(float(page.mediabox.width) - a4_width) <= 0.1
-        and abs(float(page.mediabox.height) - a4_height) <= 0.1
-        and float(page.mediabox.height) > float(page.mediabox.width)
+        _page_has_effective_a4_portrait_geometry(page)
         for page in reader.pages
     )
     source_text_fonts = [
@@ -562,19 +794,22 @@ def inspect_source_pdf(
     )
 
 
-def _application_rows(path: Path) -> dict[str, tuple[str, str, str]]:
-    rows = {}
+def _application_pdf_row_items(
+    path: Path,
+) -> list[tuple[str, tuple[str, str, str]]]:
+    rows = []
     with pdfplumber.open(path) as document:
         for page in document.pages:
             for table in page.extract_tables():
                 for raw_row in table:
+                    if len(raw_row) < 4:
+                        continue
                     cells = [
-                        re.sub(r"\s+", "", cell)
-                        for cell in raw_row
-                        if cell and re.sub(r"\s+", "", cell)
+                        _normalize_application_cell(cell or "")
+                        for cell in raw_row[:4]
                     ]
-                    if len(cells) >= 4 and cells[0] not in {"字段", "None"}:
-                        rows[cells[0]] = (cells[1], cells[2], cells[3])
+                    if cells[0] and cells[0] not in {"字段", "None"}:
+                        rows.append((cells[0], tuple(cells[1:4])))
     return rows
 
 
@@ -599,76 +834,30 @@ def inspect_application_pdf(
     source_line_count: int | None = None,
 ) -> ApplicationPdfReport:
     with pdfplumber.open(path) as document:
-        text = "\n".join(page.extract_text() or "" for page in document.pages)
-        table_cells = [
-            re.sub(r"\s+", "", cell or "")
-            for page in document.pages
-            for table in page.extract_tables()
-            for row in table
-            for cell in row
-        ]
-    normalized_table_text = "\n".join(table_cells)
-    rows = _application_rows(path)
-
-    identity_valid = (
-        rows.get("软件全称", (None, None, None))[0] == metadata["software_name"]
-        and rows.get("版本号", (None, None, None))[0] == metadata["version"]
-        and rows.get("著作权人", (None, None, None))[0]
-        == metadata["copyright_owner"]
-        and rows.get("材料统一标识", (None, None, None))[0]
-        == f'{metadata["software_name"]}{metadata["version"]}'
-    )
-    required_fields_present = all(
-        label in normalized_table_text
-        for label in (
-            "软件全称",
-            "软件简称",
-            "版本号",
-            "著作权人",
-            "统一社会信用代码",
-            "开发完成日期",
-            "源程序量",
-            "运行环境",
-        )
-    )
+        page_texts = [page.extract_text() or "" for page in document.pages]
+    text = "\n".join(page_texts)
     if source_line_count is None:
         source_line_count = _current_source_line_count()
-    publication_status_valid = rows.get("发表状态", (None, None, None))[:2] == (
-        "未发表",
-        "已确认",
+    actual_items = _application_pdf_row_items(path)
+    expected_items = _expected_application_row_items(metadata, source_line_count)
+    values = _application_validation_values(
+        actual_items,
+        expected_items,
+        metadata,
+        source_line_count,
     )
-    source_line_count_valid = rows.get("源程序量", (None, None, None))[:2] == (
-        f"{source_line_count}行",
-        "已确认",
-    )
-    completion_date = date.fromisoformat(metadata["completion_date"])
-    completion_date_text = (
-        f"{completion_date.year}年{completion_date.month}月{completion_date.day}日"
-    )
-    expected_applicant_actions = {
-        "软件分类": "应用软件（建议）",
-        "开发完成日期": f"暂定{completion_date_text}",
-        "统一社会信用代码": "申请人根据营业执照填写",
-        "注册地址": "申请人根据营业执照填写",
-        "法定代表人": "申请人根据营业执照填写",
-        "联系人": "申请人填写实际经办人",
-        "联系电话": "申请人填写",
-        "联系邮箱": "申请人填写",
-    }
-    applicant_actions_valid = all(
-        rows.get(label, (None, None, None))[:2] == (value, "申请人补充")
-        for label, value in expected_applicant_actions.items()
+    header_valid = bool(text) and all(
+        bool(page_text.splitlines())
+        and page_text.splitlines()[0] == EXPECTED_SOURCE_HEADER
+        for page_text in page_texts
     )
     forbidden_content_clean = not bool(
         MANUAL_FORBIDDEN_VENDOR_PATTERN.search(text)
     )
     return ApplicationPdfReport(
-        identity_valid,
-        required_fields_present,
-        publication_status_valid,
-        source_line_count_valid,
-        applicant_actions_valid,
-        forbidden_content_clean,
+        **values,
+        header_valid=header_valid,
+        forbidden_content_clean=forbidden_content_clean,
     )
 
 
@@ -698,21 +887,73 @@ def inspect_submission_checklist(
     )
 
 
+def _resolved_pdf_object(value):
+    return value.get_object() if hasattr(value, "get_object") else value
+
+
+def _pdf_image_count(reader: PdfReader) -> int:
+    seen: set[tuple[int, int] | int] = set()
+
+    def count_resources(resources) -> int:
+        resources = _resolved_pdf_object(resources)
+        if not resources:
+            return 0
+        xobjects = _resolved_pdf_object(resources.get("/XObject"))
+        if not xobjects:
+            return 0
+        count = 0
+        for reference in xobjects.values():
+            identity = (
+                (reference.idnum, reference.generation)
+                if hasattr(reference, "idnum")
+                else id(reference)
+            )
+            if identity in seen:
+                continue
+            seen.add(identity)
+            xobject = _resolved_pdf_object(reference)
+            if xobject.get("/Subtype") == "/Image":
+                count += 1
+            elif xobject.get("/Subtype") == "/Form":
+                count += count_resources(xobject.get("/Resources"))
+        return count
+
+    return sum(count_resources(page.get("/Resources")) for page in reader.pages)
+
+
+def _normalized_manual_docx_body(document: Document) -> str:
+    return re.sub(
+        r"\s+",
+        "",
+        "\n".join(
+            paragraph.text
+            for paragraph in document.paragraphs
+            if paragraph.text.strip()
+        ),
+    )
+
+
+def _normalized_manual_pdf_body(page_texts: list[str]) -> str:
+    body_lines = []
+    for page_number, page_text in enumerate(page_texts, start=1):
+        for line_index, line in enumerate(page_text.splitlines()):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if line_index == 0 and stripped == EXPECTED_SOURCE_HEADER:
+                continue
+            if re.fullmatch(rf"第\s*{page_number}\s*页", stripped):
+                continue
+            body_lines.append(re.sub(r"^\d+\.\s*", "", stripped))
+    return re.sub(r"\s+", "", "\n".join(body_lines))
+
+
 def inspect_manual_materials(
     docx_path: Path,
     pdf_path: Path,
     metadata: dict,
 ) -> ManualMaterialReport:
     document = Document(docx_path)
-    expected_headings = [
-        "1 软件概述",
-        "2 运行环境",
-        "3 系统架构",
-        "4 功能说明",
-        "5 操作流程",
-        "6 数据与安全",
-        "7 异常处理",
-    ]
     actual_headings = [
         paragraph.text
         for paragraph in document.paragraphs
@@ -730,7 +971,7 @@ def inspect_manual_materials(
             for name in members
             if name.endswith(".rels")
         )
-    zero_images = (
+    docx_zero_images = (
         not any(name.startswith("word/media/") for name in members)
         and "/relationships/image" not in relationship_xml
     )
@@ -745,30 +986,51 @@ def inspect_manual_materials(
             for page in pdf.pages
             for word in page.extract_words()
         )
+    reader = PdfReader(pdf_path)
+    pdf_image_count = _pdf_image_count(reader)
+    pdf_zero_images = pdf_image_count == 0
+    a4_portrait_valid = bool(reader.pages) and all(
+        _page_has_effective_a4_portrait_geometry(page)
+        for page in reader.pages
+    )
     pdf_text = "\n".join(page_texts)
     identity = f'{metadata["software_name"]} {metadata["version"]}'
-    abbreviation = metadata["software_abbreviation"]
-    pdf_software_name = (
-        f'{abbreviation} {metadata["software_name"][len(abbreviation):]}'
-        if metadata["software_name"].startswith(abbreviation)
-        else metadata["software_name"]
-    )
-    expected_pdf_title = f'{pdf_software_name} {metadata["version"]}'
     page_one_lines = page_texts[0].splitlines() if page_texts else []
+    pdf_headings = [
+        line.strip()
+        for page_text in page_texts
+        for line in page_text.splitlines()
+        if re.fullmatch(r"[1-9]\s+\S.*", line.strip())
+    ]
+    pdf_sections_exact = pdf_headings == EXPECTED_MANUAL_HEADINGS
+    body_equivalent = (
+        _normalized_manual_docx_body(document)
+        == _normalized_manual_pdf_body(page_texts)
+    )
     identity_valid = (
         len(document.paragraphs) >= 3
         and document.paragraphs[0].text == identity
         and document.paragraphs[2].text
         == f'著作权人：{metadata["copyright_owner"]}'
         and len(page_one_lines) >= 4
-        and page_one_lines[1] == expected_pdf_title
+        and _normalize_application_cell(page_one_lines[1])
+        == _normalize_application_cell(identity)
         and page_one_lines[3]
         == f'著作权人：{metadata["copyright_owner"]}'
     )
     combined_text = f"{docx_text}\n{pdf_text}"
     return ManualMaterialReport(
-        required_headings_present=actual_headings == expected_headings,
-        zero_images=zero_images,
+        required_headings_present=(
+            actual_headings == EXPECTED_MANUAL_HEADINGS
+            and pdf_sections_exact
+        ),
+        zero_images=docx_zero_images and pdf_zero_images,
+        docx_zero_images=docx_zero_images,
+        pdf_zero_images=pdf_zero_images,
+        pdf_image_count=pdf_image_count,
+        pdf_sections_exact=pdf_sections_exact,
+        body_equivalent=body_equivalent,
+        a4_portrait_valid=a4_portrait_valid,
         identity_valid=identity_valid,
         forbidden_content_clean=not bool(
             MANUAL_FORBIDDEN_VENDOR_PATTERN.search(combined_text)
@@ -881,6 +1143,10 @@ def main() -> None:
             and application_report.publication_status_valid
             and application_report.source_line_count_valid
             and application_report.applicant_actions_valid
+            and application_report.development_method_valid
+            and application_report.rights_acquisition_valid
+            and application_report.row_model_valid
+            and application_report.header_valid
             and application_report.forbidden_content_clean
             and checklist_report.identity_valid
             and checklist_report.active_submission_blockers == 1
@@ -909,6 +1175,11 @@ def main() -> None:
         valid = (
             report.required_headings_present
             and report.zero_images
+            and report.docx_zero_images
+            and report.pdf_zero_images
+            and report.pdf_sections_exact
+            and report.body_equivalent
+            and report.a4_portrait_valid
             and report.identity_valid
             and report.forbidden_content_clean
             and report.header_valid

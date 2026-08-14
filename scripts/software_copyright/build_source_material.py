@@ -17,7 +17,7 @@ LINES_PER_PAGE = 50
 PAGE_COUNT = 60
 SOURCE_MARKER = "SRC"
 FORBIDDEN_VENDOR_PATTERN = re.compile(
-    r"openai|gemini|apimart|aliyun|ali-oss",
+    r"openai|gemini|apimart|aliyun|ali-oss|temu",
     re.IGNORECASE,
 )
 SENSITIVE_ASSIGNMENT_PATTERN = re.compile(
