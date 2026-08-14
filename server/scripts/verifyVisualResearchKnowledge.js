@@ -9,6 +9,7 @@ const {
 } = require("../visualResearch/constraintAdapter");
 
 const owner = { id: "owner-research-1", role: "operator" };
+const admin = { id: "admin-research-1", role: "admin" };
 const authority = createHmacArtifactAuthority({
   keyId: "visual-research-knowledge-test-key",
   secret: "test-only-visual-research-knowledge-secret"
@@ -21,7 +22,10 @@ function rule({ ruleId, section, statement, fieldId, appliesTo }) {
     ruleId,
     section,
     statement,
-    ...(appliesTo ? { appliesTo } : {}),
+    appliesTo: appliesTo || {
+      categories: ["face", "brow", "eye", "lip", "skincare"],
+      slots: ["hero", "product_detail"]
+    },
     supportingEvidence: [{ sampleId: "sample-1", fieldIds: [fieldId] }],
     contradictingEvidence: [],
     confidence: 0.9,
@@ -70,7 +74,20 @@ function storedRun(id, { decisions, rules = synthesis.rules } = {}) {
       smoke: { approvedBy: owner.id, approvedAt: publishedAt, provider: "mock", requestedModel: "vision-test", imageCount: 1, estimatedCalls: 1, estimatedCostCny: 0 },
       remaining: { approvedBy: owner.id, approvedAt: publishedAt, provider: "mock", requestedModel: "vision-test", imageCount: 0, estimatedCalls: 0, estimatedCostCny: 0 }
     },
-    samples: [{ sampleId: "sample-1", manifestSampleId: "manifest-sample-1", referenceAssetId: "asset-1", status: "ready", attempts: 1, observation: { sampleId: "sample-1", values: [] } }],
+    samples: [{
+      sampleId: "sample-1",
+      manifestSampleId: "manifest-sample-1",
+      referenceAssetId: "asset-1",
+      status: "ready",
+      attempts: 1,
+      observation: {
+        sampleId: "sample-1",
+        values: [
+          { fieldId: "D01.F001", state: "observed" },
+          { fieldId: "D03.F017", state: "observed" }
+        ]
+      }
+    }],
     synthesis: { ...synthesis, rules },
     decisions,
     createdBy: owner.id,
@@ -100,7 +117,11 @@ async function main() {
         decisions: [],
         rules: [criticalRule]
       }),
-      storedRun("run-critical-uncertain", { decisions: [criticalUncertain], rules: [criticalRule] })
+      storedRun("run-critical-uncertain", { decisions: [criticalUncertain], rules: [criticalRule] }),
+      storedRun("run-owner-actions", {
+        decisions: [],
+        rules: [rule({ ruleId: "owner-edit", section: "compositionTargets", statement: "Keep the product centrally dominant.", fieldId: "D03.F017" })]
+      })
     ],
     visualResearchKnowledgeSnapshots: []
   };
@@ -123,9 +144,66 @@ async function main() {
     { code: "VISUAL_RESEARCH_CRITICAL_DECISIONS_INCOMPLETE" },
     "critical D01 evidence cannot remain uncertain"
   );
+  await assert.rejects(
+    () => service.recordRuleDecision({
+      runId: "run-owner-actions",
+      ruleId: "owner-edit",
+      decision: "edited",
+      editedStatement: "Use this layout because it increases sales",
+      actor: owner
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" },
+    "owner edits cannot reintroduce unsupported commercial causality"
+  );
+  await assert.rejects(
+    () => service.recordRuleDecision({ runId: "run-owner-actions", ruleId: "owner-edit", decision: "accepted", actor: admin }),
+    { code: "VISUAL_RESEARCH_OWNER_REQUIRED" },
+    "administrators cannot author another owner's research decisions"
+  );
+  const neutralChineseEdit = await service.recordRuleDecision({
+    runId: "run-owner-actions",
+    ruleId: "owner-edit",
+    decision: "edited",
+    editedStatement: "采用居中主体和克制的留白背景。",
+    actor: owner
+  });
+  assert.equal(neutralChineseEdit.decisions[0].editedStatement, "采用居中主体和克制的留白背景。", "neutral Chinese owner edits remain valid");
+  await assert.rejects(
+    () => service.publishKnowledge({ runId: "run-owner-actions", actor: admin }),
+    { code: "VISUAL_RESEARCH_OWNER_REQUIRED" },
+    "administrators cannot publish another owner's visual research knowledge"
+  );
 
   const knowledgeArtifact = await service.publishKnowledge({ runId: "run-publish", actor: owner });
   const knowledge = validateVisualResearchKnowledge(knowledgeArtifact, authority);
+  const wrongDeciderPayload = JSON.parse(JSON.stringify(knowledgeArtifact.payload));
+  wrongDeciderPayload.rules.find((item) => item.ruleId === "critical-accepted").ownerDecision.decidedBy = admin.id;
+  const wrongDeciderArtifact = authority.sign({
+    artifactType: knowledgeArtifact.artifactType,
+    payloadSchemaVersion: knowledgeArtifact.payloadSchemaVersion,
+    payload: wrongDeciderPayload,
+    parentDigests: knowledgeArtifact.parentDigests,
+    reviewerId: owner.id,
+    signedAt: knowledgeArtifact.signedAt
+  });
+  assert.throws(
+    () => validateVisualResearchKnowledge(wrongDeciderArtifact, authority),
+    { code: "VISUAL_RESEARCH_KNOWLEDGE_INVALID" },
+    "signed decision authors must match the bound owner"
+  );
+  const wrongReviewerArtifact = authority.sign({
+    artifactType: knowledgeArtifact.artifactType,
+    payloadSchemaVersion: knowledgeArtifact.payloadSchemaVersion,
+    payload: knowledgeArtifact.payload,
+    parentDigests: knowledgeArtifact.parentDigests,
+    reviewerId: admin.id,
+    signedAt: knowledgeArtifact.signedAt
+  });
+  assert.throws(
+    () => validateVisualResearchKnowledge(wrongReviewerArtifact, authority),
+    { code: "VISUAL_RESEARCH_KNOWLEDGE_INVALID" },
+    "signed artifact reviewer must match the bound owner"
+  );
   assert.equal(knowledge.manifestDigest, manifestDigest);
   assert.equal(knowledge.ownerId, owner.id);
   assert.equal(knowledge.decisionTimestamp, publishedAt);
@@ -144,6 +222,22 @@ async function main() {
   assert.equal(byId.get("ordinary-undecided").ownerDecision, null, "non-critical D03 rules may remain undecided");
 
   const task = { taskId: "generation-face-hero", category: "face", slotId: "hero" };
+  assert.throws(
+    () => compileResearchConstraintPack({ knowledgeArtifact, task: { ...task, category: "home" }, authority }),
+    { code: "VISUAL_RESEARCH_CONSTRAINT_TASK_INVALID" },
+    "research task categories must come from the ontology catalog"
+  );
+  for (const [invalidTask, message] of [
+    [{ ...task, slotId: "detail" }, "research task slots must come from the ontology catalog"],
+    [{ ...task, category: "face " }, "research task categories reject trailing whitespace"],
+    [{ ...task, slotId: "hero " }, "research task slots reject trailing whitespace"]
+  ]) {
+    assert.throws(
+      () => compileResearchConstraintPack({ knowledgeArtifact, task: invalidTask, authority }),
+      { code: "VISUAL_RESEARCH_CONSTRAINT_TASK_INVALID" },
+      message
+    );
+  }
   const packArtifact = compileResearchConstraintPack({ knowledgeArtifact, task, authority });
   const pack = validateResearchConstraintPack(packArtifact, { knowledgeArtifact, task }, authority);
   assert.throws(

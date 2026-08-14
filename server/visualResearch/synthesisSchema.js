@@ -41,6 +41,10 @@ function safeText(value, label) {
   return normalized;
 }
 
+function validateVisualResearchText(value, label = "Visual research text") {
+  return safeText(value, label);
+}
+
 function stringList(value, label, { nonEmpty = false } = {}) {
   if (!Array.isArray(value) || (nonEmpty && !value.length) || value.some((item) => !text(item))) {
     invalid(`${label} must be ${nonEmpty ? "a non-empty" : "a"} string array`);
@@ -191,5 +195,6 @@ module.exports = {
   SECTIONS,
   SYNTHESIS_SCHEMA_VERSION,
   buildVisualResearchEvidenceIndex,
+  validateVisualResearchText,
   validateVisualResearchSynthesis
 };

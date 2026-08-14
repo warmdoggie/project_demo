@@ -3,7 +3,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { sanitizeVisualResearchModelMeta, validateVisualResearchObservation } = require("../visualResearch/observationSchema");
-const { buildVisualResearchEvidenceIndex, validateVisualResearchSynthesis } = require("../visualResearch/synthesisSchema");
+const { buildVisualResearchEvidenceIndex, validateVisualResearchSynthesis, validateVisualResearchText } = require("../visualResearch/synthesisSchema");
 const { createVisualResearchKnowledgeArtifact } = require("../visualResearch/constraintAdapter");
 const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
@@ -52,6 +52,13 @@ function assertAccess(run, actor) {
   const normalized = requireActor(actor);
   if (normalized.role !== "admin" && normalized.id !== run.ownerUserId) {
     throw createHttpError(403, "VISUAL_RESEARCH_FORBIDDEN", "Visual research access is not allowed");
+  }
+}
+
+function assertOwnerAction(run, actor) {
+  const normalized = requireActor(actor);
+  if (normalized.id !== run.ownerUserId) {
+    throw createHttpError(403, "VISUAL_RESEARCH_OWNER_REQUIRED", "Only the visual research owner may author decisions or publish knowledge");
   }
 }
 
@@ -610,19 +617,22 @@ function createVisualResearchService({
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
-      assertAccess(run, actor);
+      assertOwnerAction(run, actor);
       if (run.status === "published") throw createHttpError(409, "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE", "Published decisions are immutable");
       const rule = (run.synthesis?.rules || []).find((item) => item.ruleId === text(ruleId));
       if (!rule) throw createHttpError(404, "NOT_FOUND", "Visual research rule was not found");
       if (!DECISIONS.has(decision) || (decision === "edited" && !text(editedStatement))) {
         throw createHttpError(400, "VISUAL_RESEARCH_DECISION_INVALID", "A valid owner rule decision is required");
       }
+      const ownerStatement = decision === "edited"
+        ? validateVisualResearchText(editedStatement, "Edited rule statement")
+        : null;
       const now = nowDate(clock).toISOString();
       const recorded = {
         ruleId: rule.ruleId,
         decision,
         machineStatement: text(rule.statement),
-        ...(decision === "edited" ? { editedStatement: text(editedStatement) } : {}),
+        ...(decision === "edited" ? { editedStatement: ownerStatement } : {}),
         ...(text(rationale) ? { rationale: text(rationale) } : {}),
         decidedBy: actor.id,
         decidedAt: now
@@ -638,7 +648,7 @@ function createVisualResearchService({
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
-      assertAccess(run, actor);
+      assertOwnerAction(run, actor);
       if (run.status === "published") {
         result = (db.visualResearchKnowledgeSnapshots || []).find((artifact) => artifact.payloadDigest === run.knowledgeSnapshotId);
         if (!result) throw createHttpError(409, "VISUAL_RESEARCH_KNOWLEDGE_NOT_READY", "Published visual research knowledge is unavailable");

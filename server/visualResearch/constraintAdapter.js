@@ -1,7 +1,7 @@
 const { isDeepStrictEqual } = require("node:util");
 const { createHttpError } = require("../utils/errors");
 const { SHA256_PATTERN, contentDigest, freezeClone } = require("../visualOntology/artifactSchema");
-const { getFieldDefinition } = require("../visualOntology/ontologyCatalog");
+const { getFieldDefinition, getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
 
 const SECTION_KEYS = [
   "identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules",
@@ -14,6 +14,9 @@ const KNOWLEDGE_SCHEMA_VERSION = "visual-research-knowledge-v1";
 const CONSTRAINT_PACK_ARTIFACT_TYPE = "signed-visual-research-constraint-pack-v1";
 const CONSTRAINT_PACK_SCHEMA_VERSION = "visual-research-constraint-pack-v1";
 const CONSTRAINT_COMPILER_VERSION = "visual-research-constraint-compiler-v1";
+const ontology = getOntologyCatalog();
+const SUPPORTED_CATEGORIES = new Set(ontology.supportedCategories);
+const SUPPORTED_SLOTS = new Set(ontology.supportedSlots);
 
 function fail(code, message, status = 400) {
   throw createHttpError(status, code, message);
@@ -74,11 +77,11 @@ function isCriticalResearchRule(rule) {
   }));
 }
 
-function validateOwnerDecision(ownerDecision, ruleId, machineStatement) {
+function validateOwnerDecision(ownerDecision, ruleId, machineStatement, ownerId) {
   if (ownerDecision === null) return null;
   if (!exactKeys(ownerDecision, ["ruleId", "decision", "machineStatement", "decidedBy", "decidedAt"], ["editedStatement", "rationale"])
     || ownerDecision.ruleId !== ruleId || ownerDecision.machineStatement !== machineStatement
-    || !DECISIONS.has(ownerDecision.decision) || !text(ownerDecision.decidedBy)
+    || !DECISIONS.has(ownerDecision.decision) || ownerDecision.decidedBy !== ownerId
     || !canonicalTimestamp(ownerDecision.decidedAt)
     || (ownerDecision.rationale !== undefined && !text(ownerDecision.rationale))) {
     fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Owner decision audit data is invalid");
@@ -115,7 +118,7 @@ function validateKnowledgePayload(payload) {
     if (rule.critical !== isCriticalResearchRule(rule)) {
       fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Research rule criticality does not match ontology evidence");
     }
-    validateOwnerDecision(rule.ownerDecision, rule.ruleId, rule.machineStatement);
+    validateOwnerDecision(rule.ownerDecision, rule.ruleId, rule.machineStatement, payload.ownerId);
     if (rule.critical && (!rule.ownerDecision || rule.ownerDecision.decision === "uncertain")) {
       fail("VISUAL_RESEARCH_CRITICAL_DECISIONS_INCOMPLETE", "Every critical research rule requires an accepted, edited, or rejected owner decision", 409);
     }
@@ -132,6 +135,9 @@ function validateVisualResearchKnowledge(artifact, authority) {
     payloadSchemaVersion: KNOWLEDGE_SCHEMA_VERSION
   });
   validateKnowledgePayload(payload);
+  if (artifact.reviewerId !== payload.ownerId) {
+    fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Signed knowledge reviewer must match the bound owner");
+  }
   const expectedParents = [payload.manifestDigest, payload.observationBatchDigest, payload.synthesisDigest].sort();
   authority.verify(artifact, {
     artifactType: KNOWLEDGE_ARTIFACT_TYPE,
@@ -149,6 +155,9 @@ function createVisualResearchKnowledgeArtifact({ run, actor, authority, signedAt
   }
   if (!authority || typeof authority.sign !== "function") {
     fail("VISUAL_RESEARCH_ARTIFACT_AUTHORITY_REQUIRED", "Visual research artifact authority is required");
+  }
+  if (actor.id !== run.ownerUserId) {
+    fail("VISUAL_RESEARCH_OWNER_REQUIRED", "Only the visual research owner may publish knowledge", 403);
   }
   const decisions = new Map(run.decisions.map((decision) => [decision.ruleId, decision]));
   if (decisions.size !== run.decisions.length) {
@@ -192,7 +201,10 @@ function createVisualResearchKnowledgeArtifact({ run, actor, authority, signedAt
 }
 
 function validateTask(task) {
-  if (!exactKeys(task, ["taskId", "category", "slotId"]) || !text(task.taskId) || !text(task.category) || !text(task.slotId)) {
+  if (!exactKeys(task, ["taskId", "category", "slotId"])
+    || !text(task.taskId) || task.taskId !== text(task.taskId)
+    || !text(task.category) || task.category !== text(task.category) || !SUPPORTED_CATEGORIES.has(task.category)
+    || !text(task.slotId) || task.slotId !== text(task.slotId) || !SUPPORTED_SLOTS.has(task.slotId)) {
     fail("VISUAL_RESEARCH_CONSTRAINT_TASK_INVALID", "Research constraint task scope is invalid");
   }
   return task;
