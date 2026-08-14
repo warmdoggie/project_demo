@@ -197,6 +197,23 @@ async function verifyLifecycle() {
   assert.equal(smokeApproved.approvals.smoke.imageCount, 1);
   assert.equal(smokeApproved.approvals.smoke.estimatedCalls, 1);
   assert.equal(smokeApproved.approvals.smoke.estimatedCostCny, 0.25);
+  const cleanStoredRun = JSON.parse(JSON.stringify(db.visualResearchRuns.find((run) => run.id === created.id)));
+  db = {
+    ...db,
+    visualResearchRuns: db.visualResearchRuns.map((run) => run.id === created.id ? {
+      ...run,
+      approvals: {
+        ...run.approvals,
+        smoke: { ...run.approvals.smoke, providerPayload: { responseBody: { choices: [], token: "projection-secret" } } }
+      }
+    } : run)
+  };
+  const safeApprovalProjection = await service.getRunPublic(created.id, owner);
+  assert.equal(JSON.stringify(safeApprovalProjection).includes("projection-secret"), false, "public approval projections copy only allowlisted fields");
+  db = {
+    ...db,
+    visualResearchRuns: db.visualResearchRuns.map((run) => run.id === created.id ? cleanStoredRun : run)
+  };
   assert.deepEqual((await service.getRunInternal(created.id)).samples.map(({ status }) => status), ["pending", "waiting", "waiting"]);
   const repeatedSmoke = await service.approveSmoke({ runId: created.id, confirm: true, actor: owner });
   assert.deepEqual(repeatedSmoke.approvals.smoke, smokeApproved.approvals.smoke, "smoke approval retries are idempotent");
@@ -261,6 +278,15 @@ async function verifyLifecycle() {
     runId: created.id,
     synthesis: { schemaVersion: "visual-research-synthesis-v1", summary: "Preliminary synthesis.", rules: [] }
   });
+  await assert.rejects(
+    () => service.publishKnowledge({
+      runId: created.id,
+      knowledgeSnapshot: { schemaVersion: "visual-research-knowledge-snapshot-v1", acceptedRuleIds: [] },
+      actor: owner
+    }),
+    { code: "VISUAL_RESEARCH_OBSERVATIONS_INCOMPLETE" }
+  );
+  assert.equal(db.visualResearchKnowledgeSnapshots.length, 0, "failed observations cannot produce a partial knowledge snapshot");
   const retried = await service.retryObservation({ runId: created.id, sampleId: "sample-2", actor: owner });
   assert.equal(retried.synthesis, null, "retrying evidence invalidates stale synthesis");
   assert.deepEqual(retried.decisions, []);
@@ -297,22 +323,87 @@ async function verifyLifecycle() {
   await assert.rejects(
     () => service.saveSynthesis({
       runId: created.id,
-      synthesis: { summary: "See https://private.invalid/raw-result", rules: [] }
+      synthesis: { schemaVersion: "visual-research-synthesis-v1", summary: "See https://private.invalid/raw-result", rules: [] }
     }),
     { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
+  await assert.rejects(
+    () => service.saveSynthesis({
+      runId: created.id,
+      synthesis: {
+        schemaVersion: "visual-research-synthesis-v1",
+        summary: "Authorization: Bearer visual-research-secret",
+        rules: []
+      }
+    }),
+    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
+  const supportingEvidence = [{
+    sampleId: "sample-1",
+    fieldIds: [observationFor("sample-1").values[0].fieldId]
+  }];
+  await assert.rejects(
+    () => service.saveSynthesis({
+      runId: created.id,
+      synthesis: {
+        schemaVersion: "visual-research-synthesis-v1",
+        summary: "Unsupported rule fixture.",
+        rules: [{ ruleId: "rule-no-evidence", statement: "Keep the subject centered." }]
+      }
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
+  );
+  await assert.rejects(
+    () => service.saveSynthesis({
+      runId: created.id,
+      synthesis: {
+        schemaVersion: "visual-research-synthesis-v1",
+        summary: "Unexpected provider payload fixture.",
+        rules: [],
+        providerPayload: { responseBody: { choices: [], token: "visual-research-secret" } }
+      }
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
+  );
+  await assert.rejects(
+    () => service.saveSynthesis({
+      runId: created.id,
+      synthesis: {
+        schemaVersion: "visual-research-synthesis-v1",
+        summary: "Unsupported causal fixture.",
+        rules: [{ ruleId: "rule-causal", statement: "This composition increases sales.", supportingEvidence }]
+      }
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
   );
   const synthesis = {
     schemaVersion: "visual-research-synthesis-v1",
     summary: "Centered hero compositions recur in the included set.",
-    rules: [{ ruleId: "rule-1", statement: "Keep the hero subject centrally dominant." }]
+    rules: [{ ruleId: "rule-1", statement: "Keep the hero subject centrally dominant.", supportingEvidence }]
   };
   await service.saveSynthesis({ runId: created.id, synthesis });
   await assert.rejects(
     () => service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "See https://private.invalid/review", actor: owner }),
     { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
   );
+  await assert.rejects(
+    () => service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "Authorization: Bearer visual-research-secret", actor: owner }),
+    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+  );
   const decided = await service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "Matches the curated set", actor: owner });
   assert.equal(decided.decisions[0].machineStatement, synthesis.rules[0].statement);
+  await assert.rejects(
+    () => service.publishKnowledge({
+      runId: created.id,
+      knowledgeSnapshot: {
+        schemaVersion: "visual-research-knowledge-snapshot-v1",
+        acceptedRuleIds: ["rule-1"],
+        providerPayload: { responseBody: { choices: [], token: "visual-research-secret" } }
+      },
+      actor: owner
+    }),
+    { code: "VISUAL_RESEARCH_KNOWLEDGE_INVALID" }
+  );
   const published = await service.publishKnowledge({
     runId: created.id,
     knowledgeSnapshot: { schemaVersion: "visual-research-knowledge-snapshot-v1", acceptedRuleIds: ["rule-1"] },

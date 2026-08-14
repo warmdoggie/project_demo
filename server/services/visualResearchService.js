@@ -1,7 +1,7 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
-const { validateVisualResearchObservation } = require("../visualResearch/observationSchema");
+const { sanitizeVisualResearchModelMeta, validateVisualResearchObservation } = require("../visualResearch/observationSchema");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
@@ -10,8 +10,9 @@ const SAFE_FAILURE_CATEGORIES = new Set([
   "authentication", "configuration", "invalid_request", "invalid_response", "network",
   "not_found", "provider", "rate_limit", "timeout", "unavailable", "unknown"
 ]);
-const RESTRICTED_KEY = /apiKey|authorization|rawResponse|privateUrl|signedUrl|session|objectKey|storageKey/i;
 const PRIVATE_LOCATION = /(?:\b(?:https?|file):\/\/|\b[A-Za-z]:[\\/]|(?:^|\s)\/[\w.-]+)/i;
+const RESTRICTED_CREDENTIAL_VALUE = /\bauthorization\s*:\s*bearer\b|\bbearer\s+[A-Za-z0-9._~+\/-]{4,}/i;
+const UNSUPPORTED_CAUSALITY = /\b(?:causes?|drives?|increases?|improves?|boosts?|raises?|makes?)\b.{0,60}\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|buy|purchase)\b|\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue)\b.{0,60}\b(?:increases?|improves?|boosts?|raises?)\b/i;
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -72,7 +73,8 @@ function modelContract(input, project) {
   const provider = text(source.provider) || "mock";
   const requestedModel = text(source.requestedModel) || text(source.model) || "visual-research-mock-v1";
   const unitCost = Number(source.estimatedCostPerCallCny);
-  assertNoRestrictedKeys({ provider, requestedModel });
+  assertSafeTextValue(provider);
+  assertSafeTextValue(requestedModel);
   return {
     provider,
     requestedModel,
@@ -95,17 +97,146 @@ function sanitizeFailure(input) {
   };
 }
 
-function assertNoRestrictedKeys(value) {
-  if (typeof value === "string" && PRIVATE_LOCATION.test(value)) {
+function assertSafeTextValue(value) {
+  if (typeof value === "string" && (PRIVATE_LOCATION.test(value) || RESTRICTED_CREDENTIAL_VALUE.test(value))) {
     throw createHttpError(400, "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED", "Private provider or storage data is not allowed");
   }
-  if (!value || typeof value !== "object") return;
-  for (const [key, child] of Object.entries(value)) {
-    if (RESTRICTED_KEY.test(key)) {
-      throw createHttpError(400, "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED", "Private provider or storage data is not allowed");
-    }
-    assertNoRestrictedKeys(child);
+}
+
+function plainObject(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function synthesisInvalid(message) {
+  throw createHttpError(400, "VISUAL_RESEARCH_SYNTHESIS_INVALID", message);
+}
+
+function allowedShape(value, allowed, required, label) {
+  if (!plainObject(value)
+    || Object.keys(value).some((key) => !allowed.includes(key))
+    || required.some((key) => !Object.prototype.hasOwnProperty.call(value, key))) {
+    synthesisInvalid(`${label} has an invalid shape`);
   }
+}
+
+function safeSynthesisText(value, label) {
+  const normalized = text(value);
+  if (!normalized || UNSUPPORTED_CAUSALITY.test(normalized)) synthesisInvalid(`${label} is invalid or makes an unsupported causal claim`);
+  assertSafeTextValue(normalized);
+  return normalized;
+}
+
+function safeStringList(value, label) {
+  if (!Array.isArray(value) || value.some((item) => !text(item))) synthesisInvalid(`${label} must be a string array`);
+  const normalized = value.map(text);
+  if (new Set(normalized).size !== normalized.length) synthesisInvalid(`${label} must not contain duplicates`);
+  normalized.forEach((item) => assertSafeTextValue(item));
+  return normalized;
+}
+
+function normalizeEvidence(value, run, label) {
+  if (!Array.isArray(value)) synthesisInvalid(`${label} must be an evidence array`);
+  return value.map((citation) => {
+    allowedShape(citation, ["sampleId", "fieldIds"], ["sampleId", "fieldIds"], label);
+    const sampleId = text(citation.sampleId);
+    const sample = run.samples.find((item) => item.sampleId === sampleId && item.status === "ready" && item.observation);
+    const fieldIds = safeStringList(citation.fieldIds, `${label} field IDs`);
+    const observedFields = new Set((sample?.observation?.values || []).map((field) => field.fieldId));
+    if (!sample || !fieldIds.length || fieldIds.some((fieldId) => !observedFields.has(fieldId))) {
+      synthesisInvalid(`${label} must cite ready observations and observed fields`);
+    }
+    return { sampleId, fieldIds };
+  });
+}
+
+function normalizeSynthesis(input, run) {
+  allowedShape(input, ["schemaVersion", "summary", "clusters", "outliers", "rules", "denominators"], ["schemaVersion", "summary", "rules"], "Synthesis");
+  if (input.schemaVersion !== "visual-research-synthesis-v1" || !Array.isArray(input.rules)) {
+    synthesisInvalid("Synthesis version and rules are invalid");
+  }
+  const rules = input.rules.map((rule) => {
+    allowedShape(rule, [
+      "ruleId", "section", "statement", "appliesTo", "supportingEvidence", "contradictingEvidence",
+      "confidence", "evidenceStrength", "rationale"
+    ], ["ruleId", "statement", "supportingEvidence"], "Synthesis rule");
+    const normalized = {
+      ruleId: safeSynthesisText(rule.ruleId, "Rule ID"),
+      statement: safeSynthesisText(rule.statement, "Rule statement"),
+      supportingEvidence: normalizeEvidence(rule.supportingEvidence, run, "Supporting evidence")
+    };
+    if (!normalized.supportingEvidence.length) synthesisInvalid("Every rule requires supporting evidence");
+    if (rule.section !== undefined) normalized.section = safeSynthesisText(rule.section, "Rule section");
+    if (rule.appliesTo !== undefined) {
+      allowedShape(rule.appliesTo, ["categories", "slots"], ["categories", "slots"], "Rule applicability");
+      normalized.appliesTo = {
+        categories: safeStringList(rule.appliesTo.categories, "Rule categories"),
+        slots: safeStringList(rule.appliesTo.slots, "Rule slots")
+      };
+    }
+    if (rule.contradictingEvidence !== undefined) {
+      normalized.contradictingEvidence = normalizeEvidence(rule.contradictingEvidence, run, "Contradicting evidence");
+    }
+    if (rule.confidence !== undefined) {
+      if (!Number.isFinite(rule.confidence) || rule.confidence < 0 || rule.confidence > 1) synthesisInvalid("Rule confidence is invalid");
+      normalized.confidence = rule.confidence;
+    }
+    if (rule.evidenceStrength !== undefined) normalized.evidenceStrength = safeSynthesisText(rule.evidenceStrength, "Evidence strength");
+    if (rule.rationale !== undefined) normalized.rationale = safeSynthesisText(rule.rationale, "Rule rationale");
+    return normalized;
+  });
+  if (new Set(rules.map((rule) => rule.ruleId)).size !== rules.length) synthesisInvalid("Rule IDs must be unique");
+
+  const normalized = {
+    schemaVersion: "visual-research-synthesis-v1",
+    summary: safeSynthesisText(input.summary, "Synthesis summary"),
+    rules
+  };
+  if (input.clusters !== undefined) {
+    if (!Array.isArray(input.clusters)) synthesisInvalid("Clusters must be an array");
+    normalized.clusters = input.clusters.map((cluster) => {
+      allowedShape(cluster, ["id", "label", "sampleIds"], ["id", "label", "sampleIds"], "Synthesis cluster");
+      const sampleIds = safeStringList(cluster.sampleIds, "Cluster sample IDs");
+      if (sampleIds.some((sampleId) => !run.samples.some((sample) => sample.sampleId === sampleId))) synthesisInvalid("Cluster sample IDs are unknown");
+      return { id: safeSynthesisText(cluster.id, "Cluster ID"), label: safeSynthesisText(cluster.label, "Cluster label"), sampleIds };
+    });
+  }
+  if (input.outliers !== undefined) {
+    if (!Array.isArray(input.outliers)) synthesisInvalid("Outliers must be an array");
+    normalized.outliers = input.outliers.map((outlier) => {
+      allowedShape(outlier, ["sampleId", "note"], ["sampleId", "note"], "Synthesis outlier");
+      const sampleId = text(outlier.sampleId);
+      if (!run.samples.some((sample) => sample.sampleId === sampleId)) synthesisInvalid("Outlier sample ID is unknown");
+      return { sampleId, note: safeSynthesisText(outlier.note, "Outlier note") };
+    });
+  }
+  if (input.denominators !== undefined) {
+    const expected = denominators(run);
+    allowedShape(input.denominators, Object.keys(expected), Object.keys(expected), "Synthesis denominators");
+    if (Object.keys(expected).some((key) => input.denominators[key] !== expected[key])) synthesisInvalid("Synthesis denominators do not match the run");
+    normalized.denominators = expected;
+  }
+  return normalized;
+}
+
+function normalizeKnowledgeSnapshot(input, run) {
+  const keys = ["schemaVersion", "acceptedRuleIds"];
+  if (!plainObject(input) || Object.keys(input).length !== keys.length
+    || keys.some((key) => !Object.prototype.hasOwnProperty.call(input, key))
+    || input.schemaVersion !== "visual-research-knowledge-snapshot-v1"
+    || !Array.isArray(input.acceptedRuleIds)) {
+    throw createHttpError(400, "VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Knowledge snapshot has an invalid shape");
+  }
+  const acceptedRuleIds = input.acceptedRuleIds.map(text);
+  if (acceptedRuleIds.some((ruleId) => !ruleId) || new Set(acceptedRuleIds).size !== acceptedRuleIds.length) {
+    throw createHttpError(400, "VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Accepted rule IDs are invalid");
+  }
+  acceptedRuleIds.forEach((ruleId) => assertSafeTextValue(ruleId));
+  const rules = new Set((run.synthesis?.rules || []).map((rule) => rule.ruleId));
+  const decisions = new Map((run.decisions || []).map((decision) => [decision.ruleId, decision.decision]));
+  if (acceptedRuleIds.some((ruleId) => !rules.has(ruleId) || !["accepted", "edited"].includes(decisions.get(ruleId)))) {
+    throw createHttpError(400, "VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Accepted rule IDs must reference accepted or edited decisions");
+  }
+  return { schemaVersion: "visual-research-knowledge-snapshot-v1", acceptedRuleIds };
 }
 
 function sampleCounts(run) {
@@ -144,35 +275,89 @@ function withDerivedStatus(run) {
   return { ...run, status: derivedStatus(run) };
 }
 
+function publicApproval(approval) {
+  if (!approval) return null;
+  const projected = {
+    approvedBy: text(approval.approvedBy),
+    approvedAt: text(approval.approvedAt),
+    provider: text(approval.provider),
+    requestedModel: text(approval.requestedModel),
+    imageCount: approval.imageCount,
+    estimatedCalls: approval.estimatedCalls,
+    estimatedCostCny: approval.estimatedCostCny
+  };
+  Object.values(projected).filter((value) => typeof value === "string").forEach(assertSafeTextValue);
+  return projected;
+}
+
+function publicDecision(decision) {
+  if (!plainObject(decision) || !DECISIONS.has(decision.decision)) {
+    throw createHttpError(400, "VISUAL_RESEARCH_DECISION_INVALID", "Stored owner decision is invalid");
+  }
+  const projected = {
+    ruleId: text(decision.ruleId),
+    decision: decision.decision,
+    machineStatement: text(decision.machineStatement),
+    ...(decision.editedStatement !== undefined ? { editedStatement: text(decision.editedStatement) } : {}),
+    ...(decision.rationale !== undefined ? { rationale: text(decision.rationale) } : {}),
+    decidedBy: text(decision.decidedBy),
+    decidedAt: text(decision.decidedAt)
+  };
+  Object.values(projected).filter((value) => typeof value === "string").forEach(assertSafeTextValue);
+  return projected;
+}
+
 function publicSample(sample) {
+  const sampleId = text(sample.sampleId);
+  const manifestSampleId = text(sample.manifestSampleId);
+  const referenceAssetId = text(sample.referenceAssetId);
+  [sampleId, manifestSampleId, referenceAssetId].forEach(assertSafeTextValue);
+  let exclusion;
+  if (sample.exclusion) {
+    exclusion = {
+      reason: text(sample.exclusion.reason),
+      excludedBy: text(sample.exclusion.excludedBy),
+      excludedAt: text(sample.exclusion.excludedAt)
+    };
+    Object.values(exclusion).forEach(assertSafeTextValue);
+  }
   return {
-    sampleId: sample.sampleId,
-    manifestSampleId: sample.manifestSampleId,
-    referenceAssetId: sample.referenceAssetId,
+    sampleId,
+    manifestSampleId,
+    referenceAssetId,
     status: sample.status,
     attempts: sample.attempts,
     ...(sample.failure ? { failure: sanitizeFailure(sample.failure) } : {}),
-    ...(sample.observation?.modelMeta ? { modelMeta: clone(sample.observation.modelMeta) } : {}),
-    ...(sample.exclusion ? { exclusion: clone(sample.exclusion) } : {})
+    ...(sample.observation?.modelMeta ? { modelMeta: clone(sanitizeVisualResearchModelMeta(sample.observation.modelMeta)) } : {}),
+    ...(exclusion ? { exclusion } : {})
   };
 }
 
 function publicRun(run) {
   const current = withDerivedStatus(run);
+  const identifiers = [current.id, current.projectId, current.ownerUserId, current.manifestDigest, current.knowledgeSnapshotId].filter(Boolean).map(text);
+  identifiers.forEach(assertSafeTextValue);
+  const researchQuestion = text(current.researchQuestion);
+  const provider = text(current.model?.provider);
+  const requestedModel = text(current.model?.requestedModel);
+  [researchQuestion, provider, requestedModel].forEach(assertSafeTextValue);
   return {
     id: current.id,
     projectId: current.projectId,
     ownerUserId: current.ownerUserId,
-    researchQuestion: current.researchQuestion,
+    researchQuestion,
     status: current.status,
     manifestDigest: current.manifestDigest,
-    model: { provider: current.model.provider, requestedModel: current.model.requestedModel },
-    approvals: clone(current.approvals),
+    model: { provider, requestedModel },
+    approvals: {
+      smoke: publicApproval(current.approvals?.smoke),
+      remaining: publicApproval(current.approvals?.remaining)
+    },
     counts: sampleCounts(current),
     denominators: denominators(current),
     samples: current.samples.map(publicSample),
-    synthesis: clone(current.synthesis || null),
-    decisions: clone(current.decisions || []),
+    synthesis: current.synthesis ? normalizeSynthesis(current.synthesis, current) : null,
+    decisions: (current.decisions || []).map(publicDecision),
     knowledgeSnapshotId: current.knowledgeSnapshotId || null,
     createdAt: current.createdAt,
     updatedAt: current.updatedAt
@@ -237,7 +422,7 @@ function createVisualResearchService({
     if (!projectId || !researchQuestion) {
       throw createHttpError(400, "VISUAL_RESEARCH_RUN_INVALID", "Project and research question are required");
     }
-    assertNoRestrictedKeys(researchQuestion);
+    assertSafeTextValue(researchQuestion);
     await projectService.getProjectInternal(projectId);
 
     let created;
@@ -458,7 +643,7 @@ function createVisualResearchService({
   }
 
   async function excludeObservation({ runId, sampleId, reason, actor } = {}) {
-    assertNoRestrictedKeys(reason);
+    assertSafeTextValue(reason);
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
@@ -486,7 +671,6 @@ function createVisualResearchService({
   }
 
   async function saveSynthesis({ runId, synthesis } = {}) {
-    assertNoRestrictedKeys(synthesis);
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
@@ -495,18 +679,17 @@ function createVisualResearchService({
       if (!run.approvals.remaining || counts.waiting || counts.pending || counts.running || !counts.ready) {
         throw createHttpError(409, "VISUAL_RESEARCH_BATCH_NOT_READY", "All approved observations must be terminal before synthesis");
       }
-      if (!synthesis || typeof synthesis !== "object" || Array.isArray(synthesis)) {
-        throw createHttpError(400, "VISUAL_RESEARCH_SYNTHESIS_INVALID", "A validated synthesis is required");
-      }
+      const validatedSynthesis = normalizeSynthesis(synthesis, run);
       const now = nowDate(clock).toISOString();
-      result = withDerivedStatus({ ...run, synthesis: clone(synthesis), decisions: [], updatedAt: now });
+      result = withDerivedStatus({ ...run, synthesis: validatedSynthesis, decisions: [], updatedAt: now });
       return replaceRun(db, result);
     });
     return clone(result.synthesis);
   }
 
   async function recordRuleDecision({ runId, ruleId, decision, editedStatement, rationale, actor } = {}) {
-    assertNoRestrictedKeys({ editedStatement, rationale });
+    assertSafeTextValue(editedStatement);
+    assertSafeTextValue(rationale);
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
@@ -535,7 +718,6 @@ function createVisualResearchService({
   }
 
   async function publishKnowledge({ runId, knowledgeSnapshot, actor } = {}) {
-    assertNoRestrictedKeys(knowledgeSnapshot);
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
@@ -544,6 +726,10 @@ function createVisualResearchService({
       if (!run.synthesis || !knowledgeSnapshot || typeof knowledgeSnapshot !== "object" || Array.isArray(knowledgeSnapshot)) {
         throw createHttpError(409, "VISUAL_RESEARCH_KNOWLEDGE_NOT_READY", "A synthesized knowledge snapshot is required");
       }
+      if (run.samples.some((sample) => !["ready", "excluded"].includes(sample.status))) {
+        throw createHttpError(409, "VISUAL_RESEARCH_OBSERVATIONS_INCOMPLETE", "Failed observations must be retried or explicitly excluded before publication");
+      }
+      const validatedKnowledge = normalizeKnowledgeSnapshot(knowledgeSnapshot, run);
       const ruleIds = (run.synthesis.rules || []).map((rule) => rule.ruleId);
       const decided = new Set((run.decisions || []).map((decision) => decision.ruleId));
       if (ruleIds.some((ruleId) => !decided.has(ruleId))) {
@@ -556,7 +742,7 @@ function createVisualResearchService({
         projectId: run.projectId,
         ownerUserId: run.ownerUserId,
         manifestDigest: run.manifestDigest,
-        knowledge: clone(knowledgeSnapshot),
+        knowledge: validatedKnowledge,
         publishedBy: actor.id,
         publishedAt: now,
         createdAt: now
