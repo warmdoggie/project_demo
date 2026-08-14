@@ -13,6 +13,7 @@ const {
 } = require("../../workspaceTaskList");
 const { dispatchGenerationWorkspace, startNewGenerationWorkflow } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
+const singleOutput = require("../../singleOutputState");
 
 const projectRoot = path.join(__dirname, "..", "..");
 const entries = mergeWorkspaceEntries({
@@ -252,6 +253,7 @@ async function verifySingleGenerationCannotCrossWorkspace() {
   let factsReads = 0;
   let capturedTaskInput = null;
   let pollStarted = false;
+  const singleOutputStates = [];
   const window = {
     FrameGenerationWorkspace: {
       async updateDraft() {},
@@ -292,6 +294,7 @@ async function verifySingleGenerationCannotCrossWorkspace() {
     }),
     renderSingleGeneratedImage() {},
     setSingleFeedback() {},
+    setSingleOutputState: (state) => { singleOutputStates.push(state); },
     singleSubmissionRegistry: new Map(),
     singleWorkspaceRuntime,
     updateSingleSaveButton() {},
@@ -302,8 +305,10 @@ async function verifySingleGenerationCannotCrossWorkspace() {
   vm.runInNewContext(`${generateSingleSource}\nglobalThis.testGenerateSingle = generateSingle;`, context, { filename: "generateSingle.behavior.js" });
 
   const run = context.testGenerateSingle();
-  run.catch(() => {});
-  await markQueuedStarted.promise;
+  await Promise.race([
+    markQueuedStarted.promise,
+    run.then(() => { throw new Error("Single generation exited before markQueued"); })
+  ]);
   elementFor("#singleProduct").value = "product-b";
   elementFor("#singleImageType").value = "comparison";
   elementFor("#singleLayout").value = "layout-b";
@@ -311,8 +316,9 @@ async function verifySingleGenerationCannotCrossWorkspace() {
   singleWorkspaceRuntime.generation = generationB;
   singleWorkspaceRuntime.pollController = controllerB;
   markQueuedResult.resolve({ promoted: true });
-  for (let index = 0; index < 6; index += 1) await Promise.resolve();
+  await run;
 
+  assert.deepEqual(singleOutputStates, ["loading"], "Single generation must enter loading through its output-state dependency");
   assert.strictEqual(singleWorkspaceRuntime.generation, generationB, "Late A generation cannot replace B module state");
   assert.strictEqual(singleWorkspaceRuntime.pollController, controllerB, "Late A generation cannot replace B poll controller");
   assert.equal(controllerB.abortCount, 0, "Late A generation cannot abort B polling");
@@ -347,6 +353,7 @@ async function verifyPollingRejectionsCannotCrossWorkspace() {
   };
   let suiteFeedback = "";
   let singleFeedback = "";
+  const singleOutputStates = [];
   const context = {
     apiRequest: async () => { throw new Error("unexpected request"); },
     AbortController,
@@ -369,6 +376,7 @@ async function verifyPollingRejectionsCannotCrossWorkspace() {
     resetSuiteSelection() {},
     restoreSingleProductFacts() {},
     setGenerationReadOnly() {},
+    setSingleOutputState: (state) => { singleOutputStates.push(state); },
     setSingleFeedback: (message) => { singleFeedback = message; },
     setSuiteArtboardCount() {},
     setSuiteFeedback: (message) => { suiteFeedback = message; },
@@ -378,6 +386,7 @@ async function verifyPollingRejectionsCannotCrossWorkspace() {
     suiteWorkspaceRuntime,
     updateSingleSaveButton() {},
     window: {
+      FrameSingleOutputState: singleOutput,
       TemuPromptOptimization: { openTask() {}, setStage() {} }
     }
   };
@@ -407,6 +416,7 @@ async function verifyPollingRejectionsCannotCrossWorkspace() {
       jobs: [{ id: "single_job", status: "running" }], versions: [], assets: []
     }
   });
+  assert.deepEqual(singleOutputStates, ["loading"], "Opening a running single task must use its output-state dependency");
   singleWorkspaceRuntime.openToken += 1;
   singleFeedback = "workspace-b-single-feedback";
   singlePoll.reject(new Error("late single failure"));
