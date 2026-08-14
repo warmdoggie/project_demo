@@ -63,7 +63,6 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const workspace = fs.readFileSync(path.join(root, "promptOptimizationWorkspace.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
-const server = fs.readFileSync(path.join(root, "server", "index.js"), "utf8");
 const workspaceA = createPromptOptimizationWorkspaceState();
 const workspaceB = createPromptOptimizationWorkspaceState();
 workspaceA.restore({ productName: "A", suiteSlotDrafts: [{ slotType: "hero" }] });
@@ -203,7 +202,6 @@ expect(styles.includes(".temu-verification-status"), "Verification states have e
 expect(!styles.includes('[data-slot-status="manual_review_required"]::before'), "Manual review never covers the generated image");
 expect(styles.includes(".suite-fidelity-badge"), "Manual review uses a compact badge");
 expect(html.includes('<script src="promptOptimizationWorkspace.js"></script>'), "Workspace script is loaded");
-expect(server.includes('"/suiteWorkspaceState.js"'), "Suite workspace state script is served to the browser");
 expect(
   !["temuIngredients", "temuAccessories", "temuCraft", "temuAfterSales"]
     .some((id) => html.includes(`id="${id}"`) || app.includes(`"${id}"`) || workspace.includes(`"${id}"`)),

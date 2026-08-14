@@ -106,6 +106,14 @@ async function main() {
       promptWorkspaceScript.ok && promptWorkspaceSource.includes("createPromptOptimizationPlan"),
       "Root entry should serve the prompt optimization workspace"
     );
+    const suiteWorkspaceStateScript = await fetch(`${baseUrl}/suiteWorkspaceState.js`);
+    const suiteWorkspaceStateSource = await suiteWorkspaceStateScript.text();
+    expect(
+      suiteWorkspaceStateScript.ok
+        && suiteWorkspaceStateScript.headers.get("content-type")?.includes("text/javascript")
+        && suiteWorkspaceStateSource.includes("FrameSuiteWorkspaceState"),
+      "Root entry should serve the suite workspace state runtime"
+    );
 
     const removedUiV2 = await fetch(`${baseUrl}/ui-v2/`);
     expect(!removedUiV2.ok, "Removed UI V2 mirror entry should not be served");
@@ -427,7 +435,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 41, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 42, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

@@ -178,10 +178,6 @@ async function resolveCurrentTaskOpen({ runtime, taskId, context = {}, load }) {
   return { detail, openToken };
 }
 
-function subscribeAssetLibrarySummary(selectionStore, renderSummary) {
-  return selectionStore.subscribe((inputId) => renderSummary(inputId));
-}
-
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationWorkspaceFacade,
@@ -190,7 +186,6 @@ if (typeof module !== "undefined" && module.exports) {
     dispatchGenerationWorkspace,
     resolveCurrentTaskOpen,
     saveLocalDraftBeforeDispose,
-    subscribeAssetLibrarySummary,
     startNewGenerationWorkflow
   };
 }
@@ -2247,7 +2242,6 @@ function renderSingleMaterialSelection(inputId) {
         event.preventDefault();
         event.stopPropagation();
         FrameAssetLibrary.remove(inputId, asset.id);
-        renderLibrarySelectionSummary(inputId);
       });
       item.append(remove);
     } else {
@@ -2422,8 +2416,7 @@ function renderReferenceLibrary(assets = referenceLibraryAssets) {
 
 function removeReferenceAssetFromSelections(assetId) {
   referenceLibrarySelectedIds.delete(assetId);
-  const affectedInputIds = assetLibrarySelection.removeAsset(assetId);
-  affectedInputIds.forEach(renderLibrarySelectionSummary);
+  assetLibrarySelection.removeAsset(assetId);
 }
 
 async function refreshReferenceLibrary() {
@@ -2466,7 +2459,6 @@ document.querySelector("#referenceLibraryModal").addEventListener("click", (even
 document.querySelector("#referenceLibraryConfirm").addEventListener("click", () => {
   if (!referenceLibraryTargetId) return;
   assetLibrarySelection.replace(referenceLibraryTargetId, referenceLibraryAssets.filter((asset) => referenceLibrarySelectedIds.has(asset.id)));
-  renderLibrarySelectionSummary(referenceLibraryTargetId);
   hasReferenceFile = hasReferenceFile || referenceLibraryTargetId === "referenceFile" && referenceLibrarySelectedIds.size > 0;
   closeReferenceLibrary();
 });
@@ -2503,7 +2495,7 @@ document.querySelector("#referenceLibraryUpload").addEventListener("change", asy
   }
 });
 
-subscribeAssetLibrarySummary(assetLibrarySelection, renderLibrarySelectionSummary);
+assetLibrarySelection.subscribe(renderLibrarySelectionSummary);
 
 window.FrameAssetLibrary = {
   get: (inputId) => assetLibrarySelection.get(inputId),

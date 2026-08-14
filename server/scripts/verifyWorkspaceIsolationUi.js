@@ -58,6 +58,16 @@ function createDom() {
   };
   const revisionTarget = get("[data-revision-target=background]");
   revisionTarget.dataset.revisionTarget = "background";
+  const standardInput = get("#temuStandardFiles");
+  standardInput.id = "temuStandardFiles";
+  const standardHint = get("#temuStandardFilesHint");
+  const standardField = get("#temuStandardFilesField");
+  standardField.querySelector = (selector) => selector === "small" ? standardHint : null;
+  standardInput.closest = (selector) => selector === ".temu-upload-field" ? standardField : null;
+  const standardLibraryButton = get('[data-reference-library-target="temuStandardFiles"]');
+  standardLibraryButton.dataset.referenceLibraryTarget = "temuStandardFiles";
+  standardLibraryButton.textContent = "从素材库选择产品图";
+  get("#temuStandardLibrarySummary").hidden = true;
   return {
     elements,
     document: {
@@ -65,7 +75,11 @@ function createDom() {
       createElement: () => new Element(),
       getElementById: (id) => get(`#${id}`),
       querySelector: (selector) => get(selector),
-      querySelectorAll: (selector) => selector === "[data-revision-target]" ? [revisionTarget] : [],
+      querySelectorAll: (selector) => {
+        if (selector === "[data-revision-target]") return [revisionTarget];
+        if (selector === "[data-reference-library-target]") return [standardLibraryButton];
+        return [];
+      },
       addEventListener() {}
     }
   };
@@ -117,6 +131,7 @@ function loadScripts() {
   context.window.location = context.location;
   vm.createContext(context);
   for (const file of [
+    "assetLibrarySelection.js",
     "uploadFileCollection.js",
     "generationLifecycle.js",
     "productCardSelection.js",
@@ -142,6 +157,18 @@ async function main() {
   const check = (action) => { action(); cases += 1; };
   const admin = { id: "user_admin", role: "admin", name: "Admin" };
   const userA = { id: "user_a", role: "designer", name: "A" };
+
+  check(() => {
+    const summary = elements.get("#temuStandardLibrarySummary");
+    context.FrameAssetLibrary.replace("temuStandardFiles", [{
+      id: "asset_a", fileName: "product-a.png", url: "/product-a.png"
+    }]);
+    assert.equal(summary.hidden, false);
+    assert.match(summary.innerHTML, /product-a\.png/);
+    context.FrameAssetLibrary.replace("temuStandardFiles", []);
+    assert.equal(summary.hidden, true);
+    assert.equal(summary.innerHTML, "", "Programmatic workspace clearing must clear the visible asset summary");
+  });
 
   check(() => assert.equal(typeof access?.canMutate, "function"));
   check(() => assert.equal(typeof access?.canRead, "function"));
@@ -257,7 +284,7 @@ async function main() {
   check(() => assert.equal(elements.get("#singleCanvasStatus").textContent, "NEW WORKSPACE",
     "A late revision result must not overwrite the newly active workspace"));
 
-  assert.equal(cases, 32);
+  assert.equal(cases, 33);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 
