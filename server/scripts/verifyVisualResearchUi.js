@@ -489,6 +489,21 @@ async function main() {
   if (!/\.visual-research-start-panel\s*\{[^}]*grid-template-columns:\s*minmax\(240px,\s*1fr\)/s.test(css)) {
     browserQaFailures.push("desktop start-panel intro column must reserve at least 240px");
   }
+  const ownerCss = css.slice(css.indexOf("/* OWNER VISUAL RESEARCH */"), css.indexOf("/* END OWNER VISUAL RESEARCH */"));
+  const intermediateStart = ownerCss.indexOf("@media (max-width: 900px)");
+  const mobileStart = ownerCss.indexOf("@media (max-width: 760px)");
+  const intermediateCss = intermediateStart >= 0 && mobileStart > intermediateStart
+    ? ownerCss.slice(intermediateStart, mobileStart) : "";
+  const mobileCss = mobileStart >= 0 ? ownerCss.slice(mobileStart) : "";
+  if (!/\.visual-research-start-panel\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s.test(intermediateCss)) {
+    browserQaFailures.push("intermediate start panel must stack to two safe columns by 900px");
+  }
+  if (!/\.visual-research-start-panel\s*\{[^}]*grid-template-columns:\s*1fr/s.test(mobileCss)) {
+    browserQaFailures.push("mobile start panel must remain one column");
+  }
+  if (!/\.visual-research-open-existing\s*\{[^}]*grid-column:\s*auto/s.test(mobileCss)) {
+    browserQaFailures.push("mobile open-existing row must reset its grid column");
+  }
   assert.deepEqual(browserQaFailures, []);
 
   controller.destroy();
