@@ -25,6 +25,7 @@
     "verify:development-visual-prefill-adapter": "node server/scripts/verifyDevelopmentVisualPrefillAdapter.js",
     "verify:development-visual-prefill-service": "node server/scripts/verifyDevelopmentVisualPrefillService.js",
     "verify:development-visual-prefill-runner": "node server/scripts/verifyDevelopmentVisualPrefillRunner.js",
+    "verify:development-visual-prefill-http": "node server/scripts/verifyDevelopmentVisualPrefillHttp.js",
     "verify:visual-annotation-drafts": "node server/scripts/verifyVisualAnnotationDrafts.js",
     "verify:visual-annotation-adjudication": "node server/scripts/verifyVisualAnnotationAdjudication.js",
     "verify:visual-annotation-http": "node server/scripts/verifyVisualAnnotationHttp.js",
