@@ -37,7 +37,14 @@ async function main() {
       fetchImpl: async (url, options) => {
         repairCalls.push(JSON.parse(options.body));
         const content = repairCalls.length === 1 ? { unexpected: "field" } : { answer: "ok" };
-        return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(content) } }] }), { status: 200 });
+        const usage = repairCalls.length === 1
+          ? { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+          : { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 };
+        return new Response(JSON.stringify({
+          model: "vision-test-resolved",
+          usage,
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify(content) } }]
+        }), { status: 200, headers: { "x-request-id": `repair-request-${repairCalls.length}` } });
       }
     },
     contractName: "product_visual_ir", policy: "Observe only.", task: { kind: "test" }, contractExample: { answer: "ok" },
@@ -55,6 +62,14 @@ async function main() {
   assert.equal(repairCalls[1].messages[1].content.includes("unexpected"), true);
   assert.equal(repairCalls[1].messages[1].content.includes("image_url"), false);
   assert.equal(repairResult.meta.attempts.length, 2);
+  assert.equal(repairResult.meta.providerCallCount, 2, "a repaired image records both paid provider completions");
+  assert.deepEqual(repairResult.meta.usage, {
+    available: true,
+    promptTokens: 14,
+    completionTokens: 7,
+    totalTokens: 21
+  }, "repaired-success usage must aggregate every provider completion");
+  assert.deepEqual(repairResult.meta.providerRequestIds, ["repair-request-1", "repair-request-2"]);
 
   const privateImageUrl = "https://storage.invalid/private-assets/product.png?signature=private-image-signature";
   const credentialUrl = "https://other-user:other-password@provider.invalid/v1";
@@ -79,7 +94,7 @@ async function main() {
     }
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 14 }, null, 2));
 }
 
 main().catch((error) => {

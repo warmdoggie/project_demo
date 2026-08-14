@@ -7,8 +7,10 @@ const { createHttpError } = require("../utils/errors");
 const { selectApplicableFields, validateAnnotationRecord } = require("../visualOntology/annotationSchema");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { reviewFlags } = require("./developmentVisualPrefillPolicy");
+const { validateModelValues } = require("../agents/visualAnnotationModelAdapter");
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
+const MAX_PROVIDER_CALLS_PER_IMAGE = 2;
 const FAILURE_CATEGORIES = new Set([
   "authentication", "capability", "invalid_response", "network", "proxy_unavailable",
   "rate_limit", "timeout", "upstream", "validation", "unknown"
@@ -114,6 +116,20 @@ function sanitizeUsage(usage) {
   };
 }
 
+function sanitizeValidationIssue(issue) {
+  if (!issue || typeof issue !== "object" || Array.isArray(issue)) return null;
+  const field = typeof issue.field === "string" ? issue.field.slice(0, 300) : "";
+  const issueType = typeof issue.issueType === "string" ? issue.issueType.slice(0, 80) : "";
+  if (!field || !issueType) return null;
+  const safe = { field, issueType };
+  ["expected", "actual"].forEach((key) => {
+    if (["string", "number", "boolean"].includes(typeof issue[key]) || issue[key] === null) {
+      safe[key] = String(issue[key]).slice(0, 300);
+    }
+  });
+  return safe;
+}
+
 function sanitizeProvenance(provenance) {
   const safe = {};
   ["provider", "requestedModel", "resolvedModel", "finishReason", "providerRequestId", "contractVersion"].forEach((key) => {
@@ -121,6 +137,10 @@ function sanitizeProvenance(provenance) {
   });
   if (Number.isFinite(Number(provenance?.providerLatencyMs)) && Number(provenance.providerLatencyMs) >= 0) {
     safe.providerLatencyMs = Number(provenance.providerLatencyMs);
+  }
+  if (Number.isInteger(Number(provenance?.providerCallCount)) && Number(provenance.providerCallCount) >= 1
+    && Number(provenance.providerCallCount) <= MAX_PROVIDER_CALLS_PER_IMAGE) {
+    safe.providerCallCount = Number(provenance.providerCallCount);
   }
   safe.usage = sanitizeUsage(provenance?.usage);
   if (Array.isArray(provenance?.providerRequestIds)) {
@@ -133,7 +153,7 @@ function sanitizeProvenance(provenance) {
     });
     if (Number.isFinite(Number(attempt?.providerLatencyMs)) && Number(attempt.providerLatencyMs) >= 0) normalized.providerLatencyMs = Number(attempt.providerLatencyMs);
     if (Array.isArray(attempt?.responseKeys)) normalized.responseKeys = attempt.responseKeys.filter((value) => typeof value === "string").map((value) => value.slice(0, 128));
-    if (Array.isArray(attempt?.validationIssues)) normalized.validationIssues = attempt.validationIssues.map((value) => String(value).slice(0, 256));
+    if (Array.isArray(attempt?.validationIssues)) normalized.validationIssues = attempt.validationIssues.map(sanitizeValidationIssue).filter(Boolean);
     return normalized;
   }) : [];
   return safe;
@@ -180,6 +200,8 @@ function publicReport(report) {
 function publicBatch(batch, db) {
   const totalImageCount = Number.isInteger(batch.totalSampleCount) ? batch.totalSampleCount
     : (db?.visualAnnotationSamples || []).filter((sample) => sample.projectId === batch.projectId).length;
+  const projectedRemainingImageCount = Math.max(totalImageCount - 1, 0);
+  const projectedRemainingProviderCallCount = projectedRemainingImageCount * MAX_PROVIDER_CALLS_PER_IMAGE;
   const projection = {
     id: batch.id,
     projectId: batch.projectId,
@@ -188,7 +210,11 @@ function publicBatch(batch, db) {
     smokeApprovedBy: batch.smokeApprovedBy,
     smokeApprovedAt: batch.smokeApprovedAt,
     totalImageCount,
-    projectedRemainingCallCount: Math.max(totalImageCount - 1, 0),
+    maxProviderCallsPerImage: MAX_PROVIDER_CALLS_PER_IMAGE,
+    smokeMaxProviderCallCount: MAX_PROVIDER_CALLS_PER_IMAGE,
+    projectedRemainingImageCount,
+    projectedRemainingProviderCallCount,
+    projectedRemainingCallCount: projectedRemainingProviderCallCount,
     samples: batch.samples.map((sample) => publicSample(
       sample,
       (db?.visualAnnotationSamples || []).find((item) => item.projectId === batch.projectId && item.id === sample.sampleId)
@@ -225,11 +251,7 @@ function createDevelopmentVisualPrefillService({
   function validatedModelResult(db, batch, sampleId, result) {
     const storedSample = sampleRecord(db, batch.projectId, sampleId);
     const context = annotationContext(storedSample);
-    const record = validateAnnotationRecord({
-      sampleId,
-      ontologyVersion: batch.ontologyVersion,
-      values: result?.values
-    }, context);
+    const record = validateModelValues(result?.values, { sampleId, ontologyVersion: batch.ontologyVersion, context });
     const repaired = result?.repaired === true;
     const provenance = sanitizeProvenance(result?.provenance);
     const flags = deriveReviewFlags({ values: record.values, fields: selectApplicableFields(context), repaired });
@@ -565,7 +587,22 @@ function createDevelopmentVisualPrefillService({
     const reviewedFieldCount = confirmed.reduce((total, sample) => total + (sample.reviewFlags || []).length, 0);
     const changedFieldCount = confirmed.reduce((total, sample) => total + (sample.changedFieldIds || []).length, 0);
     const provenance = confirmed.map((sample) => sample.modelResult.provenance || {});
+    const perImageMetrics = confirmed.map((sample) => {
+      const item = sample.modelResult.provenance || {};
+      const explicitCallCount = Number(item.providerCallCount);
+      const providerCallCount = Number.isInteger(explicitCallCount) && explicitCallCount >= 1
+        ? explicitCallCount
+        : (sample.modelResult.repaired ? MAX_PROVIDER_CALLS_PER_IMAGE : 1);
+      const latency = Number(item.providerLatencyMs);
+      return {
+        sampleId: sample.sampleId,
+        providerCallCount,
+        latencyMs: Number.isFinite(latency) && latency >= 0 ? latency : null,
+        usage: sanitizeUsage(item.usage)
+      };
+    });
     const totalLatencyMs = provenance.reduce((total, item) => total + (Number(item.providerLatencyMs) || 0), 0);
+    const totalProviderCallCount = perImageMetrics.reduce((total, item) => total + item.providerCallCount, 0);
     const usage = provenance.reduce((total, item) => {
       const current = sanitizeUsage(item.usage);
       if (!current.available) return total;
@@ -600,6 +637,8 @@ function createDevelopmentVisualPrefillService({
       resolvedModel: batch.resolvedModel || text(first.resolvedModel) || null,
       totalLatencyMs,
       averageLatencyMs: confirmed.length ? totalLatencyMs / confirmed.length : 0,
+      totalProviderCallCount,
+      perImageMetrics,
       usage,
       reviewReasonCounts,
       failures: failed.map((sample) => ({ sampleId: sample.sampleId, ...sanitizeFailure(sample.failure), attemptCount: Number(sample.attemptCount || 0) })),
@@ -658,6 +697,7 @@ function createDevelopmentVisualPrefillService({
 
 module.exports = {
   CLAIM_LEASE_MS,
+  MAX_PROVIDER_CALLS_PER_IMAGE,
   REPORT_LABELS,
   createDevelopmentVisualPrefillService
 };

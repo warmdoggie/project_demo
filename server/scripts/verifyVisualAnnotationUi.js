@@ -107,7 +107,8 @@ workspaceEndpoints.forEach((endpoint) => {
 assert.ok(!/\/(?:draft|submit|adjudications|resolve)(?:[\/"'`]|$)/i.test(workspaceSource), "Task 9 draft, submit, adjudication, and resolve requests must remain absent");
 assert.ok(!/\b(?:XMLHttpRequest|WebSocket|EventSource|fetch)\b/.test(workspaceSource), "the workspace controller should use injected transports only");
 assert.ok(!/(?:search|generat(?:e|ion)|crawler?|crawl)/i.test(workspaceSource), "the workspace controller should not expose search, generation, or crawler behavior");
-assert.ok(!/\b(?:live|provider)\b[^\n<]*(?:select|option|button)|<(?:select|option|button)[^>]*>[^<]*(?:live|provider)/i.test(workspaceSource), "live/provider controls must remain absent");
+const workspaceControlSource = workspaceSource.replace(/\baria-live\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+assert.ok(!/\b(?:live|provider)\b[^\n<]*(?:select|option|button)|<(?:select|option|button)[^>]*>[^<]*(?:live|provider)/i.test(workspaceControlSource), "live/provider controls must remain absent");
 
 assert.match(css, /\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/s, "desktop workbench columns should be balanced");
 assert.match(css, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*1fr/s, "the workbench should stack below 760px");

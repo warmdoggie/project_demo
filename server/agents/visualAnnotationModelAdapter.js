@@ -10,6 +10,7 @@ const ANNOTATION_POLICY = [
   "Use only the supplied public ontology fields and do not invent product facts.",
   "For observed visual fields, cite normalized evidence regions when the field requires visual observation."
 ].join(" ");
+const MODEL_ENTRY_KEYS = Object.freeze(["fieldId", "state", "value", "confidence", "evidenceRegions", "note"]);
 
 function exampleValueForField(field) {
   return { fieldId: field.fieldId, state: "unknown", value: null, confidence: 0, evidenceRegions: [], note: "" };
@@ -21,16 +22,48 @@ function publicFieldPrompt(field) {
     nameZh: field.nameZh,
     definition: field.definition,
     evidenceType: field.evidenceType,
+    errorSeverity: field.errorSeverity,
     dataType: field.dataType,
     allowedValues: field.allowedValues
   };
+}
+
+function validateModelValues(values, { sampleId, context, ontologyVersion = VISUAL_ONTOLOGY_VERSION }) {
+  if (!Array.isArray(values)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation values must be an array", {
+      repairable: true,
+      issues: [{ field: "values", issueType: "invalid_value", expected: "array", actual: typeof values }]
+    });
+  }
+  const issues = [];
+  values.forEach((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      issues.push({ field: `values[${index}]`, issueType: "invalid_value", expected: "object", actual: Array.isArray(entry) ? "array" : typeof entry });
+      return;
+    }
+    const keys = Object.keys(entry);
+    MODEL_ENTRY_KEYS.filter((key) => !Object.prototype.hasOwnProperty.call(entry, key))
+      .forEach((key) => issues.push({ field: `values[${index}].${key}`, issueType: "missing" }));
+    keys.filter((key) => !MODEL_ENTRY_KEYS.includes(key))
+      .forEach((key) => issues.push({ field: `values[${index}].${key}`, issueType: "unknown" }));
+  });
+  if (issues.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation entries must contain exactly the six model fields", { issues });
+  }
+  const record = validateAnnotationRecord({ sampleId, ontologyVersion, values }, context);
+  const sourceByField = new Map(values.map((entry) => [entry.fieldId, entry]));
+  const sourceInCanonicalOrder = record.values.map((entry) => sourceByField.get(entry.fieldId));
+  if (!isDeepStrictEqual(record.values, sourceInCanonicalOrder)) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_MODEL_NORMALIZATION_ANOMALY", "Visual annotation model values must already be canonical");
+  }
+  return record;
 }
 
 function validateModelPayload(payload, input) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== 1 || !Object.prototype.hasOwnProperty.call(payload, "values")) {
     throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation response must contain exactly values");
   }
-  return validateAnnotationRecord({ sampleId: input.sampleId, ontologyVersion: VISUAL_ONTOLOGY_VERSION, values: payload.values }, input.context);
+  return validateModelValues(payload.values, { sampleId: input.sampleId, context: input.context });
 }
 
 function assertApplicableFields(input) {
@@ -79,4 +112,4 @@ async function analyzeVisualAnnotation(input, options = {}) {
   return { values: result.data.values, repaired: result.meta.attempts.length > 1, provenance: sanitizeProvenance(result.meta) };
 }
 
-module.exports = { ANNOTATION_POLICY, analyzeVisualAnnotation, assertApplicableFields, exampleValueForField, publicFieldPrompt, sanitizeProvenance, sanitizeRequestError, validateModelPayload };
+module.exports = { ANNOTATION_POLICY, MODEL_ENTRY_KEYS, analyzeVisualAnnotation, assertApplicableFields, exampleValueForField, publicFieldPrompt, sanitizeProvenance, sanitizeRequestError, validateModelPayload, validateModelValues };

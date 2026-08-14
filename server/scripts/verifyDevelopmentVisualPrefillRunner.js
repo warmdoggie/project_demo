@@ -97,6 +97,7 @@ async function verifySequentialWakeAndSafeInputs() {
     }
   };
   const runner = createDevelopmentVisualPrefillRunner({
+    env: { NODE_ENV: "development" },
     service: harness.service,
     readDatabase: async () => database,
     analyzeVisualAnnotation,
@@ -163,6 +164,7 @@ async function verifyWakeAtDrainBoundaryIsNotLost() {
     async failClaim(error) { throw error; }
   };
   runner = createDevelopmentVisualPrefillRunner({
+    env: { NODE_ENV: "development" },
     service,
     readDatabase: async () => database,
     analyzeVisualAnnotation: async () => ({ values: [], repaired: false, provenance: {} })
@@ -186,6 +188,7 @@ async function verifyUnsafeRecordsFailBeforeAnalysis() {
   });
   let analyzeCalls = 0;
   const runner = createDevelopmentVisualPrefillRunner({
+    env: { NODE_ENV: "development" },
     service: harness.service,
     readDatabase: async () => database,
     analyzeVisualAnnotation: async () => { analyzeCalls += 1; },
@@ -227,6 +230,7 @@ async function verifyRecoveryGates() {
   };
   const harness = createServiceHarness();
   const runner = createDevelopmentVisualPrefillRunner({
+    env: { NODE_ENV: "development" },
     service: harness.service,
     readDatabase: async () => database,
     analyzeVisualAnnotation: async () => { throw new Error("unexpected analysis"); },
@@ -259,6 +263,7 @@ async function verifyActiveLeaseIsRecoveredAtExpiry() {
     "project-1": [{ projectId: "project-1", sampleId: "leased-smoke", claimId: "recovered-claim" }]
   });
   const runner = createDevelopmentVisualPrefillRunner({
+    env: { NODE_ENV: "development" },
     service: harness.service,
     readDatabase: async () => database,
     analyzeVisualAnnotation: async () => ({ values: [], repaired: false, provenance: {} }),
@@ -282,6 +287,43 @@ async function verifyActiveLeaseIsRecoveredAtExpiry() {
   assert.deepEqual(harness.completions.map((entry) => entry.sampleId), ["leased-smoke"], "the scheduled recovery must claim the sample at lease expiry");
 }
 
+async function verifyProductionEnvironmentCannotDispatchOrSchedule() {
+  const counts = { reads: 0, claims: 0, analyses: 0, completions: 0, timers: 0 };
+  let claimAvailable = true;
+  const approvedPendingDatabase = {
+    visualAnnotationSamples: [sample("production-smoke", "production-asset")],
+    referenceAssets: [{ id: "production-asset", objectKey: "private/production.png", mimeType: "image/png" }],
+    developmentVisualPrefillBatches: [{
+      id: "production-batch",
+      projectId: "project-1",
+      smokeSampleId: "production-smoke",
+      smokeApprovedAt: "2026-08-14T00:00:00.000Z",
+      samples: [{ sampleId: "production-smoke", state: "pending" }]
+    }]
+  };
+  const runner = createDevelopmentVisualPrefillRunner({
+    env: { NODE_ENV: "production" },
+    service: {
+      async claimNext() {
+        counts.claims += 1;
+        if (!claimAvailable) return null;
+        claimAvailable = false;
+        return { projectId: "project-1", sampleId: "production-smoke", claimId: "production-claim" };
+      },
+      async completeClaim() { counts.completions += 1; },
+      async failClaim(error) { throw error; }
+    },
+    readDatabase: async () => { counts.reads += 1; return approvedPendingDatabase; },
+    analyzeVisualAnnotation: async () => { counts.analyses += 1; return { values: [] }; },
+    setTimeout: () => { counts.timers += 1; return { unref() {} }; }
+  });
+
+  await runner.wake("project-1");
+  assert.deepEqual(await runner.recoverInterruptedBatches(), []);
+  assert.deepEqual(counts, { reads: 0, claims: 0, analyses: 0, completions: 0, timers: 0 },
+    "production runner entry points must not claim work, inspect private assets, call the analyzer, or schedule recovery");
+}
+
 async function verifyFireAndForgetOwnsInfrastructureRejection() {
   const unhandled = [];
   const backgroundErrors = [];
@@ -289,6 +331,7 @@ async function verifyFireAndForgetOwnsInfrastructureRejection() {
   process.on("unhandledRejection", onUnhandled);
   try {
     const runner = createDevelopmentVisualPrefillRunner({
+      env: { NODE_ENV: "development" },
       service: {
         async claimNext() { throw new Error("secret database diagnostics"); },
         async completeClaim() {},
@@ -326,6 +369,7 @@ async function verifyStartupRecoveryUsesSharedSingleton() {
   const originalGenerationRunner = require(generationRunnerPath);
   const originalImageProcessingRunner = require(imageProcessingRunnerPath);
   const originalRecovery = developmentVisualPrefillRunner.recoverInterruptedBatches;
+  const originalNodeEnv = process.env.NODE_ENV;
   const calls = [];
   const recoveryDatabase = {
     visualAnnotationSamples: [sample("startup-smoke", "startup-asset")],
@@ -345,6 +389,7 @@ async function verifyStartupRecoveryUsesSharedSingleton() {
   let analysisStarted = false;
   const analysisBlocked = new Promise((resolve) => { releaseAnalysis = resolve; });
   const backgroundRunner = createDevelopmentVisualPrefillRunner({
+    env: { NODE_ENV: "development" },
     service: recoveryService.service,
     readDatabase: async () => recoveryDatabase,
     analyzeVisualAnnotation: async () => {
@@ -355,6 +400,7 @@ async function verifyStartupRecoveryUsesSharedSingleton() {
   });
   let readinessTimeout;
   try {
+    process.env.NODE_ENV = "development";
     require.cache[storagePath].exports = { ...storage, ensureDatabase: async () => { calls.push("database"); } };
     require.cache[authPath].exports = { ...auth, ensureDefaultUser: async () => { calls.push("user"); } };
     require.cache[generationRunnerPath].exports = { recoverInterruptedJobs: async () => { calls.push("generation"); } };
@@ -382,6 +428,55 @@ async function verifyStartupRecoveryUsesSharedSingleton() {
     require.cache[generationRunnerPath].exports = originalGenerationRunner;
     require.cache[imageProcessingRunnerPath].exports = originalImageProcessingRunner;
     developmentVisualPrefillRunner.recoverInterruptedBatches = originalRecovery;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    delete require.cache[indexPath];
+  }
+}
+
+async function verifyProductionStartupSkipsDevelopmentRecovery() {
+  const storagePath = require.resolve("../repositories/storageRepository");
+  const authPath = require.resolve("../services/authService");
+  const generationRunnerPath = require.resolve("../services/generationRunner");
+  const imageProcessingRunnerPath = require.resolve("../services/imageProcessingRunner");
+  const runtimeConfigPath = require.resolve("../config/validateRuntimeConfig");
+  const indexPath = require.resolve("../index");
+  const storage = require(storagePath);
+  const auth = require(authPath);
+  const originalGenerationRunner = require(generationRunnerPath);
+  const originalImageProcessingRunner = require(imageProcessingRunnerPath);
+  const runtimeConfig = require(runtimeConfigPath);
+  const originalRecovery = developmentVisualPrefillRunner.recoverInterruptedBatches;
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalSessionSecret = process.env.SESSION_SECRET;
+  const calls = [];
+  try {
+    process.env.NODE_ENV = "production";
+    process.env.SESSION_SECRET = "production-startup-prefill-test-secret";
+    require.cache[storagePath].exports = { ...storage, ensureDatabase: async () => { calls.push("database"); } };
+    require.cache[authPath].exports = { ...auth, ensureDefaultUser: async () => { calls.push("user"); } };
+    require.cache[generationRunnerPath].exports = { recoverInterruptedJobs: async () => { calls.push("generation"); } };
+    require.cache[imageProcessingRunnerPath].exports = { recoverInterruptedJobs: async () => { calls.push("image-processing"); } };
+    require.cache[runtimeConfigPath].exports = { ...runtimeConfig, assertRuntimeConfig: () => ({ warnings: [] }) };
+    developmentVisualPrefillRunner.recoverInterruptedBatches = async () => {
+      calls.push("development-visual-prefill");
+      return ["approved-pending-project"];
+    };
+    delete require.cache[indexPath];
+    await require(indexPath).ready;
+    assert.deepEqual(calls, ["database", "user", "generation", "image-processing"],
+      "production startup must not enter development prefill recovery even when approved pending work may exist");
+  } finally {
+    require.cache[storagePath].exports = storage;
+    require.cache[authPath].exports = auth;
+    require.cache[generationRunnerPath].exports = originalGenerationRunner;
+    require.cache[imageProcessingRunnerPath].exports = originalImageProcessingRunner;
+    require.cache[runtimeConfigPath].exports = runtimeConfig;
+    developmentVisualPrefillRunner.recoverInterruptedBatches = originalRecovery;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalSessionSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = originalSessionSecret;
     delete require.cache[indexPath];
   }
 }
@@ -393,9 +488,11 @@ async function main() {
   await verifyUnsafeRecordsFailBeforeAnalysis();
   await verifyRecoveryGates();
   await verifyActiveLeaseIsRecoveredAtExpiry();
+  await verifyProductionEnvironmentCannotDispatchOrSchedule();
   await verifyFireAndForgetOwnsInfrastructureRejection();
   await verifyStartupRecoveryUsesSharedSingleton();
-  console.log(JSON.stringify({ ok: true, cases: 23, sequential: true, sanitized: true, recovery: true }, null, 2));
+  await verifyProductionStartupSkipsDevelopmentRecovery();
+  console.log(JSON.stringify({ ok: true, cases: 29, sequential: true, sanitized: true, recovery: true, productionGuard: true }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

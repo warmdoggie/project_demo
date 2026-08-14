@@ -30,6 +30,8 @@ async function main() {
   assert.equal(complete.repaired, false, "A first-attempt response must not be marked repaired");
   assert.deepEqual(complete.provenance, { attempts: [{ attemptNumber: 1 }], providerRequestId: "request_001" }, "Provenance must omit raw provider content");
   assert.equal(request.contractName, "visual_annotation_v2", "The reusable annotation contract must be requested");
+  assert.equal(request.task.fields.every((field) => typeof field.errorSeverity === "string" && field.errorSeverity), true,
+    "Every model field prompt must include its public error severity");
   assert.deepEqual(Object.keys(request.validate({ values: validValues })), ["sampleId", "ontologyVersion", "values"], "Model payload validation must return the canonical annotation record");
 
   await assert.rejects(() => analyzeVisualAnnotation(input, {
@@ -54,6 +56,8 @@ async function main() {
 
   await expectAdapterError(validValues.slice(1), "VISUAL_ANNOTATION_FIELD_SET_INVALID");
   await expectAdapterError([...validValues, validValues[0]], "VISUAL_ANNOTATION_FIELD_SET_INVALID");
+  await expectAdapterError(validValues.map((entry, index) => index ? entry : Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "note"))), "VALIDATION_ERROR");
+  await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, unexpected: "silently dropped before this regression" }), "VALIDATION_ERROR");
   await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, value: false }), "VISUAL_ANNOTATION_VALUE_TYPE_INVALID");
   await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, confidence: 1.01 }), "VISUAL_ANNOTATION_CONFIDENCE_INVALID");
   await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, evidenceRegions: [{ x: 0.9, y: 0, width: 0.2, height: 1 }] }), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
@@ -81,7 +85,7 @@ async function main() {
   assert.throws(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "production" }), /development administrator/i);
   assert.doesNotThrow(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "development" }));
   assert.equal(VISUAL_ONTOLOGY_VERSION, getOntologyCatalog().version, "The adapter must use the public ontology version");
-  console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

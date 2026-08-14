@@ -41,20 +41,26 @@ function publicUsage(usage) {
   return publicScalars(usage, ["available", "promptTokens", "completionTokens", "totalTokens"]);
 }
 
+function publicValidationIssue(issue) {
+  return publicScalars(issue, ["field", "issueType", "expected", "actual"]);
+}
+
 function publicAttempt(attempt) {
   const projection = publicScalars(attempt, [
     "attemptId", "recordedAt", "attemptNumber", "repairAttempt", "status", "contractVersion",
     "responseHash", "providerRequestId", "providerLatencyMs"
   ]);
   projection.responseKeys = publicStrings(attempt?.responseKeys);
-  projection.validationIssues = publicStrings(attempt?.validationIssues);
+  projection.validationIssues = Array.isArray(attempt?.validationIssues)
+    ? attempt.validationIssues.map(publicValidationIssue).filter((issue) => issue.field && issue.issueType)
+    : [];
   return projection;
 }
 
 function publicProvenance(provenance) {
   const projection = publicScalars(provenance, [
     "provider", "requestedModel", "resolvedModel", "finishReason", "providerRequestId",
-    "contractVersion", "providerLatencyMs"
+    "contractVersion", "providerLatencyMs", "providerCallCount"
   ]);
   projection.usage = publicUsage(provenance?.usage);
   projection.providerRequestIds = publicStrings(provenance?.providerRequestIds);
@@ -104,10 +110,14 @@ function publicReport(report) {
     "id", "batchId", "projectId", "totalImageCount", "successfulImageCount", "failedImageCount",
     "humanConfirmedImageCount", "totalFieldCount", "reviewedFieldCount", "acceptedFieldCount",
     "changedFieldCount", "reviewRatio", "modificationRate", "provider", "requestedModel",
-    "resolvedModel", "totalLatencyMs", "averageLatencyMs", "createdBy", "createdAt"
+    "resolvedModel", "totalLatencyMs", "averageLatencyMs", "totalProviderCallCount", "createdBy", "createdAt"
   ]);
   projection.labels = publicStrings(report.labels);
   projection.usage = publicUsage(report.usage);
+  projection.perImageMetrics = Array.isArray(report.perImageMetrics) ? report.perImageMetrics.map((metric) => ({
+    ...publicScalars(metric, ["sampleId", "providerCallCount", "latencyMs"]),
+    usage: publicUsage(metric?.usage)
+  })) : [];
   projection.reviewReasonCounts = Object.fromEntries(Object.entries(report.reviewReasonCounts || {})
     .filter(([, count]) => Number.isFinite(count)));
   projection.failures = Array.isArray(report.failures) ? report.failures.map((failure) => ({
@@ -121,7 +131,8 @@ function publicBatch(batch) {
   if (!batch || typeof batch !== "object") return null;
   const projection = publicScalars(batch, [
     "id", "projectId", "ontologyVersion", "smokeSampleId", "smokeApprovedBy", "smokeApprovedAt",
-    "totalImageCount", "projectedRemainingCallCount", "createdAt", "updatedAt", "remainingApprovedBy",
+    "totalImageCount", "maxProviderCallsPerImage", "smokeMaxProviderCallCount", "projectedRemainingImageCount",
+    "projectedRemainingProviderCallCount", "projectedRemainingCallCount", "createdAt", "updatedAt", "remainingApprovedBy",
     "remainingApprovedAt", "provider", "requestedModel", "resolvedModel", "reportId"
   ]);
   projection.samples = Array.isArray(batch.samples) ? batch.samples.map(publicSample) : [];

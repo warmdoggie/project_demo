@@ -159,7 +159,9 @@ const ready = ensureDatabase()
   .then(() => ensureDefaultUser())
   .then(() => generationRunner.recoverInterruptedJobs())
   .then(() => imageProcessingRunner.recoverInterruptedJobs())
-  .then(() => developmentVisualPrefillRunner.recoverInterruptedBatches());
+  .then(() => process.env.NODE_ENV === "development"
+    ? developmentVisualPrefillRunner.recoverInterruptedBatches()
+    : []);
 
 if (require.main === module) {
   ready.then(() => {

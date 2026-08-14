@@ -76,7 +76,11 @@ function createFakeService() {
     ontologyVersion: "visual-ontology-v2",
     smokeSampleId: "sample-smoke",
     totalImageCount: 2,
-    projectedRemainingCallCount: 1,
+    maxProviderCallsPerImage: 2,
+    smokeMaxProviderCallCount: 2,
+    projectedRemainingImageCount: 1,
+    projectedRemainingProviderCallCount: 2,
+    projectedRemainingCallCount: 2,
     samples: [
       { sampleId: "sample-smoke", state: "pending", attemptCount: 0, applicableFields },
       { sampleId: "sample-retry", state: "failed", attemptCount: 1, failure: { category: "timeout", retryable: true } }
@@ -92,7 +96,20 @@ function createFakeService() {
       batch.samples[0] = {
         ...batch.samples[0],
         state: "ready",
-        modelResult: { values: modelValues, repaired: false, provenance: {} },
+        modelResult: {
+          values: modelValues,
+          repaired: true,
+          provenance: {
+            providerCallCount: 2,
+            providerLatencyMs: 25,
+            usage: { available: true, promptTokens: 8, completionTokens: 3, totalTokens: 11 },
+            attempts: [{
+              attemptNumber: 1,
+              status: "failed",
+              validationIssues: [{ field: "values[0].note", issueType: "missing", expected: "string", actual: "undefined", secret: "omit" }]
+            }, { attemptNumber: 2, status: "succeeded", validationIssues: [] }]
+          }
+        },
         reviewFlags: []
       };
     },
@@ -146,6 +163,14 @@ function createFakeService() {
         id: "report-http",
         projectId: input.projectId,
         labels: REPORT_LABELS,
+        totalProviderCallCount: 2,
+        perImageMetrics: [{
+          sampleId: "sample-smoke",
+          providerCallCount: 2,
+          latencyMs: 25,
+          usage: { available: true, promptTokens: 8, completionTokens: 3, totalTokens: 11 },
+          privateUrl: "must-not-leak"
+        }],
         apiKey: "must-not-leak",
         providerTrace: { rawResponse: "must-not-leak" }
       };
@@ -277,6 +302,19 @@ async function verifyInjectedRouter() {
     assert.equal(smoke.response.status, 202);
     assert.equal(JSON.stringify(smoke.payload).includes("apiKey"), false);
     assert.equal(JSON.stringify(smoke.payload).includes("rawResponse"), false);
+    assert.deepEqual({
+      maxProviderCallsPerImage: smoke.payload.data.batch.maxProviderCallsPerImage,
+      smokeMaxProviderCallCount: smoke.payload.data.batch.smokeMaxProviderCallCount,
+      projectedRemainingImageCount: smoke.payload.data.batch.projectedRemainingImageCount,
+      projectedRemainingProviderCallCount: smoke.payload.data.batch.projectedRemainingProviderCallCount,
+      projectedRemainingCallCount: smoke.payload.data.batch.projectedRemainingCallCount
+    }, {
+      maxProviderCallsPerImage: 2,
+      smokeMaxProviderCallCount: 2,
+      projectedRemainingImageCount: 1,
+      projectedRemainingProviderCallCount: 2,
+      projectedRemainingCallCount: 2
+    }, "HTTP cost projections count and disclose maximum provider completions");
 
     const earlyBatch = await request(listening.baseUrl, `${CANONICAL_PREFIX}/approve-remaining`, jsonOptions("POST", {
       confirmRemainingCalls: true
@@ -318,6 +356,10 @@ async function verifyInjectedRouter() {
     assert.equal(confirmationSource.response.status, 200);
     const projectedValues = confirmationSource.payload.data.batch.samples[0].modelResult.values;
     assert.equal(projectedValues[0].note, "Model-visible finish note", "GET preserves the complete confirmation note");
+    assert.equal(confirmationSource.payload.data.batch.samples[0].modelResult.provenance.providerCallCount, 2);
+    assert.deepEqual(confirmationSource.payload.data.batch.samples[0].modelResult.provenance.attempts[0].validationIssues, [{
+      field: "values[0].note", issueType: "missing", expected: "string", actual: "undefined"
+    }], "HTTP preserves bounded structured validation diagnostics without leaking arbitrary fields");
     const confirmed = await request(listening.baseUrl, `${CANONICAL_PREFIX}/samples/sample-smoke/confirm`, jsonOptions("PATCH", {
       values: projectedValues, resolvedFieldIds: []
     }, "admin"));
@@ -340,6 +382,13 @@ async function verifyInjectedRouter() {
     const report = await request(listening.baseUrl, `${CANONICAL_PREFIX}/report`, jsonOptions("GET", undefined, "admin"));
     assert.equal(report.response.status, 200);
     assert.deepEqual(report.payload.data.report.labels, REPORT_LABELS);
+    assert.equal(report.payload.data.report.totalProviderCallCount, 2);
+    assert.deepEqual(report.payload.data.report.perImageMetrics, [{
+      sampleId: "sample-smoke",
+      providerCallCount: 2,
+      latencyMs: 25,
+      usage: { available: true, promptTokens: 8, completionTokens: 3, totalTokens: 11 }
+    }], "HTTP report projection includes per-image provider calls, latency, and usage only");
     assert.equal(JSON.stringify(report.payload).includes("apiKey"), false);
     assert.equal(JSON.stringify(report.payload).includes("rawResponse"), false);
 
@@ -375,7 +424,7 @@ async function main() {
   await verifyInjectedRouter();
   console.log(JSON.stringify({
     ok: true,
-    cases: 70,
+    cases: 79,
     authorization: true,
     lifecycle: true,
     providerCalls: 0

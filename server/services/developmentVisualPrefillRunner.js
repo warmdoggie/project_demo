@@ -57,10 +57,15 @@ function createDevelopmentVisualPrefillRunner({
   clock = () => new Date(),
   setTimeout: scheduleTimeout = setTimeout,
   clearTimeout: cancelTimeout = clearTimeout,
+  env = process.env,
   onError = (summary) => console.error("[development-visual-prefill-runner]", summary)
 } = {}) {
   const running = new Map();
   const recoveryTimers = new Map();
+
+  function isDevelopment() {
+    return env?.NODE_ENV === "development";
+  }
 
   async function loadInput(claim) {
     const db = await read();
@@ -76,6 +81,7 @@ function createDevelopmentVisualPrefillRunner({
 
   async function runProject(projectId) {
     for (;;) {
+      if (!isDevelopment()) return;
       const claim = await service.claimNext({ projectId });
       if (!claim) return;
       try {
@@ -119,6 +125,10 @@ function createDevelopmentVisualPrefillRunner({
   function wake(projectId) {
     const normalized = text(projectId);
     if (!normalized) return Promise.resolve();
+    if (!isDevelopment()) {
+      cancelRecovery(normalized);
+      return Promise.resolve();
+    }
     const active = running.get(normalized);
     if (active) {
       active.dirty = true;
@@ -137,6 +147,10 @@ function createDevelopmentVisualPrefillRunner({
     recoveryTimers.delete(projectId);
   }
 
+  function cancelAllRecovery() {
+    [...recoveryTimers.keys()].forEach(cancelRecovery);
+  }
+
   function scheduleRecovery(projectId, leaseExpiresAt, now) {
     const expiresAt = Date.parse(leaseExpiresAt);
     if (!Number.isFinite(expiresAt)) return;
@@ -153,6 +167,10 @@ function createDevelopmentVisualPrefillRunner({
   }
 
   async function recoverInterruptedBatches() {
+    if (!isDevelopment()) {
+      cancelAllRecovery();
+      return [];
+    }
     const db = await read();
     const now = new Date(clock()).getTime();
     const projectIds = [];

@@ -35,15 +35,16 @@ function completeValues({ flagged = false } = {}) {
   }));
 }
 
-function modelResult({ flagged = false, latency = 10, tokens = 5 } = {}) {
+function modelResult({ flagged = false, latency = 10, tokens = 5, providerCallCount = 1, repaired = false } = {}) {
   return {
     values: completeValues({ flagged }),
-    repaired: false,
+    repaired,
     provenance: {
       provider: "qwen",
       requestedModel: "qwen-vl-requested",
       resolvedModel: "qwen-vl-resolved",
       providerLatencyMs: latency,
+      providerCallCount,
       usage: { available: true, promptTokens: tokens - 2, completionTokens: 2, totalTokens: tokens },
       providerRequestId: "safe-request-id",
       attempts: [{ attemptNumber: 1, status: "valid", responseHash: "safe-digest" }],
@@ -130,7 +131,11 @@ async function verifyLifecycle() {
   assert.equal(smoke.samples.filter((item) => item.state === "pending").length, 1);
   assert.equal(smoke.remainingApprovedAt, undefined);
   assert.equal(smoke.totalImageCount, 2);
-  assert.equal(smoke.projectedRemainingCallCount, 1, "the smoke projection must expose the exact second-approval call count");
+  assert.equal(smoke.maxProviderCallsPerImage, 2, "one image may use one analysis completion and at most one repair completion");
+  assert.equal(smoke.smokeMaxProviderCallCount, 2, "smoke approval must disclose its maximum provider completions");
+  assert.equal(smoke.projectedRemainingImageCount, 1);
+  assert.equal(smoke.projectedRemainingProviderCallCount, 2, "remaining approval must count maximum provider completions, not images");
+  assert.equal(smoke.projectedRemainingCallCount, 2, "the compatibility call-count projection must also count provider completions");
   assert.equal((await service.startSmoke({ projectId: "project-1", actor: admin })).id, smoke.id, "smoke approval must be idempotent");
   assert.equal(harness.getDatabase().developmentVisualPrefillBatches.length, 1, "repeated smoke approval must not add a batch");
   await assert.rejects(
@@ -153,7 +158,19 @@ async function verifyLifecycle() {
     () => service.failClaim({ ...firstClaim, failure: { category: "timeout", retryable: true } }),
     (error) => error.code === "DEVELOPMENT_VISUAL_CLAIM_STALE"
   );
-  await service.completeClaim({ ...recoveredClaim, result: modelResult({ flagged: true, latency: 11, tokens: 5 }) });
+  const repairedSmoke = modelResult({ flagged: true, latency: 11, tokens: 5, providerCallCount: 2, repaired: true });
+  repairedSmoke.provenance.attempts = [{
+    attemptNumber: 1,
+    status: "failed",
+    validationIssues: [{
+      field: "values[0].note",
+      issueType: "missing",
+      expected: "string",
+      actual: "undefined",
+      unrestricted: "must-not-survive"
+    }]
+  }, { attemptNumber: 2, status: "succeeded", validationIssues: [] }];
+  await service.completeClaim({ ...recoveredClaim, result: repairedSmoke });
   const readySmoke = await service.getBatch({ projectId: "project-1", actor: admin });
   assert.equal(readySmoke.samples[0].state, "ready");
   assert.equal(readySmoke.samples[0].attemptCount, 2);
@@ -166,6 +183,12 @@ async function verifyLifecycle() {
   );
   assert.equal(JSON.stringify(readySmoke).includes("SECRET RAW PROVIDER RESPONSE"), false, "batch projections must omit raw provider content");
   assert.equal(JSON.stringify(readySmoke).includes("private.invalid"), false, "batch projections must omit private image locations");
+  assert.deepEqual(readySmoke.samples[0].modelResult.provenance.attempts[0].validationIssues, [{
+    field: "values[0].note",
+    issueType: "missing",
+    expected: "string",
+    actual: "undefined"
+  }], "structured validation diagnostics retain their bounded audit fields");
 
   const approved = await service.approveRemaining({ projectId: "project-1", actor: admin });
   assert.equal(approved.samples.filter((item) => item.state === "pending").length, 1);
@@ -296,7 +319,20 @@ async function verifyLifecycle() {
   assert.equal(report.acceptedFieldCount, (fields.length * 2) - 1);
   assert.equal(report.changedFieldCount, 1);
   assert.equal(report.totalLatencyMs, 18);
+  assert.equal(report.averageLatencyMs, 9);
+  assert.equal(report.totalProviderCallCount, 3, "the report must count both repaired smoke completions plus the remaining image completion");
   assert.deepEqual(report.usage, { available: true, promptTokens: 7, completionTokens: 4, totalTokens: 11 });
+  assert.deepEqual(report.perImageMetrics, [{
+    sampleId: "sample-1",
+    providerCallCount: 2,
+    latencyMs: 11,
+    usage: { available: true, promptTokens: 3, completionTokens: 2, totalTokens: 5 }
+  }, {
+    sampleId: "sample-2",
+    providerCallCount: 1,
+    latencyMs: 7,
+    usage: { available: true, promptTokens: 4, completionTokens: 2, totalTokens: 6 }
+  }], "the report must disclose latency and available usage for each successful image");
   assert.deepEqual(report.reviewReasonCounts, { low_confidence: 1 });
   assert.equal(report.provider, "qwen");
   assert.equal(report.requestedModel, "qwen-vl-requested");
@@ -315,6 +351,35 @@ async function verifyLifecycle() {
     "development_visual_prefill.bulk_confirmed",
     "development_visual_prefill.report_created"
   ].forEach((action) => assert.equal(actions.filter((item) => item === action).length, 1, `${action} must be audited exactly once`));
+}
+
+async function verifyMalformedModelValuesCannotBecomeZeroReviewSamples() {
+  const harness = createHarness({ reviewFlags: () => [] });
+  const { service } = harness;
+  await service.startSmoke({ projectId: "project-1", actor: admin });
+  const claim = await service.claimNext({ projectId: "project-1" });
+  const missingNote = modelResult();
+  missingNote.values = missingNote.values.map((entry, index) => index
+    ? entry
+    : Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "note")));
+  await assert.rejects(
+    () => service.completeClaim({ ...claim, result: missingNote }),
+    (error) => error.code === "VALIDATION_ERROR",
+    "a missing model note cannot be normalized into a zero-review result"
+  );
+  const extraKey = modelResult();
+  extraKey.values = extraKey.values.map((entry, index) => index ? entry : { ...entry, unexpected: true });
+  await assert.rejects(
+    () => service.completeClaim({ ...claim, result: extraKey }),
+    (error) => error.code === "VALIDATION_ERROR",
+    "an extra model entry key cannot be dropped into a zero-review result"
+  );
+  const batch = await service.getBatch({ projectId: "project-1", actor: admin });
+  assert.equal(batch.samples[0].state, "running", "malformed model values never become ready for bulk confirmation");
+  await assert.rejects(
+    () => service.bulkConfirmZeroException({ projectId: "project-1", actor: admin, confirm: true, sampleIds: ["sample-1"] }),
+    (error) => error.code === "DEVELOPMENT_VISUAL_BULK_SAMPLE_NOT_ELIGIBLE"
+  );
 }
 
 async function verifyFailureDenominatorAndBinding() {
@@ -367,10 +432,11 @@ async function verifyFailureDenominatorAndBinding() {
 async function main() {
   await verifyLifecycle();
   await verifyFailureDenominatorAndBinding();
+  await verifyMalformedModelValuesCannotBecomeZeroReviewSamples();
   assert.equal(isDeepStrictEqual(REPORT_LABELS, [
     "Development validation", "AI prefill", "Single human review", "Not a blind A/B experiment"
   ]), true);
-  console.log(JSON.stringify({ ok: true, cases: 44, lifecycle: true, idempotency: true, confirmation: true, report: true }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 58, lifecycle: true, idempotency: true, confirmation: true, report: true }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

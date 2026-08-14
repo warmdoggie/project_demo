@@ -10,6 +10,7 @@ const stylesSource = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8
 function fakeRoot() {
   const listeners = new Map();
   let active = true;
+  const ownerDocument = { activeElement: null };
   const sections = ["project", "import", "prefill", "workbench", "adjudication"].map((name) => ({
     dataset: { visualAnnotationSection: name },
     hidden: false
@@ -19,9 +20,24 @@ function fakeRoot() {
     "visualAnnotationImportHost",
     "visualAnnotationPrefillHost",
     "visualAnnotationAdjudicationHost"
-  ].map((id) => [id, { id, innerHTML: "" }]));
-  return {
+  ].map((id) => {
+    const host = {
+      id,
+      innerHTML: "",
+      ownerDocument,
+      focusCandidates: [],
+      contains(element) { return element?.host === host; },
+      querySelector(selector) { return host.querySelectorAll(selector)[0] || null; },
+      querySelectorAll(selector) {
+        const attribute = /^\[([^\]]+)\]$/.exec(selector)?.[1];
+        return attribute ? host.focusCandidates.filter((candidate) => candidate.hasAttribute(attribute)) : [];
+      }
+    };
+    return [id, host];
+  }));
+  const root = {
     hosts,
+    ownerDocument,
     classList: {
       add(name) { if (name === "active") active = true; },
       remove(name) { if (name === "active") active = false; },
@@ -40,8 +56,24 @@ function fakeRoot() {
     },
     querySelectorAll(selector) {
       return selector === "[data-visual-annotation-section]" ? sections : [];
+    },
+    focusDevelopmentControl(hostId, attribute, value = "") {
+      const host = hosts[hostId];
+      const element = () => ({
+        host,
+        getAttributeNames: () => [attribute],
+        hasAttribute: (name) => name === attribute,
+        getAttribute: (name) => name === attribute ? value : null,
+        focus() { ownerDocument.activeElement = this; }
+      });
+      const previous = element();
+      const replacement = element();
+      host.focusCandidates = [replacement];
+      ownerDocument.activeElement = previous;
+      return { previous, replacement };
     }
   };
+  return root;
 }
 
 function eventTarget(selectors, properties = {}) {
@@ -90,7 +122,11 @@ function reviewBatch(states = ["ready", "ready", "failed"]) {
     ontologyVersion: "visual-ontology-v2",
     smokeSampleId: "sample-exception",
     totalImageCount: 3,
-    projectedRemainingCallCount: 2,
+    maxProviderCallsPerImage: 2,
+    smokeMaxProviderCallCount: 2,
+    projectedRemainingImageCount: 2,
+    projectedRemainingProviderCallCount: 4,
+    projectedRemainingCallCount: 4,
     provider: "qwen",
     requestedModel: "qwen-vl-requested",
     resolvedModel: "qwen-vl-resolved",
@@ -272,12 +308,13 @@ async function verify() {
   assert.equal(controller.getDevelopmentPrefillState().capability, "allowed", "an authorized batch-not-found response proves development capability");
   assert.match(root.hosts.visualAnnotationPrefillHost.innerHTML, /测试真实预标注/, "prepared admin projects expose the development capability");
   assert.match(root.hosts.visualAnnotationPrefillHost.innerHTML, /Simulation mode/, "formal simulation UI remains present");
+  assert.match(root.hosts.visualAnnotationPrefillHost.innerHTML, /1 张图片（最多 2 次提供商调用）/, "smoke approval discloses one image and its repair-inclusive maximum");
 
   root.dispatch("click", eventTarget("[data-development-prefill-smoke]"));
   await settle();
   assert.equal(requests.at(-1).path, "/api/visual-annotations/projects/project-1/development-prefill/smoke");
   assert.deepEqual(requests.at(-1).options.body, { confirmPaidCall: true });
-  assert.match(confirmations.at(-1), /1/, "smoke confirmation names the exact paid-call count");
+  assert.match(confirmations.at(-1), /1 张图片.*最多 2 次提供商调用/, "smoke confirmation discloses the repair-inclusive maximum");
   assert.equal(timers.size, 1, "pending samples start compact polling");
 
   currentBatch = reviewBatch(["ready", "ready", "failed"]);
@@ -291,7 +328,7 @@ async function verify() {
   assert.match(html, /qwen-vl-resolved/);
   assert.match(html, /321 ms/);
   assert.match(html, /120/);
-  assert.match(html, /批准剩余 2 次调用/);
+  assert.match(html, /批准剩余 2 张图片（最多 4 次提供商调用）/);
   assert.match(html, /就绪 2/);
   assert.match(html, /失败 1/);
   assert.match(html, /data-development-prefill-retry="sample-failed"/);
@@ -302,16 +339,22 @@ async function verify() {
   assert.doesNotMatch(html, /data-development-prefill-field="array-field"/, "accepted fields are collapsed by default");
   assert.doesNotMatch(html, /data-development-prefill-field="number-field"/, "accepted fields are collapsed by default");
   assert.match(html, /查看全部/);
+  assert.match(html, /development-visual-prefill-progress" role="status" aria-live="polite" aria-atomic="true"/, "polled progress is announced as a live status");
+  assert.match(html, /data-development-prefill-view-all aria-expanded="false" aria-controls="development-visual-prefill-fields-prefill"/, "View all exposes disclosure state and ownership");
+  assert.match(html, /id="development-visual-prefill-fields-prefill"/, "the disclosure controls the rendered field region");
   assert.match(html, /projects\/project-1\/samples\/sample-exception\/image/, "review uses the canonical authenticated sample image route");
 
   root.dispatch("click", eventTarget("[data-development-prefill-approve-remaining]"));
   await settle();
   const approveRequest = requests.findLast((entry) => entry.path.endsWith("/approve-remaining"));
   assert.deepEqual(approveRequest.options.body, { confirmRemainingCalls: true });
-  assert.match(confirmations.at(-1), /2/, "remaining approval names the exact paid-call count");
+  assert.match(confirmations.at(-1), /2 张图片.*最多 4 次提供商调用/, "remaining approval names images and the maximum paid provider completions");
 
+  const focus = root.focusDevelopmentControl("visualAnnotationPrefillHost", "data-development-prefill-view-all");
   controller.setDevelopmentReviewShowAll(true);
+  assert.strictEqual(root.ownerDocument.activeElement, focus.replacement, "a focused disclosure control is restored after its panel rerenders");
   const allHtml = root.hosts.visualAnnotationPrefillHost.innerHTML;
+  assert.match(allHtml, /data-development-prefill-view-all aria-expanded="true"/, "expanded disclosure state is exposed to assistive technology");
   assert.match(allHtml, /data-development-prefill-field="array-field"/);
   assert.match(allHtml, /data-development-prefill-field="number-field"/);
   assert.match(allHtml, /data-development-prefill-field-value="enum-field"/);
@@ -351,6 +394,7 @@ async function verify() {
   await settle();
   assert.equal(requests.findLast((entry) => entry.path.includes("sample-failed/retry")).options.method, "POST");
   assert.match(confirmations.at(-1), /费用/);
+  assert.match(confirmations.at(-1), /最多 2 次提供商调用/, "retry approval discloses its repair-inclusive maximum");
 
   currentBatch = reviewBatch(["confirmed", "confirmed", "failed"]);
   await controller.reloadDevelopmentPrefill();
@@ -371,6 +415,8 @@ async function verify() {
   const raceRoot = fakeRoot();
   const raceProject = { id: "project-race", name: "Race", status: "prepared", activePrefillBatchId: "formal-race" };
   let raceMode = "initial";
+  let raceReads = 0;
+  let raceBatch = twoExceptionBatch();
   const staleGet = deferred();
   const firstMutation = deferred();
   const secondMutation = deferred();
@@ -384,8 +430,9 @@ async function verify() {
       if (/\/metrics$/.test(requestPath)) return { metrics: null };
       if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
       if (requestPath.endsWith("/development-prefill/")) {
+        raceReads += 1;
         if (raceMode === "stale-get") return staleGet.promise;
-        return { batch: twoExceptionBatch() };
+        return { batch: raceBatch };
       }
       if (requestPath.includes("/samples/sample-exception/confirm")) return firstMutation.promise;
       if (requestPath.includes("/samples/sample-exception-2/confirm")) return secondMutation.promise;
@@ -426,6 +473,7 @@ async function verify() {
     dataset: { developmentPrefillConfirmSample: "sample-exception-2" }
   }));
   await settle();
+  raceBatch = twoExceptionBatch(["ready", "confirmed", "failed"]);
   secondSuccess.resolve({ batch: twoExceptionBatch(["ready", "confirmed", "failed"]) });
   await settle();
   firstLateError.reject(new Error("older mutation failed"));
@@ -433,6 +481,37 @@ async function verify() {
   const orderedState = raceController.getDevelopmentPrefillState();
   assert.equal(orderedState.batch.samples[1].state, "confirmed", "an older mutation cannot overwrite a newer mutation response");
   assert.equal(orderedState.error, "", "an older mutation error cannot overwrite newer success state");
+
+  raceMode = "initial";
+  raceBatch = twoExceptionBatch();
+  await raceController.reloadDevelopmentPrefill();
+  const firstReverseSuccess = deferred();
+  const secondReverseSuccess = deferred();
+  firstMutation.promise = firstReverseSuccess.promise;
+  secondMutation.promise = secondReverseSuccess.promise;
+  const readsBeforeReverseSuccess = raceReads;
+  raceRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception" }
+  }));
+  raceRoot.dispatch("click", eventTarget("[data-development-prefill-select-sample]", {
+    dataset: { developmentPrefillSelectSample: "sample-exception-2" }
+  }));
+  raceRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception-2" }
+  }));
+  await settle();
+  raceBatch = twoExceptionBatch(["ready", "confirmed", "failed"]);
+  secondReverseSuccess.resolve({ batch: raceBatch });
+  await settle();
+  raceBatch = twoExceptionBatch(["confirmed", "confirmed", "failed"]);
+  firstReverseSuccess.resolve({ batch: raceBatch });
+  await settle();
+  const convergedState = raceController.getDevelopmentPrefillState();
+  assert.equal(raceReads, readsBeforeReverseSuccess + 1, "the final concurrent mutation settlement performs one authoritative GET even for a terminal snapshot");
+  assert.deepEqual(convergedState.batch.samples.map((sample) => sample.state), ["confirmed", "confirmed", "failed"],
+    "reverse-ordered successful commits converge to the latest server state");
+  assert.match(raceRoot.hosts.visualAnnotationPrefillHost.innerHTML, /data-development-prefill-report>生成开发验证报告/,
+    "terminal report controls become available without a manual refresh");
 
   const writeRoot = fakeRoot();
   const writeProject = { id: "project-write", name: "Write precedence", status: "prepared", activePrefillBatchId: "formal-write" };
@@ -593,7 +672,7 @@ async function verify() {
   assert.match(stylesSource, /\.development-visual-prefill-reason\s*\{/);
   assert.match(stylesSource, /\.development-visual-prefill-field-critical\s*\{/);
   assert.match(stylesSource, /\.development-visual-prefill-review-grid\s*\{/);
-  console.log(JSON.stringify({ ok: true, controls: 4, exactConfirmations: true, terminalPolling: true, staleGuards: true, providerCalls: 0 }, null, 2));
+  console.log(JSON.stringify({ ok: true, controls: 4, exactConfirmations: true, terminalPolling: true, terminalMutationConvergence: true, accessibility: true, staleGuards: true, providerCalls: 0 }, null, 2));
 }
 
 verify().catch((error) => {

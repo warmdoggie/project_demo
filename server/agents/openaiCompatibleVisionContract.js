@@ -23,6 +23,18 @@ function usageMeta(usage) {
   return { available: [promptTokens, completionTokens, totalTokens].some((value) => value !== null), promptTokens, completionTokens, totalTokens };
 }
 
+function aggregateUsage(providerMetas) {
+  return providerMetas.reduce((total, meta) => {
+    const current = meta.usage;
+    if (!current?.available) return total;
+    total.available = true;
+    ["promptTokens", "completionTokens", "totalTokens"].forEach((key) => {
+      if (current[key] !== null) total[key] = (total[key] ?? 0) + current[key];
+    });
+    return total;
+  }, { available: false, promptTokens: null, completionTokens: null, totalTokens: null });
+}
+
 function safeFailureMessage(failureCategory) {
   if (failureCategory === "authentication") return "Visual analyzer authentication failed";
   if (failureCategory === "validation") return "Visual analyzer request was rejected";
@@ -41,6 +53,7 @@ async function requestStructuredVision({ assets, config, contractName, contractE
   const imageBlocks = await Promise.all(assets.map(assetImageBlock));
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   const providerMetas = [];
+  let providerCallCount = 0;
 
   async function requestCompletion(messages) {
     const startedAt = Date.now();
@@ -50,6 +63,7 @@ async function requestStructuredVision({ assets, config, contractName, contractE
       const dispatcher = String(config.proxyUrl || "").trim()
         ? (config.dispatcherFactory ? config.dispatcherFactory(config.proxyUrl) : new ProxyAgent(config.proxyUrl))
         : undefined;
+      providerCallCount += 1;
       response = await fetchImpl(endpoint(config.baseUrl, config.path), {
         method: "POST",
         headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
@@ -68,7 +82,7 @@ async function requestStructuredVision({ assets, config, contractName, contractE
       if (error?.code === "VALIDATION_ERROR") throw error;
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
       throw providerError(safeFailureMessage(diagnostic.failureCategory), {
-        provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
+        provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt, providerCallCount
       });
     }
 
@@ -79,7 +93,7 @@ async function requestStructuredVision({ assets, config, contractName, contractE
       const classification = classifyPromptProviderFailure(response.status, providerMessage);
       throw providerError(safeFailureMessage(classification.failureCategory), {
         provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
-        ...classification
+        providerCallCount, ...classification
       });
     }
     const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
@@ -87,7 +101,7 @@ async function requestStructuredVision({ assets, config, contractName, contractE
     if (!choice || choice.finish_reason !== "stop") {
       throw providerError("Visual analyzer response was incomplete", {
         provider, model: config.model, code: "INCOMPLETE_RESPONSE",
-        failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt
+        failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt, providerCallCount
       });
     }
     const meta = {
@@ -125,6 +139,7 @@ async function requestStructuredVision({ assets, config, contractName, contractE
     error.provider = error.provider || provider;
     error.model = error.model || config.model;
     error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
+    error.providerCallCount = error.providerCallCount || providerCallCount;
     error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({
       ...attempt,
       providerRequestId: providerMetas[index]?.providerRequestId || attempt.providerRequestId || null,
@@ -138,6 +153,8 @@ async function requestStructuredVision({ assets, config, contractName, contractE
     meta: {
       ...latestMeta,
       providerLatencyMs: providerMetas.reduce((total, item) => total + item.providerLatencyMs, 0),
+      providerCallCount,
+      usage: aggregateUsage(providerMetas),
       providerRequestIds: providerMetas.map((item) => item.providerRequestId).filter(Boolean),
       contractVersion: contracted.contractVersion,
       attempts: contracted.attempts.map((attempt, index) => ({

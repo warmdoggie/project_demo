@@ -102,7 +102,8 @@
       projectId: "", batch: null, report: null,
       selectedSampleId: "", showAll: false,
       pending: new Set(), error: "", pollTimer: null,
-      capability: "unknown", requestVersion: 0
+      capability: "unknown", requestVersion: 0,
+      reconcileAfterMutations: false
     };
     let activeSection = null;
     let currentIdentityKey = null;
@@ -560,7 +561,7 @@
       const recovery = admin.projectId ? `<section class="visual-annotation-admin-recovery"><h3>当前提交</h3>${admin.recoveryItems.length
         ? admin.recoveryItems.map((item) => `<article><p>${escapeHtml(item.sourceSampleId || item.sampleId)} · ${escapeHtml(item.annotationSide)} · v${escapeHtml(item.version)}</p><label>退回原因<input data-visual-return-reason="${escapeHtml(item.submissionId)}"></label><button type="button" data-visual-return-submission-id="${escapeHtml(item.submissionId)}" data-visual-return-project-id="${escapeHtml(item.projectId)}" data-visual-return-sample-id="${escapeHtml(item.sampleId)}">退回返工</button></article>`).join("")
         : "<p>当前没有可退回的已提交标注。</p>"}</section>` : "";
-      hosts.project.innerHTML = `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>${summaries}${recovery}${developmentPrefillMarkup()}`;
+      setDevelopmentHostHtml(hosts.project, `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>${summaries}${recovery}${developmentPrefillMarkup("project")}`);
     }
 
     function projectMetricsMarkup(project, metrics, interactive = true, adminInteractive = false) {
@@ -600,6 +601,28 @@
     };
     const scheduleDevelopmentPoll = typeof options.setTimeout === "function" ? options.setTimeout : setTimeout;
     const cancelDevelopmentPollTimer = typeof options.clearTimeout === "function" ? options.clearTimeout : clearTimeout;
+
+    function captureDevelopmentFocus(host) {
+      const activeElement = host?.ownerDocument?.activeElement || root?.ownerDocument?.activeElement || documentRef?.activeElement;
+      if (!activeElement || typeof host?.contains !== "function" || !host.contains(activeElement)) return null;
+      const attribute = activeElement.getAttributeNames?.().find((name) => name.startsWith("data-development-prefill-"));
+      return attribute ? { attribute, value: activeElement.getAttribute?.(attribute) || "" } : null;
+    }
+
+    function restoreDevelopmentFocus(host, descriptor) {
+      if (!descriptor) return;
+      const candidates = [...(host?.querySelectorAll?.(`[${descriptor.attribute}]`) || [])];
+      const target = candidates.find((candidate) => (candidate.getAttribute?.(descriptor.attribute) || "") === descriptor.value)
+        || host?.querySelector?.("[data-development-prefill-review-region]");
+      if (!target?.focus) return;
+      try { target.focus({ preventScroll: true }); } catch { target.focus(); }
+    }
+
+    function setDevelopmentHostHtml(host, markup) {
+      const focus = captureDevelopmentFocus(host);
+      host.innerHTML = markup;
+      restoreDevelopmentFocus(host, focus);
+    }
 
     function developmentPath(...segments) {
       return ["", "api", "visual-annotations", "projects", encodeURIComponent(developmentPrefill.projectId), "development-prefill", ...segments].join("/");
@@ -707,20 +730,21 @@
       </article>`;
     }
 
-    function developmentReviewMarkup() {
+    function developmentReviewMarkup(hostKey) {
       const sample = selectDevelopmentSample();
       if (!sample) return "";
       const values = new Map(developmentSampleValues(sample).map((entry) => [entry.fieldId, entry]));
       const flags = new Map((sample.reviewFlags || []).map((flag) => [flag.fieldId, flag]));
       const fields = (sample.applicableFields || []).filter((field) => developmentPrefill.showAll || flags.has(field.fieldId));
       const selectable = (developmentPrefill.batch?.samples || []).filter((item) => ["ready", "confirmed"].includes(item.state) && (item.reviewFlags?.length || item.sampleId === sample.sampleId));
-      return `<section class="development-visual-prefill-review">
+      const fieldRegionId = `development-visual-prefill-fields-${hostKey}`;
+      return `<section class="development-visual-prefill-review" data-development-prefill-review-region tabindex="-1">
         <header><div><h4>异常优先复核</h4><p>${escapeHtml(sample.sampleId)} · ${escapeHtml(sample.state)}</p></div><div>${selectable.map((item) => `<button type="button" data-development-prefill-select-sample="${escapeHtml(item.sampleId)}"${item.sampleId === sample.sampleId ? " disabled" : ""}>${escapeHtml(item.sampleId)}</button>`).join("")}</div></header>
         <div class="development-visual-prefill-review-grid">
           <figure><img src="/api/visual-annotations/projects/${encodeURIComponent(developmentPrefill.projectId)}/samples/${encodeURIComponent(sample.sampleId)}/image" alt="${escapeHtml(sample.sampleId)}"><figcaption>受保护的项目样本图</figcaption></figure>
-          <div class="development-visual-prefill-fields">${fields.length ? fields.map((field) => developmentFieldMarkup(sample, field, values.get(field.fieldId), flags.get(field.fieldId))).join("") : "<p>此图没有异常字段。</p>"}</div>
+          <div class="development-visual-prefill-fields" id="${fieldRegionId}">${fields.length ? fields.map((field) => developmentFieldMarkup(sample, field, values.get(field.fieldId), flags.get(field.fieldId))).join("") : "<p>此图没有异常字段。</p>"}</div>
         </div>
-        <footer><button type="button" data-development-prefill-view-all>${developmentPrefill.showAll ? "仅看异常" : "查看全部"}</button>${sample.state === "ready" && flags.size ? `<button type="button" class="primary-button" data-development-prefill-confirm-sample="${escapeHtml(sample.sampleId)}">确认整张并下一张</button>` : ""}</footer>
+        <footer><button type="button" data-development-prefill-view-all aria-expanded="${developmentPrefill.showAll}" aria-controls="${fieldRegionId}">${developmentPrefill.showAll ? "仅看异常" : "查看全部"}</button>${sample.state === "ready" && flags.size ? `<button type="button" class="primary-button" data-development-prefill-confirm-sample="${escapeHtml(sample.sampleId)}">确认整张并下一张</button>` : ""}</footer>
       </section>`;
     }
 
@@ -730,7 +754,7 @@
       return `<section class="development-visual-prefill-report"><h4>开发验证报告</h4><div>${labels.map((label) => `<span>${escapeHtml(label)}</span>`).join("")}</div>${metrics}</section>`;
     }
 
-    function developmentPrefillMarkup() {
+    function developmentPrefillMarkup(hostKey) {
       if (options.getCurrentUser()?.role !== "admin" || developmentPrefill.capability !== "allowed"
         || !developmentPrefill.projectId || developmentPrefill.projectId !== admin.projectId) return "";
       const batch = developmentPrefill.batch;
@@ -739,19 +763,22 @@
       const smoke = samples.find((sample) => sample.sampleId === batch?.smokeSampleId) || samples[0];
       const provenance = smoke?.modelResult?.provenance || {};
       const usage = provenance.usage || {};
+      const maxCompletionCountPerImage = batch?.maxProviderCallsPerImage || 2;
+      const projectedRemainingImageCount = batch?.projectedRemainingImageCount ?? Math.max(Number(batch?.totalImageCount || 0) - 1, 0);
+      const projectedRemainingCompletionCount = batch?.projectedRemainingProviderCallCount ?? projectedRemainingImageCount * maxCompletionCountPerImage;
       const cleanIds = samples.filter((sample) => sample.state === "ready" && !(sample.reviewFlags || []).length).map((sample) => sample.sampleId);
       const reportReady = samples.length && samples.every((sample) => sample.state === "confirmed" || sample.state === "failed");
       const pending = developmentPrefill.pending;
-      const progress = batch ? `<div class="development-visual-prefill-progress"><span>待处理 ${counts.pending}</span><span>运行中 ${counts.running}</span><span>就绪 ${counts.ready}</span><span>失败 ${counts.failed}</span><span>已确认 ${counts.confirmed}</span><button type="button" data-development-prefill-reload${pending.has("reload") || developmentMutationInFlight() ? " disabled" : ""}>刷新进度</button></div>` : "";
-      const smokeDetails = smoke?.modelResult ? `<dl class="development-visual-prefill-smoke-details"><div><dt>提供商 / 模型</dt><dd>${escapeHtml(provenance.provider || batch.provider || "-")} / ${escapeHtml(provenance.resolvedModel || batch.resolvedModel || provenance.requestedModel || batch.requestedModel || "-")}</dd></div><div><dt>验证</dt><dd>${smoke.modelResult.repaired ? "修复后通过" : "通过"}</dd></div><div><dt>延迟</dt><dd>${escapeHtml(provenance.providerLatencyMs ?? "-")} ms</dd></div><div><dt>令牌</dt><dd>${usage.available ? escapeHtml(usage.totalTokens ?? "-") : "不可用"}</dd></div><div><dt>剩余调用</dt><dd>${escapeHtml(batch.projectedRemainingCallCount ?? 0)}</dd></div></dl>` : "";
+      const progress = batch ? `<div class="development-visual-prefill-progress" role="status" aria-live="polite" aria-atomic="true"><span>待处理 ${counts.pending}</span><span>运行中 ${counts.running}</span><span>就绪 ${counts.ready}</span><span>失败 ${counts.failed}</span><span>已确认 ${counts.confirmed}</span><button type="button" data-development-prefill-reload${pending.has("reload") || developmentMutationInFlight() ? " disabled" : ""}>刷新进度</button></div>` : "";
+      const smokeDetails = smoke?.modelResult ? `<dl class="development-visual-prefill-smoke-details"><div><dt>提供商 / 模型</dt><dd>${escapeHtml(provenance.provider || batch.provider || "-")} / ${escapeHtml(provenance.resolvedModel || batch.resolvedModel || provenance.requestedModel || batch.requestedModel || "-")}</dd></div><div><dt>验证</dt><dd>${smoke.modelResult.repaired ? "修复后通过" : "通过"}</dd></div><div><dt>延迟</dt><dd>${escapeHtml(provenance.providerLatencyMs ?? "-")} ms</dd></div><div><dt>令牌</dt><dd>${usage.available ? escapeHtml(usage.totalTokens ?? "-") : "不可用"}</dd></div><div><dt>实际提供商调用</dt><dd>${escapeHtml(provenance.providerCallCount ?? "-")}</dd></div><div><dt>剩余图片 / 最大调用</dt><dd>${escapeHtml(projectedRemainingImageCount)} / ${escapeHtml(projectedRemainingCompletionCount)}</dd></div></dl>` : "";
       const approval = batch && ["ready", "confirmed"].includes(smoke?.state) && !batch.remainingApprovedAt
-        ? `<button type="button" data-development-prefill-approve-remaining${pending.has("approve") ? " disabled" : ""}>批准剩余 ${escapeHtml(batch.projectedRemainingCallCount || 0)} 次调用</button>` : "";
-      const failures = samples.filter((sample) => sample.state === "failed").map((sample) => `<article class="development-visual-prefill-failure"><span>${escapeHtml(sample.sampleId)} · ${escapeHtml(sample.failure?.category || "unknown")}</span>${sample.failure?.retryable ? `<button type="button" data-development-prefill-retry="${escapeHtml(sample.sampleId)}">重试（可能产生费用）</button>` : ""}</article>`).join("");
+        ? `<button type="button" data-development-prefill-approve-remaining${pending.has("approve") ? " disabled" : ""}>批准剩余 ${escapeHtml(projectedRemainingImageCount)} 张图片（最多 ${escapeHtml(projectedRemainingCompletionCount)} 次提供商调用）</button>` : "";
+      const failures = samples.filter((sample) => sample.state === "failed").map((sample) => `<article class="development-visual-prefill-failure"><span>${escapeHtml(sample.sampleId)} · ${escapeHtml(sample.failure?.category || "unknown")}</span>${sample.failure?.retryable ? `<button type="button" data-development-prefill-retry="${escapeHtml(sample.sampleId)}">重试（最多 ${escapeHtml(maxCompletionCountPerImage)} 次提供商调用，可能产生费用）</button>` : ""}</article>`).join("");
       return `<section class="development-visual-prefill-panel">
-        <header><div><p class="eyebrow">Development only</p><h3>测试真实预标注</h3><p>与正式 A/B 标注和裁决完全分离。</p></div>${batch ? "" : `<button type="button" data-development-prefill-smoke${pending.has("smoke") ? " disabled" : ""}>确认费用并测试 1 次调用</button>`}</header>
+        <header><div><p class="eyebrow">Development only</p><h3>测试真实预标注</h3><p>与正式 A/B 标注和裁决完全分离。</p></div>${batch ? "" : `<button type="button" data-development-prefill-smoke${pending.has("smoke") ? " disabled" : ""}>确认费用并测试 1 张图片（最多 2 次提供商调用）</button>`}</header>
         ${progress}${smokeDetails}${approval}${failures}
         ${developmentPrefill.error ? `<p class="development-visual-prefill-error" role="alert">${escapeHtml(developmentPrefill.error)}</p>` : ""}
-        ${developmentReviewMarkup()}
+        ${developmentReviewMarkup(hostKey)}
         ${cleanIds.length ? `<button type="button" data-development-prefill-bulk-confirm>批量确认 ${cleanIds.length} 张无异常图片</button><small>${cleanIds.map(escapeHtml).join(", ")}</small>` : ""}
         ${batch ? `<button type="button" data-development-prefill-report${reportReady && !pending.has("report") ? "" : " disabled"}>生成开发验证报告</button>` : ""}
         ${developmentReportMarkup(developmentPrefill.report)}
@@ -777,7 +804,7 @@
     function renderPrefill() {
       if (!hosts.prefill) return;
       const estimate = admin.estimate;
-      hosts.prefill.innerHTML = `<section data-prefill-mode="simulation">
+      setDevelopmentHostHtml(hosts.prefill, `<section data-prefill-mode="simulation">
         <h3>Simulation mode</h3>
         <p>Image count: ${escapeHtml(estimate?.imageCount ?? 0)}</p>
         <p>Model: ${escapeHtml(estimate?.model || "-")}</p>
@@ -788,7 +815,7 @@
         ${admin.operationErrors.prefill ? `<p role="alert">${escapeHtml(admin.operationErrors.prefill)}</p>` : ""}
         <button type="button" data-visual-estimate${admin.approvalAccepted || admin.approvalInFlight ? " disabled" : ""}>Estimate</button>
         <button type="button" data-visual-approve${!estimate || admin.approvalAccepted || admin.approvalInFlight ? " disabled" : ""}>Approve simulation</button>
-      </section>${developmentPrefillMarkup()}`;
+      </section>${developmentPrefillMarkup("prefill")}`);
     }
 
     function resetDevelopmentPrefill(projectId = "") {
@@ -802,6 +829,7 @@
       developmentPrefill.pending = new Set();
       developmentPrefill.error = "";
       developmentPrefill.capability = "unknown";
+      developmentPrefill.reconcileAfterMutations = false;
     }
 
     async function reloadDevelopmentPrefill({ polling = false } = {}) {
@@ -860,6 +888,7 @@
       const expectedIdentityEpoch = identityEpoch;
       const requestVersion = ++developmentPrefill.requestVersion;
       const pending = developmentPrefill.pending;
+      if (developmentMutationInFlight()) developmentPrefill.reconcileAfterMutations = true;
       pending.add(key);
       cancelDevelopmentPolling();
       developmentPrefill.error = "";
@@ -892,23 +921,30 @@
         }
         if (pending === developmentPrefill.pending
           && developmentContextMatches(projectId, expectedIdentityEpoch)
-          && !developmentMutationInFlight()) scheduleDevelopmentPolling();
+          && !developmentMutationInFlight()) {
+          if (developmentPrefill.reconcileAfterMutations) {
+            developmentPrefill.reconcileAfterMutations = false;
+            await reloadDevelopmentPrefill();
+          } else scheduleDevelopmentPolling();
+        }
       }
     }
 
     function startDevelopmentSmoke() {
-      if (!confirmDevelopmentAction("确认测试 1 次真实模型调用；此操作可能产生费用。")) return Promise.resolve(null);
+      if (!confirmDevelopmentAction("确认测试 1 张图片；最多 2 次提供商调用（1 次分析及最多 1 次结构修复），此操作可能产生费用。")) return Promise.resolve(null);
       return developmentMutation("smoke", ["smoke"], { method: "POST", body: { confirmPaidCall: true } });
     }
 
     function approveDevelopmentRemaining() {
-      const count = developmentPrefill.batch?.projectedRemainingCallCount || 0;
-      if (!confirmDevelopmentAction(`确认批准剩余 ${count} 次真实模型调用；此操作可能产生费用。`)) return Promise.resolve(null);
+      const imageCount = developmentPrefill.batch?.projectedRemainingImageCount || 0;
+      const maximumCompletionCount = developmentPrefill.batch?.projectedRemainingProviderCallCount || 0;
+      if (!confirmDevelopmentAction(`确认批准剩余 ${imageCount} 张图片，最多 ${maximumCompletionCount} 次提供商调用；此操作可能产生费用。`)) return Promise.resolve(null);
       return developmentMutation("approve", ["approve-remaining"], { method: "POST", body: { confirmRemainingCalls: true } });
     }
 
     function retryDevelopmentSample(sampleId) {
-      if (!confirmDevelopmentAction(`确认重试 ${sampleId}；此操作可能再次产生费用。`)) return Promise.resolve(null);
+      const maximumCompletionCount = developmentPrefill.batch?.maxProviderCallsPerImage || 2;
+      if (!confirmDevelopmentAction(`确认重试 ${sampleId}；最多 ${maximumCompletionCount} 次提供商调用，此操作可能再次产生费用。`)) return Promise.resolve(null);
       return developmentMutation(`retry:${sampleId}`, ["samples", encodeURIComponent(sampleId), "retry"], { method: "POST", body: {} });
     }
 
