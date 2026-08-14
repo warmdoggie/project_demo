@@ -234,6 +234,26 @@ async function main() {
   assert.equal(startRequests.at(-1).path, "/api/visual-research/runs/run-existing");
   assert.match(startRoot.innerHTML, /已存在的视觉研究/);
 
+  let refreshedProjects = [];
+  let projectRefreshRequests = 0;
+  const refreshRoot = rootDouble();
+  const refreshController = createVisualResearchWorkspace({
+    root: refreshRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath) => {
+      assert.equal(requestPath, "/api/visual-annotations/projects");
+      projectRefreshRequests += 1;
+      return { projects: refreshedProjects };
+    }
+  });
+  await refreshController.show();
+  assert.match(refreshRoot.innerHTML, /暂无已准备项目/);
+  refreshController.hide();
+  refreshedProjects = [{ id: "project-newly-prepared", name: "刚准备完成的项目", status: "prepared" }];
+  await refreshController.show();
+  assert.equal(projectRefreshRequests, 2, "returning to the workspace must refresh accessible projects");
+  assert.match(refreshRoot.innerHTML, /project-newly-prepared/);
+
   await controller.loadRun("run-1");
   assert.match(root.innerHTML, /确认调用剩余 3 张图片（预计 3 次模型调用）/);
   await root.dispatch("click", eventTarget("[data-visual-research-smoke]"));
@@ -370,6 +390,38 @@ async function main() {
   await pendingMutation;
   assert.match(mutationRoot.innerHTML, /切换后的研究/);
   assert.doesNotMatch(mutationRoot.innerHTML, /过期变更响应/, "a late mutation must not replace a newer run context");
+
+  const strandedMutation = deferred();
+  const resumedPollTimers = [];
+  let runBPolls = 0;
+  const resumedPollRoot = rootDouble();
+  const resumedPollController = createVisualResearchWorkspace({
+    root: resumedPollRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    setTimeout: (callback) => { resumedPollTimers.push(callback); return resumedPollTimers.length; },
+    clearTimeout: () => {},
+    request: async (requestPath, options = {}) => {
+      if (requestPath.endsWith("/run-a") && options.method === "GET") return { run: { ...decisionRun, id: "run-a", researchQuestion: "研究 A" } };
+      if (requestPath.includes("/run-a/rules/") && options.method === "PUT") return strandedMutation.promise;
+      if (requestPath.endsWith("/run-b") && options.method === "GET" && runBPolls++ === 0) {
+        return { run: runFixture({ id: "run-b", status: "analyzing_smoke", researchQuestion: "研究 B 分析中" }) };
+      }
+      if (requestPath.endsWith("/run-b") && options.method === "GET") {
+        return { run: runFixture({ id: "run-b", status: "analyzing_smoke", researchQuestion: "研究 B 已刷新" }) };
+      }
+      throw new Error(`Unexpected resumed poll request: ${options.method} ${requestPath}`);
+    }
+  });
+  await resumedPollController.loadRun("run-a");
+  const pendingStrandedMutation = resumedPollRoot.dispatch("click", eventTarget('[data-rule-decision="accepted"]', { ruleId: "rule-hero-centered" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  await resumedPollController.loadRun("run-b");
+  strandedMutation.resolve({ run: { ...decisionRun, id: "run-a", researchQuestion: "过期研究 A 变更" } });
+  await pendingStrandedMutation;
+  assert.equal(resumedPollTimers.length, 1, "active run B must start polling after replacing mutation A's context");
+  await resumedPollTimers[0]();
+  assert.match(resumedPollRoot.innerHTML, /研究 B 已刷新/);
+  assert.doesNotMatch(resumedPollRoot.innerHTML, /过期研究 A 变更/);
 
   const stalePoll = deferred();
   const pollMutationRoot = rootDouble();

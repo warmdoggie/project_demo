@@ -49,7 +49,6 @@
       generationMessage: "",
       ruleErrors: {},
       projects: [],
-      projectsLoaded: false,
       mutationPending: false
     };
 
@@ -72,6 +71,7 @@
 
     function contextFor(runId = state.runId) {
       state.requestEpoch += 1;
+      state.mutationPending = false;
       return { epoch: state.requestEpoch, runId };
     }
 
@@ -348,13 +348,12 @@
     }
 
     async function discoverProjects() {
-      if (state.projectsLoaded || state.destroyed) return state.projects;
+      if (state.destroyed) return state.projects;
       const context = contextFor(state.runId);
       try {
         const data = await request("/api/visual-annotations/projects", { method: "GET" });
         if (!contextIsCurrent(context)) return state.projects;
         state.projects = (data.projects || []).filter((project) => project.status === "prepared");
-        state.projectsLoaded = true;
         state.message = "";
         render();
         return state.projects;
