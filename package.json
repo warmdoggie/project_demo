@@ -20,6 +20,7 @@
     "verify:visual-research-observation-adapter": "node server/scripts/verifyVisualResearchObservationAdapter.js",
     "verify:visual-research-service": "node server/scripts/verifyVisualResearchService.js",
     "verify:visual-research-synthesis": "node server/scripts/verifyVisualResearchSynthesis.js",
+    "verify:visual-research-runner": "node server/scripts/verifyVisualResearchRunner.js",
     "verify:visual-fabe-registry": "node server/scripts/verifyVisualFabeRegistry.js",
     "verify:visual-sample-manifest": "node server/scripts/verifyVisualSampleManifest.js",
     "verify:visual-annotation-agreement": "node server/scripts/verifyVisualAnnotationAgreement.js",

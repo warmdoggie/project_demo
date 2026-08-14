@@ -32,6 +32,7 @@ const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
 const imageProcessingRunner = require("./services/imageProcessingRunner");
+const visualResearchRunner = require("./services/visualResearchRunner");
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 const { getPool } = require("./repositories/postgresRepository");
 const {
@@ -155,7 +156,8 @@ app.use((err, req, res, next) => {
 const ready = ensureDatabase()
   .then(() => ensureDefaultUser())
   .then(() => generationRunner.recoverInterruptedJobs())
-  .then(() => imageProcessingRunner.recoverInterruptedJobs());
+  .then(() => imageProcessingRunner.recoverInterruptedJobs())
+  .then(() => visualResearchRunner.recoverInterruptedRuns());
 
 if (require.main === module) {
   ready.then(() => {

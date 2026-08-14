@@ -1,0 +1,346 @@
+const assert = require("node:assert/strict");
+const { createVisualResearchObservationAdapter } = require("../agents/visualResearchObservationAdapter");
+const { createVisualResearchService } = require("../services/visualResearchService");
+const { createVisualResearchRunner } = require("../services/visualResearchRunner");
+const { createVisualResearchSynthesisTransport } = require("../agents/visualResearchSynthesisTransport");
+const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
+
+const now = "2026-08-14T00:00:00.000Z";
+const approval = { approvedBy: "owner-1", approvedAt: now, provider: "mock", requestedModel: "vision-test" };
+
+function sourceSample(sampleId, projectId = "project-1") {
+  return {
+    id: sampleId,
+    projectId,
+    sampleId: `manifest-${sampleId}`,
+    referenceAssetId: `asset-${sampleId}`,
+    manifestSample: {
+      normalizedCategory: "face",
+      slot: "hero",
+      productFamily: "serum",
+      suiteId: "suite-1",
+      suiteRole: "primary"
+    },
+    contextFlags: { hasCopy: false, hasPerson: true, hasProps: false, isComparison: false, isSkuSeries: false }
+  };
+}
+
+function storedSample(sampleId, status, extra = {}) {
+  return {
+    sampleId,
+    manifestSampleId: `manifest-${sampleId}`,
+    referenceAssetId: `asset-${sampleId}`,
+    status,
+    attempts: status === "running" ? 1 : 0,
+    ...extra
+  };
+}
+
+function runFixture(id, samples, approvals = { smoke: approval, remaining: approval }, projectId = "project-1") {
+  return {
+    id,
+    projectId,
+    ownerUserId: "owner-1",
+    researchQuestion: "Extract reusable hero-image rules.",
+    status: "analyzing_remaining",
+    manifestDigest: `manifest-digest-${id}`,
+    model: { provider: "mock", requestedModel: "vision-test", estimatedCostPerCallCny: 0 },
+    approvals,
+    samples,
+    synthesis: null,
+    decisions: [],
+    createdBy: "owner-1",
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function observationPayload(task) {
+  return {
+    schemaVersion: "visual-research-observation-v1",
+    sampleId: task.sampleId,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    openDescription: `Direct visual observation for ${task.sampleId}.`,
+    values: task.fields.map(({ fieldId }) => ({ fieldId, state: "unknown", value: null, confidence: 0, evidenceRegions: [] })),
+    anomalies: [],
+    modelMeta: {
+      provider: "ignored-model-meta",
+      requestedModel: "ignored-model-meta",
+      resolvedModel: "ignored-model-meta",
+      latencyMs: 0,
+      usage: { totalTokens: 0 }
+    }
+  };
+}
+
+async function main() {
+  process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+  process.env.VISUAL_ANALYZER_MODEL = "vision-test";
+  let structuredTransportCalls = 0;
+  let structuredRequest;
+  const synthesisTransport = createVisualResearchSynthesisTransport({
+    proxyPreflight: async () => undefined,
+    fetchImpl: async (url, options) => {
+      structuredTransportCalls += 1;
+      structuredRequest = { url, body: JSON.parse(options.body) };
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({
+          model: "synthesis-resolved",
+          choices: [{
+            finish_reason: "stop",
+            message: { content: JSON.stringify({ schemaVersion: "visual-research-synthesis-v1", summary: "Structured synthesis response.", clusters: [], outliers: [], rules: [] }) }
+          }]
+        })
+      };
+    }
+  });
+  const structuredResult = await synthesisTransport.requestStructuredText({
+    task: { kind: "visual_research_synthesis", samples: [] },
+    providerConfig: { provider: "test-provider", baseUrl: "https://provider.example/v1", apiKey: "test-key", model: "synthesis-test", path: "/chat/completions" }
+  });
+  assert.equal(structuredTransportCalls, 1, "configured synthesis uses one injected structured-text transport call");
+  assert.equal(structuredRequest.url, "https://provider.example/v1/chat/completions");
+  assert.equal(structuredRequest.body.model, "synthesis-test");
+  assert.equal(JSON.parse(structuredRequest.body.messages[1].content).kind, "visual_research_synthesis");
+  assert.equal(structuredResult.data.summary, "Structured synthesis response.");
+  const mainSampleIds = ["sample-1", "sample-2", "sample-3"];
+  const smokeSampleIds = ["smoke-1", "smoke-2", "smoke-3"];
+  const recoverySampleIds = ["recovery-pending", "recovery-expired", "recovery-unapproved"];
+  const digestSampleIds = ["digest-1", "digest-2"];
+  const allSampleIds = [...mainSampleIds, ...smokeSampleIds, ...recoverySampleIds, ...digestSampleIds];
+  let db = {
+    visualResearchRuns: [
+      runFixture("run-1", mainSampleIds.map((sampleId) => storedSample(sampleId, "pending"))),
+      runFixture("run-smoke", smokeSampleIds.map((sampleId, index) => storedSample(sampleId, index === 0 ? "pending" : "waiting")), { smoke: approval, remaining: null }, "project-smoke"),
+      runFixture("run-recovery-pending", [storedSample("recovery-pending", "pending")], undefined, "project-recovery-pending"),
+      runFixture("run-recovery-expired", [storedSample("recovery-expired", "running", {
+        claim: { claimId: "interrupted-claim", claimedAt: "2026-08-13T23:00:00.000Z", leaseExpiresAt: "2026-08-13T23:05:00.000Z" }
+      })], undefined, "project-recovery-expired"),
+      runFixture("run-recovery-unapproved", [storedSample("recovery-unapproved", "pending")], { smoke: null, remaining: null }, "project-recovery-unapproved")
+    ],
+    visualAnnotationSamples: [
+      ...mainSampleIds.map((sampleId) => sourceSample(sampleId)),
+      ...smokeSampleIds.map((sampleId) => sourceSample(sampleId, "project-smoke")),
+      sourceSample("recovery-pending", "project-recovery-pending"),
+      sourceSample("recovery-expired", "project-recovery-expired"),
+      sourceSample("recovery-unapproved", "project-recovery-unapproved"),
+      ...digestSampleIds.map((sampleId) => sourceSample(sampleId, "project-digest"))
+    ],
+    referenceAssets: allSampleIds.map((sampleId) => ({
+      id: `asset-${sampleId}`,
+      ownerUserId: "owner-1",
+      objectKey: `private/visual-research/${sampleId}.png`,
+      mimeType: "image/png"
+    }))
+  };
+  const readDatabase = async () => db;
+  const updateDatabase = async (updater) => {
+    db = await updater(db);
+    return db;
+  };
+  let idCounter = 0;
+  const service = createVisualResearchService({
+    readDatabase,
+    updateDatabase,
+    createId: (prefix) => `${prefix}-${++idCounter}`,
+    clock: () => new Date(now)
+  });
+
+  const transportCalls = [];
+  const activeByRun = new Map();
+  const maxActiveByRun = new Map();
+  let sample2Failures = 0;
+  const observationAdapter = createVisualResearchObservationAdapter({
+    requestVisionContract: async (request) => {
+      const runId = request.assets[0].runId;
+      const active = (activeByRun.get(runId) || 0) + 1;
+      activeByRun.set(runId, active);
+      maxActiveByRun.set(runId, Math.max(maxActiveByRun.get(runId) || 0, active));
+      transportCalls.push({ runId, sampleId: request.task.sampleId, asset: request.assets[0] });
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (request.task.sampleId === "sample-2" && sample2Failures++ === 0) {
+          throw Object.assign(new Error("upstream body with private diagnostics"), { category: "invalid_response", retryable: true });
+        }
+        return {
+          data: observationPayload(request.task),
+          meta: { provider: "mock", requestedModel: "vision-test", resolvedModel: "vision-test", latencyMs: 4, usage: { totalTokens: 7 } }
+        };
+      } finally {
+        activeByRun.set(runId, active - 1);
+      }
+    },
+    clock: () => new Date(now)
+  });
+
+  let synthesisCalls = 0;
+  const synthesizer = createVisualResearchSynthesizer({
+    requestStructuredText: async (request) => {
+      synthesisCalls += 1;
+      const sampleIds = new Set(request.task.samples.map(({ sampleId }) => sampleId));
+      const run = db.visualResearchRuns.find((item) => item.samples.some(({ sampleId }) => sampleIds.has(sampleId)));
+      assert.ok(run.samples.every((sample) => !["pending", "running", "waiting"].includes(sample.status)), "synthesis waits for terminal observation states");
+      return {
+        data: {
+          schemaVersion: "visual-research-synthesis-v1",
+          summary: "Ready observations were synthesized after the approved batch reached terminal states.",
+          clusters: [],
+          outliers: [],
+          rules: []
+        }
+      };
+    }
+  });
+
+  const resolvedAssetIds = [];
+  const providerConfigs = [];
+  const runner = createVisualResearchRunner({
+    service,
+    observationAdapter: {
+      analyzeVisualResearchImage: (input) => {
+        providerConfigs.push(input.providerConfig);
+        return observationAdapter.analyzeVisualResearchImage(input);
+      }
+    },
+    synthesizer,
+    readDatabase,
+    assetToDataUrl: async (asset) => {
+      resolvedAssetIds.push(asset.id);
+      return `data:${asset.mimeType};base64,aW1hZ2U=`;
+    },
+    clock: () => new Date(now)
+  });
+
+  const firstWake = runner.wake("run-1");
+  const duplicateWake = runner.wake("run-1");
+  assert.strictEqual(duplicateWake, firstWake, "concurrent wakes share one in-flight promise per run");
+  await firstWake;
+
+  let mainRun = await service.getRunInternal("run-1");
+  assert.equal(maxActiveByRun.get("run-1"), 1, "one run never analyzes observations concurrently");
+  assert.deepEqual(mainRun.samples.map(({ status }) => status), ["ready", "failed", "ready"]);
+  assert.equal(mainRun.samples[1].failure.category, "invalid_response");
+  assert.equal(mainRun.samples[1].failure.retryable, true);
+  assert.equal(JSON.stringify(mainRun.samples[1].failure).includes("upstream body"), false, "raw upstream failure content is not persisted");
+  assert.equal(synthesisCalls, 1, "one stable terminal observation snapshot is synthesized once");
+  const firstObservation = structuredClone(mainRun.samples[0].observation);
+
+  await service.retryObservation({ runId: "run-1", sampleId: "sample-2", actor: { id: "owner-1", role: "user" } });
+  await runner.wake("run-1");
+  mainRun = await service.getRunInternal("run-1");
+  assert.deepEqual(mainRun.samples.map(({ status }) => status), ["ready", "ready", "ready"]);
+  assert.deepEqual(mainRun.samples[0].observation, firstObservation, "retrying one failure preserves prior successful observations");
+  assert.deepEqual(
+    transportCalls.filter(({ runId }) => runId === "run-1").map(({ sampleId }) => sampleId),
+    ["sample-1", "sample-2", "sample-3", "sample-2"],
+    "only the failed sample is analyzed again"
+  );
+  assert.equal(synthesisCalls, 2, "retry invalidates and regenerates synthesis once for the new observation snapshot");
+
+  const digestObservation = { ...structuredClone(firstObservation), sampleId: "digest-1", openDescription: "Direct visual observation for digest-1." };
+  db = {
+    ...db,
+    visualResearchRuns: [...db.visualResearchRuns, runFixture("run-digest", [
+      { ...storedSample("digest-1", "ready"), observation: digestObservation },
+      { ...storedSample("digest-2", "failed"), failure: { category: "invalid_response", retryable: true } }
+    ], undefined, "project-digest")]
+  };
+  let digestSynthesisCalls = 0;
+  const digestSynthesizer = createVisualResearchSynthesizer({
+    requestStructuredText: async () => {
+      digestSynthesisCalls += 1;
+      if (digestSynthesisCalls === 1) {
+        await service.retryObservation({ runId: "run-digest", sampleId: "digest-2", actor: { id: "owner-1", role: "user" } });
+      }
+      return {
+        data: {
+          schemaVersion: "visual-research-synthesis-v1",
+          summary: "The current digest was synthesized only after the retry reached a terminal state.",
+          clusters: [],
+          outliers: [],
+          rules: []
+        }
+      };
+    }
+  });
+  const digestRunner = createVisualResearchRunner({
+    service,
+    observationAdapter,
+    synthesizer: digestSynthesizer,
+    readDatabase,
+    assetToDataUrl: async (asset) => {
+      resolvedAssetIds.push(asset.id);
+      return `data:${asset.mimeType};base64,aW1hZ2U=`;
+    },
+    clock: () => new Date(now)
+  });
+  await digestRunner.wake("run-digest");
+  const digestRun = await service.getRunInternal("run-digest");
+  assert.deepEqual(digestRun.samples.map(({ status }) => status), ["ready", "ready"], "a retry created during synthesis is claimed by the existing wake loop");
+  assert.ok(digestRun.synthesis, "stale synthesis is discarded and the new terminal digest is synthesized");
+  assert.equal(digestSynthesisCalls, 2, "the changed observation digest is synthesized exactly once after retry completion");
+
+  await runner.wake("run-smoke");
+  const smokeRun = await service.getRunInternal("run-smoke");
+  assert.deepEqual(smokeRun.samples.map(({ status }) => status), ["ready", "waiting", "waiting"]);
+  assert.equal(smokeRun.synthesis, null, "a run waiting for remaining approval stops after smoke");
+  assert.equal(transportCalls.filter(({ runId }) => runId === "run-smoke").length, 1);
+
+  const recovered = await runner.recoverInterruptedRuns();
+  assert.deepEqual(recovered.sort(), ["run-recovery-expired", "run-recovery-pending"]);
+  assert.equal((await service.getRunInternal("run-recovery-pending")).samples[0].status, "ready");
+  assert.equal((await service.getRunInternal("run-recovery-expired")).samples[0].status, "ready");
+  const unapproved = await service.getRunInternal("run-recovery-unapproved");
+  assert.equal(unapproved.samples[0].status, "pending", "recovery does not run unapproved work");
+  assert.equal(unapproved.approvals.smoke, null, "recovery never creates provider approval");
+
+  assert.ok(transportCalls.every(({ asset }) => asset.url.startsWith("data:image/png;base64,")), "provider inputs contain resolved bytes rather than private storage locations");
+  assert.equal(JSON.stringify(transportCalls).includes("private/visual-research"), false, "private object keys never reach the observation adapter");
+  assert.ok(providerConfigs.every((config) => config.role === "visual_analyzer" && config.provider === "mock" && config.model === "vision-test"), "persisted provider/model approval is rehydrated through the configured visual-analyzer role");
+  assert.equal(resolvedAssetIds.length, transportCalls.length, "each analyzed sample resolves its private image exactly once");
+  const expectedTransportCalls = 8;
+  assert.equal(transportCalls.length, expectedTransportCalls, "fake transport count matches analyzed samples and performs no real calls");
+
+  let terminalReads = 0;
+  const terminalRun = runFixture("run-terminal", [{
+    ...storedSample("terminal-sample", "ready"),
+    observation: firstObservation
+  }]);
+  const runnerWithoutSynthesis = createVisualResearchRunner({
+    service: {
+      claimNextObservation: async () => null,
+      completeObservation: async () => undefined,
+      failObservation: async () => undefined,
+      getRunInternal: async () => {
+        terminalReads += 1;
+        if (terminalReads > 3) throw new Error("runner repeated a terminal snapshot without a synthesis transport");
+        return terminalRun;
+      },
+      saveSynthesis: async () => undefined
+    },
+    observationAdapter,
+    synthesizer: null,
+    readDatabase,
+    assetToDataUrl: async () => "data:image/png;base64,aW1hZ2U="
+  });
+  assert.equal((await runnerWithoutSynthesis.wake("run-terminal")).id, "run-terminal", "an unavailable optional synthesis transport does not spin the startup runner");
+
+  console.log(JSON.stringify({
+    ok: true,
+    maxConcurrencyPerRun: Object.fromEntries(maxActiveByRun),
+    fakeTransportCalls: transportCalls.length,
+    expectedTransportCalls,
+    synthesisCalls,
+    structuredTransportCalls,
+    recoveredRuns: recovered.length
+  }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
