@@ -119,6 +119,7 @@ function loadScripts() {
   for (const file of [
     "uploadFileCollection.js",
     "generationLifecycle.js",
+    "singleOutputState.js",
     "productCardSelection.js",
     "productCardUiAdapters.js",
     "historySelection.js",
