@@ -22,6 +22,7 @@
     "verify:visual-annotation-project": "node server/scripts/verifyVisualAnnotationProjectService.js",
     "verify:visual-annotation-import": "node server/scripts/verifyVisualAnnotationImport.js",
     "verify:visual-annotation-prefill": "node server/scripts/verifyVisualAnnotationPrefill.js",
+    "verify:development-visual-prefill-adapter": "node server/scripts/verifyDevelopmentVisualPrefillAdapter.js",
     "verify:visual-annotation-drafts": "node server/scripts/verifyVisualAnnotationDrafts.js",
     "verify:visual-annotation-adjudication": "node server/scripts/verifyVisualAnnotationAdjudication.js",
     "verify:visual-annotation-http": "node server/scripts/verifyVisualAnnotationHttp.js",
