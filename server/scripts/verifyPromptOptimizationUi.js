@@ -106,8 +106,15 @@ expect(workspace.includes("formatSuiteDiversityError"), "Remaining suite conflic
 expect(workspace.includes("系统已自动调整一次但仍未通过"), "Terminal diversity copy should explain the automatic repair attempt");
 const analysisApprovalSection = workspace.slice(workspace.indexOf("async function approvePromptAnalysis"), workspace.indexOf("async function createPromptOptimizationPlan"));
 expect(analysisApprovalSection.includes("button.disabled = false") && analysisApprovalSection.includes("button.textContent = originalLabel"), "Prompt planning always restores the action button after failure");
+expect(analysisApprovalSection.includes('document.querySelector("#temuGenerateBar").hidden = false'), "Planned Prompts immediately expose suite generation");
+expect(analysisApprovalSection.includes("待生成"), "Planned Prompts use a generation-ready state");
 expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
 const generateSuiteSection = workspace.slice(workspace.indexOf("async function generatePromptSuite"), workspace.indexOf("function renderVerificationReport"));
+const savePosition = generateSuiteSection.indexOf("await savePromptCard(card)");
+const confirmPosition = generateSuiteSection.indexOf("/confirm");
+const generatePosition = generateSuiteSection.indexOf("/generate-suite");
+expect(savePosition >= 0 && savePosition < confirmPosition, "Suite generation saves dirty Prompt cards before confirmation");
+expect(confirmPosition >= 0 && confirmPosition < generatePosition, "Suite generation confirms the plan before starting jobs");
 expect(generateSuiteSection.includes("window.FrameSuiteWorkspace.openTask"), "Prompt suite should open the shared result pane after jobs are created");
 expect(!generateSuiteSection.includes("Promise.allSettled"), "Prompt suite result updates use one task-level poller");
 expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
@@ -125,6 +132,8 @@ expect(
 const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function generatePromptSuite"));
 expect(singleGenerationSection.includes("status.textContent = error.message"), "Single Prompt generation exposes the Provider error beside its action");
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
+expect(!html.includes('id="temuConfirmPlan"'), "Workspace removes the standalone plan confirmation action");
+expect(!html.includes('id="temuConfirmBar"'), "Workspace removes the standalone plan confirmation bar");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
 for (const previewId of ["temuStandardFilePreviews", "temuStyleFilePreviews"]) {
@@ -149,6 +158,7 @@ expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escap
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
 expect(workspace.includes("data-temu-english-copy") && !workspace.includes('data-temu-english-copy readonly'), "English ad copy is editable");
 expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt save persists English ad copy");
+expect(workspace.includes('state.plan?.status === "confirmed" ? "" : "disabled"'), "Per-item generation keeps its confirmation gate");
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
 const renderSuiteJobSection = app.slice(app.indexOf("function renderSuiteJob(detail)"), app.indexOf("function renderPromptSuite"));
