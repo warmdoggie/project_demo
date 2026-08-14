@@ -141,6 +141,73 @@ async function verifyNonActiveDraftPromotion() {
   assert.deepEqual(coordinator.getActiveRef(), { source: "local-draft", id: "draft_b" });
 }
 
+async function verifyPromotionWaitsForSameDraftPendingSave() {
+  const saveGate = deferred();
+  const saveStarted = deferred();
+  const otherSaveGate = deferred();
+  const otherSaveStarted = deferred();
+  const events = [];
+  const drafts = new Map([
+    ["draft_a", { id: "draft_a", userId: "user_a", workflowType: "suite" }],
+    ["draft_b", { id: "draft_b", userId: "user_a", workflowType: "suite" }],
+    ["draft_c", { id: "draft_c", userId: "user_a", workflowType: "suite" }]
+  ]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => {
+        events.push(`put:${draft.id}`);
+        drafts.set(draft.id, draft);
+      },
+      delete: async (_userId, id) => {
+        events.push(`delete:${id}`);
+        drafts.delete(id);
+      }
+    },
+    loadServerTask: async (id) => ({ task: { id }, workflowType: "suite" }),
+    saveActiveView: async (ref) => {
+      events.push(`save:start:${ref.id}`);
+      if (ref.id === "draft_a") {
+        saveStarted.resolve();
+        await saveGate.promise;
+      } else if (ref.id === "draft_b") {
+        otherSaveStarted.resolve();
+        await otherSaveGate.promise;
+      }
+      await Promise.resolve();
+      drafts.set(ref.id, { ...drafts.get(ref.id), saved: true });
+      events.push(`save:put:${ref.id}`);
+    },
+    renderWorkspace: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  const switchFromA = coordinator.activate({ source: "server-task", id: "task_switch_a", workflowType: "suite" });
+  await saveStarted.promise;
+  const promoteA = coordinator.promoteDraft("draft_a", "task_a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(drafts.has("draft_a"), true, "Promotion must not delete while the same draft save is pending");
+
+  saveGate.resolve();
+  await Promise.all([switchFromA, promoteA]);
+  assert(
+    events.indexOf("save:put:draft_a") < events.indexOf("delete:draft_a"),
+    "The pending save must finish before promotion deletes the draft"
+  );
+  assert.equal(drafts.has("draft_a"), false, "A completed pending save must not resurrect a promoted draft");
+
+  await coordinator.activate({ source: "local-draft", id: "draft_b", workflowType: "suite" });
+  const switchFromB = coordinator.activate({ source: "server-task", id: "task_switch_b", workflowType: "suite" });
+  await otherSaveStarted.promise;
+  const promoteC = coordinator.promoteDraft("draft_c", "task_c");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(drafts.has("draft_c"), false, "A save for another draft must not block promotion");
+  otherSaveGate.resolve();
+  await Promise.all([switchFromB, promoteC]);
+  coordinator.dispose();
+}
+
 async function verifyActivationPreservesWorkflowType() {
   const coordinator = createWorkspaceCoordinator({
     currentUserId: "user_a",
@@ -319,11 +386,12 @@ async function main() {
   await verifyFailedDraftSaveKeepsWorkspaceAttached();
   await verifyQueuedHandoff();
   await verifyNonActiveDraftPromotion();
+  await verifyPromotionWaitsForSameDraftPendingSave();
   await verifyActivationPreservesWorkflowType();
   await verifyTargetPreparedBeforeFailingServerLoad();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 20 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 24 })}\n`);
 }
 
 main().catch((error) => {

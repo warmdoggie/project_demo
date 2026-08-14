@@ -538,6 +538,53 @@ async function verifyRejectedPlanningStaysWithOrigin() {
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_error_b").activity.message, undefined);
 }
 
+async function verifyInvalidPlanningInputStaysWithOrigin() {
+  let planningCalls = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      planningCalls += 1;
+      throw new Error("Plan creation must not run for invalid input");
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_invalid_a", "Original Product A");
+  harness.byId("temuProductName").value = "";
+  harness.byId("temuBrand").value = "Unsaved Brand";
+  await assert.doesNotReject(() => workspaceApi.createPromptOptimizationPlan());
+
+  const origin = workspaceApi.getWorkspaceSnapshot("local-draft:draft_invalid_a");
+  assert.equal(planningCalls, 0, "Invalid input must stop before plan creation");
+  assert.equal(origin.activity.planning, false, "Invalid input must not enter planning state");
+  assert.equal(origin.activity.tone, "error");
+  assert(origin.activity.message, "The originating draft must receive a visible validation error");
+  assert.equal(origin.formValues.temuProductName, "", "Validation must retain the invalid value for correction");
+  assert.equal(origin.formValues.temuBrand, "Unsaved Brand", "Validation must retain other unsaved edits");
+  assert.equal(harness.byId("temuProductName").value, "", "Validation must not restore stale form values");
+  assert.equal(harness.byId("temuBrand").value, "Unsaved Brand");
+  assert.equal(harness.byId("temuFormStatus").textContent, origin.activity.message);
+
+  await activateDraft(workspaceApi, "draft_invalid_b", "Valid Product B");
+  const other = workspaceApi.getWorkspaceSnapshot("local-draft:draft_invalid_b");
+  assert.equal(other.activity.message, undefined, "Validation failure must not touch another workspace");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+}
+
+async function verifyTerminalEvictionAndTransientRetention() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const ref = { source: "server-task", id: "task_load_error", workflowType: "suite" };
+
+  await workspaceApi.openServerTask(taskDetailFor("task_load_error", "Cached Product"), { workspaceRef: ref });
+  await workspaceApi.setWorkspaceLoadError(ref, new Error("network unavailable"));
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_load_error").loadError, "network unavailable");
+  assert.equal(harness.byId("temuProductName").value, "Cached Product", "Transient errors retain the cached projection");
+
+  await workspaceApi.evictWorkspace(ref);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_load_error"), null, "Terminal errors evict the cached partition");
+  assert.equal(harness.byId("temuProductName").value, "", "Evicting the active task clears its visible projection");
+}
+
 async function verifyRapidSwitchesKeepLatestWorkspaceVisible() {
   const planning = deferred();
   const taskCreated = deferred();
@@ -1052,6 +1099,8 @@ async function verifyInjectedRequestBehavior() {
     verifyDelayedResultOpenFailureStaysWithOrigin,
     verifyAbortedResultOpenRemainsSilent,
     verifyInjectedRequestBehavior,
+    verifyInvalidPlanningInputStaysWithOrigin,
+    verifyTerminalEvictionAndTransientRetention,
     verifyDelayedPlanningStaysWithOrigin,
     verifyPendingPromotionStaysWithOrigin,
     verifyDelayedUploadStaysWithOrigin,
@@ -1074,7 +1123,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 148 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 162 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

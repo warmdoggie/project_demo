@@ -150,6 +150,13 @@
       try {
         const task = await loadServerTask(taskId, { signal: new AbortController().signal });
         if (!task) throw new Error(`Server task ${taskId} was not found`);
+        if (
+          pendingActiveSave
+          && pendingActiveSaveRef?.source === "local-draft"
+          && pendingActiveSaveRef.id === localDraftId
+        ) {
+          await pendingActiveSave;
+        }
         await draftStore.delete(currentUserId, localDraftId);
         return task;
       } catch (error) {

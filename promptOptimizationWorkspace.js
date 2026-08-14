@@ -249,6 +249,21 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return activeRender;
   }
 
+  async function evictWorkspace(ref) {
+    const key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref);
+    const wasActive = suiteStore.getActiveKey() === key;
+    suiteStore.remove(key);
+    renderTokensByKey.delete(key);
+    if (!wasActive) return false;
+    const renderToken = ++renderSequence;
+    activeRender = Promise.resolve(renderActiveSnapshot(
+      global.FrameSuiteWorkspaceState.createEmptySuiteSnapshot(ref),
+      renderToken
+    ));
+    await activeRender;
+    return true;
+  }
+
   function escape(valueToEscape) {
     return String(valueToEscape || "")
       .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
@@ -785,20 +800,23 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   async function createPromptOptimizationPlan() {
     if (state.readOnly) return;
     const operation = beginSuiteOperation();
-    const input = collectPromptOptimizationInput();
-    const captured = captureDraft();
     let taskPromotion = null;
-    updateSuiteOperation(operation, (snapshot) => ({
-      ...snapshot,
-      ...captured,
-      activity: {
-        ...(snapshot.activity || {}),
-        planning: true,
-        message: "正在上传素材并分析商品与风格…",
-        tone: "working"
-      }
-    }));
+    let captured = null;
+    let planningStarted = false;
     try {
+      captured = captureDraft();
+      const input = collectPromptOptimizationInput();
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        ...captured,
+        activity: {
+          ...(snapshot.activity || {}),
+          planning: true,
+          message: "正在上传素材并分析商品与风格…",
+          tone: "working"
+        }
+      }));
+      planningStarted = true;
       const creation = await window.FrameProductCardUiAdapters.runPromptOptimizationPlanCreation({
         collectInput: () => input,
         productCardChooser: window.FrameProductCardChooser,
@@ -854,11 +872,16 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
           error = promotionError;
         }
       }
-      updateOperationActivity(operation, {
-        planning: false,
-        message: error.message || "方案生成失败，请重试。",
-        tone: "error"
-      });
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        ...(!planningStarted && captured ? captured : {}),
+        activity: {
+          ...(snapshot.activity || {}),
+          planning: false,
+          message: error.message || "方案生成失败，请重试。",
+          tone: "error"
+        }
+      }));
       await refreshPromptExecutionLog(error.details?.stageRunId, operation);
     }
   }
@@ -1199,6 +1222,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     renderActiveSnapshot,
     prepareWorkspace,
     setWorkspaceLoadError,
+    evictWorkspace,
     getWorkspaceSnapshot(key) {
       return suiteStore.get(key);
     },

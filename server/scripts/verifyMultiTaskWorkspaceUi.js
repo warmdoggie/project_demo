@@ -9,7 +9,13 @@ const {
   mountWorkspaceTaskList,
   visibleGroupEntries
 } = require("../../workspaceTaskList");
-const { createGenerationWorkspaceFacade, dispatchGenerationWorkspace, startNewGenerationWorkflow } = require("../../app");
+const {
+  createGenerationWorkspaceFacade,
+  dispatchGenerationWorkspace,
+  handleGenerationActivationError,
+  isTerminalServerTaskLoadError,
+  startNewGenerationWorkflow
+} = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -143,6 +149,49 @@ async function verifyPromotionIdentitySurvivesRefreshFailure() {
   assert.equal(compatible.syncError.message, "task list refresh unavailable");
   assert.deepEqual(activeRef, { source: "server-task", id: "task_c" });
   assert.deepEqual(promoted, [["draft_a", "task_a"], ["draft_b", "task_b"], ["draft_c", "task_c"]]);
+}
+
+async function verifyTerminalActivationEvictionAndTransientRetention() {
+  const cached = new Set(["server-task:task_gone", "server-task:task_retry"]);
+  const views = [];
+  let activeRef = { source: "server-task", id: "task_gone", workflowType: "suite" };
+  let refreshCount = 0;
+  const dependencies = {
+    suiteWorkspace: {
+      async evictWorkspace(ref) { cached.delete(`${ref.source}:${ref.id}`); }
+    },
+    taskList: {
+      async refresh() {
+        refreshCount += 1;
+        throw new Error("sidebar unavailable");
+      }
+    },
+    getActiveWorkspaceRef: () => activeRef,
+    setActiveWorkspaceRef: (ref) => { activeRef = ref; },
+    showView: (view) => views.push(view),
+    showMessage: () => {}
+  };
+  const missing = Object.assign(new Error("task was removed"), { status: 404, code: "NOT_FOUND" });
+  const evicted = await handleGenerationActivationError(missing, activeRef, dependencies);
+  assert.equal(evicted.evicted, true);
+  assert.equal(cached.has("server-task:task_gone"), false, "A 404 activation must evict the cached task");
+  assert.equal(activeRef, null, "Evicting the active task must clear its global active projection");
+  assert.equal(refreshCount, 1, "Terminal eviction attempts a best-effort sidebar refresh");
+
+  activeRef = { source: "server-task", id: "task_retry", workflowType: "suite" };
+  const transient = Object.assign(new Error("network unavailable"), { status: 503, code: "UPSTREAM_UNAVAILABLE" });
+  const retained = await handleGenerationActivationError(transient, activeRef, dependencies);
+  assert.equal(retained.evicted, false);
+  assert.equal(cached.has("server-task:task_retry"), true, "Transient activation errors retain cached tasks for retry");
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_retry", workflowType: "suite" });
+  assert.deepEqual(views, ["promptOptimization"]);
+  assert.equal(isTerminalServerTaskLoadError(Object.assign(new Error(), { status: 403 })), true);
+  assert.equal(isTerminalServerTaskLoadError(Object.assign(new Error(), { code: "FORBIDDEN" })), true);
+  assert.equal(
+    isTerminalServerTaskLoadError(Object.assign(new Error(), { status: 401, code: "UNAUTHORIZED" })),
+    false,
+    "Session failures must not be mistaken for task eviction"
+  );
 }
 
 async function verifySidebarActivationPreservesWorkflowType() {
@@ -411,6 +460,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
+  await verifyTerminalActivationEvictionAndTransientRetention();
   await verifySidebarActivationPreservesWorkflowType();
   await verifySidebarHandlesRejectedActivation();
   await verifyDisposedRefreshCannotRender();
@@ -418,7 +468,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 37 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 49 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

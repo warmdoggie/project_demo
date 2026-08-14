@@ -223,12 +223,45 @@ async function resolveCurrentTaskOpen({ runtime, taskId, context = {}, load }) {
   return { detail, openToken };
 }
 
+function isTerminalServerTaskLoadError(error) {
+  return [403, 404].includes(Number(error?.status))
+    || ["NOT_FOUND", "FORBIDDEN"].includes(String(error?.code || "").toUpperCase());
+}
+
+async function handleGenerationActivationError(error, workspaceRef, {
+  suiteWorkspace,
+  taskList,
+  getActiveWorkspaceRef = () => null,
+  setActiveWorkspaceRef = () => {},
+  showView: showTargetView = () => {}
+} = {}) {
+  if (workspaceRef?.source !== "server-task" || !isTerminalServerTaskLoadError(error)) {
+    return { evicted: false };
+  }
+  if (workspaceRef.workflowType === "suite") {
+    showTargetView("promptOptimization");
+    await suiteWorkspace?.evictWorkspace?.(workspaceRef);
+  }
+  const activeRef = getActiveWorkspaceRef();
+  if (activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
+    setActiveWorkspaceRef(null);
+  }
+  try {
+    await taskList?.refresh?.();
+  } catch {
+    // Sidebar synchronization is best-effort after terminal eviction.
+  }
+  return { evicted: true };
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
     dispatchGenerationWorkspace,
+    handleGenerationActivationError,
+    isTerminalServerTaskLoadError,
     resetSuiteResultsView,
     resolveCurrentTaskOpen,
     saveLocalDraftBeforeDispose,
@@ -434,6 +467,14 @@ async function initializeGenerationWorkspace(user) {
       if (reportedActivationErrors.has(error)) return;
       reportedActivationErrors.add(error);
     }
+    const terminalResult = await handleGenerationActivationError(error, workspaceRef, {
+      suiteWorkspace: window.TemuPromptOptimization,
+      taskList: generationWorkspaceTaskList,
+      getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
+      setActiveWorkspaceRef: (ref) => { generationActiveWorkspaceRef = ref; },
+      showView
+    });
+    if (terminalResult.evicted) return;
     if (workspaceRef.workflowType === "suite") {
       showView("promptOptimization");
       const displayedError = workspaceRef.source === "local-draft"
