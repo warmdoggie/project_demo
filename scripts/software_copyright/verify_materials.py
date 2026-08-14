@@ -38,6 +38,19 @@ class SourcePdfReport:
     forbidden_content_clean: bool
 
 
+@dataclass(frozen=True)
+class ApplicationPdfReport:
+    identity_valid: bool
+    required_fields_present: bool
+
+
+@dataclass(frozen=True)
+class SubmissionChecklistReport:
+    identity_valid: bool
+    active_submission_blockers: int
+    signature_upload_present: bool
+
+
 def load_metadata(path: Path) -> dict:
     with path.open(encoding="utf-8") as metadata_file:
         return json.load(metadata_file)
@@ -102,24 +115,116 @@ def inspect_source_pdf(path: Path) -> SourcePdfReport:
     )
 
 
+def inspect_application_pdf(path: Path, metadata: dict) -> ApplicationPdfReport:
+    with pdfplumber.open(path) as document:
+        text = "\n".join(page.extract_text() or "" for page in document.pages)
+        table_cells = [
+            re.sub(r"\s+", "", cell or "")
+            for page in document.pages
+            for table in page.extract_tables()
+            for row in table
+            for cell in row
+        ]
+    normalized_table_text = "\n".join(table_cells)
+
+    identity_valid = all(
+        value in text
+        for value in (
+            metadata["software_name"],
+            metadata["version"],
+            metadata["copyright_owner"],
+        )
+    )
+    required_fields_present = all(
+        label in normalized_table_text
+        for label in (
+            "软件全称",
+            "软件简称",
+            "版本号",
+            "著作权人",
+            "统一社会信用代码",
+            "开发完成日期",
+            "源程序量",
+            "运行环境",
+        )
+    )
+    return ApplicationPdfReport(identity_valid, required_fields_present)
+
+
+def inspect_submission_checklist(
+    path: Path,
+    metadata: dict,
+) -> SubmissionChecklistReport:
+    text = path.read_text(encoding="utf-8")
+    identity_valid = all(
+        value in text
+        for value in (
+            metadata["software_name"],
+            metadata["version"],
+            metadata["copyright_owner"],
+        )
+    )
+    blocker_section = ""
+    if "## 提交前阻断项" in text:
+        blocker_section = text.split("## 提交前阻断项", 1)[1].split("## ", 1)[0]
+    active_submission_blockers = len(
+        re.findall(r"^- \[ \] ", blocker_section, flags=re.MULTILINE)
+    )
+    return SubmissionChecklistReport(
+        identity_valid=identity_valid,
+        active_submission_blockers=active_submission_blockers,
+        signature_upload_present="签章后上传申请确认签章页PDF" in text,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="校验软件著作权材料")
-    parser.add_argument("--source-pdf", type=Path, required=True)
+    parser.add_argument("--source-pdf", type=Path)
+    parser.add_argument("--application-pdf", type=Path)
+    parser.add_argument("--checklist", type=Path)
     args = parser.parse_args()
-    report = inspect_source_pdf(args.source_pdf)
-    valid = (
-        report.page_count == 60
-        and report.source_lines_per_page == [50] * 60
-        and report.header_valid
-        and report.page_numbering_valid
-        and report.forbidden_content_clean
-    )
-    if not valid:
-        raise SystemExit(f"源代码鉴别材料校验失败: {report}")
-    print(
-        "60 pages; 50 source lines on every page; header and page numbering "
-        "valid; forbidden-content scan clean"
-    )
+    if not any((args.source_pdf, args.application_pdf, args.checklist)):
+        parser.error("至少提供一种待校验材料")
+
+    if args.source_pdf:
+        report = inspect_source_pdf(args.source_pdf)
+        valid = (
+            report.page_count == 60
+            and report.source_lines_per_page == [50] * 60
+            and report.header_valid
+            and report.page_numbering_valid
+            and report.forbidden_content_clean
+        )
+        if not valid:
+            raise SystemExit(f"源代码鉴别材料校验失败: {report}")
+        print(
+            "60 pages; 50 source lines on every page; header and page numbering "
+            "valid; forbidden-content scan clean"
+        )
+
+    if bool(args.application_pdf) != bool(args.checklist):
+        parser.error("--application-pdf 与 --checklist 必须同时提供")
+    if args.application_pdf and args.checklist:
+        metadata_path = Path(__file__).resolve().parent / "frame_v1_metadata.json"
+        metadata = load_metadata(metadata_path)
+        application_report = inspect_application_pdf(args.application_pdf, metadata)
+        checklist_report = inspect_submission_checklist(args.checklist, metadata)
+        valid = (
+            application_report.identity_valid
+            and application_report.required_fields_present
+            and checklist_report.identity_valid
+            and checklist_report.active_submission_blockers == 1
+            and checklist_report.signature_upload_present
+        )
+        if not valid:
+            raise SystemExit(
+                "申请信息材料校验失败: "
+                f"application={application_report}, checklist={checklist_report}"
+            )
+        print(
+            "application identity/version valid; required fields present; "
+            "one active submission blocker; signature upload check present"
+        )
 
 
 if __name__ == "__main__":

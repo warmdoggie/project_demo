@@ -1,9 +1,18 @@
 from datetime import date
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
 from reportlab.pdfgen import canvas as pdf_canvas
+
+from scripts.software_copyright.build_text_materials import (
+    build_application_fields,
+    render_application_docx,
+    render_submission_checklist,
+)
 
 from scripts.software_copyright.build_source_material import (
     SourceLine,
@@ -14,6 +23,8 @@ from scripts.software_copyright.build_source_material import (
     validate_deposit_lines,
 )
 from scripts.software_copyright.verify_materials import (
+    inspect_application_pdf,
+    inspect_submission_checklist,
     inspect_source_pdf,
     load_metadata,
     validate_metadata,
@@ -22,6 +33,13 @@ from scripts.software_copyright.verify_materials import (
 
 METADATA_PATH = Path(__file__).resolve().parents[1] / "frame_v1_metadata.json"
 MANIFEST_PATH = Path(__file__).resolve().parents[1] / "source_manifest.json"
+APPLICATION_PDF_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "docs"
+    / "software-copyright"
+    / "frame-v1.0"
+    / "01-申请信息表.pdf"
+)
 
 
 class MetadataValidationTests(unittest.TestCase):
@@ -264,6 +282,154 @@ class SourceMaterialTests(unittest.TestCase):
         validate_deposit_lines(selected)
 
         self.assertEqual(len(selected), 3000)
+
+
+class TextMaterialTests(unittest.TestCase):
+    def test_builder_runs_as_the_documented_direct_script_command(self):
+        repo = Path(__file__).resolve().parents[3]
+        script = repo / "scripts" / "software_copyright" / "build_text_materials.py"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--repo",
+                    str(repo),
+                    "--output-dir",
+                    temp_dir,
+                ],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                check=False,
+            )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("源程序量：3995行", completed.stdout)
+
+    def test_application_fields_never_guess_company_data(self):
+        rows = build_application_fields(load_metadata(METADATA_PATH), 12345)
+        by_label = {row.label: row for row in rows}
+
+        self.assertEqual(by_label["著作权人"].value, "杭州悠觅科技有限公司")
+        self.assertEqual(by_label["源程序量"].value, "12345行")
+        self.assertEqual(by_label["统一社会信用代码"].status, "applicant_action")
+        self.assertEqual(
+            by_label["统一社会信用代码"].value,
+            "申请人根据营业执照填写",
+        )
+
+    def test_checklist_blocks_early_submission(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "checklist.md"
+            render_submission_checklist(load_metadata(METADATA_PATH), output)
+            text = output.read_text(encoding="utf-8")
+
+        self.assertIn("2026年8月31日后再次确认实际开发完成日期", text)
+        self.assertIn("签章后上传申请确认签章页PDF", text)
+        blocker_section = text.split("## 提交前阻断项", 1)[1].split("## ", 1)[0]
+        self.assertEqual(blocker_section.count("- [ ]"), 1)
+
+    def test_checklist_verifier_reports_one_active_blocker(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "checklist.md"
+            metadata = load_metadata(METADATA_PATH)
+            render_submission_checklist(metadata, output)
+            report = inspect_submission_checklist(output, metadata)
+
+        self.assertTrue(report.identity_valid)
+        self.assertTrue(report.signature_upload_present)
+        self.assertEqual(report.active_submission_blockers, 1)
+
+    def test_generated_application_pdf_retains_required_fields(self):
+        report = inspect_application_pdf(
+            APPLICATION_PDF_PATH,
+            load_metadata(METADATA_PATH),
+        )
+
+        self.assertTrue(report.identity_valid)
+        self.assertTrue(report.required_fields_present)
+
+    def test_application_docx_uses_required_preset_and_table_geometry(self):
+        from docx import Document
+        from docx.oxml.ns import qn
+
+        rows = build_application_fields(load_metadata(METADATA_PATH), 12345)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "application.docx"
+            render_application_docx(rows, output)
+            document = Document(output)
+
+        section = document.sections[0]
+        self.assertEqual(section.page_width.twips, 12240)
+        self.assertEqual(section.page_height.twips, 15840)
+        self.assertEqual(
+            [
+                section.top_margin.twips,
+                section.right_margin.twips,
+                section.bottom_margin.twips,
+                section.left_margin.twips,
+            ],
+            [1440, 1440, 1440, 1440],
+        )
+        self.assertEqual(section.header_distance.twips, 708)
+        self.assertEqual(section.footer_distance.twips, 708)
+
+        expected_styles = {
+            "Normal": (22, 0, 120, 300, None),
+            "Heading 1": (32, 360, 200, None, "2E74B5"),
+            "Heading 2": (26, 280, 140, None, "2E74B5"),
+            "Heading 3": (24, 200, 100, None, "1F4D78"),
+        }
+        for style_name, expected in expected_styles.items():
+            style = document.styles[style_name]
+            actual_color = (
+                str(style.font.color.rgb) if style.font.color.rgb is not None else None
+            )
+            spacing = style.element.get_or_add_pPr().get_or_add_spacing()
+            self.assertEqual(
+                (
+                    round(style.font.size.pt * 2),
+                    style.paragraph_format.space_before.twips,
+                    style.paragraph_format.space_after.twips,
+                    int(spacing.get(qn("w:line"))) if spacing.get(qn("w:line")) else None,
+                    actual_color,
+                ),
+                expected,
+            )
+            self.assertEqual(style.font.name, "Calibri")
+
+        table = document.tables[0]
+        table_properties = table._tbl.tblPr
+        table_width = table_properties.find(qn("w:tblW"))
+        self.assertEqual(table_width.get(qn("w:type")), "dxa")
+        self.assertEqual(table_width.get(qn("w:w")), "9360")
+        table_indent = table_properties.find(qn("w:tblInd"))
+        self.assertEqual(table_indent.get(qn("w:w")), "120")
+        self.assertEqual(table_indent.get(qn("w:type")), "dxa")
+        expected_widths = [1800, 3480, 1440, 2640]
+        self.assertEqual(
+            [int(column.get(qn("w:w"))) for column in table._tbl.tblGrid.gridCol_lst],
+            expected_widths,
+        )
+        for row in table.rows:
+            self.assertIsNotNone(row._tr.get_or_add_trPr().find(qn("w:cantSplit")))
+            self.assertEqual(
+                [int(cell._tc.tcPr.tcW.get(qn("w:w"))) for cell in row.cells],
+                expected_widths,
+            )
+        cell_margins = table_properties.find(qn("w:tblCellMar"))
+        self.assertEqual(
+            {
+                side: int(cell_margins.find(qn(f"w:{side}")).get(qn("w:w")))
+                for side in ("top", "bottom", "start", "end")
+            },
+            {"top": 80, "bottom": 80, "start": 120, "end": 120},
+        )
+        header_fill = table.rows[0].cells[0]._tc.tcPr.find(qn("w:shd"))
+        self.assertEqual(header_fill.get(qn("w:fill")), "E8EEF5")
 
 
 if __name__ == "__main__":
