@@ -37,10 +37,19 @@ function eventTarget(selector, extraDataset = {}) {
   const match = selector.match(/^\[data-([a-z0-9-]+)(?:="([^"]+)")?\]$/);
   assert.ok(match, `Unsupported test selector: ${selector}`);
   const property = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-  return {
+  const target = {
     dataset: { [property]: match[2] || "", ...extraDataset },
-    matches: (candidate) => candidate === selector
+    matches: (candidate) => candidate === selector,
+    closest: (candidate) => candidate === selector ? target : null
   };
+  return target;
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((onResolve, onReject) => { resolve = onResolve; reject = onReject; });
+  return { promise, resolve, reject };
 }
 
 const baseSamples = [
@@ -84,6 +93,7 @@ const rule = {
   contradictingEvidence: [{ sampleId: "sample-4", fieldIds: ["D03.F021"] }],
   confidence: 0.82,
   evidenceStrength: "curated_correlation",
+  requiresOwnerDecision: true,
   rationale: "三张可用图片中有两张呈现稳定的居中层级，一张为明显例外。"
 };
 
@@ -105,8 +115,38 @@ const decisionRun = runFixture({
     summary: "主图在主体层级和留白上呈现稳定倾向。",
     rules: [rule],
     denominators: { curated: 4, included: 4, ready: 3, failed: 1, excluded: 0 }
-  }
+  },
+  criticalRuleIds: ["rule-hero-centered"]
 });
+
+const optionalRule = {
+  ...rule,
+  ruleId: "rule-optional-palette",
+  statement: "图片集通常采用低饱和背景。",
+  supportingEvidence: [{ sampleId: "sample-3", fieldIds: ["D07.F051"] }],
+  contradictingEvidence: [],
+  requiresOwnerDecision: false
+};
+
+function publishableRun(decisions) {
+  return runFixture({
+    status: "awaiting_decisions",
+    approvals: {
+      smoke: { imageCount: 1, estimatedCalls: 1, estimatedCostCny: 0.1 },
+      remaining: { imageCount: 3, estimatedCalls: 3, estimatedCostCny: 0.3 }
+    },
+    counts: { total: 4, waiting: 0, pending: 0, running: 0, ready: 4, failed: 0, excluded: 0, analysisDenominator: 4 },
+    denominators: { curated: 4, included: 4, ready: 4, failed: 0, excluded: 0 },
+    samples: baseSamples.map((sample) => ({ ...sample, status: "ready", attempts: 1 })),
+    synthesis: {
+      summary: "可发布的规律集合。",
+      rules: [rule, optionalRule],
+      denominators: { curated: 4, included: 4, ready: 4, failed: 0, excluded: 0 }
+    },
+    decisions,
+    criticalRuleIds: ["rule-hero-centered"]
+  });
+}
 
 async function main() {
   const inputs = {
@@ -125,7 +165,12 @@ async function main() {
     return { run: currentRun, knowledgeSnapshot: { payloadDigest: "digest-1" } };
   };
 
-  const controller = createVisualResearchWorkspace({ root, request, pollDelayMs: 25 });
+  const controller = createVisualResearchWorkspace({
+    root,
+    request,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    pollDelayMs: 25
+  });
   assert.match(navigationHtml, /AI 视觉研究/);
   assert.match(root.innerHTML, /图片集/);
   assert.match(root.innerHTML, /AI 分析/);
@@ -133,6 +178,61 @@ async function main() {
   assert.match(root.innerHTML, /应用验证/);
   assert.doesNotMatch(root.innerHTML, /D01\.F001/);
   assert.match(root.innerHTML, /查看分析细节/);
+  assert.match(root.innerHTML, /role="tablist"/);
+  assert.match(root.innerHTML, /role="tab"[^>]+aria-controls="visual-research-panel-images"/);
+  assert.match(root.innerHTML, /id="visual-research-panel-images"[^>]+role="tabpanel"[^>]+aria-labelledby="visual-research-tab-images"/);
+
+  const analysisTab = eventTarget('[data-visual-research-stage="analysis"]');
+  await root.dispatch("click", { dataset: {}, closest: (selector) => selector === "[data-visual-research-stage]" ? analysisTab : null });
+  assert.match(root.innerHTML, /data-visual-research-stage="analysis"[^>]+aria-selected="true"/, "clicking a child inside a stage tab should activate its tabpanel");
+
+  const startInputs = {
+    "[data-visual-research-project]": { value: "project-prepared" },
+    "[data-visual-research-question]": { value: "总结这组主图的视觉规律" },
+    "[data-visual-research-open-id]": { value: "run-existing" }
+  };
+  const startRoot = rootDouble(startInputs);
+  const startRequests = [];
+  const createdRun = runFixture({ id: "run-created", projectId: "project-prepared", researchQuestion: "总结这组主图的视觉规律" });
+  const existingRun = runFixture({ id: "run-existing", researchQuestion: "已存在的视觉研究" });
+  const startController = createVisualResearchWorkspace({
+    root: startRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath, options = {}) => {
+      startRequests.push({ path: requestPath, options });
+      if (requestPath === "/api/visual-annotations/projects") {
+        return { projects: [
+          { id: "project-draft", name: "未准备项目", status: "draft" },
+          { id: "project-prepared", name: "已准备项目", status: "prepared" }
+        ] };
+      }
+      if (requestPath === "/api/visual-research/runs" && options.method === "POST") return { run: createdRun };
+      if (requestPath === "/api/visual-research/runs/run-existing" && options.method === "GET") return { run: existingRun };
+      throw new Error(`Unexpected start request: ${options.method} ${requestPath}`);
+    }
+  });
+  await startController.show();
+  assert.match(startRoot.innerHTML, /开始新的视觉研究/);
+  assert.match(startRoot.innerHTML, /value="project-prepared"/);
+  assert.doesNotMatch(startRoot.innerHTML, /project-draft/);
+  startInputs["[data-visual-research-question]"].value = "";
+  const requestCountBeforeBlankQuestion = startRequests.length;
+  await startRoot.dispatch("click", eventTarget("[data-visual-research-create]"));
+  assert.equal(startRequests.length, requestCountBeforeBlankQuestion, "a research question is required before creating a run");
+  assert.match(startRoot.innerHTML, /请选择已准备项目并填写研究问题/);
+  startInputs["[data-visual-research-question]"].value = "总结这组主图的视觉规律";
+  await startRoot.dispatch("click", eventTarget("[data-visual-research-create]"));
+  assert.deepEqual(startRequests.at(-1), {
+    path: "/api/visual-research/runs",
+    options: {
+      method: "POST",
+      body: { projectId: "project-prepared", researchQuestion: "总结这组主图的视觉规律" }
+    }
+  });
+  assert.match(startRoot.innerHTML, /总结这组主图的视觉规律/);
+  await startRoot.dispatch("click", eventTarget("[data-visual-research-open]"));
+  assert.equal(startRequests.at(-1).path, "/api/visual-research/runs/run-existing");
+  assert.match(startRoot.innerHTML, /已存在的视觉研究/);
 
   await controller.loadRun("run-1");
   assert.match(root.innerHTML, /确认调用剩余 3 张图片（预计 3 次模型调用）/);
@@ -144,7 +244,7 @@ async function main() {
   currentRun = decisionRun;
   await controller.loadRun("run-1");
   const workspaceHtml = root.innerHTML;
-  assert.match(workspaceHtml, /data-visual-research-stage="rules" aria-selected="true"/, "a decision-ready run should open on its rule cards");
+  assert.match(workspaceHtml, /data-visual-research-stage="rules"[^>]+aria-selected="true"/, "a decision-ready run should open on its rule cards");
   assert.match(workspaceHtml, /data-evidence-kind="supporting"/);
   assert.match(workspaceHtml, /data-evidence-kind="contradicting"/);
   assert.match(workspaceHtml, /支持 2 张/);
@@ -187,6 +287,115 @@ async function main() {
   assert.match(requests.at(-1).path, /\/compile-preview$/);
   assert.match(root.innerHTML, /生成需要单独明确审批/);
 
+  const adminRoot = rootDouble();
+  const adminController = createVisualResearchWorkspace({
+    root: adminRoot,
+    getCurrentUser: () => ({ id: "admin-1", role: "admin" }),
+    request: async () => ({ run: decisionRun })
+  });
+  await adminController.loadRun("run-1");
+  assert.match(adminRoot.innerHTML, /管理员正在只读查看负责人研究/);
+  assert.doesNotMatch(adminRoot.innerHTML, /data-rule-decision=/, "a foreign administrator must not receive owner decision actions");
+  assert.doesNotMatch(adminRoot.innerHTML, /data-rule-edit-statement=/, "a foreign administrator must not receive owner edit controls");
+  assert.doesNotMatch(adminRoot.innerHTML, /data-visual-research-publish/, "a foreign administrator must not receive the owner publish action");
+  assert.match(adminRoot.innerHTML, /data-visual-research-retry="sample-4"/, "an administrator may still operate retry through the service access policy");
+  assert.match(adminRoot.innerHTML, /data-visual-research-exclude="sample-4"/, "an administrator may still operate exclusion through the service access policy");
+
+  const criticalRoot = rootDouble();
+  let criticalRun = publishableRun([
+    { ruleId: "rule-optional-palette", decision: "uncertain" }
+  ]);
+  const criticalController = createVisualResearchWorkspace({
+    root: criticalRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async () => ({ run: criticalRun })
+  });
+  await criticalController.loadRun("run-1");
+  assert.match(criticalRoot.innerHTML, /仍有 1 条关键规律需要明确决定/, "a missing critical decision must block publication");
+  criticalRun = publishableRun([
+    { ruleId: "rule-hero-centered", decision: "uncertain" },
+    { ruleId: "rule-optional-palette", decision: "uncertain" }
+  ]);
+  await criticalController.loadRun("run-1");
+  assert.match(criticalRoot.innerHTML, /仍有 1 条关键规律需要明确决定/);
+  assert.doesNotMatch(criticalRoot.innerHTML, /data-visual-research-publish(?![^>]*disabled)/, "an uncertain critical rule must block publication");
+  criticalRun = publishableRun([
+    { ruleId: "rule-hero-centered", decision: "accepted" },
+    { ruleId: "rule-optional-palette", decision: "uncertain" }
+  ]);
+  await criticalController.loadRun("run-1");
+  assert.match(criticalRoot.innerHTML, /所有发布条件已满足/);
+  assert.match(criticalRoot.innerHTML, /data-visual-research-publish/, "a noncritical uncertain decision must not block publication");
+
+  const switchRoot = rootDouble();
+  const slowLoad = deferred();
+  const switchController = createVisualResearchWorkspace({
+    root: switchRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath) => {
+      if (requestPath.endsWith("/run-slow")) return slowLoad.promise;
+      if (requestPath.endsWith("/run-new")) return { run: runFixture({ id: "run-new", researchQuestion: "新研究上下文" }) };
+      if (requestPath.endsWith("/run-missing")) throw new Error("研究不存在");
+      throw new Error(`Unexpected switch request: ${requestPath}`);
+    }
+  });
+  const pendingSlowLoad = switchController.loadRun("run-slow");
+  await new Promise((resolve) => setImmediate(resolve));
+  await switchController.loadRun("run-new");
+  slowLoad.resolve({ run: runFixture({ id: "run-slow", researchQuestion: "过期研究上下文" }) });
+  await pendingSlowLoad;
+  assert.match(switchRoot.innerHTML, /新研究上下文/);
+  assert.doesNotMatch(switchRoot.innerHTML, /过期研究上下文/, "a late prior-run load must not replace the current run");
+  await assert.rejects(() => switchController.loadRun("run-missing"), /研究不存在/);
+  assert.doesNotMatch(switchRoot.innerHTML, /新研究上下文/, "a failed run switch must not display the previous run under the failed run id");
+  assert.match(switchRoot.innerHTML, /研究不存在/);
+
+  const lateMutation = deferred();
+  const mutationRoot = rootDouble();
+  const mutationController = createVisualResearchWorkspace({
+    root: mutationRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath, options = {}) => {
+      if (requestPath.endsWith("/run-old") && options.method === "GET") return { run: { ...decisionRun, id: "run-old", researchQuestion: "旧研究" } };
+      if (requestPath.includes("/run-old/rules/") && options.method === "PUT") return lateMutation.promise;
+      if (requestPath.endsWith("/run-new") && options.method === "GET") return { run: runFixture({ id: "run-new", researchQuestion: "切换后的研究" }) };
+      throw new Error(`Unexpected mutation request: ${options.method} ${requestPath}`);
+    }
+  });
+  await mutationController.loadRun("run-old");
+  const pendingMutation = mutationRoot.dispatch("click", eventTarget('[data-rule-decision="accepted"]', { ruleId: "rule-hero-centered" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  await mutationController.loadRun("run-new");
+  lateMutation.resolve({ run: { ...decisionRun, id: "run-old", researchQuestion: "过期变更响应" } });
+  await pendingMutation;
+  assert.match(mutationRoot.innerHTML, /切换后的研究/);
+  assert.doesNotMatch(mutationRoot.innerHTML, /过期变更响应/, "a late mutation must not replace a newer run context");
+
+  const stalePoll = deferred();
+  const pollMutationRoot = rootDouble();
+  const pollMutationTimers = [];
+  let pollGets = 0;
+  const pollMutationController = createVisualResearchWorkspace({
+    root: pollMutationRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    setTimeout: (callback) => { pollMutationTimers.push(callback); return pollMutationTimers.length; },
+    clearTimeout: () => {},
+    request: async (requestPath, options = {}) => {
+      if (options.method === "GET" && ++pollGets === 1) return { run: runFixture({ status: "analyzing_smoke", researchQuestion: "初始分析" }) };
+      if (options.method === "GET") return stalePoll.promise;
+      if (requestPath.endsWith("/smoke")) return { run: runFixture({ status: "analyzing_smoke", researchQuestion: "变更后的分析" }) };
+      throw new Error(`Unexpected poll mutation request: ${options.method} ${requestPath}`);
+    }
+  });
+  await pollMutationController.loadRun("run-1");
+  const pendingPoll = pollMutationTimers[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  await pollMutationRoot.dispatch("click", eventTarget("[data-visual-research-smoke]"));
+  stalePoll.resolve({ run: runFixture({ status: "analyzing_smoke", researchQuestion: "过期轮询结果" }) });
+  await pendingPoll;
+  assert.match(pollMutationRoot.innerHTML, /变更后的分析/);
+  assert.doesNotMatch(pollMutationRoot.innerHTML, /过期轮询结果/, "an in-flight poll must not overwrite a newer mutation");
+
   const timers = [];
   const cleared = [];
   const pollingRoot = rootDouble();
@@ -200,7 +409,7 @@ async function main() {
   assert.equal(timers.length, 1, "active observation work should schedule polling");
   pollingController.hide();
   assert.deepEqual(cleared, [1], "hiding should stop the active poll timer");
-  pollingController.show();
+  await pollingController.show();
   assert.equal(timers.length, 2, "showing active work should resume polling");
   pollingController.destroy();
   assert.deepEqual(cleared, [1, 2], "destroying should stop polling");
@@ -210,6 +419,7 @@ async function main() {
   assert.equal(annotationWorkspace.isStrictModeAllowed({ role: "operator" }), false);
   assert.match(navigationHtml, /data-view="visualAnnotation"[^>]+data-admin-visual-annotation[^>]+hidden[\s\S]*?严格标注模式/);
   assert.match(app, /FrameVisualResearchWorkspace\.createVisualResearchWorkspace/);
+  assert.match(app, /FrameVisualResearchWorkspace\.createVisualResearchWorkspace\(\{[\s\S]*?getCurrentUser:\s*\(\)\s*=>\s*currentUser/, "the app must bind owner actions to the current authenticated user");
   assert.match(app, /visualResearchWorkspace\?\.hide\(\)/);
   assert.match(server, /"\/visualResearchWorkspace\.js"/);
   assert.equal(packageJson.scripts["verify:visual-research-ui"], "node server/scripts/verifyVisualResearchUi.js");

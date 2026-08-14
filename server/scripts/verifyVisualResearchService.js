@@ -95,13 +95,17 @@ function observationFor(sampleId) {
     sampleId,
     ontologyVersion: VISUAL_ONTOLOGY_VERSION,
     openDescription: `Direct visual description for ${sampleId}.`,
-    values: selectApplicableFields(context).map((field) => ({
-      fieldId: field.fieldId,
-      state: field.fieldId === "D03.F017" ? "observed" : "unknown",
-      value: field.fieldId === "D03.F017" ? "product" : null,
-      confidence: field.fieldId === "D03.F017" ? 0.9 : 0,
-      evidenceRegions: field.fieldId === "D03.F017" ? [{ x: 0, y: 0, width: 1, height: 1 }] : []
-    })),
+    values: selectApplicableFields(context).map((field) => {
+      const observedValue = field.fieldId === "D03.F017" ? "product"
+        : field.fieldId === "D01.F001" ? "confirmed_category" : null;
+      return {
+        fieldId: field.fieldId,
+        state: observedValue ? "observed" : "unknown",
+        value: observedValue,
+        confidence: observedValue ? 0.9 : 0,
+        evidenceRegions: observedValue ? [{ x: 0, y: 0, width: 1, height: 1 }] : []
+      };
+    }),
     anomalies: [],
     modelMeta: {
       provider: "mock",
@@ -148,6 +152,22 @@ async function verifyJsonNormalization() {
 }
 
 async function verifyLifecycle() {
+  let configuredDb = JSON.parse(JSON.stringify(db));
+  const configuredService = createVisualResearchService({
+    readDatabase: async () => configuredDb,
+    updateDatabase: async (updater) => { configuredDb = await updater(configuredDb); return configuredDb; },
+    createId: () => "configured-run",
+    projectService: { getProjectInternal: async () => configuredDb.visualAnnotationProjects[0] },
+    resolveVisualAnalyzerConfig: () => ({ provider: "apimart", model: "configured-vision", apiKey: "must-not-persist" })
+  });
+  const configuredRun = await configuredService.createRun({
+    projectId: project.id,
+    researchQuestion: "Use the configured visual analyzer",
+    actor: owner
+  });
+  assert.deepEqual(configuredRun.model, { provider: "apimart", requestedModel: "configured-vision" }, "omitting modelConfig should resolve the configured visual_analyzer role");
+  assert.equal(JSON.stringify(configuredDb.visualResearchRuns).includes("must-not-persist"), false, "readiness credentials must never enter stored run state");
+
   await assert.rejects(
     () => service.createRun({ projectId: project.id, researchQuestion: "Extract reusable hero rules", actor: outsider }),
     { code: "VISUAL_RESEARCH_FORBIDDEN" }
@@ -467,6 +487,25 @@ async function verifyLifecycle() {
     })
   });
   assert.equal(allowedChinese.rules[0].statement, "这种构图采用居中主体和留白背景。", "neutral Chinese visual descriptions remain allowed");
+  await service.saveSynthesis({
+    runId: created.id,
+    synthesis: synthesisFixture({
+      summary: "Criticality projection fixture.",
+      denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },
+      rules: [
+        synthesisRule({
+          ruleId: "rule-critical",
+          statement: "Keep the confirmed product type unchanged.",
+          supportingEvidence: [{ sampleId: "sample-1", fieldIds: ["D01.F001"] }]
+        }),
+        synthesisRule({ ruleId: "rule-optional", statement: "Keep the subject centered.", supportingEvidence })
+      ]
+    })
+  });
+  const criticalProjection = await service.getRunPublic(created.id, owner);
+  assert.deepEqual(criticalProjection.criticalRuleIds, ["rule-critical"], "public runs expose ontology-derived critical rule ids");
+  assert.equal(criticalProjection.synthesis.rules.find((item) => item.ruleId === "rule-critical").requiresOwnerDecision, true);
+  assert.equal(criticalProjection.synthesis.rules.find((item) => item.ruleId === "rule-optional").requiresOwnerDecision, false);
   const synthesis = synthesisFixture({
     summary: "Centered hero compositions recur in the included set.",
     denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },

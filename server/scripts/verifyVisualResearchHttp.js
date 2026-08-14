@@ -78,6 +78,20 @@ async function main() {
     assert.equal(created.response.status, 201);
     const runId = created.payload.data.run.id;
     assert.deepEqual(created.payload.data.run.model, { provider: "mock", requestedModel: "vision-test" });
+    const previousAnalyzerProvider = process.env.VISUAL_ANALYZER_PROVIDER;
+    const previousAnalyzerModel = process.env.VISUAL_ANALYZER_MODEL;
+    process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+    process.env.VISUAL_ANALYZER_MODEL = "http-vision-default";
+    const configuredDefault = await request(baseUrl, "POST", "/api/visual-research/runs", "owner", {
+      projectId: "project-1",
+      researchQuestion: "Use configured analyzer"
+    });
+    assert.equal(configuredDefault.response.status, 201);
+    assert.deepEqual(configuredDefault.payload.data.run.model, { provider: "mock", requestedModel: "http-vision-default" });
+    if (previousAnalyzerProvider === undefined) delete process.env.VISUAL_ANALYZER_PROVIDER;
+    else process.env.VISUAL_ANALYZER_PROVIDER = previousAnalyzerProvider;
+    if (previousAnalyzerModel === undefined) delete process.env.VISUAL_ANALYZER_MODEL;
+    else process.env.VISUAL_ANALYZER_MODEL = previousAnalyzerModel;
     assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "outsider")).response.status, 403);
     assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "admin")).response.status, 200);
 
@@ -119,6 +133,35 @@ async function main() {
     } : run) };
     const excluded = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/samples/sample-2/exclude`, "owner", { reason: "Unreadable image" });
     assert.equal(excluded.response.status, 200);
+
+    db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
+      ...run,
+      samples: run.samples.map((sample) => sample.sampleId === "sample-1"
+        ? { ...sample, status: "ready", observation: { sampleId: "sample-1", values: [{ fieldId: "D01.F001", state: "observed" }] } }
+        : { ...sample, status: "excluded", exclusion: { reason: "Unreadable", excludedBy: owner.id, excludedAt: "2026-08-14T00:00:00.000Z" } }),
+      synthesis: {
+        schemaVersion: "visual-research-synthesis-v1",
+        summary: "Identity evidence requires an owner decision.",
+        clusters: [],
+        outliers: [],
+        rules: [{
+          ruleId: "rule-critical-http",
+          section: "identityLocks",
+          statement: "Keep the confirmed product type unchanged.",
+          appliesTo: { categories: ["face"], slots: ["hero"] },
+          supportingEvidence: [{ sampleId: "sample-1", fieldIds: ["D01.F001"] }],
+          contradictingEvidence: [],
+          confidence: 0.9,
+          evidenceStrength: "curated_correlation",
+          rationale: "The prepared identity evidence supports this lock."
+        }],
+        denominators: { curated: 2, included: 1, ready: 1, failed: 0, excluded: 1 }
+      }
+    } : run) };
+    const criticalProjection = await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "owner");
+    assert.equal(criticalProjection.response.status, 200);
+    assert.deepEqual(criticalProjection.payload.data.run.criticalRuleIds, ["rule-critical-http"]);
+    assert.equal(criticalProjection.payload.data.run.synthesis.rules[0].requiresOwnerDecision, true);
 
     const deniedDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/missing/decision`, "admin", { decision: "accepted" });
     assert.equal(deniedDecision.response.status, 403);

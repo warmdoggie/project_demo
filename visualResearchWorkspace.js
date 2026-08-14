@@ -33,6 +33,7 @@
     if (!root) throw new Error("visual research root is required");
 
     const request = options.request;
+    const getCurrentUser = options.getCurrentUser || (() => null);
     const scheduleTimeout = options.setTimeout || globalThis.setTimeout;
     const cancelTimeout = options.clearTimeout || globalThis.clearTimeout;
     const pollDelayMs = options.pollDelayMs ?? 1500;
@@ -46,11 +47,36 @@
       requestEpoch: 0,
       message: "",
       generationMessage: "",
-      ruleErrors: {}
+      ruleErrors: {},
+      projects: [],
+      projectsLoaded: false,
+      mutationPending: false
     };
 
-    function runPath(...segments) {
-      return ["", "api", "visual-research", "runs", encodeURIComponent(state.runId), ...segments.map(encodeURIComponent)].join("/");
+    function runPathFor(runId, ...segments) {
+      return ["", "api", "visual-research", "runs", encodeURIComponent(runId), ...segments.map(encodeURIComponent)].join("/");
+    }
+
+    function currentUser() {
+      return getCurrentUser() || null;
+    }
+
+    function canAuthorOwnerActions() {
+      return Boolean(state.run?.ownerUserId && currentUser()?.id === state.run.ownerUserId);
+    }
+
+    function canOperateRun() {
+      const user = currentUser();
+      return Boolean(user?.id && (user.id === state.run?.ownerUserId || user.role === "admin"));
+    }
+
+    function contextFor(runId = state.runId) {
+      state.requestEpoch += 1;
+      return { epoch: state.requestEpoch, runId };
+    }
+
+    function contextIsCurrent(context) {
+      return !state.destroyed && context.epoch === state.requestEpoch && context.runId === state.runId;
     }
 
     function sampleImageUrl(sample) {
@@ -60,10 +86,24 @@
     }
 
     function stageTabs() {
-      return `<nav class="visual-research-stage-tabs" aria-label="视觉研究阶段">${stageNames.map(([id, label], index) => {
+      return `<nav class="visual-research-stage-tabs" role="tablist" aria-label="视觉研究阶段">${stageNames.map(([id, label], index) => {
         const selected = state.stage === id;
-        return `<button type="button" data-visual-research-stage="${id}" aria-selected="${selected}"><b>${index + 1}</b><span>${label}</span></button>`;
+        return `<button type="button" id="visual-research-tab-${id}" role="tab" data-visual-research-stage="${id}" aria-controls="visual-research-panel-${id}" aria-selected="${selected}" tabindex="${selected ? "0" : "-1"}"><b>${index + 1}</b><span>${label}</span></button>`;
       }).join("")}</nav>`;
+    }
+
+    function startPanel() {
+      const projects = state.projects;
+      const optionsHtml = projects.length
+        ? projects.map((project) => `<option value="${escapeHtml(project.id)}">${escapeHtml(project.name || project.id)}</option>`).join("")
+        : "<option value=\"\">暂无已准备项目</option>";
+      return `<section class="visual-research-start-panel" aria-label="开始视觉研究">
+        <div><h2>开始新的视觉研究</h2><p>选择已准备的图片项目，并说明希望 AI 总结的问题。</p></div>
+        <label>已准备项目<select data-visual-research-project required${projects.length ? "" : " disabled"}>${optionsHtml}</select></label>
+        <label>研究问题<textarea data-visual-research-question required placeholder="例如：总结这组主图稳定复现的构图与光线规律"></textarea></label>
+        <button type="button" class="primary-button" data-visual-research-create${projects.length ? "" : " disabled"}>创建研究</button>
+        <div class="visual-research-open-existing"><label>已有研究 ID<input data-visual-research-open-id placeholder="输入 runId"></label><button type="button" data-visual-research-open>打开已有研究</button></div>
+      </section>`;
     }
 
     function sampleCard(sample) {
@@ -79,7 +119,7 @@
       return `<article class="visual-research-sample-card" data-sample-status="${escapeHtml(sample.status)}">
         ${sampleImageUrl(sample) ? `<img src="${sampleImageUrl(sample)}" alt="研究图片 ${escapeHtml(sample.sampleId)}">` : ""}
         <div><strong>${escapeHtml(sample.manifestSampleId || sample.sampleId)}</strong><span>${escapeHtml(statusLabels[sample.status] || sample.status)}</span></div>
-        ${failed ? `<div class="visual-research-sample-actions"><button type="button" data-visual-research-retry="${escapeHtml(sample.sampleId)}">重试</button><button type="button" data-visual-research-exclude="${escapeHtml(sample.sampleId)}">排除</button></div>` : ""}
+        ${failed && canOperateRun() ? `<div class="visual-research-sample-actions"><button type="button" data-visual-research-retry="${escapeHtml(sample.sampleId)}">重试</button><button type="button" data-visual-research-exclude="${escapeHtml(sample.sampleId)}">排除</button></div>` : ""}
       </article>`;
     }
 
@@ -89,12 +129,12 @@
       const remainingCount = Math.max(0, samples.length - 1);
       const approval = !run
         ? "<p>载入研究后，可先确认 1 张图片进行试分析。</p>"
-        : !run.approvals?.smoke
+        : !run.approvals?.smoke && canOperateRun()
         ? `<button type="button" class="primary-button" data-visual-research-smoke>确认试分析 1 张图片（预计 1 次模型调用）</button>`
-        : !run.approvals?.remaining && run.status === "awaiting_remaining_approval"
+        : !run.approvals?.remaining && run.status === "awaiting_remaining_approval" && canOperateRun()
         ? `<button type="button" class="primary-button" data-visual-research-remaining>确认调用剩余 ${remainingCount} 张图片（预计 ${remainingCount} 次模型调用）</button>`
         : "<p class=\"visual-research-decision-state\">本轮图片调用范围已确认。</p>";
-      return `<section class="visual-research-stage-panel" data-visual-research-panel="images"${state.stage === "images" ? "" : " hidden"}>
+      return `<section class="visual-research-stage-panel" id="visual-research-panel-images" role="tabpanel" aria-labelledby="visual-research-tab-images" data-visual-research-panel="images"${state.stage === "images" ? "" : " hidden"}>
         <header><p>STAGE 01</p><h2>图片集</h2><span>${escapeHtml(run?.researchQuestion || "准备一组具有共同研究问题的图片")}</span></header>
         <div class="visual-research-sample-grid">${samples.length ? samples.map(sampleCard).join("") : "<p>尚未载入研究图片。</p>"}</div>
         <aside class="visual-research-call-boundary"><strong>模型调用确认</strong>${approval}</aside>
@@ -114,7 +154,7 @@
       const total = counts.total || 0;
       const terminal = (counts.ready || 0) + (counts.failed || 0) + (counts.excluded || 0);
       const progress = total ? Math.round((terminal / total) * 100) : 0;
-      return `<section class="visual-research-stage-panel" data-visual-research-panel="analysis"${state.stage === "analysis" ? "" : " hidden"}>
+      return `<section class="visual-research-stage-panel" id="visual-research-panel-analysis" role="tabpanel" aria-labelledby="visual-research-tab-analysis" data-visual-research-panel="analysis"${state.stage === "analysis" ? "" : " hidden"}>
         <header><p>STAGE 02</p><h2>AI 分析</h2><span>查看整体进度与异常图片，不需要逐字段确认。</span></header>
         <div class="visual-research-analysis-progress"><div><strong>${progress}%</strong><span>${terminal} / ${total} 张已完成</span></div><progress value="${terminal}" max="${Math.max(total, 1)}">${progress}%</progress></div>
         <div class="visual-research-sample-grid">${(state.run?.samples || []).map(sampleCard).join("") || "<p>等待载入分析进度。</p>"}</div>
@@ -148,6 +188,7 @@
           </div>
           <div class="visual-research-rule-decision">
             <span class="visual-research-decision-state">${escapeHtml(decisionLabels[decision?.decision] || "待负责人决定")}</span>
+            ${canAuthorOwnerActions() ? `
             <label>编辑后的规律<textarea data-rule-edit-statement="${escapeHtml(rule.ruleId)}">${escapeHtml(decision?.editedStatement || rule.statement)}</textarea></label>
             <label>决定说明（可选）<input data-rule-edit-rationale="${escapeHtml(rule.ruleId)}" value="${escapeHtml(decision?.rationale || "")}"></label>
             ${state.ruleErrors[rule.ruleId] ? `<p role="alert">${escapeHtml(state.ruleErrors[rule.ruleId])}</p>` : ""}
@@ -157,6 +198,7 @@
               <button type="button" data-rule-decision="rejected" data-rule-id="${escapeHtml(rule.ruleId)}">拒绝</button>
               <button type="button" data-rule-decision="uncertain" data-rule-id="${escapeHtml(rule.ruleId)}">不确定</button>
             </div>
+            ` : "<p>仅研究负责人可以编辑或决定此规律。</p>"}
           </div>
         </div>
       </article>`;
@@ -166,7 +208,7 @@
       const rules = state.run?.synthesis?.rules || [];
       const samples = new Map((state.run?.samples || []).map((sample) => [sample.sampleId, sample]));
       const decisions = new Map((state.run?.decisions || []).map((decision) => [decision.ruleId, decision]));
-      return `<section class="visual-research-stage-panel" data-visual-research-panel="rules"${state.stage === "rules" ? "" : " hidden"}>
+      return `<section class="visual-research-stage-panel" id="visual-research-panel-rules" role="tabpanel" aria-labelledby="visual-research-tab-rules" data-visual-research-panel="rules"${state.stage === "rules" ? "" : " hidden"}>
         <header><p>STAGE 03</p><h2>规律总结</h2><span>${escapeHtml(state.run?.synthesis?.summary || "AI 完成分析后，会在这里汇总可审阅的视觉规律。")}</span></header>
         <div class="visual-research-rule-list">${rules.length ? rules.map((rule) => ruleCard(rule, samples, decisions)).join("") : "<p>尚未生成规律卡片。</p>"}</div>
       </section>`;
@@ -179,18 +221,26 @@
       if ((run.samples || []).some((sample) => !["ready", "excluded"].includes(sample.status))) {
         return "存在失败或未完成图片，需重试或排除后才能发布。";
       }
-      const decisions = new Set((run.decisions || []).map((decision) => decision.ruleId));
-      const remaining = (run.synthesis.rules || []).filter((rule) => !decisions.has(rule.ruleId)).length;
-      if (remaining) return `仍有 ${remaining} 条规律待决定，完成后才能发布。`;
+      const decisions = new Map((run.decisions || []).map((decision) => [decision.ruleId, decision.decision]));
+      const criticalIds = new Set(run.criticalRuleIds || []);
+      const unresolved = (run.synthesis.rules || []).filter((rule) => {
+        if (rule.requiresOwnerDecision !== true && !criticalIds.has(rule.ruleId)) return false;
+        const decision = decisions.get(rule.ruleId);
+        return !decision || decision === "uncertain";
+      }).length;
+      if (unresolved) return `仍有 ${unresolved} 条关键规律需要明确决定，完成后才能发布。`;
       return "";
     }
 
     function validationStage() {
       const blocker = publishBlocker();
       const published = state.run?.status === "published";
-      return `<section class="visual-research-stage-panel" data-visual-research-panel="validation"${state.stage === "validation" ? "" : " hidden"}>
+      const publishAction = canAuthorOwnerActions()
+        ? `<button type="button" class="primary-button" data-visual-research-publish${blocker || published ? " disabled" : ""}>发布规律</button>`
+        : "<button type=\"button\" disabled>仅负责人可发布</button>";
+      return `<section class="visual-research-stage-panel" id="visual-research-panel-validation" role="tabpanel" aria-labelledby="visual-research-tab-validation" data-visual-research-panel="validation"${state.stage === "validation" ? "" : " hidden"}>
         <header><p>STAGE 04</p><h2>应用验证</h2><span>先发布已审定规律，再进入独立的生成审批。</span></header>
-        <div class="visual-research-validation-card"><h3>发布研究规律</h3>${published ? "<p>规律已发布。</p>" : blocker ? `<p role="status">${escapeHtml(blocker)}</p>` : "<p>所有发布条件已满足。</p>"}<button type="button" class="primary-button" data-visual-research-publish${blocker || published ? " disabled" : ""}>发布规律</button></div>
+        <div class="visual-research-validation-card"><h3>发布研究规律</h3>${published ? "<p>规律已发布。</p>" : blocker ? `<p role="status">${escapeHtml(blocker)}</p>` : "<p>所有发布条件已满足。</p>"}${publishAction}</div>
         <div class="visual-research-validation-card"><h3>生成审批边界</h3><p>发布规律不会启动图片生成；生成需单独审批。</p><button type="button" data-visual-research-generation-preview>检查生成审批边界</button>${state.generationMessage ? `<p role="status">${escapeHtml(state.generationMessage)}</p>` : ""}</div>
       </section>`;
     }
@@ -200,7 +250,8 @@
       root.innerHTML = `<div class="visual-research-workspace">
         <header class="visual-research-heading"><div><p>OWNER-LED RESEARCH</p><h1>AI 视觉研究</h1></div><span>从图片证据到可审定规律</span></header>
         ${state.message ? `<p class="visual-research-message" role="status">${escapeHtml(state.message)}</p>` : ""}
-        ${stageTabs()}${imageStage()}${analysisStage()}${rulesStage()}${validationStage()}
+        ${state.run && !canAuthorOwnerActions() ? "<p class=\"visual-research-readonly-notice\" role=\"status\">管理员正在只读查看负责人研究；规律决定、编辑与发布仅对负责人开放。</p>" : ""}
+        ${startPanel()}${stageTabs()}${imageStage()}${analysisStage()}${rulesStage()}${validationStage()}
       </div>`;
     }
 
@@ -212,7 +263,7 @@
     }
 
     function shouldPoll() {
-      return Boolean(state.visible && !state.destroyed && state.runId && activeStatuses.has(state.run?.status));
+      return Boolean(state.visible && !state.destroyed && !state.mutationPending && state.runId && activeStatuses.has(state.run?.status));
     }
 
     function initialStageFor(run) {
@@ -227,19 +278,20 @@
       if (!shouldPoll()) return;
       state.pollTimer = scheduleTimeout(async () => {
         state.pollTimer = null;
-        const epoch = state.requestEpoch;
+        const context = { epoch: state.requestEpoch, runId: state.runId };
+        if (state.mutationPending) return;
         try {
-          const data = await request(runPath(), { method: "GET" });
-          if (state.destroyed || !state.visible || epoch !== state.requestEpoch) return;
+          const data = await request(runPathFor(context.runId), { method: "GET" });
+          if (!state.visible || !contextIsCurrent(context)) return;
           state.run = data.run;
           state.message = "";
           render();
         } catch (error) {
-          if (state.destroyed || !state.visible || epoch !== state.requestEpoch) return;
+          if (!state.visible || !contextIsCurrent(context)) return;
           state.message = error.message || "研究进度刷新失败，请稍后重试。";
           render();
         }
-        schedulePoll();
+        if (contextIsCurrent(context)) schedulePoll();
       }, pollDelayMs);
     }
 
@@ -248,29 +300,128 @@
       if (!normalized) throw new Error("runId is required");
       stopPolling();
       state.runId = normalized;
-      state.requestEpoch += 1;
-      const epoch = state.requestEpoch;
-      const data = await request(runPath(), { method: "GET" });
-      if (state.destroyed || epoch !== state.requestEpoch) return null;
-      state.run = data.run;
-      state.stage = initialStageFor(state.run);
-      state.message = "";
+      const context = contextFor(normalized);
+      state.run = null;
+      state.message = "正在加载视觉研究…";
       render();
-      schedulePoll();
-      return state.run;
+      try {
+        const data = await request(runPathFor(normalized), { method: "GET" });
+        if (!contextIsCurrent(context)) return null;
+        state.run = data.run;
+        state.runId = data.run.id;
+        state.stage = initialStageFor(state.run);
+        state.message = "";
+        render();
+        schedulePoll();
+        return state.run;
+      } catch (error) {
+        if (contextIsCurrent(context)) {
+          state.run = null;
+          state.runId = "";
+          state.message = error.message || "视觉研究加载失败。";
+          render();
+        }
+        throw error;
+      }
     }
 
-    async function updateRun(pathSegments, options) {
+    async function updateRun(pathSegments, options, apply) {
       if (!state.runId) return null;
-      const data = await request(runPath(...pathSegments), options);
-      if (data?.run) state.run = data.run;
-      state.message = "";
-      render();
-      schedulePoll();
-      return data;
+      stopPolling();
+      const runId = state.runId;
+      const context = contextFor(runId);
+      state.mutationPending = true;
+      try {
+        const data = await request(runPathFor(runId, ...pathSegments), options);
+        if (!contextIsCurrent(context)) return data;
+        if (apply) apply(data);
+        else if (data?.run) state.run = data.run;
+        state.message = "";
+        render();
+        return data;
+      } finally {
+        if (contextIsCurrent(context)) {
+          state.mutationPending = false;
+          schedulePoll();
+        }
+      }
+    }
+
+    async function discoverProjects() {
+      if (state.projectsLoaded || state.destroyed) return state.projects;
+      const context = contextFor(state.runId);
+      try {
+        const data = await request("/api/visual-annotations/projects", { method: "GET" });
+        if (!contextIsCurrent(context)) return state.projects;
+        state.projects = (data.projects || []).filter((project) => project.status === "prepared");
+        state.projectsLoaded = true;
+        state.message = "";
+        render();
+        return state.projects;
+      } catch (error) {
+        if (contextIsCurrent(context)) {
+          state.message = error.message || "已准备项目加载失败。";
+          render();
+        }
+        return state.projects;
+      }
+    }
+
+    async function createRunFromStartPanel() {
+      const projectId = root.querySelector?.("[data-visual-research-project]")?.value?.trim() || "";
+      const researchQuestion = root.querySelector?.("[data-visual-research-question]")?.value?.trim() || "";
+      if (!projectId || !researchQuestion) {
+        state.message = "请选择已准备项目并填写研究问题。";
+        render();
+        return null;
+      }
+      stopPolling();
+      const context = contextFor(state.runId);
+      state.mutationPending = true;
+      try {
+        const data = await request("/api/visual-research/runs", {
+          method: "POST",
+          body: { projectId, researchQuestion }
+        });
+        if (!contextIsCurrent(context)) return data.run;
+        state.run = data.run;
+        state.runId = data.run.id;
+        state.stage = initialStageFor(data.run);
+        state.message = "";
+        render();
+        return data.run;
+      } finally {
+        if (!state.destroyed && context.epoch === state.requestEpoch) {
+          state.mutationPending = false;
+          schedulePoll();
+        }
+      }
+    }
+
+    async function checkGenerationBoundary() {
+      if (!state.runId) return;
+      stopPolling();
+      const context = contextFor(state.runId);
+      state.mutationPending = true;
+      try {
+        await request(runPathFor(context.runId, "compile-preview"), { method: "POST", body: {} });
+      } catch (error) {
+        if (contextIsCurrent(context)) {
+          state.generationMessage = error.code === "GENERATION_APPROVAL_REQUIRED"
+            ? "生成需要单独明确审批。"
+            : error.message || "暂时无法检查生成审批边界。";
+          render();
+        }
+      } finally {
+        if (contextIsCurrent(context)) {
+          state.mutationPending = false;
+          schedulePoll();
+        }
+      }
     }
 
     async function recordDecision(target) {
+      if (!canAuthorOwnerActions()) return;
       const ruleId = target.dataset.ruleId;
       const decision = target.dataset.ruleDecision;
       if (!ruleId || !decision) return;
@@ -292,37 +443,42 @@
 
     async function handleClick(event) {
       const target = event.target;
-      const nextStage = target?.dataset?.visualResearchStage;
+      const stageTarget = target?.closest?.("[data-visual-research-stage]")
+        || (target?.dataset?.visualResearchStage ? target : null);
+      const nextStage = stageTarget?.dataset?.visualResearchStage;
       if (nextStage && stageNames.some(([stage]) => stage === nextStage)) {
         state.stage = nextStage;
         render();
         return;
       }
       try {
-        if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchSmoke")) {
+        if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchCreate")) {
+          await createRunFromStartPanel();
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchOpen")) {
+          const runId = root.querySelector?.("[data-visual-research-open-id]")?.value?.trim() || "";
+          if (!runId) {
+            state.message = "请输入要打开的研究 ID。";
+            render();
+          } else {
+            await loadRun(runId);
+          }
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchSmoke") && canOperateRun()) {
           await updateRun(["smoke"], { method: "POST", body: { confirm: true } });
-        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchRemaining")) {
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchRemaining") && canOperateRun()) {
           await updateRun(["approve-remaining"], { method: "POST", body: { confirm: true } });
-        } else if (target?.dataset?.visualResearchRetry) {
+        } else if (target?.dataset?.visualResearchRetry && canOperateRun()) {
           await updateRun(["samples", target.dataset.visualResearchRetry, "retry"], { method: "POST" });
-        } else if (target?.dataset?.visualResearchExclude) {
+        } else if (target?.dataset?.visualResearchExclude && canOperateRun()) {
           await updateRun(["samples", target.dataset.visualResearchExclude, "exclude"], { method: "POST", body: { reason: "负责人确认排除此失败图片" } });
         } else if (target?.dataset?.ruleDecision) {
           await recordDecision(target);
-        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchPublish")) {
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchPublish") && canAuthorOwnerActions()) {
           if (publishBlocker()) return;
-          const data = await request(runPath("publish"), { method: "POST" });
-          state.run = { ...state.run, status: "published", knowledgeSnapshotId: data.knowledgeSnapshot?.payloadDigest || null };
-          render();
+          await updateRun(["publish"], { method: "POST" }, (data) => {
+            state.run = { ...state.run, status: "published", knowledgeSnapshotId: data.knowledgeSnapshot?.payloadDigest || null };
+          });
         } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchGenerationPreview")) {
-          try {
-            await request(runPath("compile-preview"), { method: "POST", body: {} });
-          } catch (error) {
-            state.generationMessage = error.code === "GENERATION_APPROVAL_REQUIRED"
-              ? "生成需要单独明确审批。"
-              : error.message || "暂时无法检查生成审批边界。";
-            render();
-          }
+          await checkGenerationBoundary();
         }
       } catch (error) {
         state.message = error.message || "操作失败，请重试。";
@@ -330,11 +486,12 @@
       }
     }
 
-    function show() {
+    async function show() {
       if (state.destroyed) return;
       state.visible = true;
       root.hidden = false;
       render();
+      await discoverProjects();
       schedulePoll();
     }
 

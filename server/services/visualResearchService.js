@@ -4,8 +4,9 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { sanitizeVisualResearchModelMeta, validateVisualResearchObservation } = require("../visualResearch/observationSchema");
 const { buildVisualResearchEvidenceIndex, validateVisualResearchSynthesis, validateVisualResearchText } = require("../visualResearch/synthesisSchema");
-const { createVisualResearchKnowledgeArtifact } = require("../visualResearch/constraintAdapter");
+const { createVisualResearchKnowledgeArtifact, isCriticalResearchRule } = require("../visualResearch/constraintAdapter");
 const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
+const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
@@ -89,8 +90,8 @@ function annotationContext(sample) {
   };
 }
 
-function modelContract(input, project) {
-  const source = input?.modelConfig || input?.modelContract || project?.visualResearchModel || {};
+function modelContract(input, project, configuredModel) {
+  const source = input?.modelConfig || input?.modelContract || project?.visualResearchModel || configuredModel || {};
   const provider = text(source.provider) || "mock";
   const requestedModel = text(source.requestedModel) || text(source.model) || "visual-research-mock-v1";
   const unitCost = Number(source.estimatedCostPerCallCny);
@@ -240,6 +241,18 @@ function publicRun(run) {
   const provider = text(current.model?.provider);
   const requestedModel = text(current.model?.requestedModel);
   [researchQuestion, provider, requestedModel].forEach(assertSafeTextValue);
+  const normalizedSynthesis = current.synthesis ? normalizeSynthesis(current.synthesis, current) : null;
+  const criticalRuleIds = normalizedSynthesis
+    ? normalizedSynthesis.rules.filter(isCriticalResearchRule).map((rule) => rule.ruleId)
+    : [];
+  const criticalRuleSet = new Set(criticalRuleIds);
+  const publicSynthesis = normalizedSynthesis ? {
+    ...normalizedSynthesis,
+    rules: normalizedSynthesis.rules.map((rule) => ({
+      ...rule,
+      requiresOwnerDecision: criticalRuleSet.has(rule.ruleId)
+    }))
+  } : null;
   return {
     id: current.id,
     projectId: current.projectId,
@@ -255,7 +268,8 @@ function publicRun(run) {
     counts: sampleCounts(current),
     denominators: denominators(current),
     samples: current.samples.map(publicSample),
-    synthesis: current.synthesis ? normalizeSynthesis(current.synthesis, current) : null,
+    synthesis: publicSynthesis,
+    criticalRuleIds,
     decisions: (current.decisions || []).map(publicDecision),
     knowledgeSnapshotId: current.knowledgeSnapshotId || null,
     createdAt: current.createdAt,
@@ -305,6 +319,7 @@ function createVisualResearchService({
   clock = () => new Date(),
   projectService = createVisualAnnotationProjectService({ readDatabase: read, updateDatabase: update }),
   validateObservation = validateVisualResearchObservation,
+  resolveVisualAnalyzerConfig = () => assertPromptRoleReady("visual_analyzer"),
   artifactAuthority
 } = {}) {
   let mutationTail = Promise.resolve();
@@ -342,7 +357,9 @@ function createVisualResearchService({
       if (actor.role !== "admin" && actor.id !== ownerUserId) {
         throw createHttpError(403, "VISUAL_RESEARCH_FORBIDDEN", "Visual research access is not allowed");
       }
-      const model = modelContract(input, project);
+      const configuredModel = input?.modelConfig || input?.modelContract || project?.visualResearchModel
+        ? null : resolveVisualAnalyzerConfig();
+      const model = modelContract(input, project, configuredModel);
       const active = (db.visualResearchRuns || []).find((run) => run.status !== "published"
         && sameContract(run, projectId, manifestDigest, model));
       if (active) {

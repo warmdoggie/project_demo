@@ -573,6 +573,7 @@ function showView(requestedName) {
   if (name === "visualResearch" && !visualResearchWorkspace) {
     visualResearchWorkspace = window.FrameVisualResearchWorkspace.createVisualResearchWorkspace({
       request: apiRequest,
+      getCurrentUser: () => currentUser,
       root: views.visualResearch.el
     });
   }
