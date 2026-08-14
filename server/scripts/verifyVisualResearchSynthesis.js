@@ -71,6 +71,15 @@ function expectInvalid(mutate, message) {
   );
 }
 
+function expectInvalidEvidence(candidateObservations, message) {
+  const evidenceIndex = buildVisualResearchEvidenceIndex({ samples, observations: candidateObservations, denominators });
+  assert.throws(
+    () => validateVisualResearchSynthesis(copy({ ...fixture, denominators }), evidenceIndex),
+    (error) => error?.code === "VISUAL_RESEARCH_SYNTHESIS_INVALID",
+    message
+  );
+}
+
 async function main() {
   let calls = 0;
   let captured;
@@ -100,6 +109,20 @@ async function main() {
   expectInvalid((value) => { value.rules[0].evidenceStrength = "verified_performance"; return value; }, "verified performance without business evidence must fail");
   expectInvalid((value) => { value.rules[0].statement = "This composition increases sales."; return value; }, "unsupported causality must fail");
   expectInvalid((value) => { value.denominators.failed = 0; return value; }, "denominator drift must fail");
+  for (const state of ["unknown", "not_observable", "not_applicable"]) {
+    const candidateObservations = copy(observations);
+    candidateObservations[0].values[0].state = state;
+    expectInvalidEvidence(candidateObservations, `${state} field citations must fail`);
+  }
+  for (const key of [
+    "ruleId", "section", "statement", "appliesTo", "supportingEvidence",
+    "contradictingEvidence", "confidence", "evidenceStrength", "rationale"
+  ]) {
+    expectInvalid((value) => { delete value.rules[0][key]; return value; }, `missing rule ${key} must fail`);
+  }
+  for (const key of ["schemaVersion", "summary", "clusters", "outliers", "rules", "denominators"]) {
+    expectInvalid((value) => { delete value[key]; return value; }, `missing synthesis ${key} must fail`);
+  }
 
   const performance = copy({ ...fixture, denominators });
   performance.rules[0].evidenceStrength = "verified_performance";
@@ -109,7 +132,7 @@ async function main() {
     buildVisualResearchEvidenceIndex({ samples, observations, denominators })
   ).rules[0].businessEvidenceRef, "experiment:hero-2026-08");
 
-  console.log(JSON.stringify({ ok: true, sampleCount: captured.task.samples.length, acceptedRuleCount: synthesis.rules.length, rejectedMutationCount: 9, transportCalls: calls }, null, 2));
+  console.log(JSON.stringify({ ok: true, sampleCount: captured.task.samples.length, acceptedRuleCount: synthesis.rules.length, rejectedMutationCount: 27, transportCalls: calls }, null, 2));
 }
 
 main().catch((error) => {

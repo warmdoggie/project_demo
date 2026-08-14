@@ -93,10 +93,10 @@ function observationFor(sampleId) {
     openDescription: `Direct visual description for ${sampleId}.`,
     values: selectApplicableFields(context).map((field) => ({
       fieldId: field.fieldId,
-      state: "unknown",
-      value: null,
-      confidence: 0,
-      evidenceRegions: []
+      state: field.fieldId === "D03.F017" ? "observed" : "unknown",
+      value: field.fieldId === "D03.F017" ? "product" : null,
+      confidence: field.fieldId === "D03.F017" ? 0.9 : 0,
+      evidenceRegions: field.fieldId === "D03.F017" ? [{ x: 0, y: 0, width: 1, height: 1 }] : []
     })),
     anomalies: [],
     modelMeta: {
@@ -106,6 +106,33 @@ function observationFor(sampleId) {
       latencyMs: 12,
       usage: { totalTokens: 10 }
     }
+  };
+}
+
+function synthesisRule({ ruleId, statement, supportingEvidence, ...overrides }) {
+  return {
+    ruleId,
+    section: "compositionTargets",
+    statement,
+    appliesTo: { categories: ["face"], slots: ["hero"] },
+    supportingEvidence,
+    contradictingEvidence: [],
+    confidence: 0.8,
+    evidenceStrength: "curated_correlation",
+    rationale: "Recurring visual evidence in the included set.",
+    ...overrides
+  };
+}
+
+function synthesisFixture({ summary, denominators, rules = [], ...extra }) {
+  return {
+    schemaVersion: "visual-research-synthesis-v1",
+    summary,
+    clusters: [],
+    outliers: [],
+    rules,
+    denominators,
+    ...extra
   };
 }
 
@@ -276,7 +303,10 @@ async function verifyLifecycle() {
   await service.failObservation({ ...reclaimedThird, runId: created.id, failure: { category: "invalid_response", retryable: false } });
   await service.saveSynthesis({
     runId: created.id,
-    synthesis: { schemaVersion: "visual-research-synthesis-v1", summary: "Preliminary synthesis.", rules: [] }
+    synthesis: synthesisFixture({
+      summary: "Preliminary synthesis.",
+      denominators: { curated: 3, included: 3, ready: 1, failed: 2, excluded: 0 }
+    })
   });
   await assert.rejects(
     () => service.publishKnowledge({
@@ -300,7 +330,10 @@ async function verifyLifecycle() {
   );
   await service.saveSynthesis({
     runId: created.id,
-    synthesis: { schemaVersion: "visual-research-synthesis-v1", summary: "Synthesis before exclusion.", rules: [] }
+    synthesis: synthesisFixture({
+      summary: "Synthesis before exclusion.",
+      denominators: { curated: 3, included: 3, ready: 2, failed: 1, excluded: 0 }
+    })
   });
   await assert.rejects(
     () => service.excludeObservation({ runId: created.id, sampleId: "sample-3", reason: "See https://private.invalid/source", actor: owner }),
@@ -323,45 +356,46 @@ async function verifyLifecycle() {
   await assert.rejects(
     () => service.saveSynthesis({
       runId: created.id,
-      synthesis: { schemaVersion: "visual-research-synthesis-v1", summary: "See https://private.invalid/raw-result", rules: [] }
+      synthesis: synthesisFixture({
+        summary: "See https://private.invalid/raw-result",
+        denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 }
+      })
     }),
     { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
   );
   await assert.rejects(
     () => service.saveSynthesis({
       runId: created.id,
-      synthesis: {
-        schemaVersion: "visual-research-synthesis-v1",
+      synthesis: synthesisFixture({
         summary: "Authorization: Bearer visual-research-secret",
-        rules: []
-      }
+        denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 }
+      })
     }),
     { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
   );
   const supportingEvidence = [{
     sampleId: "sample-1",
-    fieldIds: [observationFor("sample-1").values[0].fieldId]
+    fieldIds: ["D03.F017"]
   }];
   await assert.rejects(
     () => service.saveSynthesis({
       runId: created.id,
-      synthesis: {
-        schemaVersion: "visual-research-synthesis-v1",
+      synthesis: synthesisFixture({
         summary: "Unsupported rule fixture.",
-        rules: [{ ruleId: "rule-no-evidence", statement: "Keep the subject centered." }]
-      }
+        denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },
+        rules: [synthesisRule({ ruleId: "rule-no-evidence", statement: "Keep the subject centered.", supportingEvidence: [] })]
+      })
     }),
     { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
   );
   await assert.rejects(
     () => service.saveSynthesis({
       runId: created.id,
-      synthesis: {
-        schemaVersion: "visual-research-synthesis-v1",
+      synthesis: synthesisFixture({
         summary: "Unexpected provider payload fixture.",
-        rules: [],
+        denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },
         providerPayload: { responseBody: { choices: [], token: "visual-research-secret" } }
-      }
+      })
     }),
     { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
   );
@@ -374,29 +408,29 @@ async function verifyLifecycle() {
     await assert.rejects(
       () => service.saveSynthesis({
         runId: created.id,
-        synthesis: {
-          schemaVersion: "visual-research-synthesis-v1",
+        synthesis: synthesisFixture({
           summary: "Unsupported causal fixture.",
-          rules: [{ ruleId: `rule-causal-${index}`, statement, supportingEvidence }]
-        }
+          denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },
+          rules: [synthesisRule({ ruleId: `rule-causal-${index}`, statement, supportingEvidence })]
+        })
       }),
       { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
     );
   }
   const allowedChinese = await service.saveSynthesis({
     runId: created.id,
-    synthesis: {
-      schemaVersion: "visual-research-synthesis-v1",
+    synthesis: synthesisFixture({
       summary: "这些图像采用清晰的主体层级。",
-      rules: [{ ruleId: "rule-neutral-chinese", statement: "这种构图采用居中主体和留白背景。", supportingEvidence }]
-    }
+      denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },
+      rules: [synthesisRule({ ruleId: "rule-neutral-chinese", statement: "这种构图采用居中主体和留白背景。", supportingEvidence })]
+    })
   });
   assert.equal(allowedChinese.rules[0].statement, "这种构图采用居中主体和留白背景。", "neutral Chinese visual descriptions remain allowed");
-  const synthesis = {
-    schemaVersion: "visual-research-synthesis-v1",
+  const synthesis = synthesisFixture({
     summary: "Centered hero compositions recur in the included set.",
-    rules: [{ ruleId: "rule-1", statement: "Keep the hero subject centrally dominant.", supportingEvidence }]
-  };
+    denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },
+    rules: [synthesisRule({ ruleId: "rule-1", statement: "Keep the hero subject centrally dominant.", supportingEvidence })]
+  });
   await service.saveSynthesis({ runId: created.id, synthesis });
   await assert.rejects(
     () => service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "See https://private.invalid/review", actor: owner }),

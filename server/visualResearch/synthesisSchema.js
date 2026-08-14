@@ -67,11 +67,12 @@ function buildVisualResearchEvidenceIndex({ samples = [], observations = [], den
     if (!sampleId || !metadataBySampleId.has(sampleId) || evidenceSamples[sampleId] || !Array.isArray(observation?.values)) {
       invalid("Every observation must map once to known sample metadata");
     }
-    const fieldIds = observation.values.map((field) => text(field?.fieldId));
+    const fields = observation.values.map((field) => ({ fieldId: text(field?.fieldId), state: text(field?.state) }));
+    const fieldIds = fields.map(({ fieldId }) => fieldId);
     if (fieldIds.some((fieldId) => !fieldId) || new Set(fieldIds).size !== fieldIds.length) {
       invalid("Observation evidence field IDs are invalid");
     }
-    evidenceSamples[sampleId] = { fieldIds };
+    evidenceSamples[sampleId] = { fields };
   });
   return { samples: evidenceSamples, ...(denominators === undefined ? {} : { denominators: clone(denominators) }) };
 }
@@ -82,8 +83,8 @@ function normalizeEvidence(value, evidenceIndex, label) {
     allowedShape(citation, ["sampleId", "fieldIds"], ["sampleId", "fieldIds"], label);
     const sampleId = text(citation.sampleId);
     const fieldIds = stringList(citation.fieldIds, `${label} field IDs`, { nonEmpty: true });
-    const knownFields = new Set(evidenceIndex?.samples?.[sampleId]?.fieldIds || []);
-    if (!knownFields.size || fieldIds.some((fieldId) => !knownFields.has(fieldId))) {
+    const knownFields = new Map((evidenceIndex?.samples?.[sampleId]?.fields || []).map((field) => [field.fieldId, field.state]));
+    if (!knownFields.size || fieldIds.some((fieldId) => knownFields.get(fieldId) !== "observed")) {
       invalid(`${label} must cite ready observations and observed fields`);
     }
     return { sampleId, fieldIds };
@@ -106,7 +107,7 @@ function validateVisualResearchSynthesis(input, evidenceIndex) {
   allowedShape(
     input,
     ["schemaVersion", "summary", "clusters", "outliers", "rules", "denominators"],
-    ["schemaVersion", "summary", "rules"],
+    ["schemaVersion", "summary", "clusters", "outliers", "rules", "denominators"],
     "Synthesis"
   );
   if (input.schemaVersion !== SYNTHESIS_SCHEMA_VERSION || !Array.isArray(input.rules)) {
@@ -117,7 +118,10 @@ function validateVisualResearchSynthesis(input, evidenceIndex) {
     allowedShape(rule, [
       "ruleId", "section", "statement", "appliesTo", "supportingEvidence", "contradictingEvidence",
       "confidence", "evidenceStrength", "businessEvidenceRef", "rationale"
-    ], ["ruleId", "statement", "supportingEvidence"], "Synthesis rule");
+    ], [
+      "ruleId", "section", "statement", "appliesTo", "supportingEvidence",
+      "contradictingEvidence", "confidence", "evidenceStrength", "rationale"
+    ], "Synthesis rule");
     const normalized = {
       ruleId: safeText(rule.ruleId, "Rule ID"),
       statement: safeText(rule.statement, "Rule statement"),
