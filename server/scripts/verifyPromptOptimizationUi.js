@@ -641,8 +641,15 @@ async function verifyTerminalEvictionAndTransientRetention() {
   const harness = createWorkspaceBehaviorHarness();
   const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
   const ref = { source: "server-task", id: "task_load_error", workflowType: "suite" };
+  const inactiveRef = { source: "server-task", id: "task_inactive_deleted", workflowType: "suite" };
 
+  await workspaceApi.openServerTask(taskDetailFor(inactiveRef.id, "Inactive Product"), { workspaceRef: inactiveRef });
   await workspaceApi.openServerTask(taskDetailFor("task_load_error", "Cached Product"), { workspaceRef: ref });
+  await workspaceApi.evictWorkspace(inactiveRef);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_inactive_deleted"), null,
+    "Deleting an inactive suite must remove its cached partition");
+  assert.equal(harness.byId("temuProductName").value, "Cached Product",
+    "Deleting an inactive suite must preserve the active projection");
   await workspaceApi.setWorkspaceLoadError(ref, new Error("network unavailable"));
   assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_load_error").loadError, "network unavailable");
   assert.equal(harness.byId("temuProductName").value, "Cached Product", "Transient errors retain the cached projection");
@@ -650,6 +657,45 @@ async function verifyTerminalEvictionAndTransientRetention() {
   await workspaceApi.evictWorkspace(ref);
   assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_load_error"), null, "Terminal errors evict the cached partition");
   assert.equal(harness.byId("temuProductName").value, "", "Evicting the active task clears its visible projection");
+  assert.equal(harness.byId("temuCreatePlan").disabled, true,
+    "Terminal eviction must leave no actionable orphan plan editor");
+  assert.equal(workspaceApi.isReadOnly(), true, "The empty terminal projection must reject mutation actions");
+}
+
+async function verifySessionPurgeDropsEveryPartitionAndLateCompletion() {
+  const planning = deferred();
+  const taskCreated = deferred();
+  const plan = planResultFor("task_old_session", "Old session plan");
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_old_session" };
+      options.onTaskCreated(task);
+      taskCreated.resolve();
+      await planning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_old_session", "Old Session A");
+  const stalePlanning = workspaceApi.createPromptOptimizationPlan();
+  await taskCreated.promise;
+  await activateDraft(workspaceApi, "draft_old_session_inactive", "Old Session B");
+  await workspaceApi.purgeWorkspaces();
+
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_old_session"), null);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_old_session_inactive"), null);
+  assert.equal(harness.byId("temuProductName").value, "");
+  assert.equal(harness.byId("temuCreatePlan").disabled, true);
+
+  planning.resolve();
+  await stalePlanning;
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_old_session"), null,
+    "An old user's in-flight suite completion must not recreate a purged partition");
+  assert.equal(harness.byId("temuProductName").value, "",
+    "An old user's in-flight suite completion must not repaint the cleared session");
+  assert.equal(harness.byId("temuCreatePlan").disabled, true);
 }
 
 async function verifyRapidSwitchesKeepLatestWorkspaceVisible() {
@@ -1169,6 +1215,7 @@ async function verifyInjectedRequestBehavior() {
     verifyInvalidPlanningInputStaysWithOrigin,
     verifyCaptureFailurePreservesUnsavedForm,
     verifyTerminalEvictionAndTransientRetention,
+    verifySessionPurgeDropsEveryPartitionAndLateCompletion,
     verifyDelayedPlanningStaysWithOrigin,
     verifyPendingPromotionStaysWithOrigin,
     verifyDelayedUploadStaysWithOrigin,
@@ -1191,7 +1238,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 175 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 186 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

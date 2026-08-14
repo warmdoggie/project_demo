@@ -139,4 +139,10 @@ store.rekey("server-task:task_b", { source: "server-task", id: "task_b_rekeyed" 
 assert.equal(store.getActiveKey(), "server-task:task_b_rekeyed");
 assert.deepEqual(renders, ["Product A", "", "B replaced", "B updated", "Product A", "Product A"]);
 
-console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));
+store.clear();
+assert.equal(store.getActiveKey(), null, "Session purge must release the active suite identity");
+for (const key of ["local-draft:draft_b", "server-task:task_a", "server-task:task_b_rekeyed"]) {
+  assert.equal(store.get(key), null, `Session purge must remove cached suite partition ${key}`);
+}
+
+console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));

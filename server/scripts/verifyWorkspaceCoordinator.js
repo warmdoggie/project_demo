@@ -80,6 +80,208 @@ async function verifyDeactivateSavesAndAbortsActiveWorkspace() {
   coordinator.dispose();
 }
 
+async function verifyDiscardActiveDraftNeverSavesOrResurrectsIt() {
+  const draft = { id: "draft_deleted", userId: "user_a", workflowType: "suite" };
+  const drafts = new Map([[draft.id, draft]]);
+  const saved = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, value) => drafts.set(value.id, value),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async () => { throw new Error("No server task expected"); },
+    saveActiveView: async (ref) => {
+      saved.push(ref.id);
+      drafts.set(ref.id, draft);
+    },
+    renderWorkspace: async () => {}
+  });
+
+  const ref = { source: "local-draft", id: draft.id, workflowType: "suite" };
+  await coordinator.activate(ref);
+  drafts.delete(draft.id);
+  await coordinator.discard(ref);
+  await coordinator.deactivate();
+
+  assert.deepEqual(saved, [], "Discarding the active deleted draft must not save it");
+  assert.equal(drafts.has(draft.id), false, "The discarded draft must not be recreated");
+  assert.equal(coordinator.getActiveRef(), null);
+  coordinator.dispose();
+}
+
+async function verifyDiscardWaitsOutPendingSaveThenDeletesAgain() {
+  const saveStarted = deferred();
+  const saveGate = deferred();
+  const drafts = new Map([[
+    "draft_pending_delete", { id: "draft_pending_delete", userId: "user_a", workflowType: "suite" }
+  ]]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, value) => drafts.set(value.id, value),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async (ref) => {
+      const captured = { id: ref.id, userId: "user_a", workflowType: "suite", saved: true };
+      saveStarted.resolve();
+      await saveGate.promise;
+      drafts.set(ref.id, captured);
+    },
+    renderWorkspace: async () => {}
+  });
+
+  const deletedRef = { source: "local-draft", id: "draft_pending_delete", workflowType: "suite" };
+  await coordinator.activate(deletedRef);
+  const activation = coordinator.activate({ source: "server-task", id: "task_after_delete", workflowType: "single" });
+  await saveStarted.promise;
+  drafts.delete(deletedRef.id);
+  const discard = coordinator.discard(deletedRef);
+  saveGate.resolve();
+  await Promise.all([activation, discard]);
+
+  assert.equal(drafts.has(deletedRef.id), false, "A pending save must finish before final draft deletion");
+  assert.deepEqual(coordinator.getActiveRef(), {
+    source: "server-task", id: "task_after_delete", workflowType: "single"
+  }, "Discarding an old pending save must not cancel the newer activation");
+  coordinator.dispose();
+}
+
+async function verifyDiscardCannotReattachDraftAfterPendingSaveRejects() {
+  const saveStarted = deferred();
+  const saveGate = deferred();
+  const saveError = new Error("deleted draft save failed");
+  const drafts = new Map([[
+    "draft_rejected_delete", { id: "draft_rejected_delete", userId: "user_a", workflowType: "suite" }
+  ]]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, value) => drafts.set(value.id, value),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async () => {
+      saveStarted.resolve();
+      await saveGate.promise;
+    },
+    renderWorkspace: async () => {},
+    onActivationError: async () => {}
+  });
+
+  const deletedRef = { source: "local-draft", id: "draft_rejected_delete", workflowType: "suite" };
+  await coordinator.activate(deletedRef);
+  const switching = coordinator.activate({ source: "server-task", id: "task_after_rejected_save", workflowType: "single" });
+  await saveStarted.promise;
+  const observedFailure = assert.rejects(() => switching, (error) => error === saveError);
+  const discard = coordinator.discard(deletedRef);
+  saveGate.reject(saveError);
+  await Promise.all([observedFailure, discard]);
+
+  assert.equal(drafts.has(deletedRef.id), false);
+  assert.equal(coordinator.getActiveRef(), null,
+    "A rejected pending save must not reattach the draft after deletion");
+  coordinator.dispose();
+}
+
+async function verifyDiscardAbortsMatchingInFlightActivation() {
+  const loadStarted = deferred();
+  let loadSignal = null;
+  let rendered = false;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: { get: async () => null, put: async () => {}, delete: async () => {} },
+    loadServerTask: async (_id, { signal }) => {
+      loadSignal = signal;
+      loadStarted.resolve();
+      await new Promise((resolve, reject) => signal.addEventListener("abort", () => {
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        reject(error);
+      }, { once: true }));
+    },
+    saveActiveView: async () => {},
+    renderWorkspace: async () => { rendered = true; }
+  });
+
+  const ref = { source: "server-task", id: "task_deleted_while_loading", workflowType: "suite" };
+  const activation = coordinator.activate(ref);
+  await loadStarted.promise;
+  await coordinator.discard(ref);
+  await activation;
+
+  assert.equal(loadSignal.aborted, true, "Discarding the activating target must abort its request");
+  assert.equal(rendered, false, "A discarded in-flight target must never render");
+  assert.equal(coordinator.getActivatingRef(), null);
+  coordinator.dispose();
+}
+
+async function verifyDiscardCancelsTargetWhilePriorDraftSaveIsPending() {
+  const saveStarted = deferred();
+  const saveGate = deferred();
+  let deferSave = false;
+  const loaded = [];
+  const rendered = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "suite" }),
+      put: async () => {}, delete: async () => {}
+    },
+    saveActiveView: async () => {
+      if (!deferSave) return;
+      saveStarted.resolve();
+      await saveGate.promise;
+    },
+    loadServerTask: async (id) => { loaded.push(id); return { task: { id, workflowType: "suite" } }; },
+    renderWorkspace: async (workspace) => { rendered.push(workspace.task?.id || workspace.id); }
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  deferSave = true;
+  const target = { source: "server-task", id: "task_deleted_during_save", workflowType: "suite" };
+  const activation = coordinator.activate(target);
+  await saveStarted.promise;
+  assert.deepEqual(coordinator.getActivatingRef(), target,
+    "The target must be discardable while the prior workspace save is pending");
+  const discarded = await coordinator.discard(target);
+  saveGate.resolve();
+  await activation;
+
+  assert.equal(discarded, true);
+  assert.deepEqual(loaded, [], "A target deleted during the save window must never load");
+  assert.deepEqual(rendered, ["draft_a"], "A target deleted during the save window must never render");
+  assert.equal(coordinator.getActiveRef(), null);
+  coordinator.dispose();
+}
+
+async function verifyReporterFailureCannotReplacePrimaryActivationError() {
+  const primaryError = new Error("primary activation failed");
+  const reporterError = new Error("activation reporter failed");
+  const reported = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: { get: async () => null, put: async () => {}, delete: async () => {} },
+    saveActiveView: async () => {},
+    loadServerTask: async () => { throw primaryError; },
+    renderWorkspace: async () => {},
+    onActivationError: async (error, ref) => {
+      reported.push({ error, ref });
+      throw reporterError;
+    }
+  });
+  const target = { source: "server-task", id: "task_reporter_failure", workflowType: "single" };
+
+  await assert.rejects(() => coordinator.activate(target), (error) => error === primaryError,
+    "Reporter rejection must not replace the primary activation error");
+  assert.deepEqual(reported, [{ error: primaryError, ref: target }]);
+  coordinator.dispose();
+}
+
 async function verifyQueuedHandoff() {
   const drafts = new Map([
     ["draft_ok", { id: "draft_ok", userId: "user_a", workflowType: "suite", status: "creating" }],
@@ -890,6 +1092,12 @@ async function verifyFailedDraftSaveKeepsWorkspaceAttached() {
 async function main() {
   await verifySwitchIsolation();
   await verifyDeactivateSavesAndAbortsActiveWorkspace();
+  await verifyDiscardActiveDraftNeverSavesOrResurrectsIt();
+  await verifyDiscardWaitsOutPendingSaveThenDeletesAgain();
+  await verifyDiscardCannotReattachDraftAfterPendingSaveRejects();
+  await verifyDiscardAbortsMatchingInFlightActivation();
+  await verifyDiscardCancelsTargetWhilePriorDraftSaveIsPending();
+  await verifyReporterFailureCannotReplacePrimaryActivationError();
   await verifyLocalDraftSavedBeforeDispose();
   await verifyFailedDraftSaveKeepsWorkspaceAttached();
   await verifyQueuedHandoff();
@@ -908,7 +1116,7 @@ async function main() {
   await verifySupersededNewDraftCleanupWaitsForItsPendingSave();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 64 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 81 })}\n`);
 }
 
 main().catch((error) => {

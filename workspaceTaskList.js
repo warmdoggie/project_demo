@@ -70,10 +70,15 @@
     return { refresh };
   }
 
-  async function deleteWorkspaceEntry({ remove, commit = async () => {}, onDeleted, refresh }) {
+  async function deleteWorkspaceEntry({ remove, commit = async () => {}, discard = async () => {}, onDeleted, refresh }) {
     await remove();
     await commit();
     let syncError = null;
+    try {
+      await discard();
+    } catch (error) {
+      syncError = error;
+    }
     try {
       await onDeleted();
     } catch (error) {
@@ -253,6 +258,7 @@
             pendingDelete = null;
             dialog.close();
           },
+          discard: () => coordinator.discard?.(target),
           onDeleted: () => onDeleted(target),
           refresh
         });
@@ -289,7 +295,9 @@
           id: entry.dataset.workspaceId,
           workflowType: entry.dataset.workflowType
         };
-        Promise.resolve(coordinator.activate(workspaceRef)).catch((error) => onActivationError(error, workspaceRef));
+        Promise.resolve(coordinator.activate(workspaceRef))
+          .catch((error) => onActivationError(error, workspaceRef))
+          .catch(() => {});
         return;
       }
       if (event.target.closest?.("[data-task-workflow]")) setExpanded(workflowType, !expanded.get(workflowType));
@@ -308,6 +316,7 @@
       timer = null;
       rootElement.removeEventListener("click", onClick);
       dialog?.removeEventListener?.("click", onClick);
+      render(groupWorkspaceEntries());
     }
     return { dispose, refresh, setExpanded, setShowAll, start };
   }

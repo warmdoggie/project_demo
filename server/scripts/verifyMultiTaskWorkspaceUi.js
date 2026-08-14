@@ -18,6 +18,7 @@ const {
   startNewGenerationWorkflow
 } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
+const { createWorkspaceCoordinator } = require("../../workspaceCoordinator");
 
 const projectRoot = path.join(__dirname, "..", "..");
 const entries = mergeWorkspaceEntries({
@@ -242,7 +243,8 @@ async function verifyTerminalActivationEvictionAndTransientRetention() {
   }
   assert.deepEqual(projectionEffects, ["single:reset", "precision:reset", "sku:new"]);
   assert.equal(refreshCount, 4);
-  assert.deepEqual(views, ["promptOptimization", "promptOptimization"]);
+  assert.deepEqual(views, ["request", "promptOptimization"],
+    "Terminal suite eviction leaves the editor while transient errors retain it for retry");
   assert.equal(isTerminalServerTaskLoadError(Object.assign(new Error(), { status: 403 })), true);
   assert.equal(isTerminalServerTaskLoadError(Object.assign(new Error(), { code: "FORBIDDEN" })), true);
   assert.equal(
@@ -344,6 +346,33 @@ async function verifyProductionRuntimeInstallsOneActivationReporter() {
   assert.deepEqual(reporterCalls, [{ error, ref }, { error, ref }]);
 }
 
+async function verifyRuntimeReporterRejectionPreservesPrimaryError() {
+  const primaryError = new Error("runtime activation failed");
+  const reported = [];
+  const runtime = createGenerationWorkspaceRuntime({
+    createActivationReporter: () => async (error, ref) => {
+      reported.push({ error, ref });
+      throw new Error("runtime reporter unavailable");
+    },
+    createCoordinator: (options) => createWorkspaceCoordinator(options),
+    coordinatorOptions: {
+      currentUserId: "user_a",
+      draftStore: { get: async () => null, put: async () => {}, delete: async () => {} },
+      saveActiveView: async () => {},
+      loadServerTask: async () => { throw primaryError; },
+      renderWorkspace: async () => {}
+    },
+    mountTaskList: () => ({ dispose() {} }),
+    taskListOptions: {}
+  });
+  const target = { source: "server-task", id: "task_runtime_reporter", workflowType: "suite" };
+
+  await assert.rejects(() => runtime.coordinator.activate(target), (error) => error === primaryError,
+    "The real runtime coordinator must preserve the primary activation error");
+  assert.deepEqual(reported, [{ error: primaryError, ref: target }]);
+  runtime.coordinator.dispose();
+}
+
 async function verifySidebarActivationPreservesWorkflowType() {
   let activatedRef = null;
   let clickListener = null;
@@ -390,8 +419,13 @@ async function verifySidebarActivationPreservesWorkflowType() {
 
 async function verifySidebarHandlesRejectedActivation() {
   let clickListener = null;
+  let controller = null;
   const errors = [];
+  let unhandledRejection = null;
+  const primaryError = new Error("activation failed");
   const originalDocument = global.document;
+  const captureUnhandled = (error) => { unhandledRejection = error; };
+  process.on("unhandledRejection", captureUnhandled);
   global.document = {
     querySelector: () => null,
     createElement: () => ({ dataset: {}, append: () => {}, setAttribute: () => {} })
@@ -402,13 +436,16 @@ async function verifySidebarHandlesRejectedActivation() {
       addEventListener: (_event, listener) => { clickListener = listener; },
       removeEventListener: () => {}
     };
-    const controller = mountWorkspaceTaskList({
+    controller = mountWorkspaceTaskList({
       root,
       userId: "user_a",
       draftStore: { list: async () => [] },
       fetchSummaries: async () => ({ tasks: [] }),
-      coordinator: { activate: async () => { throw new Error("activation failed"); } },
-      onActivationError: (error, ref) => errors.push({ message: error.message, ref })
+      coordinator: { activate: async () => { throw primaryError; } },
+      onActivationError: async (error, ref) => {
+        errors.push({ error, ref });
+        throw new Error("entry error reporter unavailable");
+      }
     });
     controller.start();
     await controller.refresh();
@@ -420,12 +457,17 @@ async function verifySidebarHandlesRejectedActivation() {
       target: { closest: (selector) => selector === "[data-workspace-source][data-workspace-id]" ? entry : null }
     });
     await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(errors, [{
-      message: "activation failed",
+      error: primaryError,
       ref: { source: "server-task", id: "task_a", workflowType: "suite" }
     }]);
-    controller.dispose();
+    assert.equal(errors[0].error.message, "activation failed", "The reporter must receive the primary activation error");
+    assert.equal(unhandledRejection, null,
+      "A rejecting entry activation reporter must not create an unhandled rejection");
   } finally {
+    controller?.dispose();
+    process.off("unhandledRejection", captureUnhandled);
     global.document = originalDocument;
   }
 }
@@ -648,10 +690,11 @@ async function verifyDisposedRefreshCannotRender() {
     });
     const refresh = controller.refresh();
     controller.dispose();
+    assert.equal(renderCount, 1, "disposing a user task list must clear stale sidebar entry markup immediately");
     drafts.resolve([]);
     summaries.resolve({ tasks: [] });
     await refresh;
-    assert.equal(renderCount, 0, "a disposed user session must ignore its late summary response");
+    assert.equal(renderCount, 1, "a disposed user session must ignore its late summary response");
   } finally {
     global.document = originalDocument;
   }
@@ -680,10 +723,12 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   const result = await deleteWorkspaceEntry({
     remove: async () => effects.push("removed"),
     commit: async () => effects.push("committed"),
+    discard: async () => effects.push("discarded"),
     onDeleted: async () => effects.push("cleaned"),
     refresh: async () => { throw new Error("refresh unavailable"); }
   });
-  assert.deepEqual(effects, ["removed", "committed", "cleaned"]);
+  assert.deepEqual(effects, ["removed", "committed", "discarded", "cleaned"],
+    "Deletion must invalidate coordinator identity before clearing the visible workflow");
   assert.equal(result.deleted, true);
   assert.equal(result.syncError.message, "refresh unavailable");
 }
@@ -696,6 +741,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyTerminalActivationEvictionAndTransientRetention();
   await verifyTerminalCleanupCannotEraseNewerActivation();
   await verifyProductionRuntimeInstallsOneActivationReporter();
+  await verifyRuntimeReporterRejectionPreservesPrimaryError();
   await verifySidebarActivationPreservesWorkflowType();
   await verifySidebarHandlesRejectedActivation();
   await verifySidebarHandlesRejectedWorkflowCreation();
@@ -704,7 +750,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 81 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 86 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

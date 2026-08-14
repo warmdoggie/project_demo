@@ -257,19 +257,31 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return activeRender;
   }
 
+  async function renderInactiveProjection(ref = { source: "local-draft", id: "inactive" }) {
+    const renderToken = ++renderSequence;
+    activeRender = Promise.resolve(renderActiveSnapshot({
+      ...global.FrameSuiteWorkspaceState.createEmptySuiteSnapshot(ref),
+      key: null,
+      workspaceRef: null,
+      readOnly: true
+    }, renderToken));
+    await activeRender;
+  }
+
   async function evictWorkspace(ref) {
     const key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref);
     const wasActive = suiteStore.getActiveKey() === key;
     suiteStore.remove(key);
     renderTokensByKey.delete(key);
     if (!wasActive) return false;
-    const renderToken = ++renderSequence;
-    activeRender = Promise.resolve(renderActiveSnapshot(
-      global.FrameSuiteWorkspaceState.createEmptySuiteSnapshot(ref),
-      renderToken
-    ));
-    await activeRender;
+    await renderInactiveProjection(ref);
     return true;
+  }
+
+  async function purgeWorkspaces() {
+    suiteStore.clear();
+    renderTokensByKey.clear();
+    await renderInactiveProjection();
   }
 
   function escape(valueToEscape) {
@@ -1238,6 +1250,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     prepareWorkspace,
     setWorkspaceLoadError,
     evictWorkspace,
+    purgeWorkspaces,
     getWorkspaceSnapshot(key) {
       return suiteStore.get(key);
     },

@@ -210,7 +210,14 @@
       return removed;
     }
 
-    return { activate, replace, update, rekey, get, getActiveKey, remove };
+    function clear() {
+      const removedCount = snapshots.size;
+      snapshots.clear();
+      activeKey = null;
+      return removedCount;
+    }
+
+    return { activate, replace, update, rekey, get, getActiveKey, remove, clear };
   }
 
   return {

@@ -246,7 +246,7 @@ async function handleGenerationActivationError(error, workspaceRef, {
   }
   if (workspaceRef.workflowType === "suite") {
     try {
-      showTargetView("promptOptimization");
+      showTargetView("request");
     } catch {
       // Continue terminal cleanup when the view adapter cannot switch surfaces.
     }
@@ -532,11 +532,16 @@ let generationWorkspaceTaskList = null;
 let generationActiveWorkspaceRef = null;
 
 function disposeGenerationWorkspace() {
-  window.TemuPromptOptimization?.disposeActiveTask?.();
-  window.FrameSingleWorkspace?.disposeSingleTask?.();
-  window.PrecisionWorkspace?.reset?.();
-  generationWorkspaceTaskList?.dispose();
   generationWorkspaceCoordinator?.dispose();
+  generationWorkspaceTaskList?.dispose();
+  Promise.resolve(window.TemuPromptOptimization?.purgeWorkspaces?.()).catch((error) => {
+    console.error("[generation-workspace-purge]", error);
+  });
+  Promise.resolve(window.FrameSingleWorkspace?.resetSingleTask?.()).catch((error) => {
+    console.error("[single-workspace-purge]", error);
+  });
+  window.PrecisionWorkspace?.reset?.();
+  window.FrameSkuImageWorkspace?.newTask?.();
   generationWorkspaceTaskList = null;
   generationWorkspaceCoordinator = null;
   generationDraftStore = null;
@@ -606,7 +611,7 @@ async function initializeGenerationWorkspace(user) {
         },
         single: () => {
           showView("single");
-          if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace);
+          if (context.workspaceRef.source === "local-draft") window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace, context);
           else window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
         },
         precision: async () => {
@@ -614,7 +619,7 @@ async function initializeGenerationWorkspace(user) {
           if (context.workspaceRef.source === "local-draft") {
             throw new Error("Precision local drafts are not supported");
           }
-          await window.PrecisionWorkspace?.open?.({ taskId: workspace.task.id });
+          await window.PrecisionWorkspace?.open?.({ taskId: workspace.task.id }, context);
         },
         sku_image: async () => {
           showView("skuImage");
@@ -650,12 +655,15 @@ async function initializeGenerationWorkspace(user) {
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
     onDeleted: async (deleted) => {
-      if (generationActiveWorkspaceRef?.source !== deleted.source || generationActiveWorkspaceRef?.id !== deleted.id) return;
-      if (deleted.workflowType === "suite") window.TemuPromptOptimization?.disposeActiveTask?.();
-      if (deleted.workflowType === "single") window.FrameSingleWorkspace?.disposeSingleTask?.();
+      const wasActive = generationActiveWorkspaceRef?.source === deleted.source
+        && generationActiveWorkspaceRef?.id === deleted.id;
+      if (deleted.workflowType === "suite") await window.TemuPromptOptimization?.evictWorkspace?.(deleted);
+      if (!wasActive) return;
+      if (deleted.workflowType === "single") await window.FrameSingleWorkspace?.resetSingleTask?.();
       if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
       if (deleted.workflowType === "sku_image") window.FrameSkuImageWorkspace?.newTask?.();
       generationActiveWorkspaceRef = null;
+      showView("request");
     },
     intervalMs: 3000
   };
@@ -4566,8 +4574,11 @@ function captureSingleDraft() {
   return singleWorkspaceRuntime.state.capture();
 }
 
-async function restoreSingleDraft(draft) {
+async function restoreSingleDraft(draft, context = {}) {
   disposeSingleTask();
+  const restoreToken = singleWorkspaceRuntime.openToken;
+  const isCurrent = () => restoreToken === singleWorkspaceRuntime.openToken && !context.signal?.aborted;
+  if (!isCurrent()) return null;
   singleWorkspaceRuntime.state = createSingleWorkspaceState(draft);
   const snapshot = singleWorkspaceRuntime.state.capture();
   restoreSingleProductFacts(snapshot.productFacts);
@@ -4597,6 +4608,7 @@ async function restoreSingleDraft(draft) {
       availableAssets = [];
     }
   }
+  if (!isCurrent()) return null;
   ["singleProductFile", "singleReferenceFile"].forEach((inputId) => {
     const selection = snapshot.selectedAssets.find((entry) => entry.inputId === inputId);
     const inputIds = new Set(selection?.assetIds || []);
@@ -4610,6 +4622,7 @@ async function restoreSingleDraft(draft) {
   document.querySelector("#singleOutputLoading").hidden = true;
   document.querySelector("#singleOutputEmpty").hidden = false;
   document.querySelector("#singleGeneratedArt").hidden = true;
+  return snapshot;
 }
 
 function openSingleServerTask(detail, context = {}) {

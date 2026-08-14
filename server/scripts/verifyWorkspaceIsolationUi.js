@@ -161,6 +161,14 @@ function loadScripts() {
   ]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8"), context, { filename: file });
   }
+  context.PrecisionWorkspace.mount({
+    request: async (requestPath, options = {}) => {
+      const response = await context.fetch(`${context.location.origin}${requestPath}`, options);
+      const payload = await response.json();
+      if (!response.ok || payload?.success === false) throw new Error(payload?.error?.message || "request failed");
+      return payload?.data ?? payload;
+    }
+  });
   return { context, elements };
 }
 
@@ -430,13 +438,15 @@ async function main() {
   for (const lifecycleCase of terminalLifecycleCases) {
     let lifecycleActiveRef = null;
     let refreshCount = 0;
+    const shownViews = [];
     const runtime = context.createGenerationWorkspaceRuntime({
       reporterOptions: {
         workspaceRoot: context,
         getTaskList: () => ({ refresh: async () => { refreshCount += 1; } }),
         getActiveWorkspaceRef: () => lifecycleActiveRef,
         setActiveWorkspaceRef: (ref) => { lifecycleActiveRef = ref; },
-        showView() {
+        showView(view) {
+          shownViews.push(view);
           if (lifecycleCase.throwShowView) throw new Error("view adapter failed");
         },
         showMessage() {}
@@ -477,6 +487,14 @@ async function main() {
     check(() => lifecycleCase.verify(activeA, targetB));
     check(() => assert.equal(refreshCount, 1,
       `Terminal ${lifecycleCase.workflowType} activation must attempt sidebar refresh`));
+    if (lifecycleCase.workflowType === "suite") {
+      check(() => assert.deepEqual(shownViews, ["request"],
+        "Terminal suite eviction must navigate to the explicit request view"));
+      check(() => assert.equal(elements.get("#temuCreatePlan").disabled, true,
+        "Terminal suite eviction must disable Create Plan"));
+      await assert.doesNotReject(() => elements.get("#temuCreatePlan").click(),
+        "Clicking the disabled terminal suite action must remain contained");
+    }
     coordinator.dispose();
   }
 
@@ -667,7 +685,99 @@ async function main() {
     }
   }
 
-  assert.equal(cases, 95);
+  {
+    ui.setCurrentUser(userA);
+    const suiteA = { source: "server-task", id: "suite_user_a_active", workflowType: "suite" };
+    const suiteInactive = { source: "server-task", id: "suite_user_a_inactive", workflowType: "suite" };
+    await context.TemuPromptOptimization.openServerTask(suiteDetail(suiteInactive.id, "Private inactive A"), {
+      workspaceRef: suiteInactive
+    });
+    await context.TemuPromptOptimization.openServerTask(suiteDetail(suiteA.id, "Private active A"), {
+      workspaceRef: suiteA
+    });
+    await context.FrameSingleWorkspace.openSingleServerTask({
+      task: { id: "single_user_a", workflowType: "single", productName: "Private single A", ownerUserId: userA.id },
+      jobs: [{ id: "single_job_a", status: "succeeded", prompt: { userPrompt: "Private prompt A" } }],
+      versions: [{ id: "single_version_a", versionNumber: 1, assetId: "single_asset_a", isSaved: true }],
+      assets: [{ id: "single_asset_a", url: "/private-single-a.png" }]
+    });
+    context.fetch = async (url) => {
+      if (!String(url).endsWith("/api/tasks/precision_user_a/precision-workspace")) {
+        throw new Error(`Unexpected session purge request: ${url}`);
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: {
+            task: { id: "precision_user_a", ownerUserId: userA.id },
+            items: [{ id: "precision_item_a" }],
+            assets: [{
+              id: "precision_asset_a", type: "source_image", url: "/private-precision-a.png",
+              width: 1200, height: 1200, metadata: { precisionItemId: "precision_item_a" }
+            }],
+            versions: [{
+              id: "precision_version_a", versionNumber: 1, sourceType: "external",
+              precisionItemId: "precision_item_a", assetId: "precision_asset_a"
+            }]
+          }
+        })
+      };
+    };
+    await context.PrecisionWorkspace.open({ taskId: "precision_user_a" }, { signal: new AbortController().signal });
+    await context.FrameSkuImageWorkspace.openServerTask({
+      task: { id: "sku_user_a", workflowType: "sku_image", ownerUserId: userA.id, brief: {} },
+      jobs: [{ id: "sku_job_a", imageType: "sku", status: "succeeded" }],
+      versions: [{ id: "sku_version_a", imageType: "sku", jobId: "sku_job_a", assetId: "sku_asset_a" }],
+      assets: [{ id: "sku_asset_a", type: "generated_output", url: "/private-sku-a.png" }]
+    }, { signal: new AbortController().signal });
+    check(() => assert.equal(context.PrecisionWorkspace.currentTaskId(), "precision_user_a"));
+    check(() => assert.equal(elements.get("#precisionCurrentPreview").hidden, false));
+    check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 1));
+
+    const staleAssetsStarted = deferred();
+    const staleAssets = deferred();
+    context.fetch = async (url) => {
+      if (!String(url).endsWith("/api/reference-assets?limit=200")) {
+        throw new Error(`Unexpected stale single restore request: ${url}`);
+      }
+      staleAssetsStarted.resolve();
+      return { ok: true, status: 200, json: () => staleAssets.promise };
+    };
+    const staleSingleRestore = context.FrameSingleWorkspace.restoreSingleDraft({
+      id: "single_draft_user_a",
+      formState: { productFacts: { productName: "Stale private A" }, prompt: "Stale A" },
+      selectedAssets: [{ inputId: "singleProductFile", assetIds: ["reference_user_a"] }],
+      attachments: []
+    }, { signal: new AbortController().signal });
+    await staleAssetsStarted.promise;
+
+    ui.setCurrentUser({ id: "user_b", role: "designer", name: "B" });
+    staleAssets.resolve({
+      success: true,
+      data: { assets: [{ id: "reference_user_a", fileName: "private-a.png", url: "/private-a.png" }] }
+    });
+    await staleSingleRestore;
+    await new Promise((resolve) => setImmediate(resolve));
+
+    check(() => assert.equal(context.TemuPromptOptimization.getWorkspaceSnapshot(`server-task:${suiteA.id}`), null,
+      "Switching users must purge the active suite partition"));
+    check(() => assert.equal(context.TemuPromptOptimization.getWorkspaceSnapshot(`server-task:${suiteInactive.id}`), null,
+      "Switching users must purge inactive suite partitions"));
+    check(() => assert.equal(elements.get("#temuProductName").value, ""));
+    check(() => assert.equal(elements.get("#temuCreatePlan").disabled, true));
+    check(() => assert.equal(elements.get("#singleProduct").value, ""));
+    check(() => assert.equal(elements.get("#singleGeneratedArt").hidden, true));
+    check(() => assert.equal(elements.get("#singleOutputEmpty").hidden, false));
+    check(() => assert.equal(context.FrameAssetLibrary.get("singleProductFile").length, 0,
+      "An old user's deferred single restore must not repopulate the new session's assets"));
+    check(() => assert.equal(elements.get("#precisionCurrentPreview").hidden, true));
+    check(() => assert.equal(context.PrecisionWorkspace.currentTaskId(), null));
+    check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 0));
+  }
+
+  assert.equal(cases, 111);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 
