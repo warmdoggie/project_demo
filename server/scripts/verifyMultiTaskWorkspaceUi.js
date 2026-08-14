@@ -201,6 +201,16 @@ async function verifySidebarHandlesRejectedActivation() {
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+const suitePromptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
+assert(
+  suitePromptWorkspace.includes("global.FrameGenerationWorkspace.promoteDraft(operation.workspaceRef, task.id)"),
+  "Suite planning promotes its captured origin instead of the active workspace"
+);
+assert.equal(
+  suitePromptWorkspace.includes("FrameGenerationWorkspace?.markQueued"),
+  false,
+  "Suite operations leave the active-ref markQueued compatibility API to non-suite callers"
+);
 const prepareWorkspaceSection = app.slice(
   app.indexOf("prepareWorkspace: async (workspaceRef, context)"),
   app.indexOf("onActivationError: reportActivationError")
