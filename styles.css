@@ -6941,7 +6941,7 @@ html[data-theme="day"] #promptOutput {
   width: min(980px, 100%);
   max-height: min(780px, 92vh);
   display: grid;
-  grid-template-rows: auto auto auto auto minmax(160px, 1fr) auto;
+  grid-template-rows: auto auto auto auto auto minmax(160px, 1fr) auto;
   gap: 16px;
   padding: 24px;
   overflow: hidden;
