@@ -52,7 +52,7 @@ async function verifyMissingDetailFetchesAuthoritativeTask() {
 }
 
 function verifySuiteResultResetClearsRealProjectionState() {
-  const classes = new Set(["selected", "has-generated-preview"]);
+  const classes = new Set(["selected", "has-generated-preview", "revised"]);
   const selectorAttributes = new Map([["aria-pressed", "true"]]);
   const version = { textContent: "原版 V3" };
   const artboard = {
@@ -95,7 +95,7 @@ function verifySuiteResultResetClearsRealProjectionState() {
   expect(artboard.dataset.slotStatus === "idle" && artboard.dataset.slotLabel === "等待生成", "Blank suite rendering must reset artboard state");
   expect(!("versionId" in artboard.dataset) && !("assetId" in artboard.dataset) && !("imageUrl" in artboard.dataset), "Blank suite rendering must remove generated identity metadata");
   expect(version.textContent === "V1" && artboard.hidden === false, "Blank suite rendering must restore the blank artboard projection");
-  expect(!classes.has("selected") && selectorAttributes.get("aria-pressed") === "false", "Blank suite rendering must clear result selection");
+  expect(!classes.has("selected") && !classes.has("revised") && selectorAttributes.get("aria-pressed") === "false", "Blank suite rendering must clear result selection and revision state");
   expect(historyActions.hidden && historyButton.hidden, "Blank suite rendering must hide history controls");
   expect(selectedCount.textContent === "0" && revisionPrompt.value === "" && revisionPrompt.disabled && applyRevision.disabled, "Blank suite rendering must reset revision controls");
   expect(feedback.textContent === "" && !feedbackClasses.has("show") && resultStatus.textContent === "等待生成", "Blank suite rendering must reset result metadata");

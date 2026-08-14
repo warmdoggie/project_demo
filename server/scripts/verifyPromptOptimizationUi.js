@@ -916,6 +916,63 @@ async function verifyActiveResultOpenFailureStaysTaskLocal() {
   assert.equal(harness.byId("temuFormStatus").textContent, "打开成片失败：Result GET failed");
 }
 
+async function verifyRestoredResultOpenFailureDoesNotRetry() {
+  const resultOpen = deferred();
+  let openCount = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => (++openCount === 1 ? resultOpen.promise : undefined)
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const detail = taskDetailFor("task_restored_error", "Restored Result A", {
+    jobs: [{ id: "job_restored_error", requestedCount: 1, status: "succeeded" }]
+  });
+  const opening = workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: "task_restored_error" }
+  });
+
+  resultOpen.reject(new Error("Restored result GET failed"));
+  await opening;
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_restored_error");
+  assert.equal(harness.openedDetails.length, 1, "A restored result failure must not immediately retry");
+  assert.equal(snapshot.resultDetail, null, "A failed restored result detail must be cleared");
+  assert.equal(snapshot.activity.openResults, false);
+  assert.match(snapshot.activity.message, /Restored result GET failed$/);
+  assert.equal(snapshot.activity.tone, "error");
+}
+
+async function verifySwitchedRestoredResultFailureStaysWithOriginWithoutRetry() {
+  const resultOpen = deferred();
+  let openCount = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => (++openCount === 1 ? resultOpen.promise : undefined)
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const detail = taskDetailFor("task_restored_delayed", "Restored Delayed A", {
+    jobs: [{ id: "job_restored_delayed", requestedCount: 1, status: "succeeded" }]
+  });
+  const opening = workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: "task_restored_delayed" }
+  });
+  await activateDraft(workspaceApi, "draft_restored_delayed_b", "Restored Result B");
+
+  resultOpen.reject(new Error("Restored delayed result GET failed"));
+  await opening;
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const origin = workspaceApi.getWorkspaceSnapshot("server-task:task_restored_delayed");
+  const active = workspaceApi.getWorkspaceSnapshot("local-draft:draft_restored_delayed_b");
+  assert.equal(origin.resultDetail, null, "A delayed restored result failure must clear only the origin detail");
+  assert.match(origin.activity.message, /Restored delayed result GET failed$/);
+  assert.equal(active.activity.message, undefined);
+  assert.equal(harness.byId("temuProductName").value, "Restored Result B");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+
+  await workspaceApi.prepareWorkspace({ source: "server-task", id: "task_restored_delayed" });
+  assert.equal(harness.openedDetails.length, 1, "Reopening the owner must not retry a failed restored detail");
+}
+
 async function verifyDelayedResultOpenFailureStaysWithOrigin() {
   const resultOpen = deferred();
   const item = promptItemFor("task_result_delayed");
@@ -990,6 +1047,8 @@ async function verifyInjectedRequestBehavior() {
     verifySameKeyNewestRenderWins,
     verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait,
     verifyActiveResultOpenFailureStaysTaskLocal,
+    verifyRestoredResultOpenFailureDoesNotRetry,
+    verifySwitchedRestoredResultFailureStaysWithOriginWithoutRetry,
     verifyDelayedResultOpenFailureStaysWithOrigin,
     verifyAbortedResultOpenRemainsSilent,
     verifyInjectedRequestBehavior,
@@ -1015,7 +1074,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 146 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 148 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

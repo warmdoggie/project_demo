@@ -182,7 +182,7 @@ function resetSuiteResultsView({
   artboards.forEach((artboard) => {
     clearGeneratedPreview(artboard);
     artboard.hidden = false;
-    artboard.classList?.remove("selected");
+    artboard.classList?.remove("selected", "revised");
     artboard.removeAttribute?.("data-revision-instruction");
     artboard.dataset.slotStatus = "idle";
     artboard.dataset.slotLabel = "等待生成";

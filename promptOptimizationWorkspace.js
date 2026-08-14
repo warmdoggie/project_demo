@@ -494,6 +494,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         if (renderTokensByKey.get(snapshot.key) !== renderToken || !suiteStore.get(snapshot.key)) return;
         suiteStore.update(snapshot.key, (current) => ({
           ...current,
+          resultDetail: null,
           activity: {
             ...(current.activity || {}),
             openResults: false,
