@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { createSingleWorkspaceState, resolveCurrentTaskOpen } = require("../../app");
+const { createSingleWorkspaceState, resetSuiteResultsView, resolveCurrentTaskOpen } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 function expect(condition, message) {
@@ -49,6 +49,56 @@ async function verifyMissingDetailFetchesAuthoritativeTask() {
   });
   expect(fetchedTaskId === "task_fresh", "Invalidated result detail must fetch the authoritative task");
   expect(opened.detail.jobs[0].id === "job_fresh", "The freshly fetched task detail reaches rendering");
+}
+
+function verifySuiteResultResetClearsRealProjectionState() {
+  const classes = new Set(["selected", "has-generated-preview"]);
+  const selectorAttributes = new Map([["aria-pressed", "true"]]);
+  const version = { textContent: "原版 V3" };
+  const artboard = {
+    hidden: true,
+    dataset: {
+      slotStatus: "succeeded", slotLabel: "已完成", slotId: "slot_a", slotInstanceId: "instance_a",
+      versionId: "version_a", assetId: "asset_a", imageUrl: "/asset-a.png", verificationStatus: "passed"
+    },
+    classList: { remove: (...names) => names.forEach((name) => classes.delete(name)) },
+    removeAttribute(name) { if (name === "data-revision-instruction") delete this.dataset.revisionInstruction; },
+    querySelector(selector) {
+      if (selector === ".slot-select") return { setAttribute: (name, value) => selectorAttributes.set(name, value) };
+      if (selector === ".artboard-version") return version;
+      return null;
+    }
+  };
+  const historyActions = { hidden: false };
+  const historyButton = { hidden: false };
+  const selectedCount = { textContent: "1" };
+  const revisionPrompt = { value: "Change A", disabled: false };
+  const applyRevision = { disabled: false };
+  const feedbackClasses = new Set(["show"]);
+  const feedback = { textContent: "Task A complete", classList: { remove: (name) => feedbackClasses.delete(name) } };
+  const resultStatus = { textContent: "已完成" };
+  let clearedPreview = false;
+
+  resetSuiteResultsView({
+    artboards: [artboard],
+    clearGeneratedPreview: () => { clearedPreview = true; },
+    historyActions,
+    historyButton,
+    selectedCount,
+    revisionPrompt,
+    applyRevision,
+    feedback,
+    resultStatus
+  });
+
+  expect(clearedPreview, "Blank suite rendering must remove generated preview nodes");
+  expect(artboard.dataset.slotStatus === "idle" && artboard.dataset.slotLabel === "等待生成", "Blank suite rendering must reset artboard state");
+  expect(!("versionId" in artboard.dataset) && !("assetId" in artboard.dataset) && !("imageUrl" in artboard.dataset), "Blank suite rendering must remove generated identity metadata");
+  expect(version.textContent === "V1" && artboard.hidden === false, "Blank suite rendering must restore the blank artboard projection");
+  expect(!classes.has("selected") && selectorAttributes.get("aria-pressed") === "false", "Blank suite rendering must clear result selection");
+  expect(historyActions.hidden && historyButton.hidden, "Blank suite rendering must hide history controls");
+  expect(selectedCount.textContent === "0" && revisionPrompt.value === "" && revisionPrompt.disabled && applyRevision.disabled, "Blank suite rendering must reset revision controls");
+  expect(feedback.textContent === "" && !feedbackClasses.has("show") && resultStatus.textContent === "等待生成", "Blank suite rendering must reset result metadata");
 }
 
 async function verifyAbortedTaskOpenCannotApply() {
@@ -313,7 +363,8 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
   await verifyLatestTaskOpenWins();
   await verifyMissingDetailFetchesAuthoritativeTask();
   await verifyAbortedTaskOpenCannotApply();
-  console.log(JSON.stringify({ ok: true, cases: 88 }, null, 2));
+  verifySuiteResultResetClearsRealProjectionState();
+  console.log(JSON.stringify({ ok: true, cases: 96 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

@@ -112,6 +112,39 @@ async function verifyPromotionKeepsAnotherDraftActive() {
   assert.equal(refreshCount, 3);
 }
 
+async function verifyPromotionIdentitySurvivesRefreshFailure() {
+  let activeRef = { source: "local-draft", id: "draft_b" };
+  const promoted = [];
+  const workspace = createGenerationWorkspaceFacade({
+    getActiveWorkspaceRef: () => activeRef,
+    setActiveWorkspaceRef: (nextRef) => { activeRef = nextRef; },
+    getCoordinator: () => ({
+      promoteDraft: async (draftId, taskId) => {
+        promoted.push([draftId, taskId]);
+        return { task: { id: taskId } };
+      }
+    }),
+    refresh: async () => { throw new Error("task list refresh unavailable"); }
+  });
+
+  const nonActive = await workspace.promoteDraft({ source: "local-draft", id: "draft_a" }, "task_a");
+  assert.deepEqual(nonActive.workspaceRef, { source: "server-task", id: "task_a" });
+  assert.equal(nonActive.syncError.message, "task list refresh unavailable");
+  assert.deepEqual(activeRef, { source: "local-draft", id: "draft_b" });
+
+  const active = await workspace.promoteDraft({ source: "local-draft", id: "draft_b" }, "task_b");
+  assert.deepEqual(active.workspaceRef, { source: "server-task", id: "task_b" });
+  assert.equal(active.syncError.message, "task list refresh unavailable");
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_b" });
+
+  activeRef = { source: "local-draft", id: "draft_c" };
+  const compatible = await workspace.markQueued("task_c");
+  assert.deepEqual(compatible.workspaceRef, { source: "server-task", id: "task_c" });
+  assert.equal(compatible.syncError.message, "task list refresh unavailable");
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_c" });
+  assert.deepEqual(promoted, [["draft_a", "task_a"], ["draft_b", "task_b"], ["draft_c", "task_c"]]);
+}
+
 async function verifySidebarActivationPreservesWorkflowType() {
   let activatedRef = null;
   let clickListener = null;
@@ -377,6 +410,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
 (async () => {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyPromotionKeepsAnotherDraftActive();
+  await verifyPromotionIdentitySurvivesRefreshFailure();
   await verifySidebarActivationPreservesWorkflowType();
   await verifySidebarHandlesRejectedActivation();
   await verifyDisposedRefreshCannotRender();
@@ -384,7 +418,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 25 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 37 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

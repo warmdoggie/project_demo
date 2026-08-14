@@ -310,6 +310,7 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
     FrameSuiteWorkspace: {
       async openTask(taskId, context) {
         openedDetails.push({ taskId, context, detail: context.detail });
+        if (behavior.openSuiteTask) return behavior.openSuiteTask(taskId, context);
       },
       disposeActiveTask() {}
     },
@@ -855,6 +856,124 @@ async function verifySameKeyNewestRenderWins() {
   );
 }
 
+async function verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait() {
+  const assets = deferred();
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/api/reference-assets") ? assets.promise : { assets: [] }
+  });
+  const plan = { ...planResultFor("task_asset_a", "Asset A"), status: "confirmed" };
+  const item = promptItemFor("task_asset_a");
+  await workspaceApi.openServerTask(taskDetailFor("task_asset_a", "Asset Product A", {
+    plan,
+    items: [item],
+    jobs: [{ id: "job_asset_a", requestedCount: 1, status: "succeeded" }]
+  }), { workspaceRef: { source: "server-task", id: "task_asset_a" } });
+
+  const switching = workspaceApi.restoreDraft({
+    id: "draft_asset_b",
+    workflowType: "suite",
+    formState: { formValues: { temuProductName: "Asset Product B" }, stage: "facts" },
+    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_b"] }],
+    attachments: []
+  }, { workspaceRef: { source: "local-draft", id: "draft_asset_b" } });
+  const captured = workspaceApi.captureDraft();
+
+  assert.equal(captured.plan, null, "B capture must not retain A's plan while B assets are loading");
+  assert.deepEqual(captured.items, [], "B capture must not retain A's Prompt items while B assets are loading");
+  assert.equal(captured.stage, "facts", "B capture must project B's stage before awaiting its assets");
+  assert.equal(harness.byId("temuPlanItems").innerHTML, "");
+  assert.equal(harness.rootElement.dataset.temuStage, "facts");
+
+  assets.resolve({ assets: [{ id: "asset_b" }] });
+  await switching;
+}
+
+async function verifyActiveResultOpenFailureStaysTaskLocal() {
+  const resultOpen = deferred();
+  const item = promptItemFor("task_result_error");
+  const plan = { ...planResultFor("task_result_error", "Result error"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => resultOpen.promise
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/generation-jobs")
+      ? { job: { id: "job_result_error", promptOptimizationItemId: item.id } }
+      : { assets: [] }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_result_error", "Result Error A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_result_error" }
+  });
+
+  await workspaceApi.generatePromptItem(promptCardFor(item));
+  resultOpen.reject(new Error("Result GET failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_result_error");
+  assert.equal(snapshot.activity.openResults, false);
+  assert.equal(snapshot.activity.message, "打开成片失败：Result GET failed");
+  assert.equal(snapshot.activity.tone, "error");
+  assert.equal(harness.byId("temuFormStatus").textContent, "打开成片失败：Result GET failed");
+}
+
+async function verifyDelayedResultOpenFailureStaysWithOrigin() {
+  const resultOpen = deferred();
+  const item = promptItemFor("task_result_delayed");
+  const plan = { ...planResultFor("task_result_delayed", "Delayed result"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => resultOpen.promise
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/generation-jobs")
+      ? { job: { id: "job_result_delayed", promptOptimizationItemId: item.id } }
+      : { assets: [] }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_result_delayed", "Delayed Result A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_result_delayed" }
+  });
+
+  await workspaceApi.generatePromptItem(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_result_b", "Result Product B");
+  resultOpen.reject(new Error("Delayed result GET failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const origin = workspaceApi.getWorkspaceSnapshot("server-task:task_result_delayed");
+  const active = workspaceApi.getWorkspaceSnapshot("local-draft:draft_result_b");
+  assert.equal(origin.activity.openResults, false);
+  assert.equal(origin.activity.message, "打开成片失败：Delayed result GET failed");
+  assert.equal(active.activity.message, undefined);
+  assert.equal(harness.byId("temuProductName").value, "Result Product B");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+}
+
+async function verifyAbortedResultOpenRemainsSilent() {
+  const resultOpen = deferred();
+  const item = promptItemFor("task_result_abort");
+  const plan = { ...planResultFor("task_result_abort", "Aborted result"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => resultOpen.promise
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/generation-jobs")
+      ? { job: { id: "job_result_abort", promptOptimizationItemId: item.id } }
+      : { assets: [] }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_result_abort", "Abort Result A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_result_abort" }
+  });
+
+  await workspaceApi.generatePromptItem(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_result_abort_b", "Abort Result B");
+  resultOpen.reject(Object.assign(new Error("activation aborted"), { name: "AbortError" }));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const origin = workspaceApi.getWorkspaceSnapshot("server-task:task_result_abort");
+  assert.equal(origin.activity.openResults, true, "An activation abort must preserve result reopening on revisit");
+  assert.equal(origin.activity.tone, "success");
+  assert.equal(harness.byId("temuProductName").value, "Abort Result B");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+}
+
 async function verifyInjectedRequestBehavior() {
   const harness = createWorkspaceBehaviorHarness();
   const injectedRequest = async () => ({ ok: true });
@@ -869,6 +988,10 @@ async function verifyInjectedRequestBehavior() {
   const tests = [
     verifyBlankRestoreAndCompleteServerTask,
     verifySameKeyNewestRenderWins,
+    verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait,
+    verifyActiveResultOpenFailureStaysTaskLocal,
+    verifyDelayedResultOpenFailureStaysWithOrigin,
+    verifyAbortedResultOpenRemainsSilent,
     verifyInjectedRequestBehavior,
     verifyDelayedPlanningStaysWithOrigin,
     verifyPendingPromotionStaysWithOrigin,
@@ -892,7 +1015,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 128 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 146 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

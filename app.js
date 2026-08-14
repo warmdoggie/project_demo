@@ -157,8 +157,13 @@ function createGenerationWorkspaceFacade({
     if (activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
       setActiveWorkspaceRef(nextRef);
     }
-    await refresh();
-    return { workspaceRef: nextRef, detail };
+    let syncError = null;
+    try {
+      await refresh();
+    } catch (error) {
+      syncError = error;
+    }
+    return { workspaceRef: nextRef, detail, syncError };
   }
 
   async function markQueued(taskId) {
@@ -168,6 +173,46 @@ function createGenerationWorkspaceFacade({
   }
 
   return { updateActiveDraft, promoteDraft, markQueued };
+}
+
+function resetSuiteResultsView({
+  artboards = [], clearGeneratedPreview = () => {}, historyActions, historyButton,
+  selectedCount, revisionPrompt, applyRevision, feedback, resultStatus
+} = {}) {
+  artboards.forEach((artboard) => {
+    clearGeneratedPreview(artboard);
+    artboard.hidden = false;
+    artboard.classList?.remove("selected");
+    artboard.removeAttribute?.("data-revision-instruction");
+    artboard.dataset.slotStatus = "idle";
+    artboard.dataset.slotLabel = "等待生成";
+    delete artboard.dataset.slotId;
+    delete artboard.dataset.slotInstanceId;
+    delete artboard.dataset.versionId;
+    delete artboard.dataset.assetId;
+    delete artboard.dataset.imageUrl;
+    delete artboard.dataset.verificationStatus;
+    const selector = artboard.querySelector?.(".slot-select");
+    if (selector) {
+      selector.disabled = true;
+      selector.setAttribute("aria-pressed", "false");
+    }
+    const version = artboard.querySelector?.(".artboard-version");
+    if (version) version.textContent = "V1";
+  });
+  if (historyActions) historyActions.hidden = true;
+  if (historyButton) historyButton.hidden = true;
+  if (selectedCount) selectedCount.textContent = "0";
+  if (revisionPrompt) {
+    revisionPrompt.value = "";
+    revisionPrompt.disabled = true;
+  }
+  if (applyRevision) applyRevision.disabled = true;
+  if (feedback) {
+    feedback.textContent = "";
+    feedback.classList?.remove("show");
+  }
+  if (resultStatus) resultStatus.textContent = "等待生成";
 }
 
 async function resolveCurrentTaskOpen({ runtime, taskId, context = {}, load }) {
@@ -184,6 +229,7 @@ if (typeof module !== "undefined" && module.exports) {
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
     dispatchGenerationWorkspace,
+    resetSuiteResultsView,
     resolveCurrentTaskOpen,
     saveLocalDraftBeforeDispose,
     startNewGenerationWorkflow
@@ -3650,6 +3696,22 @@ function disposeActiveSuiteTask() {
   suiteWorkspaceRuntime.openToken += 1;
   suiteWorkspaceRuntime.pollController?.abort();
   suiteWorkspaceRuntime.pollController = null;
+  suiteWorkspaceRuntime.generation = null;
+  suiteGenerated = false;
+  selectedSuiteImage = null;
+  selectedSuiteImages.clear();
+  suiteRevisionDrafts.clear();
+  resetSuiteResultsView({
+    artboards: [...document.querySelectorAll(".suite-artboard")],
+    clearGeneratedPreview,
+    historyActions: document.querySelector(".temu-suite-history-actions"),
+    historyButton: document.querySelector("#temuViewHistory"),
+    selectedCount: document.querySelector(suiteUi.selectedCount),
+    revisionPrompt: document.querySelector(suiteUi.revisionPrompt),
+    applyRevision: document.querySelector(suiteUi.applyRevision),
+    feedback: document.querySelector(suiteUi.feedback),
+    resultStatus: document.querySelector(suiteUi.resultStatus)
+  });
 }
 
 window.FrameSuiteWorkspace = { openTask, disposeActiveTask: disposeActiveSuiteTask };

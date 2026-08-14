@@ -82,9 +82,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   ];
   let activeRender = Promise.resolve();
   let renderSequence = 0;
+  const renderTokensByKey = new Map();
   const suiteStore = global.FrameSuiteWorkspaceState.createSuiteWorkspaceStore({
     onActiveChange(snapshot) {
       const renderToken = ++renderSequence;
+      renderTokensByKey.set(snapshot.key, renderToken);
       activeRender = Promise.resolve(renderActiveSnapshot(snapshot, renderToken));
     }
   });
@@ -400,23 +402,6 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         (snapshot.attachments || []).filter((entry) => entry.inputId === inputId).map((entry) => entry.file)
       );
     });
-    if (selectedIds.size) {
-      let availableAssets = [];
-      try {
-        availableAssets = (await apiRequest("/api/reference-assets?limit=200", { method: "GET" })).assets || [];
-      } catch {
-        availableAssets = [];
-      }
-      if (renderToken !== renderSequence || suiteStore.getActiveKey() !== snapshot.key) return;
-      librarySelections.forEach((selection) => {
-        const inputIds = new Set(selection.assetIds || []);
-        window.FrameAssetLibrary?.replace?.(
-          selection.inputId,
-          availableAssets.filter((asset) => inputIds.has(asset.id))
-        );
-      });
-    }
-
     state.plan = snapshot.plan || null;
     state.items = Array.isArray(snapshot.items) ? snapshot.items : [];
     state.jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
@@ -481,12 +466,42 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     else if (snapshot.activity?.loading) setFormStatus("正在加载任务…", "working");
     if (snapshot.loadError) setFormStatus(snapshot.loadError, "error");
     applyActivityState();
+    if (selectedIds.size) {
+      let availableAssets = [];
+      try {
+        availableAssets = (await apiRequest("/api/reference-assets?limit=200", { method: "GET" })).assets || [];
+      } catch {
+        availableAssets = [];
+      }
+      if (renderToken !== renderSequence || suiteStore.getActiveKey() !== snapshot.key) return;
+      librarySelections.forEach((selection) => {
+        const inputIds = new Set(selection.assetIds || []);
+        window.FrameAssetLibrary?.replace?.(
+          selection.inputId,
+          availableAssets.filter((asset) => inputIds.has(asset.id))
+        );
+      });
+    }
     const resultTaskId = snapshot.resultDetail?.task?.id || (snapshot.activity?.openResults ? snapshot.task?.id : null);
     if (snapshot.stage === "results" && resultTaskId) {
-      await window.FrameSuiteWorkspace?.openTask(resultTaskId, {
-        ...(snapshot.resultContext || {}),
-        detail: snapshot.resultDetail
-      });
+      try {
+        await window.FrameSuiteWorkspace?.openTask(resultTaskId, {
+          ...(snapshot.resultContext || {}),
+          detail: snapshot.resultDetail
+        });
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        if (renderTokensByKey.get(snapshot.key) !== renderToken || !suiteStore.get(snapshot.key)) return;
+        suiteStore.update(snapshot.key, (current) => ({
+          ...current,
+          activity: {
+            ...(current.activity || {}),
+            openResults: false,
+            message: `打开成片失败：${error.message || "未知错误"}`,
+            tone: "error"
+          }
+        }));
+      }
     }
   }
 
