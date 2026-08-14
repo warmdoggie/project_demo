@@ -226,6 +226,47 @@ async function verifyRenderFailureKeepsPreviousWorkspaceActive() {
   assert.deepEqual(rendered, ["draft_a", "draft_a"]);
 }
 
+async function verifyOvertakenRenderCannotCommitExternalIdentity() {
+  const renderB = deferred();
+  const renderBStarted = deferred();
+  const saveBeforeC = deferred();
+  let saveCount = 0;
+  let externalRef = null;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "single" }),
+      put: async () => {},
+      delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ id, workflowType: "single" }),
+    saveActiveView: async () => {
+      saveCount += 1;
+      if (saveCount === 2) return saveBeforeC.promise;
+    },
+    renderWorkspace: async (workspace, context) => {
+      if (workspace.id === "task_b") {
+        renderBStarted.resolve();
+        await renderB.promise;
+      }
+      if (context.isCurrent?.() !== false) externalRef = context.workspaceRef;
+    }
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_a" });
+  const activationB = coordinator.activate({ source: "server-task", id: "task_b" });
+  await renderBStarted.promise;
+  const activationC = coordinator.activate({ source: "server-task", id: "task_c" });
+  await Promise.resolve();
+  renderB.resolve();
+  await activationB;
+  saveBeforeC.reject(new Error("later save failed"));
+  await assert.rejects(() => activationC, /later save failed/);
+
+  assert.deepEqual(coordinator.getActiveRef(), { source: "local-draft", id: "draft_a" });
+  assert.deepEqual(externalRef, { source: "local-draft", id: "draft_a" });
+}
+
 async function verifyLocalDraftSavedBeforeDispose() {
   const events = [];
   let persisted = null;
@@ -276,7 +317,8 @@ async function main() {
   await verifyActiveDraftPromotesToServerTask();
   await verifySaveFailureKeepsPreviousWorkspaceActive();
   await verifyRenderFailureKeepsPreviousWorkspaceActive();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 22 })}\n`);
+  await verifyOvertakenRenderCannotCommitExternalIdentity();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 24 })}\n`);
 }
 
 main().catch((error) => {

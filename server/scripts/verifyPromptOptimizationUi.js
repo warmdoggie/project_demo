@@ -102,6 +102,35 @@ const planCreationSection = workspace.slice(
 );
 expect(planCreationSection.includes("if (epoch === workspaceEpoch) state.task = task"), "Task creation callback is epoch guarded");
 expect(planCreationSection.includes("if (epoch !== workspaceEpoch) return"), "Plan creation validates its epoch before final module-state writes");
+const auditRefreshSection = workspace.slice(
+  workspace.indexOf("async function refreshPromptExecutionLog"),
+  workspace.indexOf("function observationList")
+);
+expect(auditRefreshSection.includes("const epoch = workspaceEpoch"), "Audit refresh captures its suite epoch");
+expect(auditRefreshSection.indexOf("if (epoch !== workspaceEpoch) return") < auditRefreshSection.indexOf("state.plan = detail.plan"), "Audit refresh guards state writes");
+const approvalSection = workspace.slice(
+  workspace.indexOf("async function approvePromptAnalysis"),
+  workspace.indexOf("async function createPromptOptimizationPlan")
+);
+expect((approvalSection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).length >= 3, "Analysis approval guards both responses and its failure path");
+expect(approvalSection.includes("if (epoch === workspaceEpoch)"), "Analysis approval guards its final button write");
+const savePromptSection = workspace.slice(
+  workspace.indexOf("async function savePromptCard"),
+  workspace.indexOf("async function confirmCurrentPlan")
+);
+expect(savePromptSection.indexOf("if (epoch !== workspaceEpoch) return") < savePromptSection.indexOf("state.items ="), "Prompt save guards module-state writes");
+const confirmPlanSection = workspace.slice(
+  workspace.indexOf("async function confirmCurrentPlan"),
+  workspace.indexOf("async function generatePromptItem")
+);
+expect((confirmPlanSection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).length >= 3, "Plan confirmation guards every awaited boundary and failure path");
+expect(confirmPlanSection.includes("if (epoch === workspaceEpoch) button.disabled = false"), "Plan confirmation guards its final button write");
+const fidelitySection = workspace.slice(
+  workspace.indexOf("async function openFidelityReview"),
+  workspace.indexOf("renderSuitePositions();", workspace.indexOf("async function openFidelityReview"))
+);
+expect((fidelitySection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).length >= 6, "Fidelity load, retry, approval, and errors reject stale epochs");
+expect(fidelitySection.includes("epoch,"), "Fidelity rendering carries the originating epoch into callbacks");
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
 expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
@@ -212,15 +241,22 @@ function createFakeElement() {
     files: [],
     hidden: false,
     innerHTML: "",
+    listeners: {},
     textContent: "",
     value: "",
-    addEventListener() {},
+    addEventListener(name, handler) { this.listeners[name] = handler; },
     append() {},
     closest() { return this; },
     querySelector() { return createFakeElement(); },
     querySelectorAll() { return []; },
     scrollIntoView() {}
   };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
 }
 
 async function verifyInjectedRequestBehavior() {
@@ -231,16 +267,31 @@ async function verifyInjectedRequestBehavior() {
     if (!elements.has(selector)) elements.set(selector, createFakeElement());
     return elements.get(selector);
   };
+  rootElement.querySelector = elementFor;
   const document = {
     querySelector: elementFor,
     querySelectorAll() { return []; }
   };
+  const plan = {
+    id: "plan_a",
+    productVisualIr: null,
+    styleIr: null,
+    claimRegistry: [],
+    planningRuns: [],
+    promptExecutions: []
+  };
+  const creation = { task: { id: "task_a" }, standardAssets: [], styleAssets: [], plan };
+  const reportResponse = deferred();
+  const generatedPlanResponse = deferred();
   const window = {
     FrameProductCardChooser: {},
     FrameProductCardUiAdapters: {
       async runPromptOptimizationPlanCreation(options) {
         window.capturedRequest = options.apiRequest;
-        throw new Error("behavior harness stop");
+        options.onTaskCreated(creation.task);
+        options.onAssetsReady(creation);
+        options.onPlanCreated(plan);
+        return creation;
       }
     },
     location: { origin: "https://example.test", protocol: "https:" }
@@ -258,15 +309,37 @@ async function verifyInjectedRequestBehavior() {
   };
   vm.runInNewContext(workspace, context, { filename: "promptOptimizationWorkspace.js" });
 
-  const injectedRequest = async () => ({ ok: true });
+  const injectedRequest = async (url) => {
+    if (url.includes("/verification-report")) return reportResponse.promise;
+    if (url.endsWith("/review")) return { plan: { id: "plan_a" } };
+    if (url.endsWith("/generate")) return generatedPlanResponse.promise;
+    return { assets: [] };
+  };
   assert.equal(typeof window.FramePromptOptimizationWorkspace?.mount, "function", "Prompt workspace exposes an explicit mount API");
   window.FramePromptOptimizationWorkspace.mount({ request: injectedRequest });
   await window.TemuPromptOptimization.createPromptOptimizationPlan();
   assert.strictEqual(window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
+
+  const fidelityContainer = elementFor("#temuSelectedFidelityReview");
+  const staleFidelity = window.TemuPromptOptimization.openFidelityReview({ versionId: "version_a" });
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_b", workflowType: "suite" });
+  fidelityContainer.innerHTML = "workspace-b-fidelity";
+  reportResponse.resolve({ report: { checks: [], standardAssets: [], status: "passed", score: 1 } });
+  await staleFidelity;
+  assert.equal(fidelityContainer.innerHTML, "workspace-b-fidelity", "A late fidelity report cannot overwrite workspace B");
+
+  await window.TemuPromptOptimization.createPromptOptimizationPlan();
+  const staleApproval = elementFor("#temuApproveAnalysis").listeners.click();
+  await Promise.resolve();
+  await window.TemuPromptOptimization.restoreDraft({ id: "draft_c", workflowType: "suite" });
+  elementFor("#temuPlanState").textContent = "workspace-c-plan";
+  generatedPlanResponse.resolve({ plan, items: [] });
+  await staleApproval;
+  assert.equal(elementFor("#temuPlanState").textContent, "workspace-c-plan", "A late analysis approval cannot overwrite workspace C");
 }
 
 verifyInjectedRequestBehavior()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 86 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 90 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

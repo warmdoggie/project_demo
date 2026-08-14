@@ -164,6 +164,11 @@ assert(
     > renderWorkspaceSection.indexOf("await dispatchGenerationWorkspace"),
   "The externally visible workspace ref must commit only after rendering"
 );
+assert.match(
+  renderWorkspaceSection,
+  /if \(context\.isCurrent\(\)\) generationActiveWorkspaceRef = context\.workspaceRef/,
+  "The external workspace ref must use the coordinator activation token"
+);
 const restoreSingleSection = app.slice(
   app.indexOf("async function restoreSingleDraft"),
   app.indexOf("function openSingleServerTask")
@@ -179,6 +184,26 @@ assert(
     < restoreSingleSection.indexOf("FrameAssetLibrary.replace"),
   "Single draft restoration must validate its token before asset DOM state writes"
 );
+const generateSingleSection = app.slice(
+  app.indexOf("async function generateSingle()"),
+  app.indexOf('document.querySelector("#generateSingle").addEventListener')
+);
+const prePollingSingleSection = generateSingleSection.slice(0, generateSingleSection.indexOf("const polling ="));
+assert(
+  (prePollingSingleSection.match(/if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return/g) || []).length >= 7,
+  "Single generation must revalidate its workspace after every setup await"
+);
+assert.match(generateSingleSection, /prepareProductCardSubmission\("single", \(\) => productFacts\)/);
+assert.match(generateSingleSection, /const imageType = normalizeImageType[\s\S]*const workspaceToken = singleWorkspaceRuntime\.openToken[\s\S]*await window\.FrameGenerationWorkspace/);
+assert.match(generateSingleSection, /const singleSubmissionAssets = workflowAssets\("single", \{ includeProductCard: false \}\)/);
+const openTaskSection = app.slice(app.indexOf("async function openTask(taskId"), app.indexOf("function disposeActiveSuiteTask"));
+assert.match(openTaskSection, /const detail =[\s\S]*if \(openToken !== suiteWorkspaceRuntime\.openToken \|\| context\.signal\?\.aborted\) return/);
+assert.equal(
+  (openTaskSection.match(/catch\(\(error\) => \{\s*if \(openToken !== suiteWorkspaceRuntime\.openToken \|\| context\.signal\?\.aborted\) return/g) || []).length,
+  2,
+  "Both suite polling rejection handlers must reject stale feedback"
+);
+assert.match(openTaskSection, /catch\(\(error\) => \{\s*if \(singleOpenToken !== singleWorkspaceRuntime\.openToken \|\| context\.signal\?\.aborted\) return/);
 
 async function verifyPartialProgressRendering() {
   const renderedStatuses = [];

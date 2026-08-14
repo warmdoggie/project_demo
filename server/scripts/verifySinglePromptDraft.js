@@ -35,6 +35,20 @@ async function verify() {
     "The prompt response token must be checked before writing the active form"
   );
   assert.match(promptDraftHandler, /if \(workspaceToken === singleWorkspaceRuntime\.openToken\) \{\s*button\.disabled = false/);
+  const fidelityReportHandler = appSource.slice(
+    appSource.indexOf('document.querySelector("#singleFidelityReport")'),
+    appSource.indexOf("async function generateSingle()")
+  );
+  assert.match(fidelityReportHandler, /const workspaceToken = singleWorkspaceRuntime\.openToken/);
+  assert.match(fidelityReportHandler, /await apiRequest[\s\S]*if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return[\s\S]*setSingleFeedback/);
+  assert.match(fidelityReportHandler, /catch \(error\) \{\s*if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return/);
+  const approveSingleHandler = appSource.slice(
+    appSource.indexOf('document.querySelector("#approveSingle").addEventListener'),
+    appSource.indexOf("function collectFormData")
+  );
+  assert.match(approveSingleHandler, /const workspaceToken = singleWorkspaceRuntime\.openToken/);
+  assert.match(approveSingleHandler, /await apiRequest[\s\S]*if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return[\s\S]*singleWorkspaceRuntime\.generation\.versions/);
+  assert.match(approveSingleHandler, /catch \(error\) \{\s*if \(workspaceToken !== singleWorkspaceRuntime\.openToken\) return/);
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-single-prompt-draft-"));
   const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { generateSinglePromptDraft } = require("../services/singlePromptDraftService");

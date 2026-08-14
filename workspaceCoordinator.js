@@ -54,7 +54,12 @@
         throw error;
       }
       if (disposed || token !== activeToken || controller.signal.aborted) return;
-      await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
+      await renderWorkspace(workspace, {
+        workspaceRef: nextRef,
+        token,
+        signal: controller.signal,
+        isCurrent: () => !disposed && token === activeToken && !controller.signal.aborted
+      });
       if (disposed || token !== activeToken || controller.signal.aborted) return;
       activeRef = nextRef;
       return workspace;
@@ -75,7 +80,12 @@
         throw error;
       }
       if (disposed || token !== activeToken || controller.signal.aborted) return;
-      await renderWorkspace(workspace, { workspaceRef, token, signal: controller.signal });
+      await renderWorkspace(workspace, {
+        workspaceRef,
+        token,
+        signal: controller.signal,
+        isCurrent: () => !disposed && token === activeToken && !controller.signal.aborted
+      });
       return workspace;
     }
 

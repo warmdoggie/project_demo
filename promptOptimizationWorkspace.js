@@ -480,8 +480,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   async function refreshPromptExecutionLog(focusStageRunId = "") {
     if (!state.plan?.id) return;
+    const epoch = workspaceEpoch;
     try {
       const detail = await apiRequest(`/api/prompt-optimizations/${state.plan.id}`);
+      if (epoch !== workspaceEpoch) return;
       state.plan = detail.plan;
       renderPromptExecutionLog(detail.plan, focusStageRunId);
     } catch (auditError) {
@@ -552,6 +554,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   async function approvePromptAnalysis() {
     if (state.readOnly) return;
+    const epoch = workspaceEpoch;
     const button = document.querySelector("#temuApproveAnalysis");
     const actionStatus = document.querySelector("#temuAnalysisActionStatus");
     const originalLabel = button.textContent;
@@ -563,7 +566,9 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       document.querySelector("#temuAnalysisState").textContent = "正在生成";
       const review = collectClaimReview();
       const reviewed = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/review`, { method: "PATCH", body: review });
+      if (epoch !== workspaceEpoch) return;
       const planned = await apiRequest(`/api/prompt-optimizations/${reviewed.plan.id}/generate`, { method: "POST", body: {} });
+      if (epoch !== workspaceEpoch) return;
       state.plan = planned.plan;
       state.items = planned.items;
       renderPromptOptimizationItems(planned);
@@ -581,6 +586,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         setFormStatus("套图 Prompt 已生成，请在右侧逐张审核。", "success");
       }
     } catch (error) {
+      if (epoch !== workspaceEpoch) return;
       document.querySelector("#temuAnalysisState").textContent = "需要修改";
       const message = formatSuiteDiversityError(error);
       actionStatus.textContent = message;
@@ -588,8 +594,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       setFormStatus(message, "error");
       await refreshPromptExecutionLog(error.details?.stageRunId);
     } finally {
-      button.disabled = false;
-      button.textContent = originalLabel;
+      if (epoch === workspaceEpoch) {
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
     }
   }
 
@@ -668,6 +676,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   async function savePromptCard(card) {
     if (state.readOnly) return false;
+    const epoch = workspaceEpoch;
     const itemId = card.dataset.temuItemId;
     const status = card.querySelector("[data-temu-item-status]");
     const chinesePrompt = card.querySelector("[data-temu-prompt]").value.trim();
@@ -675,11 +684,13 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     status.textContent = "保存中…";
     try {
       const data = await apiRequest(`/api/prompt-optimization-items/${itemId}/prompt`, { method: "PATCH", body: { chinesePrompt, englishAdCopy } });
+      if (epoch !== workspaceEpoch) return false;
       state.items = state.items.map((item) => item.id === itemId ? data.item : item);
       status.textContent = `已保存 V${data.item.promptVersion}`;
       card.querySelector("header > span").textContent = `Prompt V${data.item.promptVersion}`;
       return true;
     } catch (error) {
+      if (epoch !== workspaceEpoch) return false;
       status.textContent = error.message;
       return false;
     }
@@ -687,6 +698,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   async function confirmCurrentPlan() {
     if (state.readOnly) return;
+    const epoch = workspaceEpoch;
     const button = document.querySelector("#temuConfirmPlan");
     button.disabled = true;
     try {
@@ -696,10 +708,12 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         const englishAdCopy = card.querySelector("[data-temu-english-copy]").value.trim();
         if (prompt !== item.chinesePrompt || englishAdCopy !== item.englishAdCopy) {
           const saved = await savePromptCard(card);
+          if (epoch !== workspaceEpoch) return;
           if (!saved) throw new Error("存在未保存成功的 Prompt，请修正后再确认。");
         }
       }
       const data = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/confirm`, { method: "POST", body: {} });
+      if (epoch !== workspaceEpoch) return;
       state.plan = data.plan;
       document.querySelector("#temuPlanState").textContent = `已确认 · ${state.items.length} 张`;
       document.querySelector("#temuConfirmBar").hidden = true;
@@ -707,9 +721,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       document.querySelectorAll("[data-temu-generate]").forEach((action) => { action.disabled = false; });
       document.querySelectorAll("[data-temu-save]").forEach((action) => { action.disabled = true; });
     } catch (error) {
+      if (epoch !== workspaceEpoch) return;
       setFormStatus(error.message || "方案确认失败。", "error");
     } finally {
-      button.disabled = false;
+      if (epoch === workspaceEpoch) button.disabled = false;
     }
   }
 
@@ -772,6 +787,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   }
 
   async function openFidelityReview({ versionId, slotInstanceId } = {}) {
+    const epoch = workspaceEpoch;
+    const taskId = state.task?.id;
     setWorkspaceStage("results");
     const container = root.querySelector("#temuSelectedFidelityReview");
     if (!versionId) {
@@ -782,18 +799,22 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     container.innerHTML = '<p class="temu-generating">正在加载保真报告…</p>';
     try {
       const data = await apiRequest(`/api/versions/${versionId}/verification-report`);
+      if (epoch !== workspaceEpoch) return;
       renderVerificationReport(container, data.report, {
         version: { id: versionId },
+        epoch,
         onApproved: async () => {
-          if (state.task?.id) await window.FrameSuiteWorkspace?.openTask(state.task.id);
+          if (taskId) await window.FrameSuiteWorkspace?.openTask(taskId);
         }
       });
     } catch (error) {
+      if (epoch !== workspaceEpoch) return;
       container.innerHTML = `<p class="temu-error">${escape(error.message || "保真报告加载失败")}</p>`;
     }
   }
 
   function renderVerificationReport(container, report, context = {}) {
+    const epoch = context.epoch ?? workspaceEpoch;
     const labels = { passed: "保真通过", failed: "验证未通过", manual_review_required: "需人工确认" };
     const verificationCheckLabels = {
       package_text: "包装文字",
@@ -839,13 +860,16 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     </div>`;
     const retryButton = container.querySelector(".fidelity-auto-retry");
     retryButton?.addEventListener("click", async () => {
+      if (epoch !== workspaceEpoch) return;
       retryButton.disabled = true;
       retryButton.textContent = "正在重新核验…";
       try {
         const data = await apiRequest(`/api/versions/${context.version.id}/verification-report/retry`, { method: "POST" });
+        if (epoch !== workspaceEpoch) return;
         renderVerificationReport(container, data.report, context);
         await context.onApproved?.(data.report);
       } catch (error) {
+        if (epoch !== workspaceEpoch) return;
         retryButton.disabled = false;
         retryButton.textContent = "重新自动核验";
         window.alert(error.message || "重新核验失败");
@@ -853,9 +877,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     });
     const manualButton = container.querySelector(".fidelity-manual-approve");
     manualButton?.addEventListener("click", async () => {
+      if (epoch !== workspaceEpoch) return;
       const reason = container.querySelector(".temu-manual-review input").value.trim();
       if (!reason) return;
       const data = await apiRequest(`/api/versions/${context.version.id}/verification-report/manual-approve`, { method: "POST", body: { reason } });
+      if (epoch !== workspaceEpoch) return;
       renderVerificationReport(container, data.report, context);
       await context.onApproved?.(data.report);
     });

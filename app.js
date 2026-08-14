@@ -371,7 +371,7 @@ async function initializeGenerationWorkspace(user) {
           await window.FrameSkuImageWorkspace?.openServerTask?.(workspace, context);
         }
       });
-      if (!context.signal.aborted) generationActiveWorkspaceRef = context.workspaceRef;
+      if (context.isCurrent()) generationActiveWorkspaceRef = context.workspaceRef;
       return rendered;
     }
   });
@@ -3473,6 +3473,7 @@ async function openTask(taskId, context = {}) {
   suiteWorkspaceRuntime.pollController?.abort();
   const openToken = ++suiteWorkspaceRuntime.openToken;
   const detail = context.detail || await apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal: context.signal });
+  if (openToken !== suiteWorkspaceRuntime.openToken || context.signal?.aborted) return;
   const { task, jobs = [], versions = [], assets = [] } = detail;
   setGenerationReadOnly(task.ownerUserId);
   const latestJob = task.workflowType === "suite"
@@ -3510,6 +3511,7 @@ async function openTask(taskId, context = {}) {
           renderSuiteJob({ ...refreshedSuite, task: taskDetail.task });
         }
       }).catch((error) => {
+        if (openToken !== suiteWorkspaceRuntime.openToken || context.signal?.aborted) return;
         if (error.name !== "AbortError") setSuiteFeedback(`同步失败：${error.message}`);
       });
     }
@@ -3527,7 +3529,10 @@ async function openTask(taskId, context = {}) {
           suiteGenerated = jobDetail.versions.length > 0;
           renderSuiteJob({ ...jobDetail, task });
         }
-      }).catch((error) => setSuiteFeedback(`同步失败：${error.message}`));
+      }).catch((error) => {
+        if (openToken !== suiteWorkspaceRuntime.openToken || context.signal?.aborted) return;
+        if (error.name !== "AbortError") setSuiteFeedback(`同步失败：${error.message}`);
+      });
     }
     return;
   }
@@ -3575,6 +3580,7 @@ async function openTask(taskId, context = {}) {
         document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(jobDetail.job);
       }
     }).catch((error) => {
+      if (singleOpenToken !== singleWorkspaceRuntime.openToken || context.signal?.aborted) return;
       if (error.name !== "AbortError") setSingleFeedback(error.message);
     });
   }
@@ -4440,14 +4446,17 @@ function updateSingleSaveButton() {
 document.querySelector("#singleFidelityReport").addEventListener("click", async () => {
   const version = currentSingleVersion();
   if (!version) return;
+  const workspaceToken = singleWorkspaceRuntime.openToken;
   try {
     const data = await apiRequest(`/api/versions/${version.id}/verification-report`, { method: "GET" });
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     const report = data.report;
     const issues = (report?.checks || [])
       .filter((check) => check.state !== "match")
       .map((check) => `${check.label || check.key}：${check.reason || check.state}`);
     setSingleFeedback(issues.length ? `保真复核：${issues.join("；")}` : `保真检查通过，得分 ${Math.round(Number(report?.score || 0) * 100)}%。`);
   } catch (error) {
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     setSingleFeedback(`保真报告加载失败：${error.message}`);
   }
 });
@@ -4468,6 +4477,10 @@ async function generateSingle() {
     return;
   }
   const singleAssets = workflowAssets("single");
+  const singleSubmissionAssets = workflowAssets("single", { includeProductCard: false });
+  const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
+  const layoutRequirement = document.querySelector("#singleLayout")?.value || "flexible";
+  const promptSource = singleWorkspaceRuntime.promptSource;
   const hasSingleProductAsset = singleAssets.some((asset) =>
     asset.type === "product_white_bg" || asset.type === "product_standard"
   );
@@ -4509,11 +4522,12 @@ async function generateSingle() {
       selectedAssets: singleDraft.selectedAssets,
       attachments: singleDraft.attachments
     });
-    const productCardSubmission = await prepareProductCardSubmission("single", collectSingleProductFacts);
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
+    const productCardSubmission = await prepareProductCardSubmission("single", () => productFacts);
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     const finalProductFacts = productCardSubmission.productFacts;
     const generationPrompt = FrameProductCardUiAdapters.appendSkuFactsToPrompt(prompt, finalProductFacts.skuFacts);
     const productName = finalProductFacts.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
-    const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
     const taskInput = {
       clientSubmissionId,
       title: `${productName} \u00b7 ${imageType}`,
@@ -4521,12 +4535,12 @@ async function generateSingle() {
       platform: "TEMU",
       prompt: generationPrompt,
       productFacts: finalProductFacts,
-      promptSource: singleWorkspaceRuntime.promptSource,
+      promptSource,
       promptReviewed: true,
       sellingPoints: (finalProductFacts.claims || []).join("\n"),
       targetAudience: finalProductFacts.modelProfile,
       imageTypes: [imageType],
-      layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
+      layoutRequirement
     };
     let task;
     let assets = [];
@@ -4541,11 +4555,14 @@ async function generateSingle() {
         productCardSource: null
       });
     }
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     assets.push(...await createBackendAssets(
       task.id,
-      workflowAssets("single", { includeProductCard: false })
+      singleSubmissionAssets
     ));
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     await window.FrameGenerationWorkspace?.updateDraft?.(localDraftId, { status: "creating", serverTaskId: task.id });
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     const generation = await createBackendGeneration(task, assets, {
       prompt: generationPrompt,
       requestedCount: 1,
@@ -4553,7 +4570,9 @@ async function generateSingle() {
       size: "1:1",
       idempotencyKey: `${clientSubmissionId}:generation:single`
     });
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     await window.FrameGenerationWorkspace?.markQueued?.(localDraftId, task.id);
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     singleWorkspaceRuntime.generation = { task, ...generation };
     singleWorkspaceRuntime.pollController?.abort();
     singleWorkspaceRuntime.pollController = new AbortController();
@@ -4740,13 +4759,16 @@ document.querySelector("#approveSingle").addEventListener("click", async () => {
   const button = document.querySelector("#approveSingle");
   const version = currentSingleVersion();
   if (!version) return setSingleFeedback("当前没有可保存的版本。");
+  const workspaceToken = singleWorkspaceRuntime.openToken;
   button.disabled = true;
   button.textContent = "正在保存…";
   let savedVersion;
   try {
     const result = await apiRequest(`/api/versions/${version.id}/selection`, { method: "PATCH", body: { isSelected: true } });
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     savedVersion = result.version;
   } catch (error) {
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     updateSingleSaveButton();
     return setSingleFeedback(`保存失败：${error.message}`);
   }
