@@ -256,6 +256,16 @@ function createFakeElement() {
   };
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function createWorkspaceBehaviorHarness() {
   const elements = new Map();
   const rootElement = createFakeElement();
@@ -353,23 +363,29 @@ async function verifyBlankRestoreAndCompleteServerTask() {
 
   const detail = {
     task: {
-      id: "task_b", workflowType: "suite", productName: "Task B serum", ownerUserId: "user_a",
+      id: "task_b", workflowType: "suite", productName: "Stale task product", ownerUserId: "user_a",
       brief: {
-        visualStyle: "Task B style",
-        productFacts: {
-          brand: "Task B brand", dimensions: "Task B dimensions", packageText: ["Task B package"],
-          skus: [{ id: "task_b_sku", label: "Task B rose" }], claims: ["Task B claim"],
-          usageAdvice: ["Task B usage"], modelProfile: "Task B model"
-        }
+        visualStyle: "Stale task style",
+        productFacts: { brand: "Stale task brand", modelProfile: "Stale task model" }
       }
     },
     assets: [
       { id: "task_b_standard", type: "product_standard" },
+      { id: "task_b_primary", type: "product_white_bg" },
+      { id: "task_b_angle", type: "product_angle" },
       { id: "task_b_style", type: "reference_layout" },
       { id: "task_b_generated", type: "generated_output" }
     ],
     promptOptimization: {
-      plan: { id: "task_b_plan", status: "confirmed", suiteSlots: [{ slotType: "hero", userDirection: "Task B direction" }] },
+      plan: {
+        id: "task_b_plan", status: "confirmed", visualStyle: "Task B style",
+        factsSnapshot: {
+          productName: "Task B serum", brand: "Task B brand", dimensions: "Task B dimensions",
+          packageText: ["Task B package"], skus: [{ id: "task_b_sku", label: "Task B rose" }],
+          claims: ["Task B claim"], usageAdvice: ["Task B usage"], modelProfile: "Task B model"
+        },
+        suiteSlots: [{ slotType: "hero", userDirection: "Task B direction" }]
+      },
       items: [{
         id: "task_b_item", slotInstanceId: "task_b_slot", slotIndex: 1, slotType: "hero",
         objective: "Task B objective", promptVersion: 3, lockedFacts: ["Task B fact"],
@@ -400,7 +416,10 @@ async function verifyBlankRestoreAndCompleteServerTask() {
   assert.equal(harness.openedDetails[0].detail.task.id, "task_b");
   assert.equal(harness.openedDetails[0].detail.versions[0].id, "task_b_version");
   assert.strictEqual(harness.openedDetails[0].context.signal, activationController.signal);
-  assert.deepEqual(harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id), ["task_b_standard"]);
+  assert.deepEqual(
+    harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id),
+    ["task_b_standard", "task_b_primary", "task_b_angle"]
+  );
   assert.deepEqual(harness.selectedAssets.get("temuStyleReferenceFiles").map((asset) => asset.id), ["task_b_style"]);
 
   activationController.abort();
@@ -417,6 +436,39 @@ async function verifyBlankRestoreAndCompleteServerTask() {
   );
 }
 
+async function verifySameKeyNewestRenderWins() {
+  const firstAssets = deferred();
+  const latestAssets = deferred();
+  let requestCount = 0;
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async () => (++requestCount === 1 ? firstAssets.promise : latestAssets.promise)
+  });
+  const workspaceRef = { source: "local-draft", id: "draft_same" };
+  const firstRestore = workspaceApi.restoreDraft({
+    id: "draft_same", workflowType: "suite",
+    formState: { formValues: { temuProductName: "First render" }, stage: "facts" },
+    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_first"] }], attachments: []
+  }, { workspaceRef });
+  const latestRestore = workspaceApi.restoreDraft({
+    id: "draft_same", workflowType: "suite",
+    formState: { formValues: { temuProductName: "Latest render" }, stage: "facts" },
+    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_latest"] }], attachments: []
+  }, { workspaceRef });
+
+  latestAssets.resolve({ assets: [{ id: "asset_latest" }] });
+  await latestRestore;
+  firstAssets.resolve({ assets: [{ id: "asset_first" }] });
+  await firstRestore;
+
+  assert.equal(harness.byId("temuProductName").value, "Latest render");
+  assert.deepEqual(
+    harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id),
+    ["asset_latest"],
+    "An older same-key render must not apply after the latest render"
+  );
+}
+
 async function verifyInjectedRequestBehavior() {
   const harness = createWorkspaceBehaviorHarness();
   const injectedRequest = async () => ({ ok: true });
@@ -426,8 +478,8 @@ async function verifyInjectedRequestBehavior() {
   assert.strictEqual(harness.window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
 }
 
-Promise.all([verifyBlankRestoreAndCompleteServerTask(), verifyInjectedRequestBehavior()])
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 106 }, null, 2)))
+Promise.all([verifyBlankRestoreAndCompleteServerTask(), verifySameKeyNewestRenderWins(), verifyInjectedRequestBehavior()])
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 118 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

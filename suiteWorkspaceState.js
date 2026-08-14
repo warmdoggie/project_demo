@@ -8,6 +8,7 @@
     "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle"
   ];
   const workspaceSources = new Set(["local-draft", "server-task"]);
+  const standardAssetTypes = new Set(["product_standard", "product_white_bg", "product_angle"]);
 
   function cloneArray(value) {
     return Array.isArray(value) ? value.map(cloneValue) : [];
@@ -103,13 +104,14 @@
   function snapshotFromTaskDetail(detail = {}) {
     const task = detail.task || {};
     const snapshot = createEmptySuiteSnapshot({ source: "server-task", id: task.id });
-    const facts = task.brief?.productFacts || {};
+    const plan = detail.promptOptimization?.plan || null;
+    const facts = { ...(task.brief?.productFacts || {}), ...(plan?.factsSnapshot || {}) };
     const assets = cloneArray(detail.assets);
     const hydrated = {
       ...snapshot,
       formValues: {
         ...snapshot.formValues,
-        temuProductName: String(task.productName || ""),
+        temuProductName: String(facts.productName || task.productName || ""),
         temuBrand: String(facts.brand || ""),
         temuDimensions: String(facts.dimensions || ""),
         temuPackageText: linesValue(facts.packageText),
@@ -117,14 +119,14 @@
         temuClaims: linesValue(facts.claims),
         temuUsageAdvice: linesValue(facts.usageAdvice),
         temuModelProfile: String(facts.modelProfile || ""),
-        temuVisualStyle: String(task.brief?.visualStyle || facts.visualStyle || "")
+        temuVisualStyle: String(plan?.visualStyle || task.brief?.visualStyle || facts.visualStyle || "")
       },
       selectedAssets: assets,
-      standardAssets: assets.filter((asset) => asset.type === "product_standard"),
+      standardAssets: assets.filter((asset) => standardAssetTypes.has(asset.type)),
       styleAssets: assets.filter((asset) => asset.type === "reference_layout"),
       generatedAssets: assets.filter((asset) => asset.type === "generated_output"),
       generatedImages: assets.filter((asset) => asset.type === "generated_output"),
-      plan: detail.promptOptimization?.plan || null,
+      plan,
       items: detail.promptOptimization?.items,
       jobs: detail.jobs,
       versions: detail.versions

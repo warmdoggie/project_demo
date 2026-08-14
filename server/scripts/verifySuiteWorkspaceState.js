@@ -36,23 +36,29 @@ assert.equal(draft.stage, "prompts");
 
 const detail = {
   task: {
-    id: "task_a", workflowType: "suite", productName: "Product A",
+    id: "task_a", workflowType: "suite", productName: "Stale task product",
     brief: {
-      visualStyle: "Clean studio",
-      productFacts: {
-        brand: "Brand A", dimensions: "10 x 20 cm", packageText: ["BOX A", "10 ML"],
-        skus: [{ id: "sku_a", label: "Rose" }], claims: ["Claim A"], usageAdvice: ["Use daily"],
-        modelProfile: "Adult model"
-      }
+      visualStyle: "Stale task style",
+      productFacts: { brand: "Stale task brand", modelProfile: "Stale task model" }
     }
   },
   assets: [
     { id: "standard_a", type: "product_standard" },
+    { id: "primary_a", type: "product_white_bg" },
+    { id: "angle_a", type: "product_angle" },
     { id: "style_a", type: "reference_layout" },
     { id: "generated_a", type: "generated_output" }
   ],
   promptOptimization: {
-    plan: { id: "plan_a", status: "confirmed", suiteSlots: [{ slotType: "hero", userDirection: "Front view" }] },
+    plan: {
+      id: "plan_a", status: "confirmed", visualStyle: "Clean studio",
+      factsSnapshot: {
+        productName: "Product A", brand: "Brand A", dimensions: "10 x 20 cm",
+        packageText: ["BOX A", "10 ML"], skus: [{ id: "sku_a", label: "Rose" }],
+        claims: ["Claim A"], usageAdvice: ["Use daily"], modelProfile: "Adult model"
+      },
+      suiteSlots: [{ slotType: "hero", userDirection: "Front view" }]
+    },
     items: [{ id: "item_a", slotIndex: 1, chinesePrompt: "Prompt A" }]
   },
   jobs: [{ id: "job_a", status: "succeeded" }],
@@ -67,8 +73,8 @@ assert.equal(restored.formValues.temuSkus, "sku_a | Rose");
 assert.equal(restored.formValues.temuUsageAdvice, "Use daily");
 assert.equal(restored.formValues.temuModelProfile, "Adult model");
 assert.equal(restored.formValues.temuVisualStyle, "Clean studio");
-assert.deepEqual(restored.selectedAssets.map((asset) => asset.id), ["standard_a", "style_a", "generated_a"]);
-assert.deepEqual(restored.standardAssets.map((asset) => asset.id), ["standard_a"]);
+assert.deepEqual(restored.selectedAssets.map((asset) => asset.id), ["standard_a", "primary_a", "angle_a", "style_a", "generated_a"]);
+assert.deepEqual(restored.standardAssets.map((asset) => asset.id), ["standard_a", "primary_a", "angle_a"]);
 assert.deepEqual(restored.styleAssets.map((asset) => asset.id), ["style_a"]);
 assert.deepEqual(restored.generatedAssets.map((asset) => asset.id), ["generated_a"]);
 assert.deepEqual(restored.generatedImages.map((asset) => asset.id), ["generated_a"]);

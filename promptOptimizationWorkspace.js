@@ -81,9 +81,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     "temuAddSuiteSlot", "temuStandardFiles", "temuStyleReferenceFiles"
   ];
   let activeRender = Promise.resolve();
+  let renderSequence = 0;
   const suiteStore = global.FrameSuiteWorkspaceState.createSuiteWorkspaceStore({
     onActiveChange(snapshot) {
-      activeRender = Promise.resolve(renderActiveSnapshot(snapshot));
+      const renderToken = ++renderSequence;
+      activeRender = Promise.resolve(renderActiveSnapshot(snapshot, renderToken));
     }
   });
 
@@ -338,7 +340,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     renderLocalFilePreviews(inputId);
   }
 
-  async function renderActiveSnapshot(snapshot) {
+  async function renderActiveSnapshot(snapshot, renderToken = ++renderSequence) {
     window.FrameSuiteWorkspace?.disposeActiveTask?.();
     activeWorkspaceState = createPromptOptimizationWorkspaceState(snapshot);
     workspaceFieldIds.forEach((id) => {
@@ -373,7 +375,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       } catch {
         availableAssets = [];
       }
-      if (suiteStore.getActiveKey() !== snapshot.key) return;
+      if (renderToken !== renderSequence || suiteStore.getActiveKey() !== snapshot.key) return;
       librarySelections.forEach((selection) => {
         const inputIds = new Set(selection.assetIds || []);
         window.FrameAssetLibrary?.replace?.(
