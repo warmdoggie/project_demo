@@ -669,6 +669,27 @@ async function main() {
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
     expect(apimartResult.outputs[0].metadata.model === "gemini-3-pro-image-preview", "APIMart output metadata should retain the configured gateway model");
 
+    delete process.env.APIMART_MAX_REFERENCE_IMAGES;
+    const twelveReferences = Array.from({ length: 12 }, (_, index) => ({
+      id: `asset_reference_${index + 1}`,
+      type: "reference",
+      fileName: `reference-${index + 1}.png`,
+      mimeType: "image/png",
+      storageType: "local",
+      objectKey: "frame/tasks/provider-contracts/sources/style.png"
+    }));
+    await apimartProvider.generate({
+      assets: twelveReferences,
+      imageType: "main",
+      requestedCount: 1,
+      prompt: { userPrompt: "use up to the default reference limit" },
+      modelConfig: { size: "1:1" }
+    });
+    expect(
+      apimartRequest.body.image_urls.length === 10,
+      "APIMart should send up to ten reference images by default"
+    );
+
     global.fetch = async () => jsonResponse({
       data: [{ b64_json: Buffer.from("openai-compatible-image").toString("base64"), mime_type: "image/png" }]
     });
