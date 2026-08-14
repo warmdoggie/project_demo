@@ -21,6 +21,7 @@ const {
   serializeSkuFormEntries,
   validatePromptOptimizationRequiredFacts
 } = require("../../productCardUiAdapters");
+const { createProductCardWorkspaceState } = require("../../app");
 const { buildFallbackPrompt } = require("../services/singlePromptDraftService");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
@@ -29,6 +30,25 @@ const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const promptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
+
+let productCardEpoch = 1;
+let productCardWorkspaceRef = { source: "local-draft", id: "draft_a" };
+const partitionedProductCards = createProductCardWorkspaceState({
+  getAuthEpoch: () => productCardEpoch,
+  getWorkspaceRef: () => productCardWorkspaceRef
+});
+const ownerA = partitionedProductCards.keyFor("promptOptimization");
+partitionedProductCards.set("promptOptimization", { result: { id: "result_a" } }, ownerA);
+productCardWorkspaceRef = { source: "local-draft", id: "draft_b" };
+assert.equal(partitionedProductCards.get("promptOptimization").result, null,
+  "A blank workspace must not inherit another workspace's product-card selection");
+assert.equal(partitionedProductCards.isCurrent(ownerA, "promptOptimization"), false,
+  "A delayed chooser owner must expire after a workspace switch");
+productCardEpoch += 1;
+productCardWorkspaceRef = { source: "local-draft", id: "draft_a" };
+assert.equal(partitionedProductCards.get("promptOptimization").result, null,
+  "A new auth epoch must not restore the prior session's selection");
+partitionedProductCards.clear();
 
 const confirmedImages = [
   { id: "image_primary", fileName: "primary.png", url: "/uploads/primary.png", thumbnailUrl: "/uploads/thumb-primary.png" },
@@ -126,6 +146,10 @@ assert.ok(html.indexOf('<script src="productCardUiAdapters.js"></script>') < htm
 assert.ok(css.includes(".product-card-chooser-modal"), "The shared chooser has a visible modal layer");
 assert.ok(app.includes("FrameProductCardUiAdapters.runOwnedChooserReview"), "The review handler delegates its asynchronous ownership boundary");
 assert.ok(app.includes("FrameProductCardUiAdapters.runOwnedChooserConfirm"), "The confirm handler delegates its asynchronous ownership boundary");
+assert.ok(app.includes("syncProductCardWorkspaceUi(context.workspaceRef.workflowType)"), "Workspace activation refreshes the visible product-card partition");
+assert.ok(app.includes("syncProductCardWorkspaceUi();"), "Session purge clears visible product-card badges and chooser ownership");
+assert.ok(app.includes('updateProductCardSourceBadge("promptOptimization", productCardWorkflowState.promptOptimization.result)'), "Workspace sync reconciles the suite product-card source badge");
+assert.ok(app.includes('updateProductCardSourceBadge("single", productCardWorkflowState.single.result)'), "Workspace sync reconciles the single product-card source badge");
 assert.ok(app.includes("FrameProductCardUiAdapters.prepareReviewedProductCardSubmission"), "Task submission delegates to the behavior-tested chooser refresh flow");
 assert.ok(app.includes("FrameProductCardUiAdapters.appendSkuFactsToPrompt"), "Single generation is wired to the behavior-tested grouped-fact formatter");
 assert.ok(promptWorkspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "TEMU planning delegates to the behavior-tested production flow");
@@ -557,6 +581,59 @@ async function verifyBehavior() {
   }), /重新审核|review/i);
   assert.equal(archivedSelection.needsReview, true, "an archived reviewed card is marked for another review");
   assert.equal(archivedReviewStep, "search", "an archived reviewed card returns to product search");
+
+  let retryTaskCreations = 0;
+  const existingTask = {
+    id: "task_existing_retry",
+    clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48"
+  };
+  const retryInput = {
+    productName: "Retry Product",
+    brand: "FRAME",
+    dimensions: "",
+    packageText: [],
+    skus: [],
+    claims: ["Visible payoff"],
+    ingredients: [], accessories: [], craft: [], usageAdvice: [], afterSales: [],
+    clientSubmissionId: existingTask.clientSubmissionId,
+    existingTask,
+    standardFiles: [], standardLibraryAssets: [{ id: "asset_existing" }],
+    styleFiles: [], styleLibraryAssets: [],
+    suiteSlots: [{ slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" }],
+    selectedSlotIds: ["hero"],
+    visualStyle: "clean"
+  };
+  const retryOptions = {
+    collectInput: () => retryInput,
+    productCardChooser: {
+      async prepareProductCardSubmission(_workflow, currentProductFacts) {
+        return { productFacts: currentProductFacts(), productCardSource: null, expectedSelection: null };
+      },
+      async createBackendTask() {
+        retryTaskCreations += 1;
+        return { id: "task_duplicate" };
+      }
+    },
+    uploadAssets: async () => [],
+    reuseAssets: async (taskId) => {
+      assert.equal(taskId, existingTask.id);
+      return [{ id: "asset_existing" }];
+    },
+    apiRequest: async (apiPath, options) => {
+      if (apiPath === "/api/prompt-optimizations") {
+        assert.equal(options.body.taskId, existingTask.id);
+        return { plan: { id: "plan_existing_retry" } };
+      }
+      return { plan: { id: "plan_existing_retry", status: "analyzed" } };
+    }
+  };
+  const retriedPlan = await runPromptOptimizationPlanCreation(retryOptions);
+  assert.equal(retryTaskCreations, 0, "A server-task retry must not reserve a duplicate task");
+  assert.equal(retriedPlan.task.id, existingTask.id);
+  await assert.rejects(() => runPromptOptimizationPlanCreation({
+    ...retryOptions,
+    collectInput: () => ({ ...retryInput, clientSubmissionId: "88b7445e-7b5d-47c2-a976-4ab501679357" })
+  }), /submission/i, "A server-task retry must reject a mismatched submission identity");
 
   const creationProgress = { taskId: "", standardAssetIds: [], styleAssetIds: [], planId: "" };
   await assert.rejects(() => runPromptOptimizationPlanCreation({

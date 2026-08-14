@@ -1089,6 +1089,38 @@ async function verifyFailedDraftSaveKeepsWorkspaceAttached() {
   assert.equal(disposed, false);
 }
 
+async function verifyDisposeFlushesAndDrainsActiveDraft() {
+  const saveGate = deferred();
+  const saveStarted = deferred();
+  const events = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "suite" }),
+      put: async () => {}, delete: async () => {}
+    },
+    loadServerTask: async () => { throw new Error("No server task expected"); },
+    saveActiveView: async (ref) => {
+      events.push(`save:${ref.id}`);
+      saveStarted.resolve();
+      await saveGate.promise;
+      events.push(`saved:${ref.id}`);
+    },
+    renderWorkspace: async () => {}
+  });
+  await coordinator.activate({ source: "local-draft", id: "draft_session_a", workflowType: "suite" });
+
+  const disposing = coordinator.dispose();
+  assert.equal(typeof disposing?.then, "function", "Session disposal must expose its drain promise");
+  await saveStarted.promise;
+  assert.deepEqual(events, ["save:draft_session_a"]);
+  saveGate.resolve();
+  await disposing;
+
+  assert.deepEqual(events, ["save:draft_session_a", "saved:draft_session_a"]);
+  assert.equal(coordinator.getActiveRef(), null);
+}
+
 async function main() {
   await verifySwitchIsolation();
   await verifyDeactivateSavesAndAbortsActiveWorkspace();
@@ -1100,6 +1132,7 @@ async function main() {
   await verifyReporterFailureCannotReplacePrimaryActivationError();
   await verifyLocalDraftSavedBeforeDispose();
   await verifyFailedDraftSaveKeepsWorkspaceAttached();
+  await verifyDisposeFlushesAndDrainsActiveDraft();
   await verifyQueuedHandoff();
   await verifyNonActiveDraftPromotion();
   await verifyPromotionWaitsForSameDraftPendingSave();
@@ -1116,7 +1149,7 @@ async function main() {
   await verifySupersededNewDraftCleanupWaitsForItsPendingSave();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 81 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 82 })}\n`);
 }
 
 main().catch((error) => {

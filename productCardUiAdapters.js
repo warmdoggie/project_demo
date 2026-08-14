@@ -352,6 +352,11 @@
 
   async function runPromptOptimizationPlanCreation(options = {}) {
     let input = options.collectInput();
+    if (input.existingTask?.id
+      && input.existingTask.clientSubmissionId
+      && input.clientSubmissionId !== input.existingTask.clientSubmissionId) {
+      throw new Error("Existing task submission identity does not match this workspace");
+    }
     const chooser = options.productCardChooser;
     const productCardSubmission = await chooser.prepareProductCardSubmission("promptOptimization", () => {
       input = options.collectInput();
@@ -377,9 +382,11 @@
       visualStyle: input.visualStyle,
       sellingPoints: input.claims.join("；")
     };
-    let task;
+    let task = input.existingTask?.id ? input.existingTask : null;
     let productCardAssets = [];
-    if (productCardSubmission.productCardSource) {
+    if (task) {
+      productCardAssets = Array.isArray(input.productCardAssets) ? input.productCardAssets : [];
+    } else if (productCardSubmission.productCardSource) {
       const atomic = await chooser.createBackendProductCardTask("suite", taskInput, productCardSubmission);
       task = atomic.task;
       productCardAssets = atomic.assets;

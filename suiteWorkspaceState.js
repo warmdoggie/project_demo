@@ -112,6 +112,7 @@
     const assets = cloneArray(detail.assets);
     const hydrated = {
       ...snapshot,
+      clientSubmissionId: task.clientSubmissionId || "",
       formValues: {
         ...snapshot.formValues,
         temuProductName: String(facts.productName || task.productName || ""),

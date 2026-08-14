@@ -95,7 +95,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const key = suiteStore.getActiveKey();
     const snapshot = suiteStore.get(key);
     if (!key || !snapshot) throw new Error("No active suite workspace");
-    return { key, workspaceRef: snapshot.workspaceRef };
+    return {
+      key,
+      workspaceRef: snapshot.workspaceRef,
+      promoteDraft: global.FrameGenerationWorkspace?.capturePromotionHandle?.()
+    };
   }
 
   function operationSnapshot(operation) {
@@ -103,7 +107,27 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   }
 
   function updateSuiteOperation(operation, updater) {
-    return suiteStore.update(operation.key, updater);
+    return suiteStore.update(operation.key, (snapshot) => updater(
+      suiteStore.getActiveKey() === operation.key ? captureActiveEditableState(snapshot) : snapshot
+    ));
+  }
+
+  function captureActiveEditableState(snapshot) {
+    const promptDrafts = new Map(
+      [...document.querySelectorAll("[data-temu-item-id]")]
+        .map(capturePromptCard)
+        .map((draft) => [draft.itemId, draft])
+    );
+    return {
+      ...snapshot,
+      formValues: rawWorkspaceFormValues(),
+      suiteSlotDrafts: rawSuiteSlotDrafts(),
+      stage: root.dataset.temuStage || snapshot.stage,
+      items: (snapshot.items || []).map((item) => {
+        const draft = promptDrafts.get(item.id);
+        return draft ? { ...item, chinesePrompt: draft.chinesePrompt, englishAdCopy: draft.englishAdCopy } : item;
+      })
+    };
   }
 
   function updateOperationActivity(operation, activity) {
@@ -195,6 +219,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   function captureDraft() {
     syncSuiteSlotDraftsFromDom();
+    const clientSubmissionId = activeWorkspaceState.capture().clientSubmissionId;
     const formValues = rawWorkspaceFormValues();
     const selectedAssets = ["temuStandardFiles", "temuStyleReferenceFiles"].map((inputId) => ({
       inputId,
@@ -210,6 +235,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       suiteSlotDrafts,
       selectedAssets,
       attachments,
+      clientSubmissionId,
       stage: root.dataset.temuStage || "facts",
       plan: state.plan,
       items: state.items
@@ -575,6 +601,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return {
       productName,
       clientSubmissionId: activeWorkspaceState.capture().clientSubmissionId,
+      existingTask: state.task || null,
       standardFiles,
       standardLibraryAssets,
       productCardAssets,
@@ -854,7 +881,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
           updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, task }));
           if (operation.workspaceRef.source === "local-draft") {
             taskPromotion = (async () => {
-              const promoted = await global.FrameGenerationWorkspace.promoteDraft(operation.workspaceRef, task.id);
+              const promoted = await operation.promoteDraft(operation.workspaceRef, task.id);
               const nextRef = promoted.workspaceRef;
               const nextKey = suiteStore.rekey(operation.key, nextRef);
               operation.key = nextKey;

@@ -411,7 +411,7 @@ async function main() {
       workflowType: "single",
       error: Object.assign(new Error("single forbidden"), { status: 403 }),
       seed() { elements.get("#singleProduct").value = "Visible task A"; },
-      verify() { assert.equal(elements.get("#singleProduct").value, ""); }
+      verify() { assert.equal(elements.get("#singleProduct").value, "Visible task A"); }
     },
     {
       workflowType: "precision",
@@ -420,19 +420,19 @@ async function main() {
         elements.get("#precisionCurrentPreview").src = "/visible-a.png";
         elements.get("#precisionCurrentPreview").hidden = false;
       },
-      verify() { assert.equal(elements.get("#precisionCurrentPreview").hidden, true); }
+      verify() { assert.equal(elements.get("#precisionCurrentPreview").hidden, false); }
     },
     {
       workflowType: "sku_image",
       error: Object.assign(new Error("sku not found"), { code: "NOT_FOUND" }),
       seed() { elements.get("#skuImageTextureResults").append(new Element("visible-sku-a")); },
-      verify() { assert.equal(elements.get("#skuImageTextureResults").children.length, 0); }
+      verify() { assert.ok(elements.get("#skuImageTextureResults").children.length > 0); }
     },
     {
       workflowType: "sku_image",
       error: Object.assign(new Error("sku forbidden"), { code: "FORBIDDEN" }),
       seed() { elements.get("#skuImageTextureResults").append(new Element("visible-sku-a")); },
-      verify() { assert.equal(elements.get("#skuImageTextureResults").children.length, 0); }
+      verify() { assert.ok(elements.get("#skuImageTextureResults").children.length > 0); }
     }
   ];
   for (const lifecycleCase of terminalLifecycleCases) {
@@ -482,8 +482,13 @@ async function main() {
     await assert.rejects(() => coordinator.activate(targetB), (error) => error === lifecycleCase.error);
     check(() => assert.equal(coordinator.getActiveRef(), null,
       `Terminal ${lifecycleCase.workflowType} activation must leave the coordinator detached`));
-    check(() => assert.equal(lifecycleActiveRef, null,
-      `Terminal ${lifecycleCase.workflowType} activation must clear the stale global task A ref`));
+    check(() => assert.equal(
+      lifecycleCase.workflowType === "suite"
+        ? lifecycleActiveRef === null
+        : lifecycleActiveRef?.source === activeA.source && lifecycleActiveRef?.id === activeA.id,
+      true,
+      `Terminal ${lifecycleCase.workflowType} activation must preserve any unrelated active projection`
+    ));
     check(() => lifecycleCase.verify(activeA, targetB));
     check(() => assert.equal(refreshCount, 1,
       `Terminal ${lifecycleCase.workflowType} activation must attempt sidebar refresh`));

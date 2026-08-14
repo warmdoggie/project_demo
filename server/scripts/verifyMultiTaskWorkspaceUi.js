@@ -11,6 +11,7 @@ const {
 } = require("../../workspaceTaskList");
 const {
   createGenerationActivationErrorReporter,
+  createLatestOperationEpoch,
   createGenerationWorkspaceRuntime,
   createGenerationWorkspaceFacade,
   dispatchGenerationWorkspace,
@@ -179,9 +180,9 @@ async function verifyPromotedActiveTaskRetainsProjectionIdentity() {
     setActiveWorkspaceRef: (nextRef) => { activeRef = nextRef; }
   });
   await reportActivationError(Object.assign(new Error("task B removed"), { status: 404 }), targetB);
-  assert.deepEqual(projectionEffects, ["single:reset"],
-    "Terminal B must clear the visible projection owned by promoted task A");
-  assert.equal(activeRef, null);
+  assert.deepEqual(projectionEffects, [],
+    "Terminal B must not reset the visible projection owned by promoted task A");
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_a", workflowType: "single" });
 }
 
 async function verifyTerminalActivationEvictionAndTransientRetention() {
@@ -258,7 +259,8 @@ async function verifyTerminalCleanupCannotEraseNewerActivation() {
   const cleanupStarted = deferred();
   const cleanupGate = deferred();
   let cleanupError = null;
-  let waitForCleanup = true;
+  let waitForCleanup = false;
+  let cleanupCount = 0;
   let refreshCount = 0;
   let activeRef = { source: "server-task", id: "task_a", workflowType: "single" };
   let activatingRef = { source: "server-task", id: "task_b", workflowType: "single" };
@@ -266,6 +268,7 @@ async function verifyTerminalCleanupCannotEraseNewerActivation() {
     workspaceRoot: {
       FrameSingleWorkspace: {
         async resetSingleTask() {
+          cleanupCount += 1;
           cleanupStarted.resolve();
           if (waitForCleanup) await cleanupGate.promise;
           if (cleanupError) throw cleanupError;
@@ -279,7 +282,17 @@ async function verifyTerminalCleanupCannotEraseNewerActivation() {
   });
   const targetB = { source: "server-task", id: "task_b", workflowType: "single" };
   const terminalB = Object.assign(new Error("task B removed"), { status: 404 });
-  const reportingB = reportActivationError(terminalB, targetB);
+  const inactiveResultB = await reportActivationError(terminalB, targetB);
+  assert.equal(inactiveResultB.evicted, true);
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_a", workflowType: "single" },
+    "Terminal activation failure for B must preserve the valid active projection A");
+  assert.equal(cleanupCount, 0, "An inactive failed target must not reset the active workflow projection");
+  assert.equal(refreshCount, 1);
+
+  waitForCleanup = true;
+  activeRef = targetB;
+  activatingRef = targetB;
+  const reportingB = reportActivationError(Object.assign(new Error("active task B removed"), { status: 404 }), targetB);
   await cleanupStarted.promise;
   activeRef = { source: "server-task", id: "task_c", workflowType: "single" };
   activatingRef = null;
@@ -289,7 +302,8 @@ async function verifyTerminalCleanupCannotEraseNewerActivation() {
   assert.equal(resultB.evicted, true);
   assert.deepEqual(activeRef, { source: "server-task", id: "task_c", workflowType: "single" },
     "Terminal cleanup for B must not erase a newer successful activation C");
-  assert.equal(refreshCount, 1);
+  assert.equal(cleanupCount, 1);
+  assert.equal(refreshCount, 2);
 
   waitForCleanup = false;
   cleanupError = new Error("projection cleanup failed");
@@ -298,9 +312,10 @@ async function verifyTerminalCleanupCannotEraseNewerActivation() {
   const targetB2 = { source: "server-task", id: "task_b2", workflowType: "single" };
   const terminalB2 = Object.assign(new Error("task B2 removed"), { status: 403 });
   const resultB2 = await reportActivationError(terminalB2, targetB2);
-  assert.equal(resultB2.evicted, true, "Projection cleanup failure must not replace the terminal activation result");
-  assert.equal(activeRef, null, "Projection cleanup failure must still clear the stale global ref");
-  assert.equal(refreshCount, 2, "Projection cleanup failure must not skip sidebar synchronization");
+  assert.equal(resultB2.evicted, true, "Terminal inactive cleanup must preserve the terminal activation result");
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_a2", workflowType: "single" },
+    "Terminal failure for inactive B2 must preserve active A2");
+  assert.equal(refreshCount, 3, "Inactive terminal cleanup must not skip sidebar synchronization");
 }
 
 async function verifyProductionRuntimeInstallsOneActivationReporter() {
@@ -534,7 +549,7 @@ const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 function generationInitializationUsesRuntime(source) {
-  const initializationStart = source.indexOf("async function initializeGenerationWorkspace(user)");
+  const initializationStart = source.indexOf("async function initializeGenerationWorkspace(");
   const initializationEnd = source.indexOf("window.FrameGenerationWorkspace =", initializationStart);
   if (initializationStart < 0 || initializationEnd < 0) return false;
   return source.slice(initializationStart, initializationEnd)
@@ -552,6 +567,10 @@ assert(
   generationInitializationUsesRuntime(app),
   "Generation workspace initialization must use the behavior-tested runtime assembly"
 );
+assert(app.includes("generationWorkspaceSessionEpoch.isCurrent(sessionToken)"),
+  "Generation initialization publishes only the latest auth session");
+assert(app.includes("const draftStore = window.FrameWorkspaceDraftStore.create({ indexedDB })"),
+  "Generation runtime callbacks capture their own session draft store");
 assert.equal(
   generationInitializationUsesRuntime(appWithoutRuntimeInvocation),
   false,
@@ -559,8 +578,8 @@ assert.equal(
 );
 const suitePromptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(
-  suitePromptWorkspace.includes("global.FrameGenerationWorkspace.promoteDraft(operation.workspaceRef, task.id)"),
-  "Suite planning promotes its captured origin instead of the active workspace"
+  suitePromptWorkspace.includes("operation.promoteDraft(operation.workspaceRef, task.id)"),
+  "Suite planning promotes its captured origin through a session-bound handle"
 );
 assert.equal(
   suitePromptWorkspace.includes("FrameGenerationWorkspace?.markQueued"),
@@ -733,6 +752,81 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   assert.equal(result.syncError.message, "refresh unavailable");
 }
 
+async function verifyCapturedPromotionHandleStaysInOriginSession() {
+  let activeRef = { source: "local-draft", id: "draft_a", workflowType: "suite" };
+  let currentUser = { id: "user_a" };
+  const calls = [];
+  let refreshCount = 0;
+  let coordinator = {
+    async promoteDraft(draftId, taskId) {
+      calls.push(["a", draftId, taskId]);
+      return { task: { id: taskId, workflowType: "suite" } };
+    }
+  };
+  const workspace = createGenerationWorkspaceFacade({
+    getActiveWorkspaceRef: () => activeRef,
+    setActiveWorkspaceRef: (nextRef) => { activeRef = nextRef; },
+    getDraftStore: () => null,
+    getCoordinator: () => coordinator,
+    getCurrentUser: () => currentUser,
+    refresh: async () => { refreshCount += 1; }
+  });
+  const promoteFromA = workspace.capturePromotionHandle();
+  coordinator = {
+    async promoteDraft(draftId, taskId) {
+      calls.push(["b", draftId, taskId]);
+      return { task: { id: taskId, workflowType: "suite" } };
+    }
+  };
+  currentUser = { id: "user_b" };
+  activeRef = { source: "local-draft", id: "draft_b", workflowType: "suite" };
+
+  const result = await promoteFromA({ source: "local-draft", id: "draft_a", workflowType: "suite" }, "task_a");
+
+  assert.deepEqual(calls, [["a", "draft_a", "task_a"]]);
+  assert.deepEqual(activeRef, { source: "local-draft", id: "draft_b", workflowType: "suite" });
+  assert.equal(refreshCount, 0);
+  assert.equal(result.sessionExpired, true);
+}
+
+async function verifyCapturedDraftHandleNeverMutatesNewSession() {
+  let activeRef = { source: "local-draft", id: "draft_a", workflowType: "single" };
+  let currentUser = { id: "user_a" };
+  const storeAMap = new Map([["draft_a", { id: "draft_a", userId: "user_a", workflowType: "single" }]]);
+  let draftStore = storeAMap;
+  let coordinator = { promoteDraft: async (_draftId, taskId) => ({ task: { id: taskId, workflowType: "single" } }) };
+  const storeA = {
+    get: async (_userId, id) => storeAMap.get(id),
+    put: async (_userId, draft) => storeAMap.set(draft.id, draft)
+  };
+  const workspace = createGenerationWorkspaceFacade({
+    getActiveWorkspaceRef: () => activeRef,
+    setActiveWorkspaceRef: (ref) => { activeRef = ref; },
+    getDraftStore: () => storeA,
+    getCoordinator: () => coordinator,
+    getCurrentUser: () => currentUser,
+    refresh: async () => {}
+  });
+  const handleA = workspace.captureDraftHandle(activeRef);
+  currentUser = { id: "user_b" };
+  activeRef = { source: "local-draft", id: "draft_b", workflowType: "single" };
+  draftStore = new Map([["draft_b", { id: "draft_b", userId: "user_b", workflowType: "single" }]]);
+  coordinator = { promoteDraft: async () => { throw new Error("B coordinator must not be used"); } };
+
+  await handleA.update({ status: "creating", serverTaskId: "task_a" });
+
+  assert.equal(storeAMap.get("draft_a").serverTaskId, "task_a");
+  assert.equal(draftStore.get("draft_b").serverTaskId, undefined);
+}
+
+function verifyLatestSessionEpochRejectsStaleInitializer() {
+  const epoch = createLatestOperationEpoch();
+  const sessionA = epoch.begin();
+  const sessionB = epoch.begin();
+  assert.equal(epoch.isCurrent(sessionA), false);
+  assert.equal(epoch.isCurrent(sessionB), true);
+}
+
 (async () => {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyPromotionKeepsAnotherDraftActive();
@@ -749,8 +843,11 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
+  await verifyCapturedPromotionHandleStaysInOriginSession();
+  await verifyCapturedDraftHandleNeverMutatesNewSession();
+  verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 86 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 89 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

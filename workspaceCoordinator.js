@@ -30,6 +30,7 @@
     let activeToken = 0;
     let activationAttempt = null;
     let disposed = false;
+    let disposePromise = null;
     let pendingActiveSave = null;
     let pendingActiveSaveRef = null;
     const draftMutationTails = new Map();
@@ -280,12 +281,19 @@
     }
 
     function dispose() {
+      if (disposePromise) return disposePromise;
+      const save = activeSave();
       disposed = true;
       activeToken += 1;
       activeAbort?.abort();
       activeAbort = null;
       activeRef = null;
       activationAttempt = null;
+      disposePromise = (async () => {
+        if (save) await Promise.allSettled([save.promise]);
+        await Promise.allSettled([...draftMutationTails.values()]);
+      })();
+      return disposePromise;
     }
 
     return {

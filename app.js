@@ -128,7 +128,7 @@ function createGenerationWorkspaceFacade({
   setActiveWorkspaceRef,
   getDraftStore,
   getCoordinator,
-  getCurrentUser,
+  getCurrentUser = () => null,
   refresh
 }) {
   async function updateActiveDraft(changes) {
@@ -148,8 +148,7 @@ function createGenerationWorkspaceFacade({
     return updated;
   }
 
-  async function promoteDraft(workspaceRef, taskId) {
-    const coordinator = getCoordinator();
+  async function promoteDraftWith(coordinator, sessionUserId, workspaceRef, taskId) {
     if (!coordinator || workspaceRef?.source !== "local-draft") return null;
     const detail = await coordinator.promoteDraft(workspaceRef.id, taskId);
     const workflowType = detail?.task?.workflowType || detail?.workflowType || workspaceRef.workflowType;
@@ -157,17 +156,51 @@ function createGenerationWorkspaceFacade({
       source: "server-task", id: taskId,
       ...(workflowType ? { workflowType } : {})
     };
+    const sessionExpired = getCurrentUser()?.id !== sessionUserId;
     const activeRef = getActiveWorkspaceRef();
-    if (activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
+    if (!sessionExpired && activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
       setActiveWorkspaceRef(nextRef);
     }
     let syncError = null;
-    try {
-      await refresh();
-    } catch (error) {
-      syncError = error;
+    if (!sessionExpired) {
+      try {
+        await refresh();
+      } catch (error) {
+        syncError = error;
+      }
     }
-    return { workspaceRef: nextRef, detail, syncError };
+    return { workspaceRef: nextRef, detail, syncError, sessionExpired };
+  }
+
+  async function promoteDraft(workspaceRef, taskId) {
+    return promoteDraftWith(getCoordinator(), getCurrentUser()?.id, workspaceRef, taskId);
+  }
+
+  function capturePromotionHandle() {
+    const coordinator = getCoordinator();
+    const sessionUserId = getCurrentUser()?.id;
+    return (workspaceRef, taskId) => promoteDraftWith(coordinator, sessionUserId, workspaceRef, taskId);
+  }
+
+  function captureDraftHandle(workspaceRef) {
+    const ref = workspaceRef ? { ...workspaceRef } : null;
+    const draftStore = getDraftStore();
+    const userId = getCurrentUser()?.id;
+    const promote = capturePromotionHandle();
+    return {
+      ref,
+      async update(changes) {
+        if (!draftStore || !userId || ref?.source !== "local-draft") return null;
+        const draft = await draftStore.get(userId, ref.id);
+        if (!draft) return null;
+        const updated = { ...draft, ...changes, updatedAt: new Date().toISOString() };
+        await draftStore.put(userId, updated);
+        return updated;
+      },
+      promote(taskId) {
+        return promote(ref, taskId);
+      }
+    };
   }
 
   async function markQueued(taskId) {
@@ -176,7 +209,7 @@ function createGenerationWorkspaceFacade({
     return promoteDraft({ ...localRef }, taskId);
   }
 
-  return { updateActiveDraft, promoteDraft, markQueued };
+  return { updateActiveDraft, promoteDraft, captureDraftHandle, capturePromotionHandle, markQueued };
 }
 
 function resetSuiteResultsView({
@@ -227,6 +260,48 @@ async function resolveCurrentTaskOpen({ runtime, taskId, context = {}, load }) {
   return { detail, openToken };
 }
 
+function captureWorkspaceOperation(identity = {}) {
+  return Object.freeze({ taskId: identity.taskId || null, openToken: Number(identity.openToken || 0) });
+}
+
+function workspaceOperationOwnsProjection(operation, identity = {}) {
+  return Boolean(operation)
+    && operation.taskId === (identity.taskId || null)
+    && operation.openToken === Number(identity.openToken || 0);
+}
+
+function createProductCardWorkspaceState({ getAuthEpoch = () => 0, getWorkspaceRef = () => null } = {}) {
+  const selections = new Map();
+  const emptySelection = () => ({ controller: null, result: null, needsReview: false });
+  function keyFor(workflow) {
+    const ref = getWorkspaceRef();
+    return `${getAuthEpoch()}:${ref?.source || "blank"}:${ref?.id || "blank"}:${workflow}`;
+  }
+  function get(workflow) {
+    return selections.get(keyFor(workflow)) || emptySelection();
+  }
+  function set(workflow, selection, key = keyFor(workflow)) {
+    selections.set(key, selection);
+    return selection;
+  }
+  function isCurrent(key, workflow) {
+    return key === keyFor(workflow);
+  }
+  function clear() {
+    selections.clear();
+  }
+  return { clear, get, isCurrent, keyFor, set };
+}
+
+function createLatestOperationEpoch() {
+  let current = 0;
+  return {
+    begin() { current += 1; return current; },
+    current() { return current; },
+    isCurrent(token) { return token === current; }
+  };
+}
+
 function isTerminalServerTaskLoadError(error) {
   return [403, 404].includes(Number(error?.status))
     || ["NOT_FOUND", "FORBIDDEN"].includes(String(error?.code || "").toUpperCase());
@@ -257,23 +332,18 @@ async function handleGenerationActivationError(error, workspaceRef, {
     }
   }
   const activeRef = getActiveWorkspaceRef();
-  const activatingRef = getActivatingWorkspaceRef();
   const activeIsTarget = activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id;
-  const failedCurrentAttempt = activatingRef?.source === workspaceRef.source && activatingRef?.id === workspaceRef.id;
-  if (activeIsTarget || failedCurrentAttempt) {
-    const projectionRef = activeRef || workspaceRef;
+  if (activeIsTarget) {
+    const projectionRef = activeRef;
     try {
       if (!(workspaceRef.workflowType === "suite" && activeIsTarget)) await clearActiveProjection(projectionRef);
     } catch {
       // Continue clearing identity and refreshing the sidebar after adapter cleanup failure.
     } finally {
       const currentActiveRef = getActiveWorkspaceRef();
-      const currentActivatingRef = getActivatingWorkspaceRef();
       const projectionStillActive = currentActiveRef?.source === projectionRef.source
         && currentActiveRef?.id === projectionRef.id;
-      const attemptStillFailing = currentActivatingRef?.source === workspaceRef.source
-        && currentActivatingRef?.id === workspaceRef.id;
-      if (projectionStillActive && (activeIsTarget || attemptStillFailing)) setActiveWorkspaceRef(null);
+      if (projectionStillActive) setActiveWorkspaceRef(null);
     }
   }
   try {
@@ -351,6 +421,9 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationActivationErrorReporter,
     createGenerationWorkspaceRuntime,
+    captureWorkspaceOperation,
+    createProductCardWorkspaceState,
+    createLatestOperationEpoch,
     createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
@@ -360,7 +433,8 @@ if (typeof module !== "undefined" && module.exports) {
     resetSuiteResultsView,
     resolveCurrentTaskOpen,
     saveLocalDraftBeforeDispose,
-    startNewGenerationWorkflow
+    startNewGenerationWorkflow,
+    workspaceOperationOwnsProjection
   };
 }
 
@@ -432,6 +506,15 @@ let selectedSuiteImage = null;
 const selectedSuiteImages = new Set();
 let suiteGenerated = false;
 const suiteWorkspaceRuntime = { generation: null, openToken: 0, pollController: null };
+function captureSuiteOperation(taskId = suiteWorkspaceRuntime.generation?.task?.id) {
+  return captureWorkspaceOperation({ taskId, openToken: suiteWorkspaceRuntime.openToken });
+}
+function suiteOperationIsCurrent(operation) {
+  return workspaceOperationOwnsProjection(operation, {
+    taskId: suiteWorkspaceRuntime.generation?.task?.id,
+    openToken: suiteWorkspaceRuntime.openToken
+  });
+}
 const suiteUi = Object.freeze({
   revisionPrompt: "#temuSuiteRevisionPrompt",
   applyRevision: "#temuApplySuiteRevision",
@@ -508,11 +591,21 @@ const PRODUCT_CARD_ASSET_TYPES = {
   angle: "product_angle",
   detail: "product_angle"
 };
-const productCardWorkflowState = {
-  promptOptimization: { controller: null, result: null, needsReview: false },
-  single: { controller: null, result: null, needsReview: false }
-};
+let generationWorkspaceAuthEpoch = 0;
+const generationWorkspaceSessionEpoch = createLatestOperationEpoch();
+const productCardWorkspaceState = createProductCardWorkspaceState({
+  getAuthEpoch: () => generationWorkspaceAuthEpoch,
+  getWorkspaceRef: () => generationActiveWorkspaceRef
+});
+const productCardWorkflowState = new Proxy({}, {
+  get: (_target, workflow) => productCardWorkspaceState.get(workflow),
+  set: (_target, workflow, selection) => {
+    productCardWorkspaceState.set(workflow, selection);
+    return true;
+  }
+});
 let productCardChooserWorkflow = null;
+let productCardChooserStateKey = null;
 let productCardChooserController = null;
 let productCardChooserTrigger = null;
 let productCardChooserSearchToken = 0;
@@ -531,9 +624,18 @@ let generationWorkspaceCoordinator = null;
 let generationWorkspaceTaskList = null;
 let generationActiveWorkspaceRef = null;
 
-function disposeGenerationWorkspace() {
-  generationWorkspaceCoordinator?.dispose();
-  generationWorkspaceTaskList?.dispose();
+async function disposeGenerationWorkspace() {
+  generationWorkspaceAuthEpoch += 1;
+  productCardWorkspaceState.clear();
+  productCardChooserOpenToken += 1;
+  syncProductCardWorkspaceUi();
+  productCardChooserStateKey = null;
+  const coordinator = generationWorkspaceCoordinator;
+  const taskList = generationWorkspaceTaskList;
+  const drain = coordinator?.dispose();
+  taskList?.dispose();
+  if (drain) await drain;
+  if (generationWorkspaceCoordinator !== coordinator || generationWorkspaceTaskList !== taskList) return;
   Promise.resolve(window.TemuPromptOptimization?.purgeWorkspaces?.()).catch((error) => {
     console.error("[generation-workspace-purge]", error);
   });
@@ -554,13 +656,14 @@ function disposeGenerationWorkspace() {
   if (precisionButton) precisionButton.onclick = null;
 }
 
-async function initializeGenerationWorkspace(user) {
-  disposeGenerationWorkspace();
+async function initializeGenerationWorkspace(user, sessionToken = generationWorkspaceSessionEpoch.current()) {
+  await disposeGenerationWorkspace();
+  if (!generationWorkspaceSessionEpoch.isCurrent(sessionToken)) return;
   const root = document.querySelector("#generationTaskSidebar");
   if (!root || !window.FrameWorkspaceDraftStore || !window.FrameWorkspaceCoordinator || !window.FrameWorkspaceTaskList) return;
 
   const userId = user.id;
-  generationDraftStore = window.FrameWorkspaceDraftStore.create({ indexedDB });
+  const draftStore = window.FrameWorkspaceDraftStore.create({ indexedDB });
   const reporterOptions = {
     workspaceRoot: window,
     getTaskList: () => generationWorkspaceTaskList,
@@ -573,36 +676,39 @@ async function initializeGenerationWorkspace(user) {
     }
   };
   const coordinatorOptions = {
-    draftStore: generationDraftStore,
+    draftStore,
     currentUserId: userId,
     loadServerTask: (taskId, { signal } = {}) => apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal }),
     saveActiveView: async (workspaceRef) => {
       if (workspaceRef.source !== "local-draft") return;
-      const draft = await generationDraftStore.get(userId, workspaceRef.id);
-      if (!draft) return;
-      const capture = draft.workflowType === "suite"
+      const capture = workspaceRef.workflowType === "suite"
         ? () => window.TemuPromptOptimization?.captureDraft?.()
         : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
+      const captured = capture();
+      const draft = await draftStore.get(userId, workspaceRef.id);
+      if (!draft) return;
       const dispose = draft.workflowType === "suite"
         ? () => window.TemuPromptOptimization?.disposeActiveTask?.()
         : () => window.FrameSingleWorkspace?.disposeSingleTask?.();
       await saveLocalDraftBeforeDispose({
         userId,
         draft,
-        capture,
+        capture: () => captured,
         dispose,
-        put: (ownerId, updated) => generationDraftStore.put(ownerId, updated)
+        put: (ownerId, updated) => draftStore.put(ownerId, updated)
       });
     },
     prepareWorkspace: async (workspaceRef, context) => {
       if (workspaceRef.workflowType === "suite") {
         generationActiveWorkspaceRef = workspaceRef;
+        syncProductCardWorkspaceUi(workspaceRef.workflowType);
         showView("promptOptimization");
         await window.TemuPromptOptimization?.prepareWorkspace?.(workspaceRef, context);
       }
     },
     renderWorkspace: async (workspace, context) => {
       generationActiveWorkspaceRef = context.workspaceRef;
+      syncProductCardWorkspaceUi(context.workspaceRef.workflowType);
       return dispatchGenerationWorkspace(workspace, context, {
         suite: async () => {
           showView("promptOptimization");
@@ -631,7 +737,7 @@ async function initializeGenerationWorkspace(user) {
   const taskListOptions = {
     root,
     userId,
-    draftStore: generationDraftStore,
+    draftStore,
     fetchSummaries: () => apiRequest("/api/tasks/summaries", { method: "GET" }),
     getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
     getActiveWorkflowType: () => ({
@@ -676,6 +782,12 @@ async function initializeGenerationWorkspace(user) {
     mountTaskList: (options) => window.FrameWorkspaceTaskList.mountWorkspaceTaskList(options),
     taskListOptions
   });
+  if (!generationWorkspaceSessionEpoch.isCurrent(sessionToken)) {
+    runtime.taskList.dispose?.();
+    await runtime.coordinator.dispose?.();
+    return;
+  }
+  generationDraftStore = draftStore;
   generationWorkspaceCoordinator = runtime.coordinator;
   generationWorkspaceTaskList = runtime.taskList;
   generationWorkspaceTaskList.start();
@@ -2094,9 +2206,26 @@ function productCardAssetsForWorkflow(workflow) {
   }));
 }
 
+function syncProductCardWorkspaceUi(workflowType = null) {
+  const chooserWorkflow = workflowType === "suite" ? "promptOptimization" : workflowType;
+  if (productCardChooserStateKey
+    && (!chooserWorkflow || !productCardWorkspaceState.isCurrent(productCardChooserStateKey, chooserWorkflow))) {
+    closeProductCardChooser();
+  }
+  if (!workflowType || workflowType === "suite") {
+    updateProductCardSourceBadge("promptOptimization", productCardWorkflowState.promptOptimization.result);
+  }
+  if (!workflowType || workflowType === "single") {
+    updateProductCardSourceBadge("single", productCardWorkflowState.single.result);
+  }
+  if (!workflowType || workflowType === "suite") renderLibrarySelectionSummary("temuStandardFiles");
+  if (!workflowType || workflowType === "single") renderLibrarySelectionSummary("singleProductFile");
+}
+
 function showProductCardReview(workflow, message, requestedStep = null) {
   const selection = productCardWorkflowState[workflow];
   productCardChooserWorkflow = workflow;
+  productCardChooserStateKey = productCardWorkspaceState.keyFor(workflow);
   productCardChooserController = selection.controller;
   productCardChooserTrigger = document.querySelector(`[data-product-card-workflow="${workflow}"]`);
   productCardChooserOpenToken += 1;
@@ -2136,6 +2265,7 @@ function closeProductCardChooser() {
   productCardChooserOpenToken += 1;
   productCardChooserController = null;
   productCardChooserWorkflow = null;
+  productCardChooserStateKey = null;
   const trigger = productCardChooserTrigger;
   productCardChooserTrigger = null;
   trigger?.focus();
@@ -2145,6 +2275,7 @@ async function openProductCardChooser(workflow, trigger) {
   if (!PRODUCT_FACT_FIELD_MAPS[workflow]) return;
   const token = ++productCardChooserOpenToken;
   productCardChooserWorkflow = workflow;
+  productCardChooserStateKey = productCardWorkspaceState.keyFor(workflow);
   productCardChooserController = null;
   productCardChooserTrigger = trigger || document.querySelector(`[data-product-card-workflow="${workflow}"]`);
   document.querySelector("#productCardChooserModal").hidden = false;
@@ -2172,7 +2303,9 @@ function productCardChooserRequestIsCurrent(token, workflow, controller) {
 }
 
 function productCardChooserOwnerIsCurrent(owner) {
-  return productCardChooserRequestIsCurrent(owner.token, owner.workflow, owner.controller);
+  return productCardWorkspaceState.isCurrent(owner.stateKey, owner.workflow)
+    && owner.stateKey === productCardChooserStateKey
+    && productCardChooserRequestIsCurrent(owner.token, owner.workflow, owner.controller);
 }
 
 function showProductCardChooserRefreshFallback(outcome) {
@@ -2254,6 +2387,7 @@ function initProductCardChooser() {
     const owner = {
       token: productCardChooserOpenToken,
       workflow: productCardChooserWorkflow,
+      stateKey: productCardChooserStateKey,
       controller: productCardChooserController
     };
     button.disabled = true;
@@ -2290,6 +2424,7 @@ function initProductCardChooser() {
     const owner = {
       token: productCardChooserOpenToken,
       workflow: productCardChooserWorkflow,
+      stateKey: productCardChooserStateKey,
       controller: productCardChooserController
     };
     button.disabled = true;
@@ -2306,11 +2441,11 @@ function initProductCardChooser() {
           productCardChooserStatus(outcome.message, "error");
         },
         onConfirmed: (result) => {
-          productCardWorkflowState[owner.workflow] = {
+          productCardWorkspaceState.set(owner.workflow, {
             controller: owner.controller,
             result,
             needsReview: false
-          };
+          }, owner.stateKey);
           applyProductCardFill(owner.workflow, result);
           closeProductCardChooser();
         }
@@ -2706,6 +2841,7 @@ function updateAuthUI(user) {
   const previousIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   currentUser = user || null;
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
+  const generationSessionToken = generationWorkspaceSessionEpoch.begin();
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
   if (previousIdentityKey !== nextIdentityKey && views.visualAnnotation.el.classList.contains("active")) showView("workspace");
   const avatar = document.querySelector("#authAvatar");
@@ -2722,7 +2858,7 @@ function updateAuthUI(user) {
     toggle.textContent = "退出";
     toggle.setAttribute("aria-label", "退出登录");
     if (views.workspace.el.classList.contains("active")) renderWorkspace();
-    initializeGenerationWorkspace(currentUser).catch((error) => console.error("[generation-workspace]", error));
+    initializeGenerationWorkspace(currentUser, generationSessionToken).catch((error) => console.error("[generation-workspace]", error));
     return;
   }
 
@@ -2732,7 +2868,7 @@ function updateAuthUI(user) {
   toggle.textContent = "登录";
   toggle.setAttribute("aria-label", "登录");
   if (views.workspace.el.classList.contains("active")) renderWorkspace();
-  disposeGenerationWorkspace();
+  disposeGenerationWorkspace().catch((error) => console.error("[generation-workspace-dispose]", error));
 }
 
 function showAuthModal(message = "") {
@@ -3119,13 +3255,18 @@ function renderSuiteJob(detail) {
       event.preventDefault();
       event.stopPropagation();
       if (!window.confirm("删除这张生成图？删除后仍可重新生成。")) return;
+      const operation = captureSuiteOperation(job.taskId);
       deleteAction.disabled = true;
       try {
         await deleteBackendVersion(version.id);
+        Promise.resolve(generationWorkspaceTaskList?.refresh?.()).catch(() => {});
+        if (!suiteOperationIsCurrent(operation)) return;
         selectedSuiteImages.delete(artboard);
         await openTask(job.taskId);
+        if (suiteWorkspaceRuntime.generation?.task?.id !== job.taskId) return;
         setSuiteFeedback("图片已删除，可回到 Prompt 阶段重新生成此图。");
       } catch (error) {
+        if (!suiteOperationIsCurrent(operation)) return;
         deleteAction.disabled = false;
         setSuiteFeedback(`删除失败：${error.message}`);
       }
@@ -3159,6 +3300,7 @@ function renderSuiteJob(detail) {
       retry.addEventListener("click", async (event) => {
         event.preventDefault();
         event.stopPropagation();
+        const operation = captureSuiteOperation(job.taskId);
         retry.disabled = true;
         retry.textContent = "正在重新启动…";
         try {
@@ -3166,8 +3308,11 @@ function renderSuiteJob(detail) {
             method: "POST",
             body: { modelConfig: { size: "1:1", quality: "high" } }
           });
+          Promise.resolve(generationWorkspaceTaskList?.refresh?.()).catch(() => {});
+          if (!suiteOperationIsCurrent(operation)) return;
           await openTask(job.taskId);
         } catch (error) {
+          if (!suiteOperationIsCurrent(operation)) return;
           retry.disabled = false;
           retry.textContent = "按保真问题重新生成";
           setSuiteFeedback(`重新生成失败：${error.message}`);
@@ -4451,6 +4596,7 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
   const revision = document.querySelector(suiteUi.revisionPrompt).value.trim();
   const button = document.querySelector(suiteUi.applyRevision);
   const targets = [...selectedSuiteImages].filter((artboard) => artboard.dataset.versionId);
+  const operation = captureSuiteOperation();
   if (!targets.length || !revision) {
     setSuiteFeedback("\u8bf7\u5148\u9009\u62e9\u4e00\u5f20\u56fe\u7247\uff0c\u5e76\u8f93\u5165\u5177\u4f53\u4fee\u6539\u8981\u6c42\u3002");
     return;
@@ -4471,14 +4617,21 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
           jobId: item.jobId,
           fetchJob: loadBackendGeneration,
           intervalMs: 700,
-          onUpdate: ({ job }) => { artboard.dataset.slotStatus = job.status === "running" ? "running" : job.status; artboard.dataset.slotLabel = job.status === "failed" ? "新版本生成失败" : "正在生成新版本"; }
+          onUpdate: ({ job }) => {
+            if (!suiteOperationIsCurrent(operation)) return;
+            artboard.dataset.slotStatus = job.status === "running" ? "running" : job.status;
+            artboard.dataset.slotLabel = job.status === "failed" ? "新版本生成失败" : "正在生成新版本";
+          }
         });
+        if (!suiteOperationIsCurrent(operation)) return { detail, artboard };
       } catch (error) {
+        if (!suiteOperationIsCurrent(operation)) throw error;
         artboard.dataset.slotStatus = "failed";
         artboard.dataset.slotLabel = error.message || "新版本生成失败";
         throw error;
       }
       if (detail.job.status !== "succeeded") {
+        if (!suiteOperationIsCurrent(operation)) return { detail, artboard };
         const failedSlot = detail.job.slots?.[0] || detail.job;
         artboard.dataset.slotStatus = "failed";
         artboard.dataset.slotLabel = GenerationLifecycle.slotStatusCopy(failedSlot);
@@ -4486,6 +4639,7 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
       }
       const version = detail.versions[0];
       const asset = detail.assets.find((entry) => entry.id === version.assetId);
+      if (!suiteOperationIsCurrent(operation)) return { detail, artboard };
       clearGeneratedPreview(artboard);
       const image = document.createElement("img");
       image.className = "generated-preview-image";
@@ -4498,11 +4652,14 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
       artboard.classList.add("has-generated-preview", "revised");
       return { detail, artboard };
     }));
+    if (!suiteOperationIsCurrent(operation)) return;
     const summary = GenerationLifecycle.summarizeRevisionResults(settled);
     setSuiteFeedback(summary.message);
   } catch (error) {
+    if (!suiteOperationIsCurrent(operation)) return;
     setSuiteFeedback(`修改失败：${error.message}`);
   } finally {
+    if (!suiteOperationIsCurrent(operation)) return;
     button.disabled = false;
     button.textContent = "继续修改选中图片";
   }
@@ -4799,20 +4956,25 @@ async function generateSingle() {
   updateSingleSaveButton();
 
   const workspaceToken = singleWorkspaceRuntime.openToken;
+  const originRef = generationActiveWorkspaceRef ? { ...generationActiveWorkspaceRef } : null;
+  const workspaceHandle = window.FrameGenerationWorkspace?.captureDraftHandle?.(originRef);
+  const singleDraft = captureSingleDraft();
+  const clientSubmissionId = singleDraft.clientSubmissionId || crypto.randomUUID();
+  const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
+  const layoutRequirement = document.querySelector("#singleLayout")?.value || "flexible";
+  const promptSource = singleWorkspaceRuntime.promptSource;
+  const nonProductCardAssets = workflowAssets("single", { includeProductCard: false });
   try {
-    const singleDraft = captureSingleDraft();
-    const clientSubmissionId = singleDraft.clientSubmissionId || crypto.randomUUID();
-    await window.FrameGenerationWorkspace?.updateActiveDraft?.({
+    await workspaceHandle?.update({
       status: "uploading",
       formState: { ...singleDraft, clientSubmissionId },
       selectedAssets: singleDraft.selectedAssets,
       attachments: singleDraft.attachments
     });
-    const productCardSubmission = await prepareProductCardSubmission("single", collectSingleProductFacts);
+    const productCardSubmission = await prepareProductCardSubmission("single", () => productFacts);
     const finalProductFacts = productCardSubmission.productFacts;
     const generationPrompt = FrameProductCardUiAdapters.appendSkuFactsToPrompt(prompt, finalProductFacts.skuFacts);
     const productName = finalProductFacts.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
-    const imageType = normalizeImageType(document.querySelector("#singleImageType").value);
     const taskInput = {
       clientSubmissionId,
       title: `${productName} \u00b7 ${imageType}`,
@@ -4820,12 +4982,12 @@ async function generateSingle() {
       platform: "TEMU",
       prompt: generationPrompt,
       productFacts: finalProductFacts,
-      promptSource: singleWorkspaceRuntime.promptSource,
+      promptSource,
       promptReviewed: true,
       sellingPoints: (finalProductFacts.claims || []).join("\n"),
       targetAudience: finalProductFacts.modelProfile,
       imageTypes: [imageType],
-      layoutRequirement: document.querySelector("#singleLayout")?.value || "flexible"
+      layoutRequirement
     };
     let task;
     let assets = [];
@@ -4842,9 +5004,9 @@ async function generateSingle() {
     }
     assets.push(...await createBackendAssets(
       task.id,
-      workflowAssets("single", { includeProductCard: false })
+      nonProductCardAssets
     ));
-    await window.FrameGenerationWorkspace?.updateActiveDraft?.({ status: "creating", serverTaskId: task.id });
+    await workspaceHandle?.update({ status: "creating", serverTaskId: task.id });
     const generation = await createBackendGeneration(task, assets, {
       prompt: generationPrompt,
       requestedCount: 1,
@@ -4852,7 +5014,8 @@ async function generateSingle() {
       size: "1:1",
       idempotencyKey: `${clientSubmissionId}:generation:single`
     });
-    await window.FrameGenerationWorkspace?.markQueued?.(task.id);
+    await workspaceHandle?.promote(task.id);
+    if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     singleWorkspaceRuntime.generation = { task, ...generation };
     singleWorkspaceRuntime.pollController?.abort();
     singleWorkspaceRuntime.pollController = new AbortController();

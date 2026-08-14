@@ -33,6 +33,7 @@ const draft = snapshotFromDraft({
 assert.equal(draft.formValues.temuProductName, "Product A");
 assert.equal(draft.formValues.temuBrand, "");
 assert.equal(draft.stage, "prompts");
+assert.equal(draft.clientSubmissionId, "submission_a");
 
 const impossiblePromptResults = snapshotFromDraft({
   id: "draft_impossible_prompts",
@@ -56,6 +57,7 @@ assert.deepEqual(resultBearingDraft.versions, [{ id: "version_a" }]);
 const detail = {
   task: {
     id: "task_a", workflowType: "suite", productName: "Stale task product",
+    clientSubmissionId: "submission_server_a",
     brief: {
       visualStyle: "Stale task style",
       productFacts: { brand: "Stale task brand", modelProfile: "Stale task model" }
@@ -85,6 +87,7 @@ const detail = {
 };
 const restored = snapshotFromTaskDetail(detail);
 assert.equal(restored.formValues.temuProductName, "Product A");
+assert.equal(restored.clientSubmissionId, "submission_server_a");
 assert.equal(restored.formValues.temuBrand, "Brand A");
 assert.equal(restored.formValues.temuDimensions, "10 x 20 cm");
 assert.equal(restored.formValues.temuPackageText, "BOX A\n10 ML");

@@ -1,6 +1,12 @@
 const fs = require("fs");
 const path = require("path");
-const { createSingleWorkspaceState, resetSuiteResultsView, resolveCurrentTaskOpen } = require("../../app");
+const {
+  captureWorkspaceOperation,
+  createSingleWorkspaceState,
+  resetSuiteResultsView,
+  resolveCurrentTaskOpen,
+  workspaceOperationOwnsProjection
+} = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 
 function expect(condition, message) {
@@ -11,6 +17,14 @@ function deferred() {
   let resolve;
   const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
   return { promise, resolve };
+}
+
+function verifyWorkspaceOperationGuard() {
+  const operation = captureWorkspaceOperation({ taskId: "task_a", openToken: 7 });
+  expect(workspaceOperationOwnsProjection(operation, { taskId: "task_a", openToken: 7 }),
+    "An unchanged task projection owns its async completion");
+  expect(!workspaceOperationOwnsProjection(operation, { taskId: "task_b", openToken: 8 }),
+    "A late task-A completion must not mutate or navigate task B");
 }
 
 async function verifyLatestTaskOpenWins() {
@@ -325,12 +339,12 @@ expect(singleDraftSection.includes('apiRequest("/api/single-prompt-drafts"'), "T
 const singleGenerationSection = app.slice(app.indexOf("async function generateSingle()"), app.indexOf('document.querySelector("#generateSingle").addEventListener'));
 expect(!singleGenerationSection.includes("singlePromptReviewed"), "Single generation does not block on a duplicate review action");
 expect(singleGenerationSection.includes("promptReviewed: true"), "Clicking generate is persisted as prompt confirmation");
-expect(singleGenerationSection.includes("promptSource: singleWorkspaceRuntime.promptSource"), "Single generation uses the inferred prompt source state");
+expect(singleGenerationSection.includes("const promptSource = singleWorkspaceRuntime.promptSource") && singleGenerationSection.includes("promptSource,"), "Single generation captures the inferred prompt source state");
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
 expect(singleGenerationSection.includes("clientSubmissionId"), "Single generation reuses the local draft submission ID");
 expect(singleGenerationSection.includes('`${clientSubmissionId}:generation:single`'), "Single generation uses a stable job idempotency key");
-expect(singleGenerationSection.includes("FrameGenerationWorkspace?.markQueued"), "Single draft is handed off only after its job is queued");
-expect(singleGenerationSection.indexOf("FrameGenerationWorkspace?.markQueued") < singleGenerationSection.indexOf("GenerationLifecycle.pollJob"), "Single draft handoff precedes detail polling");
+expect(singleGenerationSection.includes("workspaceHandle?.promote(task.id)"), "Single draft is handed off through its captured origin only after its job is queued");
+expect(singleGenerationSection.indexOf("workspaceHandle?.promote(task.id)") < singleGenerationSection.indexOf("GenerationLifecycle.pollJob"), "Single draft handoff precedes detail polling");
 expect(singleGenerationSection.includes("signal: singleWorkspaceRuntime.pollController.signal"), "Single detail polling is cancellable after workspace handoff");
 expect(singleGenerationSection.includes('if (error.name === "AbortError") return undefined'), "Leaving a single workspace ignores its polling abort");
 expect(app.includes("captureSingleDraft") && app.includes("restoreSingleDraft") && app.includes("openSingleServerTask") && app.includes("disposeSingleTask"), "Single workspace exposes capture, restore, server-open, and dispose adapters");
@@ -360,11 +374,12 @@ expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
 (async () => {
+  verifyWorkspaceOperationGuard();
   await verifyLatestTaskOpenWins();
   await verifyMissingDetailFetchesAuthoritativeTask();
   await verifyAbortedTaskOpenCannotApply();
   verifySuiteResultResetClearsRealProjectionState();
-  console.log(JSON.stringify({ ok: true, cases: 96 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 97 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

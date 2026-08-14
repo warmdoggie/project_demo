@@ -414,16 +414,18 @@ async function getTaskDetail(id, actorInput) {
       Number(a.candidateIndex || 0) - Number(b.candidateIndex || 0)
       || Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
     ));
-  const promptItems = db.promptOptimizationItems.filter((item) => item.taskId === id);
   const promptPlans = db.promptOptimizationPlans
     .filter((plan) => plan.taskId === id)
     .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")));
   const promptPlan = promptPlans[0] || null;
+  const promptItems = promptPlan
+    ? db.promptOptimizationItems
+      .filter((item) => item.taskId === id && item.planId === promptPlan.id)
+      .sort((left, right) => Number(left.slotIndex || 0) - Number(right.slotIndex || 0))
+    : [];
   const promptOptimization = promptPlan ? {
     plan: promptPlan,
-    items: db.promptOptimizationItems
-      .filter((item) => item.planId === promptPlan.id)
-      .sort((left, right) => Number(left.slotIndex || 0) - Number(right.slotIndex || 0))
+    items: promptItems
   } : null;
 
   return {

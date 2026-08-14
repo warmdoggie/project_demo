@@ -178,7 +178,7 @@ expect(analysisApprovalSection.includes("updateOperationActivity(operation") && 
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "Workspace delegates task, asset, plan, and analysis creation to the tested orchestration seam");
 expect(workspace.includes("clientSubmissionId"), "Suite task reservation reuses the local draft submission ID");
-expect(workspace.includes("global.FrameGenerationWorkspace.promoteDraft(operation.workspaceRef, task.id)"), "Suite planning promotes the exact origin when task creation succeeds");
+expect(workspace.includes("operation.promoteDraft(operation.workspaceRef, task.id)"), "Suite planning promotes through the session-bound origin handle");
 expect(!workspace.includes("FrameGenerationWorkspace?.markQueued"), "Suite operations no longer depend on the active-ref compatibility handoff");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
@@ -293,7 +293,9 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
   };
   const document = {
     querySelector: elementFor,
-    querySelectorAll() { return []; }
+    querySelectorAll(selector) {
+      return selector === "[data-temu-item-id]" ? (behavior.promptCards || []) : [];
+    }
   };
   const window = {
     FrameAssetLibrary: {
@@ -321,6 +323,9 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
       }
     },
     FrameGenerationWorkspace: {
+      capturePromotionHandle() {
+        return this.promoteDraft.bind(this);
+      },
       async promoteDraft(originRef, taskId) {
         promotions.push({ originRef, taskId });
         if (behavior.promoteDraft) return behavior.promoteDraft(originRef, taskId);
@@ -424,6 +429,41 @@ async function activateDraft(workspaceApi, id, productName) {
     selectedAssets: [],
     attachments: []
   }, { workspaceRef: { source: "local-draft", id } });
+}
+
+async function verifyDraftCapturePreservesSubmissionIdentity() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  await workspaceApi.restoreDraft({
+    id: "draft_submission",
+    workflowType: "suite",
+    clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48",
+    formState: { formValues: { temuProductName: "Submission Product" }, suiteSlotDrafts: [], stage: "facts" },
+    selectedAssets: [],
+    attachments: []
+  }, { workspaceRef: { source: "local-draft", id: "draft_submission" } });
+  harness.byId("temuProductName").value = "Edited Submission Product";
+
+  const captured = workspaceApi.captureDraft();
+
+  assert.equal(captured.clientSubmissionId, "3d25f350-6c35-4f7f-9121-d8086909cc48");
+  assert.equal(captured.formValues.temuProductName, "Edited Submission Product");
+}
+
+async function verifyServerRetryBindsExistingTask() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const detail = taskDetailFor("task_existing_retry", "Existing Retry Product");
+  detail.task.clientSubmissionId = "3d25f350-6c35-4f7f-9121-d8086909cc48";
+  detail.assets = [{ id: "asset_existing_retry", type: "product_standard" }];
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  const input = workspaceApi.collectPromptOptimizationInput();
+
+  assert.equal(input.clientSubmissionId, detail.task.clientSubmissionId);
+  assert.equal(input.existingTask.id, detail.task.id);
 }
 
 async function verifyDelayedPlanningStaysWithOrigin() {
@@ -815,6 +855,30 @@ async function verifyDelayedSaveStaysWithOrigin() {
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_save_b").items.length, 0);
 }
 
+async function verifyActivityCapturePreservesOtherPromptEdits() {
+  const saving = deferred();
+  const first = promptItemFor("task_activity_first");
+  const second = promptItemFor("task_activity_second");
+  const firstCard = promptCardFor(first);
+  const secondCard = promptCardFor(second);
+  secondCard.querySelector("[data-temu-prompt]").value = "Unsaved second prompt";
+  secondCard.querySelector("[data-temu-english-copy]").value = "Unsaved second copy";
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [firstCard, secondCard] });
+  const workspaceApi = harness.mount({ request: async (apiPath) => apiPath.includes("/prompt") ? saving.promise : { assets: [] } });
+  const plan = { ...planResultFor("task_activity", "Activity A"), status: "confirmed" };
+  await workspaceApi.openServerTask(taskDetailFor("task_activity", "Activity Product", { plan, items: [first, second] }), {
+    workspaceRef: { source: "server-task", id: "task_activity" }
+  });
+
+  const save = workspaceApi.savePromptCard(firstCard);
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_activity");
+  assert.equal(snapshot.items[1].chinesePrompt, "Unsaved second prompt");
+  assert.equal(snapshot.items[1].englishAdCopy, "Unsaved second copy");
+  saving.resolve({ item: { ...first, promptVersion: 2 } });
+  await save;
+}
+
 async function verifyGenerationInvalidatesDetailAndPersistsRegenerationState() {
   const generation = deferred();
   const requestPaths = [];
@@ -1203,6 +1267,8 @@ async function verifyInjectedRequestBehavior() {
 
 (async () => {
   const tests = [
+    verifyDraftCapturePreservesSubmissionIdentity,
+    verifyServerRetryBindsExistingTask,
     verifyBlankRestoreAndCompleteServerTask,
     verifySameKeyNewestRenderWins,
     verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait,
@@ -1224,6 +1290,7 @@ async function verifyInjectedRequestBehavior() {
     verifyServerTaskPlanningRetrySkipsDraftPromotion,
     verifyDelayedApprovalStaysWithOrigin,
     verifyDelayedSaveStaysWithOrigin,
+    verifyActivityCapturePreservesOtherPromptEdits,
     verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
     verifyDelayedVerificationStaysWithOrigin
   ];
@@ -1238,7 +1305,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 186 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 189 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
