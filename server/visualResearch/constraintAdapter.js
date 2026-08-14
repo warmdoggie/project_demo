@@ -1,5 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const { createHttpError } = require("../utils/errors");
+const { validateVisualResearchText } = require("./synthesisSchema");
 const { SHA256_PATTERN, contentDigest, freezeClone } = require("../visualOntology/artifactSchema");
 const { getFieldDefinition, getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
 
@@ -90,6 +91,7 @@ function validateOwnerDecision(ownerDecision, ruleId, machineStatement, ownerId)
   if ((ownerDecision.decision === "edited") !== hasEdit || (hasEdit && !text(ownerDecision.editedStatement))) {
     fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Edited decisions require exactly one owner statement");
   }
+  if (hasEdit) validateVisualResearchText(ownerDecision.editedStatement, "Edited rule statement");
   return ownerDecision;
 }
 

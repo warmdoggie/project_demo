@@ -4,6 +4,7 @@ const { createHmacArtifactAuthority } = require("../visualOntology/artifactAutho
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
 const {
   compileResearchConstraintPack,
+  createVisualResearchKnowledgeArtifact,
   validateResearchConstraintPack,
   validateVisualResearchKnowledge
 } = require("../visualResearch/constraintAdapter");
@@ -101,6 +102,47 @@ async function main() {
   const edited = decision("scoped-edited", "edited", { editedStatement: "Place the product centrally with clear breathing room.", rationale: "Owner adjustment." });
   const rejected = decision("rejected", "rejected", { rationale: "Copy is not approved." });
   const uncertain = decision("uncertain", "uncertain", { rationale: "Evidence is mixed." });
+  const neutralDirectEdit = decision("scoped-edited", "edited", { editedStatement: "采用居中主体和克制的留白背景。" });
+  const neutralDirectArtifact = createVisualResearchKnowledgeArtifact({
+    run: storedRun("run-direct-neutral", { decisions: [accepted, neutralDirectEdit, rejected, uncertain] }),
+    actor: owner,
+    authority,
+    signedAt: publishedAt,
+    observationBatchDigest: "c".repeat(64)
+  });
+  assert.equal(
+    validateVisualResearchKnowledge(neutralDirectArtifact, authority).rules.find((item) => item.ruleId === "scoped-edited").ownerDecision.editedStatement,
+    "采用居中主体和克制的留白背景。",
+    "direct signed knowledge retains neutral Chinese owner edits"
+  );
+  const independentlySignedCausalPayload = JSON.parse(JSON.stringify(neutralDirectArtifact.payload));
+  independentlySignedCausalPayload.rules.find((item) => item.ruleId === "scoped-edited").ownerDecision.editedStatement = "Use this layout because it increases sales";
+  const independentlySignedCausalArtifact = authority.sign({
+    artifactType: neutralDirectArtifact.artifactType,
+    payloadSchemaVersion: neutralDirectArtifact.payloadSchemaVersion,
+    payload: independentlySignedCausalPayload,
+    parentDigests: neutralDirectArtifact.parentDigests,
+    reviewerId: neutralDirectArtifact.reviewerId,
+    signedAt: neutralDirectArtifact.signedAt
+  });
+  assert.throws(
+    () => validateVisualResearchKnowledge(independentlySignedCausalArtifact, authority),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" },
+    "independently signed knowledge rejects causal owner edits"
+  );
+  const causalEdited = decision("scoped-edited", "edited", { editedStatement: "Use this layout because it increases sales" });
+  const directCausalRun = storedRun("run-direct-causal", { decisions: [accepted, causalEdited, rejected, uncertain] });
+  assert.throws(
+    () => createVisualResearchKnowledgeArtifact({
+      run: directCausalRun,
+      actor: owner,
+      authority,
+      signedAt: publishedAt,
+      observationBatchDigest: "b".repeat(64)
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" },
+    "direct knowledge construction rejects causal owner edits"
+  );
   const criticalRule = rule({ ruleId: "critical-undecided", section: "identityLocks", statement: "Keep the confirmed product category unchanged.", fieldId: "D01.F001" });
   const criticalUncertain = {
     ruleId: criticalRule.ruleId,
