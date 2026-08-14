@@ -91,7 +91,7 @@
     root: rootElement, fetchSummaries, draftStore, coordinator, userId, intervalMs = 3000,
     getActiveWorkspaceRef = () => null, getActiveWorkflowType = () => null,
     createWorkflow = () => {}, removeServerTaskFromSidebar = async () => {}, canDeleteServerTask = () => true,
-    onDeleted = () => {}
+    onDeleted = () => {}, onActivationError = () => {}
   }) {
     const groupElements = new Map(GROUPED_WORKFLOWS.map((workflowType) => [
       workflowType, rootElement.querySelector(`[data-generation-task-group="${workflowType}"]`)
@@ -277,11 +277,12 @@
       if (entry) {
         stopEvent(event);
         unreadTaskIds.delete(entry.dataset.workspaceId);
-        coordinator.activate({
+        const workspaceRef = {
           source: entry.dataset.workspaceSource,
           id: entry.dataset.workspaceId,
           workflowType: entry.dataset.workflowType
-        });
+        };
+        Promise.resolve(coordinator.activate(workspaceRef)).catch((error) => onActivationError(error, workspaceRef));
         return;
       }
       if (event.target.closest?.("[data-task-workflow]")) setExpanded(workflowType, !expanded.get(workflowType));

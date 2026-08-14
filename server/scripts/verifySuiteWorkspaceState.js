@@ -35,7 +35,17 @@ assert.equal(draft.formValues.temuBrand, "");
 assert.equal(draft.stage, "prompts");
 
 const detail = {
-  task: { id: "task_a", workflowType: "suite", productName: "Product A", brief: { productFacts: { brand: "Brand A", claims: ["Claim A"] } } },
+  task: {
+    id: "task_a", workflowType: "suite", productName: "Product A",
+    brief: {
+      visualStyle: "Clean studio",
+      productFacts: {
+        brand: "Brand A", dimensions: "10 x 20 cm", packageText: ["BOX A", "10 ML"],
+        skus: [{ id: "sku_a", label: "Rose" }], claims: ["Claim A"], usageAdvice: ["Use daily"],
+        modelProfile: "Adult model"
+      }
+    }
+  },
   assets: [
     { id: "standard_a", type: "product_standard" },
     { id: "style_a", type: "reference_layout" },
@@ -51,6 +61,12 @@ const detail = {
 const restored = snapshotFromTaskDetail(detail);
 assert.equal(restored.formValues.temuProductName, "Product A");
 assert.equal(restored.formValues.temuBrand, "Brand A");
+assert.equal(restored.formValues.temuDimensions, "10 x 20 cm");
+assert.equal(restored.formValues.temuPackageText, "BOX A\n10 ML");
+assert.equal(restored.formValues.temuSkus, "sku_a | Rose");
+assert.equal(restored.formValues.temuUsageAdvice, "Use daily");
+assert.equal(restored.formValues.temuModelProfile, "Adult model");
+assert.equal(restored.formValues.temuVisualStyle, "Clean studio");
 assert.deepEqual(restored.selectedAssets.map((asset) => asset.id), ["standard_a", "style_a", "generated_a"]);
 assert.deepEqual(restored.standardAssets.map((asset) => asset.id), ["standard_a"]);
 assert.deepEqual(restored.styleAssets.map((asset) => asset.id), ["style_a"]);

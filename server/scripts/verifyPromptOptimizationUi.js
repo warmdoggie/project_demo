@@ -6,6 +6,7 @@ const {
   createPromptOptimizationWorkspaceState,
   routePromptWorkspaceWheel
 } = require("../../promptOptimizationWorkspace");
+const suiteWorkspaceState = require("../../suiteWorkspaceState");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -255,9 +256,11 @@ function createFakeElement() {
   };
 }
 
-async function verifyInjectedRequestBehavior() {
+function createWorkspaceBehaviorHarness() {
   const elements = new Map();
   const rootElement = createFakeElement();
+  const openedDetails = [];
+  const selectedAssets = new Map();
   const elementFor = (selector) => {
     if (selector === "#promptOptimizationView") return rootElement;
     if (!elements.has(selector)) elements.set(selector, createFakeElement());
@@ -268,6 +271,11 @@ async function verifyInjectedRequestBehavior() {
     querySelectorAll() { return []; }
   };
   const window = {
+    FrameAssetLibrary: {
+      get(inputId) { return selectedAssets.get(inputId) || []; },
+      replace(inputId, assets) { selectedAssets.set(inputId, [...assets]); }
+    },
+    FrameFileUploadUi: { renderThumbnailPreviews() {}, replaceInputFiles() {} },
     FrameProductCardChooser: {},
     FrameProductCardUiAdapters: {
       async runPromptOptimizationPlanCreation(options) {
@@ -275,6 +283,14 @@ async function verifyInjectedRequestBehavior() {
         throw new Error("behavior harness stop");
       }
     },
+    FrameSuiteWorkspace: {
+      async openTask(taskId, context) {
+        openedDetails.push({ taskId, context, detail: context.detail });
+      },
+      disposeActiveTask() {}
+    },
+    FrameSuiteWorkspaceState: suiteWorkspaceState,
+    FrameWorkspaceAccess: { canMutate: () => true },
     location: { origin: "https://example.test", protocol: "https:" }
   };
   window.window = window;
@@ -289,16 +305,129 @@ async function verifyInjectedRequestBehavior() {
     window
   };
   vm.runInNewContext(workspace, context, { filename: "promptOptimizationWorkspace.js" });
-
-  const injectedRequest = async () => ({ ok: true });
-  assert.equal(typeof window.FramePromptOptimizationWorkspace?.mount, "function", "Prompt workspace exposes an explicit mount API");
-  window.FramePromptOptimizationWorkspace.mount({ request: injectedRequest });
-  await window.TemuPromptOptimization.createPromptOptimizationPlan();
-  assert.strictEqual(window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
+  return {
+    byId: (id) => elementFor(`#${id}`),
+    mount: (options) => window.FramePromptOptimizationWorkspace.mount(options),
+    openedDetails,
+    rootElement,
+    selectedAssets,
+    window
+  };
 }
 
-verifyInjectedRequestBehavior()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 92 }, null, 2)))
+async function verifyBlankRestoreAndCompleteServerTask() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const formIds = suiteWorkspaceState.workspaceFieldIds;
+  formIds.forEach((id) => { harness.byId(id).value = `task A ${id}`; });
+  harness.byId("temuPlanItems").innerHTML = "<article>task A prompt</article>";
+  harness.byId("temuAnalysisReview").hidden = false;
+  harness.byId("temuEmptyState").hidden = true;
+  harness.byId("temuGenerateBar").hidden = false;
+  harness.byId("temuPlanState").textContent = "task A ready";
+  harness.rootElement.dataset.temuStage = "results";
+
+  await workspaceApi.restoreDraft({
+    id: "draft_b",
+    workflowType: "suite",
+    formState: { formValues: {}, suiteSlotDrafts: [], stage: "facts" },
+    selectedAssets: [],
+    attachments: []
+  }, { workspaceRef: { source: "local-draft", id: "draft_b" } });
+
+  formIds.forEach((id) => assert.equal(harness.byId(id).value, "", `${id} must be blank for draft B`));
+  assert.equal(harness.byId("temuPlanItems").innerHTML, "");
+  assert.equal(harness.byId("temuAnalysisReview").hidden, true);
+  assert.equal(harness.byId("temuEmptyState").hidden, false);
+  assert.equal(harness.byId("temuGenerateBar").hidden, true);
+  assert.equal(harness.byId("temuPlanState").textContent, "等待创建");
+  assert.equal(harness.rootElement.dataset.temuStage, "facts");
+
+  harness.byId("temuProductName").value = "unsaved Task B edit";
+  await workspaceApi.setWorkspaceLoadError(
+    { source: "local-draft", id: "draft_b" },
+    new Error("草稿未保存：quota full")
+  );
+  assert.equal(harness.byId("temuProductName").value, "unsaved Task B edit", "A save failure must retain unsaved DOM state");
+  assert.equal(harness.byId("temuFormStatus").textContent, "草稿未保存：quota full");
+
+  const detail = {
+    task: {
+      id: "task_b", workflowType: "suite", productName: "Task B serum", ownerUserId: "user_a",
+      brief: {
+        visualStyle: "Task B style",
+        productFacts: {
+          brand: "Task B brand", dimensions: "Task B dimensions", packageText: ["Task B package"],
+          skus: [{ id: "task_b_sku", label: "Task B rose" }], claims: ["Task B claim"],
+          usageAdvice: ["Task B usage"], modelProfile: "Task B model"
+        }
+      }
+    },
+    assets: [
+      { id: "task_b_standard", type: "product_standard" },
+      { id: "task_b_style", type: "reference_layout" },
+      { id: "task_b_generated", type: "generated_output" }
+    ],
+    promptOptimization: {
+      plan: { id: "task_b_plan", status: "confirmed", suiteSlots: [{ slotType: "hero", userDirection: "Task B direction" }] },
+      items: [{
+        id: "task_b_item", slotInstanceId: "task_b_slot", slotIndex: 1, slotType: "hero",
+        objective: "Task B objective", promptVersion: 3, lockedFacts: ["Task B fact"],
+        chinesePrompt: "Task B Prompt text", englishAdCopy: "Task B copy", creativePlan: {}
+      }]
+    },
+    jobs: [{ id: "task_b_job", requestedCount: 1, status: "succeeded" }],
+    versions: [{ id: "task_b_version", jobId: "task_b_job", assetId: "task_b_generated" }]
+  };
+  const activationController = new AbortController();
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: "task_b", workflowType: "suite" },
+    signal: activationController.signal
+  });
+
+  assert.equal(harness.byId("temuProductName").value, "Task B serum");
+  assert.equal(harness.byId("temuClaims").value, "Task B claim");
+  assert.equal(harness.byId("temuDimensions").value, "Task B dimensions");
+  assert.equal(harness.byId("temuPackageText").value, "Task B package");
+  assert.equal(harness.byId("temuSkus").value, "task_b_sku | Task B rose");
+  assert.equal(harness.byId("temuUsageAdvice").value, "Task B usage");
+  assert.equal(harness.byId("temuModelProfile").value, "Task B model");
+  assert.equal(harness.byId("temuVisualStyle").value, "Task B style");
+  assert.match(harness.byId("temuPlanItems").innerHTML, /Task B Prompt text/);
+  assert.equal(harness.rootElement.dataset.temuStage, "results");
+  assert.equal(harness.openedDetails.length, 1);
+  assert.equal(harness.openedDetails[0].taskId, "task_b");
+  assert.equal(harness.openedDetails[0].detail.task.id, "task_b");
+  assert.equal(harness.openedDetails[0].detail.versions[0].id, "task_b_version");
+  assert.strictEqual(harness.openedDetails[0].context.signal, activationController.signal);
+  assert.deepEqual(harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id), ["task_b_standard"]);
+  assert.deepEqual(harness.selectedAssets.get("temuStyleReferenceFiles").map((asset) => asset.id), ["task_b_style"]);
+
+  activationController.abort();
+  const reopenedController = new AbortController();
+  await workspaceApi.prepareWorkspace(
+    { source: "server-task", id: "task_b", workflowType: "suite" },
+    { signal: reopenedController.signal }
+  );
+  assert.equal(harness.openedDetails.length, 2);
+  assert.strictEqual(
+    harness.openedDetails[1].context.signal,
+    reopenedController.signal,
+    "Cached results must reopen with the new activation signal"
+  );
+}
+
+async function verifyInjectedRequestBehavior() {
+  const harness = createWorkspaceBehaviorHarness();
+  const injectedRequest = async () => ({ ok: true });
+  assert.equal(typeof harness.window.FramePromptOptimizationWorkspace?.mount, "function", "Prompt workspace exposes an explicit mount API");
+  harness.mount({ request: injectedRequest });
+  await harness.window.TemuPromptOptimization.createPromptOptimizationPlan();
+  assert.strictEqual(harness.window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
+}
+
+Promise.all([verifyBlankRestoreAndCompleteServerTask(), verifyInjectedRequestBehavior()])
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 106 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

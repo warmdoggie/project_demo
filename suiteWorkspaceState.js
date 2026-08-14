@@ -21,6 +21,20 @@
     return value;
   }
 
+  function linesValue(value) {
+    return Array.isArray(value) ? value.map((entry) => String(entry || "")).filter(Boolean).join("\n") : String(value || "");
+  }
+
+  function skuLines(value) {
+    if (!Array.isArray(value)) return String(value || "");
+    return value.map((sku) => {
+      if (!sku || typeof sku !== "object") return String(sku || "");
+      const id = String(sku.id || sku.skuCode || "").trim();
+      const label = String(sku.label || "").trim();
+      return label && label !== id ? `${id} | ${label}` : id;
+    }).filter(Boolean).join("\n");
+  }
+
   function cloneSnapshot(snapshot = {}) {
     return {
       ...snapshot,
@@ -97,7 +111,13 @@
         ...snapshot.formValues,
         temuProductName: String(task.productName || ""),
         temuBrand: String(facts.brand || ""),
-        temuClaims: Array.isArray(facts.claims) ? facts.claims.join("\n") : String(facts.claims || "")
+        temuDimensions: String(facts.dimensions || ""),
+        temuPackageText: linesValue(facts.packageText),
+        temuSkus: skuLines(facts.skus),
+        temuClaims: linesValue(facts.claims),
+        temuUsageAdvice: linesValue(facts.usageAdvice),
+        temuModelProfile: String(facts.modelProfile || ""),
+        temuVisualStyle: String(task.brief?.visualStyle || facts.visualStyle || "")
       },
       selectedAssets: assets,
       standardAssets: assets.filter((asset) => asset.type === "product_standard"),

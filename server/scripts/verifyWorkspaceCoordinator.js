@@ -163,6 +163,115 @@ async function verifyActivationPreservesWorkflowType() {
   });
 }
 
+async function verifyTargetPreparedBeforeFailingServerLoad() {
+  const loadGate = deferred();
+  const loadStarted = deferred();
+  const events = [];
+  const rendered = [];
+  const activationErrors = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "suite" }),
+      put: async () => {}, delete: async () => {}
+    },
+    saveActiveView: async (ref) => events.push(`save:${ref.id}`),
+    prepareWorkspace: async (ref) => events.push(`prepare:${ref.workflowType}:${ref.id}`),
+    loadServerTask: async (id) => {
+      events.push(`load:${id}`);
+      loadStarted.resolve();
+      return loadGate.promise;
+    },
+    renderWorkspace: async (workspace) => rendered.push(workspace.id),
+    onActivationError: async (error, ref) => activationErrors.push({ message: error.message, ref })
+  });
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  events.length = 0;
+  const activation = coordinator.activate({ source: "server-task", id: "task_b", workflowType: "suite" });
+  await loadStarted.promise;
+  assert.deepEqual(events, ["save:draft_a", "prepare:suite:task_b", "load:task_b"]);
+  loadGate.reject(new Error("server unavailable"));
+  await assert.rejects(() => activation, /server unavailable/);
+  assert.deepEqual(rendered, ["draft_a"], "A failed target load must not render the previous workspace as the target");
+  assert.deepEqual(activationErrors, [{
+    message: "server unavailable",
+    ref: { source: "server-task", id: "task_b", workflowType: "suite" }
+  }]);
+  coordinator.dispose();
+}
+
+async function verifyFailedLocalSaveKeepsOriginalWorkspaceActive() {
+  const prepared = [];
+  const activationErrors = [];
+  let failSave = false;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "suite" }),
+      put: async () => {}, delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ id, workflowType: "suite" }),
+    saveActiveView: async () => { if (failSave) throw new Error("quota full"); },
+    prepareWorkspace: async (ref) => prepared.push(ref.id),
+    renderWorkspace: async () => {},
+    onActivationError: async (error, ref) => activationErrors.push({ message: error.message, ref })
+  });
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  prepared.length = 0;
+  failSave = true;
+  await assert.rejects(
+    () => coordinator.activate({ source: "server-task", id: "task_b", workflowType: "suite" }),
+    /quota full/
+  );
+  assert.deepEqual(coordinator.getActiveRef(), { source: "local-draft", id: "draft_a", workflowType: "suite" });
+  assert.deepEqual(prepared, [], "A failed save must not prepare or expose the target workspace");
+  assert.deepEqual(activationErrors, [{
+    message: "quota full",
+    ref: { source: "local-draft", id: "draft_a", workflowType: "suite" }
+  }]);
+  coordinator.dispose();
+}
+
+async function verifyRapidSwitchCannotBypassPendingDraftSave() {
+  const saveGate = deferred();
+  const prepared = [];
+  const activationErrors = [];
+  let deferSave = false;
+  let saveCalls = 0;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "suite" }),
+      put: async () => {}, delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ id, workflowType: "suite" }),
+    saveActiveView: async () => {
+      saveCalls += 1;
+      if (deferSave) await saveGate.promise;
+    },
+    prepareWorkspace: async (ref) => prepared.push(ref.id),
+    renderWorkspace: async () => {},
+    onActivationError: async (error, ref) => activationErrors.push({ message: error.message, ref })
+  });
+  await coordinator.activate({ source: "local-draft", id: "draft_a", workflowType: "suite" });
+  prepared.length = 0;
+  deferSave = true;
+  const firstSwitch = coordinator.activate({ source: "server-task", id: "task_b", workflowType: "suite" });
+  const latestSwitch = coordinator.activate({ source: "server-task", id: "task_c", workflowType: "suite" });
+  saveGate.reject(new Error("quota full"));
+  await firstSwitch;
+  await assert.rejects(() => latestSwitch, /quota full/);
+
+  assert.equal(saveCalls, 1, "Rapid switches must share the same active-draft save");
+  assert.deepEqual(prepared, [], "No rapid-switch target may prepare before the shared save succeeds");
+  assert.deepEqual(coordinator.getActiveRef(), { source: "local-draft", id: "draft_a", workflowType: "suite" });
+  assert.deepEqual(activationErrors, [{
+    message: "quota full",
+    ref: { source: "local-draft", id: "draft_a", workflowType: "suite" }
+  }]);
+  coordinator.dispose();
+}
+
 async function verifyLocalDraftSavedBeforeDispose() {
   const events = [];
   let persisted = null;
@@ -211,7 +320,10 @@ async function main() {
   await verifyQueuedHandoff();
   await verifyNonActiveDraftPromotion();
   await verifyActivationPreservesWorkflowType();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 12 })}\n`);
+  await verifyTargetPreparedBeforeFailingServerLoad();
+  await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
+  await verifyRapidSwitchCannotBypassPendingDraftSave();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 20 })}\n`);
 }
 
 main().catch((error) => {

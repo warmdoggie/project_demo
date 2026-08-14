@@ -373,6 +373,23 @@ async function initializeGenerationWorkspace(user) {
 
   const userId = user.id;
   generationDraftStore = window.FrameWorkspaceDraftStore.create({ indexedDB });
+  const reportedActivationErrors = new WeakSet();
+  const reportActivationError = async (error, workspaceRef) => {
+    if (error && typeof error === "object") {
+      if (reportedActivationErrors.has(error)) return;
+      reportedActivationErrors.add(error);
+    }
+    if (workspaceRef.workflowType === "suite") {
+      showView("promptOptimization");
+      const displayedError = workspaceRef.source === "local-draft"
+        ? new Error(`草稿未保存：${error.message || error}`)
+        : error;
+      await window.TemuPromptOptimization?.setWorkspaceLoadError?.(workspaceRef, displayedError);
+      return;
+    }
+    const message = document.querySelector("#workspaceMessage");
+    if (message) message.textContent = `打开任务失败：${error.message || error}`;
+  };
   generationWorkspaceCoordinator = window.FrameWorkspaceCoordinator.createWorkspaceCoordinator({
     draftStore: generationDraftStore,
     currentUserId: userId,
@@ -395,13 +412,21 @@ async function initializeGenerationWorkspace(user) {
         put: (ownerId, updated) => generationDraftStore.put(ownerId, updated)
       });
     },
+    prepareWorkspace: async (workspaceRef, context) => {
+      if (workspaceRef.workflowType === "suite") {
+        generationActiveWorkspaceRef = workspaceRef;
+        showView("promptOptimization");
+        await window.TemuPromptOptimization?.prepareWorkspace?.(workspaceRef, context);
+      }
+    },
+    onActivationError: reportActivationError,
     renderWorkspace: async (workspace, context) => {
       generationActiveWorkspaceRef = context.workspaceRef;
       return dispatchGenerationWorkspace(workspace, context, {
         suite: async () => {
           showView("promptOptimization");
-          if (context.workspaceRef.source === "local-draft") await window.TemuPromptOptimization?.restoreDraft?.(workspace);
-          else (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
+          if (context.workspaceRef.source === "local-draft") await window.TemuPromptOptimization?.restoreDraft?.(workspace, context);
+          else await (window.TemuPromptOptimization?.openServerTask || window.TemuPromptOptimization?.openTask)?.(workspace, context);
         },
         single: () => {
           showView("single");
@@ -447,6 +472,7 @@ async function initializeGenerationWorkspace(user) {
         showView
       });
     },
+    onActivationError: reportActivationError,
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
     onDeleted: async (deleted) => {
@@ -3515,7 +3541,6 @@ async function openTask(taskId, context = {}) {
     setSuiteArtboardCount(Number(suiteJob?.requestedCount || 6));
     showView("promptOptimization");
     window.TemuPromptOptimization?.openTask?.(detail);
-    window.TemuPromptOptimization?.setStage("results");
     document.querySelector("#suiteArtboards").hidden = false;
     suiteWorkspaceRuntime.generation = { task, ...suiteDetail };
     suiteGenerated = suiteDetail.versions.length > 0;

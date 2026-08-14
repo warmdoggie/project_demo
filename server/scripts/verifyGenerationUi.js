@@ -96,7 +96,7 @@ expect(app.includes("function promptSuiteDetail"), "Suite canvas should adapt in
 expect(app.includes("detail.promptSuite"), "Suite canvas should consume the persisted Prompt-suite projection");
 const openTaskSection = app.slice(app.indexOf("async function openTask(taskId, context = {})"), app.indexOf("window.FrameSuiteWorkspace"));
 expect(openTaskSection.includes('showView("promptOptimization")'), "Suite tasks open in the unified workspace");
-expect(openTaskSection.includes('window.TemuPromptOptimization?.setStage("results")'), "Reopened suite tasks enter the result stage");
+expect(!openTaskSection.includes('window.TemuPromptOptimization?.setStage("results")'), "Reopened suite tasks keep their snapshot-derived stage");
 expect(!openTaskSection.includes('showView("suite")'), "No task opens the removed standalone suite view");
 const suiteRenderSection = app.slice(app.indexOf("function renderSuiteJob"), app.indexOf("function promptSuiteDetail"));
 expect(

@@ -156,9 +156,60 @@ async function verifySidebarActivationPreservesWorkflowType() {
   }
 }
 
+async function verifySidebarHandlesRejectedActivation() {
+  let clickListener = null;
+  const errors = [];
+  const originalDocument = global.document;
+  global.document = {
+    querySelector: () => null,
+    createElement: () => ({ dataset: {}, append: () => {}, setAttribute: () => {} })
+  };
+  try {
+    const root = {
+      querySelector: () => ({ replaceChildren: () => {} }),
+      addEventListener: (_event, listener) => { clickListener = listener; },
+      removeEventListener: () => {}
+    };
+    const controller = mountWorkspaceTaskList({
+      root,
+      userId: "user_a",
+      draftStore: { list: async () => [] },
+      fetchSummaries: async () => ({ tasks: [] }),
+      coordinator: { activate: async () => { throw new Error("activation failed"); } },
+      onActivationError: (error, ref) => errors.push({ message: error.message, ref })
+    });
+    controller.start();
+    await controller.refresh();
+    const entry = {
+      dataset: { workspaceSource: "server-task", workspaceId: "task_a", workflowType: "suite" }
+    };
+    clickListener({
+      preventDefault: () => {}, stopPropagation: () => {},
+      target: { closest: (selector) => selector === "[data-workspace-source][data-workspace-id]" ? entry : null }
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(errors, [{
+      message: "activation failed",
+      ref: { source: "server-task", id: "task_a", workflowType: "suite" }
+    }]);
+    controller.dispose();
+  } finally {
+    global.document = originalDocument;
+  }
+}
+
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+const prepareWorkspaceSection = app.slice(
+  app.indexOf("prepareWorkspace: async (workspaceRef, context)"),
+  app.indexOf("onActivationError: reportActivationError")
+);
+assert(
+  prepareWorkspaceSection.indexOf('if (workspaceRef.workflowType === "suite")')
+    < prepareWorkspaceSection.indexOf("generationActiveWorkspaceRef = workspaceRef"),
+  "Only suites move the active UI reference during target preparation"
+);
 assert(html.includes('id="generationTaskSidebar"'));
 assert(html.includes('id="newSuiteTask"'));
 assert(html.includes('id="newSingleTask"'));
@@ -317,12 +368,13 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifySidebarActivationPreservesWorkflowType();
+  await verifySidebarHandlesRejectedActivation();
   await verifyDisposedRefreshCannotRender();
   await verifyPartialProgressRendering();
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 24 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 25 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

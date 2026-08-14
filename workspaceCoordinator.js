@@ -21,12 +21,33 @@
     loadServerTask,
     saveActiveView,
     renderWorkspace,
+    prepareWorkspace = async () => {},
+    onActivationError = async () => {},
     currentUserId
   }) {
     let activeRef = null;
     let activeAbort = null;
     let activeToken = 0;
     let disposed = false;
+    let pendingActiveSave = null;
+    let pendingActiveSaveRef = null;
+
+    function activeSave() {
+      if (pendingActiveSave) return { ref: pendingActiveSaveRef, promise: pendingActiveSave };
+      if (!activeRef) return null;
+      const ref = activeRef;
+      activeRef = null;
+      pendingActiveSaveRef = ref;
+      const promise = Promise.resolve().then(() => saveActiveView(ref));
+      pendingActiveSave = promise;
+      const clear = () => {
+        if (pendingActiveSave !== promise) return;
+        pendingActiveSave = null;
+        pendingActiveSaveRef = null;
+      };
+      promise.then(clear, clear);
+      return { ref, promise };
+    }
 
     async function loadWorkspace(workspaceRef, controller) {
       if (workspaceRef.source === "local-draft") {
@@ -41,9 +62,17 @@
       if (disposed) return;
       const nextRef = normalizeRef(workspaceRef);
       const token = ++activeToken;
-      const previousRef = activeRef;
-      activeRef = null;
-      if (previousRef) await saveActiveView(previousRef);
+      const save = activeSave();
+      if (save) {
+        try {
+          await save.promise;
+        } catch (error) {
+          if (disposed || token !== activeToken) return;
+          activeRef = save.ref;
+          await onActivationError(error, save.ref);
+          throw error;
+        }
+      }
       if (disposed || token !== activeToken) return;
 
       activeAbort?.abort();
@@ -51,14 +80,23 @@
       activeAbort = controller;
       let workspace;
       try {
+        await prepareWorkspace(nextRef, { token, signal: controller.signal });
+        if (disposed || token !== activeToken || controller.signal.aborted) return;
         workspace = await loadWorkspace(nextRef, controller);
       } catch (error) {
         if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
+        await onActivationError(error, nextRef);
         throw error;
       }
       if (disposed || token !== activeToken || controller.signal.aborted) return;
       activeRef = nextRef;
-      await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
+      try {
+        await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
+      } catch (error) {
+        if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
+        await onActivationError(error, nextRef);
+        throw error;
+      }
       return workspace;
     }
 
@@ -84,8 +122,17 @@
     async function deactivate() {
       if (disposed) return;
       const token = ++activeToken;
-      const previousRef = activeRef;
-      if (previousRef) await saveActiveView(previousRef);
+      const save = activeSave();
+      if (save) {
+        try {
+          await save.promise;
+        } catch (error) {
+          if (disposed || token !== activeToken) return;
+          activeRef = save.ref;
+          await onActivationError(error, save.ref);
+          throw error;
+        }
+      }
       if (disposed || token !== activeToken) return;
       activeAbort?.abort();
       activeAbort = null;
@@ -95,7 +142,7 @@
     async function createDraft(workflowType) {
       const draft = draftModel.createDraft({ userId: currentUserId, workflowType });
       await draftStore.put(currentUserId, draft);
-      await activate({ source: "local-draft", id: draft.id });
+      await activate({ source: "local-draft", id: draft.id, workflowType });
       return draft;
     }
 
