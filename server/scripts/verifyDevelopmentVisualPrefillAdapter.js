@@ -32,6 +32,26 @@ async function main() {
   assert.equal(request.contractName, "visual_annotation_v2", "The reusable annotation contract must be requested");
   assert.deepEqual(Object.keys(request.validate({ values: validValues })), ["sampleId", "ontologyVersion", "values"], "Model payload validation must return the canonical annotation record");
 
+  await assert.rejects(() => analyzeVisualAnnotation(input, {
+    config: { provider: "mock" },
+    requestStructuredVision: async ({ validate }) => {
+      try {
+        validate({ values: validValues.slice(1) });
+      } catch (error) {
+        error.rawResponse = "SECRET INVALID MODEL RESPONSE";
+        error.responsePreview = "SECRET RESPONSE PREVIEW";
+        error.content = "SECRET CONTENT";
+        throw error;
+      }
+    }
+  }), (error) => !Object.values(error).some((value) => String(value).includes("SECRET")) && !Object.prototype.hasOwnProperty.call(error, "rawResponse"));
+
+  let requests = 0;
+  const countRequest = async () => { requests += 1; return { data: { values: validValues }, meta: { attempts: [] } }; };
+  await assert.rejects(() => analyzeVisualAnnotation({ ...input, applicableFields: applicableFields.slice(1) }, { config: { provider: "mock" }, requestStructuredVision: countRequest }), /applicable fields/i);
+  await assert.rejects(() => analyzeVisualAnnotation({ ...input, applicableFields: applicableFields.map((field, index) => index ? field : { ...field, definition: "private prompt detail" }) }, { config: { provider: "mock" }, requestStructuredVision: countRequest }), /applicable fields/i);
+  assert.equal(requests, 0, "Omitted or altered caller metadata must fail before a provider request");
+
   await expectAdapterError(validValues.slice(1), "VISUAL_ANNOTATION_FIELD_SET_INVALID");
   await expectAdapterError([...validValues, validValues[0]], "VISUAL_ANNOTATION_FIELD_SET_INVALID");
   await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, value: false }), "VISUAL_ANNOTATION_VALUE_TYPE_INVALID");
@@ -61,7 +81,7 @@ async function main() {
   assert.throws(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "production" }), /development administrator/i);
   assert.doesNotThrow(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "development" }));
   assert.equal(VISUAL_ONTOLOGY_VERSION, getOntologyCatalog().version, "The adapter must use the public ontology version");
-  console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });
