@@ -376,6 +376,7 @@ async function verifyPollingRejectionsCannotCrossWorkspace() {
     resetSuiteSelection() {},
     restoreSingleProductFacts() {},
     setGenerationReadOnly() {},
+    setSingleJobTerminalState: () => false,
     setSingleOutputState: (state) => { singleOutputStates.push(state); },
     setSingleFeedback: (message) => { singleFeedback = message; },
     setSuiteArtboardCount() {},
@@ -639,12 +640,12 @@ async function verifyReadMarkerListFailureStillRendersTasks() {
   }
 }
 
-async function verifyActiveMarkerWriteFailureStillRendersTask() {
+async function verifyActiveTaskDoesNotPersistUnrenderedMarker() {
   const originalDocument = global.document;
   const dom = fakeTaskListDom();
   global.document = dom.document;
   const activationErrors = [];
-  const storageErrors = [];
+  const seen = [];
   const controller = mountWorkspaceTaskList({
     root: dom.root,
     userId: "user_a",
@@ -659,19 +660,18 @@ async function verifyActiveMarkerWriteFailureStillRendersTask() {
     }] }),
     resultReadStore: {
       list: async () => [],
-      markSeen: async () => { throw new Error("writes unavailable"); }
+      markSeen: async (...args) => { seen.push(args); }
     },
     coordinator: { activate: async () => ({}) },
     getActiveWorkspaceRef: () => ({ source: "server-task", id: "task_storage_mark" }),
-    onActivationError: (error) => activationErrors.push(error.message),
-    onResultReadError: (error) => storageErrors.push(error.message)
+    onActivationError: (error) => activationErrors.push(error.message)
   });
   try {
     await assert.doesNotReject(() => controller.refresh());
     assert.equal(dom.rendered()[0].dataset.workspaceId, "task_storage_mark");
-    assert.equal(entryHasUnread(dom.rendered()[0]), false, "the active task stays suppressed when persistence fails");
+    assert.equal(entryHasUnread(dom.rendered()[0]), false, "the active task stays visually suppressed");
+    assert.deepEqual(seen, [], "periodic refresh must not persist a marker that was never rendered");
     assert.deepEqual(activationErrors, []);
-    assert.deepEqual(storageErrors, ["writes unavailable"]);
   } finally {
     controller.dispose();
     global.document = originalDocument;
@@ -783,37 +783,62 @@ async function verifyUnreadClearsOnlyAfterSuccessfulOpen() {
   }
 }
 
-async function verifyActiveResultIsSeenWithoutUnreadDot() {
+async function verifyActiveRefreshDoesNotConsumeNewerResult() {
   const originalDocument = global.document;
   const dom = fakeTaskListDom();
   global.document = dom.document;
-  const seen = [];
+  let activeRef = { source: "server-task", id: "task_other" };
+  let tasks = [{
+    id: "task_a",
+    title: "Active task",
+    workflowType: "single",
+    state: "completed",
+    updatedAt: "2026-08-12T04:00:00.000Z",
+    resultUpdatedAt: "2026-08-12T04:00:00.000Z"
+  }];
+  const readRecords = [];
   const controller = mountWorkspaceTaskList({
     root: dom.root,
     userId: "user_a",
     draftStore: { list: async () => [] },
-    fetchSummaries: async () => ({ tasks: [{
-      id: "task_a",
-      title: "Active task",
-      workflowType: "single",
-      state: "completed",
-      updatedAt: "2026-08-12T04:00:00.000Z",
-      resultUpdatedAt: "2026-08-12T04:00:00.000Z"
-    }] }),
+    fetchSummaries: async () => ({ tasks }),
     resultReadStore: {
-      list: async () => [],
+      list: async () => readRecords.map((record) => ({ ...record })),
       markSeen: async (...args) => {
-        seen.push(args);
-        return { userId: args[0], taskId: args[1], resultUpdatedAt: args[2] };
+        const record = { userId: args[0], taskId: args[1], resultUpdatedAt: args[2] };
+        readRecords.splice(0, readRecords.length, record);
+        return record;
       }
     },
-    coordinator: { activate: async () => ({}) },
-    getActiveWorkspaceRef: () => ({ source: "server-task", id: "task_a" })
+    coordinator: {
+      activate: async () => {
+        activeRef = { source: "server-task", id: "task_a" };
+        return { task: tasks[0] };
+      }
+    },
+    getActiveWorkspaceRef: () => activeRef,
+    intervalMs: 60_000
   });
   try {
+    controller.start();
     await controller.refresh();
-    assert.deepEqual(seen, [["user_a", "task_a", "2026-08-12T04:00:00.000Z"]]);
+    await dom.click(dom.rendered()[0]);
+    assert.equal(readRecords[0].resultUpdatedAt, "2026-08-12T04:00:00.000Z",
+      "Successful activation records the marker that was rendered");
+
+    tasks = [{
+      ...tasks[0],
+      updatedAt: "2026-08-12T04:01:00.000Z",
+      resultUpdatedAt: "2026-08-12T04:01:00.000Z"
+    }];
+    await controller.refresh();
     assert.equal(entryHasUnread(dom.rendered()[0]), false);
+    activeRef = { source: "server-task", id: "task_other" };
+    await controller.refresh();
+    assert.equal(readRecords[0].resultUpdatedAt, "2026-08-12T04:00:00.000Z",
+      "Periodic refresh must not mark a newer active result as rendered");
+    assert.equal(entryHasUnread(dom.rendered()[0]), true,
+      "A newer result received while active must become unread after switching away");
   } finally {
     controller.dispose();
     global.document = originalDocument;
@@ -867,7 +892,7 @@ async function verifyClickMarksOnlyTheRenderedMarker() {
 
 (async () => {
   await verifyClickedMarkerWriteFailureIsNotAnActivationError();
-  await verifyActiveMarkerWriteFailureStillRendersTask();
+  await verifyActiveTaskDoesNotPersistUnrenderedMarker();
   await verifyReadMarkerListFailureStillRendersTasks();
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifySingleGenerationCannotCrossWorkspace();
@@ -878,7 +903,7 @@ async function verifyClickMarksOnlyTheRenderedMarker() {
   await verifyRefreshRequestedDuringApplyLoadsAgain();
   await verifyDeleteSuccessSurvivesRefreshFailure();
   await verifyUnreadClearsOnlyAfterSuccessfulOpen();
-  await verifyActiveResultIsSeenWithoutUnreadDot();
+  await verifyActiveRefreshDoesNotConsumeNewerResult();
   await verifyClickMarksOnlyTheRenderedMarker();
 })()
   .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 44 })}\n`))

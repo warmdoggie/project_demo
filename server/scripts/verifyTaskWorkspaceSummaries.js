@@ -19,8 +19,9 @@ const completedSummary = projectTaskWorkspaceSummary({
     status: "succeeded",
     createdAt: "2026-08-12T01:01:00.000Z",
     updatedAt: "2026-08-12T01:02:00.000Z",
-    completedAt: "2026-08-12T01:03:00.000Z"
-  }]
+    completedAt: "2026-08-12T01:09:00.000Z"
+  }],
+  versions: [{ id: "version_complete", status: "generated", createdAt: "2026-08-12T01:03:00.000Z" }]
 });
 assert.equal(completedSummary.resultUpdatedAt, "2026-08-12T01:03:00.000Z");
 
@@ -45,10 +46,11 @@ const revisionSummary = projectTaskWorkspaceSummary({
       createdAt: "2026-08-12T04:00:00.000Z",
       updatedAt: "2026-08-12T04:01:00.000Z"
     }
-  ]
+  ],
+  versions: [{ id: "version_original", status: "generated", createdAt: "2026-08-12T03:06:00.000Z" }]
 });
 assert.equal(revisionSummary.state, "generating");
-assert.equal(revisionSummary.resultUpdatedAt, "2026-08-12T03:05:00.000Z");
+assert.equal(revisionSummary.resultUpdatedAt, "2026-08-12T03:06:00.000Z");
 
 const failedWithoutResultSummary = projectTaskWorkspaceSummary({
   task: { id: "task_failed", status: "generation_failed" },
@@ -64,9 +66,37 @@ const pausedWithResultSummary = projectTaskWorkspaceSummary({
     completedAt: "2026-08-12T06:00:00.000Z",
     completedCount: 1,
     slots: [{ status: "succeeded", completedAt: "2026-08-12T05:59:00.000Z" }, { status: "cancelled" }]
-  }]
+  }],
+  versions: [{ id: "version_paused", status: "generated", createdAt: "2026-08-12T05:58:00.000Z" }]
 });
-assert.equal(pausedWithResultSummary.resultUpdatedAt, "2026-08-12T06:00:00.000Z");
+assert.equal(pausedWithResultSummary.resultUpdatedAt, "2026-08-12T05:58:00.000Z");
+
+const deletedOnlySummary = projectTaskWorkspaceSummary({
+  task: { id: "task_deleted_only", status: "generated" },
+  jobs: [{ id: "job_deleted_only", status: "succeeded", completedAt: "2026-08-12T06:30:00.000Z" }],
+  versions: [{ id: "version_deleted", status: "deleted", createdAt: "2026-08-12T06:31:00.000Z" }]
+});
+assert.equal(deletedOnlySummary.resultUpdatedAt, null,
+  "Deleted-only success must not advertise a usable result");
+
+const mixedVersionSummary = projectTaskWorkspaceSummary({
+  task: { id: "task_mixed_versions", status: "generated" },
+  jobs: [{ id: "job_mixed_versions", status: "succeeded", completedAt: "2026-08-12T07:30:00.000Z" }],
+  versions: [
+    { id: "version_usable", status: "generated", createdAt: "2026-08-12T07:31:00.000Z" },
+    { id: "version_newer_deleted", status: "deleted", createdAt: "2026-08-12T07:32:00.000Z" }
+  ]
+});
+assert.equal(mixedVersionSummary.resultUpdatedAt, "2026-08-12T07:31:00.000Z",
+  "A newer deleted version must not replace the newest usable marker");
+
+const partialRunningSummary = projectTaskWorkspaceSummary({
+  task: { id: "task_partial_running", status: "generating" },
+  jobs: [{ id: "job_partial_running", status: "running", completedCount: 1, requestedCount: 2 }],
+  versions: [{ id: "version_partial", status: "generated", createdAt: "2026-08-12T07:45:00.000Z" }]
+});
+assert.equal(partialRunningSummary.resultUpdatedAt, "2026-08-12T07:45:00.000Z",
+  "A usable partial result must advance the marker while its job is still running");
 
 const parallelSkuSummaries = [
   projectTaskWorkspaceSummary({
@@ -126,15 +156,23 @@ async function main() {
     { id: "job_a", taskId: "task_a", status: "succeeded", createdAt: "2026-08-01T04:00:00.000Z" },
     { id: "job_b", taskId: "task_b", status: "failed", createdAt: "2026-08-01T05:00:00.000Z" }
   ];
+  database.current.generatedVersions = [
+    { id: "version_a", taskId: "task_a", status: "generated", createdAt: "2026-08-01T04:30:00.000Z" },
+    { id: "version_b", taskId: "task_b", status: "deleted", createdAt: "2026-08-01T05:30:00.000Z" }
+  ];
   const restoreStorage = installStorageFixture(database);
   try {
     delete require.cache[require.resolve("../services/taskService")];
     const taskService = require("../services/taskService");
     const userTasks = await taskService.listTaskWorkspaceSummaries(actorFixtures.userA);
     assert.deepEqual(userTasks.map((item) => item.id), ["task_a"]);
+    assert.equal(userTasks[0].resultUpdatedAt, "2026-08-01T04:30:00.000Z",
+      "The authorized summary caller must supply the task's usable versions");
     assert.equal(Object.hasOwn(userTasks[0], "owner"), false);
     const adminTasks = await taskService.listTaskWorkspaceSummaries(actorFixtures.admin);
     assert.deepEqual(adminTasks.map((item) => item.id).sort(), ["task_a", "task_b", "task_legacy"]);
+    assert.equal(adminTasks.find((item) => item.id === "task_b").resultUpdatedAt, null,
+      "Deleted versions stay unusable through the authorized summary caller");
     assert.deepEqual(adminTasks.find((item) => item.id === "task_a").owner, {
       id: "user_a", name: "A User", email: "a@example.com"
     });

@@ -201,7 +201,7 @@ activate_resolved_handoff() {
 verify_resolved_handoff() {
   local address
   address="$(getent ahostsv4 api.apimart.ai 2>/dev/null | awk 'NR == 1 { print $1 }')" || return 1
-  [[ "$address" == 198.18.* || "$address" == 198.19.* ]]
+  [[ "$address" == 198.18.* ]]
 }
 
 verify_stage_b() {
@@ -214,7 +214,7 @@ verify_stage_b() {
   ! grep -E 'mihomo.*(0\.0\.0\.0|\[::\]):' <<< "$listeners" || return 1
   CURRENT_STAGE=dns-apimart-fake
   resolved_address="$(getent ahostsv4 api.apimart.ai 2>/dev/null | awk 'NR == 1 { print $1 }')" || return 1
-  [[ "$resolved_address" == 198.18.* || "$resolved_address" == 198.19.* ]] || return 1
+  [[ "$resolved_address" == 198.18.* ]] || return 1
   CURRENT_STAGE=dns-direct-real
   resolved_address="$(getent ahostsv4 dashscope.aliyuncs.com 2>/dev/null | awk 'NR == 1 { print $1 }')" || return 1
   [[ "$resolved_address" =~ ^[0-9]+([.][0-9]+){3}$ && "$resolved_address" != 198.18.* && "$resolved_address" != 198.19.* ]] || return 1

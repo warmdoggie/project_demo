@@ -211,6 +211,40 @@ function verifyMihomoDnsListenerFixtures() {
   }
 }
 
+function runResolvedHandoffFixture(address) {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-resolved-handoff-"));
+  const shimDirectory = path.join(fixtureRoot, "bin");
+  const harnessPath = path.join(fixtureRoot, "verify-resolved-handoff.sh");
+  fs.mkdirSync(shimDirectory);
+  writeExecutable(path.join(shimDirectory, "getent"), `#!/usr/bin/env bash
+[[ "$*" == "ahostsv4 api.apimart.ai" ]] || exit 2
+printf '%s STREAM api.apimart.ai\n' "$FIXTURE_ADDRESS"
+`);
+  let stageB = readRequired("deploy/scripts/mihomo-stage-b.sh");
+  stageB = replaceRequired(stageB, "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+    `PATH=${toBashPath(shimDirectory)}:/usr/sbin:/usr/bin:/sbin:/bin`);
+  stageB = replaceRequired(stageB, 'main "$@"', "verify_resolved_handoff");
+  writeExecutable(harnessPath, stageB);
+  const result = runBash(harnessPath, { FIXTURE_ADDRESS: address });
+  fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  return result;
+}
+
+function verifyResolvedHandoffCidrFixtures() {
+  const cases = [
+    ["198.18.0.0", true, "lower 198.18/16 boundary"],
+    ["198.18.42.7", true, "ordinary 198.18/16 address"],
+    ["198.18.255.255", true, "upper 198.18/16 boundary"],
+    ["198.19.0.0", false, "lower adjacent 198.19/16 address"],
+    ["198.19.255.255", false, "upper adjacent 198.19/16 address"]
+  ];
+  for (const [address, accepted, description] of cases) {
+    const result = runResolvedHandoffFixture(address);
+    assert.equal(result.status === 0, accepted,
+      `Resolved handoff must ${accepted ? "accept" : "reject"} ${description}: ${result.stderr}`);
+  }
+}
+
 function runArmWatchdogFailureFixture(baseline) {
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mihomo-watchdog-arm-${baseline}-`));
   const dropInDirectory = path.join(fixtureRoot, "resolved.conf.d");
@@ -432,15 +466,30 @@ function verifyResolvedRollbackFixtures() {
   const mismatch = runRollbackFixture({ baseline: "absent", mismatchLinkDigest: true });
   try {
     assert.notEqual(mismatch.status, 0, "Rollback must reject a changed resolv.conf link digest");
+    const events = fs.existsSync(mismatch.fixture.eventsPath)
+      ? fs.readFileSync(mismatch.fixture.eventsPath, "utf8") : "";
+    assert.doesNotMatch(events, /systemctl stop mihomo\.service/,
+      "Digest mismatch must fail before Mihomo is stopped");
+    assert.doesNotMatch(events, /systemctl restart systemd-resolved\.service|resolvectl flush-caches/,
+      "Digest mismatch must leave systemd-resolved untouched");
+    assert.equal(fs.readFileSync(mismatch.fixture.mihomoActivePath, "utf8"), "active\n");
+    assert.equal(fs.readFileSync(mismatch.fixture.dropInPath, "utf8"), "[Resolve]\nDNS=127.0.0.1:1053\n",
+      "Digest mismatch must preserve the active resolver handoff");
   } finally {
     fs.rmSync(mismatch.fixture.fixtureRoot, { recursive: true, force: true });
   }
   const unsafeMetadata = runRollbackFixture({ baseline: "present", unsafeStateMetadata: true });
   try {
     assert.notEqual(unsafeMetadata.status, 0, "Rollback must reject unsafe resolved baseline owner or mode");
-    assert.doesNotMatch(fs.readFileSync(unsafeMetadata.fixture.eventsPath, "utf8"),
-      /systemctl restart systemd-resolved\.service/,
-      "Unsafe baseline metadata must fail before resolved is restarted");
+    const events = fs.existsSync(unsafeMetadata.fixture.eventsPath)
+      ? fs.readFileSync(unsafeMetadata.fixture.eventsPath, "utf8") : "";
+    assert.doesNotMatch(events, /systemctl stop mihomo\.service/,
+      "Unsafe baseline metadata must fail before Mihomo is stopped");
+    assert.doesNotMatch(events, /systemctl restart systemd-resolved\.service|resolvectl flush-caches/,
+      "Unsafe baseline metadata must leave systemd-resolved untouched");
+    assert.equal(fs.readFileSync(unsafeMetadata.fixture.mihomoActivePath, "utf8"), "active\n");
+    assert.equal(fs.readFileSync(unsafeMetadata.fixture.dropInPath, "utf8"), "[Resolve]\nDNS=127.0.0.1:1053\n",
+      "Unsafe baseline metadata must preserve the active resolver handoff");
   } finally {
     fs.rmSync(unsafeMetadata.fixture.fixtureRoot, { recursive: true, force: true });
   }
@@ -641,10 +690,21 @@ function verifyPackageScript() {
 }
 
 function main() {
+  if (process.env.FRAME_MIHOMO_FINAL_FINDING === "rollback-preflight") {
+    verifyResolvedRollbackFixtures();
+    console.log(JSON.stringify({ ok: true, checks: 1 }, null, 2));
+    return;
+  }
+  if (process.env.FRAME_MIHOMO_FINAL_FINDING === "resolved-cidr") {
+    verifyResolvedHandoffCidrFixtures();
+    console.log(JSON.stringify({ ok: true, checks: 1 }, null, 2));
+    return;
+  }
   verifyMainCallSequenceGuard();
   verifyStageBConfigValidationFixture();
   verifyResolvedBaselineDigestFailureFixture();
   verifyMihomoDnsListenerFixtures();
+  verifyResolvedHandoffCidrFixtures();
   verifyArmWatchdogFailureFixtures();
   verifyResolvedRollbackFixtures();
   verifyConfig();
@@ -653,7 +713,7 @@ function main() {
   verifyScripts();
   verifyOperationsDispatch();
   verifyPackageScript();
-  console.log(JSON.stringify({ ok: true, checks: 9 }, null, 2));
+  console.log(JSON.stringify({ ok: true, checks: 10 }, null, 2));
 }
 
 main();

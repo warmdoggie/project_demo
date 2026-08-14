@@ -387,6 +387,7 @@ async function listTaskWorkspaceSummaries(actorInput) {
       return projectTaskWorkspaceSummary({
         task,
         jobs: db.generationJobs.filter((job) => job.taskId === task.id),
+        versions: db.generatedVersions.filter((version) => version.taskId === task.id),
         owner
       });
     })

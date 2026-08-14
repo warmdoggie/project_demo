@@ -3,7 +3,8 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSingleOutputState = api;
 }(typeof window !== "undefined" ? window : globalThis, () => {
-  const TERMINAL = new Set(["succeeded", "manual_review_required", "partial_failed", "failed"]);
+  const TERMINAL = new Set(["succeeded", "manual_review_required", "partial_failed", "failed", "cancelled", "partial_cancelled"]);
+  const CANCELLED = new Set(["cancelled", "partial_cancelled"]);
   const STATES = new Set(["empty", "loading", "result"]);
 
   function stateForJob({ job, versions = [] } = {}) {
@@ -19,9 +20,15 @@
   }
 
   function terminalFailureMessage({ job, versions = [] } = {}) {
-    if (stateForJob({ job, versions }) === "result" || job?.status !== "failed") return null;
+    if (stateForJob({ job, versions }) === "result") return null;
+    if (CANCELLED.has(job?.status)) return "生成任务已暂停";
+    if (job?.status !== "failed") return null;
     const failedSlot = (job.slots || []).find((slot) => slot?.status === "failed");
     return failedSlot?.lastErrorMessage || failedSlot?.errorMessage || "生成任务未返回可用图片";
+  }
+
+  function terminalTitle(job) {
+    return CANCELLED.has(job?.status) ? "单张图生成已暂停" : "单张图生成失败";
   }
 
   function apply(elements, state) {
@@ -35,5 +42,5 @@
     return state;
   }
 
-  return { apply, latestUsableVersion, stateForJob, terminalFailureMessage };
+  return { apply, latestUsableVersion, stateForJob, terminalFailureMessage, terminalTitle };
 }));

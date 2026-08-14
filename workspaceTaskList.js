@@ -198,19 +198,6 @@
         const tasks = response?.tasks || [];
         const active = getActiveWorkspaceRef();
         const seenMarkers = new Map(readResult.records.map((record) => [record.taskId, record.resultUpdatedAt]));
-        const activeTask = active?.source === "server-task"
-          ? tasks.find((task) => task.id === active.id)
-          : null;
-        if (activeTask?.resultUpdatedAt) {
-          let seen = null;
-          try {
-            seen = await resultReadStore.markSeen(userId, activeTask.id, activeTask.resultUpdatedAt);
-          } catch (error) {
-            onResultReadError(error);
-          }
-          if (disposed) return;
-          if (seen?.resultUpdatedAt) seenMarkers.set(activeTask.id, seen.resultUpdatedAt);
-        }
         const unreadTaskIds = new Set(tasks
           .filter((task) => taskHasUnreadResult(task, seenMarkers.get(task.id), active))
           .map((task) => task.id));

@@ -1,20 +1,14 @@
-const RESULT_JOB_STATUSES = new Set(["succeeded", "manual_review_required", "partial_failed", "partial_cancelled"]);
-
 function latestTimestamp(task, job) {
   return [task?.updatedAt, job?.updatedAt, job?.completedAt, job?.createdAt]
     .filter(Boolean)
     .sort((a, b) => String(a) < String(b) ? 1 : String(a) > String(b) ? -1 : 0)[0];
 }
 
-function resultTimestamp(jobs) {
-  return jobs
-    .filter((job) => RESULT_JOB_STATUSES.has(job?.status))
-    .flatMap((job) => [
-      job.completedAt,
-      job.updatedAt,
-      job.createdAt,
-      ...(Array.isArray(job.slots) ? job.slots.flatMap((slot) => [slot.completedAt, slot.updatedAt]) : [])
-    ].filter(Boolean))
+function resultTimestamp(versions) {
+  return versions
+    .filter((version) => version?.status !== "deleted")
+    .map((version) => version?.createdAt)
+    .filter(Boolean)
     .sort((a, b) => String(b).localeCompare(String(a)))[0] || null;
 }
 
@@ -39,7 +33,7 @@ function workspaceState(task, job) {
   return "generating";
 }
 
-function projectTaskWorkspaceSummary({ task, jobs = [], owner }) {
+function projectTaskWorkspaceSummary({ task, jobs = [], versions = [], owner }) {
   const latestJob = [...jobs].sort((a, b) => (
     String(a.createdAt) < String(b.createdAt) ? 1 : String(a.createdAt) > String(b.createdAt) ? -1 : 0
   ))[0];
@@ -49,7 +43,7 @@ function projectTaskWorkspaceSummary({ task, jobs = [], owner }) {
     ownerUserId: task.ownerUserId,
     workflowType: task.workflowType,
     updatedAt: latestTimestamp(task, latestJob),
-    resultUpdatedAt: resultTimestamp(jobs),
+    resultUpdatedAt: resultTimestamp(versions),
     state: workspaceState(task, latestJob),
     progress: Number(latestJob?.progress || 0),
     completedCount: Number(latestJob?.completedCount || 0),

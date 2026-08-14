@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 const { createSingleWorkspaceState } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 const singleOutput = require("../../singleOutputState");
@@ -55,7 +56,7 @@ expect(
   singleOutput.stateForJob({ job: { status: "succeeded" }, versions: [{ id: "version_a", status: "deleted" }] }) === "empty",
   "Deleted single versions do not expose a result"
 );
-for (const status of ["succeeded", "manual_review_required", "partial_failed"]) {
+for (const status of ["succeeded", "manual_review_required", "partial_failed", "cancelled", "partial_cancelled"]) {
   expect(
     singleOutput.stateForJob({ job: { status }, versions: [] }) === "empty",
     `An empty ${status} single job does not expose success output`
@@ -63,6 +64,28 @@ for (const status of ["succeeded", "manual_review_required", "partial_failed"]) 
   expect(
     singleOutput.stateForJob({ job: { status }, versions: [{ id: "version_deleted", status: "deleted" }] }) === "empty",
     `A deleted-only ${status} single job does not expose success output`
+  );
+}
+for (const status of ["cancelled", "partial_cancelled"]) {
+  expect(
+    singleOutput.stateForJob({ job: { status }, versions: [{ id: "version_usable", status: "generated" }] }) === "result",
+    `A usable ${status} single result remains authoritative`
+  );
+  expect(
+    singleOutput.terminalFailureMessage({ job: { status }, versions: [] }) === "生成任务已暂停",
+    `An empty ${status} single job exposes stable cancellation copy`
+  );
+  expect(
+    singleOutput.terminalFailureMessage({ job: { status }, versions: [{ id: "version_deleted", status: "deleted" }] }) === "生成任务已暂停",
+    `A deleted-only ${status} single job exposes stable cancellation copy`
+  );
+  expect(
+    singleOutput.terminalFailureMessage({ job: { status }, versions: [{ id: "version_usable", status: "generated" }] }) === null,
+    `A usable ${status} single result suppresses cancellation copy`
+  );
+  expect(
+    singleOutput.terminalTitle({ status }) === "单张图生成已暂停",
+    `The ${status} terminal title must describe cancellation rather than failure`
   );
 }
 expect(
@@ -110,6 +133,56 @@ expect(lifecycle.summarizeRevisionResults([rejectedRevision("network unavailable
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+
+function verifyCancelledTerminalClearsStaleSingleUi() {
+  const elements = new Map();
+  const elementFor = (selector) => {
+    if (!elements.has(selector)) {
+      elements.set(selector, {
+        classList: { remove() {} },
+        disabled: false,
+        hidden: false,
+        textContent: "stale result copy"
+      });
+    }
+    return elements.get(selector);
+  };
+  const singleWorkspaceRuntime = { generated: true };
+  const feedback = [];
+  const source = app.slice(
+    app.indexOf("function setSingleOutputState(state)"),
+    app.indexOf("function createEmptyWorkflowData()")
+  );
+  const context = {
+    document: { querySelector: elementFor },
+    setSingleFeedback: (message) => feedback.push(message),
+    singleWorkspaceRuntime,
+    updateSingleSaveButton() {},
+    window: { FrameSingleOutputState: singleOutput }
+  };
+  context.globalThis = context;
+  vm.runInNewContext(`${source}\nglobalThis.testSetSingleJobTerminalState = setSingleJobTerminalState;`, context,
+    { filename: "single-terminal-state.behavior.js" });
+
+  for (const status of ["cancelled", "partial_cancelled"]) {
+    elementFor("#singleOutputEmpty").hidden = true;
+    elementFor("#singleOutputLoading").hidden = true;
+    elementFor("#singleGeneratedArt").hidden = false;
+    elementFor("#singleAssistantText").textContent = "stale result copy";
+    elementFor("#singleAssistantTitle").textContent = "stale result title";
+    singleWorkspaceRuntime.generated = true;
+    const applied = context.testSetSingleJobTerminalState({ job: { status }, versions: [] });
+    expect(applied === true, `${status} must use the empty-terminal UI path`);
+    expect(singleWorkspaceRuntime.generated === false, `${status} must clear stale generated state`);
+    expect(elementFor("#singleOutputEmpty").hidden === false, `${status} must show the empty terminal panel`);
+    expect(elementFor("#singleGeneratedArt").hidden === true, `${status} must hide stale result UI`);
+    expect(elementFor("#singleAssistantText").textContent === "生成任务已暂停", `${status} must replace stale result copy`);
+    expect(elementFor("#singleAssistantTitle").textContent === "单张图生成已暂停", `${status} must show a cancellation title`);
+    expect(feedback.at(-1) === "生成任务已暂停", `${status} must reset feedback through the terminal path`);
+  }
+}
+
+verifyCancelledTerminalClearsStaleSingleUi();
 const singleA = createSingleWorkspaceState();
 const singleB = createSingleWorkspaceState();
 singleA.restore({ productFacts: { productName: "A" }, prompt: "Prompt A", selectedTargets: ["background"] });
@@ -267,14 +340,14 @@ expect(html.includes('<script src="singleOutputState.js"></script>'), "Single ou
 expect(app.includes("function setSingleOutputState(state)"), "Single output panels use one state application wrapper");
 expect(!/singleOutput(?:Empty|Loading|GeneratedArt)"\)\.hidden\s*=/.test(app), "Single output panels are not toggled independently");
 expect(singleGenerationSection.includes("FrameSingleOutputState.stateForJob(completed)"), "Single completion derives output state from the terminal payload");
-expect(singleGenerationSection.includes("FrameSingleOutputState.terminalFailureMessage(completed)"), "Single completion stops on terminal failure before success UI");
+expect(singleGenerationSection.includes("setSingleJobTerminalState(completed)"), "Single completion routes terminal jobs through the shared empty-state path");
 expect(!singleGenerationSection.includes('setSingleOutputState("result")'), "Failed single completion is never forced into a result panel");
 expect(singleGenerationSection.includes('if (completedOutputState !== "result")'), "Empty terminal completion exits before the success UI");
-expect(singleGenerationSection.includes("setSingleEmptyTerminalState(terminalFailureMessage"), "Terminal completion clears stale output UI before returning");
+expect(singleGenerationSection.includes("setSingleJobTerminalState(completed)"), "Terminal completion clears stale output UI before returning");
 expect(singleGenerationSection.includes('const promptSource = singleWorkspaceRuntime.promptSource;'), "Single generation snapshots the prompt source before awaits");
 expect(singleGenerationSection.includes("promptSource,"), "Single task creation uses the captured prompt source");
 const singleTaskOpenSection = app.slice(app.indexOf("async function openTask(taskId, context = {})"), app.indexOf("function disposeActiveSuiteTask"));
-expect(singleTaskOpenSection.includes("setSingleEmptyTerminalState(terminalFailureMessage"), "Opening a failed task clears stale result UI and shows its terminal failure");
+expect(singleTaskOpenSection.includes("setSingleJobTerminalState({ job: latestJob, versions })"), "Opening a terminal task clears stale result UI through the shared path");
 expect(app.includes("FrameSingleOutputState.latestUsableVersion"), "Opening or polling a single task selects a usable version");
 const singlePollingSection = singleGenerationSection.slice(singleGenerationSection.indexOf("const polling = GenerationLifecycle.pollJob"), singleGenerationSection.indexOf("const completed = await polling"));
 expect(singlePollingSection.includes("FrameSingleOutputState.stateForJob(detail)"), "Fresh single polling derives output state on every update");
@@ -317,4 +390,4 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 85 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 113 }, null, 2));

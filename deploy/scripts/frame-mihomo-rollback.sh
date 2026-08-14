@@ -29,30 +29,46 @@ atomic_install() {
     }
 }
 
-restore_resolved_baseline() {
-  local state original expected_digest actual_digest
+verify_resolv_link_digest() {
+  local expected_digest actual_digest
+  require_root_regular "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256" 600 || return 1
+  [[ -L /etc/resolv.conf ]] || return 1
+  IFS= read -r expected_digest < "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256" || return 1
+  actual_digest="$(readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}')" || return 1
+  [[ "$actual_digest" == "$expected_digest" ]]
+}
+
+preflight_resolved_baseline() {
+  local state original
   state="$RESOLVED_BASELINE_DIRECTORY/state"
   original="$RESOLVED_BASELINE_DIRECTORY/original.conf"
   require_root_regular "$state" 600 || return 1
   case "$(<"$state")" in
     present)
       require_root_regular "$original" 600 || return 1
-      atomic_install "$original" "$RESOLVED_DROPIN_PATH" 0644 || return 1
       ;;
     absent)
-      [[ ! -L "$RESOLVED_DROPIN_PATH" ]] || return 1
-      rm -f -- "$RESOLVED_DROPIN_PATH" || return 1
       ;;
+    *) return 1 ;;
+  esac
+  [[ ! -L "$RESOLVED_DROPIN_PATH" ]] || return 1
+  verify_resolv_link_digest
+}
+
+restore_resolved_baseline() {
+  local state original
+  preflight_resolved_baseline || return 1
+  state="$RESOLVED_BASELINE_DIRECTORY/state"
+  original="$RESOLVED_BASELINE_DIRECTORY/original.conf"
+  case "$(<"$state")" in
+    present) atomic_install "$original" "$RESOLVED_DROPIN_PATH" 0644 || return 1 ;;
+    absent) rm -f -- "$RESOLVED_DROPIN_PATH" || return 1 ;;
     *) return 1 ;;
   esac
   systemctl restart systemd-resolved.service &&
     systemctl is-active --quiet systemd-resolved.service &&
     resolvectl flush-caches || return 1
-  require_root_regular "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256" 600 || return 1
-  [[ -L /etc/resolv.conf ]] || return 1
-  IFS= read -r expected_digest < "$RESOLVED_BASELINE_DIRECTORY/resolv-link.sha256" || return 1
-  actual_digest="$(readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}')" || return 1
-  [[ "$actual_digest" == "$expected_digest" ]]
+  verify_resolv_link_digest
 }
 
 resolve_snapshot() {
@@ -92,6 +108,7 @@ main() {
   [[ "$(id -u)" == 0 ]] || fail
   local snapshot tun_links
   snapshot="$(resolve_snapshot)" || fail
+  preflight_resolved_baseline || fail
   systemctl stop mihomo.service || fail
   restore_resolved_baseline || fail
   systemctl disable mihomo.service frame-mihomo-refresh.timer >/dev/null 2>&1 || fail
