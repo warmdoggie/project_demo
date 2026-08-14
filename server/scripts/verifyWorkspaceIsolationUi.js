@@ -313,7 +313,7 @@ async function main() {
     ".single-creator-shell", "#singleAssistantMessage", "#singleAssistantTitle", "#singleAssistantText",
     "#singleResultMeta", "#singleVersion", "#singleFidelityReport", "#singleRevisionPrompt", "#applySingleRevision",
     "#precisionSourcePreview", "#precisionSourceEmpty", "#precisionCurrentPreview", "#precisionCurrentEmpty",
-    "#precisionVersionList", "#precisionFeedback", "#skuImageTextureResults"
+    "#precisionVersionList", "#precisionFeedback", "#skuImageTextureResults", "#precisionChecklist"
   ].forEach((selector) => context.document.querySelector(selector));
 
   elements.get("#singleProduct").value = "Stale single product";
@@ -357,6 +357,7 @@ async function main() {
   elements.get("#precisionCurrentEmpty").hidden = true;
   elements.get("#precisionVersionList").innerHTML = "<button>stale</button>";
   elements.get("#precisionFeedback").textContent = "Stale precision feedback";
+  elements.get("#precisionChecklist").classList.add("passed");
   activeWorkspaceRef = { source: "server-task", id: "precision_gone", workflowType: "precision" };
   await reportActivationError(terminalError(), activeWorkspaceRef);
   check(() => assert.equal(elements.get("#precisionSourcePreview").hidden, true));
@@ -365,6 +366,7 @@ async function main() {
   check(() => assert.equal(elements.get("#precisionCurrentEmpty").hidden, false));
   check(() => assert.equal(elements.get("#precisionVersionList").innerHTML, ""));
   check(() => assert.equal(elements.get("#precisionFeedback").textContent, ""));
+  check(() => assert.equal(elements.get("#precisionChecklist").classList.contains("passed"), false));
   check(() => assert.equal(activeWorkspaceRef, null));
 
   elements.get("#skuImageTextureResults").append(new Element("stale-sku-result"));
@@ -374,7 +376,7 @@ async function main() {
   check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 0));
   check(() => assert.equal(activeWorkspaceRef, null));
 
-  assert.equal(cases, 58);
+  assert.equal(cases, 59);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

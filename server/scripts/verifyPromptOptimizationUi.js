@@ -268,13 +268,26 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
   const rootElement = createFakeElement();
   const suiteRow = createFakeElement();
   suiteRow.dataset = { suiteSlotInstance: "suite_slot_01", suiteSlotIndex: "1" };
-  suiteRow.querySelector = (selector) => ({ value: selector === "[data-suite-slot-type]" ? "hero" : "" });
+  suiteRow.querySelector = (selector) => ({
+    value: selector === "[data-suite-slot-type]" ? behavior.slotType || "hero" : behavior.slotDirection || ""
+  });
   rootElement.querySelectorAll = (selector) => selector === "[data-suite-slot-instance]" ? [suiteRow] : [];
+  const suitePositions = createFakeElement();
+  let suitePositionsMarkup = "";
+  Object.defineProperty(suitePositions, "innerHTML", {
+    get: () => suitePositionsMarkup,
+    set(value) {
+      suitePositionsMarkup = String(value);
+      behavior.slotType = suitePositionsMarkup.match(/<option value="([^"]+)" selected>/)?.[1] || "hero";
+      behavior.slotDirection = suitePositionsMarkup.match(/data-suite-slot-direction value="([^"]*)"/)?.[1] || "";
+    }
+  });
   const openedDetails = [];
   const promotions = [];
   const selectedAssets = new Map();
   const elementFor = (selector) => {
     if (selector === "#promptOptimizationView") return rootElement;
+    if (selector === "#temuSuitePositions") return suitePositions;
     if (!elements.has(selector)) elements.set(selector, createFakeElement());
     return elements.get(selector);
   };
@@ -591,18 +604,21 @@ async function verifyInvalidPlanningInputStaysWithOrigin() {
 
 async function verifyCaptureFailurePreservesUnsavedForm() {
   let planningCalls = 0;
-  const harness = createWorkspaceBehaviorHarness({
+  const behavior = {
     captureDraftError: new Error("asset selection unavailable"),
     async runPromptOptimizationPlanCreation() {
       planningCalls += 1;
       throw new Error("Plan creation must not run after capture failure");
     }
-  });
+  };
+  const harness = createWorkspaceBehaviorHarness(behavior);
   const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
 
   await activateDraft(workspaceApi, "draft_capture_error", "Original Product");
   harness.byId("temuProductName").value = "Unsaved Product";
   harness.byId("temuBrand").value = "Unsaved Capture Brand";
+  behavior.slotType = "comparison";
+  behavior.slotDirection = "Unsaved comparison direction";
   await assert.doesNotReject(() => workspaceApi.createPromptOptimizationPlan());
 
   const snapshot = workspaceApi.getWorkspaceSnapshot("local-draft:draft_capture_error");
@@ -612,8 +628,13 @@ async function verifyCaptureFailurePreservesUnsavedForm() {
   assert.equal(snapshot.activity.message, "asset selection unavailable");
   assert.equal(snapshot.formValues.temuProductName, "Unsaved Product");
   assert.equal(snapshot.formValues.temuBrand, "Unsaved Capture Brand");
+  assert.equal(snapshot.suiteSlotDrafts.length, 1);
+  assert.equal(snapshot.suiteSlotDrafts[0].slotType, "comparison");
+  assert.equal(snapshot.suiteSlotDrafts[0].userDirection, "Unsaved comparison direction");
   assert.equal(harness.byId("temuProductName").value, "Unsaved Product");
   assert.equal(harness.byId("temuBrand").value, "Unsaved Capture Brand");
+  assert.equal(workspaceApi.collectSuiteSlots()[0].slotType, "comparison");
+  assert.equal(workspaceApi.collectSuiteSlots()[0].userDirection, "Unsaved comparison direction");
 }
 
 async function verifyTerminalEvictionAndTransientRetention() {
@@ -1170,7 +1191,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 171 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 175 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

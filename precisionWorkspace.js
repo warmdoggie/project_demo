@@ -633,6 +633,7 @@
     byId("precisionCurrentVersion").textContent = "CURRENT";
     byId("precisionVersionList").innerHTML = "";
     byId("precisionCanvasStatus").textContent = "等待上传原稿";
+    byId("precisionChecklist").classList.remove("passed");
     feedback("");
     for (const inputId of [
       "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile", "precisionManualFile"

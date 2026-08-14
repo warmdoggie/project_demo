@@ -31,6 +31,31 @@
     let disposed = false;
     let pendingActiveSave = null;
     let pendingActiveSaveRef = null;
+    const draftMutationTails = new Map();
+    const draftFailureStates = new Map();
+
+    function serializeDraftMutation(localDraftId, operation) {
+      const previous = draftMutationTails.get(localDraftId) || Promise.resolve();
+      const promise = previous.catch(() => {}).then(operation);
+      draftMutationTails.set(localDraftId, promise);
+      const clear = () => {
+        if (draftMutationTails.get(localDraftId) === promise) draftMutationTails.delete(localDraftId);
+      };
+      promise.then(clear, clear);
+      return promise;
+    }
+
+    async function writeDraftFailure(localDraftId, failure) {
+      const draft = await draftStore.get(currentUserId, localDraftId);
+      if (!draft) return;
+      await draftStore.put(currentUserId, {
+        ...draft,
+        status: "save_failed",
+        serverTaskId: failure.taskId,
+        updatedAt: new Date().toISOString(),
+        submissionError: { message: String(failure.error?.message || failure.error) }
+      });
+    }
 
     function activeSave() {
       if (pendingActiveSave) return { ref: pendingActiveSaveRef, promise: pendingActiveSave };
@@ -38,7 +63,21 @@
       const ref = activeRef;
       activeRef = null;
       pendingActiveSaveRef = ref;
-      const promise = Promise.resolve().then(() => saveActiveView(ref));
+      const failureState = ref.source === "local-draft" ? draftFailureStates.get(ref.id) : null;
+      const promise = Promise.resolve().then(() => {
+        if (ref.source !== "local-draft") return saveActiveView(ref);
+        return serializeDraftMutation(ref.id, async () => {
+          let saveError = null;
+          try {
+            await saveActiveView(ref);
+          } catch (error) {
+            saveError = error;
+          }
+          if (failureState) await writeDraftFailure(ref.id, failureState);
+          if (saveError) throw saveError;
+        });
+      });
+      if (failureState) failureState.writers.add(promise);
       pendingActiveSave = promise;
       const clear = () => {
         if (pendingActiveSave !== promise) return;
@@ -163,40 +202,19 @@
         if (initialSave) await initialSave;
         deletionSave = pendingSaveForDraft(localDraftId);
         if (deletionSave && deletionSave !== initialSave) await deletionSave;
-        await draftStore.delete(currentUserId, localDraftId);
+        await serializeDraftMutation(localDraftId, () => draftStore.delete(currentUserId, localDraftId));
         return task;
       } catch (error) {
-        const failureSave = pendingSaveForDraft(localDraftId);
-        const relevantSaves = new Set([initialSave, deletionSave, failureSave].filter(Boolean));
-        const settledSaves = new Set();
-        let draft;
-        while (true) {
-          const save = [...relevantSaves].find((candidate) => !settledSaves.has(candidate));
-          if (save) {
-            settledSaves.add(save);
-            try {
-              await save;
-            } catch {
-              // Preserve the operation error while waiting out any same-draft writer.
-            }
-            const nextSave = pendingSaveForDraft(localDraftId);
-            if (nextSave) relevantSaves.add(nextSave);
-            continue;
-          }
-          draft = await draftStore.get(currentUserId, localDraftId);
-          const saveAfterRead = pendingSaveForDraft(localDraftId);
-          if (!saveAfterRead || settledSaves.has(saveAfterRead)) break;
-          relevantSaves.add(saveAfterRead);
+        const failureState = { error, taskId, writers: new Set() };
+        draftFailureStates.set(localDraftId, failureState);
+        try {
+          await serializeDraftMutation(localDraftId, () => writeDraftFailure(localDraftId, failureState));
+        } catch {
+          // Preserve the promotion error while registered writers retry the failure state.
+        } finally {
+          if (draftFailureStates.get(localDraftId) === failureState) draftFailureStates.delete(localDraftId);
         }
-        if (draft) {
-          await draftStore.put(currentUserId, {
-            ...draft,
-            status: "save_failed",
-            serverTaskId: taskId,
-            updatedAt: new Date().toISOString(),
-            submissionError: { message: String(error?.message || error) }
-          });
-        }
+        await Promise.allSettled([...failureState.writers]);
         throw error;
       }
     }

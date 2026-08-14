@@ -297,9 +297,24 @@ function createGenerationActivationErrorReporter({
   };
 }
 
+function createGenerationWorkspaceRuntime({
+  createActivationReporter = createGenerationActivationErrorReporter,
+  reporterOptions = {},
+  createCoordinator,
+  coordinatorOptions = {},
+  mountTaskList,
+  taskListOptions = {}
+}) {
+  const reportActivationError = createActivationReporter(reporterOptions);
+  const coordinator = createCoordinator({ ...coordinatorOptions, onActivationError: reportActivationError });
+  const taskList = mountTaskList({ ...taskListOptions, coordinator, onActivationError: reportActivationError });
+  return { coordinator, taskList, reportActivationError };
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationActivationErrorReporter,
+    createGenerationWorkspaceRuntime,
     createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
@@ -505,7 +520,7 @@ async function initializeGenerationWorkspace(user) {
 
   const userId = user.id;
   generationDraftStore = window.FrameWorkspaceDraftStore.create({ indexedDB });
-  const reportActivationError = createGenerationActivationErrorReporter({
+  const reporterOptions = {
     workspaceRoot: window,
     getTaskList: () => generationWorkspaceTaskList,
     getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
@@ -515,8 +530,8 @@ async function initializeGenerationWorkspace(user) {
       const message = document.querySelector("#workspaceMessage");
       if (message) message.textContent = `打开任务失败：${error.message || error}`;
     }
-  });
-  generationWorkspaceCoordinator = window.FrameWorkspaceCoordinator.createWorkspaceCoordinator({
+  };
+  const coordinatorOptions = {
     draftStore: generationDraftStore,
     currentUserId: userId,
     loadServerTask: (taskId, { signal } = {}) => apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal }),
@@ -545,7 +560,6 @@ async function initializeGenerationWorkspace(user) {
         await window.TemuPromptOptimization?.prepareWorkspace?.(workspaceRef, context);
       }
     },
-    onActivationError: reportActivationError,
     renderWorkspace: async (workspace, context) => {
       generationActiveWorkspaceRef = context.workspaceRef;
       return dispatchGenerationWorkspace(workspace, context, {
@@ -572,12 +586,11 @@ async function initializeGenerationWorkspace(user) {
         }
       });
     }
-  });
-  generationWorkspaceTaskList = window.FrameWorkspaceTaskList.mountWorkspaceTaskList({
+  };
+  const taskListOptions = {
     root,
     userId,
     draftStore: generationDraftStore,
-    coordinator: generationWorkspaceCoordinator,
     fetchSummaries: () => apiRequest("/api/tasks/summaries", { method: "GET" }),
     getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
     getActiveWorkflowType: () => ({
@@ -598,7 +611,6 @@ async function initializeGenerationWorkspace(user) {
         showView
       });
     },
-    onActivationError: reportActivationError,
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
     onDeleted: async (deleted) => {
@@ -610,7 +622,16 @@ async function initializeGenerationWorkspace(user) {
       generationActiveWorkspaceRef = null;
     },
     intervalMs: 3000
+  };
+  const runtime = createGenerationWorkspaceRuntime({
+    reporterOptions,
+    createCoordinator: (options) => window.FrameWorkspaceCoordinator.createWorkspaceCoordinator(options),
+    coordinatorOptions,
+    mountTaskList: (options) => window.FrameWorkspaceTaskList.mountWorkspaceTaskList(options),
+    taskListOptions
   });
+  generationWorkspaceCoordinator = runtime.coordinator;
+  generationWorkspaceTaskList = runtime.taskList;
   generationWorkspaceTaskList.start();
 }
 

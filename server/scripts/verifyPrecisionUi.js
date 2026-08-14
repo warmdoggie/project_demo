@@ -41,7 +41,8 @@ function createFakeElement(id = "") {
         if (enabled) classes.add(name);
         else classes.delete(name);
         return enabled;
-      }
+      },
+      contains: (name) => classes.has(name)
     },
     addEventListener(type, listener) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -224,6 +225,19 @@ async function verifyInjectedRequestClientBoundary() {
     harness.requests[0]?.url === "/api/tasks/task-1/precision-workspace",
     "Precision workspace initialization uses the explicitly injected request client"
   );
+}
+
+async function verifyResetClearsVisibleCompletionState() {
+  const harness = createPrecisionBehaviorHarness();
+  await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  harness.byId("precisionChecklist").classList.add("passed");
+  harness.byId("precisionFeedback").textContent = "Stale completion";
+  harness.workspace.reset();
+
+  expect(!harness.byId("precisionChecklist").classList.contains("passed"), "Precision reset clears completion styling");
+  expect(harness.byId("precisionFeedback").textContent === "", "Precision reset clears completion feedback");
+  expect(harness.byId("precisionSourcePreview").hidden, "Precision reset hides the prior source preview");
+  expect(harness.byId("precisionCurrentPreview").hidden, "Precision reset hides the prior result preview");
 }
 
 function verifyMissingRequestClientFailsClosed() {
@@ -542,9 +556,10 @@ expect(librarySubscription.includes("updateReferenceLabel(inputId, references.le
 
 verifyMissingRequestClientFailsClosed();
 verifyInjectedRequestClientBoundary()
+  .then(verifyResetClearsVisibleCompletionState)
   .then(verifyReplacementReferenceBehavior)
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 107 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 111 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;

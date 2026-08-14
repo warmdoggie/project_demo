@@ -189,6 +189,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return Object.fromEntries(workspaceFieldIds.map((id) => [id, document.querySelector(`#${id}`)?.value || ""]));
   }
 
+  function rawSuiteSlotDrafts() {
+    return collectSuiteSlots().map(({ slotType, userDirection }) => ({ slotType, userDirection }));
+  }
+
   function captureDraft() {
     syncSuiteSlotDraftsFromDom();
     const formValues = rawWorkspaceFormValues();
@@ -812,7 +816,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       captured = {
         productName: formValues.temuProductName,
         title: formValues.temuProductName,
-        formValues
+        formValues,
+        suiteSlotDrafts: rawSuiteSlotDrafts()
       };
       captured = captureDraft();
       const input = collectPromptOptimizationInput();

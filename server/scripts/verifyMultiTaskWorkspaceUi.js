@@ -11,6 +11,7 @@ const {
 } = require("../../workspaceTaskList");
 const {
   createGenerationActivationErrorReporter,
+  createGenerationWorkspaceRuntime,
   createGenerationWorkspaceFacade,
   dispatchGenerationWorkspace,
   isTerminalServerTaskLoadError,
@@ -220,6 +221,45 @@ async function verifyTerminalActivationEvictionAndTransientRetention() {
   );
 }
 
+async function verifyProductionRuntimeInstallsOneActivationReporter() {
+  const reporterCalls = [];
+  const reporter = async (error, ref) => { reporterCalls.push({ error, ref }); };
+  let capturedReporterOptions = null;
+  let coordinatorOptions = null;
+  let taskListOptions = null;
+  const coordinator = { activate() {} };
+  const taskList = { start() {} };
+  const runtime = createGenerationWorkspaceRuntime({
+    createActivationReporter(options) {
+      capturedReporterOptions = options;
+      return reporter;
+    },
+    reporterOptions: { workspaceRoot: { name: "production-root" } },
+    createCoordinator(options) {
+      coordinatorOptions = options;
+      return coordinator;
+    },
+    coordinatorOptions: { currentUserId: "user_a" },
+    mountTaskList(options) {
+      taskListOptions = options;
+      return taskList;
+    },
+    taskListOptions: { userId: "user_a" }
+  });
+
+  assert.deepEqual(capturedReporterOptions, { workspaceRoot: { name: "production-root" } });
+  assert.strictEqual(runtime.coordinator, coordinator);
+  assert.strictEqual(runtime.taskList, taskList);
+  assert.strictEqual(coordinatorOptions.onActivationError, reporter);
+  assert.strictEqual(taskListOptions.onActivationError, reporter);
+  assert.strictEqual(taskListOptions.coordinator, coordinator);
+  const error = new Error("activation failed");
+  const ref = { source: "server-task", id: "task_a", workflowType: "suite" };
+  await coordinatorOptions.onActivationError(error, ref);
+  await taskListOptions.onActivationError(error, ref);
+  assert.deepEqual(reporterCalls, [{ error, ref }, { error, ref }]);
+}
+
 async function verifySidebarActivationPreservesWorkflowType() {
   let activatedRef = null;
   let clickListener = null;
@@ -310,12 +350,12 @@ const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
 assert(
-  app.includes("const reportActivationError = createGenerationActivationErrorReporter({"),
-  "Generation workspace initialization must use the behavior-tested production activation reporter"
-);
-assert(
   app.includes("workspaceRoot: window"),
   "Production activation reporting must pass the real workspace root into tested dependency assembly"
+);
+assert(
+  app.includes("createGenerationWorkspaceRuntime({"),
+  "Generation workspace initialization must use the behavior-tested runtime assembly"
 );
 const suitePromptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(
@@ -329,7 +369,7 @@ assert.equal(
 );
 const prepareWorkspaceSection = app.slice(
   app.indexOf("prepareWorkspace: async (workspaceRef, context)"),
-  app.indexOf("onActivationError: reportActivationError")
+  app.indexOf("renderWorkspace: async", app.indexOf("prepareWorkspace: async (workspaceRef, context)"))
 );
 assert(
   prepareWorkspaceSection.indexOf('if (workspaceRef.workflowType === "suite")')
@@ -495,6 +535,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
   await verifyTerminalActivationEvictionAndTransientRetention();
+  await verifyProductionRuntimeInstallsOneActivationReporter();
   await verifySidebarActivationPreservesWorkflowType();
   await verifySidebarHandlesRejectedActivation();
   await verifyDisposedRefreshCannotRender();
@@ -502,7 +543,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 61 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 69 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

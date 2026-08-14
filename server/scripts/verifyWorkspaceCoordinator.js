@@ -385,10 +385,10 @@ async function verifySecondSaveCannotOverwriteFailureMapping() {
   await failureReadStarted.promise;
 
   const secondSwitch = coordinator.activate({ source: "server-task", id: "task_switch_2", workflowType: "suite" });
-  await secondSaveStarted.promise;
   let promotionSettled = false;
   promotion.then(() => { promotionSettled = true; });
   failureReadGate.resolve();
+  await secondSaveStarted.promise;
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(promotionSettled, false, "Failure mapping must recheck a second same-draft save after reading");
 
@@ -396,9 +396,138 @@ async function verifySecondSaveCannotOverwriteFailureMapping() {
   await secondSwitch;
   const error = await promotion;
   assert.match(error?.message || "", /task load failed/);
-  assert.deepEqual(events, ["second-save:put", "failure:put"]);
+  assert.deepEqual(events, ["failure:put", "second-save:put", "failure:put"]);
   assert.equal(drafts.get("draft_second_save").status, "save_failed");
   assert.equal(drafts.get("draft_second_save").savedTwice, true);
+  coordinator.dispose();
+}
+
+async function verifyWriterDuringFailurePutReappliesOriginalFailure() {
+  const failurePutGate = deferred();
+  const failurePutStarted = deferred();
+  const writerGate = deferred();
+  const writerStarted = deferred();
+  const events = [];
+  const drafts = new Map([
+    ["draft_failure_put", { id: "draft_failure_put", userId: "user_a", workflowType: "suite", status: "draft" }]
+  ]);
+  let failurePuts = 0;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => {
+        if (draft.status === "save_failed") {
+          failurePuts += 1;
+          if (failurePuts === 1) {
+            failurePutStarted.resolve();
+            await failurePutGate.promise;
+          }
+          events.push("failure:put");
+        }
+        drafts.set(draft.id, draft);
+      },
+      delete: async () => { events.push("delete"); }
+    },
+    loadServerTask: async (id) => {
+      if (id === "task_failure_put") throw new Error("original task load error");
+      return { task: { id }, workflowType: "suite" };
+    },
+    saveActiveView: async (ref) => {
+      writerStarted.resolve();
+      await writerGate.promise;
+      events.push("writer:put");
+      drafts.set(ref.id, { ...drafts.get(ref.id), status: "draft", writerCompleted: true });
+    },
+    renderWorkspace: async () => {},
+    onActivationError: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_failure_put", workflowType: "suite" });
+  const promotion = coordinator.promoteDraft("draft_failure_put", "task_failure_put")
+    .then(() => null, (error) => error);
+  await failurePutStarted.promise;
+  const switching = coordinator.activate({ source: "server-task", id: "task_switch", workflowType: "suite" });
+
+  failurePutGate.resolve();
+  await writerStarted.promise;
+  writerGate.resolve();
+  const error = await promotion;
+  assert.match(error?.message || "", /original task load error/);
+  await switching;
+
+  assert.deepEqual(events, ["failure:put", "writer:put", "failure:put"]);
+  assert.equal(drafts.get("draft_failure_put").status, "save_failed");
+  assert.equal(drafts.get("draft_failure_put").writerCompleted, true);
+  assert.match(drafts.get("draft_failure_put").submissionError.message, /original task load error/);
+  coordinator.dispose();
+}
+
+async function verifyRejectedFailurePutStillWaitsForWriterAndPreservesOriginalError() {
+  const failurePutGate = deferred();
+  const failurePutStarted = deferred();
+  const writerGate = deferred();
+  const writerStarted = deferred();
+  const events = [];
+  const drafts = new Map([
+    ["draft_rejected_failure_put", {
+      id: "draft_rejected_failure_put", userId: "user_a", workflowType: "suite", status: "draft"
+    }]
+  ]);
+  let failurePuts = 0;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => {
+        if (draft.status !== "save_failed") return drafts.set(draft.id, draft);
+        failurePuts += 1;
+        if (failurePuts === 1) {
+          failurePutStarted.resolve();
+          await failurePutGate.promise;
+          throw new Error("failure mapping storage error");
+        }
+        events.push("failure:put");
+        drafts.set(draft.id, draft);
+      },
+      delete: async () => { events.push("delete"); }
+    },
+    loadServerTask: async (id) => {
+      if (id === "task_rejected_failure_put") throw new Error("original task load error");
+      return { task: { id }, workflowType: "suite" };
+    },
+    saveActiveView: async (ref) => {
+      writerStarted.resolve();
+      await writerGate.promise;
+      events.push("writer:put");
+      drafts.set(ref.id, { ...drafts.get(ref.id), status: "draft", writerCompleted: true });
+    },
+    renderWorkspace: async () => {},
+    onActivationError: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_rejected_failure_put", workflowType: "suite" });
+  let promotionSettled = false;
+  const promotion = coordinator.promoteDraft("draft_rejected_failure_put", "task_rejected_failure_put")
+    .then(
+      () => { promotionSettled = true; return null; },
+      (error) => { promotionSettled = true; return error; }
+    );
+  await failurePutStarted.promise;
+  const switching = coordinator.activate({ source: "server-task", id: "task_switch", workflowType: "suite" });
+
+  failurePutGate.resolve();
+  await writerStarted.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(promotionSettled, false, "A rejected failure put must still wait for a registered writer");
+
+  writerGate.resolve();
+  await switching;
+  const error = await promotion;
+  assert.match(error?.message || "", /original task load error/);
+  assert.deepEqual(events, ["writer:put", "failure:put"]);
+  assert.equal(drafts.get("draft_rejected_failure_put").status, "save_failed");
+  assert.match(drafts.get("draft_rejected_failure_put").submissionError.message, /original task load error/);
   coordinator.dispose();
 }
 
@@ -584,11 +713,13 @@ async function main() {
   await verifyPromotionRetainsRejectedSaveAcrossServerLoad();
   await verifyLoadFailureWaitsForSameDraftSaveBeforeMapping();
   await verifySecondSaveCannotOverwriteFailureMapping();
+  await verifyWriterDuringFailurePutReappliesOriginalFailure();
+  await verifyRejectedFailurePutStillWaitsForWriterAndPreservesOriginalError();
   await verifyActivationPreservesWorkflowType();
   await verifyTargetPreparedBeforeFailingServerLoad();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 38 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 47 })}\n`);
 }
 
 main().catch((error) => {
