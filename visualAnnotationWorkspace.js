@@ -631,14 +631,19 @@
       return (batch?.samples || []).some((sample) => sample.state === "pending" || sample.state === "running");
     }
 
+    function developmentMutationInFlight() {
+      return [...developmentPrefill.pending].some((key) => key !== "reload");
+    }
+
     function scheduleDevelopmentPolling() {
       cancelDevelopmentPolling();
-      if (!developmentHasWork() || !developmentViewIsActive()) return;
+      if (!developmentHasWork() || developmentMutationInFlight() || !developmentViewIsActive()) return;
       const projectId = developmentPrefill.projectId;
       const expectedIdentityEpoch = identityEpoch;
       const callback = async () => {
         developmentPrefill.pollTimer = null;
-        if (!developmentContextMatches(projectId, expectedIdentityEpoch) || !developmentViewIsActive()) return null;
+        if (!developmentContextMatches(projectId, expectedIdentityEpoch)
+          || developmentMutationInFlight() || !developmentViewIsActive()) return null;
         return reloadDevelopmentPrefill({ polling: true });
       };
       developmentPrefill.pollTimer = scheduleDevelopmentPoll(callback, 1500);
@@ -737,7 +742,7 @@
       const cleanIds = samples.filter((sample) => sample.state === "ready" && !(sample.reviewFlags || []).length).map((sample) => sample.sampleId);
       const reportReady = samples.length && samples.every((sample) => sample.state === "confirmed" || sample.state === "failed");
       const pending = developmentPrefill.pending;
-      const progress = batch ? `<div class="development-visual-prefill-progress"><span>待处理 ${counts.pending}</span><span>运行中 ${counts.running}</span><span>就绪 ${counts.ready}</span><span>失败 ${counts.failed}</span><span>已确认 ${counts.confirmed}</span><button type="button" data-development-prefill-reload${pending.has("reload") ? " disabled" : ""}>刷新进度</button></div>` : "";
+      const progress = batch ? `<div class="development-visual-prefill-progress"><span>待处理 ${counts.pending}</span><span>运行中 ${counts.running}</span><span>就绪 ${counts.ready}</span><span>失败 ${counts.failed}</span><span>已确认 ${counts.confirmed}</span><button type="button" data-development-prefill-reload${pending.has("reload") || developmentMutationInFlight() ? " disabled" : ""}>刷新进度</button></div>` : "";
       const smokeDetails = smoke?.modelResult ? `<dl class="development-visual-prefill-smoke-details"><div><dt>提供商 / 模型</dt><dd>${escapeHtml(provenance.provider || batch.provider || "-")} / ${escapeHtml(provenance.resolvedModel || batch.resolvedModel || provenance.requestedModel || batch.requestedModel || "-")}</dd></div><div><dt>验证</dt><dd>${smoke.modelResult.repaired ? "修复后通过" : "通过"}</dd></div><div><dt>延迟</dt><dd>${escapeHtml(provenance.providerLatencyMs ?? "-")} ms</dd></div><div><dt>令牌</dt><dd>${usage.available ? escapeHtml(usage.totalTokens ?? "-") : "不可用"}</dd></div><div><dt>剩余调用</dt><dd>${escapeHtml(batch.projectedRemainingCallCount ?? 0)}</dd></div></dl>` : "";
       const approval = batch && ["ready", "confirmed"].includes(smoke?.state) && !batch.remainingApprovedAt
         ? `<button type="button" data-development-prefill-approve-remaining${pending.has("approve") ? " disabled" : ""}>批准剩余 ${escapeHtml(batch.projectedRemainingCallCount || 0)} 次调用</button>` : "";
@@ -801,7 +806,7 @@
 
     async function reloadDevelopmentPrefill({ polling = false } = {}) {
       const projectId = developmentPrefill.projectId;
-      if (!projectId || developmentPrefill.pending.has("reload")) return developmentPrefill.batch;
+      if (!projectId || developmentPrefill.pending.has("reload") || developmentMutationInFlight()) return developmentPrefill.batch;
       const expectedIdentityEpoch = identityEpoch;
       const requestVersion = ++developmentPrefill.requestVersion;
       const pending = developmentPrefill.pending;
@@ -816,7 +821,7 @@
       } catch (error) {
         if (!developmentRequestMatches(projectId, expectedIdentityEpoch, requestVersion)) return null;
         if (polling && !developmentViewIsActive()) return null;
-        if (error?.status === 404 || error?.code === "DEVELOPMENT_VISUAL_BATCH_NOT_FOUND") {
+        if (error?.status === 404 && error?.code === "DEVELOPMENT_VISUAL_BATCH_NOT_FOUND") {
           developmentPrefill.capability = "allowed";
           developmentPrefill.error = "";
           return setDevelopmentBatch(null);
@@ -856,6 +861,7 @@
       const requestVersion = ++developmentPrefill.requestVersion;
       const pending = developmentPrefill.pending;
       pending.add(key);
+      cancelDevelopmentPolling();
       developmentPrefill.error = "";
       renderProject();
       renderPrefill();

@@ -175,6 +175,26 @@ async function verify() {
   assert.equal(deniedController.getDevelopmentPrefillState().capability, "denied");
   assert.doesNotMatch(deniedRoot.hosts.visualAnnotationPrefillHost.innerHTML, /data-development-prefill-smoke/, "a deferred 403 never exposes paid controls");
 
+  const genericNotFoundRoot = fakeRoot();
+  const genericNotFoundProject = { id: "project-generic-404", name: "Missing route", status: "prepared", activePrefillBatchId: "formal-missing" };
+  const genericNotFoundController = workspace.create({
+    root: genericNotFoundRoot,
+    getCurrentUser: () => ({ id: "admin-generic-404", role: "admin" }),
+    request: async (requestPath) => {
+      if (requestPath === "/api/auth/users") return { users: [] };
+      if (requestPath === "/api/visual-annotations/projects?summary=true") return { projects: [genericNotFoundProject] };
+      if (/\/metrics$/.test(requestPath)) return { metrics: null };
+      if (requestPath.endsWith("/development-prefill/")) throw Object.assign(new Error("route not found"), { status: 404, code: "NOT_FOUND" });
+      if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
+      return {};
+    }
+  });
+  await genericNotFoundController.activate();
+  await genericNotFoundController.openAdminProject("project-generic-404");
+  assert.equal(genericNotFoundController.getDevelopmentPrefillState().capability, "unknown", "a noncanonical 404 cannot prove development capability");
+  assert.doesNotMatch(genericNotFoundRoot.hosts.visualAnnotationPrefillHost.innerHTML, /data-development-prefill-smoke/, "a missing route never exposes paid controls");
+  assert.doesNotMatch(genericNotFoundRoot.hosts.visualAnnotationProjectHost.innerHTML, /data-development-prefill-smoke/, "a generic project 404 stays hidden in every host");
+
   const root = fakeRoot();
   const requests = [];
   const confirmations = [];
@@ -413,6 +433,72 @@ async function verify() {
   const orderedState = raceController.getDevelopmentPrefillState();
   assert.equal(orderedState.batch.samples[1].state, "confirmed", "an older mutation cannot overwrite a newer mutation response");
   assert.equal(orderedState.error, "", "an older mutation error cannot overwrite newer success state");
+
+  const writeRoot = fakeRoot();
+  const writeProject = { id: "project-write", name: "Write precedence", status: "prepared", activePrefillBatchId: "formal-write" };
+  const writeTimers = new Map();
+  let writeTimerId = 0;
+  let writeReads = 0;
+  let writeBatch = twoExceptionBatch(["ready", "pending", "failed"]);
+  let writeMutation = deferred();
+  const writeController = workspace.create({
+    root: writeRoot,
+    getCurrentUser: () => ({ id: "admin-write", role: "admin" }),
+    confirm: () => true,
+    setTimeout: (callback, delay) => {
+      const id = ++writeTimerId;
+      writeTimers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout: (id) => writeTimers.delete(id),
+    request: async (requestPath) => {
+      if (requestPath === "/api/auth/users") return { users: [] };
+      if (requestPath === "/api/visual-annotations/projects?summary=true") return { projects: [writeProject] };
+      if (/\/metrics$/.test(requestPath)) return { metrics: null };
+      if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
+      if (requestPath.endsWith("/development-prefill/")) {
+        writeReads += 1;
+        return { batch: writeBatch };
+      }
+      if (requestPath.includes("/samples/sample-exception/confirm")) return writeMutation.promise;
+      return {};
+    }
+  });
+  await writeController.activate();
+  await writeController.openAdminProject("project-write");
+  assert.equal(writeTimers.size, 1, "pending work schedules polling before a write begins");
+  const successPollAttempt = [...writeTimers.values()][0];
+  const readsBeforeSuccessWrite = writeReads;
+  writeRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception" }
+  }));
+  await settle();
+  assert.equal(writeTimers.size, 0, "starting a mutation cancels its scheduled poll");
+  await successPollAttempt.callback();
+  await writeController.reloadDevelopmentPrefill();
+  assert.equal(writeReads, readsBeforeSuccessWrite, "captured poll and manual reload attempts are suspended during a mutation");
+  writeMutation.resolve({ batch: twoExceptionBatch(["confirmed", "pending", "failed"]) });
+  await settle();
+  assert.equal(writeController.getDevelopmentPrefillState().batch.samples[0].state, "confirmed", "mutation success remains authoritative over poll attempts");
+
+  writeBatch = twoExceptionBatch(["ready", "pending", "failed"]);
+  await writeController.reloadDevelopmentPrefill();
+  const rejectionPollAttempt = [...writeTimers.values()][0];
+  writeMutation = deferred();
+  const readsBeforeRejectedWrite = writeReads;
+  writeRoot.dispatch("click", eventTarget("[data-development-prefill-confirm-sample]", {
+    dataset: { developmentPrefillConfirmSample: "sample-exception" }
+  }));
+  await settle();
+  assert.equal(writeTimers.size, 0, "a second mutation also cancels polling");
+  await rejectionPollAttempt.callback();
+  await writeController.reloadDevelopmentPrefill();
+  assert.equal(writeReads, readsBeforeRejectedWrite, "polling stays suspended until a rejected mutation settles");
+  writeMutation.reject(new Error("confirmation validation failed"));
+  await settle();
+  const rejectedWriteState = writeController.getDevelopmentPrefillState();
+  assert.equal(rejectedWriteState.error, "confirmation validation failed", "mutation rejection remains visible and cannot be superseded by a poll");
+  assert.equal(rejectedWriteState.batch.samples[0].state, "ready");
 
   const pollRoot = fakeRoot();
   const pollProject = { id: "project-poll", name: "Poll", status: "prepared", activePrefillBatchId: "formal-poll" };
