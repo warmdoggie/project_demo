@@ -23,9 +23,14 @@ function usageMeta(usage) {
   return { available: [promptTokens, completionTokens, totalTokens].some((value) => value !== null), promptTokens, completionTokens, totalTokens };
 }
 
-function sanitizeProviderMessage(message, apiKey) {
-  const secret = String(apiKey || "");
-  return secret ? String(message).split(secret).join("[REDACTED]") : String(message);
+function safeFailureMessage(failureCategory) {
+  if (failureCategory === "authentication") return "Visual analyzer authentication failed";
+  if (failureCategory === "validation") return "Visual analyzer request was rejected";
+  if (failureCategory === "rate_limit") return "Visual analyzer rate limit reached";
+  if (failureCategory === "upstream") return "Visual analyzer provider is unavailable";
+  if (failureCategory === "timeout") return "Visual analyzer request timed out";
+  if (failureCategory === "network" || failureCategory === "proxy_unavailable") return "Visual analyzer network request failed";
+  return "Visual analyzer request failed";
 }
 
 async function requestStructuredVision({ assets, config, contractName, contractExample, policy, task, validate }) {
@@ -62,7 +67,7 @@ async function requestStructuredVision({ assets, config, contractName, contractE
     } catch (error) {
       if (error?.code === "VALIDATION_ERROR") throw error;
       const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
-      throw providerError(`Visual analyzer request failed: ${sanitizeProviderMessage(diagnostic.userMessage, config.apiKey)}`, {
+      throw providerError(safeFailureMessage(diagnostic.failureCategory), {
         provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
       });
     }
@@ -71,9 +76,10 @@ async function requestStructuredVision({ assets, config, contractName, contractE
     const providerRequestId = response.headers?.get?.("x-request-id") || payload?.request_id || payload?.data?.request_id || null;
     if (!response.ok) {
       const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Visual analyzer returned ${response.status}`;
-      throw providerError(sanitizeProviderMessage(providerMessage, config.apiKey), {
+      const classification = classifyPromptProviderFailure(response.status, providerMessage);
+      throw providerError(safeFailureMessage(classification.failureCategory), {
         provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
-        ...classifyPromptProviderFailure(response.status, providerMessage)
+        ...classification
       });
     }
     const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;

@@ -56,13 +56,27 @@ async function main() {
   assert.equal(repairCalls[1].messages[1].content.includes("image_url"), false);
   assert.equal(repairResult.meta.attempts.length, 2);
 
+  const privateImageUrl = "https://storage.invalid/private-assets/product.png?signature=private-image-signature";
+  const credentialUrl = "https://other-user:other-password@provider.invalid/v1";
   await assert.rejects(
     () => requestStructuredVision({
       assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
-      config: { ...config, apiKey: "secret-value", fetchImpl: async () => new Response(JSON.stringify({ error: { message: "Authorization: Bearer secret-value" } }), { status: 401 }) },
+      config: {
+        ...config,
+        apiKey: "secret-value",
+        fetchImpl: async () => new Response(JSON.stringify({
+          error: { message: `Authorization: Bearer secret-value; rejected image ${privateImageUrl}; provider ${credentialUrl}` }
+        }), { status: 401 })
+      },
       contractName: "product_visual_ir", policy: "Observe only.", task: { kind: "test" }, contractExample: { answer: "ok" }, validate: (value) => value
     }),
-    (error) => error.code === "INVALID_API_KEY" && !error.message.includes("secret-value")
+    (error) => {
+      const publicError = JSON.stringify({ message: error.message, ...error });
+      return error.code === "INVALID_API_KEY"
+        && !publicError.includes("secret-value")
+        && !publicError.includes(privateImageUrl)
+        && !publicError.includes(credentialUrl);
+    }
   );
 
   console.log(JSON.stringify({ ok: true, cases: 11 }, null, 2));
