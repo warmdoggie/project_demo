@@ -50,6 +50,18 @@ function workspaceDatabase() {
     { id: "version_a", taskId: "task_a", jobId: "job_a", slotId: "slot_a", assetId: "asset_a", imageType: "main", status: "generated", verificationStatus: "passed", isSaved: true, isSelected: false, versionNumber: 1, createdAt: "2026-08-01T01:00:00.000Z" },
     { id: "version_b", taskId: "task_b", jobId: "job_b", slotId: "slot_b", assetId: "asset_b", imageType: "main", status: "generated", verificationStatus: "passed", isSaved: true, isSelected: false, versionNumber: 1, createdAt: "2026-08-01T02:00:00.000Z" }
   ];
+  db.promptOptimizationPlans = [{
+    id: "plan_owned_suite",
+    taskId: "task_a",
+    factsSnapshot: { productName: "Owned Product" },
+    updatedAt: "2026-08-01T01:00:00.000Z"
+  }];
+  db.promptOptimizationItems = [{
+    id: "item_owned_hero",
+    taskId: "task_a",
+    planId: "plan_owned_suite",
+    slotIndex: 1
+  }];
   db.precisionItems = [
     { id: "precision_item_a", taskId: "task_a", title: "A Precision", imageType: "main", status: "ready" },
     { id: "precision_item_b", taskId: "task_b", title: "B Precision", imageType: "main", status: "ready" }
@@ -277,6 +289,17 @@ async function main() {
     const admin = await login("admin@example.com");
     cases += 3;
 
+    await verify(async () => {
+      const detail = await userA.request("GET", "/api/tasks/task_a");
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.data.promptOptimization.plan.id, "plan_owned_suite");
+      assert.equal(detail.body.data.promptOptimization.plan.factsSnapshot.productName, "Owned Product");
+      assert.deepEqual(
+        detail.body.data.promptOptimization.items.map((item) => item.id),
+        ["item_owned_hero"]
+      );
+    });
+
     await verifyOrdinaryReads(userA, "a", "b");
     await verifyOrdinaryReads(userB, "b", "a");
 
@@ -466,7 +489,7 @@ async function main() {
       assert.ok(database.current.tasks.find((task) => task.id === taskId)?.sidebarHiddenAt);
     });
 
-    assert.equal(cases, 64);
+    assert.equal(cases, 65);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
   } finally {
     await close(server);

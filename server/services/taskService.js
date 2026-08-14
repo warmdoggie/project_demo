@@ -415,6 +415,16 @@ async function getTaskDetail(id, actorInput) {
       || Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
     ));
   const promptItems = db.promptOptimizationItems.filter((item) => item.taskId === id);
+  const promptPlans = db.promptOptimizationPlans
+    .filter((plan) => plan.taskId === id)
+    .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")));
+  const promptPlan = promptPlans[0] || null;
+  const promptOptimization = promptPlan ? {
+    plan: promptPlan,
+    items: db.promptOptimizationItems
+      .filter((item) => item.planId === promptPlan.id)
+      .sort((left, right) => Number(left.slotIndex || 0) - Number(right.slotIndex || 0))
+  } : null;
 
   return {
     task: owner === undefined ? task : { ...task, owner },
@@ -422,6 +432,7 @@ async function getTaskDetail(id, actorInput) {
     jobs,
     versions,
     promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions }),
+    promptOptimization,
     fidelityVerificationEnabled: isFidelityVerificationEnabled()
   };
 }
