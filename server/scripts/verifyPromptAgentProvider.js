@@ -1,6 +1,7 @@
 const { spawn } = require("child_process");
 const http = require("http");
 const path = require("path");
+const assert = require("node:assert/strict");
 const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { normalizeCreativeIrFactReferences } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
@@ -250,6 +251,103 @@ async function main() {
   expect(result.meta.provider === "qwen", "Planner metadata retains the configured provider");
   expect(result.meta.contractVersion === "creative_ir.v1" && result.meta.attempts.length === 1, "Planner result retains contract provenance");
   expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
+
+  const claimFilterInput = input();
+  claimFilterInput.claimRegistry = [
+    { claimId: "claim_verified", value: "waterproof", status: "verified", source: "user_verified", copyCandidates: [] },
+    { claimId: "claim_replacement", value: "flake free", status: "approved", source: "user_verified", copyCandidates: [] },
+    { claimId: "claim_pending", value: "lasts all day", status: "pending", source: "user_submitted", copyCandidates: [] }
+  ];
+  let claimFilterRequest;
+  await planSlotsWithConfig(claimFilterInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      claimFilterRequest = JSON.parse(options.body);
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  const claimFilterPayload = JSON.parse(claimFilterRequest.messages[1].content);
+  expect(claimFilterPayload.claimRegistry.map((claim) => claim.claimId).join(",") === "claim_verified,claim_replacement", "Planner exposes only verified or approved claims");
+  expect(claimFilterPayload.allowedClaimIds.join(",") === "claim_verified,claim_replacement", "Planner publishes the exact allowed claim ids");
+  expect(claimFilterRequest.messages[0].content.includes("Every copy.claimRefs entry must exactly copy an ID from allowedClaimIds"), "Planner policy requires exact claim allowlist copying");
+  expect(claimFilterRequest.messages[0].content.includes("Fact Registry IDs are not Claim Registry IDs"), "Planner policy distinguishes fact ids from claim ids");
+
+  const claimRepairInput = input();
+  claimRepairInput.slots = [{ id: "hero", slotType: "hero", slotInstanceId: "hero#0", slotIndex: 1, title: "Hero", description: "Hero slot" }];
+  claimRepairInput.claimRegistry = claimFilterInput.claimRegistry.slice(0, 2);
+  const originalObjective = "Preserve this exact objective";
+  const originalFactRefs = ["product_name"];
+  const claimRepairItem = creativeItem({
+    slotInstanceId: "hero#0",
+    objective: originalObjective,
+    creativeDirection: "Preserve this exact creative direction",
+    copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: originalFactRefs, claimRefs: ["claim_verified", "claim_invalid"] }
+  });
+  const claimRepairRequests = [];
+  const previousPreviewLimit = process.env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS;
+  process.env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS = "0";
+  let claimRepairResult;
+  try {
+    claimRepairResult = await planSlotsWithConfig(claimRepairInput, {
+      baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+      fetchImpl: async (url, options) => {
+        const request = JSON.parse(options.body);
+        claimRepairRequests.push(request);
+        const repairAttempt = claimRepairRequests.length > 1;
+        const item = {
+          ...claimRepairItem,
+          ...(repairAttempt ? {
+            objective: "Provider attempted to replace the objective",
+            composition: { ...claimRepairItem.composition, productScalePercent: 55 }
+          } : {}),
+          copy: {
+            ...claimRepairItem.copy,
+            claimRefs: repairAttempt ? ["claim_replacement"] : claimRepairItem.copy.claimRefs
+          }
+        };
+        if (repairAttempt) {
+          delete item.slotType;
+          delete item.slotInstanceId;
+          delete item.slotIndex;
+        }
+        return response({
+          model: "qwen3.7-plus",
+          choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
+        });
+      }
+    });
+  } finally {
+    if (previousPreviewLimit === undefined) delete process.env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS;
+    else process.env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS = previousPreviewLimit;
+  }
+  expect(claimRepairRequests.length === 2, "Invalid claim references trigger one provider repair request");
+  const claimRepairPayload = JSON.parse(claimRepairRequests[1].messages[1].content);
+  expect(claimRepairRequests[1].messages[0].content.includes("change only invalid claimRefs"), "Claim repair policy is narrowly scoped");
+  expect(claimRepairPayload.plannerContext.allowedClaimIds.join(",") === "claim_verified,claim_replacement", "Claim repair receives the trusted allowed claim ids");
+  expect(claimRepairPayload.rawResponse === "", "Claim repair test exercises a fully truncated diagnostic preview");
+  expect(claimRepairPayload.outputContract.items[0].slotInstanceId === "hero#0", "Claim repair receives the dynamic instance-aware output contract");
+  assert.deepEqual(claimRepairResult.items[0].copy.claimRefs, ["claim_verified", "claim_replacement"], "Claim repair preserves valid refs while replacing only an invalid ref");
+  assert.equal(claimRepairResult.items[0].slotInstanceId, "hero#0", "Claim repair restores omitted slot identity");
+  assert.equal(claimRepairResult.items[0].objective, originalObjective, "Claim repair preserves the objective");
+  assert.deepEqual(claimRepairResult.items[0].copy.factRefs, originalFactRefs, "Claim repair preserves fact references");
+  expect(claimRepairResult.items[0].composition.productScalePercent === claimRepairItem.composition.productScalePercent, "Claim repair preserves non-claim composition fields");
+
+  let repeatedInvalidClaimCalls = 0;
+  const repeatedInvalidClaimError = await expectReject(() => planSlotsWithConfig(claimRepairInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      repeatedInvalidClaimCalls += 1;
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{ message: { content: JSON.stringify({ items: [claimRepairItem] }) }, finish_reason: "stop" }]
+      });
+    }
+  }), "VALIDATION_ERROR", "A second invalid claim reference remains rejected");
+  expect(repeatedInvalidClaimCalls === 2, "Invalid claim references receive at most one repair request");
+  expect(repeatedInvalidClaimError.promptAttempts.length === 2, "Strict claim failure retains both auditable contract attempts");
 
   const repairIdentityBodies = [];
   const repairedIdentity = await planSlotsWithConfig(input(), {
@@ -606,7 +704,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 61 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 64 }, null, 2));
 }
 
 main().catch((error) => {

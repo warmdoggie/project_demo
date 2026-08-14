@@ -195,7 +195,16 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   const claimRegistry = Object.fromEntries((context.claimRegistry || []).map((claim) => [claim.claimId, claim]));
   if (claimRefs.length) {
     const invalidClaimRefs = claimRefs.filter((claimId) => !claimRegistry[claimId] || !["verified", "approved"].includes(claimRegistry[claimId].status));
-    if (invalidClaimRefs.length) fail("Creative IR references unknown or unverified claims", { invalidClaimRefs });
+    if (invalidClaimRefs.length) fail("Creative IR references unknown or unverified claims", {
+      repairable: true,
+      invalidClaimRefs,
+      issues: invalidClaimRefs.map((claimId) => ({
+        field: `${slot.slotInstanceId || slot.id}.copy.claimRefs`,
+        issueType: "claim_reference",
+        expected: "an exact verified or approved claim ID",
+        actual: claimId
+      }))
+    });
   }
 
   if (!Array.isArray(item.props) || item.props.length > skill.propRules.maxCount) {

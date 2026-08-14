@@ -92,7 +92,35 @@ function restoreMissingSlotIdentity(items, slots) {
   });
 }
 
+function applyClaimReferenceRepair(baselineItems, repairedItems, allowedClaimIds) {
+  if (!Array.isArray(baselineItems) || !Array.isArray(repairedItems) || baselineItems.length !== repairedItems.length) {
+    return repairedItems;
+  }
+  const identity = (item) => item?.slotInstanceId || item?.slotId;
+  const repairedByIdentity = new Map(repairedItems.map((item) => [identity(item), item]));
+  if (repairedByIdentity.size !== baselineItems.length || baselineItems.some((item) => !repairedByIdentity.has(identity(item)))) {
+    return repairedItems;
+  }
+  const allowed = new Set(allowedClaimIds || []);
+  return baselineItems.map((item) => {
+    const baselineRefs = item?.copy?.claimRefs;
+    const repairedRefs = repairedByIdentity.get(identity(item))?.copy?.claimRefs;
+    if (!Array.isArray(baselineRefs) || !Array.isArray(repairedRefs) || baselineRefs.every((claimId) => allowed.has(claimId))) {
+      return item;
+    }
+    const preserved = new Set(baselineRefs.filter((claimId) => allowed.has(claimId)));
+    const replacements = repairedRefs.filter((claimId) => !preserved.has(claimId));
+    const claimRefs = baselineRefs.flatMap((claimId) => {
+      if (allowed.has(claimId)) return [claimId];
+      return replacements.length ? [replacements.shift()] : [];
+    });
+    return { ...item, copy: { ...item.copy, claimRefs } };
+  });
+}
+
 function plannerInput(input, factRegistry) {
+  const allowedClaims = (input.claimRegistry || [])
+    .filter((claim) => ["verified", "approved"].includes(claim.status));
   const strategies = Object.fromEntries(input.slots.map((slot) => [slot.slotInstanceId || slot.id, resolvePromptStrategy({
     platform: input.platform || "TEMU",
     slotId: slot.slotType || slot.id,
@@ -118,7 +146,8 @@ function plannerInput(input, factRegistry) {
     visualStyle: String(input.visualStyle || ""),
     productVisualIr: input.productVisualIr || null,
     styleIr: input.styleIr || null,
-    claimRegistry: input.claimRegistry || [],
+    claimRegistry: allowedClaims,
+    allowedClaimIds: allowedClaims.map((claim) => claim.claimId),
     approvedCopy: input.approvedCopy || {},
     assetManifest: buildAssetManifest([
       ...(input.standardAssets || []).map((asset, order) => ({ assetId: asset.id, role: "product_identity", order })),
@@ -326,6 +355,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Each objective and creativeDirection must be at most 500 characters.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
+    "Every copy.claimRefs entry must exactly copy an ID from allowedClaimIds. Fact Registry IDs are not Claim Registry IDs and must never appear in claimRefs unless the exact ID is also present in allowedClaimIds.",
     "Treat each non-empty userDirection as a binding visual requirement unless it conflicts with verified facts.",
     "Each diversityDirective is binding. Follow its layout, anchor, product count, camera and background assignments unless they conflict with verified product facts or the user's explicit direction.",
     "When suiteRepairContext is present, revise the target slot to resolve every listed matching dimension while keeping facts, approved copy, asset references and userDirection unchanged.",
@@ -413,20 +443,29 @@ async function planSlotsWithConfig(input, config = {}) {
     return { rawContent: String(choice.message?.content || ""), meta };
   }
 
+  const plannerContext = Object.fromEntries(Object.entries(contract).filter(([key]) => key !== "outputContract"));
+  const dynamicContractInstruction = contractInstruction(contractName, contract.outputContract);
   const first = await requestCompletion([
-    { role: "system", content: `${plannerPolicy} ${contractInstruction(contractName, contract.outputContract)}` },
-    { role: "user", content: JSON.stringify(Object.fromEntries(Object.entries(contract).filter(([key]) => key !== "outputContract"))) }
+    { role: "system", content: `${plannerPolicy} ${dynamicContractInstruction}` },
+    { role: "user", content: JSON.stringify(plannerContext) }
   ]);
   let contracted;
+  let latestNormalizedItems;
+  let claimRepairBaseline;
+  let claimReferenceRepairActive = false;
   try {
     contracted = await runPromptContract({
       contractName,
       rawContent: first.rawContent,
       validate: (value) => {
-        const validated = validateCreativeIr(normalizeCreativeIrFactReferences(
+        latestNormalizedItems = normalizeCreativeIrFactReferences(
           restoreMissingSlotIdentity(normalizeCreativeItems(value, input.slots), input.slots),
           factRegistry
-        ), input.slots, factRegistry, {
+        );
+        const candidateItems = claimReferenceRepairActive
+          ? applyClaimReferenceRepair(claimRepairBaseline, latestNormalizedItems, contract.allowedClaimIds)
+          : latestNormalizedItems;
+        const validated = validateCreativeIr(candidateItems, input.slots, factRegistry, {
           approvedCopy: input.approvedCopy || {},
           claimRegistry: input.claimRegistry || [],
           assetManifest: contract.assetManifest,
@@ -435,18 +474,27 @@ async function planSlotsWithConfig(input, config = {}) {
         return validatePromptSuiteDiversity(validated, input.slots);
       },
       repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+        const claimReferenceRepair = issues.some((issue) => issue.issueType === "claim_reference");
+        if (claimReferenceRepair) {
+          claimRepairBaseline = latestNormalizedItems;
+          claimReferenceRepairActive = true;
+        }
         const semanticRepair = issues.some((issue) => issue.issueType === "semantic");
         const lengthRepair = issues.some((issue) => issue.issueType === "max_length");
-        const repairPolicy = semanticRepair
+        const repairPolicy = claimReferenceRepair
+          ? "Repair claim references: change only invalid claimRefs, use only exact IDs from allowedClaimIds, and preserve every other Creative IR field."
+          : semanticRepair
           ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references, asset references and userDirection unchanged."
           : lengthRepair
             ? "Shorten only the listed fields to their supplied maximum lengths. Preserve their meaning, product facts, approved copy references, asset references and userDirection."
             : "Repair JSON structure only; do not change creative facts.";
         const repaired = await requestCompletion([
-          { role: "system", content: `${plannerPolicy} ${repairPolicy} ${instruction}` },
+          { role: "system", content: `${plannerPolicy} ${repairPolicy} ${claimReferenceRepair ? dynamicContractInstruction : instruction}` },
           { role: "user", content: JSON.stringify({
             rawResponse,
             issues,
+            plannerContext,
+            outputContract: contract.outputContract,
             diversityDirectives: input.slots.map((slot) => ({
               slotInstanceId: slot.slotInstanceId || slot.id,
               userDirection: String(slot.userDirection || ""),
