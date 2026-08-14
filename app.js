@@ -233,6 +233,7 @@ async function handleGenerationActivationError(error, workspaceRef, {
   taskList,
   getActiveWorkspaceRef = () => null,
   setActiveWorkspaceRef = () => {},
+  clearActiveProjection = () => {},
   showView: showTargetView = () => {}
 } = {}) {
   if (workspaceRef?.source !== "server-task" || !isTerminalServerTaskLoadError(error)) {
@@ -244,6 +245,7 @@ async function handleGenerationActivationError(error, workspaceRef, {
   }
   const activeRef = getActiveWorkspaceRef();
   if (activeRef?.source === workspaceRef.source && activeRef?.id === workspaceRef.id) {
+    await clearActiveProjection(workspaceRef);
     setActiveWorkspaceRef(null);
   }
   try {
@@ -254,8 +256,50 @@ async function handleGenerationActivationError(error, workspaceRef, {
   return { evicted: true };
 }
 
+function createGenerationActivationErrorReporter({
+  workspaceRoot = {},
+  getTaskList = () => null,
+  getActiveWorkspaceRef = () => null,
+  setActiveWorkspaceRef = () => {},
+  showView: showTargetView = () => {},
+  showMessage = () => {}
+} = {}) {
+  const reportedErrors = new WeakSet();
+  return async function reportActivationError(error, workspaceRef) {
+    if (error && typeof error === "object") {
+      if (reportedErrors.has(error)) return { evicted: false, duplicate: true };
+      reportedErrors.add(error);
+    }
+    const suiteWorkspace = workspaceRoot.TemuPromptOptimization;
+    const terminalResult = await handleGenerationActivationError(error, workspaceRef, {
+      suiteWorkspace,
+      taskList: getTaskList(),
+      getActiveWorkspaceRef,
+      setActiveWorkspaceRef,
+      showView: showTargetView,
+      clearActiveProjection(ref) {
+        if (ref.workflowType === "single") return workspaceRoot.FrameSingleWorkspace?.resetSingleTask?.();
+        if (ref.workflowType === "precision") return workspaceRoot.PrecisionWorkspace?.reset?.();
+        if (ref.workflowType === "sku_image") return workspaceRoot.FrameSkuImageWorkspace?.newTask?.();
+      }
+    });
+    if (terminalResult.evicted) return terminalResult;
+    if (workspaceRef.workflowType === "suite") {
+      showTargetView("promptOptimization");
+      const displayedError = workspaceRef.source === "local-draft"
+        ? new Error(`草稿未保存：${error.message || error}`)
+        : error;
+      await suiteWorkspace?.setWorkspaceLoadError?.(workspaceRef, displayedError);
+    } else {
+      showMessage(error, workspaceRef);
+    }
+    return terminalResult;
+  };
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
+    createGenerationActivationErrorReporter,
     createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
@@ -461,31 +505,17 @@ async function initializeGenerationWorkspace(user) {
 
   const userId = user.id;
   generationDraftStore = window.FrameWorkspaceDraftStore.create({ indexedDB });
-  const reportedActivationErrors = new WeakSet();
-  const reportActivationError = async (error, workspaceRef) => {
-    if (error && typeof error === "object") {
-      if (reportedActivationErrors.has(error)) return;
-      reportedActivationErrors.add(error);
+  const reportActivationError = createGenerationActivationErrorReporter({
+    workspaceRoot: window,
+    getTaskList: () => generationWorkspaceTaskList,
+    getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
+    setActiveWorkspaceRef: (ref) => { generationActiveWorkspaceRef = ref; },
+    showView,
+    showMessage(error) {
+      const message = document.querySelector("#workspaceMessage");
+      if (message) message.textContent = `打开任务失败：${error.message || error}`;
     }
-    const terminalResult = await handleGenerationActivationError(error, workspaceRef, {
-      suiteWorkspace: window.TemuPromptOptimization,
-      taskList: generationWorkspaceTaskList,
-      getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
-      setActiveWorkspaceRef: (ref) => { generationActiveWorkspaceRef = ref; },
-      showView
-    });
-    if (terminalResult.evicted) return;
-    if (workspaceRef.workflowType === "suite") {
-      showView("promptOptimization");
-      const displayedError = workspaceRef.source === "local-draft"
-        ? new Error(`草稿未保存：${error.message || error}`)
-        : error;
-      await window.TemuPromptOptimization?.setWorkspaceLoadError?.(workspaceRef, displayedError);
-      return;
-    }
-    const message = document.querySelector("#workspaceMessage");
-    if (message) message.textContent = `打开任务失败：${error.message || error}`;
-  };
+  });
   generationWorkspaceCoordinator = window.FrameWorkspaceCoordinator.createWorkspaceCoordinator({
     draftStore: generationDraftStore,
     currentUserId: userId,
@@ -4535,11 +4565,49 @@ function disposeSingleTask() {
   singleWorkspaceRuntime.pollController = null;
 }
 
+async function resetSingleTask() {
+  await restoreSingleDraft({
+    formState: {
+      productFacts: {
+        productName: "", brand: "", dimensions: "", packageText: [], skus: [],
+        claims: [], usageAdvice: [], modelProfile: ""
+      },
+      prompt: "",
+      imageType: "main",
+      layout: "flexible",
+      revisionText: "",
+      promptSource: "manual",
+      selectedTargets: []
+    },
+    selectedAssets: [],
+    attachments: []
+  });
+  const feedback = document.querySelector("#singleFeedback");
+  feedback.textContent = "";
+  feedback.classList.remove("show");
+  document.querySelector("#singleCanvasStatus").textContent = "等待生成";
+  setGenerationReadOnly(currentUser?.id);
+  document.querySelector(".single-creator-shell").classList.remove("revision-open");
+  document.querySelector("#singleAssistantMessage").hidden = true;
+  document.querySelector("#singleAssistantTitle").textContent = "";
+  document.querySelector("#singleAssistantText").textContent = "";
+  document.querySelector("#singleResultMeta").hidden = true;
+  document.querySelector("#singleVersion").textContent = "等待生成";
+  document.querySelector("#singleFidelityReport").hidden = true;
+  document.querySelector("#singleRevisionPrompt").disabled = true;
+  document.querySelector("#applySingleRevision").disabled = true;
+  const productCardSource = document.querySelector("#singleProductCardSource");
+  productCardSource.textContent = "";
+  productCardSource.hidden = true;
+  updateSingleSaveButton();
+}
+
 window.FrameSingleWorkspace = {
   captureSingleDraft,
   restoreSingleDraft,
   openSingleServerTask,
-  disposeSingleTask
+  disposeSingleTask,
+  resetSingleTask
 };
 
 document.querySelector("#generateSinglePromptDraft").addEventListener("click", async () => {

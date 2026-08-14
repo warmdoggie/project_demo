@@ -208,6 +208,200 @@ async function verifyPromotionWaitsForSameDraftPendingSave() {
   coordinator.dispose();
 }
 
+async function verifyPromotionRetainsRejectedSaveAcrossServerLoad() {
+  const saveGate = deferred();
+  const saveStarted = deferred();
+  const loadGate = deferred();
+  const loadStarted = deferred();
+  const deleted = [];
+  const drafts = new Map([
+    ["draft_rejected", { id: "draft_rejected", userId: "user_a", workflowType: "suite" }]
+  ]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => {
+        deleted.push(id);
+        drafts.delete(id);
+      }
+    },
+    loadServerTask: async (id) => {
+      if (id !== "task_promoted") return { task: { id }, workflowType: "suite" };
+      loadStarted.resolve();
+      return loadGate.promise;
+    },
+    saveActiveView: async () => {
+      saveStarted.resolve();
+      return saveGate.promise;
+    },
+    renderWorkspace: async () => {},
+    onActivationError: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_rejected", workflowType: "suite" });
+  const switching = coordinator
+    .activate({ source: "server-task", id: "task_switch", workflowType: "suite" })
+    .catch((error) => error);
+  await saveStarted.promise;
+  const promotion = coordinator.promoteDraft("draft_rejected", "task_promoted")
+    .then((value) => ({ value }), (error) => ({ error }));
+  await loadStarted.promise;
+  saveGate.reject(new Error("quota full"));
+  await switching;
+  loadGate.resolve({ task: { id: "task_promoted" }, workflowType: "suite" });
+
+  const result = await promotion;
+  assert.match(result.error?.message || "", /quota full/, "Promotion must retain a save rejection across task loading");
+  assert.deepEqual(deleted, [], "A failed same-draft save must prevent promotion deletion");
+  assert.equal(drafts.get("draft_rejected").status, "save_failed");
+  assert.match(drafts.get("draft_rejected").submissionError.message, /quota full/);
+  coordinator.dispose();
+}
+
+async function verifyLoadFailureWaitsForSameDraftSaveBeforeMapping() {
+  const saveGate = deferred();
+  const saveStarted = deferred();
+  const loadGate = deferred();
+  const loadStarted = deferred();
+  const events = [];
+  const drafts = new Map([
+    ["draft_load_fail", { id: "draft_load_fail", userId: "user_a", workflowType: "suite" }]
+  ]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => {
+        events.push(draft.status === "save_failed" ? "failure:put" : "save:put");
+        drafts.set(draft.id, draft);
+      },
+      delete: async () => { events.push("delete"); }
+    },
+    loadServerTask: async (id) => {
+      if (id !== "task_load_fail") return { task: { id }, workflowType: "suite" };
+      loadStarted.resolve();
+      return loadGate.promise;
+    },
+    saveActiveView: async (ref) => {
+      saveStarted.resolve();
+      await saveGate.promise;
+      drafts.set(ref.id, { ...drafts.get(ref.id), saved: true });
+      events.push("save:put");
+    },
+    renderWorkspace: async () => {},
+    onActivationError: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_load_fail", workflowType: "suite" });
+  const switching = coordinator.activate({ source: "server-task", id: "task_switch", workflowType: "suite" });
+  await saveStarted.promise;
+  let promotionSettled = false;
+  const promotion = coordinator.promoteDraft("draft_load_fail", "task_load_fail")
+    .then(
+      () => { promotionSettled = true; return null; },
+      (error) => { promotionSettled = true; return error; }
+    );
+  await loadStarted.promise;
+  loadGate.reject(new Error("task load failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(promotionSettled, false, "Load failure mapping must wait for the same pending save");
+  assert.deepEqual(events, [], "Load failure must not write save_failed before the pending save settles");
+
+  saveGate.resolve();
+  await switching;
+  const error = await promotion;
+  assert.match(error?.message || "", /task load failed/);
+  assert.deepEqual(events, ["save:put", "failure:put"]);
+  assert.equal(drafts.get("draft_load_fail").status, "save_failed", "The final mapping must not be overwritten by a late save");
+  coordinator.dispose();
+}
+
+async function verifySecondSaveCannotOverwriteFailureMapping() {
+  const firstSaveGate = deferred();
+  const firstSaveStarted = deferred();
+  const secondSaveGate = deferred();
+  const secondSaveStarted = deferred();
+  const loadGate = deferred();
+  const loadStarted = deferred();
+  const failureReadGate = deferred();
+  const failureReadStarted = deferred();
+  const events = [];
+  const drafts = new Map([
+    ["draft_second_save", { id: "draft_second_save", userId: "user_a", workflowType: "suite", status: "draft" }]
+  ]);
+  let saveCalls = 0;
+  let gateFailureRead = false;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => {
+        if (gateFailureRead) {
+          gateFailureRead = false;
+          failureReadStarted.resolve();
+          await failureReadGate.promise;
+        }
+        return drafts.get(id) || null;
+      },
+      put: async (_userId, draft) => {
+        events.push("failure:put");
+        drafts.set(draft.id, draft);
+      },
+      delete: async () => { events.push("delete"); }
+    },
+    loadServerTask: async (id) => {
+      if (id !== "task_second_save_fail") return { task: { id }, workflowType: "suite" };
+      loadStarted.resolve();
+      return loadGate.promise;
+    },
+    saveActiveView: async (ref) => {
+      saveCalls += 1;
+      if (saveCalls === 1) {
+        firstSaveStarted.resolve();
+        return firstSaveGate.promise;
+      }
+      secondSaveStarted.resolve();
+      await secondSaveGate.promise;
+      events.push("second-save:put");
+      drafts.set(ref.id, { ...drafts.get(ref.id), status: "draft", savedTwice: true });
+    },
+    renderWorkspace: async () => {},
+    onActivationError: async () => {}
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_second_save", workflowType: "suite" });
+  const firstSwitch = coordinator
+    .activate({ source: "server-task", id: "task_switch_1", workflowType: "suite" })
+    .catch((error) => error);
+  await firstSaveStarted.promise;
+  const promotion = coordinator.promoteDraft("draft_second_save", "task_second_save_fail")
+    .then(() => null, (error) => error);
+  await loadStarted.promise;
+  gateFailureRead = true;
+  loadGate.reject(new Error("task load failed"));
+  firstSaveGate.reject(new Error("quota full"));
+  await firstSwitch;
+  await failureReadStarted.promise;
+
+  const secondSwitch = coordinator.activate({ source: "server-task", id: "task_switch_2", workflowType: "suite" });
+  await secondSaveStarted.promise;
+  let promotionSettled = false;
+  promotion.then(() => { promotionSettled = true; });
+  failureReadGate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(promotionSettled, false, "Failure mapping must recheck a second same-draft save after reading");
+
+  secondSaveGate.resolve();
+  await secondSwitch;
+  const error = await promotion;
+  assert.match(error?.message || "", /task load failed/);
+  assert.deepEqual(events, ["second-save:put", "failure:put"]);
+  assert.equal(drafts.get("draft_second_save").status, "save_failed");
+  assert.equal(drafts.get("draft_second_save").savedTwice, true);
+  coordinator.dispose();
+}
+
 async function verifyActivationPreservesWorkflowType() {
   const coordinator = createWorkspaceCoordinator({
     currentUserId: "user_a",
@@ -387,11 +581,14 @@ async function main() {
   await verifyQueuedHandoff();
   await verifyNonActiveDraftPromotion();
   await verifyPromotionWaitsForSameDraftPendingSave();
+  await verifyPromotionRetainsRejectedSaveAcrossServerLoad();
+  await verifyLoadFailureWaitsForSameDraftSaveBeforeMapping();
+  await verifySecondSaveCannotOverwriteFailureMapping();
   await verifyActivationPreservesWorkflowType();
   await verifyTargetPreparedBeforeFailingServerLoad();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 24 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 38 })}\n`);
 }
 
 main().catch((error) => {

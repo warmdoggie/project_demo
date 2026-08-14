@@ -17,7 +17,18 @@ class Element {
     this.textContent = "";
     this._innerHTML = "";
     this.listeners = new Map();
-    this.classList = { add() {}, remove() {}, toggle() { return true; }, contains() { return false; } };
+    this.classes = new Set();
+    this.classList = {
+      add: (...names) => names.forEach((name) => this.classes.add(name)),
+      remove: (...names) => names.forEach((name) => this.classes.delete(name)),
+      toggle: (name, force) => {
+        const enabled = force === undefined ? !this.classes.has(name) : Boolean(force);
+        if (enabled) this.classes.add(name);
+        else this.classes.delete(name);
+        return enabled;
+      },
+      contains: (name) => this.classes.has(name)
+    };
   }
   set innerHTML(value) { this._innerHTML = String(value); this.children = []; }
   get innerHTML() { return this._innerHTML; }
@@ -68,6 +79,8 @@ function createDom() {
   standardLibraryButton.dataset.referenceLibraryTarget = "temuStandardFiles";
   standardLibraryButton.textContent = "从素材库选择产品图";
   get("#temuStandardLibrarySummary").hidden = true;
+  const skuImageView = get("#skuImageView");
+  skuImageView.querySelector = (selector) => get(selector);
   return {
     elements,
     document: {
@@ -284,7 +297,84 @@ async function main() {
   check(() => assert.equal(elements.get("#singleCanvasStatus").textContent, "NEW WORKSPACE",
     "A late revision result must not overwrite the newly active workspace"));
 
-  assert.equal(cases, 33);
+  let activeWorkspaceRef = null;
+  const reportActivationError = context.createGenerationActivationErrorReporter({
+    workspaceRoot: context,
+    getTaskList: () => ({ refresh: async () => {} }),
+    getActiveWorkspaceRef: () => activeWorkspaceRef,
+    setActiveWorkspaceRef: (ref) => { activeWorkspaceRef = ref; },
+    showView() {},
+    showMessage() {}
+  });
+  const terminalError = () => Object.assign(new Error("task removed"), { status: 404, code: "NOT_FOUND" });
+
+  [
+    "#singleProduct", "#singlePrompt", "#singleGeneratedArt", "#singleOutputEmpty", "#singleFeedback",
+    ".single-creator-shell", "#singleAssistantMessage", "#singleAssistantTitle", "#singleAssistantText",
+    "#singleResultMeta", "#singleVersion", "#singleFidelityReport", "#singleRevisionPrompt", "#applySingleRevision",
+    "#precisionSourcePreview", "#precisionSourceEmpty", "#precisionCurrentPreview", "#precisionCurrentEmpty",
+    "#precisionVersionList", "#precisionFeedback", "#skuImageTextureResults"
+  ].forEach((selector) => context.document.querySelector(selector));
+
+  elements.get("#singleProduct").value = "Stale single product";
+  elements.get("#singlePrompt").value = "Stale single prompt";
+  elements.get("#singleGeneratedArt").hidden = false;
+  elements.get("#singleOutputEmpty").hidden = true;
+  elements.get("#singleFeedback").textContent = "Stale single feedback";
+  elements.get(".single-creator-shell").classList.add("revision-open");
+  elements.get("#singleAssistantMessage").hidden = false;
+  elements.get("#singleAssistantTitle").textContent = "Stale assistant title";
+  elements.get("#singleAssistantText").textContent = "Stale assistant text";
+  elements.get("#singleResultMeta").hidden = false;
+  elements.get("#singleVersion").textContent = "版本 V9 · 单张方案";
+  elements.get("#singleFidelityReport").hidden = false;
+  elements.get("#singleRevisionPrompt").disabled = false;
+  elements.get("#applySingleRevision").disabled = false;
+  activeWorkspaceRef = { source: "server-task", id: "single_gone", workflowType: "single" };
+  await reportActivationError(terminalError(), activeWorkspaceRef);
+  check(() => assert.equal(elements.get("#singleProduct").value, ""));
+  check(() => assert.equal(elements.get("#singlePrompt").value, ""));
+  check(() => assert.equal(elements.get("#singleGeneratedArt").hidden, true));
+  check(() => assert.equal(elements.get("#singleOutputEmpty").hidden, false));
+  check(() => assert.equal(elements.get("#singleFeedback").textContent, ""));
+  check(() => assert.equal(elements.get(".single-creator-shell").classList.contains("revision-open"), false));
+  check(() => assert.equal(elements.get("#singleAssistantMessage").hidden, true));
+  check(() => assert.equal(elements.get("#singleAssistantTitle").textContent, ""));
+  check(() => assert.equal(elements.get("#singleAssistantText").textContent, ""));
+  check(() => assert.equal(elements.get("#singleResultMeta").hidden, true));
+  check(() => assert.equal(elements.get("#singleVersion").textContent, "等待生成"));
+  check(() => assert.equal(elements.get("#singleFidelityReport").hidden, true));
+  check(() => assert.equal(elements.get("#singleRevisionPrompt").disabled, true));
+  check(() => assert.equal(elements.get("#applySingleRevision").disabled, true));
+  check(() => assert.equal(elements.get("#singleProduct").disabled, false, "Terminal reset restores mutable controls"));
+  check(() => assert.equal(activeWorkspaceRef, null));
+
+  elements.get("#precisionSourcePreview").src = "/stale-source.png";
+  elements.get("#precisionSourcePreview").hidden = false;
+  elements.get("#precisionSourceEmpty").hidden = true;
+  elements.get("#precisionCurrentPreview").src = "/stale-current.png";
+  elements.get("#precisionCurrentPreview").hidden = false;
+  elements.get("#precisionCurrentEmpty").hidden = true;
+  elements.get("#precisionVersionList").innerHTML = "<button>stale</button>";
+  elements.get("#precisionFeedback").textContent = "Stale precision feedback";
+  activeWorkspaceRef = { source: "server-task", id: "precision_gone", workflowType: "precision" };
+  await reportActivationError(terminalError(), activeWorkspaceRef);
+  check(() => assert.equal(elements.get("#precisionSourcePreview").hidden, true));
+  check(() => assert.equal(elements.get("#precisionSourceEmpty").hidden, false));
+  check(() => assert.equal(elements.get("#precisionCurrentPreview").hidden, true));
+  check(() => assert.equal(elements.get("#precisionCurrentEmpty").hidden, false));
+  check(() => assert.equal(elements.get("#precisionVersionList").innerHTML, ""));
+  check(() => assert.equal(elements.get("#precisionFeedback").textContent, ""));
+  check(() => assert.equal(activeWorkspaceRef, null));
+
+  elements.get("#skuImageTextureResults").append(new Element("stale-sku-result"));
+  assert.equal(elements.get("#skuImageTextureResults").children.length, 1);
+  activeWorkspaceRef = { source: "server-task", id: "sku_gone", workflowType: "sku_image" };
+  await reportActivationError(terminalError(), activeWorkspaceRef);
+  check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 0));
+  check(() => assert.equal(activeWorkspaceRef, null));
+
+  assert.equal(cases, 58);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

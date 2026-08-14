@@ -284,7 +284,14 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
   };
   const window = {
     FrameAssetLibrary: {
-      get(inputId) { return selectedAssets.get(inputId) || []; },
+      get(inputId) {
+        if (behavior.captureDraftError) {
+          const error = behavior.captureDraftError;
+          behavior.captureDraftError = null;
+          throw error;
+        }
+        return selectedAssets.get(inputId) || [];
+      },
       replace(inputId, assets) { selectedAssets.set(inputId, [...assets]); }
     },
     FrameFileUploadUi: { renderThumbnailPreviews() {}, replaceInputFiles() {} },
@@ -515,26 +522,38 @@ async function verifyDelayedUploadStaysWithOrigin() {
 async function verifyRejectedPlanningStaysWithOrigin() {
   const planning = deferred();
   const taskCreated = deferred();
+  const latePlan = planResultFor("task_error", "Late error plan");
   const harness = createWorkspaceBehaviorHarness({
     async runPromptOptimizationPlanCreation(options) {
       const task = { id: "task_error" };
       options.onTaskCreated(task);
       taskCreated.resolve();
-      return planning.promise;
+      await planning.promise;
+      options.onPlanCreated(latePlan);
+      throw new Error("Plan A failed");
     }
   });
-  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/api/prompt-optimizations/")
+      ? { plan: latePlan }
+      : { assets: [] }
+  });
 
   await activateDraft(workspaceApi, "draft_error", "Error Product A");
   const planA = workspaceApi.createPromptOptimizationPlan();
   await taskCreated.promise;
   await activateDraft(workspaceApi, "draft_error_b", "Error Product B");
-  planning.reject(new Error("Plan A failed"));
+  planning.resolve();
   await planA;
 
   assert.equal(harness.byId("temuProductName").value, "Error Product B");
   assert.equal(harness.byId("temuFormStatus").textContent, "", "A rejection must not paint an error over B");
   assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_error").activity.message, "Plan A failed");
+  assert.equal(
+    workspaceApi.getWorkspaceSnapshot("server-task:task_error").plan.id,
+    "plan_error",
+    "Async error mapping must not overwrite later task-local state"
+  );
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_error_b").activity.message, undefined);
 }
 
@@ -568,6 +587,33 @@ async function verifyInvalidPlanningInputStaysWithOrigin() {
   const other = workspaceApi.getWorkspaceSnapshot("local-draft:draft_invalid_b");
   assert.equal(other.activity.message, undefined, "Validation failure must not touch another workspace");
   assert.equal(harness.byId("temuFormStatus").textContent, "");
+}
+
+async function verifyCaptureFailurePreservesUnsavedForm() {
+  let planningCalls = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    captureDraftError: new Error("asset selection unavailable"),
+    async runPromptOptimizationPlanCreation() {
+      planningCalls += 1;
+      throw new Error("Plan creation must not run after capture failure");
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_capture_error", "Original Product");
+  harness.byId("temuProductName").value = "Unsaved Product";
+  harness.byId("temuBrand").value = "Unsaved Capture Brand";
+  await assert.doesNotReject(() => workspaceApi.createPromptOptimizationPlan());
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("local-draft:draft_capture_error");
+  assert.equal(planningCalls, 0);
+  assert.equal(snapshot.activity.planning, false);
+  assert.equal(snapshot.activity.tone, "error");
+  assert.equal(snapshot.activity.message, "asset selection unavailable");
+  assert.equal(snapshot.formValues.temuProductName, "Unsaved Product");
+  assert.equal(snapshot.formValues.temuBrand, "Unsaved Capture Brand");
+  assert.equal(harness.byId("temuProductName").value, "Unsaved Product");
+  assert.equal(harness.byId("temuBrand").value, "Unsaved Capture Brand");
 }
 
 async function verifyTerminalEvictionAndTransientRetention() {
@@ -1100,6 +1146,7 @@ async function verifyInjectedRequestBehavior() {
     verifyAbortedResultOpenRemainsSilent,
     verifyInjectedRequestBehavior,
     verifyInvalidPlanningInputStaysWithOrigin,
+    verifyCaptureFailurePreservesUnsavedForm,
     verifyTerminalEvictionAndTransientRetention,
     verifyDelayedPlanningStaysWithOrigin,
     verifyPendingPromotionStaysWithOrigin,
@@ -1123,7 +1170,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 162 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 171 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

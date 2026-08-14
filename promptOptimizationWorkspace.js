@@ -185,9 +185,13 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     });
   }
 
+  function rawWorkspaceFormValues() {
+    return Object.fromEntries(workspaceFieldIds.map((id) => [id, document.querySelector(`#${id}`)?.value || ""]));
+  }
+
   function captureDraft() {
     syncSuiteSlotDraftsFromDom();
-    const formValues = Object.fromEntries(workspaceFieldIds.map((id) => [id, document.querySelector(`#${id}`)?.value || ""]));
+    const formValues = rawWorkspaceFormValues();
     const selectedAssets = ["temuStandardFiles", "temuStyleReferenceFiles"].map((inputId) => ({
       inputId,
       assetIds: (window.FrameAssetLibrary?.get(inputId) || []).map((asset) => asset.id)
@@ -804,6 +808,12 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     let captured = null;
     let planningStarted = false;
     try {
+      const formValues = rawWorkspaceFormValues();
+      captured = {
+        productName: formValues.temuProductName,
+        title: formValues.temuProductName,
+        formValues
+      };
       captured = captureDraft();
       const input = collectPromptOptimizationInput();
       updateSuiteOperation(operation, (snapshot) => ({

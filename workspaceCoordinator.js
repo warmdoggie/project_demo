@@ -146,21 +146,48 @@
       return draft;
     }
 
+    function pendingSaveForDraft(localDraftId) {
+      return pendingActiveSave
+        && pendingActiveSaveRef?.source === "local-draft"
+        && pendingActiveSaveRef.id === localDraftId
+        ? pendingActiveSave
+        : null;
+    }
+
     async function promoteDraft(localDraftId, taskId) {
+      const initialSave = pendingSaveForDraft(localDraftId);
+      let deletionSave = null;
       try {
         const task = await loadServerTask(taskId, { signal: new AbortController().signal });
         if (!task) throw new Error(`Server task ${taskId} was not found`);
-        if (
-          pendingActiveSave
-          && pendingActiveSaveRef?.source === "local-draft"
-          && pendingActiveSaveRef.id === localDraftId
-        ) {
-          await pendingActiveSave;
-        }
+        if (initialSave) await initialSave;
+        deletionSave = pendingSaveForDraft(localDraftId);
+        if (deletionSave && deletionSave !== initialSave) await deletionSave;
         await draftStore.delete(currentUserId, localDraftId);
         return task;
       } catch (error) {
-        const draft = await draftStore.get(currentUserId, localDraftId);
+        const failureSave = pendingSaveForDraft(localDraftId);
+        const relevantSaves = new Set([initialSave, deletionSave, failureSave].filter(Boolean));
+        const settledSaves = new Set();
+        let draft;
+        while (true) {
+          const save = [...relevantSaves].find((candidate) => !settledSaves.has(candidate));
+          if (save) {
+            settledSaves.add(save);
+            try {
+              await save;
+            } catch {
+              // Preserve the operation error while waiting out any same-draft writer.
+            }
+            const nextSave = pendingSaveForDraft(localDraftId);
+            if (nextSave) relevantSaves.add(nextSave);
+            continue;
+          }
+          draft = await draftStore.get(currentUserId, localDraftId);
+          const saveAfterRead = pendingSaveForDraft(localDraftId);
+          if (!saveAfterRead || settledSaves.has(saveAfterRead)) break;
+          relevantSaves.add(saveAfterRead);
+        }
         if (draft) {
           await draftStore.put(currentUserId, {
             ...draft,

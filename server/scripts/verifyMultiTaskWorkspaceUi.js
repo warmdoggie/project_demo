@@ -10,9 +10,9 @@ const {
   visibleGroupEntries
 } = require("../../workspaceTaskList");
 const {
+  createGenerationActivationErrorReporter,
   createGenerationWorkspaceFacade,
   dispatchGenerationWorkspace,
-  handleGenerationActivationError,
   isTerminalServerTaskLoadError,
   startNewGenerationWorkflow
 } = require("../../app");
@@ -154,25 +154,33 @@ async function verifyPromotionIdentitySurvivesRefreshFailure() {
 async function verifyTerminalActivationEvictionAndTransientRetention() {
   const cached = new Set(["server-task:task_gone", "server-task:task_retry"]);
   const views = [];
+  const loadErrors = [];
+  const projectionEffects = [];
   let activeRef = { source: "server-task", id: "task_gone", workflowType: "suite" };
   let refreshCount = 0;
-  const dependencies = {
-    suiteWorkspace: {
-      async evictWorkspace(ref) { cached.delete(`${ref.source}:${ref.id}`); }
+  const reportActivationError = createGenerationActivationErrorReporter({
+    workspaceRoot: {
+      TemuPromptOptimization: {
+        async evictWorkspace(ref) { cached.delete(`${ref.source}:${ref.id}`); },
+        async setWorkspaceLoadError(ref, error) { loadErrors.push({ ref, error }); }
+      },
+      FrameSingleWorkspace: { resetSingleTask() { projectionEffects.push("single:reset"); } },
+      PrecisionWorkspace: { reset() { projectionEffects.push("precision:reset"); } },
+      FrameSkuImageWorkspace: { newTask() { projectionEffects.push("sku:new"); } }
     },
-    taskList: {
+    getTaskList: () => ({
       async refresh() {
         refreshCount += 1;
         throw new Error("sidebar unavailable");
       }
-    },
+    }),
     getActiveWorkspaceRef: () => activeRef,
     setActiveWorkspaceRef: (ref) => { activeRef = ref; },
     showView: (view) => views.push(view),
     showMessage: () => {}
-  };
+  });
   const missing = Object.assign(new Error("task was removed"), { status: 404, code: "NOT_FOUND" });
-  const evicted = await handleGenerationActivationError(missing, activeRef, dependencies);
+  const evicted = await reportActivationError(missing, activeRef);
   assert.equal(evicted.evicted, true);
   assert.equal(cached.has("server-task:task_gone"), false, "A 404 activation must evict the cached task");
   assert.equal(activeRef, null, "Evicting the active task must clear its global active projection");
@@ -180,11 +188,29 @@ async function verifyTerminalActivationEvictionAndTransientRetention() {
 
   activeRef = { source: "server-task", id: "task_retry", workflowType: "suite" };
   const transient = Object.assign(new Error("network unavailable"), { status: 503, code: "UPSTREAM_UNAVAILABLE" });
-  const retained = await handleGenerationActivationError(transient, activeRef, dependencies);
+  const retained = await reportActivationError(transient, activeRef);
   assert.equal(retained.evicted, false);
   assert.equal(cached.has("server-task:task_retry"), true, "Transient activation errors retain cached tasks for retry");
   assert.deepEqual(activeRef, { source: "server-task", id: "task_retry", workflowType: "suite" });
-  assert.deepEqual(views, ["promptOptimization"]);
+  assert.equal(loadErrors.length, 1, "Transient suite errors must reach the production load-error fallback");
+  assert.equal(loadErrors[0].error, transient);
+
+  const terminalWorkflows = [
+    ["single", "single:reset"],
+    ["precision", "precision:reset"],
+    ["sku_image", "sku:new"]
+  ];
+  for (const [workflowType, expectedEffect] of terminalWorkflows) {
+    activeRef = { source: "server-task", id: `task_${workflowType}`, workflowType };
+    const terminal = Object.assign(new Error(`${workflowType} removed`), { status: 404, code: "NOT_FOUND" });
+    const result = await reportActivationError(terminal, activeRef);
+    assert.equal(result.evicted, true);
+    assert.equal(projectionEffects.at(-1), expectedEffect, `Terminal ${workflowType} must clear its visible projection`);
+    assert.equal(activeRef, null);
+  }
+  assert.deepEqual(projectionEffects, ["single:reset", "precision:reset", "sku:new"]);
+  assert.equal(refreshCount, 4);
+  assert.deepEqual(views, ["promptOptimization", "promptOptimization"]);
   assert.equal(isTerminalServerTaskLoadError(Object.assign(new Error(), { status: 403 })), true);
   assert.equal(isTerminalServerTaskLoadError(Object.assign(new Error(), { code: "FORBIDDEN" })), true);
   assert.equal(
@@ -283,6 +309,14 @@ async function verifySidebarHandlesRejectedActivation() {
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+assert(
+  app.includes("const reportActivationError = createGenerationActivationErrorReporter({"),
+  "Generation workspace initialization must use the behavior-tested production activation reporter"
+);
+assert(
+  app.includes("workspaceRoot: window"),
+  "Production activation reporting must pass the real workspace root into tested dependency assembly"
+);
 const suitePromptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(
   suitePromptWorkspace.includes("global.FrameGenerationWorkspace.promoteDraft(operation.workspaceRef, task.id)"),
@@ -468,7 +502,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   await verifyNewestRefreshWins();
   await verifyDeleteSuccessSurvivesRefreshFailure();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 49 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 61 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

@@ -374,6 +374,13 @@
     byId(emptyId).hidden = true;
   }
 
+  function clearPreview(imageId, emptyId) {
+    const image = byId(imageId);
+    image.src = "";
+    image.hidden = true;
+    byId(emptyId).hidden = false;
+  }
+
   function renderVersions() {
     const versions = (state.workspace?.versions || []).filter((version) => version.precisionItemId === state.itemId)
       .sort((a, b) => Number(a.versionNumber) - Number(b.versionNumber));
@@ -620,6 +627,26 @@
       currentAsset: null, currentVersion: null, replacementAssets: [], referenceAssets: [], manualAsset: null,
       sourceDimensions: null, libraryTaskAssets: new Map()
     });
+    setReadOnly(false);
+    clearPreview("precisionSourcePreview", "precisionSourceEmpty");
+    clearPreview("precisionCurrentPreview", "precisionCurrentEmpty");
+    byId("precisionCurrentVersion").textContent = "CURRENT";
+    byId("precisionVersionList").innerHTML = "";
+    byId("precisionCanvasStatus").textContent = "等待上传原稿";
+    feedback("");
+    for (const inputId of [
+      "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile", "precisionManualFile"
+    ]) {
+      byId(inputId).value = "";
+      if (inputId !== "precisionManualFile") window.FrameAssetLibrary?.replace?.(inputId, []);
+    }
+    byId("precisionSourceLabel").textContent = "从素材库选择 · 必选";
+    for (const inputId of ["precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"]) {
+      renderReferenceList(inputId, []);
+      updateReferenceLabel(inputId, 0);
+    }
+    byId("precisionManualLabel").textContent = "登记为新的交付版本";
+    byId("precisionRegisterManual").disabled = true;
     byId("precisionRunEdit").disabled = true;
     updateDeliverySummary(null);
   }
