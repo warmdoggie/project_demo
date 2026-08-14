@@ -54,12 +54,20 @@ function createConfiguredSynthesizer() {
   };
 }
 
+function contractValidApproval(run, phase) {
+  if (!["smoke", "remaining"].includes(phase)) return null;
+  const approval = run?.approvals?.[phase];
+  if (!approval
+    || text(approval.provider) !== text(run.model?.provider)
+    || text(approval.requestedModel) !== text(run.model?.requestedModel)) {
+    return null;
+  }
+  return approval;
+}
+
 function terminalForSynthesis(run) {
-  const approval = run?.approvals?.remaining;
   return Boolean(
-    approval
-    && text(approval.provider) === text(run.model?.provider)
-    && text(approval.requestedModel) === text(run.model?.requestedModel)
+    contractValidApproval(run, "remaining")
     && !run.synthesis
     && run.samples.some((sample) => sample.status === "ready" && sample.observation)
     && run.samples.every((sample) => ["ready", "failed", "excluded"].includes(sample.status))
@@ -67,7 +75,7 @@ function terminalForSynthesis(run) {
 }
 
 function approvedWork(run, sample, index, nowIso) {
-  const approved = index === 0 ? run.approvals?.smoke : run.approvals?.remaining;
+  const approved = contractValidApproval(run, index === 0 ? "smoke" : "remaining");
   return Boolean(approved && (
     sample.status === "pending"
     || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso)
@@ -109,11 +117,9 @@ function createVisualResearchRunner({
     const index = run.samples.findIndex((sample) => sample.sampleId === claim.sampleId);
     const sample = run.samples[index];
     const phase = index === 0 ? "smoke" : "remaining";
-    const approval = run.approvals?.[phase];
+    const approval = contractValidApproval(run, phase);
     if (!sample || sample.status !== "running" || sample.claim?.claimId !== claim.claimId
       || claim.phase !== phase || !approval
-      || text(approval.provider) !== text(run.model?.provider)
-      || text(approval.requestedModel) !== text(run.model?.requestedModel)
       || text(claim.approval?.provider) !== text(approval.provider)
       || text(claim.approval?.requestedModel) !== text(approval.requestedModel)
       || text(claim.approval?.approvedAt) !== text(approval.approvedAt)) {

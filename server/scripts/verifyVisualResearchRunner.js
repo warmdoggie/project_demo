@@ -333,6 +333,64 @@ async function main() {
   assert.equal(saveRaceRun.synthesis.summary, "Current post-exclusion synthesis.", "atomic save rejects stale synthesis and loops on the new digest");
   assert.equal(saveRaceSynthesisCalls, 2);
 
+  const mismatchedApproval = { ...approval, requestedModel: "different-model" };
+  db = {
+    ...db,
+    visualResearchRuns: [...db.visualResearchRuns, runFixture("run-mismatched-approval", [
+      { ...storedSample("mismatched-ready", "ready"), observation: { ...structuredClone(firstObservation), sampleId: "mismatched-ready", openDescription: "Direct visual observation for mismatched-ready." } },
+      storedSample("mismatched-pending", "pending")
+    ], { smoke: approval, remaining: mismatchedApproval }, "project-mismatched-approval")],
+    visualAnnotationSamples: [...db.visualAnnotationSamples,
+      sourceSample("mismatched-ready", "project-mismatched-approval"),
+      sourceSample("mismatched-pending", "project-mismatched-approval")]
+  };
+  let directMismatchClaims = 0;
+  const directMismatchRunner = createVisualResearchRunner({
+    service: {
+      ...service,
+      claimNextObservation: async (runId) => {
+        directMismatchClaims += 1;
+        if (directMismatchClaims > 3) throw new Error("direct wake repeated an unclaimable mismatched-approval sample");
+        return service.claimNextObservation(runId);
+      }
+    },
+    observationAdapter,
+    synthesizer,
+    readDatabase: async () => ({
+      ...db,
+      visualResearchRuns: db.visualResearchRuns.filter((run) => run.id === "run-mismatched-approval")
+    }),
+    assetToDataUrl: async () => "data:image/png;base64,aW1hZ2U=",
+    clock: () => new Date(now)
+  });
+  const mismatchCallsBeforeWake = transportCalls.length;
+  assert.equal((await directMismatchRunner.wake("run-mismatched-approval")).id, "run-mismatched-approval", "direct wake settles when a present remaining approval does not match the run contract");
+  assert.equal(directMismatchClaims, 1, "direct wake does not tight-loop on unclaimable work");
+  assert.equal(transportCalls.length, mismatchCallsBeforeWake, "mismatched approval makes zero provider calls");
+
+  let recoveryMismatchClaims = 0;
+  const mismatchRecoveryRunner = createVisualResearchRunner({
+    service: {
+      ...service,
+      claimNextObservation: async (runId) => {
+        recoveryMismatchClaims += 1;
+        if (recoveryMismatchClaims > 3) throw new Error("recovery repeated an unclaimable mismatched-approval sample");
+        return service.claimNextObservation(runId);
+      }
+    },
+    observationAdapter,
+    synthesizer,
+    readDatabase: async () => ({
+      ...db,
+      visualResearchRuns: db.visualResearchRuns.filter((run) => run.id === "run-mismatched-approval")
+    }),
+    assetToDataUrl: async () => "data:image/png;base64,aW1hZ2U=",
+    clock: () => new Date(now),
+    onRecoveryError: () => undefined
+  });
+  assert.deepEqual(await mismatchRecoveryRunner.recoverInterruptedRuns(), [], "recovery promptly excludes pending work with a mismatched approval contract");
+  assert.equal(recoveryMismatchClaims, 0, "recovery does not start an unclaimable wake loop");
+
   await runner.wake("run-smoke");
   const smokeRun = await service.getRunInternal("run-smoke");
   assert.deepEqual(smokeRun.samples.map(({ status }) => status), ["ready", "pending", "waiting"]);
