@@ -32,7 +32,7 @@ const style = {
   sourceType: "image_reference",
   composition: { layoutFamily: "紧凑非对称主视觉", visualDensity: "low", negativeSpace: "top_left" },
   camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
-  lighting: { key: "左上方大面积柔光", contrast: "medium-low", shadow: "柔和落地阴影" },
+  lighting: { key: "左上方大面积柔光", contrast: "medium", shadow: "柔和落地阴影" },
   palette: { dominant: ["暖桃色", "奶油色"], accent: ["玫瑰粉"], relationship: "暖色相邻" },
   materials: ["半透明亚克力"],
   typography: { hierarchy: "单行标题", character: "现代无衬线" },
@@ -43,6 +43,17 @@ const style = {
 
 expect(validateProductVisualIr(product, assets).identityAnchors[0].value === "FRAME", "Valid Product Visual IR passes");
 expect(validateStyleIr(style, assets).sourceType === "image_reference", "Valid image Style IR passes");
+for (const { field, expected, mutate } of [
+  { field: "styleIr.composition.visualDensity", expected: ["low", "medium", "high"], mutate: (value) => ({ ...value, composition: { ...value.composition, visualDensity: "medium-low" } }) },
+  { field: "styleIr.composition.negativeSpace", expected: ["top_left", "top_right", "top_center", "bottom_center", "bottom_left", "bottom_right", "side_panel"], mutate: (value) => ({ ...value, composition: { ...value.composition, negativeSpace: "upper_left" } }) },
+  { field: "styleIr.camera.viewAngle", expected: ["front", "front_three_quarter", "side", "top_down", "low_angle", "eye_level", "multiple"], mutate: (value) => ({ ...value, camera: { ...value.camera, viewAngle: "slightly_above" } }) },
+  { field: "styleIr.lighting.contrast", expected: ["low", "medium", "high"], mutate: (value) => ({ ...value, lighting: { ...value.lighting, contrast: "medium-low" } }) }
+]) {
+  const error = expectValidationError(() => validateStyleIr(mutate(style), assets), `${field} rejects unmapped controlled values`);
+  const issue = error.details?.issues?.find((entry) => entry.field === field);
+  expect(error.details?.repairable === true, `${field} enum failure is repairable`);
+  expect(issue?.issueType === "enum" && issue.actual && JSON.stringify(issue.expected) === JSON.stringify(expected), `${field} returns a structured enum issue`);
+}
 const schemaError = expectValidationError(() => {
   const { geometry, ...missingGeometry } = product;
   validateProductVisualIr({ ...missingGeometry, shape: "round" }, assets);
@@ -87,7 +98,7 @@ async function main() {
   const styleResult = await analyzeStyle({ assets: [{ id: "asset_style" }] });
   expect(validateProductVisualIr(productResult.data, assets).productCount === 1, "Mock Product Visual IR validates");
   expect(validateStyleIr(styleResult.data, assets).sourceAssetIds[0] === "asset_style", "Mock Style IR validates");
-  console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
 }
 
 main().catch((error) => {

@@ -119,10 +119,16 @@ async function main() {
   expect(count(appendedCopyPrompt, "EXACT COPY") === 1, "Runtime instruction appends a missing English copy once");
   const preservedCopyPrompt = appendEnglishAdCopyInstruction("审核正文\nEXACT COPY", "EXACT COPY");
   expect(count(preservedCopyPrompt, "EXACT COPY") === 1, "Runtime instruction reuses a single editable body copy");
-  const normalizedCopyPrompt = appendEnglishAdCopyInstruction("审核正文\nEXACT COPY\n保留产品卖点\nEXACT COPY", "EXACT COPY");
-  expect(count(normalizedCopyPrompt, "EXACT COPY") === 1, "Runtime instruction normalizes repeated editable English copy to one occurrence");
-  expect(normalizedCopyPrompt.includes("正文中唯一出现的英文原文即为新增广告文案"), "Runtime instruction identifies a preserved body copy as the ad copy");
-  expect(!normalizedCopyPrompt.includes("审核释义"), "Runtime instruction never reads review-only Chinese meaning metadata");
+  let duplicateCopyError;
+  try {
+    appendEnglishAdCopyInstruction("审核正文\nEXACT COPY\n保留产品卖点\nEXACT COPY", "EXACT COPY");
+  } catch (error) {
+    duplicateCopyError = error;
+  }
+  expect(duplicateCopyError?.code === "VALIDATION_ERROR", "Runtime assembly rejects ambiguous repeated English copy without deleting source text");
+  expect(duplicateCopyError?.details?.occurrences === 2, "Repeated-copy validation reports the exact ambiguity");
+  expect(preservedCopyPrompt.includes("正文中已存在与英文广告文案相同的原文；无需再次添加"), "Runtime instruction refers to an existing matching original without relabeling its fact source");
+  expect(!preservedCopyPrompt.includes("审核释义"), "Runtime instruction never reads review-only Chinese meaning metadata");
   const first = compilePromptItem(base);
   const reordered = compilePromptItem({
     versions: { policy: "temu-policy-v1", skillCatalog: TEMU_SKILL_CATALOG_VERSION },
@@ -168,13 +174,21 @@ async function main() {
   expect(first.renderedPromptText.includes("单件展示"), "Product grouping is localized");
   expect(!first.renderedPromptText.includes("acrylic pedestal"), "Controlled English tokens do not leak into the review Prompt");
   expect(!first.renderedPromptText.includes(first.englishAdCopy), "English ad copy stays outside the Chinese Prompt body");
-  expect(first.englishAdCopyChineseMeaning === "审核释义：发现产品细节", "Default English copy keeps an explicit review-only Chinese annotation");
+  expect(first.englishAdCopyChineseMeaning === "发现产品细节", "Default English copy keeps review content without an embedded UI label");
   const originalFact = compilePromptItem({
     ...base,
     facts: { ...base.facts, packageText: ["soft acrylic pedestal"] },
     registry: buildFactRegistry({ ...base.facts, packageText: ["soft acrylic pedestal"] })
   });
   expect(originalFact.renderedPromptText.includes("soft acrylic pedestal"), "Registered product originals remain exact even when they match controlled labels");
+  const packageCopyCollision = compilePromptItem({
+    ...base,
+    facts: { ...base.facts, packageText: ["Discover the Details"] },
+    registry: buildFactRegistry({ ...base.facts, packageText: ["Discover the Details"] })
+  });
+  expect(packageCopyCollision.renderedPromptText.includes("包装文字：Discover the Details"), "Package original equal to copy remains in the Chinese review body");
+  expect(count(packageCopyCollision.renderedPromptText, packageCopyCollision.englishAdCopy) === 1, "Dedicated copy section does not duplicate a package original equal to copy");
+  expect(count(appendEnglishAdCopyInstruction(packageCopyCollision.renderedPromptText, packageCopyCollision.englishAdCopy), packageCopyCollision.englishAdCopy) === 1, "Runtime reuses the exact package original without appending a second copy");
   const fieldQualified = compilePromptItem({
     ...base,
     creativeIr: {
@@ -215,6 +229,17 @@ async function main() {
   expect(deterministic.creativePlan === null, "Deterministic slots must compile without Creative IR");
   expect(deterministic.renderedPromptText.includes("120 × 20 × 20 mm"), "Deterministic slots must inject required facts");
   expect(deterministic.slotId === "dimensions", "Execution package must identify its slot");
+  const dimensionCollisionFacts = { ...dimensionFacts, productName: "Product Dimensions" };
+  const dimensionCopyCollision = compilePromptItem({
+    ...base,
+    facts: dimensionCollisionFacts,
+    registry: buildFactRegistry(dimensionCollisionFacts),
+    skill: getSlotSkill("dimensions"),
+    creativeIr: null
+  });
+  expect(dimensionCopyCollision.renderedPromptText.includes("产品名称：Product Dimensions"), "Product name equal to default copy remains a labeled product fact");
+  expect(count(dimensionCopyCollision.renderedPromptText, dimensionCopyCollision.englishAdCopy) === 1, "Default copy collision preserves the product fact exactly once in review text");
+  expect(count(appendEnglishAdCopyInstruction(dimensionCopyCollision.renderedPromptText, dimensionCopyCollision.englishAdCopy), dimensionCopyCollision.englishAdCopy) === 1, "Runtime reuses the colliding product name without appending a second literal");
 
   const strategy = resolvePromptStrategy({ platform: "TEMU", slotId: "hero", category: "cosmetics", generationProvider: "apimart-gemini" });
   expect(strategy.strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1", "Specialized strategy resolves deterministically");
@@ -236,7 +261,7 @@ async function main() {
     }
   });
   expect(!approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy stays outside the rendered prompt");
-  expect(approved.englishAdCopyChineseMeaning === "审核释义：高光泽质感", "Approved copy meaning is separated from its verified source claim as review metadata");
+  expect(approved.englishAdCopyChineseMeaning === "高光泽质感", "Approved copy meaning is review content without an embedded UI label");
   let missingMeaningError;
   try {
     compilePromptItem({
@@ -258,6 +283,72 @@ async function main() {
   expect(approved.renderedPromptText.includes("风格参考"), "Style reference is explicit and separate");
   expect(approved.renderedPromptText.includes("高光泽质感"), "Referenced verified claim reaches the approved selling-point section");
   expect(!approved.renderedPromptText.includes("clinically proven"), "Unapproved claims never reach the rendered prompt");
+  const approvedClaimCopyCollision = compilePromptItem({
+    ...base,
+    facts: { ...base.facts, claims: ["GLASS-LIKE SHINE"] },
+    registry: buildFactRegistry({ ...base.facts, claims: ["GLASS-LIKE SHINE"] }),
+    creativeIr: approvedIr,
+    constraints: {
+      ...base.constraints,
+      approvedCopy: { copy_001: "GLASS-LIKE SHINE" },
+      approvedCopyMeanings: { copy_001: "玻璃般光泽" },
+      claimRegistry: [{ claimId: "claim_001", value: "GLASS-LIKE SHINE", status: "approved", source: "user_verified" }]
+    }
+  });
+  expect(approvedClaimCopyCollision.renderedPromptText.includes("已核验卖点：GLASS-LIKE SHINE"), "Approved claim equal to copy remains a labeled claim source");
+  expect(count(approvedClaimCopyCollision.renderedPromptText, approvedClaimCopyCollision.englishAdCopy) === 1, "Dedicated copy section does not duplicate an approved claim equal to copy");
+  expect(count(appendEnglishAdCopyInstruction(approvedClaimCopyCollision.renderedPromptText, approvedClaimCopyCollision.englishAdCopy), approvedClaimCopyCollision.englishAdCopy) === 1, "Runtime reuses the colliding approved claim without appending a second literal");
+  let pendingClaimLanguageError;
+  const pendingClaimFacts = { ...base.facts, claims: ["clinically proven"] };
+  try {
+    compilePromptItem({
+      ...base,
+      facts: pendingClaimFacts,
+      registry: buildFactRegistry(pendingClaimFacts),
+      constraints: {
+        ...base.constraints,
+        userDirection: "突出 clinically proven 卖点",
+        claimRegistry: [{ claimId: "claim_pending", value: "clinically proven", status: "pending", source: "user_submitted" }]
+      }
+    });
+  } catch (error) {
+    pendingClaimLanguageError = error;
+  }
+  expect(pendingClaimLanguageError?.code === "VALIDATION_ERROR" && pendingClaimLanguageError.details?.leaked?.includes("clinically proven"), "Pending reference-only claim cannot bypass the generated Prompt language gate");
+
+  const renderedVerifiedClaimFacts = { ...base.facts, claims: ["VISIBLE RESULTS"] };
+  const renderedVerifiedClaim = compilePromptItem({
+    ...base,
+    facts: renderedVerifiedClaimFacts,
+    registry: buildFactRegistry(renderedVerifiedClaimFacts),
+    creativeIr: {
+      ...creativeIr(),
+      copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: [], claimRefs: ["claim_verified"] }
+    },
+    constraints: {
+      ...base.constraints,
+      claimRegistry: [{ claimId: "claim_verified", value: "VISIBLE RESULTS", status: "verified", source: "user_verified" }]
+    }
+  });
+  expect(renderedVerifiedClaim.renderedPromptText.includes("已核验卖点：VISIBLE RESULTS"), "Verified claim actually referenced by the item remains an allowed original");
+
+  let unrelatedApprovedClaimLanguageError;
+  const unrelatedApprovedFacts = { ...base.facts, claims: ["UNRELATED APPROVED CLAIM"] };
+  try {
+    compilePromptItem({
+      ...base,
+      facts: unrelatedApprovedFacts,
+      registry: buildFactRegistry(unrelatedApprovedFacts),
+      constraints: {
+        ...base.constraints,
+        userDirection: "突出 UNRELATED APPROVED CLAIM",
+        claimRegistry: [{ claimId: "claim_unrelated", value: "UNRELATED APPROVED CLAIM", status: "approved", source: "user_verified" }]
+      }
+    });
+  } catch (error) {
+    unrelatedApprovedClaimLanguageError = error;
+  }
+  expect(unrelatedApprovedClaimLanguageError?.code === "VALIDATION_ERROR" && unrelatedApprovedClaimLanguageError.details?.leaked?.includes("UNRELATED APPROVED CLAIM"), "Approved claim not rendered by the item cannot become a broad language allowlist escape");
   const groupedClaims = compilePromptItem({
     ...base,
     facts: {

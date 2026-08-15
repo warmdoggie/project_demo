@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { PRODUCT_RETOUCH_POLICY_VERSION } = require("./productRetouchPolicy");
+const { createHttpError } = require("../utils/errors");
 
 const PROMPT_COMPILER_VERSION = "prompt-compiler-v3";
 const PROMPT_VERSION_BUNDLE = Object.freeze({
@@ -37,21 +38,21 @@ function appendEnglishAdCopyInstruction(renderedPromptText, englishAdCopy) {
   const copy = String(englishAdCopy || "").trim();
   const prompt = String(renderedPromptText || "");
   if (!copy) return prompt;
-  const normalizedPrompt = normalizeCopyOccurrences(prompt, copy);
-  return [normalizedPrompt, englishCopyInstruction(copy, normalizedPrompt.includes(copy))].filter(Boolean).join("\n\n");
-}
-
-function normalizeCopyOccurrences(prompt, copy) {
-  const parts = prompt.split(copy);
-  if (parts.length < 3) return prompt;
-  return `${parts.shift()}${copy}${parts.join("")}`;
+  const occurrences = prompt.split(copy).length - 1;
+  if (occurrences > 1) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Review Prompt contains ambiguous repeated English ad copy", {
+      field: "englishAdCopy",
+      occurrences
+    });
+  }
+  return [prompt, englishCopyInstruction(copy, occurrences === 1)].filter(Boolean).join("\n\n");
 }
 
 function englishCopyInstruction(englishAdCopy, copyIsInPrompt = false) {
   return [
     "【画面文字硬约束】",
     copyIsInPrompt
-      ? "正文中唯一出现的英文原文即为新增广告文案，必须逐字使用，不得翻译、改写、增删或替换。"
+      ? "正文中已存在与英文广告文案相同的原文；无需再次添加，只须确保画面广告文案逐字使用该原文，不得翻译、改写、增删或替换。"
       : `新增广告文字必须逐字使用以下英文原文，不得翻译、改写、增删或替换：${englishAdCopy}`,
     "除产品包装原本文字和上述英文广告文案外，不得出现中文广告文字或其他未授权新增文字。"
   ].join("\n");

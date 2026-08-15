@@ -1,6 +1,13 @@
 const { createHttpError } = require("../utils/errors");
 const { assertGeneratedChinese } = require("../services/promptReviewLocalization");
 
+const STYLE_IR_ENUMS = Object.freeze({
+  visualDensity: Object.freeze(["low", "medium", "high"]),
+  negativeSpace: Object.freeze(["top_left", "top_right", "top_center", "bottom_center", "bottom_left", "bottom_right", "side_panel"]),
+  viewAngle: Object.freeze(["front", "front_three_quarter", "side", "top_down", "low_angle", "eye_level", "multiple"]),
+  contrast: Object.freeze(["low", "medium", "high"])
+});
+
 function fail(message, details) {
   throw createHttpError(400, "VALIDATION_ERROR", message, details);
 }
@@ -27,6 +34,18 @@ function text(value, field, maxLength = 300) {
     fail(`${field} must be a non-empty string`, { field, maxLength });
   }
   return value.trim();
+}
+
+function controlledEnum(value, allowed, field) {
+  const actual = text(value, field);
+  if (!allowed.includes(actual)) {
+    fail(`${field} is not allowed`, {
+      field,
+      repairable: true,
+      issues: [{ field, issueType: "enum", expected: [...allowed], actual }]
+    });
+  }
+  return actual;
 }
 
 function textList(value, field, { min = 0, max = 20 } = {}) {
@@ -126,12 +145,12 @@ function validateStyleIr(value, assets = []) {
   exactKeys(palette, ["dominant", "accent", "relationship"], "styleIr.palette");
   exactKeys(typography, ["hierarchy", "character"], "styleIr.typography");
   styleDescription(composition.layoutFamily, "styleIr.composition.layoutFamily");
-  text(composition.visualDensity, "styleIr.composition.visualDensity");
-  text(composition.negativeSpace, "styleIr.composition.negativeSpace");
-  text(camera.viewAngle, "styleIr.camera.viewAngle");
+  controlledEnum(composition.visualDensity, STYLE_IR_ENUMS.visualDensity, "styleIr.composition.visualDensity");
+  controlledEnum(composition.negativeSpace, STYLE_IR_ENUMS.negativeSpace, "styleIr.composition.negativeSpace");
+  controlledEnum(camera.viewAngle, STYLE_IR_ENUMS.viewAngle, "styleIr.camera.viewAngle");
   styleDescription(camera.lensCharacter, "styleIr.camera.lensCharacter");
   styleDescription(lighting.key, "styleIr.lighting.key");
-  text(lighting.contrast, "styleIr.lighting.contrast");
+  controlledEnum(lighting.contrast, STYLE_IR_ENUMS.contrast, "styleIr.lighting.contrast");
   styleDescription(lighting.shadow, "styleIr.lighting.shadow");
   textList(palette.dominant, "styleIr.palette.dominant", { min: 1, max: 12 });
   textList(palette.accent, "styleIr.palette.accent", { max: 12 });

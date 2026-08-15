@@ -35,10 +35,20 @@ function approvedCopyMap(registry = []) {
     .filter((copy) => copy.status === "approved").map((copy) => [copy.copyId, copy.text]));
 }
 
+function copyMeaning(claimValue) {
+  const claim = clean(claimValue);
+  const chineseParts = claim.match(/[\u3400-\u9fff][\u3400-\u9fff，。；、！？：％%0-9×+\-–—/（）()\s]*/gu) || [];
+  const chinese = chineseParts
+    .map((part) => part.trim().replace(/[，。；、！？：\s]+$/u, ""))
+    .filter(Boolean)
+    .join("；");
+  return chinese || "该英文文案对应已核验卖点，暂无中文释义，请人工复核。";
+}
+
 function approvedCopyMeaningMap(registry = []) {
   return Object.fromEntries(registry.flatMap((claim) => (claim.copyCandidates || [])
     .filter((copy) => copy.status === "approved")
-    .map((copy) => [copy.copyId, `审核释义：${claim.value}`])));
+    .map((copy) => [copy.copyId, copyMeaning(claim.value)])));
 }
 
 module.exports = { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims };

@@ -662,6 +662,9 @@ async function savePlanItemPrompt(itemId, input = {}, actorInput) {
     const englishAdCopy = Object.prototype.hasOwnProperty.call(input, "englishAdCopy")
       ? text(input.englishAdCopy)
       : item.englishAdCopy;
+    const englishAdCopyChineseMeaning = englishAdCopy === item.englishAdCopy
+      ? item.englishAdCopyChineseMeaning
+      : "英文文案已修改，中文释义需重新确认。";
     const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
     if (plan?.status === "confirmed") throw createHttpError(409, "PLAN_CONFIRMED", "Confirmed prompts cannot be edited");
     const slot = validateSelectedSlots([item.slotType || item.slotId], plan.factsSnapshot)[0];
@@ -678,8 +681,9 @@ async function savePlanItemPrompt(itemId, input = {}, actorInput) {
       chinesePrompt: prompt,
       renderedPromptText: prompt,
       englishAdCopy,
+      englishAdCopyChineseMeaning,
       promptVersion,
-      promptRevisions: [...item.promptRevisions, { version: promptVersion, chinesePrompt: prompt, englishAdCopy, actorId, createdAt: now }],
+      promptRevisions: [...item.promptRevisions, { version: promptVersion, chinesePrompt: prompt, englishAdCopy, englishAdCopyChineseMeaning, actorId, createdAt: now }],
       updatedAt: now
     };
     return appendAuditLog({

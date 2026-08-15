@@ -503,6 +503,23 @@ async function verifyServerRetryBindsExistingTask() {
   assert.equal(input.existingTask.id, detail.task.id);
 }
 
+async function verifyReloadedCopyMeaningUsesUiOwnedLabel() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const item = promptItemFor("task_copy_meaning", {
+    englishAdCopyChineseMeaning: "英文文案已修改，中文释义需重新确认。"
+  });
+  const plan = { ...planResultFor("task_copy_meaning", "Copy Meaning"), status: "planned" };
+
+  await workspaceApi.openServerTask(taskDetailFor("task_copy_meaning", "Copy Meaning", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_copy_meaning" }
+  });
+
+  const markup = harness.byId("temuPlanItems").innerHTML;
+  assert.match(markup, /<b>中文释义：<\/b>英文文案已修改，中文释义需重新确认。/);
+  assert.doesNotMatch(markup, /<b>中文释义：<\/b>审核释义：/);
+}
+
 async function verifyDelayedPlanningStaysWithOrigin() {
   const planning = deferred();
   const taskCreated = deferred();
@@ -1306,6 +1323,7 @@ async function verifyInjectedRequestBehavior() {
   const tests = [
     verifyDraftCapturePreservesSubmissionIdentity,
     verifyServerRetryBindsExistingTask,
+    verifyReloadedCopyMeaningUsesUiOwnedLabel,
     verifyBlankRestoreAndCompleteServerTask,
     verifySameKeyNewestRenderWins,
     verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait,
@@ -1342,7 +1360,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 189 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 190 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

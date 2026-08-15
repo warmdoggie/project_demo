@@ -1,6 +1,9 @@
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const { buildFactRegistry } = require("../services/promptFactRegistry");
+const { compilePromptItem } = require("../services/promptCompiler");
+const { getSlotSkill } = require("../services/temuSlotSkills");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -147,7 +150,49 @@ async function main() {
   expect(styleCaptured.messages[0].content.includes("Write artist-facing observation descriptions in Simplified Chinese"), "Style policy requires Chinese artist-facing descriptions");
   expect(styleCaptured.messages[1].content[1].image_url.url === "data:image/png;base64,c3R5bGU=", "Style image uses stored object bytes");
 
-  console.log(JSON.stringify({ ok: true, cases: 18, storageDir }, null, 2));
+  const enumRepairBodies = [];
+  const enumRepaired = await analyzeStyleWithConfig({ assets: [styleAsset] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      enumRepairBodies.push(JSON.parse(options.body));
+      return response(enumRepairBodies.length === 1
+        ? { ...style, lighting: { ...style.lighting, contrast: "medium-low" } }
+        : style);
+    }
+  });
+  expect(enumRepairBodies.length === 2, "Invalid Style IR enum is repaired exactly once");
+  const enumRepairRequest = JSON.parse(enumRepairBodies[1].messages.at(-1).content);
+  expect(enumRepairRequest.issues.some((issue) => issue.field === "styleIr.lighting.contrast" && issue.issueType === "enum"), "Style repair receives the structured enum issue");
+  const compileFacts = {
+    productName: "NOVA", brand: "FRAME", packageText: [], lockedText: ["FRAME"], claims: [],
+    dimensions: "120 × 20 mm", sourceAssetIds: ["asset_product"], skus: []
+  };
+  const localized = compilePromptItem({
+    facts: compileFacts,
+    registry: buildFactRegistry(compileFacts),
+    slotInstanceId: "style_enum_slot",
+    slotIndex: 1,
+    skill: getSlotSkill("dimensions"),
+    constraints: {
+      platform: "TEMU", category: "general", generationProvider: "apimart-gemini", visualStyle: "干净商业视觉",
+      approvedCopy: {}, approvedCopyMeanings: {}, claimRegistry: [], styleIr: enumRepaired.data
+    },
+    creativeIr: null,
+    assets: [localAsset, styleAsset]
+  });
+  expect(localized.renderedPromptText.includes("对比度 中等"), "Repaired Style IR enum compiles through strict Chinese localization");
+
+  let twiceInvalidCalls = 0;
+  const twiceInvalid = await expectReject(() => analyzeStyleWithConfig({ assets: [styleAsset] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      twiceInvalidCalls += 1;
+      return response({ ...style, lighting: { ...style.lighting, contrast: twiceInvalidCalls === 1 ? "medium-low" : "cinematic" } });
+    }
+  }), "VALIDATION_ERROR", "A second invalid Style IR enum fails after the single repair");
+  expect(twiceInvalidCalls === 2 && twiceInvalid.details?.issues?.some((issue) => issue.issueType === "enum"), "Style enum repair never makes a second repair attempt");
+
+  console.log(JSON.stringify({ ok: true, cases: 22, storageDir }, null, 2));
 }
 
 main().catch((error) => {

@@ -124,15 +124,18 @@ function styleReferenceLines(styleIr) {
   ].filter(Boolean);
 }
 
-function approvedClaimLines(skill, creativeIr, constraints) {
+function approvedClaims(skill, creativeIr, constraints) {
   const claims = Object.fromEntries((constraints?.claimRegistry || []).map((claim) => [claim.claimId, claim]));
   const referenced = (creativeIr?.copy?.claimRefs || []).map((claimId) => claims[claimId]);
   const grouped = ["core_selling_point", "comparison"].includes(skill.slotId)
     ? (constraints?.claimRegistry || []).filter((claim) => String(claim.value || "").startsWith("SKU "))
     : [];
   return [...new Map([...referenced, ...grouped].filter(Boolean).map((claim) => [claim.claimId, claim])).values()]
-    .filter((claim) => claim && ["verified", "approved"].includes(claim.status))
-    .map((claim) => `已核验卖点：${claim.value}`);
+    .filter((claim) => claim && ["verified", "approved"].includes(claim.status));
+}
+
+function approvedClaimLines(skill, creativeIr, constraints) {
+  return approvedClaims(skill, creativeIr, constraints).map((claim) => `已核验卖点：${claim.value}`);
 }
 
 function selectedCopy(skill, creativeIr, constraints) {
@@ -158,7 +161,7 @@ function copyLines(skill, creativeIr, constraints) {
 function reviewCopyMeaning(value) {
   const meaning = String(value || "").trim();
   if (!meaning) return "";
-  return meaning.startsWith("审核释义：") ? meaning : `审核释义：${meaning}`;
+  return meaning;
 }
 
 function compilePromptItem(input = {}) {
@@ -215,14 +218,14 @@ function compilePromptItem(input = {}) {
   if (!englishAdCopyChineseMeaning) {
     throw createHttpError(400, "VALIDATION_ERROR", "Approved copy is missing a verified Chinese meaning", { copyId: creativeIr?.copy?.approvedCopyId });
   }
-  let renderedPromptText = adaptPromptSections(constraints.generationProvider, sections)
-    .split(englishAdCopy).join("");
+  let renderedPromptText = adaptPromptSections(constraints.generationProvider, sections);
   const suppliedStyleText = String(constraints.visualStyle || "").trim();
   if (suppliedStyleText && !/[\u3400-\u9fff]/u.test(suppliedStyleText)) {
     renderedPromptText = renderedPromptText.split(suppliedStyleText).join("干净、清晰、专业的电商商品视觉");
   }
   const allowedOriginals = [
-    ...(registry?.facts || []).map((fact) => fact.value),
+    ...(registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
+    ...approvedClaims(skill, creativeIr, constraints).map((claim) => claim.value),
     ...(constraints.productVisualIr?.identityAnchors || []).map((anchor) => anchor.value),
     ...(constraints.productVisualIr?.colors || []).map((color) => color.value)
   ];
