@@ -130,8 +130,12 @@ function createVisualResearchRouter({
   }));
 
   router.post("/runs/:runId/compile-preview", route(async (req, res) => {
-    await service.getRunPublic(req.params.runId, req.currentUser);
-    throw createHttpError(409, "GENERATION_APPROVAL_REQUIRED", "Generation requires a separate explicit approval");
+    const { generationApprovalRequired, ...constraintPreview } = await service.compileConstraintPreview({
+      runId: req.params.runId,
+      task: req.body?.task,
+      actor: req.currentUser
+    });
+    sendSuccess(res, { constraintPreview, generationApprovalRequired });
   }));
 
   return router;

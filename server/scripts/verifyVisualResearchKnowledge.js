@@ -174,7 +174,18 @@ async function main() {
         rules: [rule({ ruleId: "owner-edit", section: "compositionTargets", statement: "Keep the product centrally dominant.", fieldId: "D03.F017" })]
       })
     ],
-    visualResearchKnowledgeSnapshots: []
+    visualResearchKnowledgeSnapshots: [],
+    visualAnnotationProjects: [{
+      id: "project-research-1",
+      status: "prepared",
+      preparedManifestDigest: manifestDigest,
+      preparedManifest: { payloadDigest: manifestDigest }
+    }],
+    visualAnnotationSamples: [{
+      id: "sample-1",
+      projectId: "project-research-1",
+      manifestSample: { normalizedCategory: "face", slot: "hero" }
+    }]
   };
   const service = createVisualResearchService({
     readDatabase: async () => db,
@@ -227,6 +238,15 @@ async function main() {
 
   const knowledgeArtifact = await service.publishKnowledge({ runId: "run-publish", actor: owner });
   const knowledge = validateVisualResearchKnowledge(knowledgeArtifact, authority);
+  const publishedRun = await service.getRunPublic("run-publish", owner);
+  assert.deepEqual(publishedRun.availableTaskScopes, [{ category: "face", slotId: "hero" }]);
+  const servicePreview = await service.compileConstraintPreview({
+    runId: "run-publish",
+    task: { taskId: "service-preview", category: "face", slotId: "hero" },
+    actor: owner
+  });
+  assert.equal(servicePreview.generationApprovalRequired, true);
+  assert.deepEqual(servicePreview.includedRuleIds, ["critical-accepted", "scoped-edited"]);
   const wrongDeciderPayload = JSON.parse(JSON.stringify(knowledgeArtifact.payload));
   wrongDeciderPayload.rules.find((item) => item.ruleId === "critical-accepted").ownerDecision.decidedBy = admin.id;
   const wrongDeciderArtifact = authority.sign({

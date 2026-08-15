@@ -3,6 +3,7 @@ const express = require("express");
 const { sendError } = require("../utils/response");
 const { createVisualResearchRouter } = require("../routes/visualResearch");
 const { createVisualResearchService, visualResearchObservationDigest } = require("../services/visualResearchService");
+const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 
 const owner = { id: "owner-1", role: "operator" };
 const admin = { id: "admin-1", role: "admin" };
@@ -18,6 +19,8 @@ const providerContract = {
   baseUrl: "https://private.invalid/provider"
 };
 let sequence = 0;
+let fakeGenerationCalls = 0;
+const artifactAuthority = createHmacArtifactAuthority({ keyId: "visual-research-http-test", secret: "visual-research-http-test-secret" });
 let db = {
   visualAnnotationProjects: [{
     id: "project-1", ownerUserId: owner.id, status: "prepared",
@@ -41,7 +44,8 @@ const service = createVisualResearchService({
   createId: (prefix) => `${prefix}-${++sequence}`,
   projectService: { getProjectInternal: async () => db.visualAnnotationProjects[0] },
   resolveVisualResearchProviderContract: () => providerContract,
-  resolveVisualAnalyzerConfig: () => ({ provider: "provider-test", model: "vision-test" })
+  resolveVisualAnalyzerConfig: () => ({ provider: "provider-test", model: "vision-test" }),
+  artifactAuthority
 });
 const wakes = [];
 const runner = { wake(runId) { wakes.push(runId); return Promise.resolve(); } };
@@ -196,7 +200,7 @@ async function main() {
     db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
       ...run,
       samples: run.samples.map((sample) => sample.sampleId === "sample-1"
-        ? { ...sample, status: "ready", observation: { sampleId: "sample-1", values: [{ fieldId: "D01.F001", state: "observed" }] } }
+        ? { ...sample, status: "ready", observation: { sampleId: "sample-1", values: [{ fieldId: "D01.F001", state: "observed" }, { fieldId: "D03.F017", state: "observed" }] } }
         : { ...sample, status: "excluded", exclusion: { reason: "Unreadable", excludedBy: owner.id, excludedAt: "2026-08-14T00:00:00.000Z" } }),
       synthesis: {
         schemaVersion: "visual-research-synthesis-v1",
@@ -213,6 +217,16 @@ async function main() {
           confidence: 0.9,
           evidenceStrength: "curated_correlation",
           rationale: "The prepared identity evidence supports this lock."
+        }, {
+          ruleId: "rule-edited-http",
+          section: "compositionTargets",
+          statement: "Place the product on the left.",
+          appliesTo: { categories: ["face"], slots: ["hero"] },
+          supportingEvidence: [{ sampleId: "sample-1", fieldIds: ["D03.F017"] }],
+          contradictingEvidence: [],
+          confidence: 0.8,
+          evidenceStrength: "curated_correlation",
+          rationale: "The prepared evidence supports a clear product placement."
         }],
         denominators: { curated: 2, included: 1, ready: 1, failed: 0, excluded: 1 }
       }
@@ -222,19 +236,63 @@ async function main() {
     assert.deepEqual(criticalProjection.payload.data.run.criticalRuleIds, ["rule-critical-http"]);
     assert.equal(criticalProjection.payload.data.run.synthesis.rules[0].requiresOwnerDecision, true);
 
-    const deniedDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/missing/decision`, "admin", { decision: "accepted" });
+    assert.deepEqual(criticalProjection.payload.data.run.availableTaskScopes, [{ category: "face", slotId: "hero" }]);
+    const deniedDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/rule-critical-http/decision`, "admin", { decision: "accepted" });
     assert.equal(deniedDecision.response.status, 403);
-    db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? { ...run, status: "published" } : run) };
-    const immutableDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/missing/decision`, "owner", { decision: "accepted" });
+    const acceptedDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/rule-critical-http/decision`, "owner", { decision: "accepted" });
+    assert.equal(acceptedDecision.response.status, 200);
+    const editedDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/rule-edited-http/decision`, "owner", {
+      decision: "edited",
+      editedStatement: "Place the product centrally with clear breathing room."
+    });
+    assert.equal(editedDecision.response.status, 200);
+    const published = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/publish`, "owner");
+    assert.equal(published.response.status, 200);
+    assert.match(published.payload.data.knowledgeSnapshot.payloadDigest, /^[a-f0-9]{64}$/);
+    const immutableDecision = await request(baseUrl, "PUT", `/api/visual-research/runs/${runId}/rules/rule-critical-http/decision`, "owner", { decision: "accepted" });
     assert.equal(immutableDecision.response.status, 409);
     assert.equal(immutableDecision.payload.error.code, "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE");
 
-    const preview = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/compile-preview`, "owner", {});
-    assert.equal(preview.response.status, 409);
-    assert.equal(preview.payload.error.code, "GENERATION_APPROVAL_REQUIRED");
+    const preview = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/compile-preview`, "owner", {
+      task: { taskId: "preview-1", category: "face", slotId: "hero" }
+    });
+    assert.equal(preview.response.status, 200);
+    assert.equal(preview.payload.data.generationApprovalRequired, true);
+    assert.match(preview.payload.data.constraintPreview.packDigest, /^[a-f0-9]{64}$/);
+    assert.deepEqual(preview.payload.data.constraintPreview.includedRuleIds, ["rule-critical-http", "rule-edited-http"]);
+    assert.equal(fakeGenerationCalls, 0);
+
+    const absentScope = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/compile-preview`, "owner", {
+      task: { taskId: "preview-absent", category: "face", slotId: "product_detail" }
+    });
+    assert.equal(absentScope.response.status, 409);
+    const unsupportedScope = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/compile-preview`, "owner", {
+      task: { taskId: "preview-unsupported", category: "home", slotId: "hero" }
+    });
+    assert.equal(unsupportedScope.response.status, 400);
+
+    const unpublished = await request(baseUrl, "POST", "/api/visual-research/runs", "owner", {
+      projectId: "project-1",
+      researchQuestion: "Unpublished preview must fail"
+    });
+    assert.equal(unpublished.response.status, 201);
+    const unpublishedPreview = await request(baseUrl, "POST", `/api/visual-research/runs/${unpublished.payload.data.run.id}/compile-preview`, "owner", {
+      task: { taskId: "preview-unpublished", category: "face", slotId: "hero" }
+    });
+    assert.equal(unpublishedPreview.response.status, 409);
+
+    const storedArtifact = db.visualResearchKnowledgeSnapshots[0];
+    const tamperedArtifact = JSON.parse(JSON.stringify(storedArtifact));
+    tamperedArtifact.payload.rules[0].machineStatement = "Tampered signed knowledge.";
+    db = { ...db, visualResearchKnowledgeSnapshots: [tamperedArtifact] };
+    const tamperedPreview = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/compile-preview`, "owner", {
+      task: { taskId: "preview-tampered", category: "face", slotId: "hero" }
+    });
+    assert.equal(tamperedPreview.response.status, 400);
+    assert.equal(tamperedPreview.payload.error.code, "VISUAL_ARTIFACT_SIGNATURE_INVALID");
     assert.deepEqual(wakes, [runId, runId, runId, runId]);
 
-    console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 24, fakeGenerationCalls }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

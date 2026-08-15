@@ -4,10 +4,17 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { sanitizeVisualResearchModelMeta, validateVisualResearchObservation } = require("../visualResearch/observationSchema");
 const { buildVisualResearchEvidenceIndex, validateVisualResearchSynthesis, validateVisualResearchText } = require("../visualResearch/synthesisSchema");
-const { createVisualResearchKnowledgeArtifact, isCriticalResearchRule } = require("../visualResearch/constraintAdapter");
+const {
+  SECTION_KEYS,
+  compileResearchConstraintPack,
+  createVisualResearchKnowledgeArtifact,
+  isCriticalResearchRule,
+  validateResearchConstraintPack,
+  validateVisualResearchKnowledge
+} = require("../visualResearch/constraintAdapter");
 const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
 const { contentDigest, SHA256_PATTERN } = require("../visualOntology/artifactSchema");
-const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { getOntologyCatalog, VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { OBSERVATION_SCHEMA_VERSION } = require("../visualResearch/observationSchema");
 const { resolveVisualResearchProviderContract: resolveProviderContractFromCatalog } = require("../config/visualResearchProviderCatalog");
 const { createVisualResearchQuote, quoteDigest } = require("../visualResearch/providerQuote");
@@ -353,7 +360,7 @@ function publicSample(sample) {
   };
 }
 
-function publicRun(run) {
+function publicRun(run, { availableTaskScopes = [] } = {}) {
   const current = withDerivedStatus(run);
   const identifiers = [current.id, current.projectId, current.ownerUserId, current.manifestDigest, current.knowledgeSnapshotId].filter(Boolean).map(text);
   identifiers.forEach(assertSafeTextValue);
@@ -394,6 +401,7 @@ function publicRun(run) {
     criticalRuleIds,
     decisions: (current.decisions || []).map(publicDecision),
     knowledgeSnapshotId: current.knowledgeSnapshotId || null,
+    availableTaskScopes: clone(availableTaskScopes),
     createdAt: current.createdAt,
     updatedAt: current.updatedAt
   };
@@ -432,6 +440,34 @@ function requirePreparedProject(project) {
     throw createHttpError(409, "VISUAL_RESEARCH_PROJECT_NOT_READY", "Prepared visual annotation samples are required");
   }
   return digest;
+}
+
+function preparedTaskScopes(db, run) {
+  const project = (db.visualAnnotationProjects || []).find((item) => item.id === run.projectId);
+  const preparedDigest = text(project?.preparedManifestDigest) || text(project?.preparedManifest?.payloadDigest);
+  if (project?.status !== "prepared" || preparedDigest !== run.manifestDigest) return [];
+  const sampleIds = new Set((run.samples || []).map((sample) => sample.sampleId));
+  const scopes = new Map();
+  (db.visualAnnotationSamples || []).forEach((sample) => {
+    if (sample.projectId !== run.projectId || !sampleIds.has(sample.id)) return;
+    const category = text(sample.manifestSample?.normalizedCategory);
+    const slotId = text(sample.manifestSample?.slot);
+    if (!category || !slotId) return;
+    [category, slotId].forEach(assertSafeTextValue);
+    scopes.set(`${category}\u0000${slotId}`, { category, slotId });
+  });
+  return [...scopes.values()].sort((left, right) => left.category.localeCompare(right.category) || left.slotId.localeCompare(right.slotId));
+}
+
+function validatePreviewTask(task) {
+  const ontology = getOntologyCatalog();
+  const keys = plainObject(task) ? Object.keys(task) : [];
+  if (keys.length !== 3 || !["taskId", "category", "slotId"].every((key) => keys.includes(key))
+    || !text(task.taskId) || text(task.taskId) !== task.taskId
+    || !ontology.supportedCategories.includes(task.category) || !ontology.supportedSlots.includes(task.slotId)) {
+    throw createHttpError(400, "VISUAL_RESEARCH_CONSTRAINT_TASK_INVALID", "Research constraint task scope is invalid");
+  }
+  return { taskId: task.taskId, category: task.category, slotId: task.slotId };
 }
 
 function createVisualResearchService({
@@ -1042,14 +1078,57 @@ function createVisualResearchService({
     return result;
   }
 
+  async function compileConstraintPreview({ runId, task, actor } = {}) {
+    const db = await read();
+    const run = findRun(db, runId);
+    assertAccess(run, actor);
+    if (run.status !== "published" || !text(run.knowledgeSnapshotId)) {
+      throw createHttpError(409, "VISUAL_RESEARCH_NOT_PUBLISHED", "Published visual research knowledge is required");
+    }
+    const knowledgeArtifact = (db.visualResearchKnowledgeSnapshots || [])
+      .find((artifact) => artifact.payloadDigest === run.knowledgeSnapshotId);
+    if (!knowledgeArtifact) {
+      throw createHttpError(409, "VISUAL_RESEARCH_KNOWLEDGE_NOT_READY", "Published visual research knowledge is unavailable");
+    }
+    const authority = artifactAuthority || createArtifactAuthorityFromEnv(process.env);
+    const knowledge = validateVisualResearchKnowledge(knowledgeArtifact, authority);
+    if (knowledge.runId !== run.id || knowledge.projectId !== run.projectId || knowledge.ownerId !== run.ownerUserId) {
+      throw createHttpError(409, "VISUAL_RESEARCH_KNOWLEDGE_MISMATCH", "Published visual research knowledge does not match the run");
+    }
+    const safeTask = validatePreviewTask(task);
+    const scopes = preparedTaskScopes(db, run);
+    if (!scopes.length) {
+      throw createHttpError(409, "VISUAL_RESEARCH_PREPARED_MANIFEST_UNAVAILABLE", "The prepared manifest bound to this run is unavailable");
+    }
+    if (!scopes.some((scope) => scope.category === safeTask.category && scope.slotId === safeTask.slotId)) {
+      throw createHttpError(409, "VISUAL_RESEARCH_TASK_SCOPE_UNAVAILABLE", "The requested task scope is not in the prepared manifest");
+    }
+    const packArtifact = compileResearchConstraintPack({ knowledgeArtifact, task: safeTask, authority });
+    const payload = validateResearchConstraintPack(packArtifact, { knowledgeArtifact, task: safeTask }, authority);
+    const sections = SECTION_KEYS.map((name) => ({
+      name,
+      count: payload[name].length,
+      rules: payload[name].map(({ code, text: ruleText }) => ({ code, text: ruleText }))
+    }));
+    return {
+      packDigest: packArtifact.payloadDigest,
+      task: clone(safeTask),
+      sections,
+      includedRuleIds: sections.flatMap((section) => section.rules.map(({ code }) => code)),
+      manualReviewTriggers: sections.find(({ name }) => name === "manualReviewTriggers").rules,
+      generationApprovalRequired: true
+    };
+  }
+
   async function getRunInternal(runId) {
     return clone(withDerivedStatus(findRun(await read(), runId)));
   }
 
   async function getRunPublic(runId, actor) {
-    const run = findRun(await read(), runId);
+    const db = await read();
+    const run = findRun(db, runId);
     assertAccess(run, actor);
-    return publicRun(run);
+    return publicRun(run, { availableTaskScopes: preparedTaskScopes(db, run) });
   }
 
   return {
@@ -1068,6 +1147,7 @@ function createVisualResearchService({
     retrySynthesis,
     recordRuleDecision,
     publishKnowledge,
+    compileConstraintPreview,
     getRunInternal,
     getRunPublic
   };
