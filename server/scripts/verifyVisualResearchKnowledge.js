@@ -2,6 +2,8 @@ const assert = require("node:assert/strict");
 const { createVisualResearchService } = require("../services/visualResearchService");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
+const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { providerContract } = require("../visualResearch/providerQuote");
 const {
   compileResearchConstraintPack,
   createVisualResearchKnowledgeArtifact,
@@ -17,6 +19,16 @@ const authority = createHmacArtifactAuthority({
 });
 const publishedAt = "2026-08-14T08:00:00.000Z";
 const manifestDigest = "a".repeat(64);
+const researchQuestion = "Which visual patterns should be reused?";
+const canonicalModel = providerContract({
+  roleConfig: { provider: "mock", model: "vision-test" },
+  observationCostCny: 0,
+  synthesisCostCny: 0,
+  manifestDigest,
+  ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+  analysisContractVersion: "visual-research-observation-v1",
+  researchQuestion
+});
 
 function rule({ ruleId, section, statement, fieldId, appliesTo, evidenceStrength = "curated_correlation", evidenceProvenance = null }) {
   return {
@@ -76,10 +88,10 @@ function storedRun(id, { decisions, rules = synthesis.rules } = {}) {
     id,
     projectId: "project-research-1",
     ownerUserId: owner.id,
-    researchQuestion: "Which visual patterns should be reused?",
+    researchQuestion,
     status: "awaiting_decisions",
     manifestDigest,
-    model: { provider: "mock", requestedModel: "vision-test", estimatedCostPerCallCny: 0 },
+    model: canonicalModel,
     approvals: {
       smoke: { approvedBy: owner.id, approvedAt: publishedAt, provider: "mock", requestedModel: "vision-test", imageCount: 1, estimatedCalls: 1, estimatedCostCny: 0 },
       remaining: { approvedBy: owner.id, approvedAt: publishedAt, provider: "mock", requestedModel: "vision-test", imageCount: 0, estimatedCalls: 0, estimatedCostCny: 0 }
