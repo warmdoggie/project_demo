@@ -4,6 +4,7 @@ const mockPromptAgent = require("../agents/mockTemuPromptAgent");
 const { validateCreativeIr } = require("../agents/creativeIrValidator");
 const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
+const { approvedCopyMap, approvedCopyMeaningMap } = require("../services/promptClaimRegistry");
 const { compilePromptItem } = require("../services/promptCompiler");
 const { buildAssetManifest } = require("../services/promptExecutionPackage");
 const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
@@ -27,6 +28,14 @@ async function compileFixture(fixture) {
   const productVisualIr = validateProductVisualIr(productResult.data, [productAsset]);
   const styleIr = validateStyleIr(styleResult.data, [styleAsset]);
   const registry = buildFactRegistry(fixture.facts);
+  const claimRegistry = fixture.claimRegistry.map((claim) => claim.status === "approved" && !claim.copyCandidates
+    ? {
+      ...claim,
+      copyCandidates: Object.entries(fixture.approvedCopy).map(([copyId, text]) => ({ copyId, text, status: "approved" }))
+    }
+    : claim);
+  const approvedCopy = approvedCopyMap(claimRegistry);
+  const approvedCopyMeanings = approvedCopyMeaningMap(claimRegistry);
   const skill = getSlotSkill(fixture.slotId);
   const strategy = resolvePromptStrategy({
     platform: "TEMU",
@@ -51,12 +60,12 @@ async function compileFixture(fixture) {
       generationProvider: "apimart-gemini",
       productVisualIr,
       styleIr,
-      claimRegistry: fixture.claimRegistry,
-      approvedCopy: fixture.approvedCopy
+      claimRegistry,
+      approvedCopy
     });
     creativeIr = validateCreativeIr(planned.items, [{ id: fixture.slotId }], registry, {
-      approvedCopy: fixture.approvedCopy,
-      claimRegistry: fixture.claimRegistry,
+      approvedCopy,
+      claimRegistry,
       assetManifest: buildAssetManifest(assetManifestInput),
       strategies: { [fixture.slotId]: strategy }
     })[0];
@@ -70,15 +79,16 @@ async function compileFixture(fixture) {
       category: fixture.category,
       generationProvider: "apimart-gemini",
       visualStyle: fixture.visualStyle,
-      approvedCopy: fixture.approvedCopy,
-      claimRegistry: fixture.claimRegistry,
+      approvedCopy,
+      approvedCopyMeanings,
+      claimRegistry,
       productVisualIr,
       styleIr
     },
     creativeIr,
     assets: assetManifestInput
   };
-  return { first: compilePromptItem(input), second: compilePromptItem(input) };
+  return { first: compilePromptItem(input), second: compilePromptItem(input), approvedCopyMeanings };
 }
 
 async function main() {
@@ -90,7 +100,7 @@ async function main() {
   let deterministicMatches = 0;
 
   for (const fixture of fixtures) {
-    const { first, second } = await compileFixture(fixture);
+    const { first, second, approvedCopyMeanings } = await compileFixture(fixture);
     for (const fact of fixture.requiredFacts) {
       requiredFactChecks += 1;
       if (count(first.renderedPromptText, fact) === 1) requiredFactPasses += 1;
@@ -101,7 +111,9 @@ async function main() {
       if (first.renderedPromptText.includes(forbidden)) unauthorizedClaims += 1;
     }
     if (fixture.expectedApprovedCopy) {
-      expect(first.renderedPromptText.includes(fixture.expectedApprovedCopy), `${fixture.id}: approved copy must appear`);
+      expect(first.englishAdCopy === fixture.expectedApprovedCopy, `${fixture.id}: approved copy must remain separate from the Chinese review prompt`);
+      expect(!first.renderedPromptText.includes(fixture.expectedApprovedCopy), `${fixture.id}: approved copy must not leak into the Chinese review prompt`);
+      expect(first.englishAdCopyChineseMeaning === approvedCopyMeanings.copy_dewy, `${fixture.id}: approved copy must retain its review meaning`);
     }
     expect(first.assetManifest.map((asset) => asset.role).join(",") === fixture.expectedAssetRoles.join(","), `${fixture.id}: asset roles must remain distinct and ordered`);
     expect(/^[a-f0-9]{64}$/.test(first.inputFingerprint), `${fixture.id}: fingerprint must be SHA-256`);
