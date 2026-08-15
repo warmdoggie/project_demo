@@ -161,6 +161,71 @@ function denominators(run) {
   };
 }
 
+function synthesisAllowanceAvailable(run) {
+  return (run.quotes || []).some((quote) => quote.confirmedAt
+    && quote.providerContractDigest === run.model?.contractDigest
+    && Number(quote.consumed?.synthesis || 0) < Number(quote.operations?.synthesis || 0));
+}
+
+function terminalEvidence(run) {
+  const counts = sampleCounts(run);
+  return Boolean(!counts.waiting && !counts.pending && !counts.running && counts.ready);
+}
+
+function normalizedSynthesisWork(run) {
+  const observationDigest = visualResearchObservationDigest(run);
+  const providerContractDigest = text(run.model?.contractDigest);
+  const stored = plainObject(run.synthesisWork) ? run.synthesisWork : null;
+  const bindingMatches = stored?.observationDigest === observationDigest
+    && stored?.providerContractDigest === providerContractDigest;
+  if (run.synthesis) {
+    return {
+      status: "ready",
+      observationDigest,
+      providerContractDigest,
+      attempts: Math.max(1, Number(stored?.attempts || 0)),
+      failure: null,
+      claim: null,
+      updatedAt: text(stored?.updatedAt) || run.updatedAt
+    };
+  }
+  if (bindingMatches && ["running", "failed"].includes(stored.status)) {
+    return {
+      status: stored.status,
+      observationDigest,
+      providerContractDigest,
+      attempts: Math.max(0, Number(stored.attempts || 0)),
+      failure: stored.status === "failed" ? sanitizeFailure(stored.failure) : null,
+      claim: stored.status === "running" ? clone(stored.claim) : null,
+      updatedAt: text(stored.updatedAt) || run.updatedAt
+    };
+  }
+  if (bindingMatches && stored.status === "pending" && terminalEvidence(run)) {
+    return {
+      status: "pending",
+      observationDigest,
+      providerContractDigest,
+      attempts: Math.max(0, Number(stored.attempts || 0)),
+      failure: null,
+      claim: null,
+      updatedAt: text(stored.updatedAt) || run.updatedAt
+    };
+  }
+  return {
+    status: terminalEvidence(run) && synthesisAllowanceAvailable(run) ? "pending" : "waiting_approval",
+    observationDigest,
+    providerContractDigest,
+    attempts: bindingMatches ? Math.max(0, Number(stored?.attempts || 0)) : Math.max(0, Number(stored?.attempts || 0)),
+    failure: null,
+    claim: null,
+    updatedAt: run.updatedAt
+  };
+}
+
+function withNormalizedSynthesisWork(run) {
+  return { ...run, synthesisWork: normalizedSynthesisWork(run) };
+}
+
 function derivedStatus(run) {
   if (run.status === "published") return "published";
   if (run.synthesis) return "awaiting_decisions";
@@ -176,7 +241,8 @@ function derivedStatus(run) {
 }
 
 function withDerivedStatus(run) {
-  return { ...run, status: derivedStatus(run) };
+  const normalized = withNormalizedSynthesisWork(run);
+  return { ...normalized, status: derivedStatus(normalized) };
 }
 
 function publicApproval(approval) {
@@ -230,6 +296,17 @@ function publicQuote(quote) {
       observation: payload.operations.observation - quote.consumed.observation,
       synthesis: payload.operations.synthesis - quote.consumed.synthesis
     }
+  };
+}
+
+function publicSynthesisWork(work) {
+  return {
+    status: work.status,
+    observationDigest: work.observationDigest,
+    providerContractDigest: work.providerContractDigest,
+    attempts: work.attempts,
+    failure: work.failure ? sanitizeFailure(work.failure) : null,
+    updatedAt: work.updatedAt
   };
 }
 
@@ -313,6 +390,7 @@ function publicRun(run) {
     denominators: denominators(current),
     samples: current.samples.map(publicSample),
     synthesis: publicSynthesis,
+    synthesisWork: publicSynthesisWork(current.synthesisWork),
     criticalRuleIds,
     decisions: (current.decisions || []).map(publicDecision),
     knowledgeSnapshotId: current.knowledgeSnapshotId || null,
@@ -439,6 +517,7 @@ function createVisualResearchService({
         createdAt: now,
         updatedAt: now
       };
+      created = withDerivedStatus(created);
       return { ...db, visualResearchRuns: [created, ...(db.visualResearchRuns || [])] };
     });
     return publicRun(created);
@@ -472,7 +551,10 @@ function createVisualResearchService({
         throw createHttpError(409, "VISUAL_RESEARCH_SAMPLE_NOT_FAILED", "Only a failed observation can be retried");
       }
     } else if (phase === "synthesis_retry") {
-      if (run.synthesisWork?.status !== "failed") {
+      const work = normalizedSynthesisWork(run);
+      const retryableFailure = work.status === "failed" && work.failure?.retryable === true;
+      const evidenceChangedAfterAttempt = work.status === "waiting_approval" && work.attempts > 0 && terminalEvidence(run);
+      if (!retryableFailure && !evidenceChangedAfterAttempt) {
         throw createHttpError(409, "VISUAL_RESEARCH_SYNTHESIS_NOT_FAILED", "Only failed synthesis can be retried");
       }
     } else {
@@ -504,12 +586,6 @@ function createVisualResearchService({
       quote: confirmed,
       run: { ...run, quotes: (run.quotes || []).map((item) => item.id === confirmed.id ? confirmed : item) }
     };
-  }
-
-  function hasConfirmedAllowance(run, operation) {
-    return (run.quotes || []).some((quote) => quote.confirmedAt
-      && quote.providerContractDigest === run.model.contractDigest
-      && quote.consumed[operation] < quote.operations[operation]);
   }
 
   async function getOperationQuote({ runId, phase, sampleId, actor } = {}) {
@@ -651,7 +727,9 @@ function createVisualResearchService({
         approval: {
           provider: quote.provider,
           requestedModel: quote.requestedModel,
-          approvedAt: quote.confirmedAt
+          approvedAt: quote.confirmedAt,
+          quoteDigest: quote.digest,
+          providerContractDigest: quote.providerContractDigest
         }
       };
       return replaceRun(db, nextRun);
@@ -763,25 +841,137 @@ function createVisualResearchService({
     return publicRun(result);
   }
 
-  async function saveSynthesis({ runId, synthesis, expectedObservationDigest } = {}) {
+  function synthesisClaim(run, input, now) {
+    const work = normalizedSynthesisWork(run);
+    if (work.status !== "running" || work.claim?.claimId !== text(input.claimId)
+      || work.observationDigest !== text(input.expectedObservationDigest)
+      || work.observationDigest !== visualResearchObservationDigest(run)
+      || work.providerContractDigest !== text(run.model?.contractDigest)
+      || text(work.claim?.leaseExpiresAt) <= now) {
+      throw createHttpError(409, "VISUAL_RESEARCH_SYNTHESIS_CLAIM_STALE", "The visual research synthesis claim is stale");
+    }
+    return work;
+  }
+
+  async function claimSynthesis(runId) {
+    let claimed = null;
+    await mutate((db) => {
+      const storedRun = findRun(db, runId);
+      const run = withNormalizedSynthesisWork(storedRun);
+      if (run.status === "published" || run.synthesis || !terminalEvidence(run)) return db;
+      const now = nowDate(clock);
+      const nowIso = now.toISOString();
+      const work = run.synthesisWork;
+      if (work.status === "failed" || (work.status === "running" && text(work.claim?.leaseExpiresAt) > nowIso)) return db;
+      const quoteIndex = (run.quotes || []).findIndex((quote) => quote.confirmedAt
+        && quote.providerContractDigest === run.model.contractDigest
+        && quote.consumed.synthesis < quote.operations.synthesis);
+      if (quoteIndex < 0) return db;
+      const quote = run.quotes[quoteIndex];
+      const quotes = [...run.quotes];
+      quotes[quoteIndex] = {
+        ...quote,
+        consumed: { ...quote.consumed, synthesis: quote.consumed.synthesis + 1 }
+      };
+      const claimId = id("visual_research_synthesis_claim");
+      const leaseExpiresAt = new Date(now.getTime() + CLAIM_LEASE_MS).toISOString();
+      const synthesisWork = {
+        status: "running",
+        observationDigest: visualResearchObservationDigest(run),
+        providerContractDigest: run.model.contractDigest,
+        attempts: work.attempts + 1,
+        failure: null,
+        claim: { claimId, claimedAt: nowIso, leaseExpiresAt },
+        updatedAt: nowIso
+      };
+      const nextRun = withDerivedStatus({ ...run, quotes, synthesisWork, updatedAt: nowIso });
+      claimed = {
+        run: clone(nextRun),
+        claimId,
+        observationDigest: synthesisWork.observationDigest,
+        providerContractDigest: synthesisWork.providerContractDigest,
+        claimedAt: nowIso,
+        leaseExpiresAt,
+        attempt: synthesisWork.attempts
+      };
+      return replaceRun(db, nextRun);
+    });
+    return claimed;
+  }
+
+  async function completeSynthesis(input = {}) {
     let result;
     await mutate((db) => {
-      const run = findRun(db, runId);
+      const run = findRun(db, input.runId);
       assertMutable(run);
-      if (expectedObservationDigest !== undefined
-        && text(expectedObservationDigest) !== visualResearchObservationDigest(run)) {
-        throw createHttpError(409, "VISUAL_RESEARCH_SYNTHESIS_STALE", "Visual research observations changed before synthesis could be saved");
-      }
-      const counts = sampleCounts(run);
-      if (!hasConfirmedAllowance(run, "synthesis") || counts.waiting || counts.pending || counts.running || !counts.ready) {
-        throw createHttpError(409, "VISUAL_RESEARCH_BATCH_NOT_READY", "All approved observations must be terminal before synthesis");
-      }
-      const validatedSynthesis = normalizeSynthesis(synthesis, run);
       const now = nowDate(clock).toISOString();
-      result = withDerivedStatus({ ...run, synthesis: validatedSynthesis, decisions: [], updatedAt: now });
+      const work = synthesisClaim(run, input, now);
+      const synthesis = normalizeSynthesis(input.synthesis, run);
+      const synthesisWork = {
+        ...work,
+        status: "ready",
+        failure: null,
+        claim: null,
+        updatedAt: now
+      };
+      result = withDerivedStatus({ ...run, synthesis, synthesisWork, decisions: [], updatedAt: now });
       return replaceRun(db, result);
     });
     return clone(result.synthesis);
+  }
+
+  async function failSynthesis(input = {}) {
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, input.runId);
+      assertMutable(run);
+      const now = nowDate(clock).toISOString();
+      const work = synthesisClaim(run, input, now);
+      const synthesisWork = {
+        ...work,
+        status: "failed",
+        failure: sanitizeFailure(input.failure),
+        claim: null,
+        updatedAt: now
+      };
+      result = withDerivedStatus({ ...run, synthesis: null, synthesisWork, decisions: [], updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return publicSynthesisWork(result.synthesisWork);
+  }
+
+  async function retrySynthesis({ runId, confirm, quoteDigest: expectedDigest, actor } = {}) {
+    confirmationRequired(confirm);
+    let result;
+    await mutate((db) => {
+      const storedRun = findRun(db, runId);
+      assertOwnerAction(storedRun, actor);
+      assertMutable(storedRun);
+      const run = withNormalizedSynthesisWork(storedRun);
+      const work = run.synthesisWork;
+      const retryableFailure = work.status === "failed" && work.failure?.retryable === true;
+      const evidenceChangedAfterAttempt = work.status === "waiting_approval" && work.attempts > 0 && terminalEvidence(run);
+      if (!retryableFailure && !evidenceChangedAfterAttempt) {
+        throw createHttpError(409, "VISUAL_RESEARCH_SYNTHESIS_NOT_RETRYABLE", "Visual research synthesis is not retryable");
+      }
+      const now = nowDate(clock).toISOString();
+      const quote = confirmedQuote(run, {
+        phase: "synthesis_retry", sampleId: null, quoteDigest: expectedDigest, actor, now
+      });
+      const confirmed = confirmStoredQuote(run, quote, actor, now);
+      const synthesisWork = {
+        status: "pending",
+        observationDigest: visualResearchObservationDigest(run),
+        providerContractDigest: run.model.contractDigest,
+        attempts: work.attempts,
+        failure: null,
+        claim: null,
+        updatedAt: now
+      };
+      result = withDerivedStatus({ ...confirmed.run, synthesis: null, synthesisWork, decisions: [], updatedAt: now });
+      return replaceRun(db, result);
+    });
+    return publicRun(result);
   }
 
   async function recordRuleDecision({ runId, ruleId, decision, editedStatement, rationale, actor } = {}) {
@@ -853,7 +1043,7 @@ function createVisualResearchService({
   }
 
   async function getRunInternal(runId) {
-    return clone(findRun(await read(), runId));
+    return clone(withDerivedStatus(findRun(await read(), runId)));
   }
 
   async function getRunPublic(runId, actor) {
@@ -872,7 +1062,10 @@ function createVisualResearchService({
     failObservation,
     retryObservation,
     excludeObservation,
-    saveSynthesis,
+    claimSynthesis,
+    completeSynthesis,
+    failSynthesis,
+    retrySynthesis,
     recordRuleDecision,
     publishKnowledge,
     getRunInternal,

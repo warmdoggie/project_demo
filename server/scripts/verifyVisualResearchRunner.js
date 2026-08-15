@@ -1,13 +1,37 @@
 const assert = require("node:assert/strict");
 const { createVisualResearchObservationAdapter } = require("../agents/visualResearchObservationAdapter");
 const { createVisualResearchService } = require("../services/visualResearchService");
-const { createVisualResearchRunner } = require("../services/visualResearchRunner");
+const { createVisualResearchRunner, scheduleVisualResearchRecovery } = require("../services/visualResearchRunner");
 const { createVisualResearchSynthesisTransport } = require("../agents/visualResearchSynthesisTransport");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
 
 const now = "2026-08-14T00:00:00.000Z";
 const approval = { approvedBy: "owner-1", approvedAt: now, provider: "mock", requestedModel: "vision-test" };
+const providerContractDigest = "b".repeat(64);
+
+function confirmedQuote(id, phase, operations, consumed, sampleId = null) {
+  return {
+    id,
+    digest: id.padEnd(64, "0").slice(0, 64),
+    phase,
+    sampleId,
+    provider: "mock",
+    requestedModel: "vision-test",
+    providerContractDigest,
+    operations,
+    totalCalls: operations.observation + operations.synthesis,
+    observationCostCny: 0,
+    synthesisCostCny: 0,
+    estimatedCostCny: 0,
+    createdAt: now,
+    expiresAt: "2026-08-14T00:15:00.000Z",
+    observationDigest: "a".repeat(64),
+    confirmedBy: "owner-1",
+    confirmedAt: now,
+    consumed
+  };
+}
 
 function sourceSample(sampleId, projectId = "project-1") {
   return {
@@ -38,15 +62,16 @@ function storedSample(sampleId, status, extra = {}) {
 }
 
 function runFixture(id, samples, approvals = { smoke: approval, remaining: approval }, projectId = "project-1") {
-  return {
+  const run = {
     id,
     projectId,
     ownerUserId: "owner-1",
     researchQuestion: "Extract reusable hero-image rules.",
     status: "analyzing_remaining",
     manifestDigest: `manifest-digest-${id}`,
-    model: { provider: "mock", requestedModel: "vision-test", estimatedCostPerCallCny: 0 },
+    model: { provider: "mock", requestedModel: "vision-test", observationCostCny: 0, synthesisCostCny: 0, contractDigest: providerContractDigest },
     approvals,
+    quotes: [],
     samples,
     synthesis: null,
     decisions: [],
@@ -54,6 +79,30 @@ function runFixture(id, samples, approvals = { smoke: approval, remaining: appro
     createdAt: now,
     updatedAt: now
   };
+  if (approvals.smoke?.provider === "mock" && approvals.smoke?.requestedModel === "vision-test") {
+    const consumed = samples[0]?.status === "pending" || samples[0]?.status === "waiting" ? 0 : 1;
+    run.quotes.push(confirmedQuote(`${id}-smoke`, "smoke", { observation: 1, synthesis: 0 }, { observation: consumed, synthesis: 0 }));
+  }
+  if (approvals.remaining?.provider === "mock" && approvals.remaining?.requestedModel === "vision-test") {
+    const remainingSamples = samples.slice(1);
+    const consumed = remainingSamples.filter((sample) => !["pending", "waiting"].includes(sample.status)).length;
+    run.quotes.push(confirmedQuote(
+      `${id}-completion`,
+      "completion",
+      { observation: remainingSamples.length, synthesis: 1 },
+      { observation: consumed, synthesis: 0 }
+    ));
+  }
+  samples.filter((sample) => sample.quotePhase === "observation_retry").forEach((sample) => {
+    run.quotes.push(confirmedQuote(
+      `${id}-${sample.sampleId}-retry`,
+      "observation_retry",
+      { observation: 1, synthesis: 0 },
+      { observation: 0, synthesis: 0 },
+      sample.sampleId
+    ));
+  });
+  return run;
 }
 
 function observationPayload(task) {
@@ -75,6 +124,17 @@ function observationPayload(task) {
 }
 
 async function main() {
+  let detachedRecoveryCalls = 0;
+  const scheduled = scheduleVisualResearchRecovery({
+    recover: () => {
+      detachedRecoveryCalls += 1;
+      return new Promise(() => undefined);
+    },
+    onError: () => assert.fail("a pending recovery must not report an error")
+  });
+  assert.equal(scheduled, undefined, "background visual-research recovery returns synchronously");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(detachedRecoveryCalls, 1);
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   process.env.VISUAL_ANALYZER_MODEL = "vision-test";
   let structuredTransportCalls = 0;
@@ -118,6 +178,7 @@ async function main() {
       runFixture("run-smoke", smokeSampleIds.map((sampleId, index) => storedSample(sampleId, index < 2 ? "pending" : "waiting")), { smoke: approval, remaining: null }, "project-smoke"),
       runFixture("run-recovery-pending", [storedSample("recovery-pending", "pending")], undefined, "project-recovery-pending"),
       runFixture("run-recovery-expired", [storedSample("recovery-expired", "running", {
+        quotePhase: "observation_retry",
         claim: { claimId: "interrupted-claim", claimedAt: "2026-08-13T23:00:00.000Z", leaseExpiresAt: "2026-08-13T23:05:00.000Z" }
       })], undefined, "project-recovery-expired"),
       runFixture("run-recovery-unapproved", [storedSample("recovery-unapproved", "pending")], { smoke: null, remaining: null }, "project-recovery-unapproved")
@@ -229,7 +290,17 @@ async function main() {
   assert.equal(synthesisCalls, 1, "one stable terminal observation snapshot is synthesized once");
   const firstObservation = structuredClone(mainRun.samples[0].observation);
 
-  await service.retryObservation({ runId: "run-1", sampleId: "sample-2", actor: { id: "owner-1", role: "user" } });
+  const mainRetryQuote = await service.getOperationQuote({ runId: "run-1", phase: "observation_retry", sampleId: "sample-2", actor: { id: "owner-1", role: "user" } });
+  await service.retryObservation({
+    runId: "run-1", sampleId: "sample-2", confirm: true, quoteDigest: mainRetryQuote.digest,
+    actor: { id: "owner-1", role: "user" }
+  });
+  await runner.wake("run-1");
+  const mainSynthesisRetryQuote = await service.getOperationQuote({ runId: "run-1", phase: "synthesis_retry", actor: { id: "owner-1", role: "user" } });
+  await service.retrySynthesis({
+    runId: "run-1", confirm: true, quoteDigest: mainSynthesisRetryQuote.digest,
+    actor: { id: "owner-1", role: "user" }
+  });
   await runner.wake("run-1");
   mainRun = await service.getRunInternal("run-1");
   assert.deepEqual(mainRun.samples.map(({ status }) => status), ["ready", "ready", "ready"]);
@@ -254,7 +325,13 @@ async function main() {
     requestStructuredText: async () => {
       digestSynthesisCalls += 1;
       if (digestSynthesisCalls === 1) {
-        await service.retryObservation({ runId: "run-digest", sampleId: "digest-2", actor: { id: "owner-1", role: "user" } });
+        const quote = await service.getOperationQuote({
+          runId: "run-digest", phase: "observation_retry", sampleId: "digest-2", actor: { id: "owner-1", role: "user" }
+        });
+        await service.retryObservation({
+          runId: "run-digest", sampleId: "digest-2", confirm: true, quoteDigest: quote.digest,
+          actor: { id: "owner-1", role: "user" }
+        });
       }
       return {
         data: {
@@ -277,6 +354,13 @@ async function main() {
       return `data:${asset.mimeType};base64,aW1hZ2U=`;
     },
     clock: () => new Date(now)
+  });
+  await digestRunner.wake("run-digest");
+  await digestRunner.wake("run-digest");
+  const digestSynthesisRetryQuote = await service.getOperationQuote({ runId: "run-digest", phase: "synthesis_retry", actor: { id: "owner-1", role: "user" } });
+  await service.retrySynthesis({
+    runId: "run-digest", confirm: true, quoteDigest: digestSynthesisRetryQuote.digest,
+    actor: { id: "owner-1", role: "user" }
   });
   await digestRunner.wake("run-digest");
   const digestRun = await service.getRunInternal("run-digest");
@@ -314,11 +398,11 @@ async function main() {
   const saveRaceRunner = createVisualResearchRunner({
     service: {
       ...service,
-      saveSynthesis: async (input) => {
+      completeSynthesis: async (input) => {
         if (saveRaceMutations++ === 0) {
           await service.excludeObservation({ runId: "run-save-race", sampleId: "save-race-failed", reason: "Excluded during compare-and-save race", actor: { id: "owner-1", role: "user" } });
         }
-        return service.saveSynthesis(input);
+        return service.completeSynthesis(input);
       }
     },
     observationAdapter,
@@ -326,6 +410,12 @@ async function main() {
     readDatabase,
     assetToDataUrl: async () => "data:image/png;base64,aW1hZ2U=",
     clock: () => new Date(now)
+  });
+  await saveRaceRunner.wake("run-save-race");
+  const saveRaceRetryQuote = await service.getOperationQuote({ runId: "run-save-race", phase: "synthesis_retry", actor: { id: "owner-1", role: "user" } });
+  await service.retrySynthesis({
+    runId: "run-save-race", confirm: true, quoteDigest: saveRaceRetryQuote.digest,
+    actor: { id: "owner-1", role: "user" }
   });
   await saveRaceRunner.wake("run-save-race");
   const saveRaceRun = await service.getRunInternal("run-save-race");
@@ -440,7 +530,7 @@ async function main() {
             ...db,
             visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
               ...run,
-              approvals: { ...run.approvals, smoke: { ...run.approvals.smoke, requestedModel: "changed-after-claim" } }
+              model: { ...run.model, requestedModel: "changed-after-claim" }
             } : run)
           };
         }
@@ -506,9 +596,11 @@ async function main() {
   });
   const isolatedRecovered = await isolatedRecoveryRunner.recoverInterruptedRuns();
   assert.deepEqual(isolatedRecovered.sort(), ["run-recovery-synthesis-fail", "run-recovery-synthesis-success"]);
-  assert.equal((await service.getRunInternal("run-recovery-synthesis-fail")).synthesis, null, "provider outage leaves synthesis retryable");
+  const failedRecoveryRun = await service.getRunInternal("run-recovery-synthesis-fail");
+  assert.equal(failedRecoveryRun.synthesis, null, "provider outage leaves synthesis retryable");
+  assert.deepEqual(failedRecoveryRun.synthesisWork.failure, { category: "unavailable", retryable: true });
   assert.ok((await service.getRunInternal("run-recovery-synthesis-success")).synthesis, "one recovery failure does not block another run");
-  assert.deepEqual(isolatedRecoveryErrors, [{ runId: "run-recovery-synthesis-fail", category: "unavailable", retryable: true }]);
+  assert.deepEqual(isolatedRecoveryErrors, [], "persisted provider failures do not escape background recovery");
   assert.equal(JSON.stringify(isolatedRecoveryErrors).includes("raw body"), false, "recovery diagnostics remain sanitized");
 
   assert.ok(transportCalls.every(({ asset }) => asset.url.startsWith("data:image/png;base64,")), "provider inputs contain resolved bytes rather than private storage locations");
@@ -533,7 +625,9 @@ async function main() {
         if (terminalReads > 3) throw new Error("runner repeated a terminal snapshot without a synthesis transport");
         return terminalRun;
       },
-      saveSynthesis: async () => undefined
+      claimSynthesis: async () => null,
+      completeSynthesis: async () => undefined,
+      failSynthesis: async () => undefined
     },
     observationAdapter,
     synthesizer: null,

@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const express = require("express");
 const { sendError } = require("../utils/response");
 const { createVisualResearchRouter } = require("../routes/visualResearch");
-const { createVisualResearchService } = require("../services/visualResearchService");
+const { createVisualResearchService, visualResearchObservationDigest } = require("../services/visualResearchService");
 
 const owner = { id: "owner-1", role: "operator" };
 const admin = { id: "admin-1", role: "admin" };
@@ -155,6 +155,44 @@ async function main() {
     const excluded = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/samples/sample-2/exclude`, "owner", { reason: "Unreadable image" });
     assert.equal(excluded.response.status, 200);
 
+    const retrySnapshot = await service.getRunInternal(runId);
+    const retryObservationDigest = visualResearchObservationDigest(retrySnapshot);
+    db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
+      ...run,
+      quotes: run.quotes.map((quote) => quote.phase === "completion"
+        ? { ...quote, consumed: { ...quote.consumed, synthesis: 1 } } : quote),
+      synthesisWork: {
+        status: "failed",
+        observationDigest: retryObservationDigest,
+        providerContractDigest: run.model.contractDigest,
+        attempts: 1,
+        failure: { category: "unavailable", retryable: true },
+        claim: null,
+        updatedAt: "2026-08-14T00:00:00.000Z"
+      }
+    } : run) };
+    const synthesisRetryQuote = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/quotes`, "owner", { phase: "synthesis_retry" });
+    assert.equal(synthesisRetryQuote.response.status, 200);
+    const staleSynthesisRetry = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/synthesis/retry`, "owner", {
+      confirm: true,
+      quoteDigest: "0".repeat(64)
+    });
+    assert.equal(staleSynthesisRetry.response.status, 409);
+    assert.equal(staleSynthesisRetry.payload.error.code, "VISUAL_RESEARCH_QUOTE_STALE");
+    const deniedSynthesisRetry = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/synthesis/retry`, "admin", {
+      confirm: true,
+      quoteDigest: synthesisRetryQuote.payload.data.quote.digest
+    });
+    assert.equal(deniedSynthesisRetry.response.status, 403);
+    const synthesisRetry = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/synthesis/retry`, "owner", {
+      confirm: true,
+      quoteDigest: synthesisRetryQuote.payload.data.quote.digest
+    });
+    assert.equal(synthesisRetry.response.status, 202);
+    assert.equal(synthesisRetry.payload.data.run.synthesisWork.status, "pending");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(wakes, [runId, runId, runId, runId]);
+
     db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
       ...run,
       samples: run.samples.map((sample) => sample.sampleId === "sample-1"
@@ -194,7 +232,7 @@ async function main() {
     const preview = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/compile-preview`, "owner", {});
     assert.equal(preview.response.status, 409);
     assert.equal(preview.payload.error.code, "GENERATION_APPROVAL_REQUIRED");
-    assert.deepEqual(wakes, [runId, runId, runId]);
+    assert.deepEqual(wakes, [runId, runId, runId, runId]);
 
     console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
   } finally {

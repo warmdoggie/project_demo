@@ -344,6 +344,115 @@ async function verifyPostgresConcurrency() {
     assert.equal(finalSnapshot.visualAnnotationSamples.filter(({ projectId }) => projectId === "project-stale").length, 5);
     assert.ok(finalSnapshot.auditLogs.some(({ id }) => id === "concurrent-generic-record"));
     assert.ok(finalSnapshot.tasks.some(({ id }) => id === "unrelated-task"));
+
+    const { createVisualResearchService, visualResearchObservationDigest } = require("../services/visualResearchService");
+    const { createVisualResearchRunner } = require("../services/visualResearchRunner");
+    const visualRun = {
+      id: "postgres-visual-research-run",
+      projectId: "postgres-visual-project",
+      ownerUserId: "owner-1",
+      researchQuestion: "Synthesize once across two processes",
+      status: "awaiting_synthesis",
+      manifestDigest: "a".repeat(64),
+      model: {
+        provider: "mock",
+        requestedModel: "vision-test",
+        observationCostCny: 0,
+        synthesisCostCny: 0,
+        contractDigest: "b".repeat(64)
+      },
+      approvals: {
+        smoke: { approvedBy: "owner-1", approvedAt: NOW, provider: "mock", requestedModel: "vision-test" },
+        remaining: { approvedBy: "owner-1", approvedAt: NOW, provider: "mock", requestedModel: "vision-test" }
+      },
+      quotes: [],
+      samples: [{
+        sampleId: "postgres-visual-sample",
+        manifestSampleId: "manifest-postgres-visual-sample",
+        referenceAssetId: "postgres-visual-asset",
+        status: "ready",
+        attempts: 1,
+        observation: { sampleId: "postgres-visual-sample", openDescription: "Direct observation.", values: [] }
+      }],
+      synthesis: null,
+      decisions: [],
+      createdBy: "owner-1",
+      createdAt: NOW,
+      updatedAt: NOW
+    };
+    const visualObservationDigest = visualResearchObservationDigest(visualRun);
+    visualRun.quotes.push({
+      id: "postgres-completion-quote",
+      digest: "c".repeat(64),
+      phase: "completion",
+      sampleId: null,
+      provider: "mock",
+      requestedModel: "vision-test",
+      providerContractDigest: visualRun.model.contractDigest,
+      operations: { observation: 0, synthesis: 1 },
+      totalCalls: 1,
+      observationCostCny: 0,
+      synthesisCostCny: 0,
+      estimatedCostCny: 0,
+      createdAt: NOW,
+      expiresAt: "2026-08-07T01:15:00.000Z",
+      observationDigest: visualObservationDigest,
+      confirmedBy: "owner-1",
+      confirmedAt: NOW,
+      consumed: { observation: 0, synthesis: 0 }
+    });
+    await repository.updateDatabase((db) => ({
+      ...db,
+      visualResearchRuns: [visualRun, ...(db.visualResearchRuns || [])],
+      visualAnnotationSamples: [{
+        id: "postgres-visual-sample",
+        projectId: "postgres-visual-project",
+        sampleId: "manifest-postgres-visual-sample",
+        referenceAssetId: "postgres-visual-asset",
+        manifestSample: { normalizedCategory: "face", slot: "hero" },
+        contextFlags: {}
+      }, ...(db.visualAnnotationSamples || [])]
+    }));
+    let serviceSequence = 0;
+    const serviceDependencies = {
+      readDatabase: repository.readDatabase,
+      updateDatabase: repository.updateDatabase,
+      clock: () => new Date(NOW),
+      projectService: { getProjectInternal: async () => null },
+      resolveVisualResearchProviderContract: () => visualRun.model
+    };
+    const serviceA = createVisualResearchService({ ...serviceDependencies, createId: (prefix) => `${prefix}-a-${++serviceSequence}` });
+    const serviceB = createVisualResearchService({ ...serviceDependencies, createId: (prefix) => `${prefix}-b-${++serviceSequence}` });
+    let fakeSynthesisCalls = 0;
+    const synthesizer = {
+      async synthesizeVisualResearch() {
+        fakeSynthesisCalls += 1;
+        await new Promise((resolve) => setImmediate(resolve));
+        return {
+          schemaVersion: "visual-research-synthesis-v1",
+          summary: "One durable PostgreSQL synthesis.",
+          clusters: [],
+          outliers: [],
+          rules: [],
+          denominators: { curated: 1, included: 1, ready: 1, failed: 0, excluded: 0 }
+        };
+      }
+    };
+    const runnerDependencies = {
+      observationAdapter: { analyzeVisualResearchImage: async () => assert.fail("no observation call expected") },
+      synthesizer,
+      readDatabase: repository.readDatabase,
+      assetToDataUrl: async () => assert.fail("no asset resolution expected"),
+      providerConfigForRun: () => ({ provider: "mock", model: "vision-test" }),
+      clock: () => new Date(NOW)
+    };
+    const runnerA = createVisualResearchRunner({ ...runnerDependencies, service: serviceA });
+    const runnerB = createVisualResearchRunner({ ...runnerDependencies, service: serviceB });
+    await Promise.all([runnerA.wake(visualRun.id), runnerB.wake(visualRun.id)]);
+    const completedVisualRun = (await repository.readDatabase()).visualResearchRuns.find(({ id }) => id === visualRun.id);
+    assert.equal(fakeSynthesisCalls, 1, "two PostgreSQL-backed runners execute one fake synthesis call");
+    assert.equal(completedVisualRun.synthesisWork.status, "ready");
+    assert.equal(completedVisualRun.synthesis.summary, "One durable PostgreSQL synthesis.");
   } finally {
     await observerPool.end();
     await repository.getPool().end();
@@ -362,7 +471,7 @@ async function main() {
   }
   await verifyPostgresConcurrency();
   await verifyJsonInterprocessMutationLock();
-  console.log(JSON.stringify({ ok: true, postgresCases: 9, jsonCases: 2 }, null, 2));
+  console.log(JSON.stringify({ ok: true, postgresCases: 10, jsonCases: 2 }, null, 2));
 }
 
 main().catch((error) => {

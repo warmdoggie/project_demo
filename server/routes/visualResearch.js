@@ -101,6 +101,17 @@ function createVisualResearchRouter({
     sendSuccess(res, { run });
   }));
 
+  router.post("/runs/:runId/synthesis/retry", route(async (req, res) => {
+    const run = await service.retrySynthesis({
+      runId: req.params.runId,
+      confirm: req.body?.confirm,
+      quoteDigest: req.body?.quoteDigest,
+      actor: req.currentUser
+    });
+    wakeRunner(runner, run.id);
+    sendSuccess(res, { run }, 202);
+  }));
+
   router.put("/runs/:runId/rules/:ruleId/decision", route(async (req, res) => {
     const run = await service.recordRuleDecision({
       runId: req.params.runId,

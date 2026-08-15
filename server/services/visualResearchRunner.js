@@ -3,7 +3,7 @@ const synthesisTransport = require("../agents/visualResearchSynthesisTransport")
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { readDatabase } = require("../repositories/storageRepository");
 const { assetToDataUrl } = require("./imageContentService");
-const { createVisualResearchService, visualResearchObservationDigest } = require("./visualResearchService");
+const { createVisualResearchService } = require("./visualResearchService");
 const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
 
 const SAFE_FAILURE_CATEGORIES = new Set([
@@ -54,32 +54,49 @@ function createConfiguredSynthesizer() {
   };
 }
 
-function contractValidApproval(run, phase) {
-  if (!["smoke", "remaining"].includes(phase)) return null;
-  const approval = run?.approvals?.[phase];
-  if (!approval
-    || text(approval.provider) !== text(run.model?.provider)
-    || text(approval.requestedModel) !== text(run.model?.requestedModel)) {
-    return null;
-  }
-  return approval;
+function quoteAllows(run, quote, operation) {
+  return Boolean(quote?.confirmedAt
+    && quote.providerContractDigest === run.model?.contractDigest
+    && Number(quote.consumed?.[operation] || 0) < Number(quote.operations?.[operation] || 0));
 }
 
 function terminalForSynthesis(run) {
-  return Boolean(
-    contractValidApproval(run, "remaining")
-    && !run.synthesis
+  return Boolean(!run.synthesis
     && run.samples.some((sample) => sample.status === "ready" && sample.observation)
-    && run.samples.every((sample) => ["ready", "failed", "excluded"].includes(sample.status))
-  );
+    && run.samples.every((sample) => ["ready", "failed", "excluded"].includes(sample.status)));
 }
 
 function approvedWork(run, sample, index, nowIso) {
-  const approved = contractValidApproval(run, index === 0 ? "smoke" : "remaining");
-  return Boolean(approved && (
-    sample.status === "pending"
-    || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso)
-  ));
+  if (!(sample.status === "pending" || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso))) return false;
+  const phase = sample.quotePhase || (index === 0 ? "smoke" : "completion");
+  const sampleId = phase === "observation_retry" ? sample.sampleId : null;
+  return (run.quotes || []).some((quote) => quote.phase === phase
+    && (quote.sampleId || null) === sampleId && quoteAllows(run, quote, "observation"));
+}
+
+function claimableSynthesis(run, nowIso) {
+  if (!terminalForSynthesis(run)) return false;
+  const allowance = (run.quotes || []).some((quote) => quoteAllows(run, quote, "synthesis"));
+  if (!allowance) return false;
+  if (!run.synthesisWork) return true;
+  if (["pending", "waiting_approval"].includes(run.synthesisWork.status)) return true;
+  return run.synthesisWork.status === "running" && text(run.synthesisWork.claim?.leaseExpiresAt) <= nowIso;
+}
+
+function scheduleVisualResearchRecovery({ recover, onError }) {
+  if (typeof recover !== "function" || typeof onError !== "function") {
+    throw new TypeError("recover and onError must be functions");
+  }
+  Promise.resolve().then(recover).catch((error) => {
+    try {
+      onError({
+        code: text(error?.code) || "VISUAL_RESEARCH_RECOVERY_FAILED",
+        category: text(error?.category) || "unknown"
+      });
+    } catch {
+      // Background diagnostics must not create a second unhandled failure.
+    }
+  });
 }
 
 function createVisualResearchRunner({
@@ -96,7 +113,9 @@ function createVisualResearchRunner({
     || typeof service?.completeObservation !== "function"
     || typeof service?.failObservation !== "function"
     || typeof service?.getRunInternal !== "function"
-    || typeof service?.saveSynthesis !== "function") {
+    || typeof service?.claimSynthesis !== "function"
+    || typeof service?.completeSynthesis !== "function"
+    || typeof service?.failSynthesis !== "function") {
     throw new TypeError("service must implement the visual research claim lifecycle");
   }
   if (typeof analyzer?.analyzeVisualResearchImage !== "function") {
@@ -114,15 +133,14 @@ function createVisualResearchRunner({
 
   async function executionRunForClaim(claim) {
     const run = await service.getRunInternal(claim.runId);
-    const index = run.samples.findIndex((sample) => sample.sampleId === claim.sampleId);
-    const sample = run.samples[index];
-    const phase = index === 0 ? "smoke" : "remaining";
-    const approval = contractValidApproval(run, phase);
+    const sample = run.samples.find((item) => item.sampleId === claim.sampleId);
+    const quote = (run.quotes || []).find((item) => item.digest === claim.approval?.quoteDigest);
     if (!sample || sample.status !== "running" || sample.claim?.claimId !== claim.claimId
-      || claim.phase !== phase || !approval
-      || text(claim.approval?.provider) !== text(approval.provider)
-      || text(claim.approval?.requestedModel) !== text(approval.requestedModel)
-      || text(claim.approval?.approvedAt) !== text(approval.approvedAt)) {
+      || !quote?.confirmedAt || quote.phase !== claim.phase
+      || quote.providerContractDigest !== run.model?.contractDigest
+      || text(claim.approval?.provider) !== text(run.model?.provider)
+      || text(claim.approval?.requestedModel) !== text(run.model?.requestedModel)
+      || claim.approval?.providerContractDigest !== run.model?.contractDigest) {
       const error = new Error("Visual research claim approval is no longer valid");
       error.category = "configuration";
       throw error;
@@ -187,19 +205,29 @@ function createVisualResearchRunner({
     };
   }
 
-  async function synthesizeStableRun(run) {
+  async function synthesizeClaimedRun(run) {
     if (!synthesizer || !terminalForSynthesis(run)) return false;
-    const digest = visualResearchObservationDigest(run);
-    const synthesis = await synthesizer.synthesizeVisualResearch(await synthesisInput(run));
-    const current = await service.getRunInternal(run.id);
-    if (current.synthesis) return true;
-    if (visualResearchObservationDigest(current) !== digest) return false;
-    if (!terminalForSynthesis(current)) return true;
+    const claim = await service.claimSynthesis(run.id);
+    if (!claim) return false;
     try {
-      await service.saveSynthesis({ runId: run.id, synthesis, expectedObservationDigest: digest });
+      const synthesis = await synthesizer.synthesizeVisualResearch(await synthesisInput(claim.run));
+      await service.completeSynthesis({
+        runId: run.id,
+        claimId: claim.claimId,
+        expectedObservationDigest: claim.observationDigest,
+        synthesis
+      });
     } catch (error) {
-      if (error?.code === "VISUAL_RESEARCH_SYNTHESIS_STALE") return false;
-      throw error;
+      try {
+        await service.failSynthesis({
+          runId: run.id,
+          claimId: claim.claimId,
+          expectedObservationDigest: claim.observationDigest,
+          failure: failureFor(error)
+        });
+      } catch (claimError) {
+        if (claimError?.code !== "VISUAL_RESEARCH_SYNTHESIS_CLAIM_STALE") throw claimError;
+      }
     }
     return true;
   }
@@ -212,7 +240,7 @@ function createVisualResearchRunner({
         continue;
       }
       if (!synthesizer) return service.getRunInternal(runId);
-      if (await synthesizeStableRun(await service.getRunInternal(runId))) {
+      if (await synthesizeClaimedRun(await service.getRunInternal(runId))) {
         return service.getRunInternal(runId);
       }
       const current = await service.getRunInternal(runId);
@@ -220,7 +248,7 @@ function createVisualResearchRunner({
       const nowDate = nowValue instanceof Date ? nowValue : new Date(nowValue);
       if (Number.isNaN(nowDate.getTime())) throw new Error("clock must return a valid date");
       if (current.samples.some((sample, index) => approvedWork(current, sample, index, nowDate.toISOString()))) continue;
-      if (!terminalForSynthesis(current)) return current;
+      if (!claimableSynthesis(current, nowDate.toISOString())) return current;
     }
   }
 
@@ -245,7 +273,7 @@ function createVisualResearchRunner({
       run.status !== "published"
       && (
         run.samples.some((sample, index) => approvedWork(run, sample, index, nowIso))
-        || (synthesizer && terminalForSynthesis(run))
+        || (synthesizer && claimableSynthesis(run, nowIso))
       )
     )).map((run) => run.id);
     const settled = await Promise.allSettled(runIds.map(wake));
@@ -269,5 +297,6 @@ const configuredRunner = createVisualResearchRunner();
 module.exports = {
   createVisualResearchRunner,
   recoverInterruptedRuns: configuredRunner.recoverInterruptedRuns,
+  scheduleVisualResearchRecovery,
   wake: configuredRunner.wake
 };

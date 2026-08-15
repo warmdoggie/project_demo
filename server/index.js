@@ -34,6 +34,7 @@ const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
 const imageProcessingRunner = require("./services/imageProcessingRunner");
 const visualResearchRunner = require("./services/visualResearchRunner");
+const { scheduleVisualResearchRecovery } = visualResearchRunner;
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 const { getPool } = require("./repositories/postgresRepository");
 const {
@@ -159,7 +160,15 @@ const ready = ensureDatabase()
   .then(() => ensureDefaultUser())
   .then(() => generationRunner.recoverInterruptedJobs())
   .then(() => imageProcessingRunner.recoverInterruptedJobs())
-  .then(() => visualResearchRunner.recoverInterruptedRuns());
+  .then(() => {
+    scheduleVisualResearchRecovery({
+      recover: () => visualResearchRunner.recoverInterruptedRuns(),
+      onError: (error) => console.error("Visual research background recovery failed", {
+        code: error?.code || "VISUAL_RESEARCH_RECOVERY_FAILED",
+        category: error?.category || "unknown"
+      })
+    });
+  });
 
 if (require.main === module) {
   ready.then(() => {

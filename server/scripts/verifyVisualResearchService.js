@@ -154,6 +154,52 @@ function synthesisFixture({ summary, denominators, rules = [], ...extra }) {
   };
 }
 
+async function saveSynthesisForTest({ runId, synthesis, expectedObservationDigest } = {}) {
+  let run = await service.getRunInternal(runId);
+  if (run.status === "published") {
+    return service.completeSynthesis({
+      runId,
+      claimId: "published-run-has-no-claim",
+      expectedObservationDigest: visualResearchObservationDigest(run),
+      synthesis
+    });
+  }
+  if (run.synthesisWork.status === "ready") {
+    db = {
+      ...db,
+      visualResearchRuns: db.visualResearchRuns.map((item) => item.id === runId ? {
+        ...item,
+        synthesis: null,
+        decisions: [],
+        synthesisWork: {
+          ...run.synthesisWork,
+          status: "failed",
+          failure: { category: "unavailable", retryable: true },
+          claim: null
+        }
+      } : item)
+    };
+    run = await service.getRunInternal(runId);
+  }
+  if (run.synthesisWork.status === "failed" || run.synthesisWork.status === "waiting_approval") {
+    const quote = await service.getOperationQuote({ runId, phase: "synthesis_retry", actor: owner });
+    await service.retrySynthesis({ runId, confirm: true, quoteDigest: quote.digest, actor: owner });
+    run = await service.getRunInternal(runId);
+  }
+  const claim = run.synthesisWork.status === "running"
+    ? {
+        claimId: run.synthesisWork.claim.claimId,
+        observationDigest: run.synthesisWork.observationDigest
+      }
+    : await service.claimSynthesis(runId);
+  return service.completeSynthesis({
+    runId,
+    claimId: claim.claimId,
+    expectedObservationDigest: expectedObservationDigest ?? claim.observationDigest,
+    synthesis
+  });
+}
+
 async function verifyJsonNormalization() {
   await jsonRepository.writeDatabase({ users: [{ id: "normalization-user" }] });
   const normalized = await jsonRepository.readDatabase();
@@ -405,7 +451,7 @@ async function verifyLifecycle() {
   assert.equal(JSON.stringify(await service.getRunInternal(created.id)).includes("secret upstream body"), false, "raw failure details never persist");
 
   await service.failObservation({ ...thirdClaim, runId: created.id, failure: { category: "invalid_response", retryable: false } });
-  await service.saveSynthesis({
+  await saveSynthesisForTest({
     runId: created.id,
     synthesis: synthesisFixture({
       summary: "Preliminary synthesis.",
@@ -437,7 +483,7 @@ async function verifyLifecycle() {
     () => service.excludeObservation({ runId: created.id, sampleId: "sample-1", reason: "Ready evidence", actor: owner }),
     { code: "VISUAL_RESEARCH_SAMPLE_NOT_FAILED" }
   );
-  await service.saveSynthesis({
+  await saveSynthesisForTest({
     runId: created.id,
     synthesis: synthesisFixture({
       summary: "Synthesis before exclusion.",
@@ -453,7 +499,7 @@ async function verifyLifecycle() {
   assert.equal(excluded.synthesis, null, "excluding failed evidence invalidates stale synthesis");
   assert.deepEqual(excluded.decisions, []);
   await assert.rejects(
-    () => service.saveSynthesis({
+    () => saveSynthesisForTest({
       runId: created.id,
       expectedObservationDigest: preExclusionDigest,
       synthesis: synthesisFixture({
@@ -461,7 +507,7 @@ async function verifyLifecycle() {
         denominators: { curated: 3, included: 3, ready: 2, failed: 1, excluded: 0 }
       })
     }),
-    { code: "VISUAL_RESEARCH_SYNTHESIS_STALE" },
+    { code: "VISUAL_RESEARCH_SYNTHESIS_CLAIM_STALE" },
     "atomic synthesis save rejects an observation digest invalidated by exclusion"
   );
 
@@ -476,7 +522,7 @@ async function verifyLifecycle() {
   assert.equal(projected.samples.find(({ sampleId }) => sampleId === "sample-1").modelMeta.resolvedModel, "vision-test-v1");
 
   await assert.rejects(
-    () => service.saveSynthesis({
+    () => saveSynthesisForTest({
       runId: created.id,
       synthesis: synthesisFixture({
         summary: "See https://private.invalid/raw-result",
@@ -486,7 +532,7 @@ async function verifyLifecycle() {
     { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
   );
   await assert.rejects(
-    () => service.saveSynthesis({
+    () => saveSynthesisForTest({
       runId: created.id,
       synthesis: synthesisFixture({
         summary: "Authorization: Bearer visual-research-secret",
@@ -500,7 +546,7 @@ async function verifyLifecycle() {
     fieldIds: ["D03.F017"]
   }];
   await assert.rejects(
-    () => service.saveSynthesis({
+    () => saveSynthesisForTest({
       runId: created.id,
       synthesis: synthesisFixture({
         summary: "Unsupported rule fixture.",
@@ -511,7 +557,7 @@ async function verifyLifecycle() {
     { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
   );
   await assert.rejects(
-    () => service.saveSynthesis({
+    () => saveSynthesisForTest({
       runId: created.id,
       synthesis: synthesisFixture({
         summary: "Unexpected provider payload fixture.",
@@ -528,7 +574,7 @@ async function verifyLifecycle() {
     "这种构图会提高转化率."
   ].entries()) {
     await assert.rejects(
-      () => service.saveSynthesis({
+      () => saveSynthesisForTest({
         runId: created.id,
         synthesis: synthesisFixture({
           summary: "Unsupported causal fixture.",
@@ -539,7 +585,7 @@ async function verifyLifecycle() {
       { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" }
     );
   }
-  const allowedChinese = await service.saveSynthesis({
+  const allowedChinese = await saveSynthesisForTest({
     runId: created.id,
     synthesis: synthesisFixture({
       summary: "这些图像采用清晰的主体层级。",
@@ -548,7 +594,7 @@ async function verifyLifecycle() {
     })
   });
   assert.equal(allowedChinese.rules[0].statement, "这种构图采用居中主体和留白背景。", "neutral Chinese visual descriptions remain allowed");
-  await service.saveSynthesis({
+  await saveSynthesisForTest({
     runId: created.id,
     synthesis: synthesisFixture({
       summary: "Criticality projection fixture.",
@@ -572,7 +618,7 @@ async function verifyLifecycle() {
     denominators: { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 },
     rules: [synthesisRule({ ruleId: "rule-1", statement: "Keep the hero subject centrally dominant.", supportingEvidence })]
   });
-  await service.saveSynthesis({ runId: created.id, synthesis });
+  await saveSynthesisForTest({ runId: created.id, synthesis });
   await assert.rejects(
     () => service.recordRuleDecision({ runId: created.id, ruleId: "rule-1", decision: "accepted", rationale: "See https://private.invalid/review", actor: owner }),
     { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
@@ -592,7 +638,7 @@ async function verifyLifecycle() {
   assert.equal(publishedInternal.status, "published");
   assert.equal(publishedInternal.knowledgeSnapshotId, published.payloadDigest);
   await assert.rejects(
-    () => service.saveSynthesis({ runId: created.id, synthesis: { ...synthesis, summary: "Changed after publication." } }),
+    () => saveSynthesisForTest({ runId: created.id, synthesis: { ...synthesis, summary: "Changed after publication." } }),
     { code: "VISUAL_RESEARCH_PUBLISHED_IMMUTABLE" }
   );
   await assert.rejects(
@@ -633,10 +679,127 @@ async function verifyOneImageCompletionQuote() {
   assert.equal(completionQuote.estimatedCostCny, 0.75);
 }
 
+async function verifySynthesisClaims() {
+  const readyRun = {
+    id: "synthesis-claim-run",
+    projectId: project.id,
+    ownerUserId: owner.id,
+    researchQuestion: "Claim synthesis once",
+    status: "awaiting_synthesis",
+    manifestDigest,
+    model: providerContract,
+    approvals: {
+      smoke: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" },
+      remaining: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" }
+    },
+    quotes: [],
+    samples: [{
+      sampleId: "sample-1",
+      manifestSampleId: "sample-1-manifest",
+      referenceAssetId: "asset-1",
+      status: "ready",
+      attempts: 1,
+      observation: observationFor("sample-1")
+    }],
+    synthesis: null,
+    decisions: [],
+    createdBy: owner.id,
+    createdAt: now,
+    updatedAt: now
+  };
+  const observationDigest = visualResearchObservationDigest(readyRun);
+  readyRun.quotes.push({
+    id: "completion-quote",
+    digest: "d".repeat(64),
+    phase: "completion",
+    sampleId: null,
+    provider: "mock",
+    requestedModel: "vision-test",
+    providerContractDigest: providerContract.contractDigest,
+    operations: { observation: 0, synthesis: 1 },
+    totalCalls: 1,
+    observationCostCny: 0.25,
+    synthesisCostCny: 0.75,
+    estimatedCostCny: 0.75,
+    createdAt: now,
+    expiresAt: "2026-08-14T00:15:00.000Z",
+    observationDigest,
+    confirmedBy: owner.id,
+    confirmedAt: now,
+    consumed: { observation: 0, synthesis: 0 }
+  });
+  let claimDb = {
+    visualResearchRuns: [readyRun],
+    visualAnnotationSamples: [sample("sample-1", "asset-1")],
+    referenceAssets: [{ id: "asset-1", ownerUserId: owner.id }]
+  };
+  let repositoryTail = Promise.resolve();
+  const updateDatabase = (updater) => {
+    const mutation = repositoryTail.then(async () => {
+      claimDb = await updater(claimDb);
+      return claimDb;
+    });
+    repositoryTail = mutation.catch(() => undefined);
+    return mutation;
+  };
+  const dependencies = {
+    readDatabase: async () => claimDb,
+    updateDatabase,
+    clock: () => new Date("2026-08-14T00:02:00.000Z"),
+    projectService: { getProjectInternal: async () => project },
+    resolveVisualResearchProviderContract: () => providerContract
+  };
+  const serviceA = createVisualResearchService({ ...dependencies, createId: (prefix) => `${prefix}-a` });
+  const serviceB = createVisualResearchService({ ...dependencies, createId: (prefix) => `${prefix}-b` });
+  const [left, right] = await Promise.all([
+    serviceA.claimSynthesis(readyRun.id),
+    serviceB.claimSynthesis(readyRun.id)
+  ]);
+  assert.equal([left, right].filter(Boolean).length, 1, "two services sharing one repository produce one synthesis claim");
+  const live = left || right;
+  await serviceA.failSynthesis({
+    runId: readyRun.id,
+    claimId: live.claimId,
+    expectedObservationDigest: live.observationDigest,
+    failure: { category: "unavailable", retryable: true, rawResponse: "must-not-persist" }
+  });
+  const failed = await serviceA.getRunPublic(readyRun.id, owner);
+  assert.equal(failed.synthesisWork.status, "failed");
+  assert.deepEqual(failed.synthesisWork.failure, { category: "unavailable", retryable: true });
+  assert.equal(JSON.stringify(failed).includes("must-not-persist"), false);
+  await assert.rejects(
+    () => serviceA.retrySynthesis({ runId: readyRun.id, confirm: true, quoteDigest: "0".repeat(64), actor: owner }),
+    { code: "VISUAL_RESEARCH_QUOTE_STALE" }
+  );
+  const retryQuote = await serviceA.getOperationQuote({ runId: readyRun.id, phase: "synthesis_retry", actor: owner });
+  await serviceA.retrySynthesis({ runId: readyRun.id, confirm: true, quoteDigest: retryQuote.digest, actor: owner });
+  const retryClaim = await serviceB.claimSynthesis(readyRun.id);
+  assert.ok(retryClaim);
+  await assert.rejects(
+    () => serviceA.completeSynthesis({
+      runId: readyRun.id,
+      claimId: live.claimId,
+      expectedObservationDigest: live.observationDigest,
+      synthesis: synthesisFixture({ summary: "Stale synthesis.", denominators: { curated: 1, included: 1, ready: 1, failed: 0, excluded: 0 } })
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_CLAIM_STALE" }
+  );
+  await serviceB.completeSynthesis({
+    runId: readyRun.id,
+    claimId: retryClaim.claimId,
+    expectedObservationDigest: retryClaim.observationDigest,
+    synthesis: synthesisFixture({ summary: "Durable synthesis.", denominators: { curated: 1, included: 1, ready: 1, failed: 0, excluded: 0 } })
+  });
+  const ready = await serviceA.getRunPublic(readyRun.id, owner);
+  assert.equal(ready.synthesisWork.status, "ready");
+  assert.equal(Object.hasOwn(ready.synthesisWork, "claim"), false, "public synthesis work never exposes its lease claim");
+}
+
 async function main() {
   try {
     verifyProviderCatalog();
     await verifyJsonNormalization();
+    await verifySynthesisClaims();
     await verifyOneImageCompletionQuote();
     const result = await verifyLifecycle();
     console.log(JSON.stringify({ ok: true, samples: 3, included: 2, ...result }, null, 2));
