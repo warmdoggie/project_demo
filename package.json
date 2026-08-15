@@ -19,6 +19,7 @@
     "verify:direct-visual-analysis": "node server/scripts/verifyDirectVisualAnalysis.js",
     "verify:direct-visual-analysis-http": "node server/scripts/verifyDirectVisualAnalysisHttp.js",
     "verify:direct-visual-analysis-ui": "node server/scripts/verifyDirectVisualAnalysisUi.js",
+    "verify:direct-visual-analysis-all": "npm run verify:direct-visual-analysis && npm run verify:direct-visual-analysis-http && npm run verify:direct-visual-analysis-ui && node server/scripts/verifyDirectVisualAnalysisAcceptance.js",
     "verify:visual-research-observation": "node server/scripts/verifyVisualResearchObservation.js",
     "verify:visual-research-observation-adapter": "node server/scripts/verifyVisualResearchObservationAdapter.js",
     "verify:visual-research-service": "node server/scripts/verifyVisualResearchService.js",
