@@ -122,9 +122,10 @@
       }
       return `<div class="visual-research-quote-card" data-quote-phase="${escapeHtml(phase)}">
         <div class="visual-research-quote-heading"><strong>${escapeHtml(quote.provider)}</strong><span>${escapeHtml(quote.requestedModel)}</span></div>
-        <dl><div><dt>观察调用</dt><dd>${Number(quote.operations?.observation || 0)}</dd></div><div><dt>综合调用</dt><dd>${Number(quote.operations?.synthesis || 0)}</dd></div><div><dt>总调用</dt><dd>${Number(quote.totalCalls || 0)}</dd></div></dl>
+        <dl><div><dt>观察图片</dt><dd>${Number(quote.observationImages || 0)}</dd></div><div><dt>主要分析请求</dt><dd>${Number(quote.primaryObservationRequests || 0)}</dd></div><div><dt>条件修复请求</dt><dd>${Number(quote.conditionalRepairRequests || 0)}</dd></div><div><dt>综合请求</dt><dd>${Number(quote.synthesisRequests || 0)}</dd></div><div><dt>最多请求</dt><dd>${Number(quote.maximumProviderRequests || 0)}</dd></div></dl>
+        ${Number(quote.observationImages || 0) ? "<p>单张图片最多 2 次请求（1 次分析 + 最多 1 次结构修复）</p>" : ""}
         <p>观察单价 ¥${Number(quote.observationCostCny || 0).toFixed(2)} · 综合单价 ¥${Number(quote.synthesisCostCny || 0).toFixed(2)}</p>
-        <p><b>预计总费用 ¥${Number(quote.estimatedCostCny || 0).toFixed(2)}</b> · 有效期至 ${escapeHtml(quote.expiresAt)}</p>
+        <p><b>最高预估费用 ¥${Number(quote.maximumEstimatedCostCny || 0).toFixed(2)}</b> · 有效期至 ${escapeHtml(quote.expiresAt)}</p>
         <button type="button" class="primary-button" ${actionAttribute}>${escapeHtml(actionLabel)}</button>
       </div>`;
     }

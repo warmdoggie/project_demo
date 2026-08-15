@@ -224,8 +224,24 @@ function verifyProviderCatalog() {
     env: { VISUAL_RESEARCH_OBSERVATION_COST_CNY: "0.4", VISUAL_RESEARCH_SYNTHESIS_COST_CNY: "0.8" }
   });
   assert.deepEqual(
-    { provider: resolved.provider, requestedModel: resolved.requestedModel, observationCostCny: resolved.observationCostCny, synthesisCostCny: resolved.synthesisCostCny },
-    { provider: "apimart", requestedModel: "vision-live", observationCostCny: 0.4, synthesisCostCny: 0.8 }
+    {
+      provider: resolved.provider,
+      requestedModel: resolved.requestedModel,
+      observationCostCny: resolved.observationCostCny,
+      synthesisCostCny: resolved.synthesisCostCny,
+      primaryRequestsPerObservation: resolved.primaryRequestsPerObservation,
+      maximumRepairRequestsPerObservation: resolved.maximumRepairRequestsPerObservation,
+      maximumProviderRequestsPerObservation: resolved.maximumProviderRequestsPerObservation
+    },
+    {
+      provider: "apimart",
+      requestedModel: "vision-live",
+      observationCostCny: 0.4,
+      synthesisCostCny: 0.8,
+      primaryRequestsPerObservation: 1,
+      maximumRepairRequestsPerObservation: 1,
+      maximumProviderRequestsPerObservation: 2
+    }
   );
   assert.match(resolved.contractDigest, /^[a-f0-9]{64}$/);
   assert.equal(JSON.stringify(resolved).includes("catalog-secret"), false);
@@ -341,6 +357,13 @@ async function verifyLifecycle() {
   assert.equal(smokeQuote.provider, "mock");
   assert.equal(smokeQuote.requestedModel, "vision-test");
   assert.equal(smokeQuote.estimatedCostCny, 0.25);
+  assert.equal(smokeQuote.observationImages, 1);
+  assert.equal(smokeQuote.primaryObservationRequests, 1);
+  assert.equal(smokeQuote.conditionalRepairRequests, 1);
+  assert.equal(smokeQuote.maximumObservationProviderRequests, 2);
+  assert.equal(smokeQuote.synthesisRequests, 0);
+  assert.equal(smokeQuote.maximumProviderRequests, 2);
+  assert.equal(smokeQuote.maximumEstimatedCostCny, 0.5);
   assert.equal(JSON.stringify(smokeQuote).includes("must-not-persist"), false);
   now = "2026-08-14T00:01:00.000Z";
   const reusedSmokeQuote = await service.getOperationQuote({ runId: created.id, phase: "smoke", actor: owner });
@@ -357,8 +380,8 @@ async function verifyLifecycle() {
 
   const smokeApproved = await service.approveSmoke({ runId: created.id, confirm: true, quoteDigest: smokeQuote.digest, actor: owner });
   assert.equal(smokeApproved.approvals.smoke.imageCount, 1);
-  assert.equal(smokeApproved.approvals.smoke.estimatedCalls, 1);
-  assert.equal(smokeApproved.approvals.smoke.estimatedCostCny, 0.25);
+  assert.equal(smokeApproved.approvals.smoke.estimatedCalls, 2);
+  assert.equal(smokeApproved.approvals.smoke.estimatedCostCny, 0.5);
   const cleanStoredRun = JSON.parse(JSON.stringify(db.visualResearchRuns.find((run) => run.id === created.id)));
   db = {
     ...db,
@@ -427,10 +450,17 @@ async function verifyLifecycle() {
   assert.deepEqual(completionQuote.operations, { observation: 2, synthesis: 1 });
   assert.equal(completionQuote.totalCalls, 3);
   assert.equal(completionQuote.estimatedCostCny, 1.25);
+  assert.equal(completionQuote.observationImages, 2);
+  assert.equal(completionQuote.primaryObservationRequests, 2);
+  assert.equal(completionQuote.conditionalRepairRequests, 2);
+  assert.equal(completionQuote.maximumObservationProviderRequests, 4);
+  assert.equal(completionQuote.synthesisRequests, 1);
+  assert.equal(completionQuote.maximumProviderRequests, 5);
+  assert.equal(completionQuote.maximumEstimatedCostCny, 1.75);
   const remainingApproved = await service.approveRemaining({ runId: created.id, confirm: true, quoteDigest: completionQuote.digest, actor: owner });
   assert.equal(remainingApproved.approvals.remaining.imageCount, 2);
-  assert.equal(remainingApproved.approvals.remaining.estimatedCalls, 3);
-  assert.equal(remainingApproved.approvals.remaining.estimatedCostCny, 1.25);
+  assert.equal(remainingApproved.approvals.remaining.estimatedCalls, 5);
+  assert.equal(remainingApproved.approvals.remaining.estimatedCostCny, 1.75);
   const repeatedRemaining = await service.approveRemaining({ runId: created.id, confirm: true, quoteDigest: completionQuote.digest, actor: owner });
   assert.deepEqual(repeatedRemaining.approvals.remaining, remainingApproved.approvals.remaining, "remaining approval retries are idempotent");
 

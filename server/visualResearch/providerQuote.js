@@ -2,6 +2,9 @@ const { contentDigest } = require("../visualOntology/artifactSchema");
 
 const QUOTE_TTL_MS = 15 * 60 * 1000;
 const QUOTE_PHASES = new Set(["smoke", "completion", "observation_retry", "synthesis_retry"]);
+const PRIMARY_REQUESTS_PER_OBSERVATION = 1;
+const MAXIMUM_REPAIR_REQUESTS_PER_OBSERVATION = 1;
+const MAXIMUM_PROVIDER_REQUESTS_PER_OBSERVATION = 2;
 
 function providerContract({
   roleConfig,
@@ -16,7 +19,10 @@ function providerContract({
     provider: roleConfig.provider,
     requestedModel: roleConfig.model,
     observationCostCny,
-    synthesisCostCny
+    synthesisCostCny,
+    primaryRequestsPerObservation: PRIMARY_REQUESTS_PER_OBSERVATION,
+    maximumRepairRequestsPerObservation: MAXIMUM_REPAIR_REQUESTS_PER_OBSERVATION,
+    maximumProviderRequestsPerObservation: MAXIMUM_PROVIDER_REQUESTS_PER_OBSERVATION
   };
   return {
     ...contract,
@@ -36,6 +42,16 @@ function quotePayload({ run, phase, sampleId, operations, createdAt, expiresAt }
     operations.observation * run.model.observationCostCny
       + operations.synthesis * run.model.synthesisCostCny
   ).toFixed(6));
+  const observationImages = operations.observation;
+  const primaryObservationRequests = observationImages * run.model.primaryRequestsPerObservation;
+  const conditionalRepairRequests = observationImages * run.model.maximumRepairRequestsPerObservation;
+  const maximumObservationProviderRequests = observationImages * run.model.maximumProviderRequestsPerObservation;
+  const synthesisRequests = operations.synthesis;
+  const maximumProviderRequests = maximumObservationProviderRequests + synthesisRequests;
+  const maximumEstimatedCostCny = Number((
+    maximumObservationProviderRequests * run.model.observationCostCny
+      + synthesisRequests * run.model.synthesisCostCny
+  ).toFixed(6));
   return {
     phase,
     sampleId: sampleId || null,
@@ -44,9 +60,16 @@ function quotePayload({ run, phase, sampleId, operations, createdAt, expiresAt }
     providerContractDigest: run.model.contractDigest,
     operations,
     totalCalls,
+    observationImages,
+    primaryObservationRequests,
+    conditionalRepairRequests,
+    maximumObservationProviderRequests,
+    synthesisRequests,
+    maximumProviderRequests,
     observationCostCny: run.model.observationCostCny,
     synthesisCostCny: run.model.synthesisCostCny,
     estimatedCostCny,
+    maximumEstimatedCostCny,
     createdAt,
     expiresAt
   };
@@ -78,6 +101,9 @@ function quoteDigest(payload, id) {
 }
 
 module.exports = {
+  MAXIMUM_PROVIDER_REQUESTS_PER_OBSERVATION,
+  MAXIMUM_REPAIR_REQUESTS_PER_OBSERVATION,
+  PRIMARY_REQUESTS_PER_OBSERVATION,
   QUOTE_PHASES,
   QUOTE_TTL_MS,
   createVisualResearchQuote,

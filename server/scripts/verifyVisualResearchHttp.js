@@ -110,6 +110,13 @@ async function main() {
     assert.equal(smokeQuote.response.status, 200);
     assert.deepEqual(smokeQuote.payload.data.quote.operations, { observation: 1, synthesis: 0 });
     assert.equal(smokeQuote.payload.data.quote.estimatedCostCny, 0.25);
+    assert.equal(smokeQuote.payload.data.quote.observationImages, 1);
+    assert.equal(smokeQuote.payload.data.quote.primaryObservationRequests, 1);
+    assert.equal(smokeQuote.payload.data.quote.conditionalRepairRequests, 1);
+    assert.equal(smokeQuote.payload.data.quote.maximumObservationProviderRequests, 2);
+    assert.equal(smokeQuote.payload.data.quote.synthesisRequests, 0);
+    assert.equal(smokeQuote.payload.data.quote.maximumProviderRequests, 2);
+    assert.equal(smokeQuote.payload.data.quote.maximumEstimatedCostCny, 0.5);
     assert.equal(JSON.stringify(smokeQuote.payload).includes("http-quote-secret"), false);
     assert.equal(JSON.stringify(smokeQuote.payload).includes("private.invalid"), false);
     const adminSpend = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "admin", { confirm: true, quoteDigest: smokeQuote.payload.data.quote.digest });
@@ -138,6 +145,9 @@ async function main() {
     const completionQuote = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/quotes`, "owner", { phase: "completion" });
     assert.equal(completionQuote.response.status, 200);
     assert.deepEqual(completionQuote.payload.data.quote.operations, { observation: 1, synthesis: 1 });
+    assert.equal(completionQuote.payload.data.quote.maximumObservationProviderRequests, 2);
+    assert.equal(completionQuote.payload.data.quote.maximumProviderRequests, 3);
+    assert.equal(completionQuote.payload.data.quote.maximumEstimatedCostCny, 1.25);
     const remaining = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/approve-remaining`, "owner", { confirm: true, quoteDigest: completionQuote.payload.data.quote.digest });
     assert.equal(remaining.response.status, 202);
     await new Promise((resolve) => setImmediate(resolve));

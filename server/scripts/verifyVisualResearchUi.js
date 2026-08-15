@@ -60,6 +60,9 @@ const baseSamples = [
 ];
 
 function operationQuote(phase, operations, digest, sampleId = null) {
+  const observationImages = operations.observation;
+  const maximumObservationProviderRequests = observationImages * 2;
+  const synthesisRequests = operations.synthesis;
   return {
     id: `quote-${phase}-${sampleId || "run"}`,
     digest,
@@ -70,9 +73,16 @@ function operationQuote(phase, operations, digest, sampleId = null) {
     providerContractDigest: "a".repeat(64),
     operations,
     totalCalls: operations.observation + operations.synthesis,
+    observationImages,
+    primaryObservationRequests: observationImages,
+    conditionalRepairRequests: observationImages,
+    maximumObservationProviderRequests,
+    synthesisRequests,
+    maximumProviderRequests: maximumObservationProviderRequests + synthesisRequests,
     observationCostCny: 0.25,
     synthesisCostCny: 0.75,
     estimatedCostCny: Number((operations.observation * 0.25 + operations.synthesis * 0.75).toFixed(2)),
+    maximumEstimatedCostCny: Number((maximumObservationProviderRequests * 0.25 + synthesisRequests * 0.75).toFixed(2)),
     createdAt: "2026-08-15T00:00:00.000Z",
     expiresAt: "2026-08-15T00:15:00.000Z",
     confirmedBy: null,
@@ -234,11 +244,26 @@ async function main() {
   await quoteController.loadRun("run-1");
   assert.match(quoteRoot.innerHTML, /provider-test/);
   assert.match(quoteRoot.innerHTML, /vision-test/);
-  assert.match(quoteRoot.innerHTML, /观察调用[\s\S]*?<dd>0<\/dd>/);
-  assert.match(quoteRoot.innerHTML, /综合调用[\s\S]*?<dd>1<\/dd>/);
-  assert.match(quoteRoot.innerHTML, /预计总费用/);
+  assert.match(quoteRoot.innerHTML, /观察图片[\s\S]*?<dd>0<\/dd>/);
+  assert.match(quoteRoot.innerHTML, /综合请求[\s\S]*?<dd>1<\/dd>/);
+  assert.match(quoteRoot.innerHTML, /最高预估费用/);
   await quoteRoot.dispatch("click", eventTarget("[data-visual-research-confirm-completion]"));
   assert.deepEqual(quoteRequests.at(-1).options.body, { confirm: true, quoteDigest: "completion-digest" });
+
+  const bundleQuoteRoot = rootDouble();
+  const bundleQuoteController = createVisualResearchWorkspace({
+    root: bundleQuoteRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath, options = {}) => {
+      if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, "smoke-digest") };
+      throw new Error(`Unexpected bundle quote request: ${options.method} ${requestPath}`);
+    }
+  });
+  await bundleQuoteController.loadRun("run-1");
+  assert.match(bundleQuoteRoot.innerHTML, /最多 2 次请求/);
+  assert.match(bundleQuoteRoot.innerHTML, /1 次分析 \+ 最多 1 次结构修复/);
+  assert.match(bundleQuoteRoot.innerHTML, /最高预估费用/);
 
   const failedSynthesisRun = runFixture({
     status: "synthesis_failed",

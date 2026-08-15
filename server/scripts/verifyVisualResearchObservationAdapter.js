@@ -147,6 +147,12 @@ async function main() {
     assert.deepEqual(repaired.modelMeta.attempts.map(({ providerRequestId }) => providerRequestId), ["repair-request-1", "repair-request-2"]);
     assert.equal(repaired.modelMeta.attempts.every(({ providerLatencyMs }) => Number.isFinite(providerLatencyMs)), true);
     assert.match(bodies[1].messages[0].content, /Repair JSON structure only; do not add or reinterpret observations/i);
+    const firstSafeTask = JSON.parse(bodies[0].messages[1].content[0].text);
+    const repairPayload = JSON.parse(bodies[1].messages[1].content);
+    assert.deepEqual(repairPayload.task, firstSafeTask, "repair receives the exact sanitized task from the primary request");
+    assert.deepEqual(repairPayload.issues, [{ field: "observation", issueType: "invalid_value" }]);
+    assert.equal(JSON.stringify(repairPayload).includes("data:image"), false);
+    assert.equal(JSON.stringify(repairPayload).includes("private.invalid"), false);
     assert.equal(JSON.stringify(bodies[0]).includes("validateData"), false, "the local validator is never serialized into the provider task");
   }
 

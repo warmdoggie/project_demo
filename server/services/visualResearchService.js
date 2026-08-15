@@ -17,7 +17,13 @@ const { contentDigest, SHA256_PATTERN } = require("../visualOntology/artifactSch
 const { getOntologyCatalog, VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { OBSERVATION_SCHEMA_VERSION } = require("../visualResearch/observationSchema");
 const { resolveVisualResearchProviderContract: resolveProviderContractFromCatalog } = require("../config/visualResearchProviderCatalog");
-const { createVisualResearchQuote, quoteDigest } = require("../visualResearch/providerQuote");
+const {
+  MAXIMUM_PROVIDER_REQUESTS_PER_OBSERVATION,
+  MAXIMUM_REPAIR_REQUESTS_PER_OBSERVATION,
+  PRIMARY_REQUESTS_PER_OBSERVATION,
+  createVisualResearchQuote,
+  quoteDigest
+} = require("../visualResearch/providerQuote");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
@@ -107,12 +113,26 @@ function modelContract(source) {
   const observationCostCny = Number(source?.observationCostCny);
   const synthesisCostCny = Number(source?.synthesisCostCny);
   const contractDigest = text(source?.contractDigest);
+  const bundleKeys = ["primaryRequestsPerObservation", "maximumRepairRequestsPerObservation", "maximumProviderRequestsPerObservation"];
+  const legacyBundle = bundleKeys.every((key) => source?.[key] === undefined);
+  const bundle = legacyBundle ? {
+    primaryRequestsPerObservation: PRIMARY_REQUESTS_PER_OBSERVATION,
+    maximumRepairRequestsPerObservation: MAXIMUM_REPAIR_REQUESTS_PER_OBSERVATION,
+    maximumProviderRequestsPerObservation: MAXIMUM_PROVIDER_REQUESTS_PER_OBSERVATION
+  } : {
+    primaryRequestsPerObservation: Number(source?.primaryRequestsPerObservation),
+    maximumRepairRequestsPerObservation: Number(source?.maximumRepairRequestsPerObservation),
+    maximumProviderRequestsPerObservation: Number(source?.maximumProviderRequestsPerObservation)
+  };
   [provider, requestedModel].forEach(assertSafeTextValue);
   if (!provider || !requestedModel || ![observationCostCny, synthesisCostCny].every((value) => Number.isFinite(value) && value >= 0)
-    || !SHA256_PATTERN.test(contractDigest)) {
+    || !SHA256_PATTERN.test(contractDigest)
+    || bundle.primaryRequestsPerObservation !== PRIMARY_REQUESTS_PER_OBSERVATION
+    || bundle.maximumRepairRequestsPerObservation !== MAXIMUM_REPAIR_REQUESTS_PER_OBSERVATION
+    || bundle.maximumProviderRequestsPerObservation !== MAXIMUM_PROVIDER_REQUESTS_PER_OBSERVATION) {
     throw createHttpError(503, "VISUAL_RESEARCH_PROVIDER_CONTRACT_INVALID", "Visual research provider contract is invalid");
   }
-  return { provider, requestedModel, observationCostCny, synthesisCostCny, contractDigest };
+  return { provider, requestedModel, observationCostCny, synthesisCostCny, ...bundle, contractDigest };
 }
 
 function sameContract(run, projectId, manifestDigest, model) {
@@ -276,9 +296,16 @@ function quotePublicPayload(quote) {
     providerContractDigest: quote.providerContractDigest,
     operations: clone(quote.operations),
     totalCalls: quote.totalCalls,
+    observationImages: quote.observationImages,
+    primaryObservationRequests: quote.primaryObservationRequests,
+    conditionalRepairRequests: quote.conditionalRepairRequests,
+    maximumObservationProviderRequests: quote.maximumObservationProviderRequests,
+    synthesisRequests: quote.synthesisRequests,
+    maximumProviderRequests: quote.maximumProviderRequests,
     observationCostCny: quote.observationCostCny,
     synthesisCostCny: quote.synthesisCostCny,
     estimatedCostCny: quote.estimatedCostCny,
+    maximumEstimatedCostCny: quote.maximumEstimatedCostCny,
     createdAt: quote.createdAt,
     expiresAt: quote.expiresAt
   };
@@ -566,8 +593,8 @@ function createVisualResearchService({
       provider: quote.provider,
       requestedModel: quote.requestedModel,
       imageCount: quote.operations.observation,
-      estimatedCalls: quote.totalCalls,
-      estimatedCostCny: quote.estimatedCostCny
+      estimatedCalls: quote.maximumProviderRequests,
+      estimatedCostCny: quote.maximumEstimatedCostCny
     };
   }
 

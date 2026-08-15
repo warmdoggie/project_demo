@@ -40,6 +40,21 @@ function usageMeta(usage) {
   return { available: [promptTokens, completionTokens, totalTokens].some((value) => value !== null), promptTokens, completionTokens, totalTokens };
 }
 
+function jsonSafePlainObject(value) {
+  const seen = new Set();
+  function visit(item) {
+    if (item === null || typeof item === "string" || typeof item === "boolean") return true;
+    if (typeof item === "number") return Number.isFinite(item);
+    if (!item || typeof item !== "object" || seen.has(item)) return false;
+    if (!Array.isArray(item) && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) return false;
+    seen.add(item);
+    const valid = (Array.isArray(item) ? item : Object.values(item)).every(visit);
+    seen.delete(item);
+    return valid;
+  }
+  return Boolean(value && !Array.isArray(value) && visit(value));
+}
+
 async function requestVisualAnalysis(kind, input, config) {
   const provider = String(config.provider || "openai-compatible").trim().toLowerCase();
   const assets = Array.isArray(input?.assets) ? input.assets : [];
@@ -50,6 +65,9 @@ async function requestVisualAnalysis(kind, input, config) {
   const contractName = kind === "product" ? "product_visual_ir" : "style_ir";
   const policy = kind === "product" ? PRODUCT_POLICY : isResearch ? RESEARCH_POLICY : STYLE_POLICY;
   const providerMetas = [];
+  if (isResearch && !jsonSafePlainObject(input.task)) {
+    throw providerError("Visual research task must be a JSON-safe plain object", { code: "VALIDATION_ERROR", failureCategory: "validation" });
+  }
 
   async function requestCompletion(messages) {
     const startedAt = Date.now();
@@ -131,7 +149,7 @@ async function requestVisualAnalysis(kind, input, config) {
         repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
           const repaired = await requestCompletion([
             { role: "system", content: `${RESEARCH_POLICY} Repair JSON structure only; do not add or reinterpret observations. ${instruction}` },
-            { role: "user", content: JSON.stringify({ rawResponse, issues }) }
+            { role: "user", content: JSON.stringify({ task: input.task, rawResponse, issues }) }
           ]);
           return repaired.rawContent;
         }
