@@ -4,14 +4,19 @@ function selectionCountOf(version) {
   return version?.isSelected === true ? 1 : 0;
 }
 
-function isCountableGeneratedVersion(version, assets) {
+function generatedAssetIdsOf(assets) {
+  return new Set((Array.isArray(assets) ? assets : [])
+    .filter((asset) => asset?.type === "generated_output")
+    .map((asset) => asset.id));
+}
+
+function isCountableGeneratedVersion(version, generatedAssetIds) {
   if (version?.sourceType === "manual" || version?.sourceType === "external") return false;
-  return Array.isArray(assets) && assets.some((asset) => (
-    asset?.id === version?.assetId && asset.type === "generated_output"
-  ));
+  return generatedAssetIds instanceof Set && generatedAssetIds.has(version?.assetId);
 }
 
 module.exports = {
+  generatedAssetIdsOf,
   isCountableGeneratedVersion,
   selectionCountOf
 };

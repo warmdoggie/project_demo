@@ -125,6 +125,7 @@ function loadScripts() {
     "historySelection.js",
     "skuImageWorkspace.js",
     "promptOptimizationWorkspace.js",
+    "workspaceRefreshCoordinator.js",
     "app.js",
     "precisionSourceMetadata.js",
     "precisionWorkspace.js"
@@ -145,7 +146,14 @@ async function main() {
 
   check(() => assert.equal(typeof access?.canMutate, "function"));
   check(() => assert.equal(typeof access?.canRead, "function"));
+  const metricElements = [
+    context.document.querySelector("#workspaceGeneratedImageCount"),
+    context.document.querySelector("#workspaceCurrentAdoptedCount"),
+    context.document.querySelector("#workspaceCumulativeAdoptionCount")
+  ];
+  metricElements.forEach((element, index) => { element.textContent = String(9 - index); });
   ui.setCurrentUser(admin);
+  check(() => assert.deepEqual(metricElements.map(({ textContent }) => textContent), ["0", "0", "0"]));
   check(() => assert.equal(access.canRead("user_b"), true));
   check(() => assert.equal(access.canMutate("user_admin"), true));
   check(() => assert.equal(access.canMutate("user_b"), false));
@@ -257,7 +265,7 @@ async function main() {
   check(() => assert.equal(elements.get("#singleCanvasStatus").textContent, "NEW WORKSPACE",
     "A late revision result must not overwrite the newly active workspace"));
 
-  assert.equal(cases, 32);
+  assert.equal(cases, 33);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

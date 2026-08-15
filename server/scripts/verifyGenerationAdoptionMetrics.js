@@ -6,6 +6,10 @@ const {
   baseWorkspaceDatabase,
   installStorageFixture
 } = require("./workspaceIsolationTestHarness");
+const {
+  generatedAssetIdsOf,
+  isCountableGeneratedVersion
+} = require("../services/generationAdoptionMetricsDomain");
 
 function metricsDatabase() {
   const db = baseWorkspaceDatabase();
@@ -22,7 +26,7 @@ function metricsDatabase() {
     { id: "version_a_standard", taskId: "task_a", assetId: "asset_a_standard", status: "generated" },
     { id: "version_a_deleted", taskId: "task_a", assetId: "asset_a_deleted", status: "deleted", isSelected: true, selectionCount: 1 },
     { id: "version_a_current", taskId: "task_a", assetId: "asset_a_current", status: "generated", isSelected: true, selectionCount: 2 },
-    { id: "version_a_legacy", taskId: "task_a", assetId: "asset_a_legacy", status: "generated", isSelected: true, selectionCount: 2 },
+    { id: "version_a_legacy", taskId: "task_a", assetId: "asset_a_legacy", status: "generated", isSelected: true },
     { id: "version_a_external", taskId: "task_a", assetId: "asset_a_external", sourceType: "external", status: "generated", isSelected: true, selectionCount: 9 },
     { id: "version_a_manual", taskId: "task_a", assetId: "asset_a_manual", sourceType: "manual", status: "generated", isSelected: true, selectionCount: 9 },
     { id: "version_a_missing_asset", taskId: "task_a", assetId: "asset_a_missing", status: "generated", isSelected: true, selectionCount: 9 },
@@ -49,18 +53,38 @@ async function main() {
   let server;
 
   try {
+    const generatedAssetIds = generatedAssetIdsOf(database.current.assets);
+    assert.equal(generatedAssetIds instanceof Set, true);
+    assert.equal(isCountableGeneratedVersion(
+      database.current.generatedVersions.find(({ id }) => id === "version_a_legacy"),
+      generatedAssetIds
+    ), true);
+
     delete require.cache[require.resolve("../services/generationAdoptionMetricsService")];
     const metricsService = require("../services/generationAdoptionMetricsService");
+    const originalArraySome = Array.prototype.some;
+    let fullAssetScanCount = 0;
+    let userMetrics;
+    Array.prototype.some = function trackedSome(...args) {
+      fullAssetScanCount += 1;
+      return originalArraySome.apply(this, args);
+    };
+    try {
+      userMetrics = await metricsService.getGenerationAdoptionMetrics(userA);
+    } finally {
+      Array.prototype.some = originalArraySome;
+    }
 
-    assert.deepEqual(await metricsService.getGenerationAdoptionMetrics(userA), {
+    assert.equal(fullAssetScanCount, 0, "Aggregation must not rescan the asset array for each version");
+    assert.deepEqual(userMetrics, {
       generatedImageCount: 4,
       currentAdoptedCount: 2,
-      cumulativeAdoptionCount: 5
+      cumulativeAdoptionCount: 4
     });
     assert.deepEqual(await metricsService.getGenerationAdoptionMetrics(admin), {
       generatedImageCount: 5,
       currentAdoptedCount: 3,
-      cumulativeAdoptionCount: 6
+      cumulativeAdoptionCount: 5
     });
 
     process.env.AUTH_REQUIRED = "true";
@@ -90,7 +114,7 @@ async function main() {
     assert.equal(response.status, 200);
     assert.deepEqual(payload.data.metrics, await metricsService.getGenerationAdoptionMetrics(userA));
 
-    console.log(JSON.stringify({ ok: true, cases: 4 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 7 }, null, 2));
   } finally {
     if (server) await close(server);
     if (originalAuthRequired === undefined) delete process.env.AUTH_REQUIRED;

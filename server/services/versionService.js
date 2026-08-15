@@ -5,7 +5,11 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
-const { isCountableGeneratedVersion, selectionCountOf } = require("./generationAdoptionMetricsDomain");
+const {
+  generatedAssetIdsOf,
+  isCountableGeneratedVersion,
+  selectionCountOf
+} = require("./generationAdoptionMetricsDomain");
 
 const REVIEW_DECISIONS = new Set(["approve", "minor_revision", "redo", "reject"]);
 
@@ -38,12 +42,12 @@ function reviewStatusFromDecision(decision) {
   return "revision_needed";
 }
 
-function adoptVersion(version, assets) {
+function adoptVersion(version, generatedAssetIds) {
   const wasSelected = version.isSelected === true;
   return {
     ...version,
     isSelected: true,
-    ...(isCountableGeneratedVersion(version, assets)
+    ...(isCountableGeneratedVersion(version, generatedAssetIds)
       ? { selectionCount: selectionCountOf(version) + (wasSelected ? 0 : 1) }
       : {})
   };
@@ -268,13 +272,14 @@ async function createReview(versionId, input = {}, actorInput) {
   let savedVersion;
 
   await updateDatabase((db) => {
+    const generatedAssetIds = generatedAssetIdsOf(db.assets);
     const generatedVersions = db.generatedVersions.map((item) => {
       if (item.id !== version.id) return item;
-      if (decision === "approve" && item.isSelected !== true && isCountableGeneratedVersion(item, db.assets)) {
+      if (decision === "approve" && item.isSelected !== true && isCountableGeneratedVersion(item, generatedAssetIds)) {
         newlySelectedVersionIds = [item.id];
       }
       const updatedVersion = {
-        ...(decision === "approve" ? adoptVersion(item, db.assets) : item),
+        ...(decision === "approve" ? adoptVersion(item, generatedAssetIds) : item),
         status: nextStatus,
         isSaved: decision === "approve" ? true : item.isSaved
       };
@@ -405,9 +410,10 @@ async function selectVersions(versionIds, actorInput) {
 
     const targetIds = new Set(normalizedIds);
     const targetSlots = new Set(targets.map((item) => `${item.taskId}:${item.slotId}`));
+    const generatedAssetIds = generatedAssetIdsOf(db.assets);
     const savedAt = new Date().toISOString();
     const newlySelectedVersionIds = targets
-      .filter((item) => item.isSelected !== true && isCountableGeneratedVersion(item, db.assets))
+      .filter((item) => item.isSelected !== true && isCountableGeneratedVersion(item, generatedAssetIds))
       .map((item) => item.id);
     const generatedVersions = db.generatedVersions.map((item) => {
       const isTarget = targetIds.has(item.id);
@@ -415,7 +421,7 @@ async function selectVersions(versionIds, actorInput) {
       if (!isTarget && !sharesTargetSlot) return item;
       const next = isTarget
         ? {
-            ...adoptVersion(item, db.assets),
+            ...adoptVersion(item, generatedAssetIds),
             status: item.status === "deleted" ? "generated" : item.status,
             isSaved: true,
             savedAt,
