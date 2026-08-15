@@ -691,7 +691,7 @@ async function completeSlot(jobId, slotId, output) {
         id: persisted.versionId, taskId: job.taskId, jobId, slotId: job.canvasSlotId || slotId,
         parentVersionId: job.parentVersionId, versionNumber: job.versionNumber,
         candidateIndex: slot.index, sortOrder: slot.index - 1, imageType: job.imageType,
-        assetId: asset.id, status: "generated", isSelected: false, isSaved: true,
+        assetId: asset.id, status: "generated", isSelected: false, selectionCount: 0, isSaved: true,
         title: `${task.title} V${job.versionNumber}-${slot.index}`,
         promptSnapshot: job.prompt,
         promptOptimizationItemId: job.promptOptimizationItemId,

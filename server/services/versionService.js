@@ -5,6 +5,11 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
+const {
+  generatedAssetIdsOf,
+  isCountableGeneratedVersion,
+  selectionCountOf
+} = require("./generationAdoptionMetricsDomain");
 
 const REVIEW_DECISIONS = new Set(["approve", "minor_revision", "redo", "reject"]);
 
@@ -35,6 +40,17 @@ function reviewStatusFromDecision(decision) {
   if (decision === "approve") return "approved";
   if (decision === "reject") return "rejected";
   return "revision_needed";
+}
+
+function adoptVersion(version, generatedAssetIds) {
+  const wasSelected = version.isSelected === true;
+  return {
+    ...version,
+    isSelected: true,
+    ...(isCountableGeneratedVersion(version, generatedAssetIds)
+      ? { selectionCount: selectionCountOf(version) + (wasSelected ? 0 : 1) }
+      : {})
+  };
 }
 
 function assertFidelityPassed(version) {
@@ -252,55 +268,73 @@ async function createReview(versionId, input = {}, actorInput) {
     reviewerId: actor.id,
     createdAt: now
   };
+  let newlySelectedVersionIds = [];
+  let savedVersion;
 
-  await updateDatabase((db) => appendAuditLog({
-    ...db,
-    tasks: db.tasks.map((item) => (
-      item.id === task.id
-        ? {
-            ...item,
-            status: nextStatus,
-            updatedAt: now
-          }
-        : item
-    )),
-    generatedVersions: db.generatedVersions.map((item) => (
-      item.id === version.id
-        ? {
-            ...item,
-            status: nextStatus,
-          isSelected: decision === "approve" ? true : item.isSelected,
-          isSaved: decision === "approve" ? true : item.isSaved
-          }
-        : item
-    )),
-    precisionItems: db.precisionItems.map((item) => (
-      item.id === version.precisionItemId
-        ? { ...item, status: precisionStatus, adoptedVersionId: decision === "approve" ? version.id : item.adoptedVersionId, updatedAt: now }
-        : item
-    )),
-    reviewRecords: [review, ...db.reviewRecords]
-  }, {
-    actorId: review.reviewerId,
-    action: "review.created",
-    entityType: "reviewRecord",
-    entityId: review.id,
-    metadata: {
-      taskId: task.id,
-      versionId: version.id,
-      decision
-    },
-    createdAt: now
-  }));
+  await updateDatabase((db) => {
+    const generatedAssetIds = generatedAssetIdsOf(db.assets);
+    const generatedVersions = db.generatedVersions.map((item) => {
+      if (item.id !== version.id) return item;
+      if (decision === "approve" && item.isSelected !== true && isCountableGeneratedVersion(item, generatedAssetIds)) {
+        newlySelectedVersionIds = [item.id];
+      }
+      const updatedVersion = {
+        ...(decision === "approve" ? adoptVersion(item, generatedAssetIds) : item),
+        status: nextStatus,
+        isSaved: decision === "approve" ? true : item.isSaved
+      };
+      savedVersion = updatedVersion;
+      return updatedVersion;
+    });
+    const nextDb = appendAuditLog({
+      ...db,
+      tasks: db.tasks.map((item) => (
+        item.id === task.id
+          ? {
+              ...item,
+              status: nextStatus,
+              updatedAt: now
+            }
+          : item
+      )),
+      generatedVersions,
+      precisionItems: db.precisionItems.map((item) => (
+        item.id === version.precisionItemId
+          ? { ...item, status: precisionStatus, adoptedVersionId: decision === "approve" ? version.id : item.adoptedVersionId, updatedAt: now }
+          : item
+      )),
+      reviewRecords: [review, ...db.reviewRecords]
+    }, {
+      actorId: review.reviewerId,
+      action: "review.created",
+      entityType: "reviewRecord",
+      entityId: review.id,
+      metadata: {
+        taskId: task.id,
+        versionId: version.id,
+        decision
+      },
+      createdAt: now
+    });
+    if (!newlySelectedVersionIds.length) return nextDb;
+    return appendAuditLog(nextDb, {
+      actorId: actor.id,
+      action: "version.selection_changed",
+      entityType: "generatedVersionSelection",
+      entityId: version.id,
+      metadata: {
+        taskIds: [task.id],
+        selectedVersionIds: [version.id],
+        newlySelectedVersionIds,
+        incrementCount: newlySelectedVersionIds.length
+      },
+      createdAt: now
+    });
+  });
 
   return {
     review,
-    version: {
-      ...version,
-      status: nextStatus,
-      isSelected: decision === "approve" ? true : version.isSelected,
-      isSaved: decision === "approve" ? true : version.isSaved
-    }
+    version: savedVersion
   };
 }
 
@@ -376,24 +410,43 @@ async function selectVersions(versionIds, actorInput) {
 
     const targetIds = new Set(normalizedIds);
     const targetSlots = new Set(targets.map((item) => `${item.taskId}:${item.slotId}`));
+    const generatedAssetIds = generatedAssetIdsOf(db.assets);
     const savedAt = new Date().toISOString();
+    const newlySelectedVersionIds = targets
+      .filter((item) => item.isSelected !== true && isCountableGeneratedVersion(item, generatedAssetIds))
+      .map((item) => item.id);
     const generatedVersions = db.generatedVersions.map((item) => {
       const isTarget = targetIds.has(item.id);
       const sharesTargetSlot = targetSlots.has(`${item.taskId}:${item.slotId}`);
       if (!isTarget && !sharesTargetSlot) return item;
-      const next = {
-        ...item,
-        status: isTarget && item.status === "deleted" ? "generated" : item.status,
-        isSelected: isTarget,
-        isSaved: isTarget ? true : item.isSaved,
-        savedAt: isTarget ? savedAt : item.savedAt,
-        deletedAt: isTarget ? undefined : item.deletedAt,
-        deletedBy: isTarget ? undefined : item.deletedBy
-      };
+      const next = isTarget
+        ? {
+            ...adoptVersion(item, generatedAssetIds),
+            status: item.status === "deleted" ? "generated" : item.status,
+            isSaved: true,
+            savedAt,
+            deletedAt: undefined,
+            deletedBy: undefined
+          }
+        : { ...item, isSelected: false };
       if (isTarget) selectedVersions.push(next);
       return next;
     });
-    return { ...db, generatedVersions };
+    const nextDb = { ...db, generatedVersions };
+    if (!newlySelectedVersionIds.length) return nextDb;
+    return appendAuditLog(nextDb, {
+      actorId: actor.id,
+      action: "version.selection_changed",
+      entityType: "generatedVersionSelection",
+      entityId: normalizedIds.join(","),
+      metadata: {
+        taskIds: [...new Set(targets.map(({ taskId }) => taskId))],
+        selectedVersionIds: normalizedIds,
+        newlySelectedVersionIds,
+        incrementCount: newlySelectedVersionIds.length
+      },
+      createdAt: savedAt
+    });
   });
   selectedVersions = normalizedIds.map((id) => selectedVersions.find((version) => version.id === id));
   return { versions: selectedVersions };

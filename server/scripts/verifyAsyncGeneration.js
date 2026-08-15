@@ -311,6 +311,7 @@ async function main() {
     "Reopened task versions should use deterministic candidate order"
   );
   expect(complete.versions.every((version) => version.isSaved === true), "New candidates should be saved by default");
+  expect(complete.versions.every((version) => version.selectionCount === 0), "New generated versions start with zero adoptions");
   expect((await historyService.listHistory({ taskId: task.id })).length === 6, "Every generated candidate should appear in saved history by default");
   await versionService.selectVersions(complete.versions.slice(0, 2).map((version) => version.id));
   const savedHistory = await historyService.listHistory({ taskId: task.id });

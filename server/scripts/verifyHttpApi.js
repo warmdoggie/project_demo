@@ -114,6 +114,12 @@ async function main() {
         && suiteWorkspaceStateSource.includes("FrameSuiteWorkspaceState"),
       "Root entry should serve the suite workspace state runtime"
     );
+    const workspaceRefreshCoordinator = await fetch(`${baseUrl}/workspaceRefreshCoordinator.js`);
+    const workspaceRefreshCoordinatorSource = await workspaceRefreshCoordinator.text();
+    expect(
+      workspaceRefreshCoordinator.ok && workspaceRefreshCoordinatorSource.includes("createWorkspaceRefreshCoordinator"),
+      "Root entry should serve the workspace refresh coordinator"
+    );
 
     const removedUiV2 = await fetch(`${baseUrl}/ui-v2/`);
     expect(!removedUiV2.ok, "Removed UI V2 mirror entry should not be served");

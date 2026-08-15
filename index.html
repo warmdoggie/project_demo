@@ -1077,8 +1077,9 @@
       <section class="view" id="workspaceView">
         <div class="stats-grid">
           <article><span class="stat-icon coral">▦</span><div><small>后端任务</small><strong id="workspaceTaskCount">0</strong></div><em id="workspaceTaskHint">等待同步</em></article>
-          <article><span class="stat-icon violet">◫</span><div><small>生成版本</small><strong id="workspaceVersionCount">0</strong></div><em id="workspaceVersionHint">历史记录</em></article>
-          <article><span class="stat-icon mint">↗</span><div><small>素材数量</small><strong id="workspaceAssetCount">0</strong></div><em id="workspaceStorageHint">SQLite</em></article>
+          <article><span class="stat-icon violet">◫</span><div><small>生成图片</small><strong id="workspaceGeneratedImageCount">0</strong></div><em>累计生成</em></article>
+          <article><span class="stat-icon mint">↗</span><div><small>当前采纳</small><strong id="workspaceCurrentAdoptedCount">0</strong></div><em>当前版本</em></article>
+          <article><span class="stat-icon coral">✓</span><div><small>累计采纳</small><strong id="workspaceCumulativeAdoptionCount">0</strong></div><em>历史采纳</em></article>
         </div>
 
         <section class="panel system-panel">
@@ -1433,6 +1434,7 @@
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionSourceMetadata.js"></script>
   <script src="precisionWorkspace.js"></script>
+  <script src="workspaceRefreshCoordinator.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

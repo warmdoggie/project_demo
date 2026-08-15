@@ -10,6 +10,7 @@ const generationJobRoutes = require("./routes/generationJobs");
 const healthRoutes = require("./routes/health");
 const historyRoutes = require("./routes/history");
 const imageProcessingJobRoutes = require("./routes/imageProcessingJobs");
+const metricsRoutes = require("./routes/metrics");
 const referenceAssetRoutes = require("./routes/referenceAssets");
 const promptOptimizationRoutes = require("./routes/promptOptimizations");
 const productCardRoutes = require("./routes/productCards");
@@ -111,6 +112,7 @@ app.use("/api", singlePromptDraftRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);
 app.use("/api/history", historyRoutes);
+app.use("/api/metrics", metricsRoutes);
 app.use("/api", imageProcessingJobRoutes);
 app.use("/api/reference-assets", referenceAssetRoutes);
 app.use("/api", promptOptimizationRoutes);
@@ -127,7 +129,7 @@ app.use("/api/visual-annotations", visualAnnotationRoutes);
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceCoordinator.js", "/workspaceTaskList.js", "/historySelection.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historySelection.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

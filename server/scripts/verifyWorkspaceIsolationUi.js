@@ -152,21 +152,22 @@ function loadScripts() {
   context.window.location = context.location;
   vm.createContext(context);
   for (const file of [
-    "assetLibrarySelection.js",
     "uploadFileCollection.js",
+    "assetLibrarySelection.js",
     "generationLifecycle.js",
     "singleOutputState.js",
+    "workspaceDraftModel.js",
+    "workspaceCoordinator.js",
     "productCardSelection.js",
     "productCardUiAdapters.js",
     "historySelection.js",
     "skuImageWorkspace.js",
-    "workspaceDraftModel.js",
-    "workspaceCoordinator.js",
     "suiteWorkspaceState.js",
     "promptOptimizationWorkspace.js",
-    "app.js",
     "precisionSourceMetadata.js",
-    "precisionWorkspace.js"
+    "precisionWorkspace.js",
+    "workspaceRefreshCoordinator.js",
+    "app.js"
   ]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8"), context, { filename: file });
   }
@@ -204,7 +205,14 @@ async function main() {
 
   check(() => assert.equal(typeof access?.canMutate, "function"));
   check(() => assert.equal(typeof access?.canRead, "function"));
+  const metricElements = [
+    context.document.querySelector("#workspaceGeneratedImageCount"),
+    context.document.querySelector("#workspaceCurrentAdoptedCount"),
+    context.document.querySelector("#workspaceCumulativeAdoptionCount")
+  ];
+  metricElements.forEach((element, index) => { element.textContent = String(9 - index); });
   ui.setCurrentUser(admin);
+  check(() => assert.deepEqual(metricElements.map(({ textContent }) => textContent), ["0", "0", "0"]));
   check(() => assert.equal(access.canRead("user_b"), true));
   check(() => assert.equal(access.canMutate("user_admin"), true));
   check(() => assert.equal(access.canMutate("user_b"), false));
@@ -1135,7 +1143,7 @@ async function main() {
     context.fetch = previousFetch;
   }
 
-  assert.equal(cases, 124);
+  assert.equal(cases, 125);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

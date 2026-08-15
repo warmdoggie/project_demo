@@ -678,6 +678,14 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
 let visualAnnotationWorkspace = null;
+const workspaceRefreshCoordinator = window.FrameWorkspaceRefreshCoordinator.createWorkspaceRefreshCoordinator({
+  getIdentityKey: () => currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest",
+  resetMetrics: () => {
+    setText("#workspaceGeneratedImageCount", "0");
+    setText("#workspaceCurrentAdoptedCount", "0");
+    setText("#workspaceCumulativeAdoptionCount", "0");
+  }
+});
 let generationDraftStore = null;
 let generationWorkspaceCoordinator = null;
 let generationWorkspaceTaskList = null;
@@ -2949,6 +2957,7 @@ function updateAuthUI(user) {
   currentUser = user || null;
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   const generationSessionToken = generationWorkspaceSessionEpoch.begin();
+  if (previousIdentityKey !== nextIdentityKey) workspaceRefreshCoordinator.invalidate();
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
   if (previousIdentityKey !== nextIdentityKey && views.visualAnnotation.el.classList.contains("active")) showView("workspace");
   const avatar = document.querySelector("#authAvatar");
@@ -3886,6 +3895,11 @@ async function loadBackendHealth() {
   return data;
 }
 
+async function loadGenerationAdoptionMetrics() {
+  const data = await apiRequest("/api/metrics/generation-adoption", { method: "GET" });
+  return data.metrics;
+}
+
 function taskStatusLabel(status) {
   const labels = {
     draft: "草稿",
@@ -4184,36 +4198,37 @@ async function renderWorkspace() {
     message.classList.remove("error");
   }
 
-  try {
-    const [health, tasks, history] = await Promise.all([
+  return workspaceRefreshCoordinator.run({
+    load: () => Promise.all([
       loadBackendHealth(),
       loadBackendTasks(),
-      loadBackendHistoryRecords()
-    ]);
-    const storage = health.storage || {};
-    const generatedCount = history.length;
+      loadGenerationAdoptionMetrics()
+    ]),
+    onSuccess: ([health, tasks, metrics]) => {
+      const storage = health.storage || {};
 
-    setText("#workspaceTaskCount", String(storage.tasks ?? tasks.length));
-    setText("#workspaceVersionCount", String(storage.generatedVersions ?? generatedCount));
-    setText("#workspaceAssetCount", String(storage.assets ?? 0));
-    setText("#workspaceTaskHint", tasks.length ? `最近 ${tasks.length} 条` : "暂无任务");
-    setText("#workspaceVersionHint", generatedCount ? `历史 ${generatedCount} 条` : "暂无版本");
-    setText("#workspaceStorageHint", storage.type || "未知");
-    setText("#systemUser", currentUser ? `${currentUser.name || currentUser.email} · ${roleLabel(currentUser.role)}` : "未登录");
-    setText("#systemAuth", health.authRequired ? "已开启" : "未开启");
-    setText("#systemStorage", storage.type || "未知");
-    setText("#systemJobs", String(storage.generationJobs || 0));
-    setText("#workspaceTaskSubtitle", `后端任务 ${storage.tasks ?? tasks.length} 条 · 素材 ${storage.assets || 0} 个`);
+      setText("#workspaceTaskCount", String(storage.tasks ?? tasks.length));
+      setText("#workspaceGeneratedImageCount", String(metrics.generatedImageCount));
+      setText("#workspaceCurrentAdoptedCount", String(metrics.currentAdoptedCount));
+      setText("#workspaceCumulativeAdoptionCount", String(metrics.cumulativeAdoptionCount));
+      setText("#workspaceTaskHint", tasks.length ? `最近 ${tasks.length} 条` : "暂无任务");
+      setText("#systemUser", currentUser ? `${currentUser.name || currentUser.email} · ${roleLabel(currentUser.role)}` : "未登录");
+      setText("#systemAuth", health.authRequired ? "已开启" : "未开启");
+      setText("#systemStorage", storage.type || "未知");
+      setText("#systemJobs", String(storage.generationJobs || 0));
+      setText("#workspaceTaskSubtitle", `后端任务 ${storage.tasks ?? tasks.length} 条 · 素材 ${storage.assets || 0} 个`);
 
-    renderTaskRows(tasks);
-    if (message) message.textContent = `已同步：${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
-  } catch (error) {
-    renderTaskRows([]);
-    if (message) {
-      message.textContent = `同步失败：${error.message}`;
-      message.classList.add("error");
+      renderTaskRows(tasks);
+      if (message) message.textContent = `已同步：${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+    },
+    onFailure: (error) => {
+      renderTaskRows([]);
+      if (message) {
+        message.textContent = `同步失败：${error.message}`;
+        message.classList.add("error");
+      }
     }
-  }
+  });
 }
 
 function latestVersionForWorkflow(workflowType) {
