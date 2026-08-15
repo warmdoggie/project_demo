@@ -58,6 +58,41 @@ async function main() {
     }
   }), (error) => !Object.values(error).some((value) => String(value).includes("SECRET")) && !Object.prototype.hasOwnProperty.call(error, "rawResponse"));
 
+  await assert.rejects(() => analyzeVisualAnnotation(input, {
+    config: { provider: "mock" },
+    requestStructuredVision: async () => {
+      throw Object.assign(new Error("SECRET upstream message"), {
+        code: "INCOMPLETE_RESPONSE",
+        failureCategory: "invalid_response",
+        finishReason: "length",
+        providerRequestId: "request-safe-1",
+        providerCallCount: 2,
+        responseKeys: ["code", "data"],
+        rawResponse: "SECRET response",
+        imageUrl: "https://private.invalid/image.png?signature=SECRET"
+      });
+    }
+  }), (error) => {
+    assert.deepEqual({
+      code: error.code,
+      failureCategory: error.failureCategory,
+      finishReason: error.finishReason,
+      providerRequestId: error.providerRequestId,
+      providerCallCount: error.providerCallCount,
+      responseKeys: error.responseKeys
+    }, {
+      code: "INCOMPLETE_RESPONSE",
+      failureCategory: "invalid_response",
+      finishReason: "length",
+      providerRequestId: "request-safe-1",
+      providerCallCount: 2,
+      responseKeys: ["code", "data"]
+    });
+    assert.equal(JSON.stringify(error).includes("SECRET"), false);
+    assert.equal(Object.hasOwn(error, "rawResponse"), false);
+    return true;
+  });
+
   let requests = 0;
   const countRequest = async () => { requests += 1; return { data: { values: validValues }, meta: { attempts: [] } }; };
   await assert.rejects(() => analyzeVisualAnnotation({ ...input, applicableFields: applicableFields.slice(1) }, { config: { provider: "mock" }, requestStructuredVision: countRequest }), /applicable fields/i);
@@ -95,7 +130,7 @@ async function main() {
   assert.throws(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "production" }), /development administrator/i);
   assert.doesNotThrow(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "development" }));
   assert.equal(VISUAL_ONTOLOGY_VERSION, getOntologyCatalog().version, "The adapter must use the public ontology version");
-  console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });
