@@ -48,6 +48,22 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-15`
 - Supersedes: None
 
+**Image generation**
+
+## APIMart suite failure resubmits itself and a broken image appears successful
+
+- Module: `server/providers/apimartProvider.js`, `server/providers/openaiCompatibleProvider.js`, `server/services/generationRunner.js`, generation slot storage
+- Trigger: Generate a Prompt suite with `gemini-3-pro-image-preview-official` while another backend process shares PostgreSQL, especially when that process uses the Mock Provider and a different local object root.
+- Error signature: APIMart task failure `The requested option isn't supported by the provider.` followed by new task submissions; one slot may become `succeeded` while its image renders only `Generated candidate N` alt text.
+- Misleading wrapper: The final suite card and completed count report a generated version even when the persisted asset is the 70-byte Mock 1x1 PNG and the serving backend cannot read its object.
+- Root cause: The common request builder treated APIMart `size` as a GPT pixel field and converted ratio `1:1` to unsupported `1024x1024`; terminal unsupported-option responses were classified as retryable `upstream`; polling slots had no cross-process execution lease, allowing a Mock backend to replace an accepted APIMart task with a fake success stored under another local root.
+- Fix: Give Nano Banana Pro models an explicit ratio `size` plus `resolution` request profile, classify deterministic unsupported-option task failures as `validation`, and lease every slot execution across backend processes. Remove only a confirmed Mock artifact through an exact-ID/provider/size guarded repair.
+- Regression test: `server/scripts/verifyProviderContracts.js` proves the official request shape and validation classification; `server/scripts/verifyAsyncGeneration.js` proves one deterministic submission while retaining bounded transient recovery; `server/scripts/verifyGenerationSlotClaims.js` proves one PostgreSQL owner and one Provider operation; `server/scripts/verifyMockSuiteArtifactRepair.js` proves exact guarded cleanup and idempotence.
+- Verification: `npm run verify:providers`; `npm run verify:async-generation`; `npm run verify:generation-slot-claims`; `npm run verify:mock-suite-repair`; `npm run verify:prompt-suite-generation`; `npm run verify:generation-ui`; `npm run verify:object-storage`; `npm run verify:generated-object-persistence`; `npm run verify:generation-scheduler`; `npm run verify:production-artifacts`; `npm run encoding:check`
+- Evidence: `472d881`, `e933226`, `4b9a920`, `93d5b47`
+- Confirmed: `2026-08-15`
+- Supersedes: None
+
 **Workspace metrics**
 
 ## Older or previous-identity adoption metrics overwrite the current workspace
