@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { assertGeneratedChinese } = require("../services/promptReviewLocalization");
 
 function fail(message, details) {
   throw createHttpError(400, "VALIDATION_ERROR", message, details);
@@ -70,15 +71,19 @@ function validateProductVisualIr(value, assets = []) {
 
   const geometry = object(ir.geometry, "productVisualIr.geometry");
   exactKeys(geometry, ["containerShape", "capShape", "proportions"], "productVisualIr.geometry");
-  for (const key of ["containerShape", "capShape", "proportions"]) text(geometry[key], `productVisualIr.geometry.${key}`);
-  textList(ir.materials, "productVisualIr.materials", { max: 20 });
-  textList(ir.uncertainties, "productVisualIr.uncertainties", { max: 20 });
+  for (const key of ["containerShape", "capShape", "proportions"]) {
+    assertGeneratedChinese(text(geometry[key], `productVisualIr.geometry.${key}`), `productVisualIr.geometry.${key}`);
+  }
+  textList(ir.materials, "productVisualIr.materials", { max: 20 })
+    .forEach((material, index) => assertGeneratedChinese(material, `productVisualIr.materials[${index}]`));
+  textList(ir.uncertainties, "productVisualIr.uncertainties", { max: 20 })
+    .forEach((uncertainty, index) => assertGeneratedChinese(uncertainty, `productVisualIr.uncertainties[${index}]`));
 
   if (!Array.isArray(ir.colors) || ir.colors.length > 20) fail("productVisualIr.colors has an invalid item count", { field: "productVisualIr.colors" });
   ir.colors.forEach((entry, index) => {
     object(entry, `productVisualIr.colors[${index}]`);
     exactKeys(entry, ["role", "value", "confidence"], `productVisualIr.colors[${index}]`);
-    text(entry.role, `productVisualIr.colors[${index}].role`);
+    assertGeneratedChinese(text(entry.role, `productVisualIr.colors[${index}].role`), `productVisualIr.colors[${index}].role`);
     text(entry.value, `productVisualIr.colors[${index}].value`);
     confidence(entry.confidence, `productVisualIr.colors[${index}].confidence`);
   });
@@ -116,16 +121,26 @@ function validateStyleIr(value, assets = []) {
   exactKeys(lighting, ["key", "contrast", "shadow"], "styleIr.lighting");
   exactKeys(palette, ["dominant", "accent", "relationship"], "styleIr.palette");
   exactKeys(typography, ["hierarchy", "character"], "styleIr.typography");
-  for (const [field, values] of [["composition", composition], ["camera", camera], ["lighting", lighting], ["typography", typography]]) {
-    Object.entries(values).forEach(([key, item]) => text(item, `styleIr.${field}.${key}`));
-  }
+  assertGeneratedChinese(text(composition.layoutFamily, "styleIr.composition.layoutFamily"), "styleIr.composition.layoutFamily");
+  text(composition.visualDensity, "styleIr.composition.visualDensity");
+  text(composition.negativeSpace, "styleIr.composition.negativeSpace");
+  text(camera.viewAngle, "styleIr.camera.viewAngle");
+  assertGeneratedChinese(text(camera.lensCharacter, "styleIr.camera.lensCharacter"), "styleIr.camera.lensCharacter");
+  assertGeneratedChinese(text(lighting.key, "styleIr.lighting.key"), "styleIr.lighting.key");
+  text(lighting.contrast, "styleIr.lighting.contrast");
+  assertGeneratedChinese(text(lighting.shadow, "styleIr.lighting.shadow"), "styleIr.lighting.shadow");
   textList(palette.dominant, "styleIr.palette.dominant", { min: 1, max: 12 });
   textList(palette.accent, "styleIr.palette.accent", { max: 12 });
-  text(palette.relationship, "styleIr.palette.relationship");
-  textList(ir.materials, "styleIr.materials", { max: 20 });
-  textList(ir.graphicMotifs, "styleIr.graphicMotifs", { max: 20 });
+  assertGeneratedChinese(text(palette.relationship, "styleIr.palette.relationship"), "styleIr.palette.relationship");
+  textList(ir.materials, "styleIr.materials", { max: 20 })
+    .forEach((material, index) => assertGeneratedChinese(material, `styleIr.materials[${index}]`));
+  assertGeneratedChinese(text(typography.hierarchy, "styleIr.typography.hierarchy"), "styleIr.typography.hierarchy");
+  assertGeneratedChinese(text(typography.character, "styleIr.typography.character"), "styleIr.typography.character");
+  textList(ir.graphicMotifs, "styleIr.graphicMotifs", { max: 20 })
+    .forEach((motif, index) => assertGeneratedChinese(motif, `styleIr.graphicMotifs[${index}]`));
   const excludedIdentity = textList(ir.excludedIdentity, "styleIr.excludedIdentity", { min: 1, max: 20 });
   if (!excludedIdentity.length) fail("styleIr.excludedIdentity must not be empty", { field: "styleIr.excludedIdentity" });
+  excludedIdentity.forEach((identity, index) => assertGeneratedChinese(identity, `styleIr.excludedIdentity[${index}]`));
   const sourceAssetIds = assetIds(ir.sourceAssetIds, assets, "styleIr.sourceAssetIds", { max: 20 });
   if (ir.sourceType === "image_reference" && !sourceAssetIds.length) {
     fail("Image Style IR requires source assets", { field: "styleIr.sourceAssetIds" });

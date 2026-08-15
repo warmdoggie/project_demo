@@ -1,8 +1,8 @@
 const PRODUCT_VISUAL_EXAMPLE = Object.freeze({
   productCount: 1,
-  geometry: { containerShape: "observed shape", capShape: "observed cap or none", proportions: "observed proportions" },
-  materials: [],
-  colors: [{ role: "primary", value: "observed color", confidence: 0.8 }],
+  geometry: { containerShape: "观察到的容器形状", capShape: "观察到的瓶盖形状或无瓶盖", proportions: "观察到的比例" },
+  materials: ["观察到的材质"],
+  colors: [{ role: "主色", value: "观察到的原始颜色", confidence: 0.8 }],
   identityAnchors: [{
     type: "logo",
     value: "observed identity text",
@@ -15,15 +15,15 @@ const PRODUCT_VISUAL_EXAMPLE = Object.freeze({
 
 const STYLE_EXAMPLE = Object.freeze({
   sourceType: "image_reference",
-  composition: { layoutFamily: "observed layout", visualDensity: "low", negativeSpace: "top_left" },
-  camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
-  lighting: { key: "soft upper left", contrast: "medium", shadow: "soft grounded" },
-  palette: { dominant: ["observed dominant color"], accent: [], relationship: "observed relationship" },
-  materials: [],
-  typography: { hierarchy: "single headline", character: "modern sans serif" },
-  graphicMotifs: [],
+  composition: { layoutFamily: "观察到的构图", visualDensity: "low", negativeSpace: "top_left" },
+  camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+  lighting: { key: "左上方柔光", contrast: "medium", shadow: "柔和落地阴影" },
+  palette: { dominant: ["观察到的主色"], accent: [], relationship: "观察到的色彩关系" },
+  materials: ["观察到的材质"],
+  typography: { hierarchy: "单行标题", character: "现代无衬线" },
+  graphicMotifs: ["观察到的图形元素"],
   sourceAssetIds: ["supplied style asset id"],
-  excludedIdentity: ["reference product", "reference logo", "reference package text"]
+  excludedIdentity: ["参考产品", "参考标志", "参考包装文字"]
 });
 
 const COPY_EXAMPLE = Object.freeze({
@@ -36,8 +36,8 @@ const CREATIVE_EXAMPLE = Object.freeze({
     slotType: "requested slot type",
     slotInstanceId: "requested slot instance id",
     slotIndex: 1,
-    objective: "short intent",
-    creativeDirection: "short visual direction",
+    objective: "简短创意意图",
+    creativeDirection: "简短视觉方向",
     strategyId: "resolved strategy id",
     composition: { layoutType: "centered", productAnchor: "center", productScalePercent: 60, productRotationDegrees: 0, productCount: 1, negativeSpaceZone: "top_left", depthLayers: ["foreground_product", "background_graphics"] },
     camera: { shotType: "medium_closeup", viewAngle: "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },

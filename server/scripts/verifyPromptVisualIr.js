@@ -19,9 +19,9 @@ function expectValidationError(action, message) {
 const assets = [{ id: "asset_product" }, { id: "asset_style" }];
 const product = {
   productCount: 1,
-  geometry: { containerShape: "wave bottle", capShape: "cylinder", proportions: "tall compact" },
-  materials: ["clear glass"],
-  colors: [{ role: "liquid", value: "rose pink", confidence: 0.92 }],
+  geometry: { containerShape: "波浪形瓶身", capShape: "圆柱形瓶盖", proportions: "高挑紧凑" },
+  materials: ["透明玻璃"],
+  colors: [{ role: "液体", value: "rose pink", confidence: 0.92 }],
   identityAnchors: [{
     type: "package_text", value: "FRAME", assetId: "asset_product",
     evidenceRegion: [0.31, 0.42, 0.66, 0.71], confidence: 0.98
@@ -30,15 +30,15 @@ const product = {
 };
 const style = {
   sourceType: "image_reference",
-  composition: { layoutFamily: "compact asymmetric hero", visualDensity: "low", negativeSpace: "top_left" },
-  camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
-  lighting: { key: "large soft source upper left", contrast: "medium-low", shadow: "soft grounded" },
-  palette: { dominant: ["warm peach", "cream"], accent: ["rose pink"], relationship: "analogous warm" },
-  materials: ["translucent acrylic"],
-  typography: { hierarchy: "single headline", character: "modern sans serif" },
-  graphicMotifs: ["soft curved highlight"],
+  composition: { layoutFamily: "紧凑非对称主视觉", visualDensity: "low", negativeSpace: "top_left" },
+  camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+  lighting: { key: "左上方大面积柔光", contrast: "medium-low", shadow: "柔和落地阴影" },
+  palette: { dominant: ["暖桃色", "奶油色"], accent: ["玫瑰粉"], relationship: "暖色相邻" },
+  materials: ["半透明亚克力"],
+  typography: { hierarchy: "单行标题", character: "现代无衬线" },
+  graphicMotifs: ["柔和弧形高光"],
   sourceAssetIds: ["asset_style"],
-  excludedIdentity: ["reference product", "reference logo", "reference package text"]
+  excludedIdentity: ["参考产品", "参考标志", "参考包装文字"]
 };
 
 expect(validateProductVisualIr(product, assets).identityAnchors[0].value === "FRAME", "Valid Product Visual IR passes");
@@ -50,6 +50,18 @@ const schemaError = expectValidationError(() => {
 expect(schemaError.details.issues.some((issue) => issue.issueType === "missing" && issue.field === "productVisualIr.geometry"), "Missing schema fields are structured");
 expect(schemaError.details.issues.some((issue) => issue.issueType === "unknown" && issue.field === "productVisualIr.shape"), "Unknown schema fields are structured");
 expectValidationError(() => validateProductVisualIr({ ...product, colors: [{ ...product.colors[0], confidence: 1.1 }] }, assets), "Out-of-range confidence is rejected");
+expectValidationError(
+  () => validateProductVisualIr({ ...product, geometry: { ...product.geometry, containerShape: "round bottle" } }, assets),
+  "English product geometry is rejected"
+);
+expectValidationError(
+  () => validateStyleIr({ ...style, lighting: { ...style.lighting, key: "soft upper left" } }, assets),
+  "English style prose is rejected"
+);
+expect(
+  validateProductVisualIr({ ...product, colors: [{ role: "主色", value: "Rose Gold", confidence: 0.9 }] }, assets).colors[0].value === "Rose Gold",
+  "Observed product color originals may remain unchanged"
+);
 expectValidationError(() => validateProductVisualIr({ ...product, identityAnchors: [{ ...product.identityAnchors[0], assetId: "asset_unknown" }] }, assets), "Unknown evidence asset is rejected");
 const { excludedIdentity, ...missingExcludedIdentity } = style;
 expectValidationError(() => validateStyleIr(missingExcludedIdentity, assets), "Missing excluded identity list is rejected");

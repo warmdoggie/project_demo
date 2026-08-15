@@ -56,8 +56,8 @@ async function main() {
   let captured;
   const product = {
     productCount: 1,
-    geometry: { containerShape: "wave bottle", capShape: "cylinder", proportions: "tall compact" },
-    materials: ["clear glass"], colors: [], identityAnchors: [], uncertainties: []
+    geometry: { containerShape: "波浪形瓶身", capShape: "圆柱形瓶盖", proportions: "高挑紧凑" },
+    materials: ["透明玻璃"], colors: [], identityAnchors: [], uncertainties: []
   };
   const result = await analyzeProductWithConfig({ assets: [localAsset] }, {
     provider: "qwen", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
@@ -72,6 +72,7 @@ async function main() {
   expect(captured.body.messages[1].content[1].type === "image_url", "Product image is included");
   expect(captured.body.messages[1].content[1].image_url.url.startsWith("data:image/png;base64,"), "Local image is encoded safely");
   expect(captured.body.messages[0].content.includes("observations are candidates"), "System policy prevents automatic facts");
+  expect(captured.body.messages[0].content.includes("Write artist-facing observation descriptions in Simplified Chinese"), "Product policy requires Chinese artist-facing descriptions");
   expect(captured.body.messages[0].content.includes("product_visual_ir.v1"), "Visual request sends the versioned Product IR contract");
   expect(!captured.body.messages[0].content.includes("style reference may define product identity"), "Style cannot donate identity");
   expect(result.data.productCount === 1 && result.meta.resolvedModel === "qwen-visual-resolved", "Product response is validated with provenance");
@@ -90,6 +91,21 @@ async function main() {
   expect(repairBodies.length === 2, "Schema-invalid visual response is repaired exactly once");
   expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Repair request contains schema differences");
   expect(repaired.meta.attempts.length === 2 && repaired.meta.attempts[1].repairAttempt, "Repair attempt is auditable");
+
+  const languageRepairBodies = [];
+  const languageRepaired = await analyzeProductWithConfig({ assets: [localAsset] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      languageRepairBodies.push(JSON.parse(options.body));
+      const item = languageRepairBodies.length === 1
+        ? { ...product, geometry: { ...product.geometry, containerShape: "round bottle" } }
+        : product;
+      return response(item);
+    }
+  });
+  const languageRepairRequest = JSON.parse(languageRepairBodies[1].messages.at(-1).content);
+  expect(languageRepaired.data.geometry.containerShape === "波浪形瓶身", "English visual prose is repaired once into Chinese");
+  expect(languageRepairRequest.issues.some((issue) => issue.issueType === "language"), "Visual repair receives a language issue");
 
   let forbiddenCalls = 0;
   const forbidden = await expectReject(() => analyzeProductWithConfig({ assets: [localAsset] }, {
@@ -112,13 +128,13 @@ async function main() {
   let styleCaptured;
   const style = {
     sourceType: "image_reference",
-    composition: { layoutFamily: "clean commercial", visualDensity: "low", negativeSpace: "top_left" },
-    camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
-    lighting: { key: "soft upper left", contrast: "medium", shadow: "soft grounded" },
-    palette: { dominant: ["soft white"], accent: [], relationship: "neutral" },
-    materials: [], typography: { hierarchy: "single headline", character: "modern sans serif" },
+    composition: { layoutFamily: "简洁商业构图", visualDensity: "low", negativeSpace: "top_left" },
+    camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+    lighting: { key: "左上方柔光", contrast: "medium", shadow: "柔和落地阴影" },
+    palette: { dominant: ["柔和白色"], accent: [], relationship: "中性关系" },
+    materials: [], typography: { hierarchy: "单行标题", character: "现代无衬线" },
     graphicMotifs: [], sourceAssetIds: ["asset_style"],
-    excludedIdentity: ["reference product", "reference logo", "reference package text"]
+    excludedIdentity: ["参考产品", "参考标志", "参考包装文字"]
   };
   await analyzeStyleWithConfig({ assets: [styleAsset] }, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
@@ -128,6 +144,7 @@ async function main() {
     }
   });
   expect(styleCaptured.messages[0].content.includes("Never copy or describe the reference product identity"), "Style policy excludes reference identity");
+  expect(styleCaptured.messages[0].content.includes("Write artist-facing observation descriptions in Simplified Chinese"), "Style policy requires Chinese artist-facing descriptions");
   expect(styleCaptured.messages[1].content[1].image_url.url === "data:image/png;base64,c3R5bGU=", "Style image uses stored object bytes");
 
   console.log(JSON.stringify({ ok: true, cases: 18, storageDir }, null, 2));

@@ -23,8 +23,8 @@ function creativeItem(slot, registry, context = {}) {
   return {
     slotId: slotType,
     ...(slot.slotInstanceId ? { slotType, slotInstanceId, slotIndex } : {}),
-    objective: slot.description || `Plan ${slotInstanceId}`,
-    creativeDirection: `clean commercial ${slotType} variation ${slotIndex}`,
+    objective: "突出产品核心视觉",
+    creativeDirection: `采用第${slotIndex}版差异化商业产品画面`,
     strategyId: strategy.strategyId,
     composition: {
       layoutType: skill.compositionRules.allowedLayoutTypes[0],

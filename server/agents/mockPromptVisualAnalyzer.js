@@ -2,8 +2,8 @@ async function analyzeProduct({ assets }) {
   return {
     data: {
       productCount: 1,
-      geometry: { containerShape: "reference-defined", capShape: "reference-defined", proportions: "reference-defined" },
-      materials: ["reference-defined"], colors: [], identityAnchors: [], uncertainties: []
+      geometry: { containerShape: "参考图所示瓶身", capShape: "参考图所示瓶盖", proportions: "参考图所示比例" },
+      materials: ["参考图所示材质"], colors: [], identityAnchors: [], uncertainties: []
     },
     meta: { provider: "mock", requestedModel: "mock", resolvedModel: "mock", providerLatencyMs: 0 },
     sourceAssetIds: assets.map((asset) => asset.id)
@@ -14,13 +14,13 @@ async function analyzeStyle({ assets }) {
   return {
     data: {
       sourceType: "image_reference",
-      composition: { layoutFamily: "clean commercial", visualDensity: "low", negativeSpace: "top_left" },
-      camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
-      lighting: { key: "soft upper left", contrast: "medium", shadow: "soft grounded" },
-      palette: { dominant: ["soft white"], accent: [], relationship: "neutral" },
-      materials: [], typography: { hierarchy: "single headline", character: "modern sans serif" },
+      composition: { layoutFamily: "简洁商业构图", visualDensity: "low", negativeSpace: "top_left" },
+      camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+      lighting: { key: "左上方柔光", contrast: "medium", shadow: "柔和落地阴影" },
+      palette: { dominant: ["柔和白色"], accent: [], relationship: "中性关系" },
+      materials: [], typography: { hierarchy: "单行标题", character: "现代无衬线" },
       graphicMotifs: [], sourceAssetIds: assets.map((asset) => asset.id),
-      excludedIdentity: ["reference product", "reference logo", "reference package text"]
+      excludedIdentity: ["参考产品", "参考标志", "参考包装文字"]
     },
     meta: { provider: "mock", requestedModel: "mock", resolvedModel: "mock", providerLatencyMs: 0 }
   };

@@ -101,15 +101,15 @@ function assertPromptPreservesFacts(prompt, facts, requiredLockedFacts = facts.l
 function textStyleIr(styleText) {
   return {
     sourceType: "user_text",
-    composition: { layoutFamily: text(styleText) || "clean commercial", visualDensity: "low", negativeSpace: "top_left" },
-    camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
-    lighting: { key: "soft upper left", contrast: "medium", shadow: "soft grounded" },
-    palette: { dominant: ["neutral commercial"], accent: [], relationship: "user directed" },
+    composition: { layoutFamily: text(styleText) || "简洁商业构图", visualDensity: "low", negativeSpace: "top_left" },
+    camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+    lighting: { key: "左上方柔光", contrast: "medium", shadow: "柔和落地阴影" },
+    palette: { dominant: ["中性商业色"], accent: [], relationship: "用户指定关系" },
     materials: [],
-    typography: { hierarchy: "single headline", character: "modern sans serif" },
+    typography: { hierarchy: "单行标题", character: "现代无衬线" },
     graphicMotifs: [],
     sourceAssetIds: [],
-    excludedIdentity: ["reference product", "reference logo", "reference package text"]
+    excludedIdentity: ["参考产品", "参考标志", "参考包装文字"]
   };
 }
 

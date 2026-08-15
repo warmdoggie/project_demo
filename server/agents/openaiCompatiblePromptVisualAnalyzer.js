@@ -5,12 +5,14 @@ const { requestStructuredVision } = require("./openaiCompatibleVisionContract");
 const PRODUCT_POLICY = [
   "Return JSON observations only. Image observations are candidates, not verified product facts.",
   "Never invent claims, dimensions, certifications, ingredients, accessories, package text, or SKU values.",
+  "Write artist-facing observation descriptions in Simplified Chinese",
   "Every identity anchor must cite one supplied product asset id and normalized evidence coordinates."
 ].join(" ");
 
 const STYLE_POLICY = [
   "Return JSON style observations only.",
   "Extract transferable composition, camera, lighting, palette, material rendering, typography, visual density, and graphic motifs.",
+  "Write artist-facing observation descriptions in Simplified Chinese",
   "Never copy or describe the reference product identity, logo, package text, claims, people identity, or brand.",
   "Include excludedIdentity and every supplied style asset id."
 ].join(" ");

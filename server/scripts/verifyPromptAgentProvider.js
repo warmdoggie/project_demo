@@ -3,7 +3,7 @@ const http = require("http");
 const path = require("path");
 const assert = require("node:assert/strict");
 const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
-const { normalizeCreativeIrFactReferences } = require("../agents/creativeIrValidator");
+const { normalizeCreativeIrFactReferences, validateCreativeIr } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
@@ -28,7 +28,7 @@ function creativeItem(overrides = {}) {
     slotInstanceId: "suite_slot_01",
     slotIndex: 1,
     objective: "突出产品和视觉焦点",
-    creativeDirection: "clean premium beauty",
+    creativeDirection: "简洁高级的美妆商业画面",
     strategyId: "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
     composition: {
       layoutType: "single_focus",
@@ -88,6 +88,7 @@ function creativeItemFromPlannerPayload(slot, payload) {
     slotInstanceId: slot.slotInstanceId || slot.id,
     slotIndex: Number(slot.slotIndex || 1),
     strategyId: payload.strategies[slot.slotInstanceId || slot.id].strategyId,
+    creativeDirection: `第${variantIndex + 1}个版位采用差异化视觉方向`,
     composition: {
       layoutType: skill.compositionRules.allowedLayoutTypes[0],
       productAnchor: skill.compositionRules.allowedProductAnchors[0],
@@ -184,6 +185,42 @@ async function main() {
   const unresolvedItems = normalizeCreativeIrFactReferences([{ copy: { factRefs: ["fact_invented_claim"] } }], registry);
   expect(unresolvedItems[0].copy.factRefs[0] === "fact_invented_claim", "Unknown fact references remain visible to strict validation");
 
+  const languageInput = input();
+  const englishCreative = creativeItem({
+    objective: "Premium hero image",
+    creativeDirection: "Place the product on a soft acrylic pedestal"
+  });
+  await expectReject(
+    () => Promise.resolve(validateCreativeIr([englishCreative], languageInput.slots, languageInput.factRegistry, {})),
+    "VALIDATION_ERROR",
+    "English artist-facing Creative IR is rejected"
+  );
+
+  const languageRepairBodies = [];
+  const languageRepaired = await planSlotsWithConfig(languageInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      languageRepairBodies.push(JSON.parse(options.body));
+      const item = languageRepairBodies.length === 1
+        ? englishCreative
+        : creativeItem({ objective: "突出产品主视觉", creativeDirection: "将产品置于柔和亚克力展台中" });
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(languageRepaired.items[0].objective === "突出产品主视觉", "English Creative IR is repaired once into Chinese");
+  const languageRepairRequest = JSON.parse(languageRepairBodies[1].messages.at(-1).content);
+  expect(languageRepairRequest.issues.some((issue) => issue.issueType === "language"), "Repair receives a language issue");
+
+  let repeatedLanguageCalls = 0;
+  const repeatedLanguageError = await expectReject(() => planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      repeatedLanguageCalls += 1;
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [englishCreative] }) }, finish_reason: "stop" }] });
+    }
+  }), "VALIDATION_ERROR", "A second English Creative IR remains rejected");
+  expect(repeatedLanguageCalls === 2 && repeatedLanguageError.promptAttempts.length === 2, "English Creative IR receives at most one repair request");
+
   const globalFetchMarker = () => "global";
   const proxyFetchMarker = () => "proxy";
   expect(selectPromptFetch({ proxyUrl: "http://127.0.0.1:7897" }, { globalFetch: globalFetchMarker, proxyFetch: proxyFetchMarker }) === proxyFetchMarker, "Proxy mode should use undici.fetch with its ProxyAgent");
@@ -278,12 +315,12 @@ async function main() {
   const claimRepairInput = input();
   claimRepairInput.slots = [{ id: "hero", slotType: "hero", slotInstanceId: "hero#0", slotIndex: 1, title: "Hero", description: "Hero slot" }];
   claimRepairInput.claimRegistry = claimFilterInput.claimRegistry.slice(0, 2);
-  const originalObjective = "Preserve this exact objective";
+  const originalObjective = "保留这一创意目标";
   const originalFactRefs = ["product_name"];
   const claimRepairItem = creativeItem({
     slotInstanceId: "hero#0",
     objective: originalObjective,
-    creativeDirection: "Preserve this exact creative direction",
+    creativeDirection: "保留这一创意方向",
     copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: originalFactRefs, claimRefs: ["claim_verified", "claim_invalid"] }
   });
   const claimRepairRequests = [];
@@ -300,7 +337,7 @@ async function main() {
         const item = {
           ...claimRepairItem,
           ...(repairAttempt ? {
-            objective: "Provider attempted to replace the objective",
+            objective: "服务商尝试替换创意目标",
             composition: { ...claimRepairItem.composition, productScalePercent: 55 }
           } : {}),
           copy: {
@@ -566,7 +603,7 @@ async function main() {
   const lengthRepairBodies = [];
   const lengthRepairPayloads = [
     { items: [creativeItem({ creativeDirection: "x".repeat(501) })] },
-    { items: [creativeItem({ creativeDirection: "concise commercial hero direction" })] }
+    { items: [creativeItem({ creativeDirection: "精炼的商业主视觉方向" })] }
   ];
   const lengthRepaired = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
@@ -576,7 +613,7 @@ async function main() {
     }
   });
   expect(lengthRepairBodies.length === 2, "An overlong creativeDirection triggers exactly one repair call");
-  expect(lengthRepaired.items[0].creativeDirection === "concise commercial hero direction", "Length repair keeps the strict Creative IR contract");
+  expect(lengthRepaired.items[0].creativeDirection === "精炼的商业主视觉方向", "Length repair keeps the strict Creative IR contract");
   expect(lengthRepaired.meta.attempts[0].validationIssues.some((issue) => issue.issueType === "max_length"), "Length failure records an accurate validation issue");
   expect(lengthRepairBodies[1].messages[0].content.includes("Shorten only the listed fields"), "Length repair receives a focused compression policy");
   const lengthRepairRequest = JSON.parse(lengthRepairBodies[1].messages.at(-1).content);

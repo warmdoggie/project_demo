@@ -1,5 +1,6 @@
 const { createHttpError } = require("../utils/errors");
 const { getSlotSkill } = require("../services/temuSlotSkills");
+const { assertGeneratedChinese } = require("../services/promptReviewLocalization");
 
 const ENUMS = Object.freeze({
   shotType: ["medium_closeup", "closeup", "wide", "full", "macro", "detail", "grid"],
@@ -20,7 +21,10 @@ const TOKEN_ENUMS = Object.freeze({
   texture: ["clean", "matte", "glossy", "paper", "stone", "fabric", "subtle_grain"],
   environment: ["studio", "tabletop", "vanity", "bathroom", "interior", "outdoor"],
   propName: ["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"],
-  propPosition: ["bottom_center", "bottom_left", "bottom_right", "foreground_left", "foreground_right", "background_left", "background_right"]
+  propPosition: ["bottom_center", "bottom_left", "bottom_right", "foreground_left", "foreground_right", "background_left", "background_right"],
+  grouping: ["single", "paired", "compact", "series"],
+  occlusion: ["none", "partial"],
+  contactSurface: ["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"]
 });
 const CREATIVE_IR_ENUMS = Object.freeze({ ...ENUMS, ...TOKEN_ENUMS });
 
@@ -134,8 +138,8 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   exactKeys(referenceControl, ["productIdentityAssetIds", "styleAssetIds"], `${slot.id}.referenceControl`);
   exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs", "claimRefs"], `${slot.id}.copy`);
 
-  text(item.objective, `${slot.id}.objective`);
-  text(item.creativeDirection, `${slot.id}.creativeDirection`);
+  assertGeneratedChinese(text(item.objective, `${slot.id}.objective`), `${slot.id}.objective`);
+  assertGeneratedChinese(text(item.creativeDirection, `${slot.id}.creativeDirection`), `${slot.id}.creativeDirection`);
   const strategyId = text(item.strategyId, `${slot.id}.strategyId`, 200);
   const expectedStrategy = context.strategies?.[slotInstanceId] || context.strategies?.[slotType] || context.strategy;
   if (expectedStrategy?.strategyId && strategyId !== expectedStrategy.strategyId) {
@@ -164,10 +168,13 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   enumValue(background.texture, TOKEN_ENUMS.texture, `${slot.id}.background.texture`);
   if (background.environment !== null) enumValue(background.environment, TOKEN_ENUMS.environment, `${slot.id}.background.environment`);
 
-  for (const field of ["grouping", "occlusion", "contactSurface"]) text(productPresentation[field], `${slot.id}.productPresentation.${field}`, 120);
+  for (const field of ["grouping", "occlusion", "contactSurface"]) {
+    enumValue(productPresentation[field], TOKEN_ENUMS[field], `${slot.id}.productPresentation.${field}`);
+  }
   enumValue(artDirection.visualDensity, ["low", "medium", "high"], `${slot.id}.artDirection.visualDensity`);
   enumValue(artDirection.styleStrength, ["low", "medium", "high"], `${slot.id}.artDirection.styleStrength`);
-  stringList(artDirection.graphicMotifs, `${slot.id}.artDirection.graphicMotifs`, { max: 12 });
+  stringList(artDirection.graphicMotifs, `${slot.id}.artDirection.graphicMotifs`, { max: 12 })
+    .forEach((motif, index) => assertGeneratedChinese(motif, `${slot.id}.artDirection.graphicMotifs[${index}]`));
 
   const productIdentityAssetIds = stringList(referenceControl.productIdentityAssetIds, `${slot.id}.referenceControl.productIdentityAssetIds`, { min: 1, max: 12 });
   const styleAssetIds = stringList(referenceControl.styleAssetIds, `${slot.id}.referenceControl.styleAssetIds`, { max: 12 });

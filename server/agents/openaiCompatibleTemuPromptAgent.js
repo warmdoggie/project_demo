@@ -165,8 +165,8 @@ function plannerInput(input, factRegistry) {
         return {
         slotId: slotType,
         ...(slot.slotInstanceId ? { slotType, slotInstanceId, slotIndex: slot.slotIndex } : {}),
-        objective: "short intent",
-        creativeDirection: "short visual direction",
+        objective: "简短创意意图",
+        creativeDirection: "简短视觉方向",
         strategyId: strategies[slotInstanceId].strategyId,
         composition: { layoutType: diversityDirective?.layoutType || skill.compositionRules.allowedLayoutTypes[0], productAnchor: diversityDirective?.productAnchor || skill.compositionRules.allowedProductAnchors[0], productScalePercent: skill.compositionRules.productScaleRange.min, productRotationDegrees: 0, productCount: diversityDirective?.productCount || skill.compositionRules.productCount.min, negativeSpaceZone: skill.copyRules.safeZones[0], depthLayers: ["foreground_product", "background_graphics"] },
         camera: { shotType: diversityDirective?.shotType || "medium_closeup", viewAngle: diversityDirective?.viewAngle || "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
@@ -353,6 +353,8 @@ async function planSlotsWithConfig(input, config = {}) {
     "Style references must not contribute product identity.",
     "Return strict JSON only, with exactly one Creative IR item per selected slot and in the requested order.",
     "Each objective and creativeDirection must be at most 500 characters.",
+    "Write objective, creativeDirection, and every graphicMotifs entry in Simplified Chinese for artist review.",
+    "Keep enum tokens, IDs, brand names, SKU values, color numbers, package text, and approved English copy exactly as supplied.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
     "Every copy.claimRefs entry must exactly copy an ID from allowedClaimIds. Fact Registry IDs are not Claim Registry IDs and must never appear in claimRefs unless the exact ID is also present in allowedClaimIds.",
@@ -481,8 +483,11 @@ async function planSlotsWithConfig(input, config = {}) {
         }
         const semanticRepair = issues.some((issue) => issue.issueType === "semantic");
         const lengthRepair = issues.some((issue) => issue.issueType === "max_length");
+        const languageRepair = issues.some((issue) => issue.issueType === "language");
         const repairPolicy = claimReferenceRepair
           ? "Repair claim references: change only invalid claimRefs, use only exact IDs from allowedClaimIds, and preserve every other Creative IR field."
+          : languageRepair
+          ? "Rewrite only the listed artist-facing fields in Simplified Chinese. Preserve enum tokens, IDs, product facts, approved copy references, asset references and userDirection."
           : semanticRepair
           ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references, asset references and userDirection unchanged."
           : lengthRepair

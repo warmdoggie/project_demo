@@ -19,8 +19,8 @@ async function expectReject(action, code, message) {
 const assets = [{ id: "asset_product" }];
 const product = {
   productCount: 1,
-  geometry: { containerShape: "round bottle", capShape: "flat cap", proportions: "tall" },
-  materials: ["glass"],
+  geometry: { containerShape: "圆形瓶身", capShape: "扁平瓶盖", proportions: "高挑" },
+  materials: ["玻璃"],
   colors: [],
   identityAnchors: [],
   uncertainties: []

@@ -85,7 +85,7 @@ async function main() {
       { slotInstanceId: "suite_slot_04", slotIndex: 4, slotType: "multi_angle" }
     ],
     styleReferenceAssetIds: ["asset_style"],
-    visualStyle: "clean premium beauty"
+    visualStyle: "简洁高级的美妆商业风格"
   }, "designer_1");
   expect(created.plan.status === "draft", "New plan starts as draft");
   expect(created.plan.suiteSlots.length === 4, "Ordered slot instances persist on the plan");
@@ -342,7 +342,7 @@ async function main() {
       { slotInstanceId: "grouped_slot_02", slotIndex: 2, slotType: "comparison" },
       { slotInstanceId: "grouped_slot_03", slotIndex: 3, slotType: "dimensions" }
     ],
-    visualStyle: "clean premium beauty"
+    visualStyle: "简洁高级的美妆商业风格"
   }, "designer_1");
   const groupedAnalyzed = await analyzePromptOptimization(groupedCreated.plan.id, "designer_1");
   expect(
