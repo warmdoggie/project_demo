@@ -6,6 +6,7 @@ const { validateProductVisualIr, validateStyleIr } = require("./visualIrValidato
 const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
+const { extractAndValidateDirectVisualReport } = require("../directVisualAnalysis/reportSchema");
 
 const PRODUCT_POLICY = [
   "Return JSON observations only. Image observations are candidates, not verified product facts.",
@@ -21,6 +22,13 @@ const STYLE_POLICY = [
 ].join(" ");
 
 const RESEARCH_POLICY = "Return one JSON value only, without Markdown or commentary. Follow the supplied visual-research observation task exactly.";
+
+const DIRECT_ANALYSIS_POLICY = [
+  "Return one JSON report only, without Markdown or commentary.",
+  "Describe direct visible visual evidence in Chinese: composition, layout, visual elements, color, lighting, copy placement, reusable patterns, differences, and every supplied image.",
+  "Do not claim CTR, conversion, sales, GMV, revenue, purchase behavior, or commercial causality.",
+  "Never include private URLs, storage keys, credentials, or provider configuration."
+].join(" ");
 
 function endpoint(baseUrl, requestPath = "/chat/completions") {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(requestPath).replace(/^\//, "")}`;
@@ -236,6 +244,86 @@ function analyzeResearchImageWithConfig(input, config) {
   return requestVisualAnalysis("research", input, config);
 }
 
+async function analyzeDirectWithConfig(input, config) {
+  const provider = String(config.provider || "openai-compatible").trim().toLowerCase();
+  const assets = Array.isArray(input?.assets) ? input.assets : [];
+  if (assets.length < 1 || assets.length > 12) {
+    throw providerError("Direct visual analysis requires between 1 and 12 assets", { code: "VALIDATION_ERROR", failureCategory: "validation" });
+  }
+  const imageBlocks = await Promise.all(assets.map(assetImageBlock));
+  const fetchImpl = config.fetchImpl || selectPromptFetch(config);
+  const startedAt = Date.now();
+  let response;
+  try {
+    await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+    const dispatcher = String(config.proxyUrl || "").trim()
+      ? (config.dispatcherFactory ? config.dispatcherFactory(config.proxyUrl) : new ProxyAgent(config.proxyUrl))
+      : undefined;
+    response = await fetchImpl(endpoint(config.baseUrl, config.path), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: config.model,
+        stream: false,
+        temperature: 0,
+        max_tokens: Number(config.maxTokens || 3000),
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: DIRECT_ANALYSIS_POLICY },
+          { role: "user", content: [{ type: "text", text: JSON.stringify({ question: String(input?.question || "") }) }, ...imageBlocks] }
+        ]
+      }),
+      signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+      dispatcher
+    });
+  } catch (error) {
+    if (error?.code === "VALIDATION_ERROR") throw error;
+    const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+    throw providerError(`Visual analyzer request failed: ${diagnostic.userMessage}`, {
+      provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
+    });
+  }
+  const payload = await response.json().catch(() => null);
+  const providerRequestId = response.headers?.get?.("x-request-id") || payload?.request_id || payload?.data?.request_id || null;
+  if (!response.ok) {
+    const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Visual analyzer returned ${response.status}`;
+    throw providerError(providerMessage, {
+      provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
+      ...classifyPromptProviderFailure(response.status, providerMessage)
+    });
+  }
+  const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
+  const choice = data?.choices?.[0];
+  if (!choice || choice.finish_reason !== "stop") {
+    throw providerError("Visual analyzer response was incomplete", {
+      provider, model: config.model, code: "INCOMPLETE_RESPONSE", failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt
+    });
+  }
+  let report;
+  try {
+    report = extractAndValidateDirectVisualReport(String(choice.message?.content || ""), assets.length);
+  } catch (error) {
+    error.provider = provider;
+    error.model = config.model;
+    error.providerRequestId = providerRequestId;
+    error.providerLatencyMs = Date.now() - startedAt;
+    error.failureCategory = "invalid_response";
+    throw error;
+  }
+  return {
+    data: report,
+    meta: {
+      provider,
+      requestedModel: config.model,
+      resolvedModel: data?.model || config.model,
+      providerLatencyMs: Date.now() - startedAt,
+      usage: usageMeta(data?.usage),
+      finishReason: choice.finish_reason,
+      providerRequestId
+    }
+  };
+}
+
 function runtimeConfig() {
   const role = assertPromptRoleReady("visual_analyzer");
   return {
@@ -257,4 +345,8 @@ function analyzeResearchImage(input) {
   return analyzeResearchImageWithConfig(input, runtimeConfig());
 }
 
-module.exports = { PRODUCT_POLICY, RESEARCH_POLICY, STYLE_POLICY, analyzeProduct, analyzeProductWithConfig, analyzeResearchImage, analyzeResearchImageWithConfig, analyzeStyle, analyzeStyleWithConfig };
+function analyzeDirect(input) {
+  return analyzeDirectWithConfig(input, runtimeConfig());
+}
+
+module.exports = { DIRECT_ANALYSIS_POLICY, PRODUCT_POLICY, RESEARCH_POLICY, STYLE_POLICY, analyzeDirect, analyzeDirectWithConfig, analyzeProduct, analyzeProductWithConfig, analyzeResearchImage, analyzeResearchImageWithConfig, analyzeStyle, analyzeStyleWithConfig };
