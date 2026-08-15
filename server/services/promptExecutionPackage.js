@@ -33,6 +33,12 @@ function buildAssetManifest(assets = []) {
   )).map((asset, index) => ({ ...asset, order: index }));
 }
 
+function appendEnglishAdCopyInstruction(renderedPromptText, englishAdCopy) {
+  const copy = String(englishAdCopy || "").trim();
+  if (!copy) return String(renderedPromptText || "");
+  return `${renderedPromptText}\n图片内必须逐字使用以下英文广告文案，不得翻译、改写、增删或替换：${copy}`;
+}
+
 function createExecutionPackage(input) {
   const versions = { ...PROMPT_VERSION_BUNDLE };
   const fingerprintSource = {
@@ -68,6 +74,7 @@ function createExecutionPackage(input) {
 module.exports = {
   PROMPT_COMPILER_VERSION,
   PROMPT_VERSION_BUNDLE,
+  appendEnglishAdCopyInstruction,
   buildAssetManifest,
   createExecutionPackage,
   fingerprintPromptInput,

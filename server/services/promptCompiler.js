@@ -3,7 +3,7 @@ const { buildAssetManifest, createExecutionPackage } = require("./promptExecutio
 const { adaptPromptSections } = require("./promptProviderAdapter");
 const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
-const { assertChineseReviewPrompt, defaultCopyMeaning, localizeReviewText, reviewLabel } = require("./promptReviewLocalization");
+const { assertChineseReviewPrompt, defaultCopyMeaning, reviewLabel } = require("./promptReviewLocalization");
 
 const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
   shape: "产品形状",
@@ -177,7 +177,7 @@ function compilePromptItem(input = {}) {
       constraints.userDirection ? `用户对本张的补充要求：${constraints.userDirection}` : ""
     ]),
     scope: linesSection("当前图位边界", [
-      `只完成当前图位（${skill.slotId}），输出一张最终成品图`,
+      `只完成当前图位（${cn(skill.slotId, "slotId")}），输出一张最终成品图`,
       "不要展示整套套图或其他图位；保留当前任务明确要求的拼接、对比、多色上脸和多角度构图"
     ]),
     productFacts: linesSection("产品事实", renderFactLines(registry)),
@@ -214,12 +214,11 @@ function compilePromptItem(input = {}) {
   if (suppliedStyleText && !/[\u3400-\u9fff]/u.test(suppliedStyleText)) {
     renderedPromptText = renderedPromptText.split(suppliedStyleText).join("干净、清晰、专业的电商商品视觉");
   }
-  renderedPromptText = localizeReviewText(renderedPromptText);
   const allowedOriginals = [
     ...(registry?.facts || []).map((fact) => fact.value),
     ...(constraints.productVisualIr?.identityAnchors || []).map((anchor) => anchor.value),
     ...(constraints.productVisualIr?.colors || []).map((color) => color.value)
-  ].map(localizeReviewText);
+  ];
   assertChineseReviewPrompt(renderedPromptText, { allowedOriginals, slotInstanceId: input.slotInstanceId });
   return createExecutionPackage({
     slotInstanceId: input.slotInstanceId,

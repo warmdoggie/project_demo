@@ -329,7 +329,11 @@ async function main() {
   expect(revisedGeneration.job.prompt.userPrompt.includes("增加柔和高光"), "Saved prompt revisions must reach image generation");
   const generated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
   expect(generated.job.modelConfig.provider === "gemini", "Image generation keeps its independent provider");
-  expect(generated.job.prompt.userPrompt === planned.items[1].renderedPromptText, "Generation receives compiled prompt text");
+  expect(generated.job.prompt.userPrompt.includes(planned.items[1].renderedPromptText), "Generation retains the compiled Chinese review Prompt");
+  expect((generated.job.prompt.userPrompt.match(new RegExp(planned.items[1].englishAdCopy, "g")) || []).length === 1, "Generation instruction carries the exact English copy once");
+  const defaultCopyItem = planned.items.find((item) => item.englishAdCopyChineseMeaning === "发现产品细节");
+  const defaultCopyGeneration = await startItemGeneration(defaultCopyItem.id, {}, "designer_1");
+  expect(!defaultCopyGeneration.job.prompt.userPrompt.includes(defaultCopyItem.englishAdCopyChineseMeaning), "Generation instruction excludes Chinese copy meaning");
   expect(planned.items[1].negativeInstructions.length > 0, "Compiled item retains structured negative instructions");
   const repeated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
   expect(repeated.job.id === generated.job.id, "Initial generation remains idempotent");

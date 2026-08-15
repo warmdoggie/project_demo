@@ -17,6 +17,17 @@ const REVIEW_LABELS = Object.freeze({
   LOGO: "标志", Logo: "标志", SKU: "商品编号", TEMU: "特木平台"
 });
 
+const FIELD_REVIEW_LABELS = Object.freeze({
+  "background.type.contextual": "真实语境场景",
+  "background.type.lifestyle": "生活方式场景",
+  "background.texture.texture": "材质纹理",
+  "props.type.contextual": "场景道具",
+  "lighting.fillLight.none": "无补光",
+  "productPresentation.occlusion.none": "无遮挡",
+  "camera.depthOfField.medium": "中等景深",
+  "copy.alignment.center": "居中对齐"
+});
+
 const DEFAULT_COPY_MEANINGS = Object.freeze({
   hero: "发现产品细节", usage_scene: "专为日常使用而设计", multi_angle: "查看每个角度", ambient_scene: "生来出众", model: "查看完整效果", core_selling_point: "探索产品", product_detail: "近距离查看", comparison: "比较产品细节", dimensions: "产品尺寸", specification_table: "产品规格", accessories: "包装内含物", craft: "用心制作", sku_series: "探索产品系列", ingredients: "产品成分", usage_advice: "使用方法", after_sales: "客户支持", purchase_guide: "选择适合的选项"
 });
@@ -37,7 +48,8 @@ function assertGeneratedChinese(value, field) {
 }
 
 function reviewLabel(value, field) {
-  const label = REVIEW_LABELS[String(value || "")];
+  const normalized = String(value || "");
+  const label = FIELD_REVIEW_LABELS[`${field}.${normalized}`] || REVIEW_LABELS[normalized];
   if (label) return label;
   throw createHttpError(400, "VALIDATION_ERROR", `Missing Chinese review label for ${field}`, {
     field,
@@ -73,14 +85,4 @@ function assertChineseReviewPrompt(prompt, { allowedOriginals = [], slotInstance
   return prompt;
 }
 
-function localizeReviewText(value) {
-  return Object.entries(REVIEW_LABELS)
-    .filter(([source]) => /[A-Za-z_ ]/.test(source) && !["Logo", "SKU", "TEMU"].includes(source))
-    .sort(([left], [right]) => right.length - left.length)
-    .reduce((result, [source, label]) => {
-      const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return result.replace(new RegExp(`\\b${escaped}\\b`, "g"), label);
-    }, String(value || ""));
-}
-
-module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, localizeReviewText, reviewLabel };
+module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, reviewLabel };

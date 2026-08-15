@@ -160,6 +160,28 @@ async function main() {
   expect(!first.renderedPromptText.includes("acrylic pedestal"), "Controlled English tokens do not leak into the review Prompt");
   expect(!first.renderedPromptText.includes(first.englishAdCopy), "English ad copy stays outside the Chinese Prompt body");
   expect(first.englishAdCopyChineseMeaning === "发现产品细节", "Default English copy has a fixed Chinese meaning");
+  const originalFact = compilePromptItem({
+    ...base,
+    facts: { ...base.facts, packageText: ["soft acrylic pedestal"] },
+    registry: buildFactRegistry({ ...base.facts, packageText: ["soft acrylic pedestal"] })
+  });
+  expect(originalFact.renderedPromptText.includes("soft acrylic pedestal"), "Registered product originals remain exact even when they match controlled labels");
+  const fieldQualified = compilePromptItem({
+    ...base,
+    creativeIr: {
+      ...creativeIr(),
+      background: { ...creativeIr().background, type: "contextual", texture: "texture" },
+      lighting: { ...creativeIr().lighting, fillLight: "none" },
+      productPresentation: { ...creativeIr().productPresentation, occlusion: "none" },
+      props: [{ type: "contextual", name: "acrylic pedestal", position: "bottom_center" }]
+    }
+  });
+  expect(fieldQualified.renderedPromptText.includes("背景采用真实语境场景"), "Background contextual label is field-qualified");
+  expect(fieldQualified.renderedPromptText.includes("材质纹理质感"), "Background texture label is field-qualified");
+  expect(fieldQualified.renderedPromptText.includes("补光 无补光"), "Fill-light none label is field-qualified");
+  expect(fieldQualified.renderedPromptText.includes("单件展示，无遮挡"), "Occlusion none label is field-qualified");
+  const lifestyleBackground = compilePromptItem({ ...base, creativeIr: { ...creativeIr(), background: { ...creativeIr().background, type: "lifestyle" } } });
+  expect(lifestyleBackground.renderedPromptText.includes("背景采用生活方式场景"), "Background lifestyle label is field-qualified");
   expect(!first.renderedPromptText.includes("Natural-looking shine"), "Unapproved claims must not be injected as advertising copy");
   for (const title of ["定位与销售目的", "产品保真要求", "主体、人物、动作与场景", "构图、位置关系与视觉动线", "镜头、景别、角度与景深", "光线、背景、配色与材质", "英文广告文案与排版", "本图专属禁止事项", "全套统一视觉规则"]) {
     expect(first.renderedPromptText.includes(`【${title}】`), `Art-facing prompt must include ${title}`);

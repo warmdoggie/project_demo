@@ -21,7 +21,7 @@ const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
-const { buildAssetManifest, stableValue } = require("./promptExecutionPackage");
+const { appendEnglishAdCopyInstruction, buildAssetManifest, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
 const {
@@ -761,7 +761,7 @@ async function startItemGeneration(itemId, input = {}, actorInput) {
     imageType: item.slotType || item.slotId,
     inputAssetIds: item.standardAssetIds,
     prompt: {
-      userPrompt: `${item.chinesePrompt}\n图片内必须逐字使用以下英文广告文案，不得翻译、改写、增删或替换：${item.englishAdCopy}`,
+      userPrompt: appendEnglishAdCopyInstruction(item.chinesePrompt, item.englishAdCopy),
       negativePrompt: item.negativePrompt,
       preservedElements: item.lockedFacts,
       assistScopes: ["temu_prompt_optimization"]
@@ -835,7 +835,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
     imageType: item.slotType || item.slotId,
     inputAssetIds: item.assetManifest.map((asset) => asset.assetId),
     prompt: {
-      userPrompt: renderedPromptText,
+      userPrompt: appendEnglishAdCopyInstruction(renderedPromptText, item.englishAdCopy),
       renderedPromptText,
       negativeInstructions: item.negativeInstructions,
       assetManifest: item.assetManifest,
