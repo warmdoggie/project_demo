@@ -3382,6 +3382,11 @@ async function loadBackendHealth() {
   return data;
 }
 
+async function loadGenerationAdoptionMetrics() {
+  const data = await apiRequest("/api/metrics/generation-adoption", { method: "GET" });
+  return data.metrics;
+}
+
 function taskStatusLabel(status) {
   const labels = {
     draft: "草稿",
@@ -3662,20 +3667,18 @@ async function renderWorkspace() {
   }
 
   try {
-    const [health, tasks, history] = await Promise.all([
+    const [health, tasks, metrics] = await Promise.all([
       loadBackendHealth(),
       loadBackendTasks(),
-      loadBackendHistoryRecords()
+      loadGenerationAdoptionMetrics()
     ]);
     const storage = health.storage || {};
-    const generatedCount = history.length;
 
     setText("#workspaceTaskCount", String(storage.tasks ?? tasks.length));
-    setText("#workspaceVersionCount", String(storage.generatedVersions ?? generatedCount));
-    setText("#workspaceAssetCount", String(storage.assets ?? 0));
+    setText("#workspaceGeneratedImageCount", String(metrics.generatedImageCount));
+    setText("#workspaceCurrentAdoptedCount", String(metrics.currentAdoptedCount));
+    setText("#workspaceCumulativeAdoptionCount", String(metrics.cumulativeAdoptionCount));
     setText("#workspaceTaskHint", tasks.length ? `最近 ${tasks.length} 条` : "暂无任务");
-    setText("#workspaceVersionHint", generatedCount ? `历史 ${generatedCount} 条` : "暂无版本");
-    setText("#workspaceStorageHint", storage.type || "未知");
     setText("#systemUser", currentUser ? `${currentUser.name || currentUser.email} · ${roleLabel(currentUser.role)}` : "未登录");
     setText("#systemAuth", health.authRequired ? "已开启" : "未开启");
     setText("#systemStorage", storage.type || "未知");
