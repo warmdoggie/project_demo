@@ -1,0 +1,32 @@
+{
+  "include": [
+    "workspaceCoordinator.js",
+    "workspaceDraftModel.js",
+    "workspaceDraftStore.js",
+    "workspaceTaskList.js",
+    "assetLibrarySelection.js",
+    "productCardSelection.js",
+    "server/visualOntology/annotationSchema.js",
+    "productImageStandardization.js",
+    "precisionRegionSelection.js",
+    "precisionSourceMetadata.js",
+    "server/services/taskService.js",
+    "server/services/assetService.js",
+    "server/services/productCardDomain.js",
+    "server/services/productCardService.js",
+    "server/services/imageProcessingService.js",
+    "server/services/generationScheduler.js",
+    "server/services/revisionBatchService.js",
+    "server/services/historyService.js",
+    "server/services/workspaceAccessService.js",
+    "server/visualOntology/annotationAgreement.js"
+  ],
+  "exclude_globs": [
+    "**/tests/**",
+    "**/scripts/**",
+    "deploy/**",
+    "node_modules/**",
+    "tmp/**",
+    "outputs/**"
+  ]
+}
