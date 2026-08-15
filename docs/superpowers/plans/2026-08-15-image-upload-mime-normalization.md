@@ -31,7 +31,7 @@
 
 - [x] **Step 1: Write the failing regression test**
 
-Add this assertion to `validationCases()` after the valid PNG baseline:
+Add these assertions to `validationCases()` after the valid PNG baseline:
 
 ```js
 assert.deepEqual(await validateImageFile(imageFile({
@@ -44,9 +44,19 @@ assert.deepEqual(await validateImageFile(imageFile({
   height: 1,
   sha256: "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
 });
+assert.deepEqual(await validateImageFile(imageFile({
+  originalname: "pixel.jpg",
+  mimetype: "image/jpeg"
+})), {
+  extension: "png",
+  mimeType: "image/png",
+  width: 1,
+  height: 1,
+  sha256: "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+});
 ```
 
-This test catches reintroducing the pre-detection extension/MIME equality rejection.
+These tests catch reintroducing either the pre-detection extension/MIME equality rejection or a post-detection equality check against browser MIME.
 
 - [x] **Step 2: Run the focused verifier and confirm RED**
 
@@ -78,7 +88,7 @@ npm.cmd run verify:prompt-optimization-ui
 npm.cmd run encoding:check
 ```
 
-Expected: all commands exit `0`; the stored-image verifier reports one additional case after its case count is incremented from `21` to `22`.
+Expected: all commands exit `0`; the stored-image verifier reports two additional cases after its case count is incremented from `21` to `23`.
 
 - [x] **Step 5: Update the FRAME error catalog after proof**
 

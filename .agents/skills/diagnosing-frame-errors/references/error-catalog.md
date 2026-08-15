@@ -42,9 +42,9 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Misleading wrapper: The Prompt workspace displays the upload validation message beside the generation action even though no Prompt model request has started.
 - Root cause: `validateImageFile` compared the untrusted filename extension with the browser-declared MIME type before reading the image bytes, so a valid supported image was rejected before the authoritative `file-type` and `sharp` checks.
 - Fix: Require a supported filename extension, detect the actual format from magic bytes, and use the detected MIME type and extension as authoritative while retaining decode, size, and pixel-limit checks.
-- Regression test: `validationCases` in `server/scripts/verifyStoredImageUpload.js` submits PNG bytes as `pixel.jpg` with browser MIME `image/png` and expects normalized PNG metadata; unsupported-extension and invalid-byte cases remain rejected.
+- Regression test: `validationCases` in `server/scripts/verifyStoredImageUpload.js` submits PNG bytes as `pixel.jpg` with both `image/png` and `image/jpeg` browser declarations and expects normalized PNG metadata; unsupported-extension and invalid-byte cases remain rejected.
 - Verification: `npm.cmd run verify:stored-image-upload`; `npm.cmd run verify:multi-upload`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run encoding:check`
-- Evidence: Inspected working-tree evidence recorded the exact error before the repair and `22`, `53`, and `189` passing verifier cases after the repair.
+- Evidence: Inspected working-tree evidence recorded the exact error before the repair and `23`, `53`, and `189` passing verifier cases after the repair.
 - Confirmed: `2026-08-15`
 - Supersedes: None
 
