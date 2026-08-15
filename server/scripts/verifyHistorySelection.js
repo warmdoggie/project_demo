@@ -19,31 +19,60 @@ async function main() {
   state.reconcile([records[0], records[2]]);
   expect(state.snapshot().length === 0, "Missing and non-downloadable records are removed during reconciliation");
 
-  const triggered = [];
-  const result = await downloadSequential(records.slice(0, 2), {
-    download: async (record) => {
-      if (record.id === "single-1") throw Object.assign(new Error("upstream failed"), { status: 502 });
-      triggered.push(record.id);
+  const downloadRecords = [
+    records[0],
+    records[1],
+    { id: "revision-1", imageUrl: "/uploads/revision-1.png" }
+  ];
+  const fetched = [];
+  const saved = [];
+  const result = await downloadSequential(downloadRecords, {
+    fetchDownload: async (record) => {
+      fetched.push(record.id);
+      return { blob: { id: record.id }, fileName: `${record.id}.png` };
+    },
+    saveBlob: async (blob, fileName) => {
+      saved.push(`${blob.id}:${fileName}`);
     },
     wait: async () => undefined
   });
-  expect(triggered.join(",") === "suite-1", "Successful downloads are triggered independently");
+  expect(fetched.join(",") === "suite-1,single-1,revision-1", "Every selected record is fetched independently");
   expect(
-    result.succeeded.join(",") === "suite-1" && result.failed[0].id === "single-1",
+    saved.join(",") === "suite-1:suite-1.png,single-1:single-1.png,revision-1:revision-1.png",
+    "Every fetched response creates an independent save"
+  );
+  expect(result.succeeded.join(",") === "suite-1,single-1,revision-1", "All independently saved records succeed");
+
+  const partialSaved = [];
+  const partial = await downloadSequential(downloadRecords, {
+    fetchDownload: async (record) => {
+      if (record.id === "single-1") throw Object.assign(new Error("upstream failed"), { status: 502 });
+      return { blob: { id: record.id }, fileName: `${record.id}.png` };
+    },
+    saveBlob: async (blob) => partialSaved.push(blob.id),
+    wait: async () => undefined
+  });
+  expect(partialSaved.join(",") === "suite-1,revision-1", "A failed record does not prevent later saves");
+  expect(
+    partial.succeeded.join(",") === "suite-1,revision-1" && partial.failed.length === 1 && partial.failed[0].id === "single-1",
     "Partial failure is reported without aborting later records"
   );
 
-  let calls = 0;
-  const unauthorized = await downloadSequential(records.slice(0, 2), {
-    download: async () => {
-      calls += 1;
+  let fetchCalls = 0;
+  let saveCalls = 0;
+  const unauthorized = await downloadSequential(downloadRecords, {
+    fetchDownload: async () => {
+      fetchCalls += 1;
       throw Object.assign(new Error("login required"), { status: 401 });
+    },
+    saveBlob: async () => {
+      saveCalls += 1;
     },
     wait: async () => undefined
   });
-  expect(calls === 1 && unauthorized.unauthorized, "Authentication failure stops the remaining batch");
+  expect(fetchCalls === 1 && saveCalls === 0 && unauthorized.unauthorized, "Authentication failure stops before remaining fetches or saves");
 
-  console.log(JSON.stringify({ ok: true, cases: 6 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
 }
 
 main().catch((error) => {
