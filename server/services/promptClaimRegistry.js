@@ -35,4 +35,10 @@ function approvedCopyMap(registry = []) {
     .filter((copy) => copy.status === "approved").map((copy) => [copy.copyId, copy.text]));
 }
 
-module.exports = { approvedCopyMap, createClaimRegistry, reviewClaims };
+function approvedCopyMeaningMap(registry = []) {
+  return Object.fromEntries(registry.flatMap((claim) => (claim.copyCandidates || [])
+    .filter((copy) => copy.status === "approved")
+    .map((copy) => [copy.copyId, claim.value])));
+}
+
+module.exports = { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims };

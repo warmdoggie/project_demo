@@ -1,5 +1,5 @@
 const { normalizePromptBrief } = require("../services/promptBriefNormalizer");
-const { approvedCopyMap, createClaimRegistry, reviewClaims } = require("../services/promptClaimRegistry");
+const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("../services/promptClaimRegistry");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -26,6 +26,7 @@ const reviewed = reviewClaims(claims, {
 });
 expect(reviewed[0].status === "approved", "Approved copy advances claim state");
 expect(approvedCopyMap(reviewed).copy_001 === "GLASS-LIKE SHINE", "Approved copy is addressable by id");
+expect(approvedCopyMeaningMap(reviewed).copy_001 === reviewed[0].value, "Approved copy meaning comes from its verified source claim");
 
 let rejected = false;
 try {

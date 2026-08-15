@@ -56,6 +56,7 @@ function createExecutionPackage(input) {
     userDirection: String(input.constraints?.userDirection || ""),
     renderedPromptText: input.renderedPromptText,
     englishAdCopy: input.englishAdCopy,
+    englishAdCopyChineseMeaning: input.englishAdCopyChineseMeaning,
     negativeInstructions: input.negativeInstructions,
     assetManifest: input.assetManifest,
     creativePlan: input.creativeIr || null,

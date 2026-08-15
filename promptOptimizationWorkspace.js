@@ -960,6 +960,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       <header><div><small>第 ${escape(item.slotIndex)} 张 · ${escape(item.slotType || item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
       <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" data-temu-english-copy></label>
+      <p class="temu-copy-meaning"><b>中文释义：</b>${escape(item.englishAdCopyChineseMeaning || "请按已核验卖点理解英文原文")}</p>
+      <p class="temu-copy-note">成图使用上方英文原文；中文释义仅供审核，不会传给生图模型。</p>
       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt>${escape(item.chinesePrompt)}</textarea></label>
       <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
       ${actions}

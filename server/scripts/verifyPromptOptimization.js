@@ -238,11 +238,34 @@ async function main() {
   expect(planned.items.every((item) => item.objective), "Every compiled item keeps a review title");
   expect(planned.items.find((item) => item.slotId === "dimensions").creativePlan === null, "Deterministic slots compile without Creative IR");
   expect(planned.items.find((item) => item.slotId === "dimensions").chinesePrompt.includes("120 × 20 × 20 mm"), "Deterministic required facts are injected");
-  expect(planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("HIGH SHINE FINISH"), "Approved copy reaches the compiler");
+  expect(!planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("HIGH SHINE FINISH"), "Approved copy stays outside the Chinese review Prompt");
+  expect(planned.items.find((item) => item.slotId === "core_selling_point").englishAdCopyChineseMeaning === "High shine finish", "Approved copy keeps its verified source meaning");
   expect(planned.plan.agentRun.resolvedModel === "mock", "Planner model provenance is persisted");
   expect(planned.plan.planningRuns[0].status === "ready", "Successful run is auditable");
   expect(planned.plan.promptExecutions[0].kind === "planning" && planned.plan.promptExecutions[0].stages.length === 3, "Planning, compilation, and quality gate share one execution");
   expect(planned.plan.agentRun.usage.available === false, "Missing usage remains unavailable rather than zero");
+
+  const beforeCompilerLeak = await getPromptOptimization(created.plan.id);
+  const persistedPromptState = beforeCompilerLeak.items.map((item) => ({ id: item.id, promptVersion: item.promptVersion, chinesePrompt: item.chinesePrompt }));
+  const persistedStyleIr = beforeCompilerLeak.plan.styleIr;
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? { ...plan, styleIr: { ...plan.styleIr, graphicMotifs: ["sharp diagonal highlight"] } }
+      : plan)
+  }));
+  await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "VALIDATION_ERROR", "Compiler language leakage aborts replanning before commit");
+  const afterCompilerLeak = await getPromptOptimization(created.plan.id);
+  expect(
+    JSON.stringify(afterCompilerLeak.items.map((item) => ({ id: item.id, promptVersion: item.promptVersion, chinesePrompt: item.chinesePrompt }))) === JSON.stringify(persistedPromptState),
+    "Compiler leakage failure leaves persisted item ids, Prompt versions, and Chinese Prompts unchanged"
+  );
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? { ...plan, styleIr: persistedStyleIr }
+      : plan)
+  }));
 
   const creativeItems = planned.items.filter((item) => item.creativePlan).slice(0, 2);
   const homogeneous = creativeItems.map((item) => ({ ...item, creativePlan: { ...creativeItems[0].creativePlan, slotId: item.slotId } }));

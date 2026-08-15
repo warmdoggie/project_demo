@@ -2,6 +2,7 @@ const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill, TEMU_SKILL_CATALOG_VERSION } = require("../services/temuSlotSkills");
 const { SLOT_CATALOG } = require("../services/temuSlotCatalog");
 const { compilePromptItem } = require("../services/promptCompiler");
+const { assertChineseReviewPrompt } = require("../services/promptReviewLocalization");
 const {
   fingerprintPromptInput,
   PROMPT_COMPILER_VERSION,
@@ -22,15 +23,15 @@ function creativeIr() {
   return {
     slotId: "hero",
     objective: "突出商品主体",
-    creativeDirection: "clean premium beauty",
+    creativeDirection: "洁净高级美妆视觉",
     composition: { layoutType: "single_focus", productAnchor: "center", productScalePercent: 62, productRotationDegrees: 0, productCount: 1, negativeSpaceZone: "top_left", depthLayers: ["foreground_product", "background_graphics"] },
     camera: { shotType: "medium_closeup", viewAngle: "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
     lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
     background: { type: "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: null },
     copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: [], claimRefs: [] },
     strategyId: "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
-    productPresentation: { grouping: "compact", occlusion: "none", contactSurface: "acrylic pedestal" },
-    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["soft curved highlight"] },
+    productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["柔和曲线高光"] },
     referenceControl: { productIdentityAssetIds: ["asset_standard_001"], styleAssetIds: ["asset_style_002"] },
     props: [{ type: "surface", name: "soft acrylic pedestal", position: "bottom_center" }]
   };
@@ -38,21 +39,21 @@ function creativeIr() {
 
 const productVisualFixture = {
   productCount: 1,
-  geometry: { containerShape: "wave bottle", capShape: "cylinder", proportions: "tall compact" },
-  materials: ["clear glass"],
-  colors: [{ role: "liquid", value: "rose pink", confidence: 0.92 }],
+  geometry: { containerShape: "波浪瓶身", capShape: "圆柱形瓶盖", proportions: "修长紧凑" },
+  materials: ["透明玻璃"],
+  colors: [{ role: "液体", value: "Rose Gold", confidence: 0.92 }],
   identityAnchors: [], uncertainties: []
 };
 
 const styleFixture = {
   sourceType: "image_reference",
-  composition: { layoutFamily: "compact asymmetric hero", visualDensity: "low", negativeSpace: "top_left" },
-  camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
-  lighting: { key: "large soft source upper left", contrast: "medium-low", shadow: "soft grounded" },
-  palette: { dominant: ["warm peach", "cream"], accent: ["rose pink"], relationship: "analogous warm" },
-  materials: ["translucent acrylic"], typography: { hierarchy: "single headline", character: "modern sans serif" },
-  graphicMotifs: ["soft curved highlight"], sourceAssetIds: ["asset_style_002"],
-  excludedIdentity: ["reference product", "reference logo", "reference package text"]
+  composition: { layoutFamily: "紧凑非对称主视觉", visualDensity: "low", negativeSpace: "top_left" },
+  camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+  lighting: { key: "左上方大面积柔光", contrast: "medium", shadow: "柔和落地阴影" },
+  palette: { dominant: ["暖桃色", "奶油色"], accent: ["Rose Gold"], relationship: "暖色邻近配色" },
+  materials: ["半透明亚克力"], typography: { hierarchy: "单一主标题", character: "现代无衬线字体" },
+  graphicMotifs: ["柔和曲线高光"], sourceAssetIds: ["asset_style_002"],
+  excludedIdentity: ["参考图产品", "参考图标志", "参考图包装文字"]
 };
 
 function fixture() {
@@ -72,7 +73,7 @@ function fixture() {
     registry: buildFactRegistry(facts),
     skill: getSlotSkill("hero"),
     constraints: {
-      platform: "TEMU", category: "cosmetics", generationProvider: "apimart-gemini", visualStyle: "clean premium beauty",
+      platform: "TEMU", category: "cosmetics", generationProvider: "apimart-gemini", visualStyle: "洁净高级美妆视觉",
       approvedCopy: {}, claimRegistry: [], productVisualIr: productVisualFixture, styleIr: styleFixture,
       userDirection: "封面要有高级感，但不要与使用场景图重复"
     },
@@ -153,6 +154,12 @@ async function main() {
   expect(first.renderedPromptText.includes("只完成当前图位"), "Rendered prompt must state the single-slot boundary");
   expect(first.creativePlan.slotId === "hero", "Planner Creative IR must be retained in the package");
   expect(first.renderedPromptText.includes("商品主体占画面约 62%"), "Allowed composition fields must compile deterministically");
+  expect(first.renderedPromptText.includes("亚克力展台"), "Contact surface is localized");
+  expect(first.renderedPromptText.includes("柔光箱左侧主光"), "Key light is localized");
+  expect(first.renderedPromptText.includes("单件展示"), "Product grouping is localized");
+  expect(!first.renderedPromptText.includes("acrylic pedestal"), "Controlled English tokens do not leak into the review Prompt");
+  expect(!first.renderedPromptText.includes(first.englishAdCopy), "English ad copy stays outside the Chinese Prompt body");
+  expect(first.englishAdCopyChineseMeaning === "发现产品细节", "Default English copy has a fixed Chinese meaning");
   expect(!first.renderedPromptText.includes("Natural-looking shine"), "Unapproved claims must not be injected as advertising copy");
   for (const title of ["定位与销售目的", "产品保真要求", "主体、人物、动作与场景", "构图、位置关系与视觉动线", "镜头、景别、角度与景深", "光线、背景、配色与材质", "英文广告文案与排版", "本图专属禁止事项", "全套统一视觉规则"]) {
     expect(first.renderedPromptText.includes(`【${title}】`), `Art-facing prompt must include ${title}`);
@@ -161,7 +168,7 @@ async function main() {
   expect(first.renderedPromptText.includes("产品形状、结构、比例、颜色、材质、Logo、包装文字和 SKU 必须保持"), "Product fidelity text must render every shared identity lock");
   expect(first.renderedPromptText.includes("产品自带 Logo 和包装文字必须保留"), "Product-owned logo and packaging text must be explicitly preserved");
   expect(!/删除(?:产品自带)?\s*(?:Logo|包装文字)|(?:Logo|包装文字).*删除/.test(first.renderedPromptText), "Product fidelity text must not permit deleting product-owned logo or packaging text");
-  expect(first.renderedPromptText.includes("clean premium beauty"), "Planner creative direction must enter the art-facing brief");
+  expect(first.renderedPromptText.includes("洁净高级美妆视觉"), "Planner creative direction must enter the art-facing brief");
   expect(first.renderedPromptText.includes("封面要有高级感"), "User direction must enter the final image prompt");
   expect(!first.renderedPromptText.includes("single_focus"), "Raw layout keys must not enter the art-facing prompt");
   expect(!first.renderedPromptText.includes("front_three_quarter"), "Raw camera keys must not enter the art-facing prompt");
@@ -190,17 +197,19 @@ async function main() {
     constraints: {
       ...base.constraints,
       approvedCopy: { copy_001: "GLASS-LIKE SHINE" },
+      approvedCopyMeanings: { copy_001: "高光泽质感" },
       claimRegistry: [
-        { claimId: "claim_001", value: "high shine finish", status: "approved", source: "user_verified" },
+        { claimId: "claim_001", value: "高光泽质感", status: "approved", source: "user_verified" },
         { claimId: "claim_pending", value: "clinically proven", status: "pending", source: "user_submitted" }
       ]
     }
   });
-  expect(approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy reaches the rendered prompt");
-  expect(approved.renderedPromptText.includes("warm peach"), "Style palette reaches the rendered prompt");
+  expect(!approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy stays outside the rendered prompt");
+  expect(approved.englishAdCopyChineseMeaning === "高光泽质感", "Approved copy meaning comes from its verified source claim");
+  expect(approved.renderedPromptText.includes("暖桃色"), "Style palette reaches the rendered prompt");
   expect(approved.renderedPromptText.includes("产品身份参考图"), "Product identity reference is explicit");
   expect(approved.renderedPromptText.includes("风格参考"), "Style reference is explicit and separate");
-  expect(approved.renderedPromptText.includes("high shine finish"), "Referenced verified claim reaches the approved selling-point section");
+  expect(approved.renderedPromptText.includes("高光泽质感"), "Referenced verified claim reaches the approved selling-point section");
   expect(!approved.renderedPromptText.includes("clinically proven"), "Unapproved claims never reach the rendered prompt");
   const groupedClaims = compilePromptItem({
     ...base,
@@ -208,16 +217,16 @@ async function main() {
       ...base.facts,
       claims: [],
       skuFacts: [
-        { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { claims: ["Rose shine"] } },
-        { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { claims: ["Coral shine"] } }
+        { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { claims: ["玫瑰光泽"] } },
+        { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { claims: ["珊瑚光泽"] } }
       ]
     },
     registry: buildFactRegistry({
       ...base.facts,
       claims: [],
       skuFacts: [
-        { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { claims: ["Rose shine"] } },
-        { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { claims: ["Coral shine"] } }
+        { skuId: "sku_03", skuCode: "03", label: "Rose", facts: { claims: ["玫瑰光泽"] } },
+        { skuId: "sku_04", skuCode: "04", label: "Coral", facts: { claims: ["珊瑚光泽"] } }
       ]
     }),
     skill: getSlotSkill("core_selling_point"),
@@ -229,15 +238,22 @@ async function main() {
     constraints: {
       ...base.constraints,
       claimRegistry: [
-        { claimId: "claim_rose", value: "SKU 03 | Rose · claims: Rose shine", status: "verified", source: "user_verified", copyCandidates: [] },
-        { claimId: "claim_coral", value: "SKU 04 | Coral · claims: Coral shine", status: "verified", source: "user_verified", copyCandidates: [] }
+        { claimId: "claim_rose", value: "SKU 03 | Rose · claims: 玫瑰光泽", status: "verified", source: "user_verified", copyCandidates: [] },
+        { claimId: "claim_coral", value: "SKU 04 | Coral · claims: 珊瑚光泽", status: "verified", source: "user_verified", copyCandidates: [] }
       ]
     }
   });
-  expect(groupedClaims.renderedPromptText.includes("SKU 03 | Rose · claims: Rose shine"), "A verified SKU claim reaches a restricted selling-point prompt with its identity");
-  expect(groupedClaims.renderedPromptText.includes("SKU 04 | Coral · claims: Coral shine"), "Every verified grouped claim reaches the restricted selling-point prompt");
-  const changedStyle = compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });
-  expect(changedStyle.inputFingerprint !== first.inputFingerprint, "Style IR changes the execution fingerprint");
+  expect(groupedClaims.renderedPromptText.includes("SKU 03 | Rose · claims: 玫瑰光泽"), "A verified SKU claim reaches a restricted selling-point prompt with its identity");
+  expect(groupedClaims.renderedPromptText.includes("SKU 04 | Coral · claims: 珊瑚光泽"), "Every verified grouped claim reaches the restricted selling-point prompt");
+  let leakageError;
+  try {
+    compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });
+  } catch (error) {
+    leakageError = error;
+  }
+  expect(leakageError?.code === "VALIDATION_ERROR", "Unexplained style English must fail compilation");
+  expect(leakageError?.details?.slotInstanceId === "suite_slot_01" && leakageError.details.leaked.includes("sharp diagonal highlight"), "Leakage error identifies the slot and leaked fragment");
+  expect(assertChineseReviewPrompt("FRAME，SKU 03，Rose Gold，120 × 20 mm", { allowedOriginals: ["FRAME", "SKU 03", "Rose Gold", "120 × 20 mm"], slotInstanceId: "suite_slot_01" }), "Allowed product originals pass the review gate");
 
   console.log(JSON.stringify({ ok: true }, null, 2));
 }

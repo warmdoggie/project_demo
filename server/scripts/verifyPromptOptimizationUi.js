@@ -157,7 +157,10 @@ expect(app.includes("escapeHtml(asset.thumbnailUrl || asset.url)"), "Prompt libr
 expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escapes selected asset names");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
 expect(workspace.includes("data-temu-english-copy") && !workspace.includes('data-temu-english-copy readonly'), "English ad copy is editable");
+expect(workspace.includes("temu-copy-meaning") && workspace.includes("中文释义"), "Prompt cards show the reviewed Chinese meaning of English copy");
+expect(workspace.includes("中文释义仅供审核，不会传给生图模型"), "Prompt cards explain that the meaning is review-only metadata");
 expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt save persists English ad copy");
+expect(!workspace.includes("body: { chinesePrompt, englishAdCopy, englishAdCopyChineseMeaning }"), "Prompt save never submits derived copy meaning metadata");
 expect(workspace.includes('state.plan?.status === "confirmed" && !generating'), "Per-item generation keeps its confirmation gate while reflecting owned activity");
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");

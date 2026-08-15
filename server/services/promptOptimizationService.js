@@ -20,7 +20,7 @@ const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
 const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
-const { approvedCopyMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
+const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
 const { buildAssetManifest, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
@@ -101,15 +101,15 @@ function assertPromptPreservesFacts(prompt, facts, requiredLockedFacts = facts.l
 function textStyleIr(styleText) {
   return {
     sourceType: "user_text",
-    composition: { layoutFamily: text(styleText) || "简洁商业构图", visualDensity: "low", negativeSpace: "top_left" },
+    composition: { layoutFamily: text(styleText) || "干净商业视觉", visualDensity: "low", negativeSpace: "top_left" },
     camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
     lighting: { key: "左上方柔光", contrast: "medium", shadow: "柔和落地阴影" },
-    palette: { dominant: ["中性商业色"], accent: [], relationship: "用户指定关系" },
+    palette: { dominant: ["中性商业配色"], accent: [], relationship: "遵循用户指定风格" },
     materials: [],
-    typography: { hierarchy: "单行标题", character: "现代无衬线" },
+    typography: { hierarchy: "单一主标题", character: "现代无衬线字体" },
     graphicMotifs: [],
     sourceAssetIds: [],
-    excludedIdentity: ["参考产品", "参考标志", "参考包装文字"]
+    excludedIdentity: ["参考图产品", "参考图 Logo", "参考图包装文字"]
   };
 }
 
@@ -481,6 +481,7 @@ async function generatePlanItems(planId, actorInput) {
       userDirection: slot.userDirection
     }));
     const approvedCopy = approvedCopyMap(plan.claimRegistry || []);
+    const approvedCopyMeanings = approvedCopyMeaningMap(plan.claimRegistry || []);
     const assetManifestInput = [
       ...standardAssets.map((asset, index) => ({ assetId: asset.id, role: "product_identity", order: index })),
       ...styleReferenceAssets.map((asset, index) => ({ assetId: asset.id, role: "style_reference", order: standardAssets.length + index }))
@@ -505,7 +506,8 @@ async function generatePlanItems(planId, actorInput) {
       productVisualIr: plan.productVisualIr,
       styleIr: plan.styleIr,
       claimRegistry: plan.claimRegistry || [],
-      approvedCopy
+      approvedCopy,
+      approvedCopyMeanings
     }) : {
       items: [],
       meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0, usage: { available: false }, finishReason: null }
@@ -536,6 +538,7 @@ async function generatePlanItems(planId, actorInput) {
         generationProvider: "apimart-gemini",
         visualStyle: plan.visualStyle,
         approvedCopy,
+        approvedCopyMeanings,
         claimRegistry: plan.claimRegistry || [],
         productVisualIr: plan.productVisualIr,
         styleIr: plan.styleIr,
@@ -782,6 +785,8 @@ async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
   const registry = buildFactRegistry(plan.factsSnapshot);
+  const approvedCopy = approvedCopyMap(plan.claimRegistry || []);
+  const approvedCopyMeanings = approvedCopyMeaningMap(plan.claimRegistry || []);
   const currentPackage = compilePromptItem({
     facts: plan.factsSnapshot,
     registry,
@@ -793,7 +798,8 @@ async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
       category: plan.brief?.category || "general",
       generationProvider: "apimart-gemini",
       visualStyle: plan.visualStyle,
-      approvedCopy: approvedCopyMap(plan.claimRegistry || []),
+      approvedCopy,
+      approvedCopyMeanings,
       claimRegistry: plan.claimRegistry || [],
       productVisualIr: plan.productVisualIr,
       styleIr: plan.styleIr,
