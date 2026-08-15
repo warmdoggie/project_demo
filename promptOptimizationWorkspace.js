@@ -62,7 +62,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const unifiedWorkspace = root.querySelector(".temu-unified-workspace");
   const workspaceScrollColumn = root.querySelector(".temu-stage-column");
 
-  const state = { plan: null, items: [], task: null, standardAssets: [], styleAssets: [], readOnly: false };
+  const state = { plan: null, items: [], jobs: [], versions: [], task: null, standardAssets: [], styleAssets: [], activity: {}, readOnly: false };
   const localFilesByInput = new Map([
     ["temuStandardFiles", []],
     ["temuStyleReferenceFiles", []]
@@ -82,6 +82,62 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     "temuCreatePlan", "temuApproveAnalysis", "temuGenerateSuite",
     "temuAddSuiteSlot", "temuStandardFiles", "temuStyleReferenceFiles"
   ];
+  let activeRender = Promise.resolve();
+  let renderSequence = 0;
+  const renderTokensByKey = new Map();
+  const suiteStore = global.FrameSuiteWorkspaceState.createSuiteWorkspaceStore({
+    onActiveChange(snapshot) {
+      const renderToken = ++renderSequence;
+      renderTokensByKey.set(snapshot.key, renderToken);
+      activeRender = Promise.resolve(renderActiveSnapshot(snapshot, renderToken));
+    }
+  });
+
+  function beginSuiteOperation() {
+    const key = suiteStore.getActiveKey();
+    const snapshot = suiteStore.get(key);
+    if (!key || !snapshot) throw new Error("No active suite workspace");
+    return {
+      key,
+      workspaceRef: snapshot.workspaceRef,
+      promoteDraft: global.FrameGenerationWorkspace?.capturePromotionHandle?.()
+    };
+  }
+
+  function operationSnapshot(operation) {
+    return suiteStore.get(operation.key);
+  }
+
+  function updateSuiteOperation(operation, updater) {
+    return suiteStore.update(operation.key, (snapshot) => updater(
+      suiteStore.getActiveKey() === operation.key ? captureActiveEditableState(snapshot) : snapshot
+    ));
+  }
+
+  function captureActiveEditableState(snapshot) {
+    const promptDrafts = new Map(
+      [...document.querySelectorAll("[data-temu-item-id]")]
+        .map(capturePromptCard)
+        .map((draft) => [draft.itemId, draft])
+    );
+    return {
+      ...snapshot,
+      formValues: rawWorkspaceFormValues(),
+      suiteSlotDrafts: rawSuiteSlotDrafts(),
+      stage: root.dataset.temuStage || snapshot.stage,
+      items: (snapshot.items || []).map((item) => {
+        const draft = promptDrafts.get(item.id);
+        return draft ? { ...item, chinesePrompt: draft.chinesePrompt, englishAdCopy: draft.englishAdCopy } : item;
+      })
+    };
+  }
+
+  function updateOperationActivity(operation, activity) {
+    return updateSuiteOperation(operation, (snapshot) => ({
+      ...snapshot,
+      activity: { ...(snapshot.activity || {}), ...activity }
+    }));
+  }
 
   function applyReadOnlyState() {
     const controls = [
@@ -99,6 +155,16 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         delete control.dataset.workspacePreviousDisabled;
       }
     });
+  }
+
+  function applyActivityState() {
+    if (state.readOnly) return;
+    const createButton = document.querySelector("#temuCreatePlan");
+    const approveButton = document.querySelector("#temuApproveAnalysis");
+    const generateSuiteButton = document.querySelector("#temuGenerateSuite");
+    if (createButton) createButton.disabled = Boolean(state.activity.planning);
+    if (approveButton) approveButton.disabled = Boolean(state.activity.approving);
+    if (generateSuiteButton) generateSuiteButton.disabled = Boolean(state.activity.generating);
   }
 
   function setReadOnly(value) {
@@ -145,9 +211,18 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     });
   }
 
+  function rawWorkspaceFormValues() {
+    return Object.fromEntries(workspaceFieldIds.map((id) => [id, document.querySelector(`#${id}`)?.value || ""]));
+  }
+
+  function rawSuiteSlotDrafts() {
+    return collectSuiteSlots().map(({ slotType, userDirection }) => ({ slotType, userDirection }));
+  }
+
   function captureDraft() {
     syncSuiteSlotDraftsFromDom();
-    const formValues = Object.fromEntries(workspaceFieldIds.map((id) => [id, document.querySelector(`#${id}`)?.value || ""]));
+    const clientSubmissionId = activeWorkspaceState.capture().clientSubmissionId;
+    const formValues = rawWorkspaceFormValues();
     const selectedAssets = ["temuStandardFiles", "temuStyleReferenceFiles"].map((inputId) => ({
       inputId,
       assetIds: (window.FrameAssetLibrary?.get(inputId) || []).map((asset) => asset.id)
@@ -162,6 +237,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       suiteSlotDrafts,
       selectedAssets,
       attachments,
+      clientSubmissionId,
       stage: root.dataset.temuStage || "facts",
       plan: state.plan,
       items: state.items
@@ -169,43 +245,71 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return activeWorkspaceState.capture();
   }
 
-  async function restoreDraft(draft) {
-    workspaceEpoch += 1;
-    const epoch = workspaceEpoch;
-    activeWorkspaceState = createPromptOptimizationWorkspaceState(draft);
-    const snapshot = activeWorkspaceState.capture();
-    activeLocalDraftId = snapshot.id || null;
-    Object.entries(snapshot.formValues || {}).forEach(([id, fieldValue]) => {
-      const field = document.querySelector(`#${id}`);
-      if (field) field.value = fieldValue;
+  async function restoreDraft(draft, context = {}) {
+    const ref = context.workspaceRef || { source: "local-draft", id: draft.id };
+    suiteStore.activate(ref, global.FrameSuiteWorkspaceState.snapshotFromDraft(draft));
+    return activeRender;
+  }
+
+  async function prepareWorkspace(ref, context = {}) {
+    const key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref);
+    const cached = suiteStore.get(key);
+    const snapshot = cached || global.FrameSuiteWorkspaceState.createEmptySuiteSnapshot(ref);
+    suiteStore.activate(ref, {
+      ...snapshot,
+      loadError: null,
+      resultContext: context,
+      activity: { ...(snapshot.activity || {}), loading: true }
     });
-    suiteSlotDrafts = snapshot.suiteSlotDrafts.length
-      ? snapshot.suiteSlotDrafts.map((slot) => ({ ...slot }))
-      : DEFAULT_SUITE_TYPES.map((slotType) => ({ slotType, userDirection: "" }));
-    const selectedIds = new Set(snapshot.selectedAssets.flatMap((entry) => entry.assetIds || []));
-    let availableAssets = [];
-    if (selectedIds.size) {
-      try {
-        availableAssets = (await apiRequest("/api/reference-assets?limit=200", { method: "GET" })).assets || [];
-      } catch {
-        availableAssets = [];
-      }
+    return activeRender;
+  }
+
+  async function setWorkspaceLoadError(ref, error) {
+    const key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref);
+    let snapshot = suiteStore.get(key) || global.FrameSuiteWorkspaceState.createEmptySuiteSnapshot(ref);
+    if (ref.source === "local-draft" && suiteStore.getActiveKey() === key) {
+      const captured = captureDraft();
+      snapshot = {
+        ...snapshot,
+        ...captured,
+        formValues: captured.formValues || snapshot.formValues,
+        plan: captured.plan || null,
+        items: captured.items || []
+      };
     }
-    if (epoch !== workspaceEpoch) return;
-    ["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => {
-      const input = document.querySelector(`#${inputId}`);
-      if (input) input.value = "";
-      const selection = snapshot.selectedAssets.find((entry) => entry.inputId === inputId);
-      const inputIds = new Set(selection?.assetIds || []);
-      window.FrameAssetLibrary?.replace?.(inputId, availableAssets.filter((asset) => inputIds.has(asset.id)));
-      setLocalFiles(inputId, snapshot.attachments.filter((entry) => entry.inputId === inputId).map((entry) => entry.file));
+    suiteStore.activate(ref, {
+      ...snapshot,
+      loadError: String(error?.message || error),
+      activity: { ...(snapshot.activity || {}), loading: false }
     });
-    state.plan = snapshot.plan || null;
-    state.items = Array.isArray(snapshot.items) ? snapshot.items : [];
-    state.task = null;
-    setReadOnly(false);
-    renderSuitePositions();
-    setWorkspaceStage(snapshot.stage || "facts");
+    return activeRender;
+  }
+
+  async function renderInactiveProjection(ref = { source: "local-draft", id: "inactive" }) {
+    const renderToken = ++renderSequence;
+    activeRender = Promise.resolve(renderActiveSnapshot({
+      ...global.FrameSuiteWorkspaceState.createEmptySuiteSnapshot(ref),
+      key: null,
+      workspaceRef: null,
+      readOnly: true
+    }, renderToken));
+    await activeRender;
+  }
+
+  async function evictWorkspace(ref) {
+    const key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref);
+    const wasActive = suiteStore.getActiveKey() === key;
+    suiteStore.remove(key);
+    renderTokensByKey.delete(key);
+    if (!wasActive) return false;
+    await renderInactiveProjection(ref);
+    return true;
+  }
+
+  async function purgeWorkspaces() {
+    suiteStore.clear();
+    renderTokensByKey.clear();
+    await renderInactiveProjection();
   }
 
   function escape(valueToEscape) {
@@ -238,7 +342,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     });
   }
 
-  function formatSuiteDiversityError(error) {
+  function formatSuiteDiversityError(error, plan = state.plan) {
     const slotIds = error?.details?.conflictingSlotIds || [];
     const dimensionLabels = {
       layoutType: "构图",
@@ -249,7 +353,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     };
     if (slotIds.length < 2) return error?.message || "套图创意规划失败，请重试。";
     const slotLabel = (slotId) => {
-      const slot = state.plan?.suiteSlots?.find((item) => item.slotInstanceId === slotId);
+      const slot = plan?.suiteSlots?.find((item) => item.slotInstanceId === slotId);
       return slot ? `第 ${slot.slotIndex} 张` : slotId;
     };
     const dimensions = (error?.details?.matchingDimensionKeys || [])
@@ -333,6 +437,138 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     renderLocalFilePreviews(inputId);
   }
 
+  async function renderActiveSnapshot(snapshot, renderToken = ++renderSequence) {
+    window.FrameSuiteWorkspace?.disposeActiveTask?.();
+    activeWorkspaceState = createPromptOptimizationWorkspaceState(snapshot);
+    workspaceFieldIds.forEach((id) => {
+      const field = document.querySelector(`#${id}`);
+      if (field) field.value = String(snapshot.formValues?.[id] || "");
+    });
+
+    const plannedSlots = snapshot.plan?.suiteSlots || [];
+    const snapshotSlots = snapshot.suiteSlotDrafts?.length ? snapshot.suiteSlotDrafts : plannedSlots;
+    suiteSlotDrafts = snapshotSlots.length
+      ? snapshotSlots.map((slot) => ({ slotType: slot.slotType, userDirection: slot.userDirection || "" }))
+      : DEFAULT_SUITE_TYPES.map((slotType) => ({ slotType, userDirection: "" }));
+
+    const librarySelections = Array.isArray(snapshot.selectedAssets)
+      ? snapshot.selectedAssets.filter((entry) => entry?.inputId)
+      : [];
+    const selectedIds = new Set(librarySelections.flatMap((entry) => entry.assetIds || []));
+    ["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => {
+      const input = document.querySelector(`#${inputId}`);
+      if (input) input.value = "";
+      const directAssets = inputId === "temuStandardFiles" ? snapshot.standardAssets : snapshot.styleAssets;
+      window.FrameAssetLibrary?.replace?.(inputId, directAssets || []);
+      setLocalFiles(
+        inputId,
+        (snapshot.attachments || []).filter((entry) => entry.inputId === inputId).map((entry) => entry.file)
+      );
+    });
+    state.plan = snapshot.plan || null;
+    state.items = Array.isArray(snapshot.items) ? snapshot.items : [];
+    state.jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+    state.versions = Array.isArray(snapshot.versions) ? snapshot.versions : [];
+    state.task = snapshot.task || snapshot.resultDetail?.task || null;
+    state.standardAssets = [...(snapshot.standardAssets || [])];
+    state.styleAssets = [...(snapshot.styleAssets || [])];
+    state.activity = { ...(snapshot.activity || {}) };
+    setReadOnly(Boolean(snapshot.readOnly));
+    renderSuitePositions();
+
+    document.querySelector("#temuPlanItems").innerHTML = "";
+    document.querySelector("#temuAnalysisReview").hidden = true;
+    document.querySelector("#temuEmptyState").hidden = false;
+    document.querySelector("#temuGenerateBar").hidden = true;
+    document.querySelector("#temuPlanState").textContent = "等待创建";
+    document.querySelector("#temuAnalysisActionStatus").textContent = "";
+    document.querySelector("#temuSuiteProgress").textContent = "";
+    document.querySelector("#temuProductObservations").innerHTML = "";
+    document.querySelector("#temuStyleObservations").innerHTML = "";
+    document.querySelector("#temuClaimReview").innerHTML = "";
+    const fidelityReview = root.querySelector("#temuSelectedFidelityReview");
+    if (fidelityReview) {
+      fidelityReview.innerHTML = "";
+      fidelityReview.dataset.slotInstanceId = "";
+      if (snapshot.verificationReview?.loading) {
+        fidelityReview.dataset.slotInstanceId = snapshot.verificationReview.slotInstanceId || "";
+        fidelityReview.innerHTML = '<p class="temu-generating">正在加载保真报告…</p>';
+      } else if (snapshot.verificationReview?.report) {
+        fidelityReview.dataset.slotInstanceId = snapshot.verificationReview.slotInstanceId || "";
+        renderVerificationReport(fidelityReview, snapshot.verificationReview.report, {
+          version: { id: snapshot.verificationReview.versionId }
+        });
+      } else if (snapshot.verificationReview?.error) {
+        fidelityReview.innerHTML = `<p class="temu-error">${escape(snapshot.verificationReview.error)}</p>`;
+      }
+    }
+    renderAgentRun(null);
+    renderPromptExecutionLog(null);
+    setFormStatus("", "");
+
+    if (state.plan) {
+      renderAgentRun(state.plan);
+      renderPromptExecutionLog(state.plan);
+      if (state.items.length) {
+        renderPromptOptimizationItems({ items: state.items });
+        document.querySelector("#temuEmptyState").hidden = true;
+        document.querySelector("#temuGenerateBar").hidden = false;
+        document.querySelector("#temuPlanState").textContent = state.plan.status === "confirmed"
+          ? `已确认 · ${state.items.length} 张`
+          : `待生成 · ${state.items.length} 张`;
+      } else {
+        renderPromptAnalysisReview(state.plan);
+        document.querySelector("#temuAnalysisReview").hidden = false;
+        document.querySelector("#temuEmptyState").hidden = true;
+        document.querySelector("#temuPlanState").textContent = "等待人工审核";
+      }
+    }
+
+    setWorkspaceStage(snapshot.stage || "facts");
+    if (snapshot.activity?.message) setFormStatus(snapshot.activity.message, snapshot.activity.tone || "");
+    else if (snapshot.activity?.loading) setFormStatus("正在加载任务…", "working");
+    if (snapshot.loadError) setFormStatus(snapshot.loadError, "error");
+    applyActivityState();
+    if (selectedIds.size) {
+      let availableAssets = [];
+      try {
+        availableAssets = (await apiRequest("/api/reference-assets?limit=200", { method: "GET" })).assets || [];
+      } catch {
+        availableAssets = [];
+      }
+      if (renderToken !== renderSequence || suiteStore.getActiveKey() !== snapshot.key) return;
+      librarySelections.forEach((selection) => {
+        const inputIds = new Set(selection.assetIds || []);
+        window.FrameAssetLibrary?.replace?.(
+          selection.inputId,
+          availableAssets.filter((asset) => inputIds.has(asset.id))
+        );
+      });
+    }
+    const resultTaskId = snapshot.resultDetail?.task?.id || (snapshot.activity?.openResults ? snapshot.task?.id : null);
+    if (snapshot.stage === "results" && resultTaskId) {
+      try {
+        await window.FrameSuiteWorkspace?.openTask(resultTaskId, {
+          ...(snapshot.resultContext || {}),
+          detail: snapshot.resultDetail
+        });
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        if (renderTokensByKey.get(snapshot.key) !== renderToken || !suiteStore.get(snapshot.key)) return;
+        suiteStore.update(snapshot.key, (current) => ({
+          ...current,
+          resultDetail: null,
+          activity: {
+            ...(current.activity || {}),
+            openResults: false,
+            message: `打开成片失败：${error.message || "未知错误"}`,
+            tone: "error"
+          }
+        }));
+      }
+    }
+  }
+
   function removeLocalFile(inputId, index) {
     const nextFiles = (localFilesByInput.get(inputId) || []).filter((_, fileIndex) => fileIndex !== index);
     const input = document.querySelector(`#${inputId}`);
@@ -367,6 +603,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return {
       productName,
       clientSubmissionId: activeWorkspaceState.capture().clientSubmissionId,
+      existingTask: state.task || null,
       standardFiles,
       standardLibraryAssets,
       productCardAssets,
@@ -497,14 +734,13 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     }).join("");
   }
 
-  async function refreshPromptExecutionLog(focusStageRunId = "") {
-    if (!state.plan?.id) return;
-    const epoch = workspaceEpoch;
+  async function refreshPromptExecutionLog(focusStageRunId = "", existingOperation = null) {
+    const operation = existingOperation || beginSuiteOperation();
+    const snapshot = operationSnapshot(operation);
+    if (!snapshot?.plan?.id) return;
     try {
-      const detail = await apiRequest(`/api/prompt-optimizations/${state.plan.id}`);
-      if (epoch !== workspaceEpoch) return;
-      state.plan = detail.plan;
-      renderPromptExecutionLog(detail.plan, focusStageRunId);
+      const detail = await apiRequest(`/api/prompt-optimizations/${snapshot.plan.id}`);
+      updateSuiteOperation(operation, (current) => ({ ...current, plan: detail.plan }));
     } catch (auditError) {
       // The primary action error remains visible when the audit refresh is unavailable.
     }
@@ -573,106 +809,153 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   async function approvePromptAnalysis() {
     if (state.readOnly) return;
-    const epoch = workspaceEpoch;
-    const button = document.querySelector("#temuApproveAnalysis");
-    const actionStatus = document.querySelector("#temuAnalysisActionStatus");
-    const originalLabel = button.textContent;
+    const operation = beginSuiteOperation();
+    const snapshot = operationSnapshot(operation);
     try {
-      button.disabled = true;
-      button.textContent = "正在规划套图差异…";
-      actionStatus.textContent = "正在规划套图差异；如检测到构图重复，系统会自动调整冲突图位…";
-      actionStatus.dataset.tone = "working";
-      document.querySelector("#temuAnalysisState").textContent = "正在生成";
       const review = collectClaimReview();
-      const reviewed = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/review`, { method: "PATCH", body: review });
-      if (epoch !== workspaceEpoch) return;
-      const planned = await apiRequest(`/api/prompt-optimizations/${reviewed.plan.id}/generate`, { method: "POST", body: {} });
-      if (epoch !== workspaceEpoch) return;
-      state.plan = planned.plan;
-      state.items = planned.items;
-      renderPromptOptimizationItems(planned);
-      setWorkspaceStage("prompts");
-      renderAgentRun(planned.plan);
-      renderPromptExecutionLog(planned.plan);
-      document.querySelector("#temuAnalysisReview").hidden = true;
-      document.querySelector("#temuEmptyState").hidden = true;
-      document.querySelector("#temuGenerateBar").hidden = false;
-      document.querySelector("#temuPlanState").textContent = `待生成 · ${state.items.length} 张`;
-      if (planned.plan.agentRun?.diversityRepairApplied) {
-        actionStatus.textContent = "已检测到构图重复，并完成冲突图位自动调整。";
-        setFormStatus("已自动调整重复构图，套图 Prompt 已生成，请逐张审核。", "success");
-      } else {
-        setFormStatus("套图 Prompt 已生成，请在右侧逐张审核。", "success");
-      }
+      updateOperationActivity(operation, {
+        approving: true,
+        message: "正在规划套图差异；如检测到构图重复，系统会自动调整冲突图位…",
+        tone: "working"
+      });
+      const reviewed = await apiRequest(`/api/prompt-optimizations/${snapshot.plan.id}/review`, {
+        method: "PATCH",
+        body: review
+      });
+      const planned = await apiRequest(`/api/prompt-optimizations/${reviewed.plan.id}/generate`, {
+        method: "POST",
+        body: {}
+      });
+      updateSuiteOperation(operation, (current) => ({
+        ...current,
+        plan: planned.plan,
+        items: planned.items,
+        stage: "prompts",
+        activity: {
+          ...(current.activity || {}),
+          approving: false,
+          message: planned.plan.agentRun?.diversityRepairApplied
+            ? "已自动调整重复构图，套图 Prompt 已生成，请逐张审核。"
+            : "套图 Prompt 已生成，请在右侧逐张审核。",
+          tone: "success"
+        }
+      }));
     } catch (error) {
-      if (epoch !== workspaceEpoch) return;
-      document.querySelector("#temuAnalysisState").textContent = "需要修改";
-      const message = formatSuiteDiversityError(error);
-      actionStatus.textContent = message;
-      actionStatus.dataset.tone = "error";
-      setFormStatus(message, "error");
-      await refreshPromptExecutionLog(error.details?.stageRunId);
-    } finally {
-      if (epoch === workspaceEpoch) {
-        button.disabled = false;
-        button.textContent = originalLabel;
-      }
+      const message = formatSuiteDiversityError(error, snapshot.plan);
+      updateOperationActivity(operation, { approving: false, message, tone: "error" });
+      await refreshPromptExecutionLog(error.details?.stageRunId, operation);
     }
   }
-
   async function createPromptOptimizationPlan() {
     if (state.readOnly) return;
-    const epoch = workspaceEpoch;
-    const button = document.querySelector("#temuCreatePlan");
+    const operation = beginSuiteOperation();
+    let taskPromotion = null;
+    let captured = null;
+    let planningStarted = false;
     try {
-      button.disabled = true;
-      setFormStatus("正在上传素材并分析商品与风格…", "working");
+      const formValues = rawWorkspaceFormValues();
+      captured = {
+        productName: formValues.temuProductName,
+        title: formValues.temuProductName,
+        formValues,
+        suiteSlotDrafts: rawSuiteSlotDrafts()
+      };
+      captured = captureDraft();
+      const input = collectPromptOptimizationInput();
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        ...captured,
+        activity: {
+          ...(snapshot.activity || {}),
+          planning: true,
+          message: "正在上传素材并分析商品与风格…",
+          tone: "working"
+        }
+      }));
+      planningStarted = true;
       const creation = await window.FrameProductCardUiAdapters.runPromptOptimizationPlanCreation({
-        collectInput: collectPromptOptimizationInput,
+        collectInput: () => input,
         productCardChooser: window.FrameProductCardChooser,
         uploadAssets,
         reuseAssets,
         apiRequest,
-        onTaskCreated(task) {
-          if (epoch === workspaceEpoch) state.task = task;
+        async onTaskCreated(task) {
+          updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, task }));
+          if (operation.workspaceRef.source === "local-draft") {
+            taskPromotion = (async () => {
+              const promoted = await operation.promoteDraft(operation.workspaceRef, task.id, { task });
+              if (promoted.sessionExpired) return promoted;
+              const nextRef = promoted.workspaceRef;
+              const nextKey = suiteStore.rekey(operation.key, nextRef);
+              operation.key = nextKey;
+              operation.workspaceRef = nextRef;
+            })();
+            taskPromotion.catch(() => {});
+            return taskPromotion;
+          } else {
+            const nextRef = { source: "server-task", id: task.id };
+            const nextKey = suiteStore.rekey(operation.key, nextRef);
+            operation.key = nextKey;
+            operation.workspaceRef = nextRef;
+          }
         },
         onAssetsReady({ standardAssets, styleAssets }) {
-          if (epoch !== workspaceEpoch) return;
-          state.standardAssets = standardAssets;
-          state.styleAssets = styleAssets;
+          updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, standardAssets, styleAssets }));
         },
         onPlanCreated(plan) {
-          if (epoch === workspaceEpoch) state.plan = plan;
+          updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, plan }));
         }
       });
-      if (epoch !== workspaceEpoch) return;
-      state.task = creation.task;
-      state.standardAssets = creation.standardAssets;
-      state.styleAssets = creation.styleAssets;
-      state.plan = creation.plan;
-      state.items = [];
-      renderPromptAnalysisReview(creation.plan);
-      setWorkspaceStage("prompts");
-      renderPromptExecutionLog(creation.plan);
-      document.querySelector("#temuAnalysisReview").hidden = false;
-      document.querySelector("#temuEmptyState").hidden = true;
-      document.querySelector("#temuGenerateBar").hidden = true;
-      document.querySelector("#temuPlanState").textContent = "等待人工审核";
-      setFormStatus("分析完成，请先确认商品观察和卖点文案。", "success");
+      if (creation.sessionExpired) return;
+      if (taskPromotion) await taskPromotion;
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        task: creation.task,
+        standardAssets: creation.standardAssets,
+        styleAssets: creation.styleAssets,
+        plan: creation.plan,
+        items: [],
+        stage: "prompts",
+        activity: {
+          ...(snapshot.activity || {}),
+          planning: false,
+          message: "分析完成，请先确认商品观察和卖点文案。",
+          tone: "success"
+        }
+      }));
     } catch (error) {
-      if (epoch !== workspaceEpoch) return;
-      setFormStatus(error.message || "方案生成失败，请重试。", "error");
-      await refreshPromptExecutionLog(error.details?.stageRunId);
-    } finally {
-      if (epoch === workspaceEpoch) button.disabled = false;
+      if (taskPromotion) {
+        try {
+          await taskPromotion;
+        } catch (promotionError) {
+          error = promotionError;
+        }
+      }
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        ...(!planningStarted && captured ? captured : {}),
+        activity: {
+          ...(snapshot.activity || {}),
+          planning: false,
+          message: error.message || "方案生成失败，请重试。",
+          tone: "error"
+        }
+      }));
+      await refreshPromptExecutionLog(error.details?.stageRunId, operation);
     }
   }
 
   function itemCardMarkup(item) {
     const lockedFacts = item.lockedFacts.map((fact) => `<span>${escape(fact)}</span>`).join("");
+    const saving = state.activity.savingItemId === item.id;
+    const generating = state.activity.generatingItemId === item.id;
+    const generated = [...state.jobs, ...state.versions].some((entry) => (
+      (entry?.job || entry)?.promptOptimizationItemId === item.id
+    ));
+    const itemStatus = saving ? "保存中…" : generating ? "正在启动生成…" : "等待审核";
     const actions = state.readOnly
       ? '<div class="temu-item-actions"><span data-temu-item-status>\u53ea\u8bfb</span></div>'
-      : `<div class="temu-item-actions"><span data-temu-item-status>等待审核</span><button type="button" class="secondary-button" data-temu-save>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate ${state.plan?.status === "confirmed" ? "" : "disabled"}>生成此图</button></div>`;
+      : `<div class="temu-item-actions"><span data-temu-item-status>${itemStatus}</span><button type="button" class="secondary-button" data-temu-save ${saving ? "disabled" : ""}>保存 Prompt</button><button type="button" class="primary-button" data-temu-generate${generated ? ' data-generated="true"' : ""} ${state.plan?.status === "confirmed" && !generating ? "" : "disabled"}>${generated ? "重新生成此图" : "生成此图"}</button></div>`;
     return `<article class="temu-plan-item" data-temu-item-id="${escape(item.id)}" data-slot-instance-id="${escape(item.slotInstanceId)}">
       <header><div><small>第 ${escape(item.slotIndex)} 张 · ${escape(item.slotType || item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
@@ -693,128 +976,151 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     applyReadOnlyState();
   }
 
-  async function savePromptCard(card) {
-    if (state.readOnly) return false;
-    const epoch = workspaceEpoch;
-    const itemId = card.dataset.temuItemId;
-    const status = card.querySelector("[data-temu-item-status]");
-    const chinesePrompt = card.querySelector("[data-temu-prompt]").value.trim();
-    const englishAdCopy = card.querySelector("[data-temu-english-copy]").value.trim();
-    status.textContent = "保存中…";
+  function capturePromptCard(card) {
+    return {
+      itemId: card.dataset.temuItemId,
+      chinesePrompt: card.querySelector("[data-temu-prompt]").value.trim(),
+      englishAdCopy: card.querySelector("[data-temu-english-copy]").value.trim(),
+      generated: card.querySelector("[data-temu-generate]")?.dataset.generated === "true"
+    };
+  }
+
+  async function savePromptCard(cardOrDraft, existingOperation = null) {
+    const operation = existingOperation || beginSuiteOperation();
+    const snapshot = operationSnapshot(operation);
+    if (snapshot?.readOnly) return false;
+    const draft = cardOrDraft?.itemId ? cardOrDraft : capturePromptCard(cardOrDraft);
+    const { itemId, chinesePrompt, englishAdCopy } = draft;
+    updateOperationActivity(operation, { savingItemId: itemId, message: "保存 Prompt 中…", tone: "working" });
     try {
       const data = await apiRequest(`/api/prompt-optimization-items/${itemId}/prompt`, { method: "PATCH", body: { chinesePrompt, englishAdCopy } });
-      if (epoch !== workspaceEpoch) return false;
-      state.items = state.items.map((item) => item.id === itemId ? data.item : item);
-      status.textContent = `已保存 V${data.item.promptVersion}`;
-      card.querySelector("header > span").textContent = `Prompt V${data.item.promptVersion}`;
+      updateSuiteOperation(operation, (current) => ({
+        ...current,
+        items: current.items.map((item) => item.id === itemId ? data.item : item),
+        activity: {
+          ...(current.activity || {}), savingItemId: null,
+          message: `已保存 V${data.item.promptVersion}`, tone: "success"
+        }
+      }));
       return true;
     } catch (error) {
-      if (epoch !== workspaceEpoch) return false;
-      status.textContent = error.message;
+      updateOperationActivity(operation, { savingItemId: null, message: error.message, tone: "error" });
       return false;
     }
   }
 
   async function generatePromptItem(card) {
-    if (state.readOnly) return;
-    const itemId = card.dataset.temuItemId;
-    const button = card.querySelector("[data-temu-generate]");
-    const status = card.querySelector("[data-temu-item-status]");
-    const localDraftId = activeLocalDraftId;
-    const epoch = workspaceEpoch;
-    button.disabled = true;
-    status.textContent = "正在启动生成…";
+    const operation = beginSuiteOperation();
+    const snapshot = operationSnapshot(operation);
+    if (snapshot?.readOnly) return;
+    const draft = capturePromptCard(card);
+    const itemId = draft.itemId;
+    const actionPath = draft.generated ? "regenerate" : "generation-jobs";
+    updateOperationActivity(operation, { generating: true, generatingItemId: itemId, message: "正在启动生成…", tone: "working" });
     try {
-      const actionPath = button.dataset.generated === "true" ? "regenerate" : "generation-jobs";
-      await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
+      const started = await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
         method: "POST", body: { modelConfig: { size: "1:1", quality: "high" } }
       });
-      if (epoch !== workspaceEpoch) return;
-      button.dataset.generated = "true";
-      if (localDraftId) await window.FrameGenerationWorkspace?.markQueued?.(localDraftId, state.task.id);
-      if (epoch !== workspaceEpoch) return;
-      button.textContent = "重新生成此图";
-      status.textContent = "已启动，前往成片查看进度";
-      setWorkspaceStage("results");
-      await window.FrameSuiteWorkspace?.openTask(state.task.id);
+      const startedJob = started.job || started;
+      updateSuiteOperation(operation, (current) => ({
+        ...current,
+        jobs: [...current.jobs.filter((job) => (job?.job || job)?.id !== startedJob.id), startedJob],
+        resultDetail: null,
+        stage: "results",
+        activity: {
+          ...(current.activity || {}), generating: false, generatingItemId: null,
+          message: "已启动，前往成片查看进度", tone: "success", openResults: true
+        }
+      }));
     } catch (error) {
-      if (epoch !== workspaceEpoch) return;
-      status.textContent = error.message || "生成失败";
-      if (button.dataset.generated === "true") button.textContent = "重新生成此图";
-    } finally {
-      if (epoch === workspaceEpoch) button.disabled = false;
+      updateOperationActivity(operation, {
+        generating: false,
+        generatingItemId: null,
+        message: error.message || "生成失败",
+        tone: "error"
+      });
     }
   }
 
   async function generatePromptSuite() {
-    if (state.readOnly) return;
-    const button = document.querySelector("#temuGenerateSuite");
-    const progress = document.querySelector("#temuSuiteProgress");
-    const localDraftId = activeLocalDraftId;
-    const epoch = workspaceEpoch;
-    button.disabled = true;
-    progress.textContent = "正在保存 Prompt 并启动整套生成…";
+    const operation = beginSuiteOperation();
+    const snapshot = operationSnapshot(operation);
+    if (snapshot?.readOnly) return;
+    const cardDrafts = [...document.querySelectorAll("[data-temu-item-id]")].map(capturePromptCard);
+    let plan = snapshot.plan;
+    let items = snapshot.items;
+    updateOperationActivity(operation, { generating: true, message: "正在保存 Prompt 并启动整套生成…", tone: "working" });
     try {
-      for (const card of document.querySelectorAll("[data-temu-item-id]")) {
-        const item = state.items.find((candidate) => candidate.id === card.dataset.temuItemId);
-        const prompt = card.querySelector("[data-temu-prompt]").value.trim();
-        const englishAdCopy = card.querySelector("[data-temu-english-copy]").value.trim();
+      for (const draft of cardDrafts) {
+        const item = items.find((candidate) => candidate.id === draft.itemId);
+        const prompt = draft.chinesePrompt;
+        const englishAdCopy = draft.englishAdCopy;
         if (prompt !== item.chinesePrompt || englishAdCopy !== item.englishAdCopy) {
-          const saved = await savePromptCard(card);
-          if (epoch !== workspaceEpoch) return;
+          const saved = await savePromptCard(draft, operation);
           if (!saved) throw new Error("存在未保存成功的 Prompt，请修正后再生成。");
+          items = operationSnapshot(operation).items;
         }
       }
-      if (state.plan.status !== "confirmed") {
-        const confirmed = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/confirm`, { method: "POST", body: {} });
-        if (epoch !== workspaceEpoch) return;
-        state.plan = confirmed.plan;
-        document.querySelector("#temuPlanState").textContent = `已确认 · ${state.items.length} 张`;
-        document.querySelectorAll("[data-temu-generate]").forEach((action) => { action.disabled = false; });
-        document.querySelectorAll("[data-temu-save]").forEach((action) => { action.disabled = true; });
+      if (plan.status !== "confirmed") {
+        const confirmed = await apiRequest(`/api/prompt-optimizations/${plan.id}/confirm`, { method: "POST", body: {} });
+        plan = confirmed.plan;
+        updateSuiteOperation(operation, (current) => ({ ...current, plan }));
       }
-      const started = await apiRequest(`/api/prompt-optimizations/${state.plan.id}/generate-suite`, {
+      const started = await apiRequest(`/api/prompt-optimizations/${plan.id}/generate-suite`, {
         method: "POST",
         body: { modelConfig: { size: "1:1", quality: "high" } }
       });
-      if (epoch !== workspaceEpoch) return;
-      if (localDraftId) await window.FrameGenerationWorkspace?.markQueued?.(localDraftId, state.task.id);
-      if (epoch !== workspaceEpoch) return;
-      setWorkspaceStage("results");
-      progress.textContent = `已启动 ${started.jobs.length} 个图位，图片完成后会逐张显示。`;
-      await window.FrameSuiteWorkspace.openTask(state.task.id);
+      updateSuiteOperation(operation, (current) => ({
+        ...current,
+        plan,
+        jobs: started.jobs.map((entry) => entry.job || entry),
+        resultDetail: null,
+        stage: "results",
+        activity: {
+          ...(current.activity || {}), generating: false,
+          message: `已启动 ${started.jobs.length} 个图位，图片完成后会逐张显示。`, tone: "success", openResults: true
+        }
+      }));
     } catch (error) {
-      if (epoch !== workspaceEpoch) return;
-      progress.textContent = error.message || "整套生成启动失败。";
-    } finally {
-      if (epoch === workspaceEpoch) button.disabled = false;
+      updateOperationActivity(operation, {
+        generating: false,
+        message: error.message || "整套生成启动失败。",
+        tone: "error"
+      });
     }
   }
 
   async function openFidelityReview({ versionId, slotInstanceId } = {}) {
-    const epoch = workspaceEpoch;
-    const taskId = state.task?.id;
-    setWorkspaceStage("results");
-    const container = root.querySelector("#temuSelectedFidelityReview");
+    const operation = beginSuiteOperation();
     if (!versionId) {
-      container.innerHTML = '<p class="temu-error">当前图位还没有可审核的生成版本。</p>';
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        stage: "results",
+        verificationReview: { error: "当前图位还没有可审核的生成版本。", slotInstanceId }
+      }));
       return;
     }
-    container.dataset.slotInstanceId = slotInstanceId || "";
-    container.innerHTML = '<p class="temu-generating">正在加载保真报告…</p>';
+    updateSuiteOperation(operation, (snapshot) => ({
+      ...snapshot,
+      stage: "results",
+      verificationReview: { versionId, slotInstanceId, loading: true }
+    }));
     try {
       const data = await apiRequest(`/api/versions/${versionId}/verification-report`);
-      if (epoch !== workspaceEpoch) return;
-      renderVerificationReport(container, data.report, {
-        version: { id: versionId },
-        epoch,
-        onApproved: async () => {
-          if (taskId) await window.FrameSuiteWorkspace?.openTask(taskId);
-        }
-      });
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        verificationReview: { versionId, slotInstanceId, report: data.report, loading: false }
+      }));
     } catch (error) {
-      if (epoch !== workspaceEpoch) return;
-      container.innerHTML = `<p class="temu-error">${escape(error.message || "保真报告加载失败")}</p>`;
+      updateSuiteOperation(operation, (snapshot) => ({
+        ...snapshot,
+        verificationReview: {
+          versionId,
+          slotInstanceId,
+          loading: false,
+          error: error.message || "保真报告加载失败"
+        }
+      }));
     }
   }
 
@@ -865,19 +1171,26 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     </div>`;
     const retryButton = container.querySelector(".fidelity-auto-retry");
     retryButton?.addEventListener("click", async () => {
-      if (epoch !== workspaceEpoch) return;
-      retryButton.disabled = true;
-      retryButton.textContent = "正在重新核验…";
+      const operation = beginSuiteOperation();
+      const snapshot = operationSnapshot(operation);
+      const versionId = snapshot.verificationReview?.versionId || context.version.id;
+      updateOperationActivity(operation, { verifying: true });
       try {
-        const data = await apiRequest(`/api/versions/${context.version.id}/verification-report/retry`, { method: "POST" });
-        if (epoch !== workspaceEpoch) return;
-        renderVerificationReport(container, data.report, context);
-        await context.onApproved?.(data.report);
+        const data = await apiRequest(`/api/versions/${versionId}/verification-report/retry`, { method: "POST" });
+        updateSuiteOperation(operation, (current) => ({
+          ...current,
+          resultDetail: null,
+          verificationReview: {
+            ...(current.verificationReview || {}), versionId, report: data.report, loading: false, error: null
+          },
+          activity: { ...(current.activity || {}), verifying: false, openResults: true }
+        }));
       } catch (error) {
-        if (epoch !== workspaceEpoch) return;
-        retryButton.disabled = false;
-        retryButton.textContent = "重新自动核验";
-        window.alert(error.message || "重新核验失败");
+        updateOperationActivity(operation, {
+          verifying: false,
+          message: error.message || "重新核验失败",
+          tone: "error"
+        });
       }
     });
     const manualButton = container.querySelector(".fidelity-manual-approve");
@@ -885,10 +1198,23 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       if (epoch !== workspaceEpoch) return;
       const reason = container.querySelector(".temu-manual-review input").value.trim();
       if (!reason) return;
-      const data = await apiRequest(`/api/versions/${context.version.id}/verification-report/manual-approve`, { method: "POST", body: { reason } });
-      if (epoch !== workspaceEpoch) return;
-      renderVerificationReport(container, data.report, context);
-      await context.onApproved?.(data.report);
+      const operation = beginSuiteOperation();
+      const snapshot = operationSnapshot(operation);
+      const versionId = snapshot.verificationReview?.versionId || context.version.id;
+      updateOperationActivity(operation, { verifying: true });
+      try {
+        const data = await apiRequest(`/api/versions/${versionId}/verification-report/manual-approve`, { method: "POST", body: { reason } });
+        updateSuiteOperation(operation, (current) => ({
+          ...current,
+          resultDetail: null,
+          verificationReview: {
+            ...(current.verificationReview || {}), versionId, report: data.report, loading: false, error: null
+          },
+          activity: { ...(current.activity || {}), verifying: false, openResults: true }
+        }));
+      } catch (error) {
+        updateOperationActivity(operation, { verifying: false, message: error.message, tone: "error" });
+      }
     });
   }
 
@@ -938,6 +1264,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     collectPromptOptimizationInput,
     collectSuiteSlots,
     createPromptOptimizationPlan,
+    approvePromptAnalysis,
+    savePromptCard,
+    generatePromptItem,
+    generatePromptSuite,
     collectClaimReview,
     renderPromptAnalysisReview,
     renderPromptExecutionLog,
@@ -950,11 +1280,30 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     openFidelityReview,
     setReadOnly,
     isReadOnly,
-    openServerTask(detail, context = {}) {
-      workspaceEpoch += 1;
-      activeLocalDraftId = null;
-      if (detail?.task) state.task = detail.task;
-      return window.FrameSuiteWorkspace?.openTask(detail.task.id, { ...context, detail });
+    renderActiveSnapshot,
+    prepareWorkspace,
+    setWorkspaceLoadError,
+    evictWorkspace,
+    purgeWorkspaces,
+    getWorkspaceSnapshot(key) {
+      return suiteStore.get(key);
+    },
+    async openServerTask(detail, context = {}) {
+      const ref = context.workspaceRef || { source: "server-task", id: detail.task.id };
+      const readOnly = Boolean(
+        detail?.readOnly
+        || (detail?.task && !window.FrameWorkspaceAccess?.canMutate(detail.task.ownerUserId))
+      );
+      suiteStore.activate(ref, {
+        ...global.FrameSuiteWorkspaceState.snapshotFromTaskDetail(detail),
+        task: detail.task,
+        resultDetail: detail,
+        resultContext: context,
+        readOnly,
+        loadError: null,
+        activity: { loading: false, planning: false, approving: false, generating: false }
+      });
+      return activeRender;
     },
     disposeActiveTask() {
       workspaceEpoch += 1;
@@ -968,7 +1317,6 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         || (detail?.task && !window.FrameWorkspaceAccess?.canMutate(detail.task.ownerUserId))
       );
       setReadOnly(readOnly);
-      setWorkspaceStage("results");
     }
   };
   return global.TemuPromptOptimization;

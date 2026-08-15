@@ -1,0 +1,151 @@
+const assert = require("assert/strict");
+const {
+  createEmptySuiteSnapshot,
+  createSuiteWorkspaceStore,
+  deriveSuiteStage,
+  snapshotFromDraft,
+  snapshotFromTaskDetail,
+  suiteWorkspaceKey
+} = require("../../suiteWorkspaceState");
+
+assert.equal(suiteWorkspaceKey({ source: "local-draft", id: "draft_a" }), "local-draft:draft_a");
+assert.equal(suiteWorkspaceKey({ source: "server-task", id: "task_a" }), "server-task:task_a");
+assert.throws(() => suiteWorkspaceKey({ source: "server-task", id: "" }), /workspace/i);
+assert.throws(() => suiteWorkspaceKey({ source: "anything", id: "task_a" }), /workspace/i);
+
+const blank = createEmptySuiteSnapshot({ source: "local-draft", id: "draft_b" });
+assert.equal(blank.formValues.temuProductName, "");
+assert.equal(blank.plan, null);
+assert.deepEqual(blank.items, []);
+assert.deepEqual(blank.versions, []);
+assert.equal(blank.stage, "facts");
+assert.equal(blank.activity.planning, false);
+
+const draft = snapshotFromDraft({
+  id: "draft_a", workflowType: "suite", clientSubmissionId: "submission_a",
+  formState: {
+    formValues: { temuProductName: "Product A", temuClaims: "Claim A" },
+    suiteSlotDrafts: [{ slotType: "hero", userDirection: "Front view" }],
+    stage: "prompts"
+  },
+  selectedAssets: [], attachments: []
+});
+assert.equal(draft.formValues.temuProductName, "Product A");
+assert.equal(draft.formValues.temuBrand, "");
+assert.equal(draft.stage, "prompts");
+assert.equal(draft.clientSubmissionId, "submission_a");
+
+const impossiblePromptResults = snapshotFromDraft({
+  id: "draft_impossible_prompts",
+  formState: { stage: "results", plan: { id: "plan_a" }, items: [{ id: "item_a" }] }
+});
+assert.equal(impossiblePromptResults.stage, "prompts",
+  "A result-stage draft without jobs or versions must restore to prompts when prompt work exists");
+const impossibleFactResults = snapshotFromDraft({
+  id: "draft_impossible_facts", formState: { stage: "results" }
+});
+assert.equal(impossibleFactResults.stage, "facts",
+  "A result-stage draft without prompt or result work must restore to facts");
+const resultBearingDraft = snapshotFromDraft({
+  id: "draft_with_results",
+  formState: { stage: "results", jobs: [{ id: "job_a" }], versions: [{ id: "version_a" }] }
+});
+assert.equal(resultBearingDraft.stage, "results", "A result-bearing draft must remain on results");
+assert.deepEqual(resultBearingDraft.jobs, [{ id: "job_a" }]);
+assert.deepEqual(resultBearingDraft.versions, [{ id: "version_a" }]);
+
+const detail = {
+  task: {
+    id: "task_a", workflowType: "suite", productName: "Stale task product",
+    clientSubmissionId: "submission_server_a",
+    brief: {
+      visualStyle: "Stale task style",
+      productFacts: { brand: "Stale task brand", modelProfile: "Stale task model" }
+    }
+  },
+  assets: [
+    { id: "standard_a", type: "product_standard" },
+    { id: "primary_a", type: "product_white_bg" },
+    { id: "angle_a", type: "product_angle" },
+    { id: "style_a", type: "reference_layout" },
+    { id: "generated_a", type: "generated_output" }
+  ],
+  promptOptimization: {
+    plan: {
+      id: "plan_a", status: "confirmed", visualStyle: "Clean studio",
+      factsSnapshot: {
+        productName: "Product A", brand: "Brand A", dimensions: "10 x 20 cm",
+        packageText: ["BOX A", "10 ML"], skus: [{ id: "sku_a", label: "Rose" }],
+        claims: ["Claim A"], usageAdvice: ["Use daily"], modelProfile: "Adult model"
+      },
+      suiteSlots: [{ slotType: "hero", userDirection: "Front view" }]
+    },
+    items: [{ id: "item_a", slotIndex: 1, chinesePrompt: "Prompt A" }]
+  },
+  jobs: [{ id: "job_a", status: "succeeded" }],
+  versions: [{ id: "version_a", jobId: "job_a", assetId: "result_a" }]
+};
+const restored = snapshotFromTaskDetail(detail);
+assert.equal(restored.formValues.temuProductName, "Product A");
+assert.equal(restored.clientSubmissionId, "submission_server_a");
+assert.equal(restored.formValues.temuBrand, "Brand A");
+assert.equal(restored.formValues.temuDimensions, "10 x 20 cm");
+assert.equal(restored.formValues.temuPackageText, "BOX A\n10 ML");
+assert.equal(restored.formValues.temuSkus, "sku_a | Rose");
+assert.equal(restored.formValues.temuUsageAdvice, "Use daily");
+assert.equal(restored.formValues.temuModelProfile, "Adult model");
+assert.equal(restored.formValues.temuVisualStyle, "Clean studio");
+assert.deepEqual(restored.selectedAssets.map((asset) => asset.id), ["standard_a", "primary_a", "angle_a", "style_a", "generated_a"]);
+assert.deepEqual(restored.standardAssets.map((asset) => asset.id), ["standard_a", "primary_a", "angle_a"]);
+assert.deepEqual(restored.styleAssets.map((asset) => asset.id), ["style_a"]);
+assert.deepEqual(restored.generatedAssets.map((asset) => asset.id), ["generated_a"]);
+assert.deepEqual(restored.generatedImages.map((asset) => asset.id), ["generated_a"]);
+assert.equal(restored.stage, "results");
+assert.equal(deriveSuiteStage(restored), "results");
+
+const mutablePlan = { suiteSlots: [{ slotType: "hero" }] };
+const isolated = snapshotFromDraft({ id: "draft_clone", formState: { plan: mutablePlan } });
+mutablePlan.suiteSlots[0].slotType = "comparison";
+assert.equal(isolated.plan.suiteSlots[0].slotType, "hero");
+isolated.plan.suiteSlots[0].slotType = "model";
+assert.equal(snapshotFromDraft({ id: "draft_clone", formState: { plan: isolated.plan } }).plan.suiteSlots[0].slotType, "model");
+const planStore = createSuiteWorkspaceStore();
+planStore.activate({ source: "local-draft", id: "draft_store_clone" }, isolated);
+const retrieved = planStore.get("local-draft:draft_store_clone");
+retrieved.plan.suiteSlots[0].slotType = "usage_scene";
+assert.equal(planStore.get("local-draft:draft_store_clone").plan.suiteSlots[0].slotType, "model");
+
+const renders = [];
+const store = createSuiteWorkspaceStore({ onActiveChange: (snapshot) => renders.push(snapshot.formValues.temuProductName) });
+store.activate({ source: "local-draft", id: "draft_a" }, draft);
+store.activate({ source: "local-draft", id: "draft_b" }, blank);
+store.update("local-draft:draft_a", (value) => ({ ...value, formValues: { ...value.formValues, temuProductName: "A finished" } }));
+assert.equal(store.get("local-draft:draft_a").formValues.temuProductName, "A finished");
+assert.equal(store.get("local-draft:draft_b").formValues.temuProductName, "");
+assert.deepEqual(renders, ["Product A", ""]);
+
+store.replace("local-draft:draft_a", { ...draft, formValues: { ...draft.formValues, temuProductName: "A replaced" } });
+store.update("local-draft:draft_a", (value) => ({ ...value, formValues: { ...value.formValues, temuProductName: "A inactive" } }));
+assert.deepEqual(renders, ["Product A", ""]);
+store.replace("local-draft:draft_b", { ...blank, formValues: { ...blank.formValues, temuProductName: "B replaced" } });
+store.update("local-draft:draft_b", (value) => ({ ...value, formValues: { ...value.formValues, temuProductName: "B updated" } }));
+assert.deepEqual(renders, ["Product A", "", "B replaced", "B updated"]);
+
+store.activate({ source: "server-task", id: "task_b" }, draft);
+assert.deepEqual(store.get("server-task:task_b").workspaceRef, { source: "server-task", id: "task_b" });
+
+store.rekey("local-draft:draft_a", { source: "server-task", id: "task_a" });
+assert.equal(store.get("local-draft:draft_a"), null);
+assert.equal(store.get("server-task:task_a").formValues.temuProductName, "A inactive");
+assert.deepEqual(store.get("server-task:task_a").workspaceRef, { source: "server-task", id: "task_a" });
+store.rekey("server-task:task_b", { source: "server-task", id: "task_b_rekeyed" });
+assert.equal(store.getActiveKey(), "server-task:task_b_rekeyed");
+assert.deepEqual(renders, ["Product A", "", "B replaced", "B updated", "Product A", "Product A"]);
+
+store.clear();
+assert.equal(store.getActiveKey(), null, "Session purge must release the active suite identity");
+for (const key of ["local-draft:draft_b", "server-task:task_a", "server-task:task_b_rekeyed"]) {
+  assert.equal(store.get(key), null, `Session purge must remove cached suite partition ${key}`);
+}
+
+console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));

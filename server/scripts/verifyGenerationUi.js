@@ -1,12 +1,134 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { createSingleWorkspaceState } = require("../../app");
+const {
+  captureWorkspaceOperation,
+  createSingleWorkspaceState,
+  resetSuiteResultsView,
+  resolveCurrentTaskOpen,
+  workspaceOperationOwnsProjection
+} = require("../../app");
 const lifecycle = require("../../generationLifecycle");
 const singleOutput = require("../../singleOutputState");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
+}
+
+function verifyWorkspaceOperationGuard() {
+  const operation = captureWorkspaceOperation({ taskId: "task_a", openToken: 7 });
+  expect(workspaceOperationOwnsProjection(operation, { taskId: "task_a", openToken: 7 }),
+    "An unchanged task projection owns its async completion");
+  expect(!workspaceOperationOwnsProjection(operation, { taskId: "task_b", openToken: 8 }),
+    "A late task-A completion must not mutate or navigate task B");
+}
+
+async function verifyLatestTaskOpenWins() {
+  expect(typeof resolveCurrentTaskOpen === "function", "Task opening exposes its latest-request guard for behavioral verification");
+  const taskA = deferred();
+  const runtime = { openToken: 0, pollController: null };
+  let visibleTaskId = "";
+  const open = async (taskId, context = {}) => {
+    const opened = await resolveCurrentTaskOpen({
+      runtime,
+      taskId,
+      context,
+      load: () => taskA.promise
+    });
+    if (opened) visibleTaskId = opened.detail.task.id;
+  };
+
+  const openA = open("task_a");
+  await open("task_b", { detail: { task: { id: "task_b" } } });
+  taskA.resolve({ task: { id: "task_a" } });
+  await openA;
+
+  expect(visibleTaskId === "task_b", "A delayed task GET must not overwrite the newer task view");
+}
+
+async function verifyMissingDetailFetchesAuthoritativeTask() {
+  let fetchedTaskId = "";
+  const opened = await resolveCurrentTaskOpen({
+    runtime: { openToken: 0, pollController: null },
+    taskId: "task_fresh",
+    context: { detail: null },
+    load: async (taskId) => {
+      fetchedTaskId = taskId;
+      return { task: { id: taskId }, jobs: [{ id: "job_fresh" }] };
+    }
+  });
+  expect(fetchedTaskId === "task_fresh", "Invalidated result detail must fetch the authoritative task");
+  expect(opened.detail.jobs[0].id === "job_fresh", "The freshly fetched task detail reaches rendering");
+}
+
+function verifySuiteResultResetClearsRealProjectionState() {
+  const classes = new Set(["selected", "has-generated-preview", "revised"]);
+  const selectorAttributes = new Map([["aria-pressed", "true"]]);
+  const version = { textContent: "原版 V3" };
+  const artboard = {
+    hidden: true,
+    dataset: {
+      slotStatus: "succeeded", slotLabel: "已完成", slotId: "slot_a", slotInstanceId: "instance_a",
+      versionId: "version_a", assetId: "asset_a", imageUrl: "/asset-a.png", verificationStatus: "passed"
+    },
+    classList: { remove: (...names) => names.forEach((name) => classes.delete(name)) },
+    removeAttribute(name) { if (name === "data-revision-instruction") delete this.dataset.revisionInstruction; },
+    querySelector(selector) {
+      if (selector === ".slot-select") return { setAttribute: (name, value) => selectorAttributes.set(name, value) };
+      if (selector === ".artboard-version") return version;
+      return null;
+    }
+  };
+  const historyActions = { hidden: false };
+  const historyButton = { hidden: false };
+  const selectedCount = { textContent: "1" };
+  const revisionPrompt = { value: "Change A", disabled: false };
+  const applyRevision = { disabled: false };
+  const feedbackClasses = new Set(["show"]);
+  const feedback = { textContent: "Task A complete", classList: { remove: (name) => feedbackClasses.delete(name) } };
+  const resultStatus = { textContent: "已完成" };
+  let clearedPreview = false;
+
+  resetSuiteResultsView({
+    artboards: [artboard],
+    clearGeneratedPreview: () => { clearedPreview = true; },
+    historyActions,
+    historyButton,
+    selectedCount,
+    revisionPrompt,
+    applyRevision,
+    feedback,
+    resultStatus
+  });
+
+  expect(clearedPreview, "Blank suite rendering must remove generated preview nodes");
+  expect(artboard.dataset.slotStatus === "idle" && artboard.dataset.slotLabel === "等待生成", "Blank suite rendering must reset artboard state");
+  expect(!("versionId" in artboard.dataset) && !("assetId" in artboard.dataset) && !("imageUrl" in artboard.dataset), "Blank suite rendering must remove generated identity metadata");
+  expect(version.textContent === "V1" && artboard.hidden === false, "Blank suite rendering must restore the blank artboard projection");
+  expect(!classes.has("selected") && !classes.has("revised") && selectorAttributes.get("aria-pressed") === "false", "Blank suite rendering must clear result selection and revision state");
+  expect(historyActions.hidden && historyButton.hidden, "Blank suite rendering must hide history controls");
+  expect(selectedCount.textContent === "0" && revisionPrompt.value === "" && revisionPrompt.disabled && applyRevision.disabled, "Blank suite rendering must reset revision controls");
+  expect(feedback.textContent === "" && !feedbackClasses.has("show") && resultStatus.textContent === "等待生成", "Blank suite rendering must reset result metadata");
+}
+
+async function verifyAbortedTaskOpenCannotApply() {
+  const loading = deferred();
+  const controller = new AbortController();
+  const opening = resolveCurrentTaskOpen({
+    runtime: { openToken: 0, pollController: null },
+    taskId: "task_aborted",
+    context: { signal: controller.signal },
+    load: () => loading.promise
+  });
+  controller.abort();
+  loading.resolve({ task: { id: "task_aborted" } });
+  expect(await opening === null, "An aborted task GET cannot apply its detail after await");
 }
 
 expect(
@@ -217,7 +339,7 @@ expect(app.includes("function promptSuiteDetail"), "Suite canvas should adapt in
 expect(app.includes("detail.promptSuite"), "Suite canvas should consume the persisted Prompt-suite projection");
 const openTaskSection = app.slice(app.indexOf("async function openTask(taskId, context = {})"), app.indexOf("window.FrameSuiteWorkspace"));
 expect(openTaskSection.includes('showView("promptOptimization")'), "Suite tasks open in the unified workspace");
-expect(openTaskSection.includes('window.TemuPromptOptimization?.setStage("results")'), "Reopened suite tasks enter the result stage");
+expect(!openTaskSection.includes('window.TemuPromptOptimization?.setStage("results")'), "Reopened suite tasks keep their snapshot-derived stage");
 expect(!openTaskSection.includes('showView("suite")'), "No task opens the removed standalone suite view");
 const suiteRenderSection = app.slice(app.indexOf("function renderSuiteJob"), app.indexOf("function promptSuiteDetail"));
 expect(
@@ -360,8 +482,8 @@ expect(singleGenerationSection.includes("const promptSource = singleWorkspaceRun
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
 expect(singleGenerationSection.includes("clientSubmissionId"), "Single generation reuses the local draft submission ID");
 expect(singleGenerationSection.includes('`${clientSubmissionId}:generation:single`'), "Single generation uses a stable job idempotency key");
-expect(singleGenerationSection.includes("FrameGenerationWorkspace?.markQueued"), "Single draft is handed off only after its job is queued");
-expect(singleGenerationSection.indexOf("FrameGenerationWorkspace?.markQueued") < singleGenerationSection.indexOf("GenerationLifecycle.pollJob"), "Single draft handoff precedes detail polling");
+expect(singleGenerationSection.includes("workspaceHandle?.promote(task.id, { task })"), "Single draft is handed off through its captured origin only after its job is queued");
+expect(singleGenerationSection.indexOf("workspaceHandle?.promote(task.id, { task })") < singleGenerationSection.indexOf("GenerationLifecycle.pollJob"), "Single draft handoff precedes detail polling");
 expect(singleGenerationSection.includes("signal: singleWorkspaceRuntime.pollController.signal"), "Single detail polling is cancellable after workspace handoff");
 expect(singleGenerationSection.includes('if (error.name === "AbortError") return undefined'), "Leaving a single workspace ignores its polling abort");
 expect(app.includes("captureSingleDraft") && app.includes("restoreSingleDraft") && app.includes("openSingleServerTask") && app.includes("disposeSingleTask"), "Single workspace exposes capture, restore, server-open, and dispose adapters");
@@ -390,4 +512,14 @@ expect(app.includes("async function reconcileWorkflowLibraryAssets"), "Task crea
 expect(app.includes("await reconcileWorkflowLibraryAssets(assets)"), "Task asset creation uses the preflight result");
 expect(app.includes("所选参考素材已被删除，请重新选择后再试"), "Stale-only inputs receive an actionable message");
 
-console.log(JSON.stringify({ ok: true, cases: 113 }, null, 2));
+(async () => {
+  verifyWorkspaceOperationGuard();
+  await verifyLatestTaskOpenWins();
+  await verifyMissingDetailFetchesAuthoritativeTask();
+  await verifyAbortedTaskOpenCannotApply();
+  verifySuiteResultResetClearsRealProjectionState();
+  console.log(JSON.stringify({ ok: true, cases: 118 }, null, 2));
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

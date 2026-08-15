@@ -6,6 +6,7 @@ const {
   createPromptOptimizationWorkspaceState,
   routePromptWorkspaceWheel
 } = require("../../promptOptimizationWorkspace");
+const suiteWorkspaceState = require("../../suiteWorkspaceState");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -86,20 +87,14 @@ expect(workspace.includes("DEFAULT_SUITE_TYPES"), "Workspace defines the approve
 expect(workspace.includes("collectSuiteSlots"), "Workspace submits ordered slot instances");
 expect(workspace.includes("function setWorkspaceStage"), "Workspace owns explicit stage state");
 expect(workspace.includes('setWorkspaceStage("prompts")'), "Generated Prompt plan advances to Prompt stage");
-expect(workspace.includes('setWorkspaceStage("results")'), "Suite generation advances immediately to result stage");
+expect(workspace.includes('stage: "results"'), "Suite generation advances immediately to result stage");
 expect(workspace.includes("function focusPromptItem"), "Result selection can focus its Prompt card");
 expect(workspace.includes("function openFidelityReview"), "Unified workspace loads a selected fidelity report");
 expect(workspace.includes("captureDraft"), "Unified workspace captures the active local draft");
 expect(workspace.includes("restoreDraft"), "Unified workspace restores an isolated local draft");
 expect(workspace.includes("openServerTask"), "Unified workspace opens persisted tasks in coordinator context");
 expect(workspace.includes("disposeActiveTask"), "Unified workspace disposes only its active task poller");
-expect(workspace.includes("let workspaceEpoch = 0"), "Suite workspace owns an async epoch");
-expect(workspace.includes("const epoch = workspaceEpoch"), "Suite async actions capture their workspace epoch");
-expect(workspace.includes("if (epoch !== workspaceEpoch) return"), "Suite late responses are ignored");
-expect(/async function restoreDraft[\s\S]*?workspaceEpoch \+= 1/.test(workspace), "Draft restore invalidates prior suite responses");
-expect(/openServerTask\(detail[\s\S]*?workspaceEpoch \+= 1/.test(workspace), "Server task open invalidates prior suite responses");
-expect(/disposeActiveTask\(\)[\s\S]*?workspaceEpoch \+= 1/.test(workspace), "Suite disposal invalidates prior responses");
-expect(workspace.includes("onApproved"), "Manual approval refreshes the task projection");
+expect(workspace.includes("verificationReview"), "Manual approval refreshes the owning task projection");
 expect(!workspace.includes('class="temu-generation-result"'), "Prompt cards no longer embed generated images");
 expect(workspace.includes("data-suite-slot-direction"), "Each suite slot accepts a user direction");
 expect(workspace.includes("data-suite-slot-remove"), "Each suite slot can be removed");
@@ -111,17 +106,16 @@ expect(workspace.includes("正在规划套图差异"), "Prompt planning explains
 expect(workspace.includes("formatSuiteDiversityError"), "Remaining suite conflicts should be translated into actionable slot labels");
 expect(workspace.includes("系统已自动调整一次但仍未通过"), "Terminal diversity copy should explain the automatic repair attempt");
 const analysisApprovalSection = workspace.slice(workspace.indexOf("async function approvePromptAnalysis"), workspace.indexOf("async function createPromptOptimizationPlan"));
-expect(analysisApprovalSection.includes("button.disabled = false") && analysisApprovalSection.includes("button.textContent = originalLabel"), "Prompt planning always restores the action button after failure");
-expect(analysisApprovalSection.includes('document.querySelector("#temuGenerateBar").hidden = false'), "Planned Prompts immediately expose suite generation");
-expect(analysisApprovalSection.includes("待生成"), "Planned Prompts use a generation-ready state");
-expect(workspace.includes("window.FrameSuiteWorkspace.openTask"), "A successful Prompt suite opens the existing suite canvas through the shared bridge");
+expect(analysisApprovalSection.includes("updateSuiteOperation(operation"), "Prompt planning publishes completion through the owning partition");
+expect(analysisApprovalSection.includes('stage: "prompts"'), "Planned Prompts immediately expose suite generation");
+expect(workspace.includes("window.FrameSuiteWorkspace?.openTask"), "Active result snapshots open the existing suite canvas through the shared bridge");
 const generateSuiteSection = workspace.slice(workspace.indexOf("async function generatePromptSuite"), workspace.indexOf("function renderVerificationReport"));
-const savePosition = generateSuiteSection.indexOf("await savePromptCard(card)");
+const savePosition = generateSuiteSection.indexOf("await savePromptCard(draft, operation)");
 const confirmPosition = generateSuiteSection.indexOf("/confirm");
 const generatePosition = generateSuiteSection.indexOf("/generate-suite");
 expect(savePosition >= 0 && savePosition < confirmPosition, "Suite generation saves dirty Prompt cards before confirmation");
 expect(confirmPosition >= 0 && confirmPosition < generatePosition, "Suite generation confirms the plan before starting jobs");
-expect(generateSuiteSection.includes("window.FrameSuiteWorkspace.openTask"), "Prompt suite should open the shared result pane after jobs are created");
+expect(generateSuiteSection.includes("openResults: true"), "Prompt suite asks the active snapshot renderer to open results after jobs are created");
 expect(!generateSuiteSection.includes("Promise.allSettled"), "Prompt suite result updates use one task-level poller");
 expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
 expect(workspace.includes('class="temu-standard-evidence"'), "Product standards should be collapsed into fidelity evidence");
@@ -136,61 +130,7 @@ expect(
   "Generated output should be the only image in the default result view"
 );
 const singleGenerationSection = workspace.slice(workspace.indexOf("async function generatePromptItem"), workspace.indexOf("async function generatePromptSuite"));
-expect(singleGenerationSection.includes("status.textContent = error.message"), "Single Prompt generation exposes the Provider error beside its action");
-expect(singleGenerationSection.includes("markQueued?.(localDraftId, state.task.id)"), "Single suite slot hands off its originating draft");
-expect(
-  singleGenerationSection.indexOf("if (epoch !== workspaceEpoch) return")
-    < singleGenerationSection.indexOf('button.dataset.generated = "true"'),
-  "Single suite slot validates its epoch before DOM writes"
-);
-expect(
-  generateSuiteSection.indexOf("markQueued?.(localDraftId, state.task.id)") > -1,
-  "Suite generation hands off its originating draft"
-);
-expect(
-  generateSuiteSection.indexOf("if (epoch !== workspaceEpoch) return")
-    < generateSuiteSection.indexOf('setWorkspaceStage("results")'),
-  "Suite generation validates its epoch before final rendering"
-);
-const planCreationSection = workspace.slice(
-  workspace.indexOf("async function createPromptOptimizationPlan"),
-  workspace.indexOf("function itemCardMarkup")
-);
-expect(planCreationSection.includes("if (epoch === workspaceEpoch) state.task = task"), "Task creation callback is epoch guarded");
-expect(planCreationSection.includes("if (epoch !== workspaceEpoch) return"), "Plan creation validates its epoch before final module-state writes");
-const auditRefreshSection = workspace.slice(
-  workspace.indexOf("async function refreshPromptExecutionLog"),
-  workspace.indexOf("function observationList")
-);
-expect(auditRefreshSection.includes("const epoch = workspaceEpoch"), "Audit refresh captures its suite epoch");
-expect(auditRefreshSection.indexOf("if (epoch !== workspaceEpoch) return") < auditRefreshSection.indexOf("state.plan = detail.plan"), "Audit refresh guards state writes");
-const approvalSection = workspace.slice(
-  workspace.indexOf("async function approvePromptAnalysis"),
-  workspace.indexOf("async function createPromptOptimizationPlan")
-);
-expect((approvalSection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).length >= 3, "Analysis approval guards both responses and its failure path");
-expect(approvalSection.includes("if (epoch === workspaceEpoch)"), "Analysis approval guards its final button write");
-const savePromptSection = workspace.slice(
-  workspace.indexOf("async function savePromptCard"),
-  workspace.indexOf("async function generatePromptItem")
-);
-expect(savePromptSection.indexOf("if (epoch !== workspaceEpoch) return") < savePromptSection.indexOf("state.items ="), "Prompt save guards module-state writes");
-expect(
-  generateSuiteSection.indexOf("if (epoch !== workspaceEpoch) return", savePosition)
-    < generateSuiteSection.indexOf("if (!saved) throw new Error"),
-  "Suite generation rejects stale work after saving Prompt cards"
-);
-expect(
-  generateSuiteSection.indexOf("if (epoch !== workspaceEpoch) return", confirmPosition)
-    < generateSuiteSection.indexOf("state.plan = confirmed.plan"),
-  "Suite generation rejects stale plan confirmation responses"
-);
-const fidelitySection = workspace.slice(
-  workspace.indexOf("async function openFidelityReview"),
-  workspace.indexOf("renderSuitePositions();", workspace.indexOf("async function openFidelityReview"))
-);
-expect((fidelitySection.match(/if \(epoch !== workspaceEpoch\) return/g) || []).length >= 6, "Fidelity load, retry, approval, and errors reject stale epochs");
-expect(fidelitySection.includes("epoch,"), "Fidelity rendering carries the originating epoch into callbacks");
+expect(singleGenerationSection.includes("message: error.message") && singleGenerationSection.includes('tone: "error"'), "Single Prompt generation exposes the Provider error through its owning partition");
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(!html.includes('id="temuConfirmPlan"'), "Workspace removes the standalone plan confirmation action");
 expect(!html.includes('id="temuConfirmBar"'), "Workspace removes the standalone plan confirmation bar");
@@ -218,7 +158,7 @@ expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escap
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");
 expect(workspace.includes("data-temu-english-copy") && !workspace.includes('data-temu-english-copy readonly'), "English ad copy is editable");
 expect(workspace.includes("body: { chinesePrompt, englishAdCopy }"), "Prompt save persists English ad copy");
-expect(workspace.includes('state.plan?.status === "confirmed" ? "" : "disabled"'), "Per-item generation keeps its confirmation gate");
+expect(workspace.includes('state.plan?.status === "confirmed" && !generating'), "Per-item generation keeps its confirmation gate while reflecting owned activity");
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
 const renderSuiteJobSection = app.slice(app.indexOf("function renderSuiteJob(detail)"), app.indexOf("function renderPromptSuite"));
@@ -234,11 +174,12 @@ expect(html.includes('id="temuStyleObservations"'), "Style observations are visi
 expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
 expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
 expect(workspace.includes("技术详情"), "Machine creative fields are hidden in a technical details disclosure");
-expect(workspace.includes('button.textContent = "正在规划套图差异…"'), "Approval button exposes its working state");
+expect(analysisApprovalSection.includes("updateOperationActivity(operation") && analysisApprovalSection.includes('tone: "working"'), "Approval publishes its working state through the owning partition");
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "Workspace delegates task, asset, plan, and analysis creation to the tested orchestration seam");
 expect(workspace.includes("clientSubmissionId"), "Suite task reservation reuses the local draft submission ID");
-expect(generateSuiteSection.includes("FrameGenerationWorkspace?.markQueued"), "Suite draft is handed off only after generation jobs are queued");
+expect(workspace.includes("operation.promoteDraft(operation.workspaceRef, task.id, { task })"), "Suite planning promotes through the session-bound origin handle");
+expect(!workspace.includes("FrameGenerationWorkspace?.markQueued"), "Suite operations no longer depend on the active-ref compatibility handoff");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
 expect(workspace.includes("/assets/from-reference-library"), "TEMU library images become task assets without re-uploading");
@@ -291,10 +232,7 @@ expect(styles.includes(".temu-prompt-run-log"), "Prompt audit timeline has expli
 expect(!styles.includes("background: rgba(21, 29, 53, .72)"), "Analysis review does not retain a hard-coded dark surface");
 expect(!styles.includes("background: rgba(7, 12, 20, 0.5)"), "Prompt run log does not retain a hard-coded dark surface");
 expect(styles.includes(".temu-analysis-review") && styles.includes("background: var(--surface-raised)"), "Prompt review uses the shared light surface");
-expect(
-  singleGenerationSection.indexOf('button.dataset.generated = "true"') < singleGenerationSection.indexOf("window.FrameSuiteWorkspace?.openTask"),
-  "A started job switches to explicit regeneration before opening the result pane"
-);
+expect(singleGenerationSection.includes("updateSuiteOperation(operation") && singleGenerationSection.includes("openResults: true"), "A started job publishes result navigation through its owning partition");
 
 function createFakeElement() {
   return {
@@ -318,16 +256,40 @@ function createFakeElement() {
 
 function deferred() {
   let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
-async function verifyInjectedRequestBehavior() {
+function createWorkspaceBehaviorHarness(behavior = {}) {
   const elements = new Map();
   let promptCards = [];
   const rootElement = createFakeElement();
+  const suiteRow = createFakeElement();
+  suiteRow.dataset = { suiteSlotInstance: "suite_slot_01", suiteSlotIndex: "1" };
+  suiteRow.querySelector = (selector) => ({
+    value: selector === "[data-suite-slot-type]" ? behavior.slotType || "hero" : behavior.slotDirection || ""
+  });
+  rootElement.querySelectorAll = (selector) => selector === "[data-suite-slot-instance]" ? [suiteRow] : [];
+  const suitePositions = createFakeElement();
+  let suitePositionsMarkup = "";
+  Object.defineProperty(suitePositions, "innerHTML", {
+    get: () => suitePositionsMarkup,
+    set(value) {
+      suitePositionsMarkup = String(value);
+      behavior.slotType = suitePositionsMarkup.match(/<option value="([^"]+)" selected>/)?.[1] || "hero";
+      behavior.slotDirection = suitePositionsMarkup.match(/data-suite-slot-direction value="([^"]*)"/)?.[1] || "";
+    }
+  });
+  const openedDetails = [];
+  const promotions = [];
+  const selectedAssets = new Map();
   const elementFor = (selector) => {
     if (selector === "#promptOptimizationView") return rootElement;
+    if (selector === "#temuSuitePositions") return suitePositions;
     if (!elements.has(selector)) elements.set(selector, createFakeElement());
     return elements.get(selector);
   };
@@ -335,8 +297,7 @@ async function verifyInjectedRequestBehavior() {
   const document = {
     querySelector: elementFor,
     querySelectorAll(selector) {
-      if (selector === "[data-temu-item-id]") return promptCards;
-      return [];
+      return selector === "[data-temu-item-id]" ? (behavior.promptCards || []) : [];
     }
   };
   const plan = {
@@ -362,9 +323,26 @@ async function verifyInjectedRequestBehavior() {
   const manualStarted = deferred();
   let failPlanCreation = false;
   const window = {
-    FrameProductCardChooser: {},
+    FrameAssetLibrary: {
+      get(inputId) {
+        if (behavior.captureDraftError) {
+          const error = behavior.captureDraftError;
+          behavior.captureDraftError = null;
+          throw error;
+        }
+        return selectedAssets.get(inputId) || [];
+      },
+      replace(inputId, assets) { selectedAssets.set(inputId, [...assets]); }
+    },
+    FrameFileUploadUi: { renderThumbnailPreviews() {}, replaceInputFiles() {} },
+    FrameProductCardChooser: {
+      productCardAssetsForWorkflow() { return behavior.productCardAssets || [{ id: "behavior_product_asset" }]; }
+    },
     FrameProductCardUiAdapters: {
       async runPromptOptimizationPlanCreation(options) {
+        if (behavior.runPromptOptimizationPlanCreation) {
+          return behavior.runPromptOptimizationPlanCreation(options);
+        }
         window.capturedRequest = options.apiRequest;
         options.onTaskCreated(creation.task);
         options.onAssetsReady(creation);
@@ -377,6 +355,25 @@ async function verifyInjectedRequestBehavior() {
         return creation;
       }
     },
+    FrameGenerationWorkspace: {
+      capturePromotionHandle() {
+        return this.promoteDraft.bind(this);
+      },
+      async promoteDraft(originRef, taskId) {
+        promotions.push({ originRef, taskId });
+        if (behavior.promoteDraft) return behavior.promoteDraft(originRef, taskId);
+        return { workspaceRef: { source: "server-task", id: taskId } };
+      }
+    },
+    FrameSuiteWorkspace: {
+      async openTask(taskId, context) {
+        openedDetails.push({ taskId, context, detail: context.detail });
+        if (behavior.openSuiteTask) return behavior.openSuiteTask(taskId, context);
+      },
+      disposeActiveTask() {}
+    },
+    FrameSuiteWorkspaceState: suiteWorkspaceState,
+    FrameWorkspaceAccess: { canMutate: () => true },
     location: { origin: "https://example.test", protocol: "https:" }
   };
   window.window = window;
@@ -391,155 +388,957 @@ async function verifyInjectedRequestBehavior() {
     window
   };
   vm.runInNewContext(workspace, context, { filename: "promptOptimizationWorkspace.js" });
-
-  const injectedRequest = async (url) => {
-    if (url.includes("/verification-report/retry")) {
-      retryStarted.resolve();
-      return retryResponse.promise;
-    }
-    if (url.includes("/verification-report/manual-approve")) {
-      manualStarted.resolve();
-      return manualResponse.promise;
-    }
-    if (url.includes("/verification-report")) return reportResponse.promise;
-    if (url.includes("/prompt-optimization-items/") && url.endsWith("/prompt")) {
-      promptSaveStarted.resolve();
-      return promptSaveResponse.promise;
-    }
-    if (url.endsWith("/confirm")) {
-      confirmStarted.resolve();
-      return confirmResponse.promise;
-    }
-    if (url.endsWith("/review")) return { plan: { id: "plan_a" } };
-    if (url.endsWith("/generate")) return generatedPlanResponse.promise;
-    if (url.endsWith("/prompt-optimizations/plan_a")) {
-      auditStarted.resolve();
-      return auditResponse.promise;
-    }
-    return { assets: [] };
+  return {
+    byId: (id) => elementFor(`#${id}`),
+    mount: (options) => window.FramePromptOptimizationWorkspace.mount(options),
+    openedDetails,
+    promotions,
+    rootElement,
+    selectedAssets,
+    window
   };
-  assert.equal(typeof window.FramePromptOptimizationWorkspace?.mount, "function", "Prompt workspace exposes an explicit mount API");
-  window.FramePromptOptimizationWorkspace.mount({ request: injectedRequest });
-  await window.TemuPromptOptimization.createPromptOptimizationPlan();
-  assert.strictEqual(window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
-
-  const fidelityContainer = elementFor("#temuSelectedFidelityReview");
-  const staleFidelity = window.TemuPromptOptimization.openFidelityReview({ versionId: "version_a" });
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_b", workflowType: "suite" });
-  fidelityContainer.innerHTML = "workspace-b-fidelity";
-  reportResponse.resolve({ report: { checks: [], standardAssets: [], status: "passed", score: 1 } });
-  await staleFidelity;
-  assert.equal(fidelityContainer.innerHTML, "workspace-b-fidelity", "A late fidelity report cannot overwrite workspace B");
-
-  await window.TemuPromptOptimization.createPromptOptimizationPlan();
-  const staleApproval = elementFor("#temuApproveAnalysis").listeners.click();
-  await Promise.resolve();
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_c", workflowType: "suite" });
-  elementFor("#temuPlanState").textContent = "workspace-c-plan";
-  generatedPlanResponse.resolve({ plan, items: [] });
-  await staleApproval;
-  assert.equal(elementFor("#temuPlanState").textContent, "workspace-c-plan", "A late analysis approval cannot overwrite workspace C");
-
-  await window.TemuPromptOptimization.createPromptOptimizationPlan();
-  failPlanCreation = true;
-  const staleAudit = window.TemuPromptOptimization.createPromptOptimizationPlan();
-  await auditStarted.promise;
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_d", workflowType: "suite" });
-  elementFor("#temuPromptRunSummary").textContent = "workspace-d-audit";
-  elementFor("#temuPromptRunTimeline").innerHTML = "workspace-d-timeline";
-  auditResponse.resolve({ plan: { ...plan, id: "plan_a", promptExecutions: [{ id: "late-a" }] } });
-  await staleAudit;
-  failPlanCreation = false;
-  assert.equal(elementFor("#temuPromptRunSummary").textContent, "workspace-d-audit", "Late A audit cannot replace D summary");
-  assert.equal(elementFor("#temuPromptRunTimeline").innerHTML, "workspace-d-timeline", "Late A audit cannot replace D timeline");
-
-  const item = {
-    id: "item_a",
-    slotInstanceId: "slot_a",
-    slotIndex: 1,
-    slotType: "hero",
-    objective: "Hero",
-    promptVersion: 1,
-    chinesePrompt: "prompt-a",
-    englishAdCopy: "copy-a",
-    creativePlan: {},
-    lockedFacts: []
-  };
-  const cardElements = {
-    "[data-temu-item-status]": createFakeElement(),
-    "[data-temu-prompt]": { ...createFakeElement(), value: "prompt-a" },
-    "[data-temu-english-copy]": { ...createFakeElement(), value: "copy-a" },
-    "[data-temu-save]": createFakeElement(),
-    "[data-temu-generate]": createFakeElement(),
-    "header > span": createFakeElement()
-  };
-  const card = {
-    dataset: { temuItemId: "item_a" },
-    querySelector(selector) { return cardElements[selector]; }
-  };
-  promptCards = [card];
-  elementFor("#temuPlanItems").querySelectorAll = () => promptCards;
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_save_a", workflowType: "suite", plan, items: [item] });
-  window.TemuPromptOptimization.renderPromptOptimizationItems({ items: [item] });
-  const stalePromptSave = cardElements["[data-temu-save]"].listeners.click();
-  await promptSaveStarted.promise;
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_save_b", workflowType: "suite" });
-  cardElements["[data-temu-item-status]"].textContent = "workspace-b-prompt-status";
-  promptSaveResponse.resolve({ item: { ...item, promptVersion: 2 } });
-  await stalePromptSave;
-  assert.equal(cardElements["[data-temu-item-status]"].textContent, "workspace-b-prompt-status", "Late A prompt save cannot replace B card status");
-  assert.equal(window.TemuPromptOptimization.captureDraft().items.length, 0, "Late A prompt save cannot enter B module state");
-
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_confirm_a", workflowType: "suite", plan, items: [item] });
-  const staleConfirm = elementFor("#temuGenerateSuite").listeners.click();
-  await confirmStarted.promise;
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_confirm_b", workflowType: "suite" });
-  elementFor("#temuPlanState").textContent = "workspace-b-confirm";
-  confirmResponse.resolve({ plan: { ...plan, status: "confirmed" } });
-  await staleConfirm;
-  assert.equal(elementFor("#temuPlanState").textContent, "workspace-b-confirm", "Late A inline confirmation cannot replace B plan status");
-  assert.equal(window.TemuPromptOptimization.captureDraft().plan, null, "Late A inline confirmation cannot enter B plan state");
-
-  const retryButton = createFakeElement();
-  const manualButton = createFakeElement();
-  const manualInput = { ...createFakeElement(), value: "checked" };
-  const verificationContainer = createFakeElement();
-  verificationContainer.querySelector = (selector) => ({
-    ".fidelity-auto-retry": retryButton,
-    ".fidelity-manual-approve": manualButton,
-    ".temu-manual-review input": manualInput
-  })[selector] || null;
-  const manualReport = { checks: [], standardAssets: [], status: "manual_review_required", score: 0.5 };
-  let approvedCallbacks = 0;
-  window.TemuPromptOptimization.renderVerificationReport(verificationContainer, manualReport, {
-    version: { id: "version_retry_a" },
-    onApproved: async () => { approvedCallbacks += 1; }
-  });
-  const staleRetry = retryButton.listeners.click();
-  await retryStarted.promise;
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_retry_b", workflowType: "suite" });
-  verificationContainer.innerHTML = "workspace-b-retry";
-  retryResponse.resolve({ report: { checks: [], standardAssets: [], status: "passed", score: 1 } });
-  await staleRetry;
-  assert.equal(verificationContainer.innerHTML, "workspace-b-retry", "Late A retry cannot replace B fidelity DOM");
-  assert.equal(approvedCallbacks, 0, "Late A retry cannot invoke B approval follow-up");
-
-  window.TemuPromptOptimization.renderVerificationReport(verificationContainer, manualReport, {
-    version: { id: "version_manual_b" },
-    onApproved: async () => { approvedCallbacks += 1; }
-  });
-  const staleManualApproval = manualButton.listeners.click();
-  await manualStarted.promise;
-  await window.TemuPromptOptimization.restoreDraft({ id: "draft_manual_c", workflowType: "suite" });
-  verificationContainer.innerHTML = "workspace-c-manual";
-  manualResponse.resolve({ report: { checks: [], standardAssets: [], status: "passed", score: 1 } });
-  await staleManualApproval;
-  assert.equal(verificationContainer.innerHTML, "workspace-c-manual", "Late B manual approval cannot replace C fidelity DOM");
-  assert.equal(approvedCallbacks, 0, "Late B manual approval cannot invoke C approval follow-up");
 }
 
-verifyInjectedRequestBehavior()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 108 }, null, 2)))
+function planResultFor(taskId, promptLabel) {
+  return {
+    id: `plan_${taskId.slice("task_".length)}`,
+    taskId,
+    status: "analysis_review",
+    suiteSlots: [{ slotInstanceId: `${taskId}_slot`, slotIndex: 1, slotType: "hero" }],
+    claimRegistry: [],
+    promptExecutions: [],
+    productVisualIr: { productCount: 1, geometry: { containerShape: promptLabel, capShape: "cap", proportions: "balanced" }, materials: [], colors: [] },
+    styleIr: null
+  };
+}
+
+function promptItemFor(taskId, overrides = {}) {
+  return {
+    id: `${taskId}_item`,
+    slotInstanceId: `${taskId}_slot`,
+    slotIndex: 1,
+    slotType: "hero",
+    objective: `${taskId} objective`,
+    promptVersion: 1,
+    lockedFacts: [],
+    chinesePrompt: `${taskId} prompt`,
+    englishAdCopy: `${taskId} copy`,
+    creativePlan: {},
+    ...overrides
+  };
+}
+
+function taskDetailFor(taskId, productName, { plan = null, items = [], jobs = [], versions = [] } = {}) {
+  return {
+    task: { id: taskId, workflowType: "suite", productName, ownerUserId: "user_a", brief: {} },
+    assets: [],
+    promptOptimization: { plan, items },
+    jobs,
+    versions
+  };
+}
+
+function promptCardFor(item, generated = false) {
+  const generateButton = createFakeElement();
+  generateButton.dataset.generated = generated ? "true" : "false";
+  const prompt = { value: item.chinesePrompt };
+  const copy = { value: item.englishAdCopy };
+  return {
+    dataset: { temuItemId: item.id },
+    querySelector(selector) {
+      if (selector === "[data-temu-generate]") return generateButton;
+      if (selector === "[data-temu-prompt]") return prompt;
+      if (selector === "[data-temu-english-copy]") return copy;
+      return createFakeElement();
+    }
+  };
+}
+
+async function activateDraft(workspaceApi, id, productName) {
+  await workspaceApi.restoreDraft({
+    id,
+    workflowType: "suite",
+    formState: { formValues: { temuProductName: productName }, suiteSlotDrafts: [], stage: "facts" },
+    selectedAssets: [],
+    attachments: []
+  }, { workspaceRef: { source: "local-draft", id } });
+}
+
+async function verifyDraftCapturePreservesSubmissionIdentity() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  await workspaceApi.restoreDraft({
+    id: "draft_submission",
+    workflowType: "suite",
+    clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48",
+    formState: { formValues: { temuProductName: "Submission Product" }, suiteSlotDrafts: [], stage: "facts" },
+    selectedAssets: [],
+    attachments: []
+  }, { workspaceRef: { source: "local-draft", id: "draft_submission" } });
+  harness.byId("temuProductName").value = "Edited Submission Product";
+
+  const captured = workspaceApi.captureDraft();
+
+  assert.equal(captured.clientSubmissionId, "3d25f350-6c35-4f7f-9121-d8086909cc48");
+  assert.equal(captured.formValues.temuProductName, "Edited Submission Product");
+}
+
+async function verifyServerRetryBindsExistingTask() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const detail = taskDetailFor("task_existing_retry", "Existing Retry Product");
+  detail.task.clientSubmissionId = "3d25f350-6c35-4f7f-9121-d8086909cc48";
+  detail.assets = [{ id: "asset_existing_retry", type: "product_standard" }];
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  const input = workspaceApi.collectPromptOptimizationInput();
+
+  assert.equal(input.clientSubmissionId, detail.task.clientSubmissionId);
+  assert.equal(input.existingTask.id, detail.task.id);
+}
+
+async function verifyDelayedPlanningStaysWithOrigin() {
+  const planning = deferred();
+  const taskCreated = deferred();
+  const plan = planResultFor("task_a", "Prompt A");
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_a" };
+      options.onTaskCreated(task);
+      taskCreated.resolve();
+      await planning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_a", "Product A");
+  const planA = workspaceApi.createPromptOptimizationPlan();
+  await taskCreated.promise;
+  await activateDraft(workspaceApi, "draft_b", "Product B");
+  planning.resolve();
+  await planA;
+
+  assert.equal(harness.byId("temuProductName").value, "Product B");
+  assert.equal(harness.byId("temuAnalysisReview").hidden, true, "A planning completion must not reveal A's review in B");
+  assert.deepEqual(harness.promotions, [{ originRef: { source: "local-draft", id: "draft_a" }, taskId: "task_a" }]);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_a").plan.id, "plan_a");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_b").plan, null);
+}
+
+async function verifyPendingPromotionStaysWithOrigin() {
+  const promotionStarted = deferred();
+  const promotion = deferred();
+  const planning = deferred();
+  const plan = planResultFor("task_pending_promotion", "Pending promotion A");
+  const harness = createWorkspaceBehaviorHarness({
+    async promoteDraft(originRef, taskId) {
+      promotionStarted.resolve({ originRef, taskId });
+      return promotion.promise;
+    },
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_pending_promotion" };
+      options.onTaskCreated(task);
+      await planning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_pending_promotion_a", "Pending Product A");
+  const planA = workspaceApi.createPromptOptimizationPlan();
+  const started = await promotionStarted.promise;
+  assert.deepEqual(started, {
+    originRef: { source: "local-draft", id: "draft_pending_promotion_a" },
+    taskId: "task_pending_promotion"
+  });
+  await activateDraft(workspaceApi, "draft_pending_promotion_b", "Pending Product B");
+  assert.equal(harness.byId("temuProductName").value, "Pending Product B");
+
+  promotion.resolve({ workspaceRef: { source: "server-task", id: "task_pending_promotion" } });
+  planning.resolve();
+  await planA;
+
+  assert.equal(harness.byId("temuProductName").value, "Pending Product B");
+  assert.equal(harness.byId("temuAnalysisReview").hidden, true);
+  assert.equal(harness.openedDetails.length, 0, "A promotion completion must not navigate away from B");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_pending_promotion").plan.id, "plan_pending_promotion");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_pending_promotion_a"), null);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_pending_promotion_b").plan, null);
+}
+
+async function verifyDelayedUploadStaysWithOrigin() {
+  const upload = deferred();
+  const taskCreated = deferred();
+  const plan = planResultFor("task_upload", "Upload A");
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_upload" };
+      options.onTaskCreated(task);
+      taskCreated.resolve();
+      const standardAssets = await options.uploadAssets(task.id, [new Blob(["asset-a"])], "product_standard");
+      options.onAssetsReady({ standardAssets, styleAssets: [] });
+      options.onPlanCreated(plan);
+      return { task, standardAssets, styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/assets/upload") ? upload.promise : { assets: [] }
+  });
+
+  await activateDraft(workspaceApi, "draft_upload", "Upload Product A");
+  const planA = workspaceApi.createPromptOptimizationPlan();
+  await taskCreated.promise;
+  await activateDraft(workspaceApi, "draft_upload_b", "Upload Product B");
+  upload.resolve({ assets: [{ id: "asset_upload_a", type: "product_standard" }] });
+  await planA;
+
+  assert.equal(harness.byId("temuProductName").value, "Upload Product B");
+  assert.deepEqual(
+    workspaceApi.getWorkspaceSnapshot("server-task:task_upload").standardAssets.map((asset) => asset.id),
+    ["asset_upload_a"]
+  );
+  assert.deepEqual(workspaceApi.getWorkspaceSnapshot("local-draft:draft_upload_b").standardAssets, []);
+}
+
+async function verifyRejectedPlanningStaysWithOrigin() {
+  const planning = deferred();
+  const taskCreated = deferred();
+  const latePlan = planResultFor("task_error", "Late error plan");
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_error" };
+      options.onTaskCreated(task);
+      taskCreated.resolve();
+      await planning.promise;
+      options.onPlanCreated(latePlan);
+      throw new Error("Plan A failed");
+    }
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/api/prompt-optimizations/")
+      ? { plan: latePlan }
+      : { assets: [] }
+  });
+
+  await activateDraft(workspaceApi, "draft_error", "Error Product A");
+  const planA = workspaceApi.createPromptOptimizationPlan();
+  await taskCreated.promise;
+  await activateDraft(workspaceApi, "draft_error_b", "Error Product B");
+  planning.resolve();
+  await planA;
+
+  assert.equal(harness.byId("temuProductName").value, "Error Product B");
+  assert.equal(harness.byId("temuFormStatus").textContent, "", "A rejection must not paint an error over B");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_error").activity.message, "Plan A failed");
+  assert.equal(
+    workspaceApi.getWorkspaceSnapshot("server-task:task_error").plan.id,
+    "plan_error",
+    "Async error mapping must not overwrite later task-local state"
+  );
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_error_b").activity.message, undefined);
+}
+
+async function verifyInvalidPlanningInputStaysWithOrigin() {
+  let planningCalls = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      planningCalls += 1;
+      throw new Error("Plan creation must not run for invalid input");
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_invalid_a", "Original Product A");
+  harness.byId("temuProductName").value = "";
+  harness.byId("temuBrand").value = "Unsaved Brand";
+  await assert.doesNotReject(() => workspaceApi.createPromptOptimizationPlan());
+
+  const origin = workspaceApi.getWorkspaceSnapshot("local-draft:draft_invalid_a");
+  assert.equal(planningCalls, 0, "Invalid input must stop before plan creation");
+  assert.equal(origin.activity.planning, false, "Invalid input must not enter planning state");
+  assert.equal(origin.activity.tone, "error");
+  assert(origin.activity.message, "The originating draft must receive a visible validation error");
+  assert.equal(origin.formValues.temuProductName, "", "Validation must retain the invalid value for correction");
+  assert.equal(origin.formValues.temuBrand, "Unsaved Brand", "Validation must retain other unsaved edits");
+  assert.equal(harness.byId("temuProductName").value, "", "Validation must not restore stale form values");
+  assert.equal(harness.byId("temuBrand").value, "Unsaved Brand");
+  assert.equal(harness.byId("temuFormStatus").textContent, origin.activity.message);
+
+  await activateDraft(workspaceApi, "draft_invalid_b", "Valid Product B");
+  const other = workspaceApi.getWorkspaceSnapshot("local-draft:draft_invalid_b");
+  assert.equal(other.activity.message, undefined, "Validation failure must not touch another workspace");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+}
+
+async function verifyCaptureFailurePreservesUnsavedForm() {
+  let planningCalls = 0;
+  const behavior = {
+    captureDraftError: new Error("asset selection unavailable"),
+    async runPromptOptimizationPlanCreation() {
+      planningCalls += 1;
+      throw new Error("Plan creation must not run after capture failure");
+    }
+  };
+  const harness = createWorkspaceBehaviorHarness(behavior);
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_capture_error", "Original Product");
+  harness.byId("temuProductName").value = "Unsaved Product";
+  harness.byId("temuBrand").value = "Unsaved Capture Brand";
+  behavior.slotType = "comparison";
+  behavior.slotDirection = "Unsaved comparison direction";
+  await assert.doesNotReject(() => workspaceApi.createPromptOptimizationPlan());
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("local-draft:draft_capture_error");
+  assert.equal(planningCalls, 0);
+  assert.equal(snapshot.activity.planning, false);
+  assert.equal(snapshot.activity.tone, "error");
+  assert.equal(snapshot.activity.message, "asset selection unavailable");
+  assert.equal(snapshot.formValues.temuProductName, "Unsaved Product");
+  assert.equal(snapshot.formValues.temuBrand, "Unsaved Capture Brand");
+  assert.equal(snapshot.suiteSlotDrafts.length, 1);
+  assert.equal(snapshot.suiteSlotDrafts[0].slotType, "comparison");
+  assert.equal(snapshot.suiteSlotDrafts[0].userDirection, "Unsaved comparison direction");
+  assert.equal(harness.byId("temuProductName").value, "Unsaved Product");
+  assert.equal(harness.byId("temuBrand").value, "Unsaved Capture Brand");
+  assert.equal(workspaceApi.collectSuiteSlots()[0].slotType, "comparison");
+  assert.equal(workspaceApi.collectSuiteSlots()[0].userDirection, "Unsaved comparison direction");
+}
+
+async function verifyTerminalEvictionAndTransientRetention() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const ref = { source: "server-task", id: "task_load_error", workflowType: "suite" };
+  const inactiveRef = { source: "server-task", id: "task_inactive_deleted", workflowType: "suite" };
+
+  await workspaceApi.openServerTask(taskDetailFor(inactiveRef.id, "Inactive Product"), { workspaceRef: inactiveRef });
+  await workspaceApi.openServerTask(taskDetailFor("task_load_error", "Cached Product"), { workspaceRef: ref });
+  await workspaceApi.evictWorkspace(inactiveRef);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_inactive_deleted"), null,
+    "Deleting an inactive suite must remove its cached partition");
+  assert.equal(harness.byId("temuProductName").value, "Cached Product",
+    "Deleting an inactive suite must preserve the active projection");
+  await workspaceApi.setWorkspaceLoadError(ref, new Error("network unavailable"));
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_load_error").loadError, "network unavailable");
+  assert.equal(harness.byId("temuProductName").value, "Cached Product", "Transient errors retain the cached projection");
+
+  await workspaceApi.evictWorkspace(ref);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_load_error"), null, "Terminal errors evict the cached partition");
+  assert.equal(harness.byId("temuProductName").value, "", "Evicting the active task clears its visible projection");
+  assert.equal(harness.byId("temuCreatePlan").disabled, true,
+    "Terminal eviction must leave no actionable orphan plan editor");
+  assert.equal(workspaceApi.isReadOnly(), true, "The empty terminal projection must reject mutation actions");
+}
+
+async function verifySessionPurgeDropsEveryPartitionAndLateCompletion() {
+  const planning = deferred();
+  const taskCreated = deferred();
+  const plan = planResultFor("task_old_session", "Old session plan");
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_old_session" };
+      options.onTaskCreated(task);
+      taskCreated.resolve();
+      await planning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_old_session", "Old Session A");
+  const stalePlanning = workspaceApi.createPromptOptimizationPlan();
+  await taskCreated.promise;
+  await activateDraft(workspaceApi, "draft_old_session_inactive", "Old Session B");
+  await workspaceApi.purgeWorkspaces();
+
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_old_session"), null);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_old_session_inactive"), null);
+  assert.equal(harness.byId("temuProductName").value, "");
+  assert.equal(harness.byId("temuCreatePlan").disabled, true);
+
+  planning.resolve();
+  await stalePlanning;
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_old_session"), null,
+    "An old user's in-flight suite completion must not recreate a purged partition");
+  assert.equal(harness.byId("temuProductName").value, "",
+    "An old user's in-flight suite completion must not repaint the cleared session");
+  assert.equal(harness.byId("temuCreatePlan").disabled, true);
+}
+
+async function verifyRapidSwitchesKeepLatestWorkspaceVisible() {
+  const planning = deferred();
+  const taskCreated = deferred();
+  const plan = planResultFor("task_rapid", "Rapid Prompt A");
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation(options) {
+      const task = { id: "task_rapid" };
+      options.onTaskCreated(task);
+      taskCreated.resolve();
+      await planning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_rapid_a", "Rapid Product A");
+  const planA = workspaceApi.createPromptOptimizationPlan();
+  await taskCreated.promise;
+  await activateDraft(workspaceApi, "draft_rapid_b", "Rapid Product B");
+  await activateDraft(workspaceApi, "draft_rapid_a", "Rapid Product A");
+  await activateDraft(workspaceApi, "draft_rapid_b", "Rapid Product B");
+  planning.resolve();
+  await planA;
+
+  assert.equal(harness.byId("temuProductName").value, "Rapid Product B");
+  assert.equal(harness.byId("temuAnalysisReview").hidden, true);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_rapid").plan.id, "plan_rapid");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_rapid_b").plan, null);
+}
+
+async function verifyServerTaskPlanningRetrySkipsDraftPromotion() {
+  const firstPlanning = deferred();
+  const secondPlanning = deferred();
+  let attempt = 0;
+  const plan = planResultFor("task_retry", "Retry prompt");
+  const harness = createWorkspaceBehaviorHarness({
+    async promoteDraft(originRef, taskId) {
+      if (originRef.source !== "local-draft") return null;
+      return { workspaceRef: { source: "server-task", id: taskId } };
+    },
+    async runPromptOptimizationPlanCreation(options) {
+      attempt += 1;
+      const task = { id: "task_retry" };
+      options.onTaskCreated(task);
+      if (attempt === 1) {
+        await firstPlanning.promise;
+        throw new Error("analysis failed after task creation");
+      }
+      await secondPlanning.promise;
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+
+  await activateDraft(workspaceApi, "draft_retry", "Retry Product");
+  const firstAttempt = workspaceApi.createPromptOptimizationPlan();
+  firstPlanning.resolve();
+  await firstAttempt;
+  const retry = workspaceApi.createPromptOptimizationPlan();
+  secondPlanning.resolve();
+  await retry;
+
+  assert.deepEqual(harness.promotions, [{ originRef: { source: "local-draft", id: "draft_retry" }, taskId: "task_retry" }]);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_retry").plan.id, "plan_retry");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_retry").activity.tone, "success");
+}
+
+async function verifyDelayedApprovalStaysWithOrigin() {
+  const review = deferred();
+  const plan = planResultFor("task_approval", "Approval A");
+  const plannedItem = promptItemFor("task_approval");
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      if (apiPath.endsWith("/review")) return review.promise;
+      if (apiPath.endsWith("/generate")) return { plan: { ...plan, status: "generated" }, items: [plannedItem] };
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_approval", "Approval Product A", { plan }), {
+    workspaceRef: { source: "server-task", id: "task_approval" }
+  });
+
+  const approval = workspaceApi.approvePromptAnalysis();
+  await activateDraft(workspaceApi, "draft_approval_b", "Approval Product B");
+  review.resolve({ plan });
+  await approval;
+
+  assert.equal(harness.byId("temuProductName").value, "Approval Product B");
+  assert.equal(harness.byId("temuPlanItems").innerHTML.includes("task_approval prompt"), false);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_approval").items[0].id, plannedItem.id);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_approval_b").items.length, 0);
+}
+
+async function verifyDelayedSaveStaysWithOrigin() {
+  const saving = deferred();
+  const item = promptItemFor("task_save");
+  const plan = { ...planResultFor("task_save", "Save A"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async (apiPath) => apiPath.includes("/prompt") ? saving.promise : { assets: [] } });
+  await workspaceApi.openServerTask(taskDetailFor("task_save", "Save Product A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_save" }
+  });
+
+  assert.equal(typeof workspaceApi.savePromptCard, "function", "Prompt save exposes its behavior seam");
+  const save = workspaceApi.savePromptCard(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_save_b", "Save Product B");
+  saving.resolve({ item: { ...item, promptVersion: 2, chinesePrompt: "Saved A prompt" } });
+  await save;
+
+  assert.equal(harness.byId("temuProductName").value, "Save Product B");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_save").items[0].promptVersion, 2);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_save_b").items.length, 0);
+}
+
+async function verifyActivityCapturePreservesOtherPromptEdits() {
+  const saving = deferred();
+  const first = promptItemFor("task_activity_first");
+  const second = promptItemFor("task_activity_second");
+  const firstCard = promptCardFor(first);
+  const secondCard = promptCardFor(second);
+  secondCard.querySelector("[data-temu-prompt]").value = "Unsaved second prompt";
+  secondCard.querySelector("[data-temu-english-copy]").value = "Unsaved second copy";
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [firstCard, secondCard] });
+  const workspaceApi = harness.mount({ request: async (apiPath) => apiPath.includes("/prompt") ? saving.promise : { assets: [] } });
+  const plan = { ...planResultFor("task_activity", "Activity A"), status: "confirmed" };
+  await workspaceApi.openServerTask(taskDetailFor("task_activity", "Activity Product", { plan, items: [first, second] }), {
+    workspaceRef: { source: "server-task", id: "task_activity" }
+  });
+
+  const save = workspaceApi.savePromptCard(firstCard);
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_activity");
+  assert.equal(snapshot.items[1].chinesePrompt, "Unsaved second prompt");
+  assert.equal(snapshot.items[1].englishAdCopy, "Unsaved second copy");
+  saving.resolve({ item: { ...first, promptVersion: 2 } });
+  await save;
+}
+
+async function verifyGenerationInvalidatesDetailAndPersistsRegenerationState() {
+  const generation = deferred();
+  const requestPaths = [];
+  const item = promptItemFor("task_generate");
+  const plan = { ...planResultFor("task_generate", "Generate A"), status: "confirmed" };
+  const staleDetail = taskDetailFor("task_generate", "Generate Product A", { plan, items: [item] });
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      requestPaths.push(apiPath);
+      if (apiPath.includes("/generation-jobs")) return generation.promise;
+      if (apiPath.includes("/regenerate")) return { job: { id: "job_regenerated", promptOptimizationItemId: item.id } };
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(staleDetail, { workspaceRef: { source: "server-task", id: "task_generate" } });
+
+  assert.equal(typeof workspaceApi.generatePromptItem, "function", "Single-item generation exposes its behavior seam");
+  const generate = workspaceApi.generatePromptItem(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_generate_b", "Generate Product B");
+  generation.resolve({ job: { id: "job_generated", promptOptimizationItemId: item.id } });
+  await generate;
+
+  const generatedSnapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_generate");
+  assert.equal(harness.byId("temuProductName").value, "Generate Product B");
+  assert.equal(harness.openedDetails.length, 0, "Offscreen generation must not navigate away from B");
+  assert.equal(generatedSnapshot.resultDetail, null, "Generation invalidates the pre-generation task detail");
+  assert.equal(generatedSnapshot.jobs[0].id, "job_generated");
+
+  await workspaceApi.prepareWorkspace({ source: "server-task", id: "task_generate" });
+  assert.equal(harness.openedDetails.at(-1).detail, null, "Reactivating generated A requests an authoritative task detail");
+  assert.match(harness.byId("temuPlanItems").innerHTML, /data-generated="true"/);
+  await workspaceApi.generatePromptItem(promptCardFor(item, true));
+  assert.equal(requestPaths.at(-1), `/api/prompt-optimization-items/${item.id}/regenerate`);
+}
+
+async function verifyDelayedVerificationStaysWithOrigin() {
+  const verification = deferred();
+  const item = promptItemFor("task_verify");
+  const plan = { ...planResultFor("task_verify", "Verify A"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async (apiPath) => apiPath.includes("verification-report") ? verification.promise : { assets: [] } });
+  await workspaceApi.openServerTask(taskDetailFor("task_verify", "Verify Product A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_verify" }
+  });
+
+  const verify = workspaceApi.openFidelityReview({ versionId: "version_a", slotInstanceId: item.slotInstanceId });
+  await activateDraft(workspaceApi, "draft_verify_b", "Verify Product B");
+  verification.resolve({ report: { status: "passed", score: 1, checks: [], standardAssets: [] } });
+  await verify;
+
+  assert.equal(harness.byId("temuProductName").value, "Verify Product B");
+  assert.equal(harness.byId("temuSelectedFidelityReview").innerHTML, "");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_verify").verificationReview.report.status, "passed");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_verify_b").verificationReview, undefined);
+}
+
+async function verifyBlankRestoreAndCompleteServerTask() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const formIds = suiteWorkspaceState.workspaceFieldIds;
+  formIds.forEach((id) => { harness.byId(id).value = `task A ${id}`; });
+  harness.byId("temuPlanItems").innerHTML = "<article>task A prompt</article>";
+  harness.byId("temuAnalysisReview").hidden = false;
+  harness.byId("temuEmptyState").hidden = true;
+  harness.byId("temuGenerateBar").hidden = false;
+  harness.byId("temuPlanState").textContent = "task A ready";
+  harness.rootElement.dataset.temuStage = "results";
+
+  await workspaceApi.restoreDraft({
+    id: "draft_b",
+    workflowType: "suite",
+    formState: { formValues: {}, suiteSlotDrafts: [], stage: "facts" },
+    selectedAssets: [],
+    attachments: []
+  }, { workspaceRef: { source: "local-draft", id: "draft_b" } });
+
+  formIds.forEach((id) => assert.equal(harness.byId(id).value, "", `${id} must be blank for draft B`));
+  assert.equal(harness.byId("temuPlanItems").innerHTML, "");
+  assert.equal(harness.byId("temuAnalysisReview").hidden, true);
+  assert.equal(harness.byId("temuEmptyState").hidden, false);
+  assert.equal(harness.byId("temuGenerateBar").hidden, true);
+  assert.equal(harness.byId("temuPlanState").textContent, "等待创建");
+  assert.equal(harness.rootElement.dataset.temuStage, "facts");
+
+  harness.byId("temuProductName").value = "unsaved Task B edit";
+  await workspaceApi.setWorkspaceLoadError(
+    { source: "local-draft", id: "draft_b" },
+    new Error("草稿未保存：quota full")
+  );
+  assert.equal(harness.byId("temuProductName").value, "unsaved Task B edit", "A save failure must retain unsaved DOM state");
+  assert.equal(harness.byId("temuFormStatus").textContent, "草稿未保存：quota full");
+
+  const detail = {
+    task: {
+      id: "task_b", workflowType: "suite", productName: "Stale task product", ownerUserId: "user_a",
+      brief: {
+        visualStyle: "Stale task style",
+        productFacts: { brand: "Stale task brand", modelProfile: "Stale task model" }
+      }
+    },
+    assets: [
+      { id: "task_b_standard", type: "product_standard" },
+      { id: "task_b_primary", type: "product_white_bg" },
+      { id: "task_b_angle", type: "product_angle" },
+      { id: "task_b_style", type: "reference_layout" },
+      { id: "task_b_generated", type: "generated_output" }
+    ],
+    promptOptimization: {
+      plan: {
+        id: "task_b_plan", status: "confirmed", visualStyle: "Task B style",
+        factsSnapshot: {
+          productName: "Task B serum", brand: "Task B brand", dimensions: "Task B dimensions",
+          packageText: ["Task B package"], skus: [{ id: "task_b_sku", label: "Task B rose" }],
+          claims: ["Task B claim"], usageAdvice: ["Task B usage"], modelProfile: "Task B model"
+        },
+        suiteSlots: [{ slotType: "hero", userDirection: "Task B direction" }]
+      },
+      items: [{
+        id: "task_b_item", slotInstanceId: "task_b_slot", slotIndex: 1, slotType: "hero",
+        objective: "Task B objective", promptVersion: 3, lockedFacts: ["Task B fact"],
+        chinesePrompt: "Task B Prompt text", englishAdCopy: "Task B copy", creativePlan: {}
+      }]
+    },
+    jobs: [{ id: "task_b_job", requestedCount: 1, status: "succeeded" }],
+    versions: [{ id: "task_b_version", jobId: "task_b_job", assetId: "task_b_generated" }]
+  };
+  const activationController = new AbortController();
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: "task_b", workflowType: "suite" },
+    signal: activationController.signal
+  });
+
+  assert.equal(harness.byId("temuProductName").value, "Task B serum");
+  assert.equal(harness.byId("temuClaims").value, "Task B claim");
+  assert.equal(harness.byId("temuDimensions").value, "Task B dimensions");
+  assert.equal(harness.byId("temuPackageText").value, "Task B package");
+  assert.equal(harness.byId("temuSkus").value, "task_b_sku | Task B rose");
+  assert.equal(harness.byId("temuUsageAdvice").value, "Task B usage");
+  assert.equal(harness.byId("temuModelProfile").value, "Task B model");
+  assert.equal(harness.byId("temuVisualStyle").value, "Task B style");
+  assert.match(harness.byId("temuPlanItems").innerHTML, /Task B Prompt text/);
+  assert.equal(harness.rootElement.dataset.temuStage, "results");
+  assert.equal(harness.openedDetails.length, 1);
+  assert.equal(harness.openedDetails[0].taskId, "task_b");
+  assert.equal(harness.openedDetails[0].detail.task.id, "task_b");
+  assert.equal(harness.openedDetails[0].detail.versions[0].id, "task_b_version");
+  assert.strictEqual(harness.openedDetails[0].context.signal, activationController.signal);
+  assert.deepEqual(
+    harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id),
+    ["task_b_standard", "task_b_primary", "task_b_angle"]
+  );
+  assert.deepEqual(harness.selectedAssets.get("temuStyleReferenceFiles").map((asset) => asset.id), ["task_b_style"]);
+
+  activationController.abort();
+  const reopenedController = new AbortController();
+  await workspaceApi.prepareWorkspace(
+    { source: "server-task", id: "task_b", workflowType: "suite" },
+    { signal: reopenedController.signal }
+  );
+  assert.equal(harness.openedDetails.length, 2);
+  assert.strictEqual(
+    harness.openedDetails[1].context.signal,
+    reopenedController.signal,
+    "Cached results must reopen with the new activation signal"
+  );
+}
+
+async function verifySameKeyNewestRenderWins() {
+  const firstAssets = deferred();
+  const latestAssets = deferred();
+  let requestCount = 0;
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async () => (++requestCount === 1 ? firstAssets.promise : latestAssets.promise)
+  });
+  const workspaceRef = { source: "local-draft", id: "draft_same" };
+  const firstRestore = workspaceApi.restoreDraft({
+    id: "draft_same", workflowType: "suite",
+    formState: { formValues: { temuProductName: "First render" }, stage: "facts" },
+    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_first"] }], attachments: []
+  }, { workspaceRef });
+  const latestRestore = workspaceApi.restoreDraft({
+    id: "draft_same", workflowType: "suite",
+    formState: { formValues: { temuProductName: "Latest render" }, stage: "facts" },
+    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_latest"] }], attachments: []
+  }, { workspaceRef });
+
+  latestAssets.resolve({ assets: [{ id: "asset_latest" }] });
+  await latestRestore;
+  firstAssets.resolve({ assets: [{ id: "asset_first" }] });
+  await firstRestore;
+
+  assert.equal(harness.byId("temuProductName").value, "Latest render");
+  assert.deepEqual(
+    harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id),
+    ["asset_latest"],
+    "An older same-key render must not apply after the latest render"
+  );
+}
+
+async function verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait() {
+  const assets = deferred();
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/api/reference-assets") ? assets.promise : { assets: [] }
+  });
+  const plan = { ...planResultFor("task_asset_a", "Asset A"), status: "confirmed" };
+  const item = promptItemFor("task_asset_a");
+  await workspaceApi.openServerTask(taskDetailFor("task_asset_a", "Asset Product A", {
+    plan,
+    items: [item],
+    jobs: [{ id: "job_asset_a", requestedCount: 1, status: "succeeded" }]
+  }), { workspaceRef: { source: "server-task", id: "task_asset_a" } });
+
+  const switching = workspaceApi.restoreDraft({
+    id: "draft_asset_b",
+    workflowType: "suite",
+    formState: { formValues: { temuProductName: "Asset Product B" }, stage: "facts" },
+    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_b"] }],
+    attachments: []
+  }, { workspaceRef: { source: "local-draft", id: "draft_asset_b" } });
+  const captured = workspaceApi.captureDraft();
+
+  assert.equal(captured.plan, null, "B capture must not retain A's plan while B assets are loading");
+  assert.deepEqual(captured.items, [], "B capture must not retain A's Prompt items while B assets are loading");
+  assert.equal(captured.stage, "facts", "B capture must project B's stage before awaiting its assets");
+  assert.equal(harness.byId("temuPlanItems").innerHTML, "");
+  assert.equal(harness.rootElement.dataset.temuStage, "facts");
+
+  assets.resolve({ assets: [{ id: "asset_b" }] });
+  await switching;
+}
+
+async function verifyActiveResultOpenFailureStaysTaskLocal() {
+  const resultOpen = deferred();
+  const item = promptItemFor("task_result_error");
+  const plan = { ...planResultFor("task_result_error", "Result error"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => resultOpen.promise
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/generation-jobs")
+      ? { job: { id: "job_result_error", promptOptimizationItemId: item.id } }
+      : { assets: [] }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_result_error", "Result Error A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_result_error" }
+  });
+
+  await workspaceApi.generatePromptItem(promptCardFor(item));
+  resultOpen.reject(new Error("Result GET failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_result_error");
+  assert.equal(snapshot.activity.openResults, false);
+  assert.equal(snapshot.activity.message, "打开成片失败：Result GET failed");
+  assert.equal(snapshot.activity.tone, "error");
+  assert.equal(harness.byId("temuFormStatus").textContent, "打开成片失败：Result GET failed");
+}
+
+async function verifyRestoredResultOpenFailureDoesNotRetry() {
+  const resultOpen = deferred();
+  let openCount = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => (++openCount === 1 ? resultOpen.promise : undefined)
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const detail = taskDetailFor("task_restored_error", "Restored Result A", {
+    jobs: [{ id: "job_restored_error", requestedCount: 1, status: "succeeded" }]
+  });
+  const opening = workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: "task_restored_error" }
+  });
+
+  resultOpen.reject(new Error("Restored result GET failed"));
+  await opening;
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_restored_error");
+  assert.equal(harness.openedDetails.length, 1, "A restored result failure must not immediately retry");
+  assert.equal(snapshot.resultDetail, null, "A failed restored result detail must be cleared");
+  assert.equal(snapshot.activity.openResults, false);
+  assert.match(snapshot.activity.message, /Restored result GET failed$/);
+  assert.equal(snapshot.activity.tone, "error");
+}
+
+async function verifySwitchedRestoredResultFailureStaysWithOriginWithoutRetry() {
+  const resultOpen = deferred();
+  let openCount = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => (++openCount === 1 ? resultOpen.promise : undefined)
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const detail = taskDetailFor("task_restored_delayed", "Restored Delayed A", {
+    jobs: [{ id: "job_restored_delayed", requestedCount: 1, status: "succeeded" }]
+  });
+  const opening = workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: "task_restored_delayed" }
+  });
+  await activateDraft(workspaceApi, "draft_restored_delayed_b", "Restored Result B");
+
+  resultOpen.reject(new Error("Restored delayed result GET failed"));
+  await opening;
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const origin = workspaceApi.getWorkspaceSnapshot("server-task:task_restored_delayed");
+  const active = workspaceApi.getWorkspaceSnapshot("local-draft:draft_restored_delayed_b");
+  assert.equal(origin.resultDetail, null, "A delayed restored result failure must clear only the origin detail");
+  assert.match(origin.activity.message, /Restored delayed result GET failed$/);
+  assert.equal(active.activity.message, undefined);
+  assert.equal(harness.byId("temuProductName").value, "Restored Result B");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+
+  await workspaceApi.prepareWorkspace({ source: "server-task", id: "task_restored_delayed" });
+  assert.equal(harness.openedDetails.length, 1, "Reopening the owner must not retry a failed restored detail");
+}
+
+async function verifyDelayedResultOpenFailureStaysWithOrigin() {
+  const resultOpen = deferred();
+  const item = promptItemFor("task_result_delayed");
+  const plan = { ...planResultFor("task_result_delayed", "Delayed result"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => resultOpen.promise
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/generation-jobs")
+      ? { job: { id: "job_result_delayed", promptOptimizationItemId: item.id } }
+      : { assets: [] }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_result_delayed", "Delayed Result A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_result_delayed" }
+  });
+
+  await workspaceApi.generatePromptItem(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_result_b", "Result Product B");
+  resultOpen.reject(new Error("Delayed result GET failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const origin = workspaceApi.getWorkspaceSnapshot("server-task:task_result_delayed");
+  const active = workspaceApi.getWorkspaceSnapshot("local-draft:draft_result_b");
+  assert.equal(origin.activity.openResults, false);
+  assert.equal(origin.activity.message, "打开成片失败：Delayed result GET failed");
+  assert.equal(active.activity.message, undefined);
+  assert.equal(harness.byId("temuProductName").value, "Result Product B");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+}
+
+async function verifyAbortedResultOpenRemainsSilent() {
+  const resultOpen = deferred();
+  const item = promptItemFor("task_result_abort");
+  const plan = { ...planResultFor("task_result_abort", "Aborted result"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({
+    openSuiteTask: () => resultOpen.promise
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.includes("/generation-jobs")
+      ? { job: { id: "job_result_abort", promptOptimizationItemId: item.id } }
+      : { assets: [] }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_result_abort", "Abort Result A", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_result_abort" }
+  });
+
+  await workspaceApi.generatePromptItem(promptCardFor(item));
+  await activateDraft(workspaceApi, "draft_result_abort_b", "Abort Result B");
+  resultOpen.reject(Object.assign(new Error("activation aborted"), { name: "AbortError" }));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const origin = workspaceApi.getWorkspaceSnapshot("server-task:task_result_abort");
+  assert.equal(origin.activity.openResults, true, "An activation abort must preserve result reopening on revisit");
+  assert.equal(origin.activity.tone, "success");
+  assert.equal(harness.byId("temuProductName").value, "Abort Result B");
+  assert.equal(harness.byId("temuFormStatus").textContent, "");
+}
+
+async function verifyInjectedRequestBehavior() {
+  const harness = createWorkspaceBehaviorHarness();
+  const injectedRequest = async () => ({ ok: true });
+  assert.equal(typeof harness.window.FramePromptOptimizationWorkspace?.mount, "function", "Prompt workspace exposes an explicit mount API");
+  const workspaceApi = harness.mount({ request: injectedRequest });
+  await activateDraft(workspaceApi, "draft_injected", "Injected request product");
+  await harness.window.TemuPromptOptimization.createPromptOptimizationPlan();
+  assert.strictEqual(harness.window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
+}
+
+(async () => {
+  const tests = [
+    verifyDraftCapturePreservesSubmissionIdentity,
+    verifyServerRetryBindsExistingTask,
+    verifyBlankRestoreAndCompleteServerTask,
+    verifySameKeyNewestRenderWins,
+    verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait,
+    verifyActiveResultOpenFailureStaysTaskLocal,
+    verifyRestoredResultOpenFailureDoesNotRetry,
+    verifySwitchedRestoredResultFailureStaysWithOriginWithoutRetry,
+    verifyDelayedResultOpenFailureStaysWithOrigin,
+    verifyAbortedResultOpenRemainsSilent,
+    verifyInjectedRequestBehavior,
+    verifyInvalidPlanningInputStaysWithOrigin,
+    verifyCaptureFailurePreservesUnsavedForm,
+    verifyTerminalEvictionAndTransientRetention,
+    verifySessionPurgeDropsEveryPartitionAndLateCompletion,
+    verifyDelayedPlanningStaysWithOrigin,
+    verifyPendingPromotionStaysWithOrigin,
+    verifyDelayedUploadStaysWithOrigin,
+    verifyRejectedPlanningStaysWithOrigin,
+    verifyRapidSwitchesKeepLatestWorkspaceVisible,
+    verifyServerTaskPlanningRetrySkipsDraftPromotion,
+    verifyDelayedApprovalStaysWithOrigin,
+    verifyDelayedSaveStaysWithOrigin,
+    verifyActivityCapturePreservesOtherPromptEdits,
+    verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
+    verifyDelayedVerificationStaysWithOrigin
+  ];
+  const failures = [];
+  for (const test of tests) {
+    try {
+      await test();
+    } catch (error) {
+      failures.push(error);
+      console.error(`${test.name}: ${error.stack || error.message}`);
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
+})()
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 189 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

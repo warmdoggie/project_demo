@@ -77,10 +77,15 @@
     return { refresh };
   }
 
-  async function deleteWorkspaceEntry({ remove, commit = async () => {}, onDeleted, refresh }) {
+  async function deleteWorkspaceEntry({ remove, commit = async () => {}, discard = async () => {}, onDeleted, refresh }) {
     await remove();
     await commit();
     let syncError = null;
+    try {
+      await discard();
+    } catch (error) {
+      syncError = error;
+    }
     try {
       await onDeleted();
     } catch (error) {
@@ -269,6 +274,7 @@
             pendingDelete = null;
             dialog.close();
           },
+          discard: () => coordinator.discard?.(target),
           onDeleted: () => onDeleted(target),
           refresh
         });
@@ -288,23 +294,40 @@
       const groupRoot = event.target.closest?.("[data-generation-task-group]");
       const workflowType = groupRoot?.dataset.generationTaskGroup;
       if (event.target.closest?.("[data-task-group-all]")) { stopEvent(event); setShowAll(workflowType, !showAll.get(workflowType)); return; }
-      if (event.target.closest?.("[data-task-group-new]")) { stopEvent(event); createWorkflow(workflowType); return; }
+      if (event.target.closest?.("[data-task-group-new]")) {
+        stopEvent(event);
+        void Promise.resolve()
+          .then(() => createWorkflow(workflowType))
+          .catch((error) => onActivationError(error, getActiveWorkspaceRef() || { workflowType }))
+          .catch(() => {});
+        return;
+      }
       const entry = event.target.closest?.("[data-workspace-source][data-workspace-id]");
       if (entry) {
         stopEvent(event);
         const clickedResultMarker = entry.dataset.resultUpdatedAt;
+        const workspaceRef = {
+          source: entry.dataset.workspaceSource,
+          id: entry.dataset.workspaceId,
+          workflowType: entry.dataset.workflowType
+        };
         let workspace;
         try {
-          workspace = await coordinator.activate({
-            source: entry.dataset.workspaceSource,
-            id: entry.dataset.workspaceId
-          });
+          workspace = await coordinator.activate(workspaceRef);
         } catch (error) {
-          onActivationError(error);
+          try {
+            await onActivationError(error, workspaceRef);
+          } catch {
+            // Preserve the activation failure and contain reporter failures.
+          }
           return;
         }
         if (!workspace) {
-          onActivationError(new Error(`Workspace ${entry.dataset.workspaceId} could not be activated`));
+          try {
+            await onActivationError(new Error(`Workspace ${entry.dataset.workspaceId} could not be activated`), workspaceRef);
+          } catch {
+            // Contain reporter failures from click-created promises.
+          }
           return;
         }
         if (entry.dataset.workspaceSource !== "server-task") return;
@@ -335,6 +358,7 @@
       timer = null;
       rootElement.removeEventListener("click", onClick);
       dialog?.removeEventListener?.("click", onClick);
+      render(groupWorkspaceEntries());
     }
     return { dispose, refresh, setExpanded, setShowAll, start };
   }

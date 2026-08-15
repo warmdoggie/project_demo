@@ -1,6 +1,8 @@
 (function precisionWorkspaceModule() {
   const FULL_IMAGE_REGION = Object.freeze({ x: 0, y: 0, width: 1, height: 1 });
   let requestClient = null;
+  let activeOpenToken = 0;
+  let completedOpen = null;
 
   const state = {
     opened: false,
@@ -106,16 +108,20 @@
     }
   }
 
-  async function updateSourceDimensions(source) {
+  async function updateSourceDimensions(source, isCurrent = () => true) {
     if (!source) {
+      if (!isCurrent()) return null;
       state.sourceDimensions = null;
       updateDeliverySummary(null);
       return null;
     }
     try {
-      state.sourceDimensions = await readSourceDimensions(source);
-      updateDeliverySummary(state.sourceDimensions, !state.sourceDimensions);
+      const dimensions = await readSourceDimensions(source);
+      if (!isCurrent()) return null;
+      state.sourceDimensions = dimensions;
+      updateDeliverySummary(dimensions, !dimensions);
     } catch (_) {
+      if (!isCurrent()) return null;
       state.sourceDimensions = null;
       updateDeliverySummary(null, true);
     }
@@ -374,6 +380,13 @@
     byId(emptyId).hidden = true;
   }
 
+  function clearPreview(imageId, emptyId) {
+    const image = byId(imageId);
+    image.src = "";
+    image.hidden = true;
+    byId(emptyId).hidden = false;
+  }
+
   function renderVersions() {
     const versions = (state.workspace?.versions || []).filter((version) => version.precisionItemId === state.itemId)
       .sort((a, b) => Number(a.versionNumber) - Number(b.versionNumber));
@@ -396,18 +409,33 @@
     });
   }
 
-  async function refreshWorkspace() {
-    if (!state.taskId) return;
-    state.workspace = await requestClient(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
-    const versions = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
+  async function refreshWorkspace(context = {}) {
+    const taskId = context.taskId || state.taskId;
+    const itemId = context.itemId || state.itemId;
+    const openToken = context.openToken ?? activeOpenToken;
+    const isCurrent = () => openToken === activeOpenToken && taskId === state.taskId && !context.signal?.aborted;
+    if (!taskId || !isCurrent()) return null;
+    let workspace;
+    try {
+      workspace = await requestClient(`/api/tasks/${taskId}/precision-workspace`, {
+        method: "GET", signal: context.signal
+      });
+    } catch (error) {
+      if (!isCurrent() || error?.name === "AbortError") return null;
+      throw error;
+    }
+    if (!isCurrent()) return null;
+    state.workspace = workspace;
+    const versions = workspace.versions.filter((version) => version.precisionItemId === itemId)
       .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber));
     if (versions[0]) {
       state.currentVersion = versions[0];
-      state.currentAsset = state.workspace.assets.find((asset) => asset.id === versions[0].assetId);
+      state.currentAsset = workspace.assets.find((asset) => asset.id === versions[0].assetId);
       if (state.currentAsset) showPreview("precisionCurrentPreview", "precisionCurrentEmpty", state.currentAsset);
       byId("precisionCurrentVersion").textContent = `CURRENT · V${versions[0].versionNumber}`;
     }
     renderVersions();
+    return workspace;
   }
 
   async function registerSource(input) {
@@ -576,50 +604,97 @@
     });
   }
 
-  async function open({ taskId, itemId } = {}) {
+  async function open({ taskId, itemId } = {}, context = {}) {
     if (!state.opened) {
       bind();
       state.opened = true;
     }
-    if (taskId && taskId !== state.taskId) {
-      reset();
-      state.opened = true;
-      state.taskId = taskId;
-      state.workspace = await requestClient(`/api/tasks/${taskId}/precision-workspace`, { method: "GET" });
-      setReadOnly(Boolean(
-        state.workspace?.readOnly
-        || (state.workspace?.task && !window.FrameWorkspaceAccess?.canMutate(state.workspace.task.ownerUserId))
-      ));
-      state.itemId = itemId || state.workspace.items[0]?.id || null;
-      if (state.itemId) {
-        state.sourceAsset = state.workspace.assets.find((asset) => asset.type === "source_image" && asset.metadata?.precisionItemId === state.itemId) || null;
-        state.replacementAssets = state.workspace.assets.filter((asset) => asset.type === "replacement_reference" && asset.metadata?.precisionItemId === state.itemId);
-        state.referenceAssets = state.workspace.assets.filter((asset) => ["product_angle", "layout_reference", "style_reference", "model_reference"].includes(asset.type) && asset.metadata?.precisionItemId === state.itemId);
-        for (const inputId of ["precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"]) {
-          const references = currentReferences(inputId);
-          renderReferenceList(inputId, references);
-          updateReferenceLabel(inputId, references.length);
-        }
-        state.sourceVersion = state.workspace.versions.find((version) => version.precisionItemId === state.itemId && version.sourceType === "external") || null;
-        if (state.sourceAsset) {
-          showPreview("precisionSourcePreview", "precisionSourceEmpty", state.sourceAsset);
-          await updateSourceDimensions(state.sourceAsset);
-          byId("precisionRunEdit").disabled = false;
-        }
-        await refreshWorkspace();
-      }
-      return state.workspace;
+    if (!taskId) return state.workspace;
+    const canReuseLoadedWorkspace = taskId === state.taskId
+      && state.workspace
+      && completedOpen?.taskId === taskId
+      && (!itemId || itemId === state.itemId);
+    if (canReuseLoadedWorkspace) {
+      activeOpenToken += 1;
+      return context.signal?.aborted ? null : state.workspace;
     }
-    return state.workspace;
+    reset();
+    state.opened = true;
+    const openToken = ++activeOpenToken;
+    const openContext = { taskId, itemId, openToken, signal: context.signal };
+    const isCurrent = () => openToken === activeOpenToken && taskId === state.taskId && !context.signal?.aborted;
+    if (context.signal?.aborted) return null;
+    state.taskId = taskId;
+    let workspace;
+    try {
+      workspace = await requestClient(`/api/tasks/${taskId}/precision-workspace`, {
+        method: "GET", signal: context.signal
+      });
+    } catch (error) {
+      if (!isCurrent() || error?.name === "AbortError") return null;
+      throw error;
+    }
+    if (!isCurrent()) return null;
+    state.workspace = workspace;
+    setReadOnly(Boolean(
+      workspace?.readOnly
+      || (workspace?.task && !window.FrameWorkspaceAccess?.canMutate(workspace.task.ownerUserId))
+    ));
+    state.itemId = itemId || workspace.items[0]?.id || null;
+    openContext.itemId = state.itemId;
+    if (state.itemId) {
+      state.sourceAsset = workspace.assets.find((asset) => asset.type === "source_image" && asset.metadata?.precisionItemId === state.itemId) || null;
+      state.replacementAssets = workspace.assets.filter((asset) => asset.type === "replacement_reference" && asset.metadata?.precisionItemId === state.itemId);
+      state.referenceAssets = workspace.assets.filter((asset) => ["product_angle", "layout_reference", "style_reference", "model_reference"].includes(asset.type) && asset.metadata?.precisionItemId === state.itemId);
+      for (const inputId of ["precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"]) {
+        const references = currentReferences(inputId);
+        renderReferenceList(inputId, references);
+        updateReferenceLabel(inputId, references.length);
+      }
+      state.sourceVersion = workspace.versions.find((version) => version.precisionItemId === state.itemId && version.sourceType === "external") || null;
+      if (state.sourceAsset) {
+        showPreview("precisionSourcePreview", "precisionSourceEmpty", state.sourceAsset);
+        await updateSourceDimensions(state.sourceAsset, isCurrent);
+        if (!isCurrent()) return null;
+        byId("precisionRunEdit").disabled = false;
+      }
+      await refreshWorkspace(openContext);
+      if (!isCurrent()) return null;
+    }
+    completedOpen = { taskId, itemId: state.itemId };
+    return workspace;
   }
 
   function reset() {
+    activeOpenToken += 1;
+    completedOpen = null;
     clearLocalSourcePreview();
     Object.assign(state, {
-      taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,
+      loading: false, taskId: null, itemId: null, workspace: null, sourceAsset: null, sourceVersion: null,
       currentAsset: null, currentVersion: null, replacementAssets: [], referenceAssets: [], manualAsset: null,
       sourceDimensions: null, libraryTaskAssets: new Map()
     });
+    setReadOnly(false);
+    clearPreview("precisionSourcePreview", "precisionSourceEmpty");
+    clearPreview("precisionCurrentPreview", "precisionCurrentEmpty");
+    byId("precisionCurrentVersion").textContent = "CURRENT";
+    byId("precisionVersionList").innerHTML = "";
+    byId("precisionCanvasStatus").textContent = "等待上传原稿";
+    byId("precisionChecklist").classList.remove("passed");
+    feedback("");
+    for (const inputId of [
+      "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile", "precisionManualFile"
+    ]) {
+      byId(inputId).value = "";
+      if (inputId !== "precisionManualFile") window.FrameAssetLibrary?.replace?.(inputId, []);
+    }
+    byId("precisionSourceLabel").textContent = "从素材库选择 · 必选";
+    for (const inputId of ["precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"]) {
+      renderReferenceList(inputId, []);
+      updateReferenceLabel(inputId, 0);
+    }
+    byId("precisionManualLabel").textContent = "登记为新的交付版本";
+    byId("precisionRegisterManual").disabled = true;
     byId("precisionRunEdit").disabled = true;
     updateDeliverySummary(null);
   }

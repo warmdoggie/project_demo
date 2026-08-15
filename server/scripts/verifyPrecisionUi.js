@@ -41,7 +41,8 @@ function createFakeElement(id = "") {
         if (enabled) classes.add(name);
         else classes.delete(name);
         return enabled;
-      }
+      },
+      contains: (name) => classes.has(name)
     },
     addEventListener(type, listener) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -91,7 +92,7 @@ function createPrecisionBehaviorHarness(failedJob = {
     failureCategory: "unknown",
     errorMessage: "APIMart rejected the guided edit request"
   }]
-}, { includeSource = true } = {}) {
+}, { includeSource = true, requestHandler = null, canMutate = () => true, ImageClass = class {} } = {}) {
   const elements = new Map();
   const byId = (id) => {
     if (!elements.has(id)) elements.set(id, createFakeElement(id));
@@ -172,6 +173,7 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
   const window = {
     FrameAssetLibrary: frameAssetLibrary,
+    FrameWorkspaceAccess: { canMutate },
     PrecisionRegionSelection: {},
     PrecisionSourceMetadata: { deliveryLabel: () => "随原稿" },
     addEventListener() {},
@@ -181,6 +183,7 @@ function createPrecisionBehaviorHarness(failedJob = {
 
   const request = async (url, options = {}) => {
     requests.push({ url, options });
+    if (requestHandler) return requestHandler(url, options);
     if (url === "/api/tasks/task-1/precision-workspace") return workspaceFixture;
     if (url === "/api/tasks/task-1/assets/from-reference-library") return { assets: [persistedA] };
     if (url === "/api/precision-items/item-1/exact-edits") return { job: { id: "job-1" } };
@@ -197,7 +200,7 @@ function createPrecisionBehaviorHarness(failedJob = {
         return { job: failedJob };
       }
     },
-    Image: class {},
+    Image: ImageClass,
     Map,
     Promise,
     Set,
@@ -217,6 +220,217 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+function precisionWorkspaceFixture(taskId, itemId, ownerUserId, suffix, { readOnly = false } = {}) {
+  const source = {
+    id: `source-${suffix}`, type: "source_image", url: `/${suffix}-source.png`, width: 1200, height: 1200,
+    metadata: { precisionItemId: itemId }
+  };
+  const replacement = {
+    id: `replacement-${suffix}`, type: "replacement_reference", url: `/${suffix}-replacement.png`,
+    metadata: { precisionItemId: itemId }
+  };
+  const angle = {
+    id: `angle-${suffix}`, type: "product_angle", url: `/${suffix}-angle.png`,
+    metadata: { precisionItemId: itemId }
+  };
+  return {
+    readOnly,
+    task: { id: taskId, ownerUserId },
+    items: [{ id: itemId }],
+    assets: [source, replacement, angle],
+    versions: [{
+      id: `version-${suffix}`, versionNumber: suffix === "c" ? 7 : 3,
+      precisionItemId: itemId, sourceType: "external", assetId: source.id
+    }]
+  };
+}
+
+async function verifyLatestPrecisionOpenOwnsEveryVisibleMutation() {
+  const taskB = deferred();
+  const taskC = deferred();
+  const fixtureB = precisionWorkspaceFixture("task-b", "item-b", "user-b", "b", { readOnly: true });
+  const fixtureC = precisionWorkspaceFixture("task-c", "item-c", "user-c", "c");
+  const calls = new Map();
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    canMutate: (ownerUserId) => ownerUserId === "user-c",
+    requestHandler(url) {
+      const taskId = url.match(/^\/api\/tasks\/([^/]+)\/precision-workspace$/)?.[1];
+      calls.set(taskId, (calls.get(taskId) || 0) + 1);
+      if (taskId === "task-b") return taskB.promise;
+      if (taskId === "task-c" && calls.get(taskId) === 1) return taskC.promise;
+      if (taskId === "task-c") return fixtureC;
+      throw new Error(`Unexpected precision race request: ${url}`);
+    }
+  });
+  const signalB = new AbortController();
+  const signalC = new AbortController();
+
+  const openingB = harness.workspace.open({ taskId: "task-b" }, { token: 2, signal: signalB.signal });
+  const openingC = harness.workspace.open({ taskId: "task-c" }, { token: 3, signal: signalC.signal });
+  taskC.resolve(fixtureC);
+  await openingC;
+  taskB.resolve(fixtureB);
+  await openingB;
+
+  expect(harness.workspace.currentTaskId() === "task-c", "A stale B response cannot replace C's task identity");
+  expect(harness.byId("precisionTitle").disabled === false, "A stale read-only B response cannot disable mutable C");
+  expect(harness.byId("precisionSourcePreview").src.endsWith("/c-source.png"), "C keeps its source preview");
+  expect(harness.byId("precisionCurrentPreview").src.endsWith("/c-source.png"), "C keeps its current preview");
+  expect(harness.byId("precisionCurrentVersion").textContent.includes("V7"), "C keeps its current version");
+  const replacementUrls = harness.byId("precisionReplacementList").children.map((item) => item.children[0].src);
+  const angleUrls = harness.referenceList("precisionAngleFile").children.map((item) => item.children[0].src);
+  expect(replacementUrls.some((url) => url.endsWith("/c-replacement.png"))
+    && !replacementUrls.some((url) => url.endsWith("/b-replacement.png")), "C keeps its replacement assets");
+  expect(angleUrls.some((url) => url.endsWith("/c-angle.png"))
+    && !angleUrls.some((url) => url.endsWith("/b-angle.png")), "C keeps its reference assets");
+  expect(harness.requests[0].options.signal === signalB.signal, "Precision B receives coordinator cancellation context");
+  expect(harness.requests[1].options.signal === signalC.signal, "Precision C receives coordinator cancellation context");
+}
+
+async function verifyStalePrecisionOpenFailureIsSilent() {
+  const taskB = deferred();
+  const fixtureC = precisionWorkspaceFixture("task-c", "item-c", "user-c", "c");
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    requestHandler(url) {
+      if (url === "/api/tasks/task-b/precision-workspace") return taskB.promise;
+      if (url === "/api/tasks/task-c/precision-workspace") return fixtureC;
+      throw new Error(`Unexpected stale precision request: ${url}`);
+    }
+  });
+
+  const staleB = harness.workspace.open({ taskId: "task-b" }, { token: 4, signal: new AbortController().signal });
+  await harness.workspace.open({ taskId: "task-c" }, { token: 5, signal: new AbortController().signal });
+  taskB.reject(new Error("stale B failed"));
+  const result = await staleB;
+
+  expect(result == null, "A stale precision failure resolves silently");
+  expect(harness.workspace.currentTaskId() === "task-c", "A stale failure preserves C");
+  expect(harness.byId("precisionFeedback").textContent === "", "A stale failure cannot paint feedback over C");
+}
+
+async function verifySameTaskPrecisionReopenOwnsFreshRequest() {
+  const firstTaskB = deferred();
+  const secondTaskB = deferred();
+  const latestB = precisionWorkspaceFixture("task-b", "item-b", "user-b", "latest-b");
+  let calls = 0;
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    requestHandler(url) {
+      if (url !== "/api/tasks/task-b/precision-workspace") {
+        throw new Error(`Unexpected same-task precision request: ${url}`);
+      }
+      calls += 1;
+      if (calls === 1) return firstTaskB.promise;
+      if (calls === 2) return secondTaskB.promise;
+      return latestB;
+    }
+  });
+  const firstController = new AbortController();
+  const secondController = new AbortController();
+
+  const firstOpen = harness.workspace.open({ taskId: "task-b" }, { token: 6, signal: firstController.signal });
+  const secondOpen = harness.workspace.open({ taskId: "task-b" }, { token: 7, signal: secondController.signal });
+  expect(calls === 2, "A same-task reactivation while loading must own a fresh request");
+  secondTaskB.resolve(latestB);
+  await secondOpen;
+  firstController.abort();
+  firstTaskB.reject(Object.assign(new Error("first B aborted"), { name: "AbortError" }));
+  await firstOpen;
+
+  expect(harness.workspace.currentTaskId() === "task-b");
+  expect(harness.byId("precisionSourcePreview").src.endsWith("/latest-b-source.png"),
+    "The latest same-task activation keeps its loaded projection");
+  expect(harness.requests[1].options.signal === secondController.signal,
+    "The latest same-task activation owns its coordinator signal");
+}
+
+async function verifySameTaskReopenDuringDimensionsWaitCompletesLatestProjection() {
+  const dimensionsStarted = deferred();
+  const dimensionsGate = deferred();
+  const halfLoaded = precisionWorkspaceFixture("task-b", "item-b", "user-b", "half-dimensions");
+  delete halfLoaded.assets[0].width;
+  delete halfLoaded.assets[0].height;
+  const complete = precisionWorkspaceFixture("task-b", "item-b", "user-b", "c");
+  let calls = 0;
+  class DeferredImage {
+    set src(_value) {
+      dimensionsStarted.resolve();
+      dimensionsGate.promise.then(() => {
+        this.naturalWidth = 1200;
+        this.naturalHeight = 1200;
+        this.onload();
+      });
+    }
+  }
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    ImageClass: DeferredImage,
+    requestHandler(url) {
+      if (url !== "/api/tasks/task-b/precision-workspace") {
+        throw new Error(`Unexpected dimension-window request: ${url}`);
+      }
+      calls += 1;
+      return calls === 1 ? halfLoaded : complete;
+    }
+  });
+
+  const firstOpen = harness.workspace.open({ taskId: "task-b" }, { token: 8, signal: new AbortController().signal });
+  await dimensionsStarted.promise;
+  await harness.workspace.open({ taskId: "task-b" }, { token: 9, signal: new AbortController().signal });
+  const latestCallCount = calls;
+  dimensionsGate.resolve();
+  await firstOpen;
+
+  expect(latestCallCount === 3,
+    "A same-task reopen during source-dimension loading must perform a complete latest open");
+  expect(harness.byId("precisionSourcePreview").src.endsWith("/c-source.png"));
+  expect(harness.byId("precisionCurrentPreview").src.endsWith("/c-source.png"));
+  expect(harness.byId("precisionCurrentVersion").textContent.includes("V7"));
+}
+
+async function verifySameTaskReopenDuringRefreshWaitCompletesLatestProjection() {
+  const refreshStarted = deferred();
+  const refreshGate = deferred();
+  const halfLoaded = precisionWorkspaceFixture("task-b", "item-b", "user-b", "half-refresh");
+  const complete = precisionWorkspaceFixture("task-b", "item-b", "user-b", "c");
+  let calls = 0;
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    requestHandler(url) {
+      if (url !== "/api/tasks/task-b/precision-workspace") {
+        throw new Error(`Unexpected refresh-window request: ${url}`);
+      }
+      calls += 1;
+      if (calls === 1) return halfLoaded;
+      if (calls === 2) {
+        refreshStarted.resolve();
+        return refreshGate.promise;
+      }
+      return complete;
+    }
+  });
+
+  const firstOpen = harness.workspace.open({ taskId: "task-b" }, { token: 10, signal: new AbortController().signal });
+  await refreshStarted.promise;
+  await harness.workspace.open({ taskId: "task-b" }, { token: 11, signal: new AbortController().signal });
+  const latestCallCount = calls;
+  refreshGate.resolve(halfLoaded);
+  await firstOpen;
+
+  expect(latestCallCount === 4,
+    "A same-task reopen during workspace refresh must perform a complete latest open");
+  expect(harness.byId("precisionSourcePreview").src.endsWith("/c-source.png"));
+  expect(harness.byId("precisionCurrentPreview").src.endsWith("/c-source.png"));
+  expect(harness.byId("precisionCurrentVersion").textContent.includes("V7"));
+}
+
 async function verifyInjectedRequestClientBoundary() {
   const harness = createPrecisionBehaviorHarness();
   await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
@@ -224,6 +438,19 @@ async function verifyInjectedRequestClientBoundary() {
     harness.requests[0]?.url === "/api/tasks/task-1/precision-workspace",
     "Precision workspace initialization uses the explicitly injected request client"
   );
+}
+
+async function verifyResetClearsVisibleCompletionState() {
+  const harness = createPrecisionBehaviorHarness();
+  await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  harness.byId("precisionChecklist").classList.add("passed");
+  harness.byId("precisionFeedback").textContent = "Stale completion";
+  harness.workspace.reset();
+
+  expect(!harness.byId("precisionChecklist").classList.contains("passed"), "Precision reset clears completion styling");
+  expect(harness.byId("precisionFeedback").textContent === "", "Precision reset clears completion feedback");
+  expect(harness.byId("precisionSourcePreview").hidden, "Precision reset hides the prior source preview");
+  expect(harness.byId("precisionCurrentPreview").hidden, "Precision reset hides the prior result preview");
 }
 
 function verifyMissingRequestClientFailsClosed() {
@@ -542,9 +769,15 @@ expect(librarySubscription.includes("updateReferenceLabel(inputId, references.le
 
 verifyMissingRequestClientFailsClosed();
 verifyInjectedRequestClientBoundary()
+  .then(verifyResetClearsVisibleCompletionState)
+  .then(verifyLatestPrecisionOpenOwnsEveryVisibleMutation)
+  .then(verifyStalePrecisionOpenFailureIsSilent)
+  .then(verifySameTaskPrecisionReopenOwnsFreshRequest)
+  .then(verifySameTaskReopenDuringRefreshWaitCompletesLatestProjection)
+  .then(verifySameTaskReopenDuringDimensionsWaitCompletesLatestProjection)
   .then(verifyReplacementReferenceBehavior)
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 107 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 135 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;

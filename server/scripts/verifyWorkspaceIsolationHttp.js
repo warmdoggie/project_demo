@@ -50,6 +50,46 @@ function workspaceDatabase() {
     { id: "version_a", taskId: "task_a", jobId: "job_a", slotId: "slot_a", assetId: "asset_a", imageType: "main", status: "generated", verificationStatus: "passed", isSaved: true, isSelected: false, versionNumber: 1, createdAt: "2026-08-01T01:00:00.000Z" },
     { id: "version_b", taskId: "task_b", jobId: "job_b", slotId: "slot_b", assetId: "asset_b", imageType: "main", status: "generated", verificationStatus: "passed", isSaved: true, isSelected: false, versionNumber: 1, createdAt: "2026-08-01T02:00:00.000Z" }
   ];
+  db.promptOptimizationPlans = [{
+    id: "plan_owned_stale",
+    taskId: "task_a",
+    factsSnapshot: { productName: "Stale Product" },
+    updatedAt: "2026-07-31T23:00:00.000Z"
+  }, {
+    id: "plan_owned_suite",
+    taskId: "task_a",
+    factsSnapshot: { productName: "Owned Product" },
+    updatedAt: "2026-08-01T01:00:00.000Z"
+  }];
+  db.promptOptimizationItems = [{
+    id: "item_owned_hero",
+    taskId: "task_a",
+    planId: "plan_owned_suite",
+    slotInstanceId: "latest_slot_02",
+    slotType: "hero",
+    slotIndex: 2
+  }, {
+    id: "item_owned_detail",
+    taskId: "task_a",
+    planId: "plan_owned_suite",
+    slotInstanceId: "latest_slot_01",
+    slotType: "product_detail",
+    slotIndex: 1
+  }, {
+    id: "item_owned_stale",
+    taskId: "task_a",
+    planId: "plan_owned_stale",
+    slotInstanceId: "stale_slot_01",
+    slotType: "comparison",
+    slotIndex: 1
+  }, {
+    id: "item_cross_task_injection",
+    taskId: "task_b",
+    planId: "plan_owned_suite",
+    slotInstanceId: "cross_task_slot",
+    slotType: "usage_scene",
+    slotIndex: 2
+  }];
   db.precisionItems = [
     { id: "precision_item_a", taskId: "task_a", title: "A Precision", imageType: "main", status: "ready" },
     { id: "precision_item_b", taskId: "task_b", title: "B Precision", imageType: "main", status: "ready" }
@@ -277,6 +317,21 @@ async function main() {
     const admin = await login("admin@example.com");
     cases += 3;
 
+    await verify(async () => {
+      const detail = await userA.request("GET", "/api/tasks/task_a");
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.data.promptOptimization.plan.id, "plan_owned_suite");
+      assert.equal(detail.body.data.promptOptimization.plan.factsSnapshot.productName, "Owned Product");
+      assert.deepEqual(
+        detail.body.data.promptOptimization.items.map((item) => item.id),
+        ["item_owned_detail", "item_owned_hero"]
+      );
+      assert.deepEqual(
+        detail.body.data.promptSuite.entries.map((entry) => entry.promptOptimizationItemId),
+        ["item_owned_detail", "item_owned_hero"]
+      );
+    });
+
     await verifyOrdinaryReads(userA, "a", "b");
     await verifyOrdinaryReads(userB, "b", "a");
 
@@ -466,7 +521,7 @@ async function main() {
       assert.ok(database.current.tasks.find((task) => task.id === taskId)?.sidebarHiddenAt);
     });
 
-    assert.equal(cases, 64);
+    assert.equal(cases, 65);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
   } finally {
     await close(server);

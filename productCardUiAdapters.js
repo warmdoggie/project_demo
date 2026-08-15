@@ -352,6 +352,11 @@
 
   async function runPromptOptimizationPlanCreation(options = {}) {
     let input = options.collectInput();
+    if (input.existingTask?.id
+      && input.existingTask.clientSubmissionId
+      && input.clientSubmissionId !== input.existingTask.clientSubmissionId) {
+      throw new Error("Existing task submission identity does not match this workspace");
+    }
     const chooser = options.productCardChooser;
     const productCardSubmission = await chooser.prepareProductCardSubmission("promptOptimization", () => {
       input = options.collectInput();
@@ -377,9 +382,11 @@
       visualStyle: input.visualStyle,
       sellingPoints: input.claims.join("；")
     };
-    let task;
+    let task = input.existingTask?.id ? input.existingTask : null;
     let productCardAssets = [];
-    if (productCardSubmission.productCardSource) {
+    if (task) {
+      productCardAssets = Array.isArray(input.productCardAssets) ? input.productCardAssets : [];
+    } else if (productCardSubmission.productCardSource) {
       const atomic = await chooser.createBackendProductCardTask("suite", taskInput, productCardSubmission);
       task = atomic.task;
       productCardAssets = atomic.assets;
@@ -390,15 +397,24 @@
         productCardSource: null
       });
     }
-    if (typeof options.onTaskCreated === "function") options.onTaskCreated(task);
+    const taskCreatedOutcome = typeof options.onTaskCreated === "function"
+      ? await options.onTaskCreated(task)
+      : null;
+    if (taskCreatedOutcome?.sessionExpired) {
+      return { task, standardAssets: [], styleAssets: [], plan: null, sessionExpired: true };
+    }
+    const existingStandards = input.standardLibraryAssets.filter((asset) => asset.workspaceAssetSource === "task");
+    const reusableStandards = input.standardLibraryAssets.filter((asset) => asset.workspaceAssetSource !== "task");
+    const existingStyles = input.styleLibraryAssets.filter((asset) => asset.workspaceAssetSource === "task");
+    const reusableStyles = input.styleLibraryAssets.filter((asset) => asset.workspaceAssetSource !== "task");
     const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
       options.uploadAssets(task.id, input.standardFiles, "product_standard"),
-      options.reuseAssets(task.id, input.standardLibraryAssets, "product_standard"),
+      options.reuseAssets(task.id, reusableStandards, "product_standard"),
       options.uploadAssets(task.id, input.styleFiles, "reference_layout"),
-      options.reuseAssets(task.id, input.styleLibraryAssets, "reference_layout")
+      options.reuseAssets(task.id, reusableStyles, "reference_layout")
     ]);
-    const standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
-    const styleAssets = [...uploadedStyles, ...reusedStyles];
+    const standardAssets = [...productCardAssets, ...existingStandards, ...uploadedStandards, ...reusedStandards];
+    const styleAssets = [...existingStyles, ...uploadedStyles, ...reusedStyles];
     if (typeof options.onAssetsReady === "function") options.onAssetsReady({ standardAssets, styleAssets });
     const productFacts = buildPromptOptimizationFacts(
       input,
