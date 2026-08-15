@@ -38,6 +38,16 @@ function actionTarget(action, dataset = {}) {
   return target;
 }
 
+function inputTarget(selector) {
+  return { matches: (candidate) => candidate === selector };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((onResolve) => { resolve = onResolve; });
+  return { promise, resolve };
+}
+
 const assets = [
   { id: "asset-1", fileName: "one.png", url: "/uploads/one.png" },
   { id: "asset-2", fileName: "two.png", url: "/uploads/two.png" }
@@ -109,6 +119,68 @@ async function main() {
   await root.dispatch("click", actionTarget("reset"));
   assert.deepEqual(controller.getState(), { assets: [], question: "", quote: null, report: null, status: "idle", error: "" }, "reset clears only this page state");
   controller.destroy();
+
+  const quoteInput = { value: "quoted question" };
+  const quoteRoot = rootDouble({ "[data-direct-visual-question]": quoteInput });
+  const staleQuote = deferred();
+  const quoteRequests = [];
+  const analyzeRequests = [];
+  let quoteAttempt = 0;
+  const quoteController = createController({
+    root: quoteRoot,
+    request: async (requestPath, options = {}) => {
+      if (requestPath.startsWith("/api/reference-assets")) return { assets: [] };
+      if (requestPath.endsWith("/quote")) {
+        quoteRequests.push(options.body);
+        quoteAttempt += 1;
+        if (quoteAttempt === 1) return staleQuote.promise;
+        return { quote: { provider: "test-provider", model: "vision-test", imageCount: 2, callCount: 1, maxEstimatedCost: 3.5 } };
+      }
+      analyzeRequests.push(options.body);
+      return { analysis: { report } };
+    }
+  });
+  quoteController.setAssets(assets);
+  const pendingQuote = quoteRoot.dispatch("click", actionTarget("request-quote"));
+  await new Promise((resolve) => setImmediate(resolve));
+  await quoteRoot.dispatch("click", actionTarget("move-left", { assetId: "asset-2" }));
+  quoteInput.value = "changed after quote";
+  await quoteRoot.dispatch("change", inputTarget("[data-direct-visual-question]"));
+  staleQuote.resolve({ quote: { provider: "test-provider", model: "vision-test", imageCount: 2, callCount: 1, maxEstimatedCost: 3.5 } });
+  await pendingQuote;
+  assert.equal(quoteController.getState().quote, null, "a stale quote is ignored after asset or question mutation");
+  await quoteRoot.dispatch("click", actionTarget("confirm-analysis"));
+  assert.equal(analyzeRequests.length, 0, "a stale quote cannot authorize analysis");
+  await quoteRoot.dispatch("click", actionTarget("request-quote"));
+  quoteInput.value = "question changed after confirmation panel";
+  await quoteRoot.dispatch("change", inputTarget("[data-direct-visual-question]"));
+  assert.equal(quoteController.getState().quote, null, "editing the question invalidates a visible confirmation quote");
+  await quoteRoot.dispatch("click", actionTarget("request-quote"));
+  await quoteRoot.dispatch("click", actionTarget("confirm-analysis"));
+  assert.deepEqual(analyzeRequests, [{
+    assetIds: ["asset-2", "asset-1"],
+    question: "question changed after confirmation panel",
+    confirm: true
+  }], "confirmation analyzes the exact payload that received the quote");
+  assert.deepEqual(quoteRequests.at(-1), {
+    assetIds: ["asset-2", "asset-1"],
+    question: "question changed after confirmation panel"
+  }, "the final quote used the same ordered payload as analysis");
+  quoteController.destroy();
+
+  const capacityRoot = rootDouble();
+  const capacityController = createController({
+    root: capacityRoot,
+    request: async () => ({ assets: [] }),
+    upload: async (files) => ({ assets: files.map((file, index) => ({ id: `uploaded-${index + 1}`, fileName: file.name })) })
+  });
+  const twelveAssets = Array.from({ length: 12 }, (_, index) => ({ id: `capacity-${index + 1}`, fileName: `capacity-${index + 1}.png` }));
+  capacityController.setAssets(twelveAssets);
+  assert.equal(capacityController.getState().assets.length, 12, "twelve images are accepted");
+  await assert.doesNotReject(() => capacityController.addFiles([{ name: "thirteenth.png" }]), "a thirteenth image is a recoverable UI error");
+  assert.equal(capacityController.getState().assets.length, 12, "rejecting a thirteenth image preserves the existing selection");
+  assert.match(capacityRoot.innerHTML, /最多可选择 12 张图片/, "capacity rejection is visible in the page");
+  capacityController.destroy();
 
   const visualResearchStart = html.indexOf('id="visualResearchView"');
   const visualResearchEnd = html.indexOf('id="visualAnnotationView"', visualResearchStart);

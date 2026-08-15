@@ -49,6 +49,9 @@
     let availableAssets = [];
     let visible = true;
     let destroyed = false;
+    let quoteEpoch = 0;
+    let activeQuoteToken = 0;
+    let quotedPayload = null;
 
     function questionValue() {
       const input = root.querySelector?.("[data-direct-visual-question]");
@@ -56,7 +59,27 @@
     }
 
     function updateQuestion() {
-      state.question = questionValue();
+      const nextQuestion = questionValue();
+      if (nextQuestion === state.question) return false;
+      state.question = nextQuestion;
+      const hadQuote = Boolean(state.quote || activeQuoteToken);
+      invalidateQuote();
+      if (hadQuote) render();
+      return true;
+    }
+
+    function invalidateQuote() {
+      quoteEpoch += 1;
+      activeQuoteToken = 0;
+      quotedPayload = null;
+      state.quote = null;
+      if (state.status === "loading") state.status = "idle";
+    }
+
+    function showCapacityError() {
+      state.status = "idle";
+      state.error = `最多可选择 ${MAX_ASSETS} 张图片`;
+      render();
     }
 
     function thumbnail(asset, index) {
@@ -127,18 +150,25 @@
     function addAssets(assets) {
       const known = new Set(state.assets.map((asset) => asset.id));
       const additions = (assets || []).filter((asset) => asset?.id && !known.has(asset.id));
-      if (state.assets.length + additions.length > MAX_ASSETS) throw new Error(`最多可选择 ${MAX_ASSETS} 张图片`);
+      if (state.assets.length + additions.length > MAX_ASSETS) {
+        showCapacityError();
+        return false;
+      }
+      invalidateQuote();
       state.assets = [...state.assets, ...additions];
-      state.quote = null;
       state.report = null;
       state.error = "";
       state.status = "idle";
       render();
+      return true;
     }
 
     async function addFiles(files) {
       if (!files?.length) return;
-      if (state.assets.length + files.length > MAX_ASSETS) throw new Error(`最多可选择 ${MAX_ASSETS} 张图片`);
+      if (state.assets.length + files.length > MAX_ASSETS) {
+        showCapacityError();
+        return false;
+      }
       state.status = "loading";
       state.error = "";
       render();
@@ -170,42 +200,50 @@
         render();
         return;
       }
-      state.status = "loading";
       state.error = "";
-      state.quote = null;
+      invalidateQuote();
+      state.status = "loading";
+      const quoteToken = ++quoteEpoch;
+      activeQuoteToken = quoteToken;
+      const payload = { assetIds: state.assets.map((asset) => asset.id), question: state.question || DEFAULT_QUESTION };
       render();
       try {
         const result = await request("/api/direct-visual-analysis/quote", {
           method: "POST",
-          body: { assetIds: state.assets.map((asset) => asset.id), question: state.question || DEFAULT_QUESTION }
+          body: payload
         });
+        if (activeQuoteToken !== quoteToken) return;
         state.quote = result?.quote || null;
         state.status = "idle";
         if (!state.quote) throw new Error("未收到有效报价");
+        quotedPayload = { ...payload, assetIds: [...payload.assetIds] };
       } catch (error) {
+        if (activeQuoteToken !== quoteToken) return;
         state.status = "idle";
         state.error = error.message || "无法获取分析报价";
+      } finally {
+        if (activeQuoteToken === quoteToken) activeQuoteToken = 0;
       }
-      render();
+      if (!destroyed && quoteEpoch === quoteToken) render();
     }
 
     async function confirmAnalysis() {
-      if (!state.quote || state.status === "loading") return;
+      if (!state.quote || !quotedPayload || state.status === "loading") return;
       state.status = "loading";
       state.error = "";
       render();
       try {
         const result = await request("/api/direct-visual-analysis/analyze", {
           method: "POST",
-          body: { assetIds: state.assets.map((asset) => asset.id), question: state.question || DEFAULT_QUESTION, confirm: true }
+          body: { ...quotedPayload, assetIds: [...quotedPayload.assetIds], confirm: true }
         });
         state.report = result?.analysis?.report || null;
-        state.quote = null;
+        invalidateQuote();
         state.status = "idle";
         if (!state.report) throw new Error("未收到有效分析结果");
       } catch (error) {
         state.status = "idle";
-        state.quote = null;
+        invalidateQuote();
         state.error = error.message || "分析失败，请重新获取报价后再试";
       }
       render();
@@ -217,8 +255,8 @@
       if (index < 0 || nextIndex < 0 || nextIndex >= state.assets.length) return;
       const assets = [...state.assets];
       [assets[index], assets[nextIndex]] = [assets[nextIndex], assets[index]];
+      invalidateQuote();
       state.assets = assets;
-      state.quote = null;
       state.report = null;
       render();
     }
@@ -230,9 +268,9 @@
       const action = target.dataset.directVisualAction;
       if (action === "request-quote" || action === "retry") return requestQuote();
       if (action === "confirm-analysis") return confirmAnalysis();
-      if (action === "cancel-confirmation") { state.quote = null; state.status = "idle"; render(); return; }
-      if (action === "reset") { state.assets = []; state.question = ""; state.quote = null; state.report = null; state.status = "idle"; state.error = ""; render(); return; }
-      if (action === "remove") { state.assets = state.assets.filter((asset) => asset.id !== target.dataset.assetId); state.quote = null; state.report = null; render(); return; }
+      if (action === "cancel-confirmation") { invalidateQuote(); state.status = "idle"; render(); return; }
+      if (action === "reset") { invalidateQuote(); state.assets = []; state.question = ""; state.report = null; state.status = "idle"; state.error = ""; render(); return; }
+      if (action === "remove") { invalidateQuote(); state.assets = state.assets.filter((asset) => asset.id !== target.dataset.assetId); state.report = null; render(); return; }
       if (action === "move-left") { moveAsset(target.dataset.assetId, -1); return; }
       if (action === "move-right") { moveAsset(target.dataset.assetId, 1); return; }
       if (action === "add-existing") {
@@ -244,12 +282,13 @@
     }
 
     function handleChange(event) {
-      if (event.target?.matches?.("[data-direct-visual-upload]")) addFiles([...event.target.files || []]);
+      if (event.target?.matches?.("[data-direct-visual-upload]")) return addFiles([...event.target.files || []]);
       if (event.target?.matches?.("[data-direct-visual-question]")) updateQuestion();
     }
 
     root.addEventListener("click", handleClick);
     root.addEventListener("change", handleChange);
+    root.addEventListener("input", handleChange);
     render();
     if (visible) loadReferenceAssets();
 
@@ -259,7 +298,7 @@
       getState: () => ({ ...state, assets: [...state.assets] }),
       show() { visible = true; loadReferenceAssets(); },
       hide() { visible = false; },
-      destroy() { destroyed = true; root.removeEventListener("click", handleClick); root.removeEventListener("change", handleChange); }
+      destroy() { destroyed = true; root.removeEventListener("click", handleClick); root.removeEventListener("change", handleChange); root.removeEventListener("input", handleChange); }
     };
   }
 
