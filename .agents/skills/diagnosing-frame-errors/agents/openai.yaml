@@ -1,0 +1,4 @@
+interface:
+  display_name: "FRAME 报错诊断与修复"
+  short_description: "定位 FRAME 前后端报错根因并沉淀经过测试验证的修复方案"
+  default_prompt: "Use $diagnosing-frame-errors to diagnose this FRAME error and record the fix after verification."
