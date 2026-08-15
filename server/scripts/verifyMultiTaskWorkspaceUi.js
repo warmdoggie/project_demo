@@ -940,8 +940,12 @@ async function verifyPartialProgressRendering() {
 
 function deferred() {
   let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 async function verifyDisposedRefreshCannotRender() {
@@ -1038,20 +1042,39 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
   assert.equal(result.syncError.message, "refresh unavailable");
 }
 
-function fakeTaskListDom() {
-  let clickHandler;
+function fakeTaskListDom({ withDeleteDialog = false } = {}) {
+  let rootClickHandler;
+  let dialogClickHandler;
   let rendered = [];
+  let closeCount = 0;
   const listElement = {
     replaceChildren(...children) { rendered = children; }
   };
+  const controls = Object.fromEntries(["confirm", "cancel", "feedback", "title", "message", "name"]
+    .map((name) => [name, { disabled: false, textContent: "" }]));
+  const dialogSelectors = {
+    "[data-confirm-task-delete]": controls.confirm,
+    "[data-cancel-task-delete]": controls.cancel,
+    "[data-task-delete-feedback]": controls.feedback,
+    "[data-task-delete-title]": controls.title,
+    "[data-task-delete-message]": controls.message,
+    "[data-task-delete-name]": controls.name
+  };
+  const dialog = withDeleteDialog ? {
+    querySelector: (selector) => dialogSelectors[selector] || null,
+    showModal: () => {},
+    close: () => { closeCount += 1; },
+    addEventListener: (_name, handler) => { dialogClickHandler = handler; },
+    removeEventListener: () => {}
+  } : null;
   const root = {
     querySelector: (selector) => selector === "[data-generation-task-list]" ? listElement : null,
-    addEventListener: (_name, handler) => { clickHandler = handler; },
+    addEventListener: (_name, handler) => { rootClickHandler = handler; },
     removeEventListener: () => {},
     contains: () => true
   };
   const document = {
-    querySelector: () => null,
+    querySelector: (selector) => selector === "#generationTaskDeleteDialog" ? dialog : null,
     createElement: (tagName) => ({
       tagName,
       dataset: {},
@@ -1064,7 +1087,24 @@ function fakeTaskListDom() {
     document,
     root,
     rendered: () => rendered,
-    click: (entry) => clickHandler({
+    dialog: dialog && { controls, closeCount: () => closeCount },
+    openDelete: (entry) => rootClickHandler({
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      target: {
+        closest: (selector) => selector === "[data-delete-workspace]"
+          ? { closest: () => ({ ...entry, querySelector: () => ({ textContent: entry.children[0].children[0].textContent }) }) }
+          : null
+      }
+    }),
+    confirmDelete: () => dialogClickHandler({
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      target: {
+        closest: (selector) => selector === "[data-confirm-task-delete]" ? controls.confirm : null
+      }
+    }),
+    click: (entry) => rootClickHandler({
       preventDefault: () => {},
       stopPropagation: () => {},
       target: {
@@ -1072,6 +1112,75 @@ function fakeTaskListDom() {
       }
     })
   };
+}
+
+async function flushDeleteHandler() {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function verifyDeleteDialogPendingFeedback() {
+  async function runScenario({ source, outcome }) {
+    const originalDocument = global.document;
+    const removal = deferred();
+    const dom = fakeTaskListDom({ withDeleteDialog: true });
+    global.document = dom.document;
+    const draft = {
+      id: "draft_pending_delete", title: "Pending draft delete", workflowType: "single",
+      status: "draft", updatedAt: "2026-08-15T00:00:00.000Z"
+    };
+    const task = {
+      id: "task_pending_delete", title: "Pending task delete", workflowType: "single",
+      state: "generating", updatedAt: "2026-08-15T00:00:00.000Z"
+    };
+    const controller = mountWorkspaceTaskList({
+      root: dom.root,
+      userId: "user_a",
+      draftStore: {
+        list: async () => source === "local-draft" ? [draft] : [],
+        delete: () => removal.promise
+      },
+      resultReadStore: { list: async () => [], markSeen: async () => {} },
+      fetchSummaries: async () => ({ tasks: source === "server-task" ? [task] : [] }),
+      coordinator: { activate: async () => ({}), discard: async () => {} },
+      removeServerTaskFromSidebar: () => removal.promise,
+      intervalMs: 60_000
+    });
+    try {
+      controller.start();
+      await controller.refresh();
+      dom.openDelete(dom.rendered()[0]);
+      dom.confirmDelete();
+
+      assert.equal(dom.dialog.controls.confirm.textContent,
+        source === "local-draft" ? "正在删除…" : "正在移除…");
+      assert.equal(dom.dialog.controls.confirm.disabled, true);
+      assert.equal(dom.dialog.controls.cancel.disabled, true);
+      assert.equal(dom.dialog.closeCount(), 0);
+
+      if (outcome === "failure") {
+        removal.reject(new Error("network unavailable"));
+        await flushDeleteHandler();
+        assert.equal(dom.dialog.closeCount(), 0);
+        assert.equal(dom.dialog.controls.confirm.textContent,
+          source === "local-draft" ? "删除草稿" : "暂停并移除");
+        assert.equal(dom.dialog.controls.confirm.disabled, false);
+        assert.equal(dom.dialog.controls.cancel.disabled, false);
+        assert.equal(dom.dialog.controls.feedback.textContent,
+          `${source === "local-draft" ? "删除" : "移除"}失败：network unavailable`);
+      } else {
+        removal.resolve();
+        await flushDeleteHandler();
+        assert.equal(dom.dialog.closeCount(), 1);
+      }
+    } finally {
+      controller.dispose();
+      global.document = originalDocument;
+    }
+  }
+
+  await runScenario({ source: "server-task", outcome: "failure" });
+  await runScenario({ source: "server-task", outcome: "success" });
+  await runScenario({ source: "local-draft", outcome: "success" });
 }
 
 function entryHasUnread(entry) {
@@ -1469,6 +1578,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyNewestRefreshWins();
   await verifyRefreshRequestedDuringApplyLoadsAgain();
   await verifyDeleteSuccessSurvivesRefreshFailure();
+  await verifyDeleteDialogPendingFeedback();
   await verifyUnreadClearsOnlyAfterSuccessfulOpen();
   await verifyActiveRefreshDoesNotConsumeNewerResult();
   await verifyClickMarksOnlyTheRenderedMarker();
@@ -1476,7 +1586,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 131 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 134 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

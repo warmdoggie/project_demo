@@ -256,8 +256,12 @@
       if (!pendingDelete) return;
       const target = pendingDelete;
       const confirm = dialog.querySelector("[data-confirm-task-delete]");
+      const cancel = dialog.querySelector("[data-cancel-task-delete]");
       const feedback = dialog.querySelector("[data-task-delete-feedback]");
+      const idleLabel = confirm.textContent;
+      confirm.textContent = target.source === "local-draft" ? "正在删除…" : "正在移除…";
       confirm.disabled = true;
+      cancel.disabled = true;
       try {
         const result = await deleteWorkspaceEntry({
           remove: () => target.source === "local-draft"
@@ -271,6 +275,9 @@
               group.latest = group.entries[0] || null;
               render(lastGroups);
             }
+            confirm.textContent = idleLabel;
+            confirm.disabled = false;
+            cancel.disabled = false;
             pendingDelete = null;
             dialog.close();
           },
@@ -282,7 +289,11 @@
       } catch (error) {
         feedback.textContent = `${target.source === "local-draft" ? "删除" : "移除"}失败：${error.message}`;
       } finally {
-        confirm.disabled = false;
+        if (pendingDelete === target) {
+          confirm.textContent = idleLabel;
+          confirm.disabled = false;
+          cancel.disabled = false;
+        }
       }
     }
 
