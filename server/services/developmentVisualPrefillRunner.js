@@ -10,6 +10,7 @@ const FAILURE_CATEGORIES = new Set([
 const RETRYABLE_FAILURE_CATEGORIES = new Set([
   "invalid_response", "network", "proxy_unavailable", "rate_limit", "timeout", "upstream"
 ]);
+const SAFE_FAILURE_CODES = new Set(["INCOMPLETE_RESPONSE", "PROVIDER_CALL_BUDGET_EXHAUSTED"]);
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -45,9 +46,27 @@ function failureCategory(error) {
   return "unknown";
 }
 
+function safeFailureDiagnostics(value) {
+  const safe = {};
+  if (SAFE_FAILURE_CODES.has(value?.code)) safe.code = value.code;
+  if (value?.finishReason === null) safe.finishReason = null;
+  else if (typeof value?.finishReason === "string") safe.finishReason = value.finishReason.slice(0, 64);
+  if (value?.providerRequestId === null) safe.providerRequestId = null;
+  else if (typeof value?.providerRequestId === "string") safe.providerRequestId = value.providerRequestId.slice(0, 256);
+  if (Number.isInteger(value?.providerCallCount) && value.providerCallCount >= 0 && value.providerCallCount <= 2) {
+    safe.providerCallCount = value.providerCallCount;
+  }
+  if (Array.isArray(value?.responseKeys)) {
+    safe.responseKeys = value.responseKeys
+      .filter((key) => typeof key === "string" && /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(key))
+      .slice(0, 32);
+  }
+  return safe;
+}
+
 function sanitizedFailure(error) {
   const category = failureCategory(error);
-  return { category, retryable: RETRYABLE_FAILURE_CATEGORIES.has(category) };
+  return { category, retryable: RETRYABLE_FAILURE_CATEGORIES.has(category), ...safeFailureDiagnostics(error) };
 }
 
 function createDevelopmentVisualPrefillRunner({

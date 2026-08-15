@@ -15,6 +15,7 @@ const FAILURE_CATEGORIES = new Set([
   "authentication", "capability", "invalid_response", "network", "proxy_unavailable",
   "rate_limit", "timeout", "upstream", "validation", "unknown"
 ]);
+const SAFE_FAILURE_CODES = new Set(["INCOMPLETE_RESPONSE", "PROVIDER_CALL_BUDGET_EXHAUSTED"]);
 const REPORT_LABELS = Object.freeze([
   "Development validation",
   "AI prefill",
@@ -161,10 +162,24 @@ function sanitizeProvenance(provenance) {
 
 function sanitizeFailure(failure) {
   const category = text(failure?.category);
-  return {
+  const safe = {
     category: FAILURE_CATEGORIES.has(category) ? category : "unknown",
     retryable: failure?.retryable === true
   };
+  if (SAFE_FAILURE_CODES.has(failure?.code)) safe.code = failure.code;
+  if (failure?.finishReason === null) safe.finishReason = null;
+  else if (typeof failure?.finishReason === "string") safe.finishReason = failure.finishReason.slice(0, 64);
+  if (failure?.providerRequestId === null) safe.providerRequestId = null;
+  else if (typeof failure?.providerRequestId === "string") safe.providerRequestId = failure.providerRequestId.slice(0, 256);
+  if (Number.isInteger(failure?.providerCallCount) && failure.providerCallCount >= 0 && failure.providerCallCount <= 2) {
+    safe.providerCallCount = failure.providerCallCount;
+  }
+  if (Array.isArray(failure?.responseKeys)) {
+    safe.responseKeys = failure.responseKeys
+      .filter((key) => typeof key === "string" && /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(key))
+      .slice(0, 32);
+  }
+  return safe;
 }
 
 function publicApplicableField(field) {

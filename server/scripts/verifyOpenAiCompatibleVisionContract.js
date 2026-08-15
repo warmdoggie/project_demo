@@ -91,6 +91,37 @@ async function main() {
   }), (error) => error.failureCategory === "invalid_response" && error.providerCallCount === 2);
   assert.equal(cappedCalls, 2, "transient recovery and schema repair share the two-completion image budget");
 
+  let incompleteCalls = 0;
+  await assert.rejects(() => requestStructuredVision({
+    assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
+    config: {
+      ...config,
+      transientResponseAttempts: 2,
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        incompleteCalls += 1;
+        return new Response(JSON.stringify({ code: 200, data: { trace: "must-not-survive" } }), {
+          status: 200,
+          headers: { "x-request-id": `incomplete-${incompleteCalls}` }
+        });
+      }
+    },
+    contractName: "product_visual_ir",
+    policy: "Observe only.",
+    task: { kind: "test" },
+    contractExample: { answer: "ok" },
+    validate: (value) => value
+  }), (error) => {
+    assert.equal(error.code, "INCOMPLETE_RESPONSE");
+    assert.equal(error.finishReason, null);
+    assert.equal(error.providerRequestId, "incomplete-2");
+    assert.equal(error.providerCallCount, 2);
+    assert.deepEqual(error.responseKeys, ["code", "data"]);
+    assert.equal(JSON.stringify(error).includes("must-not-survive"), false);
+    return true;
+  });
+  assert.equal(incompleteCalls, 2);
+
   const repairCalls = [];
   const repairResult = await requestStructuredVision({
     assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
@@ -156,7 +187,7 @@ async function main() {
     }
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
 }
 
 main().catch((error) => {

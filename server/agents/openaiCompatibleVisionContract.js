@@ -4,6 +4,7 @@ const { assertLocalProxyAvailable, classifyTransportError } = require("../provid
 const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
+const { responseKeys } = require("../services/promptModelDiagnostics");
 
 const MAX_PROVIDER_CALLS_PER_IMAGE = 2;
 
@@ -121,7 +122,8 @@ async function requestStructuredVision({ assets, config, contractName, contractE
     if (!choice || choice.finish_reason !== "stop") {
       throw providerError("Visual analyzer response was incomplete", {
         provider, model: config.model, code: "INCOMPLETE_RESPONSE",
-        failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt, providerCallCount
+        failureCategory: "invalid_response", finishReason: choice?.finish_reason || null, providerRequestId, providerLatencyMs: Date.now() - startedAt,
+        providerCallCount, responseKeys: responseKeys(payload)
       });
     }
     const meta = {
