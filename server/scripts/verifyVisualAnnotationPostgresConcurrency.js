@@ -453,6 +453,47 @@ async function verifyPostgresConcurrency() {
     assert.equal(fakeSynthesisCalls, 1, "two PostgreSQL-backed runners execute one fake synthesis call");
     assert.equal(completedVisualRun.synthesisWork.status, "ready");
     assert.equal(completedVisualRun.synthesis.summary, "One durable PostgreSQL synthesis.");
+
+    const expiredVisualRun = {
+      ...structuredClone(visualRun),
+      id: "postgres-expired-visual-research-run",
+      researchQuestion: "Expire once across two PostgreSQL services",
+      status: "analyzing_smoke",
+      quotes: [{
+        ...structuredClone(visualRun.quotes[0]),
+        id: "postgres-expired-smoke-quote",
+        digest: "e".repeat(64),
+        phase: "smoke",
+        operations: { observation: 1, synthesis: 0 },
+        consumed: { observation: 1, synthesis: 0 }
+      }],
+      samples: [{
+        sampleId: "postgres-visual-sample",
+        manifestSampleId: "manifest-postgres-visual-sample",
+        referenceAssetId: "postgres-visual-asset",
+        status: "running",
+        attempts: 1,
+        claim: {
+          claimId: "postgres-expired-observation-claim",
+          claimedAt: "2026-08-07T00:00:00.000Z",
+          leaseExpiresAt: "2026-08-07T00:05:00.000Z"
+        }
+      }],
+      synthesis: null,
+      synthesisWork: undefined,
+      updatedAt: "2026-08-07T00:00:00.000Z"
+    };
+    await repository.updateDatabase((db) => ({ ...db, visualResearchRuns: [expiredVisualRun, ...(db.visualResearchRuns || [])] }));
+    const expiryResults = await Promise.all([
+      serviceA.expireStaleClaims({ runId: expiredVisualRun.id }),
+      serviceB.expireStaleClaims({ runId: expiredVisualRun.id })
+    ]);
+    assert.equal(expiryResults.reduce((total, result) => total + result.expiredObservationCount, 0), 1, "two PostgreSQL services persist one observation expiry transition");
+    assert.equal(expiryResults.reduce((total, result) => total + result.expiredSynthesisCount, 0), 0);
+    const expiredPersisted = (await repository.readDatabase()).visualResearchRuns.find(({ id }) => id === expiredVisualRun.id);
+    assert.equal(expiredPersisted.samples[0].status, "failed");
+    assert.deepEqual(expiredPersisted.samples[0].failure, { category: "timeout", retryable: true });
+    assert.equal(fakeSynthesisCalls, 1, "claim expiry makes no fake provider call");
   } finally {
     await observerPool.end();
     await repository.getPool().end();
@@ -471,7 +512,7 @@ async function main() {
   }
   await verifyPostgresConcurrency();
   await verifyJsonInterprocessMutationLock();
-  console.log(JSON.stringify({ ok: true, postgresCases: 10, jsonCases: 2 }, null, 2));
+  console.log(JSON.stringify({ ok: true, postgresCases: 11, jsonCases: 2, expiredProviderCalls: 0 }, null, 2));
 }
 
 main().catch((error) => {

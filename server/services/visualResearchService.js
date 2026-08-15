@@ -138,8 +138,7 @@ function modelContract(source) {
 function sameContract(run, projectId, manifestDigest, model) {
   return run.projectId === projectId
     && run.manifestDigest === manifestDigest
-    && run.model?.provider === model.provider
-    && run.model?.requestedModel === model.requestedModel;
+    && run.model?.contractDigest === model.contractDigest;
 }
 
 function sanitizeFailure(input) {
@@ -264,6 +263,9 @@ function derivedStatus(run) {
     return "analyzing_smoke";
   }
   if (counts.pending || counts.running || counts.waiting) return "analyzing_remaining";
+  if (run.synthesisWork?.status === "failed") {
+    return run.synthesisWork.failure?.retryable === true ? "synthesis_failed_retryable" : "synthesis_failed_terminal";
+  }
   return "awaiting_synthesis";
 }
 
@@ -652,6 +654,7 @@ function createVisualResearchService({
   }
 
   async function getOperationQuote({ runId, phase, sampleId, actor } = {}) {
+    await expireStaleClaims({ runId });
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
@@ -747,7 +750,7 @@ function createVisualResearchService({
       const nowIso = now.toISOString();
       let quoteIndex = -1;
       const index = run.samples.findIndex((sample, sampleIndex) => {
-        if (!(sample.status === "pending" || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso))) return false;
+        if (sample.status !== "pending") return false;
         const phase = sample.quotePhase || (sampleIndex === 0 ? "smoke" : "completion");
         const sampleId = phase === "observation_retry" ? sample.sampleId : null;
         quoteIndex = (run.quotes || []).findIndex((quote) => quote.confirmedAt
@@ -925,7 +928,7 @@ function createVisualResearchService({
       const now = nowDate(clock);
       const nowIso = now.toISOString();
       const work = run.synthesisWork;
-      if (work.status === "failed" || (work.status === "running" && text(work.claim?.leaseExpiresAt) > nowIso)) return db;
+      if (work.status === "failed" || work.status === "running") return db;
       const quoteIndex = (run.quotes || []).findIndex((quote) => quote.confirmedAt
         && quote.providerContractDigest === run.model.contractDigest
         && quote.consumed.synthesis < quote.operations.synthesis);
@@ -1035,6 +1038,44 @@ function createVisualResearchService({
       return replaceRun(db, result);
     });
     return publicRun(result);
+  }
+
+  async function expireStaleClaims({ runId } = {}) {
+    const targetRunId = text(runId);
+    let expiredObservationCount = 0;
+    let expiredSynthesisCount = 0;
+    await mutate((db) => {
+      const now = nowDate(clock).toISOString();
+      if (targetRunId) findRun(db, targetRunId);
+      const visualResearchRuns = (db.visualResearchRuns || []).map((storedRun) => {
+        if ((targetRunId && storedRun.id !== targetRunId) || storedRun.status === "published") return storedRun;
+        let changed = false;
+        const samples = (storedRun.samples || []).map((sample) => {
+          if (sample.status !== "running" || !text(sample.claim?.leaseExpiresAt) || text(sample.claim.leaseExpiresAt) > now) return sample;
+          const { claim, ...base } = sample;
+          expiredObservationCount += 1;
+          changed = true;
+          return { ...base, status: "failed", failure: { category: "timeout", retryable: true } };
+        });
+        let synthesisWork = storedRun.synthesisWork;
+        if (synthesisWork?.status === "running" && text(synthesisWork.claim?.leaseExpiresAt)
+          && text(synthesisWork.claim.leaseExpiresAt) <= now) {
+          synthesisWork = {
+            ...synthesisWork,
+            status: "failed",
+            failure: { category: "timeout", retryable: true },
+            claim: null,
+            updatedAt: now
+          };
+          expiredSynthesisCount += 1;
+          changed = true;
+        }
+        if (!changed) return storedRun;
+        return withDerivedStatus({ ...storedRun, samples, synthesisWork, updatedAt: now });
+      });
+      return { ...db, visualResearchRuns };
+    });
+    return { expiredObservationCount, expiredSynthesisCount };
   }
 
   async function recordRuleDecision({ runId, ruleId, decision, editedStatement, rationale, actor } = {}) {
@@ -1172,6 +1213,7 @@ function createVisualResearchService({
     completeSynthesis,
     failSynthesis,
     retrySynthesis,
+    expireStaleClaims,
     recordRuleDecision,
     publishKnowledge,
     compileConstraintPreview,

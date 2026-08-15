@@ -67,7 +67,7 @@ function terminalForSynthesis(run) {
 }
 
 function approvedWork(run, sample, index, nowIso) {
-  if (!(sample.status === "pending" || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso))) return false;
+  if (sample.status !== "pending") return false;
   const phase = sample.quotePhase || (index === 0 ? "smoke" : "completion");
   const sampleId = phase === "observation_retry" ? sample.sampleId : null;
   return (run.quotes || []).some((quote) => quote.phase === phase
@@ -80,7 +80,7 @@ function claimableSynthesis(run, nowIso) {
   if (!allowance) return false;
   if (!run.synthesisWork) return true;
   if (["pending", "waiting_approval"].includes(run.synthesisWork.status)) return true;
-  return run.synthesisWork.status === "running" && text(run.synthesisWork.claim?.leaseExpiresAt) <= nowIso;
+  return false;
 }
 
 function scheduleVisualResearchRecovery({ recover, onError }) {
@@ -115,7 +115,8 @@ function createVisualResearchRunner({
     || typeof service?.getRunInternal !== "function"
     || typeof service?.claimSynthesis !== "function"
     || typeof service?.completeSynthesis !== "function"
-    || typeof service?.failSynthesis !== "function") {
+    || typeof service?.failSynthesis !== "function"
+    || typeof service?.expireStaleClaims !== "function") {
     throw new TypeError("service must implement the visual research claim lifecycle");
   }
   if (typeof analyzer?.analyzeVisualResearchImage !== "function") {
@@ -264,6 +265,7 @@ function createVisualResearchRunner({
   }
 
   async function recoverInterruptedRuns() {
+    await service.expireStaleClaims();
     const db = await read();
     const nowValue = clock();
     const nowDate = nowValue instanceof Date ? nowValue : new Date(nowValue);

@@ -825,11 +825,207 @@ async function verifySynthesisClaims() {
   assert.equal(Object.hasOwn(ready.synthesisWork, "claim"), false, "public synthesis work never exposes its lease claim");
 }
 
+async function verifyExpiredClaimsAndTerminalReplacement() {
+  const expiredObservationRun = {
+    id: "expired-observation-run",
+    projectId: project.id,
+    ownerUserId: owner.id,
+    researchQuestion: "Expire one observation claim",
+    status: "analyzing_smoke",
+    manifestDigest,
+    model: providerContract,
+    approvals: { smoke: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" }, remaining: null },
+    quotes: [{
+      id: "expired-observation-quote",
+      digest: "e".repeat(64),
+      phase: "smoke",
+      sampleId: null,
+      provider: "mock",
+      requestedModel: "vision-test",
+      providerContractDigest: providerContract.contractDigest,
+      operations: { observation: 1, synthesis: 0 },
+      totalCalls: 1,
+      observationCostCny: 0.25,
+      synthesisCostCny: 0.75,
+      estimatedCostCny: 0.25,
+      createdAt: "2026-08-14T00:00:00.000Z",
+      expiresAt: "2026-08-14T00:15:00.000Z",
+      observationDigest: "f".repeat(64),
+      confirmedBy: owner.id,
+      confirmedAt: "2026-08-14T00:00:00.000Z",
+      consumed: { observation: 1, synthesis: 0 }
+    }],
+    samples: [{
+      sampleId: "sample-1",
+      manifestSampleId: "sample-1-manifest",
+      referenceAssetId: "asset-1",
+      status: "running",
+      attempts: 1,
+      claim: {
+        claimId: "expired-observation-claim",
+        claimedAt: "2026-08-14T00:00:00.000Z",
+        leaseExpiresAt: "2026-08-14T00:05:00.000Z"
+      }
+    }],
+    synthesis: null,
+    decisions: [],
+    createdBy: owner.id,
+    createdAt: "2026-08-14T00:00:00.000Z",
+    updatedAt: "2026-08-14T00:00:00.000Z"
+  };
+  const expiredSynthesisRun = {
+    ...structuredClone(expiredObservationRun),
+    id: "expired-synthesis-run",
+    researchQuestion: "Expire one synthesis claim",
+    approvals: {
+      smoke: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" },
+      remaining: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" }
+    },
+    samples: [{
+      sampleId: "sample-1",
+      manifestSampleId: "sample-1-manifest",
+      referenceAssetId: "asset-1",
+      status: "ready",
+      attempts: 1,
+      observation: observationFor("sample-1")
+    }]
+  };
+  const synthesisObservationDigest = visualResearchObservationDigest(expiredSynthesisRun);
+  expiredSynthesisRun.synthesisWork = {
+    status: "running",
+    observationDigest: synthesisObservationDigest,
+    providerContractDigest: providerContract.contractDigest,
+    attempts: 1,
+    failure: null,
+    claim: {
+      claimId: "expired-synthesis-claim",
+      claimedAt: "2026-08-14T00:00:00.000Z",
+      leaseExpiresAt: "2026-08-14T00:05:00.000Z"
+    },
+    updatedAt: "2026-08-14T00:00:00.000Z"
+  };
+  expiredSynthesisRun.quotes = [{
+    ...expiredSynthesisRun.quotes[0],
+    id: "expired-synthesis-quote",
+    digest: "a".repeat(64),
+    phase: "completion",
+    operations: { observation: 0, synthesis: 1 },
+    totalCalls: 1,
+    estimatedCostCny: 0.75,
+    observationDigest: synthesisObservationDigest,
+    consumed: { observation: 0, synthesis: 1 }
+  }];
+  let expiryDb = {
+    visualResearchRuns: [expiredObservationRun, expiredSynthesisRun],
+    visualAnnotationProjects: [project],
+    visualAnnotationSamples: [sample("sample-1", "asset-1")],
+    referenceAssets: [{ id: "asset-1", ownerUserId: owner.id }]
+  };
+  const expiryService = createVisualResearchService({
+    readDatabase: async () => expiryDb,
+    updateDatabase: async (updater) => { expiryDb = await updater(expiryDb); return expiryDb; },
+    createId: (prefix) => `${prefix}-expiry`,
+    clock: () => new Date("2026-08-14T00:10:00.000Z"),
+    projectService: { getProjectInternal: async () => project },
+    resolveVisualResearchProviderContract: () => providerContract
+  });
+
+  assert.deepEqual(await expiryService.expireStaleClaims({ runId: expiredObservationRun.id }), {
+    expiredObservationCount: 1,
+    expiredSynthesisCount: 0
+  });
+  const expiredObservation = await expiryService.getRunInternal(expiredObservationRun.id);
+  assert.equal(expiredObservation.samples[0].status, "failed");
+  assert.deepEqual(expiredObservation.samples[0].failure, { category: "timeout", retryable: true });
+  assert.equal(expiredObservation.samples[0].claim, undefined);
+  const observationRetryQuote = await expiryService.getOperationQuote({
+    runId: expiredObservationRun.id,
+    phase: "observation_retry",
+    sampleId: "sample-1",
+    actor: owner
+  });
+  assert.equal(observationRetryQuote.operations.observation, 1);
+  assert.equal(observationRetryQuote.confirmedAt, null);
+  await assert.rejects(
+    () => expiryService.completeObservation({
+      runId: expiredObservationRun.id,
+      sampleId: "sample-1",
+      claimId: "expired-observation-claim",
+      observation: observationFor("sample-1")
+    }),
+    { code: "VISUAL_RESEARCH_CLAIM_STALE" }
+  );
+
+  assert.deepEqual(await expiryService.expireStaleClaims({ runId: expiredSynthesisRun.id }), {
+    expiredObservationCount: 0,
+    expiredSynthesisCount: 1
+  });
+  const expiredSynthesis = await expiryService.getRunInternal(expiredSynthesisRun.id);
+  assert.equal(expiredSynthesis.synthesisWork.status, "failed");
+  assert.deepEqual(expiredSynthesis.synthesisWork.failure, { category: "timeout", retryable: true });
+  assert.equal(expiredSynthesis.synthesisWork.claim, null);
+  const synthesisRetryQuote = await expiryService.getOperationQuote({ runId: expiredSynthesisRun.id, phase: "synthesis_retry", actor: owner });
+  assert.equal(synthesisRetryQuote.operations.synthesis, 1);
+  assert.equal(synthesisRetryQuote.confirmedAt, null);
+  await assert.rejects(
+    () => expiryService.completeSynthesis({
+      runId: expiredSynthesisRun.id,
+      claimId: "expired-synthesis-claim",
+      expectedObservationDigest: synthesisObservationDigest,
+      synthesis: synthesisFixture({ summary: "Must stay stale.", denominators: { curated: 1, included: 1, ready: 1, failed: 0, excluded: 0 } })
+    }),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_CLAIM_STALE" }
+  );
+
+  const terminalRun = {
+    ...structuredClone(expiredSynthesisRun),
+    id: "terminal-contract-run",
+    researchQuestion: "Original contract",
+    status: "awaiting_synthesis",
+    synthesisWork: {
+      status: "failed",
+      observationDigest: synthesisObservationDigest,
+      providerContractDigest: providerContract.contractDigest,
+      attempts: 1,
+      failure: { category: "invalid_request", retryable: false },
+      claim: null,
+      updatedAt: "2026-08-14T00:06:00.000Z"
+    }
+  };
+  let replacementDb = {
+    visualResearchRuns: [terminalRun],
+    visualAnnotationProjects: [project],
+    visualAnnotationSamples: [sample("sample-1", "asset-1")],
+    referenceAssets: [{ id: "asset-1", ownerUserId: owner.id }]
+  };
+  const replacementService = createVisualResearchService({
+    readDatabase: async () => replacementDb,
+    updateDatabase: async (updater) => { replacementDb = await updater(replacementDb); return replacementDb; },
+    createId: () => "changed-contract-run",
+    clock: () => new Date("2026-08-14T00:10:00.000Z"),
+    projectService: { getProjectInternal: async () => project },
+    resolveVisualResearchProviderContract: ({ researchQuestion }) => ({
+      ...providerContract,
+      contractDigest: researchQuestion === "Changed contract" ? "c".repeat(64) : providerContract.contractDigest
+    })
+  });
+  assert.equal((await replacementService.getRunPublic(terminalRun.id, owner)).status, "synthesis_failed_terminal");
+  await assert.rejects(
+    () => replacementService.createRun({ projectId: project.id, researchQuestion: "Original contract", actor: owner }),
+    { code: "VISUAL_RESEARCH_RUN_ACTIVE" }
+  );
+  const replacement = await replacementService.createRun({ projectId: project.id, researchQuestion: "Changed contract", actor: owner });
+  assert.equal(replacement.id, "changed-contract-run");
+  assert.equal(replacementDb.visualResearchRuns.length, 2);
+  assert.ok(replacementDb.visualResearchRuns.some(({ id }) => id === terminalRun.id), "the terminal run remains auditable");
+}
+
 async function main() {
   try {
     verifyProviderCatalog();
     await verifyJsonNormalization();
     await verifySynthesisClaims();
+    await verifyExpiredClaimsAndTerminalReplacement();
     await verifyOneImageCompletionQuote();
     const result = await verifyLifecycle();
     console.log(JSON.stringify({ ok: true, samples: 3, included: 2, ...result }, null, 2));

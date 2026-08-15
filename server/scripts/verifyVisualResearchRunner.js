@@ -552,9 +552,12 @@ async function main() {
   assert.equal((await service.getRunInternal("run-approval-race")).samples[0].failure.category, "configuration");
 
   const recovered = await runner.recoverInterruptedRuns();
-  assert.deepEqual(recovered.sort(), ["run-recovery-expired", "run-recovery-pending"]);
+  assert.deepEqual(recovered, ["run-recovery-pending"]);
   assert.equal((await service.getRunInternal("run-recovery-pending")).samples[0].status, "ready");
-  assert.equal((await service.getRunInternal("run-recovery-expired")).samples[0].status, "ready");
+  const expiredRecovery = await service.getRunInternal("run-recovery-expired");
+  assert.equal(expiredRecovery.samples[0].status, "failed");
+  assert.deepEqual(expiredRecovery.samples[0].failure, { category: "timeout", retryable: true });
+  assert.equal(transportCalls.some(({ runId }) => runId === "run-recovery-expired"), false, "recovery never auto-replays an expired paid claim");
   const unapproved = await service.getRunInternal("run-recovery-unapproved");
   assert.equal(unapproved.samples[0].status, "pending", "recovery does not run unapproved work");
   assert.equal(unapproved.approvals.smoke, null, "recovery never creates provider approval");
@@ -607,7 +610,7 @@ async function main() {
   assert.equal(JSON.stringify(transportCalls).includes("private/visual-research"), false, "private object keys never reach the observation adapter");
   assert.ok(providerConfigs.every((config) => config.role === "visual_analyzer" && config.provider === "mock" && config.model === "vision-test"), "persisted provider/model approval is rehydrated through the configured visual-analyzer role");
   assert.equal(resolvedAssetIds.length, transportCalls.length, "each analyzed sample resolves its private image exactly once");
-  const expectedTransportCalls = 8;
+  const expectedTransportCalls = 7;
   assert.equal(transportCalls.length, expectedTransportCalls, "fake transport count matches analyzed samples and performs no real calls");
 
   let terminalReads = 0;
@@ -627,7 +630,8 @@ async function main() {
       },
       claimSynthesis: async () => null,
       completeSynthesis: async () => undefined,
-      failSynthesis: async () => undefined
+      failSynthesis: async () => undefined,
+      expireStaleClaims: async () => ({ expiredObservationCount: 0, expiredSynthesisCount: 0 })
     },
     observationAdapter,
     synthesizer: null,
