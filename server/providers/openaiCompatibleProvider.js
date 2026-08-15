@@ -7,6 +7,7 @@ const { assetToDataUrl } = require("../services/imageContentService");
 const {
   assertLocalProxyAvailable,
   classifyTransportError,
+  providerFailureCategory,
   withTransientRetry
 } = require("./providerTransport");
 
@@ -724,7 +725,7 @@ async function resolveAsyncImageTask(response, config, input = {}) {
         provider: config.providerLabel,
         upstreamTaskId: taskId,
         providerStatus: status || "failed",
-        failureCategory: "upstream"
+        failureCategory: providerFailureCategory(taskError, "upstream")
       });
     }
 
@@ -1158,5 +1159,6 @@ async function generateWithConfig(input, config = {}) {
 module.exports = {
   downloadGeneratedImage,
   generateWithConfig,
+  normalizeAspectRatio,
   validatedRequestedCount
 };
