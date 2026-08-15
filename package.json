@@ -72,6 +72,7 @@
     "verify:generation-state": "node server/scripts/verifyGenerationState.js",
     "verify:generation-scheduler": "node server/scripts/verifyGenerationScheduler.js",
     "verify:generation-slot-claims": "node server/scripts/verifyGenerationSlotClaims.js",
+    "verify:mock-suite-repair": "node server/scripts/verifyMockSuiteArtifactRepair.js",
     "verify:workspace-drafts": "node server/scripts/verifyWorkspaceDrafts.js",
     "verify:workspace-result-reads": "node server/scripts/verifyWorkspaceResultReadStore.js",
     "verify:workspace-coordinator": "node server/scripts/verifyWorkspaceCoordinator.js",
