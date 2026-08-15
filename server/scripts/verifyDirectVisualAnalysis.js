@@ -30,6 +30,7 @@ async function main() {
   assert.equal(validateDirectVisualReport(report(12), 12).perImage.length, 12);
   await rejects(async () => validateDirectVisualReport({ ...report(2), perImage: [{ imageIndex: 1, note: "重复。" }, { imageIndex: 1, note: "重复。" }] }, 2), "duplicate image indexes fail");
   await rejects(async () => validateDirectVisualReport({ ...report(2), perImage: [{ imageIndex: 1, note: "正常。" }, { imageIndex: 3, note: "越界。" }] }, 2), "out-of-range image indexes fail");
+  await rejects(async () => validateDirectVisualReport({ ...report(2), perImage: [{ imageIndex: 2, note: "倒序。" }, { imageIndex: 1, note: "倒序。" }] }, 2), "per-image notes preserve input order");
   await rejects(async () => validateDirectVisualReport({ ...report(1), reusablePatterns: [{ pattern: "居中", imageIndexes: [1], confidence: 1.1 }] }, 1), "invalid confidence fails");
   await rejects(async () => validateDirectVisualReport({ ...report(1), summary: "这种构图会提高转化率。" }, 1), "commercial causality fails");
   assert.equal(extractAndValidateDirectVisualReport(`\`\`\`json\n${JSON.stringify(report(1))}\n\`\`\``, 1).summary, report(1).summary);
@@ -59,14 +60,17 @@ async function main() {
   assert.equal(analyzerCalls, 0, "quote makes no analyzer call");
   await rejects(() => service.analyze({ ...input, actor: { id: "owner-1", role: "operator" }, confirm: false }), "unconfirmed analysis fails");
   assert.equal(analyzerCalls, 0, "unconfirmed analysis makes no analyzer call");
+  await rejects(() => service.analyze({ assetIds: [], question: "分析", actor: { id: "owner-1" }, confirm: true }), "confirmed zero assets fail before analyzer");
+  await rejects(() => service.analyze({ assetIds: [...input.assetIds, "asset-13"], question: "分析", actor: { id: "owner-1" }, confirm: true }), "confirmed thirteen assets fail before analyzer");
+  for (const privateQuestion of ["objectKey=private/reference.png", "storage key private/reference.png", "accessKeyId=AKIA_TEST_ONLY"]) {
+    await rejects(() => service.analyze({ ...input, question: privateQuestion, actor: { id: "owner-1", role: "operator" }, confirm: true }), "private question fails before analyzer");
+  }
+  assert.equal(analyzerCalls, 0, "invalid confirmed analyses make no analyzer calls");
   const analyzed = await service.analyze({ ...input, actor: { id: "owner-1", role: "operator" }, confirm: true });
   assert.equal(analyzerCalls, 1, "confirmed analysis makes exactly one call");
   assert.deepEqual(receivedAssets.map((asset) => asset.id), input.assetIds, "assets preserve requested ordering");
   assert.equal(analyzed.report.perImage.length, 12);
   assert.deepEqual(analyzed.meta, { provider: "test-provider", model: "test-model", usage: { totalTokens: 23 }, providerRequestId: "request-safe" });
-  await rejects(() => service.quote({ assetIds: [], question: "分析", actor: { id: "owner-1" } }), "zero assets fail before analyzer");
-  await rejects(() => service.quote({ assetIds: [...input.assetIds, "asset-13"], question: "分析", actor: { id: "owner-1" } }), "thirteen assets fail before analyzer");
-  assert.equal(analyzerCalls, 1, "invalid counts make no analyzer calls");
 
   let transportCalls = 0;
   let requestBody;
@@ -94,7 +98,7 @@ async function main() {
   }), "malformed adapter output fails");
   assert.equal(malformedCalls, 1, "malformed output never triggers a second call");
 
-  console.log(JSON.stringify({ ok: true, cases: 16, analyzerCalls, transportCalls, malformedCalls }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 22, analyzerCalls, transportCalls, malformedCalls }, null, 2));
 }
 
 main().catch((error) => {

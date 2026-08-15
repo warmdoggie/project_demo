@@ -69,7 +69,7 @@ function perImage(value, count) {
   const seen = new Set();
   return value.map((item, index) => {
     exactKeys(item, ["imageIndex", "note"], `perImage[${index}]`);
-    if (!Number.isInteger(item.imageIndex) || item.imageIndex < 1 || item.imageIndex > count || seen.has(item.imageIndex)) {
+    if (!Number.isInteger(item.imageIndex) || item.imageIndex < 1 || item.imageIndex > count || seen.has(item.imageIndex) || item.imageIndex !== index + 1) {
       throw invalid(`perImage[${index}].imageIndex is invalid`);
     }
     seen.add(item.imageIndex);

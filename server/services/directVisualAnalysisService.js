@@ -18,7 +18,7 @@ function assetIds(input) {
 
 function question(input) {
   const value = text(input?.question);
-  if (value.length > 2000 || /https?:\/\/|\b(?:api[_ -]?key|authorization|bearer\s+\S+|secret|password)\b/i.test(value)) {
+  if (value.length > 2000 || /https?:\/\/|\b(?:api[_ -]?key|authorization|bearer\s+\S+|secret|password|object[_ -]?key|storage[_ -]?key|access[_ -]?key(?:[_ -]?id)?|accesskeyid)\b/i.test(value)) {
     throw createHttpError(400, "VALIDATION_ERROR", "Question contains unsupported private data");
   }
   return value || "分析这些图片的构图、排版、视觉元素和可复用规律。";
