@@ -29,6 +29,68 @@ async function main() {
   assert.equal(result.meta.providerRequestId, "req-1");
   assert.equal(result.meta.usage.totalTokens, 15);
 
+  let emptyChoiceCalls = 0;
+  const recoveredEmptyChoice = await requestStructuredVision({
+    assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
+    config: {
+      ...config,
+      transientResponseAttempts: 2,
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        emptyChoiceCalls += 1;
+        if (emptyChoiceCalls === 1) {
+          return new Response(JSON.stringify({ code: 200, data: {} }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          code: 200,
+          data: {
+            model: "vision-test-resolved",
+            choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ answer: "ok" }) } }]
+          }
+        }), { status: 200, headers: { "x-request-id": "req-recovered" } });
+      }
+    },
+    contractName: "product_visual_ir", policy: "Observe only.", task: { kind: "test" },
+    contractExample: { answer: "ok" },
+    validate: (value) => {
+      assert.deepEqual(value, { answer: "ok" });
+      return value;
+    }
+  });
+  assert.equal(emptyChoiceCalls, 2, "a transient HTTP 200 response without choices is retried once");
+  assert.equal(recoveredEmptyChoice.meta.providerCallCount, 2);
+  assert.equal(recoveredEmptyChoice.meta.providerRequestId, "req-recovered");
+
+  let cappedCalls = 0;
+  await assert.rejects(() => requestStructuredVision({
+    assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
+    config: {
+      ...config,
+      transientResponseAttempts: 2,
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        cappedCalls += 1;
+        if (cappedCalls === 1) return new Response(JSON.stringify({ code: 200, data: {} }), { status: 200 });
+        const content = cappedCalls === 2 ? { unexpected: "field" } : { answer: "ok" };
+        return new Response(JSON.stringify({
+          model: "vision-test-resolved",
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify(content) } }]
+        }), { status: 200 });
+      }
+    },
+    contractName: "product_visual_ir", policy: "Observe only.", task: { kind: "test" }, contractExample: { answer: "ok" },
+    validate: (value) => {
+      if (!Object.hasOwn(value, "answer") || Object.keys(value).length !== 1) {
+        const error = new Error("Expected answer only");
+        error.code = "VALIDATION_ERROR";
+        error.details = { repairable: true };
+        throw error;
+      }
+      return value;
+    }
+  }), (error) => error.failureCategory === "invalid_response" && error.providerCallCount === 2);
+  assert.equal(cappedCalls, 2, "transient recovery and schema repair share the two-completion image budget");
+
   const repairCalls = [];
   const repairResult = await requestStructuredVision({
     assets: [{ id: "asset-1", mimeType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" }],
@@ -94,7 +156,7 @@ async function main() {
     }
   );
 
-  console.log(JSON.stringify({ ok: true, cases: 14 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
 }
 
 main().catch((error) => {

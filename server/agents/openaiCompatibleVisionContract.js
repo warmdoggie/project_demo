@@ -5,6 +5,8 @@ const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCo
 const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 
+const MAX_PROVIDER_CALLS_PER_IMAGE = 2;
+
 function endpoint(baseUrl, requestPath = "/chat/completions") {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(requestPath).replace(/^\//, "")}`;
 }
@@ -56,48 +58,66 @@ async function requestStructuredVision({ assets, config, contractName, contractE
   let providerCallCount = 0;
 
   async function requestCompletion(messages) {
-    const startedAt = Date.now();
+    const configuredAttempts = Number(config.transientResponseAttempts ?? process.env.PROMPT_AGENT_TRANSIENT_RESPONSE_ATTEMPTS ?? 2);
+    const maxAttempts = Number.isInteger(configuredAttempts) ? Math.min(Math.max(configuredAttempts, 1), 2) : 2;
+    let startedAt;
     let response;
-    try {
-      await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
-      const dispatcher = String(config.proxyUrl || "").trim()
-        ? (config.dispatcherFactory ? config.dispatcherFactory(config.proxyUrl) : new ProxyAgent(config.proxyUrl))
-        : undefined;
-      providerCallCount += 1;
-      response = await fetchImpl(endpoint(config.baseUrl, config.path), {
-        method: "POST",
-        headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: config.model,
-          stream: false,
-          temperature: 0,
-          max_tokens: Number(config.maxTokens || 3000),
-          response_format: { type: "json_object" },
-          messages
-        }),
-        signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
-        dispatcher
-      });
-    } catch (error) {
-      if (error?.code === "VALIDATION_ERROR") throw error;
-      const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
-      throw providerError(safeFailureMessage(diagnostic.failureCategory), {
-        provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt, providerCallCount
-      });
-    }
+    let payload;
+    let providerRequestId;
+    let data;
+    let choice;
+    for (let attemptNumber = 1; attemptNumber <= maxAttempts; attemptNumber += 1) {
+      if (providerCallCount >= MAX_PROVIDER_CALLS_PER_IMAGE) {
+        throw providerError("Visual analyzer completion budget was exhausted", {
+          provider, model: config.model, code: "PROVIDER_CALL_BUDGET_EXHAUSTED",
+          failureCategory: "invalid_response", providerCallCount
+        });
+      }
+      startedAt = Date.now();
+      try {
+        await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+        const dispatcher = String(config.proxyUrl || "").trim()
+          ? (config.dispatcherFactory ? config.dispatcherFactory(config.proxyUrl) : new ProxyAgent(config.proxyUrl))
+          : undefined;
+        providerCallCount += 1;
+        response = await fetchImpl(endpoint(config.baseUrl, config.path), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: config.model,
+            stream: false,
+            temperature: 0,
+            max_tokens: Number(config.maxTokens || 3000),
+            response_format: { type: "json_object" },
+            messages
+          }),
+          signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+          dispatcher
+        });
+      } catch (error) {
+        if (error?.code === "VALIDATION_ERROR") throw error;
+        const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+        throw providerError(safeFailureMessage(diagnostic.failureCategory), {
+          provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt, providerCallCount
+        });
+      }
 
-    const payload = await response.json().catch(() => null);
-    const providerRequestId = response.headers?.get?.("x-request-id") || payload?.request_id || payload?.data?.request_id || null;
-    if (!response.ok) {
-      const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Visual analyzer returned ${response.status}`;
-      const classification = classifyPromptProviderFailure(response.status, providerMessage);
-      throw providerError(safeFailureMessage(classification.failureCategory), {
-        provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
-        providerCallCount, ...classification
-      });
+      payload = await response.json().catch(() => null);
+      providerRequestId = response.headers?.get?.("x-request-id") || payload?.request_id || payload?.data?.request_id || null;
+      if (!response.ok) {
+        const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Visual analyzer returned ${response.status}`;
+        const classification = classifyPromptProviderFailure(response.status, providerMessage);
+        throw providerError(safeFailureMessage(classification.failureCategory), {
+          provider, model: config.model, statusCode: response.status, providerRequestId, providerLatencyMs: Date.now() - startedAt,
+          providerCallCount, ...classification
+        });
+      }
+      data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
+      choice = data?.choices?.[0];
+      if (choice || attemptNumber === maxAttempts) break;
+      const delayMs = Number(config.retryDelayMs ?? process.env.PROMPT_AGENT_RETRY_DELAY_MS ?? 500);
+      await (config.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(Number.isFinite(delayMs) ? Math.max(0, delayMs) : 500);
     }
-    const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
-    const choice = data?.choices?.[0];
     if (!choice || choice.finish_reason !== "stop") {
       throw providerError("Visual analyzer response was incomplete", {
         provider, model: config.model, code: "INCOMPLETE_RESPONSE",
