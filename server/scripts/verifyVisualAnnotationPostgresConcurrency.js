@@ -5,6 +5,9 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { Pool } = require("pg");
 const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { providerContract: buildProviderContract, quoteDigest, quotePayload } = require("../visualResearch/providerQuote");
 
 const NOW = "2026-08-07T01:00:00.000Z";
 
@@ -44,6 +47,107 @@ function finalization(activeProject, sampleCount = 3) {
     },
     preparedManifestDigest: digest
   };
+}
+
+function persistedCompatibilityFixture(suffix) {
+  const projectId = `compatibility-project-${suffix}`;
+  const manifestDigest = "8".repeat(64);
+  const researchQuestion = "Block a duplicate across repository implementations.";
+  const modelInputs = {
+    provider: "mock",
+    requestedModel: "vision-test",
+    observationCostCny: 0,
+    synthesisCostCny: 0
+  };
+  const binding = {
+    manifestDigest,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    analysisContractVersion: "visual-research-observation-v1",
+    researchQuestion
+  };
+  const legacyDigest = contentDigest({ ...modelInputs, ...binding });
+  const canonicalModel = {
+    ...modelInputs,
+    primaryRequestsPerObservation: 1,
+    maximumRepairRequestsPerObservation: 1,
+    maximumProviderRequestsPerObservation: 2
+  };
+  canonicalModel.contractDigest = contentDigest({ ...canonicalModel, ...binding });
+  return {
+    project: {
+      id: projectId,
+      ownerUserId: "owner-compatibility",
+      status: "prepared",
+      preparedManifestDigest: manifestDigest,
+      preparedManifest: { payloadDigest: manifestDigest }
+    },
+    sample: {
+      id: `compatibility-sample-${suffix}`,
+      projectId,
+      sampleId: `manifest-compatibility-${suffix}`,
+      referenceAssetId: `compatibility-asset-${suffix}`,
+      manifestSample: { normalizedCategory: "face", slot: "hero" },
+      contextFlags: {}
+    },
+    asset: { id: `compatibility-asset-${suffix}`, ownerUserId: "owner-compatibility" },
+    canonicalModel,
+    legacyDigest,
+    run: {
+      id: `compatibility-run-${suffix}`,
+      projectId,
+      ownerUserId: "owner-compatibility",
+      researchQuestion,
+      status: "awaiting_smoke_approval",
+      manifestDigest,
+      model: { ...modelInputs, contractDigest: legacyDigest },
+      approvals: { smoke: null, remaining: null },
+      quotes: [],
+      samples: [{
+        sampleId: `compatibility-sample-${suffix}`,
+        manifestSampleId: `manifest-compatibility-${suffix}`,
+        referenceAssetId: `compatibility-asset-${suffix}`,
+        status: "waiting",
+        attempts: 0
+      }],
+      synthesis: null,
+      decisions: [],
+      createdBy: "owner-compatibility",
+      createdAt: NOW,
+      updatedAt: NOW
+    }
+  };
+}
+
+async function verifyPersistedCompatibility(repository, suffix) {
+  const fixture = persistedCompatibilityFixture(suffix);
+  await repository.writeDatabase({
+    visualAnnotationProjects: [fixture.project],
+    visualAnnotationSamples: [fixture.sample],
+    referenceAssets: [fixture.asset],
+    visualResearchRuns: [fixture.run],
+    visualResearchKnowledgeSnapshots: []
+  });
+  const { createVisualResearchService } = require("../services/visualResearchService");
+  const service = createVisualResearchService({
+    readDatabase: repository.readDatabase,
+    updateDatabase: repository.updateDatabase,
+    createId: () => `unexpected-created-run-${suffix}`,
+    clock: () => new Date(NOW),
+    projectService: { getProjectInternal: async () => fixture.project },
+    resolveVisualResearchProviderContract: () => fixture.canonicalModel
+  });
+  const projected = await service.getRunInternal(fixture.run.id);
+  assert.equal(projected.model.contractDigest, fixture.canonicalModel.contractDigest);
+  assert.equal((await repository.readDatabase()).visualResearchRuns[0].model.contractDigest, fixture.legacyDigest, `${suffix} reads preserve the legacy stored digest`);
+  await assert.rejects(
+    () => service.createRun({
+      projectId: fixture.project.id,
+      researchQuestion: fixture.run.researchQuestion,
+      actor: { id: "owner-compatibility", role: "operator" }
+    }),
+    { code: "VISUAL_RESEARCH_RUN_ACTIVE" },
+    `${suffix} canonical duplicate detection normalizes the active legacy run`
+  );
 }
 
 function runChild(args, env) {
@@ -112,6 +216,10 @@ async function runJsonWorker() {
     assert.equal(Object.hasOwn(finalized.project, "activationLeaseExpiresAt"), false);
     return;
   }
+  if (action === "compatibility") {
+    await verifyPersistedCompatibility(repository, "json");
+    return;
+  }
   throw new Error(`Unknown JSON worker action: ${action}`);
 }
 
@@ -151,6 +259,7 @@ async function verifyJsonInterprocessMutationLock() {
   const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), "visual-annotation-json-concurrency-"));
   const env = { STORAGE_DIR: storageDir, STORAGE_DRIVER: "json" };
   try {
+    await runChild(["json-worker", "compatibility"], env);
     await runChild(["json-worker", "init"], env);
     await runChild(["json-worker", "finalize"], env);
     const markerPath = path.join(storageDir, "worker-a-read");
@@ -184,6 +293,22 @@ async function verifyPostgresConcurrency() {
 
   try {
     await repository.ensureDatabase();
+    await repository.writeDatabase({
+      visualAnnotationProjects: [
+        project("project-claim"),
+        project("project-atomic"),
+        project("project-stale"),
+        project("project-failure"),
+        project("project-expired", {
+          status: "activating",
+          activationClaimId: "expired-token",
+          activationClaimedAt: "2026-08-07T00:00:00.000Z",
+          activationLeaseExpiresAt: "2026-08-07T00:05:00.000Z"
+        })
+      ],
+      tasks: [{ id: "unrelated-task", title: "must survive", createdAt: NOW, updatedAt: NOW }]
+    });
+    await verifyPersistedCompatibility(repository, "postgres");
     await repository.writeDatabase({
       visualAnnotationProjects: [
         project("project-claim"),
@@ -354,13 +479,15 @@ async function verifyPostgresConcurrency() {
       researchQuestion: "Synthesize once across two processes",
       status: "awaiting_synthesis",
       manifestDigest: "a".repeat(64),
-      model: {
-        provider: "mock",
-        requestedModel: "vision-test",
+      model: buildProviderContract({
+        roleConfig: { provider: "mock", model: "vision-test" },
         observationCostCny: 0,
         synthesisCostCny: 0,
-        contractDigest: "b".repeat(64)
-      },
+        manifestDigest: "a".repeat(64),
+        ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+        analysisContractVersion: "visual-research-observation-v1",
+        researchQuestion: "Synthesize once across two processes"
+      }),
       approvals: {
         smoke: { approvedBy: "owner-1", approvedAt: NOW, provider: "mock", requestedModel: "vision-test" },
         remaining: { approvedBy: "owner-1", approvedAt: NOW, provider: "mock", requestedModel: "vision-test" }
@@ -381,21 +508,18 @@ async function verifyPostgresConcurrency() {
       updatedAt: NOW
     };
     const visualObservationDigest = visualResearchObservationDigest(visualRun);
-    visualRun.quotes.push({
-      id: "postgres-completion-quote",
-      digest: "c".repeat(64),
+    const completionPayload = quotePayload({
+      run: visualRun,
       phase: "completion",
       sampleId: null,
-      provider: "mock",
-      requestedModel: "vision-test",
-      providerContractDigest: visualRun.model.contractDigest,
       operations: { observation: 0, synthesis: 1 },
-      totalCalls: 1,
-      observationCostCny: 0,
-      synthesisCostCny: 0,
-      estimatedCostCny: 0,
       createdAt: NOW,
-      expiresAt: "2026-08-07T01:15:00.000Z",
+      expiresAt: "2026-08-07T01:15:00.000Z"
+    });
+    visualRun.quotes.push({
+      id: "postgres-completion-quote",
+      ...completionPayload,
+      digest: quoteDigest(completionPayload, "postgres-completion-quote"),
       observationDigest: visualObservationDigest,
       confirmedBy: "owner-1",
       confirmedAt: NOW,
@@ -458,6 +582,15 @@ async function verifyPostgresConcurrency() {
       ...structuredClone(visualRun),
       id: "postgres-expired-visual-research-run",
       researchQuestion: "Expire once across two PostgreSQL services",
+      model: buildProviderContract({
+        roleConfig: { provider: "mock", model: "vision-test" },
+        observationCostCny: 0,
+        synthesisCostCny: 0,
+        manifestDigest: "a".repeat(64),
+        ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+        analysisContractVersion: "visual-research-observation-v1",
+        researchQuestion: "Expire once across two PostgreSQL services"
+      }),
       status: "analyzing_smoke",
       quotes: [{
         ...structuredClone(visualRun.quotes[0]),
@@ -512,7 +645,7 @@ async function main() {
   }
   await verifyPostgresConcurrency();
   await verifyJsonInterprocessMutationLock();
-  console.log(JSON.stringify({ ok: true, postgresCases: 11, jsonCases: 2, expiredProviderCalls: 0 }, null, 2));
+  console.log(JSON.stringify({ ok: true, postgresCases: 12, jsonCases: 3, expiredProviderCalls: 0 }, null, 2));
 }
 
 main().catch((error) => {

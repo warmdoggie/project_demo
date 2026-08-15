@@ -22,6 +22,8 @@ const {
   MAXIMUM_REPAIR_REQUESTS_PER_OBSERVATION,
   PRIMARY_REQUESTS_PER_OBSERVATION,
   createVisualResearchQuote,
+  isExecutableVisualResearchQuote,
+  normalizePersistedProviderContract,
   quoteDigest
 } = require("../visualResearch/providerQuote");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
@@ -189,7 +191,7 @@ function denominators(run) {
 
 function synthesisAllowanceAvailable(run) {
   return (run.quotes || []).some((quote) => quote.confirmedAt
-    && quote.providerContractDigest === run.model?.contractDigest
+    && isExecutableVisualResearchQuote(quote, run)
     && Number(quote.consumed?.synthesis || 0) < Number(quote.operations?.synthesis || 0));
 }
 
@@ -390,7 +392,7 @@ function publicSample(sample) {
 }
 
 function publicRun(run, { availableTaskScopes = [] } = {}) {
-  const current = withDerivedStatus(run);
+  const current = withDerivedStatus(normalizePersistedProviderContract(run));
   const identifiers = [current.id, current.projectId, current.ownerUserId, current.manifestDigest, current.knowledgeSnapshotId].filter(Boolean).map(text);
   identifiers.forEach(assertSafeTextValue);
   const researchQuestion = text(current.researchQuestion);
@@ -439,7 +441,7 @@ function publicRun(run, { availableTaskScopes = [] } = {}) {
 function findRun(db, runId) {
   const run = (db.visualResearchRuns || []).find((item) => item.id === text(runId));
   if (!run) throw createHttpError(404, "NOT_FOUND", "Visual research run was not found");
-  return run;
+  return normalizePersistedProviderContract(run);
 }
 
 function replaceRun(db, nextRun) {
@@ -553,7 +555,7 @@ function createVisualResearchService({
         analysisContractVersion: OBSERVATION_SCHEMA_VERSION,
         researchQuestion
       }));
-      const active = (db.visualResearchRuns || []).find((run) => run.status !== "published"
+      const active = (db.visualResearchRuns || []).map(normalizePersistedProviderContract).find((run) => run.status !== "published"
         && sameContract(run, projectId, manifestDigest, model));
       if (active) {
         throw createHttpError(409, "VISUAL_RESEARCH_RUN_ACTIVE", "An active visual research run already exists for this manifest and model");
@@ -631,7 +633,7 @@ function createVisualResearchService({
     assertOwnerAction(run, actor);
     const quote = (run.quotes || []).find((item) => item.digest === text(expectedDigest)
       && item.phase === phase && (item.sampleId || null) === (sampleId || null));
-    if (!quote || quote.providerContractDigest !== run.model.contractDigest
+    if (!quote || !isExecutableVisualResearchQuote(quote, run)
       || quote.observationDigest !== visualResearchObservationDigest(run)) {
       throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
     }
@@ -639,6 +641,15 @@ function createVisualResearchService({
       throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_EXPIRED", "The visual research quote expired");
     }
     if (quote.confirmedAt && quote.confirmedBy !== actor.id) {
+      throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
+    }
+    return quote;
+  }
+
+  function idempotentConfirmedQuote(run, { phase, quoteDigest: expectedDigest, actor }) {
+    assertOwnerAction(run, actor);
+    const quote = (run.quotes || []).find((item) => item.digest === text(expectedDigest) && item.phase === phase);
+    if (!quote || !quote.confirmedAt || quote.confirmedBy !== actor.id || !isExecutableVisualResearchQuote(quote, run)) {
       throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
     }
     return quote;
@@ -664,6 +675,7 @@ function createVisualResearchService({
       const observationDigest = visualResearchObservationDigest(run);
       const payload = createVisualResearchQuote({ run, phase, sampleId: text(sampleId) || null, clock });
       const equivalent = (run.quotes || []).find((quote) => !quote.confirmedAt && quote.expiresAt > payload.createdAt
+        && isExecutableVisualResearchQuote(quote, run)
         && quote.observationDigest === observationDigest
         && contentDigest(quoteIdentity(quote)) === contentDigest(quoteIdentity(payload)));
       if (equivalent) {
@@ -694,6 +706,7 @@ function createVisualResearchService({
       const now = nowDate(clock).toISOString();
       if (run.approvals.smoke) {
         if (run.approvals.smoke.quoteDigest !== text(expectedDigest)) throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
+        idempotentConfirmedQuote(run, { phase: "smoke", quoteDigest: expectedDigest, actor });
         result = run;
         return db;
       }
@@ -721,6 +734,7 @@ function createVisualResearchService({
       const now = nowDate(clock).toISOString();
       if (run.approvals.remaining) {
         if (run.approvals.remaining.quoteDigest !== text(expectedDigest)) throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
+        idempotentConfirmedQuote(run, { phase: "completion", quoteDigest: expectedDigest, actor });
         result = run;
         return db;
       }
@@ -755,7 +769,8 @@ function createVisualResearchService({
         const sampleId = phase === "observation_retry" ? sample.sampleId : null;
         quoteIndex = (run.quotes || []).findIndex((quote) => quote.confirmedAt
           && quote.phase === phase && (quote.sampleId || null) === sampleId
-          && quote.providerContractDigest === run.model.contractDigest
+          && isExecutableVisualResearchQuote(quote, run)
+          && Number.isInteger(quote.consumed?.observation) && quote.consumed.observation >= 0
           && quote.consumed.observation < quote.operations.observation);
         return quoteIndex >= 0;
       });
@@ -930,7 +945,8 @@ function createVisualResearchService({
       const work = run.synthesisWork;
       if (work.status === "failed" || work.status === "running") return db;
       const quoteIndex = (run.quotes || []).findIndex((quote) => quote.confirmedAt
-        && quote.providerContractDigest === run.model.contractDigest
+        && isExecutableVisualResearchQuote(quote, run)
+        && Number.isInteger(quote.consumed?.synthesis) && quote.consumed.synthesis >= 0
         && quote.consumed.synthesis < quote.operations.synthesis);
       if (quoteIndex < 0) return db;
       const quote = run.quotes[quoteIndex];
@@ -1048,16 +1064,18 @@ function createVisualResearchService({
       const now = nowDate(clock).toISOString();
       if (targetRunId) findRun(db, targetRunId);
       const visualResearchRuns = (db.visualResearchRuns || []).map((storedRun) => {
-        if ((targetRunId && storedRun.id !== targetRunId) || storedRun.status === "published") return storedRun;
+        if (targetRunId && storedRun.id !== targetRunId) return storedRun;
+        const run = normalizePersistedProviderContract(storedRun);
+        if (run.status === "published") return storedRun;
         let changed = false;
-        const samples = (storedRun.samples || []).map((sample) => {
+        const samples = (run.samples || []).map((sample) => {
           if (sample.status !== "running" || !text(sample.claim?.leaseExpiresAt) || text(sample.claim.leaseExpiresAt) > now) return sample;
           const { claim, ...base } = sample;
           expiredObservationCount += 1;
           changed = true;
           return { ...base, status: "failed", failure: { category: "timeout", retryable: true } };
         });
-        let synthesisWork = storedRun.synthesisWork;
+        let synthesisWork = run.synthesisWork;
         if (synthesisWork?.status === "running" && text(synthesisWork.claim?.leaseExpiresAt)
           && text(synthesisWork.claim.leaseExpiresAt) <= now) {
           synthesisWork = {
@@ -1071,7 +1089,7 @@ function createVisualResearchService({
           changed = true;
         }
         if (!changed) return storedRun;
-        return withDerivedStatus({ ...storedRun, samples, synthesisWork, updatedAt: now });
+        return withDerivedStatus({ ...run, samples, synthesisWork, updatedAt: now });
       });
       return { ...db, visualResearchRuns };
     });

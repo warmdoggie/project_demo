@@ -4,20 +4,28 @@ const { sendError } = require("../utils/response");
 const { createVisualResearchRouter } = require("../routes/visualResearch");
 const { createVisualResearchService, visualResearchObservationDigest } = require("../services/visualResearchService");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { providerContract: buildProviderContract } = require("../visualResearch/providerQuote");
 
 const owner = { id: "owner-1", role: "operator" };
 const admin = { id: "admin-1", role: "admin" };
 const outsider = { id: "outsider-1", role: "operator" };
 const manifestDigest = "a".repeat(64);
-const providerContract = {
-  provider: "provider-test",
-  requestedModel: "vision-test",
-  observationCostCny: 0.25,
-  synthesisCostCny: 0.75,
-  contractDigest: "b".repeat(64),
+function providerContractFor(researchQuestion) {
+  return {
+  ...buildProviderContract({
+    roleConfig: { provider: "provider-test", model: "vision-test" },
+    observationCostCny: 0.25,
+    synthesisCostCny: 0.75,
+    manifestDigest,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    analysisContractVersion: "visual-research-observation-v1",
+    researchQuestion
+  }),
   apiKey: "http-quote-secret",
   baseUrl: "https://private.invalid/provider"
-};
+  };
+}
 let sequence = 0;
 let fakeGenerationCalls = 0;
 const artifactAuthority = createHmacArtifactAuthority({ keyId: "visual-research-http-test", secret: "visual-research-http-test-secret" });
@@ -43,7 +51,7 @@ const service = createVisualResearchService({
   updateDatabase: async (updater) => { db = await updater(db); return db; },
   createId: (prefix) => `${prefix}-${++sequence}`,
   projectService: { getProjectInternal: async () => db.visualAnnotationProjects[0] },
-  resolveVisualResearchProviderContract: () => providerContract,
+  resolveVisualResearchProviderContract: ({ researchQuestion }) => providerContractFor(researchQuestion),
   resolveVisualAnalyzerConfig: () => ({ provider: "provider-test", model: "vision-test" }),
   artifactAuthority
 });
@@ -101,6 +109,20 @@ async function main() {
     assert.deepEqual(created.payload.data.run.model, { provider: "provider-test", requestedModel: "vision-test" });
     assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "outsider")).response.status, 403);
     assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "admin")).response.status, 200);
+
+    const canonicalStoredModel = structuredClone(db.visualResearchRuns[0].model);
+    db.visualResearchRuns[0].model = {
+      provider: canonicalStoredModel.provider,
+      requestedModel: canonicalStoredModel.requestedModel,
+      observationCostCny: canonicalStoredModel.observationCostCny,
+      synthesisCostCny: canonicalStoredModel.synthesisCostCny,
+      primaryRequestsPerObservation: 1,
+      contractDigest: canonicalStoredModel.contractDigest
+    };
+    const partialContract = await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "owner");
+    assert.equal(partialContract.response.status, 409);
+    assert.equal(partialContract.payload.error.code, "VISUAL_RESEARCH_PROVIDER_CONTRACT_INVALID");
+    db.visualResearchRuns[0].model = canonicalStoredModel;
 
     const unconfirmedSmoke = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "owner", { confirm: "true" });
     assert.equal(unconfirmedSmoke.response.status, 400);

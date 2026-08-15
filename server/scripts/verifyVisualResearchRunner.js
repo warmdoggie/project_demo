@@ -4,28 +4,25 @@ const { createVisualResearchService } = require("../services/visualResearchServi
 const { createVisualResearchRunner, scheduleVisualResearchRecovery } = require("../services/visualResearchRunner");
 const { createVisualResearchSynthesisTransport } = require("../agents/visualResearchSynthesisTransport");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const { providerContract: buildProviderContract, quoteDigest, quotePayload } = require("../visualResearch/providerQuote");
 const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
 
 const now = "2026-08-14T00:00:00.000Z";
 const approval = { approvedBy: "owner-1", approvedAt: now, provider: "mock", requestedModel: "vision-test" };
-const providerContractDigest = "b".repeat(64);
-
-function confirmedQuote(id, phase, operations, consumed, sampleId = null) {
-  return {
-    id,
-    digest: id.padEnd(64, "0").slice(0, 64),
+function confirmedQuote(run, id, phase, operations, consumed, sampleId = null) {
+  const payload = quotePayload({
+    run,
     phase,
     sampleId,
-    provider: "mock",
-    requestedModel: "vision-test",
-    providerContractDigest,
     operations,
-    totalCalls: operations.observation + operations.synthesis,
-    observationCostCny: 0,
-    synthesisCostCny: 0,
-    estimatedCostCny: 0,
     createdAt: now,
-    expiresAt: "2026-08-14T00:15:00.000Z",
+    expiresAt: "2026-08-14T00:15:00.000Z"
+  });
+  return {
+    id,
+    ...payload,
+    digest: quoteDigest(payload, id),
     observationDigest: "a".repeat(64),
     confirmedBy: "owner-1",
     confirmedAt: now,
@@ -69,7 +66,15 @@ function runFixture(id, samples, approvals = { smoke: approval, remaining: appro
     researchQuestion: "Extract reusable hero-image rules.",
     status: "analyzing_remaining",
     manifestDigest: `manifest-digest-${id}`,
-    model: { provider: "mock", requestedModel: "vision-test", observationCostCny: 0, synthesisCostCny: 0, contractDigest: providerContractDigest },
+    model: buildProviderContract({
+      roleConfig: { provider: "mock", model: "vision-test" },
+      observationCostCny: 0,
+      synthesisCostCny: 0,
+      manifestDigest: `manifest-digest-${id}`,
+      ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+      analysisContractVersion: "visual-research-observation-v1",
+      researchQuestion: "Extract reusable hero-image rules."
+    }),
     approvals,
     quotes: [],
     samples,
@@ -81,12 +86,13 @@ function runFixture(id, samples, approvals = { smoke: approval, remaining: appro
   };
   if (approvals.smoke?.provider === "mock" && approvals.smoke?.requestedModel === "vision-test") {
     const consumed = samples[0]?.status === "pending" || samples[0]?.status === "waiting" ? 0 : 1;
-    run.quotes.push(confirmedQuote(`${id}-smoke`, "smoke", { observation: 1, synthesis: 0 }, { observation: consumed, synthesis: 0 }));
+    run.quotes.push(confirmedQuote(run, `${id}-smoke`, "smoke", { observation: 1, synthesis: 0 }, { observation: consumed, synthesis: 0 }));
   }
   if (approvals.remaining?.provider === "mock" && approvals.remaining?.requestedModel === "vision-test") {
     const remainingSamples = samples.slice(1);
     const consumed = remainingSamples.filter((sample) => !["pending", "waiting"].includes(sample.status)).length;
     run.quotes.push(confirmedQuote(
+      run,
       `${id}-completion`,
       "completion",
       { observation: remainingSamples.length, synthesis: 1 },
@@ -95,6 +101,7 @@ function runFixture(id, samples, approvals = { smoke: approval, remaining: appro
   }
   samples.filter((sample) => sample.quotePhase === "observation_retry").forEach((sample) => {
     run.quotes.push(confirmedQuote(
+      run,
       `${id}-${sample.sampleId}-retry`,
       "observation_retry",
       { observation: 1, synthesis: 0 },
@@ -123,6 +130,118 @@ function observationPayload(task) {
   };
 }
 
+async function verifyLegacyQuoteNotConsumed() {
+  const manifestDigest = "9".repeat(64);
+  const researchQuestion = "Do not spend an old undisclosed allowance.";
+  const legacyModel = {
+    provider: "mock",
+    requestedModel: "vision-test",
+    observationCostCny: 0,
+    synthesisCostCny: 0
+  };
+  legacyModel.contractDigest = contentDigest({
+    provider: legacyModel.provider,
+    requestedModel: legacyModel.requestedModel,
+    observationCostCny: legacyModel.observationCostCny,
+    synthesisCostCny: legacyModel.synthesisCostCny,
+    manifestDigest,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    analysisContractVersion: "visual-research-observation-v1",
+    researchQuestion
+  });
+  const canonicalModel = buildProviderContract({
+    roleConfig: { provider: "mock", model: "vision-test" },
+    observationCostCny: 0,
+    synthesisCostCny: 0,
+    manifestDigest,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    analysisContractVersion: "visual-research-observation-v1",
+    researchQuestion
+  });
+  const run = {
+    id: "legacy-quote-runner-run",
+    projectId: "legacy-quote-project",
+    ownerUserId: "owner-1",
+    researchQuestion,
+    status: "analyzing_smoke",
+    manifestDigest,
+    model: legacyModel,
+    approvals: { smoke: { ...approval, quoteDigest: "legacy-runner-quote" }, remaining: null },
+    quotes: [],
+    samples: [storedSample("legacy-quote-sample", "pending")],
+    synthesis: null,
+    decisions: [],
+    createdBy: "owner-1",
+    createdAt: now,
+    updatedAt: now
+  };
+  const oldPayload = {
+    phase: "smoke",
+    sampleId: null,
+    provider: "mock",
+    requestedModel: "vision-test",
+    providerContractDigest: canonicalModel.contractDigest,
+    operations: { observation: 1, synthesis: 0 },
+    totalCalls: 1,
+    observationCostCny: 0,
+    synthesisCostCny: 0,
+    estimatedCostCny: 0,
+    createdAt: now,
+    expiresAt: "2026-08-14T00:15:00.000Z"
+  };
+  const quoteId = "legacy-runner-quote";
+  run.quotes.push({
+    id: quoteId,
+    ...oldPayload,
+    digest: quoteDigest(oldPayload, quoteId),
+    observationDigest: "0".repeat(64),
+    confirmedBy: "owner-1",
+    confirmedAt: now,
+    consumed: { observation: 0, synthesis: 0 }
+  });
+  run.approvals.smoke.quoteDigest = run.quotes[0].digest;
+
+  let compatibilityDb = {
+    visualResearchRuns: [run],
+    visualAnnotationSamples: [sourceSample("legacy-quote-sample", "legacy-quote-project")],
+    referenceAssets: [{ id: "asset-legacy-quote-sample", ownerUserId: "owner-1", mimeType: "image/png" }]
+  };
+  const readDatabase = async () => compatibilityDb;
+  const service = createVisualResearchService({
+    readDatabase,
+    updateDatabase: async (updater) => { compatibilityDb = await updater(compatibilityDb); return compatibilityDb; },
+    clock: () => new Date(now)
+  });
+  let fakeProviderCalls = 0;
+  let claimAttempts = 0;
+  const runner = createVisualResearchRunner({
+    service: {
+      ...service,
+      async claimNextObservation(runId) {
+        claimAttempts += 1;
+        if (claimAttempts > 2) throw new Error("audit-only quote created a runner claim loop");
+        return service.claimNextObservation(runId);
+      }
+    },
+    readDatabase,
+    observationAdapter: {
+      async analyzeVisualResearchImage(input) {
+        fakeProviderCalls += 1;
+        return observationPayload(input.task);
+      }
+    },
+    synthesizer: { synthesizeVisualResearch: async () => assert.fail("legacy quote must not reach synthesis") },
+    assetToDataUrl: async () => "data:image/png;base64,aW1hZ2U=",
+    providerConfigForRun: () => ({ provider: "mock", model: "vision-test" }),
+    clock: () => new Date(now)
+  });
+  await runner.wake(run.id);
+  assert.equal(claimAttempts, 1, "an audit-only legacy quote cannot keep recovery spinning");
+  assert.equal(fakeProviderCalls, 0, "an audit-only legacy quote never reaches the provider adapter");
+  assert.equal(compatibilityDb.visualResearchRuns[0].quotes[0].consumed.observation, 0);
+  assert.equal(compatibilityDb.visualResearchRuns[0].samples[0].status, "pending");
+}
+
 async function main() {
   let detachedRecoveryCalls = 0;
   const scheduled = scheduleVisualResearchRecovery({
@@ -137,6 +256,7 @@ async function main() {
   assert.equal(detachedRecoveryCalls, 1);
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   process.env.VISUAL_ANALYZER_MODEL = "vision-test";
+  await verifyLegacyQuoteNotConsumed();
   let structuredTransportCalls = 0;
   let structuredRequest;
   const synthesisTransport = createVisualResearchSynthesisTransport({
@@ -546,10 +666,15 @@ async function main() {
     },
     clock: () => new Date(now)
   });
-  await approvalRaceRunner.wake("run-approval-race");
+  await assert.rejects(
+    () => approvalRaceRunner.wake("run-approval-race"),
+    { code: "VISUAL_RESEARCH_PROVIDER_CONTRACT_INVALID" },
+    "a provider contract changed after claim fails closed"
+  );
   assert.equal(transportCalls.length, callsBeforeApprovalRace, "approval changes after claim cause zero provider calls");
   assert.equal(resolvedAssetIds.length, resolutionsBeforeApprovalRace, "approval is revalidated before bytes are resolved");
-  assert.equal((await service.getRunInternal("run-approval-race")).samples[0].failure.category, "configuration");
+  assert.equal(db.visualResearchRuns.find(({ id }) => id === "run-approval-race").samples[0].status, "running");
+  db = { ...db, visualResearchRuns: db.visualResearchRuns.filter(({ id }) => id !== "run-approval-race") };
 
   const recovered = await runner.recoverInterruptedRuns();
   assert.deepEqual(recovered, ["run-recovery-pending"]);

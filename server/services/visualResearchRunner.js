@@ -5,6 +5,7 @@ const { readDatabase } = require("../repositories/storageRepository");
 const { assetToDataUrl } = require("./imageContentService");
 const { createVisualResearchService } = require("./visualResearchService");
 const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
+const { isExecutableVisualResearchQuote } = require("../visualResearch/providerQuote");
 
 const SAFE_FAILURE_CATEGORIES = new Set([
   "authentication", "configuration", "invalid_request", "invalid_response", "network",
@@ -56,7 +57,7 @@ function createConfiguredSynthesizer() {
 
 function quoteAllows(run, quote, operation) {
   return Boolean(quote?.confirmedAt
-    && quote.providerContractDigest === run.model?.contractDigest
+    && isExecutableVisualResearchQuote(quote, run)
     && Number(quote.consumed?.[operation] || 0) < Number(quote.operations?.[operation] || 0));
 }
 

@@ -13,19 +13,39 @@ const { createHmacArtifactAuthority } = require("../visualOntology/artifactAutho
 const { resolveVisualResearchProviderContract } = require("../config/visualResearchProviderCatalog");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { validateVisualResearchKnowledge } = require("../visualResearch/constraintAdapter");
+const { contentDigest } = require("../visualOntology/artifactSchema");
+const {
+  createVisualResearchQuote,
+  isExecutableVisualResearchQuote,
+  normalizePersistedProviderContract,
+  providerContract: buildProviderContract,
+  quoteDigest
+} = require("../visualResearch/providerQuote");
 
 const owner = { id: "owner-1", role: "operator" };
 const admin = { id: "admin-1", role: "admin" };
 const outsider = { id: "outsider-1", role: "operator" };
 const manifestDigest = "a".repeat(64);
 const artifactAuthority = createHmacArtifactAuthority({ keyId: "visual-research-service-test-key", secret: "test-only-visual-research-service-secret" });
-const providerContract = {
-  provider: "mock",
-  requestedModel: "vision-test",
-  observationCostCny: 0.25,
-  synthesisCostCny: 0.75,
-  contractDigest: "b".repeat(64)
-};
+function canonicalProviderContract(researchQuestion, {
+  provider = "mock",
+  requestedModel = "vision-test",
+  observationCostCny = 0.25,
+  synthesisCostCny = 0.75,
+  boundManifestDigest = manifestDigest
+} = {}) {
+  return buildProviderContract({
+    roleConfig: { provider, model: requestedModel },
+    observationCostCny,
+    synthesisCostCny,
+    manifestDigest: boundManifestDigest,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    analysisContractVersion: "visual-research-observation-v1",
+    researchQuestion
+  });
+}
+
+const providerContract = canonicalProviderContract("Extract reusable hero rules");
 let now = "2026-08-14T00:00:00.000Z";
 let sequence = 0;
 
@@ -79,7 +99,7 @@ const service = createVisualResearchService({
   createId: (prefix) => `${prefix}-${++sequence}`,
   clock: () => new Date(now),
   projectService,
-  resolveVisualResearchProviderContract: () => ({ ...providerContract, apiKey: "must-not-persist" }),
+  resolveVisualResearchProviderContract: ({ researchQuestion }) => ({ ...canonicalProviderContract(researchQuestion), apiKey: "must-not-persist" }),
   resolveVisualAnalyzerConfig: () => ({ provider: "mock", model: "vision-test" }),
   artifactAuthority
 });
@@ -253,6 +273,207 @@ function verifyProviderCatalog() {
   assert.notEqual(changedQuestion.contractDigest, resolved.contractDigest, "the immutable provider contract binds the research question");
 }
 
+function persistedContractFixture({ bundle = false, digest = "legacy" } = {}) {
+  const researchQuestion = "Which visual rules repeat?";
+  const modelInputs = {
+    provider: "mock",
+    requestedModel: "vision-test",
+    observationCostCny: 0.25,
+    synthesisCostCny: 0.75
+  };
+  const binding = {
+    manifestDigest,
+    ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+    analysisContractVersion: "visual-research-observation-v1",
+    researchQuestion
+  };
+  const canonicalFields = {
+    ...modelInputs,
+    primaryRequestsPerObservation: 1,
+    maximumRepairRequestsPerObservation: 1,
+    maximumProviderRequestsPerObservation: 2
+  };
+  const legacyDigest = contentDigest({ ...modelInputs, ...binding });
+  const canonicalDigest = contentDigest({ ...canonicalFields, ...binding });
+  return {
+    canonicalDigest,
+    legacyDigest,
+    run: {
+      id: "persisted-compatibility-run",
+      projectId: project.id,
+      ownerUserId: owner.id,
+      researchQuestion,
+      status: "awaiting_smoke_approval",
+      manifestDigest,
+      model: {
+        ...modelInputs,
+        ...(bundle ? {
+          primaryRequestsPerObservation: 1,
+          maximumRepairRequestsPerObservation: 1,
+          maximumProviderRequestsPerObservation: 2
+        } : {}),
+        contractDigest: digest === "canonical" ? canonicalDigest : digest === "legacy" ? legacyDigest : digest
+      },
+      approvals: { smoke: null, remaining: null },
+      quotes: [],
+      samples: [{
+        sampleId: "sample-1",
+        manifestSampleId: "sample-1-manifest",
+        referenceAssetId: "asset-1",
+        status: "waiting",
+        attempts: 0
+      }],
+      synthesis: null,
+      decisions: [],
+      createdBy: owner.id,
+      createdAt: now,
+      updatedAt: now
+    }
+  };
+}
+
+async function verifyPersistedProviderCompatibility() {
+  const canonical = persistedContractFixture({ bundle: true, digest: "canonical" });
+  const normalizedCanonical = normalizePersistedProviderContract(canonical.run);
+  assert.deepEqual(normalizedCanonical, canonical.run, "a canonical stored contract remains unchanged");
+  assert.notStrictEqual(normalizedCanonical, canonical.run, "normalization returns a copy instead of mutating stored audit state");
+
+  const legacy = persistedContractFixture();
+  const normalizedLegacy = normalizePersistedProviderContract(legacy.run);
+  assert.deepEqual(normalizedLegacy.model, {
+    provider: "mock",
+    requestedModel: "vision-test",
+    observationCostCny: 0.25,
+    synthesisCostCny: 0.75,
+    primaryRequestsPerObservation: 1,
+    maximumRepairRequestsPerObservation: 1,
+    maximumProviderRequestsPerObservation: 2,
+    contractDigest: legacy.canonicalDigest
+  });
+  assert.equal(legacy.run.model.primaryRequestsPerObservation, undefined, "read normalization does not rewrite the legacy record");
+
+  assert.throws(
+    () => normalizePersistedProviderContract({
+      ...legacy.run,
+      model: { ...legacy.run.model, primaryRequestsPerObservation: 1 }
+    }),
+    { code: "VISUAL_RESEARCH_PROVIDER_CONTRACT_INVALID" },
+    "a partial persisted request bundle fails closed"
+  );
+  assert.throws(
+    () => normalizePersistedProviderContract({
+      ...canonical.run,
+      model: { ...canonical.run.model, maximumProviderRequestsPerObservation: 3 }
+    }),
+    { code: "VISUAL_RESEARCH_PROVIDER_CONTRACT_INVALID" },
+    "a conflicting persisted request bundle fails closed"
+  );
+  assert.throws(
+    () => normalizePersistedProviderContract({
+      ...legacy.run,
+      model: { ...legacy.run.model, contractDigest: "f".repeat(64) }
+    }),
+    { code: "VISUAL_RESEARCH_PROVIDER_CONTRACT_INVALID" },
+    "an unknown legacy digest fails closed"
+  );
+
+  const executablePayload = createVisualResearchQuote({
+    run: normalizedLegacy,
+    phase: "smoke",
+    clock: () => new Date(now)
+  });
+  const executableQuote = {
+    id: "canonical-quote",
+    ...executablePayload,
+    digest: quoteDigest(executablePayload, "canonical-quote")
+  };
+  assert.equal(isExecutableVisualResearchQuote(executableQuote, normalizedLegacy), true);
+  const { maximumProviderRequests, ...legacyQuote } = executableQuote;
+  assert.equal(isExecutableVisualResearchQuote(legacyQuote, normalizedLegacy), false, "a quote missing maximum disclosure is audit-only");
+
+  let compatibilityDb = {
+    visualAnnotationProjects: [project],
+    visualAnnotationSamples: [sample("sample-1", "asset-1")],
+    referenceAssets: [{ id: "asset-1", ownerUserId: owner.id }],
+    visualResearchRuns: [structuredClone(legacy.run)],
+    visualResearchKnowledgeSnapshots: []
+  };
+  const legacyPayload = {
+    phase: "smoke",
+    sampleId: null,
+    provider: "mock",
+    requestedModel: "vision-test",
+    providerContractDigest: legacy.legacyDigest,
+    operations: { observation: 1, synthesis: 0 },
+    totalCalls: 1,
+    observationCostCny: 0.25,
+    synthesisCostCny: 0.75,
+    estimatedCostCny: 0.25,
+    createdAt: now,
+    expiresAt: "2026-08-14T00:15:00.000Z"
+  };
+  const legacyQuoteId = "legacy-audit-quote";
+  const storedLegacyQuote = {
+    id: legacyQuoteId,
+    ...legacyPayload,
+    digest: quoteDigest(legacyPayload, legacyQuoteId),
+    observationDigest: visualResearchObservationDigest(legacy.run),
+    confirmedBy: null,
+    confirmedAt: null,
+    consumed: { observation: 0, synthesis: 0 }
+  };
+  compatibilityDb.visualResearchRuns[0].quotes.push(storedLegacyQuote);
+  let compatibilitySequence = 0;
+  const compatibilityService = createVisualResearchService({
+    readDatabase: async () => compatibilityDb,
+    updateDatabase: async (updater) => { compatibilityDb = await updater(compatibilityDb); return compatibilityDb; },
+    createId: (prefix) => `${prefix}-compatibility-${++compatibilitySequence}`,
+    clock: () => new Date(now),
+    projectService: { getProjectInternal: async () => project },
+    resolveVisualResearchProviderContract: () => ({
+      ...normalizedLegacy.model,
+      apiKey: "must-not-persist"
+    })
+  });
+
+  const projectedLegacy = await compatibilityService.getRunInternal(legacy.run.id);
+  assert.equal(projectedLegacy.model.contractDigest, legacy.canonicalDigest);
+  assert.equal(compatibilityDb.visualResearchRuns[0].model.contractDigest, legacy.legacyDigest, "a read does not rewrite audit history");
+  const replacementQuote = await compatibilityService.getOperationQuote({ runId: legacy.run.id, phase: "smoke", actor: owner });
+  assert.notEqual(replacementQuote.digest, storedLegacyQuote.digest, "an invalid unconfirmed legacy quote is replaced");
+  assert.equal(replacementQuote.maximumProviderRequests, 2);
+  assert.equal(compatibilityDb.visualResearchRuns[0].quotes.some(({ digest }) => digest === storedLegacyQuote.digest), true, "the old quote remains stored as audit data");
+
+  await assert.rejects(
+    () => compatibilityService.createRun({ projectId: project.id, researchQuestion: legacy.run.researchQuestion, actor: owner }),
+    { code: "VISUAL_RESEARCH_RUN_ACTIVE" },
+    "an active normalized legacy run blocks an identical canonical run"
+  );
+
+  const legacyApprovedRun = structuredClone(legacy.run);
+  legacyApprovedRun.approvals.smoke = {
+    approvedBy: owner.id,
+    approvedAt: now,
+    provider: "mock",
+    requestedModel: "vision-test",
+    quoteDigest: storedLegacyQuote.digest
+  };
+  legacyApprovedRun.samples[0].status = "pending";
+  legacyApprovedRun.quotes = [{ ...storedLegacyQuote, confirmedBy: owner.id, confirmedAt: now }];
+  compatibilityDb.visualResearchRuns = [legacyApprovedRun];
+  await assert.rejects(
+    () => compatibilityService.approveSmoke({
+      runId: legacyApprovedRun.id,
+      confirm: true,
+      quoteDigest: storedLegacyQuote.digest,
+      actor: owner
+    }),
+    { code: "VISUAL_RESEARCH_QUOTE_STALE" },
+    "idempotent approval cannot reuse a non-executable quote"
+  );
+  assert.equal(await compatibilityService.claimNextObservation(legacyApprovedRun.id), null, "a confirmed legacy quote cannot be consumed");
+}
+
 async function verifyLifecycle() {
   let configuredDb = JSON.parse(JSON.stringify(db));
   const configuredService = createVisualResearchService({
@@ -260,12 +481,13 @@ async function verifyLifecycle() {
     updateDatabase: async (updater) => { configuredDb = await updater(configuredDb); return configuredDb; },
     createId: () => "configured-run",
     projectService: { getProjectInternal: async () => configuredDb.visualAnnotationProjects[0] },
-    resolveVisualResearchProviderContract: () => ({
-      provider: "apimart",
-      requestedModel: "configured-vision",
-      observationCostCny: 0.4,
-      synthesisCostCny: 0.8,
-      contractDigest: "c".repeat(64),
+    resolveVisualResearchProviderContract: ({ researchQuestion }) => ({
+      ...canonicalProviderContract(researchQuestion, {
+        provider: "apimart",
+        requestedModel: "configured-vision",
+        observationCostCny: 0.4,
+        synthesisCostCny: 0.8
+      }),
       apiKey: "must-not-persist"
     }),
     resolveVisualAnalyzerConfig: () => ({ provider: "apimart", model: "configured-vision", apiKey: "must-not-persist" })
@@ -348,7 +570,7 @@ async function verifyLifecycle() {
   assert.equal((await service.getRunPublic(created.id, admin)).id, created.id, "administrators can read owner runs");
   await assert.rejects(() => service.getRunPublic(created.id, outsider), { code: "VISUAL_RESEARCH_FORBIDDEN" });
   await assert.rejects(
-    () => service.createRun({ projectId: project.id, researchQuestion: "Duplicate", actor: owner }),
+    () => service.createRun({ projectId: project.id, researchQuestion: "Extract reusable hero rules", actor: owner }),
     { code: "VISUAL_RESEARCH_RUN_ACTIVE" }
   );
   const smokeQuote = await service.getOperationQuote({ runId: created.id, phase: "smoke", actor: owner });
@@ -695,7 +917,7 @@ async function verifyOneImageCompletionQuote() {
     createId: (prefix) => `${prefix}-one-${++oneImageSequence}`,
     clock: () => new Date("2026-08-14T00:00:00.000Z"),
     projectService: { getProjectInternal: async () => oneImageDb.visualAnnotationProjects[0] },
-    resolveVisualResearchProviderContract: () => providerContract,
+    resolveVisualResearchProviderContract: ({ researchQuestion }) => canonicalProviderContract(researchQuestion),
     resolveVisualAnalyzerConfig: () => ({ provider: "mock", model: "vision-test" })
   });
   const run = await oneImageService.createRun({ projectId: project.id, researchQuestion: "One image research", actor: owner });
@@ -717,7 +939,7 @@ async function verifySynthesisClaims() {
     researchQuestion: "Claim synthesis once",
     status: "awaiting_synthesis",
     manifestDigest,
-    model: providerContract,
+    model: canonicalProviderContract("Claim synthesis once"),
     approvals: {
       smoke: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" },
       remaining: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" }
@@ -738,21 +960,15 @@ async function verifySynthesisClaims() {
     updatedAt: now
   };
   const observationDigest = visualResearchObservationDigest(readyRun);
+  const completionPayload = createVisualResearchQuote({
+    run: readyRun,
+    phase: "completion",
+    clock: () => new Date(now)
+  });
   readyRun.quotes.push({
     id: "completion-quote",
-    digest: "d".repeat(64),
-    phase: "completion",
-    sampleId: null,
-    provider: "mock",
-    requestedModel: "vision-test",
-    providerContractDigest: providerContract.contractDigest,
-    operations: { observation: 0, synthesis: 1 },
-    totalCalls: 1,
-    observationCostCny: 0.25,
-    synthesisCostCny: 0.75,
-    estimatedCostCny: 0.75,
-    createdAt: now,
-    expiresAt: "2026-08-14T00:15:00.000Z",
+    ...completionPayload,
+    digest: quoteDigest(completionPayload, "completion-quote"),
     observationDigest,
     confirmedBy: owner.id,
     confirmedAt: now,
@@ -777,7 +993,7 @@ async function verifySynthesisClaims() {
     updateDatabase,
     clock: () => new Date("2026-08-14T00:02:00.000Z"),
     projectService: { getProjectInternal: async () => project },
-    resolveVisualResearchProviderContract: () => providerContract
+    resolveVisualResearchProviderContract: ({ researchQuestion }) => canonicalProviderContract(researchQuestion)
   };
   const serviceA = createVisualResearchService({ ...dependencies, createId: (prefix) => `${prefix}-a` });
   const serviceB = createVisualResearchService({ ...dependencies, createId: (prefix) => `${prefix}-b` });
@@ -833,7 +1049,7 @@ async function verifyExpiredClaimsAndTerminalReplacement() {
     researchQuestion: "Expire one observation claim",
     status: "analyzing_smoke",
     manifestDigest,
-    model: providerContract,
+    model: canonicalProviderContract("Expire one observation claim"),
     approvals: { smoke: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" }, remaining: null },
     quotes: [{
       id: "expired-observation-quote",
@@ -842,7 +1058,7 @@ async function verifyExpiredClaimsAndTerminalReplacement() {
       sampleId: null,
       provider: "mock",
       requestedModel: "vision-test",
-      providerContractDigest: providerContract.contractDigest,
+      providerContractDigest: canonicalProviderContract("Expire one observation claim").contractDigest,
       operations: { observation: 1, synthesis: 0 },
       totalCalls: 1,
       observationCostCny: 0.25,
@@ -877,6 +1093,7 @@ async function verifyExpiredClaimsAndTerminalReplacement() {
     ...structuredClone(expiredObservationRun),
     id: "expired-synthesis-run",
     researchQuestion: "Expire one synthesis claim",
+    model: canonicalProviderContract("Expire one synthesis claim"),
     approvals: {
       smoke: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" },
       remaining: { approvedBy: owner.id, approvedAt: now, provider: "mock", requestedModel: "vision-test" }
@@ -894,7 +1111,7 @@ async function verifyExpiredClaimsAndTerminalReplacement() {
   expiredSynthesisRun.synthesisWork = {
     status: "running",
     observationDigest: synthesisObservationDigest,
-    providerContractDigest: providerContract.contractDigest,
+    providerContractDigest: expiredSynthesisRun.model.contractDigest,
     attempts: 1,
     failure: null,
     claim: {
@@ -927,7 +1144,7 @@ async function verifyExpiredClaimsAndTerminalReplacement() {
     createId: (prefix) => `${prefix}-expiry`,
     clock: () => new Date("2026-08-14T00:10:00.000Z"),
     projectService: { getProjectInternal: async () => project },
-    resolveVisualResearchProviderContract: () => providerContract
+    resolveVisualResearchProviderContract: ({ researchQuestion }) => canonicalProviderContract(researchQuestion)
   });
 
   assert.deepEqual(await expiryService.expireStaleClaims({ runId: expiredObservationRun.id }), {
@@ -981,11 +1198,12 @@ async function verifyExpiredClaimsAndTerminalReplacement() {
     ...structuredClone(expiredSynthesisRun),
     id: "terminal-contract-run",
     researchQuestion: "Original contract",
+    model: canonicalProviderContract("Original contract"),
     status: "awaiting_synthesis",
     synthesisWork: {
       status: "failed",
       observationDigest: synthesisObservationDigest,
-      providerContractDigest: providerContract.contractDigest,
+      providerContractDigest: canonicalProviderContract("Original contract").contractDigest,
       attempts: 1,
       failure: { category: "invalid_request", retryable: false },
       claim: null,
@@ -1004,10 +1222,7 @@ async function verifyExpiredClaimsAndTerminalReplacement() {
     createId: () => "changed-contract-run",
     clock: () => new Date("2026-08-14T00:10:00.000Z"),
     projectService: { getProjectInternal: async () => project },
-    resolveVisualResearchProviderContract: ({ researchQuestion }) => ({
-      ...providerContract,
-      contractDigest: researchQuestion === "Changed contract" ? "c".repeat(64) : providerContract.contractDigest
-    })
+    resolveVisualResearchProviderContract: ({ researchQuestion }) => canonicalProviderContract(researchQuestion)
   });
   assert.equal((await replacementService.getRunPublic(terminalRun.id, owner)).status, "synthesis_failed_terminal");
   await assert.rejects(
@@ -1024,6 +1239,7 @@ async function main() {
   try {
     verifyProviderCatalog();
     await verifyJsonNormalization();
+    await verifyPersistedProviderCompatibility();
     await verifySynthesisClaims();
     await verifyExpiredClaimsAndTerminalReplacement();
     await verifyOneImageCompletionQuote();
