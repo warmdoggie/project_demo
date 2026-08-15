@@ -58,6 +58,18 @@ async function claimImageProcessingJob(jobId, claim) {
   mutationTail = mutation.catch(() => undefined);
   return mutation;
 }
+
+function claimGenerationSlot(jobId, slotId, claim) {
+  return getRepository().claimGenerationSlot(jobId, slotId, claim);
+}
+
+function renewGenerationSlotClaim(jobId, slotId, claim) {
+  return getRepository().renewGenerationSlotClaim(jobId, slotId, claim);
+}
+
+function releaseGenerationSlotClaim(jobId, slotId, claim) {
+  return getRepository().releaseGenerationSlotClaim(jobId, slotId, claim);
+}
 async function claimVisualAnnotationProject(projectId, claim) {
   const mutation = mutationTail.then(() => getRepository().claimVisualAnnotationProject(projectId, claim));
   mutationTail = mutation.catch(() => undefined);
@@ -76,12 +88,15 @@ async function releaseVisualAnnotationProject(projectId, claim) {
 
 module.exports = {
   ensureDatabase,
+  claimGenerationSlot,
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
   getStorageDriverName,
   readDatabase,
+  releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
+  renewGenerationSlotClaim,
   updateDatabase,
   writeDatabase
 };

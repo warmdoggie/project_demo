@@ -6,6 +6,7 @@ const { storageDir, uploadsDir } = require("../config/storagePaths");
 const databasePath = path.join(storageDir, "db.json");
 const databaseLockPath = `${databasePath}.lock`;
 const LOCK_TIMEOUT_MS = 30000;
+const generationSlotClaims = new Map();
 
 const emptyDatabase = {
   users: [],
@@ -213,6 +214,36 @@ async function claimImageProcessingJob(jobId, claim) {
   });
   return claimed;
 }
+
+function generationSlotClaimKey(jobId, slotId) {
+  return `${jobId}:${slotId}`;
+}
+
+async function claimGenerationSlot(jobId, slotId, claim) {
+  const key = generationSlotClaimKey(jobId, slotId);
+  const active = generationSlotClaims.get(key);
+  if (active && Date.parse(active.leaseExpiresAt) > Date.parse(claim.now)) {
+    return { claimed: false, leaseExpiresAt: active.leaseExpiresAt };
+  }
+  generationSlotClaims.set(key, { ...claim });
+  return { claimed: true, leaseExpiresAt: claim.leaseExpiresAt };
+}
+
+async function renewGenerationSlotClaim(jobId, slotId, claim) {
+  const key = generationSlotClaimKey(jobId, slotId);
+  const active = generationSlotClaims.get(key);
+  if (!active || active.claimId !== claim.claimId) return false;
+  generationSlotClaims.set(key, { ...active, leaseExpiresAt: claim.leaseExpiresAt });
+  return true;
+}
+
+async function releaseGenerationSlotClaim(jobId, slotId, claim) {
+  const key = generationSlotClaimKey(jobId, slotId);
+  const active = generationSlotClaims.get(key);
+  if (!active || active.claimId !== claim.claimId) return false;
+  generationSlotClaims.delete(key);
+  return true;
+}
 async function claimVisualAnnotationProject(projectId, claim) {
   let claimed = null;
   await updateDatabase((db) => {
@@ -267,11 +298,14 @@ module.exports = {
   databasePath,
   emptyDatabase,
   ensureDatabase,
+  claimGenerationSlot,
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
   readDatabase,
+  releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
+  renewGenerationSlotClaim,
   updateDatabase,
   writeDatabase
 };
