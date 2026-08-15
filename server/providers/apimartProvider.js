@@ -1,4 +1,8 @@
-const { generateWithConfig, validatedRequestedCount } = require("./openaiCompatibleProvider");
+const {
+  generateWithConfig,
+  normalizeAspectRatio,
+  validatedRequestedCount
+} = require("./openaiCompatibleProvider");
 const {
   buildApimartGuidedEditFields,
   buildApimartPrecisionFields,
@@ -8,6 +12,29 @@ const {
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const NANO_BANANA_PRO_MODELS = new Set([
+  "gemini-3-pro-image-preview",
+  "gemini-3-pro-image-preview-official",
+  "nano-banana-pro-ext",
+  "nano-banana-pro"
+]);
+
+function normalizedResolution(value) {
+  const normalized = String(value || "").trim().toUpperCase();
+  return new Set(["1K", "2K", "4K"]).has(normalized) ? normalized : "1K";
+}
+
+function isNanoBananaProModel(model) {
+  return NANO_BANANA_PRO_MODELS.has(String(model || "").trim().toLowerCase());
+}
+
+function buildNanoBananaProFields(input) {
+  return {
+    size: normalizeAspectRatio(input.modelConfig?.size),
+    resolution: normalizedResolution(input.modelConfig?.resolution)
+  };
 }
 
 async function generate(input, dependencies = {}) {
@@ -20,6 +47,8 @@ async function generate(input, dependencies = {}) {
   const precisionEdit = input.operationMode === "exact_edit";
   const guidedEdit = input.operationMode === "guided_edit";
   const specialEdit = precisionEdit || guidedEdit;
+  const effectiveModel = String(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL || "").trim();
+  const ordinaryFields = isNanoBananaProModel(effectiveModel) ? buildNanoBananaProFields : undefined;
   const startedAt = Date.now();
   let upstreamTaskId = String(input.upstreamTaskId || "").trim();
   const normalizedInput = specialEdit ? {
@@ -62,7 +91,7 @@ async function generate(input, dependencies = {}) {
       ? (generationInput, context) => buildApimartPrecisionFields(generationInput, context)
       : guidedEdit
         ? (generationInput, context) => buildApimartGuidedEditFields(generationInput, context)
-        : undefined
+        : ordinaryFields
   });
   if (!specialEdit) return result;
   const contract = precisionEdit ? getApimartPrecisionContract() : { modelFamily: "gemini" };

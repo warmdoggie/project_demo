@@ -657,7 +657,8 @@ async function main() {
     expect(apimartRequest.options.headers.Authorization === "Bearer contract-key", "APIMart should send bearer authentication");
     expect(apimartRequest.options.signal, "APIMart native fetch should enforce APIMART_TIMEOUT_MS with an abort signal");
     expect(apimartRequest.body.model === "gemini-3-pro-image-preview", "APIMart generation should use APIMART_IMAGE_MODEL without role remapping");
-    expect(apimartRequest.body.aspect_ratio === "16:9", "APIMart should normalize the aspect ratio parameter");
+    expect(apimartRequest.body.size === "16:9" && apimartRequest.body.resolution === "1K",
+      "Nano Banana Pro should use the documented size ratio and default resolution");
     expect(apimartRequest.body.image_urls.length === 2, "APIMart should resolve every Manifest reference image");
     expect(apimartRequest.body.image_urls[0] === "data:image/png;base64,cHJvZHVjdA==", "Product identity image bytes should be first");
     expect(apimartRequest.body.prompt.includes("【必须避免】"), "Compiled negatives should be merged into the Gemini prompt");
@@ -668,6 +669,31 @@ async function main() {
     expect(apimartResult.outputs[0].url === undefined, "Temporary APIMart URLs must not look like durable asset URLs");
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
     expect(apimartResult.outputs[0].metadata.model === "gemini-3-pro-image-preview", "APIMart output metadata should retain the configured gateway model");
+
+    process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview-official";
+    process.env.APIMART_IMAGE_SIZE_PARAMETER = "size";
+    await apimartProvider.generate({
+      assets: [{
+        id: "asset_nano_reference",
+        type: "product",
+        fileName: "product.png",
+        mimeType: "image/png",
+        storageType: "local",
+        objectKey: "frame/tasks/provider-contracts/sources/product.png"
+      }],
+      prompt: { userPrompt: "official Nano Banana Pro contract" },
+      modelConfig: { size: "1:1", quality: "high" },
+      requestedCount: 1
+    });
+    expect(apimartRequest.body.model === "gemini-3-pro-image-preview-official",
+      "Official Nano Banana Pro keeps the configured model");
+    expect(apimartRequest.body.size === "1:1",
+      "Official Nano Banana Pro sends an aspect ratio instead of GPT pixel dimensions");
+    expect(apimartRequest.body.resolution === "1K",
+      "Official Nano Banana Pro sends the documented default resolution");
+    expect(apimartRequest.body.n === 1 && apimartRequest.body.image_urls.length === 1,
+      "Official Nano Banana Pro keeps one output and its product reference");
+    process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
 
     delete process.env.APIMART_MAX_REFERENCE_IMAGES;
     const twelveReferences = Array.from({ length: 12 }, (_, index) => ({

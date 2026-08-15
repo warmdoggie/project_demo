@@ -1158,5 +1158,6 @@ async function generateWithConfig(input, config = {}) {
 module.exports = {
   downloadGeneratedImage,
   generateWithConfig,
+  normalizeAspectRatio,
   validatedRequestedCount
 };
