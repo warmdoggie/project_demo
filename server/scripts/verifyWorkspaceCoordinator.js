@@ -1173,6 +1173,126 @@ async function verifyTerminalTargetRestoresPreviousDraftAttachment() {
   assert.equal(drafts.get("draft_terminal_a").formState.prompt, "second edit");
 }
 
+async function verifyRenderFailureRestoresRetainedPreviousDraftAttachment() {
+  const drafts = new Map([["draft_render_a", { id: "draft_render_a", userId: "user_a", workflowType: "single", formState: {} }]]);
+  let visiblePrompt = "render first edit";
+  const renderError = Object.assign(new Error("render B failed"), { status: 404 });
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft), delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async (ref) => {
+      if (ref.source !== "local-draft") return;
+      const draft = drafts.get(ref.id);
+      drafts.set(ref.id, { ...draft, formState: { prompt: visiblePrompt } });
+    },
+    renderWorkspace: async (_workspace, context) => {
+      if (context.workspaceRef.id === "task_render_b") throw renderError;
+    },
+    onActivationError: async () => ({ retainPreviousAttachment: true })
+  });
+  const refA = { source: "local-draft", id: "draft_render_a", workflowType: "single" };
+  await coordinator.activate(refA);
+
+  await assert.rejects(
+    () => coordinator.activate({ source: "server-task", id: "task_render_b", workflowType: "single" }),
+    (error) => error === renderError
+  );
+  assert.deepEqual(coordinator.getActiveRef(), refA,
+    "A retained visible projection must restore its coordinator attachment after B render fails");
+
+  visiblePrompt = "render second edit";
+  await coordinator.activate({ source: "server-task", id: "task_render_c", workflowType: "single" });
+  assert.equal(drafts.get(refA.id).formState.prompt, "render second edit",
+    "The restored A attachment must save a later edit on the next switch");
+}
+
+async function verifyRenderFailureDetachesWhenReporterClearsProjection() {
+  const drafts = new Map([["draft_render_detach_a", { id: "draft_render_detach_a", userId: "user_a", workflowType: "single" }]]);
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft), delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async () => {},
+    renderWorkspace: async (_workspace, context) => {
+      if (context.workspaceRef.id === "task_render_detach_b") throw new Error("render detached B failed");
+    },
+    onActivationError: async () => ({ retainPreviousAttachment: false })
+  });
+  await coordinator.activate({ source: "local-draft", id: "draft_render_detach_a", workflowType: "single" });
+
+  await assert.rejects(
+    () => coordinator.activate({ source: "server-task", id: "task_render_detach_b", workflowType: "single" }),
+    /render detached B failed/
+  );
+  assert.equal(coordinator.getActiveRef(), null,
+    "A reporter that cleared the projection must leave the coordinator detached");
+}
+
+async function verifyStaleRenderFailureCannotRestoreAOverNewerC() {
+  const drafts = new Map([["draft_render_stale_a", { id: "draft_render_stale_a", userId: "user_a", workflowType: "single" }]]);
+  const renderBStarted = deferred();
+  const renderBGate = deferred();
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft), delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async () => {},
+    renderWorkspace: async (_workspace, context) => {
+      if (context.workspaceRef.id !== "task_render_stale_b") return;
+      renderBStarted.resolve();
+      await renderBGate.promise;
+    },
+    onActivationError: async () => ({ retainPreviousAttachment: true })
+  });
+  await coordinator.activate({ source: "local-draft", id: "draft_render_stale_a", workflowType: "single" });
+  const staleB = coordinator.activate({ source: "server-task", id: "task_render_stale_b", workflowType: "single" });
+  await renderBStarted.promise;
+  const refC = { source: "server-task", id: "task_render_stale_c", workflowType: "single" };
+  await coordinator.activate(refC);
+  renderBGate.reject(new Error("late render B failed"));
+  await staleB;
+
+  assert.deepEqual(coordinator.getActiveRef(), refC,
+    "A stale B render failure must not restore A over newer C");
+}
+
+async function verifyRenderReporterRejectionPreservesOriginalErrorAndAttachment() {
+  const drafts = new Map([["draft_render_reporter_a", { id: "draft_render_reporter_a", userId: "user_a", workflowType: "single" }]]);
+  const renderError = new Error("primary render failure");
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft), delete: async () => {}
+    },
+    loadServerTask: async (id) => ({ task: { id, workflowType: "single" } }),
+    saveActiveView: async () => {},
+    renderWorkspace: async (_workspace, context) => {
+      if (context.workspaceRef.id === "task_render_reporter_b") throw renderError;
+    },
+    onActivationError: async () => { throw new Error("reporter failed"); }
+  });
+  const refA = { source: "local-draft", id: "draft_render_reporter_a", workflowType: "single" };
+  await coordinator.activate(refA);
+
+  await assert.rejects(
+    () => coordinator.activate({ source: "server-task", id: "task_render_reporter_b", workflowType: "single" }),
+    (error) => error === renderError
+  );
+  assert.deepEqual(coordinator.getActiveRef(), refA,
+    "Reporter rejection must preserve the original error and default retained attachment rule");
+}
+
 async function verifyAutosaveSerializesWithPromotionDeletion() {
   const drafts = new Map([["draft_autosave_promotion", { id: "draft_autosave_promotion", userId: "user_a", workflowType: "single" }]]);
   const writeStarted = deferred();
@@ -1220,6 +1340,10 @@ async function main() {
   await verifyDisposeFlushesAndDrainsActiveDraft();
   await verifyPromotionUsesOriginTaskWithoutAuthenticatedReload();
   await verifyTerminalTargetRestoresPreviousDraftAttachment();
+  await verifyRenderFailureRestoresRetainedPreviousDraftAttachment();
+  await verifyRenderFailureDetachesWhenReporterClearsProjection();
+  await verifyStaleRenderFailureCannotRestoreAOverNewerC();
+  await verifyRenderReporterRejectionPreservesOriginalErrorAndAttachment();
   await verifyAutosaveSerializesWithPromotionDeletion();
   await verifyQueuedHandoff();
   await verifyNonActiveDraftPromotion();
@@ -1237,7 +1361,7 @@ async function main() {
   await verifySupersededNewDraftCleanupWaitsForItsPendingSave();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 85 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 89 })}\n`);
 }
 
 main().catch((error) => {

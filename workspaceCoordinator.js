@@ -163,7 +163,9 @@
           await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
         } catch (error) {
           if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
-          await reportActivationFailure(error, nextRef);
+          const failure = await reportActivationFailure(error, nextRef);
+          const retainPrevious = failure?.retainPreviousAttachment !== false;
+          if (!disposed && token === activeToken) activeRef = retainPrevious ? (save?.ref || previousRef) : null;
           throw error;
         }
         return workspace;

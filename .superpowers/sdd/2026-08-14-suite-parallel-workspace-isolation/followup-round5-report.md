@@ -209,3 +209,31 @@ Post-review focused matrix:
 ## Remaining concern
 
 Independent re-review found no remaining Critical or Important issues and returned `Ready to merge? Yes`. The final fresh ten-script matrix, encoding check, and `git diff 3c3074f --check` all passed. A fresh `npm.cmd run verify` again passed every check through `verify:background-removal-provider` and stopped only at `verify:image-processing-postgres-claim` with `Error: DATABASE_URL is required for PostgreSQL HTTP verification`. Commit is pending. No product-code concern remains known.
+
+---
+
+## Scoped render-failure attachment re-review fix
+
+A later control-layer scoped review found one Important render-phase sibling of the load-phase attachment fix.
+
+### Root cause and RED
+
+`activate()` restored the previous attachment when `prepareWorkspace()` or `loadWorkspace()` failed, but assigned `activeRef = B` before rendering and its render catch only reported/rethrew. The real coordinator regression activated local A, loaded B successfully, threw during B render, returned `{ retainPreviousAttachment: true }` from the reporter, and observed `activeRef === B` instead of exact A.
+
+Three sibling behavior tests were added before production changed:
+
+- reporter `{ retainPreviousAttachment: false }` must leave the coordinator detached;
+- an old B render failure resolving after newer C activation must not restore A over C;
+- reporter rejection must preserve the original render error and default to the retained-A attachment rule.
+
+### Minimal fix and GREEN
+
+The render catch now consumes `reportActivationFailure()` exactly like the load catch and, only while its token remains current, restores `save?.ref || previousRef` when the reporter did not explicitly clear the projection; otherwise it sets `activeRef` to null. Existing disposed/token/abort checks fence stale B from newer C.
+
+- `verifyWorkspaceCoordinator.js` -> exit 0, `{"ok":true,"cases":89}`.
+- `verifyWorkspaceIsolationUi.js` -> exit 0.
+- `verifyMultiTaskWorkspaceUi.js` -> exit 0, `{"ok":true,"cases":89}`.
+- `verifyPromptOptimizationUi.js` -> exit 0, `{ "ok": true, "cases": 189 }`.
+- `verifyGenerationUi.js` -> exit 0, `{ "ok": true, "cases": 97 }`.
+
+Independent scoped re-review found no Critical, Important, or Minor issues and returned `Ready to merge: Yes`. Fresh coordinator/isolation/multi-task/prompt/generation verification, encoding, and `git diff 609f99f --check` passed. A fresh `npm.cmd run verify` again passed every check through `verify:background-removal-provider` and stopped only at `verify:image-processing-postgres-claim` because `DATABASE_URL` is absent.
