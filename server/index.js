@@ -22,6 +22,7 @@ const taskRoutes = require("./routes/tasks");
 const versionRoutes = require("./routes/versions");
 const verificationReportRoutes = require("./routes/verificationReports");
 const visualAnnotationRoutes = require("./routes/visualAnnotations");
+const developmentVisualPrefillRoutes = require("./routes/developmentVisualPrefill");
 const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
@@ -32,6 +33,7 @@ const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
 const imageProcessingRunner = require("./services/imageProcessingRunner");
+const { developmentVisualPrefillRunner } = require("./services/developmentVisualPrefillRunner");
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 const { getPool } = require("./repositories/postgresRepository");
 const {
@@ -119,6 +121,7 @@ app.use("/api/versions", versionRoutes);
 app.use("/api", verificationReportRoutes);
 app.use("/api", generationJobRoutes);
 app.use("/api", skuImageRoutes);
+app.use("/api/visual-annotations/projects/:projectId/development-prefill", developmentVisualPrefillRoutes);
 app.use("/api/visual-annotations", visualAnnotationRoutes);
 
 app.get(["/", "/index.html"], (req, res) => {
@@ -155,7 +158,10 @@ app.use((err, req, res, next) => {
 const ready = ensureDatabase()
   .then(() => ensureDefaultUser())
   .then(() => generationRunner.recoverInterruptedJobs())
-  .then(() => imageProcessingRunner.recoverInterruptedJobs());
+  .then(() => imageProcessingRunner.recoverInterruptedJobs())
+  .then(() => process.env.NODE_ENV === "development"
+    ? developmentVisualPrefillRunner.recoverInterruptedBatches()
+    : []);
 
 if (require.main === module) {
   ready.then(() => {

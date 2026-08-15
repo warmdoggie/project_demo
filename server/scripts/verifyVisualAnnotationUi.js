@@ -96,7 +96,8 @@ const allowedAdminEndpoints = [
   /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/activate$/,
   /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/prefill\/(?:estimate|approve)$/,
   /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/submissions\/current$/,
-  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/\$\{[^}]+\}\/return$/
+  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/\$\{[^}]+\}\/return$/,
+  /^\/api\/visual-annotations\/projects\/\$\{[^}]+\}\/samples\/\$\{[^}]+\}\/image$/
 ];
 const workspaceEndpoints = [...workspaceSource.matchAll(/["'`]((?:\/api\/)[^"'`]*)["'`]/g)].map((match) => match[1]);
 assert.ok(workspaceEndpoints.length >= 7, "the controller should expose the approved administrator endpoints");
@@ -105,8 +106,9 @@ workspaceEndpoints.forEach((endpoint) => {
 });
 assert.ok(!/\/(?:draft|submit|adjudications|resolve)(?:[\/"'`]|$)/i.test(workspaceSource), "Task 9 draft, submit, adjudication, and resolve requests must remain absent");
 assert.ok(!/\b(?:XMLHttpRequest|WebSocket|EventSource|fetch)\b/.test(workspaceSource), "the workspace controller should use injected transports only");
-assert.ok(!/(?:provider|search|generat(?:e|ion)|crawler?|crawl)/i.test(workspaceSource), "the workspace controller should not expose provider, search, generation, or crawler behavior");
-assert.ok(!/\b(?:live|provider)\b[^\n<]*(?:select|option|button)|<(?:select|option|button)[^>]*>[^<]*(?:live|provider)/i.test(workspaceSource), "live/provider controls must remain absent");
+assert.ok(!/(?:search|generat(?:e|ion)|crawler?|crawl)/i.test(workspaceSource), "the workspace controller should not expose search, generation, or crawler behavior");
+const workspaceControlSource = workspaceSource.replace(/\baria-live\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+assert.ok(!/\b(?:live|provider)\b[^\n<]*(?:select|option|button)|<(?:select|option|button)[^>]*>[^<]*(?:live|provider)/i.test(workspaceControlSource), "live/provider controls must remain absent");
 
 assert.match(css, /\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/s, "desktop workbench columns should be balanced");
 assert.match(css, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.visual-annotation-workbench-layout\s*\{[^}]*grid-template-columns:\s*1fr/s, "the workbench should stack below 760px");

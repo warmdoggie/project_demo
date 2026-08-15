@@ -11,11 +11,13 @@ const storageRepository = require("../repositories/storageRepository");
 const authService = require("../services/authService");
 const generationRunner = require("../services/generationRunner");
 const imageProcessingRunner = require("../services/imageProcessingRunner");
+const { developmentVisualPrefillRunner } = require("../services/developmentVisualPrefillRunner");
 
 storageRepository.ensureDatabase = async () => ({});
 authService.ensureDefaultUser = async () => ({});
 generationRunner.recoverInterruptedJobs = async () => ({});
 imageProcessingRunner.recoverInterruptedJobs = async () => ({});
+developmentVisualPrefillRunner.recoverInterruptedBatches = async () => [];
 
 function request(server, pathname) {
   const address = server.address();
