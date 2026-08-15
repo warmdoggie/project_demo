@@ -34,6 +34,16 @@ async function main() {
     "Every model field prompt must include its public error severity");
   assert.deepEqual(Object.keys(request.validate({ values: validValues })), ["sampleId", "ontologyVersion", "values"], "Model payload validation must return the canonical annotation record");
 
+  const repaired = await analyzeVisualAnnotation(input, {
+    config: { provider: "mock" },
+    requestStructuredVision: async ({ validate }) => ({
+      data: validate({ values: validValues }),
+      meta: { attempts: [{ attemptNumber: 1 }, { attemptNumber: 2, repairAttempt: true }], providerCallCount: 2 }
+    })
+  });
+  assert.equal(repaired.repaired, true, "A second contract attempt must mark the adapter result repaired");
+  assert.equal(repaired.provenance.providerCallCount, 2, "The adapter must preserve the actual repaired-success provider-call count");
+
   await assert.rejects(() => analyzeVisualAnnotation(input, {
     config: { provider: "mock" },
     requestStructuredVision: async ({ validate }) => {
@@ -85,7 +95,7 @@ async function main() {
   assert.throws(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "production" }), /development administrator/i);
   assert.doesNotThrow(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "development" }));
   assert.equal(VISUAL_ONTOLOGY_VERSION, getOntologyCatalog().version, "The adapter must use the public ontology version");
-  console.log(JSON.stringify({ ok: true, cases: 18 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

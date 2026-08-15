@@ -606,13 +606,20 @@
       const activeElement = host?.ownerDocument?.activeElement || root?.ownerDocument?.activeElement || documentRef?.activeElement;
       if (!activeElement || typeof host?.contains !== "function" || !host.contains(activeElement)) return null;
       const attribute = activeElement.getAttributeNames?.().find((name) => name.startsWith("data-development-prefill-"));
-      return attribute ? { attribute, value: activeElement.getAttribute?.(attribute) || "" } : null;
+      return attribute ? {
+        attribute,
+        value: activeElement.getAttribute?.(attribute) || "",
+        checkboxValue: activeElement.type === "checkbox" ? activeElement.value : undefined
+      } : null;
     }
 
     function restoreDevelopmentFocus(host, descriptor) {
       if (!descriptor) return;
       const candidates = [...(host?.querySelectorAll?.(`[${descriptor.attribute}]`) || [])];
-      const target = candidates.find((candidate) => (candidate.getAttribute?.(descriptor.attribute) || "") === descriptor.value)
+      const matching = candidates.filter((candidate) => (candidate.getAttribute?.(descriptor.attribute) || "") === descriptor.value);
+      const target = (descriptor.checkboxValue === undefined
+        ? matching[0]
+        : matching.find((candidate) => candidate.type === "checkbox" && candidate.value === descriptor.checkboxValue) || matching[0])
         || host?.querySelector?.("[data-development-prefill-review-region]");
       if (!target?.focus) return;
       try { target.focus({ preventScroll: true }); } catch { target.focus(); }

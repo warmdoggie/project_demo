@@ -71,6 +71,23 @@ function fakeRoot() {
       host.focusCandidates = [replacement];
       ownerDocument.activeElement = previous;
       return { previous, replacement };
+    },
+    focusDevelopmentCheckbox(hostId, attribute, fieldId, values, focusedIndex) {
+      const host = hosts[hostId];
+      const element = (value) => ({
+        host,
+        type: "checkbox",
+        value,
+        getAttributeNames: () => [attribute, "type", "value"],
+        hasAttribute: (name) => [attribute, "type", "value"].includes(name),
+        getAttribute: (name) => name === attribute ? fieldId : name === "type" ? "checkbox" : name === "value" ? value : null,
+        focus() { ownerDocument.activeElement = this; }
+      });
+      const previous = element(values[focusedIndex]);
+      const replacements = values.map(element);
+      host.focusCandidates = replacements;
+      ownerDocument.activeElement = previous;
+      return { previous, replacements };
     }
   };
   return root;
@@ -361,6 +378,10 @@ async function verify() {
   assert.match(allHtml, /data-development-prefill-field-array="array-field"/);
   assert.match(allHtml, /type="number"/);
   assert.match(allHtml, /data-development-prefill-field-value="string-field"/);
+
+  const arrayFocus = root.focusDevelopmentCheckbox("visualAnnotationPrefillHost", "data-development-prefill-field-array", "array-field", ["metal", "glass"], 1);
+  controller.setDevelopmentReviewShowAll(true);
+  assert.strictEqual(root.ownerDocument.activeElement, arrayFocus.replacements[1], "a focused array option is restored to the same checkbox after its panel rerenders");
 
   root.dispatch("change", eventTarget("[data-development-prefill-field-value]", {
     dataset: { developmentPrefillFieldValue: "enum-field" },

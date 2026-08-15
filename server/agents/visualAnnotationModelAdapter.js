@@ -75,7 +75,7 @@ function assertApplicableFields(input) {
 }
 
 function sanitizeProvenance(meta) {
-  const provenance = Object.fromEntries(Object.entries(meta || {}).filter(([key]) => ["provider", "requestedModel", "resolvedModel", "providerLatencyMs", "usage", "finishReason", "providerRequestId", "providerRequestIds", "contractVersion"].includes(key)));
+  const provenance = Object.fromEntries(Object.entries(meta || {}).filter(([key]) => ["provider", "requestedModel", "resolvedModel", "providerLatencyMs", "usage", "finishReason", "providerRequestId", "providerRequestIds", "providerCallCount", "contractVersion"].includes(key)));
   provenance.attempts = Array.isArray(meta?.attempts) ? meta.attempts.map((attempt) => Object.fromEntries(Object.entries(attempt).filter(([key]) => ["attemptId", "recordedAt", "attemptNumber", "repairAttempt", "status", "contractVersion", "responseHash", "responseKeys", "validationIssues", "providerRequestId", "providerLatencyMs"].includes(key)))) : [];
   return provenance;
 }
