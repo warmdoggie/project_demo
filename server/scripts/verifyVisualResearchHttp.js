@@ -8,6 +8,15 @@ const owner = { id: "owner-1", role: "operator" };
 const admin = { id: "admin-1", role: "admin" };
 const outsider = { id: "outsider-1", role: "operator" };
 const manifestDigest = "a".repeat(64);
+const providerContract = {
+  provider: "provider-test",
+  requestedModel: "vision-test",
+  observationCostCny: 0.25,
+  synthesisCostCny: 0.75,
+  contractDigest: "b".repeat(64),
+  apiKey: "http-quote-secret",
+  baseUrl: "https://private.invalid/provider"
+};
 let sequence = 0;
 let db = {
   visualAnnotationProjects: [{
@@ -30,7 +39,9 @@ const service = createVisualResearchService({
   readDatabase: async () => db,
   updateDatabase: async (updater) => { db = await updater(db); return db; },
   createId: (prefix) => `${prefix}-${++sequence}`,
-  projectService: { getProjectInternal: async () => db.visualAnnotationProjects[0] }
+  projectService: { getProjectInternal: async () => db.visualAnnotationProjects[0] },
+  resolveVisualResearchProviderContract: () => providerContract,
+  resolveVisualAnalyzerConfig: () => ({ provider: "provider-test", model: "vision-test" })
 });
 const wakes = [];
 const runner = { wake(runId) { wakes.push(runId); return Promise.resolve(); } };
@@ -70,35 +81,40 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    const input = { projectId: "project-1", researchQuestion: "Extract visual rules", modelConfig: { provider: "mock", model: "vision-test" } };
+    const input = { projectId: "project-1", researchQuestion: "Extract visual rules" };
     assert.equal((await request(baseUrl, "POST", "/api/visual-research/runs", null, input)).response.status, 401);
     assert.equal((await request(baseUrl, "POST", "/api/visual-research/runs", "outsider", input)).response.status, 403);
+    const injected = await request(baseUrl, "POST", "/api/visual-research/runs", "owner", {
+      ...input,
+      modelConfig: { provider: "attacker", model: "cheap", estimatedCostPerCallCny: 0 }
+    });
+    assert.equal(injected.response.status, 400);
+    assert.equal(injected.payload.error.code, "VISUAL_RESEARCH_MODEL_CONFIG_FORBIDDEN");
 
     const created = await request(baseUrl, "POST", "/api/visual-research/runs", "owner", input);
     assert.equal(created.response.status, 201);
     const runId = created.payload.data.run.id;
-    assert.deepEqual(created.payload.data.run.model, { provider: "mock", requestedModel: "vision-test" });
-    const previousAnalyzerProvider = process.env.VISUAL_ANALYZER_PROVIDER;
-    const previousAnalyzerModel = process.env.VISUAL_ANALYZER_MODEL;
-    process.env.VISUAL_ANALYZER_PROVIDER = "mock";
-    process.env.VISUAL_ANALYZER_MODEL = "http-vision-default";
-    const configuredDefault = await request(baseUrl, "POST", "/api/visual-research/runs", "owner", {
-      projectId: "project-1",
-      researchQuestion: "Use configured analyzer"
-    });
-    assert.equal(configuredDefault.response.status, 201);
-    assert.deepEqual(configuredDefault.payload.data.run.model, { provider: "mock", requestedModel: "http-vision-default" });
-    if (previousAnalyzerProvider === undefined) delete process.env.VISUAL_ANALYZER_PROVIDER;
-    else process.env.VISUAL_ANALYZER_PROVIDER = previousAnalyzerProvider;
-    if (previousAnalyzerModel === undefined) delete process.env.VISUAL_ANALYZER_MODEL;
-    else process.env.VISUAL_ANALYZER_MODEL = previousAnalyzerModel;
+    assert.deepEqual(created.payload.data.run.model, { provider: "provider-test", requestedModel: "vision-test" });
     assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "outsider")).response.status, 403);
     assert.equal((await request(baseUrl, "GET", `/api/visual-research/runs/${runId}`, "admin")).response.status, 200);
 
     const unconfirmedSmoke = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "owner", { confirm: "true" });
     assert.equal(unconfirmedSmoke.response.status, 400);
     assert.equal(unconfirmedSmoke.payload.error.code, "VISUAL_RESEARCH_CONFIRMATION_REQUIRED");
-    const smoke = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "owner", { confirm: true });
+    assert.equal((await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/quotes`, null, { phase: "smoke" })).response.status, 401);
+    const smokeQuote = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/quotes`, "owner", { phase: "smoke" });
+    assert.equal(smokeQuote.response.status, 200);
+    assert.deepEqual(smokeQuote.payload.data.quote.operations, { observation: 1, synthesis: 0 });
+    assert.equal(smokeQuote.payload.data.quote.estimatedCostCny, 0.25);
+    assert.equal(JSON.stringify(smokeQuote.payload).includes("http-quote-secret"), false);
+    assert.equal(JSON.stringify(smokeQuote.payload).includes("private.invalid"), false);
+    const adminSpend = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "admin", { confirm: true, quoteDigest: smokeQuote.payload.data.quote.digest });
+    assert.equal(adminSpend.response.status, 403);
+    assert.equal(adminSpend.payload.error.code, "VISUAL_RESEARCH_OWNER_REQUIRED");
+    const staleSmoke = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "owner", { confirm: true, quoteDigest: "0".repeat(64) });
+    assert.equal(staleSmoke.response.status, 409);
+    assert.equal(staleSmoke.payload.error.code, "VISUAL_RESEARCH_QUOTE_STALE");
+    const smoke = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/smoke`, "owner", { confirm: true, quoteDigest: smokeQuote.payload.data.quote.digest });
     assert.equal(smoke.response.status, 202);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(wakes, [runId]);
@@ -115,7 +131,10 @@ async function main() {
 
     const unconfirmedRemaining = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/approve-remaining`, "owner", { confirm: 1 });
     assert.equal(unconfirmedRemaining.response.status, 400);
-    const remaining = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/approve-remaining`, "owner", { confirm: true });
+    const completionQuote = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/quotes`, "owner", { phase: "completion" });
+    assert.equal(completionQuote.response.status, 200);
+    assert.deepEqual(completionQuote.payload.data.quote.operations, { observation: 1, synthesis: 1 });
+    const remaining = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/approve-remaining`, "owner", { confirm: true, quoteDigest: completionQuote.payload.data.quote.digest });
     assert.equal(remaining.response.status, 202);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(wakes, [runId, runId]);
@@ -123,7 +142,9 @@ async function main() {
     db = { ...db, visualResearchRuns: db.visualResearchRuns.map((run) => run.id === runId ? {
       ...run, samples: run.samples.map((sample, index) => index === 1 ? { ...sample, status: "failed", failure: { category: "network", retryable: true } } : sample)
     } : run) };
-    const retried = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/samples/sample-2/retry`, "owner");
+    const retryQuote = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/quotes`, "owner", { phase: "observation_retry", sampleId: "sample-2" });
+    assert.equal(retryQuote.response.status, 200);
+    const retried = await request(baseUrl, "POST", `/api/visual-research/runs/${runId}/samples/sample-2/retry`, "owner", { confirm: true, quoteDigest: retryQuote.payload.data.quote.digest });
     assert.equal(retried.response.status, 202);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(wakes, [runId, runId, runId]);

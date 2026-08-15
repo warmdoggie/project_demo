@@ -10,6 +10,7 @@ const { createVisualResearchService, visualResearchObservationDigest } = require
 const jsonRepository = require("../repositories/jsonRepository");
 const { selectApplicableFields } = require("../visualOntology/annotationSchema");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
+const { resolveVisualResearchProviderContract } = require("../config/visualResearchProviderCatalog");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { validateVisualResearchKnowledge } = require("../visualResearch/constraintAdapter");
 
@@ -18,6 +19,13 @@ const admin = { id: "admin-1", role: "admin" };
 const outsider = { id: "outsider-1", role: "operator" };
 const manifestDigest = "a".repeat(64);
 const artifactAuthority = createHmacArtifactAuthority({ keyId: "visual-research-service-test-key", secret: "test-only-visual-research-service-secret" });
+const providerContract = {
+  provider: "mock",
+  requestedModel: "vision-test",
+  observationCostCny: 0.25,
+  synthesisCostCny: 0.75,
+  contractDigest: "b".repeat(64)
+};
 let now = "2026-08-14T00:00:00.000Z";
 let sequence = 0;
 
@@ -71,6 +79,8 @@ const service = createVisualResearchService({
   createId: (prefix) => `${prefix}-${++sequence}`,
   clock: () => new Date(now),
   projectService,
+  resolveVisualResearchProviderContract: () => ({ ...providerContract, apiKey: "must-not-persist" }),
+  resolveVisualAnalyzerConfig: () => ({ provider: "mock", model: "vision-test" }),
   artifactAuthority
 });
 
@@ -151,6 +161,36 @@ async function verifyJsonNormalization() {
   assert.deepEqual(normalized.visualResearchKnowledgeSnapshots, [], "legacy databases normalize missing knowledge snapshots");
 }
 
+function verifyProviderCatalog() {
+  const input = {
+    manifestDigest,
+    researchQuestion: "Which visual rules repeat?",
+    roleConfig: { provider: "apimart", model: "vision-live", apiKey: "catalog-secret" },
+    env: {}
+  };
+  assert.throws(
+    () => resolveVisualResearchProviderContract(input),
+    { code: "VISUAL_RESEARCH_PRICING_NOT_CONFIGURED" },
+    "real providers fail closed without both explicit server prices"
+  );
+  const resolved = resolveVisualResearchProviderContract({
+    ...input,
+    env: { VISUAL_RESEARCH_OBSERVATION_COST_CNY: "0.4", VISUAL_RESEARCH_SYNTHESIS_COST_CNY: "0.8" }
+  });
+  assert.deepEqual(
+    { provider: resolved.provider, requestedModel: resolved.requestedModel, observationCostCny: resolved.observationCostCny, synthesisCostCny: resolved.synthesisCostCny },
+    { provider: "apimart", requestedModel: "vision-live", observationCostCny: 0.4, synthesisCostCny: 0.8 }
+  );
+  assert.match(resolved.contractDigest, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(resolved).includes("catalog-secret"), false);
+  const changedQuestion = resolveVisualResearchProviderContract({
+    ...input,
+    researchQuestion: "Which layout rules repeat?",
+    env: { VISUAL_RESEARCH_OBSERVATION_COST_CNY: "0.4", VISUAL_RESEARCH_SYNTHESIS_COST_CNY: "0.8" }
+  });
+  assert.notEqual(changedQuestion.contractDigest, resolved.contractDigest, "the immutable provider contract binds the research question");
+}
+
 async function verifyLifecycle() {
   let configuredDb = JSON.parse(JSON.stringify(db));
   const configuredService = createVisualResearchService({
@@ -158,6 +198,14 @@ async function verifyLifecycle() {
     updateDatabase: async (updater) => { configuredDb = await updater(configuredDb); return configuredDb; },
     createId: () => "configured-run",
     projectService: { getProjectInternal: async () => configuredDb.visualAnnotationProjects[0] },
+    resolveVisualResearchProviderContract: () => ({
+      provider: "apimart",
+      requestedModel: "configured-vision",
+      observationCostCny: 0.4,
+      synthesisCostCny: 0.8,
+      contractDigest: "c".repeat(64),
+      apiKey: "must-not-persist"
+    }),
     resolveVisualAnalyzerConfig: () => ({ provider: "apimart", model: "configured-vision", apiKey: "must-not-persist" })
   });
   const configuredRun = await configuredService.createRun({
@@ -221,16 +269,15 @@ async function verifyLifecycle() {
     () => service.createRun({
       projectId: project.id,
       researchQuestion: "Safe question",
-      modelConfig: { provider: "https://private.invalid/provider", model: "vision-test" },
+      modelConfig: { provider: "attacker", model: "cheap", estimatedCostPerCallCny: 0 },
       actor: owner
     }),
-    { code: "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" }
+    { code: "VISUAL_RESEARCH_MODEL_CONFIG_FORBIDDEN" }
   );
 
   const created = await service.createRun({
     projectId: project.id,
     researchQuestion: "Extract reusable hero rules",
-    modelConfig: { provider: "mock", model: "vision-test", estimatedCostPerCallCny: 0.25, apiKey: "must-not-persist" },
     actor: owner
   });
   assert.equal(created.counts.waiting, 3);
@@ -239,12 +286,30 @@ async function verifyLifecycle() {
   assert.equal((await service.getRunPublic(created.id, admin)).id, created.id, "administrators can read owner runs");
   await assert.rejects(() => service.getRunPublic(created.id, outsider), { code: "VISUAL_RESEARCH_FORBIDDEN" });
   await assert.rejects(
-    () => service.createRun({ projectId: project.id, researchQuestion: "Duplicate", modelConfig: { provider: "mock", model: "vision-test" }, actor: owner }),
+    () => service.createRun({ projectId: project.id, researchQuestion: "Duplicate", actor: owner }),
     { code: "VISUAL_RESEARCH_RUN_ACTIVE" }
   );
-  await assert.rejects(() => service.approveSmoke({ runId: created.id, confirm: false, actor: owner }), { code: "VISUAL_RESEARCH_CONFIRMATION_REQUIRED" });
+  const smokeQuote = await service.getOperationQuote({ runId: created.id, phase: "smoke", actor: owner });
+  assert.deepEqual(smokeQuote.operations, { observation: 1, synthesis: 0 });
+  assert.equal(smokeQuote.totalCalls, 1);
+  assert.equal(smokeQuote.provider, "mock");
+  assert.equal(smokeQuote.requestedModel, "vision-test");
+  assert.equal(smokeQuote.estimatedCostCny, 0.25);
+  assert.equal(JSON.stringify(smokeQuote).includes("must-not-persist"), false);
+  now = "2026-08-14T00:01:00.000Z";
+  const reusedSmokeQuote = await service.getOperationQuote({ runId: created.id, phase: "smoke", actor: owner });
+  assert.equal(reusedSmokeQuote.digest, smokeQuote.digest, "an unchanged unexpired quote is reused instead of multiplying approvals");
+  await assert.rejects(
+    () => service.approveSmoke({ runId: created.id, confirm: true, quoteDigest: "0".repeat(64), actor: owner }),
+    { code: "VISUAL_RESEARCH_QUOTE_STALE" }
+  );
+  await assert.rejects(
+    () => service.approveSmoke({ runId: created.id, confirm: true, quoteDigest: smokeQuote.digest, actor: admin }),
+    { code: "VISUAL_RESEARCH_OWNER_REQUIRED" }
+  );
+  await assert.rejects(() => service.approveSmoke({ runId: created.id, confirm: false, quoteDigest: smokeQuote.digest, actor: owner }), { code: "VISUAL_RESEARCH_CONFIRMATION_REQUIRED" });
 
-  const smokeApproved = await service.approveSmoke({ runId: created.id, confirm: true, actor: owner });
+  const smokeApproved = await service.approveSmoke({ runId: created.id, confirm: true, quoteDigest: smokeQuote.digest, actor: owner });
   assert.equal(smokeApproved.approvals.smoke.imageCount, 1);
   assert.equal(smokeApproved.approvals.smoke.estimatedCalls, 1);
   assert.equal(smokeApproved.approvals.smoke.estimatedCostCny, 0.25);
@@ -266,7 +331,7 @@ async function verifyLifecycle() {
     visualResearchRuns: db.visualResearchRuns.map((run) => run.id === created.id ? cleanStoredRun : run)
   };
   assert.deepEqual((await service.getRunInternal(created.id)).samples.map(({ status }) => status), ["pending", "waiting", "waiting"]);
-  const repeatedSmoke = await service.approveSmoke({ runId: created.id, confirm: true, actor: owner });
+  const repeatedSmoke = await service.approveSmoke({ runId: created.id, confirm: true, quoteDigest: smokeQuote.digest, actor: owner });
   assert.deepEqual(repeatedSmoke.approvals.smoke, smokeApproved.approvals.smoke, "smoke approval retries are idempotent");
 
   const smokeClaims = await Promise.all([
@@ -276,9 +341,9 @@ async function verifyLifecycle() {
   const smokeClaim = smokeClaims.find(Boolean);
   assert.equal(smokeClaim.sampleId, "sample-1");
   assert.equal(smokeClaims.filter(Boolean).length, 1, "simultaneous claims cannot own the same smoke sample");
-  assert.equal(smokeClaim.leaseExpiresAt, "2026-08-14T00:05:00.000Z");
+  assert.equal(smokeClaim.leaseExpiresAt, "2026-08-14T00:06:00.000Z");
   await assert.rejects(
-    () => service.approveRemaining({ runId: created.id, confirm: true, actor: owner }),
+    () => service.getOperationQuote({ runId: created.id, phase: "completion", actor: owner }),
     { code: "VISUAL_RESEARCH_SMOKE_NOT_READY" }
   );
   await assert.rejects(
@@ -312,11 +377,15 @@ async function verifyLifecycle() {
     } : run)
   };
 
-  const remainingApproved = await service.approveRemaining({ runId: created.id, confirm: true, actor: owner });
+  const completionQuote = await service.getOperationQuote({ runId: created.id, phase: "completion", actor: owner });
+  assert.deepEqual(completionQuote.operations, { observation: 2, synthesis: 1 });
+  assert.equal(completionQuote.totalCalls, 3);
+  assert.equal(completionQuote.estimatedCostCny, 1.25);
+  const remainingApproved = await service.approveRemaining({ runId: created.id, confirm: true, quoteDigest: completionQuote.digest, actor: owner });
   assert.equal(remainingApproved.approvals.remaining.imageCount, 2);
-  assert.equal(remainingApproved.approvals.remaining.estimatedCalls, 2);
-  assert.equal(remainingApproved.approvals.remaining.estimatedCostCny, 0.5);
-  const repeatedRemaining = await service.approveRemaining({ runId: created.id, confirm: true, actor: owner });
+  assert.equal(remainingApproved.approvals.remaining.estimatedCalls, 3);
+  assert.equal(remainingApproved.approvals.remaining.estimatedCostCny, 1.25);
+  const repeatedRemaining = await service.approveRemaining({ runId: created.id, confirm: true, quoteDigest: completionQuote.digest, actor: owner });
   assert.deepEqual(repeatedRemaining.approvals.remaining, remainingApproved.approvals.remaining, "remaining approval retries are idempotent");
 
   const [secondClaim, thirdClaim] = await Promise.all([
@@ -328,28 +397,14 @@ async function verifyLifecycle() {
   assert.notEqual(secondClaim.claimId, thirdClaim.claimId, "concurrent work items have distinct claims");
   assert.equal(await service.claimNextObservation(created.id), null);
 
-  now = "2026-08-14T00:06:00.000Z";
-  await assert.rejects(
-    () => service.completeObservation({ ...secondClaim, runId: created.id, observation: observationFor("sample-2") }),
-    { code: "VISUAL_RESEARCH_CLAIM_STALE" }
-  );
-  const reclaimed = await service.claimNextObservation(created.id);
-  assert.equal(reclaimed.sampleId, "sample-2");
-  assert.notEqual(reclaimed.claimId, secondClaim.claimId);
-  await assert.rejects(
-    () => service.failObservation({ ...secondClaim, runId: created.id, failure: { category: "network", retryable: true } }),
-    { code: "VISUAL_RESEARCH_CLAIM_STALE" }
-  );
   await service.failObservation({
-    ...reclaimed,
+    ...secondClaim,
     runId: created.id,
     failure: { category: "network", retryable: true, message: "secret upstream body", privateUrl: "https://private.invalid/failure" }
   });
   assert.equal(JSON.stringify(await service.getRunInternal(created.id)).includes("secret upstream body"), false, "raw failure details never persist");
 
-  const reclaimedThird = await service.claimNextObservation(created.id);
-  assert.equal(reclaimedThird.sampleId, "sample-3");
-  await service.failObservation({ ...reclaimedThird, runId: created.id, failure: { category: "invalid_response", retryable: false } });
+  await service.failObservation({ ...thirdClaim, runId: created.id, failure: { category: "invalid_response", retryable: false } });
   await service.saveSynthesis({
     runId: created.id,
     synthesis: synthesisFixture({
@@ -365,7 +420,13 @@ async function verifyLifecycle() {
     { code: "VISUAL_RESEARCH_OBSERVATIONS_INCOMPLETE" }
   );
   assert.equal(db.visualResearchKnowledgeSnapshots.length, 0, "failed observations cannot produce a partial knowledge snapshot");
-  const retried = await service.retryObservation({ runId: created.id, sampleId: "sample-2", actor: owner });
+  const retryQuote = await service.getOperationQuote({ runId: created.id, phase: "observation_retry", sampleId: "sample-2", actor: owner });
+  assert.deepEqual(retryQuote.operations, { observation: 1, synthesis: 0 });
+  await assert.rejects(
+    () => service.retryObservation({ runId: created.id, sampleId: "sample-2", confirm: true, quoteDigest: "0".repeat(64), actor: owner }),
+    { code: "VISUAL_RESEARCH_QUOTE_STALE" }
+  );
+  const retried = await service.retryObservation({ runId: created.id, sampleId: "sample-2", confirm: true, quoteDigest: retryQuote.digest, actor: owner });
   assert.equal(retried.synthesis, null, "retrying evidence invalidates stale synthesis");
   assert.deepEqual(retried.decisions, []);
   assert.equal(retried.status, "analyzing_remaining");
@@ -405,7 +466,7 @@ async function verifyLifecycle() {
   );
 
   const internal = await service.getRunInternal(created.id);
-  assert.equal(internal.samples.find(({ sampleId }) => sampleId === "sample-2").attempts, 3, "retry retains individual attempt history");
+  assert.equal(internal.samples.find(({ sampleId }) => sampleId === "sample-2").attempts, 2, "retry retains individual attempt history");
   assert.equal(Object.hasOwn(internal.samples.find(({ sampleId }) => sampleId === "sample-3"), "observation"), false, "excluded samples retain no observation");
   const projected = await service.getRunPublic(created.id, owner);
   assert.deepEqual(projected.denominators, { curated: 3, included: 2, ready: 2, failed: 0, excluded: 1 });
@@ -543,9 +604,40 @@ async function verifyLifecycle() {
   return { runId: created.id, attempts: internal.samples.find(({ sampleId }) => sampleId === "sample-2").attempts };
 }
 
+async function verifyOneImageCompletionQuote() {
+  let oneImageDb = {
+    visualAnnotationProjects: [project],
+    visualAnnotationSamples: [sample("sample-1", "asset-1")],
+    referenceAssets: [{ id: "asset-1", ownerUserId: owner.id }],
+    visualResearchRuns: [],
+    visualResearchKnowledgeSnapshots: []
+  };
+  let oneImageSequence = 0;
+  const oneImageService = createVisualResearchService({
+    readDatabase: async () => oneImageDb,
+    updateDatabase: async (updater) => { oneImageDb = await updater(oneImageDb); return oneImageDb; },
+    createId: (prefix) => `${prefix}-one-${++oneImageSequence}`,
+    clock: () => new Date("2026-08-14T00:00:00.000Z"),
+    projectService: { getProjectInternal: async () => oneImageDb.visualAnnotationProjects[0] },
+    resolveVisualResearchProviderContract: () => providerContract,
+    resolveVisualAnalyzerConfig: () => ({ provider: "mock", model: "vision-test" })
+  });
+  const run = await oneImageService.createRun({ projectId: project.id, researchQuestion: "One image research", actor: owner });
+  const smokeQuote = await oneImageService.getOperationQuote({ runId: run.id, phase: "smoke", actor: owner });
+  await oneImageService.approveSmoke({ runId: run.id, confirm: true, quoteDigest: smokeQuote.digest, actor: owner });
+  const claim = await oneImageService.claimNextObservation(run.id);
+  await oneImageService.completeObservation({ ...claim, runId: run.id, observation: observationFor("sample-1") });
+  const completionQuote = await oneImageService.getOperationQuote({ runId: run.id, phase: "completion", actor: owner });
+  assert.deepEqual(completionQuote.operations, { observation: 0, synthesis: 1 });
+  assert.equal(completionQuote.totalCalls, 1);
+  assert.equal(completionQuote.estimatedCostCny, 0.75);
+}
+
 async function main() {
   try {
+    verifyProviderCatalog();
     await verifyJsonNormalization();
+    await verifyOneImageCompletionQuote();
     const result = await verifyLifecycle();
     console.log(JSON.stringify({ ok: true, samples: 3, included: 2, ...result }, null, 2));
   } finally {

@@ -31,10 +31,13 @@ function createVisualResearchRouter({
   router.use(requireAuthAlways);
 
   router.post("/runs", route(async (req, res) => {
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "modelConfig")
+      || Object.prototype.hasOwnProperty.call(req.body || {}, "modelContract")) {
+      throw createHttpError(400, "VISUAL_RESEARCH_MODEL_CONFIG_FORBIDDEN", "Visual research provider configuration is server-owned");
+    }
     const run = await service.createRun({
       projectId: req.body?.projectId,
       researchQuestion: req.body?.researchQuestion,
-      modelConfig: req.body?.modelConfig,
       actor: req.currentUser
     });
     sendSuccess(res, { run }, 201);
@@ -44,20 +47,46 @@ function createVisualResearchRouter({
     sendSuccess(res, { run: await service.getRunPublic(req.params.runId, req.currentUser) });
   }));
 
+  router.post("/runs/:runId/quotes", route(async (req, res) => {
+    const quote = await service.getOperationQuote({
+      runId: req.params.runId,
+      phase: req.body?.phase,
+      sampleId: req.body?.sampleId,
+      actor: req.currentUser
+    });
+    sendSuccess(res, { quote });
+  }));
+
   router.post("/runs/:runId/smoke", route(async (req, res) => {
-    const run = await service.approveSmoke({ runId: req.params.runId, confirm: req.body?.confirm, actor: req.currentUser });
+    const run = await service.approveSmoke({
+      runId: req.params.runId,
+      confirm: req.body?.confirm,
+      quoteDigest: req.body?.quoteDigest,
+      actor: req.currentUser
+    });
     wakeRunner(runner, run.id);
     sendSuccess(res, { run }, 202);
   }));
 
   router.post("/runs/:runId/approve-remaining", route(async (req, res) => {
-    const run = await service.approveRemaining({ runId: req.params.runId, confirm: req.body?.confirm, actor: req.currentUser });
+    const run = await service.approveRemaining({
+      runId: req.params.runId,
+      confirm: req.body?.confirm,
+      quoteDigest: req.body?.quoteDigest,
+      actor: req.currentUser
+    });
     wakeRunner(runner, run.id);
     sendSuccess(res, { run }, 202);
   }));
 
   router.post("/runs/:runId/samples/:sampleId/retry", route(async (req, res) => {
-    const run = await service.retryObservation({ runId: req.params.runId, sampleId: req.params.sampleId, actor: req.currentUser });
+    const run = await service.retryObservation({
+      runId: req.params.runId,
+      sampleId: req.params.sampleId,
+      confirm: req.body?.confirm,
+      quoteDigest: req.body?.quoteDigest,
+      actor: req.currentUser
+    });
     wakeRunner(runner, run.id);
     sendSuccess(res, { run }, 202);
   }));

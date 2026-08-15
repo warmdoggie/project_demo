@@ -6,7 +6,11 @@ const { sanitizeVisualResearchModelMeta, validateVisualResearchObservation } = r
 const { buildVisualResearchEvidenceIndex, validateVisualResearchSynthesis, validateVisualResearchText } = require("../visualResearch/synthesisSchema");
 const { createVisualResearchKnowledgeArtifact, isCriticalResearchRule } = require("../visualResearch/constraintAdapter");
 const { createArtifactAuthorityFromEnv } = require("../visualOntology/artifactAuthority");
-const { assertPromptRoleReady } = require("../config/promptModelRoles");
+const { contentDigest, SHA256_PATTERN } = require("../visualOntology/artifactSchema");
+const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
+const { OBSERVATION_SCHEMA_VERSION } = require("../visualResearch/observationSchema");
+const { resolveVisualResearchProviderContract: resolveProviderContractFromCatalog } = require("../config/visualResearchProviderCatalog");
+const { createVisualResearchQuote, quoteDigest } = require("../visualResearch/providerQuote");
 const { createVisualAnnotationProjectService } = require("./visualAnnotationProjectService");
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
@@ -90,18 +94,18 @@ function annotationContext(sample) {
   };
 }
 
-function modelContract(input, project, configuredModel) {
-  const source = input?.modelConfig || input?.modelContract || project?.visualResearchModel || configuredModel || {};
-  const provider = text(source.provider) || "mock";
-  const requestedModel = text(source.requestedModel) || text(source.model) || "visual-research-mock-v1";
-  const unitCost = Number(source.estimatedCostPerCallCny);
-  assertSafeTextValue(provider);
-  assertSafeTextValue(requestedModel);
-  return {
-    provider,
-    requestedModel,
-    estimatedCostPerCallCny: Number.isFinite(unitCost) && unitCost >= 0 ? unitCost : 0
-  };
+function modelContract(source) {
+  const provider = text(source?.provider);
+  const requestedModel = text(source?.requestedModel);
+  const observationCostCny = Number(source?.observationCostCny);
+  const synthesisCostCny = Number(source?.synthesisCostCny);
+  const contractDigest = text(source?.contractDigest);
+  [provider, requestedModel].forEach(assertSafeTextValue);
+  if (!provider || !requestedModel || ![observationCostCny, synthesisCostCny].every((value) => Number.isFinite(value) && value >= 0)
+    || !SHA256_PATTERN.test(contractDigest)) {
+    throw createHttpError(503, "VISUAL_RESEARCH_PROVIDER_CONTRACT_INVALID", "Visual research provider contract is invalid");
+  }
+  return { provider, requestedModel, observationCostCny, synthesisCostCny, contractDigest };
 }
 
 function sameContract(run, projectId, manifestDigest, model) {
@@ -190,6 +194,45 @@ function publicApproval(approval) {
   return projected;
 }
 
+function quotePublicPayload(quote) {
+  return {
+    phase: quote.phase,
+    sampleId: quote.sampleId || null,
+    provider: quote.provider,
+    requestedModel: quote.requestedModel,
+    providerContractDigest: quote.providerContractDigest,
+    operations: clone(quote.operations),
+    totalCalls: quote.totalCalls,
+    observationCostCny: quote.observationCostCny,
+    synthesisCostCny: quote.synthesisCostCny,
+    estimatedCostCny: quote.estimatedCostCny,
+    createdAt: quote.createdAt,
+    expiresAt: quote.expiresAt
+  };
+}
+
+function quoteIdentity(quote) {
+  const { createdAt, expiresAt, ...identity } = quotePublicPayload(quote);
+  return identity;
+}
+
+function publicQuote(quote) {
+  const payload = quotePublicPayload(quote);
+  [payload.provider, payload.requestedModel].forEach(assertSafeTextValue);
+  return {
+    id: quote.id,
+    digest: quote.digest,
+    ...payload,
+    confirmedBy: quote.confirmedBy || null,
+    confirmedAt: quote.confirmedAt || null,
+    consumed: clone(quote.consumed),
+    remaining: {
+      observation: payload.operations.observation - quote.consumed.observation,
+      synthesis: payload.operations.synthesis - quote.consumed.synthesis
+    }
+  };
+}
+
 function publicDecision(decision) {
   if (!plainObject(decision) || !DECISIONS.has(decision.decision)) {
     throw createHttpError(400, "VISUAL_RESEARCH_DECISION_INVALID", "Stored owner decision is invalid");
@@ -265,6 +308,7 @@ function publicRun(run) {
       smoke: publicApproval(current.approvals?.smoke),
       remaining: publicApproval(current.approvals?.remaining)
     },
+    quotes: (current.quotes || []).map(publicQuote),
     counts: sampleCounts(current),
     denominators: denominators(current),
     samples: current.samples.map(publicSample),
@@ -319,7 +363,7 @@ function createVisualResearchService({
   clock = () => new Date(),
   projectService = createVisualAnnotationProjectService({ readDatabase: read, updateDatabase: update }),
   validateObservation = validateVisualResearchObservation,
-  resolveVisualAnalyzerConfig = () => assertPromptRoleReady("visual_analyzer"),
+  resolveVisualResearchProviderContract = resolveProviderContractFromCatalog,
   artifactAuthority
 } = {}) {
   let mutationTail = Promise.resolve();
@@ -331,6 +375,9 @@ function createVisualResearchService({
   }
 
   async function createRun(input = {}) {
+    if (Object.prototype.hasOwnProperty.call(input, "modelConfig") || Object.prototype.hasOwnProperty.call(input, "modelContract")) {
+      throw createHttpError(400, "VISUAL_RESEARCH_MODEL_CONFIG_FORBIDDEN", "Visual research provider configuration is server-owned");
+    }
     const actor = requireActor(input.actor);
     const projectId = text(input.projectId);
     const researchQuestion = text(input.researchQuestion);
@@ -357,9 +404,12 @@ function createVisualResearchService({
       if (actor.role !== "admin" && actor.id !== ownerUserId) {
         throw createHttpError(403, "VISUAL_RESEARCH_FORBIDDEN", "Visual research access is not allowed");
       }
-      const configuredModel = input?.modelConfig || input?.modelContract || project?.visualResearchModel
-        ? null : resolveVisualAnalyzerConfig();
-      const model = modelContract(input, project, configuredModel);
+      const model = modelContract(resolveVisualResearchProviderContract({
+        manifestDigest,
+        ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+        analysisContractVersion: OBSERVATION_SCHEMA_VERSION,
+        researchQuestion
+      }));
       const active = (db.visualResearchRuns || []).find((run) => run.status !== "published"
         && sameContract(run, projectId, manifestDigest, model));
       if (active) {
@@ -375,6 +425,7 @@ function createVisualResearchService({
         manifestDigest,
         model,
         approvals: { smoke: null, remaining: null },
+        quotes: [],
         samples: samples.map((sample) => ({
           sampleId: sample.id,
           manifestSampleId: sample.sampleId,
@@ -393,42 +444,124 @@ function createVisualResearchService({
     return publicRun(created);
   }
 
-  function approvalFor(run, actor, imageCount, now) {
+  function approvalFor(quote, actor, now) {
     return {
       approvedBy: actor.id,
       approvedAt: now,
-      provider: run.model.provider,
-      requestedModel: run.model.requestedModel,
-      imageCount,
-      estimatedCalls: imageCount,
-      estimatedCostCny: Number((run.model.estimatedCostPerCallCny * imageCount).toFixed(6))
+      provider: quote.provider,
+      requestedModel: quote.requestedModel,
+      imageCount: quote.operations.observation,
+      estimatedCalls: quote.totalCalls,
+      estimatedCostCny: quote.estimatedCostCny
     };
   }
 
-  function approvedPhase(run, index) {
-    const phase = index === 0 ? "smoke" : "remaining";
-    const approval = run.approvals?.[phase];
-    if (!approval
-      || text(approval.provider) !== text(run.model?.provider)
-      || text(approval.requestedModel) !== text(run.model?.requestedModel)) {
-      return null;
+  function expectedQuote(run, { phase, sampleId } = {}) {
+    if (phase === "smoke") {
+      if (run.approvals?.smoke) throw createHttpError(409, "VISUAL_RESEARCH_PHASE_ALREADY_APPROVED", "The smoke phase is already approved");
+      if (!run.samples.length) throw createHttpError(409, "VISUAL_RESEARCH_PROJECT_NOT_READY", "Prepared samples are required");
+    } else if (phase === "completion") {
+      if (!run.approvals?.smoke || run.samples[0]?.status !== "ready") {
+        throw createHttpError(409, "VISUAL_RESEARCH_SMOKE_NOT_READY", "The smoke observation must be ready before quoting completion");
+      }
+      if (run.approvals?.remaining) throw createHttpError(409, "VISUAL_RESEARCH_PHASE_ALREADY_APPROVED", "The completion phase is already approved");
+    } else if (phase === "observation_retry") {
+      const sample = run.samples.find((item) => item.sampleId === text(sampleId));
+      if (!sample) throw createHttpError(404, "NOT_FOUND", "Visual research sample was not found");
+      if (sample.status !== "failed") {
+        throw createHttpError(409, "VISUAL_RESEARCH_SAMPLE_NOT_FAILED", "Only a failed observation can be retried");
+      }
+    } else if (phase === "synthesis_retry") {
+      if (run.synthesisWork?.status !== "failed") {
+        throw createHttpError(409, "VISUAL_RESEARCH_SYNTHESIS_NOT_FAILED", "Only failed synthesis can be retried");
+      }
+    } else {
+      throw createHttpError(400, "VISUAL_RESEARCH_QUOTE_PHASE_INVALID", "Visual research quote phase is invalid");
     }
-    return { phase, approval };
   }
 
-  async function approveSmoke({ runId, confirm, actor } = {}) {
-    confirmationRequired(confirm);
+  function confirmedQuote(run, { phase, sampleId, quoteDigest: expectedDigest, actor, now }) {
+    assertOwnerAction(run, actor);
+    const quote = (run.quotes || []).find((item) => item.digest === text(expectedDigest)
+      && item.phase === phase && (item.sampleId || null) === (sampleId || null));
+    if (!quote || quote.providerContractDigest !== run.model.contractDigest
+      || quote.observationDigest !== visualResearchObservationDigest(run)) {
+      throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
+    }
+    if (!quote.confirmedAt && quote.expiresAt <= now) {
+      throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_EXPIRED", "The visual research quote expired");
+    }
+    if (quote.confirmedAt && quote.confirmedBy !== actor.id) {
+      throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
+    }
+    return quote;
+  }
+
+  function confirmStoredQuote(run, quote, actor, now) {
+    if (quote.confirmedAt) return { run, quote };
+    const confirmed = { ...quote, confirmedBy: actor.id, confirmedAt: now };
+    return {
+      quote: confirmed,
+      run: { ...run, quotes: (run.quotes || []).map((item) => item.id === confirmed.id ? confirmed : item) }
+    };
+  }
+
+  function hasConfirmedAllowance(run, operation) {
+    return (run.quotes || []).some((quote) => quote.confirmedAt
+      && quote.providerContractDigest === run.model.contractDigest
+      && quote.consumed[operation] < quote.operations[operation]);
+  }
+
+  async function getOperationQuote({ runId, phase, sampleId, actor } = {}) {
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
       assertAccess(run, actor);
-      if (run.approvals.smoke) { result = run; return db; }
-      if (!run.samples.length) throw createHttpError(409, "VISUAL_RESEARCH_PROJECT_NOT_READY", "Prepared samples are required");
+      assertMutable(run);
+      expectedQuote(run, { phase, sampleId });
+      const observationDigest = visualResearchObservationDigest(run);
+      const payload = createVisualResearchQuote({ run, phase, sampleId: text(sampleId) || null, clock });
+      const equivalent = (run.quotes || []).find((quote) => !quote.confirmedAt && quote.expiresAt > payload.createdAt
+        && quote.observationDigest === observationDigest
+        && contentDigest(quoteIdentity(quote)) === contentDigest(quoteIdentity(payload)));
+      if (equivalent) {
+        result = equivalent;
+        return db;
+      }
+      const quoteId = id("visual_research_quote");
+      result = {
+        id: quoteId,
+        ...payload,
+        digest: quoteDigest(payload, quoteId),
+        observationDigest,
+        confirmedBy: null,
+        confirmedAt: null,
+        consumed: { observation: 0, synthesis: 0 }
+      };
+      return replaceRun(db, { ...run, quotes: [...(run.quotes || []), result], updatedAt: payload.createdAt });
+    });
+    return publicQuote(result);
+  }
+
+  async function approveSmoke({ runId, confirm, quoteDigest: expectedDigest, actor } = {}) {
+    confirmationRequired(confirm);
+    let result;
+    await mutate((db) => {
+      const run = findRun(db, runId);
+      assertOwnerAction(run, actor);
       const now = nowDate(clock).toISOString();
+      if (run.approvals.smoke) {
+        if (run.approvals.smoke.quoteDigest !== text(expectedDigest)) throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
+        result = run;
+        return db;
+      }
+      const quote = confirmedQuote(run, { phase: "smoke", sampleId: null, quoteDigest: expectedDigest, actor, now });
+      if (!run.samples.length) throw createHttpError(409, "VISUAL_RESEARCH_PROJECT_NOT_READY", "Prepared samples are required");
+      const confirmed = confirmStoredQuote(run, quote, actor, now);
       const samples = run.samples.map((sample, index) => index === 0 ? { ...sample, status: "pending" } : sample);
       result = withDerivedStatus({
-        ...run,
-        approvals: { ...run.approvals, smoke: approvalFor(run, actor, 1, now) },
+        ...confirmed.run,
+        approvals: { ...run.approvals, smoke: { ...approvalFor(confirmed.quote, actor, now), quoteDigest: confirmed.quote.digest } },
         samples,
         updatedAt: now
       });
@@ -437,23 +570,28 @@ function createVisualResearchService({
     return publicRun(result);
   }
 
-  async function approveRemaining({ runId, confirm, actor } = {}) {
+  async function approveRemaining({ runId, confirm, quoteDigest: expectedDigest, actor } = {}) {
     confirmationRequired(confirm);
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
-      assertAccess(run, actor);
-      if (run.approvals.remaining) { result = run; return db; }
+      assertOwnerAction(run, actor);
+      const now = nowDate(clock).toISOString();
+      if (run.approvals.remaining) {
+        if (run.approvals.remaining.quoteDigest !== text(expectedDigest)) throw createHttpError(409, "VISUAL_RESEARCH_QUOTE_STALE", "The visual research quote is stale");
+        result = run;
+        return db;
+      }
+      const quote = confirmedQuote(run, { phase: "completion", sampleId: null, quoteDigest: expectedDigest, actor, now });
       if (!run.approvals.smoke || run.samples[0]?.status !== "ready") {
         throw createHttpError(409, "VISUAL_RESEARCH_SMOKE_NOT_READY", "The smoke observation must be ready before approving remaining calls");
       }
-      const now = nowDate(clock).toISOString();
-      const imageCount = Math.max(0, run.samples.length - 1);
+      const confirmed = confirmStoredQuote(run, quote, actor, now);
       const samples = run.samples.map((sample, index) => index > 0 && sample.status === "waiting"
         ? { ...sample, status: "pending" } : sample);
       result = withDerivedStatus({
-        ...run,
-        approvals: { ...run.approvals, remaining: approvalFor(run, actor, imageCount, now) },
+        ...confirmed.run,
+        approvals: { ...run.approvals, remaining: { ...approvalFor(confirmed.quote, actor, now), quoteDigest: confirmed.quote.digest } },
         samples,
         updatedAt: now
       });
@@ -468,13 +606,21 @@ function createVisualResearchService({
       const run = findRun(db, runId);
       const now = nowDate(clock);
       const nowIso = now.toISOString();
-      const index = run.samples.findIndex((sample, sampleIndex) => Boolean(approvedPhase(run, sampleIndex)) && (
-        sample.status === "pending"
-        || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso)
-      ));
+      let quoteIndex = -1;
+      const index = run.samples.findIndex((sample, sampleIndex) => {
+        if (!(sample.status === "pending" || (sample.status === "running" && text(sample.claim?.leaseExpiresAt) <= nowIso))) return false;
+        const phase = sample.quotePhase || (sampleIndex === 0 ? "smoke" : "completion");
+        const sampleId = phase === "observation_retry" ? sample.sampleId : null;
+        quoteIndex = (run.quotes || []).findIndex((quote) => quote.confirmedAt
+          && quote.phase === phase && (quote.sampleId || null) === sampleId
+          && quote.providerContractDigest === run.model.contractDigest
+          && quote.consumed.observation < quote.operations.observation);
+        return quoteIndex >= 0;
+      });
       if (index < 0) return db;
       const sample = run.samples[index];
-      const { phase, approval } = approvedPhase(run, index);
+      const quote = run.quotes[quoteIndex];
+      const phase = quote.phase;
       const claimId = id("visual_research_claim");
       const leaseExpiresAt = new Date(now.getTime() + CLAIM_LEASE_MS).toISOString();
       const nextSample = {
@@ -485,7 +631,12 @@ function createVisualResearchService({
       };
       const samples = [...run.samples];
       samples[index] = nextSample;
-      const nextRun = withDerivedStatus({ ...run, samples, updatedAt: nowIso });
+      const quotes = [...run.quotes];
+      quotes[quoteIndex] = {
+        ...quote,
+        consumed: { ...quote.consumed, observation: quote.consumed.observation + 1 }
+      };
+      const nextRun = withDerivedStatus({ ...run, samples, quotes, updatedAt: nowIso });
       claimed = {
         runId: run.id,
         sampleId: sample.sampleId,
@@ -498,9 +649,9 @@ function createVisualResearchService({
         attempt: nextSample.attempts,
         phase,
         approval: {
-          provider: approval.provider,
-          requestedModel: approval.requestedModel,
-          approvedAt: approval.approvedAt
+          provider: quote.provider,
+          requestedModel: quote.requestedModel,
+          approvedAt: quote.confirmedAt
         }
       };
       return replaceRun(db, nextRun);
@@ -532,7 +683,7 @@ function createVisualResearchService({
         sampleId: sample.sampleId,
         context: annotationContext(sourceSample)
       });
-      const { claim, failure, exclusion, ...base } = sample;
+      const { claim, failure, exclusion, quotePhase, ...base } = sample;
       const samples = [...run.samples];
       samples[index] = { ...base, status: "ready", observation: clone(observation) };
       result = withDerivedStatus({ ...run, samples, updatedAt: now });
@@ -548,7 +699,7 @@ function createVisualResearchService({
       assertMutable(run);
       const now = nowDate(clock).toISOString();
       const { index, sample } = claimedSample(run, input, now);
-      const { claim, observation, exclusion, ...base } = sample;
+      const { claim, observation, exclusion, quotePhase, ...base } = sample;
       const samples = [...run.samples];
       samples[index] = { ...base, status: "failed", failure: sanitizeFailure(input.failure) };
       result = withDerivedStatus({ ...run, samples, updatedAt: now });
@@ -557,11 +708,12 @@ function createVisualResearchService({
     return clone(result.samples.find((sample) => sample.sampleId === text(input.sampleId)));
   }
 
-  async function retryObservation({ runId, sampleId, actor } = {}) {
+  async function retryObservation({ runId, sampleId, confirm, quoteDigest: expectedDigest, actor } = {}) {
+    confirmationRequired(confirm);
     let result;
     await mutate((db) => {
       const run = findRun(db, runId);
-      assertAccess(run, actor);
+      assertOwnerAction(run, actor);
       assertMutable(run);
       const index = run.samples.findIndex((sample) => sample.sampleId === text(sampleId));
       const sample = run.samples[index];
@@ -569,11 +721,15 @@ function createVisualResearchService({
       if (sample.status !== "failed") {
         throw createHttpError(409, "VISUAL_RESEARCH_SAMPLE_NOT_FAILED", "Only a failed observation can be retried");
       }
-      const { failure, claim, observation, exclusion, ...base } = sample;
-      const samples = [...run.samples];
-      samples[index] = { ...base, status: "pending" };
       const now = nowDate(clock).toISOString();
-      result = withDerivedStatus({ ...run, samples, synthesis: null, decisions: [], updatedAt: now });
+      const quote = confirmedQuote(run, {
+        phase: "observation_retry", sampleId: sample.sampleId, quoteDigest: expectedDigest, actor, now
+      });
+      const confirmed = confirmStoredQuote(run, quote, actor, now);
+      const { failure, claim, observation, exclusion, quotePhase, ...base } = sample;
+      const samples = [...run.samples];
+      samples[index] = { ...base, status: "pending", quotePhase: "observation_retry" };
+      result = withDerivedStatus({ ...confirmed.run, samples, synthesis: null, decisions: [], updatedAt: now });
       return replaceRun(db, result);
     });
     return publicRun(result);
@@ -593,7 +749,7 @@ function createVisualResearchService({
       if (sample.status !== "failed") {
         throw createHttpError(409, "VISUAL_RESEARCH_SAMPLE_NOT_FAILED", "Only a failed observation can be excluded");
       }
-      const { claim, failure, observation, ...base } = sample;
+      const { claim, failure, observation, quotePhase, ...base } = sample;
       const now = nowDate(clock).toISOString();
       const samples = [...run.samples];
       samples[index] = {
@@ -617,7 +773,7 @@ function createVisualResearchService({
         throw createHttpError(409, "VISUAL_RESEARCH_SYNTHESIS_STALE", "Visual research observations changed before synthesis could be saved");
       }
       const counts = sampleCounts(run);
-      if (!approvedPhase(run, 1) || counts.waiting || counts.pending || counts.running || !counts.ready) {
+      if (!hasConfirmedAllowance(run, "synthesis") || counts.waiting || counts.pending || counts.running || !counts.ready) {
         throw createHttpError(409, "VISUAL_RESEARCH_BATCH_NOT_READY", "All approved observations must be terminal before synthesis");
       }
       const validatedSynthesis = normalizeSynthesis(synthesis, run);
@@ -708,6 +864,7 @@ function createVisualResearchService({
 
   return {
     createRun,
+    getOperationQuote,
     approveSmoke,
     approveRemaining,
     claimNextObservation,
