@@ -311,19 +311,154 @@ async function main() {
   assert.ok(cancelledQuoteTimers.includes(4), "destroying cancels the resumed quote timer");
 
   const expiredQuoteRoot = rootDouble();
+  const expiredQuoteRequests = [];
+  const expiredQuoteConfirmations = [];
   const expiredQuoteController = createVisualResearchWorkspace({
     root: expiredQuoteRoot,
     clock: () => new Date("2026-08-15T00:16:00.000Z"),
     getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
     request: async (requestPath, options = {}) => {
       if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
-      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, "already-expired", null, "2026-08-15T00:15:00.000Z") };
+      if (requestPath.endsWith("/quotes")) {
+        expiredQuoteRequests.push(options.body);
+        return {
+          quote: operationQuote(
+            "smoke",
+            { observation: 1, synthesis: 0 },
+            expiredQuoteRequests.length === 1 ? "already-expired" : "initial-replacement",
+            null,
+            expiredQuoteRequests.length === 1 ? "2026-08-15T00:15:00.000Z" : "2026-08-15T00:30:00.000Z"
+          )
+        };
+      }
+      if (requestPath.endsWith("/smoke")) {
+        expiredQuoteConfirmations.push(options.body);
+        throw new Error("test keeps the initial replacement visible");
+      }
       throw new Error(`Unexpected expired quote request: ${options.method} ${requestPath}`);
     }
   });
   await expiredQuoteController.loadRun("run-1");
-  assert.match(expiredQuoteRoot.innerHTML, /报价已过期/);
-  assert.match(expiredQuoteRoot.innerHTML, /data-visual-research-confirm-smoke[^>]*disabled/);
+  assert.equal(expiredQuoteRequests.length, 2, "a quote already expired on receipt is replaced exactly once");
+  assert.doesNotMatch(expiredQuoteRoot.innerHTML, /data-visual-research-confirm-smoke[^>]*disabled/);
+  await expiredQuoteRoot.dispatch("click", eventTarget("[data-visual-research-confirm-smoke]"));
+  assert.deepEqual(expiredQuoteConfirmations, [{ confirm: true, quoteDigest: "initial-replacement" }]);
+
+  const expiredTwiceRoot = rootDouble();
+  const expiredTwiceRequests = [];
+  const expiredTwiceTimers = [];
+  const expiredTwiceController = createVisualResearchWorkspace({
+    root: expiredTwiceRoot,
+    clock: () => new Date("2026-08-15T00:16:00.000Z"),
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    setTimeout: (callback, delay) => { expiredTwiceTimers.push({ callback, delay }); return expiredTwiceTimers.length; },
+    clearTimeout: () => {},
+    request: async (requestPath, options = {}) => {
+      if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+      if (requestPath.endsWith("/quotes")) {
+        expiredTwiceRequests.push(options.body);
+        return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, `expired-twice-${expiredTwiceRequests.length}`, null, "2026-08-15T00:15:00.000Z") };
+      }
+      throw new Error(`Unexpected expired-twice request: ${options.method} ${requestPath}`);
+    }
+  });
+  await expiredTwiceController.loadRun("run-1");
+  assert.equal(expiredTwiceRequests.length, 2, "an expired replacement stops after the second response");
+  assert.equal(expiredTwiceTimers.length, 0, "an expired replacement schedules no refresh loop");
+  assert.match(expiredTwiceRoot.innerHTML, /data-quote-phase="smoke"[\s\S]*?<button[^>]*disabled/);
+  assert.match(expiredTwiceRoot.innerHTML, /expired/i);
+
+  let hiddenQuoteNow = "2026-08-15T00:10:00.000Z";
+  const hiddenQuoteRoot = rootDouble();
+  const hiddenQuoteRequests = [];
+  const hiddenQuoteConfirmations = [];
+  const hiddenQuoteController = createVisualResearchWorkspace({
+    root: hiddenQuoteRoot,
+    clock: () => new Date(hiddenQuoteNow),
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    request: async (requestPath, options = {}) => {
+      if (requestPath === "/api/visual-annotations/projects") return { projects: [] };
+      if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+      if (requestPath.endsWith("/quotes")) {
+        hiddenQuoteRequests.push(options.body);
+        return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, hiddenQuoteRequests.length === 1 ? "hidden-old" : "hidden-replacement", null, hiddenQuoteRequests.length === 1 ? "2026-08-15T00:15:00.000Z" : "2026-08-15T00:30:00.000Z") };
+      }
+      if (requestPath.endsWith("/smoke")) {
+        hiddenQuoteConfirmations.push(options.body);
+        throw new Error("test keeps the hidden replacement visible");
+      }
+      throw new Error(`Unexpected hidden quote request: ${options.method} ${requestPath}`);
+    }
+  });
+  await hiddenQuoteController.loadRun("run-1");
+  hiddenQuoteController.hide();
+  hiddenQuoteNow = "2026-08-15T00:16:00.000Z";
+  await hiddenQuoteController.show();
+  assert.equal(hiddenQuoteRequests.length, 2, "show replaces a quote that expired while hidden exactly once");
+  await hiddenQuoteRoot.dispatch("click", eventTarget("[data-visual-research-confirm-smoke]"));
+  assert.deepEqual(hiddenQuoteConfirmations, [{ confirm: true, quoteDigest: "hidden-replacement" }]);
+
+  const concurrentQuoteRoot = rootDouble();
+  let concurrentQuoteNow = "2026-08-15T00:10:00.000Z";
+  const concurrentQuoteRequests = [];
+  const pendingConcurrentQuote = deferred();
+  const concurrentQuoteController = createVisualResearchWorkspace({
+    root: concurrentQuoteRoot,
+    clock: () => new Date(concurrentQuoteNow),
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    request: async (requestPath, options = {}) => {
+      if (requestPath === "/api/visual-annotations/projects") return { projects: [] };
+      if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+      if (requestPath.endsWith("/quotes")) {
+        concurrentQuoteRequests.push(options.body);
+        if (concurrentQuoteRequests.length === 1) return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, "concurrent-old", null, "2026-08-15T00:15:00.000Z") };
+        return pendingConcurrentQuote.promise;
+      }
+      throw new Error(`Unexpected concurrent quote request: ${options.method} ${requestPath}`);
+    }
+  });
+  await concurrentQuoteController.loadRun("run-1");
+  concurrentQuoteController.hide();
+  concurrentQuoteNow = "2026-08-15T00:16:00.000Z";
+  const concurrentShows = [concurrentQuoteController.show(), concurrentQuoteController.show(), concurrentQuoteController.show()];
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(concurrentQuoteRequests.length, 2, "concurrent show paths share one in-flight replacement request");
+  pendingConcurrentQuote.resolve({ quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, "concurrent-replacement", null, "2026-08-15T00:30:00.000Z") });
+  await Promise.all(concurrentShows);
+
+  let inactiveQuoteNow = "2026-08-15T00:10:00.000Z";
+  const inactiveQuoteRequests = [];
+  const inactiveQuoteTimers = [];
+  const inactiveQuoteClears = [];
+  const inactiveQuoteController = createVisualResearchWorkspace({
+    root: rootDouble(),
+    clock: () => new Date(inactiveQuoteNow),
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    setTimeout: (callback, delay) => { inactiveQuoteTimers.push({ callback, delay }); return inactiveQuoteTimers.length; },
+    clearTimeout: (timerId) => inactiveQuoteClears.push(timerId),
+    request: async (requestPath, options = {}) => {
+      if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+      if (requestPath.endsWith("/quotes")) {
+        inactiveQuoteRequests.push(options.body);
+        return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, "inactive-old", null, "2026-08-15T00:15:00.000Z") };
+      }
+      throw new Error(`Unexpected inactive quote request: ${options.method} ${requestPath}`);
+    }
+  });
+  await inactiveQuoteController.loadRun("run-1");
+  assert.equal(inactiveQuoteTimers.length, 1);
+  inactiveQuoteController.hide();
+  inactiveQuoteNow = "2026-08-15T00:16:00.000Z";
+  await inactiveQuoteTimers[0].callback();
+  assert.equal(inactiveQuoteRequests.length, 1, "a hidden timer starts no quote replacement");
+  assert.deepEqual(inactiveQuoteClears, [1], "hide clears the quote timer");
+  inactiveQuoteController.destroy();
+  await inactiveQuoteTimers[0].callback();
+  assert.equal(inactiveQuoteRequests.length, 1, "a destroyed timer starts no quote replacement");
 
   for (const errorCode of ["VISUAL_RESEARCH_QUOTE_EXPIRED", "VISUAL_RESEARCH_QUOTE_STALE"]) {
     const refreshRoot = rootDouble();

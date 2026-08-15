@@ -53,6 +53,7 @@
       ruleErrors: {},
       operationQuotes: {},
       quoteErrors: {},
+      quoteRequests: new Map(),
       projects: [],
       mutationPending: false
     };
@@ -106,49 +107,105 @@
       return needs;
     }
 
-    async function refreshOperationQuotes(context) {
-      const quotes = {};
-      const errors = {};
-      await Promise.all(quoteNeeds().map(async ({ phase, sampleId }) => {
-        const key = quoteKey(phase, sampleId);
-        try {
-          const data = await request(runPathFor(context.runId, "quotes"), {
-            method: "POST",
-            body: { phase, ...(sampleId ? { sampleId } : {}) }
-          });
-          if (data?.quote) quotes[key] = data.quote;
-          else errors[key] = "报价响应无效";
-        } catch (error) {
-          errors[key] = error.message || "报价加载失败";
-        }
-      }));
-      if (!contextIsCurrent(context)) return;
-      state.operationQuotes = quotes;
-      state.quoteErrors = errors;
-      scheduleQuoteRefresh();
+    function validQuoteResponse(quote, { phase, sampleId }) {
+      const operations = quote?.operations;
+      const numberFields = [
+        "totalCalls", "observationImages", "primaryObservationRequests", "conditionalRepairRequests",
+        "maximumObservationProviderRequests", "synthesisRequests", "maximumProviderRequests",
+        "observationCostCny", "synthesisCostCny", "estimatedCostCny", "maximumEstimatedCostCny"
+      ];
+      return Boolean(quote && typeof quote === "object" && !Array.isArray(quote)
+        && [quote.digest, quote.provider, quote.requestedModel, quote.expiresAt].every((value) => typeof value === "string" && value)
+        && quote.phase === phase && (quote.sampleId || null) === (sampleId || null)
+        && operations && typeof operations === "object" && !Array.isArray(operations)
+        && [operations.observation, operations.synthesis].every((value) => Number.isInteger(value) && value >= 0)
+        && numberFields.every((field) => typeof quote[field] === "number" && Number.isFinite(quote[field]) && quote[field] >= 0)
+        && quote.totalCalls === operations.observation + operations.synthesis
+        && quote.observationImages === operations.observation
+        && quote.primaryObservationRequests === quote.observationImages
+        && quote.conditionalRepairRequests === quote.observationImages
+        && quote.maximumObservationProviderRequests === quote.observationImages * 2
+        && quote.synthesisRequests === operations.synthesis
+        && quote.maximumProviderRequests === quote.maximumObservationProviderRequests + quote.synthesisRequests
+        && Number.isFinite(new Date(quote.expiresAt).getTime()));
     }
 
-    async function refreshOperationQuote(context, { phase, sampleId = null }) {
+    function discardQuote(key, message) {
+      const quotes = { ...state.operationQuotes };
+      delete quotes[key];
+      state.operationQuotes = quotes;
+      if (message) state.quoteErrors = { ...state.quoteErrors, [key]: message };
+    }
+
+    function storeQuote(key, quote) {
+      state.operationQuotes = { ...state.operationQuotes, [key]: quote };
+      const errors = { ...state.quoteErrors };
+      delete errors[key];
+      state.quoteErrors = errors;
+    }
+
+    function fetchOperationQuote(context, { phase, sampleId = null }, { allowExpiredReplacement = true } = {}) {
       const key = quoteKey(phase, sampleId);
-      try {
+      if (!state.visible || state.destroyed || !contextIsCurrent(context)) return Promise.resolve(null);
+      if (state.quoteRequests.has(key)) return state.quoteRequests.get(key);
+      const requestOnce = async () => {
         const data = await request(runPathFor(context.runId, "quotes"), {
           method: "POST",
           body: { phase, ...(sampleId ? { sampleId } : {}) }
         });
-        if (!contextIsCurrent(context)) return;
-        if (!data?.quote) throw new Error("报价响应无效");
-        state.operationQuotes = { ...state.operationQuotes, [key]: data.quote };
-        const errors = { ...state.quoteErrors };
-        delete errors[key];
-        state.quoteErrors = errors;
-      } catch (error) {
-        if (!contextIsCurrent(context)) return;
-        const quotes = { ...state.operationQuotes };
-        delete quotes[key];
-        state.operationQuotes = quotes;
-        state.quoteErrors = { ...state.quoteErrors, [key]: error.message || "报价加载失败" };
-      }
-      scheduleQuoteRefresh();
+        if (!validQuoteResponse(data?.quote, { phase, sampleId })) throw new Error("报价响应无效");
+        return data.quote;
+      };
+      let quoteRequest;
+      quoteRequest = (async () => {
+        try {
+          let quote = await requestOnce();
+          if (!contextIsCurrent(context)) return null;
+          if (quoteExpired(quote)) {
+            discardQuote(key);
+            if (!allowExpiredReplacement || !state.visible || state.destroyed) {
+              if (state.visible && !state.destroyed) discardQuote(key, "Quote expired; refresh required");
+              return null;
+            }
+            quote = await requestOnce();
+            if (!contextIsCurrent(context)) return null;
+            if (quoteExpired(quote)) {
+              discardQuote(key, "Quote expired; refresh required");
+              return null;
+            }
+          }
+          storeQuote(key, quote);
+          return quote;
+        } catch (error) {
+          if (contextIsCurrent(context)) discardQuote(key, error.message || "报价加载失败");
+          return null;
+        }
+      })().finally(() => {
+        if (state.quoteRequests.get(key) === quoteRequest) state.quoteRequests.delete(key);
+      });
+      state.quoteRequests.set(key, quoteRequest);
+      return quoteRequest;
+    }
+
+    async function refreshOperationQuotes(context) {
+      if (!state.visible || state.destroyed || !contextIsCurrent(context)) return;
+      const needs = quoteNeeds();
+      const neededKeys = new Set(needs.map(({ phase, sampleId }) => quoteKey(phase, sampleId)));
+      state.operationQuotes = Object.fromEntries(Object.entries(state.operationQuotes).filter(([key]) => neededKeys.has(key)));
+      state.quoteErrors = Object.fromEntries(Object.entries(state.quoteErrors).filter(([key]) => neededKeys.has(key)));
+      await Promise.all(needs.map((need) => {
+        const key = quoteKey(need.phase, need.sampleId);
+        const quote = state.operationQuotes[key];
+        if (quote && !quoteExpired(quote)) return quote;
+        if (quote) discardQuote(key);
+        return fetchOperationQuote(context, need);
+      }));
+      if (contextIsCurrent(context)) scheduleQuoteRefresh();
+    }
+
+    async function refreshOperationQuote(context, { phase, sampleId = null }) {
+      await fetchOperationQuote(context, { phase, sampleId });
+      if (contextIsCurrent(context)) scheduleQuoteRefresh();
     }
 
     function quoteCard(phase, sampleId, actionAttribute, actionLabel) {
@@ -173,6 +230,7 @@
     function contextFor(runId = state.runId) {
       state.requestEpoch += 1;
       state.mutationPending = false;
+      state.quoteRequests.clear();
       return { epoch: state.requestEpoch, runId };
     }
 
@@ -385,6 +443,15 @@
       }
     }
 
+    function evictExpiredQuotes() {
+      const expiredKeys = Object.entries(state.operationQuotes)
+        .filter(([, quote]) => quoteExpired(quote))
+        .map(([key]) => key);
+      if (!expiredKeys.length) return false;
+      state.operationQuotes = Object.fromEntries(Object.entries(state.operationQuotes).filter(([key]) => !expiredKeys.includes(key)));
+      return true;
+    }
+
     function scheduleQuoteRefresh() {
       stopQuoteTimer();
       if (!state.visible || state.destroyed || state.mutationPending || !state.runId) return;
@@ -399,14 +466,10 @@
       state.quoteTimer = scheduleTimeout(async () => {
         state.quoteTimer = null;
         if (!state.visible || !contextIsCurrent(context)) return;
-        const expiredKeys = Object.entries(state.operationQuotes)
-          .filter(([, quote]) => quoteExpired(quote))
-          .map(([key]) => key);
-        if (!expiredKeys.length) {
+        if (!evictExpiredQuotes()) {
           scheduleQuoteRefresh();
           return;
         }
-        state.operationQuotes = Object.fromEntries(Object.entries(state.operationQuotes).filter(([key]) => !expiredKeys.includes(key)));
         render();
         await refreshOperationQuotes(context);
         if (!state.visible || !contextIsCurrent(context)) return;
@@ -518,7 +581,7 @@
 
     async function discoverProjects() {
       if (state.destroyed) return state.projects;
-      const context = contextFor(state.runId);
+      const context = { epoch: state.requestEpoch, runId: state.runId };
       try {
         const data = await request("/api/visual-annotations/projects", { method: "GET" });
         if (!contextIsCurrent(context)) return state.projects;
@@ -739,8 +802,15 @@
       root.hidden = false;
       render();
       await discoverProjects();
+      if (state.destroyed || !state.visible) return;
+      const context = { epoch: state.requestEpoch, runId: state.runId };
+      if (state.runId) {
+        if (evictExpiredQuotes()) render();
+        await refreshOperationQuotes(context);
+        if (!contextIsCurrent(context)) return;
+        render();
+      }
       schedulePoll();
-      scheduleQuoteRefresh();
     }
 
     function hide() {
@@ -754,6 +824,7 @@
       if (state.destroyed) return;
       state.destroyed = true;
       state.requestEpoch += 1;
+      state.quoteRequests.clear();
       stopPolling();
       stopQuoteTimer();
       root.removeEventListener?.("click", handleClick);
