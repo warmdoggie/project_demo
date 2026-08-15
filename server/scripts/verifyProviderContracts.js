@@ -539,6 +539,10 @@ async function main() {
       `Providers should reject invalid requestedCount before upstream calls: ${invalidProviderCounts.join(", ")}; calls=${invalidCountUpstreamCalls}`);
 
     process.env.AI_PROVIDER = "mock";
+    expect(generationProvider.resolveProviderName({
+      operationMode: "generate",
+      modelConfig: { provider: "apimart" }
+    }) === "apimart", "A persisted Job provider must override the backend process default");
     const mockResult = await generationProvider.generate({
       requestedCount: 2,
       imageType: "main",
