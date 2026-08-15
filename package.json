@@ -17,6 +17,7 @@
     "verify:visual-ontology-catalog": "node server/scripts/verifyVisualOntologyCatalog.js",
     "verify:visual-annotation-schema": "node server/scripts/verifyVisualAnnotationSchema.js",
     "verify:direct-visual-analysis": "node server/scripts/verifyDirectVisualAnalysis.js",
+    "verify:direct-visual-analysis-http": "node server/scripts/verifyDirectVisualAnalysisHttp.js",
     "verify:visual-research-observation": "node server/scripts/verifyVisualResearchObservation.js",
     "verify:visual-research-observation-adapter": "node server/scripts/verifyVisualResearchObservationAdapter.js",
     "verify:visual-research-service": "node server/scripts/verifyVisualResearchService.js",
