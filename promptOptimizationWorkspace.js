@@ -162,9 +162,27 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const createButton = document.querySelector("#temuCreatePlan");
     const approveButton = document.querySelector("#temuApproveAnalysis");
     const generateSuiteButton = document.querySelector("#temuGenerateSuite");
+    const analysisStatus = document.querySelector("#temuAnalysisActionStatus");
+    const suiteProgress = document.querySelector("#temuSuiteProgress");
+    const showingAnalysis = Boolean(state.plan) && state.items.length === 0;
+    const showingPrompts = state.items.length > 0;
     if (createButton) createButton.disabled = Boolean(state.activity.planning);
-    if (approveButton) approveButton.disabled = Boolean(state.activity.approving);
-    if (generateSuiteButton) generateSuiteButton.disabled = Boolean(state.activity.generating);
+    if (approveButton) {
+      approveButton.disabled = Boolean(state.activity.approving);
+      approveButton.textContent = state.activity.approving ? "正在生成 Prompt…" : "确认并生成 Prompt";
+    }
+    if (generateSuiteButton) {
+      generateSuiteButton.disabled = Boolean(state.activity.generating);
+      generateSuiteButton.textContent = state.activity.generating ? "正在启动整套生成…" : "生成整套并进入成片";
+    }
+    if (analysisStatus && showingAnalysis) {
+      analysisStatus.textContent = state.activity.message || "";
+      analysisStatus.dataset.tone = state.activity.tone || "";
+    }
+    if (suiteProgress && showingPrompts) {
+      suiteProgress.textContent = state.activity.message || `${state.items.length} 个图位将分别生成。`;
+      suiteProgress.dataset.tone = state.activity.tone || "";
+    }
   }
 
   function setReadOnly(value) {
