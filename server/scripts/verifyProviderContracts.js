@@ -541,8 +541,9 @@ async function main() {
     process.env.AI_PROVIDER = "mock";
     expect(generationProvider.resolveProviderName({
       operationMode: "generate",
+      upstreamTaskId: "task_persisted_apimart",
       modelConfig: { provider: "apimart" }
-    }) === "apimart", "A persisted Job provider must override the backend process default");
+    }) === "apimart", "An accepted task must resume with its persisted Job provider");
     const mockResult = await generationProvider.generate({
       requestedCount: 2,
       imageType: "main",
