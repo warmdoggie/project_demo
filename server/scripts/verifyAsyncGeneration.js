@@ -547,6 +547,46 @@ async function main() {
     generationProvider.generate = originalReplenishmentGenerate;
   }
 
+  const originalDeterministicGenerate = generationProvider.generate;
+  let deterministicCalls = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      deterministicCalls += 1;
+      await input.onTaskAccepted({
+        upstreamTaskId: "task_deterministic_rejection",
+        providerStatus: "submitted"
+      });
+      const error = new Error("The requested option isn't supported by the provider.");
+      Object.assign(error, {
+        provider: "apimart",
+        upstreamTaskId: "task_deterministic_rejection",
+        providerStatus: "failed",
+        failureCategory: "validation"
+      });
+      throw error;
+    };
+    const deterministicTask = await taskService.createTask({
+      title: "Deterministic APIMart rejection", workflowType: "single", imageTypes: ["main"]
+    });
+    const deterministicJob = await generationService.createGenerationJob(deterministicTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not resubmit unsupported options" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(deterministicJob.job.id);
+    const deterministicDetail = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(deterministicJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(deterministicCalls === 1,
+      "A deterministic unsupported option must not create a replacement submission");
+    expect(deterministicDetail.job.slots[0].attemptCount === 1,
+      "A deterministic unsupported option persists one attempt");
+  } finally {
+    generationProvider.generate = originalDeterministicGenerate;
+  }
+
   const originalAuthenticationGenerate = generationProvider.generate;
   let authenticationCalls = 0;
   try {
@@ -823,7 +863,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 68 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 70 }, null, 2));
 }
 
 main().catch((error) => {

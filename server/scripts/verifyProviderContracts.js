@@ -952,6 +952,28 @@ async function main() {
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
     expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
 
+    let unsupportedRequestCount = 0;
+    global.fetch = async () => {
+      unsupportedRequestCount += 1;
+      return unsupportedRequestCount === 1
+        ? jsonResponse({ data: [{ status: "submitted", task_id: "task_unsupported_option" }] })
+        : jsonResponse({
+            data: {
+              id: "task_unsupported_option",
+              status: "failed",
+              error: { message: "The requested option isn't supported by the provider." }
+            }
+          });
+    };
+    const unsupportedFailure = await apimartProvider.generate({
+      prompt: { userPrompt: "unsupported option" }, modelConfig: {}, requestedCount: 1
+    }).then(
+      () => { throw new Error("Unsupported option must fail"); },
+      (error) => error
+    );
+    expect(unsupportedFailure.failureCategory === "validation",
+      "Unsupported APIMart options are deterministic validation failures");
+
     let acceptedTask;
     let durableSubmitCalls = 0;
     let durablePollCalls = 0;
