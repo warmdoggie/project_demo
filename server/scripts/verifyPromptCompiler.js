@@ -6,7 +6,8 @@ const { assertChineseReviewPrompt } = require("../services/promptReviewLocalizat
 const {
   fingerprintPromptInput,
   PROMPT_COMPILER_VERSION,
-  PROMPT_VERSION_BUNDLE
+  PROMPT_VERSION_BUNDLE,
+  appendEnglishAdCopyInstruction
 } = require("../services/promptExecutionPackage");
 const {
   COMMON_PRODUCT_IDENTITY_LOCKS,
@@ -114,6 +115,14 @@ async function main() {
   );
 
   const base = fixture();
+  const appendedCopyPrompt = appendEnglishAdCopyInstruction("审核正文", "EXACT COPY");
+  expect(count(appendedCopyPrompt, "EXACT COPY") === 1, "Runtime instruction appends a missing English copy once");
+  const preservedCopyPrompt = appendEnglishAdCopyInstruction("审核正文\nEXACT COPY", "EXACT COPY");
+  expect(count(preservedCopyPrompt, "EXACT COPY") === 1, "Runtime instruction reuses a single editable body copy");
+  const normalizedCopyPrompt = appendEnglishAdCopyInstruction("审核正文\nEXACT COPY\n保留产品卖点\nEXACT COPY", "EXACT COPY");
+  expect(count(normalizedCopyPrompt, "EXACT COPY") === 1, "Runtime instruction normalizes repeated editable English copy to one occurrence");
+  expect(normalizedCopyPrompt.includes("正文中唯一出现的英文原文即为新增广告文案"), "Runtime instruction identifies a preserved body copy as the ad copy");
+  expect(!normalizedCopyPrompt.includes("审核释义"), "Runtime instruction never reads review-only Chinese meaning metadata");
   const first = compilePromptItem(base);
   const reordered = compilePromptItem({
     versions: { policy: "temu-policy-v1", skillCatalog: TEMU_SKILL_CATALOG_VERSION },
@@ -159,7 +168,7 @@ async function main() {
   expect(first.renderedPromptText.includes("单件展示"), "Product grouping is localized");
   expect(!first.renderedPromptText.includes("acrylic pedestal"), "Controlled English tokens do not leak into the review Prompt");
   expect(!first.renderedPromptText.includes(first.englishAdCopy), "English ad copy stays outside the Chinese Prompt body");
-  expect(first.englishAdCopyChineseMeaning === "发现产品细节", "Default English copy has a fixed Chinese meaning");
+  expect(first.englishAdCopyChineseMeaning === "审核释义：发现产品细节", "Default English copy keeps an explicit review-only Chinese annotation");
   const originalFact = compilePromptItem({
     ...base,
     facts: { ...base.facts, packageText: ["soft acrylic pedestal"] },
@@ -227,7 +236,23 @@ async function main() {
     }
   });
   expect(!approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy stays outside the rendered prompt");
-  expect(approved.englishAdCopyChineseMeaning === "高光泽质感", "Approved copy meaning comes from its verified source claim");
+  expect(approved.englishAdCopyChineseMeaning === "审核释义：高光泽质感", "Approved copy meaning is separated from its verified source claim as review metadata");
+  let missingMeaningError;
+  try {
+    compilePromptItem({
+      ...base,
+      creativeIr: approvedIr,
+      constraints: {
+        ...base.constraints,
+        approvedCopy: { copy_001: "GLASS-LIKE SHINE" },
+        approvedCopyMeanings: { copy_001: "" },
+        claimRegistry: []
+      }
+    });
+  } catch (error) {
+    missingMeaningError = error;
+  }
+  expect(missingMeaningError?.code === "VALIDATION_ERROR", "Missing approved-copy meaning fails before review annotation is created");
   expect(approved.renderedPromptText.includes("暖桃色"), "Style palette reaches the rendered prompt");
   expect(approved.renderedPromptText.includes("产品身份参考图"), "Product identity reference is explicit");
   expect(approved.renderedPromptText.includes("风格参考"), "Style reference is explicit and separate");

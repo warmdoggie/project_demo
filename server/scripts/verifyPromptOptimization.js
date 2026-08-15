@@ -243,7 +243,7 @@ async function main() {
   expect(planned.items.find((item) => item.slotId === "dimensions").creativePlan === null, "Deterministic slots compile without Creative IR");
   expect(planned.items.find((item) => item.slotId === "dimensions").chinesePrompt.includes("120 × 20 × 20 mm"), "Deterministic required facts are injected");
   expect(!planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("HIGH SHINE FINISH"), "Approved copy stays outside the Chinese review Prompt");
-  expect(planned.items.find((item) => item.slotId === "core_selling_point").englishAdCopyChineseMeaning === "High shine finish", "Approved copy keeps its verified source meaning");
+  expect(planned.items.every((item) => item.englishAdCopyChineseMeaning.startsWith("审核释义：")), "Approved copy meanings are explicit review-only annotations");
   expect(planned.plan.agentRun.resolvedModel === "mock", "Planner model provenance is persisted");
   expect(planned.plan.planningRuns[0].status === "ready", "Successful run is auditable");
   expect(planned.plan.promptExecutions[0].kind === "planning" && planned.plan.promptExecutions[0].stages.length === 3, "Planning, compilation, and quality gate share one execution");
@@ -320,7 +320,7 @@ async function main() {
     "VALIDATION_ERROR",
     "Edits that remove locked facts are rejected"
   );
-  const revised = await savePlanItemPrompt(planned.items[0].id, { chinesePrompt: `${planned.items[0].chinesePrompt}\n增加柔和高光。` }, "designer_1");
+  const revised = await savePlanItemPrompt(planned.items[0].id, { chinesePrompt: `${planned.items[0].chinesePrompt}\n增加柔和高光。\n${planned.items[0].englishAdCopy}` }, "designer_1");
   expect(revised.promptVersion === 2 && revised.promptRevisions.length === 2, "Prompt revision history is retained");
 
   const confirmed = await confirmPlan(created.plan.id, "designer_1");
@@ -331,13 +331,14 @@ async function main() {
   process.env.AI_PROVIDER = "gemini";
   const revisedGeneration = await startItemGeneration(revised.id, {}, "designer_1");
   expect(revisedGeneration.job.prompt.userPrompt.includes("增加柔和高光"), "Saved prompt revisions must reach image generation");
+  expect((revisedGeneration.job.prompt.userPrompt.match(new RegExp(escapeRegExp(revised.englishAdCopy), "g")) || []).length === 1, "Single-item generation normalizes an editable body copy to one occurrence");
   const generated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
   expect(generated.job.modelConfig.provider === "gemini", "Image generation keeps its independent provider");
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].renderedPromptText), "Generation retains the compiled Chinese review Prompt");
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].englishAdCopy), "Generation receives the exact English ad copy");
   expect(generated.job.prompt.userPrompt.includes("不得出现中文广告文字或其他未授权新增文字"), "Generation forbids Chinese and unapproved added text");
   expect((generated.job.prompt.userPrompt.match(new RegExp(escapeRegExp(planned.items[1].englishAdCopy), "g")) || []).length === 1, "Generation instruction carries the exact English copy once");
-  const defaultCopyItem = planned.items.find((item) => item.englishAdCopyChineseMeaning === "发现产品细节");
+  const defaultCopyItem = planned.items.find((item) => item.englishAdCopyChineseMeaning === "审核释义：发现产品细节");
   const defaultCopyGeneration = await startItemGeneration(defaultCopyItem.id, {}, "designer_1");
   expect(!defaultCopyGeneration.job.prompt.userPrompt.includes(defaultCopyItem.englishAdCopyChineseMeaning), "Generation instruction excludes Chinese copy meaning");
   expect(planned.items[1].negativeInstructions.length > 0, "Compiled item retains structured negative instructions");

@@ -26,7 +26,8 @@ const reviewed = reviewClaims(claims, {
 });
 expect(reviewed[0].status === "approved", "Approved copy advances claim state");
 expect(approvedCopyMap(reviewed).copy_001 === "GLASS-LIKE SHINE", "Approved copy is addressable by id");
-expect(approvedCopyMeaningMap(reviewed).copy_001 === reviewed[0].value, "Approved copy meaning comes from its verified source claim");
+expect(approvedCopyMeaningMap(reviewed).copy_001 === `审核释义：${reviewed[0].value}`, "Approved copy meaning is an explicit review annotation");
+expect(approvedCopyMeaningMap(reviewed).copy_001 !== reviewed[0].value, "Approved copy meaning metadata is distinct from the runtime claim fact");
 
 let rejected = false;
 try {

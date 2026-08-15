@@ -155,6 +155,12 @@ function copyLines(skill, creativeIr, constraints) {
   ];
 }
 
+function reviewCopyMeaning(value) {
+  const meaning = String(value || "").trim();
+  if (!meaning) return "";
+  return meaning.startsWith("审核释义：") ? meaning : `审核释义：${meaning}`;
+}
+
 function compilePromptItem(input = {}) {
   const { facts = {}, registry, skill, constraints = {}, creativeIr = null, assets = [], versions = {} } = input;
   if (!skill?.slotId || !registry?.facts) throw createHttpError(400, "VALIDATION_ERROR", "Compiler requires a slot skill and fact registry");
@@ -202,9 +208,10 @@ function compilePromptItem(input = {}) {
   sections.productConsistency = [sections.productConsistency, visualSections?.visualReview].filter(Boolean).join("\n\n");
   const assetManifest = buildAssetManifest(assets);
   const englishAdCopy = selectedCopy(skill, creativeIr, constraints);
-  const englishAdCopyChineseMeaning = creativeIr?.copy?.approvedCopyId
+  const rawEnglishAdCopyChineseMeaning = creativeIr?.copy?.approvedCopyId
     ? constraints?.approvedCopyMeanings?.[creativeIr.copy.approvedCopyId]
     : defaultCopyMeaning(skill.slotId);
+  const englishAdCopyChineseMeaning = reviewCopyMeaning(rawEnglishAdCopyChineseMeaning);
   if (!englishAdCopyChineseMeaning) {
     throw createHttpError(400, "VALIDATION_ERROR", "Approved copy is missing a verified Chinese meaning", { copyId: creativeIr?.copy?.approvedCopyId });
   }

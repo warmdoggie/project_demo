@@ -40,6 +40,7 @@ async function main() {
   const createPromptOptimization = asActor(promptOptimizationService, "createPromptOptimization", 1);
   const generatePlanItems = asActor(promptOptimizationService, "generatePlanItems", 1);
   const reviewPromptOptimization = asActor(promptOptimizationService, "reviewPromptOptimization", 2);
+  const savePlanItemPrompt = asActor(promptOptimizationService, "savePlanItemPrompt", 2);
   const startPromptSuiteGeneration = asActor(promptSuiteGenerationService, "startPromptSuiteGeneration", 2);
   let buildPromptSuiteTaskView;
   try {
@@ -107,6 +108,10 @@ async function main() {
     approvedCopies: [{ claimId: claim.claimId, copyId: "copy_suite", text: "VISIBLE COLOR" }]
   }, "designer_1");
   const planned = await generatePlanItems(created.plan.id, "designer_1");
+  const savedSuiteItem = await savePlanItemPrompt(planned.items[0].id, {
+    chinesePrompt: `${planned.items[0].chinesePrompt}\n${planned.items[0].englishAdCopy}`
+  }, "designer_1");
+  planned.items = planned.items.map((item) => item.id === savedSuiteItem.id ? savedSuiteItem : item);
   await confirmPlan(created.plan.id, "designer_1");
 
   const result = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
@@ -121,9 +126,7 @@ async function main() {
     expect(entry.job.prompt.userPrompt.includes(item.englishAdCopy), "Suite generation receives the exact English ad copy");
     expect(entry.job.prompt.userPrompt.includes("不得出现中文广告文字或其他未授权新增文字"), "Suite generation forbids Chinese and unapproved added text");
     expect((entry.job.prompt.userPrompt.match(new RegExp(escapeRegExp(item.englishAdCopy), "g")) || []).length === 1, "Suite generation appends exact English copy once");
-    if (!entry.job.prompt.renderedPromptText.includes(item.englishAdCopyChineseMeaning)) {
-      expect(!entry.job.prompt.userPrompt.includes(item.englishAdCopyChineseMeaning), "Suite generation excludes the Chinese copy meaning");
-    }
+    expect(!entry.job.prompt.userPrompt.includes(item.englishAdCopyChineseMeaning), "Suite generation excludes the Chinese copy meaning");
   }
   expect(
     result.jobs.every((entry) => entry.job.prompt.negativeInstructions.some((item) => item.code === "NO_SUITE_CONTACT_SHEET")),

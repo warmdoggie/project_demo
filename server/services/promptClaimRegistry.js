@@ -38,7 +38,7 @@ function approvedCopyMap(registry = []) {
 function approvedCopyMeaningMap(registry = []) {
   return Object.fromEntries(registry.flatMap((claim) => (claim.copyCandidates || [])
     .filter((copy) => copy.status === "approved")
-    .map((copy) => [copy.copyId, claim.value])));
+    .map((copy) => [copy.copyId, `审核释义：${claim.value}`])));
 }
 
 module.exports = { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims };
