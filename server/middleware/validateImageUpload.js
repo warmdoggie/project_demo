@@ -22,11 +22,9 @@ async function validateImageFile(file, limits = {}) {
   const maxPixels = Number(limits.maxPixels ?? process.env.UPLOAD_MAX_PIXELS ?? 40000000);
   if (file.buffer.length > maxSize) throw validationError("Image exceeds the maximum upload size");
 
-  const declaredMime = String(file.mimetype || "").toLowerCase();
   const declaredExtension = path.extname(String(file.originalname || "")).slice(1).toLowerCase();
-  const expectedMime = ALLOWED_TYPES.get(declaredExtension);
-  if (!expectedMime || expectedMime !== declaredMime) {
-    throw validationError("Image file extension and declared MIME type do not agree");
+  if (!ALLOWED_TYPES.has(declaredExtension)) {
+    throw validationError("Image file extension is not supported");
   }
 
   let detected;
@@ -36,8 +34,8 @@ async function validateImageFile(file, limits = {}) {
   } catch {
     throw validationError("Image signature could not be read");
   }
-  if (!detected || detected.mime !== declaredMime || !ALLOWED_TYPES.has(detected.ext)) {
-    throw validationError("Image signature does not match the declared type");
+  if (!detected || !ALLOWED_TYPES.has(detected.ext)) {
+    throw validationError("Image signature is not a supported type");
   }
 
   let metadata;
