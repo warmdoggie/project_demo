@@ -116,31 +116,35 @@ function validateStyleIr(value, assets = []) {
   const lighting = object(ir.lighting, "styleIr.lighting");
   const palette = object(ir.palette, "styleIr.palette");
   const typography = object(ir.typography, "styleIr.typography");
+  const styleDescription = (value, field) => {
+    const normalized = text(value, field);
+    return ir.sourceType === "image_reference" ? assertGeneratedChinese(normalized, field) : normalized;
+  };
   exactKeys(composition, ["layoutFamily", "visualDensity", "negativeSpace"], "styleIr.composition");
   exactKeys(camera, ["viewAngle", "lensCharacter"], "styleIr.camera");
   exactKeys(lighting, ["key", "contrast", "shadow"], "styleIr.lighting");
   exactKeys(palette, ["dominant", "accent", "relationship"], "styleIr.palette");
   exactKeys(typography, ["hierarchy", "character"], "styleIr.typography");
-  assertGeneratedChinese(text(composition.layoutFamily, "styleIr.composition.layoutFamily"), "styleIr.composition.layoutFamily");
+  styleDescription(composition.layoutFamily, "styleIr.composition.layoutFamily");
   text(composition.visualDensity, "styleIr.composition.visualDensity");
   text(composition.negativeSpace, "styleIr.composition.negativeSpace");
   text(camera.viewAngle, "styleIr.camera.viewAngle");
-  assertGeneratedChinese(text(camera.lensCharacter, "styleIr.camera.lensCharacter"), "styleIr.camera.lensCharacter");
-  assertGeneratedChinese(text(lighting.key, "styleIr.lighting.key"), "styleIr.lighting.key");
+  styleDescription(camera.lensCharacter, "styleIr.camera.lensCharacter");
+  styleDescription(lighting.key, "styleIr.lighting.key");
   text(lighting.contrast, "styleIr.lighting.contrast");
-  assertGeneratedChinese(text(lighting.shadow, "styleIr.lighting.shadow"), "styleIr.lighting.shadow");
+  styleDescription(lighting.shadow, "styleIr.lighting.shadow");
   textList(palette.dominant, "styleIr.palette.dominant", { min: 1, max: 12 });
   textList(palette.accent, "styleIr.palette.accent", { max: 12 });
-  assertGeneratedChinese(text(palette.relationship, "styleIr.palette.relationship"), "styleIr.palette.relationship");
+  styleDescription(palette.relationship, "styleIr.palette.relationship");
   textList(ir.materials, "styleIr.materials", { max: 20 })
-    .forEach((material, index) => assertGeneratedChinese(material, `styleIr.materials[${index}]`));
-  assertGeneratedChinese(text(typography.hierarchy, "styleIr.typography.hierarchy"), "styleIr.typography.hierarchy");
-  assertGeneratedChinese(text(typography.character, "styleIr.typography.character"), "styleIr.typography.character");
+    .forEach((material, index) => styleDescription(material, `styleIr.materials[${index}]`));
+  styleDescription(typography.hierarchy, "styleIr.typography.hierarchy");
+  styleDescription(typography.character, "styleIr.typography.character");
   textList(ir.graphicMotifs, "styleIr.graphicMotifs", { max: 20 })
-    .forEach((motif, index) => assertGeneratedChinese(motif, `styleIr.graphicMotifs[${index}]`));
+    .forEach((motif, index) => styleDescription(motif, `styleIr.graphicMotifs[${index}]`));
   const excludedIdentity = textList(ir.excludedIdentity, "styleIr.excludedIdentity", { min: 1, max: 20 });
   if (!excludedIdentity.length) fail("styleIr.excludedIdentity must not be empty", { field: "styleIr.excludedIdentity" });
-  excludedIdentity.forEach((identity, index) => assertGeneratedChinese(identity, `styleIr.excludedIdentity[${index}]`));
+  excludedIdentity.forEach((identity, index) => styleDescription(identity, `styleIr.excludedIdentity[${index}]`));
   const sourceAssetIds = assetIds(ir.sourceAssetIds, assets, "styleIr.sourceAssetIds", { max: 20 });
   if (ir.sourceType === "image_reference" && !sourceAssetIds.length) {
     fail("Image Style IR requires source assets", { field: "styleIr.sourceAssetIds" });

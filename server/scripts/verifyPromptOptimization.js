@@ -342,7 +342,7 @@ async function main() {
       { slotInstanceId: "grouped_slot_02", slotIndex: 2, slotType: "comparison" },
       { slotInstanceId: "grouped_slot_03", slotIndex: 3, slotType: "dimensions" }
     ],
-    visualStyle: "简洁高级的美妆商业风格"
+    visualStyle: "clean premium beauty"
   }, "designer_1");
   const groupedAnalyzed = await analyzePromptOptimization(groupedCreated.plan.id, "designer_1");
   expect(

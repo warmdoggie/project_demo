@@ -59,6 +59,15 @@ expectValidationError(
   "English style prose is rejected"
 );
 expect(
+  validateStyleIr({
+    ...style,
+    sourceType: "user_text",
+    sourceAssetIds: [],
+    composition: { ...style.composition, layoutFamily: "clean premium beauty" }
+  }, assets).composition.layoutFamily === "clean premium beauty",
+  "English manual style direction is preserved"
+);
+expect(
   validateProductVisualIr({ ...product, colors: [{ role: "主色", value: "Rose Gold", confidence: 0.9 }] }, assets).colors[0].value === "Rose Gold",
   "Observed product color originals may remain unchanged"
 );
