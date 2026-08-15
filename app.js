@@ -4576,8 +4576,48 @@ function historyDownloadUrl(record) {
   return `${API_BASE_URL}/api/history/${encodeURIComponent(record.id)}/download`;
 }
 
-function triggerHistoryDownload(record) {
-  window.location.assign(historyDownloadUrl(record));
+function historyDownloadFileName(response, record) {
+  const disposition = response.headers.get("content-disposition") || "";
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const plain = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      // Fall through to the plain or generated filename.
+    }
+  }
+  return plain || `${record.title || "generated-image"}.png`;
+}
+
+async function fetchHistoryDownload(record) {
+  const response = await fetch(historyDownloadUrl(record), {
+    credentials: "include"
+  });
+  if (!response.ok) {
+    const error = new Error(response.status === 401 ? "登录已失效，请重新登录" : `图片下载失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
+  }
+  return {
+    blob: await response.blob(),
+    fileName: historyDownloadFileName(response, record)
+  };
+}
+
+function saveHistoryBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  try {
+    link.href = url;
+    link.download = fileName;
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 document.querySelector("#historyDownloadSelected").addEventListener("click", async () => {
@@ -4593,7 +4633,8 @@ document.querySelector("#historyDownloadSelected").addEventListener("click", asy
 
   try {
     const result = await window.HistorySelection.downloadSequential(records, {
-      download: triggerHistoryDownload,
+      fetchDownload: fetchHistoryDownload,
+      saveBlob: saveHistoryBlob,
       wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
     });
     result.succeeded.forEach((id) => historySelectionState.remove(id));

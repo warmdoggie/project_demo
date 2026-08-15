@@ -38,12 +38,18 @@ expect(
   app.includes('/api/history/${encodeURIComponent(record.id)}/download'),
   "Downloads use the persisted version endpoint"
 );
-expect(historyDownloadSection.includes("function historyDownloadUrl(record)"), "History exposes a direct protected download URL helper");
-expect(historyDownloadSection.includes("function triggerHistoryDownload(record)"), "History exposes a direct browser download trigger");
-expect(historyDownloadSection.includes("download: triggerHistoryDownload"), "Sequential downloads use the direct trigger");
-expect(historyDownloadSection.includes("window.location.assign(historyDownloadUrl(record))"), "History downloads navigate directly to the protected attachment");
-expect(!historyDownloadSection.includes("URL.createObjectURL("), "History downloads do not create Blob URLs");
-expect(!historyDownloadSection.includes("response.blob()"), "History downloads do not buffer image responses in the page");
+expect(historyDownloadSection.includes("function historyDownloadFileName(response, record)"), "History derives attachment filenames");
+expect(historyDownloadSection.includes("async function fetchHistoryDownload(record)"), "History fetches each protected attachment");
+expect(historyDownloadSection.includes('credentials: "include"'), "History attachment requests include login credentials");
+expect(historyDownloadSection.includes("response.blob()"), "History converts each successful response to a Blob");
+expect(historyDownloadSection.includes("function saveHistoryBlob(blob, fileName)"), "History exposes an independent Blob save step");
+expect(historyDownloadSection.includes("URL.createObjectURL(blob)"), "Each saved response receives an object URL");
+expect(historyDownloadSection.includes("link.download = fileName"), "The server-derived filename reaches the browser download link");
+expect(historyDownloadSection.includes("link.click()"), "Each temporary download link is activated");
+expect(historyDownloadSection.includes("URL.revokeObjectURL(url)"), "Temporary object URLs are released");
+expect(historyDownloadSection.includes("fetchDownload: fetchHistoryDownload"), "Sequential downloads fetch every selected record");
+expect(historyDownloadSection.includes("saveBlob: saveHistoryBlob"), "Sequential downloads save every fetched Blob");
+expect(!historyDownloadSection.includes("window.location.assign("), "History batch downloads never compete for page navigation");
 expect(
   styles.includes(".history-thumb.remote img") && /object-fit:\s*contain/.test(styles),
   "Real history images are contained without cropping"
@@ -72,4 +78,4 @@ expect(
   "History rendering passes the result image type into its label"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 24 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
