@@ -200,15 +200,29 @@ async function verifyLifecycle() {
   await service.failClaim({
     ...secondClaim,
     failure: {
-      category: "invalid_response: SECRET upstream detail",
+      category: "invalid_response",
       retryable: true,
+      code: "INCOMPLETE_RESPONSE",
+      finishReason: "length".repeat(20),
+      providerRequestId: "r".repeat(300),
+      providerCallCount: 2,
+      responseKeys: ["SECRET response value", ...Array.from({ length: 40 }, (_, index) => `key-${index}`)],
       message: "SECRET upstream body",
       rawResponse: "SECRET provider response",
-      apiKey: "SECRET key"
+      apiKey: "SECRET key",
+      unrestricted: "SECRET unrestricted"
     }
   });
   const failed = await service.getBatch({ projectId: "project-1", actor: admin });
-  assert.deepEqual(failed.samples.find((item) => item.sampleId === "sample-2").failure, { category: "unknown", retryable: true });
+  assert.deepEqual(failed.samples.find((item) => item.sampleId === "sample-2").failure, {
+    category: "invalid_response",
+    retryable: true,
+    code: "INCOMPLETE_RESPONSE",
+    finishReason: "length".repeat(10) + "leng",
+    providerRequestId: "r".repeat(256),
+    providerCallCount: 2,
+    responseKeys: Array.from({ length: 32 }, (_, index) => `key-${index}`)
+  });
   assert.equal(JSON.stringify(harness.getDatabase().developmentVisualPrefillBatches).includes("SECRET"), false, "persisted failures must be sanitized");
   await service.retrySample({ projectId: "project-1", sampleId: "sample-2", actor: admin });
   const retried = harness.getDatabase().developmentVisualPrefillBatches[0].samples.find((item) => item.sampleId === "sample-2");
