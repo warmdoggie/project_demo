@@ -24,7 +24,7 @@ async function main() {
     objectKey: `frame/tasks/fidelity/sources/${id}.png`,
     mimeType: "image/png"
   });
-  const { verifyWithConfig } = require("../providers/fidelityProvider");
+  const { REQUIRED_CHECK_KEYS, verifyWithConfig } = require("../providers/fidelityProvider");
   let captured;
   const result = await verifyWithConfig({
     standardAssets: [storedAsset("standard")],
@@ -48,6 +48,10 @@ async function main() {
   const userContent = captured.body.messages[1].content;
   expect(userContent.filter((part) => part.type === "image_url").length === 2, "Standard and generated images are both submitted");
   expect(userContent.some((part) => part.type === "text" && part.text.includes("FRAME")), "Locked facts are included");
+  const requestText = userContent.find((part) => part.type === "text").text;
+  expect(REQUIRED_CHECK_KEYS.includes("unapproved_text"), "Fidelity requires an unapproved-text check");
+  expect(requestText.includes("No Chinese advertising text"), "Inspector is told to reject Chinese added copy");
+  expect(requestText.includes("original package text"), "Inspector distinguishes preserved package text from added copy");
   expect(result.checks[0].key === "logo", "Fidelity checks are parsed");
 
   let boundedRequest;
@@ -79,6 +83,11 @@ async function main() {
   expect(resolveStatus(matching) === "passed", "All required visual matches pass fidelity");
   expect(resolveStatus(matching.map((check, index) => index === 0 ? { ...check, state: "mismatch" } : check)) === "failed", "Any required mismatch fails fidelity");
   expect(resolveStatus(matching.map((check, index) => index === 0 ? { ...check, state: "unknown" } : check)) === "manual_review_required", "Unclear required evidence needs manual review");
+  const failedText = normalizeChecks([{ key: "unapproved_text", required: true, state: "mismatch", score: 0.1, reason: "出现中文文案" }]);
+  expect(resolveStatus(failedText) === "failed", "Unapproved added text fails fidelity");
+  const unknownText = normalizeChecks([]);
+  expect(unknownText.find((check) => check.key === "unapproved_text").state === "unknown", "Omitted unapproved-text evidence requires manual review");
+  expect(resolveStatus(unknownText) === "manual_review_required", "Unknown unapproved-text evidence requires manual review");
 
   let structuredError;
   try {

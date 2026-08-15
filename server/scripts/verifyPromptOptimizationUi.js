@@ -120,6 +120,7 @@ expect(!generateSuiteSection.includes("Promise.allSettled"), "Prompt suite resul
 expect(!generateSuiteSection.includes("successfulCount > 0"), "Prompt suite navigation must not wait for the first successful image");
 expect(workspace.includes('class="temu-standard-evidence"'), "Product standards should be collapsed into fidelity evidence");
 expect(workspace.includes("verificationCheckLabels"), "Fidelity check names should be readable Chinese labels");
+expect(workspace.includes('unapproved_text: "未授权画面文字"'), "Fidelity labels identify unapproved image text in Chinese");
 const verificationRenderStart = workspace.indexOf("function renderVerificationReport");
 const verificationRenderSection = workspace.slice(
   verificationRenderStart,

@@ -1139,6 +1139,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       material_transparency: "材质与透明度",
       structure_proportion: "关键结构与比例",
       english_ad_copy: "英文广告文案",
+      unapproved_text: "未授权画面文字",
       image_quality: "图像质量"
     };
     const checkStateLabels = { match: "一致", mismatch: "不一致", unknown: "无法确认" };

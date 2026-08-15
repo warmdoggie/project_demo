@@ -8,6 +8,10 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 async function expectReject(action, code, message) {
   try {
     await action();
@@ -111,6 +115,16 @@ async function main() {
   expect(new Set(result.jobs.map((entry) => entry.job.id)).size === 6, "Slots must not share a Generation Job");
   expect(new Set(result.jobs.map((entry) => entry.job.canvasSlotId)).size === 6, "Jobs must bind to distinct slot instances");
   expect(result.jobs.every((entry) => entry.job.promptOptimizationItemId), "Every job must retain its Prompt item");
+  for (const entry of result.jobs) {
+    const item = planned.items.find((candidate) => candidate.id === entry.job.promptOptimizationItemId);
+    expect(item, "Every suite job maps to its compiled Prompt item");
+    expect(entry.job.prompt.userPrompt.includes(item.englishAdCopy), "Suite generation receives the exact English ad copy");
+    expect(entry.job.prompt.userPrompt.includes("不得出现中文广告文字或其他未授权新增文字"), "Suite generation forbids Chinese and unapproved added text");
+    expect((entry.job.prompt.userPrompt.match(new RegExp(escapeRegExp(item.englishAdCopy), "g")) || []).length === 1, "Suite generation appends exact English copy once");
+    if (!entry.job.prompt.renderedPromptText.includes(item.englishAdCopyChineseMeaning)) {
+      expect(!entry.job.prompt.userPrompt.includes(item.englishAdCopyChineseMeaning), "Suite generation excludes the Chinese copy meaning");
+    }
+  }
   expect(
     result.jobs.every((entry) => entry.job.prompt.negativeInstructions.some((item) => item.code === "NO_SUITE_CONTACT_SHEET")),
     "Every job must retain the contact-sheet guard"

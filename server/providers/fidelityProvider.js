@@ -4,7 +4,7 @@ const { assetToDataUrl } = require("../services/imageContentService");
 const REQUIRED_CHECK_KEYS = [
   "package_text", "logo", "sku", "product_count", "package_shape",
   "primary_color", "material_transparency", "structure_proportion",
-  "english_ad_copy", "image_quality"
+  "english_ad_copy", "unapproved_text", "image_quality"
 ];
 const PRECISION_REQUIRED_CHECK_KEYS = [
   "source_preservation", "product_facts", "replacement_match", "local_blend"
@@ -59,6 +59,9 @@ async function verifyWithConfig(input, config = {}) {
         `Required keys: ${REQUIRED_CHECK_KEYS.join(", ")}.`,
         `Locked facts: ${JSON.stringify(input.lockedFacts)}.`,
         `Expected English ad copy: ${input.englishAdCopy}.`,
+        "For english_ad_copy, require the expected English ad copy to appear exactly without translation or rewriting.",
+        "For unapproved_text, mark mismatch: No Chinese advertising text or text other than the expected English ad copy may be added to the generated image.",
+        "Original brand, logo, SKU, color number, and package text visible in the standard product images are allowed original package text, not unapproved added text.",
         "Use unknown whenever text or visual evidence is not clear enough. Never infer a match without visible evidence.",
         "Write every check reason in Simplified Chinese.",
         "The following images are standards, followed by the generated image."

@@ -6,6 +6,10 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 async function expectReject(action, code, message) {
   try {
     await action();
@@ -330,7 +334,9 @@ async function main() {
   const generated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
   expect(generated.job.modelConfig.provider === "gemini", "Image generation keeps its independent provider");
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].renderedPromptText), "Generation retains the compiled Chinese review Prompt");
-  expect((generated.job.prompt.userPrompt.match(new RegExp(planned.items[1].englishAdCopy, "g")) || []).length === 1, "Generation instruction carries the exact English copy once");
+  expect(generated.job.prompt.userPrompt.includes(planned.items[1].englishAdCopy), "Generation receives the exact English ad copy");
+  expect(generated.job.prompt.userPrompt.includes("不得出现中文广告文字或其他未授权新增文字"), "Generation forbids Chinese and unapproved added text");
+  expect((generated.job.prompt.userPrompt.match(new RegExp(escapeRegExp(planned.items[1].englishAdCopy), "g")) || []).length === 1, "Generation instruction carries the exact English copy once");
   const defaultCopyItem = planned.items.find((item) => item.englishAdCopyChineseMeaning === "发现产品细节");
   const defaultCopyGeneration = await startItemGeneration(defaultCopyItem.id, {}, "designer_1");
   expect(!defaultCopyGeneration.job.prompt.userPrompt.includes(defaultCopyItem.englishAdCopyChineseMeaning), "Generation instruction excludes Chinese copy meaning");

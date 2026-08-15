@@ -36,7 +36,15 @@ function buildAssetManifest(assets = []) {
 function appendEnglishAdCopyInstruction(renderedPromptText, englishAdCopy) {
   const copy = String(englishAdCopy || "").trim();
   if (!copy) return String(renderedPromptText || "");
-  return `${renderedPromptText}\n图片内必须逐字使用以下英文广告文案，不得翻译、改写、增删或替换：${copy}`;
+  return [String(renderedPromptText || ""), englishCopyInstruction(copy)].join("\n\n");
+}
+
+function englishCopyInstruction(englishAdCopy) {
+  return [
+    "【画面文字硬约束】",
+    `新增广告文字必须逐字使用以下英文原文，不得翻译、改写、增删或替换：${englishAdCopy}`,
+    "除产品包装原本文字和上述英文广告文案外，不得出现中文广告文字或其他未授权新增文字。"
+  ].join("\n");
 }
 
 function createExecutionPackage(input) {
