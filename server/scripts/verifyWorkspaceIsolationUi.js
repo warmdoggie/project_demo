@@ -41,6 +41,7 @@ class Element {
     return Promise.all(pending);
   }
   click() { return this.dispatchEvent({ type: "click", target: this, preventDefault() {} }); }
+  focus() {}
   setAttribute(name, value) { this[name] = value; }
   getAttribute(name) { return this[name]; }
   append(child) { this.children.push(child); child.parentElement = this; }
@@ -77,6 +78,8 @@ function createDom() {
   standardInput.closest = (selector) => selector === ".temu-upload-field" ? standardField : null;
   const standardLibraryButton = get('[data-reference-library-target="temuStandardFiles"]');
   standardLibraryButton.dataset.referenceLibraryTarget = "temuStandardFiles";
+  const singleProductCardButton = get('[data-product-card-workflow="single"]');
+  singleProductCardButton.dataset.productCardWorkflow = "single";
   standardLibraryButton.textContent = "从素材库选择产品图";
   get("#temuStandardLibrarySummary").hidden = true;
   const skuImageView = get("#skuImageView");
@@ -91,6 +94,7 @@ function createDom() {
       querySelectorAll: (selector) => {
         if (selector === "[data-revision-target]") return [revisionTarget];
         if (selector === "[data-reference-library-target]") return [standardLibraryButton];
+        if (selector === "[data-product-card-workflow]") return [singleProductCardButton];
         return [];
       },
       addEventListener() {}
@@ -107,6 +111,7 @@ function deferred() {
 function loadScripts() {
   const { document, elements } = createDom();
   const storage = new Map();
+  const windowListeners = new Map();
   const context = {
     console,
     document,
@@ -139,7 +144,10 @@ function loadScripts() {
     createStandardizationController: () => ({ subscribe() {}, start: async () => undefined })
   };
   context.window = context;
-  context.window.addEventListener = () => undefined;
+  context.window.addEventListener = (type, listener) => {
+    if (!windowListeners.has(type)) windowListeners.set(type, []);
+    windowListeners.get(type).push(listener);
+  };
   context.window.scrollTo = () => undefined;
   context.window.location = context.location;
   vm.createContext(context);
@@ -169,11 +177,11 @@ function loadScripts() {
       return payload?.data ?? payload;
     }
   });
-  return { context, elements };
+  return { context, elements, windowListeners };
 }
 
 async function main() {
-  const { context, elements } = loadScripts();
+  const { context, elements, windowListeners } = loadScripts();
   const access = context.FrameWorkspaceAccess;
   const ui = context.FrameWorkspaceUi;
   let cases = 0;
@@ -480,8 +488,16 @@ async function main() {
     await coordinator.activate(activeA);
     await lifecycleCase.seed(activeA);
     await assert.rejects(() => coordinator.activate(targetB), (error) => error === lifecycleCase.error);
-    check(() => assert.equal(coordinator.getActiveRef(), null,
-      `Terminal ${lifecycleCase.workflowType} activation must leave the coordinator detached`));
+    check(() => {
+      const coordinatorRef = coordinator.getActiveRef();
+      assert.equal(
+        lifecycleCase.workflowType === "suite"
+          ? coordinatorRef === null
+          : coordinatorRef?.source === activeA.source && coordinatorRef?.id === activeA.id,
+        true,
+        `Terminal ${lifecycleCase.workflowType} activation must match the retained visible projection`
+      );
+    });
     check(() => assert.equal(
       lifecycleCase.workflowType === "suite"
         ? lifecycleActiveRef === null
@@ -514,6 +530,186 @@ async function main() {
       task: { id, workflowType: "single", title: productName, productName, ownerUserId: "user_admin" },
       jobs: [], versions: [], assets: []
     };
+  }
+
+  {
+    const isolated = loadScripts();
+    const cardContext = isolated.context;
+    const cardElements = isolated.elements;
+    const cardUserA = { id: "card_user_a", role: "designer", name: "Card A" };
+    const cardUserB = { id: "card_user_b", role: "designer", name: "Card B" };
+    const cardRefA = { source: "local-draft", id: "card_draft_a", workflowType: "single" };
+    const cardRefB = { source: "local-draft", id: "card_draft_b", workflowType: "single" };
+    const cardDrafts = new Map([
+      [cardRefA.id, { id: cardRefA.id, userId: cardUserA.id, workflowType: "single", formState: { productFacts: {}, prompt: "A prompt" }, selectedAssets: [], attachments: [] }],
+      [cardRefB.id, { id: cardRefB.id, userId: cardUserB.id, workflowType: "single", formState: { productFacts: {}, prompt: "B prompt" }, selectedAssets: [], attachments: [] }]
+    ]);
+    const firstUpdateStarted = deferred();
+    const firstUpdateGate = deferred();
+    let gateFirstUpdate = false;
+    const cardDraftStore = {
+      get: async (_userId, id) => cardDrafts.get(id) || null,
+      list: async (userId) => [...cardDrafts.values()].filter((draft) => draft.userId === userId),
+      put: async (_userId, draft) => {
+        if (gateFirstUpdate && draft.id === cardRefA.id && draft.status === "uploading") {
+          gateFirstUpdate = false;
+          firstUpdateStarted.resolve();
+          await firstUpdateGate.promise;
+        }
+        cardDrafts.set(draft.id, draft);
+      },
+      delete: async (_userId, id) => cardDrafts.delete(id)
+    };
+    let cardTaskListOptions = null;
+    cardContext.indexedDB = {};
+    cardContext.FrameWorkspaceDraftStore = { create: () => cardDraftStore };
+    cardContext.FrameWorkspaceTaskList = {
+      mountWorkspaceTaskList(options) {
+        cardTaskListOptions = options;
+        return { start() {}, dispose() {}, refresh: async () => {} };
+      }
+    };
+    const cardRefreshStarted = deferred();
+    const cardRefreshGate = deferred();
+    const cardReads = { card_a: 0, card_b: 0 };
+    let chooserCard = "card_a";
+    let generationNetworkCalls = 0;
+    const cardDetail = (id) => ({
+      id, status: "active", updatedAt: `${id}-v1`, productName: id === "card_a" ? "Product Card A" : "Product Card B",
+      skus: [{ id: `${id}_sku`, status: "active", updatedAt: "sku-v1", skuCode: id.toUpperCase(), defaultImageId: `${id}_image` }],
+      images: [{ id: `${id}_image`, status: "active", updatedAt: "image-v1", productSkuId: `${id}_sku`, role: "primary", fileName: `${id}.png`, url: `/${id}.png` }]
+    });
+    const resolvedCard = (id) => ({
+      card: cardDetail(id), skus: cardDetail(id).skus, images: cardDetail(id).images,
+      productFacts: { productName: id === "card_a" ? "Product Card A" : "Product Card B" },
+      skuFacts: [{ skuId: `${id}_sku`, skuCode: id.toUpperCase(), facts: {} }]
+    });
+    const response = (data) => ({ ok: true, status: 200, json: async () => ({ success: true, data }) });
+    cardContext.fetch = async (url, options = {}) => {
+      const value = String(url);
+      if (value.includes("/api/product-cards?") && options.method === "GET") {
+        return response({ productCards: [{ id: chooserCard, productName: cardDetail(chooserCard).productName }] });
+      }
+      const matchedCard = value.match(/\/api\/product-cards\/(card_[ab])$/);
+      if (matchedCard && options.method === "GET") {
+        const id = matchedCard[1];
+        cardReads[id] += 1;
+        if (id === "card_a" && cardReads[id] === 3) {
+          cardRefreshStarted.resolve();
+          return cardRefreshGate.promise;
+        }
+        return response({ productCard: cardDetail(id) });
+      }
+      const matchedResolve = value.match(/\/api\/product-cards\/(card_[ab])\/resolve-selection$/);
+      if (matchedResolve && options.method === "POST") return response(resolvedCard(matchedResolve[1]));
+      if (value.includes("/api/tasks")) generationNetworkCalls += 1;
+      throw new Error(`Unexpected product-card generation request: ${url}`);
+    };
+    async function chooseCard(id) {
+      chooserCard = id;
+      await cardElements.get('[data-product-card-workflow="single"]').click();
+      await cardElements.get("#productCardChooserCards").dispatchEvent({
+        type: "click", target: { closest: () => ({ dataset: { productCardChooserCard: id } }) }
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      await cardElements.get("#productCardChooserSkus").dispatchEvent({
+        type: "change", target: { closest: () => ({ dataset: { productCardChooserSku: `${id}_sku` } }) }
+      });
+      await cardElements.get("#productCardChooserToReview").click();
+      await cardElements.get("#productCardChooserConfirm").click();
+    }
+
+    cardContext.FrameWorkspaceUi.setCurrentUser(cardUserA);
+    await new Promise((resolve) => setImmediate(resolve));
+    await cardTaskListOptions.coordinator.activate(cardRefA);
+    await chooseCard("card_a");
+    cardElements.get("#singlePrompt").value = "A prompt";
+    gateFirstUpdate = true;
+    const generating = cardElements.get("#generateSingle").click();
+    await firstUpdateStarted.promise;
+    cardContext.FrameWorkspaceUi.setCurrentUser(cardUserB);
+    firstUpdateGate.resolve();
+    await cardRefreshStarted.promise;
+    while (cardTaskListOptions.userId !== cardUserB.id) await new Promise((resolve) => setImmediate(resolve));
+    await cardTaskListOptions.coordinator.activate(cardRefB);
+    await chooseCard("card_b");
+    cardRefreshGate.resolve(response({ productCard: { ...cardDetail("card_a"), status: "archived" } }));
+    await generating;
+    check(() => {
+      assert.equal(cardElements.get("#singleProduct").value, "Product Card B",
+        "A's stale product-card review must not overwrite B's filled product facts");
+      assert.equal(cardElements.get("#productCardChooserModal").hidden, true,
+        "A's stale review must not reopen B's product-card chooser");
+      assert.equal(generationNetworkCalls, 0,
+        "A stale selection must fail before task submission under B's session");
+    });
+  }
+
+  {
+    const isolated = loadScripts();
+    const authContext = isolated.context;
+    const authElements = isolated.elements;
+    const userAuthA = { id: "generate_auth_a", role: "designer", name: "Generate A" };
+    const userAuthB = { id: "generate_auth_b", role: "designer", name: "Generate B" };
+    const refAuthA = { source: "local-draft", id: "generate_draft_a", workflowType: "single" };
+    const authDrafts = new Map([[refAuthA.id, {
+      id: refAuthA.id, userId: userAuthA.id, workflowType: "single", clientSubmissionId: "generate-auth-submission",
+      formState: { productFacts: { productName: "Generate A product" }, prompt: "Generate A prompt" },
+      selectedAssets: [], attachments: []
+    }]]);
+    const authDraftStore = {
+      get: async (_userId, id) => authDrafts.get(id) || null,
+      list: async (userId) => [...authDrafts.values()].filter((draft) => draft.userId === userId),
+      put: async (_userId, draft) => authDrafts.set(draft.id, draft),
+      delete: async (_userId, id) => authDrafts.delete(id)
+    };
+    let authTaskListOptions = null;
+    authContext.indexedDB = {};
+    authContext.FrameWorkspaceDraftStore = { create: () => authDraftStore };
+    authContext.FrameWorkspaceTaskList = {
+      mountWorkspaceTaskList(options) {
+        authTaskListOptions = options;
+        return { start() {}, dispose() {}, refresh: async () => {} };
+      }
+    };
+    const taskCreateStarted = deferred();
+    const taskCreateGate = deferred();
+    let postTaskCreateCalls = 0;
+    authContext.fetch = async (url, options = {}) => {
+      if (String(url).endsWith("/api/tasks") && options.method === "POST") {
+        taskCreateStarted.resolve();
+        return taskCreateGate.promise;
+      }
+      if (String(url).includes("/api/tasks/generate_task_a")) postTaskCreateCalls += 1;
+      throw new Error(`Unexpected delayed single generation request: ${url}`);
+    };
+    authContext.FrameWorkspaceUi.setCurrentUser(userAuthA);
+    await new Promise((resolve) => setImmediate(resolve));
+    const authCoordinator = authTaskListOptions.coordinator;
+    await authCoordinator.activate(refAuthA);
+    authElements.get("#singleProduct").value = "Generate A product";
+    authElements.get("#singlePrompt").value = "Generate A prompt";
+    authElements.get("#singleImageType").value = "main";
+    authContext.FrameAssetLibrary.replace("singleProductFile", [{
+      id: "generate_asset_a", type: "product_standard", fileName: "a.png", url: "/a.png"
+    }]);
+    const generating = authElements.get("#generateSingle").click();
+    await taskCreateStarted.promise;
+    authContext.FrameWorkspaceUi.setCurrentUser(userAuthB);
+    await new Promise((resolve) => setImmediate(resolve));
+    taskCreateGate.resolve({
+      ok: true, status: 200,
+      json: async () => ({ success: true, data: { task: { id: "generate_task_a", workflowType: "single" } } })
+    });
+    await generating;
+    check(() => {
+      assert.equal(postTaskCreateCalls, 0,
+        "A delayed single create must stop before asset/generation requests under B's session");
+      assert.equal(authDrafts.has(refAuthA.id), false,
+        "The captured A coordinator must still promote and remove A's local draft");
+      assert.equal(authTaskListOptions.getActiveWorkspaceRef?.()?.id === refAuthA.id, false,
+        "B must not be reactivated or replaced by A's delayed completion");
+    });
   }
 
   {
@@ -607,7 +803,11 @@ async function main() {
     const coordinator = runtime.coordinator;
     await coordinator.activate(activeA);
     await assert.rejects(() => coordinator.activate(targetB), (error) => error === unauthorizedError);
-    check(() => assert.equal(coordinator.getActiveRef(), null));
+    check(() => {
+      const coordinatorRef = coordinator.getActiveRef();
+      assert.equal(coordinatorRef?.source, activeA.source);
+      assert.equal(coordinatorRef?.id, activeA.id);
+    });
     check(() => assert.deepEqual({ ...lifecycleActiveRef }, activeA,
       "401 activation must retain the prior global task A ref"));
     check(() => assert.equal(elements.get("#singleProduct").value, "Authorized task A"));
@@ -836,6 +1036,12 @@ async function main() {
       coordinator = taskListOptions.coordinator;
 
       await coordinator.activate(suiteA);
+      elements.get("#temuProductName").value = "Pagehide suite A";
+      await windowListeners.get("pagehide")[0]({ type: "pagehide" });
+      await coordinator.activate(suiteC);
+      await coordinator.activate(suiteA);
+      check(() => assert.equal(elements.get("#temuProductName").value, "Pagehide suite A",
+        "Pagehide must capture a click-only active projection and restore it from the draft store"));
       const suiteCleanupStarted = deferred();
       const suiteCleanupGate = deferred();
       const originalEvictWorkspace = context.TemuPromptOptimization.evictWorkspace;
@@ -907,7 +1113,28 @@ async function main() {
     }
   }
 
-  assert.equal(cases, 120);
+  {
+    const taskAsset = { id: "asset_task_owned_ui", workspaceAssetSource: "task", type: "product_standard" };
+    const referenceAsset = { id: "asset_reference_ui", type: "product_standard" };
+    context.FrameAssetLibrary.replace("temuStandardFiles", [taskAsset, referenceAsset]);
+    const previousFetch = context.fetch;
+    context.fetch = async (url) => {
+      if (String(url).includes("/api/reference-assets?limit=100")) {
+        return { ok: true, status: 200, json: async () => ({ success: true, data: { assets: [referenceAsset] } }) };
+      }
+      return previousFetch(url);
+    };
+    await elements.get('[data-reference-library-target="temuStandardFiles"]').click();
+    await elements.get("#referenceLibraryConfirm").click();
+    check(() => assert.deepEqual(
+      context.FrameAssetLibrary.get("temuStandardFiles").map((asset) => asset.id),
+      ["asset_task_owned_ui", "asset_reference_ui"],
+      "Reference-library confirmation must preserve hydrated task-owned assets"
+    ));
+    context.fetch = previousFetch;
+  }
+
+  assert.equal(cases, 124);
   console.log(JSON.stringify({ ok: true, cases }, null, 2));
 }
 

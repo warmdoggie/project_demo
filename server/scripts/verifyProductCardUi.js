@@ -21,7 +21,8 @@ const {
   serializeSkuFormEntries,
   validatePromptOptimizationRequiredFacts
 } = require("../../productCardUiAdapters");
-const { createProductCardWorkspaceState } = require("../../app");
+const appModule = require("../../app");
+const { createProductCardWorkspaceState } = appModule;
 const { buildFallbackPrompt } = require("../services/singlePromptDraftService");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 
@@ -49,6 +50,16 @@ productCardWorkspaceRef = { source: "local-draft", id: "draft_a" };
 assert.equal(partitionedProductCards.get("promptOptimization").result, null,
   "A new auth epoch must not restore the prior session's selection");
 partitionedProductCards.clear();
+const captureProductCardSelection = appModule.captureProductCardSelection || ((getSelection) => getSelection);
+let currentSingleSelection = { result: { id: "card_a" } };
+let currentSingleOwnerKey = "user_a:draft_a:single";
+const capturedSingleSelection = captureProductCardSelection(() => currentSingleSelection, () => currentSingleOwnerKey);
+currentSingleSelection = { result: { id: "card_b" } };
+currentSingleOwnerKey = "user_a:draft_b:single";
+assert.equal(capturedSingleSelection.selection?.result.id, "card_a",
+  "Single submission must retain A's product-card selection across its first await");
+assert.equal(capturedSingleSelection.stateKey, "user_a:draft_a:single",
+  "Single submission must retain A's product-card owner key across its first await");
 
 const confirmedImages = [
   { id: "image_primary", fileName: "primary.png", url: "/uploads/primary.png", thumbnailUrl: "/uploads/thumb-primary.png" },
@@ -393,6 +404,54 @@ function chooserState(overrides = {}) {
 }
 
 async function verifyBehavior() {
+  const createReviewHandler = appModule.createCapturedProductCardReviewHandler
+    || (({ showReview }) => showReview);
+  const staleSelection = {
+    result: { productCardSource: { productCardId: "card_a" } },
+    needsReview: false,
+    controller: {
+      getState: () => ({ card: { status: "active" }, selectedSkuIds: ["sku_a"], selectedImageIds: ["image_a"] }),
+      refresh: async () => ({ card: null, selectedSkuIds: [], selectedImageIds: [], message: "archived" })
+    }
+  };
+  const staleCapture = { selection: staleSelection, stateKey: "user_a:draft_a:single" };
+  let currentReviewKey = "user_a:draft_b:single";
+  let shownReviews = 0;
+  const staleReviewHandler = createReviewHandler({
+    captured: staleCapture,
+    isCurrent: (stateKey) => stateKey === currentReviewKey,
+    showReview: () => { shownReviews += 1; }
+  });
+  await assert.rejects(() => prepareReviewedProductCardSubmission({
+    selection: staleSelection,
+    currentProductFacts: {},
+    onReviewRequired: staleReviewHandler
+  }));
+  assert.equal(staleSelection.needsReview, true);
+  assert.equal(shownReviews, 0, "A stale A review callback must not open or mutate B's chooser");
+
+  let postSwitchNetworkCalls = 0;
+  const switchedCreation = await runPromptOptimizationPlanCreation({
+    collectInput: () => ({
+      productName: "Auth A", brand: "", dimensions: "", packageText: [], skus: [], claims: [],
+      ingredients: [], accessories: [], craft: [], usageAdvice: [], afterSales: [],
+      clientSubmissionId: "auth-switch-submission", existingTask: null,
+      standardFiles: [], standardLibraryAssets: [], styleFiles: [], styleLibraryAssets: [],
+      suiteSlots: [{ slotInstanceId: "auth_slot", slotIndex: 1, slotType: "hero" }],
+      selectedSlotIds: ["hero"], visualStyle: ""
+    }),
+    productCardChooser: {
+      prepareProductCardSubmission: async () => ({ productFacts: { productName: "Auth A", claims: [] }, productCardSource: null }),
+      createBackendTask: async () => ({ id: "task_auth_switch" })
+    },
+    onTaskCreated: async () => ({ sessionExpired: true }),
+    uploadAssets: async () => { postSwitchNetworkCalls += 1; return []; },
+    reuseAssets: async () => { postSwitchNetworkCalls += 1; return []; },
+    apiRequest: async () => { postSwitchNetworkCalls += 1; return { plan: {} }; }
+  });
+  assert.equal(switchedCreation.sessionExpired, true);
+  assert.equal(postSwitchNetworkCalls, 0, "No A task network work may continue with B's authenticated session");
+
   const owner = { token: 7, workflow: "single", controller: null };
   const current = { token: 7, workflow: "single", controller: null, visible: true };
 
@@ -587,6 +646,14 @@ async function verifyBehavior() {
     id: "task_existing_retry",
     clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48"
   };
+  const mergeReferenceLibrarySelection = appModule.mergeReferenceLibrarySelection
+    || ((_current, available, selectedIds) => available.filter((asset) => selectedIds.has(asset.id)));
+  const hydratedTaskAssets = [{ id: "asset_task_owned", workspaceAssetSource: "task" }];
+  const confirmedAssets = mergeReferenceLibrarySelection(
+    hydratedTaskAssets,
+    [{ id: "asset_reference" }],
+    new Set(["asset_reference"])
+  );
   const retryInput = {
     productName: "Retry Product",
     brand: "FRAME",
@@ -597,7 +664,7 @@ async function verifyBehavior() {
     ingredients: [], accessories: [], craft: [], usageAdvice: [], afterSales: [],
     clientSubmissionId: existingTask.clientSubmissionId,
     existingTask,
-    standardFiles: [], standardLibraryAssets: [{ id: "asset_existing" }],
+    standardFiles: [], standardLibraryAssets: confirmedAssets,
     styleFiles: [], styleLibraryAssets: [],
     suiteSlots: [{ slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" }],
     selectedSlotIds: ["hero"],
@@ -615,9 +682,10 @@ async function verifyBehavior() {
       }
     },
     uploadAssets: async () => [],
-    reuseAssets: async (taskId) => {
+    reuseAssets: async (taskId, assets, type) => {
       assert.equal(taskId, existingTask.id);
-      return [{ id: "asset_existing" }];
+      assert.deepEqual(assets.map((asset) => asset.id), type === "product_standard" ? ["asset_reference"] : []);
+      return assets;
     },
     apiRequest: async (apiPath, options) => {
       if (apiPath === "/api/prompt-optimizations") {
@@ -630,6 +698,7 @@ async function verifyBehavior() {
   const retriedPlan = await runPromptOptimizationPlanCreation(retryOptions);
   assert.equal(retryTaskCreations, 0, "A server-task retry must not reserve a duplicate task");
   assert.equal(retriedPlan.task.id, existingTask.id);
+  assert.deepEqual(retriedPlan.standardAssets.map((asset) => asset.id), ["asset_task_owned", "asset_reference"]);
   await assert.rejects(() => runPromptOptimizationPlanCreation({
     ...retryOptions,
     collectInput: () => ({ ...retryInput, clientSubmissionId: "88b7445e-7b5d-47c2-a976-4ab501679357" })

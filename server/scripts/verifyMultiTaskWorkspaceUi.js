@@ -578,7 +578,7 @@ assert.equal(
 );
 const suitePromptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(
-  suitePromptWorkspace.includes("operation.promoteDraft(operation.workspaceRef, task.id)"),
+  suitePromptWorkspace.includes("operation.promoteDraft(operation.workspaceRef, task.id, { task })"),
   "Suite planning promotes its captured origin through a session-bound handle"
 );
 assert.equal(
@@ -794,7 +794,15 @@ async function verifyCapturedDraftHandleNeverMutatesNewSession() {
   let currentUser = { id: "user_a" };
   const storeAMap = new Map([["draft_a", { id: "draft_a", userId: "user_a", workflowType: "single" }]]);
   let draftStore = storeAMap;
-  let coordinator = { promoteDraft: async (_draftId, taskId) => ({ task: { id: taskId, workflowType: "single" } }) };
+  let coordinator = {
+    promoteDraft: async (_draftId, taskId) => ({ task: { id: taskId, workflowType: "single" } }),
+    updateDraft: async (draftId, changes) => {
+      const draft = storeAMap.get(draftId);
+      const updated = { ...draft, ...changes };
+      storeAMap.set(draftId, updated);
+      return updated;
+    }
+  };
   const storeA = {
     get: async (_userId, id) => storeAMap.get(id),
     put: async (_userId, draft) => storeAMap.set(draft.id, draft)

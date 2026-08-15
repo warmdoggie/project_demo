@@ -343,8 +343,8 @@ expect(singleGenerationSection.includes("const promptSource = singleWorkspaceRun
 expect(singleGenerationSection.includes("createBackendGeneration(task, assets"), "The existing single-image generation flow remains connected");
 expect(singleGenerationSection.includes("clientSubmissionId"), "Single generation reuses the local draft submission ID");
 expect(singleGenerationSection.includes('`${clientSubmissionId}:generation:single`'), "Single generation uses a stable job idempotency key");
-expect(singleGenerationSection.includes("workspaceHandle?.promote(task.id)"), "Single draft is handed off through its captured origin only after its job is queued");
-expect(singleGenerationSection.indexOf("workspaceHandle?.promote(task.id)") < singleGenerationSection.indexOf("GenerationLifecycle.pollJob"), "Single draft handoff precedes detail polling");
+expect(singleGenerationSection.includes("workspaceHandle?.promote(task.id, { task })"), "Single draft is handed off through its captured origin only after its job is queued");
+expect(singleGenerationSection.indexOf("workspaceHandle?.promote(task.id, { task })") < singleGenerationSection.indexOf("GenerationLifecycle.pollJob"), "Single draft handoff precedes detail polling");
 expect(singleGenerationSection.includes("signal: singleWorkspaceRuntime.pollController.signal"), "Single detail polling is cancellable after workspace handoff");
 expect(singleGenerationSection.includes('if (error.name === "AbortError") return undefined'), "Leaving a single workspace ignores its polling abort");
 expect(app.includes("captureSingleDraft") && app.includes("restoreSingleDraft") && app.includes("openSingleServerTask") && app.includes("disposeSingleTask"), "Single workspace exposes capture, restore, server-open, and dispose adapters");

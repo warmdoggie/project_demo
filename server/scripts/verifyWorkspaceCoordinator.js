@@ -1121,6 +1121,91 @@ async function verifyDisposeFlushesAndDrainsActiveDraft() {
   assert.equal(coordinator.getActiveRef(), null);
 }
 
+async function verifyPromotionUsesOriginTaskWithoutAuthenticatedReload() {
+  const drafts = new Map([["draft_auth_a", { id: "draft_auth_a", userId: "user_a", workflowType: "suite" }]]);
+  let authenticatedLoads = 0;
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft),
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async () => { authenticatedLoads += 1; throw new Error("B cookie cannot read A task"); },
+    saveActiveView: async () => {}, renderWorkspace: async () => {}
+  });
+  const originDetail = { task: { id: "task_auth_a", workflowType: "suite" } };
+
+  const promoted = await coordinator.promoteDraft("draft_auth_a", "task_auth_a", originDetail);
+
+  assert.strictEqual(promoted, originDetail);
+  assert.equal(authenticatedLoads, 0);
+  assert.equal(drafts.has("draft_auth_a"), false);
+}
+
+async function verifyTerminalTargetRestoresPreviousDraftAttachment() {
+  const drafts = new Map([["draft_terminal_a", { id: "draft_terminal_a", userId: "user_a", workflowType: "single", formState: {} }]]);
+  let visiblePrompt = "first edit";
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => drafts.set(draft.id, draft), delete: async () => {}
+    },
+    loadServerTask: async (id) => {
+      if (id === "task_terminal_b") throw Object.assign(new Error("gone"), { status: 404 });
+      return { task: { id, workflowType: "single" } };
+    },
+    saveActiveView: async (ref) => {
+      if (ref.source !== "local-draft") return;
+      const draft = drafts.get(ref.id);
+      drafts.set(ref.id, { ...draft, formState: { prompt: visiblePrompt } });
+    },
+    renderWorkspace: async () => {}, onActivationError: async () => {}
+  });
+  const refA = { source: "local-draft", id: "draft_terminal_a", workflowType: "single" };
+  await coordinator.activate(refA);
+  await assert.rejects(() => coordinator.activate({ source: "server-task", id: "task_terminal_b", workflowType: "single" }), /gone/);
+  assert.deepEqual(coordinator.getActiveRef(), refA);
+
+  visiblePrompt = "second edit";
+  await coordinator.activate({ source: "server-task", id: "task_terminal_c", workflowType: "single" });
+  assert.equal(drafts.get("draft_terminal_a").formState.prompt, "second edit");
+}
+
+async function verifyAutosaveSerializesWithPromotionDeletion() {
+  const drafts = new Map([["draft_autosave_promotion", { id: "draft_autosave_promotion", userId: "user_a", workflowType: "single" }]]);
+  const writeStarted = deferred();
+  const writeGate = deferred();
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => drafts.get(id) || null,
+      put: async (_userId, draft) => {
+        writeStarted.resolve();
+        await writeGate.promise;
+        drafts.set(draft.id, draft);
+      },
+      delete: async (_userId, id) => drafts.delete(id)
+    },
+    loadServerTask: async () => { throw new Error("origin detail should avoid reload"); },
+    saveActiveView: async () => {}, renderWorkspace: async () => {}
+  });
+
+  const autosave = coordinator.updateDraft("draft_autosave_promotion", { formState: { prompt: "latest edit" } });
+  await writeStarted.promise;
+  const promotion = coordinator.promoteDraft(
+    "draft_autosave_promotion",
+    "task_autosave_promotion",
+    { task: { id: "task_autosave_promotion", workflowType: "single" } }
+  );
+  writeGate.resolve();
+  await Promise.all([autosave, promotion]);
+
+  assert.equal(drafts.has("draft_autosave_promotion"), false,
+    "Promotion deletion must run after an in-flight autosave so the draft cannot be resurrected");
+}
+
 async function main() {
   await verifySwitchIsolation();
   await verifyDeactivateSavesAndAbortsActiveWorkspace();
@@ -1133,6 +1218,9 @@ async function main() {
   await verifyLocalDraftSavedBeforeDispose();
   await verifyFailedDraftSaveKeepsWorkspaceAttached();
   await verifyDisposeFlushesAndDrainsActiveDraft();
+  await verifyPromotionUsesOriginTaskWithoutAuthenticatedReload();
+  await verifyTerminalTargetRestoresPreviousDraftAttachment();
+  await verifyAutosaveSerializesWithPromotionDeletion();
   await verifyQueuedHandoff();
   await verifyNonActiveDraftPromotion();
   await verifyPromotionWaitsForSameDraftPendingSave();
@@ -1149,7 +1237,7 @@ async function main() {
   await verifySupersededNewDraftCleanupWaitsForItsPendingSave();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 82 })}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 85 })}\n`);
 }
 
 main().catch((error) => {

@@ -148,9 +148,9 @@ function createGenerationWorkspaceFacade({
     return updated;
   }
 
-  async function promoteDraftWith(coordinator, sessionUserId, workspaceRef, taskId) {
+  async function promoteDraftWith(coordinator, sessionUserId, workspaceRef, taskId, taskDetail = null) {
     if (!coordinator || workspaceRef?.source !== "local-draft") return null;
-    const detail = await coordinator.promoteDraft(workspaceRef.id, taskId);
+    const detail = await coordinator.promoteDraft(workspaceRef.id, taskId, taskDetail);
     const workflowType = detail?.task?.workflowType || detail?.workflowType || workspaceRef.workflowType;
     const nextRef = {
       source: "server-task", id: taskId,
@@ -179,26 +179,21 @@ function createGenerationWorkspaceFacade({
   function capturePromotionHandle() {
     const coordinator = getCoordinator();
     const sessionUserId = getCurrentUser()?.id;
-    return (workspaceRef, taskId) => promoteDraftWith(coordinator, sessionUserId, workspaceRef, taskId);
+    return (workspaceRef, taskId, taskDetail) => promoteDraftWith(coordinator, sessionUserId, workspaceRef, taskId, taskDetail);
   }
 
   function captureDraftHandle(workspaceRef) {
     const ref = workspaceRef ? { ...workspaceRef } : null;
-    const draftStore = getDraftStore();
-    const userId = getCurrentUser()?.id;
+    const coordinator = getCoordinator();
     const promote = capturePromotionHandle();
     return {
       ref,
       async update(changes) {
-        if (!draftStore || !userId || ref?.source !== "local-draft") return null;
-        const draft = await draftStore.get(userId, ref.id);
-        if (!draft) return null;
-        const updated = { ...draft, ...changes, updatedAt: new Date().toISOString() };
-        await draftStore.put(userId, updated);
-        return updated;
+        if (!coordinator || ref?.source !== "local-draft") return null;
+        return coordinator.updateDraft(ref.id, changes);
       },
-      promote(taskId) {
-        return promote(ref, taskId);
+      promote(taskId, taskDetail) {
+        return promote(ref, taskId, taskDetail);
       }
     };
   }
@@ -302,6 +297,56 @@ function createLatestOperationEpoch() {
   };
 }
 
+function captureProductCardSelection(getSelection, getStateKey = () => null) {
+  return Object.freeze({ selection: getSelection(), stateKey: getStateKey() });
+}
+
+function createCapturedProductCardReviewHandler({ captured, isCurrent = () => true, showReview = () => {} } = {}) {
+  return (message, step) => {
+    if (captured?.stateKey && !isCurrent(captured.stateKey)) return false;
+    return showReview(message, step, captured);
+  };
+}
+
+function createDraftAutosaveController({ delayMs = 300, setTimer = setTimeout, clearTimer = clearTimeout, isCurrent = () => true } = {}) {
+  let pending = null;
+  let timer = null;
+  let writeTail = null;
+  function commit(operation = pending) {
+    if (!operation) return writeTail;
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+    pending = null;
+    if (!isCurrent(operation.workspaceRef)) return writeTail;
+    const projection = operation.capture();
+    const write = () => operation.write(projection);
+    const result = writeTail
+      ? writeTail.catch(() => undefined).then(write)
+      : Promise.resolve(write());
+    writeTail = result;
+    const clear = () => {
+      if (writeTail === result) writeTail = null;
+    };
+    result.then(clear, clear);
+    return result;
+  }
+  function schedule(operation) {
+    pending = operation;
+    if (timer !== null) clearTimer(timer);
+    timer = setTimer(() => commit(operation), delayMs);
+  }
+  function flush(operation = pending) {
+    return commit(operation);
+  }
+  return { flush, schedule };
+}
+
+function mergeReferenceLibrarySelection(currentSelection = [], availableAssets = [], selectedIds = new Set()) {
+  const taskOwned = currentSelection.filter((asset) => asset.workspaceAssetSource === "task");
+  const selectedReferences = availableAssets.filter((asset) => selectedIds.has(asset.id));
+  return [...taskOwned, ...selectedReferences];
+}
+
 function isTerminalServerTaskLoadError(error) {
   return [403, 404].includes(Number(error?.status))
     || ["NOT_FOUND", "FORBIDDEN"].includes(String(error?.code || "").toUpperCase());
@@ -351,7 +396,11 @@ async function handleGenerationActivationError(error, workspaceRef, {
   } catch {
     // Sidebar synchronization is best-effort after terminal eviction.
   }
-  return { evicted: true };
+  const retainedRef = getActiveWorkspaceRef();
+  const retainPreviousAttachment = Boolean(
+    retainedRef && !(retainedRef.source === workspaceRef.source && retainedRef.id === workspaceRef.id)
+  );
+  return { evicted: true, retainPreviousAttachment };
 }
 
 function createGenerationActivationErrorReporter({
@@ -394,7 +443,13 @@ function createGenerationActivationErrorReporter({
     } else {
       showMessage(error, workspaceRef);
     }
-    return terminalResult;
+    const retainedRef = getActiveWorkspaceRef();
+    return {
+      ...terminalResult,
+      retainPreviousAttachment: Boolean(
+        retainedRef && !(retainedRef.source === workspaceRef.source && retainedRef.id === workspaceRef.id)
+      )
+    };
   };
 }
 
@@ -422,8 +477,12 @@ if (typeof module !== "undefined" && module.exports) {
     createGenerationActivationErrorReporter,
     createGenerationWorkspaceRuntime,
     captureWorkspaceOperation,
+    captureProductCardSelection,
+    createCapturedProductCardReviewHandler,
     createProductCardWorkspaceState,
     createLatestOperationEpoch,
+    createDraftAutosaveController,
+    mergeReferenceLibrarySelection,
     createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
@@ -623,8 +682,40 @@ let generationDraftStore = null;
 let generationWorkspaceCoordinator = null;
 let generationWorkspaceTaskList = null;
 let generationActiveWorkspaceRef = null;
+const generationDraftAutosave = createDraftAutosaveController({
+  isCurrent: (ref) => generationActiveWorkspaceRef?.source === ref?.source && generationActiveWorkspaceRef?.id === ref?.id
+});
+
+function activeGenerationDraftAutosaveOperation() {
+  const workspaceRef = generationActiveWorkspaceRef ? { ...generationActiveWorkspaceRef } : null;
+  if (workspaceRef?.source !== "local-draft") return null;
+  const handle = window.FrameGenerationWorkspace?.captureDraftHandle?.(workspaceRef);
+  const capture = workspaceRef.workflowType === "suite"
+    ? () => window.TemuPromptOptimization?.captureDraft?.()
+    : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
+  return {
+    workspaceRef,
+    capture,
+    write: (projection) => handle?.update({
+      title: projection?.title,
+      formState: projection,
+      selectedAssets: projection?.selectedAssets || [],
+      attachments: projection?.attachments || []
+    })
+  };
+}
+
+function scheduleActiveGenerationDraftAutosave() {
+  const operation = activeGenerationDraftAutosaveOperation();
+  if (operation) generationDraftAutosave.schedule(operation);
+}
+
+function flushActiveGenerationDraftAutosave() {
+  return generationDraftAutosave.flush(activeGenerationDraftAutosaveOperation() || undefined);
+}
 
 async function disposeGenerationWorkspace() {
+  const autosaveDrain = flushActiveGenerationDraftAutosave();
   generationWorkspaceAuthEpoch += 1;
   productCardWorkspaceState.clear();
   productCardChooserOpenToken += 1;
@@ -634,7 +725,8 @@ async function disposeGenerationWorkspace() {
   const taskList = generationWorkspaceTaskList;
   const drain = coordinator?.dispose();
   taskList?.dispose();
-  if (drain) await drain;
+  const pendingDrains = [autosaveDrain, drain].filter(Boolean);
+  if (pendingDrains.length) await Promise.allSettled(pendingDrains);
   if (generationWorkspaceCoordinator !== coordinator || generationWorkspaceTaskList !== taskList) return;
   Promise.resolve(window.TemuPromptOptimization?.purgeWorkspaces?.()).catch((error) => {
     console.error("[generation-workspace-purge]", error);
@@ -801,6 +893,9 @@ window.FrameGenerationWorkspace = createGenerationWorkspaceFacade({
   getCurrentUser: () => currentUser,
   refresh: () => generationWorkspaceTaskList?.refresh()
 });
+document.addEventListener("input", scheduleActiveGenerationDraftAutosave);
+document.addEventListener("change", scheduleActiveGenerationDraftAutosave);
+window.addEventListener("pagehide", () => flushActiveGenerationDraftAutosave());
 const FrameWorkspaceAccess = {
   canRead(ownerUserId) {
     return Boolean(
@@ -2222,10 +2317,11 @@ function syncProductCardWorkspaceUi(workflowType = null) {
   if (!workflowType || workflowType === "single") renderLibrarySelectionSummary("singleProductFile");
 }
 
-function showProductCardReview(workflow, message, requestedStep = null) {
-  const selection = productCardWorkflowState[workflow];
+function showProductCardReview(workflow, message, requestedStep = null, captured = null) {
+  if (captured?.stateKey && !productCardWorkspaceState.isCurrent(captured.stateKey, workflow)) return false;
+  const selection = captured?.selection || productCardWorkflowState[workflow];
   productCardChooserWorkflow = workflow;
-  productCardChooserStateKey = productCardWorkspaceState.keyFor(workflow);
+  productCardChooserStateKey = captured?.stateKey || productCardWorkspaceState.keyFor(workflow);
   productCardChooserController = selection.controller;
   productCardChooserTrigger = document.querySelector(`[data-product-card-workflow="${workflow}"]`);
   productCardChooserOpenToken += 1;
@@ -2244,16 +2340,23 @@ function showProductCardReview(workflow, message, requestedStep = null) {
     searchProductCardChooser();
     document.querySelector("#productCardChooserSearch").focus();
   }
+  return true;
 }
 
-async function prepareProductCardSubmission(workflow, currentProductFacts) {
-  const selection = productCardWorkflowState[workflow];
+async function prepareProductCardSubmission(workflow, currentProductFacts, capturedSelection = null) {
+  const captured = capturedSelection || captureProductCardSelection(
+    () => productCardWorkflowState[workflow],
+    () => productCardWorkspaceState.keyFor(workflow)
+  );
+  const onReviewRequired = createCapturedProductCardReviewHandler({
+    captured,
+    isCurrent: (stateKey) => productCardWorkspaceState.isCurrent(stateKey, workflow),
+    showReview: (message, step, owner) => showProductCardReview(workflow, message, step, owner)
+  });
   return FrameProductCardUiAdapters.prepareReviewedProductCardSubmission({
-    selection,
+    selection: captured.selection,
     currentProductFacts,
-    onReviewRequired(message, step) {
-      showProductCardReview(workflow, message, step);
-    }
+    onReviewRequired
   });
 }
 
@@ -2777,7 +2880,11 @@ document.querySelector("#referenceLibraryModal").addEventListener("click", (even
 });
 document.querySelector("#referenceLibraryConfirm").addEventListener("click", () => {
   if (!referenceLibraryTargetId) return;
-  assetLibrarySelection.replace(referenceLibraryTargetId, referenceLibraryAssets.filter((asset) => referenceLibrarySelectedIds.has(asset.id)));
+  assetLibrarySelection.replace(referenceLibraryTargetId, mergeReferenceLibrarySelection(
+    librarySelectionForInput(referenceLibraryTargetId),
+    referenceLibraryAssets,
+    referenceLibrarySelectedIds
+  ));
   hasReferenceFile = hasReferenceFile || referenceLibraryTargetId === "referenceFile" && referenceLibrarySelectedIds.size > 0;
   closeReferenceLibrary();
 });
@@ -3050,7 +3157,7 @@ async function createBackendTask(workflowType, input) {
   return data.task;
 }
 
-async function createBackendProductCardTask(workflowType, input, submission) {
+async function createBackendProductCardTask(workflowType, input, submission, captured = null) {
   try {
     return await apiRequest("/api/tasks/from-product-card", {
       method: "POST",
@@ -3066,6 +3173,13 @@ async function createBackendProductCardTask(workflowType, input, submission) {
   } catch (error) {
     if (error.code === "PRODUCT_CARD_SELECTION_STALE") {
       const workflow = workflowType === "suite" ? "promptOptimization" : workflowType;
+      if (captured) {
+        captured.selection.needsReview = true;
+        if (productCardWorkspaceState.isCurrent(captured.stateKey, workflow)) {
+          showProductCardReview(workflow, error.message, "review", captured);
+        }
+        throw error;
+      }
       productCardWorkflowState[workflow].needsReview = true;
       showProductCardReview(workflow, "商品卡内容已变化，请重新审核后再创建任务。");
     }
@@ -4964,6 +5078,10 @@ async function generateSingle() {
   const layoutRequirement = document.querySelector("#singleLayout")?.value || "flexible";
   const promptSource = singleWorkspaceRuntime.promptSource;
   const nonProductCardAssets = workflowAssets("single", { includeProductCard: false });
+  const capturedProductCardSelection = captureProductCardSelection(
+    () => productCardWorkflowState.single,
+    () => productCardWorkspaceState.keyFor("single")
+  );
   try {
     await workspaceHandle?.update({
       status: "uploading",
@@ -4971,7 +5089,7 @@ async function generateSingle() {
       selectedAssets: singleDraft.selectedAssets,
       attachments: singleDraft.attachments
     });
-    const productCardSubmission = await prepareProductCardSubmission("single", () => productFacts);
+    const productCardSubmission = await prepareProductCardSubmission("single", () => productFacts, capturedProductCardSelection);
     const finalProductFacts = productCardSubmission.productFacts;
     const generationPrompt = FrameProductCardUiAdapters.appendSkuFactsToPrompt(prompt, finalProductFacts.skuFacts);
     const productName = finalProductFacts.productName || "\u672a\u547d\u540d\u4ea7\u54c1";
@@ -4992,7 +5110,7 @@ async function generateSingle() {
     let task;
     let assets = [];
     if (productCardSubmission.productCardSource) {
-      const atomic = await createBackendProductCardTask("single", taskInput, productCardSubmission);
+      const atomic = await createBackendProductCardTask("single", taskInput, productCardSubmission, capturedProductCardSelection);
       task = atomic.task;
       assets = [...atomic.assets];
     } else {
@@ -5002,11 +5120,12 @@ async function generateSingle() {
         productCardSource: null
       });
     }
+    const promotion = await workspaceHandle?.promote(task.id, { task });
+    if (promotion?.sessionExpired) return;
     assets.push(...await createBackendAssets(
       task.id,
       nonProductCardAssets
     ));
-    await workspaceHandle?.update({ status: "creating", serverTaskId: task.id });
     const generation = await createBackendGeneration(task, assets, {
       prompt: generationPrompt,
       requestedCount: 1,
@@ -5014,7 +5133,6 @@ async function generateSingle() {
       size: "1:1",
       idempotencyKey: `${clientSubmissionId}:generation:single`
     });
-    await workspaceHandle?.promote(task.id);
     if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     singleWorkspaceRuntime.generation = { task, ...generation };
     singleWorkspaceRuntime.pollController?.abort();

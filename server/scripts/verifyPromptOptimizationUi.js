@@ -178,7 +178,7 @@ expect(analysisApprovalSection.includes("updateOperationActivity(operation") && 
 expect(workspace.includes("temuAnalysisActionStatus"), "Approval failures render beside the action");
 expect(workspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanCreation"), "Workspace delegates task, asset, plan, and analysis creation to the tested orchestration seam");
 expect(workspace.includes("clientSubmissionId"), "Suite task reservation reuses the local draft submission ID");
-expect(workspace.includes("operation.promoteDraft(operation.workspaceRef, task.id)"), "Suite planning promotes through the session-bound origin handle");
+expect(workspace.includes("operation.promoteDraft(operation.workspaceRef, task.id, { task })"), "Suite planning promotes through the session-bound origin handle");
 expect(!workspace.includes("FrameGenerationWorkspace?.markQueued"), "Suite operations no longer depend on the active-ref compatibility handoff");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
 expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");

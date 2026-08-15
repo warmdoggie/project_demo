@@ -109,7 +109,7 @@
     const snapshot = createEmptySuiteSnapshot({ source: "server-task", id: task.id });
     const plan = detail.promptOptimization?.plan || null;
     const facts = { ...(task.brief?.productFacts || {}), ...(plan?.factsSnapshot || {}) };
-    const assets = cloneArray(detail.assets);
+    const assets = cloneArray(detail.assets).map((asset) => ({ ...asset, workspaceAssetSource: "task" }));
     const hydrated = {
       ...snapshot,
       clientSubmissionId: task.clientSubmissionId || "",

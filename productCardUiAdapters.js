@@ -397,15 +397,24 @@
         productCardSource: null
       });
     }
-    if (typeof options.onTaskCreated === "function") options.onTaskCreated(task);
+    const taskCreatedOutcome = typeof options.onTaskCreated === "function"
+      ? await options.onTaskCreated(task)
+      : null;
+    if (taskCreatedOutcome?.sessionExpired) {
+      return { task, standardAssets: [], styleAssets: [], plan: null, sessionExpired: true };
+    }
+    const existingStandards = input.standardLibraryAssets.filter((asset) => asset.workspaceAssetSource === "task");
+    const reusableStandards = input.standardLibraryAssets.filter((asset) => asset.workspaceAssetSource !== "task");
+    const existingStyles = input.styleLibraryAssets.filter((asset) => asset.workspaceAssetSource === "task");
+    const reusableStyles = input.styleLibraryAssets.filter((asset) => asset.workspaceAssetSource !== "task");
     const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
       options.uploadAssets(task.id, input.standardFiles, "product_standard"),
-      options.reuseAssets(task.id, input.standardLibraryAssets, "product_standard"),
+      options.reuseAssets(task.id, reusableStandards, "product_standard"),
       options.uploadAssets(task.id, input.styleFiles, "reference_layout"),
-      options.reuseAssets(task.id, input.styleLibraryAssets, "reference_layout")
+      options.reuseAssets(task.id, reusableStyles, "reference_layout")
     ]);
-    const standardAssets = [...productCardAssets, ...uploadedStandards, ...reusedStandards];
-    const styleAssets = [...uploadedStyles, ...reusedStyles];
+    const standardAssets = [...productCardAssets, ...existingStandards, ...uploadedStandards, ...reusedStandards];
+    const styleAssets = [...existingStyles, ...uploadedStyles, ...reusedStyles];
     if (typeof options.onAssetsReady === "function") options.onAssetsReady({ standardAssets, styleAssets });
     const productFacts = buildPromptOptimizationFacts(
       input,

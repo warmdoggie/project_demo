@@ -877,17 +877,19 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         uploadAssets,
         reuseAssets,
         apiRequest,
-        onTaskCreated(task) {
+        async onTaskCreated(task) {
           updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, task }));
           if (operation.workspaceRef.source === "local-draft") {
             taskPromotion = (async () => {
-              const promoted = await operation.promoteDraft(operation.workspaceRef, task.id);
+              const promoted = await operation.promoteDraft(operation.workspaceRef, task.id, { task });
+              if (promoted.sessionExpired) return promoted;
               const nextRef = promoted.workspaceRef;
               const nextKey = suiteStore.rekey(operation.key, nextRef);
               operation.key = nextKey;
               operation.workspaceRef = nextRef;
             })();
             taskPromotion.catch(() => {});
+            return taskPromotion;
           } else {
             const nextRef = { source: "server-task", id: task.id };
             const nextKey = suiteStore.rekey(operation.key, nextRef);
@@ -902,6 +904,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
           updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, plan }));
         }
       });
+      if (creation.sessionExpired) return;
       if (taskPromotion) await taskPromotion;
       updateSuiteOperation(operation, (snapshot) => ({
         ...snapshot,

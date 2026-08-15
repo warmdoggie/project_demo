@@ -59,6 +59,17 @@
       });
     }
 
+    function updateDraft(localDraftId, changes) {
+      if (disposed) return Promise.resolve(null);
+      return serializeDraftMutation(localDraftId, async () => {
+        const draft = await draftStore.get(currentUserId, localDraftId);
+        if (!draft) return null;
+        const updated = { ...draft, ...changes, updatedAt: new Date().toISOString() };
+        await draftStore.put(currentUserId, updated);
+        return updated;
+      });
+    }
+
     function activeSave() {
       if (pendingActiveSave) return { ref: pendingActiveSaveRef, promise: pendingActiveSave };
       if (!activeRef) return null;
@@ -101,9 +112,10 @@
 
     async function reportActivationFailure(error, workspaceRef) {
       try {
-        await onActivationError(error, workspaceRef);
+        return await onActivationError(error, workspaceRef);
       } catch {
         // Reporting is secondary; callers must receive the original activation failure.
+        return null;
       }
     }
 
@@ -112,6 +124,7 @@
       const nextRef = normalizeRef(workspaceRef);
       const token = ++activeToken;
       const attempt = { token, ref: nextRef };
+      const previousRef = activeRef;
       activationAttempt = attempt;
       try {
         const save = activeSave();
@@ -139,7 +152,9 @@
           workspace = await loadWorkspace(nextRef, controller);
         } catch (error) {
           if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
-          await reportActivationFailure(error, nextRef);
+          const failure = await reportActivationFailure(error, nextRef);
+          const retainPrevious = failure?.retainPreviousAttachment !== false;
+          if (!disposed && token === activeToken) activeRef = retainPrevious ? (save?.ref || previousRef) : null;
           throw error;
         }
         if (disposed || token !== activeToken || controller.signal.aborted) return;
@@ -252,13 +267,13 @@
       return invalidatesCurrent || Boolean(pendingSave);
     }
 
-    async function promoteDraft(localDraftId, taskId) {
+    async function promoteDraft(localDraftId, taskId, taskDetail = null) {
       const initialSave = pendingSaveForDraft(localDraftId);
       let deletionSave = null;
       const failureState = { error: null, taskId, writers: new Set() };
       draftFailureStates.set(localDraftId, failureState);
       try {
-        const task = await loadServerTask(taskId, { signal: new AbortController().signal });
+        const task = taskDetail || await loadServerTask(taskId, { signal: new AbortController().signal });
         if (!task) throw new Error(`Server task ${taskId} was not found`);
         if (initialSave) await initialSave;
         deletionSave = pendingSaveForDraft(localDraftId);
@@ -297,7 +312,7 @@
     }
 
     return {
-      createDraft, activate, deactivate, discard, refreshActive,
+      createDraft, activate, deactivate, discard, refreshActive, updateDraft,
       getActiveRef: () => activeRef, getActivatingRef: () => activationAttempt?.ref || null,
       promoteDraft, markQueued: promoteDraft, dispose
     };
