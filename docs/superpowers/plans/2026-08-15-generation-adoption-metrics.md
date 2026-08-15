@@ -25,13 +25,14 @@
 **Files:**
 - Modify: `server/services/generationService.js`（生成版本对象初始化处）
 - Modify: `server/services/versionService.js`（审核采纳与选择更新处）
+- Create: `server/services/generationAdoptionMetricsDomain.js`（共享旧数据兼容口径）
 - Modify: `server/scripts/verifyAsyncGeneration.js`（新生成版本初始计数）
 - Create: `server/scripts/verifyGenerationAdoptionCounting.js`
 - Modify: `package.json`（增加验证命令并接入总验证）
 
 **Interfaces:**
 - Consumes: `appendAuditLog(db, input)`、`updateDatabase(updater)`、现有 `selectVersion`、`selectVersions`、`createReview`。
-- Produces: `selectionCountOf(version): number` 和 `adoptVersion(version): generatedVersion`（保持在 `versionService.js` 内部），以及所有新生成版本的 `selectionCount: 0`。
+- Produces: 共享的 `selectionCountOf(version): number`、`versionService.js` 内部的 `adoptVersion(version): generatedVersion`，以及所有新生成版本的 `selectionCount: 0`。
 
 - [ ] **Step 1: 阅读测试规则并写失败验证**
 
@@ -79,7 +80,7 @@ Expected: FAIL，因为首次采纳结果没有 `selectionCount: 1`、没有 `ve
 
 - [ ] **Step 3: 实现最小采纳计数辅助函数**
 
-在 `versionService.js` 增加内部函数：
+在 `generationAdoptionMetricsDomain.js` 增加并导出共享函数：
 
 ```js
 function selectionCountOf(version) {
@@ -87,7 +88,11 @@ function selectionCountOf(version) {
   if (Number.isInteger(stored) && stored >= 0) return stored;
   return version?.isSelected === true ? 1 : 0;
 }
+```
 
+`versionService.js` 导入 `selectionCountOf`，并增加内部函数：
+
+```js
 function adoptVersion(version) {
   const wasSelected = version.isSelected === true;
   return {
@@ -129,7 +134,7 @@ Expected: 四条命令全部 PASS；重复选择的审计数量不变，既有�
 - [ ] **Step 5: 提交采纳记录变更**
 
 ```powershell
-git add -- server/services/generationService.js server/services/versionService.js server/scripts/verifyAsyncGeneration.js server/scripts/verifyGenerationAdoptionCounting.js package.json
+git add -- server/services/generationService.js server/services/versionService.js server/services/generationAdoptionMetricsDomain.js server/scripts/verifyAsyncGeneration.js server/scripts/verifyGenerationAdoptionCounting.js package.json
 git commit -m "feat: record image adoption counts"
 ```
 
@@ -145,7 +150,7 @@ git commit -m "feat: record image adoption counts"
 - Modify: `package.json`（增加验证命令并接入总验证）
 
 **Interfaces:**
-- Consumes: `readDatabase()`、`normalizeActor(actor)`、`filterTasksForRead(tasks, actor)`。
+- Consumes: `readDatabase()`、`normalizeActor(actor)`、`filterTasksForRead(tasks, actor)`、Task 1 的 `selectionCountOf(version)`。
 - Produces: `getGenerationAdoptionMetrics(actor): Promise<{ generatedImageCount: number, currentAdoptedCount: number, cumulativeAdoptionCount: number }>`；`GET /api/metrics/generation-adoption` 返回 `{ metrics }`。
 
 - [ ] **Step 1: 写统计服务和 HTTP 路由的失败验证**
@@ -186,12 +191,7 @@ Expected: FAIL with `Cannot find module '../services/generationAdoptionMetricsSe
 ```js
 const { readDatabase } = require("../repositories/storageRepository");
 const { filterTasksForRead, normalizeActor } = require("./workspaceAccessService");
-
-function selectionCountOf(version) {
-  const stored = Number(version?.selectionCount);
-  if (Number.isInteger(stored) && stored >= 0) return stored;
-  return version?.isSelected === true ? 1 : 0;
-}
+const { selectionCountOf } = require("./generationAdoptionMetricsDomain");
 
 async function getGenerationAdoptionMetrics(actorInput) {
   const actor = normalizeActor(actorInput);
