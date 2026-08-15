@@ -946,9 +946,9 @@ async function main() {
   assert.equal(annotationWorkspace.isStrictModeAllowed({ role: "admin" }), true);
   assert.equal(annotationWorkspace.isStrictModeAllowed({ role: "operator" }), false);
   assert.match(navigationHtml, /data-view="visualAnnotation"[^>]+data-admin-visual-annotation[^>]+hidden[\s\S]*?严格标注模式/);
-  assert.match(app, /FrameVisualResearchWorkspace\.createVisualResearchWorkspace/);
-  assert.match(app, /FrameVisualResearchWorkspace\.createVisualResearchWorkspace\(\{[\s\S]*?getCurrentUser:\s*\(\)\s*=>\s*currentUser/, "the app must bind owner actions to the current authenticated user");
-  assert.match(app, /visualResearchWorkspace\?\.hide\(\)/);
+  assert.match(app, /DirectVisualAnalysisWorkspace\.createController\(/, "the default visual research view must use the direct one-call controller");
+  assert.doesNotMatch(app, /FrameVisualResearchWorkspace\.createVisualResearchWorkspace\(/, "the legacy research controller must not own the default view");
+  assert.match(app, /directVisualAnalysisWorkspace\?\.hide\(\)/);
   assert.match(server, /"\/visualResearchWorkspace\.js"/);
   assert.equal(packageJson.scripts["verify:visual-research-ui"], "node server/scripts/verifyVisualResearchUi.js");
   assert.match(css, /\.visual-research-stage-tabs\s*\{/);

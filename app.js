@@ -300,7 +300,7 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
 let visualAnnotationWorkspace = null;
-let visualResearchWorkspace = null;
+let directVisualAnalysisWorkspace = null;
 let generationDraftStore = null;
 let generationWorkspaceCoordinator = null;
 let generationWorkspaceTaskList = null;
@@ -554,7 +554,7 @@ function showView(requestedName) {
     showView("visualResearch");
     return;
   }
-  if (name !== "visualResearch") visualResearchWorkspace?.hide();
+  if (name !== "visualResearch") directVisualAnalysisWorkspace?.hide();
   document.body.dataset.view = name;
   Object.entries(views).forEach(([key, view]) => {
     view.el.classList.toggle("active", key === name);
@@ -570,14 +570,13 @@ function showView(requestedName) {
   if (name === "productLibrary") loadProductCards();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
-  if (name === "visualResearch" && !visualResearchWorkspace) {
-    visualResearchWorkspace = window.FrameVisualResearchWorkspace.createVisualResearchWorkspace({
+  if (name === "visualResearch" && !directVisualAnalysisWorkspace) {
+    directVisualAnalysisWorkspace = window.DirectVisualAnalysisWorkspace.createController({
       request: apiRequest,
-      getCurrentUser: () => currentUser,
       root: views.visualResearch.el
     });
   }
-  if (name === "visualResearch") visualResearchWorkspace.show();
+  if (name === "visualResearch") directVisualAnalysisWorkspace.show();
   if (name === "visualAnnotation" && !visualAnnotationWorkspace) {
     visualAnnotationWorkspace = window.FrameVisualAnnotationWorkspace.create({
       request: apiRequest,
@@ -2482,8 +2481,8 @@ function updateAuthUI(user) {
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
   if (previousIdentityKey !== nextIdentityKey) {
-    visualResearchWorkspace?.destroy();
-    visualResearchWorkspace = null;
+    directVisualAnalysisWorkspace?.destroy();
+    directVisualAnalysisWorkspace = null;
     if (views.visualAnnotation.el.classList.contains("active") || views.visualResearch.el.classList.contains("active")) showView("workspace");
   }
   const strictAnnotationNavigation = document.querySelector("[data-admin-visual-annotation]");
