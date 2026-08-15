@@ -59,7 +59,7 @@ const baseSamples = [
   { sampleId: "sample-4", referenceAssetId: "asset-4", status: "waiting", attempts: 0 }
 ];
 
-function operationQuote(phase, operations, digest, sampleId = null) {
+function operationQuote(phase, operations, digest, sampleId = null, expiresAt = "2026-08-16T00:00:00.000Z") {
   const observationImages = operations.observation;
   const maximumObservationProviderRequests = observationImages * 2;
   const synthesisRequests = operations.synthesis;
@@ -84,7 +84,7 @@ function operationQuote(phase, operations, digest, sampleId = null) {
     estimatedCostCny: Number((operations.observation * 0.25 + operations.synthesis * 0.75).toFixed(2)),
     maximumEstimatedCostCny: Number((maximumObservationProviderRequests * 0.25 + synthesisRequests * 0.75).toFixed(2)),
     createdAt: "2026-08-15T00:00:00.000Z",
-    expiresAt: "2026-08-15T00:15:00.000Z",
+    expiresAt,
     confirmedBy: null,
     confirmedAt: null,
     consumed: { observation: 0, synthesis: 0 },
@@ -265,6 +265,101 @@ async function main() {
   assert.match(bundleQuoteRoot.innerHTML, /1 次分析 \+ 最多 1 次结构修复/);
   assert.match(bundleQuoteRoot.innerHTML, /最高预估费用/);
 
+  let quoteNow = "2026-08-15T00:10:00.000Z";
+  const quoteTimers = [];
+  const cancelledQuoteTimers = [];
+  const quoteLifecycleRequests = [];
+  const quoteLifecycleConfirmations = [];
+  let quoteFetches = 0;
+  const quoteLifecycleRoot = rootDouble();
+  const quoteLifecycleController = createVisualResearchWorkspace({
+    root: quoteLifecycleRoot,
+    clock: () => new Date(quoteNow),
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    setTimeout: (callback, delay) => {
+      const timer = { id: quoteTimers.length + 1, callback, delay };
+      quoteTimers.push(timer);
+      return timer.id;
+    },
+    clearTimeout: (timerId) => cancelledQuoteTimers.push(timerId),
+    request: async (requestPath, options = {}) => {
+      quoteLifecycleRequests.push({ path: requestPath, options });
+      if (requestPath === "/api/visual-annotations/projects") return { projects: [] };
+      if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+      if (requestPath.endsWith("/quotes")) {
+        quoteFetches += 1;
+        return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, quoteFetches === 1 ? "expired-digest" : "replacement-digest", null, quoteFetches === 1 ? "2026-08-15T00:15:00.000Z" : "2026-08-15T00:30:00.000Z") };
+      }
+      if (requestPath.endsWith("/smoke")) {
+        quoteLifecycleConfirmations.push(options.body);
+        throw Object.assign(new Error("test keeps the replacement quote visible"), { code: "TEST_EXPECTED" });
+      }
+      throw new Error(`Unexpected quote lifecycle request: ${options.method} ${requestPath}`);
+    }
+  });
+  await quoteLifecycleController.loadRun("run-1");
+  assert.equal(quoteTimers[0].delay, 5 * 60 * 1000, "quote refresh uses the exact milliseconds until expiry");
+  quoteNow = "2026-08-15T00:15:00.000Z";
+  await quoteTimers[0].callback();
+  assert.equal(quoteLifecycleRequests.filter(({ path }) => path.endsWith("/quotes")).length, 2, "quote expiry fetches exactly one replacement");
+  await quoteLifecycleRoot.dispatch("click", eventTarget("[data-visual-research-confirm-smoke]"));
+  assert.deepEqual(quoteLifecycleConfirmations, [{ confirm: true, quoteDigest: "replacement-digest" }]);
+  quoteLifecycleController.hide();
+  assert.ok(cancelledQuoteTimers.includes(3), "hiding cancels the replacement quote timer");
+  await quoteLifecycleController.show();
+  quoteLifecycleController.destroy();
+  assert.ok(cancelledQuoteTimers.includes(4), "destroying cancels the resumed quote timer");
+
+  const expiredQuoteRoot = rootDouble();
+  const expiredQuoteController = createVisualResearchWorkspace({
+    root: expiredQuoteRoot,
+    clock: () => new Date("2026-08-15T00:16:00.000Z"),
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath, options = {}) => {
+      if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, "already-expired", null, "2026-08-15T00:15:00.000Z") };
+      throw new Error(`Unexpected expired quote request: ${options.method} ${requestPath}`);
+    }
+  });
+  await expiredQuoteController.loadRun("run-1");
+  assert.match(expiredQuoteRoot.innerHTML, /报价已过期/);
+  assert.match(expiredQuoteRoot.innerHTML, /data-visual-research-confirm-smoke[^>]*disabled/);
+
+  for (const errorCode of ["VISUAL_RESEARCH_QUOTE_EXPIRED", "VISUAL_RESEARCH_QUOTE_STALE"]) {
+    const refreshRoot = rootDouble();
+    const refreshRequests = [];
+    const confirmationBodies = [];
+    let replacementFetches = 0;
+    const refreshController = createVisualResearchWorkspace({
+      root: refreshRoot,
+      clock: () => new Date("2026-08-15T00:10:00.000Z"),
+      getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      request: async (requestPath, options = {}) => {
+        refreshRequests.push({ path: requestPath, options });
+        if (options.method === "GET") return { run: runFixture({ status: "awaiting_smoke_approval", approvals: { smoke: null, remaining: null } }) };
+        if (requestPath.endsWith("/quotes")) {
+          replacementFetches += 1;
+          return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, replacementFetches === 1 ? "server-stale-digest" : "server-replacement-digest") };
+        }
+        if (requestPath.endsWith("/smoke")) {
+          confirmationBodies.push(options.body);
+          if (confirmationBodies.length === 1) throw Object.assign(new Error("quote must refresh"), { code: errorCode });
+          return { run: runFixture({ status: "analyzing_smoke" }) };
+        }
+        throw new Error(`Unexpected server quote refresh request: ${options.method} ${requestPath}`);
+      }
+    });
+    await refreshController.loadRun("run-1");
+    await refreshRoot.dispatch("click", eventTarget("[data-visual-research-confirm-smoke]"));
+    assert.equal(refreshRequests.filter(({ path }) => path.endsWith("/quotes")).length, 2, `${errorCode} fetches one replacement quote`);
+    assert.deepEqual(confirmationBodies, [{ confirm: true, quoteDigest: "server-stale-digest" }]);
+    await refreshRoot.dispatch("click", eventTarget("[data-visual-research-confirm-smoke]"));
+    assert.deepEqual(confirmationBodies[1], { confirm: true, quoteDigest: "server-replacement-digest" }, `${errorCode} never resubmits the old digest`);
+    refreshController.destroy();
+  }
+
   const failedSynthesisRun = runFixture({
     status: "synthesis_failed",
     synthesisWork: { status: "failed", attempts: 1, failure: { category: "unavailable", retryable: true } }
@@ -287,6 +382,73 @@ async function main() {
   assert.match(failureRoot.innerHTML, /data-visual-research-confirm-synthesis-retry/);
   await failureRoot.dispatch("click", eventTarget("[data-visual-research-confirm-synthesis-retry]"));
   assert.deepEqual(failureRequests.at(-1).options.body, { confirm: true, quoteDigest: "synthesis-retry-digest" });
+
+  const provenanceRoot = rootDouble();
+  const provenanceRun = {
+    ...decisionRun,
+    synthesis: {
+      ...decisionRun.synthesis,
+      rules: [{
+        ...rule,
+        evidenceStrength: "verified_performance",
+        evidenceProvenance: {
+          evidenceId: "evidence-safe-001",
+          evidenceType: "authorized_experiment",
+          measuredAt: "2026-08-14T08:30:00.000Z"
+        }
+      }]
+    }
+  };
+  const provenanceController = createVisualResearchWorkspace({
+    root: provenanceRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async () => ({ run: provenanceRun })
+  });
+  await provenanceController.loadRun("run-1");
+  assert.match(provenanceRoot.innerHTML, /evidence-safe-001/);
+  assert.match(provenanceRoot.innerHTML, /authorized_experiment/);
+  assert.match(provenanceRoot.innerHTML, /2026-08-14T08:30:00.000Z/);
+
+  const terminalTimers = [];
+  const terminalController = createVisualResearchWorkspace({
+    root: rootDouble(),
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    pollDelayMs: 25,
+    setTimeout: (callback, delay) => { terminalTimers.push({ callback, delay }); return terminalTimers.length; },
+    clearTimeout: () => {},
+    request: async () => ({
+      run: runFixture({
+        status: "synthesis_failed_terminal",
+        synthesisWork: { status: "failed", attempts: 1, failure: { category: "invalid_request", retryable: false } }
+      })
+    })
+  });
+  await terminalController.loadRun("run-1");
+  assert.equal(terminalTimers.length, 0, "terminal synthesis failure schedules neither polling nor retry quote refresh");
+
+  const retryableTimers = [];
+  const retryableRoot = rootDouble();
+  const retryableController = createVisualResearchWorkspace({
+    root: retryableRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    pollDelayMs: 25,
+    setTimeout: (callback, delay) => { retryableTimers.push({ callback, delay }); return retryableTimers.length; },
+    clearTimeout: () => {},
+    request: async (requestPath, options = {}) => {
+      if (options.method === "GET") return {
+        run: runFixture({
+          status: "synthesis_failed_retryable",
+          synthesisWork: { status: "failed", attempts: 1, failure: { category: "timeout", retryable: true } }
+        })
+      };
+      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("synthesis_retry", { observation: 0, synthesis: 1 }, "retryable-terminal-digest") };
+      throw new Error(`Unexpected retryable terminal request: ${options.method} ${requestPath}`);
+    }
+  });
+  await retryableController.loadRun("run-1");
+  assert.match(retryableRoot.innerHTML, /data-visual-research-confirm-synthesis-retry/);
+  assert.equal(retryableTimers.some(({ delay }) => delay === 25), false, "retryable synthesis failure does not general-poll");
+  assert.equal(retryableTimers.length, 1, "retryable synthesis failure schedules only its quote-expiry timer");
 
   const publishedPreviewRun = publishableRun([{ ruleId: "rule-hero-centered", decision: "accepted" }]);
   publishedPreviewRun.status = "published";

@@ -6433,6 +6433,15 @@ body[data-view="single"] .ai-assistant .assistant-thread {
   font-weight: 800;
 }
 
+.visual-research-quote-card.is-expired {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+}
+
+.visual-research-quote-expired {
+  color: var(--danger) !important;
+  font-weight: 700;
+}
+
 .visual-research-synthesis-failure {
   border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
 }
