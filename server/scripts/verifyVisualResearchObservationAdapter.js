@@ -20,7 +20,12 @@ const validModelPayload = {
 };
 
 async function expectCode(action, code, message) {
-  await assert.rejects(action, (error) => error?.code === code, message);
+  try {
+    await action();
+    assert.fail(`${message}: action resolved`);
+  } catch (error) {
+    assert.equal(error?.code, code, `${message}: unexpected ${error?.code || error?.name}`);
+  }
 }
 
 async function main() {
@@ -104,7 +109,51 @@ async function main() {
   });
   await expectCode(() => missingFieldAdapter.analyzeVisualResearchImage({ sample, asset, context, providerConfig: { provider: "mock", model: "vision-test" } }), "VISUAL_RESEARCH_OBSERVATION_INVALID", "missing ontology field response is rejected");
 
-  console.log(JSON.stringify({ ok: true, fields: fields.length, validTransportCalls: calls, deterministicCalls, configuredProviderCalls: 1, rejectedResponses: 1 }, null, 2));
+  async function verifyRepair(secondPayload, expectedCode) {
+    let repairCalls = 0;
+    const bodies = [];
+    const repairAdapter = createVisualResearchObservationAdapter();
+    const action = () => repairAdapter.analyzeVisualResearchImage({
+      sample,
+      asset,
+      context,
+      providerConfig: {
+        provider: "vision-provider",
+        baseUrl: "https://caller.example/v1",
+        apiKey: "test-key",
+        model: "caller-model",
+        proxyPreflight: async () => undefined,
+        fetchImpl: async (url, options) => {
+          repairCalls += 1;
+          bodies.push(JSON.parse(options.body));
+          const data = repairCalls === 1 ? { ...validModelPayload, values: validModelPayload.values.slice(1) } : secondPayload;
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => `repair-request-${repairCalls}` },
+            json: async () => ({ model: "vision-resolved", choices: [{ message: { content: JSON.stringify(data) }, finish_reason: "stop" }] })
+          };
+        }
+      }
+    });
+    if (expectedCode) {
+      await expectCode(action, expectedCode, "a second invalid observation ends after one repair attempt");
+      assert.equal(repairCalls, 2);
+      return;
+    }
+    const repaired = await action();
+    assert.equal(repairCalls, 2, "one invalid observation receives exactly one structure-only repair call");
+    assert.equal(repaired.modelMeta.repaired, true);
+    assert.deepEqual(repaired.modelMeta.attempts.map(({ providerRequestId }) => providerRequestId), ["repair-request-1", "repair-request-2"]);
+    assert.equal(repaired.modelMeta.attempts.every(({ providerLatencyMs }) => Number.isFinite(providerLatencyMs)), true);
+    assert.match(bodies[1].messages[0].content, /Repair JSON structure only; do not add or reinterpret observations/i);
+    assert.equal(JSON.stringify(bodies[0]).includes("validateData"), false, "the local validator is never serialized into the provider task");
+  }
+
+  await verifyRepair(validModelPayload);
+  await verifyRepair({ ...validModelPayload, values: [] }, "VISUAL_RESEARCH_OBSERVATION_INVALID");
+
+  console.log(JSON.stringify({ ok: true, fields: fields.length, validTransportCalls: calls, deterministicCalls, configuredProviderCalls: 1, repairCalls: 4, rejectedResponses: 2 }, null, 2));
 }
 
 main().catch((error) => {

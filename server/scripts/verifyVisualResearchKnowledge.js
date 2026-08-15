@@ -18,7 +18,7 @@ const authority = createHmacArtifactAuthority({
 const publishedAt = "2026-08-14T08:00:00.000Z";
 const manifestDigest = "a".repeat(64);
 
-function rule({ ruleId, section, statement, fieldId, appliesTo }) {
+function rule({ ruleId, section, statement, fieldId, appliesTo, evidenceStrength = "curated_correlation", evidenceProvenance = null }) {
   return {
     ruleId,
     section,
@@ -30,7 +30,9 @@ function rule({ ruleId, section, statement, fieldId, appliesTo }) {
     supportingEvidence: [{ sampleId: "sample-1", fieldIds: [fieldId] }],
     contradictingEvidence: [],
     confidence: 0.9,
-    evidenceStrength: "curated_correlation",
+    evidenceStrength,
+    evidenceProvenance,
+    ...(evidenceStrength === "verified_performance" && evidenceProvenance ? { businessEvidenceRef: evidenceProvenance.evidenceId } : {}),
     rationale: `Observed support for ${ruleId}.`
   };
 }
@@ -42,7 +44,14 @@ const synthesis = {
   outliers: [],
   denominators: { curated: 1, included: 1, ready: 1, failed: 0, excluded: 0 },
   rules: [
-    rule({ ruleId: "critical-accepted", section: "identityLocks", statement: "Keep the confirmed product category unchanged.", fieldId: "D01.F001" }),
+    rule({
+      ruleId: "critical-accepted",
+      section: "identityLocks",
+      statement: "Keep the confirmed product category unchanged.",
+      fieldId: "D01.F001",
+      evidenceStrength: "verified_performance",
+      evidenceProvenance: { evidenceId: "experiment-1", evidenceType: "controlled_experiment", measuredAt: "2026-08-01T00:00:00.000Z" }
+    }),
     rule({ ruleId: "scoped-edited", section: "compositionTargets", statement: "Place the product on the left.", fieldId: "D03.F017", appliesTo: { categories: ["face"], slots: ["hero"] } }),
     rule({ ruleId: "rejected", section: "copyRules", statement: "Add a promotional headline.", fieldId: "D03.F017" }),
     rule({ ruleId: "uncertain", section: "negativeConstraints", statement: "Avoid secondary props.", fieldId: "D03.F017" }),
@@ -257,6 +266,10 @@ async function main() {
 
   const byId = new Map(knowledge.rules.map((item) => [item.ruleId, item]));
   assert.equal(byId.get("critical-accepted").machineStatement, "Keep the confirmed product category unchanged.");
+  assert.equal(byId.get("critical-accepted").evidenceStrength, "verified_performance");
+  assert.deepEqual(byId.get("critical-accepted").evidenceProvenance, {
+    evidenceId: "experiment-1", evidenceType: "controlled_experiment", measuredAt: "2026-08-01T00:00:00.000Z"
+  });
   assert.equal(byId.get("scoped-edited").machineStatement, "Place the product on the left.", "edited rules preserve the machine statement");
   assert.equal(byId.get("scoped-edited").ownerDecision.editedStatement, "Place the product centrally with clear breathing room.");
   assert.equal(byId.get("rejected").ownerDecision.decision, "rejected", "rejected rules remain in signed audit data");
@@ -288,6 +301,10 @@ async function main() {
     "research packs require explicit signed-knowledge verification context"
   );
   assert.deepEqual(pack.identityLocks.map((item) => item.code), ["critical-accepted"], "accepted rules are copied into their section");
+  assert.equal(pack.identityLocks[0].evidenceStrength, "verified_performance");
+  assert.deepEqual(pack.identityLocks[0].evidenceProvenance, {
+    evidenceId: "experiment-1", evidenceType: "controlled_experiment", measuredAt: "2026-08-01T00:00:00.000Z"
+  });
   assert.deepEqual(pack.compositionTargets.map((item) => item.code), ["scoped-edited"], "matching edited rules enter the scoped pack");
   assert.equal(pack.compositionTargets[0].machineStatement, "Place the product on the left.");
   assert.equal(pack.compositionTargets[0].text, "Place the product centrally with clear breathing room.");
@@ -316,6 +333,13 @@ async function main() {
     () => renderVisualConstraintSections(tampered, { knowledgeArtifact, task }, authority),
     { code: "VISUAL_ARTIFACT_SIGNATURE_INVALID" },
     "research prompt rendering verifies the signed pack"
+  );
+  const tamperedEvidence = JSON.parse(JSON.stringify(knowledgeArtifact));
+  tamperedEvidence.payload.rules[0].evidenceStrength = "curated_correlation";
+  assert.throws(
+    () => validateVisualResearchKnowledge(tamperedEvidence, authority),
+    { code: "VISUAL_ARTIFACT_SIGNATURE_INVALID" },
+    "evidence strength cannot change without invalidating the signed knowledge"
   );
 
   console.log(JSON.stringify({

@@ -26,6 +26,22 @@ const STYLE_EXAMPLE = Object.freeze({
   excludedIdentity: ["reference product", "reference logo", "reference package text"]
 });
 
+const VISUAL_RESEARCH_OBSERVATION_EXAMPLE = Object.freeze({
+  schemaVersion: "visual-research-observation-v1",
+  sampleId: "supplied sample id",
+  ontologyVersion: "supplied ontology version",
+  openDescription: "direct visual observation",
+  values: [{ fieldId: "supplied field id", state: "unknown", value: null, confidence: 0, evidenceRegions: [] }],
+  anomalies: [],
+  modelMeta: {
+    provider: "provider id",
+    requestedModel: "requested model",
+    resolvedModel: "resolved model",
+    latencyMs: 0,
+    usage: { totalTokens: 0 }
+  }
+});
+
 const COPY_EXAMPLE = Object.freeze({
   items: [{ claimId: "supplied claim id", copyId: "stable candidate id", text: "SHORT ENGLISH COPY" }]
 });
@@ -54,6 +70,7 @@ const CREATIVE_EXAMPLE = Object.freeze({
 const CONTRACTS = Object.freeze({
   product_visual_ir: Object.freeze({ version: "product_visual_ir.v1", envelopeKey: "productVisualIr", example: PRODUCT_VISUAL_EXAMPLE }),
   style_ir: Object.freeze({ version: "style_ir.v1", envelopeKey: "styleIr", example: STYLE_EXAMPLE }),
+  visual_research_observation: Object.freeze({ version: "visual_research_observation.v1", envelopeKey: "visualResearchObservation", example: VISUAL_RESEARCH_OBSERVATION_EXAMPLE }),
   copy_suggestions: Object.freeze({ version: "copy_suggestions.v1", envelopeKey: "copySuggestions", example: COPY_EXAMPLE }),
   creative_ir: Object.freeze({ version: "creative_ir.v1", envelopeKey: "creativeIr", example: CREATIVE_EXAMPLE })
 });

@@ -6,6 +6,7 @@ const SECTIONS = new Set([
   "negativeConstraints", "evaluationRules", "manualReviewTriggers"
 ]);
 const EVIDENCE_STRENGTHS = new Set(["curated_correlation", "verified_performance"]);
+const COMMERCIAL_OUTCOME = /\b(?:ctr|conversion|click(?:-| )?through|gmv|sales|revenue|purchases?|commercial performance)\b|(?:转化率|点击率|销量|销售额|GMV|成交率|营收|购买率)/iu;
 const PRIVATE_LOCATION = /(?:\b(?:https?|file):\/\/|\b[A-Za-z]:[\\/]|(?:^|\s)\/[\w.-]+)/i;
 const RESTRICTED_CREDENTIAL_VALUE = /\bauthorization\s*:\s*bearer\b|\bbearer\s+[A-Za-z0-9._~+\/-]{4,}/i;
 const UNSUPPORTED_CAUSALITY = /\b(?:causes?|drives?|increases?|improves?|boosts?|raises?|makes?)\b.{0,60}\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|buy|purchase)\b|\bleads?\s+to\s+(?:(?:higher|increased|more)\s+)?(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue|purchases?)\b|\bwill\s+sell\s+(?:better|more)\b|\b(?:conversion|ctr|click(?:-| )?through|gmv|sales|revenue)\b.{0,60}\b(?:increases?|improves?|boosts?|raises?)\b|(?:这种|该|此)?(?:构图|布局|图像|图片|设计).{0,30}(?:会|将|能够|可以)?(?:提高|提升|增加|促进|带来).{0,20}(?:转化率|点击率|销量|销售额|成交率|营收|购买率)|(?:转化率|点击率|销量|销售额|成交率|营收|购买率).{0,30}(?:提高|提升|增加|改善|增长)/i;
@@ -62,7 +63,18 @@ function sampleIdFor(value) {
   return text(value?.sampleId) || text(value?.id);
 }
 
-function buildVisualResearchEvidenceIndex({ samples = [], observations = [], denominators } = {}) {
+function normalizeEvidenceProvenance(value) {
+  allowedShape(value, ["evidenceId", "evidenceType", "measuredAt"], ["evidenceId", "evidenceType", "measuredAt"], "Evidence provenance");
+  const evidenceId = text(value.evidenceId);
+  const evidenceType = text(value.evidenceType);
+  const measuredAt = text(value.measuredAt);
+  if (!evidenceId || !evidenceType || Number.isNaN(Date.parse(measuredAt)) || new Date(measuredAt).toISOString() !== measuredAt) {
+    invalid("Evidence provenance is invalid");
+  }
+  return { evidenceId, evidenceType, measuredAt };
+}
+
+function buildVisualResearchEvidenceIndex({ samples = [], observations = [], denominators, authorizedBusinessEvidence } = {}) {
   if (!Array.isArray(samples) || !Array.isArray(observations)) invalid("Evidence inputs must be arrays");
   const metadataBySampleId = new Map(samples.map((sample) => [sampleIdFor(sample), sample]));
   const evidenceSamples = {};
@@ -78,7 +90,17 @@ function buildVisualResearchEvidenceIndex({ samples = [], observations = [], den
     }
     evidenceSamples[sampleId] = { fields };
   });
-  return { samples: evidenceSamples, ...(denominators === undefined ? {} : { denominators: clone(denominators) }) };
+  const result = { samples: evidenceSamples, ...(denominators === undefined ? {} : { denominators: clone(denominators) }) };
+  if (authorizedBusinessEvidence !== undefined) {
+    if (!Array.isArray(authorizedBusinessEvidence)) invalid("Authorized business evidence must be an array");
+    result.businessEvidence = {};
+    authorizedBusinessEvidence.forEach((record) => {
+      const provenance = normalizeEvidenceProvenance(record);
+      if (result.businessEvidence[provenance.evidenceId]) invalid("Authorized business evidence IDs must be unique");
+      result.businessEvidence[provenance.evidenceId] = provenance;
+    });
+  }
+  return result;
 }
 
 function normalizeEvidence(value, evidenceIndex, label) {
@@ -121,15 +143,29 @@ function validateVisualResearchSynthesis(input, evidenceIndex) {
   const rules = input.rules.map((rule) => {
     allowedShape(rule, [
       "ruleId", "section", "statement", "appliesTo", "supportingEvidence", "contradictingEvidence",
-      "confidence", "evidenceStrength", "businessEvidenceRef", "rationale"
+      "confidence", "evidenceStrength", "businessEvidenceRef", "evidenceProvenance", "rationale"
     ], [
       "ruleId", "section", "statement", "appliesTo", "supportingEvidence",
       "contradictingEvidence", "confidence", "evidenceStrength", "rationale"
     ], "Synthesis rule");
+    if (!EVIDENCE_STRENGTHS.has(rule.evidenceStrength)) invalid("Rule evidence strength is unsupported");
+    const businessEvidenceRef = rule.businessEvidenceRef === undefined ? "" : safeText(rule.businessEvidenceRef, "Business evidence reference");
+    const authoritativeEvidence = Object.prototype.hasOwnProperty.call(evidenceIndex || {}, "businessEvidence");
+    const suppliedProvenance = rule.evidenceProvenance == null ? null : normalizeEvidenceProvenance(rule.evidenceProvenance);
+    const resolvedProvenance = businessEvidenceRef
+      ? evidenceIndex?.businessEvidence?.[businessEvidenceRef]
+        || (!authoritativeEvidence && suppliedProvenance?.evidenceId === businessEvidenceRef ? suppliedProvenance : null)
+      : null;
+    const verified = rule.evidenceStrength === "verified_performance" && Boolean(resolvedProvenance);
+    if (!verified && (COMMERCIAL_OUTCOME.test(text(rule.statement)) || COMMERCIAL_OUTCOME.test(text(rule.rationale)))) {
+      invalid("Curated correlation rules cannot make commercial-outcome claims");
+    }
     const normalized = {
       ruleId: safeText(rule.ruleId, "Rule ID"),
       statement: safeText(rule.statement, "Rule statement"),
-      supportingEvidence: normalizeEvidence(rule.supportingEvidence, evidenceIndex, "Supporting evidence")
+      supportingEvidence: normalizeEvidence(rule.supportingEvidence, evidenceIndex, "Supporting evidence"),
+      evidenceStrength: verified ? "verified_performance" : "curated_correlation",
+      evidenceProvenance: verified ? clone(resolvedProvenance) : null
     };
     if (!normalized.supportingEvidence.length) invalid("Every rule requires supporting evidence");
     if (rule.section !== undefined) {
@@ -150,14 +186,7 @@ function validateVisualResearchSynthesis(input, evidenceIndex) {
       if (!Number.isFinite(rule.confidence) || rule.confidence < 0 || rule.confidence > 1) invalid("Rule confidence is invalid");
       normalized.confidence = rule.confidence;
     }
-    if (rule.evidenceStrength !== undefined) {
-      if (!EVIDENCE_STRENGTHS.has(rule.evidenceStrength)) invalid("Rule evidence strength is unsupported");
-      normalized.evidenceStrength = rule.evidenceStrength;
-    }
-    if (rule.businessEvidenceRef !== undefined) normalized.businessEvidenceRef = safeText(rule.businessEvidenceRef, "Business evidence reference");
-    if (rule.evidenceStrength === "verified_performance" && !normalized.businessEvidenceRef) {
-      invalid("Verified performance requires a business-evidence reference");
-    }
+    if (verified) normalized.businessEvidenceRef = businessEvidenceRef;
     if (rule.rationale !== undefined) normalized.rationale = safeText(rule.rationale, "Rule rationale");
     return normalized;
   });

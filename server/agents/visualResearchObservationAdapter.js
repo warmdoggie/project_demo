@@ -21,7 +21,12 @@ function canonicalModelMeta(meta) {
     resolvedModel: meta?.resolvedModel,
     latencyMs: meta?.latencyMs ?? meta?.providerLatencyMs,
     usage: meta?.usage,
-    repaired: meta?.repaired === true
+    repaired: meta?.repaired === true || (Array.isArray(meta?.attempts) && meta.attempts.length > 1),
+    attempts: Array.isArray(meta?.attempts) ? meta.attempts.map((attempt) => ({
+      repairAttempt: attempt?.repairAttempt === true,
+      providerRequestId: attempt?.providerRequestId || null,
+      providerLatencyMs: attempt?.providerLatencyMs ?? null
+    })) : []
   };
 }
 
@@ -39,19 +44,37 @@ function createVisualResearchObservationAdapter({ requestVisionContract = analyz
       dataType,
       allowedValues
     }));
-    const response = await requestVisionContract({
-      assets: [asset],
-      task: {
-        kind: "visual_research_observation",
-        sampleId,
-        ontologyVersion: VISUAL_ONTOLOGY_VERSION,
-        context,
-        fields,
-        instructions: OBSERVATION_INSTRUCTIONS,
-        requestedAt: clock().toISOString()
-      },
-      providerConfig
-    });
+    let response;
+    try {
+      response = await requestVisionContract({
+        assets: [asset],
+        task: {
+          kind: "visual_research_observation",
+          sampleId,
+          ontologyVersion: VISUAL_ONTOLOGY_VERSION,
+          context,
+          fields,
+          instructions: OBSERVATION_INSTRUCTIONS,
+          requestedAt: clock().toISOString()
+        },
+        validateData: (value) => {
+          try {
+            return validateVisualResearchObservation(value, { sampleId, context });
+          } catch (error) {
+            if (error?.code === "VISUAL_RESEARCH_PRIVATE_DATA_REJECTED" || error?.status !== 400) throw error;
+            throw createHttpError(400, "VALIDATION_ERROR", "Visual research observation structure is invalid", {
+              field: "observation",
+              issues: [{ field: "observation", issueType: "invalid_value" }],
+              repairable: true
+            });
+          }
+        },
+        providerConfig
+      });
+    } catch (error) {
+      if (!["VALIDATION_ERROR", "INVALID_JSON"].includes(error?.code)) throw error;
+      throw createHttpError(400, "VISUAL_RESEARCH_OBSERVATION_INVALID", "Visual research observation does not satisfy its contract");
+    }
     try {
       return validateVisualResearchObservation(response?.data, { sampleId, context, modelMeta: canonicalModelMeta(response?.meta) });
     } catch (error) {

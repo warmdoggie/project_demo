@@ -4,6 +4,7 @@ const {
   validateVisualResearchSynthesis
 } = require("../visualResearch/synthesisSchema");
 const { createVisualResearchSynthesizer } = require("../visualResearch/synthesizer");
+const { getFieldDefinition, VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 
 const denominators = { curated: 8, included: 7, ready: 6, failed: 1, excluded: 1 };
 const samples = Array.from({ length: 6 }, (_, index) => {
@@ -88,13 +89,36 @@ async function main() {
       calls += 1;
       captured = request;
       return { data: fixture };
-    }
+    },
+    resolveApprovedProductFacts: async () => [{ factId: "fact-1", name: "Product family", value: "serum", privateUrl: "https://private.invalid/fact" }],
+    resolveAuthorizedBusinessEvidence: async () => [{
+      evidenceId: "experiment:hero-2026-08",
+      evidenceType: "controlled_experiment",
+      measuredAt: "2026-08-01T00:00:00.000Z",
+      privateMetric: "must-not-leak"
+    }]
   });
-  const synthesis = await synthesizer.synthesizeVisualResearch({ run: { denominators }, samples, observations });
+  const synthesis = await synthesizer.synthesizeVisualResearch({
+    run: { denominators, researchQuestion: "Which hero-image rules repeat across this set?", projectId: "project-1", ownerUserId: "owner-1" },
+    samples,
+    observations
+  });
   assert.equal(calls, 1, "a successful synthesis uses one structured-text request");
   assert.equal(captured.task.samples.length, 6, "all six ready observations reach synthesis");
   assert.equal(captured.task.samples.filter((sample) => sample.metadata.slot === "hero").length, 4, "hero/detail metadata remains available");
   assert.equal(captured.task.samples[0].fields[0].evidenceRegions[0].width, 0.6, "evidence coordinates reach synthesis");
+  assert.equal(captured.task.researchQuestion, "Which hero-image rules repeat across this set?");
+  assert.equal(captured.task.ontologyVersion, VISUAL_ONTOLOGY_VERSION);
+  const definition = getFieldDefinition("D03.F017");
+  assert.deepEqual(captured.task.fieldSemantics.find(({ fieldId }) => fieldId === "D03.F017"), {
+    fieldId: "D03.F017",
+    nameZh: definition.nameZh,
+    definition: definition.definition,
+    dataType: definition.dataType,
+    allowedValues: definition.allowedValues
+  });
+  assert.deepEqual(captured.task.approvedProductFacts, [{ factId: "fact-1", name: "Product family", value: "serum" }]);
+  assert.deepEqual(captured.task.authorizedBusinessEvidence, [{ evidenceId: "experiment:hero-2026-08", evidenceType: "controlled_experiment", measuredAt: "2026-08-01T00:00:00.000Z" }]);
   assert.equal(JSON.stringify(captured).includes("private.invalid"), false, "private URLs never reach text synthesis");
   assert.equal(JSON.stringify(captured).includes("private/research"), false, "private object keys never reach text synthesis");
   assert.deepEqual(synthesis.denominators, denominators, "failed and excluded counts are preserved");
@@ -106,7 +130,6 @@ async function main() {
   expectInvalid((value) => { value.rules[0].section = "inventedRules"; return value; }, "unsupported sections must fail");
   expectInvalid((value) => { value.rules[0].confidence = 1.01; return value; }, "confidence above one must fail");
   expectInvalid((value) => { value.rules[0].supportingEvidence = []; return value; }, "empty support must fail");
-  expectInvalid((value) => { value.rules[0].evidenceStrength = "verified_performance"; return value; }, "verified performance without business evidence must fail");
   expectInvalid((value) => { value.rules[0].statement = "This composition increases sales."; return value; }, "unsupported causality must fail");
   expectInvalid((value) => { value.denominators.failed = 0; return value; }, "denominator drift must fail");
   for (const state of ["unknown", "not_observable", "not_applicable"]) {
@@ -127,10 +150,40 @@ async function main() {
   const performance = copy({ ...fixture, denominators });
   performance.rules[0].evidenceStrength = "verified_performance";
   performance.rules[0].businessEvidenceRef = "experiment:hero-2026-08";
-  assert.equal(validateVisualResearchSynthesis(
+  const downgraded = validateVisualResearchSynthesis(
     performance,
     buildVisualResearchEvidenceIndex({ samples, observations, denominators })
-  ).rules[0].businessEvidenceRef, "experiment:hero-2026-08");
+  );
+  assert.equal(downgraded.rules[0].evidenceStrength, "curated_correlation");
+  assert.equal(downgraded.rules[0].businessEvidenceRef, undefined);
+  assert.equal(downgraded.rules[0].evidenceProvenance, null);
+  assert.doesNotMatch(downgraded.rules[0].statement, /CTR|conversion|GMV|sales|revenue/iu);
+  const authorized = validateVisualResearchSynthesis(
+    performance,
+    buildVisualResearchEvidenceIndex({
+      samples,
+      observations,
+      denominators,
+      authorizedBusinessEvidence: [{
+        evidenceId: "experiment:hero-2026-08",
+        evidenceType: "controlled_experiment",
+        measuredAt: "2026-08-01T00:00:00.000Z"
+      }]
+    })
+  );
+  assert.equal(authorized.rules[0].evidenceStrength, "verified_performance");
+  assert.deepEqual(authorized.rules[0].evidenceProvenance, {
+    evidenceId: "experiment:hero-2026-08",
+    evidenceType: "controlled_experiment",
+    measuredAt: "2026-08-01T00:00:00.000Z"
+  });
+  const unsupportedPerformance = copy(performance);
+  unsupportedPerformance.rules[0].statement = "This curated layout has higher CTR.";
+  assert.throws(
+    () => validateVisualResearchSynthesis(unsupportedPerformance, buildVisualResearchEvidenceIndex({ samples, observations, denominators })),
+    { code: "VISUAL_RESEARCH_SYNTHESIS_INVALID" },
+    "downgraded rules cannot retain unsupported commercial-outcome wording"
+  );
 
   console.log(JSON.stringify({ ok: true, sampleCount: captured.task.samples.length, acceptedRuleCount: synthesis.rules.length, rejectedMutationCount: 27, transportCalls: calls }, null, 2));
 }

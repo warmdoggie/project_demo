@@ -6,6 +6,7 @@ const OBSERVATION_SCHEMA_VERSION = "visual-research-observation-v1";
 const ROOT_KEYS = ["schemaVersion", "sampleId", "ontologyVersion", "openDescription", "values", "anomalies", "modelMeta"];
 const ANOMALY_KEYS = ["code", "fieldId", "note"];
 const USAGE_KEYS = ["available", "promptTokens", "completionTokens", "totalTokens"];
+const ATTEMPT_KEYS = ["repairAttempt", "providerRequestId", "providerLatencyMs"];
 const FORBIDDEN_META_KEY = /apiKey|authorization|rawResponse|privateUrl|session/i;
 const RESTRICTED_TEXT = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\b[A-Za-z]:[\\/]|(?:^|\s)\/[\w.-]+)|\b(causes?|drives?|increases?|improves?|boosts?|raises?|makes?|helps?|encourages?|persuades?)\b.{0,60}\b(conversion|ctr|click(?:-| )?through|gmv|sales|revenue|performance|buy|purchase|convert|click)\b|\b(conversion|ctr|click(?:-| )?through|gmv|sales|revenue|performance|buy|purchase|convert|click)\b.{0,60}\b(increases?|improves?|boosts?|raises?)\b|\bwill\s+sell\s+(?:better|more)\b/i;
 
@@ -41,6 +42,25 @@ function cloneUsage(usage) {
   return { available: usage.available === undefined ? [promptTokens, completionTokens, totalTokens].some((value) => value !== null) : usage.available, promptTokens, completionTokens, totalTokens };
 }
 
+function cloneAttempts(attempts) {
+  if (attempts === undefined) return [];
+  if (!Array.isArray(attempts) || attempts.length > 2) throw invalid("Model metadata attempts are invalid");
+  return attempts.map((attempt) => {
+    if (!attempt || typeof attempt !== "object" || Array.isArray(attempt)
+      || Object.keys(attempt).some((key) => !ATTEMPT_KEYS.includes(key))
+      || typeof attempt.repairAttempt !== "boolean"
+      || !(attempt.providerRequestId === null || (typeof attempt.providerRequestId === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(attempt.providerRequestId.trim())))
+      || !(attempt.providerLatencyMs === null || (Number.isFinite(attempt.providerLatencyMs) && attempt.providerLatencyMs >= 0))) {
+      throw invalid("Model metadata attempts are invalid");
+    }
+    return {
+      repairAttempt: attempt.repairAttempt,
+      providerRequestId: attempt.providerRequestId === null ? null : attempt.providerRequestId.trim(),
+      providerLatencyMs: attempt.providerLatencyMs
+    };
+  });
+}
+
 function hasRestrictedText(value) { return RESTRICTED_TEXT.test(value); }
 
 function sanitizeVisualResearchModelMeta(meta) {
@@ -56,7 +76,8 @@ function sanitizeVisualResearchModelMeta(meta) {
     resolvedModel: meta.resolvedModel.trim(),
     latencyMs: meta.latencyMs,
     usage: cloneUsage(meta.usage),
-    repaired: meta.repaired === true
+    repaired: meta.repaired === true,
+    attempts: cloneAttempts(meta.attempts)
   });
 }
 

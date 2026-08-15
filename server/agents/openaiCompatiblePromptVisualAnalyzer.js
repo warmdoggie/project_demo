@@ -5,7 +5,7 @@ const { assertLocalProxyAvailable, classifyTransportError } = require("../provid
 const { validateProductVisualIr, validateStyleIr } = require("./visualIrValidator");
 const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { contractInstruction } = require("./promptResponseContracts");
-const { parseJsonContent, runPromptContract } = require("./promptContractRunner");
+const { runPromptContract } = require("./promptContractRunner");
 
 const PRODUCT_POLICY = [
   "Return JSON observations only. Image observations are candidates, not verified product facts.",
@@ -112,7 +112,7 @@ async function requestVisualAnalysis(kind, input, config) {
   }
 
   const first = await requestCompletion([
-    { role: "system", content: isResearch ? policy : `${policy} ${contractInstruction(contractName)}` },
+    { role: "system", content: isResearch ? `${policy} ${contractInstruction("visual_research_observation")}` : `${policy} ${contractInstruction(contractName)}` },
     {
       role: "user",
       content: [
@@ -122,12 +122,45 @@ async function requestVisualAnalysis(kind, input, config) {
     }
   ]);
   if (isResearch) {
+    let contracted;
+    try {
+      contracted = await runPromptContract({
+        contractName: "visual_research_observation",
+        rawContent: first.rawContent,
+        validate: typeof input.validateData === "function" ? input.validateData : (value) => value,
+        repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+          const repaired = await requestCompletion([
+            { role: "system", content: `${RESEARCH_POLICY} Repair JSON structure only; do not add or reinterpret observations. ${instruction}` },
+            { role: "user", content: JSON.stringify({ rawResponse, issues }) }
+          ]);
+          return repaired.rawContent;
+        }
+      });
+    } catch (error) {
+      error.provider = error.provider || provider;
+      error.model = error.model || config.model;
+      error.providerRequestId = error.providerRequestId || providerMetas.at(-1)?.providerRequestId || null;
+      error.promptAttempts = (error.promptAttempts || []).map((attempt, index) => ({
+        ...attempt,
+        providerRequestId: providerMetas[index]?.providerRequestId || attempt.providerRequestId || null,
+        providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? attempt.providerLatencyMs ?? null
+      }));
+      throw error;
+    }
+    const latestMeta = providerMetas.at(-1) || first.meta;
     return {
-      data: parseJsonContent(first.rawContent),
+      data: contracted.data,
       meta: {
-        ...first.meta,
-        contractVersion: "visual_research_observation.v1",
-        attempts: [{ contractVersion: "visual_research_observation.v1", repairAttempt: false, providerRequestId: first.meta.providerRequestId, providerLatencyMs: first.meta.providerLatencyMs }]
+        ...latestMeta,
+        providerLatencyMs: providerMetas.reduce((total, item) => total + item.providerLatencyMs, 0),
+        providerRequestIds: providerMetas.map((item) => item.providerRequestId).filter(Boolean),
+        contractVersion: contracted.contractVersion,
+        repaired: contracted.attempts.length > 1,
+        attempts: contracted.attempts.map((attempt, index) => ({
+          ...attempt,
+          providerRequestId: providerMetas[index]?.providerRequestId || null,
+          providerLatencyMs: providerMetas[index]?.providerLatencyMs ?? null
+        }))
       }
     };
   }

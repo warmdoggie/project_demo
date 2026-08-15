@@ -18,6 +18,7 @@ const CONSTRAINT_COMPILER_VERSION = "visual-research-constraint-compiler-v1";
 const ontology = getOntologyCatalog();
 const SUPPORTED_CATEGORIES = new Set(ontology.supportedCategories);
 const SUPPORTED_SLOTS = new Set(ontology.supportedSlots);
+const EVIDENCE_STRENGTHS = new Set(["curated_correlation", "verified_performance"]);
 
 function fail(code, message, status = 400) {
   throw createHttpError(status, code, message);
@@ -71,6 +72,21 @@ function validateEvidence(evidence) {
   return evidence;
 }
 
+function validateEvidenceProvenance(value, evidenceStrength) {
+  if (value === null) {
+    if (evidenceStrength === "verified_performance") {
+      fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Verified performance requires evidence provenance");
+    }
+    return null;
+  }
+  if (evidenceStrength !== "verified_performance"
+    || !exactKeys(value, ["evidenceId", "evidenceType", "measuredAt"])
+    || !text(value.evidenceId) || !text(value.evidenceType) || !canonicalTimestamp(value.measuredAt)) {
+    fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Research rule evidence provenance is invalid");
+  }
+  return value;
+}
+
 function isCriticalResearchRule(rule) {
   return (rule?.supportingEvidence || []).some((citation) => (citation?.fieldIds || []).some((fieldId) => {
     const field = getFieldDefinition(fieldId);
@@ -109,14 +125,15 @@ function validateKnowledgePayload(payload) {
   }
   const ids = new Set();
   payload.rules.forEach((rule) => {
-    if (!exactKeys(rule, ["ruleId", "section", "machineStatement", "appliesTo", "supportingEvidence", "critical", "ownerDecision"])
+    if (!exactKeys(rule, ["ruleId", "section", "machineStatement", "appliesTo", "supportingEvidence", "evidenceStrength", "evidenceProvenance", "critical", "ownerDecision"])
       || !text(rule.ruleId) || ids.has(rule.ruleId) || !SECTION_SET.has(rule.section)
-      || !text(rule.machineStatement) || typeof rule.critical !== "boolean") {
+      || !text(rule.machineStatement) || !EVIDENCE_STRENGTHS.has(rule.evidenceStrength) || typeof rule.critical !== "boolean") {
       fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Signed research rule audit data is invalid");
     }
     ids.add(rule.ruleId);
     validateScope(rule.appliesTo);
     validateEvidence(rule.supportingEvidence);
+    validateEvidenceProvenance(rule.evidenceProvenance, rule.evidenceStrength);
     if (rule.critical !== isCriticalResearchRule(rule)) {
       fail("VISUAL_RESEARCH_KNOWLEDGE_INVALID", "Research rule criticality does not match ontology evidence");
     }
@@ -173,6 +190,8 @@ function createVisualResearchKnowledgeArtifact({ run, actor, authority, signedAt
       machineStatement: rule.statement,
       appliesTo: rule.appliesTo || null,
       supportingEvidence: rule.supportingEvidence,
+      evidenceStrength: rule.evidenceStrength,
+      evidenceProvenance: rule.evidenceProvenance || null,
       critical: isCriticalResearchRule(rule),
       ownerDecision
     };
@@ -226,6 +245,8 @@ function buildPack(knowledgeArtifact, knowledge, task) {
       code: rule.ruleId,
       text: decision.decision === "edited" ? decision.editedStatement : rule.machineStatement,
       machineStatement: rule.machineStatement,
+      evidenceStrength: rule.evidenceStrength,
+      evidenceProvenance: rule.evidenceProvenance,
       sourceKey: `research:${knowledgeArtifact.payloadDigest}:${rule.ruleId}`,
       sourceRef: rule.ruleId
     });
@@ -255,11 +276,13 @@ function validatePackPayload(payload, expected) {
   }
   const codes = new Set();
   SECTION_KEYS.flatMap((section) => payload[section]).forEach((rule) => {
-    if (!exactKeys(rule, ["code", "text", "machineStatement", "sourceKey", "sourceRef"])
+    if (!exactKeys(rule, ["code", "text", "machineStatement", "evidenceStrength", "evidenceProvenance", "sourceKey", "sourceRef"])
       || !text(rule.code) || codes.has(rule.code) || !text(rule.text) || !text(rule.machineStatement)
+      || !EVIDENCE_STRENGTHS.has(rule.evidenceStrength)
       || !text(rule.sourceKey) || !text(rule.sourceRef)) {
       fail("VISUAL_RESEARCH_CONSTRAINT_PACK_INVALID", "Compiled research constraint rule is invalid");
     }
+    validateEvidenceProvenance(rule.evidenceProvenance, rule.evidenceStrength);
     codes.add(rule.code);
   });
   if (!isDeepStrictEqual(payload, expected)) {
