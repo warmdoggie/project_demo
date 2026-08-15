@@ -26,8 +26,8 @@ function rootDouble(inputs = {}) {
       if (listeners.get(type) === listener) listeners.delete(type);
     },
     querySelector(selector) { return inputs[selector] || null; },
-    dispatch(type, target) {
-      return listeners.get(type)?.({ target, preventDefault() {} });
+    dispatch(type, target, event = {}) {
+      return listeners.get(type)?.({ target, preventDefault() {}, ...event });
     },
     listenerCount: () => listeners.size
   };
@@ -59,6 +59,29 @@ const baseSamples = [
   { sampleId: "sample-4", referenceAssetId: "asset-4", status: "waiting", attempts: 0 }
 ];
 
+function operationQuote(phase, operations, digest, sampleId = null) {
+  return {
+    id: `quote-${phase}-${sampleId || "run"}`,
+    digest,
+    phase,
+    sampleId,
+    provider: "provider-test",
+    requestedModel: "vision-test",
+    providerContractDigest: "a".repeat(64),
+    operations,
+    totalCalls: operations.observation + operations.synthesis,
+    observationCostCny: 0.25,
+    synthesisCostCny: 0.75,
+    estimatedCostCny: Number((operations.observation * 0.25 + operations.synthesis * 0.75).toFixed(2)),
+    createdAt: "2026-08-15T00:00:00.000Z",
+    expiresAt: "2026-08-15T00:15:00.000Z",
+    confirmedBy: null,
+    confirmedAt: null,
+    consumed: { observation: 0, synthesis: 0 },
+    remaining: operations
+  };
+}
+
 function runFixture(overrides = {}) {
   return {
     id: "run-1",
@@ -66,7 +89,7 @@ function runFixture(overrides = {}) {
     ownerUserId: "owner-1",
     researchQuestion: "总结商品主图的视觉规律",
     status: "awaiting_remaining_approval",
-    model: { provider: "mock", requestedModel: "vision-test" },
+    model: { provider: "provider-test", requestedModel: "vision-test" },
     approvals: {
       smoke: { imageCount: 1, estimatedCalls: 1, estimatedCostCny: 0.1 },
       remaining: null
@@ -75,8 +98,10 @@ function runFixture(overrides = {}) {
     denominators: { curated: 4, included: 4, ready: 1, failed: 0, excluded: 0 },
     samples: baseSamples,
     synthesis: null,
+    synthesisWork: { status: "waiting_approval", attempts: 0, failure: null },
     decisions: [],
     knowledgeSnapshotId: null,
+    availableTaskScopes: [{ category: "face", slotId: "hero" }],
     ...overrides
   };
 }
@@ -93,6 +118,7 @@ const rule = {
   contradictingEvidence: [{ sampleId: "sample-4", fieldIds: ["D03.F021"] }],
   confidence: 0.82,
   evidenceStrength: "curated_correlation",
+  evidenceProvenance: null,
   requiresOwnerDecision: true,
   rationale: "三张可用图片中有两张呈现稳定的居中层级，一张为明显例外。"
 };
@@ -159,8 +185,12 @@ async function main() {
   const request = async (requestPath, options = {}) => {
     requests.push({ path: requestPath, options });
     if (options.method === "GET") return { run: currentRun };
-    if (requestPath.endsWith("/compile-preview")) {
-      throw Object.assign(new Error("Generation requires a separate explicit approval"), { code: "GENERATION_APPROVAL_REQUIRED" });
+    if (requestPath.endsWith("/quotes")) {
+      const { phase, sampleId = null } = options.body;
+      const operations = phase === "synthesis_retry"
+        ? { observation: 0, synthesis: 1 }
+        : { observation: phase === "completion" ? 3 : 1, synthesis: phase === "completion" ? 1 : 0 };
+      return { quote: operationQuote(phase, operations, `${phase}-digest`, sampleId) };
     }
     return { run: currentRun, knowledgeSnapshot: { payloadDigest: "digest-1" } };
   };
@@ -181,6 +211,116 @@ async function main() {
   assert.match(root.innerHTML, /role="tablist"/);
   assert.match(root.innerHTML, /role="tab"[^>]+aria-controls="visual-research-panel-images"/);
   assert.match(root.innerHTML, /id="visual-research-panel-images"[^>]+role="tabpanel"[^>]+aria-labelledby="visual-research-tab-images"/);
+
+  const quoteRoot = rootDouble({ "[data-visual-research-task-scope]": { value: "0" } });
+  const quoteRequests = [];
+  const oneImageRun = runFixture({
+    status: "awaiting_remaining_approval",
+    samples: [baseSamples[0]],
+    counts: { total: 1, waiting: 0, pending: 0, running: 0, ready: 1, failed: 0, excluded: 0, analysisDenominator: 1 },
+    denominators: { curated: 1, included: 1, ready: 1, failed: 0, excluded: 0 }
+  });
+  const quoteController = createVisualResearchWorkspace({
+    root: quoteRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath, options = {}) => {
+      quoteRequests.push({ path: requestPath, options });
+      if (options.method === "GET") return { run: oneImageRun };
+      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("completion", { observation: 0, synthesis: 1 }, "completion-digest") };
+      if (requestPath.endsWith("/approve-remaining")) return { run: { ...oneImageRun, status: "awaiting_synthesis" } };
+      throw new Error(`Unexpected quote request: ${options.method} ${requestPath}`);
+    }
+  });
+  await quoteController.loadRun("run-1");
+  assert.match(quoteRoot.innerHTML, /provider-test/);
+  assert.match(quoteRoot.innerHTML, /vision-test/);
+  assert.match(quoteRoot.innerHTML, /观察调用[\s\S]*?<dd>0<\/dd>/);
+  assert.match(quoteRoot.innerHTML, /综合调用[\s\S]*?<dd>1<\/dd>/);
+  assert.match(quoteRoot.innerHTML, /预计总费用/);
+  await quoteRoot.dispatch("click", eventTarget("[data-visual-research-confirm-completion]"));
+  assert.deepEqual(quoteRequests.at(-1).options.body, { confirm: true, quoteDigest: "completion-digest" });
+
+  const failedSynthesisRun = runFixture({
+    status: "synthesis_failed",
+    synthesisWork: { status: "failed", attempts: 1, failure: { category: "unavailable", retryable: true } }
+  });
+  const failureRoot = rootDouble();
+  const failureRequests = [];
+  const failureController = createVisualResearchWorkspace({
+    root: failureRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath, options = {}) => {
+      failureRequests.push({ path: requestPath, options });
+      if (options.method === "GET") return { run: failedSynthesisRun };
+      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("synthesis_retry", { observation: 0, synthesis: 1 }, "synthesis-retry-digest") };
+      if (requestPath.endsWith("/synthesis/retry")) return { run: { ...failedSynthesisRun, synthesisWork: { status: "pending", attempts: 1, failure: null } } };
+      throw new Error(`Unexpected failure request: ${options.method} ${requestPath}`);
+    }
+  });
+  await failureController.loadRun("run-1");
+  assert.match(failureRoot.innerHTML, /unavailable/);
+  assert.match(failureRoot.innerHTML, /data-visual-research-confirm-synthesis-retry/);
+  await failureRoot.dispatch("click", eventTarget("[data-visual-research-confirm-synthesis-retry]"));
+  assert.deepEqual(failureRequests.at(-1).options.body, { confirm: true, quoteDigest: "synthesis-retry-digest" });
+
+  const publishedPreviewRun = publishableRun([{ ruleId: "rule-hero-centered", decision: "accepted" }]);
+  publishedPreviewRun.status = "published";
+  publishedPreviewRun.knowledgeSnapshotId = "knowledge-digest";
+  const previewRoot = rootDouble({ "[data-visual-research-task-scope]": { value: "0" } });
+  const previewRequests = [];
+  const previewController = createVisualResearchWorkspace({
+    root: previewRoot,
+    getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
+    request: async (requestPath, options = {}) => {
+      previewRequests.push({ path: requestPath, options });
+      if (options.method === "GET") return { run: publishedPreviewRun };
+      if (requestPath.endsWith("/compile-preview")) return {
+        generationApprovalRequired: true,
+        constraintPreview: {
+          packDigest: "f".repeat(64),
+          task: options.body.task,
+          includedRuleIds: ["rule-hero-centered"],
+          manualReviewTriggers: [],
+          sections: [{ name: "compositionTargets", count: 1, rules: [{ code: "rule-hero-centered", text: "Keep the hero centered." }] }]
+        }
+      };
+      throw new Error(`Unexpected preview request: ${options.method} ${requestPath}`);
+    }
+  });
+  await previewController.loadRun("run-1");
+  await previewRoot.dispatch("click", eventTarget("[data-visual-research-compile-preview]"));
+  assert.deepEqual(previewRequests.at(-1).options.body.task, { taskId: "preview-run-1", category: "face", slotId: "hero" });
+  assert.match(previewRoot.innerHTML, new RegExp("f{64}"));
+  assert.match(previewRoot.innerHTML, /Keep the hero centered/);
+  assert.match(previewRoot.innerHTML, /生成仍需单独审批/);
+
+  const keyboardDocument = { activeElement: null, querySelector(selector) { return keyboardTabs[selector] || null; } };
+  const keyboardTabs = {};
+  for (const stage of ["images", "analysis", "rules", "validation"]) {
+    keyboardTabs[`#visual-research-tab-${stage}`] = {
+      id: `visual-research-tab-${stage}`,
+      dataset: { visualResearchStage: stage },
+      closest: (selector) => selector === "[data-visual-research-stage]" ? keyboardTabs[`#visual-research-tab-${stage}`] : null,
+      focus() { keyboardDocument.activeElement = this; }
+    };
+  }
+  const keyboardRoot = rootDouble(keyboardTabs);
+  const keyboardController = createVisualResearchWorkspace({
+    root: keyboardRoot,
+    document: keyboardDocument,
+    request: async () => ({ run: runFixture() })
+  });
+  await keyboardController.loadRun("run-1");
+  await keyboardRoot.dispatch("keydown", keyboardTabs["#visual-research-tab-images"], { key: "ArrowRight" });
+  assert.equal(keyboardDocument.activeElement.id, "visual-research-tab-analysis");
+  await keyboardRoot.dispatch("keydown", keyboardDocument.activeElement, { key: "End" });
+  assert.equal(keyboardDocument.activeElement.id, "visual-research-tab-validation");
+  await keyboardRoot.dispatch("keydown", keyboardDocument.activeElement, { key: "ArrowRight" });
+  assert.equal(keyboardDocument.activeElement.id, "visual-research-tab-images", "ArrowRight should wrap from the last tab");
+  await keyboardRoot.dispatch("keydown", keyboardDocument.activeElement, { key: "ArrowLeft" });
+  assert.equal(keyboardDocument.activeElement.id, "visual-research-tab-validation", "ArrowLeft should wrap from the first tab");
+  await keyboardRoot.dispatch("keydown", keyboardDocument.activeElement, { key: "Home" });
+  assert.equal(keyboardDocument.activeElement.id, "visual-research-tab-images");
 
   const analysisTab = eventTarget('[data-visual-research-stage="analysis"]');
   await root.dispatch("click", { dataset: {}, closest: (selector) => selector === "[data-visual-research-stage]" ? analysisTab : null });
@@ -208,6 +348,7 @@ async function main() {
       }
       if (requestPath === "/api/visual-research/runs" && options.method === "POST") return { run: createdRun };
       if (requestPath === "/api/visual-research/runs/run-existing" && options.method === "GET") return { run: existingRun };
+      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("completion", { observation: 3, synthesis: 1 }, "start-completion-digest") };
       throw new Error(`Unexpected start request: ${options.method} ${requestPath}`);
     }
   });
@@ -222,7 +363,7 @@ async function main() {
   assert.match(startRoot.innerHTML, /请选择已准备项目并填写研究问题/);
   startInputs["[data-visual-research-question]"].value = "总结这组主图的视觉规律";
   await startRoot.dispatch("click", eventTarget("[data-visual-research-create]"));
-  assert.deepEqual(startRequests.at(-1), {
+  assert.deepEqual(startRequests.find((entry) => entry.path === "/api/visual-research/runs" && entry.options.method === "POST"), {
     path: "/api/visual-research/runs",
     options: {
       method: "POST",
@@ -231,7 +372,7 @@ async function main() {
   });
   assert.match(startRoot.innerHTML, /总结这组主图的视觉规律/);
   await startRoot.dispatch("click", eventTarget("[data-visual-research-open]"));
-  assert.equal(startRequests.at(-1).path, "/api/visual-research/runs/run-existing");
+  assert.ok(startRequests.some((entry) => entry.path === "/api/visual-research/runs/run-existing" && entry.options.method === "GET"));
   assert.match(startRoot.innerHTML, /已存在的视觉研究/);
 
   let refreshedProjects = [];
@@ -255,11 +396,13 @@ async function main() {
   assert.match(refreshRoot.innerHTML, /project-newly-prepared/);
 
   await controller.loadRun("run-1");
-  assert.match(root.innerHTML, /确认调用剩余 3 张图片（预计 3 次模型调用）/);
-  await root.dispatch("click", eventTarget("[data-visual-research-smoke]"));
-  assert.deepEqual(requests.at(-1).options.body, { confirm: true });
-  await root.dispatch("click", eventTarget("[data-visual-research-remaining]"));
-  assert.deepEqual(requests.at(-1).options.body, { confirm: true });
+  assert.match(root.innerHTML, /provider-test/);
+  assert.match(root.innerHTML, /data-visual-research-confirm-completion/);
+  await root.dispatch("click", eventTarget("[data-visual-research-confirm-completion]"));
+  assert.deepEqual(requests.filter((entry) => entry.path.endsWith("/approve-remaining")).at(-1).options.body, {
+    confirm: true,
+    quoteDigest: "completion-digest"
+  });
 
   currentRun = decisionRun;
   await controller.loadRun("run-1");
@@ -276,16 +419,18 @@ async function main() {
   assert.match(workspaceHtml, /适用于：面部护理 · 主图/);
   assert.match(workspaceHtml, /置信度 82%/);
   assert.match(workspaceHtml, /机器说明/);
-  assert.match(workspaceHtml, /data-visual-research-retry="sample-4"/);
+  assert.match(workspaceHtml, /data-visual-research-confirm-observation-retry="sample-4"/);
   assert.match(workspaceHtml, /data-visual-research-exclude="sample-4"/);
+  assert.match(workspaceHtml, /精选图相关性/);
+  assert.doesNotMatch(workspaceHtml, /CTR|conversion|GMV|sales|revenue/iu);
   assert.match(workspaceHtml, /重试或排除后才能发布/);
-  assert.match(workspaceHtml, /生成需单独审批/);
+  assert.match(workspaceHtml, /生成仍需单独审批/);
   assert.match(workspaceHtml, /本体检查器（只读）/);
   assert.doesNotMatch(workspaceHtml, /D01\.F001/);
 
   await root.dispatch("click", eventTarget('[data-rule-decision="accepted"]', { ruleId: "rule-hero-centered" }));
-  assert.match(requests.at(-1).path, /\/rules\/rule-hero-centered\/decision$/);
-  assert.deepEqual(requests.at(-1).options.body, { decision: "accepted" });
+  const acceptedRequest = requests.filter((entry) => /\/rules\/rule-hero-centered\/decision$/.test(entry.path)).at(-1);
+  assert.deepEqual(acceptedRequest.options.body, { decision: "accepted" });
 
   const requestCountBeforeBlankEdit = requests.length;
   await root.dispatch("click", eventTarget('[data-rule-decision="edited"]', { ruleId: "rule-hero-centered" }));
@@ -293,19 +438,17 @@ async function main() {
   assert.match(root.innerHTML, /编辑后的规律不能为空/);
   inputs['[data-rule-edit-statement="rule-hero-centered"]'].value = "主图主体居中，并在四周保留均衡留白。";
   await root.dispatch("click", eventTarget('[data-rule-decision="edited"]', { ruleId: "rule-hero-centered" }));
-  assert.deepEqual(requests.at(-1).options.body, {
+  assert.deepEqual(requests.filter((entry) => /\/rules\/rule-hero-centered\/decision$/.test(entry.path)).at(-1).options.body, {
     decision: "edited",
     editedStatement: "主图主体居中，并在四周保留均衡留白。",
     rationale: "保留更多呼吸感"
   });
 
-  await root.dispatch("click", eventTarget('[data-visual-research-retry="sample-4"]'));
-  assert.match(requests.at(-1).path, /\/samples\/sample-4\/retry$/);
+  await root.dispatch("click", eventTarget('[data-visual-research-confirm-observation-retry="sample-4"]'));
+  const retryRequest = requests.filter((entry) => /\/samples\/sample-4\/retry$/.test(entry.path)).at(-1);
+  assert.deepEqual(retryRequest.options.body, { confirm: true, quoteDigest: "observation_retry-digest" });
   await root.dispatch("click", eventTarget('[data-visual-research-exclude="sample-4"]'));
-  assert.match(requests.at(-1).path, /\/samples\/sample-4\/exclude$/);
-  await root.dispatch("click", eventTarget("[data-visual-research-generation-preview]"));
-  assert.match(requests.at(-1).path, /\/compile-preview$/);
-  assert.match(root.innerHTML, /生成需要单独明确审批/);
+  assert.ok(requests.some((entry) => /\/samples\/sample-4\/exclude$/.test(entry.path)));
 
   const adminRoot = rootDouble();
   const adminController = createVisualResearchWorkspace({
@@ -318,7 +461,7 @@ async function main() {
   assert.doesNotMatch(adminRoot.innerHTML, /data-rule-decision=/, "a foreign administrator must not receive owner decision actions");
   assert.doesNotMatch(adminRoot.innerHTML, /data-rule-edit-statement=/, "a foreign administrator must not receive owner edit controls");
   assert.doesNotMatch(adminRoot.innerHTML, /data-visual-research-publish/, "a foreign administrator must not receive the owner publish action");
-  assert.match(adminRoot.innerHTML, /data-visual-research-retry="sample-4"/, "an administrator may still operate retry through the service access policy");
+  assert.doesNotMatch(adminRoot.innerHTML, /data-visual-research-confirm-observation-retry=/, "a foreign administrator must not receive paid retry confirmation");
   assert.match(adminRoot.innerHTML, /data-visual-research-exclude="sample-4"/, "an administrator may still operate exclusion through the service access policy");
 
   const criticalRoot = rootDouble();
@@ -427,22 +570,33 @@ async function main() {
   const pollMutationRoot = rootDouble();
   const pollMutationTimers = [];
   let pollGets = 0;
+  let smokeConfirmationBody = null;
+  const smokePendingRun = runFixture({
+    status: "analyzing_smoke",
+    researchQuestion: "初始分析",
+    approvals: { smoke: null, remaining: null }
+  });
   const pollMutationController = createVisualResearchWorkspace({
     root: pollMutationRoot,
     getCurrentUser: () => ({ id: "owner-1", role: "operator" }),
     setTimeout: (callback) => { pollMutationTimers.push(callback); return pollMutationTimers.length; },
     clearTimeout: () => {},
     request: async (requestPath, options = {}) => {
-      if (options.method === "GET" && ++pollGets === 1) return { run: runFixture({ status: "analyzing_smoke", researchQuestion: "初始分析" }) };
+      if (options.method === "GET" && ++pollGets === 1) return { run: smokePendingRun };
       if (options.method === "GET") return stalePoll.promise;
-      if (requestPath.endsWith("/smoke")) return { run: runFixture({ status: "analyzing_smoke", researchQuestion: "变更后的分析" }) };
+      if (requestPath.endsWith("/quotes")) return { quote: operationQuote("smoke", { observation: 1, synthesis: 0 }, "poll-smoke-digest") };
+      if (requestPath.endsWith("/smoke")) {
+        smokeConfirmationBody = options.body;
+        return { run: runFixture({ status: "analyzing_smoke", researchQuestion: "变更后的分析" }) };
+      }
       throw new Error(`Unexpected poll mutation request: ${options.method} ${requestPath}`);
     }
   });
   await pollMutationController.loadRun("run-1");
   const pendingPoll = pollMutationTimers[0]();
   await new Promise((resolve) => setImmediate(resolve));
-  await pollMutationRoot.dispatch("click", eventTarget("[data-visual-research-smoke]"));
+  await pollMutationRoot.dispatch("click", eventTarget("[data-visual-research-confirm-smoke]"));
+  assert.deepEqual(smokeConfirmationBody, { confirm: true, quoteDigest: "poll-smoke-digest" });
   stalePoll.resolve({ run: runFixture({ status: "analyzing_smoke", researchQuestion: "过期轮询结果" }) });
   await pendingPoll;
   assert.match(pollMutationRoot.innerHTML, /变更后的分析/);

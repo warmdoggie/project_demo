@@ -6390,6 +6390,65 @@ body[data-view="single"] .ai-assistant .assistant-thread {
   margin: 0;
 }
 
+.visual-research-quote-card,
+.visual-research-synthesis-failure,
+.visual-research-constraint-preview {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.visual-research-quote-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.visual-research-quote-card dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.visual-research-quote-card dl div {
+  display: grid;
+  gap: 3px;
+}
+
+.visual-research-quote-card :is(dt, p),
+.visual-research-evidence-provenance {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.visual-research-quote-card dd {
+  margin: 0;
+  font-weight: 800;
+}
+
+.visual-research-synthesis-failure {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+}
+
+.visual-research-evidence-provenance {
+  display: block;
+}
+
+.visual-research-constraint-preview {
+  overflow-wrap: anywhere;
+}
+
+.visual-research-constraint-preview :is(p, ul) {
+  margin: 0;
+}
+
 .visual-research-analysis-progress {
   display: grid;
   gap: 10px;
@@ -6559,6 +6618,10 @@ body[data-view="single"] .ai-assistant .assistant-thread {
 
   .visual-research-stage-panel {
     padding: 16px;
+  }
+
+  .visual-research-quote-card dl {
+    grid-template-columns: 1fr;
   }
 }
 /* END OWNER VISUAL RESEARCH */

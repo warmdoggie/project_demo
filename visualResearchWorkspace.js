@@ -47,7 +47,10 @@
       requestEpoch: 0,
       message: "",
       generationMessage: "",
+      constraintPreview: null,
       ruleErrors: {},
+      operationQuotes: {},
+      quoteErrors: {},
       projects: [],
       mutationPending: false
     };
@@ -67,6 +70,63 @@
     function canOperateRun() {
       const user = currentUser();
       return Boolean(user?.id && (user.id === state.run?.ownerUserId || user.role === "admin"));
+    }
+
+    function quoteKey(phase, sampleId = null) {
+      return `${phase}:${sampleId || ""}`;
+    }
+
+    function quoteNeeds(run = state.run) {
+      if (!run || !canAuthorOwnerActions()) return [];
+      const needs = [];
+      if (!run.approvals?.smoke) needs.push({ phase: "smoke", sampleId: null });
+      if (!run.approvals?.remaining && run.status === "awaiting_remaining_approval") {
+        needs.push({ phase: "completion", sampleId: null });
+      }
+      (run.samples || []).filter((sample) => sample.status === "failed").forEach((sample) => {
+        needs.push({ phase: "observation_retry", sampleId: sample.sampleId });
+      });
+      if (run.synthesisWork?.status === "failed" && run.synthesisWork.failure?.retryable === true) {
+        needs.push({ phase: "synthesis_retry", sampleId: null });
+      }
+      return needs;
+    }
+
+    async function refreshOperationQuotes(context) {
+      const quotes = {};
+      const errors = {};
+      await Promise.all(quoteNeeds().map(async ({ phase, sampleId }) => {
+        const key = quoteKey(phase, sampleId);
+        try {
+          const data = await request(runPathFor(context.runId, "quotes"), {
+            method: "POST",
+            body: { phase, ...(sampleId ? { sampleId } : {}) }
+          });
+          if (data?.quote) quotes[key] = data.quote;
+          else errors[key] = "报价响应无效";
+        } catch (error) {
+          errors[key] = error.message || "报价加载失败";
+        }
+      }));
+      if (!contextIsCurrent(context)) return;
+      state.operationQuotes = quotes;
+      state.quoteErrors = errors;
+    }
+
+    function quoteCard(phase, sampleId, actionAttribute, actionLabel) {
+      const key = quoteKey(phase, sampleId);
+      const quote = state.operationQuotes[key];
+      const error = state.quoteErrors[key];
+      if (!quote) {
+        return `<div class="visual-research-quote-card" data-quote-phase="${escapeHtml(phase)}"><p>${escapeHtml(error || "正在加载服务器报价…")}</p><button type="button" disabled>${escapeHtml(actionLabel)}</button></div>`;
+      }
+      return `<div class="visual-research-quote-card" data-quote-phase="${escapeHtml(phase)}">
+        <div class="visual-research-quote-heading"><strong>${escapeHtml(quote.provider)}</strong><span>${escapeHtml(quote.requestedModel)}</span></div>
+        <dl><div><dt>观察调用</dt><dd>${Number(quote.operations?.observation || 0)}</dd></div><div><dt>综合调用</dt><dd>${Number(quote.operations?.synthesis || 0)}</dd></div><div><dt>总调用</dt><dd>${Number(quote.totalCalls || 0)}</dd></div></dl>
+        <p>观察单价 ¥${Number(quote.observationCostCny || 0).toFixed(2)} · 综合单价 ¥${Number(quote.synthesisCostCny || 0).toFixed(2)}</p>
+        <p><b>预计总费用 ¥${Number(quote.estimatedCostCny || 0).toFixed(2)}</b> · 有效期至 ${escapeHtml(quote.expiresAt)}</p>
+        <button type="button" class="primary-button" ${actionAttribute}>${escapeHtml(actionLabel)}</button>
+      </div>`;
     }
 
     function contextFor(runId = state.runId) {
@@ -119,20 +179,19 @@
       return `<article class="visual-research-sample-card" data-sample-status="${escapeHtml(sample.status)}">
         ${sampleImageUrl(sample) ? `<img src="${sampleImageUrl(sample)}" alt="研究图片 ${escapeHtml(sample.sampleId)}">` : ""}
         <div><strong>${escapeHtml(sample.manifestSampleId || sample.sampleId)}</strong><span>${escapeHtml(statusLabels[sample.status] || sample.status)}</span></div>
-        ${failed && canOperateRun() ? `<div class="visual-research-sample-actions"><button type="button" data-visual-research-retry="${escapeHtml(sample.sampleId)}">重试</button><button type="button" data-visual-research-exclude="${escapeHtml(sample.sampleId)}">排除</button></div>` : ""}
+        ${failed && canOperateRun() ? `<div class="visual-research-sample-actions">${canAuthorOwnerActions() ? quoteCard("observation_retry", sample.sampleId, `data-visual-research-confirm-observation-retry="${escapeHtml(sample.sampleId)}"`, "确认重试") : ""}<button type="button" data-visual-research-exclude="${escapeHtml(sample.sampleId)}">排除</button></div>` : ""}
       </article>`;
     }
 
     function imageStage() {
       const run = state.run;
       const samples = run?.samples || [];
-      const remainingCount = Math.max(0, samples.length - 1);
       const approval = !run
         ? "<p>载入研究后，可先确认 1 张图片进行试分析。</p>"
-        : !run.approvals?.smoke && canOperateRun()
-        ? `<button type="button" class="primary-button" data-visual-research-smoke>确认试分析 1 张图片（预计 1 次模型调用）</button>`
-        : !run.approvals?.remaining && run.status === "awaiting_remaining_approval" && canOperateRun()
-        ? `<button type="button" class="primary-button" data-visual-research-remaining>确认调用剩余 ${remainingCount} 张图片（预计 ${remainingCount} 次模型调用）</button>`
+        : !run.approvals?.smoke && canAuthorOwnerActions()
+        ? quoteCard("smoke", null, "data-visual-research-confirm-smoke", "确认试分析")
+        : !run.approvals?.remaining && run.status === "awaiting_remaining_approval" && canAuthorOwnerActions()
+        ? quoteCard("completion", null, "data-visual-research-confirm-completion", "确认完成分析")
         : "<p class=\"visual-research-decision-state\">本轮图片调用范围已确认。</p>";
       return `<section class="visual-research-stage-panel" id="visual-research-panel-images" role="tabpanel" aria-labelledby="visual-research-tab-images" data-visual-research-panel="images"${state.stage === "images" ? "" : " hidden"}>
         <header><p>STAGE 01</p><h2>图片集</h2><span>${escapeHtml(run?.researchQuestion || "准备一组具有共同研究问题的图片")}</span></header>
@@ -154,10 +213,14 @@
       const total = counts.total || 0;
       const terminal = (counts.ready || 0) + (counts.failed || 0) + (counts.excluded || 0);
       const progress = total ? Math.round((terminal / total) * 100) : 0;
+      const synthesisFailure = state.run?.synthesisWork?.status === "failed"
+        ? `<aside class="visual-research-synthesis-failure" role="status"><strong>综合失败：${escapeHtml(state.run.synthesisWork.failure?.category || "unknown")}</strong>${canAuthorOwnerActions() && state.run.synthesisWork.failure?.retryable === true ? quoteCard("synthesis_retry", null, "data-visual-research-confirm-synthesis-retry", "确认重试综合") : ""}</aside>`
+        : "";
       return `<section class="visual-research-stage-panel" id="visual-research-panel-analysis" role="tabpanel" aria-labelledby="visual-research-tab-analysis" data-visual-research-panel="analysis"${state.stage === "analysis" ? "" : " hidden"}>
         <header><p>STAGE 02</p><h2>AI 分析</h2><span>查看整体进度与异常图片，不需要逐字段确认。</span></header>
         <div class="visual-research-analysis-progress"><div><strong>${progress}%</strong><span>${terminal} / ${total} 张已完成</span></div><progress value="${terminal}" max="${Math.max(total, 1)}">${progress}%</progress></div>
         <div class="visual-research-sample-grid">${(state.run?.samples || []).map(sampleCard).join("") || "<p>等待载入分析进度。</p>"}</div>
+        ${synthesisFailure}
         <details class="visual-research-analysis-details"><summary>查看分析细节</summary><p>完成 ${counts.ready || 0} 张，失败 ${counts.failed || 0} 张，排除 ${counts.excluded || 0} 张。</p></details>
         ${ontologyInspector()}
       </section>`;
@@ -171,6 +234,13 @@
       }).join("");
     }
 
+    function evidenceStrengthMarkup(rule) {
+      if (rule.evidenceStrength === "verified_performance" && rule.evidenceProvenance) {
+        return `<span class="visual-research-evidence-provenance">已授权效果证据 · ${escapeHtml(rule.evidenceProvenance.evidenceType)} · ${escapeHtml(rule.evidenceProvenance.measuredAt)}</span>`;
+      }
+      return "<span class=\"visual-research-evidence-provenance\">精选图相关性（不代表商业效果或因果关系）</span>";
+    }
+
     function ruleCard(rule, sampleById, decisionsById) {
       const decision = decisionsById.get(rule.ruleId);
       const supportCount = new Set((rule.supportingEvidence || []).map((item) => item.sampleId)).size;
@@ -181,6 +251,7 @@
         <div class="visual-research-rule-layout">
           <div class="visual-research-rule-copy">
             <div class="visual-research-rule-meta"><span>适用于：${escapeHtml(appliesTo.join(" · ") || "当前图片集")}</span><b class="visual-research-confidence">置信度 ${Math.round((rule.confidence || 0) * 100)}%</b></div>
+            ${evidenceStrengthMarkup(rule)}
             <h3>${escapeHtml(statement)}</h3>
             <p><b>机器说明：</b>${escapeHtml(rule.rationale || "未提供补充说明")}</p>
             <div class="visual-research-evidence-counts"><span>支持 ${supportCount} 张</span><span>反例 ${contradictionCount} 张</span></div>
@@ -235,13 +306,17 @@
     function validationStage() {
       const blocker = publishBlocker();
       const published = state.run?.status === "published";
+      const scopes = state.run?.availableTaskScopes || [];
       const publishAction = canAuthorOwnerActions()
         ? `<button type="button" class="primary-button" data-visual-research-publish${blocker || published ? " disabled" : ""}>发布规律</button>`
         : "<button type=\"button\" disabled>仅负责人可发布</button>";
+      const scopeOptions = scopes.map((scope, index) => `<option value="${index}">${escapeHtml(scope.category)} / ${escapeHtml(scope.slotId)}</option>`).join("");
+      const preview = state.constraintPreview;
+      const previewMarkup = preview ? `<div class="visual-research-constraint-preview"><p><b>签名约束包</b> ${escapeHtml(preview.packDigest)}</p>${(preview.sections || []).filter((section) => section.count).map((section) => `<section><h4>${escapeHtml(section.name)} (${section.count})</h4><ul>${section.rules.map((rule) => `<li><code>${escapeHtml(rule.code)}</code> ${escapeHtml(rule.text)}</li>`).join("")}</ul></section>`).join("")}<p><strong>生成仍需单独审批。</strong></p></div>` : "";
       return `<section class="visual-research-stage-panel" id="visual-research-panel-validation" role="tabpanel" aria-labelledby="visual-research-tab-validation" data-visual-research-panel="validation"${state.stage === "validation" ? "" : " hidden"}>
         <header><p>STAGE 04</p><h2>应用验证</h2><span>先发布已审定规律，再进入独立的生成审批。</span></header>
         <div class="visual-research-validation-card"><h3>发布研究规律</h3>${published ? "<p>规律已发布。</p>" : blocker ? `<p role="status">${escapeHtml(blocker)}</p>` : "<p>所有发布条件已满足。</p>"}${publishAction}</div>
-        <div class="visual-research-validation-card"><h3>生成审批边界</h3><p>发布规律不会启动图片生成；生成需单独审批。</p><button type="button" data-visual-research-generation-preview>检查生成审批边界</button>${state.generationMessage ? `<p role="status">${escapeHtml(state.generationMessage)}</p>` : ""}</div>
+        <div class="visual-research-validation-card"><h3>签名约束预览</h3><p>预览不会启动图片生成；生成仍需单独审批。</p><label>任务范围<select data-visual-research-task-scope${scopes.length ? "" : " disabled"}>${scopeOptions || "<option>暂无可用范围</option>"}</select></label><button type="button" data-visual-research-compile-preview${published && scopes.length ? "" : " disabled"}>编译约束预览</button>${state.generationMessage ? `<p role="status">${escapeHtml(state.generationMessage)}</p>` : ""}${previewMarkup}</div>
       </section>`;
     }
 
@@ -285,6 +360,8 @@
           if (!state.visible || !contextIsCurrent(context)) return;
           state.run = data.run;
           state.message = "";
+          await refreshOperationQuotes(context);
+          if (!state.visible || !contextIsCurrent(context)) return;
           render();
         } catch (error) {
           if (!state.visible || !contextIsCurrent(context)) return;
@@ -302,6 +379,10 @@
       state.runId = normalized;
       const context = contextFor(normalized);
       state.run = null;
+      state.constraintPreview = null;
+      state.generationMessage = "";
+      state.operationQuotes = {};
+      state.quoteErrors = {};
       state.message = "正在加载视觉研究…";
       render();
       try {
@@ -311,6 +392,8 @@
         state.runId = data.run.id;
         state.stage = initialStageFor(state.run);
         state.message = "";
+        await refreshOperationQuotes(context);
+        if (!contextIsCurrent(context)) return null;
         render();
         schedulePoll();
         return state.run;
@@ -337,6 +420,10 @@
         if (apply) apply(data);
         else if (data?.run) state.run = data.run;
         state.message = "";
+        state.operationQuotes = {};
+        state.quoteErrors = {};
+        await refreshOperationQuotes(context);
+        if (!contextIsCurrent(context)) return data;
         render();
         return data;
       } finally {
@@ -387,6 +474,13 @@
         state.runId = data.run.id;
         state.stage = initialStageFor(data.run);
         state.message = "";
+        state.constraintPreview = null;
+        state.generationMessage = "";
+        state.operationQuotes = {};
+        state.quoteErrors = {};
+        const runContext = { epoch: context.epoch, runId: data.run.id };
+        await refreshOperationQuotes(runContext);
+        if (!contextIsCurrent(runContext)) return data.run;
         render();
         return data.run;
       } finally {
@@ -397,18 +491,38 @@
       }
     }
 
-    async function checkGenerationBoundary() {
+    async function compileConstraintPreview() {
       if (!state.runId) return;
+      const scopes = state.run?.availableTaskScopes || [];
+      const selectedValue = root.querySelector?.("[data-visual-research-task-scope]")?.value;
+      const selectedIndex = Number.isInteger(Number(selectedValue)) ? Number(selectedValue) : 0;
+      const scope = scopes[selectedIndex] || scopes[0];
+      if (!scope) return;
       stopPolling();
       const context = contextFor(state.runId);
       state.mutationPending = true;
+      state.constraintPreview = null;
+      state.generationMessage = "";
       try {
-        await request(runPathFor(context.runId, "compile-preview"), { method: "POST", body: {} });
+        const data = await request(runPathFor(context.runId, "compile-preview"), {
+          method: "POST",
+          body: {
+            task: {
+              taskId: `preview-${context.runId}`,
+              category: scope.category,
+              slotId: scope.slotId
+            }
+          }
+        });
+        if (!contextIsCurrent(context)) return;
+        state.constraintPreview = data.constraintPreview || null;
+        state.generationMessage = data.generationApprovalRequired === true
+          ? "生成仍需单独审批。"
+          : "";
+        render();
       } catch (error) {
         if (contextIsCurrent(context)) {
-          state.generationMessage = error.code === "GENERATION_APPROVAL_REQUIRED"
-            ? "生成需要单独明确审批。"
-            : error.message || "暂时无法检查生成审批边界。";
+          state.generationMessage = error.message || "暂时无法编译签名约束预览。";
           render();
         }
       } finally {
@@ -461,12 +575,19 @@
           } else {
             await loadRun(runId);
           }
-        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchSmoke") && canOperateRun()) {
-          await updateRun(["smoke"], { method: "POST", body: { confirm: true } });
-        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchRemaining") && canOperateRun()) {
-          await updateRun(["approve-remaining"], { method: "POST", body: { confirm: true } });
-        } else if (target?.dataset?.visualResearchRetry && canOperateRun()) {
-          await updateRun(["samples", target.dataset.visualResearchRetry, "retry"], { method: "POST" });
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchConfirmSmoke") && canAuthorOwnerActions()) {
+          const quote = state.operationQuotes[quoteKey("smoke")];
+          if (quote) await updateRun(["smoke"], { method: "POST", body: { confirm: true, quoteDigest: quote.digest } });
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchConfirmCompletion") && canAuthorOwnerActions()) {
+          const quote = state.operationQuotes[quoteKey("completion")];
+          if (quote) await updateRun(["approve-remaining"], { method: "POST", body: { confirm: true, quoteDigest: quote.digest } });
+        } else if (target?.dataset?.visualResearchConfirmObservationRetry && canAuthorOwnerActions()) {
+          const sampleId = target.dataset.visualResearchConfirmObservationRetry;
+          const quote = state.operationQuotes[quoteKey("observation_retry", sampleId)];
+          if (quote) await updateRun(["samples", sampleId, "retry"], { method: "POST", body: { confirm: true, quoteDigest: quote.digest } });
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchConfirmSynthesisRetry") && canAuthorOwnerActions()) {
+          const quote = state.operationQuotes[quoteKey("synthesis_retry")];
+          if (quote) await updateRun(["synthesis", "retry"], { method: "POST", body: { confirm: true, quoteDigest: quote.digest } });
         } else if (target?.dataset?.visualResearchExclude && canOperateRun()) {
           await updateRun(["samples", target.dataset.visualResearchExclude, "exclude"], { method: "POST", body: { reason: "负责人确认排除此失败图片" } });
         } else if (target?.dataset?.ruleDecision) {
@@ -476,13 +597,34 @@
           await updateRun(["publish"], { method: "POST" }, (data) => {
             state.run = { ...state.run, status: "published", knowledgeSnapshotId: data.knowledgeSnapshot?.payloadDigest || null };
           });
-        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchGenerationPreview")) {
-          await checkGenerationBoundary();
+        } else if (Object.prototype.hasOwnProperty.call(target?.dataset || {}, "visualResearchCompilePreview")) {
+          await compileConstraintPreview();
         }
       } catch (error) {
         state.message = error.message || "操作失败，请重试。";
         render();
       }
+    }
+
+    function handleKeydown(event) {
+      const target = event.target;
+      const stageTarget = target?.closest?.("[data-visual-research-stage]")
+        || (target?.dataset?.visualResearchStage ? target : null);
+      const currentIndex = stageNames.findIndex(([stage]) => stage === stageTarget?.dataset?.visualResearchStage);
+      if (currentIndex < 0) return;
+      let nextIndex;
+      if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % stageNames.length;
+      else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + stageNames.length) % stageNames.length;
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = stageNames.length - 1;
+      else return;
+      event.preventDefault();
+      const nextStage = stageNames[nextIndex][0];
+      state.stage = nextStage;
+      render();
+      const nextTab = root.querySelector?.(`#visual-research-tab-${nextStage}`)
+        || documentRef?.querySelector?.(`#visual-research-tab-${nextStage}`);
+      nextTab?.focus?.();
     }
 
     async function show() {
@@ -506,10 +648,12 @@
       state.requestEpoch += 1;
       stopPolling();
       root.removeEventListener?.("click", handleClick);
+      root.removeEventListener?.("keydown", handleKeydown);
       root.innerHTML = "";
     }
 
     root.addEventListener("click", handleClick);
+    root.addEventListener("keydown", handleKeydown);
     render();
 
     return { show, hide, loadRun, destroy };
