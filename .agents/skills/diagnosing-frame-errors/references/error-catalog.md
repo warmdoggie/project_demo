@@ -32,6 +32,22 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-15`
 - Supersedes: None
 
+**Image uploads**
+
+## `Image file extension and declared MIME type do not agree`
+
+- Module: `server/middleware/validateImageUpload.js`, Prompt workspace task-asset upload
+- Trigger: Choose a supported local image whose filename extension differs from the browser-declared MIME type, then click `智能生成套图 Prompt`.
+- Error signature: HTTP `400` with code `VALIDATION_ERROR` and message `Image file extension and declared MIME type do not agree`.
+- Misleading wrapper: The Prompt workspace displays the upload validation message beside the generation action even though no Prompt model request has started.
+- Root cause: `validateImageFile` compared the untrusted filename extension with the browser-declared MIME type before reading the image bytes, so a valid supported image was rejected before the authoritative `file-type` and `sharp` checks.
+- Fix: Require a supported filename extension, detect the actual format from magic bytes, and use the detected MIME type and extension as authoritative while retaining decode, size, and pixel-limit checks.
+- Regression test: `validationCases` in `server/scripts/verifyStoredImageUpload.js` submits PNG bytes as `pixel.jpg` with browser MIME `image/png` and expects normalized PNG metadata; unsupported-extension and invalid-byte cases remain rejected.
+- Verification: `npm.cmd run verify:stored-image-upload`; `npm.cmd run verify:multi-upload`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run encoding:check`
+- Evidence: Inspected working-tree evidence recorded the exact error before the repair and `22`, `53`, and `189` passing verifier cases after the repair.
+- Confirmed: `2026-08-15`
+- Supersedes: None
+
 **History downloads**
 
 ## Selected history images download only once or compete for navigation

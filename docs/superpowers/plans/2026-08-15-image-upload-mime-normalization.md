@@ -29,14 +29,14 @@
 - Consumes: `validateImageFile(file, limits)` where `file` contains `originalname`, `mimetype`, and `buffer`.
 - Produces: `{ extension, mimeType, width, height, sha256 }` with `extension` and `mimeType` derived from detected bytes.
 
-- [ ] **Step 1: Write the failing regression test**
+- [x] **Step 1: Write the failing regression test**
 
 Add this assertion to `validationCases()` after the valid PNG baseline:
 
 ```js
 assert.deepEqual(await validateImageFile(imageFile({
   originalname: "pixel.jpg",
-  mimetype: "image/jpeg"
+  mimetype: "image/png"
 })), {
   extension: "png",
   mimeType: "image/png",
@@ -48,13 +48,13 @@ assert.deepEqual(await validateImageFile(imageFile({
 
 This test catches reintroducing the pre-detection extension/MIME equality rejection.
 
-- [ ] **Step 2: Run the focused verifier and confirm RED**
+- [x] **Step 2: Run the focused verifier and confirm RED**
 
 Run: `npm.cmd run verify:stored-image-upload`
 
 Expected: FAIL with `Image file extension and declared MIME type do not agree` from the new mismatch case.
 
-- [ ] **Step 3: Implement the minimal producer-side repair**
+- [x] **Step 3: Implement the minimal producer-side repair**
 
 In `validateImageFile`:
 
@@ -67,7 +67,7 @@ if (!ALLOWED_TYPES.has(declaredExtension)) {
 
 Remove the pre-detection equality comparison. After `fileTypeFromBuffer`, accept only a detected extension present in `ALLOWED_TYPES`; continue returning `detected.mime` and the normalized detected extension. Do not use `file.mimetype` as an authority.
 
-- [ ] **Step 4: Run focused and adjacent verification**
+- [x] **Step 4: Run focused and adjacent verification**
 
 Run:
 
@@ -80,11 +80,11 @@ npm.cmd run encoding:check
 
 Expected: all commands exit `0`; the stored-image verifier reports one additional case after its case count is incremented from `21` to `22`.
 
-- [ ] **Step 5: Update the FRAME error catalog after proof**
+- [x] **Step 5: Update the FRAME error catalog after proof**
 
 Follow the catalog maintenance workflow. Add a concise entry searchable by `Image file extension and declared MIME type do not agree`, naming the Prompt workspace upload trigger, the premature browser-metadata equality check, the byte-authoritative repair, the regression verifier, and the eventual implementation commit evidence.
 
-- [ ] **Step 6: Review and commit the repair**
+- [x] **Step 6: Review and commit the repair**
 
 Run `git diff --check` and inspect only the three task files. Stage only those files, then commit with:
 

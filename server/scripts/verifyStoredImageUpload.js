@@ -60,6 +60,16 @@ async function validationCases() {
     height: 1,
     sha256: "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
   });
+  assert.deepEqual(await validateImageFile(imageFile({
+    originalname: "pixel.jpg",
+    mimetype: "image/png"
+  })), {
+    extension: "png",
+    mimeType: "image/png",
+    width: 1,
+    height: 1,
+    sha256: "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+  });
 
   await expectValidationError(
     () => validateImageFile(imageFile({ originalname: "text.txt" })),
@@ -439,7 +449,7 @@ async function main() {
     await rollbackCases();
     await internalIdCases();
     await routeCases();
-    console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
   } finally {
     await fs.promises.rm(testStorageDir, { recursive: true, force: true });
   }
