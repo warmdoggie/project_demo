@@ -867,6 +867,66 @@ async function verifyDelayedApprovalStaysWithOrigin() {
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_approval_b").items.length, 0);
 }
 
+async function verifyApprovalShowsLocalPendingFeedback() {
+  const review = deferred();
+  const plan = planResultFor("task_approval_feedback", "Approval feedback");
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      if (apiPath.endsWith("/review")) return review.promise;
+      if (apiPath === `/api/prompt-optimizations/${plan.id}`) return { plan };
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_approval_feedback", "Approval Feedback Product", { plan }), {
+    workspaceRef: { source: "server-task", id: "task_approval_feedback" }
+  });
+
+  const approval = workspaceApi.approvePromptAnalysis();
+
+  assert.equal(harness.byId("temuApproveAnalysis").disabled, true);
+  assert.equal(harness.byId("temuApproveAnalysis").textContent, "正在生成 Prompt…");
+  assert.match(harness.byId("temuAnalysisActionStatus").textContent, /正在规划套图差异/);
+  assert.equal(harness.byId("temuAnalysisActionStatus").dataset.tone, "working");
+
+  review.reject(new Error("Prompt 规划失败"));
+  await approval;
+
+  assert.equal(harness.byId("temuApproveAnalysis").disabled, false);
+  assert.equal(harness.byId("temuApproveAnalysis").textContent, "确认并生成 Prompt");
+  assert.equal(harness.byId("temuAnalysisActionStatus").textContent, "Prompt 规划失败");
+  assert.equal(harness.byId("temuAnalysisActionStatus").dataset.tone, "error");
+}
+
+async function verifySuiteGenerationShowsLocalPendingFeedback() {
+  const generation = deferred();
+  const item = promptItemFor("task_suite_feedback");
+  const promptCard = promptCardFor(item);
+  const plan = { ...planResultFor("task_suite_feedback", "Suite feedback"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [promptCard] });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => apiPath.endsWith("/generate-suite") ? generation.promise : { assets: [] }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_suite_feedback", "Suite Feedback Product", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_suite_feedback" }
+  });
+
+  const generating = workspaceApi.generatePromptSuite();
+
+  assert.equal(harness.byId("temuGenerateSuite").disabled, true);
+  assert.equal(harness.byId("temuGenerateSuite").textContent, "正在启动整套生成…");
+  assert.equal(harness.byId("temuSuiteProgress").textContent, "正在保存 Prompt 并启动整套生成…");
+  assert.equal(harness.byId("temuSuiteProgress").dataset.tone, "working");
+
+  generation.reject(new Error("整套生成启动失败"));
+  await generating;
+
+  assert.equal(harness.byId("temuGenerateSuite").disabled, false);
+  assert.equal(harness.byId("temuGenerateSuite").textContent, "生成整套并进入成片");
+  assert.equal(harness.byId("temuSuiteProgress").textContent, "整套生成启动失败");
+  assert.equal(harness.byId("temuSuiteProgress").dataset.tone, "error");
+}
+
 async function verifyDelayedSaveStaysWithOrigin() {
   const saving = deferred();
   const item = promptItemFor("task_save");
@@ -1322,6 +1382,8 @@ async function verifyInjectedRequestBehavior() {
     verifyRapidSwitchesKeepLatestWorkspaceVisible,
     verifyServerTaskPlanningRetrySkipsDraftPromotion,
     verifyDelayedApprovalStaysWithOrigin,
+    verifyApprovalShowsLocalPendingFeedback,
+    verifySuiteGenerationShowsLocalPendingFeedback,
     verifyDelayedSaveStaysWithOrigin,
     verifyActivityCapturePreservesOtherPromptEdits,
     verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
@@ -1338,7 +1400,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 189 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 191 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
