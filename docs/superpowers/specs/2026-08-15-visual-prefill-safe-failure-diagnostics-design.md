@@ -35,6 +35,7 @@ Every layer reconstructs the diagnostic object from an allowlist. It does not sp
 3. The development runner converts that error into an allowlisted failure object.
 4. The development-prefill service validates and persists the same allowlist.
 5. Existing public batch responses expose the sanitized failure so the development administrator can distinguish empty choices, non-stop completion, and exhausted two-call budget.
+6. The development-only administrator panel renders those safe fields next to the failed sample and never renders provider content or arbitrary failure properties.
 
 Existing production guards, administrator authorization, retry controls, and the two-provider-call limit remain unchanged.
 
