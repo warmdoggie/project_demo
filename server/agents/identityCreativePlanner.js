@@ -1,9 +1,12 @@
+const { createHash } = require("node:crypto");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { createHttpError } = require("../utils/errors");
-const { getProxyDispatcher, requestStructuredChatCompletionWithConfig, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
+const { classifyPromptProviderFailure, getProxyDispatcher, requestStructuredChatCompletionWithConfig, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
 
-const CONCEPT_FIELDS = Object.freeze(["conceptId", "bigIdea", "visualMetaphor", "narrative", "tone", "layoutSystem", "copyDirection"]);
+const CONCEPT_TEXT_FIELDS = Object.freeze(["conceptId", "bigIdea", "visualMetaphor", "narrative", "tone", "layoutSystem", "copyDirection"]);
+const CONCEPT_FIELDS = Object.freeze([...CONCEPT_TEXT_FIELDS, "productSignals"]);
+const PRODUCT_SIGNAL_MAX_LENGTH = 300;
 const CONCEPT_SCHEMA = Object.freeze({
   type: "object",
   additionalProperties: false,
@@ -17,7 +20,10 @@ const CONCEPT_SCHEMA = Object.freeze({
         type: "object",
         additionalProperties: false,
         required: CONCEPT_FIELDS,
-        properties: Object.fromEntries(CONCEPT_FIELDS.map((field) => [field, { type: "string", minLength: 1 }]))
+        properties: {
+          ...Object.fromEntries(CONCEPT_TEXT_FIELDS.map((field) => [field, { type: "string", minLength: 1 }])),
+          productSignals: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: PRODUCT_SIGNAL_MAX_LENGTH } }
+        }
       }
     }
   }
@@ -40,7 +46,63 @@ function text(value, field, maxLength = 800) {
   return value.trim();
 }
 
-function validateConceptSet(value) {
+function normalizedCreativeText(value) {
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function compactCreativeText(value) {
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+function boundedProductSignal(value) {
+  if (value.length <= PRODUCT_SIGNAL_MAX_LENGTH) return value;
+  const digest = createHash("sha256").update(value).digest("hex");
+  let readable = value.slice(0, PRODUCT_SIGNAL_MAX_LENGTH - digest.length - 1);
+  if (/[\uD800-\uDBFF]$/.test(readable)) readable = readable.slice(0, -1);
+  return `${readable}:${digest}`;
+}
+
+function evidenceSignal(prefix, item, idValues, evidenceFields) {
+  const id = idValues.map((value) => String(value || "").normalize("NFKC").trim()).find(Boolean);
+  const evidence = evidenceFields
+    .map((field) => item?.[field])
+    .filter((value) => ["string", "number"].includes(typeof value))
+    .map(normalizedCreativeText)
+    .filter(Boolean)
+    .join("|");
+  return id && evidence ? boundedProductSignal(`${prefix}:${id}:${evidence}`) : null;
+}
+
+function productSignalsForInput(input = {}) {
+  const identity = input.productIdentity || input;
+  const verifiedFacts = input.verifiedFacts || identity.verifiedFacts || {};
+  const signals = [];
+  for (const component of Array.isArray(identity.components) ? identity.components : []) {
+    const signal = evidenceSignal("component", component, [component?.componentId, component?.name, component?.geometry], ["name", "geometry", "material", "color"]);
+    if (signal) signals.push(signal);
+  }
+  for (const field of ["textAnchors", "logoAnchors", "colorRegions", "materialRegions"]) {
+    for (const anchor of Array.isArray(identity[field]) ? identity[field] : []) {
+      const signal = evidenceSignal("anchor", anchor, [anchor?.anchorId, anchor?.value, anchor?.name], ["type", "text", "logo", "value", "name", "label", "content", "copy", "color", "material", "region"]);
+      if (signal) signals.push(signal);
+    }
+  }
+  for (const observation of Array.isArray(identity.visualObservations) ? identity.visualObservations : []) {
+    const type = [observation?.type, observation?.category, observation?.claimType].filter(Boolean).join("_").toLowerCase();
+    const claimLike = observation?.isClaim === true || ["claim", "efficacy", "ingredient", "certification", "sales"].some((token) => type.includes(token));
+    const signal = evidenceSignal("observation", observation, [observation?.observationId], ["type", "category", "classification", "observation", "description", "text", "value", "name", "label", "content", "material", "color", "shape"]);
+    if (signal && !claimLike) signals.push(signal);
+  }
+  for (const [key, factValue] of Object.entries(verifiedFacts && typeof verifiedFacts === "object" && !Array.isArray(verifiedFacts) ? verifiedFacts : {})) {
+    if (["string", "number"].includes(typeof factValue)) {
+      const normalized = normalizedCreativeText(factValue);
+      if (normalized) signals.push(boundedProductSignal(`fact:${key}:${normalized}`));
+    }
+  }
+  return [...new Set(signals)];
+}
+
+function validateConceptSet(value, input = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("Creative concept set must be an object", { field: "conceptSet" });
   const allowedRoot = ["productCharacter", "concepts"];
   const rootUnknown = Object.keys(value).filter((field) => !allowedRoot.includes(field));
@@ -54,10 +116,24 @@ function validateConceptSet(value) {
       const unknown = Object.keys(concept).filter((field) => !CONCEPT_FIELDS.includes(field));
       const missing = CONCEPT_FIELDS.filter((field) => !(field in concept));
       if (unknown.length || missing.length) fail("Creative concept has an invalid schema", { field: `conceptSet.concepts.${index}`, unknown, missing });
-      return Object.fromEntries(CONCEPT_FIELDS.map((field) => [field, text(concept[field], `conceptSet.concepts.${index}.${field}`)]));
+      const productSignals = Array.isArray(concept.productSignals)
+        ? concept.productSignals.map((signal, signalIndex) => text(signal, `conceptSet.concepts.${index}.productSignals.${signalIndex}`, PRODUCT_SIGNAL_MAX_LENGTH))
+        : [];
+      if (!productSignals.length || new Set(productSignals).size !== productSignals.length) fail("Creative concept requires unique product signals", { field: `conceptSet.concepts.${index}.productSignals` });
+      return {
+        ...Object.fromEntries(CONCEPT_TEXT_FIELDS.map((field) => [field, text(concept[field], `conceptSet.concepts.${index}.${field}`)])),
+        productSignals
+      };
     })
   };
-  if (JSON.stringify(result).includes("Discover the Details")) fail("Fixed cross-product fallback copy is not allowed", { field: "conceptSet" });
+  const allowedSignals = new Set(productSignalsForInput(input));
+  if (allowedSignals.size) {
+    for (const [index, concept] of result.concepts.entries()) {
+      const unknownSignals = concept.productSignals.filter((signal) => !allowedSignals.has(signal));
+      if (unknownSignals.length) fail("Creative concept is not grounded in the current product identity", { field: `conceptSet.concepts.${index}.productSignals`, unknownSignals });
+    }
+  }
+  if (compactCreativeText(JSON.stringify(result)).includes("discoverthedetails")) fail("Fixed cross-product fallback copy is not allowed", { field: "conceptSet" });
   if (new Set(result.concepts.map((concept) => concept.conceptId)).size !== result.concepts.length) fail("Creative concept ids must be unique", { field: "conceptSet.concepts" });
   return clone(result);
 }
@@ -79,14 +155,16 @@ function productSignature(input) {
 
 function mockConceptSet(input) {
   const signature = productSignature(input);
+  const productSignals = productSignalsForInput(input);
+  if (!productSignals.length) fail("Product identity needs explicit creative evidence signals", { field: "productIdentity" });
   return validateConceptSet({
     productCharacter: `${signature.lead}：结构明确、材质可辨、以产品本体为创意起点`,
     concepts: [
-      { conceptId: "identity-structure", bigIdea: `${signature.lead}的结构轨迹`, visualMetaphor: `${signature.component}如同精密视觉坐标`, narrative: "从完整轮廓进入结构关系与关键局部", tone: "克制、清晰、产品主导", layoutSystem: "结构网格、轮廓留白与局部放大", copyDirection: "仅使用核验事实；没有合适事实时不放广告标题" },
-      { conceptId: "identity-material", bigIdea: `${signature.lead}的材质现场`, visualMetaphor: `${signature.material}成为光线与触感的叙事线索`, narrative: "由真实材质延伸到接触、使用和细节观察", tone: "真实、触觉化、现代", layoutSystem: "材质分区、近景裁切与自然阅读动线", copyDirection: "优先中性产品观察，不把视觉文字升级为广告文案" },
-      { conceptId: "identity-motion", bigIdea: `${signature.lead}的动作逻辑`, visualMetaphor: `${signature.component}在真实互动中形成动作路径`, narrative: "从静态主视觉过渡到手持、使用中和自然表面", tone: "有节奏、直接、可信", layoutSystem: "动作对角线、互补景别与弹性信息密度", copyDirection: "短句服务动作；Hero 可完全无文案" }
+      { conceptId: "identity-structure", bigIdea: `${signature.lead}的结构轨迹`, visualMetaphor: `${signature.component}如同精密视觉坐标`, narrative: "从完整轮廓进入结构关系与关键局部", tone: "克制、清晰、产品主导", layoutSystem: "结构网格、轮廓留白与局部放大", copyDirection: "仅使用核验事实；没有合适事实时不放广告标题", productSignals },
+      { conceptId: "identity-material", bigIdea: `${signature.lead}的材质现场`, visualMetaphor: `${signature.material}成为光线与触感的叙事线索`, narrative: "由真实材质延伸到接触、使用和细节观察", tone: "真实、触觉化、现代", layoutSystem: "材质分区、近景裁切与自然阅读动线", copyDirection: "优先中性产品观察，不把视觉文字升级为广告文案", productSignals },
+      { conceptId: "identity-motion", bigIdea: `${signature.lead}的动作逻辑`, visualMetaphor: `${signature.component}在真实互动中形成动作路径`, narrative: "从静态主视觉过渡到手持、使用中和自然表面", tone: "有节奏、直接、可信", layoutSystem: "动作对角线、互补景别与弹性信息密度", copyDirection: "短句服务动作；Hero 可完全无文案", productSignals }
     ]
-  });
+  }, input);
 }
 
 function plannerMessages(input) {
@@ -97,7 +175,7 @@ function plannerMessages(input) {
     "Return at least three materially different concepts. Never emit final prompts or fixed cross-product fallback copy.",
     "If no authorized copy exists, explicitly direct downstream planning to use no copy."
   ].join(" ");
-  return { policy, payload: JSON.stringify(clone(input)) };
+  return { policy, payload: JSON.stringify({ ...clone(input), allowedProductSignals: productSignalsForInput(input) }) };
 }
 
 function responseText(payload) {
@@ -131,8 +209,14 @@ async function providerJson(config, request) {
   }
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = new Error(payload?.error?.message || `Creative concept provider returned ${response.status}`);
-    Object.assign(error, { code: "PROMPT_PROVIDER_ERROR", statusCode: response.status, provider: config.provider, model: config.model });
+    const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Creative concept provider returned ${response.status}`;
+    const error = new Error(providerMessage);
+    Object.assign(error, {
+      statusCode: response.status,
+      provider: config.provider,
+      model: config.model,
+      ...classifyPromptProviderFailure(response.status, providerMessage)
+    });
     throw error;
   }
   return payload;
@@ -171,7 +255,7 @@ async function planCreativeConceptsWithConfig(input, config = {}) {
   const raw = apiStyle === "responses" ? await requestResponses(input, config) : await requestChatCompletions(input, config);
   let parsed;
   try { parsed = JSON.parse(raw); } catch (error) { fail("Creative concept provider must return strict JSON", { cause: error.message }); }
-  return validateConceptSet(parsed);
+  return validateConceptSet(parsed, input);
 }
 
 async function planCreativeConcepts(input) {
@@ -184,4 +268,4 @@ async function planCreativeConcepts(input) {
   });
 }
 
-module.exports = { CONCEPT_SCHEMA, planCreativeConcepts, planCreativeConceptsWithConfig, validateConceptSet };
+module.exports = { CONCEPT_SCHEMA, planCreativeConcepts, planCreativeConceptsWithConfig, productSignalsForInput, validateConceptSet };

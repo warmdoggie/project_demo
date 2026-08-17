@@ -2,7 +2,7 @@ const { createHttpError } = require("../utils/errors");
 
 const ROLE_SPECS = Object.freeze({
   visual_analyzer: Object.freeze({ providerKey: "VISUAL_ANALYZER_PROVIDER", modelKey: "VISUAL_ANALYZER_MODEL", requiresImages: true, structuredOutput: true }),
-  creative_concept_planner: Object.freeze({ providerKey: "CREATIVE_CONCEPT_PLANNER_PROVIDER", modelKey: "CREATIVE_CONCEPT_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
+  creative_concept_planner: Object.freeze({ providerKey: "CREATIVE_CONCEPT_PLANNER_PROVIDER", modelKey: "CREATIVE_CONCEPT_PLANNER_MODEL", requiresImages: false, structuredOutput: true, responsesApi: true }),
   layout_planner: Object.freeze({ providerKey: "LAYOUT_PLANNER_PROVIDER", modelKey: "LAYOUT_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
   copy_agent: Object.freeze({ providerKey: "COPY_AGENT_PROVIDER", modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true }),
   creative_critic: Object.freeze({ providerKey: "CREATIVE_CRITIC_PROVIDER", modelKey: "CREATIVE_CRITIC_MODEL", requiresImages: false, structuredOutput: true })
@@ -43,7 +43,9 @@ function getPromptRoleConfig(role, env = process.env) {
   const prefix = providerEnvPrefix(provider);
   const model = value(env, roleSpec.modelKey);
   const apiStyle = LEGACY_ROLE_SPECS[role] ? "chat_completions" : promptApiStyle(provider, model);
-  const defaultPath = apiStyle === "responses" ? "/responses" : "/chat/completions";
+  const apiStyleSupported = apiStyle !== "responses" || roleSpec.responsesApi === true;
+  const defaultPath = apiStyle === "responses" && apiStyleSupported ? "/responses" : "/chat/completions";
+  const configuredPath = prefix ? value(env, `${prefix}_PATH`) : "";
   return {
     role,
     provider,
@@ -52,11 +54,12 @@ function getPromptRoleConfig(role, env = process.env) {
     apiKey: prefix ? value(env, `${prefix}_API_KEY`) : "",
     model,
     modelKey: roleSpec.modelKey,
-    path: prefix ? value(env, `${prefix}_PATH`) || defaultPath : defaultPath,
+    path: apiStyleSupported ? configuredPath || defaultPath : "/chat/completions",
     proxyUrl: prefix ? value(env, `${prefix}_PROXY_URL`) : "",
     requiresImages: roleSpec.requiresImages,
     structuredOutput: roleSpec.structuredOutput,
-    apiStyle
+    apiStyle,
+    apiStyleSupported
   };
 }
 
@@ -70,6 +73,16 @@ function getPromptRoleReadiness(role, env = process.env) {
   }
   if (config.provider === "mock") {
     return { status: "MOCK", role, provider: "mock", missing: [], invalid: [] };
+  }
+  if (!config.apiStyleSupported) {
+    return {
+      status: "MISCONFIGURED",
+      role,
+      provider: config.provider,
+      missing: [],
+      invalid: [config.modelKey],
+      reason: "RESPONSES_API_UNSUPPORTED_FOR_ROLE"
+    };
   }
   const prefix = providerEnvPrefix(config.provider);
   const required = [

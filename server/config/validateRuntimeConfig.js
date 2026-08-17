@@ -4,7 +4,7 @@ const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compati
 const RETIRED_IMAGE_MODELS = new Set(["gemini-2.5-flash-image-preview", "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"]);
 const { resolveModelContract } = require("../providers/apimartPrecisionContract");
 const { isFidelityVerificationEnabled } = require("./fidelityVerificationPolicy");
-const { CONFIGURED_ROLE_SPECS, isValidPromptProviderId } = require("./promptModelRoles");
+const { CONFIGURED_ROLE_SPECS, isValidPromptProviderId, promptApiStyle } = require("./promptModelRoles");
 
 function isTrue(value) {
   return String(value || "").toLowerCase() === "true";
@@ -61,10 +61,14 @@ function validateRuntimeConfig(env = process.env) {
   if (!["legacy_v5", "identity_creative_v1"].includes(promptPipelineDefault)) {
     errors.push("PROMPT_PIPELINE_DEFAULT must be one of: legacy_v5, identity_creative_v1");
   }
-  for (const roleSpec of Object.values(CONFIGURED_ROLE_SPECS)) {
+  for (const [role, roleSpec] of Object.entries(CONFIGURED_ROLE_SPECS)) {
     const provider = String(env[roleSpec.providerKey] || "").trim();
+    const model = String(env[roleSpec.modelKey] || "").trim();
     if (provider && !isValidPromptProviderId(provider)) {
       errors.push(`${roleSpec.providerKey} must contain only letters, digits, underscores, or hyphens`);
+    }
+    if (role !== "creative_planner" && provider && promptApiStyle(provider, model) === "responses" && roleSpec.responsesApi !== true) {
+      errors.push(`${roleSpec.modelKey} requires a Responses adapter for ${role}`);
     }
   }
   if (fidelityVerificationEnabled && !SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {

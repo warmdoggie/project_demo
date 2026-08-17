@@ -123,15 +123,16 @@ function validateLayoutIr(value) {
 }
 
 function identityOnlyText(productIdentity) {
-  return ["textAnchors", "visualObservations"]
+  return ["textAnchors", "logoAnchors", "visualObservations"]
     .flatMap((field) => Array.isArray(productIdentity?.[field]) ? productIdentity[field] : [])
     .filter((item) => item?.authorization === "visual_identity_only")
-    .map((item) => String(item.text || item.value || "").trim())
+    .flatMap((item) => [item.text, item.value, item.name, item.label, item.content, item.copy])
+    .map((item) => String(item || "").trim())
     .filter(Boolean);
 }
 
 function normalizedCopyText(value) {
-  return String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function verifiedFactMap(value) {

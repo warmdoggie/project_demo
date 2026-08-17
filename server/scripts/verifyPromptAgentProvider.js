@@ -7,7 +7,7 @@ const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPro
 const { normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
-const { ROLE_SPECS, getPromptRoleConfig } = require("../config/promptModelRoles");
+const { ROLE_SPECS, getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
 const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
 const { validateRuntimeConfig } = require("../config/validateRuntimeConfig");
 
@@ -239,7 +239,8 @@ async function main() {
       narrative: "从整体工具进入使用动作与尖端细节",
       tone: "利落专业",
       layoutSystem: "技术网格与局部放大",
-      copyDirection: "仅在有核验事实时使用短句"
+      copyDirection: "仅在有核验事实时使用短句",
+      productSignals: ["fact:productName:precision tool"]
     }))
   };
   let responsesRequest;
@@ -265,6 +266,35 @@ async function main() {
   expect(responsesRequest.body.text?.format?.type === "json_schema" && !responsesRequest.body.response_format, "Responses planner uses native structured output instead of response_format");
   expect(responsesProxyPreflight === 1 && responsesRequest.dispatcher === responsesDispatcher, "Responses planner honors configured proxy preflight and dispatcher routing");
 
+  const responsesFailureCases = [
+    { status: 401, message: "invalid api key", code: "INVALID_API_KEY", failureCategory: "authentication" },
+    { status: 403, message: "model not authorized", code: "MODEL_NOT_AUTHORIZED", failureCategory: "authentication" },
+    { status: 429, message: "rate limited", code: "RATE_LIMITED", failureCategory: "rate_limit" },
+    { status: 400, message: "invalid request", code: "PROMPT_PROVIDER_ERROR", failureCategory: "validation" },
+    { status: 500, message: "upstream unavailable", code: "PROMPT_PROVIDER_ERROR", failureCategory: "upstream" }
+  ];
+  for (const expectedFailure of responsesFailureCases) {
+    let failure;
+    try {
+      await planCreativeConceptsWithConfig({
+        productIdentity: { components: [{ name: "精密尖端" }] },
+        verifiedFacts: { productName: "Precision Tool" },
+        styleReferences: [],
+        userDirection: ""
+      }, {
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "secret",
+        model: "gpt-5.6-sol",
+        apiStyle: "responses",
+        fetchImpl: async () => response({ error: { message: expectedFailure.message } }, expectedFailure.status)
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure?.code === expectedFailure.code && failure?.failureCategory === expectedFailure.failureCategory, `Responses ${expectedFailure.status} keeps stable provider classification`);
+  }
+
   let qwenRequest;
   await planCreativeConceptsWithConfig({
     productIdentity: { components: [{ name: "精密尖端" }] },
@@ -283,6 +313,24 @@ async function main() {
   });
   expect(qwenRequest.url === "https://qwen.example.test/v1/chat/completions", "Qwen planner keeps the Chat Completions endpoint");
   expect(Array.isArray(qwenRequest.body.messages) && qwenRequest.body.response_format?.type === "json_object", "Qwen planner keeps messages and response_format");
+
+  const unsupportedResponsesEnv = {
+    PROMPT_PROVIDER_OPENAI_BASE_URL: "https://api.openai.com/v1",
+    PROMPT_PROVIDER_OPENAI_API_KEY: "secret",
+    VISUAL_ANALYZER_PROVIDER: "openai",
+    VISUAL_ANALYZER_MODEL: "gpt-5.6-sol",
+    COPY_AGENT_PROVIDER: "openai",
+    COPY_AGENT_MODEL: "gpt-5.6-terra"
+  };
+  const unsupportedVisualConfig = getPromptRoleConfig("visual_analyzer", unsupportedResponsesEnv);
+  const unsupportedCopyConfig = getPromptRoleConfig("copy_agent", unsupportedResponsesEnv);
+  expect(unsupportedVisualConfig.path !== "/responses" && unsupportedVisualConfig.apiStyleSupported === false, "Visual analyzer never receives a Responses endpoint until it has a Responses payload adapter");
+  expect(unsupportedCopyConfig.path !== "/responses" && unsupportedCopyConfig.apiStyleSupported === false, "Copy agent never receives a Responses endpoint until it has a Responses payload adapter");
+  expect(getPromptRoleReadiness("visual_analyzer", unsupportedResponsesEnv).reason === "RESPONSES_API_UNSUPPORTED_FOR_ROLE", "Visual GPT-5.6 capability fails readiness clearly");
+  expect(getPromptRoleReadiness("copy_agent", unsupportedResponsesEnv).reason === "RESPONSES_API_UNSUPPORTED_FOR_ROLE", "Copy GPT-5.6 capability fails readiness clearly");
+  const unsupportedRoleRuntime = validateRuntimeConfig({ STORAGE_DRIVER: "postgres", DATABASE_URL: "postgres://test", ...unsupportedResponsesEnv });
+  expect(unsupportedRoleRuntime.errors.some((error) => error.includes("VISUAL_ANALYZER_MODEL") && error.includes("Responses adapter")), "Runtime config rejects unsupported visual GPT-5.6 routing");
+  expect(unsupportedRoleRuntime.errors.some((error) => error.includes("COPY_AGENT_MODEL") && error.includes("Responses adapter")), "Runtime config rejects unsupported copy GPT-5.6 routing");
 
   const identityLayout = {
     layoutFamily: "precision_grid",
@@ -331,6 +379,23 @@ async function main() {
     copy: { source: "verified_claim", text: "Verified Claim", factRef: "claim_1" }
   }, { productIdentity: { textAnchors: [] }, verifiedFacts: [{ factId: "claim_1", value: "Verified Claim" }] });
   expect(verifiedCopy.copy.factRef === "claim_1", "Verified claim copy accepts an exact authorized fact reference and value");
+  const identityOnlyVariants = [
+    { collection: "textAnchors", field: "text", value: "FRAME TEXT" },
+    { collection: "logoAnchors", field: "value", value: "FRAME VALUE" },
+    { collection: "logoAnchors", field: "name", value: "FRAME NAME" },
+    { collection: "visualObservations", field: "label", value: "FRAME LABEL" },
+    { collection: "visualObservations", field: "content", value: "FRAME CONTENT" },
+    { collection: "visualObservations", field: "copy", value: "FRAME COPY" }
+  ];
+  for (const variant of identityOnlyVariants) {
+    await expectReject(() => Promise.resolve(validateIdentityCreativeItem({
+      ...copyFreeHero,
+      copy: { source: "product_observation", text: `Observed ${variant.value.toLowerCase().replace(/\s+/g, "-")} detail`, factRef: null }
+    }, {
+      productIdentity: { [variant.collection]: [{ [variant.field]: variant.value, authorization: "visual_identity_only" }] },
+      verifiedFacts: { productName: "Precision Tool" }
+    })), "VALIDATION_ERROR", `${variant.collection}.${variant.field} visual-identity-only text cannot become product-observation ad copy`);
+  }
 
   const registry = buildFactRegistry({ productName: "Velvet Lip Gloss", brand: "FRAME" });
   const sourceItems = [{ copy: { factRefs: ["fact_product_name", "brand_name"] } }];

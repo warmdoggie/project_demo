@@ -36,6 +36,7 @@ const {
   succeedPromptStage
 } = require("./promptExecutionRun");
 const { coordinateSuiteDiversity } = require("./creativeDiversityCoordinatorV1");
+const { validateConceptSet } = require("../agents/identityCreativePlanner");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -493,6 +494,13 @@ function summarizeIdentity(productIdentityIr) {
   return JSON.parse(JSON.stringify(Object.fromEntries(fields.filter((field) => Object.hasOwn(source, field)).map((field) => [field, source[field]]))));
 }
 
+function deepFreeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const nested of Object.values(value)) deepFreeze(nested);
+  return value;
+}
+
 async function planIdentityCreativeSuite(input, adapters) {
   if (!adapters?.conceptPlanner?.planCreativeConcepts || !adapters?.slotPlanner?.planSlots) {
     throw validation("Identity creative planning requires concept and slot planner adapters");
@@ -503,15 +511,16 @@ async function planIdentityCreativeSuite(input, adapters) {
     styleReferences: input.styleReferences || [],
     userDirection: String(input.userDirection || "")
   };
-  const conceptSet = await adapters.conceptPlanner.planCreativeConcepts(JSON.parse(JSON.stringify(conceptInput)));
-  const concept = conceptSet?.concepts?.[0];
+  const plannedConceptSet = await adapters.conceptPlanner.planCreativeConcepts(JSON.parse(JSON.stringify(conceptInput)));
+  const conceptSet = deepFreeze(validateConceptSet(plannedConceptSet, conceptInput));
+  const concept = conceptSet.concepts[0];
   if (!concept) throw validation("Creative concept planning returned no selectable concept");
-  const diversityAssignments = coordinateSuiteDiversity({ concept, slots: input.slots });
+  const diversityAssignments = deepFreeze(JSON.parse(JSON.stringify(coordinateSuiteDiversity({ concept, slots: input.slots }))));
   const isolatedInput = JSON.parse(JSON.stringify(input));
   const planned = await adapters.slotPlanner.planSlots({
     ...isolatedInput,
-    conceptSet,
-    diversityAssignments
+    conceptSet: JSON.parse(JSON.stringify(conceptSet)),
+    diversityAssignments: JSON.parse(JSON.stringify(diversityAssignments))
   });
   const rawItems = Array.isArray(planned) ? planned : planned?.items;
   if (!Array.isArray(rawItems)) throw validation("Identity slot planner must return an item array");

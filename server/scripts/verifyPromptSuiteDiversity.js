@@ -1,6 +1,6 @@
 const { buildSuiteDiversityBlueprint, validatePromptSuiteDiversity } = require("../services/promptSuiteDiversity");
 const { getSlotSkill } = require("../services/temuSlotSkills");
-const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
+const { planCreativeConceptsWithConfig, validateConceptSet } = require("../agents/identityCreativePlanner");
 const { validateLayoutIr } = require("../agents/creativeIrValidator");
 const { coordinateSuiteDiversity } = require("../services/creativeDiversityCoordinatorV1");
 const { planIdentityCreativeSuite } = require("../services/promptOptimizationService");
@@ -100,8 +100,44 @@ const concepts = await planCreativeConceptsWithConfig({ productIdentity: precisi
 const otherConcepts = await planCreativeConceptsWithConfig({ productIdentity: glossIdentity, verifiedFacts: glossIdentity.verifiedFacts, styleReferences: [], userDirection: "" }, { provider: "mock" });
 expect(concepts.concepts.length >= 3, "Concept planning returns at least three product-specific directions");
 expect(concepts.concepts.every((concept) => concept.bigIdea && concept.visualMetaphor && concept.layoutSystem), "Every concept carries an idea, metaphor, and layout system");
+expect(concepts.concepts.every((concept) => Array.isArray(concept.productSignals) && concept.productSignals.some((signal) => signal.startsWith("component:precision_tip:") && signal.length > "component:precision_tip:".length)), "Every concept cites an explicit current-product identity signal with evidence descriptors");
 expect(!JSON.stringify(concepts).includes("Discover the Details"), "Concept planning never injects the retired fixed fallback copy");
 expect(concepts.concepts[0].bigIdea !== otherConcepts.concepts[0].bigIdea, "Different product identities do not collapse to one fixed concept");
+expect(await expectReject(
+  () => Promise.resolve(validateConceptSet(otherConcepts, { productIdentity: precisionIdentity, verifiedFacts: precisionIdentity.verifiedFacts })),
+  "A concept set for another product must not validate against the current identity"
+), "Product-bound concepts are not interchangeable between identities");
+const sharedIdTool = { components: [{ componentId: "body", name: "拉丝金属精密笔身", geometry: "细长锥形", material: "拉丝金属", color: "银色" }], verifiedFacts: {} };
+const sharedIdGloss = { components: [{ componentId: "body", name: "透明唇釉管身", geometry: "圆柱形", material: "高光透明塑料", color: "玫瑰色" }], verifiedFacts: {} };
+const sharedIdToolConcepts = await planCreativeConceptsWithConfig({ productIdentity: sharedIdTool, verifiedFacts: sharedIdTool.verifiedFacts }, { provider: "mock" });
+expect(await expectReject(
+  () => Promise.resolve(validateConceptSet(sharedIdToolConcepts, { productIdentity: sharedIdGloss, verifiedFacts: sharedIdGloss.verifiedFacts })),
+  "Reusable component IDs must not make concepts interchangeable"
+), "Product signals include evidence descriptors beyond reusable identity IDs");
+const verboseIdentity = {
+  components: [{
+    componentId: "verbose_component",
+    name: "n".repeat(90),
+    geometry: "g".repeat(90),
+    material: "m".repeat(90),
+    color: "c".repeat(90)
+  }],
+  verifiedFacts: {}
+};
+const verboseConcepts = await planCreativeConceptsWithConfig({ productIdentity: verboseIdentity, verifiedFacts: verboseIdentity.verifiedFacts }, { provider: "mock" });
+expect(verboseConcepts.concepts.every((concept) => concept.productSignals.every((signal) => signal.length <= 300)), "Verbose identity descriptors remain plannable within the product-signal contract");
+const verboseFactIdentity = {
+  components: [{ componentId: "short_component", name: "Short component" }],
+  verifiedFacts: { productName: "p".repeat(400) }
+};
+const verboseFactConcepts = await planCreativeConceptsWithConfig({ productIdentity: verboseFactIdentity, verifiedFacts: verboseFactIdentity.verifiedFacts }, { provider: "mock" });
+expect(verboseFactConcepts.concepts.every((concept) => concept.productSignals.every((signal) => signal.length <= 300)), "Verbose verified facts remain plannable within the product-signal contract");
+const fallbackVariant = JSON.parse(JSON.stringify(concepts));
+fallbackVariant.concepts[0].copyDirection = "  DIS-COVER the DETAILS  ";
+expect(await expectReject(
+  () => Promise.resolve(validateConceptSet(fallbackVariant, { productIdentity: precisionIdentity, verifiedFacts: precisionIdentity.verifiedFacts })),
+  "Normalized fixed fallback variants must be rejected"
+), "Fixed fallback detection normalizes case, whitespace, and punctuation");
 
 const identitySlots = ["hero", "core_selling_point", "usage_scene", "product_detail"].map((slotType, index) => ({
   slotType,
@@ -174,7 +210,7 @@ const plannedSuite = await planIdentityCreativeSuite({
     async planSlots(input) {
       planningOrder.push("slots");
       expect(input.diversityAssignments.length === identitySlots.length, "Slot planning receives the complete pre-generation diversity assignment");
-      expect(input.conceptSet === concepts, "Slot planning receives the selected product-specific concept set");
+      expect(JSON.stringify(input.conceptSet) === JSON.stringify(concepts) && input.conceptSet !== concepts, "Slot planning receives an isolated selected product-specific concept set");
       return { items: input.diversityAssignments.map((assignment, index) => ({
         ...identityItemFor(assignment, index),
         diversityAssignment: index === 0 ? Object.fromEntries(Object.entries(assignment).reverse()) : assignment
@@ -183,7 +219,48 @@ const plannedSuite = await planIdentityCreativeSuite({
   }
 });
 expect(planningOrder.join(",") === "concept,slots", "Product concepts are planned before any per-slot planning call");
-expect(plannedSuite.conceptSet === concepts && plannedSuite.diversityAssignments.length === 4 && plannedSuite.items.length === 4, "Suite planning returns auditable concepts, assignments, and slot items");
+expect(JSON.stringify(plannedSuite.conceptSet) === JSON.stringify(concepts) && plannedSuite.conceptSet !== concepts && plannedSuite.diversityAssignments.length === 4 && plannedSuite.items.length === 4, "Suite planning returns a validated concept snapshot, assignments, and slot items");
+let aliasedPlannerAssignments;
+const aliasSafeSuite = await planIdentityCreativeSuite({
+  productIdentityIr: precisionIdentity,
+  verifiedFacts: precisionIdentity.verifiedFacts,
+  slots: identitySlots
+}, {
+  conceptPlanner: { planCreativeConcepts: async () => concepts },
+  slotPlanner: { planSlots: async (input) => {
+    aliasedPlannerAssignments = input.diversityAssignments;
+    const validItems = JSON.parse(JSON.stringify(input.diversityAssignments)).map(identityItemFor);
+    input.diversityAssignments[1] = input.diversityAssignments[0];
+    return { items: validItems };
+  } }
+});
+expect(aliasSafeSuite.diversityAssignments[0].slotInstanceId !== aliasSafeSuite.diversityAssignments[1].slotInstanceId, "A malicious adapter cannot alias authoritative diversity assignments");
+expect(Object.isFrozen(aliasSafeSuite.diversityAssignments) && Object.isFrozen(aliasSafeSuite.diversityAssignments[0]), "Returned authoritative assignments stay deeply frozen");
+expect(aliasSafeSuite.diversityAssignments !== aliasedPlannerAssignments, "Slot planning receives a clone rather than the authoritative assignment array");
+
+let genericSlotCalls = 0;
+const genericConceptSet = JSON.parse(JSON.stringify(concepts));
+genericConceptSet.concepts = genericConceptSet.concepts.map((concept) => ({ ...concept, productSignals: ["component:generic-product"] }));
+expect(await expectReject(() => planIdentityCreativeSuite({
+  productIdentityIr: precisionIdentity,
+  verifiedFacts: precisionIdentity.verifiedFacts,
+  slots: identitySlots
+}, {
+  conceptPlanner: { planCreativeConcepts: async () => genericConceptSet },
+  slotPlanner: { planSlots: async () => { genericSlotCalls += 1; return { items: [] }; } }
+}), "Generic injected concepts must fail before slot planning"), "Orchestration validates injected concept product signals");
+expect(genericSlotCalls === 0, "Invalid generic concepts never reach per-slot planning");
+
+let maliciousSlotCalls = 0;
+expect(await expectReject(() => planIdentityCreativeSuite({
+  productIdentityIr: precisionIdentity,
+  verifiedFacts: precisionIdentity.verifiedFacts,
+  slots: identitySlots
+}, {
+  conceptPlanner: { planCreativeConcepts: async () => ({ ...concepts, finalPrompt: "bypass concept boundary" }) },
+  slotPlanner: { planSlots: async () => { maliciousSlotCalls += 1; return { items: [] }; } }
+}), "Injected final prompt fields must fail before slot planning"), "Orchestration rejects finalPrompt/prompt fields from injected concept adapters");
+expect(maliciousSlotCalls === 0, "Malicious concept fields never reach per-slot planning");
 expect(await expectReject(() => planIdentityCreativeSuite({
   productIdentityIr: precisionIdentity,
   verifiedFacts: precisionIdentity.verifiedFacts,
