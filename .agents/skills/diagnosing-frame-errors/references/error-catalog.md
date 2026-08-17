@@ -64,6 +64,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **History downloads**
 
+## `保存历史只显示最新 50 张，旧图片不可见`
+
+- Module: `server/services/historyService.js`, `server/routes/history.js`, `historyPagination.js`, `app.js`
+- Trigger: 当前用户拥有超过 50 条可见生成历史时打开“保存历史”，或使用制作方式/采纳状态筛选查找较早记录。
+- Error signature: 历史网格始终最多 50 张且没有页码或加载入口；全量“生成图片”统计明显大于可见历史数量，较早记录仍存在于 PostgreSQL 但无法从页面访问。
+- Misleading wrapper: “全部”筛选看起来表示全部历史，实际只在后端默认截取的最新 50 条上执行前端筛选。
+- Root cause: `listHistory` 在完整过滤结果末尾使用默认 `limit=50` 的 `.slice(0, limit)`，集合路由只返回 `items`，前端请求不传分页参数也没有导航；制作方式和采纳状态又在这 50 条返回后才由浏览器过滤。
+- Fix: 新增先做权限与业务筛选、再排序分页的 `listHistoryPage`，路由返回页码元数据；前端固定每页 50 张并渲染页码，筛选改为服务端全量筛选，翻页或换筛选时清空不可见选择。
+- Regression test: `server/scripts/verifyHistoryPagination.js` 证明 126 条记录按 50/50/26 无重复无遗漏分页，并覆盖筛选、越界页与权限；`server/scripts/verifyHistoryPaginationUi.js` 和 `server/scripts/verifyHistorySelection.js` 覆盖页码窗口、边界禁用、请求参数和翻页清空选择。
+- Verification: `npm.cmd run verify:history-pagination`; `npm.cmd run verify:history-pagination-ui`; `npm.cmd run verify:history-selection`; `npm.cmd run verify:history-adoption-read-model`; `npm.cmd run verify:history-batch-adoption-ui`; `npm.cmd run verify:history-download`; `npm.cmd run verify:history-download-route`; `npm.cmd run verify:history-ui`; `npm.cmd run verify:generation-adoption-metrics`; `npm.cmd run verify:generation-adoption-metrics-ui`; `npm.cmd run verify:workspace-reads`; `npm.cmd run verify:http`; `npm.cmd run verify:production-artifacts`; `npm.cmd run encoding:check`
+- Evidence: `c181267` plus local PostgreSQL acceptance showing 131 unique visible records across 50/50/31 and July records on page 3.
+- Confirmed: `2026-08-17`
+- Supersedes: None
+
 ## Selected history images download only once or compete for navigation
 
 - Module: `app.js`, `historySelection.js`
