@@ -158,6 +158,53 @@ async function verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts() {
   );
 }
 
+async function verifyHomepageButtonsUseTheWorkspaceEntryProducer() {
+  const entrySource = app.slice(
+    app.indexOf('document.querySelectorAll("[data-method]")'),
+    app.indexOf('document.querySelectorAll(".choice")')
+  );
+  const buttons = ["suite", "single"].map((method) => ({
+    dataset: { method },
+    listeners: {},
+    addEventListener(type, listener) { this.listeners[type] = listener; }
+  }));
+  const noticeClasses = new Set();
+  const notice = {
+    textContent: "",
+    classList: {
+      add(value) { noticeClasses.add(value); },
+      remove(value) { noticeClasses.delete(value); }
+    }
+  };
+  const launched = [];
+  const shownViews = [];
+  let launchError = null;
+  const context = {
+    document: {
+      querySelectorAll: (selector) => selector === "[data-method]" ? buttons : [],
+      querySelector: (selector) => selector === "#methodNotice" ? notice : null
+    },
+    launchGenerationWorkflow: async (workflowType) => {
+      launched.push(workflowType);
+      if (launchError) throw launchError;
+    },
+    showView: (view) => shownViews.push(view)
+  };
+  vm.runInNewContext(entrySource, context, { filename: "generation-entry.behavior.js" });
+
+  buttons[0].listeners.click();
+  buttons[1].listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(launched, ["suite", "single"]);
+  assert.deepEqual(shownViews, [], "Homepage suite/single buttons must not bypass draft activation with showView");
+
+  launchError = new Error("工作区尚未准备好，请登录后重试。");
+  buttons[0].listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(notice.textContent, launchError.message);
+  assert.equal(noticeClasses.has("show"), true, "Entry activation failures must be visible instead of silent");
+}
+
 async function verifyPromotionKeepsAnotherDraftActive() {
   let activeRef = { source: "local-draft", id: "draft_b" };
   const promoted = [];
@@ -1611,6 +1658,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyReadMarkerListFailureStillRendersTasks();
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts();
+  await verifyHomepageButtonsUseTheWorkspaceEntryProducer();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
   await verifyPromotedActiveTaskRetainsProjectionIdentity();
@@ -1634,7 +1682,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 143 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 148 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

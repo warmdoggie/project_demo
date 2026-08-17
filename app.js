@@ -123,6 +123,33 @@ async function startNewGenerationWorkflow(workflowType, {
   return createDraft(workflowType);
 }
 
+function createGenerationWorkflowEntry({
+  getCoordinator = () => null,
+  getTaskList = () => null,
+  clearActive = async () => {},
+  resetPrecision = () => {},
+  resetSku = () => {},
+  showView: showTargetView = () => {}
+} = {}) {
+  return async (workflowType) => {
+    const coordinator = getCoordinator();
+    if (!coordinator || typeof coordinator.createDraft !== "function") {
+      const error = new Error("工作区尚未准备好，请登录后重试。");
+      error.code = "GENERATION_WORKSPACE_NOT_READY";
+      throw error;
+    }
+    const result = await startNewGenerationWorkflow(workflowType, {
+      clearActive,
+      createDraft: (nextWorkflowType) => coordinator.createDraft(nextWorkflowType),
+      resetPrecision,
+      resetSku,
+      showView: showTargetView
+    });
+    await getTaskList()?.refresh?.();
+    return result;
+  };
+}
+
 function createGenerationWorkspaceFacade({
   getActiveWorkspaceRef,
   setActiveWorkspaceRef,
@@ -493,6 +520,7 @@ if (typeof module !== "undefined" && module.exports) {
     createSuiteSlotAutosaveClickHandler,
     mergeReferenceLibrarySelection,
     createGenerationWorkspaceFacade,
+    createGenerationWorkflowEntry,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
     dispatchGenerationWorkspace,
@@ -699,6 +727,17 @@ let generationDraftStore = null;
 let generationWorkspaceCoordinator = null;
 let generationWorkspaceTaskList = null;
 let generationActiveWorkspaceRef = null;
+const launchGenerationWorkflow = createGenerationWorkflowEntry({
+  getCoordinator: () => generationWorkspaceCoordinator,
+  getTaskList: () => generationWorkspaceTaskList,
+  clearActive: async () => {
+    await generationWorkspaceCoordinator.deactivate();
+    generationActiveWorkspaceRef = null;
+  },
+  resetPrecision: () => window.PrecisionWorkspace?.reset?.(),
+  resetSku: () => window.FrameSkuImageWorkspace?.newTask?.(),
+  showView
+});
 const generationDraftAutosave = createDraftAutosaveController({
   isCurrent: (ref) => generationActiveWorkspaceRef?.source === ref?.source && generationActiveWorkspaceRef?.id === ref?.id
 });
@@ -855,18 +894,7 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
       skuImage: "sku_image",
       precision: "precision"
     })[document.body.dataset.view] || null,
-    createWorkflow: (workflowType) => {
-      return startNewGenerationWorkflow(workflowType, {
-        clearActive: async () => {
-          await generationWorkspaceCoordinator.deactivate();
-          generationActiveWorkspaceRef = null;
-        },
-        createDraft: (nextWorkflowType) => generationWorkspaceCoordinator.createDraft(nextWorkflowType),
-        resetPrecision: () => window.PrecisionWorkspace?.reset?.(),
-        resetSku: () => window.FrameSkuImageWorkspace?.newTask?.(),
-        showView
-      });
-    },
+    createWorkflow: launchGenerationWorkflow,
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
     canDeleteServerTask: (entry) => FrameWorkspaceAccess.canMutate(entry.ownerUserId),
     onDeleted: async (deleted) => {
@@ -1065,9 +1093,17 @@ document.querySelectorAll("[data-method]").forEach((button) => {
       showView(method);
       return;
     }
-    if (method === "suite" || method === "single" || method === "precision") {
+    if (method === "suite" || method === "single") {
       notice.classList.remove("show");
-      showView(method === "suite" ? "promptOptimization" : method);
+      void launchGenerationWorkflow(method).catch((error) => {
+        notice.textContent = error.message || "新建任务失败，请重试。";
+        notice.classList.add("show");
+      });
+      return;
+    }
+    if (method === "precision") {
+      notice.classList.remove("show");
+      showView(method);
       return;
     }
     notice.textContent = "暂不支持这种制作方式。";
