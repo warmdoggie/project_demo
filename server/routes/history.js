@@ -23,8 +23,8 @@ function createHistoryRouter(dependencies = {}) {
 
   router.get("/", requireAuth, async (req, res, next) => {
     try {
-      const items = await historyService.listHistory(req.query, req.currentUser);
-      sendSuccess(res, { items });
+      const result = await historyService.listHistoryPage(req.query, req.currentUser);
+      sendSuccess(res, result);
     } catch (error) {
       next(error);
     }

@@ -12,6 +12,9 @@
 
     return {
       selectedIds,
+      clear() {
+        selectedIds.clear();
+      },
       reconcile(records) {
         const allowed = new Set(records.filter(downloadable).map((record) => record.id));
         for (const id of selectedIds) {
