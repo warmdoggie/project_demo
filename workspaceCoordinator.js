@@ -160,7 +160,12 @@
         if (disposed || token !== activeToken || controller.signal.aborted) return;
         activeRef = nextRef;
         try {
-          await renderWorkspace(workspace, { workspaceRef: nextRef, token, signal: controller.signal });
+          await renderWorkspace(workspace, {
+            workspaceRef: nextRef,
+            token,
+            signal: controller.signal,
+            isCurrent: () => !disposed && token === activeToken && !controller.signal.aborted
+          });
         } catch (error) {
           if (disposed || token !== activeToken || controller.signal.aborted || error?.name === "AbortError") return;
           const failure = await reportActivationFailure(error, nextRef);

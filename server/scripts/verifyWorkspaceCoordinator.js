@@ -1479,6 +1479,30 @@ async function verifyAutosaveSerializesWithPromotionDeletion() {
     "Promotion deletion must run after an in-flight autosave so the draft cannot be resurrected");
 }
 
+async function verifyActivationRenderContextTracksCurrentWorkspace() {
+  const contexts = [];
+  const coordinator = createWorkspaceCoordinator({
+    currentUserId: "user_a",
+    draftStore: {
+      get: async (_userId, id) => ({ id, userId: "user_a", workflowType: "suite" }),
+      put: async () => {},
+      delete: async () => {}
+    },
+    loadServerTask: async () => { throw new Error("No server task expected"); },
+    saveActiveView: async () => {},
+    renderWorkspace: async (_workspace, context) => contexts.push(context)
+  });
+
+  await coordinator.activate({ source: "local-draft", id: "draft_context_a", workflowType: "suite" });
+  assert.equal(typeof contexts[0].isCurrent, "function");
+  assert.equal(contexts[0].isCurrent(), true);
+
+  await coordinator.activate({ source: "local-draft", id: "draft_context_b", workflowType: "suite" });
+  assert.equal(contexts[0].isCurrent(), false);
+  assert.equal(contexts[1].isCurrent(), true);
+  coordinator.dispose();
+}
+
 async function main() {
   await verifySwitchIsolation();
   await verifyDeactivateSavesAndAbortsActiveWorkspace();
@@ -1514,7 +1538,8 @@ async function main() {
   await verifySupersededNewDraftCleanupWaitsForItsPendingSave();
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 98 })}\n`);
+  await verifyActivationRenderContextTracksCurrentWorkspace();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 99 })}\n`);
 }
 
 main().catch((error) => {

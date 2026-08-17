@@ -177,7 +177,21 @@ function reviewBatch(states = ["ready", "ready", "failed"]) {
         modelResult: { values: acceptedValues, repaired: false, provenance: {} },
         reviewFlags: []
       },
-      { sampleId: "sample-failed", state: states[2], attemptCount: 2, applicableFields: fields, failure: { category: "timeout", retryable: true } }
+      {
+        sampleId: "sample-failed",
+        state: states[2],
+        attemptCount: 2,
+        applicableFields: fields,
+        failure: {
+          category: "invalid_response",
+          retryable: true,
+          code: "INCOMPLETE_RESPONSE",
+          finishReason: "length",
+          providerRequestId: "request-safe-1",
+          providerCallCount: 2,
+          responseKeys: ["code", "data"]
+        }
+      }
     ]
   };
 }
@@ -349,6 +363,12 @@ async function verify() {
   assert.match(html, /就绪 2/);
   assert.match(html, /失败 1/);
   assert.match(html, /data-development-prefill-retry="sample-failed"/);
+  assert.match(html, /INCOMPLETE_RESPONSE/);
+  assert.match(html, /finish: length/);
+  assert.match(html, /request: request-safe-1/);
+  assert.match(html, /calls: 2/);
+  assert.match(html, /keys: code, data/);
+  assert.doesNotMatch(html, /rawResponse|authorization|imageUrl/i);
   assert.match(html, /低置信度/);
   assert.match(html, /关键字段/);
   assert.match(html, /data-development-prefill-field="enum-field"/);

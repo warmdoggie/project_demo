@@ -5,6 +5,7 @@ const { patchSlot, summarizeSlots } = require("./generationState");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 const { createHttpError } = require("../utils/errors");
 const { createGenerationScheduler } = require("./generationScheduler");
+const { createGenerationSlotLease } = require("./generationSlotLease");
 const { revisionBudgetExpired, revisionTimeoutError } = require("./revisionDeadline");
 
 const recoveryTimers = new Map();
@@ -171,7 +172,7 @@ function retryDelayMs(error, currentAttempt) {
 async function runWork(value) {
   const { jobId, slotId } = parseWorkId(value);
   try {
-    await runSlot(jobId, slotId);
+    await generationSlotLease.run({ jobId, slotId }, () => runSlot(jobId, slotId));
   } catch (error) {
     const status = Number(error.status || error.statusCode);
     error.retryBeforeExecution = error.code !== "GENERATION_JOB_NOT_FOUND"
@@ -179,6 +180,8 @@ async function runWork(value) {
     throw error;
   }
 }
+
+const generationSlotLease = createGenerationSlotLease({ schedule: scheduleSlot });
 
 const scheduler = createGenerationScheduler({
   globalConcurrency: Math.max(1, Number(process.env.GENERATION_GLOBAL_CONCURRENCY || 12)),

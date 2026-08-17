@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { CONSTRAINT_PACK_ARTIFACT_TYPE, validateResearchConstraintPack } = require("../visualResearch/constraintAdapter");
 const { validateVisualConstraintPack } = require("./constraintCompiler");
 const { getFieldDefinition } = require("./ontologyCatalog");
 const { reviewLabel } = require("../services/promptReviewLocalization");
@@ -59,6 +60,12 @@ function chineseRuleText(item, allowedOriginals = []) {
   localizationError(item);
 }
 
+function researchRuleText(item, allowedOriginals = []) {
+  const localized = chineseRuleText(item, allowedOriginals);
+  if (!/[\u3400-\u9fff]/u.test(localized)) localizationError(item);
+  return localized;
+}
+
 function localizedStructuredValue(value, item, allowedOriginals = []) {
   if (Array.isArray(value)) return value.map((entry) => localizedStructuredValue(entry, item, allowedOriginals)).join("、");
   if (typeof value === "number") return String(value);
@@ -83,6 +90,7 @@ function renderFieldRule(item, prefix, context) {
 
 function renderVerifiedConstraintRule(item, context = {}) {
   const allowedOriginals = context.allowedOriginals || [];
+  if (context.researchPack) return researchRuleText(item, allowedOriginals);
   if (item.code.startsWith("identity_lock_")) {
     const label = IDENTITY_LOCK_LABELS[item.code.slice("identity_lock_".length)];
     if (!label) localizationError(item);
@@ -145,8 +153,12 @@ function verificationInput(artifact, dependencies, authority) {
 function renderVisualConstraintSections(artifact, dependencies, authority) {
   if (artifact == null) return null;
   const context = verificationInput(artifact, dependencies, authority);
-  const pack = validateVisualConstraintPack(context.artifact, context.dependencies, context.authority);
+  const researchPack = context.artifact?.artifactType === CONSTRAINT_PACK_ARTIFACT_TYPE;
+  const pack = researchPack
+    ? validateResearchConstraintPack(context.artifact, context.dependencies, context.authority)
+    : validateVisualConstraintPack(context.artifact, context.dependencies, context.authority);
   const renderContext = {
+    researchPack,
     allowedOriginals: (context.dependencies.factRegistry?.facts || [])
       .filter((fact) => fact.lockLevel === "exact")
       .map((fact) => fact.value)

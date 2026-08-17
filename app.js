@@ -549,10 +549,15 @@ const views = {
     eyebrow: "审核返修",
     title: "审核与返修"
   },
+  visualResearch: {
+    el: document.querySelector("#visualResearchView"),
+    eyebrow: "视觉研究",
+    title: "AI 视觉研究"
+  },
   visualAnnotation: {
     el: document.querySelector("#visualAnnotationView"),
     eyebrow: "视觉本体",
-    title: "视觉标注"
+    title: "严格标注模式"
   }
 };
 
@@ -686,6 +691,7 @@ const workspaceRefreshCoordinator = window.FrameWorkspaceRefreshCoordinator.crea
     setText("#workspaceCumulativeAdoptionCount", "0");
   }
 });
+let directVisualAnalysisWorkspace = null;
 let generationDraftStore = null;
 let generationWorkspaceCoordinator = null;
 let generationWorkspaceTaskList = null;
@@ -1005,6 +1011,11 @@ const workflowDefinitions = {
 };
 function showView(requestedName) {
   const name = requestedName === "suite" ? "promptOptimization" : requestedName;
+  if (name === "visualAnnotation" && !window.FrameVisualAnnotationWorkspace?.isStrictModeAllowed(currentUser)) {
+    showView("visualResearch");
+    return;
+  }
+  if (name !== "visualResearch") directVisualAnalysisWorkspace?.hide();
   document.body.dataset.view = name;
   Object.entries(views).forEach(([key, view]) => {
     view.el.classList.toggle("active", key === name);
@@ -1020,6 +1031,13 @@ function showView(requestedName) {
   if (name === "productLibrary") loadProductCards();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
+  if (name === "visualResearch" && !directVisualAnalysisWorkspace) {
+    directVisualAnalysisWorkspace = window.DirectVisualAnalysisWorkspace.createController({
+      request: apiRequest,
+      root: views.visualResearch.el
+    });
+  }
+  if (name === "visualResearch") directVisualAnalysisWorkspace.show();
   if (name === "visualAnnotation" && !visualAnnotationWorkspace) {
     visualAnnotationWorkspace = window.FrameVisualAnnotationWorkspace.create({
       request: apiRequest,
@@ -2959,7 +2977,15 @@ function updateAuthUI(user) {
   const generationSessionToken = generationWorkspaceSessionEpoch.begin();
   if (previousIdentityKey !== nextIdentityKey) workspaceRefreshCoordinator.invalidate();
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
-  if (previousIdentityKey !== nextIdentityKey && views.visualAnnotation.el.classList.contains("active")) showView("workspace");
+  if (previousIdentityKey !== nextIdentityKey) {
+    directVisualAnalysisWorkspace?.destroy();
+    directVisualAnalysisWorkspace = null;
+    if (views.visualAnnotation.el.classList.contains("active") || views.visualResearch.el.classList.contains("active")) showView("workspace");
+  }
+  const strictAnnotationNavigation = document.querySelector("[data-admin-visual-annotation]");
+  if (strictAnnotationNavigation) {
+    strictAnnotationNavigation.hidden = !window.FrameVisualAnnotationWorkspace?.isStrictModeAllowed(currentUser);
+  }
   const avatar = document.querySelector("#authAvatar");
   const name = document.querySelector("#authUserName");
   const role = document.querySelector("#authUserRole");

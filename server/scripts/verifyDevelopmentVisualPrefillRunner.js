@@ -87,8 +87,14 @@ async function verifySequentialWakeAndSafeInputs() {
       if (input.sampleId === "sample-2" && failSecond) {
         throw Object.assign(new Error("secret upstream body"), {
           failureCategory: "invalid_response",
+          code: "INCOMPLETE_RESPONSE",
+          finishReason: "length",
+          providerRequestId: "request-safe-1",
+          providerCallCount: 2,
+          responseKeys: ["code", "data"],
           rawResponse: "secret provider payload",
-          apiKey: "secret credential"
+          apiKey: "secret credential",
+          unrestricted: "SECRET unrestricted"
         });
       }
       return validResult;
@@ -120,7 +126,15 @@ async function verifySequentialWakeAndSafeInputs() {
     projectId: "project-1",
     sampleId: "sample-2",
     claimId: "claim-2",
-    failure: { category: "invalid_response", retryable: true }
+    failure: {
+      category: "invalid_response",
+      retryable: true,
+      code: "INCOMPLETE_RESPONSE",
+      finishReason: "length",
+      providerRequestId: "request-safe-1",
+      providerCallCount: 2,
+      responseKeys: ["code", "data"]
+    }
   }], "runner failures must omit provider messages, payloads, and credentials");
   assert.strictEqual(inputs[0].asset, asset1, "the stored asset object must reach the existing private-image loader path");
   assert.deepEqual(inputs[0].context, context, "annotation context must be derived from the stored sample");

@@ -24,6 +24,8 @@ const versionRoutes = require("./routes/versions");
 const verificationReportRoutes = require("./routes/verificationReports");
 const visualAnnotationRoutes = require("./routes/visualAnnotations");
 const developmentVisualPrefillRoutes = require("./routes/developmentVisualPrefill");
+const visualResearchRoutes = require("./routes/visualResearch");
+const directVisualAnalysisRoutes = require("./routes/directVisualAnalysis");
 const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
@@ -35,6 +37,8 @@ const { ensureDefaultUser } = require("./services/authService");
 const generationRunner = require("./services/generationRunner");
 const imageProcessingRunner = require("./services/imageProcessingRunner");
 const { developmentVisualPrefillRunner } = require("./services/developmentVisualPrefillRunner");
+const visualResearchRunner = require("./services/visualResearchRunner");
+const { scheduleVisualResearchRecovery } = visualResearchRunner;
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 const { getPool } = require("./repositories/postgresRepository");
 const {
@@ -125,11 +129,13 @@ app.use("/api", generationJobRoutes);
 app.use("/api", skuImageRoutes);
 app.use("/api/visual-annotations/projects/:projectId/development-prefill", developmentVisualPrefillRoutes);
 app.use("/api/visual-annotations", visualAnnotationRoutes);
+app.use("/api/visual-research", visualResearchRoutes);
+app.use("/api/direct-visual-analysis", directVisualAnalysisRoutes);
 
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historySelection.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historySelection.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 
@@ -163,7 +169,16 @@ const ready = ensureDatabase()
   .then(() => imageProcessingRunner.recoverInterruptedJobs())
   .then(() => process.env.NODE_ENV === "development"
     ? developmentVisualPrefillRunner.recoverInterruptedBatches()
-    : []);
+    : [])
+  .then(() => {
+    scheduleVisualResearchRecovery({
+      recover: () => visualResearchRunner.recoverInterruptedRuns(),
+      onError: (error) => console.error("Visual research background recovery failed", {
+        code: error?.code || "VISUAL_RESEARCH_RECOVERY_FAILED",
+        category: error?.category || "unknown"
+      })
+    });
+  });
 
 if (require.main === module) {
   ready.then(() => {

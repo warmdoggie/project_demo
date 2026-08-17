@@ -95,6 +95,15 @@ async function listReferenceAssets(filters = {}, actorInput) {
     });
 }
 
+async function getReferenceAsset(id, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const asset = findReferenceForAccess(db, normalizeString(id), actor, "read");
+  if (asset.deletionPending === true) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
+  const owner = ownerSummary(db, asset.ownerUserId, actor);
+  return owner === undefined ? asset : { ...asset, owner };
+}
+
 function localUploadPath(url) {
   if (!String(url || "").startsWith("/uploads/")) return null;
   return path.join(uploadsDir, path.basename(url));
@@ -211,5 +220,6 @@ async function deleteReferenceAsset(id, actorInput, options = {}) {
 module.exports = {
   createReferenceAsset,
   deleteReferenceAsset,
+  getReferenceAsset,
   listReferenceAssets
 };

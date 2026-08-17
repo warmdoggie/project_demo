@@ -1,6 +1,7 @@
 const net = require("net");
 
 const RETRYABLE_CATEGORIES = new Set(["network", "timeout", "rate_limit", "upstream"]);
+const DETERMINISTIC_PROVIDER_FAILURE = /(?:requested option|unsupported (?:option|parameter|capability)|invalid request|isn't supported|is not supported)/i;
 
 function transportError(message, details = {}) {
   const error = new Error(message);
@@ -34,6 +35,10 @@ function classifyTransportError(error, context = {}) {
     retryable: RETRYABLE_CATEGORIES.has(failureCategory),
     userMessage
   };
+}
+
+function providerFailureCategory(message, fallback = "upstream") {
+  return DETERMINISTIC_PROVIDER_FAILURE.test(String(message || "")) ? "validation" : fallback;
 }
 
 async function assertLocalProxyAvailable(proxyUrl, options = {}) {
@@ -88,5 +93,6 @@ async function withTransientRetry(operation, options = {}) {
 module.exports = {
   assertLocalProxyAvailable,
   classifyTransportError,
+  providerFailureCategory,
   withTransientRetry
 };

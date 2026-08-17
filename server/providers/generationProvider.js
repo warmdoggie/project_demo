@@ -14,7 +14,8 @@ const providers = {
 
 function resolveProviderName(input = {}) {
   const operationMode = String(input.operationMode || "").trim();
-  if (["guided_edit", "exact_edit"].includes(operationMode)) {
+  const acceptedTask = Boolean(String(input.upstreamTaskId || "").trim());
+  if (acceptedTask || ["guided_edit", "exact_edit"].includes(operationMode)) {
     return input.modelConfig?.provider || process.env.AI_PROVIDER || "mock";
   }
   return process.env.AI_PROVIDER || input.modelConfig?.provider || "mock";

@@ -29,6 +29,10 @@
     return result;
   }
 
+  function isStrictModeAllowed(user) {
+    return user?.role === "admin";
+  }
+
   function create(options = {}) {
     if (typeof options.request !== "function") throw new Error("request is required");
     if (typeof options.getCurrentUser !== "function") throw new Error("getCurrentUser is required");
@@ -761,6 +765,16 @@
       return `<section class="development-visual-prefill-report"><h4>开发验证报告</h4><div>${labels.map((label) => `<span>${escapeHtml(label)}</span>`).join("")}</div>${metrics}</section>`;
     }
 
+    function developmentFailureDiagnosticsMarkup(failure = {}) {
+      const details = [];
+      if (failure.code) details.push(failure.code);
+      if (failure.finishReason !== undefined && failure.finishReason !== null) details.push(`finish: ${failure.finishReason}`);
+      if (failure.providerRequestId) details.push(`request: ${failure.providerRequestId}`);
+      if (Number.isInteger(failure.providerCallCount)) details.push(`calls: ${failure.providerCallCount}`);
+      if (Array.isArray(failure.responseKeys) && failure.responseKeys.length) details.push(`keys: ${failure.responseKeys.join(", ")}`);
+      return details.length ? `<small>${details.map(escapeHtml).join(" · ")}</small>` : "";
+    }
+
     function developmentPrefillMarkup(hostKey) {
       if (options.getCurrentUser()?.role !== "admin" || developmentPrefill.capability !== "allowed"
         || !developmentPrefill.projectId || developmentPrefill.projectId !== admin.projectId) return "";
@@ -780,7 +794,7 @@
       const smokeDetails = smoke?.modelResult ? `<dl class="development-visual-prefill-smoke-details"><div><dt>提供商 / 模型</dt><dd>${escapeHtml(provenance.provider || batch.provider || "-")} / ${escapeHtml(provenance.resolvedModel || batch.resolvedModel || provenance.requestedModel || batch.requestedModel || "-")}</dd></div><div><dt>验证</dt><dd>${smoke.modelResult.repaired ? "修复后通过" : "通过"}</dd></div><div><dt>延迟</dt><dd>${escapeHtml(provenance.providerLatencyMs ?? "-")} ms</dd></div><div><dt>令牌</dt><dd>${usage.available ? escapeHtml(usage.totalTokens ?? "-") : "不可用"}</dd></div><div><dt>实际提供商调用</dt><dd>${escapeHtml(provenance.providerCallCount ?? "-")}</dd></div><div><dt>剩余图片 / 最大调用</dt><dd>${escapeHtml(projectedRemainingImageCount)} / ${escapeHtml(projectedRemainingCompletionCount)}</dd></div></dl>` : "";
       const approval = batch && ["ready", "confirmed"].includes(smoke?.state) && !batch.remainingApprovedAt
         ? `<button type="button" data-development-prefill-approve-remaining${pending.has("approve") ? " disabled" : ""}>批准剩余 ${escapeHtml(projectedRemainingImageCount)} 张图片（最多 ${escapeHtml(projectedRemainingCompletionCount)} 次提供商调用）</button>` : "";
-      const failures = samples.filter((sample) => sample.state === "failed").map((sample) => `<article class="development-visual-prefill-failure"><span>${escapeHtml(sample.sampleId)} · ${escapeHtml(sample.failure?.category || "unknown")}</span>${sample.failure?.retryable ? `<button type="button" data-development-prefill-retry="${escapeHtml(sample.sampleId)}">重试（最多 ${escapeHtml(maxCompletionCountPerImage)} 次提供商调用，可能产生费用）</button>` : ""}</article>`).join("");
+      const failures = samples.filter((sample) => sample.state === "failed").map((sample) => `<article class="development-visual-prefill-failure"><span>${escapeHtml(sample.sampleId)} · ${escapeHtml(sample.failure?.category || "unknown")}</span>${developmentFailureDiagnosticsMarkup(sample.failure)}${sample.failure?.retryable ? `<button type="button" data-development-prefill-retry="${escapeHtml(sample.sampleId)}">重试（最多 ${escapeHtml(maxCompletionCountPerImage)} 次提供商调用，可能产生费用）</button>` : ""}</article>`).join("");
       return `<section class="development-visual-prefill-panel">
         <header><div><p class="eyebrow">Development only</p><h3>测试真实预标注</h3><p>与正式 A/B 标注和裁决完全分离。</p></div>${batch ? "" : `<button type="button" data-development-prefill-smoke${pending.has("smoke") ? " disabled" : ""}>确认费用并测试 1 张图片（最多 2 次提供商调用）</button>`}</header>
         ${progress}${smokeDetails}${approval}${failures}
@@ -1722,5 +1736,5 @@
     };
   }
 
-  return { chunks, create };
+  return { chunks, create, isStrictModeAllowed };
 }));

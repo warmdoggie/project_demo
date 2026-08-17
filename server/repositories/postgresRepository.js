@@ -43,6 +43,15 @@ async function ensureDatabase() {
           PRIMARY KEY (collection, id)
         );
         CREATE INDEX IF NOT EXISTS idx_records_collection ON records(collection);
+        CREATE TABLE IF NOT EXISTS generation_slot_claims (
+          job_id TEXT NOT NULL,
+          slot_id TEXT NOT NULL,
+          claim_id TEXT NOT NULL,
+          worker_id TEXT NOT NULL,
+          lease_expires_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (job_id, slot_id)
+        );
       `);
     })().catch((error) => {
       databaseReady = undefined;
@@ -159,6 +168,54 @@ async function claimImageProcessingJob(jobId, claim) {
     return result.rows[0]?.data || null;
   });
 }
+
+async function claimGenerationSlot(jobId, slotId, claim) {
+  await ensureDatabase();
+  const result = await getPool().query(
+    `INSERT INTO generation_slot_claims (
+       job_id, slot_id, claim_id, worker_id, lease_expires_at, updated_at
+     ) VALUES ($1, $2, $3, $4, $6::timestamptz, $5::timestamptz)
+     ON CONFLICT (job_id, slot_id) DO UPDATE SET
+       claim_id = EXCLUDED.claim_id,
+       worker_id = EXCLUDED.worker_id,
+       lease_expires_at = EXCLUDED.lease_expires_at,
+       updated_at = EXCLUDED.updated_at
+     WHERE generation_slot_claims.lease_expires_at <= $5::timestamptz
+     RETURNING lease_expires_at`,
+    [jobId, slotId, claim.claimId, claim.workerId, claim.now, claim.leaseExpiresAt]
+  );
+  if (result.rowCount) {
+    return { claimed: true, leaseExpiresAt: result.rows[0].lease_expires_at.toISOString() };
+  }
+  const active = await getPool().query(
+    `SELECT lease_expires_at FROM generation_slot_claims WHERE job_id = $1 AND slot_id = $2`,
+    [jobId, slotId]
+  );
+  return {
+    claimed: false,
+    leaseExpiresAt: active.rows[0]?.lease_expires_at?.toISOString()
+  };
+}
+
+async function renewGenerationSlotClaim(jobId, slotId, claim) {
+  await ensureDatabase();
+  const result = await getPool().query(
+    `UPDATE generation_slot_claims
+     SET lease_expires_at = $4::timestamptz, updated_at = CURRENT_TIMESTAMP
+     WHERE job_id = $1 AND slot_id = $2 AND claim_id = $3`,
+    [jobId, slotId, claim.claimId, claim.leaseExpiresAt]
+  );
+  return result.rowCount === 1;
+}
+
+async function releaseGenerationSlotClaim(jobId, slotId, claim) {
+  await ensureDatabase();
+  const result = await getPool().query(
+    `DELETE FROM generation_slot_claims WHERE job_id = $1 AND slot_id = $2 AND claim_id = $3`,
+    [jobId, slotId, claim.claimId]
+  );
+  return result.rowCount === 1;
+}
 async function claimVisualAnnotationProject(projectId, claim) {
   return withMutationTransaction(async (client) => {
     const result = await client.query(`UPDATE records SET data = data || $2::jsonb, updated_at = $3::timestamptz
@@ -226,12 +283,15 @@ async function finalizeVisualAnnotationProject(projectId, claim, prepare) {
 
 module.exports = {
   ensureDatabase,
+  claimGenerationSlot,
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
   getPool,
   readDatabase,
+  releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
+  renewGenerationSlotClaim,
   updateDatabase,
   writeDatabase
 };
