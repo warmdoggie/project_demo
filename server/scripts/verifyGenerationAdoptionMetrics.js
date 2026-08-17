@@ -18,19 +18,24 @@ function metricsDatabase() {
     { id: "asset_a_deleted", taskId: "task_a", type: "generated_output" },
     { id: "asset_a_current", taskId: "task_a", type: "generated_output" },
     { id: "asset_a_legacy", taskId: "task_a", type: "generated_output" },
+    { id: "asset_a_historical", taskId: "task_a", type: "generated_output" },
     { id: "asset_a_external", taskId: "task_a", type: "generated_output" },
     { id: "asset_a_manual", taskId: "task_a", type: "generated_output" },
-    { id: "asset_b", taskId: "task_b", type: "generated_output" }
+    { id: "asset_b", taskId: "task_b", type: "generated_output" },
+    { id: "asset_c", taskId: "task_c", type: "generated_output" }
   ];
+  db.tasks.push({ id: "task_c", ownerUserId: "user_c", title: "C Task" });
   db.generatedVersions = [
     { id: "version_a_standard", taskId: "task_a", assetId: "asset_a_standard", status: "generated" },
     { id: "version_a_deleted", taskId: "task_a", assetId: "asset_a_deleted", status: "deleted", isSelected: true, selectionCount: 1 },
     { id: "version_a_current", taskId: "task_a", assetId: "asset_a_current", status: "generated", isSelected: true, selectionCount: 2 },
     { id: "version_a_legacy", taskId: "task_a", assetId: "asset_a_legacy", status: "generated", isSelected: true },
+    { id: "version_a_historical", taskId: "task_a", assetId: "asset_a_historical", status: "generated", isSelected: false, selectionCount: 1 },
     { id: "version_a_external", taskId: "task_a", assetId: "asset_a_external", sourceType: "external", status: "generated", isSelected: true, selectionCount: 9 },
     { id: "version_a_manual", taskId: "task_a", assetId: "asset_a_manual", sourceType: "manual", status: "generated", isSelected: true, selectionCount: 9 },
     { id: "version_a_missing_asset", taskId: "task_a", assetId: "asset_a_missing", status: "generated", isSelected: true, selectionCount: 9 },
-    { id: "version_b", taskId: "task_b", assetId: "asset_b", status: "generated", isSelected: true, selectionCount: 1 }
+    { id: "version_b", taskId: "task_b", assetId: "asset_b", status: "generated", isSelected: true, selectionCount: 1 },
+    { id: "version_c", taskId: "task_c", assetId: "asset_c", status: "generated", isSelected: false, selectionCount: 0 }
   ];
   return db;
 }
@@ -77,14 +82,25 @@ async function main() {
 
     assert.equal(fullAssetScanCount, 0, "Aggregation must not rescan the asset array for each version");
     assert.deepEqual(userMetrics, {
-      generatedImageCount: 4,
-      currentAdoptedCount: 2,
-      cumulativeAdoptionCount: 4
+      generatedImageCount: 5,
+      adoptedImageCount: 4,
+      adoptionRate: 0.8
     });
     assert.deepEqual(await metricsService.getGenerationAdoptionMetrics(admin), {
-      generatedImageCount: 5,
-      currentAdoptedCount: 3,
-      cumulativeAdoptionCount: 5
+      generatedImageCount: 7,
+      adoptedImageCount: 5,
+      adoptionRate: 5 / 7
+    });
+    assert.equal(userMetrics.adoptedImageCount <= userMetrics.generatedImageCount, true);
+    assert.deepEqual(await metricsService.getGenerationAdoptionMetrics({ id: "user_c", role: "designer" }), {
+      generatedImageCount: 1,
+      adoptedImageCount: 0,
+      adoptionRate: 0
+    });
+    assert.deepEqual(await metricsService.getGenerationAdoptionMetrics({ id: "user_empty", role: "designer" }), {
+      generatedImageCount: 0,
+      adoptedImageCount: 0,
+      adoptionRate: 0
     });
 
     process.env.AUTH_REQUIRED = "true";

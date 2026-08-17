@@ -95,3 +95,33 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: `656a2c9`
 - Confirmed: `2026-08-15`
 - Supersedes: None
+
+**Verification contracts**
+
+## `Sidebar should render ten semantic navigation icons`
+
+- Module: `server/scripts/verifyUiV2.js`, `index.html`
+- Trigger: Run `npm.cmd run verify:ui-v2` after adding or renaming a semantic sidebar destination.
+- Error signature: `Error: Sidebar should render ten semantic navigation icons` or a stale required-label assertion.
+- Misleading wrapper: None
+- Root cause: The verifier hard-coded both the total navigation count and an older label list, so valid navigation additions failed the contract even when every item still had exactly one label, icon, and decorative SVG.
+- Fix: Derive the expected icon, label, and SVG counts from the actual `.nav-item` count, while retaining explicit assertions for required current labels.
+- Regression test: `server/scripts/verifyUiV2.js` now checks one semantic icon, one label, and one decorative SVG per sidebar navigation item.
+- Verification: `npm.cmd run verify:ui-v2`
+- Evidence: Inspected working-tree RED/GREEN evidence on `2026-08-17`.
+- Confirmed: `2026-08-17`
+- Supersedes: None
+
+## Visual research UI quote fixture renders `Quote expired; refresh required`
+
+- Module: `server/scripts/verifyVisualResearchUi.js`, `visualResearchWorkspace.js`
+- Trigger: Run `npm.cmd run verify:visual-research` after the fixed default quote expiry date used by the UI fixture has passed.
+- Error signature: Expected `/provider-test/`, but the rendered quote card contains `Quote expired; refresh required`.
+- Misleading wrapper: The production expiry behavior is correct; only the test's default wall-clock dependency is stale.
+- Root cause: Most quote tests used a fixed `2026-08-16` expiry with the real system clock, while only explicit expiry-lifecycle cases injected a deterministic clock.
+- Fix: Wrap the workspace constructor in the test with a deterministic default clock; explicit clock tests continue to override it and still exercise expiry/replacement behavior.
+- Regression test: `server/scripts/verifyVisualResearchUi.js` keeps valid default quotes visible while its explicit expired-quote fixtures still cover expiry branches.
+- Verification: `npm.cmd run verify:visual-research`
+- Evidence: Inspected working-tree RED/GREEN evidence on `2026-08-17`.
+- Confirmed: `2026-08-17`
+- Supersedes: None

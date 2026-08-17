@@ -207,12 +207,12 @@ async function main() {
   check(() => assert.equal(typeof access?.canRead, "function"));
   const metricElements = [
     context.document.querySelector("#workspaceGeneratedImageCount"),
-    context.document.querySelector("#workspaceCurrentAdoptedCount"),
-    context.document.querySelector("#workspaceCumulativeAdoptionCount")
+    context.document.querySelector("#workspaceAdoptedImageCount"),
+    context.document.querySelector("#workspaceAdoptionRate")
   ];
   metricElements.forEach((element, index) => { element.textContent = String(9 - index); });
   ui.setCurrentUser(admin);
-  check(() => assert.deepEqual(metricElements.map(({ textContent }) => textContent), ["0", "0", "0"]));
+  check(() => assert.deepEqual(metricElements.map(({ textContent }) => textContent), ["0", "0", "0.0%"]));
   check(() => assert.equal(access.canRead("user_b"), true));
   check(() => assert.equal(access.canMutate("user_admin"), true));
   check(() => assert.equal(access.canMutate("user_b"), false));

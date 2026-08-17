@@ -1,4 +1,10 @@
-const { createState, downloadSequential } = require("../../historySelection");
+const {
+  adoptableSelectedRecords,
+  createBatchAdoptionController,
+  createState,
+  downloadSequential,
+  filterRecords
+} = require("../../historySelection");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -72,7 +78,98 @@ async function main() {
   });
   expect(fetchCalls === 1 && saveCalls === 0 && unauthorized.unauthorized, "Authentication failure stops before remaining fetches or saves");
 
-  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
+  const adoptionRecords = [
+    { id: "suite-new-v1", versionId: "version_suite_v1", mode: "suite", imageUrl: "/suite-v1.png", adoptionEligible: true, hasEverBeenAdopted: false, ownerUserId: "user_a", slotId: "hero" },
+    { id: "suite-new-v2", versionId: "version_suite_v2", mode: "suite", imageUrl: "/suite-v2.png", adoptionEligible: true, hasEverBeenAdopted: false, ownerUserId: "user_a", slotId: "hero" },
+    { id: "sku-new", versionId: "version_sku", mode: "sku_image", imageUrl: "/sku.png", adoptionEligible: true, hasEverBeenAdopted: false, ownerUserId: "user_a" },
+    { id: "single-adopted", versionId: "version_single", mode: "single", imageUrl: "/single.png", adoptionEligible: true, hasEverBeenAdopted: true, ownerUserId: "user_a" },
+    { id: "manual", versionId: "version_manual", mode: "single", imageUrl: "/manual.png", adoptionEligible: false, hasEverBeenAdopted: false, ownerUserId: "user_a" },
+    { id: "foreign", versionId: "version_foreign", mode: "suite", imageUrl: "/foreign.png", adoptionEligible: true, hasEverBeenAdopted: false, ownerUserId: "user_b" },
+    { id: "revision-new", versionId: "version_revision", mode: "revision", imageUrl: "/revision.png", adoptionEligible: true, hasEverBeenAdopted: false, ownerUserId: "user_a" }
+  ];
+  expect(
+    filterRecords(adoptionRecords, { workflow: "sku_image", adoption: "unadopted" }).map(({ id }) => id).join(",") === "sku-new",
+    "SKU and unadopted filters combine"
+  );
+  expect(
+    filterRecords(adoptionRecords, { workflow: "all", adoption: "all" }).some(({ id }) => id === "revision-new"),
+    "Revision records remain visible through all results"
+  );
+  expect(
+    filterRecords(adoptionRecords, { workflow: "all", adoption: "adopted" }).map(({ id }) => id).join(",") === "single-adopted",
+    "Adopted status filter uses historical adoption"
+  );
+  expect(
+    !filterRecords(adoptionRecords, { workflow: "all", adoption: "unadopted" }).some(({ id }) => id === "manual"),
+    "Unadopted status excludes records that are not adoption eligible"
+  );
+  const mixedSelectedIds = new Set(["suite-new-v1", "single-adopted", "manual", "foreign"]);
+  expect(
+    adoptableSelectedRecords(adoptionRecords, mixedSelectedIds, (record) => record.ownerUserId === "user_a")
+      .map(({ id }) => id).join(",") === "suite-new-v1",
+    "Only writable, eligible, never-adopted records become candidates"
+  );
+
+  const adoptionState = createState();
+  ["suite-new-v1", "suite-new-v2", "single-adopted"].forEach((id) => adoptionState.toggle(id));
+  let identity = "user_a";
+  let context = "history_1";
+  const submitted = [];
+  const controller = createBatchAdoptionController({
+    getIdentityKey: () => identity,
+    getContextKey: () => context,
+    getRecords: () => adoptionRecords,
+    getSelectedIds: () => adoptionState.selectedIds,
+    canMutate: (record) => record.ownerUserId === identity,
+    submitVersionIds: async (ids) => submitted.push(ids),
+    removeSelected: (id) => adoptionState.remove(id)
+  });
+  const success = await controller.adopt();
+  expect(success.status === "succeeded" && success.count === 2, "Batch adoption succeeds atomically");
+  expect(submitted[0].join(",") === "version_suite_v1,version_suite_v2", "Different versions of one slot are submitted independently");
+  expect(adoptionState.selectedIds.has("single-adopted"), "Non-candidate download selection remains selected");
+
+  const failedState = createState();
+  failedState.toggle("suite-new-v1");
+  const failedController = createBatchAdoptionController({
+    getIdentityKey: () => "user_a",
+    getContextKey: () => "history_1",
+    getRecords: () => adoptionRecords,
+    getSelectedIds: () => failedState.selectedIds,
+    canMutate: () => true,
+    submitVersionIds: async () => { throw Object.assign(new Error("fidelity blocked"), { status: 409 }); },
+    removeSelected: (id) => failedState.remove(id)
+  });
+  const failed = await failedController.adopt();
+  expect(failed.status === "failed" && failed.error.status === 409, "Batch failure is returned to the UI");
+  expect(failedState.selectedIds.has("suite-new-v1"), "Batch failure preserves the full selection");
+
+  let resolveStale;
+  const staleSubmission = new Promise((resolve) => { resolveStale = resolve; });
+  const staleState = createState();
+  staleState.toggle("suite-new-v1");
+  const staleController = createBatchAdoptionController({
+    getIdentityKey: () => identity,
+    getContextKey: () => context,
+    getRecords: () => adoptionRecords,
+    getSelectedIds: () => staleState.selectedIds,
+    canMutate: () => true,
+    submitVersionIds: async () => staleSubmission,
+    removeSelected: (id) => staleState.remove(id)
+  });
+  identity = "user_a";
+  context = "history_1";
+  const stalePromise = staleController.adopt();
+  const busy = await staleController.adopt();
+  expect(busy.status === "busy", "A second request cannot submit while adoption is in progress");
+  identity = "user_b";
+  staleController.invalidate();
+  resolveStale();
+  const stale = await stalePromise;
+  expect(stale.status === "stale", "An identity change makes the old response stale");
+  expect(staleState.selectedIds.has("suite-new-v1"), "A stale success cannot mutate the current selection");
+
+  console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
 }
 
 main().catch((error) => {
