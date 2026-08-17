@@ -413,11 +413,58 @@ async function main() {
   const defaultCopyGeneration = await startItemGeneration(defaultCopyItem.id, {}, "designer_1");
   expect(!defaultCopyGeneration.job.prompt.userPrompt.includes(defaultCopyItem.englishAdCopyChineseMeaning), "Generation instruction excludes Chinese copy meaning");
   expect(planned.items[1].negativeInstructions.length > 0, "Compiled item retains structured negative instructions");
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => {
+      if (job.id !== generated.job.id) return job;
+      const { pipelineVersion, ...legacyJob } = job;
+      return legacyJob;
+    })
+  }));
+  const historicalSingleItemGeneration = await startItemGeneration(planned.items[1].id, {}, "designer_1");
+  expect(historicalSingleItemGeneration.job.pipelineVersion === "legacy_v5", "Historical idempotent single-item jobs read as legacy_v5");
+  expect(
+    !Object.prototype.hasOwnProperty.call((await readDatabase()).generationJobs.find((job) => job.id === generated.job.id), "pipelineVersion"),
+    "Historical idempotent single-item job reads do not mutate storage"
+  );
   const repeated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
   expect(repeated.job.id === generated.job.id, "Initial generation remains idempotent");
   const regenerated = await startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1");
   expect(regenerated.job.id !== generated.job.id, "Explicit regeneration creates a new attempt");
   expect((regenerated.job.prompt.userPrompt.match(new RegExp(escapeRegExp(planned.items[1].englishAdCopy), "g")) || []).length === 1, "Regeneration uses the shared exact-copy assembly path");
+
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? { ...plan, pipelineVersion: "identity_creative_v1" }
+      : plan),
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => {
+      if (item.id !== planned.items[1].id) return item;
+      const { pipelineVersion, ...legacyItem } = item;
+      return legacyItem;
+    })
+  }));
+  const mixedRecordGeneration = await startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1");
+  expect(mixedRecordGeneration.job.pipelineVersion === "legacy_v5", "A missing item version routes generation through legacy_v5 even when its plan is newer");
+  const mixedRecordView = await getPromptOptimization(created.plan.id, "designer_1");
+  expect(mixedRecordView.plan.pipelineVersion === "identity_creative_v1", "A persisted newer plan keeps its own pipeline version");
+  expect(
+    mixedRecordView.items.find((item) => item.id === planned.items[1].id).pipelineVersion === "legacy_v5",
+    "A missing item version reads as legacy_v5 rather than inheriting its plan version"
+  );
+  expect(
+    !Object.prototype.hasOwnProperty.call((await readDatabase()).promptOptimizationItems.find((item) => item.id === planned.items[1].id), "pipelineVersion"),
+    "Mixed historical item reads do not mutate storage"
+  );
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? { ...plan, pipelineVersion: "legacy_v5" }
+      : plan),
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id
+      ? { ...item, pipelineVersion: "legacy_v5" }
+      : item)
+  }));
 
   const groupedCreated = await createPromptOptimization({
     taskId: "task_temugloss",

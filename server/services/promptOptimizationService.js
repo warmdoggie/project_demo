@@ -52,8 +52,12 @@ function planForRead(plan) {
   return { ...plan, pipelineVersion: pipelineVersionForRead(plan) };
 }
 
-function itemForRead(item, plan) {
-  return { ...item, pipelineVersion: pipelineVersionForRead(item, pipelineVersionForRead(plan)) };
+function itemForRead(item) {
+  return { ...item, pipelineVersion: pipelineVersionForRead(item) };
+}
+
+function generationJobForRead(job) {
+  return job?.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" };
 }
 
 function planForAccess(db, planId, actor, mode) {
@@ -788,7 +792,7 @@ async function getPromptOptimization(planId, actorInput) {
   const itemIds = new Set(items.map((item) => item.id));
   return {
     plan: planForRead(plan),
-    items: items.map((item) => itemForRead(item, plan)),
+    items: items.map(itemForRead),
     verificationReports: db.verificationReports.filter((report) => itemIds.has(report.promptOptimizationItemId))
   };
 }
@@ -836,7 +840,7 @@ async function dispatchItemGeneration(itemId, input = {}, actorInput) {
   const item = itemForAccess(db, itemId, actor, "write");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.taskId !== item.taskId) ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
-  return getPromptPipeline(resolvePipelineVersion(planForRead(plan))).startItemGeneration({ itemId, input, actorInput });
+  return getPromptPipeline(resolvePipelineVersion(itemForRead(item))).startItemGeneration({ itemId, input, actorInput });
 }
 
 async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
@@ -893,7 +897,7 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
   const renderedPromptText = fidelityRepairText
     ? `${item.renderedPromptText}\n\n针对上一次产品保真失败，必须修复以下问题：${fidelityRepairText}。继续严格遵守全部产品锁定事实，不得通过改变其他产品特征规避问题。`
     : item.renderedPromptText;
-  return generationService.createGenerationJob(item.taskId, {
+  const result = await generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
     imageType: item.slotType || item.slotId,
     inputAssetIds: item.assetManifest.map((asset) => asset.assetId),
@@ -911,9 +915,10 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
     idempotencyKey,
     canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
-    pipelineVersion: pipelineVersionForRead(item, pipelineVersionForRead(plan)),
+    pipelineVersion: pipelineVersionForRead(item),
     createdBy: actorId
   }, actor);
+  return { ...result, job: generationJobForRead(result.job) };
 }
 
 module.exports = {

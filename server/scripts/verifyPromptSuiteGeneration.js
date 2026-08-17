@@ -161,6 +161,7 @@ async function main() {
   }));
   const retriedFailed = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(retriedFailed.jobs[0].job.id !== failedFirstJobId, "A persisted failed Prompt slot starts a new generation attempt");
+  expect(retriedFailed.jobs[0].job.pipelineVersion === "legacy_v5", "An explicit suite-start request retries through the legacy pipeline");
   expect(retriedFailed.jobs.slice(1).every((entry, index) => entry.job.id === result.jobs[index + 1].job.id), "Non-failed Prompt slots retain their idempotent jobs");
   const repeatedRetry = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(repeatedRetry.jobs[0].job.id === retriedFailed.jobs[0].job.id, "A refreshed suite reuses the latest non-failed retry instead of the original failed Job");
