@@ -29,8 +29,11 @@ async function main() {
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";
   process.env.AI_PROVIDER = "mock";
+  process.env.PROMPT_PIPELINE_DEFAULT = "legacy_v5";
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
 
   const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
+  const generationService = require("../services/generationService");
   const promptOptimizationService = require("../services/promptOptimizationService");
   const promptSuiteGenerationService = require("../services/promptSuiteGenerationService");
   const actor = { id: "designer_1", role: "designer" };
@@ -75,6 +78,29 @@ async function main() {
     tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [], ownerUserId: actor.id, ownershipState: "owned" }],
     assets: [{ id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" }]
   }));
+
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+  const versionedJobInput = {
+    imageType: "main",
+    prompt: { userPrompt: "Persist the selected generation contract" },
+    pipelineVersion: "identity_creative_v1",
+    compilerVersion: "identity-creative-compiler-v1",
+    identitySchemaVersion: "product-identity-ir-v2",
+    providerContractVersion: "nano-banana-generation-v1",
+    modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" }
+  };
+  const { job: versionedJob } = await generationService.createGenerationJob("task_suite", versionedJobInput, actor);
+  expect(versionedJob.modelConfig.resolution === "2K", "Generation jobs preserve model resolution");
+  expect(versionedJob.pipelineVersion === "identity_creative_v1", "Generation jobs preserve the selected pipeline version");
+  expect(versionedJob.compilerVersion === "identity-creative-compiler-v1", "Generation jobs preserve the compiler version");
+  expect(versionedJob.identitySchemaVersion === "product-identity-ir-v2", "Generation jobs preserve the identity schema version");
+  expect(versionedJob.providerContractVersion === "nano-banana-generation-v1", "Generation jobs preserve the provider contract version");
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+  await expectReject(
+    () => generationService.createGenerationJob("task_suite", versionedJobInput, actor),
+    "PIPELINE_DISABLED",
+    "Disabled identity pipeline rejects new generation jobs"
+  );
 
   const created = await createPromptOptimization({
     taskId: "task_suite",
@@ -121,6 +147,8 @@ async function main() {
   expect(new Set(result.jobs.map((entry) => entry.job.canvasSlotId)).size === 6, "Jobs must bind to distinct slot instances");
   expect(result.jobs.every((entry) => entry.job.promptOptimizationItemId), "Every job must retain its Prompt item");
   expect(result.jobs.every((entry) => entry.job.pipelineVersion === "legacy_v5"), "Every new suite job persists the legacy pipeline version");
+  expect(result.jobs.every((entry) => entry.job.compilerVersion === "prompt-compiler-v5"), "Every suite job persists its compiler version");
+  expect(result.jobs.every((entry) => entry.job.providerContractVersion === "apimart-gemini-v1"), "Every suite job persists its provider contract version");
   for (const entry of result.jobs) {
     const item = planned.items.find((candidate) => candidate.id === entry.job.promptOptimizationItemId);
     expect(item, "Every suite job maps to its compiled Prompt item");

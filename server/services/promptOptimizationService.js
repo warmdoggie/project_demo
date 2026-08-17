@@ -21,7 +21,7 @@ const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
-const { appendEnglishAdCopyInstruction, buildAssetManifest, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
+const { appendEnglishAdCopyInstruction, buildAssetManifest, generationVersionBundle, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
 const { assertPipelineCreationEnabled, getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
@@ -897,6 +897,7 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
   const renderedPromptText = fidelityRepairText
     ? `${item.renderedPromptText}\n\n针对上一次产品保真失败，必须修复以下问题：${fidelityRepairText}。继续严格遵守全部产品锁定事实，不得通过改变其他产品特征规避问题。`
     : item.renderedPromptText;
+  const versionBundle = generationVersionBundle({ pipelineVersion: pipelineVersionForRead(item), versions: item.versions });
   const result = await generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
     imageType: item.slotType || item.slotId,
@@ -915,7 +916,7 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
     idempotencyKey,
     canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
-    pipelineVersion: pipelineVersionForRead(item),
+    ...versionBundle,
     createdBy: actorId
   }, actor);
   return { ...result, job: generationJobForRead(result.job) };

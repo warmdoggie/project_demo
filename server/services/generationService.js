@@ -11,6 +11,7 @@ const { createObjectStorage } = require("../storage/objectStorage");
 const { extensionForMimeType, generationVersionKey } = require("../storage/objectKeys");
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
+const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -120,13 +121,17 @@ function normalizeInput(task, input = {}) {
       provider: normalizeString(input.modelConfig?.provider) || normalizeString(process.env.AI_PROVIDER) || "mock",
       model: normalizeString(input.modelConfig?.model),
       size: normalizeString(input.modelConfig?.size) || "1:1",
+      resolution: normalizeString(input.modelConfig?.resolution),
       quality: normalizeString(input.modelConfig?.quality) || "draft",
       seed: Number.isFinite(Number(input.modelConfig?.seed)) ? Number(input.modelConfig.seed) : undefined
     },
     parentVersionId: normalizeString(input.parentVersionId),
     canvasSlotId: normalizeString(input.canvasSlotId),
     promptOptimizationItemId: normalizeString(input.promptOptimizationItemId),
-    pipelineVersion: normalizeString(input.pipelineVersion),
+    pipelineVersion: resolvePipelineVersion(input),
+    compilerVersion: normalizeString(input.compilerVersion),
+    identitySchemaVersion: normalizeString(input.identitySchemaVersion),
+    providerContractVersion: normalizeString(input.providerContractVersion),
     idempotencyKey: normalizeString(input.idempotencyKey),
     operationMode,
     precisionOperationId: normalizeString(input.precisionOperationId),
@@ -202,6 +207,7 @@ async function createGenerationJob(taskId, input, actorInput) {
   if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
   requireOwnerWrite(actor, task.ownerUserId);
   const normalized = normalizeInput(task, { ...input, createdBy: actor.id });
+  assertPipelineCreationEnabled(normalized.pipelineVersion);
   if (task.clientSubmissionId && !normalized.idempotencyKey) {
     throw createHttpError(400, "VALIDATION_ERROR", "idempotencyKey is required for a workspace task submission");
   }
@@ -226,7 +232,10 @@ async function createGenerationJob(taskId, input, actorInput) {
     parentVersionId: normalized.parentVersionId || undefined,
     canvasSlotId: normalized.canvasSlotId || undefined,
     promptOptimizationItemId: normalized.promptOptimizationItemId || undefined,
-    pipelineVersion: normalized.pipelineVersion || undefined,
+    pipelineVersion: normalized.pipelineVersion,
+    compilerVersion: normalized.compilerVersion || undefined,
+    identitySchemaVersion: normalized.identitySchemaVersion || undefined,
+    providerContractVersion: normalized.providerContractVersion || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
     operationMode: normalized.operationMode,
     precisionOperationId: normalized.precisionOperationId || undefined,

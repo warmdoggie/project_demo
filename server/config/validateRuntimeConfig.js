@@ -36,6 +36,7 @@ function validateRuntimeConfig(env = process.env) {
   const fidelityVerificationEnabled = isFidelityVerificationEnabled(env);
   const backgroundRemovalEnabled = isTrue(env.BACKGROUND_REMOVAL_ENABLED);
   const objectStorageDriver = env.OBJECT_STORAGE_DRIVER || "local";
+  const promptPipelineDefault = String(env.PROMPT_PIPELINE_DEFAULT || "legacy_v5").trim();
 
   const generatedImageMaxBytesError = positiveInteger(env, "GENERATED_IMAGE_MAX_BYTES", 31457280, 1);
   if (generatedImageMaxBytesError) errors.push(generatedImageMaxBytesError);
@@ -56,6 +57,9 @@ function validateRuntimeConfig(env = process.env) {
   }
   if (!SUPPORTED_AI_PROVIDERS.has(aiProvider)) {
     errors.push(`AI_PROVIDER must be one of: ${[...SUPPORTED_AI_PROVIDERS].join(", ")}`);
+  }
+  if (!["legacy_v5", "identity_creative_v1"].includes(promptPipelineDefault)) {
+    errors.push("PROMPT_PIPELINE_DEFAULT must be one of: legacy_v5, identity_creative_v1");
   }
   for (const roleSpec of Object.values(ROLE_SPECS)) {
     const provider = String(env[roleSpec.providerKey] || "").trim();

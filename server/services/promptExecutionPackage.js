@@ -24,6 +24,16 @@ function fingerprintPromptInput(value) {
   return crypto.createHash("sha256").update(JSON.stringify(stableValue(value))).digest("hex");
 }
 
+function generationVersionBundle(input = {}) {
+  const versions = input.versions || {};
+  return {
+    pipelineVersion: String(input.pipelineVersion || "").trim(),
+    compilerVersion: String(input.compilerVersion || versions.compilerVersion || "").trim(),
+    identitySchemaVersion: String(input.identitySchemaVersion || versions.identitySchemaVersion || "").trim(),
+    providerContractVersion: String(input.providerContractVersion || versions.providerContractVersion || versions.providerAdapterVersion || "").trim()
+  };
+}
+
 function buildAssetManifest(assets = []) {
   return assets.map((asset, index) => ({
     assetId: String(asset.assetId || asset.id || "").trim(),
@@ -98,5 +108,6 @@ module.exports = {
   buildAssetManifest,
   createExecutionPackage,
   fingerprintPromptInput,
+  generationVersionBundle,
   stableValue
 };
