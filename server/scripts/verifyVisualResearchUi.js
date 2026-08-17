@@ -8,7 +8,13 @@ const exists = (file) => fs.existsSync(path.join(projectRoot, file));
 
 assert.ok(exists("visualResearchWorkspace.js"), "visualResearchWorkspace.js should exist");
 
-const { createVisualResearchWorkspace } = require(path.join(projectRoot, "visualResearchWorkspace.js"));
+const { createVisualResearchWorkspace: createWorkspace } = require(path.join(projectRoot, "visualResearchWorkspace.js"));
+function createVisualResearchWorkspace(options = {}) {
+  return createWorkspace({
+    clock: () => new Date("2026-08-15T00:10:00.000Z"),
+    ...options
+  });
+}
 const navigationHtml = read("index.html");
 const app = read("app.js");
 const css = read("styles.css");
