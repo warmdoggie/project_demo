@@ -18,7 +18,7 @@ const { sanitizePromptInput } = require("./promptInputSafety");
 const { getPromptAgentReadiness } = require("../config/providerReadiness");
 const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
 const promptCopyAgent = require("../agents/promptCopyAgent");
-const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
+const { validateProductIdentityIr, validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
 const { appendEnglishAdCopyInstruction, buildAssetManifest, generationVersionBundle, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
@@ -127,6 +127,20 @@ function textStyleIr(styleText) {
     graphicMotifs: [],
     sourceAssetIds: [],
     excludedIdentity: ["参考图产品", "参考图 Logo", "参考图包装文字"]
+  };
+}
+
+function verifiedIdentityFacts(plan) {
+  const verifiedClaims = (plan.claimRegistry || [])
+    .filter((claim) => ["verified", "approved"].includes(claim.status))
+    .map((claim) => claim.value);
+  return {
+    ...plan.factsSnapshot,
+    claims: verifiedClaims,
+    skuFacts: (plan.factsSnapshot.skuFacts || []).map((sku) => ({
+      ...sku,
+      facts: { ...sku.facts, claims: [] }
+    }))
   };
 }
 
@@ -263,7 +277,9 @@ async function analyzePromptOptimization(planId, actorInput) {
   });
 
   const operations = [
-    () => promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
+    () => plan.pipelineVersion === "identity_creative_v1"
+      ? promptVisualAnalyzer.analyzeProductIdentity({ facts: verifiedIdentityFacts(plan), assets: standardAssets })
+      : promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
     () => styleReferenceAssets.length
       ? promptVisualAnalyzer.analyzeStyle({ assets: styleReferenceAssets })
       : Promise.resolve({ data: textStyleIr(plan.brief?.styleText || plan.visualStyle), meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 } }),
@@ -276,7 +292,10 @@ async function analyzePromptOptimization(planId, actorInput) {
     const outcome = settled[index];
     if (outcome.status === "rejected") return failPromptStage(stageRun, outcome.reason, completedAt);
     try {
-      if (stageRun.stage === "product_visual_analysis") validateProductVisualIr(outcome.value.data, standardAssets);
+      if (stageRun.stage === "product_visual_analysis") {
+        validateProductVisualIr(outcome.value.data, standardAssets);
+        if (plan.pipelineVersion === "identity_creative_v1") validateProductIdentityIr(outcome.value.productIdentityIr, standardAssets);
+      }
       if (stageRun.stage === "style_analysis") validateStyleIr(outcome.value.data, styleReferenceAssets);
       results[stageRun.stage] = outcome.value;
       return succeedPromptStage(stageRun, outcome.value, completedAt);
@@ -321,6 +340,9 @@ async function analyzePromptOptimization(planId, actorInput) {
   const styleResult = results.style_analysis;
   const copyResult = results.copy_suggestions;
   const productVisualIr = validateProductVisualIr(productResult.data, standardAssets);
+  const productIdentityIr = plan.pipelineVersion === "identity_creative_v1"
+    ? validateProductIdentityIr(productResult.productIdentityIr, standardAssets)
+    : null;
   const styleIr = validateStyleIr(styleResult.data, styleReferenceAssets);
   const suggestedByClaim = Object.fromEntries((copyResult.items || []).map((item) => [item.claimId, item]));
   const claimRegistry = (plan.claimRegistry || []).map((claim) => {
@@ -363,6 +385,7 @@ async function analyzePromptOptimization(planId, actorInput) {
     updatedPlan = {
       ...currentPlan,
       productVisualIr,
+      ...(plan.pipelineVersion === "identity_creative_v1" ? { productIdentityIr } : {}),
       styleIr,
       claimRegistry,
       status: "analyzed",

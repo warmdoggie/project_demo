@@ -13,6 +13,27 @@ const PRODUCT_VISUAL_EXAMPLE = Object.freeze({
   uncertainties: []
 });
 
+const PRODUCT_IDENTITY_ANALYSIS_EXAMPLE = Object.freeze({
+  productVisualIr: PRODUCT_VISUAL_EXAMPLE,
+  visualAnalysis: {
+    productCount: 1,
+    referenceAssets: [{ assetId: "supplied product asset id", role: "canonical_product_identity", view: "front", confidence: 0.98 }],
+    components: [{
+      componentId: "product_body", type: "body", name: "观察到的产品主体", parentComponentId: null,
+      geometry: "观察到的几何形态", material: "观察到的材质", color: "观察到的颜色",
+      evidence: [{ assetId: "supplied product asset id", region: [0.1, 0.1, 0.9, 0.9], confidence: 0.98 }]
+    }],
+    relations: [],
+    textAnchors: [],
+    logoAnchors: [],
+    colorRegions: [],
+    materialRegions: [],
+    visualObservations: [{ observationId: "visible_geometry", type: "geometry", value: "直接可见的几何观察", confidence: 0.98 }],
+    uncertainties: [],
+    blockingIssues: []
+  }
+});
+
 const STYLE_EXAMPLE = Object.freeze({
   sourceType: "image_reference",
   composition: { layoutFamily: "观察到的构图", visualDensity: "low", negativeSpace: "top_left" },
@@ -69,6 +90,7 @@ const CREATIVE_EXAMPLE = Object.freeze({
 
 const CONTRACTS = Object.freeze({
   product_visual_ir: Object.freeze({ version: "product_visual_ir.v1", envelopeKey: "productVisualIr", example: PRODUCT_VISUAL_EXAMPLE }),
+  product_identity_analysis: Object.freeze({ version: "product_identity_analysis.v1", envelopeKey: "productIdentityAnalysis", example: PRODUCT_IDENTITY_ANALYSIS_EXAMPLE }),
   style_ir: Object.freeze({ version: "style_ir.v1", envelopeKey: "styleIr", example: STYLE_EXAMPLE }),
   visual_research_observation: Object.freeze({ version: "visual_research_observation.v1", envelopeKey: "visualResearchObservation", example: VISUAL_RESEARCH_OBSERVATION_EXAMPLE }),
   copy_suggestions: Object.freeze({ version: "copy_suggestions.v1", envelopeKey: "copySuggestions", example: COPY_EXAMPLE }),

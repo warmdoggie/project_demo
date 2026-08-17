@@ -83,6 +83,27 @@ async function main() {
     "Explicitly enabled identity pipeline creation passes the feature gate"
   );
 
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+  const identityCreated = await createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", claims: ["High shine finish"], sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  const identityAnalyzed = await analyzePromptOptimization(identityCreated.plan.id, "designer_1");
+  delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  expect(identityAnalyzed.plan.productVisualIr, "Identity analysis preserves the legacy Product Visual IR");
+  expect(identityAnalyzed.plan.productIdentityIr?.schemaVersion === "product-identity-ir-v2", "Identity analysis additionally persists Product Identity IR v2");
+  expect(identityAnalyzed.plan.productIdentityIr.referenceAssets[0].assetId === "asset_standard" && identityAnalyzed.plan.productIdentityIr.referenceAssets[0].order === 0, "Identity analysis persists the canonical asset first");
+  expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.brand === "FRAME", "Identity analysis persists human-verified facts separately");
+  expect(identityAnalyzed.plan.productIdentityIr.components.some((component) => component.componentId === "product_body"), "Identity analysis persists evidence-backed components through the production analyzer boundary");
+  expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.claims.length === 0, "Pending claims are excluded from verified identity facts");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => plan.id !== identityCreated.plan.id),
+    auditLogs: db.auditLogs.filter((entry) => entry.entityId !== identityCreated.plan.id)
+  }));
+
   await expectReject(() => createPromptOptimization({
     taskId: "task_temugloss",
     productFacts: { productName: "Velvet Lip Gloss", sourceAssetIds: ["asset_standard"] },
@@ -111,6 +132,7 @@ async function main() {
     visualStyle: "简洁高级的美妆商业风格"
   }, "designer_1");
   expect(created.plan.status === "draft", "New plan starts as draft");
+  expect(!Object.prototype.hasOwnProperty.call(created.plan, "productIdentityIr"), "Legacy plan shape remains unchanged");
   expect(created.plan.pipelineVersion === "legacy_v5", "New plans persist their resolved pipeline version");
   expect(created.plan.suiteSlots.length === 4, "Ordered slot instances persist on the plan");
   await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before analysis and review");
