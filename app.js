@@ -287,6 +287,12 @@ function captureWorkspaceOperation(identity = {}) {
   return Object.freeze({ taskId: identity.taskId || null, openToken: Number(identity.openToken || 0) });
 }
 
+function captureSuiteRevisionTargets(artboards = []) {
+  return [...artboards]
+    .map((artboard) => ({ artboard, originalVersionId: artboard?.dataset?.versionId || "" }))
+    .filter((target) => target.originalVersionId);
+}
+
 function workspaceOperationOwnsProjection(operation, identity = {}) {
   return Boolean(operation)
     && operation.taskId === (identity.taskId || null)
@@ -512,6 +518,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationActivationErrorReporter,
     createGenerationWorkspaceRuntime,
+    captureSuiteRevisionTargets,
     captureWorkspaceOperation,
     captureProductCardSelection,
     createCapturedProductCardReviewHandler,
@@ -4973,7 +4980,7 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
   if (activeGenerationReadOnly) return;
   const revision = document.querySelector(suiteUi.revisionPrompt).value.trim();
   const button = document.querySelector(suiteUi.applyRevision);
-  const targets = [...selectedSuiteImages].filter((artboard) => artboard.dataset.versionId);
+  const targets = captureSuiteRevisionTargets(selectedSuiteImages);
   const operation = captureSuiteOperation();
   if (!targets.length || !revision) {
     setSuiteFeedback("\u8bf7\u5148\u9009\u62e9\u4e00\u5f20\u56fe\u7247\uff0c\u5e76\u8f93\u5165\u5177\u4f53\u4fee\u6539\u8981\u6c42\u3002");
@@ -4981,14 +4988,14 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
   }
   button.disabled = true;
   button.textContent = "正在分别生成新版本";
-  targets.forEach((artboard) => { artboard.dataset.slotStatus = "running"; artboard.dataset.slotLabel = "正在生成新版本"; });
+  targets.forEach(({ artboard }) => { artboard.dataset.slotStatus = "running"; artboard.dataset.slotLabel = "正在生成新版本"; });
   try {
     const result = await apiRequest("/api/revision-batches", {
       method: "POST",
-      body: { versionIds: targets.map((artboard) => artboard.dataset.versionId), instruction: revision, targetScopes: ["local_effect"] }
+      body: { versionIds: targets.map((target) => target.originalVersionId), instruction: revision, targetScopes: ["local_effect"] }
     });
     const settled = await Promise.allSettled(result.items.map(async (item) => {
-      const artboard = targets.find((target) => target.dataset.versionId === item.originalVersionId);
+      const artboard = targets.find((target) => target.originalVersionId === item.originalVersionId)?.artboard;
       let detail;
       try {
         detail = await GenerationLifecycle.pollJob({

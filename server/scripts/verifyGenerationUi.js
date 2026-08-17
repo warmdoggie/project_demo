@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const {
+  captureSuiteRevisionTargets,
   captureWorkspaceOperation,
   createSingleWorkspaceState,
   resetSuiteResultsView,
@@ -27,6 +28,20 @@ function verifyWorkspaceOperationGuard() {
     "An unchanged task projection owns its async completion");
   expect(!workspaceOperationOwnsProjection(operation, { taskId: "task_b", openToken: 8 }),
     "A late task-A completion must not mutate or navigate task B");
+}
+
+function verifySuiteRevisionTargetsKeepSubmittedVersionIdentity() {
+  const first = { dataset: { versionId: "version_1" } };
+  const second = { dataset: { versionId: "version_2" } };
+  const targets = captureSuiteRevisionTargets([first, second]);
+
+  first.dataset.versionId = "version_3";
+  second.dataset.versionId = "version_4";
+
+  expect(targets[0].originalVersionId === "version_1" && targets[0].artboard === first,
+    "A suite revision must keep the submitted version identity when an async refresh updates its artboard");
+  expect(targets[1].originalVersionId === "version_2" && targets[1].artboard === second,
+    "Each selected suite artboard must retain its own submitted version identity");
 }
 
 async function verifyLatestTaskOpenWins() {
@@ -255,6 +270,66 @@ expect(lifecycle.summarizeRevisionResults([rejectedRevision("network unavailable
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+
+async function verifySuiteRevisionRefreshCannotBreakAcceptedSubmission() {
+  const revisionPrompt = { value: "Keep the product faithful" };
+  const button = {
+    disabled: false,
+    textContent: "",
+    addEventListener(_type, handler) { this.click = handler; }
+  };
+  const versionLabel = { textContent: "Original V1" };
+  const artboard = {
+    dataset: { versionId: "version_1" },
+    classList: { add() {} },
+    prepend(image) { this.image = image; },
+    querySelector(selector) { return selector === ".artboard-version" ? versionLabel : null; }
+  };
+  let feedback = "";
+  const source = app.slice(
+    app.indexOf("document.querySelector(suiteUi.applyRevision).addEventListener"),
+    app.indexOf("function setSingleFeedback")
+  );
+  const context = {
+    activeGenerationReadOnly: false,
+    apiRequest: async () => {
+      artboard.dataset.versionId = "version_from_workspace_refresh";
+      return { items: [{ originalVersionId: "version_1", jobId: "job_revision_1" }] };
+    },
+    captureSuiteRevisionTargets,
+    captureSuiteOperation: () => ({ taskId: "task_1", openToken: 1 }),
+    clearGeneratedPreview() {},
+    document: {
+      createElement: () => ({ className: "", src: "" }),
+      querySelector: (selector) => selector === "#apply" ? button : revisionPrompt
+    },
+    GenerationLifecycle: {
+      ...lifecycle,
+      pollJob: async ({ onUpdate }) => {
+        onUpdate({ job: { status: "running" } });
+        return {
+          job: { status: "succeeded" },
+          versions: [{ id: "version_2", versionNumber: 2, assetId: "asset_2" }],
+          assets: [{ id: "asset_2", url: "/revision-2.png" }]
+        };
+      }
+    },
+    imageUrlFromAsset: (asset) => asset.url,
+    loadBackendGeneration: async () => ({}),
+    selectedSuiteImages: new Set([artboard]),
+    setSuiteFeedback: (message) => { feedback = message; },
+    suiteOperationIsCurrent: () => true,
+    suiteUi: { applyRevision: "#apply", revisionPrompt: "#prompt" }
+  };
+  vm.runInNewContext(source, context, { filename: "suite-revision-handler.behavior.js" });
+
+  await button.click();
+
+  expect(feedback.startsWith("修改完成"),
+    "An accepted suite revision must not be reported as failed when workspace refresh changes the artboard version ID");
+  expect(artboard.dataset.versionId === "version_2" && artboard.image?.src === "/revision-2.png",
+    "The accepted revision result must still update the originally submitted artboard");
+}
 
 function verifyCancelledTerminalClearsStaleSingleUi() {
   const elements = new Map();
@@ -514,11 +589,13 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
 
 (async () => {
   verifyWorkspaceOperationGuard();
+  verifySuiteRevisionTargetsKeepSubmittedVersionIdentity();
   await verifyLatestTaskOpenWins();
   await verifyMissingDetailFetchesAuthoritativeTask();
   await verifyAbortedTaskOpenCannotApply();
+  await verifySuiteRevisionRefreshCannotBreakAcceptedSubmission();
   verifySuiteResultResetClearsRealProjectionState();
-  console.log(JSON.stringify({ ok: true, cases: 118 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 120 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

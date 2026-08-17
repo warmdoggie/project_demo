@@ -108,6 +108,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-17`
 - Supersedes: None
 
+## `修改失败：Cannot read properties of undefined (reading 'dataset')`，但新图稍后仍会生成
+
+- Module: `app.js`, suite revision submission handler
+- Trigger: Select a generated suite image, submit a second modification through `/api/revision-batches`, and let the workspace refresh the artboard projection while the submission response is pending.
+- Error signature: `修改失败：Cannot read properties of undefined (reading 'dataset')`; the accepted revision Job continues and its generated image can appear after a later workspace refresh.
+- Misleading wrapper: `修改失败：` wraps a client-side result-to-artboard correlation exception even though the backend accepted the revision submission.
+- Root cause: The submission captured only mutable artboard elements, then matched each response `originalVersionId` against the artboard's live `dataset.versionId` after awaiting the API. A concurrent workspace refresh could replace that live version ID, so lookup returned `undefined` and the polling callback threw while the persisted Job continued.
+- Fix: Capture immutable `{ originalVersionId, artboard }` pairs before the first await, submit those captured IDs, and correlate response items against the captured identity rather than refreshed DOM state.
+- Regression test: `verifySuiteRevisionTargetsKeepSubmittedVersionIdentity` and `verifySuiteRevisionRefreshCannotBreakAcceptedSubmission` in `server/scripts/verifyGenerationUi.js` mutate the artboard version identity while the request is pending; the old handler reports failure and misses the result, while the repaired handler updates the submitted artboard and reports completion.
+- Verification: `npm.cmd run verify:generation-ui`; `npm.cmd run verify:revision-batches`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:workspace-ui`
+- Evidence: Inspected working-tree RED/GREEN evidence on `2026-08-17`.
+- Confirmed: `2026-08-17`
+- Supersedes: None
+
 **Workspace metrics**
 
 ## Older or previous-identity adoption metrics overwrite the current workspace
