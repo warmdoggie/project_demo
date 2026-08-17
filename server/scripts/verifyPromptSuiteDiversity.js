@@ -4,6 +4,7 @@ const { planCreativeConceptsWithConfig, validateConceptSet } = require("../agent
 const { validateLayoutIr } = require("../agents/creativeIrValidator");
 const { coordinateSuiteDiversity } = require("../services/creativeDiversityCoordinatorV1");
 const { planIdentityCreativeSuite } = require("../services/promptOptimizationService");
+const { validateProductIdentityIr } = require("../services/productIdentityIr");
 
 let cases = 0;
 function expect(condition, message) { cases += 1; if (!condition) throw new Error(message); }
@@ -103,6 +104,32 @@ expect(concepts.concepts.every((concept) => concept.bigIdea && concept.visualMet
 expect(concepts.concepts.every((concept) => Array.isArray(concept.productSignals) && concept.productSignals.some((signal) => signal.startsWith("component:precision_tip:") && signal.length > "component:precision_tip:".length)), "Every concept cites an explicit current-product identity signal with evidence descriptors");
 expect(!JSON.stringify(concepts).includes("Discover the Details"), "Concept planning never injects the retired fixed fallback copy");
 expect(concepts.concepts[0].bigIdea !== otherConcepts.concepts[0].bigIdea, "Different product identities do not collapse to one fixed concept");
+const zeroSignalAsset = { id: "zero_signal_asset" };
+const zeroSignalIdentity = validateProductIdentityIr({
+  schemaVersion: "product-identity-ir-v2",
+  canonicalPrimaryAssetId: zeroSignalAsset.id,
+  referenceAssets: [{ assetId: zeroSignalAsset.id, role: "canonical_product_identity", order: 0, view: "front", confidence: 1 }],
+  components: [],
+  relations: [],
+  textAnchors: [],
+  logoAnchors: [],
+  colorRegions: [],
+  materialRegions: [],
+  verifiedFacts: {},
+  visualObservations: [],
+  mustPreserve: [zeroSignalAsset.id],
+  allowedChanges: [],
+  uncertainties: []
+}, [zeroSignalAsset]);
+const zeroSignalConceptSet = JSON.parse(JSON.stringify(concepts));
+zeroSignalConceptSet.concepts = zeroSignalConceptSet.concepts.map((concept) => ({ ...concept, productSignals: ["component:invented:signal"] }));
+let zeroSignalValidationError;
+try {
+  validateConceptSet(zeroSignalConceptSet, { productIdentity: zeroSignalIdentity, verifiedFacts: zeroSignalIdentity.verifiedFacts });
+} catch (error) {
+  zeroSignalValidationError = error;
+}
+expect(zeroSignalValidationError?.code === "VALIDATION_ERROR" && zeroSignalValidationError?.details?.field === "productIdentity", "Direct ConceptSet validation fails closed when the current identity has no allowed product signals");
 expect(await expectReject(
   () => Promise.resolve(validateConceptSet(otherConcepts, { productIdentity: precisionIdentity, verifiedFacts: precisionIdentity.verifiedFacts })),
   "A concept set for another product must not validate against the current identity"
@@ -250,6 +277,17 @@ expect(await expectReject(() => planIdentityCreativeSuite({
   slotPlanner: { planSlots: async () => { genericSlotCalls += 1; return { items: [] }; } }
 }), "Generic injected concepts must fail before slot planning"), "Orchestration validates injected concept product signals");
 expect(genericSlotCalls === 0, "Invalid generic concepts never reach per-slot planning");
+
+let zeroSignalSlotCalls = 0;
+expect(await expectReject(() => planIdentityCreativeSuite({
+  productIdentityIr: zeroSignalIdentity,
+  verifiedFacts: zeroSignalIdentity.verifiedFacts,
+  slots: identitySlots
+}, {
+  conceptPlanner: { planCreativeConcepts: async () => zeroSignalConceptSet },
+  slotPlanner: { planSlots: async () => { zeroSignalSlotCalls += 1; return { items: [] }; } }
+}), "Zero-signal identities must fail before slot planning"), "Orchestration rejects malicious provider signals when no current-product signals can be derived");
+expect(zeroSignalSlotCalls === 0, "Zero-signal identity rejection never calls the slot planner");
 
 let maliciousSlotCalls = 0;
 expect(await expectReject(() => planIdentityCreativeSuite({

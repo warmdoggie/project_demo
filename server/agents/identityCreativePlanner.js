@@ -127,11 +127,10 @@ function validateConceptSet(value, input = {}) {
     })
   };
   const allowedSignals = new Set(productSignalsForInput(input));
-  if (allowedSignals.size) {
-    for (const [index, concept] of result.concepts.entries()) {
-      const unknownSignals = concept.productSignals.filter((signal) => !allowedSignals.has(signal));
-      if (unknownSignals.length) fail("Creative concept is not grounded in the current product identity", { field: `conceptSet.concepts.${index}.productSignals`, unknownSignals });
-    }
+  if (!allowedSignals.size) fail("Product identity provides no allowed creative evidence signals", { field: "productIdentity" });
+  for (const [index, concept] of result.concepts.entries()) {
+    const unknownSignals = concept.productSignals.filter((signal) => !allowedSignals.has(signal));
+    if (unknownSignals.length) fail("Creative concept is not grounded in the current product identity", { field: `conceptSet.concepts.${index}.productSignals`, unknownSignals });
   }
   if (compactCreativeText(JSON.stringify(result)).includes("discoverthedetails")) fail("Fixed cross-product fallback copy is not allowed", { field: "conceptSet" });
   if (new Set(result.concepts.map((concept) => concept.conceptId)).size !== result.concepts.length) fail("Creative concept ids must be unique", { field: "conceptSet.concepts" });
