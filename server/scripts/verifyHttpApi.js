@@ -239,6 +239,45 @@ async function main() {
     expect(standardAssetResponse.response.status === 201 && styleAssetResponse.response.status === 201, "Prompt assets should be created");
     const standardAssetId = standardAssetResponse.payload.data.asset.id;
     const styleAssetId = styleAssetResponse.payload.data.asset.id;
+    const compileDeterministicStyle = async (visualStyle) => {
+      const created = await request(baseUrl, "/api/prompt-optimizations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          taskId,
+          productFacts: {
+            productName: "Velvet Lip Gloss",
+            brand: "FRAME",
+            dimensions: "120 × 20 mm",
+            sourceAssetIds: [standardAssetId]
+          },
+          selectedSlotIds: ["dimensions"],
+          visualStyle
+        })
+      });
+      const planId = created.payload.data.plan.id;
+      await request(baseUrl, `/api/prompt-optimizations/${planId}/analyze`, {
+        method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+      });
+      await request(baseUrl, `/api/prompt-optimizations/${planId}/review`, {
+        method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ verifiedClaimIds: [], approvedCopies: [] })
+      });
+      return request(baseUrl, `/api/prompt-optimizations/${planId}/generate`, {
+        method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+      });
+    };
+    for (const visualStyle of ["industrial", "高级 clean luxury"]) {
+      const rejectedStyle = await compileDeterministicStyle(visualStyle);
+      expect(
+        rejectedStyle.response.status === 400
+          && rejectedStyle.payload.error.code === "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED"
+          && rejectedStyle.payload.error.details?.field === "visualStyle"
+          && rejectedStyle.payload.error.details?.action === "edit_style",
+        "HTTP deterministic style rejection tells the user which field to correct"
+      );
+    }
+    const chineseStyle = await compileDeterministicStyle("工业金属质感");
+    expect(chineseStyle.response.status === 200 && chineseStyle.payload.data.items[0].renderedPromptText.includes("视觉风格：工业金属质感"), "HTTP deterministic planning preserves valid Chinese manual style semantics");
     const createdPromptPlan = await request(baseUrl, "/api/prompt-optimizations", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -314,7 +353,7 @@ async function main() {
     expect(!approvedCopyItem.renderedPromptText.includes("HIGH SHINE FINISH"), "Approved HTTP copy stays out of the Chinese review prompt");
     expect(approvedCopyItem.englishAdCopyChineseMeaning === expectedMeaning, "Approved HTTP copy retains its verified Chinese meaning or fallback");
     expect(
-      generatedPromptPlan.payload.data.items.every((item) => item.versions?.compilerVersion === "prompt-compiler-v4"
+      generatedPromptPlan.payload.data.items.every((item) => item.versions?.compilerVersion === "prompt-compiler-v5"
         && item.versions?.creativeSchemaVersion === "creative-ir-v3"),
       "HTTP planning exposes the current compiler and Creative IR semantic versions"
     );

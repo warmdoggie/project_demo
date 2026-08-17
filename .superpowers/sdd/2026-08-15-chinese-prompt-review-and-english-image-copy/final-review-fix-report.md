@@ -137,3 +137,63 @@ Environment notes:
 ## Concerns
 
 No unresolved functional concern. The two environment/timing observations above were both cleared by the required isolated/sequential verification paths.
+
+## User-authorized deterministic manual-style residual fix
+
+Date: 2026-08-17
+
+Scope: only the residual deterministic `sourceType:user_text` behavior and its compiler-version consequence.
+
+### Root cause
+
+Planner/hybrid items have a validated Chinese `creativeDirection`, but deterministic items have no Creative IR. Compiler v4 therefore rendered every non-empty deterministic manual style as the same `遵循用户指定的风格方向`, so `clean luxury`, `industrial`, mixed `高级 clean luxury`, and specific Chinese input all became indistinguishable.
+
+The existing concrete semantic value is `styleIr.composition.layoutFamily` (created from `visualStyle` by `textStyleIr()`). It can be used directly only when it is valid Chinese review text, with exact verified product originals/registered identifiers allowed. Pure or mixed unrelated English has no trustworthy Chinese semantic representation and must require user correction rather than translation or a generic placeholder.
+
+### RED
+
+- Compiler tests changed pure `industrial` and mixed `高级 clean luxury` deterministic inputs from the generic-label expectation to controlled rejection.
+- Added valid Chinese `工业金属质感`, requiring that exact semantic text in review/runtime Prompt and forbidding the generic placeholder.
+- Added exact English-copy count for the valid Chinese deterministic runtime Prompt.
+- `verify:prompt-compiler` exited `1`: deterministic English/mixed inputs were not rejected.
+- Service test persisted pure English `user_text`, then required a controlled code, actionable details, and preservation of prior Prompt items. `verify:prompt-optimization` exited `1` because planning incorrectly succeeded.
+- HTTP test created deterministic-only plans for pure English, mixed English, and valid Chinese styles. Initial `verify:http` exited `1` because the English plans did not expose a correction contract.
+- UI behavior test covers the same message/action path and retained editable state.
+- Because this residual changes deterministic compiler output after committed v4 semantics, exact visual-pilot tests were changed to require `prompt-compiler-v5`. `verify:visual-ontology-v2-integration` exited `1` while production still emitted v4.
+
+### GREEN
+
+- Planner/hybrid behavior remains first-priority and unchanged: use the current slot's validated Chinese `creativeDirection`.
+- Deterministic rendering now uses the existing `styleIr.composition.layoutFamily` (or `visualStyle` when no Style IR exists) when it passes the strict generated-Chinese check with exact verified originals/`Logo`/`SKU`/`TEMU` allowances.
+- Valid Chinese style is preserved verbatim in the same single review/runtime Prompt.
+- Pure/mixed unrelated English returns HTTP 400 `PROMPT_MANUAL_STYLE_CHINESE_REQUIRED` with `field: "visualStyle"`, `action: "edit_style"`, slot identity, structured language issue, and the Chinese instruction to edit the style and regenerate Prompt.
+- Planning error wrapping now preserves only the safe actionable field/action/slot details. Failure occurs before item commit, so prior Prompt items remain unchanged.
+- UI already surfaces the actionable message; no page-load translation, dependency, hidden English instruction, or second Prompt was added.
+- Compiler version is now `prompt-compiler-v5`; `creative_ir.v2` and `creative-ir-v3` remain unchanged because their semantics did not change in this residual.
+- The old grouped-claims fixture used an invalid English style despite testing SKU grouping; it now uses equivalent Chinese style. Explicit English/mixed rejection remains covered by the new tests.
+
+### Verification
+
+Fresh targeted passes:
+
+- `npm.cmd run encoding:check`
+- `npm.cmd run verify:prompt-agent-provider`
+- `npm.cmd run verify:prompt-visual-ir`
+- `npm.cmd run verify:prompt-visual-provider`
+- `npm.cmd run verify:prompt-compiler`
+- `npm.cmd run verify:prompt-optimization`
+- `npm.cmd run verify:prompt-suite-generation` — 54 cases
+- `npm.cmd run verify:prompt-optimization-ui` — 192 cases
+- `npm.cmd run verify:prompt-copy-agent` — 19 cases
+- `npm.cmd run verify:prompt-golden-set` — 6 fixtures, coverage/determinism 1
+- `npm.cmd run verify:fidelity-provider` — 9 cases
+- `npm.cmd run verify:prompt-visual-constraints` — compiler v5, 12 signed rule sources
+- `npm.cmd run verify:visual-ontology-v2-integration`
+- `npm.cmd run verify:visual-pilot-experiment` — v5/v3 package
+- `npm.cmd run verify:http` — 42 cases, including two actionable 400 responses and successful Chinese deterministic style
+
+Final `npm.cmd run verify` exited `0`, including Mihomo A/B, Prompt/generation/HTTP, signed visual aggregate, development prefill, and visual annotation workbench.
+
+### Concerns
+
+No unresolved concern. Arbitrary English remains blocked, valid Chinese intent remains specific, planner/hybrid Creative IR is unchanged, and exact English ad copy remains separate and appears once at runtime.

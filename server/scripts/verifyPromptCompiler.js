@@ -195,21 +195,45 @@ async function main() {
   expect(count(mixedRuntimePrompt, mixedManualStyle.englishAdCopy) === 1 && !mixedRuntimePrompt.includes("高级 clean luxury"), "Manual style runtime keeps one exact English ad copy and excludes raw style English");
 
   const deterministicManualFacts = { ...base.facts, dimensions: "120 × 20 × 20 mm" };
-  const deterministicManualStyle = compilePromptItem({
+  for (const visualStyle of ["industrial", "高级 clean luxury"]) {
+    let deterministicStyleError;
+    try {
+      compilePromptItem({
+        ...base,
+        slotInstanceId: `manual_style_${visualStyle === "industrial" ? "english" : "mixed"}`,
+        facts: deterministicManualFacts,
+        registry: buildFactRegistry(deterministicManualFacts),
+        skill: getSlotSkill("dimensions"),
+        creativeIr: null,
+        constraints: {
+          ...base.constraints,
+          visualStyle,
+          styleIr: userTextStyle(visualStyle)
+        }
+      });
+    } catch (error) {
+      deterministicStyleError = error;
+    }
+    expect(deterministicStyleError?.code === "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED", "Deterministic slot rejects manual style without a Chinese semantic representation");
+    expect(deterministicStyleError?.details?.field === "visualStyle" && deterministicStyleError.details.action === "edit_style", "Deterministic style error gives an actionable field contract");
+  }
+  const deterministicChineseStyle = compilePromptItem({
     ...base,
-    slotInstanceId: "manual_style_deterministic",
+    slotInstanceId: "manual_style_chinese",
     facts: deterministicManualFacts,
     registry: buildFactRegistry(deterministicManualFacts),
     skill: getSlotSkill("dimensions"),
     creativeIr: null,
     constraints: {
       ...base.constraints,
-      visualStyle: "高级 clean luxury",
-      styleIr: userTextStyle("高级 clean luxury")
+      visualStyle: "工业金属质感",
+      styleIr: userTextStyle("工业金属质感")
     }
   });
-  expect(deterministicManualStyle.renderedPromptText.includes("视觉风格：遵循用户指定的风格方向"), "Deterministic slot uses a registered Chinese representation for manual style intent");
-  expect(!deterministicManualStyle.renderedPromptText.includes("高级 clean luxury"), "Deterministic slot never inserts mixed manual style raw text");
+  expect(deterministicChineseStyle.renderedPromptText.includes("视觉风格：工业金属质感"), "Deterministic slot preserves a valid Chinese manual style in the single review Prompt");
+  expect(!deterministicChineseStyle.renderedPromptText.includes("遵循用户指定的风格方向"), "Specific Chinese deterministic style is not collapsed to a generic label");
+  const deterministicChineseRuntime = appendEnglishAdCopyInstruction(deterministicChineseStyle.renderedPromptText, deterministicChineseStyle.englishAdCopy);
+  expect(count(deterministicChineseRuntime, deterministicChineseStyle.englishAdCopy) === 1, "Valid Chinese deterministic style keeps one exact English ad copy at runtime");
   const reordered = compilePromptItem({
     versions: { policy: "temu-policy-v1", skillCatalog: TEMU_SKILL_CATALOG_VERSION },
     assets: [...base.assets].reverse().map((item) => ({ fileName: item.fileName, order: item.order, role: item.role, assetId: item.assetId })),
@@ -232,7 +256,7 @@ async function main() {
   expect(first.inputFingerprint === compilePromptItem(base).inputFingerprint, "Same input must have the same fingerprint");
   expect(/^[a-f0-9]{64}$/.test(first.inputFingerprint), "Fingerprint must be lowercase SHA-256");
   expect(fingerprintPromptInput({ b: 2, a: 1 }) === fingerprintPromptInput({ a: 1, b: 2 }), "Stable serialization must ignore object key order");
-  expect(PROMPT_COMPILER_VERSION === "prompt-compiler-v4" && first.versions.compilerVersion === "prompt-compiler-v4", "Compiler semantic change uses the exact v4 contract");
+  expect(PROMPT_COMPILER_VERSION === "prompt-compiler-v5" && first.versions.compilerVersion === "prompt-compiler-v5", "Deterministic manual-style semantic change uses the exact v5 compiler contract");
   expect(first.versions.creativeSchemaVersion === "creative-ir-v3", "Creative IR semantic change uses the exact v3 schema");
   expect(first.versions.skillCatalogVersion === TEMU_SKILL_CATALOG_VERSION, "Skill version must be included");
   expect(first.versions.plannerTemplateVersion && first.versions.constraintSchemaVersion && first.versions.creativeSchemaVersion, "Complete schema provenance must be included");

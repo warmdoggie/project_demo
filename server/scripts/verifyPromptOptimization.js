@@ -273,6 +273,39 @@ async function main() {
       : plan)
   }));
 
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? {
+        ...plan,
+        visualStyle: "industrial",
+        styleIr: {
+          ...persistedStyleIr,
+          sourceType: "user_text",
+          sourceAssetIds: [],
+          composition: { ...persistedStyleIr.composition, layoutFamily: "industrial" }
+        }
+      }
+      : plan)
+  }));
+  const deterministicStyleServiceError = await expectReject(
+    () => generatePlanItems(created.plan.id, "designer_1"),
+    "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED",
+    "Service rejects deterministic manual style without Chinese semantics"
+  );
+  expect(deterministicStyleServiceError.details?.field === "visualStyle" && deterministicStyleServiceError.details?.action === "edit_style", "Service preserves the actionable manual-style API details");
+  const afterDeterministicStyleFailure = await getPromptOptimization(created.plan.id);
+  expect(
+    JSON.stringify(afterDeterministicStyleFailure.items.map((item) => ({ id: item.id, promptVersion: item.promptVersion, chinesePrompt: item.chinesePrompt }))) === JSON.stringify(persistedPromptState),
+    "Manual-style validation failure preserves prior Prompt items"
+  );
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? { ...plan, visualStyle: beforeCompilerLeak.plan.visualStyle, styleIr: persistedStyleIr }
+      : plan)
+  }));
+
   const creativeItems = planned.items.filter((item) => item.creativePlan).slice(0, 2);
   const homogeneous = creativeItems.map((item) => ({ ...item, creativePlan: { ...creativeItems[0].creativePlan, slotId: item.slotId } }));
   await expectReject(() => Promise.resolve(validateCompiledSuite(homogeneous)), "VALIDATION_ERROR", "Homogeneous creative suites are rejected");
@@ -394,7 +427,7 @@ async function main() {
       { slotInstanceId: "grouped_slot_02", slotIndex: 2, slotType: "comparison" },
       { slotInstanceId: "grouped_slot_03", slotIndex: 3, slotType: "dimensions" }
     ],
-    visualStyle: "clean premium beauty"
+    visualStyle: "简洁高级美妆视觉"
   }, "designer_1");
   const groupedAnalyzed = await analyzePromptOptimization(groupedCreated.plan.id, "designer_1");
   expect(
@@ -451,7 +484,7 @@ async function main() {
   );
   expect(legacyContractError.details?.action === "replan" && legacyContractError.details?.itemId === planned.items[1].id, "Legacy contract error gives an actionable replan instruction");
   expect(
-    legacyContractError.details?.requiredVersions?.compilerVersion === "prompt-compiler-v4"
+    legacyContractError.details?.requiredVersions?.compilerVersion === "prompt-compiler-v5"
       && legacyContractError.details?.requiredVersions?.creativeSchemaVersion === "creative-ir-v3"
       && legacyContractError.details?.storedVersions?.compilerVersion === "prompt-compiler-v3"
       && legacyContractError.details?.storedVersions?.creativeSchemaVersion === "creative-ir-v2",

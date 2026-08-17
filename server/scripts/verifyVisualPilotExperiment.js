@@ -635,8 +635,8 @@ const publicArtifact = readFixture(path.join(compileDir, "public-matrix.json"));
 const privateCustody = readFixture(path.join(compileDir, "private-matrix.json"));
 expect(compiledOutput.tasks.length === 6 && compiledOutput.tasks.every((task) => (
   task.packArtifact.artifactType === "signed-visual-constraint-pack-v2"
-  && task.baseline.executionPackage.versions.compilerVersion === "prompt-compiler-v4"
-  && task.optimized.executionPackage.versions.compilerVersion === "prompt-compiler-v4"
+  && task.baseline.executionPackage.versions.compilerVersion === "prompt-compiler-v5"
+  && task.optimized.executionPackage.versions.compilerVersion === "prompt-compiler-v5"
   && task.baseline.executionPackage.versions.creativeSchemaVersion === "creative-ir-v3"
   && task.optimized.executionPackage.versions.creativeSchemaVersion === "creative-ir-v3"
   && task.baseline.fingerprint !== task.optimized.fingerprint

@@ -669,6 +669,9 @@ async function generatePlanItems(planId, actorInput) {
       stage: failedExecutionStage?.stage,
       failureCategory: failedExecutionStage?.failureCategory,
       validationIssues: failedExecutionStage?.validationIssues || [],
+      field: error?.details?.field,
+      action: error?.details?.action,
+      slotInstanceId: error?.details?.slotInstanceId,
       conflictingSlotIds: error?.details?.conflictingSlotIds || [],
       matchingDimensionKeys: error?.details?.matchingDimensionKeys || []
     });

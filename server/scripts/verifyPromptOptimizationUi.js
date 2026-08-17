@@ -888,6 +888,32 @@ async function verifyDelayedApprovalStaysWithOrigin() {
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_approval_b").items.length, 0);
 }
 
+async function verifyManualStyleCorrectionErrorIsActionable() {
+  const plan = planResultFor("task_manual_style", "Manual style");
+  const error = Object.assign(new Error("确定性图位无法自动转换当前风格描述，请将风格要求改为简体中文后重新生成 Prompt。"), {
+    code: "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED",
+    details: { field: "visualStyle", action: "edit_style" }
+  });
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      if (apiPath.endsWith("/review")) return { plan: { ...plan, status: "reviewed" } };
+      if (apiPath.endsWith("/generate")) throw error;
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_manual_style", "Manual Style", { plan }), {
+    workspaceRef: { source: "server-task", id: "task_manual_style" }
+  });
+
+  await workspaceApi.approvePromptAnalysis();
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_manual_style");
+  assert.equal(snapshot.activity.tone, "error");
+  assert.equal(snapshot.activity.message, error.message);
+  assert.equal(snapshot.items.length, 0);
+}
+
 async function verifyDelayedSaveStaysWithOrigin() {
   const saving = deferred();
   const item = promptItemFor("task_save");
@@ -1370,6 +1396,7 @@ async function verifyInjectedRequestBehavior() {
     verifyRapidSwitchesKeepLatestWorkspaceVisible,
     verifyServerTaskPlanningRetrySkipsDraftPromotion,
     verifyDelayedApprovalStaysWithOrigin,
+    verifyManualStyleCorrectionErrorIsActionable,
     verifyDelayedSaveStaysWithOrigin,
     verifyActivityCapturePreservesOtherPromptEdits,
     verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
@@ -1387,7 +1414,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 191 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 192 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

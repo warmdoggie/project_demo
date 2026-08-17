@@ -3,7 +3,7 @@ const { buildAssetManifest, createExecutionPackage } = require("./promptExecutio
 const { adaptPromptSections } = require("./promptProviderAdapter");
 const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
-const { assertChineseReviewPrompt, defaultCopyMeaning, reviewLabel } = require("./promptReviewLocalization");
+const { assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, reviewLabel } = require("./promptReviewLocalization");
 
 const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
   shape: "产品形状",
@@ -83,16 +83,30 @@ function compositionLines(skill, creativeIr) {
   ];
 }
 
-function reviewVisualStyle(creativeIr, constraints) {
+function reviewVisualStyle(creativeIr, constraints, registry, slotInstanceId) {
   if (creativeIr?.creativeDirection) return creativeIr.creativeDirection;
-  if (String(constraints?.visualStyle || "").trim()) return "遵循用户指定的风格方向";
-  return "干净、清晰、专业的电商商品视觉";
+  const styleIr = constraints?.styleIr;
+  const semanticStyle = String(
+    styleIr?.composition?.layoutFamily || constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"
+  ).trim();
+  const languageContext = {
+    allowedOriginals: (registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
+    allowedIdentifiers: ["Logo", "SKU", "TEMU"]
+  };
+  if (isGeneratedChinese(semanticStyle, languageContext)) return semanticStyle;
+  throw createHttpError(400, "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED", "确定性图位无法自动转换当前风格描述，请将风格要求改为简体中文后重新生成 Prompt。", {
+    field: "visualStyle",
+    action: "edit_style",
+    slotInstanceId,
+    repairable: false,
+    issues: [{ field: "visualStyle", issueType: "language", expected: "Simplified Chinese or an exact verified product original", actual: semanticStyle.slice(0, 120) }]
+  });
 }
 
-function atmosphereLines(creativeIr, constraints) {
-  if (!creativeIr) return [`视觉风格：${reviewVisualStyle(creativeIr, constraints)}`];
+function atmosphereLines(creativeIr, constraints, registry, slotInstanceId) {
+  if (!creativeIr) return [`视觉风格：${reviewVisualStyle(creativeIr, constraints, registry, slotInstanceId)}`];
   return [
-    `视觉风格：${reviewVisualStyle(creativeIr, constraints)}`,
+    `视觉风格：${reviewVisualStyle(creativeIr, constraints, registry, slotInstanceId)}`,
     `灯光使用柔和商业摄影逻辑：主光 ${cn(creativeIr.lighting.keyLight, "lighting.keyLight")}，补光 ${cn(creativeIr.lighting.fillLight, "lighting.fillLight")}，${cn(creativeIr.lighting.contrast, "lighting.contrast")}对比度，阴影${cn(creativeIr.lighting.shadowStyle, "lighting.shadowStyle")}`,
     `背景采用${cn(creativeIr.background.type, "background.type")}，配色使用${creativeIr.background.palette.map((value) => cn(value, "background.palette")).join("、")}，整体保持${cn(creativeIr.background.texture, "background.texture")}质感${creativeIr.background.environment ? `，场景为${cn(creativeIr.background.environment, "background.environment")}` : ""}`,
     `艺术指导保持${cn(creativeIr.artDirection.visualDensity, "artDirection.visualDensity")}视觉密度和${cn(creativeIr.artDirection.styleStrength, "artDirection.styleStrength")}风格强度，图形元素为 ${(creativeIr.artDirection.graphicMotifs || []).join("、") || "无"}`,
@@ -116,9 +130,11 @@ function productIdentityPolicyLine() {
   return `${labels.slice(0, -1).join("、")}和 ${labels.at(-1)} 必须保持；产品自带 Logo 和包装文字必须保留。`;
 }
 
-function styleReferenceLines(styleIr) {
+function styleReferenceLines(styleIr, creativeIr) {
   if (!styleIr) return [];
-  if (styleIr.sourceType === "user_text") return ["用户提供的风格方向已由规划模型转换为中文创意方向，不直接使用英文原文"];
+  if (styleIr.sourceType === "user_text") return [creativeIr
+    ? "用户提供的风格方向已由规划模型转换为中文创意方向，不直接使用英文原文"
+    : "用户提供的中文风格方向直接用于当前确定性图位，不使用未经转换的英文原文"];
   return [
     `风格参考：${styleIr.composition.layoutFamily}，视觉密度 ${cn(styleIr.composition.visualDensity, "styleIr.composition.visualDensity")}，留白 ${cn(styleIr.composition.negativeSpace, "styleIr.composition.negativeSpace")}`,
     `风格镜头：${cn(styleIr.camera.viewAngle, "styleIr.camera.viewAngle")}，${styleIr.camera.lensCharacter}`,
@@ -204,8 +220,8 @@ function compilePromptItem(input = {}) {
     ]),
     composition: linesSection("构图、位置关系与视觉动线", compositionLines(skill, creativeIr).slice(0, 4)),
     camera: linesSection("镜头、景别、角度与景深", compositionLines(skill, creativeIr).slice(4)),
-    styleReference: linesSection("风格参考", styleReferenceLines(constraints.styleIr)),
-    atmosphere: linesSection("光线、背景、配色与材质", atmosphereLines(creativeIr, constraints)),
+    styleReference: linesSection("风格参考", styleReferenceLines(constraints.styleIr, creativeIr)),
+    atmosphere: linesSection("光线、背景、配色与材质", atmosphereLines(creativeIr, constraints, registry, input.slotInstanceId)),
     copy: linesSection("英文广告文案与排版", [...copyLines(skill, creativeIr, constraints), ...approvedClaimLines(skill, creativeIr, constraints)]),
     negatives: linesSection("本图专属禁止事项", negativeInstructions.map((item) => item.text)),
     productConsistency: linesSection("产品一致性", ["严格依据产品标准参考图保持产品外观、包装结构、Logo、标签位置、颜色和材质一致。", "风格参考图只用于构图、光线和氛围，不得复制其中的商品主体。"]),
