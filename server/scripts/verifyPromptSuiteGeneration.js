@@ -120,6 +120,7 @@ async function main() {
   expect(new Set(result.jobs.map((entry) => entry.job.id)).size === 6, "Slots must not share a Generation Job");
   expect(new Set(result.jobs.map((entry) => entry.job.canvasSlotId)).size === 6, "Jobs must bind to distinct slot instances");
   expect(result.jobs.every((entry) => entry.job.promptOptimizationItemId), "Every job must retain its Prompt item");
+  expect(result.jobs.every((entry) => entry.job.pipelineVersion === "legacy_v5"), "Every new suite job persists the legacy pipeline version");
   for (const entry of result.jobs) {
     const item = planned.items.find((candidate) => candidate.id === entry.job.promptOptimizationItemId);
     expect(item, "Every suite job maps to its compiled Prompt item");
@@ -134,11 +135,20 @@ async function main() {
   );
   expect(result.jobs.map((entry) => entry.slotIndex).join(",") === "1,2,3,4,5,6", "Suite jobs must retain display order");
 
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => {
+      if (job.id !== result.jobs[0].job.id) return job;
+      const { pipelineVersion, ...legacyJob } = job;
+      return legacyJob;
+    })
+  }));
   const repeated = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(
     repeated.jobs.every((entry, index) => entry.job.id === result.jobs[index].job.id),
     "Initial suite start must be idempotent per slot"
   );
+  expect(repeated.jobs[0].job.pipelineVersion === "legacy_v5", "Historical generation jobs without a pipeline version read as legacy_v5");
 
   const failedFirstJobId = result.jobs[0].job.id;
   await updateDatabase((db) => ({

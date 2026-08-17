@@ -126,6 +126,7 @@ function normalizeInput(task, input = {}) {
     parentVersionId: normalizeString(input.parentVersionId),
     canvasSlotId: normalizeString(input.canvasSlotId),
     promptOptimizationItemId: normalizeString(input.promptOptimizationItemId),
+    pipelineVersion: normalizeString(input.pipelineVersion),
     idempotencyKey: normalizeString(input.idempotencyKey),
     operationMode,
     precisionOperationId: normalizeString(input.precisionOperationId),
@@ -225,6 +226,7 @@ async function createGenerationJob(taskId, input, actorInput) {
     parentVersionId: normalized.parentVersionId || undefined,
     canvasSlotId: normalized.canvasSlotId || undefined,
     promptOptimizationItemId: normalized.promptOptimizationItemId || undefined,
+    pipelineVersion: normalized.pipelineVersion || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
     operationMode: normalized.operationMode,
     precisionOperationId: normalized.precisionOperationId || undefined,
@@ -758,7 +760,7 @@ function buildGenerationJobDetail(db, id) {
   if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
   const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
   return {
-    job,
+    job: job.promptOptimizationItemId && !job.pipelineVersion ? { ...job, pipelineVersion: "legacy_v5" } : job,
     versions,
     assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)),
     fidelityVerificationEnabled: isFidelityVerificationEnabled()

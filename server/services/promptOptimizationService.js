@@ -24,6 +24,7 @@ const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClai
 const { appendEnglishAdCopyInstruction, buildAssetManifest, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
+const { assertPipelineCreationEnabled, getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const {
   appendAuditEntries,
   completedAuditEntries,
@@ -41,6 +42,18 @@ function text(value) {
 
 function validation(message, details) {
   return createHttpError(400, "VALIDATION_ERROR", message, details);
+}
+
+function pipelineVersionForRead(record, fallback = "legacy_v5") {
+  return text(record?.pipelineVersion) || fallback;
+}
+
+function planForRead(plan) {
+  return { ...plan, pipelineVersion: pipelineVersionForRead(plan) };
+}
+
+function itemForRead(item, plan) {
+  return { ...item, pipelineVersion: pipelineVersionForRead(item, pipelineVersionForRead(plan)) };
 }
 
 function planForAccess(db, planId, actor, mode) {
@@ -139,6 +152,7 @@ function assertPromptContractCompatible(item) {
 async function createPromptOptimization(input = {}, actorInput) {
   const actor = normalizeActor(actorInput);
   const safeInput = sanitizePromptInput(input);
+  const pipelineVersion = assertPipelineCreationEnabled(resolvePipelineVersion(safeInput));
   const taskId = text(safeInput.taskId);
   if (!taskId) throw validation("taskId is required");
   const database = await readDatabase();
@@ -171,6 +185,7 @@ async function createPromptOptimization(input = {}, actorInput) {
   });
   const plan = {
     id: createId("prompt_plan"),
+    pipelineVersion,
     taskId,
     platform: "TEMU",
     factsSnapshot,
@@ -439,6 +454,13 @@ function planSuiteSlots(plan) {
 
 async function generatePlanItems(planId, actorInput) {
   const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const plan = planForAccess(db, planId, actor, "write");
+  return getPromptPipeline(resolvePipelineVersion(planForRead(plan))).compilePlanItems({ planId, actorInput });
+}
+
+async function compileLegacyPlanItems({ planId, actorInput }) {
+  const actor = normalizeActor(actorInput);
   const actorId = actor.id;
   const db = await readDatabase();
   const plan = planForAccess(db, planId, actor, "write");
@@ -589,6 +611,7 @@ async function generatePlanItems(planId, actorInput) {
       const promptRevisions = [...(previous?.promptRevisions || []), { version: promptVersion, chinesePrompt: executionPackage.renderedPromptText, actorId, createdAt: now }];
       return {
         id: previous?.id || createId("prompt_item"),
+        pipelineVersion: pipelineVersionForRead(plan),
         planId,
         taskId: plan.taskId,
         ...executionPackage,
@@ -764,8 +787,8 @@ async function getPromptOptimization(planId, actorInput) {
   }
   const itemIds = new Set(items.map((item) => item.id));
   return {
-    plan,
-    items,
+    plan: planForRead(plan),
+    items: items.map((item) => itemForRead(item, plan)),
     verificationReports: db.verificationReports.filter((report) => itemIds.has(report.promptOptimizationItemId))
   };
 }
@@ -807,7 +830,16 @@ async function startItemGeneration(itemId, input = {}, actorInput) {
   }, actor);
 }
 
-async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
+async function dispatchItemGeneration(itemId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const item = itemForAccess(db, itemId, actor, "write");
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.taskId !== item.taskId) ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
+  return getPromptPipeline(resolvePipelineVersion(planForRead(plan))).startItemGeneration({ itemId, input, actorInput });
+}
+
+async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
   const db = await readDatabase();
@@ -879,6 +911,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
     idempotencyKey,
     canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
+    pipelineVersion: pipelineVersionForRead(item, pipelineVersionForRead(plan)),
     createdBy: actorId
   }, actor);
 }
@@ -891,5 +924,7 @@ module.exports = {
   getPromptOptimization,
   reviewPromptOptimization,
   savePlanItemPrompt,
-  startItemGeneration: startCompiledItemGeneration
+  startItemGeneration: dispatchItemGeneration,
+  compileLegacyPlanItems,
+  startLegacyItemGeneration
 };

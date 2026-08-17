@@ -1,7 +1,11 @@
 const { readDatabase } = require("../repositories/storageRepository");
 const { createHttpError } = require("../utils/errors");
-const promptOptimizationService = require("./promptOptimizationService");
+const { getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const { findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
+
+function jobForRead(job) {
+  return job?.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" };
+}
 
 async function startPromptSuiteGeneration(planId, input = {}, actorInput) {
   const actor = normalizeActor(actorInput);
@@ -38,6 +42,7 @@ async function startPromptSuiteGeneration(planId, input = {}, actorInput) {
     : items;
 
   const jobs = [];
+  const pipeline = getPromptPipeline(resolvePipelineVersion({ pipelineVersion: plan.pipelineVersion || "legacy_v5" }));
   for (const item of selectedItems) {
     const latestItemJob = db.generationJobs
       .filter((job) => job.promptOptimizationItemId === item.id)
@@ -46,11 +51,15 @@ async function startPromptSuiteGeneration(planId, input = {}, actorInput) {
     const retryPersistedFailure = !requestedRegenerations.length && ["failed", "partial_failed"].includes(latestItemJob?.status);
     const reuseLatestAttempt = !requestedRegenerations.length && latestItemJob && !retryPersistedFailure;
     const started = reuseLatestAttempt
-      ? { job: latestItemJob }
-      : await promptOptimizationService.startItemGeneration(item.id, {
-          modelConfig: input.modelConfig,
-          regenerate: explicitlyRequested || retryPersistedFailure
-        }, actor);
+      ? { job: jobForRead(latestItemJob) }
+      : await pipeline.startItemGeneration({
+          itemId: item.id,
+          input: {
+            modelConfig: input.modelConfig,
+            regenerate: explicitlyRequested || retryPersistedFailure
+          },
+          actorInput: actor
+        });
     jobs.push({
       slotInstanceId: item.slotInstanceId || item.slotId,
       slotIndex: Number(item.slotIndex || 1),

@@ -33,6 +33,7 @@ async function main() {
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const { succeedPromptStage } = require("../services/promptExecutionRun");
   const promptOptimizationService = require("../services/promptOptimizationService");
+  const { assertPipelineCreationEnabled } = require("../services/promptPipelineRegistry");
   const actor = { id: "designer_1", role: "designer" };
   const asActor = (method, arity) => (...input) => promptOptimizationService[method](...input.slice(0, arity), actor);
   const analyzePromptOptimization = asActor("analyzePromptOptimization", 1);
@@ -64,6 +65,24 @@ async function main() {
     ]
   }));
 
+  const planCountBeforeDisabledPipeline = (await readDatabase()).promptOptimizationPlans.length;
+  await expectReject(
+    () => createPromptOptimization({
+      taskId: "task_temugloss",
+      pipelineVersion: "identity_creative_v1",
+      productFacts: { productName: "Velvet Lip Gloss", sourceAssetIds: ["asset_standard"] },
+      selectedSlotIds: ["hero"]
+    }, "designer_1"),
+    "PIPELINE_DISABLED",
+    "Disabled identity pipeline rejects creation before persistence"
+  );
+  expect((await readDatabase()).promptOptimizationPlans.length === planCountBeforeDisabledPipeline, "Disabled identity pipeline writes no plan");
+  expect(assertPipelineCreationEnabled("legacy_v5", {}) === "legacy_v5", "Legacy pipeline creation remains enabled");
+  expect(
+    assertPipelineCreationEnabled("identity_creative_v1", { PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true" }) === "identity_creative_v1",
+    "Explicitly enabled identity pipeline creation passes the feature gate"
+  );
+
   await expectReject(() => createPromptOptimization({
     taskId: "task_temugloss",
     productFacts: { productName: "Velvet Lip Gloss", sourceAssetIds: ["asset_standard"] },
@@ -92,6 +111,7 @@ async function main() {
     visualStyle: "简洁高级的美妆商业风格"
   }, "designer_1");
   expect(created.plan.status === "draft", "New plan starts as draft");
+  expect(created.plan.pipelineVersion === "legacy_v5", "New plans persist their resolved pipeline version");
   expect(created.plan.suiteSlots.length === 4, "Ordered slot instances persist on the plan");
   await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "PLAN_NOT_REVIEWED", "Planning is blocked before analysis and review");
   const analyzed = await analyzePromptOptimization(created.plan.id, "designer_1");
@@ -383,6 +403,7 @@ async function main() {
   expect(!revisedGeneration.job.prompt.userPrompt.includes(revised.englishAdCopyChineseMeaning), "Changed-copy review state never enters generation");
   const generated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
   expect(generated.job.modelConfig.provider === "gemini", "Image generation keeps its independent provider");
+  expect(generated.job.pipelineVersion === "legacy_v5", "New prompt generation jobs persist the plan pipeline version");
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].renderedPromptText), "Generation retains the compiled Chinese review Prompt");
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].englishAdCopy), "Generation receives the exact English ad copy");
   expect(generated.job.prompt.userPrompt.includes("不得出现中文广告文字或其他未授权新增文字"), "Generation forbids Chinese and unapproved added text");
@@ -519,6 +540,30 @@ async function main() {
       : plan)
   }));
   await expectReject(() => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"), "PROMPT_PLAN_STALE", "Changed facts invalidate the compiled plan");
+
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => {
+      if (plan.id !== created.plan.id) return plan;
+      const { pipelineVersion, ...legacyPlan } = plan;
+      return legacyPlan;
+    }),
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => {
+      if (item.planId !== created.plan.id) return item;
+      const { pipelineVersion, ...legacyItem } = item;
+      return legacyItem;
+    })
+  }));
+  process.env.PROMPT_PIPELINE_DEFAULT = "identity_creative_v1";
+  const historicalView = await getPromptOptimization(created.plan.id, "designer_1");
+  delete process.env.PROMPT_PIPELINE_DEFAULT;
+  expect(historicalView.plan.pipelineVersion === "legacy_v5", "Historical plans without a pipeline version read as legacy_v5");
+  expect(historicalView.items.every((item) => item.pipelineVersion === "legacy_v5"), "Historical items without a pipeline version read as legacy_v5");
+  const historicalStored = await readDatabase();
+  expect(
+    !Object.prototype.hasOwnProperty.call(historicalStored.promptOptimizationPlans.find((plan) => plan.id === created.plan.id), "pipelineVersion"),
+    "Historical plan reads do not mutate stored records"
+  );
 
   const database = await readDatabase();
   expect(database.promptOptimizationPlans.length === 6, "Plans are persisted");

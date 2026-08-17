@@ -15,6 +15,8 @@ const {
   PRODUCT_RETOUCH_TASK_TYPES
 } = require("../services/productRetouchPolicy");
 const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
+const { getPromptPipeline, resolvePipelineVersion } = require("../services/promptPipelineRegistry");
+const legacyPromptV5Snapshot = require("../fixtures/legacyPromptV5Snapshot.json");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -101,6 +103,23 @@ function count(source, value) {
 }
 
 async function main() {
+  expect(resolvePipelineVersion({}, {}) === "legacy_v5", "Plans without a configured pipeline use legacy_v5");
+  expect(
+    resolvePipelineVersion({ pipelineVersion: "identity_creative_v1" }, { PROMPT_PIPELINE_DEFAULT: "legacy_v5" }) === "identity_creative_v1",
+    "Plan pipelineVersion takes precedence over the configured default"
+  );
+  expect(
+    resolvePipelineVersion({}, { PROMPT_PIPELINE_DEFAULT: "identity_creative_v1" }) === "identity_creative_v1",
+    "Configured pipeline default is used when the plan has no version"
+  );
+  expect(getPromptPipeline("legacy_v5").version === "legacy_v5", "The legacy compiler is registered as legacy_v5");
+  const legacyFixture = fixture();
+  const legacyPackage = compilePromptItem(legacyFixture);
+  expect(legacyPackage.renderedPromptText === legacyPromptV5Snapshot.renderedPromptText, "Legacy v5 prompt text remains byte-for-byte unchanged");
+  expect(
+    Buffer.compare(Buffer.from(JSON.stringify(legacyPackage)), Buffer.from(JSON.stringify(legacyPromptV5Snapshot))) === 0,
+    "Legacy v5 execution package remains byte-for-byte unchanged"
+  );
   const expectedIdentityLocks = ["shape", "structure", "proportions", "color", "material", "logo", "packaging_text", "sku"];
   expect(
     Object.isFrozen(COMMON_PRODUCT_IDENTITY_LOCKS) && COMMON_PRODUCT_IDENTITY_LOCKS?.join(",") === expectedIdentityLocks.join(","),
