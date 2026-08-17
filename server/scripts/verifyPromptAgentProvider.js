@@ -2,10 +2,14 @@ const { spawn } = require("child_process");
 const http = require("http");
 const path = require("path");
 const assert = require("node:assert/strict");
+const express = require("express");
 const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
-const { normalizeCreativeIrFactReferences, validateCreativeIr } = require("../agents/creativeIrValidator");
+const { normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
+const { ROLE_SPECS, getPromptRoleConfig } = require("../config/promptModelRoles");
+const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
+const { validateRuntimeConfig } = require("../config/validateRuntimeConfig");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -186,7 +190,148 @@ async function liveFailureReport() {
   return { exitCode, stdout, report: JSON.parse(stderr) };
 }
 
+async function healthPromptRoles() {
+  const app = express();
+  app.use("/health", require("../routes/health"));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/health`);
+    return (await response.json()).data.providers.promptModelRoles;
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 async function main() {
+  expect(
+    Object.keys(ROLE_SPECS).join(",") === "visual_analyzer,creative_concept_planner,layout_planner,copy_agent,creative_critic",
+    "Identity pipeline exposes exactly its five model roles"
+  );
+  const responsesRole = getPromptRoleConfig("creative_concept_planner", {
+    CREATIVE_CONCEPT_PLANNER_PROVIDER: "openai",
+    CREATIVE_CONCEPT_PLANNER_MODEL: "gpt-5.6-sol",
+    PROMPT_PROVIDER_OPENAI_BASE_URL: "https://api.openai.com/v1",
+    PROMPT_PROVIDER_OPENAI_API_KEY: "secret"
+  });
+  expect(responsesRole.apiStyle === "responses" && responsesRole.path === "/responses", "GPT-5.6 roles select the Responses API contract");
+  const legacyGptRole = getPromptRoleConfig("creative_planner", {
+    CREATIVE_PLANNER_PROVIDER: "openai",
+    CREATIVE_PLANNER_MODEL: "gpt-5.6-sol",
+    PROMPT_PROVIDER_OPENAI_BASE_URL: "https://api.openai.com/v1",
+    PROMPT_PROVIDER_OPENAI_API_KEY: "secret"
+  });
+  expect(legacyGptRole.apiStyle === "chat_completions" && legacyGptRole.path === "/chat/completions", "Legacy creative_planner keeps its Chat Completions contract for every model name");
+  expect(validateRuntimeConfig({ STORAGE_DRIVER: "postgres", DATABASE_URL: "postgres://test", CREATIVE_PLANNER_PROVIDER: "not valid" }).errors.some((error) => error.includes("CREATIVE_PLANNER_PROVIDER")), "Runtime validation continues enumerating the private legacy planner role");
+  const originalLegacyHealthProvider = process.env.CREATIVE_PLANNER_PROVIDER;
+  process.env.CREATIVE_PLANNER_PROVIDER = "mock";
+  const promptRoleHealth = await healthPromptRoles();
+  if (originalLegacyHealthProvider === undefined) delete process.env.CREATIVE_PLANNER_PROVIDER;
+  else process.env.CREATIVE_PLANNER_PROVIDER = originalLegacyHealthProvider;
+  expect(promptRoleHealth.creative_planner === "MOCK" && promptRoleHealth.creative_concept_planner !== undefined, "Health preserves the legacy planner status while adding identity roles");
+
+  const conceptPayload = {
+    productCharacter: "精密、专业、工具感强",
+    concepts: [1, 2, 3].map((index) => ({
+      conceptId: `precision-${index}`,
+      bigIdea: `精密轨迹 ${index}`,
+      visualMetaphor: "制图仪器",
+      narrative: "从整体工具进入使用动作与尖端细节",
+      tone: "利落专业",
+      layoutSystem: "技术网格与局部放大",
+      copyDirection: "仅在有核验事实时使用短句"
+    }))
+  };
+  let responsesRequest;
+  let responsesProxyPreflight = 0;
+  const responsesDispatcher = { identity: "responses-proxy" };
+  await planCreativeConceptsWithConfig({
+    productIdentity: { components: [{ name: "精密尖端" }], textAnchors: [{ text: "BEST", authorization: "visual_identity_only" }] },
+    verifiedFacts: { productName: "Precision Tool" },
+    styleReferences: [],
+    userDirection: ""
+  }, {
+    ...responsesRole,
+    proxyUrl: "http://127.0.0.1:7897",
+    proxyPreflight: async () => { responsesProxyPreflight += 1; },
+    dispatcherFactory: () => responsesDispatcher,
+    fetchImpl: async (url, options) => {
+      responsesRequest = { url, body: JSON.parse(options.body), dispatcher: options.dispatcher };
+      return response({ model: "gpt-5.6-sol", status: "completed", output_text: JSON.stringify(conceptPayload), usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 } });
+    }
+  });
+  expect(responsesRequest.url === "https://api.openai.com/v1/responses", "GPT-5.6 planner calls the Responses endpoint");
+  expect(Array.isArray(responsesRequest.body.input) && !responsesRequest.body.messages, "Responses planner uses input rather than Chat Completions messages");
+  expect(responsesRequest.body.text?.format?.type === "json_schema" && !responsesRequest.body.response_format, "Responses planner uses native structured output instead of response_format");
+  expect(responsesProxyPreflight === 1 && responsesRequest.dispatcher === responsesDispatcher, "Responses planner honors configured proxy preflight and dispatcher routing");
+
+  let qwenRequest;
+  await planCreativeConceptsWithConfig({
+    productIdentity: { components: [{ name: "精密尖端" }] },
+    verifiedFacts: { productName: "Precision Tool" },
+    styleReferences: [],
+    userDirection: ""
+  }, {
+    provider: "qwen",
+    baseUrl: "https://qwen.example.test/v1",
+    apiKey: "secret",
+    model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      qwenRequest = { url, body: JSON.parse(options.body) };
+      return response({ model: "qwen3.7-plus", choices: [{ message: { content: JSON.stringify(conceptPayload) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(qwenRequest.url === "https://qwen.example.test/v1/chat/completions", "Qwen planner keeps the Chat Completions endpoint");
+  expect(Array.isArray(qwenRequest.body.messages) && qwenRequest.body.response_format?.type === "json_object", "Qwen planner keeps messages and response_format");
+
+  const identityLayout = {
+    layoutFamily: "precision_grid",
+    readingOrder: ["product"],
+    primaryFocus: "product",
+    secondaryFocus: null,
+    readingMotion: "center hold",
+    productCopyRelationship: "product stands alone",
+    productZone: "center",
+    headlineZone: null,
+    supportingCopyZone: null,
+    calloutZones: [],
+    visualBalance: "centered",
+    typographyCharacter: "none",
+    headlineScale: "none",
+    copyDensity: "none",
+    alignmentLogic: "product axis",
+    overlapPolicy: "no copy overlap",
+    safeRegions: ["outer_margin"],
+    rationale: "A copy-free hero keeps attention on the distinctive product form."
+  };
+  const copyFreeHero = validateIdentityCreativeItem({
+    slotType: "hero",
+    slotInstanceId: "identity_slot_1",
+    slotIndex: 1,
+    conceptId: "precision-1",
+    diversityAssignment: { copyRole: "optional_or_none", contactMode: "none" },
+    layoutIr: identityLayout,
+    copy: { source: "none", text: null, factRef: null }
+  }, { productIdentity: { textAnchors: [{ text: "BEST", authorization: "visual_identity_only" }] }, verifiedFacts: { productName: "Precision Tool" } });
+  expect(copyFreeHero.copy.text === null && copyFreeHero.layoutIr.headlineZone === null, "Hero may return no headline or ad copy");
+  await expectReject(() => Promise.resolve(validateIdentityCreativeItem({
+    ...copyFreeHero,
+    copy: { source: "verified_claim", text: "BEST", factRef: "package_text" }
+  }, { productIdentity: { textAnchors: [{ text: "BEST", authorization: "visual_identity_only" }] }, verifiedFacts: { productName: "Precision Tool" } })), "VALIDATION_ERROR", "Visual-identity-only package text cannot become verified ad copy");
+  await expectReject(() => Promise.resolve(validateIdentityCreativeItem({
+    ...copyFreeHero,
+    copy: { source: "product_observation", text: "Best results", factRef: null }
+  }, { productIdentity: { textAnchors: [{ text: "BEST", authorization: "visual_identity_only" }] }, verifiedFacts: { productName: "Precision Tool" } })), "VALIDATION_ERROR", "Embedded visual-identity-only text cannot become ad copy through case changes");
+  await expectReject(() => Promise.resolve(validateIdentityCreativeItem({
+    ...copyFreeHero,
+    copy: { source: "verified_claim", text: "fact_internal_id", factRef: "unrelated_ref" }
+  }, { productIdentity: { textAnchors: [] }, verifiedFacts: [{ factId: "fact_internal_id", value: "Verified Claim" }] })), "VALIDATION_ERROR", "Verified claim copy binds the referenced fact value rather than any nested scalar");
+  const verifiedCopy = validateIdentityCreativeItem({
+    ...copyFreeHero,
+    copy: { source: "verified_claim", text: "Verified Claim", factRef: "claim_1" }
+  }, { productIdentity: { textAnchors: [] }, verifiedFacts: [{ factId: "claim_1", value: "Verified Claim" }] });
+  expect(verifiedCopy.copy.factRef === "claim_1", "Verified claim copy accepts an exact authorized fact reference and value");
+
   const registry = buildFactRegistry({ productName: "Velvet Lip Gloss", brand: "FRAME" });
   const sourceItems = [{ copy: { factRefs: ["fact_product_name", "brand_name"] } }];
   const normalizedItems = normalizeCreativeIrFactReferences(sourceItems, registry);

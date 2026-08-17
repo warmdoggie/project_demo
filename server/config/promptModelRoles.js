@@ -2,18 +2,30 @@ const { createHttpError } = require("../utils/errors");
 
 const ROLE_SPECS = Object.freeze({
   visual_analyzer: Object.freeze({ providerKey: "VISUAL_ANALYZER_PROVIDER", modelKey: "VISUAL_ANALYZER_MODEL", requiresImages: true, structuredOutput: true }),
-  creative_planner: Object.freeze({ providerKey: "CREATIVE_PLANNER_PROVIDER", modelKey: "CREATIVE_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
-  copy_agent: Object.freeze({ providerKey: "COPY_AGENT_PROVIDER", modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true })
+  creative_concept_planner: Object.freeze({ providerKey: "CREATIVE_CONCEPT_PLANNER_PROVIDER", modelKey: "CREATIVE_CONCEPT_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
+  layout_planner: Object.freeze({ providerKey: "LAYOUT_PLANNER_PROVIDER", modelKey: "LAYOUT_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
+  copy_agent: Object.freeze({ providerKey: "COPY_AGENT_PROVIDER", modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true }),
+  creative_critic: Object.freeze({ providerKey: "CREATIVE_CRITIC_PROVIDER", modelKey: "CREATIVE_CRITIC_MODEL", requiresImages: false, structuredOutput: true })
 });
+const LEGACY_ROLE_SPECS = Object.freeze({
+  creative_planner: Object.freeze({ providerKey: "CREATIVE_PLANNER_PROVIDER", modelKey: "CREATIVE_PLANNER_MODEL", requiresImages: false, structuredOutput: true })
+});
+const CONFIGURED_ROLE_SPECS = Object.freeze({ ...ROLE_SPECS, ...LEGACY_ROLE_SPECS });
 
 function value(env, key) {
   return String(env?.[key] || "").trim();
 }
 
 function spec(role) {
-  const resolved = ROLE_SPECS[role];
+  const resolved = ROLE_SPECS[role] || LEGACY_ROLE_SPECS[role];
   if (!resolved) throw createHttpError(500, "CONFIGURATION_ERROR", `Unknown prompt model role: ${role}`);
   return resolved;
+}
+
+function promptApiStyle(provider, model) {
+  return /^gpt-5\.6(?:-|$)/i.test(String(model || "").trim()) || String(provider || "").trim().toLowerCase() === "openai-responses"
+    ? "responses"
+    : "chat_completions";
 }
 
 function isValidPromptProviderId(provider) {
@@ -29,18 +41,22 @@ function getPromptRoleConfig(role, env = process.env) {
   const roleSpec = spec(role);
   const provider = value(env, roleSpec.providerKey).toLowerCase();
   const prefix = providerEnvPrefix(provider);
+  const model = value(env, roleSpec.modelKey);
+  const apiStyle = LEGACY_ROLE_SPECS[role] ? "chat_completions" : promptApiStyle(provider, model);
+  const defaultPath = apiStyle === "responses" ? "/responses" : "/chat/completions";
   return {
     role,
     provider,
     providerKey: roleSpec.providerKey,
     baseUrl: prefix ? value(env, `${prefix}_BASE_URL`) : "",
     apiKey: prefix ? value(env, `${prefix}_API_KEY`) : "",
-    model: value(env, roleSpec.modelKey),
+    model,
     modelKey: roleSpec.modelKey,
-    path: prefix ? value(env, `${prefix}_PATH`) || "/chat/completions" : "/chat/completions",
+    path: prefix ? value(env, `${prefix}_PATH`) || defaultPath : defaultPath,
     proxyUrl: prefix ? value(env, `${prefix}_PROXY_URL`) : "",
     requiresImages: roleSpec.requiresImages,
-    structuredOutput: roleSpec.structuredOutput
+    structuredOutput: roleSpec.structuredOutput,
+    apiStyle
   };
 }
 
@@ -75,9 +91,11 @@ function assertPromptRoleReady(role, env = process.env) {
 
 module.exports = {
   ROLE_SPECS,
+  CONFIGURED_ROLE_SPECS,
   assertPromptRoleReady,
   getPromptRoleConfig,
   getPromptRoleReadiness,
   isValidPromptProviderId,
+  promptApiStyle,
   providerEnvPrefix
 };

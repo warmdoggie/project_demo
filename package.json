@@ -148,6 +148,7 @@
     "verify:prompt-pipeline": "npm run verify:prompt-compiler && npm run verify:prompt-optimization && npm run verify:prompt-suite-generation",
     "verify:prompt-optimization-ui": "node server/scripts/verifyPromptOptimizationUi.js",
     "verify:prompt-agent-provider": "node server/scripts/verifyPromptAgentProvider.js",
+    "verify:prompt-identity-planning": "npm run verify:prompt-suite-diversity && npm run verify:prompt-agent-provider && npm run verify:prompt-optimization",
     "verify:prompt-brief-claims": "node server/scripts/verifyPromptBriefAndClaims.js",
     "verify:prompt-visual-ir": "node server/scripts/verifyPromptVisualIr.js",
     "verify:prompt-visual-provider": "node server/scripts/verifyPromptVisualAnalyzerProvider.js",

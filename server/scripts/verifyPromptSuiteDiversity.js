@@ -1,8 +1,17 @@
 const { buildSuiteDiversityBlueprint, validatePromptSuiteDiversity } = require("../services/promptSuiteDiversity");
 const { getSlotSkill } = require("../services/temuSlotSkills");
+const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
+const { validateLayoutIr } = require("../agents/creativeIrValidator");
+const { coordinateSuiteDiversity } = require("../services/creativeDiversityCoordinatorV1");
+const { planIdentityCreativeSuite } = require("../services/promptOptimizationService");
 
 let cases = 0;
 function expect(condition, message) { cases += 1; if (!condition) throw new Error(message); }
+async function expectReject(action, message) {
+  cases += 1;
+  try { await action(); } catch (error) { return error?.code === "VALIDATION_ERROR"; }
+  throw new Error(message);
+}
 function item(slotId, overrides = {}) {
   return {
     slotId,
@@ -19,6 +28,7 @@ function rejects(items, slots, expected) {
   return false;
 }
 
+async function main() {
 const duplicateA = item("hero", { slotInstanceId: "suite_slot_01" });
 const duplicateB = item("core_selling_point", { slotInstanceId: "suite_slot_02" });
 expect(rejects([duplicateA, duplicateB], [{ slotInstanceId: "suite_slot_01", slotType: "hero" }, { slotInstanceId: "suite_slot_02", slotType: "core_selling_point" }], "相似"), "Near-identical cross-slot plans must fail");
@@ -76,4 +86,149 @@ for (let leftIndex = 0; leftIndex < directives.length; leftIndex += 1) {
   }
 }
 
+const precisionIdentity = {
+  components: [{ componentId: "precision_tip", name: "精密金属尖端", geometry: "细长锥形", material: "拉丝金属", color: "银色" }],
+  materialRegions: [{ anchorId: "grip", material: "哑光防滑握柄" }],
+  verifiedFacts: { productName: "FRAME Precision Brow Tool", category: "precision tool" }
+};
+const glossIdentity = {
+  components: [{ componentId: "glass_tube", name: "透明圆柱管身", geometry: "圆柱形", material: "高光透明塑料", color: "玫瑰色" }],
+  materialRegions: [{ anchorId: "finish", material: "高光透明材质" }],
+  verifiedFacts: { productName: "FRAME Rose Lip Gloss", category: "lip gloss" }
+};
+const concepts = await planCreativeConceptsWithConfig({ productIdentity: precisionIdentity, verifiedFacts: precisionIdentity.verifiedFacts, styleReferences: [], userDirection: "" }, { provider: "mock" });
+const otherConcepts = await planCreativeConceptsWithConfig({ productIdentity: glossIdentity, verifiedFacts: glossIdentity.verifiedFacts, styleReferences: [], userDirection: "" }, { provider: "mock" });
+expect(concepts.concepts.length >= 3, "Concept planning returns at least three product-specific directions");
+expect(concepts.concepts.every((concept) => concept.bigIdea && concept.visualMetaphor && concept.layoutSystem), "Every concept carries an idea, metaphor, and layout system");
+expect(!JSON.stringify(concepts).includes("Discover the Details"), "Concept planning never injects the retired fixed fallback copy");
+expect(concepts.concepts[0].bigIdea !== otherConcepts.concepts[0].bigIdea, "Different product identities do not collapse to one fixed concept");
+
+const identitySlots = ["hero", "core_selling_point", "usage_scene", "product_detail"].map((slotType, index) => ({
+  slotType,
+  slotInstanceId: `identity_slot_${index + 1}`,
+  slotIndex: index + 1
+}));
+const assignments = coordinateSuiteDiversity({ concept: concepts.concepts[0], slots: identitySlots });
+for (const field of ["commercialObjective", "productState", "narrativeMode", "shotScale", "viewAngle", "compositionFamily", "interaction", "environment", "light", "informationDensity", "copyRole"]) {
+  expect(new Set(assignments.map((assignment) => assignment[field])).size >= 3, `${field} is perceptually diverse before slot planning`);
+}
+expect(assignments.find((assignment) => assignment.slotType === "hero").copyRole === "optional_or_none", "Hero copy is optional rather than synthesized by fallback");
+expect(["none", "handheld", "in_use", "natural_surface"].every((mode) => assignments.some((assignment) => assignment.contactMode === mode)), "Suite assignments support non-pedestal contact modes");
+const repeatedTypeAssignments = coordinateSuiteDiversity({
+  concept: concepts.concepts[0],
+  slots: ["hero", "core_selling_point", "core_selling_point", "core_selling_point"].map((slotType, index) => ({ slotType, slotInstanceId: `repeated_${index + 1}`, slotIndex: index + 1 }))
+});
+expect(new Set(repeatedTypeAssignments.map((assignment) => `${assignment.productState}/${assignment.narrativeMode}/${assignment.shotScale}/${assignment.viewAngle}/${assignment.compositionFamily}`)).size === 4, "Repeated slot types still receive materially distinct pre-planning assignments");
+
+const layout = validateLayoutIr({
+  layoutFamily: "precision_grid",
+  readingOrder: ["product", "headline", "callouts"],
+  primaryFocus: "product tip",
+  secondaryFocus: "verified callouts",
+  readingMotion: "diagonal then vertical",
+  productCopyRelationship: "copy follows the product silhouette without covering it",
+  productZone: "center_right",
+  headlineZone: "top_left",
+  supportingCopyZone: null,
+  calloutZones: ["left_column"],
+  visualBalance: "asymmetric",
+  typographyCharacter: "technical condensed",
+  headlineScale: "medium",
+  copyDensity: "low",
+  alignmentLogic: "align annotations to a shared left rail",
+  overlapPolicy: "never overlap immutable product regions",
+  safeRegions: ["top_left", "left_column"],
+  rationale: "The grid echoes the product's precision and preserves a clean product silhouette."
+});
+expect(layout.readingOrder.join(",") === "product,headline,callouts", "Layout IR preserves explicit reading order");
+expect(layout.safeRegions.length === 2 && layout.primaryFocus === "product tip", "Layout IR retains safe regions and visual focus hierarchy");
+
+function identityItemFor(assignment, index) {
+  return {
+    slotType: assignment.slotType,
+    slotInstanceId: assignment.slotInstanceId,
+    slotIndex: index + 1,
+    conceptId: concepts.concepts[0].conceptId,
+    diversityAssignment: assignment,
+    layoutIr: layout,
+    copy: { source: "none", text: null, factRef: null }
+  };
+}
+
+const planningOrder = [];
+const plannedSuite = await planIdentityCreativeSuite({
+  productIdentityIr: precisionIdentity,
+  verifiedFacts: precisionIdentity.verifiedFacts,
+  styleReferences: [],
+  userDirection: "",
+  slots: identitySlots
+}, {
+  conceptPlanner: {
+    async planCreativeConcepts(input) {
+      planningOrder.push("concept");
+      expect(input.productIdentity !== precisionIdentity, "Concept planning receives an immutable identity summary rather than the source object");
+      return concepts;
+    }
+  },
+  slotPlanner: {
+    async planSlots(input) {
+      planningOrder.push("slots");
+      expect(input.diversityAssignments.length === identitySlots.length, "Slot planning receives the complete pre-generation diversity assignment");
+      expect(input.conceptSet === concepts, "Slot planning receives the selected product-specific concept set");
+      return { items: input.diversityAssignments.map((assignment, index) => ({
+        ...identityItemFor(assignment, index),
+        diversityAssignment: index === 0 ? Object.fromEntries(Object.entries(assignment).reverse()) : assignment
+      })), meta: { provider: "mock" } };
+    }
+  }
+});
+expect(planningOrder.join(",") === "concept,slots", "Product concepts are planned before any per-slot planning call");
+expect(plannedSuite.conceptSet === concepts && plannedSuite.diversityAssignments.length === 4 && plannedSuite.items.length === 4, "Suite planning returns auditable concepts, assignments, and slot items");
+expect(await expectReject(() => planIdentityCreativeSuite({
+  productIdentityIr: precisionIdentity,
+  verifiedFacts: precisionIdentity.verifiedFacts,
+  slots: identitySlots
+}, {
+  conceptPlanner: { planCreativeConcepts: async () => concepts },
+  slotPlanner: { planSlots: async () => ({ items: [] }) }
+}), "Identity suite planning must reject a missing per-slot result"), "Identity suite planning rejects incomplete slot output");
+expect(await expectReject(() => planIdentityCreativeSuite({
+  productIdentityIr: precisionIdentity,
+  verifiedFacts: precisionIdentity.verifiedFacts,
+  slots: identitySlots
+}, {
+  conceptPlanner: { planCreativeConcepts: async () => concepts },
+  slotPlanner: { planSlots: async (input) => ({
+    items: input.diversityAssignments.map((assignment, index) => index === 1
+      ? { ...identityItemFor(input.diversityAssignments[0], index), conceptId: "wrong-concept", diversityAssignment: {} }
+      : identityItemFor(assignment, index))
+  }) }
+}), "Identity suite planning must reject rewritten server assignments"), "Identity suite planning binds slot identity, concept, and diversity assignment");
+
+const immutableIdentity = JSON.parse(JSON.stringify(precisionIdentity));
+await planIdentityCreativeSuite({
+  productIdentityIr: immutableIdentity,
+  verifiedFacts: immutableIdentity.verifiedFacts,
+  slots: identitySlots
+}, {
+  conceptPlanner: { planCreativeConcepts: async (input) => {
+    input.verifiedFacts.productName = "MUTATED BY CONCEPT ADAPTER";
+    input.productIdentity.components[0].name = "MUTATED CONCEPT SUMMARY";
+    return concepts;
+  } },
+  slotPlanner: { planSlots: async (input) => {
+    input.productIdentityIr.components[0].name = "MUTATED BY ADAPTER";
+    input.verifiedFacts.productName = "MUTATED FACT";
+    return { items: input.diversityAssignments.map(identityItemFor) };
+  } }
+});
+expect(immutableIdentity.components[0].name === "精密金属尖端", "Untrusted slot planning cannot mutate the caller's ProductIdentityIR");
+expect(immutableIdentity.verifiedFacts.productName === "FRAME Precision Brow Tool", "Identity facts remain immutable through aliased slot-planner input");
+
 console.log(JSON.stringify({ ok: true, cases }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

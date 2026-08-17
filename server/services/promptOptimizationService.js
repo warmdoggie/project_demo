@@ -13,7 +13,7 @@ const { getSlotSkill } = require("./temuSlotSkills");
 const { compilePromptItem } = require("./promptCompiler");
 const { validateCompiledSuite } = require("./promptQualityGate");
 const { failedPlanningRun, readyPlanningRun, sanitizeAgentMeta } = require("./promptPlanningRun");
-const { validateCreativeIr } = require("../agents/creativeIrValidator");
+const { validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const { sanitizePromptInput } = require("./promptInputSafety");
 const { getPromptAgentReadiness } = require("../config/providerReadiness");
 const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
@@ -35,6 +35,7 @@ const {
   startedAuditEntries,
   succeedPromptStage
 } = require("./promptExecutionRun");
+const { coordinateSuiteDiversity } = require("./creativeDiversityCoordinatorV1");
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -484,6 +485,57 @@ async function generatePlanItems(planId, actorInput) {
   const db = await readDatabase();
   const plan = planForAccess(db, planId, actor, "write");
   return getPromptPipeline(resolvePipelineVersion(planForRead(plan))).compilePlanItems({ planId, actorInput });
+}
+
+function summarizeIdentity(productIdentityIr) {
+  const source = productIdentityIr && typeof productIdentityIr === "object" ? productIdentityIr : {};
+  const fields = ["schemaVersion", "components", "relations", "textAnchors", "logoAnchors", "colorRegions", "materialRegions", "visualObservations", "mustPreserve", "allowedChanges", "verifiedFacts"];
+  return JSON.parse(JSON.stringify(Object.fromEntries(fields.filter((field) => Object.hasOwn(source, field)).map((field) => [field, source[field]]))));
+}
+
+async function planIdentityCreativeSuite(input, adapters) {
+  if (!adapters?.conceptPlanner?.planCreativeConcepts || !adapters?.slotPlanner?.planSlots) {
+    throw validation("Identity creative planning requires concept and slot planner adapters");
+  }
+  const conceptInput = {
+    productIdentity: summarizeIdentity(input.productIdentityIr),
+    verifiedFacts: input.verifiedFacts,
+    styleReferences: input.styleReferences || [],
+    userDirection: String(input.userDirection || "")
+  };
+  const conceptSet = await adapters.conceptPlanner.planCreativeConcepts(JSON.parse(JSON.stringify(conceptInput)));
+  const concept = conceptSet?.concepts?.[0];
+  if (!concept) throw validation("Creative concept planning returned no selectable concept");
+  const diversityAssignments = coordinateSuiteDiversity({ concept, slots: input.slots });
+  const isolatedInput = JSON.parse(JSON.stringify(input));
+  const planned = await adapters.slotPlanner.planSlots({
+    ...isolatedInput,
+    conceptSet,
+    diversityAssignments
+  });
+  const rawItems = Array.isArray(planned) ? planned : planned?.items;
+  if (!Array.isArray(rawItems)) throw validation("Identity slot planner must return an item array");
+  if (rawItems.length !== input.slots.length) {
+    throw validation("Identity slot planner must return exactly one item per requested slot", { expected: input.slots.length, received: rawItems.length });
+  }
+  const items = rawItems.map((item, index) => {
+    const assignment = diversityAssignments[index];
+    if (item?.slotType !== assignment.slotType
+      || item?.slotInstanceId !== assignment.slotInstanceId
+      || item?.slotIndex !== assignment.slotIndex
+      || item?.conceptId !== concept.conceptId
+      || JSON.stringify(stableValue(item?.diversityAssignment)) !== JSON.stringify(stableValue(assignment))) {
+      throw validation("Identity slot planner rewrote a server-owned planning assignment", {
+        slotInstanceId: assignment.slotInstanceId,
+        expectedConceptId: concept.conceptId
+      });
+    }
+    return validateIdentityCreativeItem(item, {
+      productIdentity: input.productIdentityIr,
+      verifiedFacts: input.verifiedFacts
+    });
+  });
+  return { conceptSet, diversityAssignments, items };
 }
 
 async function compileLegacyPlanItems({ planId, actorInput }) {
@@ -955,5 +1007,6 @@ module.exports = {
   savePlanItemPrompt,
   startItemGeneration: dispatchItemGeneration,
   compileLegacyPlanItems,
+  planIdentityCreativeSuite,
   startLegacyItemGeneration
 };

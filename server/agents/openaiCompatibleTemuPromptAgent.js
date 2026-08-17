@@ -56,6 +56,53 @@ function classifyPromptProviderFailure(status, message = "") {
   return { code: "PROMPT_PROVIDER_ERROR", failureCategory: failureCategory(status) };
 }
 
+async function requestStructuredChatCompletionWithConfig(messages, config = {}) {
+  const provider = String(config.provider || "openai-compatible").trim().toLowerCase();
+  const fetchImpl = config.fetchImpl || selectPromptFetch(config);
+  let response;
+  try {
+    await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+    const dispatcher = getProxyDispatcher(config.proxyUrl, config.dispatcherFactory);
+    response = await fetchImpl(endpoint(config.baseUrl, config.path || "/chat/completions"), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: config.model,
+        stream: false,
+        temperature: Number(config.temperature ?? process.env.PROMPT_AGENT_TEMPERATURE ?? 0.3),
+        max_tokens: Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000),
+        response_format: { type: "json_object" },
+        messages
+      }),
+      signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+      dispatcher
+    });
+  } catch (error) {
+    const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+    throw providerError(`Prompt agent request failed: ${diagnostic.userMessage}`, {
+      provider, model: config.model, failureCategory: diagnostic.failureCategory
+    });
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const providerMessage = payload?.error?.message || payload?.data?.error?.message || `Prompt agent returned ${response.status}`;
+    throw providerError(providerMessage, {
+      provider,
+      model: config.model,
+      statusCode: response.status,
+      ...classifyPromptProviderFailure(response.status, providerMessage)
+    });
+  }
+  const data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
+  const choice = data?.choices?.[0];
+  if (!choice || choice.finish_reason !== "stop") {
+    throw providerError("Prompt agent response was incomplete", {
+      provider, model: config.model, code: "INCOMPLETE_RESPONSE", failureCategory: "INCOMPLETE_RESPONSE", finishReason: choice?.finish_reason || null
+    });
+  }
+  return { rawContent: String(choice.message?.content || ""), data };
+}
+
 function providerError(message, details) {
   const error = new Error(message);
   Object.assign(error, details);
@@ -550,4 +597,4 @@ async function planSlots(input) {
   });
 }
 
-module.exports = { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPromptFetch };
+module.exports = { classifyPromptProviderFailure, getProxyDispatcher, planSlots, planSlotsWithConfig, requestStructuredChatCompletionWithConfig, selectPromptFetch };
