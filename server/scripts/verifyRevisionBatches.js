@@ -31,14 +31,21 @@ async function main() {
   const precisionWorkflowService = require("../services/precisionWorkflowService");
   const actor = { id: "designer-1", role: "designer" };
 
-  const task = await taskService.createTask({ title: "Revision suite", workflowType: "suite", imageTypes: ["main"] }, actor);
+  const workspaceSubmissionId = "6c1f96f8-7280-4fe1-9569-cafb25af7ac4";
+  const task = await taskService.createTask({
+    clientSubmissionId: workspaceSubmissionId,
+    title: "Revision suite",
+    workflowType: "suite",
+    imageTypes: ["main"]
+  }, actor);
   const productAsset = await assetService.createAsset(task.id, { type: "product_white_bg", fileName: "product.png", mimeType: "image/png", size: 1, url: "/uploads/product.png" }, { actor });
   const referenceAsset = await assetService.createAsset(task.id, { type: "reference_layout", fileName: "reference.png", mimeType: "image/png", size: 1, url: "/uploads/reference.png" }, { actor });
   const originalJob = await generationService.createGenerationJob(task.id, {
     requestedCount: 3,
     imageType: "main",
     prompt: { userPrompt: "Create three originals" },
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "mock" },
+    idempotencyKey: `${workspaceSubmissionId}:generation:suite`
   }, actor);
   generationRunner.enqueueGenerationJob(originalJob.job.id);
   const [originalDetail] = await waitForJobs(generationService, [originalJob.job.id], actor);
@@ -51,6 +58,11 @@ async function main() {
     targetScopes: ["background"]
   }, actor);
   expect(batch.jobs.length === 3, "Three selected images should create three independent jobs");
+  expect(batch.jobs.every((job, index) => (
+    job.idempotencyKey === `revision-batch:${batch.batch.id}:version:${originalIds[index]}`
+  )), "Every workspace suite revision should persist its batch/version idempotency key");
+  expect(new Set(batch.jobs.map((job) => job.idempotencyKey)).size === batch.jobs.length,
+    "Every selected suite image should receive a unique revision idempotency key");
   expect(batch.jobs.every((job) => job.revisionBudgetMs === 600000 && !job.revisionDeadlineAt), "Every suite revision Job gets a persisted ten-minute execution budget without counting queue time");
   expect(new Set(batch.items.map((item) => item.originalVersionId)).size === 3, "Every item should retain its own original version");
   expect(batch.items.every((item) => !("parentVersionId" in item)), "Public batch items should not expose internal parent terminology");
@@ -76,6 +88,16 @@ async function main() {
     instruction: "Reduce the highlight again"
   }, actor);
   expect(followUp.jobs[0].inputAssetIds[0] === newVersions[0].assetId, "A later revision must edit the currently selected version");
+  expect(
+    followUp.jobs[0].idempotencyKey === `revision-batch:${followUp.batch.id}:version:${newVersions[0].id}`,
+    "A follow-up suite revision should bind its key to the new batch and selected V2"
+  );
+  expect(followUp.jobs[0].idempotencyKey !== batch.jobs[0].idempotencyKey,
+    "A follow-up suite revision should not reuse the V1 revision key");
+  generationRunner.enqueueGenerationJob(followUp.jobs[0].id);
+  const [followUpDetail] = await waitForJobs(generationService, [followUp.jobs[0].id], actor);
+  expect(followUpDetail.versions[0].versionNumber === 3,
+    "A second workspace suite modification should complete as V3");
 
   const reopened = await taskService.getTaskDetail(task.id, actor);
   expect(originalIds.every((id) => reopened.versions.some((version) => version.id === id)), "Original versions must remain stored");
@@ -122,7 +144,7 @@ async function main() {
   expect(precisionBatch.jobs[0].assetRoles.sourceImageId === precisionVersion.assetId, "Precision revision must retain the source role");
   expect(!precisionBatch.jobs[0].revisionBudgetMs, "Precision exact edits must keep their existing timeout behavior");
 
-  console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
 }
 
 main().catch((error) => {
