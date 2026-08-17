@@ -480,6 +480,11 @@ async function main() {
       assert.equal(response.status, 200, JSON.stringify(response.body));
       assert.equal(database.current.generatedVersions.find((version) => version.id === "version_a").isSelected, true);
     });
+    await verify(async () => {
+      const response = await userB.request("PATCH", "/api/versions/selection", { versionIds: ["version_b"] });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(database.current.generatedVersions.find((version) => version.id === "version_b").isSelected, true);
+    });
 
     await verify(async () => {
       const response = await admin.request("POST", "/api/auth/users", {
@@ -521,7 +526,7 @@ async function main() {
       assert.ok(database.current.tasks.find((task) => task.id === taskId)?.sidebarHiddenAt);
     });
 
-    assert.equal(cases, 65);
+    assert.equal(cases, 66);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
   } finally {
     await close(server);
