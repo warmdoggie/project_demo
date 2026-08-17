@@ -15,6 +15,13 @@ function analyzeStyle(input) {
   return getPromptVisualAnalyzer().analyzeStyle(input);
 }
 
+function analyzeDirect(input) {
+  const config = input?.providerConfig || assertPromptRoleReady("visual_analyzer");
+  return String(config.provider || "").toLowerCase() === "mock"
+    ? mockAnalyzer.analyzeDirect(input)
+    : openaiCompatibleAnalyzer.analyzeDirectWithConfig(input, config);
+}
+
 function analyzeResearchImage(input) {
   const config = input?.providerConfig || assertPromptRoleReady("visual_analyzer");
   if (config.provider === "mock") {
@@ -24,4 +31,4 @@ function analyzeResearchImage(input) {
   return openaiCompatibleAnalyzer.analyzeResearchImageWithConfig(input, config);
 }
 
-module.exports = { analyzeProduct, analyzeResearchImage, analyzeStyle, getPromptVisualAnalyzer };
+module.exports = { analyzeDirect, analyzeProduct, analyzeResearchImage, analyzeStyle, getPromptVisualAnalyzer };

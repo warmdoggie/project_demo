@@ -30,6 +30,14 @@ const DIRECT_ANALYSIS_POLICY = [
   "Never include private URLs, storage keys, credentials, or provider configuration."
 ].join(" ");
 
+const DIRECT_ANALYSIS_OUTPUT_CONTRACT = [
+  "Use this compact exact JSON output contract with exact root keys and no others:",
+  '{"summary":"中文总体结论","composition":["中文构图观察"],"layout":["中文排版观察"],"visualElements":["中文视觉元素观察"],"colorAndLighting":["中文色彩与光线观察"],"copyAndTypography":["中文文案与字体观察"],"reusablePatterns":[{"pattern":"中文可复用规律","imageIndexes":[1],"confidence":0.82}],"differences":["中文差异观察"],"perImage":[{"imageIndex":1,"note":"中文逐图观察"}]}',
+  "reusablePatterns items must contain exactly pattern, imageIndexes, and confidence, with confidence between 0 and 1.",
+  "perImage must include every supplied image exactly once in input order with imageIndex 1..N.",
+  "Every human-facing report string must be Chinese; embedded English brand or type terms are allowed."
+].join(" ");
+
 function endpoint(baseUrl, requestPath = "/chat/completions") {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(requestPath).replace(/^\//, "")}`;
 }
@@ -269,7 +277,7 @@ async function analyzeDirectWithConfig(input, config) {
         max_tokens: Number(config.maxTokens || 3000),
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: DIRECT_ANALYSIS_POLICY },
+          { role: "system", content: `${DIRECT_ANALYSIS_POLICY} ${DIRECT_ANALYSIS_OUTPUT_CONTRACT}` },
           { role: "user", content: [{ type: "text", text: JSON.stringify({ question: String(input?.question || "") }) }, ...imageBlocks] }
         ]
       }),
@@ -349,4 +357,4 @@ function analyzeDirect(input) {
   return analyzeDirectWithConfig(input, runtimeConfig());
 }
 
-module.exports = { DIRECT_ANALYSIS_POLICY, PRODUCT_POLICY, RESEARCH_POLICY, STYLE_POLICY, analyzeDirect, analyzeDirectWithConfig, analyzeProduct, analyzeProductWithConfig, analyzeResearchImage, analyzeResearchImageWithConfig, analyzeStyle, analyzeStyleWithConfig };
+module.exports = { DIRECT_ANALYSIS_OUTPUT_CONTRACT, DIRECT_ANALYSIS_POLICY, PRODUCT_POLICY, RESEARCH_POLICY, STYLE_POLICY, analyzeDirect, analyzeDirectWithConfig, analyzeProduct, analyzeProductWithConfig, analyzeResearchImage, analyzeResearchImageWithConfig, analyzeStyle, analyzeStyleWithConfig };

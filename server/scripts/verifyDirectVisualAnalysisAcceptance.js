@@ -2,6 +2,23 @@ const assert = require("node:assert/strict");
 const express = require("express");
 
 const { analyzeDirectWithConfig } = require("../agents/openaiCompatiblePromptVisualAnalyzer");
+const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
+const generationService = require("../services/generationService");
+
+let liveProviderCalls = 0;
+let generationCalls = 0;
+promptVisualAnalyzer.analyzeDirect = async () => {
+  liveProviderCalls += 1;
+  throw new Error("Acceptance test blocked a live provider path");
+};
+for (const method of Object.keys(generationService)) {
+  if (typeof generationService[method] !== "function") continue;
+  generationService[method] = async () => {
+    generationCalls += 1;
+    throw new Error(`Acceptance test blocked generation method ${method}`);
+  };
+}
+
 const { createDirectVisualAnalysisRouter } = require("../routes/directVisualAnalysis");
 const { createDirectVisualAnalysisService } = require("../services/directVisualAnalysisService");
 const { sendError } = require("../utils/response");
@@ -42,13 +59,14 @@ function report() {
 function createApp({ analyzer }) {
   const service = createDirectVisualAnalysisService({
     referenceAssetService: {
-      async listReferenceAssets(_query, actor) {
+      async getReferenceAsset(id, actor) {
         assert.equal(actor, owner, "the authenticated actor reaches reference-asset authorization");
-        return assets;
+        return assets.find((asset) => asset.id === id);
       }
     },
     analyzer,
-    runtimeConfig: () => ({ provider: "fake-provider", model: "fake-vision", maxEstimatedCost: 2.5 })
+    runtimeConfig: () => ({ provider: "fake-provider", model: "fake-vision" }),
+    env: { DIRECT_VISUAL_ANALYSIS_MAX_ESTIMATED_COST_CNY: "2.5" }
   });
   const app = express();
   app.use(express.json());
@@ -156,6 +174,8 @@ async function main() {
       usage: { available: true, promptTokens: 21, completionTokens: 34, totalTokens: 55 },
       providerRequestId: "fake-request-1"
     });
+    assert.equal(liveProviderCalls, 0, "the injected fake analyzer prevents every default/live provider call");
+    assert.equal(generationCalls, 0, "direct analysis never enters a trapped generation service method");
 
     console.log(JSON.stringify({
       ok: true,
@@ -164,8 +184,8 @@ async function main() {
       transportCalls,
       orderedImages: imageUrls.length,
       reportImages: analysis.report.perImage.length,
-      liveProviderCalls: 0,
-      generationCalls: 0
+      liveProviderCalls,
+      generationCalls
     }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));

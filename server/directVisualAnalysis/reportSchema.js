@@ -1,12 +1,10 @@
+const { normalizeSafeText } = require("./safeText");
+
 const ROOT_KEYS = [
   "summary", "composition", "layout", "visualElements",
   "colorAndLighting", "copyAndTypography", "reusablePatterns",
   "differences", "perImage"
 ];
-
-const TEXT_KEYS = ROOT_KEYS.filter((key) => !["summary", "reusablePatterns", "perImage"].includes(key));
-const COMMERCIAL_CAUSALITY = /\b(?:ctr|conversion|conversions|sales?|gmv|revenue|roi|purchase(?:s| rate)?|will sell better|higher conversion)\b|提高转化|转化率|提升销量|提高销量|销售额|商业因果/i;
-const PRIVATE_TEXT = /https?:\/\/|\b(?:api[_ -]?key|authorization|bearer\s+\S+|secret|password|object[_ -]?key|storage[_ -]?key)\b|私有(?:链接|地址|密钥)|存储(?:键|密钥)/i;
 
 function invalid(message) {
   const error = new Error(message);
@@ -15,12 +13,12 @@ function invalid(message) {
 }
 
 function safeText(value, label) {
-  if (typeof value !== "string" || !value.trim()) throw invalid(`${label} must be a non-empty string`);
-  const normalized = value.trim();
-  if (normalized.length > 4000 || COMMERCIAL_CAUSALITY.test(normalized) || PRIVATE_TEXT.test(normalized)) {
+  try {
+    return normalizeSafeText(value, { rejectCommercialCausality: true, requireChinese: true });
+  } catch (error) {
+    if (error?.code !== "SAFE_TEXT_INVALID") throw error;
     throw invalid(`${label} contains unsafe text`);
   }
-  return normalized;
 }
 
 function exactKeys(value, keys, label) {

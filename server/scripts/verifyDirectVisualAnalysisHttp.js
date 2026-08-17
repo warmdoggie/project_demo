@@ -99,6 +99,26 @@ async function main() {
     }
     assert.equal(calls.length, 1, "rejected client-controlled provider and image fields do not reach the service");
 
+    const rejectedAnalyzeFields = {
+      actor: { id: "attacker", role: "admin" },
+      provider: "attacker",
+      model: "attacker-model",
+      rawImage: "data:image/png;base64,secret",
+      url: "https://private.invalid/image.png",
+      imageUrl: "https://private.invalid/image.png",
+      privateUrl: "https://private.invalid/image.png",
+      storageKey: "private/reference.png",
+      objectKey: "private/reference.png",
+      accessKeyId: "AKIA_TEST_ONLY",
+      apiKey: "client-secret"
+    };
+    for (const [field, value] of Object.entries(rejectedAnalyzeFields)) {
+      const rejected = await request(baseUrl, "/api/direct-visual-analysis/analyze", "owner", { ...input, confirm: true, [field]: value });
+      assert.equal(rejected.response.status, 400, `/analyze rejects client field ${field}`);
+      assert.equal(rejected.payload.error.code, "VALIDATION_ERROR");
+    }
+    assert.equal(calls.length, 1, "rejected /analyze client fields never reach the service");
+
     const analyzed = await request(baseUrl, "/api/direct-visual-analysis/analyze", "owner", { ...input, confirm: true });
     assert.equal(analyzed.response.status, 200, "confirmed analysis succeeds");
     assert.deepEqual(analyzed.payload.data.analysis, { report: { summary: "Safe visual report" }, meta: { provider: "server-provider" } });
@@ -120,7 +140,7 @@ async function main() {
     });
     assert.equal(JSON.stringify(providerFailure.payload).includes("provider-secret"), false, "service failure never exposes raw provider output");
 
-    console.log(JSON.stringify({ ok: true, cases: 10, serviceCalls: calls.length }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 11, rejectedAnalyzeFields: Object.keys(rejectedAnalyzeFields).length, serviceCalls: calls.length }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
