@@ -461,6 +461,17 @@ function verifyProductionAggregate() {
   assert.equal(Object.hasOwn(packageJson.dependencies || {}, "better-sqlite3"), false, "Production dependencies must remain PostgreSQL-only");
 }
 
+function verifyWorkspaceStaticDependencies() {
+  const html = readRequired("index.html");
+  const server = readRequired("server/index.js");
+  const dependencies = ["singleOutputState.js", "workspaceResultReadStore.js"];
+
+  for (const file of dependencies) {
+    assert(html.includes(`<script src="${file}"></script>`), `${file} must remain loaded by index.html`);
+    assert(server.includes(`"/${file}"`), `${file} must be served by the explicit frontend route`);
+  }
+}
+
 function parseChecklistTable(source) {
   const rows = source.split(/\r?\n/)
     .filter((line) => /^\|\s*[A-Z]{2}-\d{2}\s*\|/.test(line))
@@ -627,8 +638,9 @@ function main() {
   verifyProductionEnvironment();
   verifyNginx();
   verifyProductionAggregate();
+  verifyWorkspaceStaticDependencies();
   verifyAcceptanceChecklist();
-  console.log(JSON.stringify({ ok: true, checks: 61, contracts: 2 }, null, 2));
+  console.log(JSON.stringify({ ok: true, checks: 63, contracts: 2 }, null, 2));
 }
 
 main();
