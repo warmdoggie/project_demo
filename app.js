@@ -133,6 +133,7 @@ function createGenerationWorkflowEntry({
 } = {}) {
   return async (workflowType) => {
     const coordinator = getCoordinator();
+    const taskList = getTaskList();
     if (!coordinator || typeof coordinator.createDraft !== "function") {
       const error = new Error("工作区尚未准备好，请登录后重试。");
       error.code = "GENERATION_WORKSPACE_NOT_READY";
@@ -145,7 +146,7 @@ function createGenerationWorkflowEntry({
       resetSku,
       showView: showTargetView
     });
-    await getTaskList()?.refresh?.();
+    await taskList?.refresh?.();
     return result;
   };
 }

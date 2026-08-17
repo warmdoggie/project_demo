@@ -205,6 +205,30 @@ async function verifyHomepageButtonsUseTheWorkspaceEntryProducer() {
   assert.equal(noticeClasses.has("show"), true, "Entry activation failures must be visible instead of silent");
 }
 
+async function verifyHomepageEntryRefreshStaysWithOriginSession() {
+  const draftStarted = deferred();
+  const draftResult = deferred();
+  const refreshes = [];
+  let currentTaskList = { refresh: async () => { refreshes.push("session-a"); } };
+  const launch = createGenerationWorkflowEntry({
+    getCoordinator: () => ({
+      createDraft: async () => {
+        draftStarted.resolve();
+        return draftResult.promise;
+      }
+    }),
+    getTaskList: () => currentTaskList
+  });
+
+  const pending = launch("suite");
+  await draftStarted.promise;
+  currentTaskList = { refresh: async () => { refreshes.push("session-b"); } };
+  draftResult.resolve({ id: "draft-a", workflowType: "suite" });
+  await pending;
+
+  assert.deepEqual(refreshes, ["session-a"], "A delayed session-A draft must never refresh session B's sidebar");
+}
+
 async function verifyPromotionKeepsAnotherDraftActive() {
   let activeRef = { source: "local-draft", id: "draft_b" };
   const promoted = [];
@@ -1659,6 +1683,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts();
   await verifyHomepageButtonsUseTheWorkspaceEntryProducer();
+  await verifyHomepageEntryRefreshStaysWithOriginSession();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
   await verifyPromotedActiveTaskRetainsProjectionIdentity();
@@ -1682,7 +1707,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 148 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 149 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;
