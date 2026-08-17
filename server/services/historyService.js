@@ -16,6 +16,15 @@ function normalizeLimit(value) {
   return Math.min(Math.max(limit, 1), 100);
 }
 
+function normalizePage(value) {
+  const page = Number(value);
+  return Number.isInteger(page) && page > 0 ? page : 1;
+}
+
+function normalizeAdoption(value) {
+  return value === "adopted" || value === "unadopted" ? value : "all";
+}
+
 function isSavedHistoryVersion(version) {
   return version.status !== "deleted"
     && version.isSaved !== false
@@ -87,13 +96,13 @@ async function getSavedHistoryItem(versionId, actorInput) {
   };
 }
 
-async function listHistory(filters = {}, actorInput) {
+async function filteredHistory(filters = {}, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const workflowType = normalizeString(filters.workflowType);
   const status = normalizeString(filters.status);
   const taskId = normalizeString(filters.taskId);
-  const limit = normalizeLimit(filters.limit);
+  const adoption = normalizeAdoption(filters.adoption);
   const generatedAssetIds = generatedAssetIdsOf(db.assets);
 
   const readableTaskIds = new Set(filterTasksForRead(db.tasks, actor).map((task) => task.id));
@@ -104,11 +113,37 @@ async function listHistory(filters = {}, actorInput) {
     .filter((item) => !workflowType || item.workflowType === workflowType)
     .filter((item) => !status || item.status === status)
     .filter((item) => !taskId || item.taskId === taskId)
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    .slice(0, limit);
+    .filter((item) => adoption === "all" || (
+      item.adoptionEligible === true
+      && (adoption === "adopted" ? item.hasEverBeenAdopted : !item.hasEverBeenAdopted)
+    ))
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
+async function listHistoryPage(filters = {}, actorInput) {
+  const items = await filteredHistory(filters, actorInput);
+  const pageSize = normalizeLimit(filters.pageSize ?? filters.limit);
+  const totalItems = items.length;
+  const totalPages = totalItems ? Math.ceil(totalItems / pageSize) : 0;
+  const page = totalPages ? Math.min(normalizePage(filters.page), totalPages) : 1;
+  const start = (page - 1) * pageSize;
+  return {
+    items: items.slice(start, start + pageSize),
+    pagination: { page, pageSize, totalItems, totalPages }
+  };
+}
+
+async function listHistory(filters = {}, actorInput) {
+  const result = await listHistoryPage({
+    ...filters,
+    page: 1,
+    pageSize: filters.limit
+  }, actorInput);
+  return result.items;
 }
 
 module.exports = {
   getSavedHistoryItem,
-  listHistory
+  listHistory,
+  listHistoryPage
 };

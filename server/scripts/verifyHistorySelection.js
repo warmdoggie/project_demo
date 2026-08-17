@@ -24,6 +24,10 @@ async function main() {
   expect(state.snapshot().join(",") === "single-1", "A fully selected visible group toggles off only that group");
   state.reconcile([records[0], records[2]]);
   expect(state.snapshot().length === 0, "Missing and non-downloadable records are removed during reconciliation");
+  state.toggle(records[0].id);
+  state.toggle(records[1].id);
+  state.clear();
+  expect(state.snapshot().length === 0, "Page changes clear every selected history record");
 
   const downloadRecords = [
     records[0],
@@ -169,7 +173,7 @@ async function main() {
   expect(stale.status === "stale", "An identity change makes the old response stale");
   expect(staleState.selectedIds.has("suite-new-v1"), "A stale success cannot mutate the current selection");
 
-  console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
 }
 
 main().catch((error) => {

@@ -160,6 +160,7 @@ function loadScripts() {
     "workspaceCoordinator.js",
     "productCardSelection.js",
     "productCardUiAdapters.js",
+    "historyPagination.js",
     "historySelection.js",
     "skuImageWorkspace.js",
     "suiteWorkspaceState.js",

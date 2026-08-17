@@ -650,6 +650,10 @@ let currentHistorySource = "backend";
 let visibleHistoryRecords = [];
 let historyDownloadInProgress = false;
 let historyRenderGeneration = 0;
+let historyPage = 1;
+let historyPageLoading = false;
+let historyHasBackendPage = false;
+let historyPagination = window.HistoryPagination.normalize();
 const uploadPreviewUrls = new Map();
 const uploadAssetUrls = new Map();
 const uploadAssetFiles = new Map();
@@ -3051,6 +3055,10 @@ function updateAuthUI(user) {
     workspaceRefreshCoordinator.invalidate();
     historyRenderGeneration += 1;
     historyAdoptionController.invalidate();
+    historySelectionState.clear();
+    historyPage = 1;
+    historyHasBackendPage = false;
+    historyPagination = window.HistoryPagination.normalize();
   }
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
   if (previousIdentityKey !== nextIdentityKey) {
@@ -3981,8 +3989,14 @@ function backendHistoryItemToRecord(item) {
   };
 }
 
-async function loadBackendHistoryRecords() {
-  const response = await fetch(`${API_BASE_URL}/api/history`, {
+async function loadBackendHistoryRecords({ page = historyPage } = {}) {
+  const params = window.HistoryPagination.buildSearchParams({
+    page,
+    pageSize: 50,
+    workflow: currentHistoryFilter,
+    adoption: currentHistoryAdoptionFilter
+  });
+  const response = await fetch(`${API_BASE_URL}/api/history?${params}`, {
     credentials: "include"
   });
   if (!response.ok) {
@@ -3992,9 +4006,12 @@ async function loadBackendHistoryRecords() {
   if (!payload.success) {
     throw new Error(payload.error?.message || "History API returned an error");
   }
-  return (payload.data?.items || [])
-    .map(backendHistoryItemToRecord)
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  return {
+    records: (payload.data?.items || [])
+      .map(backendHistoryItemToRecord)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
+    pagination: window.HistoryPagination.normalize(payload.data?.pagination)
+  };
 }
 
 async function loadBackendTasks() {
@@ -4520,7 +4537,7 @@ function updateHistorySelectionControls() {
   const selectedVisibleCount = visibleDownloadable.filter((record) => selectedIds.has(record.id)).length;
   const adoptableRecords = historyAdoptionController.candidates();
   const adoptionInProgress = historyAdoptionController.isBusy();
-  const operationInProgress = historyDownloadInProgress || adoptionInProgress;
+  const operationInProgress = historyDownloadInProgress || adoptionInProgress || historyPageLoading;
   const selectVisible = document.querySelector("#historySelectVisible");
   const selectedCount = document.querySelector("#historySelectedCount");
   const adoptableCount = document.querySelector("#historyAdoptableCount");
@@ -4538,6 +4555,14 @@ function updateHistorySelectionControls() {
   adoptButton.textContent = adoptionInProgress ? `正在采纳 ${adoptableRecords.length} 张…` : "采纳选中图片";
   document.querySelectorAll("[data-history-filter], [data-history-adoption-filter]")
     .forEach((button) => { button.disabled = operationInProgress; });
+  const paginationControls = window.HistoryPagination.controlState(historyPagination, operationInProgress);
+  document.querySelectorAll("[data-history-page]").forEach((button) => {
+    button.disabled = button.dataset.historyStep === "previous"
+      ? paginationControls.previousDisabled
+      : button.dataset.historyStep === "next"
+        ? paginationControls.nextDisabled
+        : paginationControls.pageDisabled;
+  });
 
   document.querySelectorAll("[data-history-id]").forEach((card) => {
     const selected = selectedIds.has(card.dataset.historyId);
@@ -4550,36 +4575,80 @@ function updateHistorySelectionControls() {
   });
 }
 
-async function renderHistory() {
+function renderHistoryPagination(meta = historyPagination) {
+  const pagination = window.HistoryPagination.normalize(meta);
+  const container = document.querySelector("#historyPagination");
+  if (!container) return;
+  container.hidden = pagination.totalPages <= 1;
+  if (container.hidden) {
+    container.innerHTML = "";
+    return;
+  }
+
+  const controls = window.HistoryPagination.controlState(pagination, historyPageLoading);
+  const tokens = window.HistoryPagination.pageTokens(pagination.page, pagination.totalPages)
+    .map((token) => token === "ellipsis"
+      ? '<span class="history-pagination-ellipsis" aria-hidden="true">…</span>'
+      : `<button type="button" data-history-page="${token}"${token === pagination.page ? ' aria-current="page"' : ""}${controls.pageDisabled ? " disabled" : ""}>${token}</button>`)
+    .join("");
+  container.innerHTML = `
+    <button type="button" data-history-page="${pagination.page - 1}" data-history-step="previous"${controls.previousDisabled ? " disabled" : ""}>上一页</button>
+    ${tokens}
+    <button type="button" data-history-page="${pagination.page + 1}" data-history-step="next"${controls.nextDisabled ? " disabled" : ""}>下一页</button>
+    <span class="history-pagination-total">共 ${pagination.totalItems} 张</span>
+  `;
+}
+
+async function renderHistory({ page = historyPage } = {}) {
   const generation = ++historyRenderGeneration;
   const identityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
+  const hadBackendPage = historyHasBackendPage;
+  historyPageLoading = true;
+  renderHistoryPagination();
+  updateHistorySelectionControls();
   const [historyResult, metricsResult] = await Promise.allSettled([
-    loadBackendHistoryRecords(),
+    loadBackendHistoryRecords({ page }),
     loadGenerationAdoptionMetrics()
   ]);
   const currentIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   if (generation !== historyRenderGeneration || identityKey !== currentIdentityKey) return;
 
-  const allRecords = historyResult.status === "fulfilled" ? historyResult.value : loadHistoryRecords();
-  const historySource = historyResult.status === "fulfilled" ? "backend" : "local";
   const metrics = metricsResult.status === "fulfilled"
     ? metricsResult.value
     : { generatedImageCount: 0, adoptedImageCount: 0, adoptionRate: 0 };
   setText("#historyGeneratedImageCount", String(metrics.generatedImageCount));
   setText("#historyAdoptedImageCount", String(metrics.adoptedImageCount));
   setText("#historyAdoptionRate", formatAdoptionRate(metrics.adoptionRate));
-  renderHistoryRecords(allRecords, historySource);
+
+  if (historyResult.status === "fulfilled") {
+    historyPage = historyResult.value.pagination.page;
+    historyPagination = historyResult.value.pagination;
+    historyHasBackendPage = true;
+    renderHistoryRecords(historyResult.value.records, "backend");
+  } else if (!hadBackendPage) {
+    historyPage = 1;
+    historyPagination = window.HistoryPagination.normalize();
+    renderHistoryRecords(loadHistoryRecords(), "local");
+  } else {
+    setHistoryDownloadFeedback(`加载历史失败：${historyResult.reason?.message || "请稍后重试"}`);
+  }
+
+  historyPageLoading = false;
+  renderHistoryPagination();
+  updateHistorySelectionControls();
 }
 
 function renderHistoryRecords(allRecords, historySource = "backend") {
-  const records = window.HistorySelection.filterRecords(allRecords, {
-    workflow: currentHistoryFilter,
-    adoption: currentHistoryAdoptionFilter
-  });
-  currentHistoryRecords = new Map(allRecords.map((record) => [record.id, record]));
+  const records = historySource === "backend"
+    ? allRecords
+    : window.HistorySelection.filterRecords(allRecords, {
+      workflow: currentHistoryFilter,
+      adoption: currentHistoryAdoptionFilter
+    });
+  currentHistoryRecords = new Map(records.map((record) => [record.id, record]));
   currentHistorySource = historySource;
   visibleHistoryRecords = records;
-  historySelectionState.reconcile(allRecords);
+  historySelectionState.reconcile(records);
   const grid = document.querySelector("#historyGrid");
   const empty = document.querySelector("#historyEmpty");
   const allowedArtClasses = new Set([
@@ -4656,28 +4725,48 @@ function renderHistoryRecords(allRecords, historySource = "backend") {
 
 window.FrameWorkspaceUi = {
   renderHistoryRecords,
+  renderHistoryPagination,
   renderReferenceLibrary,
   renderTaskRows,
   setGenerationReadOnly,
   setCurrentUser: updateAuthUI
 };
 
+function clearHistorySelectionForNavigation() {
+  historySelectionState.clear();
+  setHistoryDownloadFeedback("");
+  updateHistorySelectionControls();
+}
+
 document.querySelectorAll("[data-history-filter]").forEach((button) => {
   button.addEventListener("click", () => {
+    if (historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy()) return;
     document.querySelectorAll("[data-history-filter]").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     currentHistoryFilter = button.dataset.historyFilter;
-    renderHistoryRecords([...currentHistoryRecords.values()], currentHistorySource);
+    clearHistorySelectionForNavigation();
+    renderHistory({ page: 1 });
   });
 });
 
 document.querySelectorAll("[data-history-adoption-filter]").forEach((button) => {
   button.addEventListener("click", () => {
+    if (historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy()) return;
     document.querySelectorAll("[data-history-adoption-filter]").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     currentHistoryAdoptionFilter = button.dataset.historyAdoptionFilter;
-    renderHistoryRecords([...currentHistoryRecords.values()], currentHistorySource);
+    clearHistorySelectionForNavigation();
+    renderHistory({ page: 1 });
   });
+});
+
+document.querySelector("#historyPagination").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-history-page]");
+  if (!button || button.disabled || historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+  const targetPage = Number(button.dataset.historyPage);
+  if (!Number.isInteger(targetPage) || targetPage < 1 || targetPage === historyPage) return;
+  clearHistorySelectionForNavigation();
+  renderHistory({ page: targetPage });
 });
 
 document.querySelector("#historyGrid").addEventListener("click", async (event) => {
