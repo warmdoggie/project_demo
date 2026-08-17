@@ -135,6 +135,30 @@ for (const [anchorId, text] of [["buy_one_get_one", "BUY ONE GET ONE FREE"], ["p
 expect(!failClosedVisibleText.visualObservations.some((observation) => observation.observationId === "unclassified_offer_observation"), "Unclassified visible offer text cannot remain a trusted visual observation");
 expect(failClosedVisibleText.uncertainties.some((entry) => entry.observationId === "unclassified_offer_observation" && entry.source === "image_text" && entry.authorization === "none"), "Unclassified visible offer observations remain unauthorized image-text uncertainty");
 expect(failClosedVisibleText.textAnchors.some((anchor) => anchor.text === "FRAME") && failClosedVisibleText.textAnchors.some((anchor) => anchor.text === "5 ml"), "Explicitly classified brand and capacity text remain visual identity");
+const valueOnlyVisibleText = buildProductIdentityIr({
+  facts: identityFacts,
+  identityAssets,
+  visualAnalysis: {
+    ...visualAnalysis,
+    visualObservations: [...visualAnalysis.visualObservations,
+      { observationId: "untyped_value_only_text", value: "LIMITED EDITION", confidence: 0.99 },
+      { observationId: "classified_brand_observation", type: "package_text", textClassification: "brand_name", value: "FRAME", confidence: 0.99 }
+    ]
+  }
+});
+expect(!valueOnlyVisibleText.visualObservations.some((observation) => observation.observationId === "untyped_value_only_text"), "Untyped value-only text cannot remain a trusted visual observation");
+expect(valueOnlyVisibleText.uncertainties.some((entry) => entry.observationId === "untyped_value_only_text" && entry.source === "image_text" && entry.authorization === "none"), "Untyped value-only text remains unauthorized uncertainty");
+expect(valueOnlyVisibleText.visualObservations.some((observation) => observation.observationId === "classified_brand_observation" && observation.authorization === "visual_identity_only"), "Explicitly safe text-classified observations remain visual identity only");
+expect(valueOnlyVisibleText.visualObservations.some((observation) => observation.observationId === "visible_geometry"), "Explicit geometry observations remain trusted non-text observations");
+expectValidationError(
+  () => validateProductIdentityIr({
+    ...identity,
+    visualObservations: [...identity.visualObservations, {
+      observationId: "standalone_untyped_value_only_text", value: "LIMITED EDITION", confidence: 0.99
+    }]
+  }, identityAssets),
+  "Standalone validation rejects untyped value-only visible text"
+);
 expectValidationError(
   () => validateProductIdentityIr({
     ...identity,
@@ -245,25 +269,34 @@ expectValidationError(
   "allowedChanges cannot target immutable anchors through generic target fields"
 );
 expect(
-  validateProductIdentityIr({ ...identity, allowedChanges: ["background.type", "lighting.color"] }, identityAssets).allowedChanges.length === 2,
+  validateProductIdentityIr({ ...identity, allowedChanges: ["background.type", "lighting.color", "scene.environment", "layout.readingOrder"] }, identityAssets).allowedChanges.length === 4,
   "allowedChanges permits creative fields outside the identity namespace"
 );
 expectValidationError(
   () => validateProductIdentityIr({ ...identity, allowedChanges: [{ field: "lighting.color" }] }, identityAssets),
   "allowedChanges rejects object selectors even when they name a creative path"
 );
-const opaqueAnchorId = "anchor-550e8400-e29b-41d4-a716-446655440000";
+for (const [opaqueAnchorId, editablePath, label] of [
+  ["anchor.with.dots", "background.anchor.with.dots", "dotted"],
+  ["anchor-with-hyphen", "background.anchor-with-hyphen", "hyphenated"],
+  ["550e8400-e29b-41d4-a716-446655440000", "background.550e8400-e29b-41d4-a716-446655440000", "UUID"]
+]) {
+  expectValidationError(
+    () => validateProductIdentityIr({
+      ...identity,
+      colorRegions: [...identity.colorRegions, {
+        anchorId: opaqueAnchorId, value: "金色",
+        evidence: evidence("asset_front", [0.2, 0.2, 0.8, 0.4], 0.99)
+      }],
+      mustPreserve: [...identity.mustPreserve, opaqueAnchorId],
+      allowedChanges: [editablePath]
+    }, identityAssets),
+    `allowedChanges rejects ${label} opaque identity ids without splitting the id`
+  );
+}
 expectValidationError(
-  () => validateProductIdentityIr({
-    ...identity,
-    colorRegions: [...identity.colorRegions, {
-      anchorId: opaqueAnchorId, value: "金色",
-      evidence: evidence("asset_front", [0.2, 0.2, 0.8, 0.4], 0.99)
-    }],
-    mustPreserve: [...identity.mustPreserve, opaqueAnchorId],
-    allowedChanges: [`background.${opaqueAnchorId}`]
-  }, identityAssets),
-  "allowedChanges compares opaque hyphenated and UUID-like identity ids without token splitting"
+  () => validateProductIdentityIr({ ...identity, allowedChanges: ["background.type[anchor]"] }, identityAssets),
+  "allowedChanges rejects bracketed selector syntax"
 );
 const { referenceAssets: omittedRoleDecisions, ...analysisWithoutRoleDecisions } = visualAnalysis;
 expectValidationError(
@@ -443,7 +476,7 @@ async function main() {
   const styleResult = await analyzeStyle({ assets: [{ id: "asset_style" }] });
   expect(validateProductVisualIr(productResult.data, assets).productCount === 1, "Mock Product Visual IR validates");
   expect(validateStyleIr(styleResult.data, assets).sourceAssetIds[0] === "asset_style", "Mock Style IR validates");
-  console.log(JSON.stringify({ ok: true, cases: 107 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 115 }, null, 2));
 }
 
 main().catch((error) => {

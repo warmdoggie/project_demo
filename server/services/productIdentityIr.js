@@ -13,14 +13,17 @@ const PROMOTIONAL_TEXT = /(?:\b\d+\s*(?:hour|hours|hr|hrs)\b|\bwhiten(?:ing|s|ed
 const SAFE_IDENTITY_TEXT_CLASSIFICATIONS = new Set([
   "brand_name", "product_name", "package_identity_text", "capacity_text", "size_text"
 ]);
+const NON_TEXT_OBSERVATION_TYPES = new Set([
+  "color", "material", "geometry", "shape", "structure", "proportion", "finish", "dimension", "component_relation"
+]);
 const IMMUTABLE_FIELDS = new Set([
   "schemaVersion", "canonicalPrimaryAssetId", "referenceAssets", "components", "relations",
   ...ANCHOR_FIELDS, "componentId", "type", "name", "parentComponentId", "geometry", "proportions",
   "material", "color", "evidence", "anchorId", "text", "logo", "value", "region"
 ]);
 const IDENTITY_NAMESPACES = new Set(["canonicalPrimaryAssetId", "referenceAssets", "components", "relations", ...ANCHOR_FIELDS]);
-const CREATIVE_CHANGE_ROOTS = new Set(["background", "lighting", "scene", "layout"]);
 const CREATIVE_IDENTITY_FIELD_EXCEPTIONS = new Set(["background.type", "lighting.color", "scene.type", "layout.type"]);
+const CREATIVE_CHANGE_PATH = /^(?:background|lighting|scene|layout)\.[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/u;
 
 function fail(message, details) {
   throw createHttpError(400, "VALIDATION_ERROR", message, details);
@@ -92,12 +95,17 @@ function hasSafeIdentityTextClassification(value) {
   return SAFE_IDENTITY_TEXT_CLASSIFICATIONS.has(String(value?.textClassification || "").trim().toLowerCase());
 }
 
+function hasExplicitNonTextObservationType(value) {
+  return [value?.type, value?.category, value?.observationType]
+    .some((item) => NON_TEXT_OBSERVATION_TYPES.has(String(item || "").trim().toLowerCase()));
+}
+
 function isVisibleTextCandidate(value, field) {
   if (!visibleTextValues(value).length) return false;
   if (field === "textAnchors" || field === "logoAnchors") return true;
   if (field !== "visualObservations") return false;
-  if ([value?.text, value?.label, value?.content, value?.copy].some((item) => typeof item === "string" && item.trim())) return true;
-  return /(?:text|copy|logo|label|package|brand|capacity|size)/u.test(observationType(value)) || isPromotionalImageText(value);
+  if (hasSafeIdentityTextClassification(value)) return true;
+  return !hasExplicitNonTextObservationType(value);
 }
 
 function isConflicting(value) {
@@ -234,11 +242,11 @@ function validateProductIdentityIr(value, assets = []) {
     if (typeof change !== "string") fail(`${field} must be a string creative path`, { field });
     const path = text(change, field);
     const segments = path.split(".");
-    if (segments.length < 2 || segments.some((segment) => !segment)
-      || !CREATIVE_CHANGE_ROOTS.has(segments[0])) {
+    if (path.includes("[") || path.includes("]") || !CREATIVE_CHANGE_PATH.test(path)) {
       fail(`${field} must target an allowed creative namespace`, { field });
     }
-    const opaqueIdentityTarget = segments.some((segment) => immutableIds.has(segment));
+    const boundaryPath = `.${path}.`;
+    const opaqueIdentityTarget = [...immutableIds].some((id) => boundaryPath.includes(`.${id}.`));
     const identityNamespaceTarget = segments.some((segment) => IDENTITY_NAMESPACES.has(segment));
     const identityFieldTarget = segments.slice(1).some((segment) => IMMUTABLE_FIELDS.has(segment)
       && !CREATIVE_IDENTITY_FIELD_EXCEPTIONS.has(`${segments[0]}.${segment}`));

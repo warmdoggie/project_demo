@@ -185,3 +185,46 @@ Encoding check passed.
 ```
 
 `node --check` passed for all six changed JavaScript files and `git diff --check` exited `0`. Scoped re-review approval is pending the controller's reviewer.
+
+## Fix Round 3
+
+Two residual findings were addressed with isolated RED/GREEN cycles:
+
+- value-only observations now fail closed: any string-bearing observation without an explicit non-text type or an explicit safe text classification becomes unauthorized image-text uncertainty; explicit geometry/material/color-style observations remain non-text observations, and safe text classifications remain `visual_identity_only`;
+- `allowedChanges` now uses a strict dot-separated identifier grammar under the four approved creative namespaces, rejects bracket syntax and punctuation-bearing selector paths, and compares every immutable opaque ID as a boundary-delimited whole substring so dotted IDs cannot be split past validation.
+
+### Fix Round 3 RED evidence
+
+```text
+Error: Untyped value-only text cannot remain a trusted visual observation
+Error: allowedChanges rejects dotted opaque identity ids without splitting the id: expected rejection
+```
+
+The first failure proved that `LIMITED EDITION` in an untyped `.value` field was trusted at confidence `0.99`. The second proved that `background.anchor.with.dots` bypassed an immutable ID equal to `anchor.with.dots`.
+
+### Fix Round 3 GREEN evidence
+
+```text
+> npm.cmd run verify:prompt-visual-ir
+{ "ok": true, "cases": 115 }
+
+> npm.cmd run verify:prompt-visual-provider
+{ "ok": true, "cases": 51, "storageDir": "..." }
+
+> npm.cmd run verify:prompt-optimization
+{ "ok": true, "storageDir": "..." }
+
+> npm.cmd run encoding:check
+Encoding check passed.
+
+> npm.cmd run verify:prompt-contract-runner
+{ "ok": true, "cases": 12 }
+
+> npm.cmd run verify:prompt-compiler
+{ "ok": true }
+
+> npm.cmd run verify:prompt-suite-generation
+{ "ok": true, "cases": 67, "storageDir": "..." }
+```
+
+`node --check` passed for both changed JavaScript files and `git diff --check` exited `0`. Scoped re-review approval is pending the controller's reviewer.
