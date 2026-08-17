@@ -54,6 +54,27 @@ for (const { field, expected, mutate } of [
   expect(error.details?.repairable === true, `${field} enum failure is repairable`);
   expect(issue?.issueType === "enum" && issue.actual && JSON.stringify(issue.expected) === JSON.stringify(expected), `${field} returns a structured enum issue`);
 }
+for (const { field, actual, mutate } of [
+  { field: "styleIr.composition.visualDensity", actual: " medium", mutate: (value) => ({ ...value, composition: { ...value.composition, visualDensity: " medium" } }) },
+  { field: "styleIr.composition.negativeSpace", actual: "top_left ", mutate: (value) => ({ ...value, composition: { ...value.composition, negativeSpace: "top_left " } }) },
+  { field: "styleIr.camera.viewAngle", actual: "\tfront_three_quarter", mutate: (value) => ({ ...value, camera: { ...value.camera, viewAngle: "\tfront_three_quarter" } }) },
+  { field: "styleIr.lighting.contrast", actual: "medium\n", mutate: (value) => ({ ...value, lighting: { ...value.lighting, contrast: "medium\n" } }) }
+]) {
+  const error = expectValidationError(() => validateStyleIr(mutate(style), assets), `${field} rejects an allowed token wrapped in whitespace`);
+  const issue = error.details?.issues?.find((entry) => entry.field === field);
+  expect(error.details?.repairable === true, `${field} whitespace enum failure is repairable`);
+  expect(issue?.issueType === "enum" && issue.actual === actual, `${field} enum issue preserves the raw whitespace token`);
+}
+const emptyControlledError = expectValidationError(
+  () => validateStyleIr({ ...style, composition: { ...style.composition, visualDensity: "   " } }, assets),
+  "Empty controlled token keeps text validation semantics"
+);
+expect(emptyControlledError.message === "styleIr.composition.visualDensity must be a non-empty string" && emptyControlledError.details?.repairable !== true, "Empty controlled token remains a text error");
+const nonStringControlledError = expectValidationError(
+  () => validateStyleIr({ ...style, lighting: { ...style.lighting, contrast: null } }, assets),
+  "Non-string controlled token keeps text validation semantics"
+);
+expect(nonStringControlledError.message === "styleIr.lighting.contrast must be a non-empty string" && nonStringControlledError.details?.repairable !== true, "Non-string controlled token remains a text error");
 const schemaError = expectValidationError(() => {
   const { geometry, ...missingGeometry } = product;
   validateProductVisualIr({ ...missingGeometry, shape: "round" }, assets);
@@ -98,7 +119,7 @@ async function main() {
   const styleResult = await analyzeStyle({ assets: [{ id: "asset_style" }] });
   expect(validateProductVisualIr(productResult.data, assets).productCount === 1, "Mock Product Visual IR validates");
   expect(validateStyleIr(styleResult.data, assets).sourceAssetIds[0] === "asset_style", "Mock Style IR validates");
-  console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 27 }, null, 2));
 }
 
 main().catch((error) => {

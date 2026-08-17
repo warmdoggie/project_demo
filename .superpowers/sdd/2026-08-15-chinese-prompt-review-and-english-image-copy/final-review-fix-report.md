@@ -125,3 +125,43 @@
 ## 疑虑
 
 无未解决功能疑虑。唯一工作树噪音是用户已有且明确排除的 `package-lock.json`，提交后仍会保持未暂存状态。
+
+## User-authorized residual fix（2026-08-17）
+
+范围：仅修复 Finding 2 残余的受控 Style IR token 空白绕过；未改 compiler、其他 Style 字段、其余 finding 或 deferred Minor。
+
+### Review verification
+
+- 代码路径确认：旧 `controlledEnum()` 先调用 `text()` 并以 trim 后值检查 allowlist，但 `validateStyleIr()` 忽略返回值、最终深拷贝原 IR，因此 `" medium"` 会验证通过并保留空白，随后 compiler 以不可 repair 的 `missing_localization` 失败。
+- 技术结论：review finding 对当前代码成立；应在 validator boundary 要求 raw string 与 allowlist token exact 相等，不能写回或静默 trim。
+
+### RED
+
+- `verifyPromptVisualIr.js` 为四个 controlled fields 分别加入前/后空白 token：
+  - `visualDensity: " medium"`
+  - `negativeSpace: "top_left "`
+  - `viewAngle: "\tfront_three_quarter"`
+  - `contrast: "medium\n"`
+- 每项断言 `VALIDATION_ERROR`、`repairable: true`、`issueType: "enum"`，且 `actual` 保留 raw 空白值；另以空串和非字符串 characterization 保护既有文本错误语义。
+- provider 行为首答返回 `contrast: " medium"`，要求触发一次 structured enum repair 后以合法 `medium` 成功；另一路连续返回 `"medium "`、`" cinematic"`，要求单次 repair 后终止。
+- RED 结果：
+  - `npm.cmd run verify:prompt-visual-ir` — exit `1`，失败于 `styleIr.composition.visualDensity rejects an allowed token wrapped in whitespace: expected rejection`。
+  - `npm.cmd run verify:prompt-visual-provider` — exit `1`，失败于 `Invalid Style IR enum is repaired exactly once`，证明旧实现只请求一次、没有 repair。
+
+### GREEN
+
+- `controlledEnum()` 仍先调用原 `text(value, field)`，所以空字符串、非字符串和长度错误继续使用既有文本错误语义。
+- allowlist 改为检查原始 `value`，不依赖返回值、不写回、不 trim；空白包裹值以 repairable enum issue 返回，`actual` 保存原值。
+- targeted GREEN：
+  - `npm.cmd run verify:prompt-visual-ir` — exit `0`，27 cases。
+  - `npm.cmd run verify:prompt-visual-provider` — exit `0`，22 cases；空白 token 单次 repair 成功，第二次非法回复终止。
+
+### Final verification
+
+- `npm.cmd run verify:prompt-visual-ir` — exit `0`，27 cases。
+- `npm.cmd run verify:prompt-visual-provider` — exit `0`，22 cases。
+- `npm.cmd run verify:prompt-compiler` — exit `0`。
+- `npm.cmd run verify:prompt-optimization` — exit `0`。
+- `npm.cmd run encoding:check` — exit `0`，`Encoding check passed.`
+- 独立提交标题：`fix: require exact style IR enum tokens`；精确 SHA 在提交后的任务回复给出。
+- `package-lock.json` 继续保持用户未暂存改动，不进入提交。

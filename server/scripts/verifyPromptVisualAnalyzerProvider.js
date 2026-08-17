@@ -156,13 +156,13 @@ async function main() {
     fetchImpl: async (url, options) => {
       enumRepairBodies.push(JSON.parse(options.body));
       return response(enumRepairBodies.length === 1
-        ? { ...style, lighting: { ...style.lighting, contrast: "medium-low" } }
+        ? { ...style, lighting: { ...style.lighting, contrast: " medium" } }
         : style);
     }
   });
   expect(enumRepairBodies.length === 2, "Invalid Style IR enum is repaired exactly once");
   const enumRepairRequest = JSON.parse(enumRepairBodies[1].messages.at(-1).content);
-  expect(enumRepairRequest.issues.some((issue) => issue.field === "styleIr.lighting.contrast" && issue.issueType === "enum"), "Style repair receives the structured enum issue");
+  expect(enumRepairRequest.issues.some((issue) => issue.field === "styleIr.lighting.contrast" && issue.issueType === "enum" && issue.actual === " medium"), "Style repair receives the structured enum issue with the raw whitespace token");
   const compileFacts = {
     productName: "NOVA", brand: "FRAME", packageText: [], lockedText: ["FRAME"], claims: [],
     dimensions: "120 × 20 mm", sourceAssetIds: ["asset_product"], skus: []
@@ -187,10 +187,10 @@ async function main() {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async () => {
       twiceInvalidCalls += 1;
-      return response({ ...style, lighting: { ...style.lighting, contrast: twiceInvalidCalls === 1 ? "medium-low" : "cinematic" } });
+      return response({ ...style, lighting: { ...style.lighting, contrast: twiceInvalidCalls === 1 ? "medium " : " cinematic" } });
     }
   }), "VALIDATION_ERROR", "A second invalid Style IR enum fails after the single repair");
-  expect(twiceInvalidCalls === 2 && twiceInvalid.details?.issues?.some((issue) => issue.issueType === "enum"), "Style enum repair never makes a second repair attempt");
+  expect(twiceInvalidCalls === 2 && twiceInvalid.details?.issues?.some((issue) => issue.issueType === "enum" && issue.actual === " cinematic"), "Style enum repair never makes a second repair attempt and preserves the terminal raw token");
 
   console.log(JSON.stringify({ ok: true, cases: 22, storageDir }, null, 2));
 }

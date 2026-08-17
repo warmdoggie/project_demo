@@ -37,15 +37,14 @@ function text(value, field, maxLength = 300) {
 }
 
 function controlledEnum(value, allowed, field) {
-  const actual = text(value, field);
-  if (!allowed.includes(actual)) {
+  text(value, field);
+  if (!allowed.includes(value)) {
     fail(`${field} is not allowed`, {
       field,
       repairable: true,
-      issues: [{ field, issueType: "enum", expected: [...allowed], actual }]
+      issues: [{ field, issueType: "enum", expected: [...allowed], actual: value }]
     });
   }
-  return actual;
 }
 
 function textList(value, field, { min = 0, max = 20 } = {}) {
