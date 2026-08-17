@@ -13,6 +13,7 @@ const {
 } = require("../../workspaceTaskList");
 const {
   createSuiteSlotAutosaveClickHandler,
+  createGenerationWorkflowEntry,
   createGenerationActivationErrorReporter,
   createLatestOperationEpoch,
   createGenerationWorkspaceRuntime,
@@ -124,6 +125,37 @@ async function verifyNewSkuWaitsForWorkspaceDeactivation() {
     showView: (view) => newWorkflowEffects.push(`view:${view}`)
   });
   assert.deepEqual(newWorkflowEffects, ["clear", "sku", "view:skuImage"]);
+}
+
+async function verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts() {
+  const created = [];
+  let refreshes = 0;
+  const launch = createGenerationWorkflowEntry({
+    getCoordinator: () => ({
+      createDraft: async (workflowType) => {
+        created.push(workflowType);
+        return { id: `draft-${workflowType}`, workflowType };
+      }
+    }),
+    getTaskList: () => ({ refresh: async () => { refreshes += 1; } }),
+    clearActive: async () => {},
+    resetPrecision() {},
+    resetSku() {},
+    showView() {}
+  });
+
+  assert.deepEqual(await launch("suite"), { id: "draft-suite", workflowType: "suite" });
+  assert.deepEqual(await launch("single"), { id: "draft-single", workflowType: "single" });
+  assert.deepEqual(created, ["suite", "single"], "Homepage entries must create separate workflow-scoped drafts");
+  assert.equal(refreshes, 2, "Each created draft must become visible in the task sidebar immediately");
+
+  const unavailable = createGenerationWorkflowEntry({ getCoordinator: () => null });
+  await assert.rejects(
+    () => unavailable("suite"),
+    (error) => error?.code === "GENERATION_WORKSPACE_NOT_READY"
+      && /登录后重试/.test(error.message),
+    "An unavailable workspace must report an actionable error instead of opening a dead editor"
+  );
 }
 
 async function verifyPromotionKeepsAnotherDraftActive() {
@@ -1578,6 +1610,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyActiveTaskDoesNotPersistUnrenderedMarker();
   await verifyReadMarkerListFailureStillRendersTasks();
   await verifyNewSkuWaitsForWorkspaceDeactivation();
+  await verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
   await verifyPromotedActiveTaskRetainsProjectionIdentity();
@@ -1601,7 +1634,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 138 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 143 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;
