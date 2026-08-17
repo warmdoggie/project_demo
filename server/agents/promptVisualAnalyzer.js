@@ -14,10 +14,14 @@ function analyzeProduct(input) {
 
 async function analyzeProductIdentity({ facts, assets }) {
   const result = await getPromptVisualAnalyzer().analyzeProductIdentity({ facts, assets });
+  const visualAnalysis = {
+    ...result.data.visualAnalysis,
+    identityAnchors: result.data.productVisualIr.identityAnchors
+  };
   return {
     ...result,
     data: result.data.productVisualIr,
-    productIdentityIr: buildProductIdentityIr({ facts, identityAssets: assets, visualAnalysis: result.data.visualAnalysis })
+    productIdentityIr: buildProductIdentityIr({ facts, identityAssets: assets, visualAnalysis })
   };
 }
 

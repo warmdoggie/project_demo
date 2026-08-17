@@ -139,3 +139,49 @@ The first and last messages are distinct cases: the first exercised nested selec
 ```
 
 The scoped independent re-review marked all three Important findings ADDRESSED and returned APPROVED with no new Critical or Important breakage.
+
+## Fix Round 2
+
+Three additional Important findings were addressed with separate RED/GREEN cycles:
+
+- visible text authorization is now fail-closed and classification-based: only `brand_name`, `product_name`, `package_identity_text`, `capacity_text`, or `size_text` can become `visual_identity_only`; every unclassified text reading becomes explicitly unauthorized uncertainty;
+- `allowedChanges` now accepts only string creative paths under the explicit `background`, `lighting`, `scene`, or `layout` namespaces, rejects every object/array selector, preserves opaque hyphenated/UUID-like IDs during comparison, and rejects immutable identity namespaces/fields;
+- the production wrapper supplies validated legacy `identityAnchors` to the v2 builder, and each empty v2 anchor array falls back to the corresponding normalized legacy anchors; explicit legacy brand/capacity types survive while generic package text remains unauthorized uncertainty.
+
+### Fix Round 2 RED evidence
+
+```text
+Error: BUY ONE GET ONE FREE is not authorized without an explicit safe identity-text classification
+Error: allowedChanges rejects object selectors even when they name a creative path: expected rejection
+Error: Identity contract demonstrates explicitly classified evidence-backed package text anchors
+Error: Empty v2 anchor arrays fall back to classified legacy brand text
+```
+
+These failures respectively proved the non-exhaustive promotional-text bypass, object-selector acceptance, missing classification contract, and empty-array legacy-anchor loss before production changes.
+
+### Fix Round 2 GREEN evidence
+
+```text
+> npm.cmd run verify:prompt-visual-ir
+{ "ok": true, "cases": 107 }
+
+> npm.cmd run verify:prompt-visual-provider
+{ "ok": true, "cases": 51, "storageDir": "..." }
+
+> npm.cmd run verify:prompt-optimization
+{ "ok": true, "storageDir": "..." }
+
+> npm.cmd run encoding:check
+Encoding check passed.
+
+> npm.cmd run verify:prompt-contract-runner
+{ "ok": true, "cases": 12 }
+
+> npm.cmd run verify:prompt-compiler
+{ "ok": true }
+
+> npm.cmd run verify:prompt-suite-generation
+{ "ok": true, "cases": 67, "storageDir": "..." }
+```
+
+`node --check` passed for all six changed JavaScript files and `git diff --check` exited `0`. Scoped re-review approval is pending the controller's reviewer.

@@ -25,11 +25,11 @@ const PRODUCT_IDENTITY_ANALYSIS_EXAMPLE = Object.freeze({
     }],
     relations: [],
     textAnchors: [{
-      anchorId: "package_text", type: "package_text", text: "观察到的包装文字",
+      anchorId: "package_text", type: "package_text", textClassification: "package_identity_text", text: "观察到的包装文字",
       evidence: [{ assetId: "supplied product asset id", region: [0.2, 0.4, 0.8, 0.6], confidence: 0.98 }]
     }],
     logoAnchors: [{
-      anchorId: "product_logo", type: "logo", value: "观察到的 Logo",
+      anchorId: "product_logo", type: "logo", textClassification: "brand_name", value: "观察到的 Logo",
       evidence: [{ assetId: "supplied product asset id", region: [0.2, 0.2, 0.8, 0.4], confidence: 0.98 }]
     }],
     colorRegions: [{
