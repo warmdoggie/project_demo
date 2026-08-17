@@ -139,35 +139,35 @@ function promptInput({ category = "cosmetics" } = {}) {
       platform: "TEMU",
       category,
       generationProvider: "apimart-gemini",
-      visualStyle: "clean premium beauty",
+      visualStyle: "干净高级的美妆商业视觉",
       approvedCopy: {},
       claimRegistry: [],
       productVisualIr: {
         productCount: 1,
-        geometry: { containerShape: "glass tube", capShape: "cylinder", proportions: "tall compact" },
-        materials: ["clear glass"],
-        colors: [{ role: "liquid", value: "silver", confidence: 0.92 }],
+        geometry: { containerShape: "玻璃管", capShape: "圆柱形盖", proportions: "高挑紧凑" },
+        materials: ["透明玻璃"],
+        colors: [{ role: "液体颜色", value: "silver", confidence: 0.92 }],
         identityAnchors: [],
         uncertainties: []
       },
       styleIr: {
         sourceType: "image_reference",
-        composition: { layoutFamily: "compact asymmetric hero", visualDensity: "low", negativeSpace: "top_left" },
-        camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
-        lighting: { key: "large soft source upper left", contrast: "medium-low", shadow: "soft grounded" },
-        palette: { dominant: ["warm peach", "cream"], accent: ["silver"], relationship: "analogous warm" },
-        materials: ["translucent acrylic"],
-        typography: { hierarchy: "single headline", character: "modern sans serif" },
-        graphicMotifs: ["soft curved highlight"],
+        composition: { layoutFamily: "紧凑非对称主视觉", visualDensity: "low", negativeSpace: "top_left" },
+        camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+        lighting: { key: "左上方大面积柔光", contrast: "medium", shadow: "柔和落地阴影" },
+        palette: { dominant: ["暖桃色", "奶油色"], accent: ["银色"], relationship: "暖色相邻" },
+        materials: ["半透明亚克力"],
+        typography: { hierarchy: "单行标题", character: "现代无衬线" },
+        graphicMotifs: ["柔和弧形高光"],
         sourceAssetIds: ["asset_style_001"],
-        excludedIdentity: ["reference product", "reference logo", "reference package text"]
+        excludedIdentity: ["参考产品", "参考标志", "参考包装文字"]
       },
-      userDirection: "Keep the product identity exact"
+      userDirection: "保持产品身份完全一致"
     },
     creativeIr: {
       slotId: "hero",
-      objective: "Present the NOVA product clearly",
-      creativeDirection: "clean premium beauty",
+      objective: "清晰呈现 NOVA 产品",
+      creativeDirection: "干净高级的美妆商业视觉",
       composition: { layoutType: "single_focus", productAnchor: "center", productScalePercent: 62, productRotationDegrees: 0, productCount: 1, negativeSpaceZone: "top_left", depthLayers: ["foreground_product", "background_graphics"] },
       camera: { shotType: "medium_closeup", viewAngle: "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
       lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
@@ -175,7 +175,7 @@ function promptInput({ category = "cosmetics" } = {}) {
       copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: [], claimRefs: [] },
       strategyId: "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
       productPresentation: { grouping: "compact", occlusion: "none", contactSurface: "acrylic pedestal" },
-      artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["soft curved highlight"] },
+      artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["柔和弧形高光"] },
       referenceControl: { productIdentityAssetIds: ["asset_product_001"], styleAssetIds: ["asset_style_001"] },
       props: [{ type: "surface", name: "soft acrylic pedestal", position: "bottom_center" }]
     },
@@ -187,7 +187,7 @@ function promptInput({ category = "cosmetics" } = {}) {
   };
 }
 
-function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedFabe = false, includeExtraFabe = false, mandatoryOverflow = false } = {}) {
+function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedFabe = false, includeExtraFabe = false, mandatoryOverflow = false, fabeText } = {}) {
   const authority = createHmacArtifactAuthority({ keyId: "task-4-fixture-key", secret: "task-4-offline-fixture-secret" });
   const { manifest, splitAssignments } = buildRealManifestInput();
   const preparedManifestArtifact = roundtrip(createPreparedManifestArtifact(manifest, splitAssignments, {
@@ -203,11 +203,17 @@ function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedF
     skus: [{ id: "03", label: "03 Rose", color: "silver", specification: "5 ml" }]
   });
   const selectedClaimIds = claimIds || [claimId];
+  const approvedFabeText = {
+    feature: "硅胶涂抹头",
+    advantage: "精准勾勒唇部边缘",
+    benefit: "便于精准涂抹",
+    ...fabeText
+  };
   const fabeApprovalArtifact = roundtrip(approveFabeEntries(createFabeRegistry(selectedClaimIds.map((selectedClaimId, index) => ({
     claimId: selectedClaimId,
-    feature: `Silicone applicator ${index + 1}`,
-    advantage: `precise lip edge ${index + 1}`,
-    benefit: `controlled application ${index + 1}`,
+    feature: `${approvedFabeText.feature} ${index + 1}`,
+    advantage: `${approvedFabeText.advantage} ${index + 1}`,
+    benefit: `${approvedFabeText.benefit} ${index + 1}`,
     evidence: [{ type: "product_fact", ref: "product_name" }],
     claimType: "unique",
     priority: index === 0 ? "primary" : "secondary"
@@ -224,9 +230,9 @@ function buildSignedParents({ claimId = "fabe_001", claimIds, duplicateSelectedF
   if (duplicateSelectedFabe) {
     const duplicateArtifact = roundtrip(approveFabeEntries(createFabeRegistry(selectedClaimIds.map((selectedClaimId, index) => ({
       claimId: selectedClaimId,
-      feature: `Silicone applicator ${index + 1}`,
-      advantage: `precise lip edge ${index + 1}`,
-      benefit: `controlled application ${index + 1}`,
+      feature: `${approvedFabeText.feature} ${index + 1}`,
+      advantage: `${approvedFabeText.advantage} ${index + 1}`,
+      benefit: `${approvedFabeText.benefit} ${index + 1}`,
       evidence: [{ type: "product_fact", ref: "product_name" }],
       claimType: "unique",
       priority: index === 0 ? "primary" : "secondary"

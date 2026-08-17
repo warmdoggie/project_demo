@@ -17,6 +17,15 @@ function expectError(action, code) {
 
 const { baselineInput, optimizedInput, artifact, dependencies, authority } = createPromptVisualConstraintInputs();
 expect(JSON.stringify(withoutPack(baselineInput)) === JSON.stringify(withoutPack(optimizedInput)), "Baseline and optimized inputs must differ only by the verification context");
+const localizedSections = renderVisualConstraintSections(artifact, dependencies, authority);
+const localizedText = Object.values(localizedSections).join("\n");
+expect(localizedText.includes("严格保持产品形状"), "Verified legacy platform rules render in deterministic Chinese");
+expect(localizedText.includes("严格按原文呈现：NOVA"), "Verified product originals remain exact in localized fact rules");
+expect(!localizedText.includes("Preserve product shape"), "Verified legacy English rule text does not leak into Chinese review sections");
+expect(artifact.payload.identityLocks.some((item) => item.sourceKey === "fact:brand_name"), "Localized rules retain their canonical source keys in the signed artifact");
+const unlocalizableFixture = createVisualConstraintFixture({ fabeText: { feature: "English applicator", advantage: "precise edge", benefit: "controlled application" } });
+const unlocalizableArtifact = compileVisualConstraintPack(unlocalizableFixture.dependencies, unlocalizableFixture.authority);
+expectError(() => renderVisualConstraintSections(unlocalizableArtifact, unlocalizableFixture.dependencies, unlocalizableFixture.authority), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
 const baseline = compilePromptItem(baselineInput);
 const optimized = compilePromptItem(optimizedInput);
 expect(Buffer.from(baseline.renderedPromptText).equals(Buffer.from(expectedBaselineV2.renderedPromptText)), "No-pack prompt text must remain byte-for-byte compatible");
@@ -24,11 +33,11 @@ const expectedBaselineV3 = copy(expectedBaselineV2);
 expectedBaselineV3.versions.compilerVersion = "prompt-compiler-v3";
 expect(JSON.stringify(withoutFingerprint(baseline)) === JSON.stringify(withoutFingerprint(expectedBaselineV3)), "No-pack execution package may differ only by compiler version");
 expect(!baseline.renderedPromptText.includes("[platform:product_retouch_policy]"), "Baseline prompt must not contain optimized visual rules");
-expect(optimized.renderedPromptText.includes("- Preserve product shape [platform:platform:product_retouch_policy]"), "Optimized prompt must contain verified visual rules");
-expect(optimized.renderedPromptText.includes("- Render sku_color exactly as silver [fact:sku_001_color]"), "Rendered rules must retain canonical typed fact source identities");
+expect(optimized.renderedPromptText.includes("- 严格保持产品形状"), "Optimized prompt must contain localized verified visual rules");
+expect(artifact.payload.identityLocks.some((item) => item.sourceKey === "fact:sku_001_color"), "Signed rules must retain canonical typed fact source identities");
 for (const section of ["identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules", "negativeConstraints", "evaluationRules", "manualReviewTriggers"]) {
   for (const item of artifact.payload[section]) {
-    expect(optimized.renderedPromptText.includes(`- ${item.text} [${item.sourceKey}]`), `Rendered ${section} rule must retain typed source identity`);
+    expect(artifact.payload.sourceIndex.some((source) => source.sourceKey === item.sourceKey), `Signed ${section} rule must retain typed source identity`);
   }
 }
 const explicitSections = renderVisualConstraintSections(artifact, dependencies, authority);
@@ -38,7 +47,8 @@ const collisionArtifact = compileVisualConstraintPack(collisionFixture.dependenc
 const collisionSections = renderVisualConstraintSections(collisionArtifact, collisionFixture.dependencies, collisionFixture.authority);
 const collisionText = Object.values(collisionSections).join("\n");
 const collisionFabeSource = collisionArtifact.payload.sourceIndex.find((source) => source.sourceType === "fabe" && source.sourceRef === "brand_name");
-expect(collisionText.includes("[fact:brand_name]") && collisionText.includes(`[${collisionFabeSource.sourceKey}]`), "Prompt rendering must preserve colliding typed fact and artifact-bound FABE identities");
+expect(collisionArtifact.payload.identityLocks.some((item) => item.sourceKey === "fact:brand_name") && collisionFabeSource.sourceKey.startsWith("fabe:"), "Signed artifacts preserve colliding typed fact and FABE identities");
+expect(!collisionText.includes("[fact:brand_name]"), "Review rendering keeps typed source identifiers out of the Chinese prompt body");
 expect(optimized.inputFingerprint !== baseline.inputFingerprint, "Signed visual constraint context must change the input fingerprint");
 expect(JSON.stringify(compilePromptItem(baselineInput)) === JSON.stringify(baseline), "Baseline recompilation must be deterministic");
 expect(JSON.stringify(compilePromptItem(optimizedInput)) === JSON.stringify(optimized), "Optimized recompilation must be deterministic");
