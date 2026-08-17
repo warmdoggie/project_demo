@@ -29,6 +29,7 @@ async function main() {
 
   const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const promptAgent = require("../agents/temuPromptAgent");
+  const mockPromptVisualAnalyzer = require("../agents/mockPromptVisualAnalyzer");
   const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const { succeedPromptStage } = require("../services/promptExecutionRun");
@@ -91,17 +92,36 @@ async function main() {
     selectedSlotIds: ["hero"]
   }, "designer_1");
   const identityAnalyzed = await analyzePromptOptimization(identityCreated.plan.id, "designer_1");
-  delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
   expect(identityAnalyzed.plan.productVisualIr, "Identity analysis preserves the legacy Product Visual IR");
   expect(identityAnalyzed.plan.productIdentityIr?.schemaVersion === "product-identity-ir-v2", "Identity analysis additionally persists Product Identity IR v2");
   expect(identityAnalyzed.plan.productIdentityIr.referenceAssets[0].assetId === "asset_standard" && identityAnalyzed.plan.productIdentityIr.referenceAssets[0].order === 0, "Identity analysis persists the canonical asset first");
   expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.brand === "FRAME", "Identity analysis persists human-verified facts separately");
   expect(identityAnalyzed.plan.productIdentityIr.components.some((component) => component.componentId === "product_body"), "Identity analysis persists evidence-backed components through the production analyzer boundary");
   expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.claims.length === 0, "Pending claims are excluded from verified identity facts");
+  expect(identityAnalyzed.plan.productIdentityIr.mustPreserve.includes("product_body") && identityAnalyzed.plan.productIdentityIr.allowedChanges.length === 0, "Persisted identity contract protects every immutable component");
+  const missingRolePlan = await createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  const originalIdentityAnalysis = mockPromptVisualAnalyzer.analyzeProductIdentity;
+  mockPromptVisualAnalyzer.analyzeProductIdentity = async (input) => {
+    const result = await originalIdentityAnalysis(input);
+    const { referenceAssets, ...visualAnalysisWithoutRoles } = result.data.visualAnalysis;
+    return { ...result, data: { ...result.data, visualAnalysis: visualAnalysisWithoutRoles } };
+  };
+  await expectReject(
+    () => analyzePromptOptimization(missingRolePlan.plan.id, "designer_1"),
+    "VALIDATION_ERROR",
+    "Production identity analysis rejects missing analyzer role evidence"
+  );
+  mockPromptVisualAnalyzer.analyzeProductIdentity = originalIdentityAnalysis;
+  delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
   await updateDatabase((db) => ({
     ...db,
-    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => plan.id !== identityCreated.plan.id),
-    auditLogs: db.auditLogs.filter((entry) => entry.entityId !== identityCreated.plan.id)
+    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => ![identityCreated.plan.id, missingRolePlan.plan.id].includes(plan.id)),
+    auditLogs: db.auditLogs.filter((entry) => ![identityCreated.plan.id, missingRolePlan.plan.id].includes(entry.entityId))
   }));
 
   await expectReject(() => createPromptOptimization({

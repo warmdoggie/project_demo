@@ -9,6 +9,13 @@ const ROOT_FIELDS = [
   ...ANCHOR_FIELDS, "verifiedFacts", "visualObservations", "mustPreserve", "allowedChanges", "uncertainties"
 ];
 const CLAIM_TYPES = ["claim", "efficacy", "ingredient", "certification", "sales"];
+const PROMOTIONAL_TEXT = /(?:\b\d+\s*(?:hour|hours|hr|hrs)\b|\bwhiten(?:ing|s|ed)?\b|\bbest[ -]?seller\b|\bcertified\b|\bclinically proven\b|美白|祛斑|认证|销量|第一)/iu;
+const IMMUTABLE_FIELDS = new Set([
+  "schemaVersion", "canonicalPrimaryAssetId", "referenceAssets", "components", "relations",
+  ...ANCHOR_FIELDS, "componentId", "type", "name", "parentComponentId", "geometry", "proportions",
+  "material", "color", "evidence", "anchorId", "text", "logo", "value", "region"
+]);
+const IDENTITY_NAMESPACES = new Set(["canonicalPrimaryAssetId", "referenceAssets", "components", "relations", ...ANCHOR_FIELDS]);
 
 function fail(message, details) {
   throw createHttpError(400, "VALIDATION_ERROR", message, details);
@@ -67,17 +74,33 @@ function isClaimObservation(value) {
   return value?.isClaim === true || CLAIM_TYPES.some((claimType) => type.includes(claimType));
 }
 
+function visibleTextValues(value) {
+  return [value?.text, value?.value, value?.name, value?.label, value?.content, value?.copy]
+    .filter((item) => typeof item === "string" && item.trim());
+}
+
+function isPromotionalImageText(value) {
+  return visibleTextValues(value).some((item) => PROMOTIONAL_TEXT.test(item));
+}
+
 function isConflicting(value) {
   return value?.conflicting === true || value?.conflict === true || value?.status === "conflicting";
 }
 
 function isOccluded(value) {
-  return value?.occluded === true || value?.visibility === "occluded" || value?.visibility === "hidden";
+  return value?.occluded === true || value?.isOccluded === true || value?.visibility === "occluded" || value?.visibility === "hidden";
 }
 
 function minimumEvidenceConfidence(item) {
   const values = (item?.evidence || []).map((entry) => entry?.confidence).filter(Number.isFinite);
   return values.length ? Math.min(...values) : null;
+}
+
+function nestedStringValues(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(nestedStringValues);
+  if (value && typeof value === "object") return Object.values(value).flatMap(nestedStringValues);
+  return [];
 }
 
 function validateProductIdentityIr(value, assets = []) {
@@ -120,14 +143,39 @@ function validateProductIdentityIr(value, assets = []) {
   }
 
   validateEvidenceBackedItems(ir.components, knownAssetIds, "components", "componentId");
+  const componentIdList = ir.components.map((component) => component.componentId);
+  if (new Set(componentIdList).size !== componentIdList.length) fail("Component ids must be unique", { field: "productIdentityIr.components" });
+  const anchorIdList = [];
   for (const field of ANCHOR_FIELDS) {
     validateEvidenceBackedItems(ir[field], knownAssetIds, field, "anchorId");
     ir[field].forEach((anchor, index) => {
+      anchorIdList.push(anchor.anchorId);
       if (isClaimObservation(anchor)) fail("Image-derived claims cannot become identity anchors", { field: `${field}.${index}` });
+      if (isPromotionalImageText(anchor)) fail("Promotional image text cannot become an authorized identity anchor", { field: `${field}.${index}` });
+      if (field === "textAnchors") {
+        text(anchor.text, `${field}.${index}.text`);
+        if (anchor.source !== "image_text" || anchor.authorization !== "visual_identity_only") {
+          fail("Image text anchors are authorized for visual identity only", { field: `${field}.${index}` });
+        }
+      } else if (field === "logoAnchors") {
+        text(anchor.value || anchor.name, `${field}.${index}.value`);
+      } else if (field === "colorRegions") {
+        text(anchor.value || anchor.color, `${field}.${index}.value`);
+      } else if (field === "materialRegions") {
+        text(anchor.value || anchor.material, `${field}.${index}.value`);
+      }
     });
   }
-  const componentIds = new Set(ir.components.map((component) => component.componentId));
+  if (new Set(anchorIdList).size !== anchorIdList.length) fail("Anchor ids must be unique", { field: "productIdentityIr" });
+  if (new Set([...componentIdList, ...anchorIdList]).size !== componentIdList.length + anchorIdList.length) {
+    fail("Component and anchor ids must be globally unique", { field: "productIdentityIr" });
+  }
+  const componentIds = new Set(componentIdList);
   ir.components.forEach((component) => {
+    for (const field of ["type", "name", "geometry", "material", "color"]) text(component[field], `components.${component.componentId}.${field}`);
+    if (component.parentComponentId !== null && component.parentComponentId !== undefined) {
+      text(component.parentComponentId, `components.${component.componentId}.parentComponentId`);
+    }
     if (component.parentComponentId !== null && component.parentComponentId !== undefined && !componentIds.has(component.parentComponentId)) {
       fail(`components.${component.componentId}.parentComponentId is unknown`, { field: `components.${component.componentId}.parentComponentId` });
     }
@@ -147,24 +195,81 @@ function validateProductIdentityIr(value, assets = []) {
   array(ir.visualObservations, "productIdentityIr.visualObservations").forEach((observation, index) => {
     object(observation, `productIdentityIr.visualObservations.${index}`);
     if (isClaimObservation(observation)) fail("Visual observations cannot become product claims", { field: `productIdentityIr.visualObservations.${index}` });
-    if (!validConfidence(observation.confidence) || observation.confidence < MIN_TRUSTED_CONFIDENCE || isConflicting(observation)) {
-      fail("Low-confidence or conflicting visual observations must remain uncertainties", { field: `productIdentityIr.visualObservations.${index}` });
+    if (isPromotionalImageText(observation)) fail("Promotional image text must remain uncertainty", { field: `productIdentityIr.visualObservations.${index}` });
+    if (!validConfidence(observation.confidence) || observation.confidence < MIN_TRUSTED_CONFIDENCE || isConflicting(observation) || isOccluded(observation)) {
+      fail("Low-confidence, conflicting, or occluded visual observations must remain uncertainties", { field: `productIdentityIr.visualObservations.${index}` });
     }
   });
-  array(ir.mustPreserve, "productIdentityIr.mustPreserve");
-  array(ir.allowedChanges, "productIdentityIr.allowedChanges");
-  array(ir.uncertainties, "productIdentityIr.uncertainties").forEach((uncertainty, index) => object(uncertainty, `productIdentityIr.uncertainties.${index}`));
+  const mustPreserve = array(ir.mustPreserve, "productIdentityIr.mustPreserve").map((id, index) => text(id, `productIdentityIr.mustPreserve.${index}`));
+  const immutableIds = new Set([
+    ...references.map((reference) => reference.assetId),
+    ...componentIds,
+    ...ANCHOR_FIELDS.flatMap((field) => ir[field].map((anchor) => anchor.anchorId))
+  ]);
+  const missingPreservation = [...immutableIds].filter((id) => !mustPreserve.includes(id));
+  if (missingPreservation.length) fail("mustPreserve must include every immutable identity id", { field: "productIdentityIr.mustPreserve", missingPreservation });
+  array(ir.allowedChanges, "productIdentityIr.allowedChanges").forEach((change, index) => {
+    const field = `productIdentityIr.allowedChanges.${index}`;
+    const objectChange = typeof change === "object" && change && !Array.isArray(change) ? change : null;
+    if (typeof change !== "string" && !objectChange) fail(`${field} must be a string or object`, { field });
+    if (objectChange) {
+      const selectorFields = new Set(["target", "targetId", "id", "componentId", "anchorId", "scope", "field", "path"]);
+      const allowedFields = new Set([...selectorFields, "value"]);
+      const unknown = Object.keys(objectChange).filter((key) => !allowedFields.has(key));
+      if (unknown.length) fail(`${field} has unknown selector fields`, { field, unknown });
+      for (const key of selectorFields) {
+        if (key in objectChange && (typeof objectChange[key] !== "string" || !objectChange[key].trim())) {
+          fail(`${field}.${key} must be a non-empty string`, { field: `${field}.${key}` });
+        }
+      }
+      if (!("field" in objectChange) && !("path" in objectChange)) {
+        fail(`${field} must identify an editable field or path`, { field });
+      }
+    }
+    const explicitTargets = objectChange
+      ? [objectChange.target, objectChange.targetId, objectChange.id, objectChange.componentId, objectChange.anchorId, objectChange.scope]
+      : [];
+    const paths = objectChange ? [objectChange.field, objectChange.path] : [change];
+    const targetTokens = explicitTargets.filter((value) => typeof value === "string")
+      .flatMap((value) => value.split(/[^A-Za-z0-9_\u3400-\u9fff]+/u).filter(Boolean));
+    const nestedTokens = nestedStringValues(change)
+      .flatMap((value) => value.split(/[^A-Za-z0-9_\u3400-\u9fff]+/u).filter(Boolean));
+    const targetIsIdentity = targetTokens.some((token) => immutableIds.has(token) || IDENTITY_NAMESPACES.has(token));
+    const nestedValueTargetsIdentity = nestedTokens.some((token) => immutableIds.has(token) || IDENTITY_NAMESPACES.has(token));
+    const pathIsIdentity = paths.filter((value) => typeof value === "string").some((value) => {
+      const tokens = value.split(/[^A-Za-z0-9_\u3400-\u9fff]+/u).filter(Boolean);
+      if (tokens.some((token) => immutableIds.has(token))) return true;
+      if (IDENTITY_NAMESPACES.has(tokens[0])) return true;
+      return !targetTokens.length && tokens.length === 1 && IMMUTABLE_FIELDS.has(tokens[0]);
+    });
+    const targetsImmutable = targetIsIdentity || nestedValueTargetsIdentity || pathIsIdentity;
+    if (targetsImmutable) {
+      fail(`productIdentityIr.allowedChanges.${index} targets immutable identity`, { field: `productIdentityIr.allowedChanges.${index}` });
+    }
+  });
+  array(ir.uncertainties, "productIdentityIr.uncertainties").forEach((uncertainty, index) => {
+    const field = `productIdentityIr.uncertainties.${index}`;
+    object(uncertainty, field);
+    text(uncertainty.observationId, `${field}.observationId`);
+    text(uncertainty.reason, `${field}.reason`);
+    if (!new Set(["visual_analysis", "image_text"]).has(uncertainty.source)
+      || uncertainty.authorization !== "none" || uncertainty.classification !== "uncertainty_only") {
+      fail(`${field} must remain explicitly unauthorized uncertainty`, { field });
+    }
+  });
   return clone(ir);
 }
 
 function normalizedUncertainty(item, fallbackId, reason) {
-  if (typeof item === "string") return { observationId: fallbackId, reason, observation: item, source: "visual_analysis" };
+  if (typeof item === "string") return { observationId: fallbackId, reason, observation: item, source: "visual_analysis", authorization: "none", classification: "uncertainty_only" };
   const observation = object(item, fallbackId);
   return {
     observationId: String(observation.observationId || observation.componentId || observation.anchorId || fallbackId),
     reason: String(observation.reason || reason),
     observation: clone(observation),
-    source: "visual_analysis"
+    source: typeof observation.text === "string" || isPromotionalImageText(observation) ? "image_text" : "visual_analysis",
+    authorization: "none",
+    classification: "uncertainty_only"
   };
 }
 
@@ -206,31 +311,32 @@ function buildProductIdentityIr({ facts = {}, identityAssets = [], visualAnalysi
   });
   if (new Set(assets.map((asset) => asset.id)).size !== assets.length) fail("Product identity assets must be unique", { field: "identityAssets" });
   const analyzedReferences = Array.isArray(visualAnalysis.referenceAssets) ? visualAnalysis.referenceAssets : [];
+  if (!analyzedReferences.length) fail("Visual identity analysis must resolve every asset role", { field: "visualAnalysis.referenceAssets" });
   const analyzedById = new Map(analyzedReferences.map((reference) => [reference?.assetId, reference]));
-  if (analyzedReferences.length && (analyzedReferences.length !== assets.length || assets.some((asset) => !analyzedById.has(asset.id)))) {
+  if (analyzedReferences.length !== assets.length || assets.some((asset) => !analyzedById.has(asset.id))) {
     fail("Visual identity asset roles must cover every supplied identity asset", { field: "visualAnalysis.referenceAssets" });
   }
-  const roleSources = analyzedReferences.length ? analyzedReferences : assets;
-  const explicitCanonical = roleSources.filter((asset) => asset.role === "canonical_product_identity");
-  if (analyzedReferences.length && (explicitCanonical.length !== 1
-    || analyzedReferences.some((reference) => !REFERENCE_ROLES.has(reference.role) || !validConfidence(reference.confidence) || reference.confidence < MIN_TRUSTED_CONFIDENCE))) {
+  const explicitCanonical = analyzedReferences.filter((asset) => asset.role === "canonical_product_identity");
+  if (explicitCanonical.length !== 1
+    || analyzedReferences.some((reference) => !REFERENCE_ROLES.has(reference.role)
+      || typeof reference.view !== "string" || !reference.view.trim()
+      || !validConfidence(reference.confidence) || reference.confidence < MIN_TRUSTED_CONFIDENCE)) {
     fail("Product identity asset roles are ambiguous", { field: "visualAnalysis.referenceAssets" });
   }
-  if (explicitCanonical.length > 1) fail("Exactly one canonical product identity asset is required", { field: "identityAssets" });
   const issues = blockingIssues(visualAnalysis, assets);
   if (issues.length) fail("Product identity cannot be established from the supplied assets", { field: "visualAnalysis", issues: clone(issues) });
 
-  const canonicalSource = explicitCanonical[0] || roleSources[0];
+  const canonicalSource = explicitCanonical[0];
   const canonical = assets.find((asset) => asset.id === (canonicalSource.assetId || canonicalSource.id));
   const orderedAssets = [canonical, ...assets.filter((asset) => asset.id !== canonical.id)];
   const referenceAssets = orderedAssets.map((asset, index) => {
-    const source = analyzedById.get(asset.id) || asset;
+    const source = analyzedById.get(asset.id);
     return {
       assetId: asset.id,
       role: index === 0 ? "canonical_product_identity" : "product_identity_detail",
       order: index,
-      view: String(source.view || (index === 0 ? "front" : "detail")),
-      confidence: validConfidence(source.confidence) ? source.confidence : 1
+      view: source.view.trim(),
+      confidence: source.confidence
     };
   });
   const uncertainties = (visualAnalysis.uncertainties || []).map((item, index) => normalizedUncertainty(item, `uncertainty_${index + 1}`, "reported_uncertainty"));
@@ -239,12 +345,15 @@ function buildProductIdentityIr({ facts = {}, identityAssets = [], visualAnalysi
     return (Array.isArray(items) ? items : []).filter((item, index) => {
       const confidence = minimumEvidenceConfidence(item);
       if (confidence === null) fail(`${field}.${index}.evidence is required`, { field: `${field}.${index}.evidence` });
-      if (isClaimObservation(item) || confidence < MIN_TRUSTED_CONFIDENCE || isConflicting(item) || isOccluded(item)) {
-        uncertainties.push(normalizedUncertainty(item, item?.componentId || item?.anchorId || `${field}_${index + 1}`, isClaimObservation(item) ? "unverified_visual_claim" : isOccluded(item) ? "occluded" : isConflicting(item) ? "conflicting" : "low_confidence"));
+      const unverifiedClaim = isClaimObservation(item) || (ANCHOR_FIELDS.includes(field) && isPromotionalImageText(item));
+      if (unverifiedClaim || confidence < MIN_TRUSTED_CONFIDENCE || isConflicting(item) || isOccluded(item)) {
+        uncertainties.push(normalizedUncertainty(item, item?.componentId || item?.anchorId || `${field}_${index + 1}`, unverifiedClaim ? "unverified_visual_claim" : isOccluded(item) ? "occluded" : isConflicting(item) ? "conflicting" : "low_confidence"));
         return false;
       }
       return true;
-    }).map(clone);
+    }).map((item) => field === "textAnchors"
+      ? { ...clone(item), source: "image_text", authorization: "visual_identity_only" }
+      : clone(item));
   }
 
   const components = trustedIdentityItems(visualAnalysis.components, "components");
@@ -261,14 +370,16 @@ function buildProductIdentityIr({ facts = {}, identityAssets = [], visualAnalysi
   for (const [index, observation] of (visualAnalysis.visualObservations || []).entries()) {
     object(observation, `visualAnalysis.visualObservations.${index}`);
     const confidence = observation.confidence;
-    const reason = isClaimObservation(observation) ? "unverified_visual_claim"
+    const reason = isClaimObservation(observation) || isPromotionalImageText(observation) ? "unverified_visual_claim"
       : isConflicting(observation) ? "conflicting"
+        : isOccluded(observation) ? "occluded"
         : !validConfidence(confidence) || confidence < MIN_TRUSTED_CONFIDENCE ? "low_confidence" : null;
     if (reason) uncertainties.push(normalizedUncertainty(observation, observation.observationId || `observation_${index + 1}`, reason));
     else visualObservations.push(clone(observation));
   }
 
   const mustPreserve = [
+    ...referenceAssets.map((reference) => reference.assetId),
     ...components.map((component) => component.componentId),
     ...ANCHOR_FIELDS.flatMap((field) => anchors[field].map((anchor) => anchor.anchorId))
   ];

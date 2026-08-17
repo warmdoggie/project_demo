@@ -24,10 +24,22 @@ const PRODUCT_IDENTITY_ANALYSIS_EXAMPLE = Object.freeze({
       evidence: [{ assetId: "supplied product asset id", region: [0.1, 0.1, 0.9, 0.9], confidence: 0.98 }]
     }],
     relations: [],
-    textAnchors: [],
-    logoAnchors: [],
-    colorRegions: [],
-    materialRegions: [],
+    textAnchors: [{
+      anchorId: "package_text", type: "package_text", text: "观察到的包装文字",
+      evidence: [{ assetId: "supplied product asset id", region: [0.2, 0.4, 0.8, 0.6], confidence: 0.98 }]
+    }],
+    logoAnchors: [{
+      anchorId: "product_logo", type: "logo", value: "观察到的 Logo",
+      evidence: [{ assetId: "supplied product asset id", region: [0.2, 0.2, 0.8, 0.4], confidence: 0.98 }]
+    }],
+    colorRegions: [{
+      anchorId: "identity_color", value: "观察到的身份颜色",
+      evidence: [{ assetId: "supplied product asset id", region: [0.1, 0.1, 0.9, 0.9], confidence: 0.98 }]
+    }],
+    materialRegions: [{
+      anchorId: "identity_material", value: "观察到的身份材质",
+      evidence: [{ assetId: "supplied product asset id", region: [0.1, 0.1, 0.9, 0.9], confidence: 0.98 }]
+    }],
     visualObservations: [{ observationId: "visible_geometry", type: "geometry", value: "直接可见的几何观察", confidence: 0.98 }],
     uncertainties: [],
     blockingIssues: []

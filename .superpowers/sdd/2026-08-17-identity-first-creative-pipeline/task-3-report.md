@@ -101,3 +101,41 @@ Every production change is limited to identity modeling, analyzer safety/groundi
 - `identity_creative_v1` creative planning, compilation, and provider execution remain intentionally staged for later tasks; this task only establishes and persists the identity contract.
 - The analyzer must classify blocking conditions from visible evidence. The deterministic builder treats any reported blocking issue as terminal and refuses ambiguous/missing role evidence, but model-quality evaluation belongs to the later fixed-dataset tasks.
 - Contract immutability is semantic: identity fields and preservation IDs are isolated from creative fields, and validation returns a deep clone. Later consumers must continue treating this IR as read-only rather than mutating it in place.
+
+## Fix Round 1
+
+The independent review findings were addressed with isolated RED/GREEN cycles:
+
+- component and anchor IDs are globally unique;
+- reference asset, component, and anchor IDs are all covered by `mustPreserve` and cannot be selected through `allowedChanges`;
+- `allowedChanges` rejects aliased, nested, array, unknown, and recursively hidden immutable targets while retaining creative paths such as `background.type` and `lighting.color`;
+- visible promotional text is detected through supported text/value fields across all anchor types and visual observations, downgraded to explicitly unauthorized uncertainty by the builder, and rejected by standalone validation;
+- the identity-analysis contract demonstrates evidence-backed text, logo, color, and material anchors;
+- the real provider-to-wrapper path preserves `FRAME` and `5 ml` as `image_text` / `visual_identity_only`, while `24 HOUR WHITENING` remains `authorization: "none"` / `classification: "uncertainty_only"`.
+
+### Fix Round 1 RED evidence
+
+```text
+Error: allowedChanges cannot hide immutable ids in nested target forms: expected rejection
+Error: mustPreserve covers every immutable reference asset
+Error: Promotional image text mislabeled as a logo is not trusted as identity
+Error: Identity contract demonstrates evidence-backed package text anchors
+Error: allowedChanges cannot hide immutable ids in nested target forms: expected rejection
+```
+
+The first and last messages are distinct cases: the first exercised nested selector shapes; the last exercised an immutable ID hidden recursively inside a nested `value` payload.
+
+### Fix Round 1 GREEN evidence
+
+```text
+> npm.cmd run verify:prompt-visual-ir
+{ "ok": true, "cases": 94 }
+
+> npm.cmd run verify:prompt-visual-provider
+{ "ok": true, "cases": 48, "storageDir": "..." }
+
+> npm.cmd run verify:prompt-optimization
+{ "ok": true, "storageDir": "..." }
+```
+
+The scoped independent re-review marked all three Important findings ADDRESSED and returned APPROVED with no new Critical or Important breakage.

@@ -30,6 +30,12 @@ const identityFacts = {
 };
 const evidence = (assetId, region, confidence = 0.96) => [{ assetId, region, confidence }];
 const visualAnalysis = {
+  referenceAssets: identityAssets.map((asset, index) => ({
+    assetId: asset.id,
+    role: index === 0 ? "canonical_product_identity" : "product_identity_detail",
+    view: asset.view,
+    confidence: asset.confidence
+  })),
   components: [
     { componentId: "product_body", type: "body", name: "瓶身", parentComponentId: null, geometry: "细长瓶身", material: "玻璃", color: "透明", evidence: evidence("asset_front", [0.25, 0.22, 0.75, 0.92]) },
     { componentId: "cap", type: "closure", name: "瓶盖", parentComponentId: "product_body", geometry: "圆柱形", material: "塑料", color: "黑色", evidence: evidence("asset_front", [0.31, 0.04, 0.69, 0.25]) },
@@ -37,14 +43,18 @@ const visualAnalysis = {
     { componentId: "hidden_pump", type: "hidden_part", name: "不可见泵体", parentComponentId: "cap", geometry: "未知", material: "未知", color: "未知", occluded: true, evidence: evidence("asset_detail", [0.3, 0.1, 0.7, 0.3], 0.42) }
   ],
   relations: [{ type: "between", subject: "neck_band", objects: ["cap", "product_body"] }],
-  textAnchors: [{ anchorId: "package_text_frame", text: "FRAME", evidence: evidence("asset_front", [0.31, 0.42, 0.66, 0.71], 0.98) }],
-  logoAnchors: [],
+  textAnchors: [
+    { anchorId: "package_text_frame", type: "package_text", text: "FRAME", evidence: evidence("asset_front", [0.31, 0.42, 0.66, 0.71], 0.98) },
+    { anchorId: "capacity_text", type: "package_text", text: "5 ml", evidence: evidence("asset_detail", [0.4, 0.72, 0.6, 0.8], 0.95) }
+  ],
+  logoAnchors: [{ anchorId: "frame_logo", type: "logo", value: "FRAME monogram", evidence: evidence("asset_front", [0.3, 0.32, 0.7, 0.41], 0.97) }],
   colorRegions: [{ anchorId: "neck_band_color", value: "棕色", evidence: evidence("asset_detail", [0.2, 0.3, 0.8, 0.4]) }],
-  materialRegions: [],
+  materialRegions: [{ anchorId: "bottle_glass", value: "透明玻璃", evidence: evidence("asset_front", [0.25, 0.22, 0.75, 0.92]) }],
   visualObservations: [
     { observationId: "visible_geometry", type: "geometry", value: "瓶身细长", confidence: 0.97 },
     { observationId: "claim_from_image", type: "efficacy_claim", value: "24 hour wear", confidence: 0.99 },
-    { observationId: "low_confidence_finish", type: "material", value: "可能为磨砂", confidence: 0.42 }
+    { observationId: "low_confidence_finish", type: "material", value: "可能为磨砂", confidence: 0.42 },
+    { observationId: "occluded_logo", type: "logo", value: "被遮挡的标志", confidence: 0.99, occluded: true }
   ],
   uncertainties: [],
   blockingIssues: []
@@ -60,7 +70,11 @@ expect(identity.verifiedFacts.brand === "FRAME" && identity.visualObservations.s
 expect(!identity.visualObservations.some((entry) => entry.observationId === "claim_from_image"), "Image claims never become trusted visual observations");
 expect(identity.uncertainties.some((entry) => entry.observationId === "claim_from_image"), "Image claims are downgraded to uncertainty");
 expect(identity.uncertainties.some((entry) => entry.observationId === "low_confidence_finish"), "Low-confidence observations are downgraded to uncertainty");
+expect(!identity.visualObservations.some((entry) => entry.observationId === "occluded_logo") && identity.uncertainties.some((entry) => entry.observationId === "occluded_logo"), "High-confidence occluded observations are downgraded to uncertainty");
 expect(!identity.components.some((entry) => entry.componentId === "hidden_pump") && identity.uncertainties.some((entry) => entry.observationId === "hidden_pump"), "Occluded structure is not invented as identity");
+expect(identity.textAnchors.every((anchor) => anchor.source === "image_text" && anchor.authorization === "visual_identity_only"), "Visible package text is explicitly restricted to visual identity use");
+expect(identity.textAnchors.some((anchor) => anchor.text === "FRAME") && identity.textAnchors.some((anchor) => anchor.text === "5 ml"), "Ordinary product name and capacity text remain immutable visual identity");
+expect(!Object.prototype.hasOwnProperty.call(identity.verifiedFacts, "capacity"), "Observed package capacity is not promoted into verified facts");
 expectValidationError(() => validateProductIdentityIr({ ...identity, components: [{ ...identity.components[0], evidence: [] }] }, identityAssets), "Components require evidence");
 expectValidationError(() => validateProductIdentityIr({ ...identity, textAnchors: [{ ...identity.textAnchors[0], evidence: evidence("asset_unknown", [0.1, 0.1, 0.2, 0.2]) }] }, identityAssets), "Anchor evidence must cite a known asset");
 expectValidationError(() => validateProductIdentityIr({ ...identity, colorRegions: [{ ...identity.colorRegions[0], evidence: evidence("asset_detail", [0.8, 0.2, 0.3, 0.4]) }] }, identityAssets), "Evidence regions must be ordered normalized coordinates");
@@ -80,6 +94,172 @@ expectValidationError(
   () => validateProductIdentityIr({ ...identity, textAnchors: [{ anchorId: "unsafe_claim", type: "sales_claim", text: "BEST SELLER", evidence: evidence("asset_front", [0.2, 0.2, 0.8, 0.4]) }] }, identityAssets),
   "Standalone identity validation rejects claim-like anchors"
 );
+const untypedPromotionalText = buildProductIdentityIr({
+  facts: identityFacts,
+  identityAssets,
+  visualAnalysis: {
+    ...visualAnalysis,
+    textAnchors: [...visualAnalysis.textAnchors, {
+      anchorId: "untyped_promotional_text", type: "package_text", text: "24 HOUR WHITENING",
+      evidence: evidence("asset_front", [0.2, 0.5, 0.8, 0.65], 0.99)
+    }]
+  }
+});
+expect(!untypedPromotionalText.textAnchors.some((anchor) => anchor.anchorId === "untyped_promotional_text"), "Untyped promotional image text is not authorized as an identity anchor");
+const promotionalTextUncertainty = untypedPromotionalText.uncertainties.find((entry) => entry.observationId === "untyped_promotional_text");
+expect(promotionalTextUncertainty?.source === "image_text" && promotionalTextUncertainty?.authorization === "none" && promotionalTextUncertainty?.classification === "uncertainty_only", "Untyped promotional image text is explicitly restricted to uncertainty-only use");
+expect(!JSON.stringify(untypedPromotionalText.verifiedFacts).includes("24 HOUR WHITENING"), "Untyped promotional image text remains outside verified facts");
+const mislabeledPromotionalText = buildProductIdentityIr({
+  facts: identityFacts,
+  identityAssets,
+  visualAnalysis: {
+    ...visualAnalysis,
+    logoAnchors: [...visualAnalysis.logoAnchors, {
+      anchorId: "promotional_text_as_logo", type: "logo", value: "24 HOUR WHITENING",
+      evidence: evidence("asset_front", [0.2, 0.5, 0.8, 0.65], 0.99)
+    }],
+    visualObservations: [...visualAnalysis.visualObservations, {
+      observationId: "promotional_text_as_observation", type: "package_decoration", value: "24 HOUR WHITENING", confidence: 0.99
+    }]
+  }
+});
+expect(!mislabeledPromotionalText.logoAnchors.some((anchor) => anchor.anchorId === "promotional_text_as_logo"), "Promotional image text mislabeled as a logo is not trusted as identity");
+expect(!mislabeledPromotionalText.visualObservations.some((observation) => observation.observationId === "promotional_text_as_observation"), "Promotional image text mislabeled as an observation is not trusted");
+for (const observationId of ["promotional_text_as_logo", "promotional_text_as_observation"]) {
+  const uncertainty = mislabeledPromotionalText.uncertainties.find((entry) => entry.observationId === observationId);
+  expect(uncertainty?.source === "image_text" && uncertainty?.authorization === "none" && uncertainty?.classification === "uncertainty_only", "Mislabeled promotional image text remains explicitly unauthorized uncertainty");
+}
+expectValidationError(
+  () => validateProductIdentityIr({
+    ...identity,
+    logoAnchors: [...identity.logoAnchors, {
+      anchorId: "trusted_promotional_logo", type: "logo", value: "24 HOUR WHITENING",
+      evidence: evidence("asset_front", [0.2, 0.5, 0.8, 0.65], 0.99)
+    }],
+    mustPreserve: [...identity.mustPreserve, "trusted_promotional_logo"]
+  }, identityAssets),
+  "Standalone validation rejects promotional text mislabeled as a logo"
+);
+expectValidationError(
+  () => validateProductIdentityIr({
+    ...identity,
+    visualObservations: [...identity.visualObservations, {
+      observationId: "trusted_promotional_observation", type: "package_decoration", text: "24 HOUR WHITENING", confidence: 0.99
+    }]
+  }, identityAssets),
+  "Standalone validation rejects promotional text mislabeled as a visual observation"
+);
+expectValidationError(
+  () => validateProductIdentityIr({
+    ...untypedPromotionalText,
+    uncertainties: untypedPromotionalText.uncertainties.map((entry) => entry.observationId === "untyped_promotional_text"
+      ? { ...entry, authorization: undefined }
+      : entry)
+  }, identityAssets),
+  "Uncertainty-only image text requires explicit non-authorization"
+);
+expectValidationError(
+  () => validateProductIdentityIr({
+    ...identity,
+    visualObservations: [...identity.visualObservations, { observationId: "occluded_observation", type: "geometry", value: "不可见", confidence: 0.99, isOccluded: true }]
+  }, identityAssets),
+  "Standalone validation rejects occluded trusted observations"
+);
+for (const field of ["type", "name", "geometry", "material", "color"]) {
+  expectValidationError(
+    () => validateProductIdentityIr({
+      ...identity,
+      components: identity.components.map((component, index) => index === 0 ? { ...component, [field]: "" } : component)
+    }, identityAssets),
+    `Components require meaningful ${field}`
+  );
+}
+const rootWithoutParentField = { ...identity.components[0] };
+delete rootWithoutParentField.parentComponentId;
+expect(validateProductIdentityIr({ ...identity, components: [rootWithoutParentField, ...identity.components.slice(1)] }, identityAssets).components[0].componentId === "product_body", "Root components may omit parentComponentId");
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, textAnchors: [{ ...identity.textAnchors[0], text: "" }, ...identity.textAnchors.slice(1)] }, identityAssets),
+  "Text anchors require meaningful visible content"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, mustPreserve: identity.mustPreserve.filter((id) => id !== "neck_band") }, identityAssets),
+  "mustPreserve covers every immutable component and anchor"
+);
+expect(identityAssets.every((asset) => identity.mustPreserve.includes(asset.id)), "mustPreserve covers every immutable reference asset");
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, allowedChanges: ["asset_front"] }, identityAssets),
+  "allowedChanges cannot target an immutable reference asset"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, allowedChanges: ["neck_band"] }, identityAssets),
+  "allowedChanges cannot target an immutable identity id"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, allowedChanges: [{ field: "geometry", value: "round" }] }, identityAssets),
+  "allowedChanges cannot target an immutable identity field"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, allowedChanges: ["components.neck_band.geometry"] }, identityAssets),
+  "allowedChanges cannot hide immutable ids or fields inside a path"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, allowedChanges: [{ target: "capacity_text", field: "position" }] }, identityAssets),
+  "allowedChanges cannot target immutable anchors through generic target fields"
+);
+expect(
+  validateProductIdentityIr({ ...identity, allowedChanges: ["background.type", { field: "lighting.color" }] }, identityAssets).allowedChanges.length === 2,
+  "allowedChanges permits creative fields outside the identity namespace"
+);
+const { referenceAssets: omittedRoleDecisions, ...analysisWithoutRoleDecisions } = visualAnalysis;
+expectValidationError(
+  () => buildProductIdentityIr({ facts: identityFacts, identityAssets, visualAnalysis: analysisWithoutRoleDecisions }),
+  "Identity construction requires explicit analyzer role decisions"
+);
+expectValidationError(
+  () => buildProductIdentityIr({
+    facts: identityFacts,
+    identityAssets,
+    visualAnalysis: {
+      ...visualAnalysis,
+      referenceAssets: visualAnalysis.referenceAssets.map((reference, index) => index === 0 ? { ...reference, confidence: undefined } : reference)
+    }
+  }),
+  "Identity construction never synthesizes canonical confidence"
+);
+expectValidationError(
+  () => buildProductIdentityIr({
+    facts: identityFacts,
+    identityAssets,
+    visualAnalysis: {
+      ...visualAnalysis,
+      referenceAssets: visualAnalysis.referenceAssets.map((reference, index) => index === 0 ? { ...reference, view: "" } : reference)
+    }
+  }),
+  "Identity construction never synthesizes an analyzer asset view"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, components: [...identity.components, { ...identity.components[0] }] }, identityAssets),
+  "Immutable component ids are unique"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, logoAnchors: [{ ...identity.logoAnchors[0], anchorId: identity.textAnchors[0].anchorId }] }, identityAssets),
+  "Immutable anchor ids are unique across anchor types"
+);
+expectValidationError(
+  () => validateProductIdentityIr({ ...identity, logoAnchors: [{ ...identity.logoAnchors[0], anchorId: identity.components[0].componentId }] }, identityAssets),
+  "Immutable ids are unique across components and anchors"
+);
+for (const hiddenTarget of [
+  { target: { componentId: "neck_band" }, field: "lighting.color" },
+  { component: "neck_band", field: "lighting.color" },
+  { targetId: ["neck_band"], field: "lighting.color" },
+  { field: "lighting.color", value: { targetId: ["neck_band"] } }
+]) {
+  expectValidationError(
+    () => validateProductIdentityIr({ ...identity, allowedChanges: [hiddenTarget] }, identityAssets),
+    "allowedChanges cannot hide immutable ids in nested target forms"
+  );
+}
 expectValidationError(
   () => buildProductIdentityIr({ facts: identityFacts, identityAssets, visualAnalysis: { ...visualAnalysis, productCount: 2 } }),
   "Multiple observed products block identity construction"
@@ -207,7 +387,7 @@ async function main() {
   const styleResult = await analyzeStyle({ assets: [{ id: "asset_style" }] });
   expect(validateProductVisualIr(productResult.data, assets).productCount === 1, "Mock Product Visual IR validates");
   expect(validateStyleIr(styleResult.data, assets).sourceAssetIds[0] === "asset_style", "Mock Style IR validates");
-  console.log(JSON.stringify({ ok: true, cases: 52 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 94 }, null, 2));
 }
 
 main().catch((error) => {
