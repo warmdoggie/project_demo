@@ -12,6 +12,7 @@ const {
   visibleGroupEntries
 } = require("../../workspaceTaskList");
 const {
+  createSuiteSlotAutosaveClickHandler,
   createGenerationActivationErrorReporter,
   createLatestOperationEpoch,
   createGenerationWorkspaceRuntime,
@@ -44,6 +45,20 @@ assert.equal(entries[0].unread, true);
 assert.equal(mergeWorkspaceEntries({ tasks: [{ id: "owned", workflowType: "single", ownerUserId: "user_a" }] })[0].ownerUserId, "user_a");
 assert.equal(entries[1].source, "local-draft");
 assert.equal(entries[1].state, "draft");
+
+let suiteSlotAutosaveSchedules = 0;
+const scheduleSuiteSlotAutosave = createSuiteSlotAutosaveClickHandler(() => {
+  suiteSlotAutosaveSchedules += 1;
+});
+const mutationSelector = "#temuAddSuiteSlot, [data-suite-slot-remove]";
+const mutationTarget = { closest: (selector) => selector === mutationSelector ? {} : null };
+const unrelatedTarget = { closest: () => null };
+
+assert.equal(scheduleSuiteSlotAutosave({ target: mutationTarget }), true);
+assert.equal(scheduleSuiteSlotAutosave({ target: mutationTarget }), true);
+assert.equal(scheduleSuiteSlotAutosave({ target: unrelatedTarget }), false);
+assert.equal(scheduleSuiteSlotAutosave({ target: {} }), false);
+assert.equal(suiteSlotAutosaveSchedules, 2, "Only add/remove slot clicks schedule draft autosave once each");
 assert.equal(mergeWorkspaceEntries({
   tasks: [{ id: "task_partial", title: "Partial", workflowType: "suite", state: "partial_completed", progress: 33 }]
 })[0].state, "partial_completed");
@@ -1586,7 +1601,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 134 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 138 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;
