@@ -598,10 +598,13 @@ const singleWorkspaceRuntime = {
 const singleSubmissionRegistry = new Map();
 const suiteRevisionDrafts = new Map();
 let currentHistoryFilter = "all";
+let currentHistoryAdoptionFilter = "all";
 const historySelectionState = window.HistorySelection.createState();
 let currentHistoryRecords = new Map();
+let currentHistorySource = "backend";
 let visibleHistoryRecords = [];
 let historyDownloadInProgress = false;
+let historyRenderGeneration = 0;
 const uploadPreviewUrls = new Map();
 const uploadAssetUrls = new Map();
 const uploadAssetFiles = new Map();
@@ -687,8 +690,8 @@ const workspaceRefreshCoordinator = window.FrameWorkspaceRefreshCoordinator.crea
   getIdentityKey: () => currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest",
   resetMetrics: () => {
     setText("#workspaceGeneratedImageCount", "0");
-    setText("#workspaceCurrentAdoptedCount", "0");
-    setText("#workspaceCumulativeAdoptionCount", "0");
+    setText("#workspaceAdoptedImageCount", "0");
+    setText("#workspaceAdoptionRate", "0.0%");
   }
 });
 let directVisualAnalysisWorkspace = null;
@@ -929,6 +932,18 @@ const FrameWorkspaceAccess = {
   }
 };
 window.FrameWorkspaceAccess = FrameWorkspaceAccess;
+const historyAdoptionController = window.HistorySelection.createBatchAdoptionController({
+  getIdentityKey: () => currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest",
+  getContextKey: () => historyRenderGeneration,
+  getRecords: () => [...currentHistoryRecords.values()],
+  getSelectedIds: () => historySelectionState.selectedIds,
+  canMutate: (record) => FrameWorkspaceAccess.canMutate(record.ownerUserId),
+  submitVersionIds: (versionIds) => apiRequest("/api/versions/selection", {
+    method: "PATCH",
+    body: { versionIds }
+  }),
+  removeSelected: (id) => historySelectionState.remove(id)
+});
 let activeGenerationReadOnly = false;
 const generationMutationControlIds = [
   "temuSuiteRevisionPrompt", "temuApplySuiteRevision", "temuSaveSelectedSuite",
@@ -2975,7 +2990,11 @@ function updateAuthUI(user) {
   currentUser = user || null;
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   const generationSessionToken = generationWorkspaceSessionEpoch.begin();
-  if (previousIdentityKey !== nextIdentityKey) workspaceRefreshCoordinator.invalidate();
+  if (previousIdentityKey !== nextIdentityKey) {
+    workspaceRefreshCoordinator.invalidate();
+    historyRenderGeneration += 1;
+    historyAdoptionController.invalidate();
+  }
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
   if (previousIdentityKey !== nextIdentityKey) {
     directVisualAnalysisWorkspace?.destroy();
@@ -3000,6 +3019,7 @@ function updateAuthUI(user) {
     toggle.textContent = "退出";
     toggle.setAttribute("aria-label", "退出登录");
     if (views.workspace.el.classList.contains("active")) renderWorkspace();
+    if (views.history.el.classList.contains("active")) renderHistory();
     initializeGenerationWorkspace(currentUser, generationSessionToken).catch((error) => console.error("[generation-workspace]", error));
     return;
   }
@@ -3010,6 +3030,7 @@ function updateAuthUI(user) {
   toggle.textContent = "登录";
   toggle.setAttribute("aria-label", "登录");
   if (views.workspace.el.classList.contains("active")) renderWorkspace();
+  if (views.history.el.classList.contains("active")) renderHistory();
   disposeGenerationWorkspace().catch((error) => console.error("[generation-workspace-dispose]", error));
 }
 
@@ -3856,7 +3877,12 @@ function versionToHistoryRecord(version, data) {
     artClass: version.artClass,
     version: version.versionLabel || `V${version.versionNumber || 1}`,
     title: version.title || task?.title || "Untitled result",
-    prompt
+    prompt,
+    imageUrl: version.imageUrl || "",
+    ownerUserId: task?.ownerUserId || null,
+    hasEverBeenAdopted: Boolean(version.isSelected || Number(version.selectionCount) > 0),
+    adoptionEligible: false,
+    adoptionBlockedReason: "仅后端历史支持采纳"
   };
 }
 
@@ -3890,6 +3916,9 @@ function backendHistoryItemToRecord(item) {
     prompt: item.prompt || "",
     imageUrl: item.thumbnailUrl || item.url || "",
     isRemote: true,
+    hasEverBeenAdopted: Boolean(item.hasEverBeenAdopted),
+    adoptionEligible: Boolean(item.adoptionEligible),
+    adoptionBlockedReason: item.adoptionBlockedReason || "",
     ownerUserId: item.ownerUserId,
     owner: item.owner
   };
@@ -4217,6 +4246,12 @@ function setText(selector, value) {
   if (el) el.textContent = value;
 }
 
+function formatAdoptionRate(value) {
+  const rate = Number(value);
+  const normalized = Number.isFinite(rate) ? Math.min(Math.max(rate, 0), 1) : 0;
+  return `${(normalized * 100).toFixed(1)}%`;
+}
+
 async function renderWorkspace() {
   const message = document.querySelector("#workspaceMessage");
   if (message) {
@@ -4235,8 +4270,8 @@ async function renderWorkspace() {
 
       setText("#workspaceTaskCount", String(storage.tasks ?? tasks.length));
       setText("#workspaceGeneratedImageCount", String(metrics.generatedImageCount));
-      setText("#workspaceCurrentAdoptedCount", String(metrics.currentAdoptedCount));
-      setText("#workspaceCumulativeAdoptionCount", String(metrics.cumulativeAdoptionCount));
+      setText("#workspaceAdoptedImageCount", String(metrics.adoptedImageCount));
+      setText("#workspaceAdoptionRate", formatAdoptionRate(metrics.adoptionRate));
       setText("#workspaceTaskHint", tasks.length ? `最近 ${tasks.length} 条` : "暂无任务");
       setText("#systemUser", currentUser ? `${currentUser.name || currentUser.email} · ${roleLabel(currentUser.role)}` : "未登录");
       setText("#systemAuth", health.authRequired ? "已开启" : "未开启");
@@ -4426,16 +4461,26 @@ function updateHistorySelectionControls() {
   const selectedIds = historySelectionState.selectedIds;
   const visibleDownloadable = visibleHistoryRecords.filter((record) => record.imageUrl);
   const selectedVisibleCount = visibleDownloadable.filter((record) => selectedIds.has(record.id)).length;
+  const adoptableRecords = historyAdoptionController.candidates();
+  const adoptionInProgress = historyAdoptionController.isBusy();
+  const operationInProgress = historyDownloadInProgress || adoptionInProgress;
   const selectVisible = document.querySelector("#historySelectVisible");
   const selectedCount = document.querySelector("#historySelectedCount");
+  const adoptableCount = document.querySelector("#historyAdoptableCount");
   const downloadButton = document.querySelector("#historyDownloadSelected");
+  const adoptButton = document.querySelector("#historyAdoptSelected");
 
   selectVisible.checked = visibleDownloadable.length > 0 && selectedVisibleCount === visibleDownloadable.length;
   selectVisible.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleDownloadable.length;
-  selectVisible.disabled = historyDownloadInProgress || visibleDownloadable.length === 0;
+  selectVisible.disabled = operationInProgress || visibleDownloadable.length === 0;
   selectedCount.textContent = `已选 ${selectedIds.size} 张`;
-  downloadButton.disabled = historyDownloadInProgress || selectedIds.size === 0;
+  adoptableCount.textContent = `其中 ${adoptableRecords.length} 张可采纳`;
+  downloadButton.disabled = operationInProgress || selectedIds.size === 0;
   downloadButton.textContent = historyDownloadInProgress ? `正在发起 ${selectedIds.size} 张下载` : "保存到本地";
+  adoptButton.disabled = operationInProgress || adoptableRecords.length === 0;
+  adoptButton.textContent = adoptionInProgress ? `正在采纳 ${adoptableRecords.length} 张…` : "采纳选中图片";
+  document.querySelectorAll("[data-history-filter], [data-history-adoption-filter]")
+    .forEach((button) => { button.disabled = operationInProgress; });
 
   document.querySelectorAll("[data-history-id]").forEach((card) => {
     const selected = selectedIds.has(card.dataset.historyId);
@@ -4443,29 +4488,39 @@ function updateHistorySelectionControls() {
     const checkbox = card.querySelector("[data-select-history]");
     if (checkbox) {
       checkbox.checked = selected;
-      checkbox.disabled = historyDownloadInProgress || checkbox.dataset.downloadable !== "true";
+      checkbox.disabled = operationInProgress || checkbox.dataset.downloadable !== "true";
     }
   });
 }
 
 async function renderHistory() {
-  let allRecords = [];
-  let historySource = "backend";
-  try {
-    allRecords = await loadBackendHistoryRecords();
-  } catch {
-    allRecords = loadHistoryRecords();
-    historySource = "local";
-  }
+  const generation = ++historyRenderGeneration;
+  const identityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
+  const [historyResult, metricsResult] = await Promise.allSettled([
+    loadBackendHistoryRecords(),
+    loadGenerationAdoptionMetrics()
+  ]);
+  const currentIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
+  if (generation !== historyRenderGeneration || identityKey !== currentIdentityKey) return;
 
+  const allRecords = historyResult.status === "fulfilled" ? historyResult.value : loadHistoryRecords();
+  const historySource = historyResult.status === "fulfilled" ? "backend" : "local";
+  const metrics = metricsResult.status === "fulfilled"
+    ? metricsResult.value
+    : { generatedImageCount: 0, adoptedImageCount: 0, adoptionRate: 0 };
+  setText("#historyGeneratedImageCount", String(metrics.generatedImageCount));
+  setText("#historyAdoptedImageCount", String(metrics.adoptedImageCount));
+  setText("#historyAdoptionRate", formatAdoptionRate(metrics.adoptionRate));
   renderHistoryRecords(allRecords, historySource);
 }
 
 function renderHistoryRecords(allRecords, historySource = "backend") {
-  const records = currentHistoryFilter === "all"
-    ? allRecords
-    : allRecords.filter((record) => record.mode === currentHistoryFilter);
+  const records = window.HistorySelection.filterRecords(allRecords, {
+    workflow: currentHistoryFilter,
+    adoption: currentHistoryAdoptionFilter
+  });
   currentHistoryRecords = new Map(allRecords.map((record) => [record.id, record]));
+  currentHistorySource = historySource;
   visibleHistoryRecords = records;
   historySelectionState.reconcile(allRecords);
   const grid = document.querySelector("#historyGrid");
@@ -4475,7 +4530,6 @@ function renderHistoryRecords(allRecords, historySource = "backend") {
     "artboard-d", "artboard-e", "artboard-f"
   ]);
 
-  document.querySelector("#historyTotal").textContent = allRecords.length;
   const sourceLabel = document.querySelector("#historySourceLabel");
   if (sourceLabel) {
     sourceLabel.textContent = historySource === "backend"
@@ -4511,6 +4565,11 @@ function renderHistoryRecords(allRecords, historySource = "backend") {
     const readOnlyBadge = currentUser?.role === "admin" && !FrameWorkspaceAccess.canMutate(record.ownerUserId)
       ? '<span class="workspace-read-only">\u53ea\u8bfb</span>'
       : "";
+    const adoptionStatus = record.adoptionEligible !== true
+      ? `<span class="history-adoption-status is-blocked" title="${escapeHtml(record.adoptionBlockedReason || "\u4ec5\u771f\u5b9e\u751f\u6210\u56fe\u7247\u53ef\u91c7\u7eb3")}">\u4e0d\u53ef\u91c7\u7eb3</span>`
+      : record.hasEverBeenAdopted
+        ? '<span class="history-adoption-status is-adopted">\u5df2\u91c7\u7eb3</span>'
+        : '<span class="history-adoption-status">\u672a\u91c7\u7eb3</span>';
     const imagePreview = record.imageUrl
       ? `<img src="${escapeHtml(backendAssetUrl(record.imageUrl))}" alt="${escapeHtml(record.title || "\u751f\u6210\u7ed3\u679c")}">`
       : "";
@@ -4528,7 +4587,7 @@ function renderHistoryRecords(allRecords, historySource = "backend") {
             <span>${historyLabel(record.mode, record.imageType)}</span>
             <time>${date}</time>
           </div>
-          ${ownerLabel}${readOnlyBadge}
+          ${ownerLabel}${readOnlyBadge}${adoptionStatus}
           <h3>${escapeHtml(record.title || "\u672a\u547d\u540d\u7ed3\u679c")}</h3>
           <p>${escapeHtml(record.prompt || "\u672a\u8bb0\u5f55 Prompt")}</p>
         </div>
@@ -4551,14 +4610,23 @@ document.querySelectorAll("[data-history-filter]").forEach((button) => {
     document.querySelectorAll("[data-history-filter]").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     currentHistoryFilter = button.dataset.historyFilter;
-    renderHistory();
+    renderHistoryRecords([...currentHistoryRecords.values()], currentHistorySource);
+  });
+});
+
+document.querySelectorAll("[data-history-adoption-filter]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll("[data-history-adoption-filter]").forEach((item) => item.classList.remove("active"));
+    button.classList.add("active");
+    currentHistoryAdoptionFilter = button.dataset.historyAdoptionFilter;
+    renderHistoryRecords([...currentHistoryRecords.values()], currentHistorySource);
   });
 });
 
 document.querySelector("#historyGrid").addEventListener("click", async (event) => {
   const selectInput = event.target.closest("[data-select-history]");
   if (selectInput) {
-    if (!selectInput.disabled && !historyDownloadInProgress) {
+    if (!selectInput.disabled && !historyDownloadInProgress && !historyAdoptionController.isBusy()) {
       historySelectionState.toggle(selectInput.dataset.selectHistory);
       updateHistorySelectionControls();
     }
@@ -4589,7 +4657,7 @@ document.querySelector("#historyGrid").addEventListener("click", async (event) =
 });
 
 document.querySelector("#historySelectVisible").addEventListener("change", () => {
-  if (historyDownloadInProgress) return;
+  if (historyDownloadInProgress || historyAdoptionController.isBusy()) return;
   historySelectionState.toggleVisible(visibleHistoryRecords);
   updateHistorySelectionControls();
 });
@@ -4646,8 +4714,29 @@ function saveHistoryBlob(blob, fileName) {
   }
 }
 
+document.querySelector("#historyAdoptSelected").addEventListener("click", async () => {
+  if (historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+  const pendingCount = historyAdoptionController.candidates().length;
+  if (!pendingCount) return;
+  setHistoryDownloadFeedback(`正在采纳 ${pendingCount} 张…`);
+  const adoption = historyAdoptionController.adopt();
+  updateHistorySelectionControls();
+  const result = await adoption;
+  if (result.status === "stale") return;
+  if (result.status === "failed") {
+    setHistoryDownloadFeedback(`采纳失败：${result.error?.message || "请稍后重试"}`);
+    updateHistorySelectionControls();
+    return;
+  }
+  if (result.status === "succeeded") {
+    setHistoryDownloadFeedback(`成功采纳 ${result.count} 张，采纳率已更新。`);
+    await renderHistory();
+  }
+  updateHistorySelectionControls();
+});
+
 document.querySelector("#historyDownloadSelected").addEventListener("click", async () => {
-  if (historyDownloadInProgress) return;
+  if (historyDownloadInProgress || historyAdoptionController.isBusy()) return;
   const records = historySelectionState.snapshot()
     .map((id) => currentHistoryRecords.get(id))
     .filter((record) => record?.imageUrl);

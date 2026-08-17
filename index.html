@@ -828,18 +828,26 @@
             <h2>每一次生成，<br><em>都可以回来查看。</em></h2>
             <p>套图、单张、精修和修改版本会统一保存，便于美工追踪 Prompt 与交付版本。</p>
           </div>
-          <div class="history-counter">
-            <strong id="historyTotal">0</strong>
-            <span>GENERATED<br>ASSETS</span>
+          <div class="history-adoption-summary" aria-label="采纳率统计">
+            <div><span>生成图片</span><strong id="historyGeneratedImageCount">0</strong></div>
+            <div><span>已采纳图片</span><strong id="historyAdoptedImageCount">0</strong></div>
+            <div><span>采纳率</span><strong id="historyAdoptionRate">0.0%</strong></div>
           </div>
         </div>
 
         <div class="history-toolbar">
-          <div class="history-filters">
-            <button type="button" class="active" data-history-filter="all">全部</button>
-            <button type="button" data-history-filter="suite">AI 套图</button>
-            <button type="button" data-history-filter="single">单张制作</button>
-            <button type="button" data-history-filter="revision">修改版本</button>
+          <div class="history-filter-groups">
+            <div class="history-filters" aria-label="制作方式筛选">
+              <button type="button" class="active" data-history-filter="all">全部</button>
+              <button type="button" data-history-filter="suite">AI 套图</button>
+              <button type="button" data-history-filter="single">单张制作</button>
+              <button type="button" data-history-filter="sku_image">AI SKU 图</button>
+            </div>
+            <div class="history-adoption-filters" aria-label="采纳状态筛选">
+              <button type="button" class="active" data-history-adoption-filter="all">全部状态</button>
+              <button type="button" data-history-adoption-filter="unadopted">未采纳</button>
+              <button type="button" data-history-adoption-filter="adopted">已采纳</button>
+            </div>
           </div>
           <span id="historySourceLabel">后端数据 · Demo</span>
         </div>
@@ -847,7 +855,9 @@
         <div class="history-download-actions">
           <label class="history-select-visible"><input id="historySelectVisible" type="checkbox"> <span>全选当前结果</span></label>
           <span id="historySelectedCount">已选 0 张</span>
+          <span id="historyAdoptableCount">其中 0 张可采纳</span>
           <button type="button" class="primary-button" id="historyDownloadSelected" disabled>保存到本地</button>
+          <button type="button" class="primary-button" id="historyAdoptSelected" disabled>采纳选中图片</button>
         </div>
         <div class="history-download-feedback" id="historyDownloadFeedback" role="status" aria-live="polite"></div>
         <div class="history-grid" id="historyGrid"></div>
@@ -1084,8 +1094,8 @@
         <div class="stats-grid">
           <article><span class="stat-icon coral">▦</span><div><small>后端任务</small><strong id="workspaceTaskCount">0</strong></div><em id="workspaceTaskHint">等待同步</em></article>
           <article><span class="stat-icon violet">◫</span><div><small>生成图片</small><strong id="workspaceGeneratedImageCount">0</strong></div><em>累计生成</em></article>
-          <article><span class="stat-icon mint">↗</span><div><small>当前采纳</small><strong id="workspaceCurrentAdoptedCount">0</strong></div><em>当前版本</em></article>
-          <article><span class="stat-icon coral">✓</span><div><small>累计采纳</small><strong id="workspaceCumulativeAdoptionCount">0</strong></div><em>历史采纳</em></article>
+          <article><span class="stat-icon mint">↗</span><div><small>已采纳图片</small><strong id="workspaceAdoptedImageCount">0</strong></div><em>曾采纳</em></article>
+          <article><span class="stat-icon coral">✓</span><div><small>采纳率</small><strong id="workspaceAdoptionRate">0.0%</strong></div><em>整体比例</em></article>
         </div>
 
         <section class="panel system-panel">

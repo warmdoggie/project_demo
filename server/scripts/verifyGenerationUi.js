@@ -428,7 +428,7 @@ expect(!app.includes('document.querySelector("#saveSingleDraft")'), "Single draf
 expect(/id="assistantActions"(?![^>]*\bhidden\b)/.test(html), "Suite save action must remain visible before a candidate is selected");
 expect(!app.includes('document.querySelector("#assistantActions").hidden'), "Suite save action must not be hidden by generation state");
 expect(!app.includes("function selectedUnsavedSuiteArtboards()"), "Removed suite save state has no orphan helper");
-expect(!app.includes('apiRequest("/api/versions/selection"'), "Removed suite save control has no click request");
+expect(!suiteRevisionHandler.includes('apiRequest("/api/versions/selection"'), "Removed suite save control has no click request");
 expect(html.includes("保存历史"), "Navigation should name the page saved history");
 expect(!html.includes("生成历史"), "Navigation and page copy should no longer call saved results generation history");
 expect(app.includes('eyebrow: "保存历史"') && app.includes('title: "保存历史"'), "History page metadata should use saved history");
