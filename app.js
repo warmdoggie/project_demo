@@ -341,6 +341,14 @@ function createDraftAutosaveController({ delayMs = 300, setTimer = setTimeout, c
   return { flush, schedule };
 }
 
+function createSuiteSlotAutosaveClickHandler(schedule = () => {}) {
+  return (event) => {
+    if (!event?.target?.closest?.("#temuAddSuiteSlot, [data-suite-slot-remove]")) return false;
+    schedule();
+    return true;
+  };
+}
+
 function mergeReferenceLibrarySelection(currentSelection = [], availableAssets = [], selectedIds = new Set()) {
   const taskOwned = currentSelection.filter((asset) => asset.workspaceAssetSource === "task");
   const selectedReferences = availableAssets.filter((asset) => selectedIds.has(asset.id));
@@ -482,6 +490,7 @@ if (typeof module !== "undefined" && module.exports) {
     createProductCardWorkspaceState,
     createLatestOperationEpoch,
     createDraftAutosaveController,
+    createSuiteSlotAutosaveClickHandler,
     mergeReferenceLibrarySelection,
     createGenerationWorkspaceFacade,
     createProductStandardizationAvailability,
@@ -903,6 +912,10 @@ window.FrameGenerationWorkspace = createGenerationWorkspaceFacade({
 });
 document.addEventListener("input", scheduleActiveGenerationDraftAutosave);
 document.addEventListener("change", scheduleActiveGenerationDraftAutosave);
+document.addEventListener(
+  "click",
+  createSuiteSlotAutosaveClickHandler(scheduleActiveGenerationDraftAutosave)
+);
 window.addEventListener("pagehide", () => flushActiveGenerationDraftAutosave());
 const FrameWorkspaceAccess = {
   canRead(ownerUserId) {
