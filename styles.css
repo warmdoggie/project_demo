@@ -8455,6 +8455,8 @@ html[data-theme="day"] .assistant-message :is(strong, p) {
   min-width: 0;
 }
 
+.visual-annotation-field-state,
+.visual-annotation-field-value,
 .visual-annotation-field > p,
 .visual-annotation-field .visual-annotation-checkboxes {
   grid-column: 2;

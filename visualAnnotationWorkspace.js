@@ -55,9 +55,12 @@
       projectCreatePending: false,
       roles: { annotatorAId: "", annotatorBId: "", adjudicatorId: "" },
       participantErrors: {},
+      projectNotice: "",
       projects: [],
       metrics: new Map(),
       projectId: "",
+      metadataFileName: "",
+      previewPending: false,
       previewRows: [],
       previewErrors: [],
       selectedFiles: [],
@@ -180,14 +183,14 @@
       const valueAttribute = namespace === "annotation" ? "data-annotation-field-value" : "data-development-prefill-field-value";
       const arrayAttribute = namespace === "annotation" ? "data-annotation-field-array" : "data-development-prefill-field-array";
       if (stateApi.fieldControlType(field) === "select") {
-        return `<select ${valueAttribute}="${escapedId}"${disabled}><option value="">请选择</option>${field.allowedValues.map((item) => `<option value="${escapeHtml(item)}"${value === item ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select>`;
+        return `<select class="visual-annotation-field-value" ${valueAttribute}="${escapedId}"${disabled}><option value="">请选择</option>${field.allowedValues.map((item) => `<option value="${escapeHtml(item)}"${value === item ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select>`;
       }
-      if (stateApi.fieldControlType(field) === "number") return `<input ${valueAttribute}="${escapedId}" type="number" value="${escapeHtml(value ?? "")}"${disabled}>`;
+      if (stateApi.fieldControlType(field) === "number") return `<input class="visual-annotation-field-value" ${valueAttribute}="${escapedId}" type="number" value="${escapeHtml(value ?? "")}"${disabled}>`;
       if (stateApi.fieldControlType(field) === "checkboxes") {
         const selected = new Set(Array.isArray(value) ? value : []);
         return `<span class="visual-annotation-checkboxes">${field.allowedValues.map((item) => `<label><input ${arrayAttribute}="${escapedId}" type="checkbox" value="${escapeHtml(item)}"${selected.has(item) ? " checked" : ""}${disabled}>${escapeHtml(item)}</label>`).join("")}</span>`;
       }
-      return `<input ${valueAttribute}="${escapedId}" type="text" value="${escapeHtml(value ?? "")}"${disabled}>`;
+      return `<input class="visual-annotation-field-value" ${valueAttribute}="${escapedId}" type="text" value="${escapeHtml(value ?? "")}"${disabled}>`;
     }
 
     function renderAnnotation() {
@@ -205,21 +208,31 @@
           const original = prefill.get(field.fieldId);
           const changed = stateApi.fieldWasModified(original || null, entry);
           const confirmed = annotation.confirmedFieldIds.has(field.fieldId);
-          return `<article class="visual-annotation-field" data-annotation-field="${escapeHtml(field.fieldId)}"><label>${escapeHtml(field.nameZh || field.fieldId)}</label><select data-annotation-field-state="${escapeHtml(field.fieldId)}"><option value="" disabled${confirmed ? "" : " selected"}>请选择状态</option><option value="observed"${confirmed && entry?.state === "observed" ? " selected" : ""}>已观察</option><option value="not_applicable"${confirmed && entry?.state === "not_applicable" ? " selected" : ""}>不适用</option><option value="not_observable"${confirmed && entry?.state === "not_observable" ? " selected" : ""}>不可观察</option><option value="unknown"${confirmed && entry?.state === "unknown" ? " selected" : ""}>未知</option></select>${fieldValueMarkup(field, entry)}${changed ? `<p class="visual-annotation-diff">${escapeHtml(displayValue(original?.value))} → ${escapeHtml(displayValue(entry?.value))}</p>` : ""}${annotation.errors[field.fieldId] ? `<p class="visual-annotation-error" role="alert">${escapeHtml(annotation.errors[field.fieldId])}</p>` : ""}</article>`;
+          return `<article class="visual-annotation-field" data-annotation-field="${escapeHtml(field.fieldId)}"><label>${escapeHtml(field.nameZh || field.fieldId)}</label><select class="visual-annotation-field-state" data-annotation-field-state="${escapeHtml(field.fieldId)}"><option value="" disabled${confirmed ? "" : " selected"}>请选择状态</option><option value="observed"${confirmed && entry?.state === "observed" ? " selected" : ""}>已观察</option><option value="not_applicable"${confirmed && entry?.state === "not_applicable" ? " selected" : ""}>不适用</option><option value="not_observable"${confirmed && entry?.state === "not_observable" ? " selected" : ""}>不可观察</option><option value="unknown"${confirmed && entry?.state === "unknown" ? " selected" : ""}>未知</option></select>${fieldValueMarkup(field, entry)}${changed ? `<p class="visual-annotation-diff">${escapeHtml(displayValue(original?.value))} → ${escapeHtml(displayValue(entry?.value))}</p>` : ""}${annotation.errors[field.fieldId] ? `<p class="visual-annotation-error" role="alert">${escapeHtml(annotation.errors[field.fieldId])}</p>` : ""}</article>`;
         }).join("")}</div></section>`;
       }).join("");
       const overlay = root?.querySelector?.(".visual-annotation-evidence-overlay");
       if (overlay) overlay.innerHTML = (annotation.values[annotation.selectedFieldId]?.evidenceRegions || []).map((region, index) => `<rect data-annotation-evidence-remove="${index}" x="${region.x}" y="${region.y}" width="${region.width}" height="${region.height}"></rect>`).join("");
       const image = root?.querySelector?.("#visualAnnotationImage");
-      if (image && annotation.input?.imageUrl) { image.src = annotation.input.imageUrl; image.hidden = false; }
+      const imageUrl = annotation.input?.imageUrl || "";
+      if (image && imageUrl) {
+        const currentSource = image.getAttribute?.("src") || image.src || "";
+        if (currentSource !== imageUrl && !currentSource.endsWith(imageUrl)) image.src = imageUrl;
+        image.hidden = annotation.imageStatus !== "loaded";
+      }
       const placeholder = root?.querySelector?.(".visual-annotation-image-placeholder");
-      if (placeholder) placeholder.hidden = Boolean(annotation.input?.imageUrl);
+      if (placeholder) {
+        placeholder.hidden = Boolean(imageUrl) && annotation.imageStatus === "loaded";
+        placeholder.textContent = !imageUrl
+          ? "选择样本后显示商品图"
+          : annotation.imageStatus === "failed" ? "图片加载失败，请刷新页面后重试。" : "图片加载中…";
+      }
       const caption = root?.querySelector?.(".visual-annotation-evidence-stage figcaption");
       if (caption) caption.innerHTML = `框选支持证据的区域。<label>开放描述<textarea data-annotation-open-description>${escapeHtml(annotation.draft?.openDescription || "")}</textarea></label>`;
       const complete = root?.querySelector?.("#visualAnnotationCompleteNext");
-      if (complete) complete.disabled = annotation.imageStatus === "failed" || annotation.save.status === "saving";
+      if (complete) complete.disabled = annotation.imageStatus !== "loaded" || annotation.save.status === "saving";
       const footer = root?.querySelector?.(".visual-annotation-progress");
-      if (footer) footer.innerHTML = `<label>样本<select data-annotation-queue-sample>${annotation.queue.map((sample) => `<option value="${escapeHtml(sample.id)}"${sample.id === annotation.sample?.id ? " selected" : ""}>${escapeHtml(sample.sampleId || sample.id)} · ${escapeHtml(sample.status)}</option>`).join("")}</select></label><div class="visual-annotation-progress-item"><span>当前图片 <b>${progress.image.confirmed} / ${progress.image.total}</b></span><progress value="${progress.image.confirmed}" max="${Math.max(1, progress.image.total)}"></progress></div><div class="visual-annotation-progress-item"><span>当前批次 <b>${progress.batch.confirmed} / ${progress.batch.total}</b></span><progress value="${progress.batch.confirmed}" max="${Math.max(1, progress.batch.total)}"></progress></div>${annotation.save.stale ? '<button type="button" data-annotation-reload>重新加载服务器版本</button>' : ""}<button type="button" class="primary-button visual-annotation-complete" id="visualAnnotationCompleteNext"${annotation.imageStatus === "failed" || annotation.save.status === "saving" || annotation.save.status === "pending" ? " disabled" : ""}>完成并下一张</button>`;
+      if (footer) footer.innerHTML = `<label>样本<select data-annotation-queue-sample>${annotation.queue.map((sample) => `<option value="${escapeHtml(sample.id)}"${sample.id === annotation.sample?.id ? " selected" : ""}>${escapeHtml(sample.sampleId || sample.id)} · ${escapeHtml(sample.status)}</option>`).join("")}</select></label><div class="visual-annotation-progress-item"><span>当前图片 <b>${progress.image.confirmed} / ${progress.image.total}</b></span><progress value="${progress.image.confirmed}" max="${Math.max(1, progress.image.total)}"></progress></div><div class="visual-annotation-progress-item"><span>当前批次 <b>${progress.batch.confirmed} / ${progress.batch.total}</b></span><progress value="${progress.batch.confirmed}" max="${Math.max(1, progress.batch.total)}"></progress></div>${annotation.save.stale ? '<button type="button" data-annotation-reload>重新加载服务器版本</button>' : ""}<button type="button" class="primary-button visual-annotation-complete" id="visualAnnotationCompleteNext"${annotation.imageStatus !== "loaded" || annotation.save.status === "saving" || annotation.save.status === "pending" ? " disabled" : ""}>完成并下一张</button>`;
     }
 
     function scheduleAutosave() {
@@ -562,10 +575,11 @@
         return `<label>${participantLabels[field]}<select data-visual-participant="${field}">${optionsHtml}</select></label><small data-participant-error="${field}" role="alert">${escapeHtml(error)}</small>`;
       }).join("");
       const summaries = admin.projects.map((project) => projectMetricsMarkup(project, admin.metrics.get(project.id), false, true)).join("");
+      const notice = admin.projectNotice ? `<section data-visual-project-notice role="status"><p>${escapeHtml(admin.projectNotice)}</p></section>` : "";
       const recovery = admin.projectId ? `<section class="visual-annotation-admin-recovery"><h3>当前提交</h3>${admin.recoveryItems.length
         ? admin.recoveryItems.map((item) => `<article><p>${escapeHtml(item.sourceSampleId || item.sampleId)} · ${escapeHtml(item.annotationSide)} · v${escapeHtml(item.version)}</p><label>退回原因<input data-visual-return-reason="${escapeHtml(item.submissionId)}"></label><button type="button" data-visual-return-submission-id="${escapeHtml(item.submissionId)}" data-visual-return-project-id="${escapeHtml(item.projectId)}" data-visual-return-sample-id="${escapeHtml(item.sampleId)}">退回返工</button></article>`).join("")
         : "<p>当前没有可退回的已提交标注。</p>"}</section>` : "";
-      setDevelopmentHostHtml(hosts.project, `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>${summaries}${recovery}${developmentPrefillMarkup("project")}`);
+      setDevelopmentHostHtml(hosts.project, `<form data-visual-project-form><label>Project name<input name="name" value="${escapeHtml(admin.projectName)}" required></label>${selectors}<button type="submit"${admin.projectCreatePending ? " disabled" : ""}>Create project</button></form>${notice}${summaries}${recovery}${developmentPrefillMarkup("project")}`);
     }
 
     function projectMetricsMarkup(project, metrics, interactive = true, adminInteractive = false) {
@@ -806,11 +820,12 @@
       </section>`;
     }
 
-    function renderImport() {
-      if (!hosts.import) return;
-      hosts.import.innerHTML = `<div data-visual-import-controls>
-        <label>CSV or XLSX metadata<input type="file" data-visual-metadata accept=".csv,.xlsx"></label>
-        <label>Sample images<input type="file" data-visual-images accept="image/*" multiple></label>
+    function renderImportStatus() {
+      const status = hosts.import?.querySelector?.("[data-visual-import-status]");
+      if (!status) return;
+      status.innerHTML = `
+        <p>Metadata file: ${admin.metadataFileName ? escapeHtml(admin.metadataFileName) : "None"}</p>
+        ${admin.previewPending ? '<p role="status">Reading metadata...</p>' : ""}
         <p>Preview rows: ${admin.previewRows.length}</p>
         ${listMarkup("Missing", admin.matching.missing)}
         ${listMarkup("Extra", admin.matching.extra)}
@@ -818,8 +833,17 @@
         ${admin.previewErrors.map((message) => `<p role="alert">${escapeHtml(message)}</p>`).join("")}
         ${admin.operationErrors.import ? `<p role="alert">${escapeHtml(admin.operationErrors.import)}</p>` : ""}
         <p>Uploaded: ${admin.uploadedByFilename.size} / ${admin.previewRows.length}</p>
-        <button type="button" data-visual-upload-activate${admin.matching.valid && !admin.previewErrors.length && !admin.uploadOperations.has(importContextKey()) ? "" : " disabled"}>Upload and activate</button>
+        <button type="button" data-visual-upload-activate${admin.previewPending || !admin.matching.valid || admin.previewErrors.length || admin.uploadOperations.has(importContextKey()) ? " disabled" : ""}>Upload and activate</button>`;
+    }
+
+    function renderImport() {
+      if (!hosts.import) return;
+      hosts.import.innerHTML = `<div data-visual-import-controls>
+        <label>CSV or XLSX metadata<input type="file" data-visual-metadata accept=".csv,.xlsx"></label>
+        <label>Sample images<input type="file" data-visual-images accept="image/*" multiple></label>
+        <div data-visual-import-status></div>
       </div>`;
+      renderImportStatus();
     }
 
     function renderPrefill() {
@@ -1065,6 +1089,7 @@
       admin.projectCreatePending = false;
       admin.roles = { annotatorAId: "", annotatorBId: "", adjudicatorId: "" };
       admin.participantErrors = {};
+      admin.projectNotice = "";
       admin.projects = [];
       admin.metrics = new Map();
       admin.projectId = "";
@@ -1242,6 +1267,7 @@
       const project = admin.projects.find((item) => item.id === projectId);
       if (!project) throw new Error("Unknown visual annotation project");
       selectProject(project.id);
+      admin.projectNotice = "";
       if (project.status === "draft") {
         showSection("import");
         return project;
@@ -1254,6 +1280,12 @@
         renderPrefill();
         return project;
       }
+      const assignedEmail = (roleId) => {
+        const userId = project.roles?.[roleId];
+        const user = admin.users.find((item) => item.id === userId);
+        return user?.email || user?.name || userId || "unassigned";
+      };
+      admin.projectNotice = `Simulation approved. Sign in as Annotator A (${assignedEmail("annotatorAId")}) or Annotator B (${assignedEmail("annotatorBId")}) to begin annotation.`;
       await loadAdminRecovery(project.id);
       showSection("project");
       return project;
@@ -1302,8 +1334,10 @@
       }
     }
 
-    function resetImport() {
+    function resetImport({ rebuildControls = true, metadataFileName = "", previewPending = false } = {}) {
       admin.importEpoch += 1;
+      admin.metadataFileName = metadataFileName;
+      admin.previewPending = previewPending;
       admin.previewRows = [];
       admin.previewErrors = [];
       admin.selectedFiles = [];
@@ -1312,7 +1346,8 @@
       admin.activationResult = null;
       admin.activationSignature = "";
       admin.operationErrors.import = "";
-      renderImport();
+      if (rebuildControls) renderImport();
+      else renderImportStatus();
     }
 
     function selectProject(projectId) {
@@ -1320,6 +1355,7 @@
       if (normalized !== admin.projectId) {
         admin.projectId = normalized;
         resetDevelopmentPrefill(normalized);
+        admin.projectNotice = "";
         admin.recoveryItems = [];
         resetImport();
         invalidateEstimate();
@@ -1329,7 +1365,7 @@
 
     async function previewImport(metadataFile) {
       if (!admin.projectId) throw new Error("Project is required");
-      resetImport();
+      resetImport({ rebuildControls: false, metadataFileName: metadataFile?.name || "", previewPending: true });
       const projectId = admin.projectId;
       const importEpoch = admin.importEpoch;
       try {
@@ -1341,15 +1377,17 @@
         if (projectId !== admin.projectId || importEpoch !== admin.importEpoch) throw new Error("Import context changed");
         admin.previewRows = Array.isArray(result?.rows) ? result.rows : [];
         admin.previewErrors = Array.isArray(result?.errors) ? result.errors.map((error) => error?.message || String(error)) : [];
+        admin.previewPending = false;
         if (!admin.previewRows.length && !admin.previewErrors.length) admin.previewErrors = ["Metadata preview returned no rows"];
         admin.matching = stateApi.matchImageFiles(admin.previewRows, admin.selectedFiles);
         setSampleSet(admin.previewRows.map((row) => `${row.sampleId}:${row.imageFileName}`).join("|"));
-        renderImport();
+        renderImportStatus();
         return admin.previewRows;
       } catch (error) {
         if (projectId === admin.projectId && importEpoch === admin.importEpoch) {
+          admin.previewPending = false;
           admin.previewErrors = [error.message];
-          renderImport();
+          renderImportStatus();
         }
         throw error;
       }
@@ -1367,7 +1405,7 @@
         admin.activationResult = null;
         admin.activationSignature = "";
       }
-      renderImport();
+      renderImportStatus();
       return admin.matching;
     }
 
@@ -1403,7 +1441,7 @@
           });
           if (!validChunk) throw new Error("Uploaded assets did not align with filenames");
           chunk.forEach((binding) => admin.uploadedByFilename.set(binding.name, assetsByName.get(binding.name)[0].id));
-          renderImport();
+          renderImportStatus();
         }
         assertCurrent();
         const bindings = matching.bindings.map((binding) => ({
@@ -1424,19 +1462,19 @@
         admin.activationResult = result;
         admin.activationSignature = signature;
         showSection("prefill");
-        renderImport();
+        renderImportStatus();
         return result;
       })();
       admin.uploadOperations.set(operationKey, operation);
-      renderImport();
+      renderImportStatus();
       operation.then(
         () => {
           if (admin.uploadOperations.get(operationKey) === operation) admin.uploadOperations.delete(operationKey);
-          if (operationKey === importContextKey()) renderImport();
+          if (operationKey === importContextKey()) renderImportStatus();
         },
         () => {
           if (admin.uploadOperations.get(operationKey) === operation) admin.uploadOperations.delete(operationKey);
-          if (operationKey === importContextKey()) renderImport();
+          if (operationKey === importContextKey()) renderImportStatus();
         }
       );
       return operation;
@@ -1534,6 +1572,8 @@
       return {
         projectId: admin.projectId,
         previewRows: [...admin.previewRows],
+        metadataFileName: admin.metadataFileName,
+        previewPending: admin.previewPending,
         previewErrors: [...admin.previewErrors],
         matching: admin.matching,
         uploadedAssets: [...admin.uploadedByFilename].map(([fileName, referenceAssetId]) => ({ fileName, referenceAssetId })),
@@ -1612,7 +1652,7 @@
           uploadAndActivate().catch((error) => {
             if (operationKey === importContextKey()) {
               admin.operationErrors.import = error.message;
-              renderImport();
+              renderImportStatus();
             }
           });
         }

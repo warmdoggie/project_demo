@@ -51,14 +51,30 @@ const initialDraft = {
 
 function workbenchRoot() {
   const sections = ["project", "import", "prefill", "workbench", "adjudication"].map((name) => ({ dataset: { visualAnnotationSection: name }, hidden: false }));
+  const annotationImage = {
+    hidden: true,
+    srcWriteCount: 0,
+    _src: "",
+    get src() { return this._src; },
+    set src(value) { this._src = value; this.srcWriteCount += 1; }
+  };
+  const importStatus = { innerHTML: "" };
+  let importMarkup = "";
+  const importHost = {
+    writeCount: 0,
+    get innerHTML() { return importMarkup; },
+    set innerHTML(value) { importMarkup = value; this.writeCount += 1; },
+    querySelector(selector) { return selector === "[data-visual-import-status]" ? importStatus : null; }
+  };
   const elements = new Map([
     ["#visualAnnotationProjectHost", { innerHTML: "" }],
-    ["#visualAnnotationImportHost", { innerHTML: "" }],
+    ["#visualAnnotationImportHost", importHost],
     ["#visualAnnotationPrefillHost", { innerHTML: "" }],
     ["#visualAnnotationAdjudicationHost", { innerHTML: "" }],
     [".visual-annotation-domain-accordion", { innerHTML: "" }],
     [".visual-annotation-evidence-overlay", { innerHTML: "" }],
-    ["#visualAnnotationImage", { hidden: true }],
+    ["#visualAnnotationImage", annotationImage],
+    [".visual-annotation-image-placeholder", { hidden: false, textContent: "" }],
     ["#visualAnnotationAutosaveStatus", { textContent: "" }],
     [".visual-annotation-evidence-stage figcaption", { innerHTML: "" }],
     [".visual-annotation-progress", { innerHTML: "" }]
@@ -67,6 +83,7 @@ function workbenchRoot() {
   const listeners = new Map();
   return {
     elements,
+    importStatus,
     scroll,
     addEventListener(type, listener) { listeners.set(type, [...(listeners.get(type) || []), listener]); },
     dispatch(type, target) { (listeners.get(type) || []).forEach((listener) => listener({ target })); },
@@ -90,6 +107,60 @@ async function verify() {
   assert.equal(state.fieldControlType(numberField), "number");
   assert.equal(state.fieldControlType(stringField), "text");
   assert.equal(state.fieldControlType(arrayField), "checkboxes");
+
+  const importRoot = workbenchRoot();
+  const importPreview = deferred();
+  const importController = workspace.create({
+    root: importRoot,
+    getCurrentUser: () => ({ id: "admin-import", role: "admin" }),
+    request: async () => ({}),
+    upload: async (requestPath, files, fieldName) => {
+      assert.equal(requestPath, "/api/visual-annotations/projects/project-import/import-preview");
+      assert.deepEqual(files.map((file) => file.name), ["pilot-import-ready.xlsx"]);
+      assert.equal(fieldName, "metadata");
+      return importPreview.promise;
+    }
+  });
+  importController.selectProject("project-import");
+  const importHost = importRoot.elements.get("#visualAnnotationImportHost");
+  const importWritesBeforeSelection = importHost.writeCount;
+  const pendingImportPreview = importController.previewImport({ name: "pilot-import-ready.xlsx" });
+  assert.equal(importHost.writeCount, importWritesBeforeSelection, "starting metadata preview must not replace the selected native file input");
+  assert.match(importRoot.importStatus.innerHTML, /pilot-import-ready\.xlsx/, "metadata preview must retain the selected filename");
+  assert.match(importRoot.importStatus.innerHTML, /Reading metadata/, "metadata preview must expose an in-progress state");
+  importPreview.resolve({ rows: [{ sampleId: "sample_001", imageFileName: "sample_001.jpg" }] });
+  await pendingImportPreview;
+  assert.match(importRoot.importStatus.innerHTML, /Preview rows: 1/, "metadata preview must render the parsed row count without replacing file inputs");
+
+  const approvedAdminRoot = workbenchRoot();
+  const approvedProject = {
+    id: "approved-project",
+    name: "Approved pilot",
+    status: "prepared",
+    activePrefillBatchId: "prefill-batch-1",
+    roles: { annotatorAId: "annotator-a", annotatorBId: "annotator-b", adjudicatorId: "adjudicator-1" }
+  };
+  const approvedAdminController = workspace.create({
+    root: approvedAdminRoot,
+    getCurrentUser: () => ({ id: "admin-1", role: "admin" }),
+    request: async (requestPath) => {
+      if (requestPath === "/api/auth/users") return { users: [
+        { id: "annotator-a", name: "Annotator A", email: "annotator-a@frame.local", status: "active" },
+        { id: "annotator-b", name: "Annotator B", email: "annotator-b@frame.local", status: "active" },
+        { id: "adjudicator-1", name: "Adjudicator", email: "adjudicator@frame.local", status: "active" }
+      ] };
+      if (requestPath === "/api/visual-annotations/projects?summary=true") return { projects: [approvedProject] };
+      if (requestPath.endsWith("/metrics")) return { metrics: null };
+      if (requestPath.endsWith("/submissions/current")) return { submissions: [] };
+      throw new Error(`Unexpected path: ${requestPath}`);
+    }
+  });
+  await approvedAdminController.activate();
+  await approvedAdminController.openAdminProject(approvedProject.id);
+  const approvedProjectMarkup = approvedAdminRoot.elements.get("#visualAnnotationProjectHost").innerHTML;
+  assert.match(approvedProjectMarkup, /Simulation approved/, "approved project management must explain why it remains on the progress screen");
+  assert.match(approvedProjectMarkup, /annotator-a@frame\.local/, "approved project management must identify the assigned Annotator A account");
+  assert.match(approvedProjectMarkup, /annotator-b@frame\.local/, "approved project management must identify the assigned Annotator B account");
 
   const requests = [];
   let draftPatches = 0;
@@ -271,6 +342,21 @@ async function verify() {
   });
   await visibleController.loadAnnotationQueue("project-2");
   await visibleController.openAnnotationSample("sample-1");
+  const annotationMarkup = visibleRoot.elements.get(".visual-annotation-domain-accordion").innerHTML;
+  assert.match(annotationMarkup, /class="visual-annotation-field-state"/, "field state controls must expose the layout hook that keeps them in the value column");
+  assert.match(annotationMarkup, /class="visual-annotation-field-value"/, "field value controls must expose the layout hook that keeps them in the value column");
+  const visibleImage = visibleRoot.elements.get("#visualAnnotationImage");
+  const visibleImagePlaceholder = visibleRoot.elements.get(".visual-annotation-image-placeholder");
+  assert.equal(visibleImage.hidden, true, "an image must remain hidden while it is loading");
+  assert.match(visibleImagePlaceholder.textContent, /加载中/, "the evidence stage must expose an image-loading state");
+  const imageWritesBeforeFailure = visibleImage.srcWriteCount;
+  visibleController.markImageFailed();
+  assert.equal(visibleImage.hidden, true, "a failed image must remain hidden");
+  assert.match(visibleImagePlaceholder.textContent, /加载失败/, "the evidence stage must expose an image-load failure");
+  assert.equal(visibleImage.srcWriteCount, imageWritesBeforeFailure, "failure rendering must not retry the same image URL implicitly");
+  visibleController.markImageLoaded();
+  assert.equal(visibleImage.hidden, false, "a loaded image must become visible");
+  assert.equal(visibleImagePlaceholder.hidden, true, "a loaded image must hide the placeholder");
   assert.match(visibleRoot.elements.get(".visual-annotation-progress").innerHTML, /data-annotation-queue-sample/, "the workbench must render a queue selector");
   assert.match(visibleRoot.elements.get(".visual-annotation-domain-accordion").innerHTML, /<option value="" disabled selected>请选择状态<\/option>/, "an untouched unknown value must still require an explicit state choice");
   visibleRoot.dispatch("change", { dataset: { annotationFieldState: enumField.fieldId }, value: "unknown", matches: () => false });
