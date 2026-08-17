@@ -311,4 +311,3 @@ If the exception is gone but deletion still fails, stop and open a separate FRAM
 - [ ] **Step 6: Update non-secret evidence only after acceptance**
 
 Update the deployment ledger's current SHA and sanitized result. Confirm the existing error-catalog entry still names the demonstrated root cause, candidate regression test, commands actually run, and the exact released SHA. Never record secrets, public IPs, database contents, object keys, signed URLs, or credentials.
-
