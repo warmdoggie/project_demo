@@ -72,3 +72,73 @@ The legacy compiler's rendered Prompt and execution-package shape are unchanged.
 
 - `identity_creative_v1` remains intentionally unregistered for compile/execute behavior; Task 2 only preserves and gates its selected contract. Its implementation belongs to later pipeline tasks.
 - The Task 2 brief's sample combines a disabled identity flag with direct identity-job persistence. To uphold the binding rollback requirement, the regression explicitly enables the flag for that persistence assertion and then verifies the closed flag rejects a new identity job.
+
+## Fix Round 1
+
+### Root cause
+
+The creation boundary used `assertPipelineCreationEnabled()`, which recognized only the disabled identity flag and allowed arbitrary explicit non-empty versions. Separately, `generationRunner.runSlot()` loaded persisted jobs and called the provider without reapplying any pipeline gate. A stored identity job could therefore execute after the switch closed.
+
+### RED evidence
+
+```text
+> npm.cmd run verify:prompt-suite-generation
+Error: Unsupported pipeline rejects direct generation job creation: expected rejection
+
+> npm.cmd run verify:async-generation
+Error: Disabled pipeline must not invoke the Provider
+
+> npm.cmd run verify:async-generation
+Error: Disabled pipeline retains a deterministic validation category
+```
+
+The first failure showed `pipelineVersion: "typo"` was persisted. The second proved a stored identity job reached the Provider after the switch closed. The third showed that the initial execution guard persisted a failure, but without the intended deterministic validation classification.
+
+### GREEN evidence
+
+```text
+> npm.cmd run verify:async-generation
+{ "ok": true, "cases": 70 }
+
+> npm.cmd run verify:config
+{ "ok": true, "cases": 38 }
+
+> npm.cmd run verify:prompt-suite-generation
+{ "ok": true, "cases": 67, "storageDir": "..." }
+
+> npm.cmd run verify:prompt-optimization
+{ "ok": true, "storageDir": "..." }
+```
+
+`git diff --check` completed with no whitespace errors.
+
+### Change and review
+
+`assertPipelineSupported()` now recognizes exactly `legacy_v5` and `identity_creative_v1`, using `UNSUPPORTED_PIPELINE` for all other versions. Creation and execution share this registry contract. The runner executes the assertion before revision handling, slot submission, polling, verification, or provider work. A closed identity switch now persists the terminal slot failure with zero submissions, `validation`, status `409`, and the stable gate message.
+
+## Fix Round 1 follow-up
+
+### RED evidence
+
+```text
+> npm.cmd run verify:async-generation
+Error: Historical standalone generation jobs read as legacy_v5
+
+> npm.cmd run verify:async-generation
+Error: A closed switch between submission and Provider invocation blocks the Provider
+```
+
+The first failure proved the read projection only supplied `legacy_v5` for versionless Prompt-derived jobs, not standalone jobs. The second proved the first runner guard alone had a switch-change window after `markSlotSubmitting()` and before `generationProvider.generate()`.
+
+### GREEN evidence
+
+```text
+> npm.cmd run verify:async-generation
+{ "ok": true, "cases": 70 }
+```
+
+The runner verifier additionally covers restart recovery: an identity job persisted while enabled and recovered after the switch closes reaches no provider call and records `validation`, `409`, and `identity_creative_v1 is disabled`.
+
+### Change
+
+All versionless Generation Job reads now project `legacy_v5` without storage mutation. `runSlot()` also reasserts the shared pipeline execution gate immediately before provider invocation, closing the in-process switch-change window while keeping the first assertion before every slot-state operation.

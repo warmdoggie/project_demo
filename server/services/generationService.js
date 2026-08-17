@@ -769,7 +769,7 @@ function buildGenerationJobDetail(db, id) {
   if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
   const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
   return {
-    job: job.promptOptimizationItemId && !job.pipelineVersion ? { ...job, pipelineVersion: "legacy_v5" } : job,
+    job: job.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" },
     versions,
     assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)),
     fidelityVerificationEnabled: isFidelityVerificationEnabled()

@@ -7,6 +7,7 @@ const { createHttpError } = require("../utils/errors");
 const { createGenerationScheduler } = require("./generationScheduler");
 const { createGenerationSlotLease } = require("./generationSlotLease");
 const { revisionBudgetExpired, revisionTimeoutError } = require("./revisionDeadline");
+const { assertPipelineExecutionEnabled } = require("./promptPipelineRegistry");
 
 const recoveryTimers = new Map();
 const expansionRetryTimers = new Map();
@@ -48,10 +49,11 @@ async function runSlot(jobId, slotId) {
   if (!slot || !["queued", "polling", "waiting_recovery", "verifying"].includes(slot.status)) return;
   let executionJob = job;
   let executionSlot = slot;
-  if (await failExpiredRevision(executionJob, executionSlot)) return;
   // Measure the complete slot attempt so diagnostics show Provider + persistence time, not just the upstream call.
   const startedAt = Date.now();
   try {
+    assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
+    if (await failExpiredRevision(executionJob, executionSlot)) return;
     if (slot.status === "verifying") {
       await generationService.resumeSlotVerification(jobId, slotId);
       return;
@@ -69,6 +71,7 @@ async function runSlot(jobId, slotId) {
       executionSlot = claimedJob.slots.find((item) => item.id === slotId) || slot;
     }
     if (await failExpiredRevision(executionJob, executionSlot)) return;
+    assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
     const providerResult = await runWithinRevisionBudget(executionJob, executionSlot, (signal) => generationProvider.generate({
       task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
       requestedCount: 1, imageType: job.imageType, slotIndex: slot.index,

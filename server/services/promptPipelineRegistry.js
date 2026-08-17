@@ -10,11 +10,27 @@ function resolvePipelineVersion(plan = {}, env = process.env) {
   return normalize(plan.pipelineVersion) || normalize(env.PROMPT_PIPELINE_DEFAULT) || "legacy_v5";
 }
 
-function assertPipelineCreationEnabled(version, env = process.env) {
-  if (version === "identity_creative_v1" && String(env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED).toLowerCase() !== "true") {
-    throw createHttpError(409, "PIPELINE_DISABLED", "identity_creative_v1 is disabled");
+function pipelineError(status, code, message) {
+  return Object.assign(createHttpError(status, code, message), { failureCategory: "validation" });
+}
+
+function assertPipelineSupported(version) {
+  if (!["legacy_v5", "identity_creative_v1"].includes(version)) {
+    throw pipelineError(400, "UNSUPPORTED_PIPELINE", `Unsupported prompt pipeline: ${version}`);
   }
   return version;
+}
+
+function assertPipelineCreationEnabled(version, env = process.env) {
+  assertPipelineSupported(version);
+  if (version === "identity_creative_v1" && String(env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED).toLowerCase() !== "true") {
+    throw pipelineError(409, "PIPELINE_DISABLED", "identity_creative_v1 is disabled");
+  }
+  return version;
+}
+
+function assertPipelineExecutionEnabled(version, env = process.env) {
+  return assertPipelineCreationEnabled(version, env);
 }
 
 function registerPromptPipeline(pipeline) {
@@ -23,7 +39,7 @@ function registerPromptPipeline(pipeline) {
 
 function getPromptPipeline(version) {
   const pipeline = PIPELINES.get(version);
-  if (!pipeline) throw createHttpError(400, "UNSUPPORTED_PIPELINE", `Unsupported prompt pipeline: ${version}`);
+  if (!pipeline) throw pipelineError(400, "UNSUPPORTED_PIPELINE", `Unsupported prompt pipeline: ${version}`);
   return pipeline;
 }
 
@@ -37,4 +53,11 @@ registerPromptPipeline({
   }
 });
 
-module.exports = { assertPipelineCreationEnabled, getPromptPipeline, registerPromptPipeline, resolvePipelineVersion };
+module.exports = {
+  assertPipelineCreationEnabled,
+  assertPipelineExecutionEnabled,
+  assertPipelineSupported,
+  getPromptPipeline,
+  registerPromptPipeline,
+  resolvePipelineVersion
+};

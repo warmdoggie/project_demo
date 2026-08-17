@@ -42,7 +42,7 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
-  const { readDatabase } = require("../repositories/storageRepository");
+  const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
   const actor = { id: "designer-async", role: "designer" };
   for (const [service, methods] of [
@@ -95,6 +95,129 @@ async function main() {
   } finally {
     generationProvider.generate = originalExpiredRevisionGenerate;
   }
+
+  const originalPipelineGateGenerate = generationProvider.generate;
+  const previousPipelineGate = process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  let disabledPipelineProviderCalls = 0;
+  try {
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    generationProvider.generate = async () => {
+      disabledPipelineProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("disabled-pipeline.png"), fileName: "disabled-pipeline.png", mimeType: "image/png" }] };
+    };
+    const disabledPipelineTask = await taskService.createTask({
+      title: "Disabled identity pipeline", workflowType: "single", imageTypes: ["main"]
+    });
+    const disabledPipelineJob = await generationService.createGenerationJob(disabledPipelineTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not submit after the pipeline switch closes" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      pipelineVersion: "identity_creative_v1"
+    });
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+    generationRunner.enqueueGenerationJob(disabledPipelineJob.job.id);
+    const disabledPipeline = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(disabledPipelineJob.job.id);
+      return ["failed", "succeeded"].includes(detail.job.status) ? detail : null;
+    });
+    expect(disabledPipelineProviderCalls === 0, "Disabled pipeline must not invoke the Provider");
+    expect(disabledPipeline.job.status === "failed" && disabledPipeline.job.slots[0].status === "failed", "Disabled pipeline records a terminal failed job and slot");
+    expect(Number(disabledPipeline.job.slots[0].attemptCount || 0) === 0, "Disabled pipeline must fail before slot submission");
+    expect(disabledPipeline.job.slots[0].failureCategory === "validation", "Disabled pipeline retains a deterministic validation category");
+    expect(disabledPipeline.job.slots[0].statusCode === 409, "Disabled pipeline retains the gate status code");
+    expect(disabledPipeline.job.slots[0].errorMessage === "identity_creative_v1 is disabled", "Disabled pipeline retains the gate message");
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    const recoveredDisabledPipelineTask = await taskService.createTask({
+      title: "Recovered disabled identity pipeline", workflowType: "single", imageTypes: ["main"]
+    });
+    const recoveredDisabledPipelineJob = await generationService.createGenerationJob(recoveredDisabledPipelineTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not recover into a disabled pipeline" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      pipelineVersion: "identity_creative_v1"
+    });
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+    await generationRunner.recoverInterruptedJobs();
+    const recoveredDisabledPipeline = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(recoveredDisabledPipelineJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(disabledPipelineProviderCalls === 0, "Disabled recovered pipeline must not invoke the Provider");
+    expect(recoveredDisabledPipeline.job.slots[0].failureCategory === "validation"
+      && recoveredDisabledPipeline.job.slots[0].statusCode === 409
+      && recoveredDisabledPipeline.job.slots[0].errorMessage === "identity_creative_v1 is disabled",
+    "Disabled recovered pipeline retains deterministic gate diagnostics");
+  } finally {
+    generationProvider.generate = originalPipelineGateGenerate;
+    if (previousPipelineGate === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    else process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = previousPipelineGate;
+  }
+
+  const originalSwitchDuringSubmissionGenerate = generationProvider.generate;
+  const originalMarkSlotSubmitting = generationService.markSlotSubmitting;
+  const previousSwitchDuringSubmission = process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  let switchDuringSubmissionProviderCalls = 0;
+  try {
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    generationProvider.generate = async () => {
+      switchDuringSubmissionProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("switch-during-submission.png"), fileName: "switch-during-submission.png", mimeType: "image/png" }] };
+    };
+    const switchDuringSubmissionTask = await taskService.createTask({
+      title: "Pipeline closes during submission", workflowType: "single", imageTypes: ["main"]
+    });
+    const switchDuringSubmissionJob = await generationService.createGenerationJob(switchDuringSubmissionTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Recheck before Provider submission" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      pipelineVersion: "identity_creative_v1"
+    });
+    generationService.markSlotSubmitting = async (...args) => {
+      const submitted = await originalMarkSlotSubmitting(...args);
+      process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+      return submitted;
+    };
+    generationRunner.enqueueGenerationJob(switchDuringSubmissionJob.job.id);
+    const switchDuringSubmission = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(switchDuringSubmissionJob.job.id);
+      return ["failed", "succeeded"].includes(detail.job.status) ? detail : null;
+    });
+    expect(switchDuringSubmissionProviderCalls === 0, "A closed switch between submission and Provider invocation blocks the Provider");
+    expect(switchDuringSubmission.job.status === "failed" && switchDuringSubmission.job.slots[0].failureCategory === "validation",
+      "A switch closed during submission retains a terminal validation failure");
+  } finally {
+    generationProvider.generate = originalSwitchDuringSubmissionGenerate;
+    generationService.markSlotSubmitting = originalMarkSlotSubmitting;
+    if (previousSwitchDuringSubmission === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    else process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = previousSwitchDuringSubmission;
+  }
+
+  const historicalStandaloneTask = await taskService.createTask({
+    title: "Historical standalone generation", workflowType: "single", imageTypes: ["main"]
+  });
+  const historicalStandaloneJob = await generationService.createGenerationJob(historicalStandaloneTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Read a versionless standalone generation job" },
+    modelConfig: { provider: "mock" }
+  });
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => {
+      if (job.id !== historicalStandaloneJob.job.id) return job;
+      const { pipelineVersion, ...versionlessJob } = job;
+      return versionlessJob;
+    })
+  }));
+  const historicalStandalone = await generationService.getGenerationJob(historicalStandaloneJob.job.id);
+  expect(historicalStandalone.job.pipelineVersion === "legacy_v5", "Historical standalone generation jobs read as legacy_v5");
+  expect(!Object.prototype.hasOwnProperty.call(
+    (await readDatabase()).generationJobs.find((job) => job.id === historicalStandaloneJob.job.id),
+    "pipelineVersion"
+  ), "Historical standalone generation reads do not mutate storage");
 
   const restartExpiredTask = await taskService.createTask({
     title: "Restarted expired revision",
@@ -323,7 +446,6 @@ async function main() {
   expect(restored.version.status === "generated" && !restored.version.deletedAt, "Saving a deleted version again should restore it");
   expect((await historyService.listHistory({ taskId: task.id })).length === 6, "A restored version should return to saved history");
 
-  const { updateDatabase } = require("../repositories/storageRepository");
   const legacyVersion = { ...complete.versions[2], id: "version_legacy_saved", isSelected: false };
   delete legacyVersion.isSaved;
   await updateDatabase((db) => ({ ...db, generatedVersions: [legacyVersion, ...db.generatedVersions] }));

@@ -32,7 +32,7 @@ async function main() {
   process.env.PROMPT_PIPELINE_DEFAULT = "legacy_v5";
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
 
-  const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
+  const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const generationService = require("../services/generationService");
   const promptOptimizationService = require("../services/promptOptimizationService");
   const promptSuiteGenerationService = require("../services/promptSuiteGenerationService");
@@ -101,6 +101,17 @@ async function main() {
     "PIPELINE_DISABLED",
     "Disabled identity pipeline rejects new generation jobs"
   );
+  const jobsBeforeUnsupportedPipeline = (await readDatabase()).generationJobs.length;
+  await expectReject(
+    () => generationService.createGenerationJob("task_suite", {
+      ...versionedJobInput,
+      pipelineVersion: "typo"
+    }, actor),
+    "UNSUPPORTED_PIPELINE",
+    "Unsupported pipeline rejects direct generation job creation"
+  );
+  expect((await readDatabase()).generationJobs.length === jobsBeforeUnsupportedPipeline,
+    "Unsupported pipeline creates no generation job");
 
   const created = await createPromptOptimization({
     taskId: "task_suite",
