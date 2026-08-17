@@ -29,6 +29,10 @@
     return result;
   }
 
+  function isStrictModeAllowed(user) {
+    return user?.role === "admin";
+  }
+
   function create(options = {}) {
     if (typeof options.request !== "function") throw new Error("request is required");
     if (typeof options.getCurrentUser !== "function") throw new Error("getCurrentUser is required");
@@ -1732,5 +1736,5 @@
     };
   }
 
-  return { chunks, create };
+  return { chunks, create, isStrictModeAllowed };
 }));

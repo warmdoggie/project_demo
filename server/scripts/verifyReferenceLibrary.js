@@ -52,6 +52,11 @@ async function main() {
   if (listed.length !== 2 || listed[0].id !== second.id) {
     throw new Error("Expected reference assets to be listed newest first");
   }
+  assert.equal((await referenceAssetService.getReferenceAsset(first.id, actor)).id, first.id, "authorized lookup resolves a reference directly by id");
+  await expectRejects(
+    () => referenceAssetService.getReferenceAsset(first.id, { id: "user-b", role: "designer" }),
+    "NOT_FOUND"
+  );
 
   await referenceAssetService.deleteReferenceAsset(second.id, actor);
   if ((await referenceAssetService.listReferenceAssets({}, actor)).length !== 1) {
@@ -127,7 +132,7 @@ async function main() {
     "REFERENCE_ASSET_VISUAL_ANNOTATION_RETAINED"
   );
 
-  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 10 }, null, 2));
+  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 11 }, null, 2));
 }
 
 main().catch((error) => {

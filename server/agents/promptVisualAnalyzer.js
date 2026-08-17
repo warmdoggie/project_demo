@@ -15,4 +15,20 @@ function analyzeStyle(input) {
   return getPromptVisualAnalyzer().analyzeStyle(input);
 }
 
-module.exports = { analyzeProduct, analyzeStyle, getPromptVisualAnalyzer };
+function analyzeDirect(input) {
+  const config = input?.providerConfig || assertPromptRoleReady("visual_analyzer");
+  return String(config.provider || "").toLowerCase() === "mock"
+    ? mockAnalyzer.analyzeDirect(input)
+    : openaiCompatibleAnalyzer.analyzeDirectWithConfig(input, config);
+}
+
+function analyzeResearchImage(input) {
+  const config = input?.providerConfig || assertPromptRoleReady("visual_analyzer");
+  if (config.provider === "mock") {
+    if (typeof input.deterministicAnalyzer !== "function") throw new TypeError("Mock visual research analysis requires a deterministic analyzer");
+    return input.deterministicAnalyzer(input);
+  }
+  return openaiCompatibleAnalyzer.analyzeResearchImageWithConfig(input, config);
+}
+
+module.exports = { analyzeDirect, analyzeProduct, analyzeResearchImage, analyzeStyle, getPromptVisualAnalyzer };

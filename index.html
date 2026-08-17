@@ -54,11 +54,17 @@
           </span>
           <span class="nav-label">商品库</span>
         </button>
-        <button class="nav-item" data-view="visualAnnotation" aria-label="视觉标注">
+        <button class="nav-item" data-view="visualResearch" aria-label="AI 视觉研究">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M9 4v16M15 4v16M4 9h16M4 15h16"></path><circle cx="15" cy="9" r="1.5"></circle></svg>
           </span>
-          <span class="nav-label">视觉标注</span>
+          <span class="nav-label">AI 视觉研究</span>
+        </button>
+        <button class="nav-item" data-view="visualAnnotation" data-admin-visual-annotation hidden aria-label="视觉标注 · 严格标注模式">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"></path><path d="M8 8h8M8 12h8M8 16h5"></path></svg>
+          </span>
+          <span class="nav-label">严格标注模式</span>
         </button>
         <button class="nav-item" data-view="history" aria-label="保存历史">
           <span class="nav-icon" aria-hidden="true">
@@ -1142,6 +1148,14 @@
         </div>
       </section>
 
+      <section id="visualResearchView" class="view visual-research-view">
+        <div class="direct-visual-analysis-layout">
+          <section class="direct-visual-analysis-panel"><h2>输入图片</h2><p>选择或上传已有参考素材后开始分析。</p></section>
+          <section class="direct-visual-analysis-panel"><h2>分析要求</h2><p>可选问题会和图片顺序一起发送。</p></section>
+          <section class="direct-visual-analysis-panel"><h2>分析结果</h2><p>确认后显示一份中文视觉报告。</p></section>
+        </div>
+      </section>
+
       <section id="visualAnnotationView" class="view visual-annotation-view">
         <section class="visual-annotation-section" data-visual-annotation-section="project" hidden>
           <header class="visual-annotation-section-heading">
@@ -1431,6 +1445,8 @@
   <script src="visualAnnotationState.js"></script>
   <script src="visualAnnotationWorkspace.js"></script>
   <script src="suiteWorkspaceState.js"></script>
+  <script src="visualResearchWorkspace.js"></script>
+  <script src="directVisualAnalysisWorkspace.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionSourceMetadata.js"></script>
   <script src="precisionWorkspace.js"></script>
