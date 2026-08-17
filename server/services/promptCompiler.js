@@ -239,6 +239,7 @@ function compilePromptItem(input = {}) {
     constraints,
     creativeIr,
     assetManifest,
+    visualConstraintRuleSources: visualSections?.ruleSources || [],
     versions,
     renderedPromptText,
     englishAdCopy,

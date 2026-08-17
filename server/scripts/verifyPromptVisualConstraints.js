@@ -1,7 +1,7 @@
 const { compilePromptItem } = require("../services/promptCompiler");
 const { createHmacArtifactAuthority } = require("../visualOntology/artifactAuthority");
 const { compileVisualConstraintPack } = require("../visualOntology/constraintCompiler");
-const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
+const { renderVisualConstraintSections, renderVerifiedConstraintRule } = require("../visualOntology/promptConstraintAdapter");
 const expectedBaselineV2 = require("./fixtures/promptVisualConstraintBaselineV2.json");
 const { createPromptVisualConstraintInputs, createVisualConstraintFixture } = require("./fixtures/promptVisualConstraintInput");
 
@@ -14,6 +14,23 @@ function expectError(action, code) {
   try { action(); } catch (caught) { error = caught; }
   expect(error && error.code === code, `Expected ${code}, received ${error?.code || error?.message}`);
 }
+
+function expectErrorCode(action, code) {
+  let error;
+  try { action(); } catch (caught) { error = caught; }
+  expect(error?.code === code, `Expected ${code}, received ${error?.code || error?.message}`);
+}
+
+const ruleContext = { allowedOriginals: ["FRAME", "SKU 03", "Rose Gold", "120 × 20 mm"] };
+expect(renderVerifiedConstraintRule({ code: "annotation_D03.F020", fieldId: "D03.F020", operator: "equals", value: "balanced", text: "视觉平衡: balanced" }, ruleContext).includes("均衡"), "Annotation equals rules retain their exact localized value");
+expect(renderVerifiedConstraintRule({ code: "pattern_cosmetics.hero.product_effect.v0_1", fieldId: "D02.F010", operator: "includes", value: ["hero", "detail"], text: "Pattern target" }, ruleContext).includes("主视觉、细节特写"), "Pattern includes rules retain every localized value");
+expect(renderVerifiedConstraintRule({ code: "pattern_cosmetics.hero.product_effect.v0_2", fieldId: "D04.F027", operator: "range", value: [1, 2], text: "Pattern target" }, ruleContext).includes("1 至 2"), "Pattern range rules retain exact numeric bounds");
+expect(renderVerifiedConstraintRule({ code: "pattern_cosmetics.hero.product_effect.v0_3", fieldId: "D02.F010", operator: "excludes", value: ["comparison"], text: "Pattern target" }, ruleContext).includes("效果对比"), "Pattern excludes rules retain their exact localized value");
+expect(renderVerifiedConstraintRule({ code: "incorrect_sku", fieldId: null, strength: "negative", sourceKey: "pattern:cosmetics.hero.product_effect.v0", text: "Do not include incorrect_sku" }, ruleContext).includes("不得出现不正确的商品编号"), "Approved-pattern forbidden rules render in Chinese");
+expect(renderVerifiedConstraintRule({ code: "pattern_style_cosmetics.hero.product_effect.v0", fieldId: null, operator: undefined, value: undefined, text: "Use the approved pattern direction while avoiding cosmetics-heavy" }, ruleContext).includes("采用已批准模式方向"), "Approved pattern style rules render without a field id");
+expect(renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 FRAME SKU Logo TEMU 5 ml" }, ruleContext).includes("FRAME SKU Logo TEMU 5 ml"), "Permitted FABE originals remain exact");
+expectErrorCode(() => renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show arbitrary English slogan" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
+expectErrorCode(() => renderVerifiedConstraintRule({ code: "unknown_rule", fieldId: null, text: "未知规则" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
 
 const { baselineInput, optimizedInput, artifact, dependencies, authority } = createPromptVisualConstraintInputs();
 expect(JSON.stringify(withoutPack(baselineInput)) === JSON.stringify(withoutPack(optimizedInput)), "Baseline and optimized inputs must differ only by the verification context");
@@ -35,6 +52,9 @@ expect(JSON.stringify(withoutFingerprint(baseline)) === JSON.stringify(withoutFi
 expect(!baseline.renderedPromptText.includes("[platform:product_retouch_policy]"), "Baseline prompt must not contain optimized visual rules");
 expect(optimized.renderedPromptText.includes("- 严格保持产品形状"), "Optimized prompt must contain localized verified visual rules");
 expect(artifact.payload.identityLocks.some((item) => item.sourceKey === "fact:sku_001_color"), "Signed rules must retain canonical typed fact source identities");
+expect(optimized.visualConstraintRuleSources.some((rule) => rule.sourceKey === "fact:brand_name" && rule.renderedText.includes("NOVA")), "Execution package retains per-rendered-rule source mappings");
+expect(optimized.visualConstraintRuleSources.some((rule) => rule.code === "annotation_D03.F020" && rule.value === "balanced" && rule.renderedText.includes("均衡")), "Execution package retains structured rule values with their rendered Chinese meaning");
+expect(!optimized.renderedPromptText.includes("fact:brand_name") && !optimized.renderedPromptText.includes("fabe:"), "Source mappings stay out of the review prompt body");
 for (const section of ["identityLocks", "requiredVisuals", "compositionTargets", "styleDirections", "copyRules", "negativeConstraints", "evaluationRules", "manualReviewTriggers"]) {
   for (const item of artifact.payload[section]) {
     expect(artifact.payload.sourceIndex.some((source) => source.sourceKey === item.sourceKey), `Signed ${section} rule must retain typed source identity`);

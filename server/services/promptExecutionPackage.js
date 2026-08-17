@@ -82,6 +82,7 @@ function createExecutionPackage(input) {
     renderedPromptText: input.renderedPromptText,
     englishAdCopy: input.englishAdCopy,
     englishAdCopyChineseMeaning: input.englishAdCopyChineseMeaning,
+    ...(input.visualConstraintRuleSources?.length ? { visualConstraintRuleSources: input.visualConstraintRuleSources } : {}),
     negativeInstructions: input.negativeInstructions,
     assetManifest: input.assetManifest,
     creativePlan: input.creativeIr || null,

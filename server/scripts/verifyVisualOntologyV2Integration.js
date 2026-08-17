@@ -122,10 +122,16 @@ function assertArmInvariant(compiledTask, sourceTask, chain) {
 
     const baselineSemantics = copy(compiledTask.baseline.executionPackage);
     const optimizedSemantics = copy(compiledTask.optimized.executionPackage);
+    if (Object.hasOwn(baselineSemantics, "visualConstraintRuleSources")
+      || !Array.isArray(optimizedSemantics.visualConstraintRuleSources)
+      || !optimizedSemantics.visualConstraintRuleSources.length) {
+      failArmInvariant(`Visual-constraint source mapping must exist only on the optimized arm: ${sourceTask.taskId}`);
+    }
     delete baselineSemantics.renderedPromptText;
     delete optimizedSemantics.renderedPromptText;
     delete baselineSemantics.inputFingerprint;
     delete optimizedSemantics.inputFingerprint;
+    delete optimizedSemantics.visualConstraintRuleSources;
     if (!isDeepStrictEqual(baselineSemantics, optimizedSemantics)) {
       failArmInvariant(`Execution semantics differ outside visualConstraintPack rendering: ${sourceTask.taskId}`);
     }
