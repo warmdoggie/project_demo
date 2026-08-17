@@ -4,6 +4,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **Workspace lifecycle**
 
+## `智能生成套图 Prompt`、删除图位和单图生成点击无反应，单图任务不进侧栏
+
+- Module: `app.js`, `workspaceCoordinator.js`, `promptOptimizationWorkspace.js`
+- Trigger: 从首页“AI 生成套图”或“单张制图”入口进入编辑器，而不是从侧栏已存在任务或“新建任务”入口进入；随后删除套图图位、生成套图 Prompt 或生成单图。
+- Error signature: 页面切换成功但没有 local draft/active workspace；单图任务不出现在侧栏；套图生成、删除图位和单图生成没有请求、状态变化或可见错误。行为 RED 中首页点击后的 `launched` 为 `[]`，延迟会话测试错误刷新 `session-b`。
+- Misleading wrapper: 删除按钮和主按钮仍具有可点击外观，让问题看起来像两个独立按钮失效。
+- Root cause: 首页 `[data-method]` 处理器直接调用 `showView`，绕过 `startNewGenerationWorkflow` 和 `workspaceCoordinator.createDraft`。套图和单图都依赖 active local draft 提供侧栏记录、自动保存及服务端任务提升身份；没有该生产者时，下游守卫只能静默返回。
+- Fix: 首页 suite/single 与侧栏新建入口共用 `createGenerationWorkflowEntry`，由 coordinator 创建工作流隔离的草稿，成功后刷新启动时捕获的 task list；未初始化时返回 `GENERATION_WORKSPACE_NOT_READY` 可见错误。套图图位增删继续复用独立的草稿自动保存调度器。
+- Regression test: `verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts`, `verifyHomepageButtonsUseTheWorkspaceEntryProducer` and `verifyHomepageEntryRefreshStaysWithOriginSession` in `server/scripts/verifyMultiTaskWorkspaceUi.js` cover separate workflow identities, real homepage wiring, visible failure and session-bound refresh.
+- Verification: `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:workspace-coordinator`; `npm.cmd run verify:single-prompt-draft`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:generation-ui`; `npm.cmd run verify`
+- Evidence: `bfd3af5`, `f475244`, `ea6c4e1`, `2c9c254`, `e000da2`
+- Confirmed: `2026-08-17`
+- Supersedes: None
+
 ## `草稿未保存：context.isCurrent is not a function`
 
 - Module: `app.js`, `workspaceCoordinator.js`
