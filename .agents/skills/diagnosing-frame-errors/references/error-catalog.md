@@ -80,6 +80,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-15`
 - Supersedes: None
 
+## `修改失败：idempotencyKey is required for a workspace task submission`
+
+- Module: `server/services/revisionBatchService.js`, `server/services/generationService.js`, `server/scripts/verifyRevisionBatches.js`
+- Trigger: Generate a suite from a workspace-created task, select one or more generated versions, and submit a later suite modification through `/api/revision-batches`.
+- Error signature: HTTP 400 `VALIDATION_ERROR` with `idempotencyKey is required for a workspace task submission`
+- Misleading wrapper: The UI prefixes the backend validation message with `修改失败：`; APIMart is never reached.
+- Root cause: `createRevisionBatch` fanned one user revision action into child generation jobs without assigning their mandatory workspace `idempotencyKey`, while the legacy test fixture omitted `clientSubmissionId` and bypassed that invariant.
+- Fix: Derive each child job key as `revision-batch:<batchId>:version:<originalVersionId>` at the revision-batch producer boundary and verify multi-image uniqueness plus a distinct follow-up V3 key.
+- Regression test: `server/scripts/verifyRevisionBatches.js` creates a workspace suite, observed the pre-fix validation failure, and proves V2 and V3 revision jobs persist distinct batch/version keys after the repair.
+- Verification: `npm run verify:revision-batches`; `npm run verify:http`; `npm run verify:generation-ui`; `npm run verify:async-generation`; `npm run verify:task-submission-idempotency`; `npm run encoding:check`; `npm run verify`; `git diff --check`
+- Evidence: `8339419`, `9c03133`
+- Confirmed: `2026-08-17`
+- Supersedes: None
+
 **Workspace metrics**
 
 ## Older or previous-identity adoption metrics overwrite the current workspace
