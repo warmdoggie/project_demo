@@ -39,6 +39,79 @@
     };
   }
 
+  function filterRecords(records, { workflow = "all", adoption = "all" } = {}) {
+    return (Array.isArray(records) ? records : []).filter((record) => {
+      const workflowMatch = workflow === "all" || record.mode === workflow;
+      const adoptionMatch = adoption === "all"
+        || (adoption === "adopted" ? record.hasEverBeenAdopted === true : record.hasEverBeenAdopted !== true);
+      return workflowMatch && adoptionMatch;
+    });
+  }
+
+  function adoptableSelectedRecords(records, selectedIds, canMutate) {
+    const selected = selectedIds instanceof Set ? selectedIds : new Set(selectedIds || []);
+    return (Array.isArray(records) ? records : []).filter((record) => (
+      selected.has(record.id)
+      && record.adoptionEligible === true
+      && record.hasEverBeenAdopted !== true
+      && canMutate(record)
+    ));
+  }
+
+  function createBatchAdoptionController(options) {
+    let latestGeneration = 0;
+    let busyGeneration = null;
+
+    function candidates() {
+      return adoptableSelectedRecords(
+        options.getRecords(),
+        options.getSelectedIds(),
+        options.canMutate
+      );
+    }
+
+    function isCurrent(request) {
+      return request.generation === latestGeneration
+        && request.identityKey === options.getIdentityKey()
+        && request.contextKey === options.getContextKey();
+    }
+
+    function invalidate() {
+      latestGeneration += 1;
+      busyGeneration = null;
+    }
+
+    function isBusy() {
+      return busyGeneration !== null;
+    }
+
+    async function adopt() {
+      if (isBusy()) return { status: "busy", count: 0 };
+      const targets = candidates();
+      if (!targets.length) return { status: "empty", count: 0 };
+      const request = {
+        generation: ++latestGeneration,
+        identityKey: options.getIdentityKey(),
+        contextKey: options.getContextKey()
+      };
+      busyGeneration = request.generation;
+
+      try {
+        await options.submitVersionIds(targets.map((record) => record.versionId));
+        if (!isCurrent(request)) return { status: "stale", count: 0 };
+        targets.forEach((record) => options.removeSelected(record.id));
+        return { status: "succeeded", count: targets.length, ids: targets.map((record) => record.id) };
+      } catch (error) {
+        if (!isCurrent(request)) return { status: "stale", count: 0 };
+        return { status: "failed", count: 0, error };
+      } finally {
+        if (busyGeneration === request.generation) busyGeneration = null;
+      }
+    }
+
+    return { adopt, candidates, invalidate, isBusy };
+  }
+
   async function downloadSequential(records, options) {
     const succeeded = [];
     const failed = [];
@@ -62,5 +135,11 @@
     return { succeeded, failed, unauthorized };
   }
 
-  return { createState, downloadSequential };
+  return {
+    adoptableSelectedRecords,
+    createBatchAdoptionController,
+    createState,
+    downloadSequential,
+    filterRecords
+  };
 });
