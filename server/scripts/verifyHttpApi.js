@@ -305,7 +305,10 @@ async function main() {
       body: "{}"
     });
     expect(generatedPromptPlan.response.status === 200 && generatedPromptPlan.payload.data.items.length === 2, "Selected slots should produce two prompt items");
-    expect(generatedPromptPlan.payload.data.items.some((item) => item.renderedPromptText.includes("HIGH SHINE FINISH")), "Approved HTTP copy reaches compiled prompts");
+    const approvedCopyItem = generatedPromptPlan.payload.data.items.find((item) => item.englishAdCopy === "HIGH SHINE FINISH");
+    expect(approvedCopyItem, "Approved HTTP copy remains available as separate execution metadata");
+    expect(!approvedCopyItem.renderedPromptText.includes("HIGH SHINE FINISH"), "Approved HTTP copy stays out of the Chinese review prompt");
+    expect(/[\u3400-\u9fff]/u.test(approvedCopyItem.englishAdCopyChineseMeaning || ""), "Approved HTTP copy includes a Chinese review meaning");
     expect(generatedPromptPlan.payload.data.plan.promptExecutions[0].kind === "planning", "HTTP planning returns planning, compiler, and gate stages");
     const confirmedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/confirm`, {
       method: "POST",
@@ -322,6 +325,7 @@ async function main() {
     expect(promptSuiteJobs.payload.data.jobs.length === 2, "Suite endpoint should return one job per prompt item");
     expect(promptSuiteJobs.payload.data.jobs.every((entry) => entry.job.requestedCount === 1), "Suite endpoint must request one output per job");
     expect(new Set(promptSuiteJobs.payload.data.jobs.map((entry) => entry.job.canvasSlotId)).size === 2, "Suite endpoint must bind distinct slot instances");
+    expect(promptSuiteJobs.payload.data.jobs.some((entry) => entry.job.prompt.userPrompt.includes("HIGH SHINE FINISH")), "Suite jobs append the exact approved English copy at runtime");
     const promptItemId = generatedPromptPlan.payload.data.items[0].id;
     const promptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
       method: "POST",
