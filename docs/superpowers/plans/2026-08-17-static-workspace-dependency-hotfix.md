@@ -26,7 +26,7 @@
 - `server/index.js`: explicit public frontend-file route; add exactly two allowed paths.
 - `server/scripts/verifyHttpApi.js`: start the real application and prove both JavaScript paths return 200, JavaScript content type, and expected runtime markers.
 - `server/scripts/verifyProductionArtifacts.js`: prove required browser dependencies referenced by `index.html` are included in the explicit server route.
-- `.agents/skills/diagnosing-frame-errors/references/error-catalog.md`: update only after RED/GREEN and risk-matched verification satisfy the catalog evidence gate.
+- `.agents/skills/diagnosing-frame-errors/references/error-catalog.md`: this Skill is not present in the deployed base; update it on current `main` only after production acceptance, never import it into the minimal hotfix branch.
 
 ---
 
@@ -185,15 +185,14 @@ git commit -m "fix: serve workspace runtime dependencies"
 
 ---
 
-### Task 3: Verify the Candidate and Update Reusable Error Evidence
+### Task 3: Verify and Freeze the Minimal Candidate
 
 **Files:**
-- Modify only after evidence gate: `.agents/skills/diagnosing-frame-errors/references/error-catalog.md`
-- Do not modify runtime files
+- Do not modify candidate files
 
 **Interfaces:**
 - Consumes: verified test and fix commits from Tasks 1–2.
-- Produces: one immutable clean candidate SHA with focused verification and a reusable catalog entry.
+- Produces: one immutable clean candidate SHA with focused verification.
 
 - [ ] **Step 1: Audit the final diff**
 
@@ -211,28 +210,9 @@ Expected: only the three planned files, no whitespace errors, no dependency/conf
 
 Run every command from Task 2 Step 2 and Step 3 again. Record exact exit/case evidence and the disposable PostgreSQL cleanup marker.
 
-- [ ] **Step 3: Update the FRAME error catalog**
-
-After RED/GREEN and all checks pass, add one entry under workspace lifecycle describing:
-
-```text
-Visible symptoms: delete slot and Generate Prompt do nothing; missing workspace globals
-Error signatures: FrameSingleOutputState apply undefined; result read store list undefined; both scripts HTTP 404
-Root cause: index.html references files omitted from server/index.js explicit static allowlist
-Fix: serve the two required files; do not patch consumers or handlers
-Regression tests: verifyHttpApi.js and verifyProductionArtifacts.js
-Verification: only commands actually run
-Evidence: exact hotfix commit SHA
-Confirmed: 2026-08-17
-```
-
-Follow the catalog maintenance workflow and retain every required field.
-
-- [ ] **Step 4: Commit the catalog and prove candidate cleanliness**
+- [ ] **Step 3: Prove candidate cleanliness and identity**
 
 ```powershell
-git add .agents/skills/diagnosing-frame-errors/references/error-catalog.md
-git commit -m "docs: catalog missing workspace static dependencies"
 git status --porcelain=v1 --untracked-files=all
 git rev-parse 'HEAD^{commit}'
 ```
@@ -301,6 +281,6 @@ click Generate Prompt -> visible planning feedback or authenticated planning req
 
 If either interaction still fails, stop and open a new root-cause diagnosis; do not patch during release recovery.
 
-- [ ] **Step 5: Update sanitized evidence**
+- [ ] **Step 5: Update sanitized evidence outside the hotfix branch**
 
-After full acceptance, update the deployment ledger to the exact released SHA and finalize the error-catalog evidence with commands actually run. Exclude credentials, public IP, backup object/checksum, database content, signed URLs, and private identifiers.
+After full acceptance, update the deployment ledger to the exact released SHA. On current `main`, follow the diagnosing-FRAME maintenance workflow and add the reusable error-catalog entry with commands actually run and the released hotfix SHA. Do not merge or copy unrelated current-`main` files into the hotfix branch. Exclude credentials, public IP, backup object/checksum, database content, signed URLs, and private identifiers.
