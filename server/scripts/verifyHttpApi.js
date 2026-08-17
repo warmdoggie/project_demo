@@ -285,6 +285,9 @@ async function main() {
     expect(analyzedPromptPlan.payload.data.plan.productVisualIr && analyzedPromptPlan.payload.data.plan.styleIr, "HTTP analysis returns both visual IRs");
     expect(analyzedPromptPlan.payload.data.plan.promptExecutions[0].kind === "analysis", "HTTP analysis returns its execution audit");
     const analyzedClaim = analyzedPromptPlan.payload.data.plan.claimRegistry[0];
+    const expectedMeaning = /[\u3400-\u9fff]/u.test(analyzedClaim.value)
+      ? analyzedClaim.value
+      : "该英文文案对应已核验卖点，暂无中文释义，请人工复核。";
     const reviewedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/review`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -309,7 +312,7 @@ async function main() {
     const approvedCopyItem = generatedPromptPlan.payload.data.items.find((item) => item.englishAdCopy === "HIGH SHINE FINISH");
     expect(approvedCopyItem, "Approved HTTP copy remains available as separate execution metadata");
     expect(!approvedCopyItem.renderedPromptText.includes("HIGH SHINE FINISH"), "Approved HTTP copy stays out of the Chinese review prompt");
-    expect(/[\u3400-\u9fff]/u.test(approvedCopyItem.englishAdCopyChineseMeaning || ""), "Approved HTTP copy includes a Chinese review meaning");
+    expect(approvedCopyItem.englishAdCopyChineseMeaning === expectedMeaning, "Approved HTTP copy retains its verified Chinese meaning or fallback");
     expect(generatedPromptPlan.payload.data.plan.promptExecutions[0].kind === "planning", "HTTP planning returns planning, compiler, and gate stages");
     const confirmedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/confirm`, {
       method: "POST",
