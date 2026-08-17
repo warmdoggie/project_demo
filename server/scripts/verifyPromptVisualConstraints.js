@@ -29,6 +29,8 @@ expect(renderVerifiedConstraintRule({ code: "pattern_cosmetics.hero.product_effe
 expect(renderVerifiedConstraintRule({ code: "incorrect_sku", fieldId: null, strength: "negative", sourceKey: "pattern:cosmetics.hero.product_effect.v0", text: "Do not include incorrect_sku" }, ruleContext).includes("不得出现不正确的商品编号"), "Approved-pattern forbidden rules render in Chinese");
 expect(renderVerifiedConstraintRule({ code: "pattern_style_cosmetics.hero.product_effect.v0", fieldId: null, operator: undefined, value: undefined, text: "Use the approved pattern direction while avoiding cosmetics-heavy" }, ruleContext).includes("采用已批准模式方向"), "Approved pattern style rules render without a field id");
 expect(renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 FRAME SKU Logo TEMU 5 ml" }, ruleContext).includes("FRAME SKU Logo TEMU 5 ml"), "Permitted FABE originals remain exact");
+expectErrorCode(() => renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 FRAME" }, { allowedOriginals: [] }), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
+expectErrorCode(() => renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 NOVA" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
 expectErrorCode(() => renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show arbitrary English slogan" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
 expectErrorCode(() => renderVerifiedConstraintRule({ code: "unknown_rule", fieldId: null, text: "未知规则" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
 
@@ -46,9 +48,11 @@ expectError(() => renderVisualConstraintSections(unlocalizableArtifact, unlocali
 const baseline = compilePromptItem(baselineInput);
 const optimized = compilePromptItem(optimizedInput);
 expect(Buffer.from(baseline.renderedPromptText).equals(Buffer.from(expectedBaselineV2.renderedPromptText)), "No-pack prompt text must remain byte-for-byte compatible");
-const expectedBaselineV3 = copy(expectedBaselineV2);
-expectedBaselineV3.versions.compilerVersion = "prompt-compiler-v3";
-expect(JSON.stringify(withoutFingerprint(baseline)) === JSON.stringify(withoutFingerprint(expectedBaselineV3)), "No-pack execution package may differ only by compiler version");
+expect(expectedBaselineV2.versions.compilerVersion === "prompt-compiler-v3" && expectedBaselineV2.versions.creativeSchemaVersion === "creative-ir-v2", "Stored baseline intentionally represents the pre-deploy semantic contracts");
+const expectedBaselineV4 = copy(expectedBaselineV2);
+expectedBaselineV4.versions.compilerVersion = "prompt-compiler-v4";
+expectedBaselineV4.versions.creativeSchemaVersion = "creative-ir-v3";
+expect(JSON.stringify(withoutFingerprint(baseline)) === JSON.stringify(withoutFingerprint(expectedBaselineV4)), "No-pack execution package differs from the stored baseline only by both intentional semantic version bumps");
 expect(!baseline.renderedPromptText.includes("[platform:product_retouch_policy]"), "Baseline prompt must not contain optimized visual rules");
 expect(optimized.renderedPromptText.includes("- 严格保持产品形状"), "Optimized prompt must contain localized verified visual rules");
 expect(artifact.payload.identityLocks.some((item) => item.sourceKey === "fact:sku_001_color"), "Signed rules must retain canonical typed fact source identities");

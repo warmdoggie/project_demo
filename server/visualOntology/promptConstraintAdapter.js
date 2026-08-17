@@ -54,7 +54,7 @@ function chineseRuleText(item, allowedOriginals = []) {
   [...new Set(allowedOriginals.map((value) => String(value || "").trim()).filter(Boolean))]
     .sort((left, right) => right.length - left.length)
     .forEach((value) => { scrubbed = scrubbed.split(value).join(""); });
-  scrubbed = scrubbed.replace(/FRAME|SKU|Logo|TEMU/g, "").replace(/\b\d+(?:\.\d+)?\s*(?:ml|mm)\b/gi, "");
+  scrubbed = scrubbed.replace(/SKU|Logo|TEMU/g, "").replace(/\b\d+(?:\.\d+)?\s*(?:ml|mm)\b/gi, "");
   if (!/[A-Za-z]{2,}/.test(scrubbed)) return text;
   localizationError(item);
 }
@@ -147,7 +147,9 @@ function renderVisualConstraintSections(artifact, dependencies, authority) {
   const context = verificationInput(artifact, dependencies, authority);
   const pack = validateVisualConstraintPack(context.artifact, context.dependencies, context.authority);
   const renderContext = {
-    allowedOriginals: (context.dependencies.factRegistry?.facts || []).map((fact) => fact.value)
+    allowedOriginals: (context.dependencies.factRegistry?.facts || [])
+      .filter((fact) => fact.lockLevel === "exact")
+      .map((fact) => fact.value)
   };
   const visualRequirements = renderRules(pack, ["identityLocks", "requiredVisuals", "compositionTargets", "styleDirections"], renderContext);
   const visualEvidence = renderRules(pack, ["copyRules", "negativeConstraints"], renderContext);

@@ -2,11 +2,11 @@ const crypto = require("crypto");
 const { PRODUCT_RETOUCH_POLICY_VERSION } = require("./productRetouchPolicy");
 const { createHttpError } = require("../utils/errors");
 
-const PROMPT_COMPILER_VERSION = "prompt-compiler-v3";
+const PROMPT_COMPILER_VERSION = "prompt-compiler-v4";
 const PROMPT_VERSION_BUNDLE = Object.freeze({
   plannerTemplateVersion: "temu-planner-v2",
   constraintSchemaVersion: "constraint-pack-v2",
-  creativeSchemaVersion: "creative-ir-v2",
+  creativeSchemaVersion: "creative-ir-v3",
   skillCatalogVersion: "temu-skill-catalog-v1",
   compilerVersion: PROMPT_COMPILER_VERSION,
   productRetouchPolicyVersion: PRODUCT_RETOUCH_POLICY_VERSION,

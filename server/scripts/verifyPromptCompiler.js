@@ -57,6 +57,15 @@ const styleFixture = {
   excludedIdentity: ["参考图产品", "参考图标志", "参考图包装文字"]
 };
 
+function userTextStyle(styleText) {
+  return {
+    ...styleFixture,
+    sourceType: "user_text",
+    composition: { ...styleFixture.composition, layoutFamily: styleText },
+    sourceAssetIds: []
+  };
+}
+
 function fixture() {
   const facts = {
     productName: "Velvet Lip Gloss",
@@ -130,6 +139,77 @@ async function main() {
   expect(preservedCopyPrompt.includes("正文中已存在与英文广告文案相同的原文；无需再次添加"), "Runtime instruction refers to an existing matching original without relabeling its fact source");
   expect(!preservedCopyPrompt.includes("审核释义"), "Runtime instruction never reads review-only Chinese meaning metadata");
   const first = compilePromptItem(base);
+  const pureEnglishStyle = compilePromptItem({
+    ...base,
+    slotInstanceId: "manual_style_pure",
+    creativeIr: { ...creativeIr(), creativeDirection: "简洁奢华的美妆画面" },
+    constraints: {
+      ...base.constraints,
+      visualStyle: "clean luxury",
+      styleIr: userTextStyle("clean luxury")
+    }
+  });
+  const pureEnglishAtmosphere = pureEnglishStyle.renderedPromptText
+    .split("【光线、背景、配色与材质】")[1]
+    .split("【英文广告文案与排版】")[0];
+  expect(pureEnglishAtmosphere.includes("视觉风格：简洁奢华的美妆画面"), "Pure-English manual style uses the planner's Chinese Creative IR direction in the artist-facing style section");
+  expect(!pureEnglishStyle.renderedPromptText.includes("clean luxury"), "Pure-English manual style never enters the review Prompt raw");
+
+  const imageReferenceWithManualStyle = compilePromptItem({
+    ...base,
+    slotInstanceId: "manual_style_with_image_reference",
+    creativeIr: { ...creativeIr(), creativeDirection: "清爽浅蓝的商业影棚画面" },
+    constraints: {
+      ...base.constraints,
+      visualStyle: "clean pale blue commercial studio",
+      styleIr: styleFixture
+    }
+  });
+  expect(imageReferenceWithManualStyle.renderedPromptText.includes("视觉风格：清爽浅蓝的商业影棚画面"), "Manual style uses the slot Creative IR direction even when an image-reference Style IR also exists");
+  expect(!imageReferenceWithManualStyle.renderedPromptText.includes("clean pale blue commercial studio"), "Image reference never causes manual raw English style to enter the review Prompt");
+
+  const mixedManualStyle = compilePromptItem({
+    ...base,
+    slotInstanceId: "manual_style_mixed_a",
+    creativeIr: { ...creativeIr(), creativeDirection: "高级简洁的奢华美妆画面" },
+    constraints: {
+      ...base.constraints,
+      visualStyle: "高级 clean luxury",
+      styleIr: userTextStyle("高级 clean luxury")
+    }
+  });
+  const isolatedManualStyle = compilePromptItem({
+    ...base,
+    slotInstanceId: "manual_style_mixed_b",
+    creativeIr: { ...creativeIr(), creativeDirection: "清新留白的第二图位画面" },
+    constraints: {
+      ...base.constraints,
+      visualStyle: "高级 clean luxury",
+      styleIr: userTextStyle("高级 clean luxury")
+    }
+  });
+  expect(!mixedManualStyle.renderedPromptText.includes("高级 clean luxury") && mixedManualStyle.renderedPromptText.includes("高级简洁的奢华美妆画面"), "Mixed manual style is interpreted into Chinese without raw English leakage");
+  expect(mixedManualStyle.renderedPromptText.includes("高级简洁的奢华美妆画面") && !mixedManualStyle.renderedPromptText.includes("清新留白的第二图位画面"), "First manual-style slot keeps only its own Creative IR direction");
+  expect(isolatedManualStyle.renderedPromptText.includes("清新留白的第二图位画面") && !isolatedManualStyle.renderedPromptText.includes("高级简洁的奢华美妆画面"), "Second manual-style slot keeps only its own Creative IR direction");
+  const mixedRuntimePrompt = appendEnglishAdCopyInstruction(mixedManualStyle.renderedPromptText, mixedManualStyle.englishAdCopy);
+  expect(count(mixedRuntimePrompt, mixedManualStyle.englishAdCopy) === 1 && !mixedRuntimePrompt.includes("高级 clean luxury"), "Manual style runtime keeps one exact English ad copy and excludes raw style English");
+
+  const deterministicManualFacts = { ...base.facts, dimensions: "120 × 20 × 20 mm" };
+  const deterministicManualStyle = compilePromptItem({
+    ...base,
+    slotInstanceId: "manual_style_deterministic",
+    facts: deterministicManualFacts,
+    registry: buildFactRegistry(deterministicManualFacts),
+    skill: getSlotSkill("dimensions"),
+    creativeIr: null,
+    constraints: {
+      ...base.constraints,
+      visualStyle: "高级 clean luxury",
+      styleIr: userTextStyle("高级 clean luxury")
+    }
+  });
+  expect(deterministicManualStyle.renderedPromptText.includes("视觉风格：遵循用户指定的风格方向"), "Deterministic slot uses a registered Chinese representation for manual style intent");
+  expect(!deterministicManualStyle.renderedPromptText.includes("高级 clean luxury"), "Deterministic slot never inserts mixed manual style raw text");
   const reordered = compilePromptItem({
     versions: { policy: "temu-policy-v1", skillCatalog: TEMU_SKILL_CATALOG_VERSION },
     assets: [...base.assets].reverse().map((item) => ({ fileName: item.fileName, order: item.order, role: item.role, assetId: item.assetId })),
@@ -152,7 +232,8 @@ async function main() {
   expect(first.inputFingerprint === compilePromptItem(base).inputFingerprint, "Same input must have the same fingerprint");
   expect(/^[a-f0-9]{64}$/.test(first.inputFingerprint), "Fingerprint must be lowercase SHA-256");
   expect(fingerprintPromptInput({ b: 2, a: 1 }) === fingerprintPromptInput({ a: 1, b: 2 }), "Stable serialization must ignore object key order");
-  expect(first.versions.compilerVersion === PROMPT_COMPILER_VERSION, "Compiler version must be included");
+  expect(PROMPT_COMPILER_VERSION === "prompt-compiler-v4" && first.versions.compilerVersion === "prompt-compiler-v4", "Compiler semantic change uses the exact v4 contract");
+  expect(first.versions.creativeSchemaVersion === "creative-ir-v3", "Creative IR semantic change uses the exact v3 schema");
   expect(first.versions.skillCatalogVersion === TEMU_SKILL_CATALOG_VERSION, "Skill version must be included");
   expect(first.versions.plannerTemplateVersion && first.versions.constraintSchemaVersion && first.versions.creativeSchemaVersion, "Complete schema provenance must be included");
   expect(first.versions.providerAdapterVersion === "apimart-gemini-v1" && first.versions.policyPackVersion === "temu-us-policy-2026-07", "Execution adapter and policy versions must be exact");

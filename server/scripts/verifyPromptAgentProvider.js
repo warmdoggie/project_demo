@@ -145,6 +145,16 @@ function input() {
   };
 }
 
+function exactOriginalInput() {
+  const base = input();
+  const facts = {
+    ...base.facts,
+    dimensions: "120 × 20 mm",
+    skus: [{ id: "03", label: "03 Rose", specification: "5 ml" }]
+  };
+  return { ...base, facts, factRegistry: buildFactRegistry(facts) };
+}
+
 function response(payload, status = 200) {
   return { ok: status >= 200 && status < 300, status, headers: { get: (name) => name === "x-request-id" ? "request-test-001" : null }, json: async () => payload };
 }
@@ -186,6 +196,34 @@ async function main() {
   expect(unresolvedItems[0].copy.factRefs[0] === "fact_invented_claim", "Unknown fact references remain visible to strict validation");
 
   const languageInput = input();
+  const originalInput = exactOriginalInput();
+  const originalAwareCreative = creativeItem({
+    objective: "突出 FRAME 产品",
+    creativeDirection: "保留 SKU 03 与 120 × 20 mm 规格",
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["强化 FRAME 产品标志"] }
+  });
+  const directOriginal = validateCreativeIr(
+    [originalAwareCreative], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform }
+  );
+  expect(directOriginal[0].creativeDirection.includes("SKU 03"), "Creative IR accepts exact verified fact originals and backed identifiers inside Chinese prose");
+  await expectReject(
+    () => Promise.resolve(validateCreativeIr([
+      { ...originalAwareCreative, objective: "突出 OTHERBRAND 产品" }
+    ], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform })),
+    "VALIDATION_ERROR",
+    "Creative IR rejects unrelated English that is not a verified original"
+  );
+
+  let originalFirstAttemptCalls = 0;
+  const originalFirstAttempt = await planSlotsWithConfig(originalInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      originalFirstAttemptCalls += 1;
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [originalAwareCreative] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(originalFirstAttemptCalls === 1 && originalFirstAttempt.items[0].objective === "突出 FRAME 产品", "Provider accepts verified originals on the first Creative IR attempt without repair");
+
   const englishCreative = creativeItem({
     objective: "Premium hero image",
     creativeDirection: "Place the product on a soft acrylic pedestal"
@@ -197,29 +235,33 @@ async function main() {
   );
 
   const languageRepairBodies = [];
-  const languageRepaired = await planSlotsWithConfig(languageInput, {
+  const unrelatedCreative = {
+    ...originalAwareCreative,
+    creativeDirection: "保留 FRAME 产品并加入 unrelated luxury"
+  };
+  const languageRepaired = await planSlotsWithConfig(originalInput, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async (url, options) => {
       languageRepairBodies.push(JSON.parse(options.body));
       const item = languageRepairBodies.length === 1
-        ? englishCreative
-        : creativeItem({ objective: "突出产品主视觉", creativeDirection: "将产品置于柔和亚克力展台中" });
+        ? unrelatedCreative
+        : originalAwareCreative;
       return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
     }
   });
-  expect(languageRepaired.items[0].objective === "突出产品主视觉", "English Creative IR is repaired once into Chinese");
+  expect(languageRepaired.items[0].objective === "突出 FRAME 产品", "Unrelated English is repaired once while verified originals remain exact");
   const languageRepairRequest = JSON.parse(languageRepairBodies[1].messages.at(-1).content);
-  expect(languageRepairRequest.issues.some((issue) => issue.issueType === "language"), "Repair receives a language issue");
+  expect(languageRepairRequest.issues.some((issue) => issue.issueType === "language" && issue.actual.includes("unrelated luxury")), "Repair receives a language issue for only the unrelated English prose");
 
   let repeatedLanguageCalls = 0;
-  const repeatedLanguageError = await expectReject(() => planSlotsWithConfig(input(), {
+  const repeatedLanguageError = await expectReject(() => planSlotsWithConfig(originalInput, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async () => {
       repeatedLanguageCalls += 1;
-      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [englishCreative] }) }, finish_reason: "stop" }] });
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [unrelatedCreative] }) }, finish_reason: "stop" }] });
     }
-  }), "VALIDATION_ERROR", "A second English Creative IR remains rejected");
-  expect(repeatedLanguageCalls === 2 && repeatedLanguageError.promptAttempts.length === 2, "English Creative IR receives at most one repair request");
+  }), "VALIDATION_ERROR", "A second unrelated-English Creative IR remains rejected");
+  expect(repeatedLanguageCalls === 2 && repeatedLanguageError.promptAttempts.length === 2, "Unrelated English receives at most one repair request");
 
   const globalFetchMarker = () => "global";
   const proxyFetchMarker = () => "proxy";
@@ -270,7 +312,8 @@ async function main() {
   expect(captured.body.messages[0].content.includes("Style references must not contribute product identity"), "Captured planner system policy must prevent style references from contributing product identity");
   expect(captured.body.messages[0].content.includes("must exactly copy an ID from allowedFactIds"), "Planner policy forbids invented fact id prefixes");
   expect(captured.body.messages[0].content.includes("creativeDirection must be at most 500 characters"), "Planner policy states the Creative IR text limit explicitly");
-  expect(captured.body.messages[0].content.includes("creative_ir.v1"), "Planner request sends the versioned Creative IR contract");
+  expect(captured.body.messages[0].content.includes("Convert manual visualStyle and user_text Style IR intent into Simplified Chinese creativeDirection"), "Planner policy preserves manual style intent through Chinese Creative IR instead of raw review text");
+  expect(captured.body.messages[0].content.includes("creative_ir.v2"), "Planner request sends the current Creative IR contract");
   expect(captured.body.messages[0].content.includes('"slotId":"hero"') && !captured.body.messages[0].content.includes("requested slot id"), "Planner contract demonstrates the actual requested slot");
   expect(captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner contract demonstrates the resolved strategy");
   expect(captured.body.messages[0].content.includes('"productIdentityAssetIds":["asset_standard"]'), "Planner contract demonstrates actual asset ids");
@@ -286,7 +329,7 @@ async function main() {
   expect(result.meta.usage.available && result.meta.usage.totalTokens === 25, "APIMart wrapped usage should be normalized");
   expect(result.meta.providerLatencyMs >= 0, "Provider latency should be recorded");
   expect(result.meta.provider === "qwen", "Planner metadata retains the configured provider");
-  expect(result.meta.contractVersion === "creative_ir.v1" && result.meta.attempts.length === 1, "Planner result retains contract provenance");
+  expect(result.meta.contractVersion === "creative_ir.v2" && result.meta.attempts.length === 1, "Planner result retains current contract provenance");
   expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
 
   const claimFilterInput = input();

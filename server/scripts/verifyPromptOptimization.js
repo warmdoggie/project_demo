@@ -433,6 +433,38 @@ async function main() {
   const reorderedVersionGeneration = await startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1");
   expect(reorderedVersionGeneration.job.id, "Version key order does not invalidate an unchanged compiled item");
 
+  const generationCountBeforeLegacy = (await readDatabase()).generationJobs.length;
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id
+      ? {
+        ...item,
+        versions: { ...item.versions, compilerVersion: "prompt-compiler-v3", creativeSchemaVersion: "creative-ir-v2" },
+        creativePlan: { ...item.creativePlan, creativeDirection: "legacy clean luxury" }
+      }
+      : item)
+  }));
+  const legacyContractError = await expectReject(
+    () => startItemGeneration(planned.items[1].id, { regenerate: true }, "designer_1"),
+    "PROMPT_CONTRACT_VERSION_INCOMPATIBLE",
+    "Persisted pre-deploy confirmed item fails before current-contract recompilation"
+  );
+  expect(legacyContractError.details?.action === "replan" && legacyContractError.details?.itemId === planned.items[1].id, "Legacy contract error gives an actionable replan instruction");
+  expect(
+    legacyContractError.details?.requiredVersions?.compilerVersion === "prompt-compiler-v4"
+      && legacyContractError.details?.requiredVersions?.creativeSchemaVersion === "creative-ir-v3"
+      && legacyContractError.details?.storedVersions?.compilerVersion === "prompt-compiler-v3"
+      && legacyContractError.details?.storedVersions?.creativeSchemaVersion === "creative-ir-v2",
+    "Legacy contract error distinguishes stored and required semantic versions"
+  );
+  expect((await readDatabase()).generationJobs.length === generationCountBeforeLegacy, "Incompatible persisted item creates no partial generation job");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id
+      ? { ...item, versions: planned.items[1].versions, creativePlan: planned.items[1].creativePlan }
+      : item)
+  }));
+
   await updateDatabase((db) => ({
     ...db,
     promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === planned.items[1].id

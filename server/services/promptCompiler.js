@@ -83,10 +83,16 @@ function compositionLines(skill, creativeIr) {
   ];
 }
 
+function reviewVisualStyle(creativeIr, constraints) {
+  if (creativeIr?.creativeDirection) return creativeIr.creativeDirection;
+  if (String(constraints?.visualStyle || "").trim()) return "遵循用户指定的风格方向";
+  return "干净、清晰、专业的电商商品视觉";
+}
+
 function atmosphereLines(creativeIr, constraints) {
-  if (!creativeIr) return [`视觉风格：${constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"}`];
+  if (!creativeIr) return [`视觉风格：${reviewVisualStyle(creativeIr, constraints)}`];
   return [
-    `视觉风格：${constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"}`,
+    `视觉风格：${reviewVisualStyle(creativeIr, constraints)}`,
     `灯光使用柔和商业摄影逻辑：主光 ${cn(creativeIr.lighting.keyLight, "lighting.keyLight")}，补光 ${cn(creativeIr.lighting.fillLight, "lighting.fillLight")}，${cn(creativeIr.lighting.contrast, "lighting.contrast")}对比度，阴影${cn(creativeIr.lighting.shadowStyle, "lighting.shadowStyle")}`,
     `背景采用${cn(creativeIr.background.type, "background.type")}，配色使用${creativeIr.background.palette.map((value) => cn(value, "background.palette")).join("、")}，整体保持${cn(creativeIr.background.texture, "background.texture")}质感${creativeIr.background.environment ? `，场景为${cn(creativeIr.background.environment, "background.environment")}` : ""}`,
     `艺术指导保持${cn(creativeIr.artDirection.visualDensity, "artDirection.visualDensity")}视觉密度和${cn(creativeIr.artDirection.styleStrength, "artDirection.styleStrength")}风格强度，图形元素为 ${(creativeIr.artDirection.graphicMotifs || []).join("、") || "无"}`,
@@ -218,11 +224,7 @@ function compilePromptItem(input = {}) {
   if (!englishAdCopyChineseMeaning) {
     throw createHttpError(400, "VALIDATION_ERROR", "Approved copy is missing a verified Chinese meaning", { copyId: creativeIr?.copy?.approvedCopyId });
   }
-  let renderedPromptText = adaptPromptSections(constraints.generationProvider, sections);
-  const suppliedStyleText = String(constraints.visualStyle || "").trim();
-  if (suppliedStyleText && !/[\u3400-\u9fff]/u.test(suppliedStyleText)) {
-    renderedPromptText = renderedPromptText.split(suppliedStyleText).join("干净、清晰、专业的电商商品视觉");
-  }
+  const renderedPromptText = adaptPromptSections(constraints.generationProvider, sections);
   const allowedOriginals = [
     ...(registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
     ...approvedClaims(skill, creativeIr, constraints).map((claim) => claim.value),

@@ -104,6 +104,19 @@ function normalizeCreativeIrFactReferences(items, factRegistry) {
   });
 }
 
+function creativeLanguageContext(factRegistry, context = {}) {
+  const exactFacts = (factRegistry?.facts || []).filter((fact) => fact.lockLevel === "exact");
+  const types = new Set(exactFacts.map((fact) => fact.type));
+  return {
+    allowedOriginals: exactFacts.map((fact) => fact.value),
+    allowedIdentifiers: [
+      ...([...types].some((type) => type === "brand" || type === "package_text") ? ["Logo"] : []),
+      ...([...types].some((type) => type === "registered_sku" || type.startsWith("sku_")) ? ["SKU"] : []),
+      ...(context.platform === "TEMU" ? ["TEMU"] : [])
+    ]
+  };
+}
+
 function validateCreativeItem(item, slot, factRegistry, context = {}) {
   object(item, "item");
   const slotType = String(slot.slotType || slot.id || "");
@@ -138,8 +151,9 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   exactKeys(referenceControl, ["productIdentityAssetIds", "styleAssetIds"], `${slot.id}.referenceControl`);
   exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs", "claimRefs"], `${slot.id}.copy`);
 
-  assertGeneratedChinese(text(item.objective, `${slot.id}.objective`), `${slot.id}.objective`);
-  assertGeneratedChinese(text(item.creativeDirection, `${slot.id}.creativeDirection`), `${slot.id}.creativeDirection`);
+  const languageContext = creativeLanguageContext(factRegistry, context);
+  assertGeneratedChinese(text(item.objective, `${slot.id}.objective`), `${slot.id}.objective`, languageContext);
+  assertGeneratedChinese(text(item.creativeDirection, `${slot.id}.creativeDirection`), `${slot.id}.creativeDirection`, languageContext);
   const strategyId = text(item.strategyId, `${slot.id}.strategyId`, 200);
   const expectedStrategy = context.strategies?.[slotInstanceId] || context.strategies?.[slotType] || context.strategy;
   if (expectedStrategy?.strategyId && strategyId !== expectedStrategy.strategyId) {
@@ -174,7 +188,7 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   enumValue(artDirection.visualDensity, ["low", "medium", "high"], `${slot.id}.artDirection.visualDensity`);
   enumValue(artDirection.styleStrength, ["low", "medium", "high"], `${slot.id}.artDirection.styleStrength`);
   stringList(artDirection.graphicMotifs, `${slot.id}.artDirection.graphicMotifs`, { max: 12 })
-    .forEach((motif, index) => assertGeneratedChinese(motif, `${slot.id}.artDirection.graphicMotifs[${index}]`));
+    .forEach((motif, index) => assertGeneratedChinese(motif, `${slot.id}.artDirection.graphicMotifs[${index}]`, languageContext));
 
   const productIdentityAssetIds = stringList(referenceControl.productIdentityAssetIds, `${slot.id}.referenceControl.productIdentityAssetIds`, { min: 1, max: 12 });
   const styleAssetIds = stringList(referenceControl.styleAssetIds, `${slot.id}.referenceControl.styleAssetIds`, { max: 12 });

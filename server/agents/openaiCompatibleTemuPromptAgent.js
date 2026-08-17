@@ -219,7 +219,7 @@ function failedProviderAttempt(attemptNumber, payload, providerRequestId, provid
     attemptNumber,
     repairAttempt: false,
     status: "failed",
-    contractVersion: "creative_ir.v1",
+    contractVersion: "creative_ir.v2",
     responsePreview: sanitizeResponsePreview(payload),
     responseHash: hashRawResponse(payload),
     responseKeys: responseKeys(payload),
@@ -354,6 +354,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Return strict JSON only, with exactly one Creative IR item per selected slot and in the requested order.",
     "Each objective and creativeDirection must be at most 500 characters.",
     "Write objective, creativeDirection, and every graphicMotifs entry in Simplified Chinese for artist review.",
+    "Convert manual visualStyle and user_text Style IR intent into Simplified Chinese creativeDirection for each requested slot; never copy raw English style prose into artist-facing fields.",
     "Keep enum tokens, IDs, brand names, SKU values, color numbers, package text, and approved English copy exactly as supplied.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
@@ -471,7 +472,8 @@ async function planSlotsWithConfig(input, config = {}) {
           approvedCopy: input.approvedCopy || {},
           claimRegistry: input.claimRegistry || [],
           assetManifest: contract.assetManifest,
-          strategies: contract.strategies
+          strategies: contract.strategies,
+          platform: input.platform
         });
         return validatePromptSuiteDiversity(validated, input.slots);
       },

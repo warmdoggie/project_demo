@@ -969,6 +969,32 @@ async function verifyGenerationInvalidatesDetailAndPersistsRegenerationState() {
   assert.equal(requestPaths.at(-1), `/api/prompt-optimization-items/${item.id}/regenerate`);
 }
 
+async function verifyContractUpgradeGenerationErrorIsActionable() {
+  const item = promptItemFor("task_contract_upgrade");
+  const plan = { ...planResultFor("task_contract_upgrade", "Contract upgrade"), status: "confirmed" };
+  const error = Object.assign(new Error("Prompt 契约版本已更新，请重新生成并确认整套 Prompt 后再生图。"), {
+    code: "PROMPT_CONTRACT_VERSION_INCOMPATIBLE",
+    details: { action: "replan" }
+  });
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      if (apiPath.includes("/generation-jobs")) throw error;
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_contract_upgrade", "Contract Upgrade", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_contract_upgrade" }
+  });
+
+  await workspaceApi.generatePromptItem(promptCardFor(item));
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_contract_upgrade");
+  assert.equal(snapshot.activity.tone, "error");
+  assert.equal(snapshot.activity.message, error.message);
+  assert.equal(snapshot.jobs.length, 0);
+}
+
 async function verifyDelayedVerificationStaysWithOrigin() {
   const verification = deferred();
   const item = promptItemFor("task_verify");
@@ -1347,6 +1373,7 @@ async function verifyInjectedRequestBehavior() {
     verifyDelayedSaveStaysWithOrigin,
     verifyActivityCapturePreservesOtherPromptEdits,
     verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
+    verifyContractUpgradeGenerationErrorIsActionable,
     verifyDelayedVerificationStaysWithOrigin
   ];
   const failures = [];
@@ -1360,7 +1387,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 190 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 191 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

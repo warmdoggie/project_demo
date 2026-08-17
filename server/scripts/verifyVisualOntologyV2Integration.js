@@ -459,8 +459,10 @@ const compiled = pilotRunner.compileTaskBatch({
   }
 }, authority);
 expect(compiled.tasks.length === 6 && new Set(compiled.tasks.map((task) => task.category)).size === 5, "Valid chain must compile six tasks across five beauty areas");
-expect(compiled.tasks.every((task) => task.baseline.executionPackage.versions.compilerVersion === "prompt-compiler-v3"
-  && task.optimized.executionPackage.versions.compilerVersion === "prompt-compiler-v3"), "Valid chain must use production prompt compilation for both arms");
+expect(compiled.tasks.every((task) => task.baseline.executionPackage.versions.compilerVersion === "prompt-compiler-v4"
+  && task.optimized.executionPackage.versions.compilerVersion === "prompt-compiler-v4"
+  && task.baseline.executionPackage.versions.creativeSchemaVersion === "creative-ir-v3"
+  && task.optimized.executionPackage.versions.creativeSchemaVersion === "creative-ir-v3"), "Valid chain must use current production prompt contracts for both arms");
 const sourceTasksById = new Map(chain.taskBatchArtifact.payload.tasks.map((task) => [task.taskId, task]));
 compiled.tasks.forEach((task) => assertArmInvariant(task, sourceTasksById.get(task.taskId), chain));
 const mutatedObjectiveTask = copy(compiled.tasks[0]);

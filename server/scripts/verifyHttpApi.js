@@ -313,6 +313,11 @@ async function main() {
     expect(approvedCopyItem, "Approved HTTP copy remains available as separate execution metadata");
     expect(!approvedCopyItem.renderedPromptText.includes("HIGH SHINE FINISH"), "Approved HTTP copy stays out of the Chinese review prompt");
     expect(approvedCopyItem.englishAdCopyChineseMeaning === expectedMeaning, "Approved HTTP copy retains its verified Chinese meaning or fallback");
+    expect(
+      generatedPromptPlan.payload.data.items.every((item) => item.versions?.compilerVersion === "prompt-compiler-v4"
+        && item.versions?.creativeSchemaVersion === "creative-ir-v3"),
+      "HTTP planning exposes the current compiler and Creative IR semantic versions"
+    );
     expect(generatedPromptPlan.payload.data.plan.promptExecutions[0].kind === "planning", "HTTP planning returns planning, compiler, and gate stages");
     const confirmedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/confirm`, {
       method: "POST",

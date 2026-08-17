@@ -55,7 +55,7 @@ const CONTRACTS = Object.freeze({
   product_visual_ir: Object.freeze({ version: "product_visual_ir.v1", envelopeKey: "productVisualIr", example: PRODUCT_VISUAL_EXAMPLE }),
   style_ir: Object.freeze({ version: "style_ir.v1", envelopeKey: "styleIr", example: STYLE_EXAMPLE }),
   copy_suggestions: Object.freeze({ version: "copy_suggestions.v1", envelopeKey: "copySuggestions", example: COPY_EXAMPLE }),
-  creative_ir: Object.freeze({ version: "creative_ir.v1", envelopeKey: "creativeIr", example: CREATIVE_EXAMPLE }),
+  creative_ir: Object.freeze({ version: "creative_ir.v2", envelopeKey: "creativeIr", example: CREATIVE_EXAMPLE }),
   visual_annotation_v2: Object.freeze({ version: "visual_annotation.v2", envelopeKey: "visualAnnotation", example: { values: [] } })
 });
 

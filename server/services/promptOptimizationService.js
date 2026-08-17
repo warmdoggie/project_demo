@@ -21,7 +21,7 @@ const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
-const { appendEnglishAdCopyInstruction, buildAssetManifest, stableValue } = require("./promptExecutionPackage");
+const { appendEnglishAdCopyInstruction, buildAssetManifest, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
 const {
@@ -111,6 +111,29 @@ function textStyleIr(styleText) {
     sourceAssetIds: [],
     excludedIdentity: ["参考图产品", "参考图 Logo", "参考图包装文字"]
   };
+}
+
+function assertPromptContractCompatible(item) {
+  const requiredVersions = {
+    compilerVersion: PROMPT_VERSION_BUNDLE.compilerVersion,
+    creativeSchemaVersion: PROMPT_VERSION_BUNDLE.creativeSchemaVersion
+  };
+  const storedVersions = {
+    compilerVersion: item.versions?.compilerVersion || null,
+    creativeSchemaVersion: item.versions?.creativeSchemaVersion || null
+  };
+  const issues = Object.keys(requiredVersions)
+    .filter((field) => storedVersions[field] !== requiredVersions[field])
+    .map((field) => ({ field: `versions.${field}`, issueType: "version", expected: requiredVersions[field], actual: storedVersions[field] }));
+  if (issues.length) {
+    throw createHttpError(409, "PROMPT_CONTRACT_VERSION_INCOMPATIBLE", "Prompt 契约版本已更新，请重新生成并确认整套 Prompt 后再生图。", {
+      itemId: item.id,
+      action: "replan",
+      requiredVersions,
+      storedVersions,
+      issues
+    });
+  }
 }
 
 async function createPromptOptimization(input = {}, actorInput) {
@@ -519,7 +542,7 @@ async function generatePlanItems(planId, actorInput) {
       });
     }
     failureStage = "schema";
-    validateCreativeIr(result.items, plannerSlots, registry, { approvedCopy, claimRegistry: plan.claimRegistry || [], assetManifest: buildAssetManifest(assetManifestInput), strategies });
+    validateCreativeIr(result.items, plannerSlots, registry, { approvedCopy, claimRegistry: plan.claimRegistry || [], assetManifest: buildAssetManifest(assetManifestInput), strategies, platform: plan.platform || "TEMU" });
     const creativeBySlot = new Map(result.items.map((item) => [item.slotInstanceId || item.slotId, item]));
     if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.slotInstanceId))) {
       throw validation("Planner returned duplicate or unknown Creative IR slot ids");
@@ -788,6 +811,7 @@ async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
   const item = itemForAccess(db, itemId, actor, "write");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
+  assertPromptContractCompatible(item);
   const registry = buildFactRegistry(plan.factsSnapshot);
   const approvedCopy = approvedCopyMap(plan.claimRegistry || []);
   const approvedCopyMeanings = approvedCopyMeaningMap(plan.claimRegistry || []);

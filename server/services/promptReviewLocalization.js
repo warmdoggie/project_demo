@@ -32,14 +32,22 @@ const DEFAULT_COPY_MEANINGS = Object.freeze({
   hero: "发现产品细节", usage_scene: "专为日常使用而设计", multi_angle: "查看每个角度", ambient_scene: "生来出众", model: "查看完整效果", core_selling_point: "探索产品", product_detail: "近距离查看", comparison: "比较产品细节", dimensions: "产品尺寸", specification_table: "产品规格", accessories: "包装内含物", craft: "用心制作", sku_series: "探索产品系列", ingredients: "产品成分", usage_advice: "使用方法", after_sales: "客户支持", purchase_guide: "选择适合的选项"
 });
 
-function isGeneratedChinese(value) {
-  const normalized = String(value || "");
-  return HAN.test(normalized) && !LATIN_WORD.test(normalized);
+function scrubAllowedOriginals(value, { allowedOriginals = [], allowedIdentifiers = [] } = {}) {
+  let scrubbed = String(value || "");
+  [...new Set([...allowedOriginals, ...allowedIdentifiers].map((item) => String(item || "").trim()).filter(Boolean))]
+    .sort((left, right) => right.length - left.length)
+    .forEach((original) => { scrubbed = scrubbed.split(original).join(""); });
+  return scrubbed;
 }
 
-function assertGeneratedChinese(value, field) {
+function isGeneratedChinese(value, options = {}) {
+  const normalized = String(value || "");
+  return HAN.test(normalized) && !LATIN_WORD.test(scrubAllowedOriginals(normalized, options));
+}
+
+function assertGeneratedChinese(value, field, options = {}) {
   const normalized = String(value || "").trim();
-  if (isGeneratedChinese(normalized)) return normalized;
+  if (isGeneratedChinese(normalized, options)) return normalized;
   throw createHttpError(400, "VALIDATION_ERROR", `${field} must use Simplified Chinese`, {
     field,
     repairable: true,
