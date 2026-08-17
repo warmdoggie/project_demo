@@ -131,6 +131,8 @@ async function verifyServicePagination() {
 }
 
 async function verifyRouteContract() {
+  const previousAuthRequired = process.env.AUTH_REQUIRED;
+  process.env.AUTH_REQUIRED = "false";
   const expected = {
     items: [{ versionId: "version_page_2" }],
     pagination: { page: 2, pageSize: 50, totalItems: 51, totalPages: 2 }
@@ -159,6 +161,8 @@ async function verifyRouteContract() {
     assert.deepEqual(payload.data, expected);
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    if (previousAuthRequired === undefined) delete process.env.AUTH_REQUIRED;
+    else process.env.AUTH_REQUIRED = previousAuthRequired;
   }
 }
 
