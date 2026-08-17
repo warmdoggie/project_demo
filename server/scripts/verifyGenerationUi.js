@@ -323,7 +323,7 @@ expect(app.includes('revisionPrompt: "#temuSuiteRevisionPrompt"'), "Suite intera
 expect(!app.includes('saveSelection: "#temuSaveSelectedSuite"'), "Suite UI config no longer references the removed save button");
 expect(!html.includes('id="suiteCandidateCount"'), "Suite UI must not describe six outputs as candidates");
 expect(!html.includes('id="suitePlatform"') && !html.includes('id="singlePlatform"') && !html.includes('id="platform"'), "Platform selectors must be removed");
-expect(app.includes('method === "suite" ? "promptOptimization"'), "Primary suite entry must open the TEMU workbench");
+expect(app.includes("void launchGenerationWorkflow(method).catch"), "Primary suite and single entries must activate isolated drafts before opening their workbenches");
 expect(!app.includes("selectedSuiteCandidateCount"), "Legacy candidate-count semantics must be removed");
 expect(!app.includes("requestedCount: 6,"), "Suite submission should not hard-code six candidates");
 expect(styles.includes(".assistant-message"), "Assistant status card should have an explicit visual treatment");

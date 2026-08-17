@@ -121,6 +121,20 @@ async function main() {
       workspaceRefreshCoordinator.ok && workspaceRefreshCoordinatorSource.includes("createWorkspaceRefreshCoordinator"),
       "Root entry should serve the workspace refresh coordinator"
     );
+    const workspaceRuntimeDependencies = [
+      { file: "singleOutputState.js", marker: "FrameSingleOutputState" },
+      { file: "workspaceResultReadStore.js", marker: "FrameWorkspaceResultReadStore" }
+    ];
+    for (const dependency of workspaceRuntimeDependencies) {
+      const response = await fetch(`${baseUrl}/${dependency.file}`);
+      const source = await response.text();
+      expect(
+        response.ok
+          && response.headers.get("content-type")?.includes("text/javascript")
+          && source.includes(dependency.marker),
+        `${dependency.file} should be served as its browser runtime`
+      );
+    }
 
     const removedUiV2 = await fetch(`${baseUrl}/ui-v2/`);
     expect(!removedUiV2.ok, "Removed UI V2 mirror entry should not be served");
@@ -495,7 +509,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 42, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 44, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

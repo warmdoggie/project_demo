@@ -12,6 +12,8 @@ const {
   visibleGroupEntries
 } = require("../../workspaceTaskList");
 const {
+  createSuiteSlotAutosaveClickHandler,
+  createGenerationWorkflowEntry,
   createGenerationActivationErrorReporter,
   createLatestOperationEpoch,
   createGenerationWorkspaceRuntime,
@@ -44,6 +46,20 @@ assert.equal(entries[0].unread, true);
 assert.equal(mergeWorkspaceEntries({ tasks: [{ id: "owned", workflowType: "single", ownerUserId: "user_a" }] })[0].ownerUserId, "user_a");
 assert.equal(entries[1].source, "local-draft");
 assert.equal(entries[1].state, "draft");
+
+let suiteSlotAutosaveSchedules = 0;
+const scheduleSuiteSlotAutosave = createSuiteSlotAutosaveClickHandler(() => {
+  suiteSlotAutosaveSchedules += 1;
+});
+const mutationSelector = "#temuAddSuiteSlot, [data-suite-slot-remove]";
+const mutationTarget = { closest: (selector) => selector === mutationSelector ? {} : null };
+const unrelatedTarget = { closest: () => null };
+
+assert.equal(scheduleSuiteSlotAutosave({ target: mutationTarget }), true);
+assert.equal(scheduleSuiteSlotAutosave({ target: mutationTarget }), true);
+assert.equal(scheduleSuiteSlotAutosave({ target: unrelatedTarget }), false);
+assert.equal(scheduleSuiteSlotAutosave({ target: {} }), false);
+assert.equal(suiteSlotAutosaveSchedules, 2, "Only add/remove slot clicks schedule draft autosave once each");
 assert.equal(mergeWorkspaceEntries({
   tasks: [{ id: "task_partial", title: "Partial", workflowType: "suite", state: "partial_completed", progress: 33 }]
 })[0].state, "partial_completed");
@@ -109,6 +125,108 @@ async function verifyNewSkuWaitsForWorkspaceDeactivation() {
     showView: (view) => newWorkflowEffects.push(`view:${view}`)
   });
   assert.deepEqual(newWorkflowEffects, ["clear", "sku", "view:skuImage"]);
+}
+
+async function verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts() {
+  const created = [];
+  let refreshes = 0;
+  const launch = createGenerationWorkflowEntry({
+    getCoordinator: () => ({
+      createDraft: async (workflowType) => {
+        created.push(workflowType);
+        return { id: `draft-${workflowType}`, workflowType };
+      }
+    }),
+    getTaskList: () => ({ refresh: async () => { refreshes += 1; } }),
+    clearActive: async () => {},
+    resetPrecision() {},
+    resetSku() {},
+    showView() {}
+  });
+
+  assert.deepEqual(await launch("suite"), { id: "draft-suite", workflowType: "suite" });
+  assert.deepEqual(await launch("single"), { id: "draft-single", workflowType: "single" });
+  assert.deepEqual(created, ["suite", "single"], "Homepage entries must create separate workflow-scoped drafts");
+  assert.equal(refreshes, 2, "Each created draft must become visible in the task sidebar immediately");
+
+  const unavailable = createGenerationWorkflowEntry({ getCoordinator: () => null });
+  await assert.rejects(
+    () => unavailable("suite"),
+    (error) => error?.code === "GENERATION_WORKSPACE_NOT_READY"
+      && /登录后重试/.test(error.message),
+    "An unavailable workspace must report an actionable error instead of opening a dead editor"
+  );
+}
+
+async function verifyHomepageButtonsUseTheWorkspaceEntryProducer() {
+  const entrySource = app.slice(
+    app.indexOf('document.querySelectorAll("[data-method]")'),
+    app.indexOf('document.querySelectorAll(".choice")')
+  );
+  const buttons = ["suite", "single"].map((method) => ({
+    dataset: { method },
+    listeners: {},
+    addEventListener(type, listener) { this.listeners[type] = listener; }
+  }));
+  const noticeClasses = new Set();
+  const notice = {
+    textContent: "",
+    classList: {
+      add(value) { noticeClasses.add(value); },
+      remove(value) { noticeClasses.delete(value); }
+    }
+  };
+  const launched = [];
+  const shownViews = [];
+  let launchError = null;
+  const context = {
+    document: {
+      querySelectorAll: (selector) => selector === "[data-method]" ? buttons : [],
+      querySelector: (selector) => selector === "#methodNotice" ? notice : null
+    },
+    launchGenerationWorkflow: async (workflowType) => {
+      launched.push(workflowType);
+      if (launchError) throw launchError;
+    },
+    showView: (view) => shownViews.push(view)
+  };
+  vm.runInNewContext(entrySource, context, { filename: "generation-entry.behavior.js" });
+
+  buttons[0].listeners.click();
+  buttons[1].listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(launched, ["suite", "single"]);
+  assert.deepEqual(shownViews, [], "Homepage suite/single buttons must not bypass draft activation with showView");
+
+  launchError = new Error("工作区尚未准备好，请登录后重试。");
+  buttons[0].listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(notice.textContent, launchError.message);
+  assert.equal(noticeClasses.has("show"), true, "Entry activation failures must be visible instead of silent");
+}
+
+async function verifyHomepageEntryRefreshStaysWithOriginSession() {
+  const draftStarted = deferred();
+  const draftResult = deferred();
+  const refreshes = [];
+  let currentTaskList = { refresh: async () => { refreshes.push("session-a"); } };
+  const launch = createGenerationWorkflowEntry({
+    getCoordinator: () => ({
+      createDraft: async () => {
+        draftStarted.resolve();
+        return draftResult.promise;
+      }
+    }),
+    getTaskList: () => currentTaskList
+  });
+
+  const pending = launch("suite");
+  await draftStarted.promise;
+  currentTaskList = { refresh: async () => { refreshes.push("session-b"); } };
+  draftResult.resolve({ id: "draft-a", workflowType: "suite" });
+  await pending;
+
+  assert.deepEqual(refreshes, ["session-a"], "A delayed session-A draft must never refresh session B's sidebar");
 }
 
 async function verifyPromotionKeepsAnotherDraftActive() {
@@ -1563,6 +1681,9 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyActiveTaskDoesNotPersistUnrenderedMarker();
   await verifyReadMarkerListFailureStillRendersTasks();
   await verifyNewSkuWaitsForWorkspaceDeactivation();
+  await verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts();
+  await verifyHomepageButtonsUseTheWorkspaceEntryProducer();
+  await verifyHomepageEntryRefreshStaysWithOriginSession();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
   await verifyPromotedActiveTaskRetainsProjectionIdentity();
@@ -1586,7 +1707,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 134 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 149 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;
