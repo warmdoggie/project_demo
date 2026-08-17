@@ -87,6 +87,7 @@ async function createRevisionBatch(input = {}, actorInput) {
       lockedElements: isPrecision ? uniqueStrings(input.lockedElements) : undefined,
       allowedChanges: isPrecision ? uniqueStrings(input.allowedChanges) : undefined,
       revisionBudgetMs: isPrecision ? undefined : REVISION_BUDGET_MS,
+      idempotencyKey: `revision-batch:${batchId}:version:${original.id}`,
       imageType: original.imageType || "main",
       requestedCount: 1,
       prompt: { userPrompt: instruction, assistScopes: targetScopes },
