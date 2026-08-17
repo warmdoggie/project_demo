@@ -2,6 +2,8 @@ const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getSlotSkill, TEMU_SKILL_CATALOG_VERSION } = require("../services/temuSlotSkills");
 const { SLOT_CATALOG } = require("../services/temuSlotCatalog");
 const { compilePromptItem } = require("../services/promptCompiler");
+const { resolveIdentityCreativeConstraints } = require("../services/identityCreativeConstraintResolver");
+const { compileIdentityCreativePrompt } = require("../services/identityCreativePromptCompiler");
 const { assertChineseReviewPrompt } = require("../services/promptReviewLocalization");
 const {
   fingerprintPromptInput,
@@ -102,6 +104,41 @@ function count(source, value) {
   return source.split(value).length - 1;
 }
 
+function identityCompilerFixture() {
+  const evidence = [{ assetId: "identity_primary", region: [0, 0, 1, 1], confidence: 0.99 }];
+  return {
+    identity: {
+      schemaVersion: "product-identity-ir-v2",
+      canonicalPrimaryAssetId: "identity_primary",
+      referenceAssets: [{ assetId: "identity_primary", role: "canonical_product_identity", order: 0, view: "front", confidence: 0.99 }],
+      components: [
+        { componentId: "cap", type: "cap", name: "瓶盖", parentComponentId: null, geometry: "圆柱形", proportions: "短而紧凑", material: "哑光塑料", color: "白色", evidence },
+        { componentId: "neck_band", type: "band", name: "棕色颈环", parentComponentId: null, geometry: "窄环形", proportions: "细窄", material: "亮面塑料", color: "棕色", evidence },
+        { componentId: "body", type: "body", name: "瓶身", parentComponentId: null, geometry: "修长圆柱形", proportions: "修长", material: "半透明玻璃", color: "白色", evidence }
+      ],
+      relations: [{ subject: "neck_band", type: "between", objects: ["cap", "body"] }],
+      textAnchors: [{ anchorId: "package_name", type: "package_identity_text", text: "FRAME", textClassification: "brand_name", source: "image_text", authorization: "visual_identity_only", evidence }],
+      logoAnchors: [{ anchorId: "logo_mark", type: "logo", value: "FRAME monogram", textClassification: "brand_name", source: "image_text", authorization: "visual_identity_only", evidence }],
+      colorRegions: [{ anchorId: "neck_color", type: "color", value: "棕色", region: "颈环", evidence }],
+      materialRegions: [{ anchorId: "body_material", type: "material", value: "半透明玻璃", region: "瓶身", evidence }],
+      verifiedFacts: { productName: "FRAME Bottle" },
+      visualObservations: [],
+      mustPreserve: ["identity_primary", "cap", "neck_band", "body", "package_name", "logo_mark", "neck_color", "body_material"],
+      allowedChanges: ["background.type", "lighting.color", "scene.type", "layout.type"],
+      uncertainties: []
+    },
+    layoutIr: {
+      layoutFamily: "identity_grid", readingOrder: ["product", "headline"], primaryFocus: "product", secondaryFocus: null,
+      readingMotion: "top to bottom", productCopyRelationship: "copy stays outside the product silhouette", productZone: "center",
+      headlineZone: null, supportingCopyZone: null, calloutZones: [], visualBalance: "centered", typographyCharacter: "clean sans serif",
+      headlineScale: "none", copyDensity: "none", alignmentLogic: "center on the product axis", overlapPolicy: "never overlap identity regions",
+      safeRegions: ["outer_margin"], rationale: "The product remains the sole focus."
+    },
+    assets: [{ assetId: "identity_primary", role: "canonical_product_identity", order: 0 }],
+    versions: { compilerVersion: "identity-creative-prompt-compiler-v1", identitySchemaVersion: "product-identity-ir-v2" }
+  };
+}
+
 async function main() {
   expect(resolvePipelineVersion({}, {}) === "legacy_v5", "Plans without a configured pipeline use legacy_v5");
   expect(
@@ -120,6 +157,133 @@ async function main() {
     Buffer.compare(Buffer.from(JSON.stringify(legacyPackage)), Buffer.from(JSON.stringify(legacyPromptV5Snapshot))) === 0,
     "Legacy v5 execution package remains byte-for-byte unchanged"
   );
+
+  const identityFixture = identityCompilerFixture();
+  const resolution = resolveIdentityCreativeConstraints({
+    identity: { ...identityFixture.identity, productCount: 1 },
+    userRequirements: { forbidden: ["pedestal"] },
+    slotGoal: { slotType: "hero", cameraView: "front_three_quarter", elevation: "eye_level", productState: "display_ready" },
+    verifiedFacts: { complianceCopy: "FRAME Bottle" },
+    style: { cameraView: "side", contactSurface: "stone surface" },
+    diversityAssignment: { cameraView: "low_angle", contactMode: "designed_surface" },
+    planner: { cameraView: "top_down", contactSurface: "stone surface", creativeDirection: "Discover the Details" }
+  });
+  expect(resolution.resolvedCreative.cameraView === "front_three_quarter", "Slot goals override style, suite diversity, and Planner camera choices");
+  expect(resolution.resolvedCreative.contactSurface === "none", "A user-forbidden pedestal or surface rewrites lower-priority contact to none");
+  expect(resolution.decisions.some((decision) => decision.removedSource === "planner"), "Constraint decisions identify removed Planner values");
+  expect(resolution.forbiddenChanges.some((change) => String(change.text || change).includes("pedestal")), "User hard prohibitions reach negative instructions");
+
+  let productGroupingError;
+  try {
+    resolveIdentityCreativeConstraints({ identity: { productCount: 1 }, planner: { productCount: 2, grouping: "paired" } });
+  } catch (error) {
+    productGroupingError = error;
+  }
+  expect(productGroupingError?.status === 409 && productGroupingError?.code === "UNRESOLVABLE_CONSTRAINT", "Identity product count conflicts fail with structured HTTP 409");
+  expect(Array.isArray(productGroupingError?.details?.conflicts) && productGroupingError.details.conflicts.some((conflict) => conflict.field === "productCount/grouping"), "Product count conflicts name the cross-field contract");
+
+  let cameraError;
+  try {
+    resolveIdentityCreativeConstraints({ slotGoal: { cameraView: "top_down", elevation: "eye_level" } });
+  } catch (error) {
+    cameraError = error;
+  }
+  expect(cameraError?.status === 409 && cameraError?.code === "UNRESOLVABLE_CONSTRAINT" && /camera/i.test(cameraError.message), "Incompatible camera view and elevation fail before compilation");
+
+  const rewrittenCrossFields = resolveIdentityCreativeConstraints({
+    userRequirements: { required: { productCount: 1 } },
+    slotGoal: { cameraView: "top_down" },
+    style: { elevation: "eye_level", grouping: "paired" },
+    planner: { props: [{ name: "mirror pedestal" }, { name: "flower" }] }
+  });
+  expect(rewrittenCrossFields.resolvedCreative.productCount === 1 && rewrittenCrossFields.resolvedCreative.grouping === "single", "A higher-priority count rewrites lower-priority grouping to a compatible value");
+  expect(rewrittenCrossFields.resolvedCreative.elevation === "top_down", "A higher-priority camera view rewrites lower-priority elevation");
+
+  const forbiddenProps = resolveIdentityCreativeConstraints({
+    userRequirements: { forbidden: ["pedestal"] },
+    planner: { contactSurface: "mirror pedestal", props: [{ name: "mirror pedestal" }, { name: "flower" }] }
+  });
+  expect(forbiddenProps.resolvedCreative.props.length === 1 && forbiddenProps.resolvedCreative.props[0].name === "flower", "Forbidden surfaces are removed from Planner props before compilation");
+  expect(forbiddenProps.decisions.some((decision) => decision.field === "props" && decision.removedSource === "planner"), "Forbidden-prop removal is auditable");
+
+  let identitySurfaceError;
+  try {
+    resolveIdentityCreativeConstraints({ identity: { contactSurface: "stone surface" }, userRequirements: { forbidden: ["pedestal"] } });
+  } catch (error) {
+    identitySurfaceError = error;
+  }
+  expect(identitySurfaceError?.code === "UNRESOLVABLE_CONSTRAINT", "A user prohibition cannot silently override a higher-priority verified identity constraint");
+
+  const compiledIdentity = compileIdentityCreativePrompt({
+    ...identityFixture,
+    concept: { conceptId: "bottle-structure", bigIdea: "颈环作为结构节奏", visualMetaphor: "颈环连接上下结构" },
+    diversityAssignment: { productState: "display_ready", narrativeMode: "brand_statement", shotScale: "medium_closeup", viewAngle: "front_three_quarter", contactMode: "none" },
+    resolvedCreative: { ...resolution.resolvedCreative, creativeDirection: "Discover the Details" },
+    forbiddenChanges: resolution.forbiddenChanges,
+    copy: { source: "none", text: null, factRef: null }
+  });
+  expect(compiledIdentity.renderedPromptText.includes("棕色颈环"), "Identity component geometry, material, and color reach the prompt");
+  expect(compiledIdentity.renderedPromptText.includes("位于瓶盖与瓶身之间"), "Component relations reach the prompt using named identity parts");
+  expect(compiledIdentity.renderedPromptText.includes("FRAME") && compiledIdentity.renderedPromptText.includes("identity pixels only"), "Visual-only package text is preserved only as identity pixels");
+  expect(compiledIdentity.renderedPromptText.includes("FRAME monogram") && compiledIdentity.renderedPromptText.includes("半透明玻璃"), "Logo, color, and material anchors reach the prompt");
+  expect(compiledIdentity.renderedPromptText.includes("identity_primary@[0,0,1,1]"), "Identity anchors carry their exact asset and region evidence into compiler control text");
+  expect(!compiledIdentity.renderedPromptText.includes("Discover the Details") && !compiledIdentity.renderedPromptText.includes("Creative Direction"), "Structured compilation never repeats free-form Creative Direction or fixed fallback copy");
+  expect(compiledIdentity.identityCoverage.complete === true && compiledIdentity.identityCoverage.missingIds.length === 0, "Every identity component, relation, and anchor has measured compiler coverage");
+  expect(compiledIdentity.assetManifest[0].role === "canonical_product_identity", "Identity compiler preserves canonical asset role and order");
+
+  let missingIdentityAssetError;
+  try {
+    compileIdentityCreativePrompt({
+      ...identityFixture,
+      assets: [],
+      resolvedCreative: {},
+      forbiddenChanges: [],
+      copy: { source: "none", text: null, factRef: null }
+    });
+  } catch (error) {
+    missingIdentityAssetError = error;
+  }
+  expect(missingIdentityAssetError?.code === "UNRESOLVABLE_CONSTRAINT" && missingIdentityAssetError.details?.conflicts?.some((conflict) => conflict.identityId === "identity_primary"), "A missing canonical identity asset fails coverage before any prompt is returned");
+
+  let identityTextCopyError;
+  try {
+    compileIdentityCreativePrompt({
+      ...identityFixture,
+      resolvedCreative: {},
+      forbiddenChanges: [],
+      copy: { source: "product_observation", text: "Choose FRAME today", factRef: null }
+    });
+  } catch (error) {
+    identityTextCopyError = error;
+  }
+  expect(identityTextCopyError?.code === "UNRESOLVABLE_CONSTRAINT", "Visual-identity-only package text cannot become ad-copy authorization at the compiler boundary");
+
+  let inventedClaimCopyError;
+  try {
+    compileIdentityCreativePrompt({
+      ...identityFixture,
+      resolvedCreative: {},
+      forbiddenChanges: [],
+      copy: { source: "verified_claim", text: "Invented benefit", factRef: "invented_claim" }
+    });
+  } catch (error) {
+    inventedClaimCopyError = error;
+  }
+  expect(inventedClaimCopyError?.code === "UNRESOLVABLE_CONSTRAINT", "Compiler-bound verified-claim copy must exactly match its ProductIdentityIR factRef");
+
+  const identityPipeline = getPromptPipeline("identity_creative_v1");
+  const registryCompiled = identityPipeline.compilePrompt({
+    ...identityFixture,
+    constraintInput: {
+      identity: { ...identityFixture.identity, productCount: 1 },
+      slotGoal: { slotType: "hero", productState: "display_ready", cameraView: "front_three_quarter", elevation: "eye_level" },
+      planner: { contactSurface: "none" }
+    },
+    concept: { conceptId: "bottle-structure", bigIdea: "颈环作为结构节奏", visualMetaphor: "颈环连接上下结构" },
+    diversityAssignment: { productState: "display_ready", viewAngle: "front_three_quarter", contactMode: "none" },
+    copy: { source: "none", text: null, factRef: null }
+  });
+  expect(registryCompiled.renderedPromptText.includes("棕色颈环") && registryCompiled.identityCoverage.complete, "The registered identity pipeline dispatches constraint resolution and identity-first compilation");
   const expectedIdentityLocks = ["shape", "structure", "proportions", "color", "material", "logo", "packaging_text", "sku"];
   expect(
     Object.isFrozen(COMMON_PRODUCT_IDENTITY_LOCKS) && COMMON_PRODUCT_IDENTITY_LOCKS?.join(",") === expectedIdentityLocks.join(","),

@@ -25,6 +25,8 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-prompt-optimization-"));
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
+  process.env.CREATIVE_CONCEPT_PLANNER_PROVIDER = "mock";
+  process.env.LAYOUT_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";
 
   const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
@@ -34,6 +36,7 @@ async function main() {
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const { succeedPromptStage } = require("../services/promptExecutionRun");
   const promptOptimizationService = require("../services/promptOptimizationService");
+  const generationService = require("../services/generationService");
   const { assertPipelineCreationEnabled } = require("../services/promptPipelineRegistry");
   const actor = { id: "designer_1", role: "designer" };
   const asActor = (method, arity) => (...input) => promptOptimizationService[method](...input.slice(0, arity), actor);
@@ -99,6 +102,28 @@ async function main() {
   expect(identityAnalyzed.plan.productIdentityIr.components.some((component) => component.componentId === "product_body"), "Identity analysis persists evidence-backed components through the production analyzer boundary");
   expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.claims.length === 0, "Pending claims are excluded from verified identity facts");
   expect(identityAnalyzed.plan.productIdentityIr.mustPreserve.includes("product_body") && identityAnalyzed.plan.productIdentityIr.allowedChanges.length === 0, "Persisted identity contract protects every immutable component");
+  await reviewPromptOptimization(identityCreated.plan.id, {});
+  const identityPlanned = await generatePlanItems(identityCreated.plan.id, "designer_1");
+  expect(identityPlanned.plan.status === "planned" && identityPlanned.items.length === 1, "Registered identity compilePlanItems runs concept, diversity, Layout IR, resolution, and compilation for the persisted plan");
+  expect(identityPlanned.items[0].pipelineVersion === "identity_creative_v1" && identityPlanned.items[0].identityCoverage?.complete, "Persisted identity items retain their pipeline and complete identity coverage");
+  expect(identityPlanned.items[0].renderedPromptText.includes("参考图所示产品主体") && !identityPlanned.items[0].renderedPromptText.includes("Discover the Details"), "Persisted identity prompts are product-grounded without fixed fallback copy");
+  await confirmPlan(identityCreated.plan.id, "designer_1");
+  const identityItemId = identityPlanned.items[0].id;
+  const generationJobsBeforeIdentityGate = (await readDatabase()).generationJobs.length;
+  const originalCreateGenerationJob = generationService.createGenerationJob;
+  let identityProviderCalls = 0;
+  generationService.createGenerationJob = async (...args) => {
+    identityProviderCalls += 1;
+    return originalCreateGenerationJob(...args);
+  };
+  const identityGenerationError = await expectReject(
+    () => startItemGeneration(identityItemId, { modelConfig: { provider: "mock" } }, "designer_1"),
+    "IDENTITY_PROVIDER_CONTRACT_NOT_READY",
+    "Identity generation fails closed until the Nano-safe provider contract is installed"
+  );
+  generationService.createGenerationJob = originalCreateGenerationJob;
+  expect(identityGenerationError.status === 409 && identityGenerationError.details?.pipelineVersion === "identity_creative_v1", "Identity provider gate is a structured HTTP 409 tied to the selected pipeline");
+  expect(identityProviderCalls === 0 && (await readDatabase()).generationJobs.length === generationJobsBeforeIdentityGate, "Identity provider gate creates no Generation Job and makes no paid/provider call");
   const missingRolePlan = await createPromptOptimization({
     taskId: "task_temugloss",
     pipelineVersion: "identity_creative_v1",
@@ -121,6 +146,7 @@ async function main() {
   await updateDatabase((db) => ({
     ...db,
     promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => ![identityCreated.plan.id, missingRolePlan.plan.id].includes(plan.id)),
+    promptOptimizationItems: db.promptOptimizationItems.filter((item) => item.planId !== identityCreated.plan.id),
     auditLogs: db.auditLogs.filter((entry) => ![identityCreated.plan.id, missingRolePlan.plan.id].includes(entry.entityId))
   }));
 

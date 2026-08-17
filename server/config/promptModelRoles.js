@@ -3,7 +3,7 @@ const { createHttpError } = require("../utils/errors");
 const ROLE_SPECS = Object.freeze({
   visual_analyzer: Object.freeze({ providerKey: "VISUAL_ANALYZER_PROVIDER", modelKey: "VISUAL_ANALYZER_MODEL", requiresImages: true, structuredOutput: true }),
   creative_concept_planner: Object.freeze({ providerKey: "CREATIVE_CONCEPT_PLANNER_PROVIDER", modelKey: "CREATIVE_CONCEPT_PLANNER_MODEL", requiresImages: false, structuredOutput: true, responsesApi: true }),
-  layout_planner: Object.freeze({ providerKey: "LAYOUT_PLANNER_PROVIDER", modelKey: "LAYOUT_PLANNER_MODEL", requiresImages: false, structuredOutput: true }),
+  layout_planner: Object.freeze({ providerKey: "LAYOUT_PLANNER_PROVIDER", modelKey: "LAYOUT_PLANNER_MODEL", requiresImages: false, structuredOutput: true, responsesApi: true }),
   copy_agent: Object.freeze({ providerKey: "COPY_AGENT_PROVIDER", modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true }),
   creative_critic: Object.freeze({ providerKey: "CREATIVE_CRITIC_PROVIDER", modelKey: "CREATIVE_CRITIC_MODEL", requiresImages: false, structuredOutput: true })
 });

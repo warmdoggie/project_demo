@@ -1,4 +1,6 @@
 const { createHttpError } = require("../utils/errors");
+const { resolveIdentityCreativeConstraints } = require("./identityCreativeConstraintResolver");
+const { compileIdentityCreativePrompt } = require("./identityCreativePromptCompiler");
 
 const PIPELINES = new Map();
 
@@ -50,6 +52,32 @@ registerPromptPipeline({
   },
   startItemGeneration(context) {
     return require("./promptOptimizationService").startLegacyItemGeneration(context);
+  }
+});
+
+registerPromptPipeline({
+  version: "identity_creative_v1",
+  compilePrompt(input = {}) {
+    const resolution = input.constraintInput
+      ? resolveIdentityCreativeConstraints(input.constraintInput)
+      : {
+        allowedChanges: input.allowedChanges || [],
+        forbiddenChanges: input.forbiddenChanges || [],
+        resolvedCreative: input.resolvedCreative || {},
+        decisions: input.decisions || []
+      };
+    return compileIdentityCreativePrompt({
+      ...input,
+      allowedChanges: resolution.allowedChanges,
+      forbiddenChanges: resolution.forbiddenChanges,
+      resolvedCreative: resolution.resolvedCreative
+    });
+  },
+  compilePlanItems(context) {
+    return require("./promptOptimizationService").compileIdentityPlanItems(context);
+  },
+  startItemGeneration(context) {
+    return require("./promptOptimizationService").startIdentityItemGeneration(context);
   }
 });
 

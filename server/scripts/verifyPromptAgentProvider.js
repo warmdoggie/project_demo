@@ -9,6 +9,7 @@ const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { ROLE_SPECS, getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
 const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
+const { planSlotsWithConfig: planIdentityLayoutsWithConfig } = require("../agents/identityCreativeLayoutPlanner");
 const { validateRuntimeConfig } = require("../config/validateRuntimeConfig");
 
 function expect(condition, message) {
@@ -352,6 +353,52 @@ async function main() {
     safeRegions: ["outer_margin"],
     rationale: "A copy-free hero keeps attention on the distinctive product form."
   };
+  const identityAssignment = {
+    slotType: "hero", slotInstanceId: "identity_slot_1", slotIndex: 1, conceptId: "precision-1",
+    commercialObjective: "establish_identity", productState: "display_ready", narrativeMode: "brand_statement",
+    shotScale: "medium_closeup", viewAngle: "front_three_quarter", compositionFamily: "iconic_asymmetry",
+    interaction: "none", contactMode: "none", environment: "controlled_studio", light: "sculpted_key",
+    informationDensity: "low", copyRole: "optional_or_none"
+  };
+  const identityLayoutPayload = { items: [{
+    slotType: "hero", slotInstanceId: "identity_slot_1", slotIndex: 1, conceptId: "precision-1",
+    diversityAssignment: identityAssignment,
+    layoutIr: identityLayout,
+    copy: { source: "none", text: null, factRef: null }
+  }] };
+  const layoutResponsesRole = getPromptRoleConfig("layout_planner", {
+    LAYOUT_PLANNER_PROVIDER: "openai",
+    LAYOUT_PLANNER_MODEL: "gpt-5.6-sol",
+    PROMPT_PROVIDER_OPENAI_BASE_URL: "https://api.openai.com/v1",
+    PROMPT_PROVIDER_OPENAI_API_KEY: "secret"
+  });
+  let layoutResponsesRequest;
+  const layoutPlannerInput = {
+    productIdentityIr: { components: [{ componentId: "tip", name: "精密尖端" }] },
+    verifiedFacts: {},
+    conceptSet: { productCharacter: "精密", concepts: [conceptPayload.concepts[0]] },
+    diversityAssignments: [identityAssignment],
+    slots: [{ slotType: "hero", slotInstanceId: "identity_slot_1", slotIndex: 1 }]
+  };
+  await planIdentityLayoutsWithConfig(layoutPlannerInput, {
+    ...layoutResponsesRole,
+    fetchImpl: async (url, options) => {
+      layoutResponsesRequest = { url, body: JSON.parse(options.body) };
+      return response({ model: "gpt-5.6-sol", status: "completed", output_text: JSON.stringify(identityLayoutPayload) });
+    }
+  });
+  expect(layoutResponsesRequest.url === "https://api.openai.com/v1/responses" && Array.isArray(layoutResponsesRequest.body.input), "GPT-5.6 Layout planning uses a genuine Responses payload");
+  expect(layoutResponsesRequest.body.text?.format?.name === "identity_layout_items" && !layoutResponsesRequest.body.messages, "GPT-5.6 Layout planning uses native strict JSON Schema output");
+  let layoutQwenRequest;
+  await planIdentityLayoutsWithConfig(layoutPlannerInput, {
+    provider: "qwen", baseUrl: "https://qwen.example.test/v1", apiKey: "secret", model: "qwen3.7-plus", apiStyle: "chat_completions",
+    fetchImpl: async (url, options) => {
+      layoutQwenRequest = { url, body: JSON.parse(options.body) };
+      return response({ model: "qwen3.7-plus", choices: [{ message: { content: JSON.stringify(identityLayoutPayload) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(layoutQwenRequest.url === "https://qwen.example.test/v1/chat/completions" && Array.isArray(layoutQwenRequest.body.messages), "Qwen Layout planning reuses the Chat Completions transport");
+  expect(layoutQwenRequest.body.response_format?.type === "json_object" && !layoutQwenRequest.body.input, "Qwen Layout planning keeps the existing structured Chat contract");
   const copyFreeHero = validateIdentityCreativeItem({
     slotType: "hero",
     slotInstanceId: "identity_slot_1",

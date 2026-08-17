@@ -1,0 +1,228 @@
+const { createHttpError } = require("../utils/errors");
+
+const SCENE_FIELDS = Object.freeze([
+  "commercialObjective", "productState", "narrativeMode", "shotScale", "cameraView", "elevation", "compositionFamily",
+  "interaction", "contactSurface", "environment", "light", "informationDensity", "copyRole", "productCount", "grouping", "backgroundType", "props"
+]);
+const LAYOUT_FIELDS = Object.freeze([
+  "layoutFamily", "readingOrder", "primaryFocus", "secondaryFocus", "readingMotion", "productCopyRelationship", "productZone",
+  "headlineZone", "supportingCopyZone", "calloutZones", "visualBalance", "typographyCharacter", "headlineScale", "copyDensity",
+  "alignmentLogic", "overlapPolicy", "safeRegions"
+]);
+
+function clone(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function compact(value) {
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+function visibleIdentityText(identity) {
+  return ["textAnchors", "logoAnchors", "visualObservations"]
+    .flatMap((field) => Array.isArray(identity?.[field]) ? identity[field] : [])
+    .filter((item) => item?.authorization === "visual_identity_only")
+    .flatMap((item) => [item.text, item.value, item.name, item.label, item.content, item.copy])
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+}
+
+function verifiedFactMap(value) {
+  const facts = new Map();
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      if (item.status && !["verified", "approved"].includes(item.status)) continue;
+      const id = String(item.factId || item.claimId || item.id || "").trim();
+      const factValue = item.value ?? item.text ?? item.copy ?? item.claim;
+      if (id && ["string", "number"].includes(typeof factValue)) facts.set(id, String(factValue).trim());
+    }
+    return facts;
+  }
+  if (!value || typeof value !== "object") return facts;
+  for (const [key, factValue] of Object.entries(value)) {
+    if (["string", "number"].includes(typeof factValue)) facts.set(key, String(factValue).trim());
+    else if (Array.isArray(factValue)) {
+      for (const [id, nestedValue] of verifiedFactMap(factValue)) facts.set(id, nestedValue);
+    }
+  }
+  return facts;
+}
+
+function failConflict(message, conflicts) {
+  throw createHttpError(409, "UNRESOLVABLE_CONSTRAINT", `UNRESOLVABLE_CONSTRAINT: ${message}`, { conflicts: clone(conflicts) });
+}
+
+function componentName(identity, componentId) {
+  return (identity.components || []).find((component) => component.componentId === componentId)?.name || componentId;
+}
+
+function relationText(identity, relation) {
+  const subject = componentName(identity, relation.subject);
+  const objects = (relation.objects || []).map((componentId) => componentName(identity, componentId));
+  if (relation.type === "between" && objects.length === 2) return `${subject}位于${objects[0]}与${objects[1]}之间`;
+  if (relation.type === "above" && objects.length) return `${subject}位于${objects.join("与")}上方`;
+  if (relation.type === "below" && objects.length) return `${subject}位于${objects.join("与")}下方`;
+  return `${subject} ${relation.type} ${objects.join(" and ")}`;
+}
+
+function anchorValue(anchor, fields) {
+  for (const field of fields) {
+    if (anchor?.[field] !== undefined && anchor[field] !== null && String(anchor[field]).trim()) return String(anchor[field]).trim();
+  }
+  return "";
+}
+
+function evidenceSummary(item) {
+  const evidence = Array.isArray(item?.evidence) ? item.evidence : [];
+  return evidence.map((entry) => `${entry.assetId}@${JSON.stringify(entry.region)}`).join(", ");
+}
+
+function identityLines(identity) {
+  const lines = [];
+  const coveredIds = [];
+  for (const component of identity.components || []) {
+    lines.push(`- ${component.name} (${component.componentId}): geometry=${component.geometry}; proportions=${component.proportions || "preserve evidenced proportions"}; material=${component.material}; color=${component.color}; evidence=${evidenceSummary(component)}. Preserve exact shape, proportions, material, color, and position.`);
+    coveredIds.push(component.componentId);
+  }
+  for (const [index, relation] of (identity.relations || []).entries()) {
+    const id = `relation:${index}:${relation.subject}:${relation.type}:${(relation.objects || []).join(",")}`;
+    lines.push(`- Relation: ${relationText(identity, relation)}. Preserve this exact component relationship.`);
+    coveredIds.push(id);
+  }
+  for (const anchor of identity.textAnchors || []) {
+    const value = anchorValue(anchor, ["text", "value"]);
+    lines.push(`- Visible package text ${JSON.stringify(value)} (${anchor.anchorId}): evidence=${evidenceSummary(anchor)}; preserve exact appearance and placement as identity pixels only; never authorize or reuse it as advertising copy.`);
+    coveredIds.push(anchor.anchorId);
+  }
+  for (const anchor of identity.logoAnchors || []) {
+    const value = anchorValue(anchor, ["value", "name", "logo"]);
+    lines.push(`- Logo ${JSON.stringify(value)} (${anchor.anchorId}): evidence=${evidenceSummary(anchor)}; preserve exact mark, color, scale, and placement as identity pixels only; never authorize it as advertising copy.`);
+    coveredIds.push(anchor.anchorId);
+  }
+  for (const anchor of identity.colorRegions || []) {
+    const value = anchorValue(anchor, ["value", "color"]);
+    const region = anchorValue(anchor, ["region", "name", "label"]);
+    lines.push(`- Color anchor ${anchor.anchorId}: evidence=${evidenceSummary(anchor)}; preserve exact ${value}${region ? ` in ${region}` : ""}.`);
+    coveredIds.push(anchor.anchorId);
+  }
+  for (const anchor of identity.materialRegions || []) {
+    const value = anchorValue(anchor, ["value", "material"]);
+    const region = anchorValue(anchor, ["region", "name", "label"]);
+    lines.push(`- Material anchor ${anchor.anchorId}: evidence=${evidenceSummary(anchor)}; preserve exact ${value}${region ? ` in ${region}` : ""}.`);
+    coveredIds.push(anchor.anchorId);
+  }
+  return { lines, coveredIds };
+}
+
+function normalizedManifest(identity, assets) {
+  const supplied = new Map((Array.isArray(assets) ? assets : []).map((asset) => [asset.assetId || asset.id, clone(asset)]));
+  const identityAssets = (identity.referenceAssets || []).filter((reference) => supplied.has(reference.assetId)).map((reference) => ({
+    ...supplied.get(reference.assetId),
+    assetId: reference.assetId,
+    role: reference.role,
+    order: reference.order
+  }));
+  const referenced = new Set(identityAssets.map((asset) => asset.assetId));
+  const remaining = [...supplied.values()].filter((asset) => !referenced.has(asset.assetId || asset.id));
+  return [...identityAssets, ...remaining].sort((left, right) => Number(left.order ?? Number.MAX_SAFE_INTEGER) - Number(right.order ?? Number.MAX_SAFE_INTEGER));
+}
+
+function compileConcept(concept) {
+  if (!concept || typeof concept !== "object") return [];
+  return [
+    concept.bigIdea ? `- Big idea: ${concept.bigIdea}` : "",
+    concept.visualMetaphor ? `- Visual metaphor: ${concept.visualMetaphor}` : ""
+  ].filter(Boolean);
+}
+
+function combinedScene(input) {
+  const assignment = input.diversityAssignment && typeof input.diversityAssignment === "object" ? input.diversityAssignment : {};
+  const resolved = input.resolvedCreative && typeof input.resolvedCreative === "object" ? input.resolvedCreative : {};
+  return {
+    ...assignment,
+    cameraView: assignment.cameraView ?? assignment.viewAngle,
+    contactSurface: assignment.contactSurface ?? assignment.contactMode,
+    ...resolved
+  };
+}
+
+function compileFields(value, fields) {
+  return fields.filter((field) => value?.[field] !== undefined && value[field] !== null && value[field] !== "")
+    .map((field) => {
+      const fieldValue = value[field];
+      const rendered = Array.isArray(fieldValue)
+        ? fieldValue.map((item) => item && typeof item === "object" ? JSON.stringify(item) : item).join(" -> ")
+        : fieldValue && typeof fieldValue === "object" ? JSON.stringify(fieldValue) : fieldValue;
+      return `- ${field}: ${rendered}`;
+    });
+}
+
+function requiredCoverage(identity) {
+  return [
+    ...(identity.referenceAssets || []).map((reference) => reference.assetId),
+    ...(identity.components || []).map((component) => component.componentId),
+    ...(identity.relations || []).map((relation, index) => `relation:${index}:${relation.subject}:${relation.type}:${(relation.objects || []).join(",")}`),
+    ...["textAnchors", "logoAnchors", "colorRegions", "materialRegions"].flatMap((field) => (identity[field] || []).map((anchor) => anchor.anchorId))
+  ];
+}
+
+function compileIdentityCreativePrompt(input = {}) {
+  const identity = input.identity && typeof input.identity === "object" ? input.identity : {};
+  const { lines: compiledIdentityLines, coveredIds: promptCoveredIds } = identityLines(identity);
+  if (!compiledIdentityLines.length) failConflict("verified identity has no compilable component or anchor", [{ field: "identity" }]);
+
+  const copy = input.copy && typeof input.copy === "object" ? input.copy : { source: "none", text: null, factRef: null };
+  const compactCopy = compact(copy.text);
+  const blockedText = visibleIdentityText(identity).map(compact).filter(Boolean);
+  if (compactCopy && blockedText.some((blocked) => compactCopy.includes(blocked))) {
+    failConflict("visual-identity-only text cannot become ad copy", [{ field: "copy.text", source: copy.source, authorization: "visual_identity_only" }]);
+  }
+  if (copy.source === "none" && (copy.text !== null && copy.text !== undefined)) {
+    failConflict("copy source none cannot carry text", [{ field: "copy", source: copy.source }]);
+  }
+  if (!["none", "verified_claim", "product_observation"].includes(copy.source)) {
+    failConflict("copy source is not authorized", [{ field: "copy.source", source: copy.source }]);
+  }
+  if (copy.source === "verified_claim" && (!copy.factRef || verifiedFactMap(identity.verifiedFacts).get(copy.factRef) !== copy.text)) {
+    failConflict("verified claim copy does not match its factRef", [{ field: "copy", source: copy.source, factRef: copy.factRef }]);
+  }
+  if (copy.source === "product_observation" && copy.factRef !== null && copy.factRef !== undefined) {
+    failConflict("product observation copy cannot claim verified-fact authority", [{ field: "copy.factRef", source: copy.source, factRef: copy.factRef }]);
+  }
+
+  const manifest = normalizedManifest(identity, input.assets);
+  const assetCoveredIds = manifest.map((asset) => asset.assetId || asset.id).filter(Boolean);
+  const requiredIds = requiredCoverage(identity);
+  const coveredIds = [...new Set([...promptCoveredIds, ...assetCoveredIds])];
+  const missingIds = requiredIds.filter((id) => !coveredIds.includes(id));
+  if (missingIds.length) failConflict("identity coverage is incomplete", missingIds.map((id) => ({ field: "identityCoverage", identityId: id })));
+
+  const sections = [
+    ["[Verified product identity — highest priority]", ...compiledIdentityLines],
+    compileConcept(input.concept).length ? ["[Product-specific concept]", ...compileConcept(input.concept)] : [],
+    ["[Resolved scene]", ...compileFields(combinedScene(input), SCENE_FIELDS)],
+    ["[Layout IR]", ...compileFields(input.layoutIr || {}, LAYOUT_FIELDS)],
+    copy.source !== "none" ? ["[Authorized copy]", `- source=${copy.source}; text=${copy.text}${copy.factRef ? `; factRef=${copy.factRef}` : ""}`] : []
+  ].filter((section) => section.length > 1);
+  const renderedPromptText = sections.flat().join("\n");
+  if (compact(renderedPromptText).includes("discoverthedetails")) {
+    failConflict("fixed cross-product fallback copy is forbidden", [{ field: "renderedPromptText", value: "Discover the Details" }]);
+  }
+
+  return {
+    renderedPromptText,
+    negativeInstructions: clone(Array.isArray(input.forbiddenChanges) ? input.forbiddenChanges : []),
+    assetManifest: manifest,
+    versions: clone(input.versions || {}),
+    identityCoverage: {
+      requiredIds,
+      coveredIds,
+      missingIds,
+      coverageRatio: requiredIds.length ? coveredIds.filter((id) => requiredIds.includes(id)).length / requiredIds.length : 0,
+      complete: missingIds.length === 0
+    }
+  };
+}
+
+module.exports = { compileIdentityCreativePrompt };
