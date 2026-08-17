@@ -1,6 +1,11 @@
 const { readDatabase } = require("../repositories/storageRepository");
 const { createHttpError } = require("../utils/errors");
 const { filterTasksForRead, normalizeActor, ownerSummary } = require("./workspaceAccessService");
+const {
+  generatedAssetIdsOf,
+  isCountableGeneratedVersion,
+  selectionCountOf
+} = require("./generationAdoptionMetricsDomain");
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -17,10 +22,11 @@ function isSavedHistoryVersion(version) {
     && version.sourceType !== "external";
 }
 
-function buildHistoryItem(version, db, actor) {
+function buildHistoryItem(version, db, actor, generatedAssetIds) {
   const task = db.tasks.find((item) => item.id === version.taskId);
   const asset = db.assets.find((item) => item.id === version.assetId);
   const job = db.generationJobs.find((item) => item.id === version.jobId);
+  const adoptionEligible = isCountableGeneratedVersion(version, generatedAssetIds);
 
   const item = {
     versionId: version.id,
@@ -38,6 +44,9 @@ function buildHistoryItem(version, db, actor) {
     candidateIndex: version.candidateIndex || 1,
     status: version.status,
     isSelected: Boolean(version.isSelected),
+    hasEverBeenAdopted: selectionCountOf(version) > 0,
+    adoptionEligible,
+    adoptionBlockedReason: adoptionEligible ? "" : "仅真实生成图片可采纳",
     prompt: version.promptSnapshot?.userPrompt || job?.prompt?.userPrompt || task?.brief?.promptText || "",
     url: asset?.url || "",
     thumbnailUrl: asset?.thumbnailUrl || asset?.url || "",
@@ -67,7 +76,7 @@ async function getSavedHistoryItem(versionId, actorInput) {
   }
 
   const asset = db.assets.find((entry) => entry.id === version.assetId);
-  const item = buildHistoryItem(version, db, actor);
+  const item = buildHistoryItem(version, db, actor, generatedAssetIdsOf(db.assets));
   if (!item.assetId || !item.url) {
     throw createHttpError(404, "NOT_FOUND", "Saved history image was not found");
   }
@@ -85,12 +94,13 @@ async function listHistory(filters = {}, actorInput) {
   const status = normalizeString(filters.status);
   const taskId = normalizeString(filters.taskId);
   const limit = normalizeLimit(filters.limit);
+  const generatedAssetIds = generatedAssetIdsOf(db.assets);
 
   const readableTaskIds = new Set(filterTasksForRead(db.tasks, actor).map((task) => task.id));
   return db.generatedVersions
     .filter((version) => readableTaskIds.has(version.taskId))
     .filter(isSavedHistoryVersion)
-    .map((version) => buildHistoryItem(version, db, actor))
+    .map((version) => buildHistoryItem(version, db, actor, generatedAssetIds))
     .filter((item) => !workflowType || item.workflowType === workflowType)
     .filter((item) => !status || item.status === status)
     .filter((item) => !taskId || item.taskId === taskId)

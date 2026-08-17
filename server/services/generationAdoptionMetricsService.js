@@ -16,10 +16,11 @@ async function getGenerationAdoptionMetrics(actorInput) {
     taskIds.has(version.taskId) && isCountableGeneratedVersion(version, generatedAssetIds)
   ));
 
+  const adoptedImageCount = versions.filter((version) => selectionCountOf(version) > 0).length;
   return {
     generatedImageCount: versions.length,
-    currentAdoptedCount: versions.filter(({ isSelected, status }) => isSelected === true && status !== "deleted").length,
-    cumulativeAdoptionCount: versions.reduce((sum, version) => sum + selectionCountOf(version), 0)
+    adoptedImageCount,
+    adoptionRate: versions.length ? adoptedImageCount / versions.length : 0
   };
 }
 
