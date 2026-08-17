@@ -99,6 +99,10 @@ async function main() {
     filterRecords(adoptionRecords, { workflow: "all", adoption: "adopted" }).map(({ id }) => id).join(",") === "single-adopted",
     "Adopted status filter uses historical adoption"
   );
+  expect(
+    !filterRecords(adoptionRecords, { workflow: "all", adoption: "unadopted" }).some(({ id }) => id === "manual"),
+    "Unadopted status excludes records that are not adoption eligible"
+  );
   const mixedSelectedIds = new Set(["suite-new-v1", "single-adopted", "manual", "foreign"]);
   expect(
     adoptableSelectedRecords(adoptionRecords, mixedSelectedIds, (record) => record.ownerUserId === "user_a")

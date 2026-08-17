@@ -43,7 +43,8 @@
     return (Array.isArray(records) ? records : []).filter((record) => {
       const workflowMatch = workflow === "all" || record.mode === workflow;
       const adoptionMatch = adoption === "all"
-        || (adoption === "adopted" ? record.hasEverBeenAdopted === true : record.hasEverBeenAdopted !== true);
+        || (record.adoptionEligible === true
+          && (adoption === "adopted" ? record.hasEverBeenAdopted === true : record.hasEverBeenAdopted !== true));
       return workflowMatch && adoptionMatch;
     });
   }
