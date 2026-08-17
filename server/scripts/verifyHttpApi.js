@@ -5,6 +5,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 require("../config/env");
 const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
+const { REQUIRED_CHECK_KEYS } = require("../providers/fidelityProvider");
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -364,7 +365,9 @@ async function main() {
     }
     expect(verifiedPromptVersion?.verificationStatus === "manual_review_required", "Mock images should require manual fidelity review");
     const verificationReport = await request(baseUrl, `/api/versions/${verifiedPromptVersion.id}/verification-report`, { headers: { Cookie: cookie } });
-    expect(verificationReport.response.ok && verificationReport.payload.data.report.checks.length === 10, "Version should expose its complete fidelity report");
+    const fidelityChecks = verificationReport.payload.data.report.checks;
+    expect(verificationReport.response.ok && fidelityChecks.length === REQUIRED_CHECK_KEYS.length, "Version should expose every required fidelity check");
+    expect(fidelityChecks.some((check) => check.key === "unapproved_text" && check.required === true), "Version should expose unapproved text as a required fidelity check");
     expect(
       verificationReport.payload.data.report.standardAssets.length === 1
         && verificationReport.payload.data.report.generatedAsset.id,
