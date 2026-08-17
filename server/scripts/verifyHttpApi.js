@@ -28,7 +28,7 @@ function findFreePort() {
 }
 
 async function waitForHealth(baseUrl, child) {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
     if (child.exitCode !== null) throw new Error(`Server exited before becoming ready (${child.exitCode})`);
     try {
       const response = await fetch(`${baseUrl}/api/health`);
