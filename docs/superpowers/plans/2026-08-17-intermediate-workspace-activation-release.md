@@ -63,7 +63,7 @@ Expected identity inside the worktree:
 Run:
 
 ```powershell
-git rev-parse HEAD^{commit}
+git rev-parse 'HEAD^{commit}'
 git status --porcelain=v1 --untracked-files=all
 git merge-base --is-ancestor 5cd344a3b8b1d8b89f3251c61494a5c5dd57594a main
 ```
@@ -176,7 +176,7 @@ Run:
 npm.cmd run verify:workspace-coordinator
 git diff --exit-code
 git status --porcelain=v1 --untracked-files=all
-git rev-parse HEAD^{commit}
+git rev-parse 'HEAD^{commit}'
 ```
 
 Expected: 99 cases pass, both Git cleanliness commands produce no changes, and HEAD remains the exact candidate SHA. Stop if the temporary edit is not fully removed.
@@ -246,7 +246,7 @@ Run:
 ```powershell
 git diff --exit-code
 git status --porcelain=v1 --untracked-files=all
-git rev-parse HEAD^{commit}
+git rev-parse 'HEAD^{commit}'
 ```
 
 Expected: clean worktree and exact candidate SHA. If any verifier required a candidate change, stop: a new design, commit, SHA, and approval are required.
