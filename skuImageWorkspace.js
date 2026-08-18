@@ -345,10 +345,6 @@
       return runKinds();
     }
 
-    function safeSimplifiedRetry() {
-      return retryCurrentInput();
-    }
-
     return {
       generate,
       getState: snapshot,
@@ -356,7 +352,6 @@
       reset,
       restoreServerTask,
       retryCurrentInput,
-      safeSimplifiedRetry,
       setField,
       setFiles,
       setPrompt,
@@ -504,18 +499,21 @@
         retry.textContent = contentPolicyFailed ? "编辑后重新生成" : "重新生成";
         retry.disabled = !state.taskId || !state.assets.length || !state.userPrompt.trim() || ["uploading", "submitting", "generating"].includes(state.phase);
       }
-      const safeRetry = byId("skuImageSafeRetryButton");
-      if (safeRetry) {
-        safeRetry.hidden = !contentPolicyFailed;
-        safeRetry.disabled = !state.taskId || !state.assets.length || ["uploading", "submitting", "generating"].includes(state.phase);
+      const policyRecovery = byId("skuImagePolicyRecovery");
+      if (policyRecovery) policyRecovery.hidden = !contentPolicyFailed;
+      const retryCurrentInput = byId("skuImageRetryCurrentInput");
+      if (retryCurrentInput) {
+        retryCurrentInput.hidden = !contentPolicyFailed;
+        retryCurrentInput.textContent = "按当前描述重试";
+        retryCurrentInput.disabled = !state.taskId
+          || !state.assets.length
+          || !state.userPrompt.trim()
+          || ["uploading", "submitting", "generating"].includes(state.phase);
       }
       const policyHelp = byId("skuImagePolicyHelp");
-      if (policyHelp) {
-        policyHelp.hidden = !contentPolicyFailed;
-        policyHelp.textContent = contentPolicyFailed
-          ? "可先编辑描述后重新生成，或使用安全精简描述重试；若仍被审核拒绝，请更换商品底图后重试。"
-          : "";
-      }
+      if (policyHelp) policyHelp.textContent = contentPolicyFailed
+        ? "将按当前描述和参考图重新生成 2 张，可能产生费用；若参考图未变，内容审核仍可能失败。"
+        : "";
       renderProgress(state);
       renderCandidates(state);
     };
@@ -551,7 +549,7 @@
       run(() => controller.generate(), "skuImageInputStatus");
     });
     bind("skuImageRetryTexture", "click", () => run(() => controller.regenerate(), "skuImageTextureStatus"));
-    bind("skuImageSafeRetryButton", "click", () => run(() => controller.safeSimplifiedRetry(), "skuImageTextureStatus"));
+    bind("skuImageRetryCurrentInput", "click", () => run(() => controller.retryCurrentInput(), "skuImageTextureStatus"));
     const restoreMountedServerTask = (detail, context) => {
       revokePreviews();
       selectedFileCount = 0;

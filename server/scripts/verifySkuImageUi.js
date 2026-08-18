@@ -431,7 +431,6 @@ async function verifySafeSimplifiedRetryIsExplicit() {
   });
 
   assert.equal(typeof controller.retryCurrentInput, "function");
-  assert.equal(typeof controller.safeSimplifiedRetry, "function");
   await controller.retryCurrentInput();
   assert.equal(requests.length, 1);
   assert.equal(requests[0].body.userPrompt, "Artist free text that must be omitted by the safe compiler.");
@@ -1217,12 +1216,16 @@ async function verifyMountedPolicyRecoveryActions() {
   const { byId, destroy } = createMountedAdapterHarness(controller);
   assert.equal(byId("skuImageRetryTexture").hidden, false);
   assert.equal(byId("skuImageRetryTexture").textContent, "编辑后重新生成");
-  assert.equal(byId("skuImageSafeRetryButton").hidden, false);
-  assert.match(byId("skuImagePolicyHelp").textContent, /更换商品底图/);
+  assert.equal(byId("skuImagePolicyRecovery").hidden, false);
+  assert.equal(byId("skuImageRetryCurrentInput").hidden, false);
+  assert.equal(byId("skuImageRetryCurrentInput").textContent, "按当前描述重试");
+  assert.match(byId("skuImagePolicyHelp").textContent, /重新生成 2 张/);
+  assert.match(byId("skuImagePolicyHelp").textContent, /可能产生费用/);
+  assert.match(byId("skuImagePolicyHelp").textContent, /参考图未变.*仍可能失败/);
 
   await controller.restoreServerTask(detail("timeout"));
-  assert.equal(byId("skuImageSafeRetryButton").hidden, true,
-    "Safe simplified retry should stay hidden for non-policy failures");
+  assert.equal(byId("skuImagePolicyRecovery").hidden, true,
+    "Current-input retry should stay hidden for non-policy failures");
   destroy();
 }
 
@@ -1458,11 +1461,13 @@ function verifyStaticUiContracts() {
     'id="skuImageColorDescription"', 'id="skuImageColorValue"', 'id="skuImageTextureType"',
     'id="skuImageNotes"', 'id="skuImageGenerate"', 'id="skuImageProgressSummary"',
     'id="skuImageSlotProgress"', 'id="skuImageTextureResults"',
-    'id="skuImageSafeRetryButton"', 'id="skuImagePolicyHelp"',
+    'id="skuImagePolicyRecovery"', 'id="skuImagePolicyHelp"',
+    'id="skuImageRetryCurrentInput"',
     'aria-live="polite"', 'src="skuImageWorkspace.js"'
   ]) assert.ok(html.includes(required), `Missing SKU image UI contract: ${required}`);
   assert.ok(html.includes("编辑后重新生成"));
-  assert.ok(html.includes("安全精简描述重试"));
+  assert.ok(html.includes("按当前描述重试"));
+  assert.ok(!html.includes("安全精简描述重试"));
   assert.match(html, /<textarea id="skuImageUserPrompt" required\b/, "SKU workspace requires the prompt textarea");
   assert.ok(!html.includes('id="skuImagePrepare"'), "SKU workspace has no analysis control");
   assert.ok(!html.includes('id="skuImageIncludeModel"'), "SKU workspace has no model toggle");
@@ -1471,10 +1476,17 @@ function verifyStaticUiContracts() {
   assert.ok(styles.includes(".method-home-layout"));
   assert.ok(styles.includes(".tool-method > p"));
   assert.ok(styles.includes(".sku-image-layout"));
+  assert.ok(styles.includes(".sku-image-policy-recovery"));
+  assert.ok(styles.includes(".sku-image-policy-recovery[hidden]"));
   assert.ok(styles.includes(".file-upload-preview-remove"));
   assert.ok(styles.includes(":focus-within"), "Hidden file inputs expose a visible focus state");
   assert.ok(workspaceSource.includes('bind("skuImageUserPrompt", "input"'), "Workspace binds prompt input changes");
-  assert.ok(workspaceSource.includes('bind("skuImageSafeRetryButton", "click"'), "Workspace binds explicit safe retry action");
+  assert.ok(workspaceSource.includes(
+    'bind("skuImageRetryCurrentInput", "click", () => run(() => controller.retryCurrentInput()'
+  ), "Workspace binds direct current-input retry action");
+  assert.ok(!workspaceSource.includes('bind("skuImageSafeRetryButton", "click"'));
+  assert.ok(!workspaceSource.includes("safeSimplifiedRetry"));
+  assert.ok(!workspaceSource.includes("confirm("));
   assert.ok(workspaceSource.includes('documentRef.createElement("article")'), "Generated cards are display-only articles");
   assert.ok(!workspaceSource.includes("controller.select("), "Workspace has no candidate selection binding");
   assert.ok(!workspaceSource.includes('bind("skuImagePrepare"'), "Workspace has no manual prepare binding");

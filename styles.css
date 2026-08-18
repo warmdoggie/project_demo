@@ -10934,9 +10934,21 @@ html[data-theme="day"] .history-select-visible {
   gap: 8px;
 }
 
-.sku-image-policy-help {
+.sku-image-policy-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   margin: -4px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--surface-soft);
 }
+
+.sku-image-policy-recovery[hidden] { display: none; }
+.sku-image-policy-help { margin: 0; }
 
 .sku-image-result-group p,
 .sku-image-status {
