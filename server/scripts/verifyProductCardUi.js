@@ -68,7 +68,7 @@ const confirmedImages = [
 const confirmedResult = { images: confirmedImages };
 
 assert.deepEqual(buildProductCardMaterialFeedback("promptOptimization", confirmedResult), {
-  inputId: "temuStandardFiles",
+  inputId: "temuProductIdentityFiles",
   items: [
     { id: "image_primary", fileName: "primary.png", thumbnailUrl: "/uploads/thumb-primary.png", sourceLabel: "来自商品卡", removable: false },
     { id: "image_angle", fileName: "angle.png", thumbnailUrl: "/uploads/angle.png", sourceLabel: "来自商品卡", removable: false }
@@ -703,6 +703,48 @@ async function verifyBehavior() {
     ...retryOptions,
     collectInput: () => ({ ...retryInput, clientSubmissionId: "88b7445e-7b5d-47c2-a976-4ab501679357" })
   }), /submission/i, "A server-task retry must reject a mismatched submission identity");
+
+  let identityPlanRequest;
+  await runPromptOptimizationPlanCreation({
+    collectInput: () => ({
+      pipelineVersion: "identity_creative_v1",
+      productName: "",
+      brand: "", dimensions: "", packageText: [], skus: [], claims: [],
+      ingredients: [], accessories: [], craft: [], usageAdvice: [], afterSales: [],
+      clientSubmissionId: "identity-standard-submission",
+      existingTask: null,
+      standardFiles: [{ name: "front.png" }, { name: "detail.png" }], standardLibraryAssets: [],
+      styleFiles: [{ name: "reference.png" }], styleLibraryAssets: [], productCardAssets: [],
+      suiteSlots: [{ slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" }],
+      selectedSlotIds: ["hero"], visualStyle: "", userDirection: "整体更年轻大胆"
+    }),
+    productCardChooser: {
+      async prepareProductCardSubmission(_workflow, currentProductFacts) {
+        return { productFacts: currentProductFacts(), productCardSource: null, expectedSelection: null };
+      },
+      async createBackendTask(_workflow, input) {
+        assert.equal(input.productName, "待识别产品", "Task metadata uses a neutral label without creating a verified product fact");
+        return { id: "task_identity_standard" };
+      }
+    },
+    uploadAssets: async (_taskId, _files, type) => type === "product_standard"
+      ? [{ id: "identity_front", type }, { id: "identity_detail", type }]
+      : [{ id: "creative_reference", type }],
+    reuseAssets: async () => [],
+    apiRequest: async (apiPath, options) => {
+      if (apiPath === "/api/prompt-optimizations") {
+        identityPlanRequest = options.body;
+        return { plan: { id: "plan_identity_standard" } };
+      }
+      return { plan: { id: "plan_identity_standard", pipelineVersion: "identity_creative_v1", status: "analyzed" } };
+    }
+  });
+  assert.deepEqual(identityPlanRequest.productIdentityAssetIds, ["identity_front", "identity_detail"],
+    "Product upload order reaches the identity API role unchanged");
+  assert.deepEqual(identityPlanRequest.creativeReferenceAssetIds, ["creative_reference"],
+    "Creative references remain a separate optional API role");
+  assert.equal(identityPlanRequest.userDirection, "整体更年轻大胆");
+  assert.equal(identityPlanRequest.productFacts.productName, "", "Neutral task metadata never becomes a verified product fact");
 
   const creationProgress = { taskId: "", standardAssetIds: [], styleAssetIds: [], planId: "" };
   await assert.rejects(() => runPromptOptimizationPlanCreation({

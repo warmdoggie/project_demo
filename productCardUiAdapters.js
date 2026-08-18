@@ -25,7 +25,7 @@
 
   function buildProductCardMaterialFeedback(workflow, result) {
     const inputId = {
-      promptOptimization: "temuStandardFiles",
+      promptOptimization: "temuProductIdentityFiles",
       single: "singleProductFile"
     }[workflow] || "";
     if (!inputId) return { inputId: "", items: [] };
@@ -374,9 +374,10 @@
         afterSales: input.afterSales
       };
     });
+    const taskProductName = input.productName || "待识别产品";
     const taskInput = {
-      title: `${input.productName} · TEMU Prompt 优化`,
-      productName: input.productName,
+      title: `${taskProductName} · TEMU Prompt 优化`,
+      productName: taskProductName,
       clientSubmissionId: input.clientSubmissionId,
       imageTypes: input.suiteSlots.map((slot) => slot.slotType),
       visualStyle: input.visualStyle,
@@ -421,15 +422,21 @@
       productCardSubmission,
       standardAssets.map((asset) => asset.id)
     );
-    validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
+    if (input.pipelineVersion !== "identity_creative_v1") {
+      validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
+    }
     const created = await options.apiRequest("/api/prompt-optimizations", {
       method: "POST",
       body: {
         taskId: task.id,
+        pipelineVersion: input.pipelineVersion,
         productFacts,
         suiteSlots: input.suiteSlots,
         styleReferenceAssetIds: styleAssets.map((asset) => asset.id),
-        visualStyle: input.visualStyle
+        visualStyle: input.visualStyle,
+        productIdentityAssetIds: standardAssets.map((asset) => asset.id),
+        creativeReferenceAssetIds: styleAssets.map((asset) => asset.id),
+        userDirection: input.userDirection
       }
     });
     if (typeof options.onPlanCreated === "function") options.onPlanCreated(created.plan);

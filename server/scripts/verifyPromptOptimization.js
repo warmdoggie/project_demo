@@ -63,6 +63,7 @@ async function main() {
   const reviewPromptOptimization = asActor("reviewPromptOptimization", 2);
   const savePlanItemPrompt = asActor("savePlanItemPrompt", 2);
   const startItemGeneration = asActor("startItemGeneration", 2);
+  const updateIdentityCreativeDirection = asActor("updateIdentityCreativeDirection", 2);
 
   await ensureDatabase();
   const batchedStage = succeedPromptStage({
@@ -103,6 +104,75 @@ async function main() {
   );
 
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+  const plansBeforeWrongIdentityRole = (await readDatabase()).promptOptimizationPlans.length;
+  await expectReject(() => createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productIdentityAssetIds: ["asset_style"],
+    creativeReferenceAssetIds: [],
+    userDirection: "让产品成为视觉中心",
+    suiteSlots: [{ slotType: "hero", slotInstanceId: "identity_role_hero", slotIndex: 1 }]
+  }, "designer_1"), "ASSET_ROLE_MISMATCH", "A style asset cannot be forged into the product identity upload role");
+  expect((await readDatabase()).promptOptimizationPlans.length === plansBeforeWrongIdentityRole,
+    "Forged upload roles write no identity plan");
+
+  await expectReject(() => createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productIdentityAssetIds: ["asset_standard"],
+    userDirection: "x".repeat(1001),
+    suiteSlots: [{ slotType: "hero", slotInstanceId: "identity_long_direction_hero", slotIndex: 1 }]
+  }, "designer_1"), "INPUT_TOO_LARGE", "Identity creative direction is bounded before persistence");
+
+  const minimalIdentityCreated = await createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productIdentityAssetIds: ["asset_standard"],
+    creativeReferenceAssetIds: [],
+    userDirection: "整体更年轻大胆",
+    suiteSlots: [
+      { slotType: "hero", slotInstanceId: "identity_standard_hero", slotIndex: 1 },
+      { slotType: "product_detail", slotInstanceId: "identity_standard_detail", slotIndex: 2 }
+    ]
+  }, "designer_1");
+  expect(minimalIdentityCreated.plan.factsSnapshot.productName === ""
+    && minimalIdentityCreated.plan.factsSnapshot.sourceAssetIds.join(",") === "asset_standard",
+  "Identity standard creation needs only product identity assets, not typed product facts");
+  expect(minimalIdentityCreated.plan.styleReferenceAssetIds.length === 0
+    && minimalIdentityCreated.plan.userDirection === "整体更年轻大胆",
+  "Identity standard creation persists optional creative references and natural-language direction separately");
+  await analyzePromptOptimization(minimalIdentityCreated.plan.id, "designer_1");
+  await reviewPromptOptimization(minimalIdentityCreated.plan.id, {});
+  const jobsBeforeMinimalPlanning = (await readDatabase()).generationJobs.length;
+  const minimalIdentityPlanned = await generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  const summary = minimalIdentityPlanned.plan.confirmationSummary;
+  expect(summary && typeof summary.recognizedProduct === "string" && summary.recognizedProduct.length > 0,
+    "Identity planning returns a readable recognized-product confirmation");
+  expect(summary.identityAssetCount === 1 && summary.creativeReferenceCount === 0 && summary.plannedImageCount === 2,
+    "Confirmation summary reports server-owned asset roles and planned image count");
+  expect(summary.creativeDirections.length === 2 && summary.lockedIdentitySummary.length > 0,
+    "Confirmation summary explains distinct creative directions and locked identity in plain language");
+  expect(new Set(summary.creativeDirections).size === 2 && summary.creativeDirections.every((direction) => !direction.includes("_")),
+    "Confirmation renders materially different suite assignments as readable Chinese instead of internal enum values");
+  expect(!JSON.stringify(summary).includes("High shine finish"),
+    "Confirmation summary never promotes an unverified visual observation into a commercial fact");
+  await expectReject(() => startItemGeneration(minimalIdentityPlanned.items[0].id, {}, "designer_1"),
+    "PLAN_NOT_CONFIRMED", "Identity generation cannot start before the confirmation card is accepted");
+  expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
+    "Identity analysis, planning, and pre-confirmation rejection create zero Generation Jobs");
+
+  const directionUpdated = await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
+    userDirection: "改成更克制的结构感，保留产品主体"
+  }, "designer_1");
+  expect(directionUpdated.plan.status === "reviewed" && directionUpdated.plan.confirmationSummary === null,
+    "Changing creative direction invalidates the old confirmation and returns to reviewed state");
+  const replannedIdentity = await generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  expect(replannedIdentity.plan.confirmationSummary.plannedImageCount === 2
+    && replannedIdentity.plan.userDirection === "改成更克制的结构感，保留产品主体",
+  "Direction changes create a fresh confirmation summary");
+  expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
+    "Changing direction and replanning perform zero paid generation work");
+
   const planCountBeforeAmbiguousPreserve = (await readDatabase()).promptOptimizationPlans.length;
   await expectReject(() => createPromptOptimization({
     taskId: "task_temugloss",
@@ -1233,8 +1303,8 @@ async function main() {
   );
 
   const database = await readDatabase();
-  expect(database.promptOptimizationPlans.length === 6, "Plans are persisted");
-  expect(database.promptOptimizationItems.length === 7, "Compiled items are persisted");
+  expect(database.promptOptimizationPlans.length === 7, "Plans are persisted");
+  expect(database.promptOptimizationItems.length === 9, "Compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_execution.started"), "Prompt execution starts are audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");

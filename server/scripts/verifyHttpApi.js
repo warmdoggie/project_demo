@@ -66,7 +66,11 @@ async function main() {
       AI_PROVIDER: "mock",
       VISUAL_ANALYZER_PROVIDER: "mock",
       CREATIVE_PLANNER_PROVIDER: "mock",
+      CREATIVE_CONCEPT_PLANNER_PROVIDER: "mock",
+      LAYOUT_PLANNER_PROVIDER: "mock",
       COPY_AGENT_PROVIDER: "mock",
+      PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+      PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true",
       FIDELITY_VERIFICATION_ENABLED: "true",
       FIDELITY_PROVIDER: "mock",
       SESSION_SECRET: "http-contract-session-secret",
@@ -253,6 +257,63 @@ async function main() {
     expect(standardAssetResponse.response.status === 201 && styleAssetResponse.response.status === 201, "Prompt assets should be created");
     const standardAssetId = standardAssetResponse.payload.data.asset.id;
     const styleAssetId = styleAssetResponse.payload.data.asset.id;
+    const identityCreated = await request(baseUrl, "/api/prompt-optimizations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        taskId,
+        pipelineVersion: "identity_creative_v1",
+        productIdentityAssetIds: [standardAssetId],
+        creativeReferenceAssetIds: [styleAssetId],
+        userDirection: "整体更年轻大胆",
+        suiteSlots: [
+          { slotInstanceId: "identity_http_hero", slotIndex: 1, slotType: "hero" },
+          { slotInstanceId: "identity_http_detail", slotIndex: 2, slotType: "product_detail" }
+        ]
+      })
+    });
+    expect(identityCreated.response.status === 201
+      && identityCreated.payload.data.plan.factsSnapshot.productName === "",
+    "Identity HTTP creation accepts the two-upload designer contract without typed product facts");
+    const identityPlanId = identityCreated.payload.data.plan.id;
+    const identityAnalyzed = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/analyze`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(identityAnalyzed.response.ok && identityAnalyzed.payload.data.plan.productIdentityIr,
+      "Identity HTTP analysis builds ProductIdentityIR from the product upload role");
+    await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/review`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    const identityPlanned = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    const identitySummary = identityPlanned.payload.data.plan.confirmationSummary;
+    expect(identityPlanned.response.ok
+      && identitySummary.identityAssetCount === 1
+      && identitySummary.creativeReferenceCount === 1
+      && identitySummary.plannedImageCount === 2,
+    "Identity HTTP planning returns the server-owned generation confirmation summary");
+    const preConfirmationStart = await request(baseUrl, `/api/prompt-optimization-items/${identityPlanned.payload.data.items[0].id}/generation-jobs`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(preConfirmationStart.response.status === 409 && preConfirmationStart.payload.error.code === "PLAN_NOT_CONFIRMED",
+      "Identity HTTP generation performs no work before explicit confirmation");
+    const identityDirectionUpdate = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/direction`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ userDirection: "改成更克制的结构感" })
+    });
+    expect(identityDirectionUpdate.response.ok
+      && identityDirectionUpdate.payload.data.plan.status === "reviewed"
+      && identityDirectionUpdate.payload.data.plan.confirmationSummary === null,
+    "Identity direction edits invalidate the old confirmation without starting generation");
+    const identityReplanned = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(identityReplanned.response.ok
+      && identityReplanned.payload.data.plan.userDirection === "改成更克制的结构感"
+      && identityReplanned.payload.data.plan.confirmationSummary.plannedImageCount === 2,
+    "Identity HTTP replanning returns a fresh confirmation without a paid generation request");
     const compileDeterministicStyle = async (visualStyle) => {
       const created = await request(baseUrl, "/api/prompt-optimizations", {
         method: "POST",

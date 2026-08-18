@@ -151,6 +151,105 @@ function verifiedIdentityFacts(plan) {
   };
 }
 
+function identityDesignerFacts(input, productIdentityAssetIds) {
+  const productFacts = input?.productFacts && typeof input.productFacts === "object" ? input.productFacts : {};
+  const productName = text(productFacts.productName);
+  const normalized = normalizeProductFacts({
+    ...productFacts,
+    productName: productName || "__visual_identity_pending__",
+    sourceAssetIds: productIdentityAssetIds
+  });
+  return productName ? normalized : { ...normalized, productName: "" };
+}
+
+function identityAssetIds(input, primaryField, legacyValues) {
+  const supplied = Object.prototype.hasOwnProperty.call(input, primaryField)
+    ? input[primaryField]
+    : legacyValues;
+  return [...new Set((Array.isArray(supplied) ? supplied : []).map(text).filter(Boolean))];
+}
+
+function assertIdentityAssetRoles(database, taskId, productIdentityAssetIds, creativeReferenceAssetIds) {
+  if (!productIdentityAssetIds.length) {
+    throw createHttpError(400, "ASSET_REQUIRED", "请至少上传一张清晰的产品白底图或产品身份图。", { field: "productIdentityAssetIds" });
+  }
+  const productSet = new Set(productIdentityAssetIds);
+  const overlap = creativeReferenceAssetIds.filter((assetId) => productSet.has(assetId));
+  if (overlap.length) {
+    throw createHttpError(400, "ASSET_ROLE_MISMATCH", "同一张图片不能同时作为产品身份图和创意参考图，请移到正确上传区。", { assetIds: overlap });
+  }
+  const byId = new Map(database.assets.filter((asset) => asset.taskId === taskId).map((asset) => [asset.id, asset]));
+  const missing = [...productIdentityAssetIds, ...creativeReferenceAssetIds].filter((assetId) => !byId.has(assetId));
+  if (missing.length) throw validation("Every identity workflow asset must belong to the task", { assetIds: missing });
+  const wrongProductRole = productIdentityAssetIds.filter((assetId) => byId.get(assetId)?.type !== "product_standard");
+  const wrongReferenceRole = creativeReferenceAssetIds.filter((assetId) => byId.get(assetId)?.type !== "reference_layout");
+  if (wrongProductRole.length || wrongReferenceRole.length) {
+    throw createHttpError(400, "ASSET_ROLE_MISMATCH", "图片角色与上传区域不一致，请把产品图和创意参考图放回对应区域。", {
+      productIdentityAssetIds: wrongProductRole,
+      creativeReferenceAssetIds: wrongReferenceRole
+    });
+  }
+}
+
+function identityCreativeDirection(value) {
+  const direction = text(value);
+  if ([...direction].length > 1000) {
+    throw createHttpError(400, "INPUT_TOO_LARGE", "创意方向最多 1000 个字符，请精简后重试。", { field: "userDirection", maxStringLength: 1000 });
+  }
+  return direction;
+}
+
+function identityConfirmationSummary(plan, items) {
+  const identity = plan.productIdentityIr || {};
+  const verifiedName = text(identity.verifiedFacts?.productName);
+  const productNameAnchor = (identity.textAnchors || []).find((anchor) => anchor.textClassification === "product_name");
+  const recognizedProduct = verifiedName
+    || text(productNameAnchor?.text)
+    || text(identity.components?.[0]?.name)
+    || "已识别产品主体";
+  const lockedIdentitySummary = [];
+  for (const component of (identity.components || []).slice(0, 4)) {
+    lockedIdentitySummary.push(`${text(component.name) || "产品部件"}的结构、比例、材质与颜色`);
+  }
+  if ((identity.relations || []).length) lockedIdentitySummary.push("真实部件之间的连接与位置关系");
+  if ((identity.logoAnchors || []).length) lockedIdentitySummary.push("Logo 的外观、颜色、比例与位置");
+  if ((identity.textAnchors || []).length) lockedIdentitySummary.push("包装文字的字形、内容与位置");
+  if ((identity.colorRegions || []).length) lockedIdentitySummary.push("产品关键区域的真实颜色");
+  if ((identity.materialRegions || []).length) lockedIdentitySummary.push("产品关键区域的真实材质与表面质感");
+  const slotLabels = {
+    hero: "主图", usage_scene: "使用场景", multi_angle: "多角度", ambient_scene: "氛围场景",
+    model: "模特图", core_selling_point: "卖点图", product_detail: "产品细节", comparison: "对比图",
+    dimensions: "尺寸图", specification_table: "规格图", sku_series: "系列图", usage_advice: "使用建议",
+    purchase_guide: "收尾图"
+  };
+  const readableCreativeValues = {
+    iconic_asymmetry: "不对称主视觉", structured_callouts: "结构化信息区", human_interaction: "真实互动构图",
+    cropped_detail: "材质细节特写", distributed_system: "多元素分布构图", technical_diagram: "多角度说明构图",
+    front_three_quarter: "正面三分之四视角", side: "侧面视角", eye_level: "平视", top_down: "俯拍",
+    low_angle: "低机位", multiple: "多角度组合", controlled_studio: "可控棚拍场景", technical_workspace: "精密工作台场景",
+    real_use_context: "真实使用场景", material_context: "材质氛围场景", graphic_environment: "图形化场景", neutral_field: "中性纯净背景",
+    sculpted_key: "塑形主光", crisp_directional: "清晰方向光", natural_window: "自然窗光", grazing_light: "掠射质感光",
+    soft_ambient: "柔和环境光", even_documentary: "均匀记录光"
+  };
+  const creativeDirections = items.map((item, index) => {
+    const assignment = item.diversityAssignment || item.creativePlan?.diversityAssignment || {};
+    const concept = (plan.conceptSet?.concepts || []).find((candidate) => candidate.conceptId === item.conceptId)
+      || plan.conceptSet?.concepts?.[0];
+    const parts = [assignment.compositionFamily, assignment.viewAngle, assignment.environment, assignment.light]
+      .map((value) => readableCreativeValues[text(value)]).filter(Boolean);
+    const conceptLead = text(concept?.bigIdea);
+    return `第 ${index + 1} 张·${slotLabels[item.slotType] || item.slotType || "创意图"}：${[conceptLead, ...parts].filter(Boolean).join("；") || "按产品特征设计独立构图"}`;
+  });
+  return {
+    recognizedProduct,
+    identityAssetCount: identity.referenceAssets?.length || plan.factsSnapshot?.sourceAssetIds?.length || 0,
+    creativeReferenceCount: plan.styleReferenceAssetIds?.length || 0,
+    plannedImageCount: items.length,
+    creativeDirections,
+    lockedIdentitySummary: [...new Set(lockedIdentitySummary)].slice(0, 8)
+  };
+}
+
 function assertPromptContractCompatible(item) {
   const requiredVersions = {
     compilerVersion: PROMPT_VERSION_BUNDLE.compilerVersion,
@@ -182,7 +281,18 @@ async function createPromptOptimization(input = {}, actorInput) {
   if (!taskId) throw validation("taskId is required");
   const database = await readDatabase();
   findTaskForAccess(database, taskId, actor, "write");
-  const factsSnapshot = normalizeProductFacts(safeInput.productFacts);
+  const requestedIdentityAssetIds = pipelineVersion === "identity_creative_v1"
+    ? identityAssetIds(safeInput, "productIdentityAssetIds", safeInput.productFacts?.sourceAssetIds)
+    : [];
+  const requestedCreativeReferenceAssetIds = pipelineVersion === "identity_creative_v1"
+    ? identityAssetIds(safeInput, "creativeReferenceAssetIds", safeInput.styleReferenceAssetIds)
+    : [];
+  if (pipelineVersion === "identity_creative_v1") {
+    assertIdentityAssetRoles(database, taskId, requestedIdentityAssetIds, requestedCreativeReferenceAssetIds);
+  }
+  const factsSnapshot = pipelineVersion === "identity_creative_v1"
+    ? identityDesignerFacts(safeInput, requestedIdentityAssetIds)
+    : normalizeProductFacts(safeInput.productFacts);
   const suiteSlots = normalizeTemuSuiteSlots(safeInput, factsSnapshot);
   const standardAssets = factsSnapshot.sourceAssetIds.filter((assetId) => (
     database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId)
@@ -190,10 +300,13 @@ async function createPromptOptimization(input = {}, actorInput) {
   if (standardAssets.length !== factsSnapshot.sourceAssetIds.length) {
     throw validation("Every standard asset must belong to the task");
   }
-  const styleReferenceAssetIds = [...new Set((safeInput.styleReferenceAssetIds || []).map(text).filter(Boolean))];
+  const styleReferenceAssetIds = pipelineVersion === "identity_creative_v1"
+    ? requestedCreativeReferenceAssetIds
+    : [...new Set((safeInput.styleReferenceAssetIds || []).map(text).filter(Boolean))];
   if (styleReferenceAssetIds.some((assetId) => !database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId))) {
     throw validation("Every style reference asset must belong to the task");
   }
+  const userDirection = pipelineVersion === "identity_creative_v1" ? identityCreativeDirection(safeInput.userDirection) : "";
   const now = new Date().toISOString();
   const brief = normalizePromptBrief({
     platform: "TEMU",
@@ -226,6 +339,7 @@ async function createPromptOptimization(input = {}, actorInput) {
     selectedSlotIds: suiteSlots.map((slot) => slot.slotType),
     styleReferenceAssetIds,
     visualStyle: text(safeInput.visualStyle),
+    ...(pipelineVersion === "identity_creative_v1" ? { userDirection, confirmationSummary: null } : {}),
     brief,
     claimRegistry: createClaimRegistry([...brief.claimCandidates, ...groupedClaimCandidates]),
     productVisualIr: null,
@@ -842,7 +956,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     verifiedFacts,
     styleIr,
     styleReferences: styleAssets.map((asset) => ({ assetId: asset.id, role: "style_reference" })),
-    userDirection: plan.visualStyle || "",
+    userDirection: plan.userDirection || plan.visualStyle || "",
     planHardRequirements: planHardRequirement.plan,
     hardRequirementsBySlot,
     slots
@@ -920,6 +1034,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
       diversityAssignments: plannedSuite.diversityAssignments,
       hardRequirementSnapshot: { plan: planHardRequirement.plan, bySlot: hardRequirementsBySlot },
       versionBundle: versions,
+      confirmationSummary: identityConfirmationSummary(currentPlan, items),
       updatedAt: now
     };
     return appendAuditLog({
@@ -936,6 +1051,36 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     });
   });
   return { plan: updatedPlan, items };
+}
+
+async function updateIdentityCreativeDirection(planId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const safeInput = sanitizePromptInput(input, { maxStringLength: 1000, maxTotalLength: 1000 });
+  const userDirection = identityCreativeDirection(safeInput.userDirection);
+  let updatedPlan;
+  await updateDatabase((db) => {
+    const plan = planForAccess(db, planId, actor, "write");
+    if (pipelineVersionForRead(plan) !== "identity_creative_v1") {
+      throw createHttpError(409, "PIPELINE_MISMATCH", "经典保底方案请继续使用原有 Prompt 编辑流程。");
+    }
+    if (!["reviewed", "planned"].includes(plan.status)) {
+      throw createHttpError(409, "PLAN_NOT_READY", "请先完成产品识别与创意规划，再修改整体方向。");
+    }
+    const now = new Date().toISOString();
+    updatedPlan = { ...plan, userDirection, confirmationSummary: null, status: "reviewed", updatedAt: now };
+    return appendAuditLog({
+      ...db,
+      promptOptimizationPlans: db.promptOptimizationPlans.map((candidate) => candidate.id === planId ? updatedPlan : candidate)
+    }, {
+      actorId: actor.id,
+      action: "prompt_optimization.direction_updated",
+      entityType: "promptOptimizationPlan",
+      entityId: planId,
+      metadata: { pipelineVersion: "identity_creative_v1" },
+      createdAt: now
+    });
+  });
+  return { plan: updatedPlan, items: [] };
 }
 
 async function savePlanItemPrompt(itemId, input = {}, actorInput) {
@@ -1001,6 +1146,9 @@ async function confirmPlan(planId, actorInput) {
       throw createHttpError(409, "PLAN_INCOMPLETE", "Every selected slot requires a prompt before confirmation");
     }
     if (pipelineVersionForRead(plan) === "identity_creative_v1") {
+      if (!plan.confirmationSummary) {
+        throw createHttpError(409, "CONFIRMATION_REQUIRED", "请先查看生成前确认卡，确认产品锁定项和创意差异后再生成。");
+      }
       items.forEach((item) => assertCanonicalIdentityPromptItem(db, plan, item));
     }
     const now = new Date().toISOString();
@@ -1242,6 +1390,7 @@ module.exports = {
   generatePlanItems,
   getPromptOptimization,
   reviewPromptOptimization,
+  updateIdentityCreativeDirection,
   savePlanItemPrompt,
   startItemGeneration: dispatchItemGeneration,
   compileIdentityPlanItems,

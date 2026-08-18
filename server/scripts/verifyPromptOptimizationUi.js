@@ -135,9 +135,18 @@ expect(singleGenerationSection.includes("message: error.message") && singleGener
 expect(html.includes('id="temuGenerateSuite"'), "Workspace exposes a generate-all action");
 expect(!html.includes('id="temuConfirmPlan"'), "Workspace removes the standalone plan confirmation action");
 expect(!html.includes('id="temuConfirmBar"'), "Workspace removes the standalone plan confirmation bar");
-expect(html.includes('id="temuProductName"') && html.includes('id="temuStandardFiles"'), "Product identity fields exist");
-expect(html.includes('id="temuStyleReferenceFiles"') && html.includes('id="temuVisualStyle"'), "Style inputs exist");
-for (const previewId of ["temuStandardFilePreviews", "temuStyleFilePreviews"]) {
+expect(html.includes('id="temuProductIdentityFiles"'), "Identity-first workspace exposes a dedicated product identity upload");
+expect(html.includes('id="temuCreativeReferenceFiles"'), "Identity-first workspace exposes an optional creative reference upload");
+expect(html.includes('id="temuCreativeDirection"'), "Identity-first workspace exposes one optional natural-language direction");
+expect(html.includes('id="temuPromptPipelineVersion"'), "Workspace exposes an explicit identity/legacy fallback selector");
+const identityStandardFlow = html.slice(html.indexOf('data-identity-standard-flow'), html.indexOf('data-identity-standard-flow-end'));
+for (const advancedField of ["temuProductName", "temuDimensions", "temuPackageText", "temuClaims", "componentId", "evidenceRegion", "cameraElevation", "negativePrompt"]) {
+  expect(!identityStandardFlow.includes(advancedField), `Identity standard flow does not require advanced field ${advancedField}`);
+}
+expect(html.includes('data-legacy-prompt-inputs') && html.includes('id="temuProductName"'), "Legacy fallback retains its existing fact inputs");
+expect(html.includes('id="temuGenerationConfirmation"'), "Prompt review contains a paid-generation confirmation region");
+expect(html.includes('id="temuReplanDirection"') && html.includes('id="temuReplanCreative"'), "Confirmation lets designers revise direction and replan without generation");
+for (const previewId of ["temuProductIdentityFilePreviews", "temuCreativeReferenceFilePreviews"]) {
   expect(html.includes(`id="${previewId}"`), `Local preview region exists: ${previewId}`);
 }
 expect((html.match(/class="temu-upload-card-control"/g) || []).length === 2, "Both TEMU file inputs use card controls");
@@ -147,12 +156,12 @@ expect(workspace.includes("renderLocalFilePreviews"), "Workspace renders local f
 expect(workspace.includes("removeLocalFile"), "Workspace removes one selected local file");
 expect(workspace.includes("localFilesByInput"), "Workspace owns removable local file collections");
 expect(workspace.includes("replaceInputFiles(input, nextFiles)"), "TEMU deletion keeps the native FileList synchronized");
-expect(workspace.includes('["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => setLocalFiles(inputId, []))'), "Workspace disposal clears local files and rendered previews");
+expect(workspace.includes('["temuProductIdentityFiles", "temuCreativeReferenceFiles"].forEach((inputId) => setLocalFiles(inputId, []))'), "Workspace disposal clears local files and rendered previews");
 expect(styles.includes(".temu-upload-card-control"), "TEMU card controls have explicit styles");
-expect(html.includes('id="temuStandardLibrarySummary"'), "Prompt product library selection has a visible summary");
-expect(html.includes('id="temuStyleLibrarySummary"'), "Prompt style library selection has a visible summary");
-expect(app.includes('inputId === "temuStandardFiles"'), "Shared summary renderer handles Prompt product assets");
-expect(app.includes('inputId === "temuStyleReferenceFiles"'), "Shared summary renderer handles Prompt style assets");
+expect(html.includes('id="temuProductIdentityLibrarySummary"'), "Prompt product library selection has a visible summary");
+expect(html.includes('id="temuCreativeReferenceLibrarySummary"'), "Prompt style library selection has a visible summary");
+expect(app.includes('inputId === "temuProductIdentityFiles"'), "Shared summary renderer handles Prompt product assets");
+expect(app.includes('inputId === "temuCreativeReferenceFiles"'), "Shared summary renderer handles Prompt style assets");
 expect(app.includes('class="temu-library-selection-item"'), "Prompt library summary renders selected asset rows");
 expect(app.includes("escapeHtml(asset.thumbnailUrl || asset.url)"), "Prompt library summary escapes selected asset URLs");
 expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escapes selected asset names");
@@ -176,6 +185,8 @@ expect(html.includes('id="temuAnalysisActionStatus"'), "Analysis action exposes 
 expect(html.includes('id="temuProductObservations"'), "Product observations are visible");
 expect(html.includes('id="temuStyleObservations"'), "Style observations are visible");
 expect(workspace.includes("renderPromptAnalysisReview"), "Workspace renders analysis review");
+expect(workspace.includes("function renderGenerationConfirmation"), "Workspace renders the server-owned generation confirmation summary");
+expect(workspace.includes("function replanIdentityCreativeDirection"), "Workspace can return to creative planning without starting generation");
 expect(workspace.includes("collectClaimReview"), "Workspace collects explicit claim approval");
 expect(workspace.includes("技术详情"), "Machine creative fields are hidden in a technical details disclosure");
 expect(analysisApprovalSection.includes("updateOperationActivity(operation") && analysisApprovalSection.includes('tone: "working"'), "Approval publishes its working state through the owning partition");
@@ -184,8 +195,8 @@ expect(workspace.includes("FrameProductCardUiAdapters.runPromptOptimizationPlanC
 expect(workspace.includes("clientSubmissionId"), "Suite task reservation reuses the local draft submission ID");
 expect(workspace.includes("operation.promoteDraft(operation.workspaceRef, task.id, { task })"), "Suite planning promotes through the session-bound origin handle");
 expect(!workspace.includes("FrameGenerationWorkspace?.markQueued"), "Suite operations no longer depend on the active-ref compatibility handoff");
-expect(workspace.includes('FrameAssetLibrary?.get("temuStandardFiles")'), "TEMU standard products can come from the library");
-expect(workspace.includes('FrameAssetLibrary?.get("temuStyleReferenceFiles")'), "TEMU style references can come from the library");
+expect(workspace.includes('FrameAssetLibrary?.get("temuProductIdentityFiles")'), "TEMU standard products can come from the library");
+expect(workspace.includes('FrameAssetLibrary?.get("temuCreativeReferenceFiles")'), "TEMU style references can come from the library");
 expect(workspace.includes("/assets/from-reference-library"), "TEMU library images become task assets without re-uploading");
 expect(workspace.includes("/review"), "Workspace calls review endpoint");
 for (const functionName of [
@@ -1194,10 +1205,10 @@ async function verifyBlankRestoreAndCompleteServerTask() {
   assert.equal(harness.openedDetails[0].detail.versions[0].id, "task_b_version");
   assert.strictEqual(harness.openedDetails[0].context.signal, activationController.signal);
   assert.deepEqual(
-    harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id),
+    harness.selectedAssets.get("temuProductIdentityFiles").map((asset) => asset.id),
     ["task_b_standard", "task_b_primary", "task_b_angle"]
   );
-  assert.deepEqual(harness.selectedAssets.get("temuStyleReferenceFiles").map((asset) => asset.id), ["task_b_style"]);
+  assert.deepEqual(harness.selectedAssets.get("temuCreativeReferenceFiles").map((asset) => asset.id), ["task_b_style"]);
 
   activationController.abort();
   const reopenedController = new AbortController();
@@ -1225,12 +1236,12 @@ async function verifySameKeyNewestRenderWins() {
   const firstRestore = workspaceApi.restoreDraft({
     id: "draft_same", workflowType: "suite",
     formState: { formValues: { temuProductName: "First render" }, stage: "facts" },
-    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_first"] }], attachments: []
+    selectedAssets: [{ inputId: "temuProductIdentityFiles", assetIds: ["asset_first"] }], attachments: []
   }, { workspaceRef });
   const latestRestore = workspaceApi.restoreDraft({
     id: "draft_same", workflowType: "suite",
     formState: { formValues: { temuProductName: "Latest render" }, stage: "facts" },
-    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_latest"] }], attachments: []
+    selectedAssets: [{ inputId: "temuProductIdentityFiles", assetIds: ["asset_latest"] }], attachments: []
   }, { workspaceRef });
 
   latestAssets.resolve({ assets: [{ id: "asset_latest" }] });
@@ -1240,7 +1251,7 @@ async function verifySameKeyNewestRenderWins() {
 
   assert.equal(harness.byId("temuProductName").value, "Latest render");
   assert.deepEqual(
-    harness.selectedAssets.get("temuStandardFiles").map((asset) => asset.id),
+    harness.selectedAssets.get("temuProductIdentityFiles").map((asset) => asset.id),
     ["asset_latest"],
     "An older same-key render must not apply after the latest render"
   );
@@ -1264,7 +1275,7 @@ async function verifyDeferredAssetSwitchResetsSnapshotStateBeforeAwait() {
     id: "draft_asset_b",
     workflowType: "suite",
     formState: { formValues: { temuProductName: "Asset Product B" }, stage: "facts" },
-    selectedAssets: [{ inputId: "temuStandardFiles", assetIds: ["asset_b"] }],
+    selectedAssets: [{ inputId: "temuProductIdentityFiles", assetIds: ["asset_b"] }],
     attachments: []
   }, { workspaceRef: { source: "local-draft", id: "draft_asset_b" } });
   const captured = workspaceApi.captureDraft();
@@ -1431,6 +1442,92 @@ async function verifyInjectedRequestBehavior() {
   assert.strictEqual(harness.window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
 }
 
+async function verifyIdentityStandardInputAndConfirmation() {
+  const behavior = { productCardAssets: [] };
+  const harness = createWorkspaceBehaviorHarness(behavior);
+  const replanRequests = [];
+  const workspaceApi = harness.mount({ request: async (apiPath, options) => {
+    replanRequests.push({ apiPath, options });
+    if (apiPath.endsWith("/direction")) {
+      return { plan: { id: "plan_history_identity", pipelineVersion: "identity_creative_v1", status: "reviewed" }, items: [] };
+    }
+    if (apiPath.endsWith("/generate")) {
+      return {
+        plan: {
+          id: "plan_history_identity", pipelineVersion: "identity_creative_v1", status: "planned",
+          confirmationSummary: {
+            recognizedProduct: "Restored Product", identityAssetCount: 1, creativeReferenceCount: 0, plannedImageCount: 1,
+            creativeDirections: ["第 1 张·主图：新方向"], lockedIdentitySummary: ["产品主体结构与比例"]
+          }
+        },
+        items: [promptItemFor("task_history_identity", { pipelineVersion: "identity_creative_v1" })]
+      };
+    }
+    return {};
+  } });
+  await activateDraft(workspaceApi, "draft_identity_standard", "");
+  harness.byId("temuPromptPipelineVersion").value = "identity_creative_v1";
+  harness.byId("temuCreativeDirection").value = "整体更年轻大胆";
+  harness.selectedAssets.set("temuProductIdentityFiles", [{ id: "asset_front" }]);
+  harness.selectedAssets.set("temuCreativeReferenceFiles", [{ id: "asset_style" }]);
+  const input = harness.window.TemuPromptOptimization.collectPromptOptimizationInput();
+  assert.equal(JSON.stringify(input.productIdentityAssetIds), JSON.stringify(["asset_front"]));
+  assert.equal(JSON.stringify(input.creativeReferenceAssetIds), JSON.stringify(["asset_style"]));
+  assert.equal(input.userDirection, "整体更年轻大胆");
+  assert.equal(input.pipelineVersion, "identity_creative_v1");
+  assert.equal(input.productName, "", "Identity standard input does not require a typed product name");
+  assert.equal(input.claims.length, 0, "Identity standard input does not require commercial claims");
+
+  harness.window.TemuPromptOptimization.renderGenerationConfirmation({
+    recognizedProduct: "FRAME <Bottle>",
+    identityAssetCount: 1,
+    creativeReferenceCount: 1,
+    plannedImageCount: 2,
+    creativeDirections: ["主图：结构留白", "细节图：材质近景"],
+    lockedIdentitySummary: ["瓶身结构与比例", "Logo 外观与位置"]
+  });
+  const markup = harness.byId("temuGenerationConfirmationSummary").innerHTML;
+  assert.match(markup, /生成前确认/);
+  assert.match(markup, /识别了什么/);
+  assert.match(markup, /锁定什么/);
+  assert.match(markup, /将生成哪些不同创意/);
+  assert.match(markup, /FRAME &lt;Bottle&gt;/, "Confirmation summary escapes model-provided text");
+  assert.doesNotMatch(markup, /componentId|evidenceRegion|cameraElevation|negativePrompt/);
+
+  await workspaceApi.openServerTask(taskDetailFor("task_history_legacy", "Historical Product", {
+    plan: { id: "plan_history_legacy", status: "planned", suiteSlots: [{ slotInstanceId: "history_slot", slotIndex: 1, slotType: "hero" }] },
+    items: [promptItemFor("task_history_legacy")]
+  }));
+  assert.equal(harness.byId("temuPromptPipelineVersion").value, "legacy_v5",
+    "A refreshed historical plan with no pipeline version stays on the classic fallback UI");
+  assert.equal(harness.byId("temuGenerationConfirmation").hidden, true,
+    "Historical legacy records do not receive a fabricated identity confirmation");
+
+  const restoredSummary = {
+    recognizedProduct: "Restored Product", identityAssetCount: 1, creativeReferenceCount: 0, plannedImageCount: 1,
+    creativeDirections: ["第 1 张·主图：产品结构主视觉"], lockedIdentitySummary: ["产品主体结构与比例"]
+  };
+  await workspaceApi.openServerTask(taskDetailFor("task_history_identity", "Identity Product", {
+    plan: {
+      id: "plan_history_identity", pipelineVersion: "identity_creative_v1", status: "planned", confirmationSummary: restoredSummary,
+      suiteSlots: [{ slotInstanceId: "task_history_identity_slot", slotIndex: 1, slotType: "hero" }]
+    },
+    items: [promptItemFor("task_history_identity", { pipelineVersion: "identity_creative_v1" })]
+  }));
+  assert.equal(harness.byId("temuPromptPipelineVersion").value, "identity_creative_v1",
+    "Refreshing an existing identity plan restores the identity standard mode");
+  assert.equal(harness.byId("temuGenerationConfirmation").hidden, false,
+    "Refreshing a planned identity record restores its server-owned confirmation card");
+  harness.byId("temuReplanDirection").value = "换成更克制的结构感";
+  await harness.window.TemuPromptOptimization.replanIdentityCreativeDirection();
+  assert.deepEqual(replanRequests.slice(-2).map((request) => request.apiPath), [
+    "/api/prompt-optimizations/plan_history_identity/direction",
+    "/api/prompt-optimizations/plan_history_identity/generate"
+  ], "Direction revision updates and replans without calling an image-generation endpoint");
+  assert.equal(replanRequests.some((request) => /generate-suite|generation-jobs|regenerate/.test(request.apiPath)), false,
+    "Direction revision performs zero paid generation requests");
+}
+
 (async () => {
   const tests = [
     verifyDraftCapturePreservesSubmissionIdentity,
@@ -1445,6 +1542,7 @@ async function verifyInjectedRequestBehavior() {
     verifyDelayedResultOpenFailureStaysWithOrigin,
     verifyAbortedResultOpenRemainsSilent,
     verifyInjectedRequestBehavior,
+    verifyIdentityStandardInputAndConfirmation,
     verifyInvalidPlanningInputStaysWithOrigin,
     verifyCaptureFailurePreservesUnsavedForm,
     verifyTerminalEvictionAndTransientRetention,

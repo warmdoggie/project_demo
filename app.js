@@ -2415,7 +2415,7 @@ function syncProductCardWorkspaceUi(workflowType = null) {
   if (!workflowType || workflowType === "single") {
     updateProductCardSourceBadge("single", productCardWorkflowState.single.result);
   }
-  if (!workflowType || workflowType === "suite") renderLibrarySelectionSummary("temuStandardFiles");
+  if (!workflowType || workflowType === "suite") renderLibrarySelectionSummary("temuProductIdentityFiles");
   if (!workflowType || workflowType === "single") renderLibrarySelectionSummary("singleProductFile");
 }
 
@@ -2800,11 +2800,11 @@ function renderLibrarySelectionSummary(inputId) {
       : "从素材库选择";
     renderSingleMaterialSelection(inputId);
   }
-  if (inputId === "temuStandardFiles") {
-    renderTemuLibrarySelectionSummary(inputId, "temuStandardLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");
+  if (inputId === "temuProductIdentityFiles") {
+    renderTemuLibrarySelectionSummary(inputId, "temuProductIdentityLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");
   }
-  if (inputId === "temuStyleReferenceFiles") {
-    renderTemuLibrarySelectionSummary(inputId, "temuStyleLibrarySummary", "只影响构图、光影和氛围，不改变产品");
+  if (inputId === "temuCreativeReferenceFiles") {
+    renderTemuLibrarySelectionSummary(inputId, "temuCreativeReferenceLibrarySummary", "只影响构图、光影和氛围，不改变产品");
   }
 }
 

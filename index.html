@@ -284,12 +284,23 @@
           <div class="temu-stage-column">
             <section data-temu-stage-panel="facts">
               <section class="temu-input-panel">
-            <div class="temu-section-heading"><span>01</span><div><h3>产品事实与参考素材</h3><p>标准产品图是保真验证的唯一视觉基准。</p></div></div>
+            <div class="temu-section-heading"><span>01</span><div><h3>产品图与创意参考</h3><p>产品身份严格锁定，场景、镜头、光影和排版开放创意。</p></div></div>
+            <label class="temu-pipeline-mode"><span>制作模式</span><select id="temuPromptPipelineVersion"><option value="legacy_v5" selected>经典保底</option><option value="identity_creative_v1">新版保真创意</option></select><small id="temuPipelineModeHint">经典保底沿用当前事实与 Prompt 流程。</small></label>
             <div class="product-card-fill-tools">
               <button type="button" class="secondary-button" data-product-card-workflow="promptOptimization">从商品卡填充</button>
               <span class="product-card-source-badge" id="promptOptimizationProductCardSource" hidden></span>
             </div>
-            <div class="temu-field-grid">
+            <div class="temu-field-grid" data-identity-standard-flow>
+              <label class="temu-upload-field"><span>产品白底图 / 身份图 *</span><small>至少 1 张；Logo、包装文字、结构和颜色需清晰可见</small><span class="temu-upload-card-control"><span class="temu-upload-card-icon">▧</span><span class="temu-upload-card-copy"><b>添加产品图片</b><small>支持多选 · JPG、PNG、WebP</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuProductIdentityFiles" type="file" accept="image/*" multiple><div id="temuProductIdentityFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuProductIdentityLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="temuProductIdentityFiles">从素材库选择产品图</button>
+              <label class="temu-upload-field"><span>创意参考图</span><small>可为 0 张；只参考构图、光影、氛围和排版，不复制参考产品</small><span class="temu-upload-card-control"><span class="temu-upload-card-icon">◇</span><span class="temu-upload-card-copy"><b>添加参考图片</b><small>可选 · 支持多选</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuCreativeReferenceFiles" type="file" accept="image/*" multiple><div id="temuCreativeReferenceFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuCreativeReferenceLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
+              <button type="button" class="reference-library-button compact" data-reference-library-target="temuCreativeReferenceFiles">从素材库选择参考图</button>
+              <label class="temu-field temu-field-wide" data-identity-only><span>一句话创意方向（可选）</span><textarea id="temuCreativeDirection" rows="3" maxlength="1000" placeholder="例如：整体更年轻大胆；每张图的构图和镜头要明显不同"></textarea></label>
+            </div>
+            <span data-identity-standard-flow-end hidden></span>
+            <details class="temu-legacy-inputs" data-legacy-prompt-inputs open>
+              <summary>经典保底：产品事实与套图定位</summary>
+              <div class="temu-field-grid">
               <label class="temu-field temu-field-wide"><span>产品名 *</span><input id="temuProductName" placeholder="例如：丝绒哑光唇蜜 03 Rose"></label>
               <label class="temu-field"><span>品牌</span><input id="temuBrand" placeholder="包装上的品牌名"></label>
               <label class="temu-field"><span>尺寸/规格</span><input id="temuDimensions" placeholder="例如：5 ml / 12 × 2 cm"></label>
@@ -298,15 +309,12 @@
               <label class="temu-field temu-field-wide"><span>已确认卖点</span><textarea id="temuClaims" rows="2" placeholder="每行一项；未填写的功效不会进入 Prompt"></textarea></label>
               <label class="temu-field temu-field-wide"><span>使用方法与注意事项</span><textarea id="temuUsageAdvice" rows="2" placeholder="每行一项；仅写已确认说明"></textarea></label>
               <label class="temu-field temu-field-wide"><span>模特要求</span><input id="temuModelProfile" placeholder="仅选择模特图时必填，例如：成年女性，暖调中等肤色"></label>
-              <label class="temu-upload-field"><span>产品标准图 *</span><small>正面包装、Logo、色号与标签需清晰可读</small><span class="temu-upload-card-control"><span class="temu-upload-card-icon">▧</span><span class="temu-upload-card-copy"><b>添加产品图片</b><small>支持多选 · JPG、PNG、WebP</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuStandardFiles" type="file" accept="image/*" multiple><div id="temuStandardFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuStandardLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
-              <button type="button" class="reference-library-button compact" data-reference-library-target="temuStandardFiles">从素材库选择产品图</button>
-              <label class="temu-upload-field"><span>风格参考图</span><small>只影响构图、光影和氛围，不改变产品</small><span class="temu-upload-card-control"><span class="temu-upload-card-icon">◇</span><span class="temu-upload-card-copy"><b>添加参考图片</b><small>可选 · 支持多选</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuStyleReferenceFiles" type="file" accept="image/*" multiple><div id="temuStyleFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuStyleLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
-              <button type="button" class="reference-library-button compact" data-reference-library-target="temuStyleReferenceFiles">从素材库选择风格图</button>
               <label class="temu-field temu-field-wide"><span>套图视觉风格</span><input id="temuVisualStyle" value="干净、高级、具有彩妆商业摄影质感" placeholder="例如：柔雾裸粉、轻奢棚拍"></label>
-            </div>
-            <div class="temu-section-heading"><span>02</span><div><h3>确认 6 张套图定位</h3><p>每个位置独立生成一张；可逐张替换定位，不会把整套缩略图塞进单张画面。</p></div></div>
-            <div id="temuSuitePositions" class="temu-suite-positions" aria-label="六张套图定位"></div>
-            <div class="temu-suite-controls"><span id="temuSuiteSlotCount">6 个图位</span><button type="button" class="secondary-button" id="temuAddSuiteSlot">增加图位</button></div>
+              </div>
+              <div class="temu-section-heading"><span>02</span><div><h3>确认 6 张套图定位</h3><p>每个位置独立生成一张；可逐张替换定位，不会把整套缩略图塞进单张画面。</p></div></div>
+              <div id="temuSuitePositions" class="temu-suite-positions" aria-label="六张套图定位"></div>
+              <div class="temu-suite-controls"><span id="temuSuiteSlotCount">6 个图位</span><button type="button" class="secondary-button" id="temuAddSuiteSlot">增加图位</button></div>
+            </details>
             <div class="temu-form-actions"><span id="temuFormStatus" aria-live="polite"></span><button type="button" class="primary-button" id="temuCreatePlan">智能生成套图 Prompt</button></div>
               </section>
             </section>
@@ -331,6 +339,11 @@
               </div>
             </section>
             <div class="temu-empty-state" id="temuEmptyState"><b>尚未生成方案</b><p>每张图会在这里获得独立的中文 Prompt 和英文广告文案。</p></div>
+            <section class="identity-confirmation-card" id="temuGenerationConfirmation" hidden>
+              <div id="temuGenerationConfirmationSummary"></div>
+              <label><span>想换一个方向？</span><textarea id="temuReplanDirection" rows="2" maxlength="1000" placeholder="用一句话说明要调整的创意方向，不会立即生图"></textarea></label>
+              <button type="button" class="secondary-button" id="temuReplanCreative">修改方向并重新规划（不生图）</button>
+            </section>
             <div id="temuPlanItems" class="temu-plan-items"></div>
             <div class="temu-confirm-bar" id="temuGenerateBar" hidden><span id="temuSuiteProgress">6 个图位将分别生成。</span><button type="button" class="primary-button" id="temuGenerateSuite">生成整套并进入成片</button></div>
               </aside>
