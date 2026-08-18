@@ -18,8 +18,9 @@ const CREATIVE_FIELDS = new Set([
   "productCount", "grouping", "cameraView", "elevation", "contactSurface", "productState", "slotType",
   "commercialObjective", "narrativeMode", "shotScale", "compositionFamily", "interaction", "environment",
   "light", "lightingContrast", "shadowStyle", "informationDensity", "copyRole", "backgroundType", "complianceCopy", "copy", "props",
-  "stylePalette", "styleMaterials", "typographyStyle", "graphicMotifs"
+  "stylePalette", "styleMaterials", "typographyStyle", "graphicMotifs", "preserveIdentity"
 ]);
+const PRESERVE_IDENTITY_TARGETS = new Set(["product_identity", "logo", "packaging_text", "color", "material", "structure"]);
 const DESIGNED_SURFACES = new Set([
   "soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface", "designed_surface"
 ]);
@@ -194,6 +195,22 @@ function validateCountAndGrouping(resolved, byField, decisions) {
   unresolvable("productCount and grouping are incompatible", [{ field: "productCount/grouping", productCount: resolved.productCount, grouping: resolved.grouping }]);
 }
 
+function validatePreserveIdentity(resolved, byField, decisions) {
+  if (resolved.preserveIdentity === undefined) return;
+  const candidate = winningCandidate(byField, "preserveIdentity", resolved.preserveIdentity);
+  const values = resolved.preserveIdentity;
+  if (candidate?.source !== "user_requirement" || !Array.isArray(values) || !values.length
+    || new Set(values).size !== values.length || values.some((value) => !PRESERVE_IDENTITY_TARGETS.has(value))) {
+    unresolvable("preserveIdentity must contain bounded user identity targets", [{ field: "preserveIdentity", source: candidate?.source, values }]);
+  }
+  decisions.push({
+    field: "preserveIdentity",
+    action: "enforced_user_preservation",
+    keptSource: "user_requirement",
+    keptValue: clone(values)
+  });
+}
+
 function validateCamera(resolved, byField, decisions) {
   const compatible = {
     front: new Set(["eye_level"]),
@@ -261,6 +278,7 @@ function resolveIdentityCreativeConstraints(input = {}) {
   ];
   const { resolved, decisions, byField } = resolveFields(candidates);
   validateIdentityCount(byField);
+  validatePreserveIdentity(resolved, byField, decisions);
 
   const forbidden = forbiddenValues(input.userRequirements);
   if (forbidden.length && resolved.contactSurface && surfaceIsForbidden(resolved.contactSurface, forbidden)) {
@@ -302,6 +320,14 @@ function resolveIdentityCreativeConstraints(input = {}) {
     });
   }
   forbiddenChanges.push(...forbidden.map((value) => ({ field: "user_forbidden", value, source: "user_requirement", text: `Do not include ${value}.` })));
+  if (Array.isArray(resolved.preserveIdentity) && resolved.preserveIdentity.length) {
+    forbiddenChanges.push({
+      field: "user_preserve_identity",
+      values: clone(resolved.preserveIdentity),
+      source: "user_requirement",
+      text: `Do not alter user-preserved identity targets: ${resolved.preserveIdentity.join(", ")}.`
+    });
+  }
 
   return {
     allowedChanges: clone(Array.isArray(identity.allowedChanges) ? identity.allowedChanges : []),

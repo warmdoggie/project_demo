@@ -464,14 +464,22 @@ async function main() {
       copy: { source: "product_observation", text: unsafeObservationCopy, factRef: null }
     }, { productIdentity: { textAnchors: [], visualObservations: [] }, verifiedFacts: {} })), "VALIDATION_ERROR", `Unreferenced commercial product observation is rejected: ${unsafeObservationCopy}`);
   }
-  const safeObservationCopy = validateIdentityCreativeItem({
+  for (const [index, unsafeObservationCopy] of ["FDA approved", "fDa ApPrOvEd", "Approved by the FDA", "Dermatologist recommended", "Recommended by dermatologists", "Eliminates wrinkles", "Wrinkles are visibly eliminated"].entries()) {
+    await expectReject(() => Promise.resolve(validateIdentityCreativeItem({
+      ...copyFreeHero,
+      copy: { source: "product_observation", text: unsafeObservationCopy, factRef: `observation_finish_${index}` }
+    }, {
+      productIdentity: { textAnchors: [], visualObservations: [{ observationId: `observation_finish_${index}`, type: "finish", description: unsafeObservationCopy, confidence: 0.96 }] },
+      verifiedFacts: {}
+    })), "VALIDATION_ERROR", `Provider-controlled physical type cannot authorize observation copy: ${unsafeObservationCopy}`);
+  }
+  await expectReject(() => Promise.resolve(validateIdentityCreativeItem({
     ...copyFreeHero,
     copy: { source: "product_observation", text: "Glossy transparent finish", factRef: "observation_finish" }
   }, {
     productIdentity: { textAnchors: [], visualObservations: [{ observationId: "observation_finish", type: "finish", description: "Glossy transparent finish", confidence: 0.96 }] },
     verifiedFacts: {}
-  });
-  expect(safeObservationCopy.copy.factRef === "observation_finish", "Evidence-backed non-commercial visual observation remains available for neutral copy");
+  })), "VALIDATION_ERROR", "Visual observations remain non-ad-copy unless promoted to a verified factRef");
   const identityOnlyVariants = [
     { collection: "textAnchors", field: "text", value: "FRAME TEXT" },
     { collection: "logoAnchors", field: "value", value: "FRAME VALUE" },

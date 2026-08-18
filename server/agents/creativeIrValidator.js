@@ -157,25 +157,6 @@ function verifiedFactMap(value) {
   return result;
 }
 
-const SAFE_PRODUCT_OBSERVATION_TYPES = new Set(["color", "material", "geometry", "shape", "structure", "proportion", "finish", "dimension", "component_relation", "surface", "texture"]);
-const COMMERCIAL_OBSERVATION_COPY = /(?:clinically|proven|cure|treat|heals?|acne|whiten|anti[\s-]?aging|best[\s-]?seller|#\s*1|number\s+one|certif|contains?\s+[\p{L}\p{N}]|retinol|vitamin|hyaluronic|ingredient|销量|第一|美白|祛斑|抗衰|治疗|认证|含有|成分)/iu;
-
-function resolveAuthorizedProductObservation(productIdentity, copyText, observationRef) {
-  if (!observationRef || !copyText || COMMERCIAL_OBSERVATION_COPY.test(copyText)) return null;
-  const observation = (Array.isArray(productIdentity?.visualObservations) ? productIdentity.visualObservations : [])
-    .find((item) => String(item?.observationId || "").trim() === observationRef);
-  if (!observation || observation.authorization === "visual_identity_only") return null;
-  const type = String(observation.type || observation.category || observation.observationType || "").trim().toLowerCase();
-  if (!SAFE_PRODUCT_OBSERVATION_TYPES.has(type)
-    || !Number.isFinite(observation.confidence) || observation.confidence < 0.8
-    || observation.conflicting === true || observation.conflict === true || observation.status === "conflicting"
-    || observation.occluded === true || observation.isOccluded === true || ["occluded", "hidden"].includes(observation.visibility)) return null;
-  const descriptions = [observation.observation, observation.description, observation.value, observation.name, observation.label, observation.content]
-    .filter((value) => typeof value === "string" && value.trim())
-    .map((value) => value.trim());
-  return descriptions.includes(copyText) ? observation : null;
-}
-
 function validateIdentityCreativeItem(value, context = {}) {
   const item = object(value, "identityCreativeItem");
   exactKeys(item, ["slotType", "slotInstanceId", "slotIndex", "conceptId", "diversityAssignment", "layoutIr", "copy"], "identityCreativeItem");
@@ -198,8 +179,8 @@ function validateIdentityCreativeItem(value, context = {}) {
       fail("Verified claim copy must exactly match a supplied verified fact", { field: "identityCreativeItem.copy" });
     }
   }
-  if (source === "product_observation" && !resolveAuthorizedProductObservation(context.productIdentity, copyText, factRef)) {
-    fail("Product observation copy requires an exact, traceable non-commercial visual observation", { field: "identityCreativeItem.copy" });
+  if (source === "product_observation") {
+    fail("Visual observations cannot authorize advertising copy; use an exact verified factRef", { field: "identityCreativeItem.copy" });
   }
   const diversityAssignment = object(item.diversityAssignment, "identityCreativeItem.diversityAssignment");
   if (Object.hasOwn(diversityAssignment, "contactMode")) {
@@ -381,4 +362,4 @@ function validateCreativeIr(items, slots, factRegistry, context = {}) {
   return items.map((item, index) => validateCreativeItem(item, slots[index], factRegistry, context));
 }
 
-module.exports = { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, resolveAuthorizedProductObservation, validateCreativeIr, validateIdentityCreativeItem, validateLayoutIr };
+module.exports = { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem, validateLayoutIr };

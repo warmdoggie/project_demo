@@ -61,6 +61,29 @@ const visualAnalysis = {
 };
 const identity = buildProductIdentityIr({ facts: identityFacts, identityAssets, visualAnalysis });
 
+const adversarialPhysicalTypeClaims = [
+  "FDA approved", "fDa ApPrOvEd", "Approved by the FDA",
+  "Dermatologist recommended", "Recommended by dermatologists",
+  "Eliminates wrinkles", "Wrinkles are visibly eliminated"
+];
+for (const [index, claim] of adversarialPhysicalTypeClaims.entries()) {
+  const observationId = `mislabeled_physical_claim_${index}`;
+  const adversarialIdentity = buildProductIdentityIr({
+    facts: identityFacts,
+    identityAssets,
+    visualAnalysis: {
+      ...visualAnalysis,
+      visualObservations: [...visualAnalysis.visualObservations, { observationId, type: "finish", description: claim, confidence: 0.96 }]
+    }
+  });
+  expect(!adversarialIdentity.visualObservations.some((entry) => entry.observationId === observationId), `Provider-controlled finish type cannot authorize commercial semantics: ${claim}`);
+  expect(adversarialIdentity.uncertainties.some((entry) => entry.observationId === observationId && entry.authorization === "none"), `Commercial semantics remain unauthorized uncertainty: ${claim}`);
+  expectValidationError(() => validateProductIdentityIr({
+    ...identity,
+    visualObservations: [...identity.visualObservations, { observationId, type: "finish", description: claim, confidence: 0.96 }]
+  }, identityAssets), `Standalone ProductIdentityIR validation rejects mislabeled commercial semantics: ${claim}`);
+}
+
 expect(identity.schemaVersion === "product-identity-ir-v2", "Product Identity IR uses the v2 schema");
 expect(identity.referenceAssets.filter((entry) => entry.role === "canonical_product_identity").length === 1, "Product Identity IR has exactly one canonical asset");
 expect(identity.referenceAssets[0].role === "canonical_product_identity" && identity.referenceAssets[0].order === 0, "Canonical identity asset is first");

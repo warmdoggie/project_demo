@@ -202,6 +202,13 @@ async function createPromptOptimization(input = {}, actorInput) {
     preserve: safeInput.preserve,
     forbid: safeInput.forbid
   });
+  if (pipelineVersion === "identity_creative_v1") {
+    structureIdentityCreativeHardRequirements({
+      planDirection: brief.appearanceText,
+      preserve: brief.preserve,
+      forbid: brief.forbid
+    });
+  }
   const groupedClaimCandidates = (factsSnapshot.skuFacts || []).flatMap((sku) => {
     const identity = [sku?.skuCode, sku?.label].map(text).filter(Boolean).join(" | ") || text(sku?.skuId);
     return (sku?.facts?.claims || []).map((claim) => `SKU ${identity} · claims: ${text(claim)}`).filter((claim) => !claim.endsWith(": "));

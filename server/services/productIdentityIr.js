@@ -16,6 +16,15 @@ const SAFE_IDENTITY_TEXT_CLASSIFICATIONS = new Set([
 const NON_TEXT_OBSERVATION_TYPES = new Set([
   "color", "material", "geometry", "shape", "structure", "proportion", "finish", "dimension", "component_relation"
 ]);
+const PHYSICAL_ENGLISH_TOKENS = new Set([
+  "bottle", "body", "cap", "component", "relation", "between", "above", "below", "front", "side",
+  "round", "circular", "cylindrical", "rectangular", "oval", "square", "slender", "tall", "wide", "narrow",
+  "glass", "plastic", "metal", "paper", "acrylic", "wood", "fabric", "rubber", "ceramic",
+  "red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "black", "white", "gray", "grey", "gold", "silver",
+  "glossy", "matte", "transparent", "translucent", "opaque", "reflective", "smooth", "textured", "frosted", "polished", "satin", "metallic", "clear", "pearlescent",
+  "surface", "finish", "texture", "coating", "shape", "geometry", "structure", "proportion", "material", "color"
+]);
+const PHYSICAL_CHINESE_DESCRIPTION = /^(?:直接可见的)?(?:瓶身|瓶盖|主体|部件|轮廓|几何|形状|结构|比例|表面|饰面|质感|涂层|材质|颜色|波浪形|圆柱形|矩形|圆形|椭圆形|方形|细长|修长|宽|窄|玻璃|塑料|金属|纸|木|织物|橡胶|陶瓷|红|橙|黄|绿|蓝|紫|粉|棕|黑|白|灰|金|银|光泽|亮面|哑光|磨砂|透明|半透明|不透明|反光|光滑|纹理|磨砂|抛光|缎面|金属感|珠光|位于|之间|上方|下方|观察)+$/u;
 const IMMUTABLE_FIELDS = new Set([
   "schemaVersion", "canonicalPrimaryAssetId", "referenceAssets", "components", "relations",
   ...ANCHOR_FIELDS, "componentId", "type", "name", "parentComponentId", "geometry", "proportions",
@@ -98,6 +107,26 @@ function hasSafeIdentityTextClassification(value) {
 function hasExplicitNonTextObservationType(value) {
   return [value?.type, value?.category, value?.observationType]
     .some((item) => NON_TEXT_OBSERVATION_TYPES.has(String(item || "").trim().toLowerCase()));
+}
+
+function observationDescriptions(value) {
+  return [value?.observation, value?.description, value?.value, value?.name, value?.label, value?.content]
+    .filter((item) => typeof item === "string" && item.trim())
+    .map((item) => item.normalize("NFKC").trim());
+}
+
+function isVisuallyVerifiablePhysicalObservation(value) {
+  const type = [value?.type, value?.category, value?.observationType]
+    .map((item) => String(item || "").trim().toLowerCase())
+    .find((item) => NON_TEXT_OBSERVATION_TYPES.has(item));
+  const descriptions = observationDescriptions(value);
+  if (!type || descriptions.length !== 1) return false;
+  const description = descriptions[0];
+  if (/^[\p{Script=Han}\s，。、；：·-]+$/u.test(description)) {
+    return PHYSICAL_CHINESE_DESCRIPTION.test(description.replace(/[\s，。、；：·-]+/gu, ""));
+  }
+  const tokens = description.toLowerCase().match(/[a-z]+/g) || [];
+  return tokens.length > 0 && tokens.length <= 8 && tokens.every((token) => PHYSICAL_ENGLISH_TOKENS.has(token));
 }
 
 function isVisibleTextCandidate(value, field) {
@@ -218,12 +247,20 @@ function validateProductIdentityIr(value, assets = []) {
     object(observation, `productIdentityIr.visualObservations.${index}`);
     if (isClaimObservation(observation)) fail("Visual observations cannot become product claims", { field: `productIdentityIr.visualObservations.${index}` });
     if (isPromotionalImageText(observation)) fail("Promotional image text must remain uncertainty", { field: `productIdentityIr.visualObservations.${index}` });
+    const visibleText = isVisibleTextCandidate(observation, "visualObservations");
+    if (!visibleText && !isVisuallyVerifiablePhysicalObservation(observation)) {
+      fail("Visual observations require bounded, visually verifiable physical semantics", { field: `productIdentityIr.visualObservations.${index}` });
+    }
     if (isVisibleTextCandidate(observation, "visualObservations") && !hasSafeIdentityTextClassification(observation)) {
       fail("Visible image text requires an explicit safe identity-text classification", { field: `productIdentityIr.visualObservations.${index}.textClassification` });
     }
     if (isVisibleTextCandidate(observation, "visualObservations")
       && (observation.source !== "image_text" || observation.authorization !== "visual_identity_only")) {
       fail("Visible image text observations are authorized for visual identity only", { field: `productIdentityIr.visualObservations.${index}` });
+    }
+    if (!visibleText && (observation.source !== "visual_analysis"
+      || observation.authorization !== "visual_observation_only" || observation.classification !== "physical_observation")) {
+      fail("Physical observations remain observation-only and cannot authorize advertising copy", { field: `productIdentityIr.visualObservations.${index}` });
     }
     if (!validConfidence(observation.confidence) || observation.confidence < MIN_TRUSTED_CONFIDENCE || isConflicting(observation) || isOccluded(observation)) {
       fail("Low-confidence, conflicting, or occluded visual observations must remain uncertainties", { field: `productIdentityIr.visualObservations.${index}` });
@@ -391,13 +428,16 @@ function buildProductIdentityIr({ facts = {}, identityAssets = [], visualAnalysi
     object(observation, `visualAnalysis.visualObservations.${index}`);
     const confidence = observation.confidence;
     const visibleText = isVisibleTextCandidate(observation, "visualObservations");
-    const reason = isClaimObservation(observation) || isPromotionalImageText(observation)
+    const physicalObservation = isVisuallyVerifiablePhysicalObservation(observation);
+    const reason = isClaimObservation(observation) || isPromotionalImageText(observation) || (!visibleText && !physicalObservation)
       || (visibleText && !hasSafeIdentityTextClassification(observation)) ? "unverified_visual_claim"
       : isConflicting(observation) ? "conflicting"
         : isOccluded(observation) ? "occluded"
         : !validConfidence(confidence) || confidence < MIN_TRUSTED_CONFIDENCE ? "low_confidence" : null;
     if (reason) uncertainties.push(normalizedUncertainty(observation, observation.observationId || `observation_${index + 1}`, reason, visibleText ? "image_text" : undefined));
-    else visualObservations.push(visibleText ? { ...clone(observation), source: "image_text", authorization: "visual_identity_only" } : clone(observation));
+    else visualObservations.push(visibleText
+      ? { ...clone(observation), source: "image_text", authorization: "visual_identity_only" }
+      : { ...clone(observation), source: "visual_analysis", authorization: "visual_observation_only", classification: "physical_observation" });
   }
 
   const mustPreserve = [

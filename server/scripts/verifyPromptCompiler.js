@@ -173,6 +173,20 @@ async function main() {
   expect(resolution.decisions.some((decision) => decision.removedSource === "planner"), "Constraint decisions identify removed Planner values");
   expect(resolution.forbiddenChanges.some((change) => String(change.text || change).includes("pedestal")), "User hard prohibitions reach negative instructions");
 
+  const preserveResolution = resolveIdentityCreativeConstraints({
+    userRequirements: { preserveIdentity: ["product_identity", "logo", "packaging_text", "color", "material", "structure"] }
+  });
+  expect(preserveResolution.resolvedCreative.preserveIdentity?.join(",") === "product_identity,logo,packaging_text,color,material,structure", "Bounded preserve targets resolve at user-requirement priority");
+  expect(preserveResolution.decisions.some((decision) => decision.field === "preserveIdentity" && decision.action === "enforced_user_preservation"), "Resolver records executable user preservation as a structured decision");
+  expect(preserveResolution.forbiddenChanges.some((change) => change.field === "user_preserve_identity" && change.values?.includes("logo")), "Preserve targets enter the negative control contract");
+  const preserveCompiled = compileIdentityCreativePrompt({
+    ...identityFixture,
+    resolvedCreative: preserveResolution.resolvedCreative,
+    forbiddenChanges: preserveResolution.forbiddenChanges,
+    copy: { source: "none", text: null, factRef: null }
+  });
+  expect(preserveCompiled.renderedPromptText.includes("preserveIdentity: product_identity -> logo -> packaging_text -> color -> material -> structure"), "Compiler emits canonical preserve controls without raw preserve prose");
+
   const styleResolution = resolveIdentityCreativeConstraints({ style: styleFixture });
   expect(styleResolution.resolvedCreative.compositionFamily === styleFixture.composition.layoutFamily, "Style IR layout family maps to structured composition");
   expect(styleResolution.resolvedCreative.informationDensity === styleFixture.composition.visualDensity, "Style IR visual density maps to structured information density");
@@ -319,14 +333,35 @@ async function main() {
     ...identityFixture.identity,
     visualObservations: [{ observationId: "observation_finish", type: "finish", description: "Glossy transparent finish", confidence: 0.96 }]
   };
-  const safeObservationCompiled = compileIdentityCreativePrompt({
-    ...identityFixture,
-    identity: observationIdentity,
-    resolvedCreative: {},
-    forbiddenChanges: [],
-    copy: { source: "product_observation", text: "Glossy transparent finish", factRef: "observation_finish" }
-  });
-  expect(safeObservationCompiled.renderedPromptText.includes("source=product_observation; text=Glossy transparent finish; factRef=observation_finish"), "Compiler retains traceable neutral visual-observation copy");
+  for (const [index, unsafeObservationCopy] of ["FDA approved", "fDa ApPrOvEd", "Approved by the FDA", "Dermatologist recommended", "Recommended by dermatologists", "Eliminates wrinkles", "Wrinkles are visibly eliminated"].entries()) {
+    let mislabeledObservationError;
+    try {
+      compileIdentityCreativePrompt({
+        ...identityFixture,
+        identity: {
+          ...identityFixture.identity,
+          visualObservations: [{ observationId: `observation_finish_${index}`, type: "finish", description: unsafeObservationCopy, confidence: 0.96 }]
+        },
+        resolvedCreative: {}, forbiddenChanges: [],
+        copy: { source: "product_observation", text: unsafeObservationCopy, factRef: `observation_finish_${index}` }
+      });
+    } catch (error) {
+      mislabeledObservationError = error;
+    }
+    expect(mislabeledObservationError?.code === "UNRESOLVABLE_CONSTRAINT", `Compiler rejects commercial semantics mislabeled as physical observation: ${unsafeObservationCopy}`);
+  }
+  let neutralObservationCopyError;
+  try {
+    compileIdentityCreativePrompt({
+      ...identityFixture,
+      identity: observationIdentity,
+      resolvedCreative: {}, forbiddenChanges: [],
+      copy: { source: "product_observation", text: "Glossy transparent finish", factRef: "observation_finish" }
+    });
+  } catch (error) {
+    neutralObservationCopyError = error;
+  }
+  expect(neutralObservationCopyError?.code === "UNRESOLVABLE_CONSTRAINT", "Compiler requires advertising copy to use verified fact authority rather than visual observations");
 
   const identityPipeline = getPromptPipeline("identity_creative_v1");
   const registryCompiled = identityPipeline.compilePrompt({

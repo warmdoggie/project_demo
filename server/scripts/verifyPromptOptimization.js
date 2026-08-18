@@ -90,11 +90,21 @@ async function main() {
   );
 
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+  const planCountBeforeAmbiguousPreserve = (await readDatabase()).promptOptimizationPlans.length;
+  await expectReject(() => createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", sourceAssetIds: ["asset_standard"] },
+    selectedSlotIds: ["hero"],
+    preserve: ["red ribbon"]
+  }, "designer_1"), "UNRESOLVABLE_CONSTRAINT", "Ambiguous bare preserve input fails closed before identity-plan persistence");
+  expect((await readDatabase()).promptOptimizationPlans.length === planCountBeforeAmbiguousPreserve, "Ambiguous preserve input writes no plan");
   const identityCreated = await createPromptOptimization({
     taskId: "task_temugloss",
     pipelineVersion: "identity_creative_v1",
     productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", claims: ["High shine finish"], sourceAssetIds: ["asset_standard"] },
     styleReferenceAssetIds: ["asset_style"],
+    preserve: ["product identity", "logo", "packaging text", "color", "material", "structure"],
     appearanceText: "Front view at eye level",
     suiteSlots: [{ slotType: "hero", slotInstanceId: "identity_hard_requirement_hero", userDirection: "Top-down product view, no pedestal" }]
   }, "designer_1");
@@ -152,6 +162,10 @@ async function main() {
   expect(identityPlanned.items[0].renderedPromptText.includes("cameraView: top_down") && identityPlanned.items[0].renderedPromptText.includes("elevation: top_down"), "Per-slot top-down hard requirement overrides lower-priority style and suite camera choices");
   expect(identityPlanned.items[0].renderedPromptText.includes("contactSurface: none") && identityPlanned.items[0].negativePrompt.includes("pedestal"), "Per-slot no-pedestal hard requirement removes the lower-priority contact surface before compilation");
   expect(!identityPlanned.items[0].renderedPromptText.includes("Top-down product view, no pedestal"), "Raw natural-language direction is never appended to the compiled prompt");
+  expect(identityPlanned.items[0].hardRequirements?.preserveIdentity?.join(",") === "product_identity,logo,packaging_text,color,material,structure", "Production planning persists bounded executable preserve targets");
+  expect(identityPlanned.items[0].renderedPromptText.includes("preserveIdentity: product_identity -> logo -> packaging_text -> color -> material -> structure"), "Production compilation emits structured preserve controls");
+  expect(identityPlanned.items[0].negativeInstructions.some((instruction) => instruction.field === "user_preserve_identity" && instruction.values?.includes("logo")), "Production resolver carries preserve targets into immutable negative controls");
+  expect(!identityPlanned.items[0].renderedPromptText.includes("product identity,logo,packaging text"), "Raw preserve input is never appended to the compiled prompt");
   const analyzedStyle = identityAnalyzed.plan.styleIr;
   const styleMarker = analyzedStyle.composition.layoutFamily;
   expect(JSON.stringify(conceptPlanningInput.styleIr) === JSON.stringify(analyzedStyle), "Concept planning receives the sanitized analyzed Style IR");

@@ -42,20 +42,40 @@ function parseDirection(value) {
   return result;
 }
 
+const PRESERVE_TARGETS = Object.freeze([
+  ["product_identity", /^(?:product(?: identity)?|entire product|identity|产品身份|产品本体|商品本体)$/iu],
+  ["logo", /^(?:logo|brand mark|标志|徽标)$/iu],
+  ["packaging_text", /^(?:packag(?:e|ing) text|text|包装文字|包装文本|包装文案)$/iu],
+  ["color", /^(?:colou?r|colou?rs|颜色|色彩)$/iu],
+  ["material", /^(?:material|materials|材质|材料)$/iu],
+  ["structure", /^(?:structure|shape|geometry|结构|形状|几何)$/iu]
+]);
+
+function parsePreserve(values) {
+  if (!Array.isArray(values)) return [];
+  return unique(values.flatMap((value) => {
+    const source = String(value || "").normalize("NFKC").trim();
+    if (!source) return [];
+    const target = PRESERVE_TARGETS.find(([, pattern]) => pattern.test(source))?.[0];
+    if (!target) conflict("preserve target is ambiguous or unsupported", [source]);
+    return [target];
+  }));
+}
+
 function structureIdentityCreativeHardRequirements({ planDirection, slotDirection, preserve = [], forbid = [] } = {}) {
   const plan = parseDirection(planDirection);
   const slot = parseDirection(slotDirection);
+  const preserveIdentity = parsePreserve(preserve);
+  if (preserveIdentity.length) plan.preserveIdentity = preserveIdentity;
   const merged = {
     ...plan,
     ...slot,
-    preserve: unique([...(Array.isArray(preserve) ? preserve : [])].map((item) => String(item || "").trim())),
     forbidden: unique([
       ...(Array.isArray(forbid) ? forbid : []),
       ...(plan.forbidden || []),
       ...(slot.forbidden || [])
     ].map((item) => String(item || "").trim()))
   };
-  if (!merged.preserve.length) delete merged.preserve;
   if (!merged.forbidden.length) delete merged.forbidden;
   return { plan, slot, merged };
 }
