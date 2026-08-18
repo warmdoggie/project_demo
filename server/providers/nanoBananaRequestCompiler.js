@@ -64,12 +64,16 @@ function requireNanoResolution(value) {
   return resolution;
 }
 
+function nanoNegativeInstructionTexts(value) {
+  return Array.isArray(value)
+    ? value.map((item) => String(item?.text || item || "").trim()).filter(Boolean)
+    : [];
+}
+
 function requestPrompt(input) {
   if (typeof input.prompt === "string") return requiredText(input.prompt, "prompt");
   const prompt = requiredText(input.prompt?.renderedPromptText || input.prompt?.userPrompt, "prompt");
-  const negative = Array.isArray(input.prompt?.negativeInstructions)
-    ? input.prompt.negativeInstructions.map((item) => String(item?.text || item || "").trim()).filter(Boolean)
-    : [];
+  const negative = nanoNegativeInstructionTexts(input.prompt?.negativeInstructions);
   return negative.length ? `${prompt}\n\n[Must avoid]\n${negative.join("\n")}` : prompt;
 }
 
@@ -192,6 +196,7 @@ module.exports = {
   NANO_BANANA_MODELS,
   NANO_BODY_KEYS,
   compileNanoBananaRequest,
+  nanoNegativeInstructionTexts,
   requireNanoResolution,
   requireNanoSize
 };

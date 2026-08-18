@@ -77,8 +77,8 @@ async function runSlot(jobId, slotId) {
       const current = await readDatabase();
       const persistedJob = current.generationJobs.find((item) => item.id === jobId);
       if (!persistedJob) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
-      generationService.assertIdentityGenerationProvenance(persistedJob, current);
-      executionJob = persistedJob;
+      const trustedProvenance = generationService.assertIdentityGenerationProvenance(persistedJob, current);
+      executionJob = { ...persistedJob, ...trustedProvenance };
       executionSlot = persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
       task = current.tasks.find((item) => item.id === persistedJob.taskId) || task;
       assets = persistedJob.inputAssetIds.map((id) => current.assets.find((asset) => asset.id === id)).filter(Boolean);

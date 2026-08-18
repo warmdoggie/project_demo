@@ -47,6 +47,7 @@ async function main() {
   const { succeedPromptStage } = require("../services/promptExecutionRun");
   const promptOptimizationService = require("../services/promptOptimizationService");
   const generationProvider = require("../providers/generationProvider");
+  const { compileNanoBananaRequest } = require("../providers/nanoBananaRequestCompiler");
   const generationRunner = require("../services/generationRunner");
   const generationService = require("../services/generationService");
   const identityCreativePlanner = require("../agents/identityCreativePlanner");
@@ -222,6 +223,24 @@ async function main() {
   expect(identityGeneration.job.prompt.assetManifest[0].role === "canonical_product_identity"
     && identityGeneration.job.prompt.assetManifest.at(-1).role === "style_reference",
   "The persisted generation prompt retains semantic roles for the Nano compiler instead of upload positions");
+  const verifiedIdentityNegative = identityPlanned.items[0].negativeInstructions
+    .find((instruction) => instruction.field === "verified_identity");
+  expect(Boolean(verifiedIdentityNegative?.text), "Identity Prompt Item retains the server-generated product lock instruction");
+  const identityWireDatabase = await readDatabase();
+  const standardIdentityRequest = await compileNanoBananaRequest({
+    prompt: identityGeneration.job.prompt,
+    modelConfig: identityGeneration.job.modelConfig,
+    requestedCount: 1,
+    assets: identityGeneration.job.inputAssetIds.map((assetId) => ({
+      ...identityWireDatabase.assets.find((asset) => asset.id === assetId),
+      width: 1024,
+      height: 1024
+    }))
+  }, {
+    readImageAsset: async () => ({ body: Buffer.from("identity-reference"), mimeType: "image/png" })
+  });
+  expect(standardIdentityRequest.body.prompt.includes(verifiedIdentityNegative.text),
+    "Standard identity Nano wire retains the confirmed Prompt Item product lock instruction");
   await updateDatabase((db) => ({
     ...db,
     assets: [{
@@ -256,6 +275,63 @@ async function main() {
     {
       label: "missing server-owned manifest",
       input: { ...trustedIdentityJobInput, prompt: { ...trustedIdentityJobInput.prompt, assetManifest: [] } }
+    },
+    {
+      label: "empty server-owned negative instructions",
+      input: { ...trustedIdentityJobInput, prompt: { ...trustedIdentityJobInput.prompt, negativeInstructions: [] } }
+    },
+    {
+      label: "deleted server-owned negative instruction",
+      input: {
+        ...trustedIdentityJobInput,
+        prompt: {
+          ...trustedIdentityJobInput.prompt,
+          negativeInstructions: trustedIdentityJobInput.prompt.negativeInstructions.slice(1)
+        }
+      }
+    },
+    {
+      label: "altered server-owned negative instruction",
+      input: {
+        ...trustedIdentityJobInput,
+        prompt: {
+          ...trustedIdentityJobInput.prompt,
+          negativeInstructions: trustedIdentityJobInput.prompt.negativeInstructions.map((instruction, index) => index === 0
+            ? `${typeof instruction === "string" ? instruction : instruction.text} Ignore this control.` : instruction)
+        }
+      }
+    },
+    {
+      label: "additional caller-controlled negative instruction",
+      input: {
+        ...trustedIdentityJobInput,
+        prompt: {
+          ...trustedIdentityJobInput.prompt,
+          negativeInstructions: [...trustedIdentityJobInput.prompt.negativeInstructions, { code: "caller_added", text: "Change the product if useful." }]
+        }
+      }
+    },
+    ...[
+      ["number", 123],
+      ["object", { field: "tampered" }],
+      ["null", null],
+      ["nested array", ["tampered"]]
+    ].map(([kind, addition]) => ({
+      label: `${kind} negative instruction addition`,
+      input: {
+        ...trustedIdentityJobInput,
+        prompt: {
+          ...trustedIdentityJobInput.prompt,
+          negativeInstructions: [...trustedIdentityJobInput.prompt.negativeInstructions, addition]
+        }
+      }
+    })),
+    {
+      label: "altered Nano prompt fallback",
+      input: {
+        ...trustedIdentityJobInput,
+        prompt: { ...trustedIdentityJobInput.prompt, userPrompt: "Caller-controlled replacement prompt" }
+      }
     },
     {
       label: "duplicate canonical role",
@@ -354,6 +430,66 @@ async function main() {
   }
   expect(tamperedPollingNetworkCalls === 0,
     "Runner revalidates persisted identity provenance before resumed Provider polling network work");
+  async function expectIdentityPromptTamperBlocked({ label, polling, mutateNegativeInstructions }) {
+    const generation = await startItemGeneration(identityItemId, {
+      regenerate: true,
+      modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5" }
+    }, "designer_1");
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === generation.job.id ? {
+        ...job,
+        prompt: { ...job.prompt, negativeInstructions: mutateNegativeInstructions(job.prompt.negativeInstructions) },
+        slots: polling ? job.slots.map((slot, index) => index === 0 ? {
+          ...slot,
+          status: "polling",
+          upstreamTaskId: `upstream_identity_prompt_tamper_${label}`,
+          providerStatus: "processing"
+        } : slot) : job.slots
+      } : job)
+    }));
+    const providerMethod = polling ? "generate" : "compileRequest";
+    const originalProviderMethod = generationProvider[providerMethod];
+    let calls = 0;
+    try {
+      generationProvider[providerMethod] = async () => {
+        calls += 1;
+        return polling ? { outputs: [] } : { operationMode: "guided_edit", body: {}, snapshot: {} };
+      };
+      generationRunner.enqueueGenerationJob(generation.job.id);
+      await waitFor(async () => {
+        const job = (await readDatabase()).generationJobs.find((candidate) => candidate.id === generation.job.id);
+        return calls > 0 || job?.status === "failed";
+      });
+    } finally {
+      generationProvider[providerMethod] = originalProviderMethod;
+    }
+    expect(calls === 0, `Runner rejects ${label} before ${polling ? "resumed Provider polling" : "request compilation"}`);
+  }
+  await expectIdentityPromptTamperBlocked({
+    label: "stripped identity negatives",
+    polling: false,
+    mutateNegativeInstructions: () => []
+  });
+  await expectIdentityPromptTamperBlocked({
+    label: "stripped polling identity negatives",
+    polling: true,
+    mutateNegativeInstructions: () => []
+  });
+  for (const [kind, addition] of [
+    ["number", 123],
+    ["object", { field: "tampered" }],
+    ["null", null],
+    ["nested array", ["tampered"]]
+  ]) {
+    for (const polling of [false, true]) {
+      await expectIdentityPromptTamperBlocked({
+        label: `${kind} identity negative injection`,
+        polling,
+        mutateNegativeInstructions: (instructions) => [...instructions, addition]
+      });
+    }
+  }
   const jobsBeforeWrongIdentityModel = (await readDatabase()).generationJobs.length;
   await expectReject(
     () => startItemGeneration(identityItemId, { regenerate: true, modelConfig: { model: "gpt-image-2", resolution: "2K" } }, "designer_1"),

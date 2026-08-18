@@ -94,6 +94,7 @@ async function main() {
       standardAssetIds: ["asset_standard"],
       styleReferenceAssetIds: [],
       inputFingerprint: "f".repeat(64),
+      negativeInstructions: [],
       renderedPromptText: "Persist the selected generation contract"
     }]
   }));
@@ -107,6 +108,7 @@ async function main() {
     prompt: {
       userPrompt: "Persist the selected generation contract",
       renderedPromptText: "Persist the selected generation contract",
+      negativeInstructions: [],
       assetManifest: [{ assetId: "asset_standard", role: "canonical_product_identity", order: 0 }],
       inputFingerprint: "f".repeat(64)
     },

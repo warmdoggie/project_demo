@@ -39,7 +39,7 @@ const { coordinateSuiteDiversity } = require("./creativeDiversityCoordinatorV1")
 const { structureIdentityCreativeHardRequirements } = require("./identityCreativeHardRequirements");
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
-const { NANO_BANANA_MODELS } = require("../providers/nanoBananaRequestCompiler");
+const { NANO_BANANA_MODELS, nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
 const { validateConceptSet } = identityCreativePlanner;
 
 function text(value) {
@@ -1220,7 +1220,7 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
     prompt: {
       userPrompt: item.renderedPromptText,
       renderedPromptText: item.renderedPromptText,
-      negativeInstructions: item.negativeInstructions,
+      negativeInstructions: nanoNegativeInstructionTexts(item.negativeInstructions),
       assetManifest: manifest,
       inputFingerprint: item.inputFingerprint,
       negativePrompt: item.negativePrompt,

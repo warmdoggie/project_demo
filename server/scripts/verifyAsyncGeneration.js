@@ -86,6 +86,7 @@ async function main() {
         standardAssetIds: [assetId],
         styleReferenceAssetIds: [],
         inputFingerprint,
+        negativeInstructions: [],
         renderedPromptText: promptText
       }, ...db.promptOptimizationItems]
     }));
@@ -96,6 +97,7 @@ async function main() {
       prompt: {
         ...input.prompt,
         renderedPromptText: promptText,
+        negativeInstructions: [],
         assetManifest,
         inputFingerprint
       },

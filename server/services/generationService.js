@@ -12,6 +12,7 @@ const { extensionForMimeType, generationVersionKey } = require("../storage/objec
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
 const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
+const { nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -102,6 +103,15 @@ function sameIdentityValue(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function strictIdentityNegativeInstructionTexts(value) {
+  if (!Array.isArray(value) || value.some((entry) => (
+    typeof entry !== "string" || !entry.trim() || entry !== entry.trim()
+  ))) {
+    identityProvenanceMismatch("Generation Job negativeInstructions must be an exact string array");
+  }
+  return [...value];
+}
+
 function assertIdentityGenerationProvenance(jobLike, db) {
   if (jobLike?.pipelineVersion !== "identity_creative_v1") return null;
   const itemId = normalizeString(jobLike.promptOptimizationItemId);
@@ -155,10 +165,15 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     || jobLike.operationMode !== "guided_edit") {
     identityProvenanceMismatch("Generation Job reference roles do not match its Prompt Item");
   }
+  const renderedPromptText = normalizeString(item.renderedPromptText);
+  const negativeInstructionTexts = nanoNegativeInstructionTexts(item.negativeInstructions);
+  const jobNegativeInstructionTexts = strictIdentityNegativeInstructionTexts(jobLike.prompt?.negativeInstructions);
   if (!normalizeString(item.inputFingerprint)
     || normalizeString(jobLike.prompt?.inputFingerprint) !== normalizeString(item.inputFingerprint)
-    || !normalizeString(item.renderedPromptText)
-    || normalizeString(jobLike.prompt?.renderedPromptText) !== normalizeString(item.renderedPromptText)) {
+    || !renderedPromptText
+    || normalizeString(jobLike.prompt?.userPrompt) !== renderedPromptText
+    || normalizeString(jobLike.prompt?.renderedPromptText) !== renderedPromptText
+    || !sameIdentityValue(jobNegativeInstructionTexts, negativeInstructionTexts)) {
     identityProvenanceMismatch("Generation Job prompt provenance does not match its Prompt Item");
   }
 
@@ -166,7 +181,9 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     inputAssetIds: [...expectedInputAssetIds],
     prompt: {
       ...jobLike.prompt,
-      renderedPromptText: normalizeString(item.renderedPromptText),
+      userPrompt: renderedPromptText,
+      renderedPromptText,
+      negativeInstructions: [...negativeInstructionTexts],
       assetManifest: expectedManifest.map((entry) => ({ ...entry })),
       inputFingerprint: normalizeString(item.inputFingerprint)
     },
@@ -311,7 +328,11 @@ async function createGenerationJob(taskId, input, actorInput) {
   let normalized = normalizeInput(task, { ...input, createdBy: actor.id });
   assertPipelineCreationEnabled(normalized.pipelineVersion);
   if (normalized.pipelineVersion === "identity_creative_v1") {
-    normalized = { ...normalized, ...assertIdentityGenerationProvenance({ taskId, ...normalized }, db) };
+    normalized = { ...normalized, ...assertIdentityGenerationProvenance({
+      taskId,
+      ...normalized,
+      prompt: { ...normalized.prompt, negativeInstructions: input?.prompt?.negativeInstructions }
+    }, db) };
   }
   if (task.clientSubmissionId && !normalized.idempotencyKey) {
     throw createHttpError(400, "VALIDATION_ERROR", "idempotencyKey is required for a workspace task submission");
