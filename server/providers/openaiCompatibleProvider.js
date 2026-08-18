@@ -477,12 +477,6 @@ function itemLooksLikeTask(item) {
   return Boolean(taskIdFromResponse(item)) && !imagePayloadFromItem(item);
 }
 
-function taskIsPending(status) {
-  return ["pending", "queued", "running", "processing", "submitted", "created"].includes(
-    String(status || "").toLowerCase()
-  );
-}
-
 function taskIsFailed(status) {
   return ["failed", "error", "cancelled", "canceled"].includes(String(status || "").toLowerCase());
 }
