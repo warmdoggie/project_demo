@@ -2,6 +2,47 @@
   "datasetVersion": "identity-creative-eval-v1",
   "rubricVersion": "identity-creative-static-rubric-v1",
   "executableTemplates": {
+    "slotDesigns": {
+      "hero": {
+        "legacy": {
+          "composition": { "layoutType": "single_focus", "productAnchor": "center", "productScalePercent": 62, "negativeSpaceZone": "top_left" },
+          "camera": { "shotType": "medium_closeup", "viewAngle": "front_three_quarter", "elevation": "eye_level" },
+          "background": { "type": "studio_gradient", "environment": null }
+        },
+        "identity": {
+          "concept": { "conceptId": "identity-hero", "bigIdea": "Build the composition from the product's verified silhouette", "visualMetaphor": "Product geometry establishes the visual rhythm" },
+          "layoutIr": { "layoutFamily": "editorial", "readingMotion": "center to upper margin", "productZone": "center", "visualBalance": "asymmetric balance around product geometry" },
+          "diversityAssignment": { "commercialObjective": "establish_identity", "narrativeMode": "brand_statement", "shotScale": "medium_closeup", "viewAngle": "front", "compositionFamily": "editorial", "contactMode": "none" },
+          "resolvedCreative": { "commercialObjective": "establish_identity", "productState": "display_ready", "narrativeMode": "brand_statement", "shotScale": "medium_closeup", "cameraView": "front", "compositionFamily": "editorial", "interaction": "none", "contactSurface": "none", "environment": "studio", "backgroundType": "studio_gradient" }
+        }
+      },
+      "product_detail": {
+        "legacy": {
+          "composition": { "layoutType": "macro_detail", "productAnchor": "center", "productScalePercent": 70, "negativeSpaceZone": "top_right" },
+          "camera": { "shotType": "macro", "viewAngle": "front", "elevation": "eye_level" },
+          "background": { "type": "studio_solid", "environment": null }
+        },
+        "identity": {
+          "concept": { "conceptId": "verified-material-detail", "bigIdea": "Reveal one verified material and construction detail at close range", "visualMetaphor": "Surface evidence becomes the landscape" },
+          "layoutIr": { "layoutFamily": "cropped_detail", "readingMotion": "detail to material edge", "productZone": "cropped center", "visualBalance": "tight material-led crop" },
+          "diversityAssignment": { "commercialObjective": "reveal_craft", "narrativeMode": "material_study", "shotScale": "macro", "viewAngle": "top_down", "compositionFamily": "cropped_detail", "contactMode": "natural_surface" },
+          "resolvedCreative": { "commercialObjective": "reveal_craft", "productState": "detail_exposed", "narrativeMode": "material_study", "shotScale": "macro", "cameraView": "top_down", "elevation": "top_down", "compositionFamily": "cropped_detail", "interaction": "isolated_detail", "contactSurface": "natural_surface", "environment": "material_context", "backgroundType": "material_field" }
+        }
+      },
+      "usage_scene": {
+        "legacy": {
+          "composition": { "layoutType": "contextual_use", "productAnchor": "center_right", "productScalePercent": 45, "negativeSpaceZone": "top_left" },
+          "camera": { "shotType": "wide", "viewAngle": "front_three_quarter", "elevation": "eye_level" },
+          "background": { "type": "lifestyle", "environment": "interior" }
+        },
+        "identity": {
+          "concept": { "conceptId": "credible-use-context", "bigIdea": "Let the product's verified function organize a believable use moment", "visualMetaphor": "The product is the active hinge of the scene" },
+          "layoutIr": { "layoutFamily": "contextual_scene", "readingMotion": "context to product action", "productZone": "center right", "visualBalance": "environmental balance around the active product" },
+          "diversityAssignment": { "commercialObjective": "demonstrate_use", "narrativeMode": "lived_demonstration", "shotScale": "medium", "viewAngle": "front_three_quarter", "compositionFamily": "contextual_scene", "contactMode": "natural_surface" },
+          "resolvedCreative": { "commercialObjective": "demonstrate_use", "productState": "actively_used", "narrativeMode": "lived_demonstration", "shotScale": "medium", "cameraView": "front_three_quarter", "compositionFamily": "contextual_scene", "interaction": "in_use", "contactSurface": "natural_surface", "environment": "real_use_context", "backgroundType": "real_use_context" }
+        }
+      }
+    },
     "legacyPackage": {
       "creativeIr": {
         "slotId": "hero",
@@ -151,7 +192,7 @@
       "syntheticDescriptor": "transparent reflective pump bottle with dense small label text on one white-background identity view",
       "traits": ["transparent", "reflective", "small_text", "single_white_background"],
       "productCategory": "beauty",
-      "slotSnapshot": ["hero"],
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
       "factSnapshot": {
         "productName": "Aster Clear Pump",
         "brand": "ASTER",
@@ -165,15 +206,14 @@
           "id": "bottle_front",
           "role": "canonical_product_identity",
           "order": 0,
-          "mockUrl": "mock-local:bottle-front",
+          "path": "identityCreativeEvaluationAssets/bottle_front.png",
           "mimeType": "image/png",
-          "width": 1600,
-          "height": 1600,
-          "content": "synthetic-transparent-reflective-bottle-front-v1",
-          "sha256": "742a11dadb529a76f6d367a9ba1274d9c509966e7df8acc0fae7589331d4ed17"
+          "width": 384,
+          "height": 384,
+          "sha256": "6d6ef0e5bbb130a780a30337da6c2def96049928ac514ba4b2818f16897671f9"
         }
       ],
-      "assetSnapshotHashes": ["742a11dadb529a76f6d367a9ba1274d9c509966e7df8acc0fae7589331d4ed17"],
+      "assetSnapshotHashes": ["6d6ef0e5bbb130a780a30337da6c2def96049928ac514ba4b2818f16897671f9"],
       "aspectRatio": "1:1",
       "resolution": "2K",
       "rubricVersion": "identity-creative-static-rubric-v1",
@@ -227,7 +267,7 @@
       "syntheticDescriptor": "multi-component dual-head handheld device with asymmetric controls and two verified viewing angles",
       "traits": ["multi_component_dual_head", "multi_angle"],
       "productCategory": "electronics",
-      "slotSnapshot": ["hero"],
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
       "factSnapshot": {
         "productName": "Orbit Twin Tool",
         "brand": "ORBIT",
@@ -241,28 +281,26 @@
           "id": "device_front",
           "role": "canonical_product_identity",
           "order": 0,
-          "mockUrl": "mock-local:device-front",
+          "path": "identityCreativeEvaluationAssets/device_front.png",
           "mimeType": "image/png",
-          "width": 1600,
-          "height": 1600,
-          "content": "synthetic-dual-head-device-front-v1",
-          "sha256": "a1179f777a88600d7c4cb26ec44c0ad4b73c2a5d9ce33afa45d6a97abcd001cd"
+          "width": 384,
+          "height": 384,
+          "sha256": "b15b9b395eda1a842e167fe3c84b02361f1f95f1d64d2ae4a6c3d60149eb2dfc"
         },
         {
           "id": "device_side",
           "role": "product_identity_detail",
           "order": 1,
-          "mockUrl": "mock-local:device-side",
+          "path": "identityCreativeEvaluationAssets/device_side.png",
           "mimeType": "image/png",
-          "width": 1400,
-          "height": 1600,
-          "content": "synthetic-dual-head-device-side-v1",
-          "sha256": "e869a95dede7f61d4617ab09e5c06372a7c245df904b0920fd89aeb72145d66e"
+          "width": 384,
+          "height": 384,
+          "sha256": "4d17c271d8d9481dc1f7ac9602c0d464812142473c20366a0c990952fbf72a2b"
         }
       ],
       "assetSnapshotHashes": [
-        "a1179f777a88600d7c4cb26ec44c0ad4b73c2a5d9ce33afa45d6a97abcd001cd",
-        "e869a95dede7f61d4617ab09e5c06372a7c245df904b0920fd89aeb72145d66e"
+        "b15b9b395eda1a842e167fe3c84b02361f1f95f1d64d2ae4a6c3d60149eb2dfc",
+        "4d17c271d8d9481dc1f7ac9602c0d464812142473c20366a0c990952fbf72a2b"
       ],
       "aspectRatio": "4:5",
       "resolution": "2K",
@@ -299,7 +337,7 @@
       "syntheticDescriptor": "three color SKUs with packaging box and two verified accessories",
       "traits": ["multi_sku", "packaging_accessories"],
       "productCategory": "home",
-      "slotSnapshot": ["hero"],
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
       "factSnapshot": {
         "productName": "Luma Three Finish Set",
         "brand": "LUMA",
@@ -313,15 +351,14 @@
           "id": "sku_set_front",
           "role": "canonical_product_identity",
           "order": 0,
-          "mockUrl": "mock-local:sku-set-front",
+          "path": "identityCreativeEvaluationAssets/sku_set_front.png",
           "mimeType": "image/png",
-          "width": 1800,
-          "height": 1800,
-          "content": "synthetic-three-sku-packaging-accessories-v1",
-          "sha256": "aa182cd923c4ad9bfdde44a7bd320bc5594a481c2e917c3c1fd2244fb701c59e"
+          "width": 384,
+          "height": 384,
+          "sha256": "bc01878566abc737578e8005e53c64ea893272b9dde9e9e101b3063ea340a744"
         }
       ],
-      "assetSnapshotHashes": ["aa182cd923c4ad9bfdde44a7bd320bc5594a481c2e917c3c1fd2244fb701c59e"],
+      "assetSnapshotHashes": ["bc01878566abc737578e8005e53c64ea893272b9dde9e9e101b3063ea340a744"],
       "aspectRatio": "1:1",
       "resolution": "2K",
       "rubricVersion": "identity-creative-static-rubric-v1",
@@ -357,7 +394,7 @@
       "syntheticDescriptor": "single product identity with editorial and architectural style references",
       "traits": ["multi_style", "single_white_background"],
       "productCategory": "apparel",
-      "slotSnapshot": ["hero"],
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
       "factSnapshot": {
         "productName": "Arc Fold Bag",
         "brand": "ARC",
@@ -371,40 +408,37 @@
           "id": "bag_front",
           "role": "canonical_product_identity",
           "order": 0,
-          "mockUrl": "mock-local:bag-front",
+          "path": "identityCreativeEvaluationAssets/bag_front.png",
           "mimeType": "image/png",
-          "width": 1600,
-          "height": 1600,
-          "content": "synthetic-arc-fold-bag-front-v1",
-          "sha256": "b002811b7ec519c83580e7c027757d95391acd0367e63296a4df0181fdb53c3f"
+          "width": 384,
+          "height": 384,
+          "sha256": "e32298f451ae2a025d7b76ad2ba360e7c2ad1bef1462aa27c6c2bd46b14ff39f"
         },
         {
           "id": "style_editorial",
           "role": "style_reference",
           "order": 1,
-          "mockUrl": "mock-local:style-editorial",
+          "path": "identityCreativeEvaluationAssets/style_editorial.png",
           "mimeType": "image/png",
-          "width": 1800,
-          "height": 1200,
-          "content": "synthetic-editorial-style-reference-v1",
-          "sha256": "20b9202abf21dfaf8684520d4cfd8690b4352e86cf5d3fba48c5d5b713274f6d"
+          "width": 384,
+          "height": 384,
+          "sha256": "061255b6f6148e0f997aaa499e7299ce27fd6a974f8f3b1134bc42f37983687b"
         },
         {
           "id": "style_architecture",
           "role": "style_reference",
           "order": 2,
-          "mockUrl": "mock-local:style-architecture",
+          "path": "identityCreativeEvaluationAssets/style_architecture.png",
           "mimeType": "image/png",
-          "width": 1800,
-          "height": 1200,
-          "content": "synthetic-architectural-style-reference-v1",
-          "sha256": "be011fdf16cff10e44c5f5e616d2bf512989ca5403d0a68ae02c93ebb89dbe80"
+          "width": 384,
+          "height": 384,
+          "sha256": "ffeb9b3cb404ec78692884538fe552ce584cfb68489d3d9a1792b10ec3317f67"
         }
       ],
       "assetSnapshotHashes": [
-        "b002811b7ec519c83580e7c027757d95391acd0367e63296a4df0181fdb53c3f",
-        "20b9202abf21dfaf8684520d4cfd8690b4352e86cf5d3fba48c5d5b713274f6d",
-        "be011fdf16cff10e44c5f5e616d2bf512989ca5403d0a68ae02c93ebb89dbe80"
+        "e32298f451ae2a025d7b76ad2ba360e7c2ad1bef1462aa27c6c2bd46b14ff39f",
+        "061255b6f6148e0f997aaa499e7299ce27fd6a974f8f3b1134bc42f37983687b",
+        "ffeb9b3cb404ec78692884538fe552ce584cfb68489d3d9a1792b10ec3317f67"
       ],
       "aspectRatio": "3:4",
       "resolution": "2K",

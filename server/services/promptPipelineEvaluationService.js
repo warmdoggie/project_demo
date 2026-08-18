@@ -1,5 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const path = require("node:path");
+const zlib = require("node:zlib");
 const { buildFactRegistry } = require("./promptFactRegistry");
 const { getSlotSkill } = require("./temuSlotSkills");
 const { getPromptPipeline } = require("./promptPipelineRegistry");
@@ -14,13 +16,105 @@ const FIXED_FALLBACK_COPY = Object.freeze([
   "product dimensions", "product specifications", "what's included", "crafted with care",
   "explore the collection", "product ingredients", "how to use", "customer support", "choose the right option"
 ]);
+const FIXTURE_ROOT = path.resolve(__dirname, "..", "fixtures");
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const CRC32_TABLE = Object.freeze(Array.from({ length: 256 }, (_, value) => {
+  let crc = value;
+  for (let bit = 0; bit < 8; bit += 1) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+  return crc >>> 0;
+}));
 
 function fail(message) { throw new Error(message); }
 function text(value) { return typeof value === "string" ? value.trim() : ""; }
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
+function deepFreeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  Object.values(value).forEach(deepFreeze);
+  return Object.freeze(value);
+}
 function sha256(value) { return crypto.createHash("sha256").update(value).digest("hex"); }
 function stableHash(value) { return sha256(JSON.stringify(stableValue(value))); }
 function rate(numerator, denominator) { return denominator ? numerator / denominator : null; }
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) crc = CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function fixtureAssetPath(asset) {
+  const relativePath = text(asset?.path);
+  if (!relativePath || path.isAbsolute(relativePath)) fail("Fixture asset requires a relative path");
+  const resolved = path.resolve(FIXTURE_ROOT, relativePath);
+  const relativeToRoot = path.relative(FIXTURE_ROOT, resolved);
+  if (!relativeToRoot || relativeToRoot.startsWith("..") || path.isAbsolute(relativeToRoot)) {
+    fail("Fixture asset relative path must stay inside the fixture root");
+  }
+  return resolved;
+}
+
+function readPngAsset(asset) {
+  if (!asset || typeof asset !== "object" || ["content", "mockUrl", "url"].some((key) => Object.hasOwn(asset, key))) {
+    fail("Fixture asset must store only a relative path and frozen image metadata");
+  }
+  if (asset.mimeType !== "image/png") fail("Fixture asset MIME type must be image/png");
+  if (!Number.isSafeInteger(asset.width) || asset.width < 1 || !Number.isSafeInteger(asset.height) || asset.height < 1) {
+    fail("Fixture asset dimensions are invalid");
+  }
+  const declaredSha = assetSha(asset);
+  if (!/^[a-f0-9]{64}$/.test(declaredSha)) fail("Fixture asset digest is invalid");
+  let bytes;
+  try {
+    bytes = fs.readFileSync(fixtureAssetPath(asset));
+  } catch (error) {
+    fail(`Fixture asset cannot be read: ${error.message}`);
+  }
+  if (bytes.length < 33 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) fail("Fixture asset has an invalid PNG signature");
+  let offset = 8;
+  let ihdr;
+  let sawIend = false;
+  const idat = [];
+  while (offset < bytes.length) {
+    if (offset + 12 > bytes.length) fail("Fixture asset PNG is truncated");
+    const length = bytes.readUInt32BE(offset);
+    const chunkEnd = offset + 12 + length;
+    if (chunkEnd > bytes.length) fail("Fixture asset PNG chunk is truncated");
+    const type = bytes.toString("ascii", offset + 4, offset + 8);
+    const data = bytes.subarray(offset + 8, offset + 8 + length);
+    const expectedCrc = bytes.readUInt32BE(offset + 8 + length);
+    if (crc32(Buffer.concat([Buffer.from(type, "ascii"), data])) !== expectedCrc) fail("Fixture asset PNG chunk checksum is invalid");
+    if (type === "IHDR") {
+      if (ihdr || offset !== 8 || length !== 13) fail("Fixture asset PNG header is invalid");
+      ihdr = data;
+    } else if (type === "IDAT") {
+      idat.push(data);
+    } else if (type === "IEND") {
+      if (length !== 0) fail("Fixture asset PNG end chunk is invalid");
+      sawIend = true;
+      if (chunkEnd !== bytes.length) fail("Fixture asset PNG has trailing data");
+    }
+    offset = chunkEnd;
+    if (sawIend) break;
+  }
+  if (!ihdr || !idat.length || !sawIend) fail("Fixture asset PNG is incomplete");
+  const width = ihdr.readUInt32BE(0);
+  const height = ihdr.readUInt32BE(4);
+  if (width !== asset.width || height !== asset.height) fail("Fixture asset PNG dimensions do not match frozen metadata");
+  if (ihdr[8] !== 8 || ihdr[9] !== 6 || ihdr[10] !== 0 || ihdr[11] !== 0 || ihdr[12] !== 0) {
+    fail("Fixture asset PNG encoding is not the frozen 8-bit RGBA contract");
+  }
+  let pixels;
+  try {
+    pixels = zlib.inflateSync(Buffer.concat(idat));
+  } catch (error) {
+    fail(`Fixture asset PNG is not decodable: ${error.message}`);
+  }
+  const rowLength = 1 + width * 4;
+  if (pixels.length !== rowLength * height) fail("Fixture asset PNG decoded dimensions are invalid");
+  for (let row = 0; row < height; row += 1) if (pixels[row * rowLength] > 4) fail("Fixture asset PNG uses an invalid row filter");
+  if (sha256(bytes) !== declaredSha) fail("Fixture asset digest does not match frozen content");
+  return bytes;
+}
 
 function containsUnsafeFixtureData(value) {
   if (typeof value === "string") return /https?:\/\/|data:image|;base64,|(?:^|[\\/])Users[\\/]/i.test(value);
@@ -47,6 +141,10 @@ function validateEvaluationBatch(batch, dataset) {
 function validateEvaluationSet(dataset) {
   if (!text(dataset?.datasetVersion) || !text(dataset?.rubricVersion)) fail("Evaluation set versions are required");
   if (!dataset.executableTemplates?.legacyPackage || !dataset.executableTemplates?.identityCreative) fail("Executable compiler templates are required");
+  const slotDesigns = dataset.executableTemplates?.slotDesigns;
+  if (!slotDesigns || ["hero", "product_detail", "usage_scene"].some((slotType) => !slotDesigns[slotType]?.legacy || !slotDesigns[slotType]?.identity)) {
+    fail("Executable multi-slot designs are required");
+  }
   if (!Array.isArray(dataset.fixtures) || !dataset.fixtures.length || !Array.isArray(dataset.batches) || !dataset.batches.length) {
     fail("Evaluation fixtures and fixed batches are required");
   }
@@ -60,9 +158,8 @@ function validateEvaluationSet(dataset) {
     if (!text(fixture.aspectRatio) || !text(fixture.resolution) || fixture.rubricVersion !== dataset.rubricVersion) fail("Fixture render contract is not frozen");
     if (!fixture.factSnapshot || stableHash(fixture.factSnapshot) !== fixture.factSnapshotHash) fail("factSnapshotHash does not match the frozen facts");
     if (!Array.isArray(fixture.assets) || !fixture.assets.length || !Array.isArray(fixture.assetSnapshotHashes)) fail("Frozen assets are required");
-    const hashes = fixture.assets.map((asset) => sha256(text(asset.content)));
-    if (hashes.some((hash, index) => hash !== assetSha(fixture.assets[index]))
-      || JSON.stringify(hashes) !== JSON.stringify(fixture.assetSnapshotHashes)) fail("assetSnapshotHashes do not match frozen synthetic content");
+    const hashes = fixture.assets.map((asset) => sha256(readPngAsset(asset)));
+    if (JSON.stringify(hashes) !== JSON.stringify(fixture.assetSnapshotHashes)) fail("assetSnapshotHashes do not match frozen synthetic content");
     if (!fixture.productIdentityIr || !fixture.copy || !fixture.copy.factRef) fail("Executable identity and copy inputs are required");
   }
   dataset.batches.forEach((batch) => validateEvaluationBatch(batch, dataset));
@@ -73,10 +170,13 @@ function assetSha(asset) { return text(asset.sha256); }
 function loadEvaluationSet(fixturePath) { return validateEvaluationSet(JSON.parse(fs.readFileSync(fixturePath, "utf8"))); }
 function fallbackCopy(value) { const normalized = text(value).toLowerCase(); return FIXED_FALLBACK_COPY.some((phrase) => normalized.includes(phrase)); }
 
-function legacyCompilerInput(dataset, fixture) {
+function legacyCompilerInput(dataset, fixture, slotType) {
   const template = clone(dataset.executableTemplates.legacyPackage);
-  const slotType = fixture.slotSnapshot[0];
+  const design = clone(dataset.executableTemplates.slotDesigns[slotType].legacy);
   const facts = { ...clone(fixture.factSnapshot), sourceAssetIds: fixture.assets.filter((asset) => asset.role !== "style_reference").map((asset) => asset.id) };
+  template.creativeIr.composition = { ...template.creativeIr.composition, ...design.composition };
+  template.creativeIr.camera = { ...template.creativeIr.camera, ...design.camera };
+  template.creativeIr.background = { ...template.creativeIr.background, ...design.background };
   template.creativeIr.slotId = slotType;
   template.creativeIr.referenceControl = {
     productIdentityAssetIds: facts.sourceAssetIds,
@@ -105,20 +205,27 @@ function legacyCompilerInput(dataset, fixture) {
   };
 }
 
-function identityCompilerInput(dataset, fixture) {
+function identityAssignment(dataset, fixture, slotType) {
+  const design = dataset.executableTemplates.slotDesigns[slotType].identity;
+  return { ...clone(dataset.executableTemplates.identityCreative.diversityAssignment), ...clone(design.diversityAssignment), slotInstanceId: `${fixture.caseId}:${slotType}` };
+}
+
+function identityCompilerInput(dataset, fixture, slotType) {
   const template = clone(dataset.executableTemplates.identityCreative);
-  const slotType = fixture.slotSnapshot[0];
+  const design = clone(dataset.executableTemplates.slotDesigns[slotType].identity);
   const slotInstanceId = `${fixture.caseId}:${slotType}`;
-  const diversityAssignment = { ...template.diversityAssignment, slotInstanceId };
+  const diversityAssignment = identityAssignment(dataset, fixture, slotType);
   const productCount = fixture.productCount || 1;
   const resolvedCreative = {
     ...template.resolvedCreative,
+    ...design.resolvedCreative,
     productCount,
     grouping: productCount === 1 ? "single" : productCount === 2 ? "paired" : "series",
     copy: clone(fixture.copy)
   };
   return {
-    identity: clone(fixture.productIdentityIr), concept: clone(template.concept), layoutIr: clone(template.layoutIr),
+    identity: clone(fixture.productIdentityIr), concept: { ...clone(template.concept), ...design.concept },
+    layoutIr: { ...clone(template.layoutIr), ...design.layoutIr },
     diversityAssignment, resolvedCreative: { ...resolvedCreative, forbidden: clone(template.forbiddenChanges || []).map((item) => item.value) },
     constraintDecisions: [], forbiddenChanges: clone(template.forbiddenChanges || []), copy: clone(fixture.copy),
     assets: fixture.assets.map((asset) => ({ assetId: asset.id, role: asset.role, order: asset.order })),
@@ -126,7 +233,60 @@ function identityCompilerInput(dataset, fixture) {
   };
 }
 
-function dataUrl(asset) { return `data:${asset.mimeType};base64,${Buffer.from(asset.content).toString("base64")}`; }
+function dataUrl(asset) { return `data:${asset.mimeType};base64,${readPngAsset(asset).toString("base64")}`; }
+function exactRequest(provider, request, assets) {
+  const transportProfile = provider === "openai" ? "openai_images_edit_multipart_v1" : "apimart_json_image_urls_v1";
+  const operationMode = provider === "openai" ? "guided_edit" : request.operationMode;
+  const body = provider === "openai" ? {
+    model: request.body.model,
+    prompt: request.body.prompt,
+    n: request.body.n,
+    size: request.body.size,
+    quality: request.body.quality,
+    input_fidelity: "high",
+    images: assets.map((asset, order) => ({
+      role: asset.role,
+      order,
+      fileName: `${String(asset.id || `reference-${order + 1}`).replace(/[^a-z0-9_-]/gi, "-")}.png`,
+      mimeType: asset.mimeType,
+      width: asset.width,
+      height: asset.height,
+      sha256: assetSha(asset),
+      dataUrl: dataUrl(asset)
+    }))
+  } : clone(request.body);
+  const bodyCanonicalJson = JSON.stringify(stableValue(body));
+  const referenceImages = provider === "apimart"
+    ? clone(request.snapshot.referenceImages || [])
+    : body.images.map((image) => ({
+      role: image.role,
+      order: image.order,
+      mimeType: image.mimeType,
+      width: image.width,
+      height: image.height,
+      sha256: image.sha256
+    }));
+  return deepFreeze({
+    provider,
+    transportProfile,
+    model: body.model,
+    operationMode,
+    body,
+    bodyCanonicalJson,
+    snapshot: {
+      evaluationRequestVersion: "paid-evaluation-request-v1",
+      provider,
+      transportProfile,
+      model: body.model,
+      operationMode,
+      bodySha256: sha256(bodyCanonicalJson),
+      bodyKeys: Object.keys(stableValue(body)),
+      promptSha256: sha256(body.prompt),
+      requestedCount: body.n,
+      referenceImages
+    }
+  });
+}
 function requiredIdentityIds(identity) {
   return [
     ...(identity.components || []).map((item) => item.componentId),
@@ -135,8 +295,8 @@ function requiredIdentityIds(identity) {
   ];
 }
 
-async function compileLegacyArtifact(dataset, fixture, arm) {
-  const compiled = getPromptPipeline("legacy_v5").compilePrompt(legacyCompilerInput(dataset, fixture));
+async function compileLegacyArtifact(dataset, fixture, arm, slotType) {
+  const compiled = getPromptPipeline("legacy_v5").compilePrompt(legacyCompilerInput(dataset, fixture, slotType));
   const request = await compileGptImageRequest({
     pipelineVersion: "legacy_v5", prompt: compiled, modelConfig: { model: arm.model, size: fixture.aspectRatio, quality: "high" }, requestedCount: 1
   }, {
@@ -149,29 +309,24 @@ async function compileLegacyArtifact(dataset, fixture, arm) {
   const requiredIds = requiredIdentityIds(fixture.productIdentityIr);
   return {
     caseId: fixture.caseId, pipelineVersion: arm.pipelineVersion, model: arm.model, productCategory: fixture.productCategory,
-    slotType: fixture.slotSnapshot[0], prompt: compiled.renderedPromptText, copyText: compiled.englishAdCopy,
+    slotType, prompt: compiled.renderedPromptText, copyText: compiled.englishAdCopy,
     productSpecificCopy: false, requiredAnchorCount: requiredIds.length,
     requiredAnchorsPassed: requiredIds.filter((id) => compiled.renderedPromptText.includes(id)).length,
     promptRequestValid: request.snapshot.promptSha256 === sha256(request.body.prompt),
     repetitionSignature: `${compiled.englishAdCopy}|${compiled.creativePlan?.composition?.layoutType || ""}`,
-    sanitizedSnapshot: clone(request.snapshot),
-    providerInput: {
-      pipelineVersion: "legacy_v5", operationMode: "generation", prompt: compiled,
-      modelConfig: { provider: "openai", model: arm.model, size: fixture.aspectRatio, quality: "high" }, requestedCount: 1,
-      assets: fixture.assets.map((asset) => ({ ...clone(asset), url: dataUrl(asset), fileName: `${asset.id}.png` }))
-    }
+    exactRequest: exactRequest("openai", request, fixture.assets)
   };
 }
 
-async function compileIdentityArtifact(dataset, fixture, arm) {
-  const compileInput = identityCompilerInput(dataset, fixture);
+async function compileIdentityArtifact(dataset, fixture, arm, slotType, assignments) {
+  const compileInput = identityCompilerInput(dataset, fixture, slotType);
   const compiled = getPromptPipeline("identity_creative_v1").compilePrompt(compileInput);
-  const assets = fixture.assets.map((asset) => ({ ...clone(asset), url: asset.mockUrl }));
+  const assets = fixture.assets.map((asset) => clone(asset));
   const request = await compileNanoBananaRequest({
     pipelineVersion: "identity_creative_v1", prompt: compiled,
     modelConfig: { model: arm.model, size: fixture.aspectRatio, resolution: fixture.resolution },
     requestedCount: 1, assets, assetManifest: compiled.assetManifest
-  }, { readImageAsset: async (asset) => ({ body: Buffer.from(asset.content), mimeType: asset.mimeType }) });
+  }, { readImageAsset: async (asset) => ({ body: readPngAsset(asset), mimeType: asset.mimeType }) });
   const expectedContract = {
     providerContractVersion: "nano-banana-generation-v1", provider: "apimart", model: arm.model,
     size: fixture.aspectRatio, resolution: fixture.resolution, requestedCount: 1, operationMode: request.operationMode
@@ -183,7 +338,7 @@ async function compileIdentityArtifact(dataset, fixture, arm) {
     identityCoverage: compiled.identityCoverage,
     currentSlotInstanceId: compileInput.slotInstanceId,
     diversityAssignment: compileInput.diversityAssignment,
-    assignments: [compileInput.diversityAssignment]
+    assignments
   };
   validateFinalGenerationRequest({
     pipelineVersion: "identity_creative_v1", request, productIdentityIr: compileInput.identity,
@@ -191,26 +346,43 @@ async function compileIdentityArtifact(dataset, fixture, arm) {
   });
   return {
     caseId: fixture.caseId, pipelineVersion: arm.pipelineVersion, model: arm.model, productCategory: fixture.productCategory,
-    slotType: fixture.slotSnapshot[0], prompt: request.body.prompt, copyText: fixture.copy.text,
+    slotType, prompt: request.body.prompt, copyText: fixture.copy.text,
     productSpecificCopy: fixture.copy.source === "verified_claim"
       && fixture.productIdentityIr.verifiedFacts?.[fixture.copy.factRef] === fixture.copy.text,
     requiredAnchorCount: requiredIdentityIds(compileInput.identity).length,
     requiredAnchorsPassed: requiredIdentityIds(compileInput.identity).filter((id) => compiled.identityCoverage.coveredIds.includes(id) && request.body.prompt.includes(id)).length,
     promptRequestValid: request.snapshot.promptSha256 === sha256(request.body.prompt),
     repetitionSignature: `${fixture.copy.text}|${compileInput.layoutIr.layoutFamily}|${compileInput.diversityAssignment.compositionFamily}`,
-    sanitizedSnapshot: clone(request.snapshot),
-    providerInput: { pipelineVersion: "identity_creative_v1", operationMode: request.operationMode, providerRequest: request, prompt: compiled, modelConfig: { provider: "apimart", model: arm.model, size: fixture.aspectRatio, resolution: fixture.resolution }, requestedCount: 1, assets }
+    exactRequest: exactRequest("apimart", request, assets)
   };
 }
 
 async function compileEvaluationArm(dataset, batch, arm) {
   const fixtures = batch.fixtureIds.map((id) => dataset.fixtures.find((fixture) => fixture.caseId === id));
   const artifacts = [];
-  for (const fixture of fixtures) artifacts.push(arm.pipelineVersion === "identity_creative_v1"
-    ? await compileIdentityArtifact(dataset, fixture, arm) : await compileLegacyArtifact(dataset, fixture, arm));
-  const counts = new Map();
-  artifacts.forEach((artifact) => counts.set(artifact.repetitionSignature, (counts.get(artifact.repetitionSignature) || 0) + 1));
-  return artifacts.map((artifact) => ({ ...artifact, obviousSuiteRepetition: counts.get(artifact.repetitionSignature) > 1 }));
+  for (const fixture of fixtures) {
+    const assignments = fixture.slotSnapshot.map((slotType) => identityAssignment(dataset, fixture, slotType));
+    for (const slotType of fixture.slotSnapshot) artifacts.push(arm.pipelineVersion === "identity_creative_v1"
+      ? await compileIdentityArtifact(dataset, fixture, arm, slotType, assignments)
+      : await compileLegacyArtifact(dataset, fixture, arm, slotType));
+  }
+  return markSuiteRepetition(artifacts);
+}
+
+function markSuiteRepetition(samplesInput) {
+  const samples = Array.isArray(samplesInput) ? samplesInput : [];
+  const suites = new Map();
+  for (const sample of samples) {
+    const key = `${sample.caseId}\u0000${sample.pipelineVersion}\u0000${sample.model}`;
+    if (!suites.has(key)) suites.set(key, []);
+    suites.get(key).push(sample);
+  }
+  return samples.map((sample) => {
+    const suite = suites.get(`${sample.caseId}\u0000${sample.pipelineVersion}\u0000${sample.model}`);
+    const eligible = new Set(suite.map((candidate) => text(candidate.slotType)).filter(Boolean)).size > 1;
+    const repeated = eligible && suite.filter((candidate) => candidate.repetitionSignature === sample.repetitionSignature).length > 1;
+    return { ...sample, repetitionEligible: eligible, obviousSuiteRepetition: repeated };
+  });
 }
 
 function buildEvaluationReport(samplesInput, variables = {}) {
@@ -221,10 +393,11 @@ function buildEvaluationReport(samplesInput, variables = {}) {
   const required = samples.reduce((total, sample) => total + Number(sample.requiredAnchorCount || 0), 0);
   const passed = samples.reduce((total, sample) => total + Number(sample.requiredAnchorsPassed || 0), 0);
   const copies = samples.filter((sample) => text(sample.copyText));
+  const repetitionSamples = samples.filter((sample) => sample.repetitionEligible);
   return {
     measurementKind: "offline_static_quality_proxy", pipelineVersion, model: text(variables.model), sampleCount: samples.length,
     requiredAnchorPassRate: rate(passed, required),
-    obviousSuiteRepetitionRate: rate(samples.filter((sample) => sample.obviousSuiteRepetition).length, samples.length),
+    obviousSuiteRepetitionRate: rate(repetitionSamples.filter((sample) => sample.obviousSuiteRepetition).length, repetitionSamples.length),
     productSpecificCopyRate: rate(copies.filter((sample) => sample.productSpecificCopy).length, copies.length),
     fixedFallbackCopyRate: rate(fixedFallbackCount, copies.length) ?? 0,
     promptRequestPassRate: rate(samples.filter((sample) => sample.promptRequestValid).length, samples.length)
@@ -287,6 +460,9 @@ async function runPaidEvaluationBatch({ dataset, batchId, env = process.env, exe
   for (const arm of batch.arms) {
     compiledArms.push({ arm, artifacts: await compileEvaluationArm(dataset, batch, arm) });
   }
+  if (typeof executor.preflightBatch === "function") {
+    await executor.preflightBatch({ datasetVersion: dataset.datasetVersion, batchId, compiledArms });
+  }
   const armResults = [];
   for (const { arm, artifacts } of compiledArms) {
     const result = await executor({ datasetVersion: dataset.datasetVersion, batchId, arm: clone(arm), artifacts });
@@ -298,4 +474,5 @@ async function runPaidEvaluationBatch({ dataset, batchId, env = process.env, exe
 }
 
 module.exports = { FIXED_FALLBACK_COPY, assertPaidEvaluationAuthorized, buildEvaluationReport, compileEvaluationArm,
-  loadEvaluationSet, parseEvaluationCliArgs, runOfflineEvaluation, runPaidEvaluationBatch, validateEvaluationBatch, validateEvaluationSet };
+  loadEvaluationSet, markSuiteRepetition, parseEvaluationCliArgs, runOfflineEvaluation, runPaidEvaluationBatch,
+  validateEvaluationBatch, validateEvaluationSet };

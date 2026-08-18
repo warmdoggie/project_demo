@@ -1,10 +1,13 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   assertPaidEvaluationAuthorized,
   buildEvaluationReport,
+  compileEvaluationArm,
   loadEvaluationSet,
+  markSuiteRepetition,
   parseEvaluationCliArgs,
   runOfflineEvaluation,
   runPaidEvaluationBatch,
@@ -13,9 +16,12 @@ const {
 } = require("../services/promptPipelineEvaluationService");
 const {
   createPaidEvaluationExecutor,
-  createPaidEvaluationResultStore
+  createPaidEvaluationResultStore,
+  createOneShotImageTransport,
+  validateExactRequest
 } = require("../services/paidPromptPipelineEvaluationAdapter");
 const { getPromptPipeline, registerPromptPipeline } = require("../services/promptPipelineRegistry");
+const { stableValue } = require("../services/promptExecutionPackage");
 
 const fixturePath = path.join(__dirname, "..", "fixtures", "identityCreativeEvaluationSet.json");
 const forbiddenFixtureFields = new Set([
@@ -24,6 +30,14 @@ const forbiddenFixtureFields = new Set([
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+function sha256(value) {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+function jsonResponse(value, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => value };
 }
 
 function assertNoSelfAttestedQualityFields(value, pathParts = []) {
@@ -42,6 +56,8 @@ async function verify() {
   const raw = fs.readFileSync(fixturePath, "utf8");
   assert.doesNotMatch(raw, /https?:\/\/|data:image|;base64,|user[_-]?id|owner[_-]?user/i);
   const dataset = loadEvaluationSet(fixturePath);
+  assert.equal(typeof markSuiteRepetition, "function");
+  assert.equal(typeof createOneShotImageTransport, "function");
   assert.equal(validateEvaluationSet(dataset), dataset);
   assert.equal(dataset.datasetVersion, "identity-creative-eval-v1");
   assert.equal(dataset.rubricVersion, "identity-creative-static-rubric-v1");
@@ -58,7 +74,34 @@ async function verify() {
     assert.ok(fixture.assetSnapshotHashes.length > 0 && fixture.assetSnapshotHashes.every((hash) => /^[a-f0-9]{64}$/.test(hash)));
     assert.ok(Array.isArray(fixture.slotSnapshot) && fixture.slotSnapshot.length > 0);
     assert.ok(fixture.aspectRatio && fixture.resolution && fixture.rubricVersion);
+    assert.ok(fixture.slotSnapshot.includes("hero") && fixture.slotSnapshot.includes("product_detail")
+      && fixture.slotSnapshot.includes("usage_scene"), "every frozen product evaluates a real multi-slot suite");
+    for (const asset of fixture.assets) {
+      assert.equal(typeof asset.path, "string");
+      assert.equal(Object.hasOwn(asset, "content"), false);
+      assert.equal(Object.hasOwn(asset, "mockUrl"), false);
+      assert.equal(Object.hasOwn(asset, "url"), false);
+    }
   }
+
+  const crossProductSameHero = markSuiteRepetition([
+    { caseId: "product-a", slotType: "hero", pipelineVersion: "legacy_v5", model: "gpt-image-1", repetitionSignature: "same-hero" },
+    { caseId: "product-b", slotType: "hero", pipelineVersion: "legacy_v5", model: "gpt-image-1", repetitionSignature: "same-hero" }
+  ]);
+  assert.ok(crossProductSameHero.every((sample) => sample.obviousSuiteRepetition === false));
+  assert.ok(crossProductSameHero.every((sample) => sample.repetitionEligible === false));
+  const repeatedWithinSuite = markSuiteRepetition([
+    { caseId: "product-a", slotType: "hero", pipelineVersion: "identity_creative_v1", model: "nano-banana-pro", repetitionSignature: "same-layout" },
+    { caseId: "product-a", slotType: "product_detail", pipelineVersion: "identity_creative_v1", model: "nano-banana-pro", repetitionSignature: "same-layout" },
+    { caseId: "product-b", slotType: "hero", pipelineVersion: "identity_creative_v1", model: "nano-banana-pro", repetitionSignature: "same-layout" }
+  ]);
+  assert.deepEqual(repeatedWithinSuite.map((sample) => sample.obviousSuiteRepetition), [true, true, false]);
+  assert.deepEqual(repeatedWithinSuite.map((sample) => sample.repetitionEligible), [true, true, false]);
+  const duplicateSingleSlot = markSuiteRepetition([
+    { caseId: "product-a", slotType: "hero", pipelineVersion: "legacy_v5", model: "gpt-image-1", repetitionSignature: "same-hero" },
+    { caseId: "product-a", slotType: "hero", pipelineVersion: "legacy_v5", model: "gpt-image-1", repetitionSignature: "same-hero" }
+  ]);
+  assert.ok(duplicateSingleSlot.every((sample) => sample.repetitionEligible === false && sample.obviousSuiteRepetition === false));
 
   const batch = validateEvaluationBatch(dataset.batches[0], dataset);
   assert.equal(batch.arms.length, 2);
@@ -96,8 +139,41 @@ async function verify() {
   driftedFacts.fixtures[0].factSnapshot.productName = "drifted";
   assert.throws(() => validateEvaluationSet(driftedFacts), /factSnapshotHash/);
   const driftedAsset = clone(dataset);
-  driftedAsset.fixtures[0].assets[0].content += "-drifted";
-  assert.throws(() => validateEvaluationSet(driftedAsset), /assetSnapshotHashes/);
+  driftedAsset.fixtures[0].assets[0].sha256 = "0".repeat(64);
+  driftedAsset.fixtures[0].assetSnapshotHashes[0] = "0".repeat(64);
+  assert.throws(() => validateEvaluationSet(driftedAsset), /asset.*digest|assetSnapshotHashes/i);
+  const escapedAsset = clone(dataset);
+  escapedAsset.fixtures[0].assets[0].path = "../package.json";
+  assert.throws(() => validateEvaluationSet(escapedAsset), /relative path/i);
+  const wrongDimensions = clone(dataset);
+  wrongDimensions.fixtures[0].assets[0].width += 1;
+  assert.throws(() => validateEvaluationSet(wrongDimensions), /dimensions/i);
+  const invalidPng = clone(dataset);
+  const invalidPngPath = path.join(path.dirname(fixturePath), "identityCreativeEvaluationAssets", "generate.js");
+  const invalidPngSha = sha256(fs.readFileSync(invalidPngPath));
+  invalidPng.fixtures[0].assets[0].path = "identityCreativeEvaluationAssets/generate.js";
+  invalidPng.fixtures[0].assets[0].sha256 = invalidPngSha;
+  invalidPng.fixtures[0].assetSnapshotHashes[0] = invalidPngSha;
+  assert.throws(() => validateEvaluationSet(invalidPng), /PNG signature/i);
+  const corruptPngName = `.corrupt-evaluation-${process.pid}.png`;
+  const corruptPngPath = path.join(path.dirname(fixturePath), "identityCreativeEvaluationAssets", corruptPngName);
+  try {
+    const corruptBytes = Buffer.from(fs.readFileSync(path.join(path.dirname(fixturePath), dataset.fixtures[0].assets[0].path)));
+    let chunkOffset = 8;
+    while (corruptBytes.toString("ascii", chunkOffset + 4, chunkOffset + 8) !== "IDAT") {
+      chunkOffset += 12 + corruptBytes.readUInt32BE(chunkOffset);
+    }
+    corruptBytes[chunkOffset + 8 + Math.floor(corruptBytes.readUInt32BE(chunkOffset) / 2)] ^= 1;
+    fs.writeFileSync(corruptPngPath, corruptBytes);
+    const corruptPng = clone(dataset);
+    const corruptSha = sha256(corruptBytes);
+    corruptPng.fixtures[0].assets[0].path = `identityCreativeEvaluationAssets/${corruptPngName}`;
+    corruptPng.fixtures[0].assets[0].sha256 = corruptSha;
+    corruptPng.fixtures[0].assetSnapshotHashes[0] = corruptSha;
+    assert.throws(() => validateEvaluationSet(corruptPng), /PNG.*(?:checksum|decodable)/i);
+  } finally {
+    fs.rmSync(corruptPngPath, { force: true });
+  }
 
   const identityPipeline = getPromptPipeline("identity_creative_v1");
   registerPromptPipeline({
@@ -134,7 +210,7 @@ async function verify() {
   assert.throws(() => assertPaidEvaluationAuthorized({ paid: true, batchId: "", env: {}, dataset }), /--batch/);
 
   const invalidCompiledBatch = clone(dataset);
-  invalidCompiledBatch.executableTemplates.identityCreative.concept.bigIdea = "Discover the Details";
+  invalidCompiledBatch.executableTemplates.slotDesigns.hero.identity.concept.bigIdea = "Discover the Details";
   await assert.rejects(runPaidEvaluationBatch({
     dataset: invalidCompiledBatch,
     batchId: batch.id,
@@ -176,34 +252,162 @@ async function verify() {
   const resultStore = createPaidEvaluationResultStore({
     writeRecord: async (record) => { storedRecords.push(record); adapterOrder.push(record.kind); }
   });
+  const identityArtifacts = await compileEvaluationArm(dataset, batch, batch.arms[1]);
+  let transportedRequest;
   const executor = createPaidEvaluationExecutor({
+    env: {},
     persistSnapshot: resultStore.persistSnapshot,
-    providerGenerate: async () => {
+    transport: async (request) => {
       adapterOrder.push("provider");
-      return {
-        outputs: [{ body: Buffer.from("image"), downloadUrl: "https://private.invalid/image", metadata: { provider: "mock", model: "mock-model" } }]
-      };
+      transportedRequest = request;
+      return { outputCount: 1, provider: request.provider, model: request.model };
     }
   });
   const adapterResult = await executor({
     datasetVersion: "dataset-v1",
     batchId: "batch-v1",
     arm: { pipelineVersion: "identity_creative_v1", model: "nano-banana-pro" },
-    artifacts: [{
-      caseId: "case-v1",
-      slotType: "hero",
-      sanitizedSnapshot: report.groups.length ? (await require("../services/promptPipelineEvaluationService").compileEvaluationArm(dataset, batch, batch.arms[1]))[0].sanitizedSnapshot : null,
-      providerInput: { pipelineVersion: "identity_creative_v1" }
-    }]
+    artifacts: [identityArtifacts[0]]
   });
   assert.deepEqual(adapterOrder, ["paid_evaluation_request_snapshot", "provider"]);
   assert.equal(storedRecords.length, 1);
+  assert.deepEqual(storedRecords[0].snapshot, identityArtifacts[0].exactRequest.snapshot);
+  assert.equal(transportedRequest, identityArtifacts[0].exactRequest);
+  assert.equal(sha256(transportedRequest.bodyCanonicalJson), storedRecords[0].snapshot.bodySha256);
+  assert.equal(transportedRequest.bodyCanonicalJson, JSON.stringify(stableValue(transportedRequest.body)));
+  assert.deepEqual(storedRecords[0].snapshot.referenceImages, identityArtifacts[0].exactRequest.snapshot.referenceImages);
   assert.doesNotMatch(JSON.stringify(storedRecords), /base64|data:image|https?:\/\//i);
-  assert.doesNotMatch(JSON.stringify(adapterResult), /base64|data:image|https?:\/\/|image/i);
+  assert.doesNotMatch(JSON.stringify(adapterResult), /base64|data:image|https?:\/\//i);
   await assert.rejects(resultStore.persistResult({ raw: Buffer.from("must-not-persist") }), /binary data/);
   assert.equal(storedRecords.length, 1, "binary Provider output must be rejected before storage");
 
-  return { report, cases: 56 };
+  const legacyArtifacts = await compileEvaluationArm(dataset, batch, batch.arms[0]);
+  assert.equal(legacyArtifacts.length, dataset.fixtures.length * 3);
+  assert.equal(identityArtifacts.length, dataset.fixtures.length * 3);
+  assert.deepEqual([...new Set(legacyArtifacts.map((artifact) => artifact.slotType))], ["hero", "product_detail", "usage_scene"]);
+  assert.equal(legacyArtifacts[0].exactRequest.transportProfile, "openai_images_edit_multipart_v1");
+  assert.equal(legacyArtifacts[0].exactRequest.operationMode, "guided_edit");
+  assert.ok(Object.isFrozen(legacyArtifacts[0].exactRequest) && Object.isFrozen(legacyArtifacts[0].exactRequest.body)
+    && Object.isFrozen(legacyArtifacts[0].exactRequest.body.images));
+  const extraExactField = clone(identityArtifacts[0].exactRequest);
+  extraExactField.legacyProviderInput = {};
+  assert.throws(() => validateExactRequest(extraExactField), /exact contract/i);
+  const driftedReferenceDimensions = clone(identityArtifacts[0].exactRequest);
+  driftedReferenceDimensions.snapshot.referenceImages[0].width += 1;
+  assert.throws(() => validateExactRequest(driftedReferenceDimensions), /reference.*dimensions/i);
+  let providerBoundPersistCalls = 0;
+  let providerBoundTransportCalls = 0;
+  const providerBoundExecutor = createPaidEvaluationExecutor({
+    env: { AI_PROVIDER: "apimart" },
+    persistSnapshot: async () => { providerBoundPersistCalls += 1; },
+    transport: async (request) => {
+      providerBoundTransportCalls += 1;
+      assert.equal(request.provider, "openai");
+      return { outputCount: 1, provider: request.provider, model: request.model };
+    }
+  });
+  await providerBoundExecutor({
+    datasetVersion: dataset.datasetVersion,
+    batchId: batch.id,
+    arm: batch.arms[0],
+    artifacts: [legacyArtifacts[0]]
+  });
+  assert.equal(providerBoundPersistCalls, 1);
+  assert.equal(providerBoundTransportCalls, 1, "global AI_PROVIDER cannot reroute an exact fixed-arm request");
+
+  let preflightPersistCalls = 0;
+  let preflightNetworkCalls = 0;
+  const incompletePaidEnv = {
+    ALLOW_PAID_IDENTITY_CREATIVE_EVAL: "true",
+    OPENAI_BASE_URL: "https://openai.invalid/v1",
+    OPENAI_API_KEY: "test-key"
+  };
+  const incompleteTransport = createOneShotImageTransport({
+    env: incompletePaidEnv,
+    fetchImpl: async () => { preflightNetworkCalls += 1; return jsonResponse({ data: [] }); }
+  });
+  const incompleteExecutor = createPaidEvaluationExecutor({
+    env: incompletePaidEnv,
+    persistSnapshot: async () => { preflightPersistCalls += 1; },
+    transport: incompleteTransport
+  });
+  await assert.rejects(runPaidEvaluationBatch({
+    dataset,
+    batchId: batch.id,
+    env: incompletePaidEnv,
+    executor: incompleteExecutor,
+    persistResult: async () => {}
+  }), /apimart.*API key/i);
+  assert.equal(preflightPersistCalls, 0, "every arm profile and credential is checked before the first snapshot");
+  assert.equal(preflightNetworkCalls, 0, "an invalid later arm causes zero paid submissions for the whole batch");
+
+  let openAiSubmissions = 0;
+  const openAiTransport = createOneShotImageTransport({
+    env: { OPENAI_BASE_URL: "https://openai.invalid/v1", OPENAI_API_KEY: "test-key" },
+    fetchImpl: async (url, options) => {
+      if (options.method === "POST") openAiSubmissions += 1;
+      assert.equal(options.redirect, "error");
+      assert.equal(url, "https://openai.invalid/v1/images/edits");
+      assert.ok(options.body instanceof FormData);
+      assert.equal(options.headers["Content-Type"], undefined, "fetch must add the multipart boundary");
+      assert.equal(options.body.get("model"), legacyArtifacts[0].exactRequest.body.model);
+      assert.equal(options.body.get("prompt"), legacyArtifacts[0].exactRequest.body.prompt);
+      assert.equal(options.body.get("input_fidelity"), "high");
+      const imageParts = options.body.getAll("image[]");
+      assert.equal(imageParts.length, legacyArtifacts[0].exactRequest.body.images.length);
+      for (const [index, part] of imageParts.entries()) {
+        const semantic = legacyArtifacts[0].exactRequest.body.images[index];
+        assert.equal(part.name, semantic.fileName);
+        assert.equal(part.type, semantic.mimeType);
+        assert.equal(sha256(Buffer.from(await part.arrayBuffer())), semantic.sha256);
+      }
+      return jsonResponse({ error: { message: "rate limited" } }, 429);
+    }
+  });
+  await assert.rejects(openAiTransport(legacyArtifacts[0].exactRequest), /429|rate limited/i);
+  assert.equal(openAiSubmissions, 1, "OpenAI paid evaluation has maxRetries=0 submission semantics");
+
+  let apimartSubmissions = 0;
+  let apimartPolls = 0;
+  const apimartTransport = createOneShotImageTransport({
+    env: {
+      APIMART_BASE_URL: "https://apimart.invalid/v1",
+      APIMART_API_KEY: "test-key",
+      APIMART_TASK_STATUS_PATH: "/tasks/{task_id}",
+      APIMART_TASK_POLL_ATTEMPTS: "3"
+    },
+    sleep: async () => {},
+    fetchImpl: async (_url, options) => {
+      assert.equal(options.redirect, "error");
+      if (options.method === "POST") {
+        apimartSubmissions += 1;
+        assert.equal(options.body, identityArtifacts[0].exactRequest.bodyCanonicalJson);
+        return jsonResponse({ data: [{ status: "submitted", task_id: "fixed-task-1" }] });
+      }
+      apimartPolls += 1;
+      return apimartPolls === 1
+        ? jsonResponse({ data: { id: "fixed-task-1", status: "processing" } })
+        : jsonResponse({ data: { id: "fixed-task-1", status: "completed", result: { images: [{ url: "https://private.invalid/out.png" }] } } });
+    }
+  });
+  const polledResult = await apimartTransport(identityArtifacts[0].exactRequest);
+  assert.equal(polledResult.outputCount, 1);
+  assert.equal(apimartSubmissions, 1);
+  assert.equal(apimartPolls, 2, "polling the accepted task never creates another submission");
+
+  let apimartFailureSubmissions = 0;
+  const failingApimartTransport = createOneShotImageTransport({
+    env: { APIMART_BASE_URL: "https://apimart.invalid/v1", APIMART_API_KEY: "test-key" },
+    fetchImpl: async (_url, options) => {
+      apimartFailureSubmissions += 1;
+      assert.equal(options.redirect, "error");
+      return jsonResponse({ error: { message: "upstream failed" } }, 503);
+    }
+  });
+  await assert.rejects(failingApimartTransport(identityArtifacts[0].exactRequest), /503|upstream failed/i);
+  assert.equal(apimartFailureSubmissions, 1, "APIMart 5xx submit failure is never resubmitted");
+
+  return { report, cases: 78 };
 }
 
 async function runCli(argv) {
