@@ -12,6 +12,15 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function captureThrown(operation) {
+  try {
+    operation();
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+
 function jsonResponse(payload, status = 200, headers = {}) {
   return {
     ok: status >= 200 && status < 300,
@@ -90,6 +99,7 @@ async function main() {
     const { downloadGeneratedImage, generateWithConfig } = require("../providers/openaiCompatibleProvider");
     const { compileGptImageRequest } = require("../providers/gptImageRequestCompiler");
     const { compileNanoBananaRequest } = require("../providers/nanoBananaRequestCompiler");
+    const { validateFinalGenerationRequest } = require("../services/finalGenerationRequestQualityGate");
 
     const legacyGptCompiled = await compileGptImageRequest({
       prompt: { renderedPromptText: "legacy compiler snapshot" },
@@ -178,6 +188,187 @@ async function main() {
     });
     expect(nanoWithIdentityControls.body.prompt.includes("Do not alter the logo, packaging text, material, color, or structure."),
       "Nano compilation carries immutable identity controls into the independent request prompt");
+
+    const relationId = "relation:0:bottle:above:base";
+    const finalCanonicalUrl = `data:image/png;base64,${Buffer.from("final-canonical").toString("base64")}`;
+    const finalStyleUrl = `data:image/png;base64,${Buffer.from("final-style").toString("base64")}`;
+    const finalCanonicalSha = crypto.createHash("sha256").update("final-canonical").digest("hex");
+    const finalStyleSha = crypto.createHash("sha256").update("final-style").digest("hex");
+    const finalPrompt = `[Verified product identity]\n- Bottle (bottle)\n- Base (base)\n- Logo (logo_frame)\n- Relation (${relationId})\n[Resolved scene]\n- productCount: 1\n- grouping: single\n- cameraView: front\n- elevation: eye_level\n- compositionFamily: editorial\n- contactSurface: none\n[Layout IR]\n- layoutFamily: editorial\n[Authorized copy]\n- source=verified_claim; text=Verified headline; factRef=headline\n\n[Must avoid]\nDo not include pedestal.`;
+    const validFinalRequestInput = {
+      pipelineVersion: "identity_creative_v1",
+      request: {
+        body: {
+          model: "nano-banana-pro",
+          prompt: finalPrompt,
+          size: "1:1",
+          n: 1,
+          resolution: "2K",
+          image_urls: [finalCanonicalUrl, finalStyleUrl]
+        },
+        operationMode: "guided_edit",
+        snapshot: {
+          providerContractVersion: "nano-banana-generation-v1",
+          provider: "apimart",
+          model: "nano-banana-pro",
+          operationMode: "guided_edit",
+          size: "1:1",
+          resolution: "2K",
+          requestedCount: 1,
+          promptSha256: crypto.createHash("sha256").update(finalPrompt).digest("hex"),
+          referenceImages: [
+            { role: "canonical_product_identity", order: 0, mimeType: "image/png", width: 1600, height: 1600, sha256: finalCanonicalSha },
+            { role: "style_reference", order: 1, mimeType: "image/png", width: 1600, height: 1200, sha256: finalStyleSha }
+          ]
+        },
+        qualityControls: {
+          referenceImages: [
+            { assetId: "asset_final_canonical", role: "canonical_product_identity", order: 0, sha256: finalCanonicalSha },
+            { assetId: "asset_final_style", role: "style_reference", order: 1, sha256: finalStyleSha }
+          ]
+        }
+      },
+      productIdentityIr: {
+        referenceAssets: [{ assetId: "asset_final_canonical", role: "canonical_product_identity", order: 0 }],
+        components: [{ componentId: "bottle" }, { componentId: "base" }],
+        relations: [{ type: "above", subject: "bottle", objects: ["base"] }],
+        textAnchors: [],
+        logoAnchors: [{ anchorId: "logo_frame", value: "FRAME", authorization: "visual_identity_only" }],
+        colorRegions: [],
+        materialRegions: [],
+        verifiedFacts: { headline: "Verified headline" }
+      },
+      resolvedCreative: {
+        productCount: 1,
+        grouping: "single",
+        cameraView: "front",
+        elevation: "eye_level",
+        compositionFamily: "editorial",
+        contactSurface: "none",
+        forbidden: ["pedestal"],
+        copy: { source: "verified_claim", text: "Verified headline", factRef: "headline" }
+      },
+      assetManifest: [
+        { assetId: "asset_final_canonical", role: "canonical_product_identity", order: 0 },
+        { assetId: "asset_final_style", role: "style_reference", order: 1 }
+      ],
+      suiteContext: {
+        expectedPromptSha256: crypto.createHash("sha256").update(finalPrompt).digest("hex"),
+        identityCoverage: {
+          requiredIds: ["asset_final_canonical", "bottle", "base", relationId, "logo_frame"],
+          coveredIds: ["asset_final_canonical", "bottle", "base", relationId, "logo_frame"],
+          missingIds: [],
+          complete: true
+        },
+        currentSlotInstanceId: "hero:1",
+        diversityAssignment: {
+          slotInstanceId: "hero:1", commercialObjective: "establish_identity", narrativeMode: "brand_statement",
+          shotScale: "medium_closeup", viewAngle: "front", compositionFamily: "editorial", contactMode: "none"
+        },
+        assignments: [
+          { slotInstanceId: "hero:1", commercialObjective: "establish_identity", narrativeMode: "brand_statement", shotScale: "medium_closeup", viewAngle: "front", compositionFamily: "editorial", contactMode: "none" },
+          { slotInstanceId: "detail:1", commercialObjective: "reveal_craft", narrativeMode: "material_study", shotScale: "macro", viewAngle: "top_down", compositionFamily: "cropped_detail", contactMode: "natural_surface" }
+        ]
+      }
+    };
+    let validFinalRequest;
+    try {
+      validFinalRequest = validateFinalGenerationRequest(validFinalRequestInput);
+    } catch (error) {
+      console.error(JSON.stringify(error.details, null, 2));
+      throw error;
+    }
+    expect(validFinalRequest.passed === true && validFinalRequest.checks.every((check) => check.passed),
+      "The final Nano request gate accepts a complete server-owned identity request");
+    const validDiversityOverride = structuredClone(validFinalRequestInput);
+    validDiversityOverride.suiteContext.diversityAssignment.contactMode = "designed_surface";
+    validDiversityOverride.suiteContext.assignments[0].contactMode = "designed_surface";
+    validDiversityOverride.suiteContext.constraintDecisions = [{
+      field: "contactSurface",
+      action: "rewritten_for_user_prohibition",
+      keptSource: "user_requirement",
+      keptValue: "none",
+      removedSource: "suite_diversity",
+      removedValue: "designed_surface"
+    }];
+    expect(validateFinalGenerationRequest(validDiversityOverride).passed === true,
+      "A higher-priority server-owned decision may override a diversity cross-field without a false rejection");
+    const validCreativeIdentityWordReuse = structuredClone(validFinalRequestInput);
+    validCreativeIdentityWordReuse.request.body.prompt += "\n- Creative narrative: let the bottle remain the visual focus while the bottle scene stays imaginative.";
+    const reusedPromptSha = crypto.createHash("sha256").update(validCreativeIdentityWordReuse.request.body.prompt).digest("hex");
+    validCreativeIdentityWordReuse.request.snapshot.promptSha256 = reusedPromptSha;
+    validCreativeIdentityWordReuse.suiteContext.expectedPromptSha256 = reusedPromptSha;
+    expect(validateFinalGenerationRequest(validCreativeIdentityWordReuse).passed === true,
+      "Natural creative reuse of a component word does not inflate structured identity-control coverage");
+
+    const finalRequestMutations = [
+      {
+        label: "missing resolution",
+        mutate: (input) => { delete input.request.body.resolution; },
+        check: "nano_contract"
+      },
+      {
+        label: "style reference before canonical reference",
+        mutate: (input) => { input.request.body.image_urls.reverse(); },
+        check: "canonical_asset_order"
+      },
+      {
+        label: "incompatible product count and grouping",
+        mutate: (input) => { input.resolvedCreative.grouping = "paired"; },
+        check: "product_count_grouping"
+      },
+      {
+        label: "structured product count drifts from final prompt",
+        mutate: (input) => { input.resolvedCreative.productCount = 2; input.resolvedCreative.grouping = "paired"; },
+        check: "product_count_grouping"
+      },
+      {
+        label: "forbidden pedestal contact surface",
+        mutate: (input) => { input.resolvedCreative.contactSurface = "stone surface"; },
+        check: "forbidden_surface"
+      },
+      {
+        label: "missing structured anchor coverage",
+        mutate: (input) => { input.suiteContext.identityCoverage.coveredIds = input.suiteContext.identityCoverage.coveredIds.filter((id) => id !== "logo_frame"); },
+        check: "identity_anchor_coverage"
+      },
+      {
+        label: "missing final relation mapping",
+        mutate: (input) => { input.request.body.prompt = input.request.body.prompt.replace(relationId, "relation_removed"); },
+        check: "identity_relation_coverage"
+      },
+      {
+        label: "unverified copy",
+        mutate: (input) => { input.resolvedCreative.copy.factRef = "missing_fact"; },
+        check: "copy_authorization"
+      },
+      {
+        label: "unexplained diversity cross-field override",
+        mutate: (input) => { input.suiteContext.diversityAssignment.contactMode = "designed_surface"; input.suiteContext.assignments[0].contactMode = "designed_surface"; },
+        check: "suite_diversity"
+      },
+      {
+        label: "collapsed suite diversity",
+        mutate: (input) => { input.suiteContext.assignments[1] = { ...input.suiteContext.assignments[0], slotInstanceId: "detail:1" }; },
+        check: "suite_diversity"
+      },
+      {
+        label: "unsupported final request field",
+        mutate: (input) => { input.request.body.quality = "high"; },
+        check: "nano_contract"
+      }
+    ];
+    for (const fixture of finalRequestMutations) {
+      const input = structuredClone(validFinalRequestInput);
+      fixture.mutate(input);
+      const error = captureThrown(() => validateFinalGenerationRequest(input));
+      expect(error?.status === 409 && error?.code === "FINAL_REQUEST_REJECTED",
+        `${fixture.label} must be rejected with the final-request 409 contract`);
+      expect(Array.isArray(error?.details?.checks) && error.details.checks.some((check) => check.check === fixture.check && check.passed === false),
+        `${fixture.label} exposes the failed structured check`);
+      expect(error.details.checks.every((check) => Object.prototype.hasOwnProperty.call(check, "expected")
+        && Object.prototype.hasOwnProperty.call(check, "actual")), `${fixture.label} exposes expected and actual values`);
+    }
 
     let duplicateCanonicalReads = 0;
     await compileNanoBananaRequest({
@@ -1240,7 +1431,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 85, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 99, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

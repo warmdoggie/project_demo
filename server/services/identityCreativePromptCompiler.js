@@ -88,7 +88,7 @@ function identityLines(identity) {
   }
   for (const [index, relation] of (identity.relations || []).entries()) {
     const id = `relation:${index}:${relation.subject}:${relation.type}:${(relation.objects || []).join(",")}`;
-    lines.push(`- Relation: ${relationText(identity, relation)}. Preserve this exact component relationship.`);
+    lines.push(`- Relation (${id}): ${relationText(identity, relation)}. Preserve this exact component relationship.`);
     coveredIds.push(id);
   }
   for (const anchor of identity.textAnchors || []) {
@@ -215,6 +215,8 @@ function compileIdentityCreativePrompt(input = {}) {
     renderedPromptText,
     negativeInstructions: clone(Array.isArray(input.forbiddenChanges) ? input.forbiddenChanges : []),
     assetManifest: manifest,
+    resolvedCreative: clone(input.resolvedCreative && typeof input.resolvedCreative === "object" ? input.resolvedCreative : {}),
+    constraintDecisions: clone(Array.isArray(input.constraintDecisions) ? input.constraintDecisions : []),
     versions: clone(input.versions || {}),
     identityCoverage: {
       requiredIds,

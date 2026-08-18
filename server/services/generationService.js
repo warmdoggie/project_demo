@@ -1,4 +1,5 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const crypto = require("crypto");
 const { appendAuditLog } = require("./auditService");
 const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
@@ -12,7 +13,7 @@ const { extensionForMimeType, generationVersionKey } = require("../storage/objec
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
 const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
-const { nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
+const { nanoNegativeInstructionTexts, requestPrompt } = require("../providers/nanoBananaRequestCompiler");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -37,6 +38,10 @@ function pickProviderDiagnostics(metadata = {}, storageType) {
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function clone(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
 function normalizeStringArray(value) {
@@ -176,6 +181,15 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     || !sameIdentityValue(jobNegativeInstructionTexts, negativeInstructionTexts)) {
     identityProvenanceMismatch("Generation Job prompt provenance does not match its Prompt Item");
   }
+  const expectedProviderPrompt = requestPrompt({
+    prompt: { renderedPromptText, negativeInstructions: negativeInstructionTexts }
+  });
+  const itemResolvedCreative = item.resolvedCreative && typeof item.resolvedCreative === "object" && !Array.isArray(item.resolvedCreative)
+    ? item.resolvedCreative : {};
+  const itemCopy = item.copy && typeof item.copy === "object" && !Array.isArray(item.copy)
+    ? item.copy : { source: "none", text: null, factRef: null };
+  const itemHardRequirements = item.hardRequirements && typeof item.hardRequirements === "object" && !Array.isArray(item.hardRequirements)
+    ? item.hardRequirements : {};
 
   return {
     inputAssetIds: [...expectedInputAssetIds],
@@ -191,6 +205,23 @@ function assertIdentityGenerationProvenance(jobLike, db) {
       sourceImageId: expectedAssetRoles.sourceImageId,
       replacementReferenceIds: [],
       referenceIds: [...expectedAssetRoles.referenceIds]
+    },
+    finalRequestContext: {
+      productIdentityIr: clone(plan.productIdentityIr),
+      resolvedCreative: {
+        ...clone(itemResolvedCreative),
+        forbidden: clone(Array.isArray(itemHardRequirements.forbidden) ? itemHardRequirements.forbidden : []),
+        copy: clone(itemCopy)
+      },
+      assetManifest: expectedManifest.map((entry) => ({ ...entry })),
+      suiteContext: {
+        expectedPromptSha256: crypto.createHash("sha256").update(expectedProviderPrompt).digest("hex"),
+        identityCoverage: clone(item.identityCoverage),
+        currentSlotInstanceId: normalizeString(item.slotInstanceId),
+        diversityAssignment: clone(item.diversityAssignment),
+        assignments: clone(plan.diversityAssignments),
+        constraintDecisions: clone(item.constraintDecisions)
+      }
     }
   };
 }
@@ -530,6 +561,8 @@ async function failSlot(jobId, slotId, error, context = {}) {
       errorMessage: diagnostic.errorMessage,
       failureCategory: diagnostic.failureCategory,
       statusCode: diagnostic.statusCode,
+      errorCode: diagnostic.errorCode,
+      details: diagnostic.details,
       upstreamTaskId: diagnostic.upstreamTaskId,
       providerStatus: diagnostic.providerStatus,
       completedAt
@@ -701,7 +734,7 @@ async function resumeSlotVerification(jobId, slotId) {
   if (!slot || slot.status !== "verifying" || !slot.versionId || !slot.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
   }
-  if (!isFidelityVerificationEnabled()) return finishWithoutVerification(jobId, slotId);
+  if (!isFidelityVerificationEnabled({ pipelineVersion: detail.job.pipelineVersion || "legacy_v5" })) return finishWithoutVerification(jobId, slotId);
   return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
 }
 
@@ -802,7 +835,7 @@ async function completeSlot(jobId, slotId, output) {
     throw createHttpError(409, "GENERATION_SLOT_NOT_SAVING", "Generation slot is not ready to persist output");
   }
   const requiresVerification = Boolean(initialJob.promptOptimizationItemId || initialJob.precisionOperationId);
-  const shouldVerify = requiresVerification && isFidelityVerificationEnabled();
+  const shouldVerify = requiresVerification && isFidelityVerificationEnabled({ pipelineVersion: initialJob.pipelineVersion || "legacy_v5" });
   const persisted = await persistGeneratedOutput({ job: initialJob, slot: initialSlot, output });
   let result;
   let lostRaceResult;
@@ -899,7 +932,7 @@ function buildGenerationJobDetail(db, id) {
     job: job.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" },
     versions,
     assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)),
-    fidelityVerificationEnabled: isFidelityVerificationEnabled()
+    fidelityVerificationEnabled: isFidelityVerificationEnabled({ pipelineVersion: job.pipelineVersion || "legacy_v5" })
   };
 }
 

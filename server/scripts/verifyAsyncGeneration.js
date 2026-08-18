@@ -1,4 +1,5 @@
 const fs = require("fs/promises");
+const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
 
@@ -63,9 +64,29 @@ async function main() {
     const assetId = `asset_identity_${task.id}`;
     const planId = `plan_identity_${task.id}`;
     const itemId = `item_identity_${task.id}`;
-    const promptText = String(input.prompt?.userPrompt || "").trim();
+    const promptText = `${String(input.prompt?.userPrompt || "").trim()}\n[Resolved scene]\n- productCount: 1\n- grouping: single\n- cameraView: front\n- elevation: eye_level\n- compositionFamily: iconic_asymmetry\n- contactSurface: none`;
     const inputFingerprint = "f".repeat(64);
     const assetManifest = [{ assetId, role: "canonical_product_identity", order: 0 }];
+    const diversityAssignment = {
+      slotInstanceId: "hero:1",
+      commercialObjective: "establish_identity",
+      narrativeMode: "brand_statement",
+      shotScale: "medium_closeup",
+      viewAngle: "front",
+      compositionFamily: "iconic_asymmetry",
+      contactMode: "none"
+    };
+    const resolvedCreative = {
+      productCount: 1,
+      grouping: "single",
+      cameraView: "front",
+      elevation: "eye_level",
+      compositionFamily: "iconic_asymmetry",
+      contactSurface: "none"
+    };
+    const identityCoverage = {
+      requiredIds: [assetId], coveredIds: [assetId], missingIds: [], coverageRatio: 1, complete: true
+    };
     await updateDatabase((db) => ({
       ...db,
       assets: [{ id: assetId, taskId: task.id, type: "product_white_bg", url: `/mock/${assetId}.png` }, ...db.assets],
@@ -74,8 +95,12 @@ async function main() {
         taskId: task.id,
         status: "confirmed",
         pipelineVersion: "identity_creative_v1",
-        productIdentityIr: { referenceAssets: assetManifest },
-        styleReferenceAssetIds: []
+        productIdentityIr: {
+          referenceAssets: assetManifest,
+          components: [], relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [], verifiedFacts: {}
+        },
+        styleReferenceAssetIds: [],
+        diversityAssignments: [diversityAssignment]
       }, ...db.promptOptimizationPlans],
       promptOptimizationItems: [{
         id: itemId,
@@ -87,7 +112,13 @@ async function main() {
         styleReferenceAssetIds: [],
         inputFingerprint,
         negativeInstructions: [],
-        renderedPromptText: promptText
+        renderedPromptText: promptText,
+        identityCoverage,
+        resolvedCreative,
+        hardRequirements: {},
+        copy: { source: "none", text: null, factRef: null },
+        slotInstanceId: "hero:1",
+        diversityAssignment
       }, ...db.promptOptimizationItems]
     }));
     return generationService.createGenerationJob(task.id, {
@@ -96,6 +127,7 @@ async function main() {
       promptOptimizationItemId: itemId,
       prompt: {
         ...input.prompt,
+        userPrompt: promptText,
         renderedPromptText: promptText,
         negativeInstructions: [],
         assetManifest,
@@ -130,6 +162,32 @@ async function main() {
       sha256: "b".repeat(64)
     }]
   };
+  const preparedIdentityRequest = (input) => {
+    const prompt = String(input.prompt?.renderedPromptText || input.prompt?.userPrompt || "").trim();
+    const canonicalAssetId = input.prompt?.assetManifest?.find((entry) => entry.role === "canonical_product_identity")?.assetId;
+    const bytes = Buffer.from("mock");
+    const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+    return {
+      operationMode: "guided_edit",
+      body: {
+        model: "nano-banana-pro",
+        prompt,
+        size: "1:1",
+        n: 1,
+        resolution: "2K",
+        image_urls: [`data:image/png;base64,${bytes.toString("base64")}`]
+      },
+      qualityControls: {
+        referenceImages: [{ assetId: canonicalAssetId, role: "canonical_product_identity", order: 0, sha256 }]
+      },
+      snapshot: {
+        ...safeProviderSnapshot,
+        operationMode: "guided_edit",
+        promptSha256: crypto.createHash("sha256").update(prompt).digest("hex"),
+        referenceImages: [{ ...safeProviderSnapshot.referenceImages[0], sha256 }]
+      }
+    };
+  };
   try {
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
     const snapshotTask = await taskService.createTask({
@@ -143,12 +201,8 @@ async function main() {
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
-    const preparedRequest = {
-      operationMode: "generation",
-      body: { model: "nano-banana-pro", prompt: "Compile, persist, then submit", size: "1:1", n: 1, resolution: "2K", image_urls: ["data:image/png;base64,bW9jaw=="] },
-      snapshot: safeProviderSnapshot
-    };
-    generationProvider.compileRequest = async () => preparedRequest;
+    const preparedRequest = preparedIdentityRequest(snapshotJob.job);
+    generationProvider.compileRequest = async (input) => preparedIdentityRequest(input);
     let orderedProviderCalls = 0;
     generationProvider.generate = async (input) => {
       orderedProviderCalls += 1;
@@ -164,15 +218,173 @@ async function main() {
     generationRunner.enqueueGenerationJob(snapshotJob.job.id);
     const completedSnapshotJob = await waitFor(async () => {
       const detail = await generationService.getGenerationJob(snapshotJob.job.id);
-      return ["succeeded", "failed"].includes(detail.job.status) ? detail : null;
+      return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
     });
-    expect(completedSnapshotJob.job.status === "succeeded" && orderedProviderCalls === 1,
-      "A valid identity request persists once and submits once");
+    expect(completedSnapshotJob.job.status !== "failed" && orderedProviderCalls === 1,
+      "A valid identity request persists once, submits once, and enters mandatory fidelity verification");
+    expect(completedSnapshotJob.versions[0]?.verificationStatus !== "not_required",
+      "Identity fidelity remains mandatory when the legacy environment switch is disabled");
+    expect((await taskService.getTaskDetail(snapshotTask.id)).fidelityVerificationEnabled === true,
+      "Identity task detail cannot advertise fidelity verification as disabled");
     const persistedSnapshotAudit = (await readDatabase()).auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
       && entry.entityId === snapshotJob.job.id);
     expect(persistedSnapshotAudit.metadata.attempt === 1, "Snapshot audit identifies the exact slot attempt");
     expect(!/(?:https?:|base64|[A-Za-z]:\\\\|Bearer|token)/i.test(JSON.stringify(persistedSnapshotAudit.metadata.snapshot)),
       "Persisted request snapshot excludes URLs, base64, paths, and credentials");
+
+    const rejectedFinalTask = await taskService.createTask({
+      title: "Reject bad final request before snapshot", workflowType: "single", imageTypes: ["main"]
+    });
+    const rejectedFinalJob = await createIdentityJob(rejectedFinalTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Reject final Nano request before any paid work" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    generationProvider.compileRequest = async (input) => {
+      const request = preparedIdentityRequest(input);
+      delete request.body.resolution;
+      return request;
+    };
+    let rejectedFinalProviderCalls = 0;
+    generationProvider.generate = async () => {
+      rejectedFinalProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-submit.png"), fileName: "must-not-submit.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(rejectedFinalJob.job.id);
+    const rejectedFinal = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(rejectedFinalJob.job.id);
+      return ["failed", "succeeded", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    const rejectedFinalAudit = (await readDatabase()).auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+      && entry.entityId === rejectedFinalJob.job.id);
+    expect(rejectedFinalProviderCalls === 0, "A rejected final request performs zero Provider/network calls");
+    expect(!rejectedFinalAudit, "A rejected final request is blocked before sanitized snapshot persistence");
+    expect(rejectedFinal.job.status === "failed" && rejectedFinal.job.slots[0].errorCode === "FINAL_REQUEST_REJECTED"
+      && rejectedFinal.job.slots[0].statusCode === 409, "Final request rejection retains the structured 409 diagnostics");
+    expect(rejectedFinal.job.slots[0].details?.checks?.some((check) => check.check === "nano_contract"
+      && Object.prototype.hasOwnProperty.call(check, "expected") && Object.prototype.hasOwnProperty.call(check, "actual")),
+    "Persisted final request rejection retains the failed structured checks");
+    generationProvider.compileRequest = async (input) => preparedIdentityRequest(input);
+
+    const pollingSnapshotTask = await taskService.createTask({
+      title: "Reject stale request snapshot before polling", workflowType: "single", imageTypes: ["main"]
+    });
+    const pollingSnapshotJob = await createIdentityJob(pollingSnapshotTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Revalidate final Nano request before polling" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    const pollingRequest = preparedIdentityRequest(pollingSnapshotJob.job);
+    await providerRequestSnapshotService.persistProviderRequestSnapshot({
+      jobId: pollingSnapshotJob.job.id,
+      slotId: pollingSnapshotJob.job.slots[0].id,
+      attempt: 1,
+      snapshot: { ...pollingRequest.snapshot, promptSha256: "c".repeat(64) }
+    });
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === pollingSnapshotJob.job.id ? {
+        ...job,
+        slots: job.slots.map((slot) => slot.id === pollingSnapshotJob.job.slots[0].id ? {
+          ...slot,
+          status: "polling",
+          attemptCount: 1,
+          upstreamTaskId: "upstream_stale_snapshot",
+          providerStatus: "processing"
+        } : slot)
+      } : job)
+    }));
+    let staleSnapshotPollCalls = 0;
+    generationProvider.generate = async () => {
+      staleSnapshotPollCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-poll.png"), fileName: "must-not-poll.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(pollingSnapshotJob.job.id);
+    const staleSnapshotPolling = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(pollingSnapshotJob.job.id);
+      return detail.job.status === "failed" || staleSnapshotPollCalls > 0 ? detail : null;
+    });
+    expect(staleSnapshotPollCalls === 0, "A stale persisted request snapshot blocks resumed polling before network work");
+    expect(staleSnapshotPolling.job.slots[0].errorCode === "FINAL_REQUEST_REJECTED"
+      && staleSnapshotPolling.job.slots[0].details?.checks?.some((check) => check.check === "persisted_snapshot_consistency"),
+    "Polling snapshot mismatch retains a structured final-request check");
+
+    const persistenceRaceTask = await taskService.createTask({
+      title: "Recheck server context after snapshot persistence", workflowType: "single", imageTypes: ["main"]
+    });
+    const persistenceRaceJob = await createIdentityJob(persistenceRaceTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Block a server-context race before paid work" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    providerRequestSnapshotService.persistProviderRequestSnapshot = async (args) => {
+      const persisted = await originalIdentitySnapshotPersistence(args);
+      await updateDatabase((db) => ({
+        ...db,
+        promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === persistenceRaceJob.job.promptOptimizationItemId ? {
+          ...item,
+          resolvedCreative: { ...item.resolvedCreative, grouping: "paired" }
+        } : item)
+      }));
+      return persisted;
+    };
+    let persistenceRaceProviderCalls = 0;
+    generationProvider.generate = async () => {
+      persistenceRaceProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-race.png"), fileName: "must-not-race.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(persistenceRaceJob.job.id);
+    const persistenceRace = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(persistenceRaceJob.job.id);
+      return detail.job.status === "failed" || persistenceRaceProviderCalls > 0 ? detail : null;
+    });
+    expect(persistenceRaceProviderCalls === 0, "A server-context race after snapshot persistence is revalidated before Provider work");
+    expect(persistenceRace.job.slots[0].details?.checks?.some((check) => check.check === "product_count_grouping"),
+      "A post-persistence server-context race retains the failed cross-field check");
+    expect((await readDatabase()).auditLogs.some((entry) => entry.action === "generation.provider_request_compiled"
+      && entry.entityId === persistenceRaceJob.job.id), "The post-persistence race proves the second gate runs after the audit write");
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+
+    const persistenceSwitchTask = await taskService.createTask({
+      title: "Recheck feature switch after snapshot persistence", workflowType: "single", imageTypes: ["main"]
+    });
+    const persistenceSwitchJob = await createIdentityJob(persistenceSwitchTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Block a closed feature switch before paid work" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    providerRequestSnapshotService.persistProviderRequestSnapshot = async (args) => {
+      const persisted = await originalIdentitySnapshotPersistence(args);
+      process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+      return persisted;
+    };
+    let persistenceSwitchProviderCalls = 0;
+    generationProvider.generate = async () => {
+      persistenceSwitchProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-switch.png"), fileName: "must-not-switch.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(persistenceSwitchJob.job.id);
+    const persistenceSwitch = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(persistenceSwitchJob.job.id);
+      return detail.job.status === "failed" || persistenceSwitchProviderCalls > 0 ? detail : null;
+    });
+    expect(persistenceSwitchProviderCalls === 0, "A feature switch closed after snapshot persistence blocks Provider work");
+    expect(persistenceSwitch.job.slots[0].statusCode === 409 && persistenceSwitch.job.slots[0].errorMessage.includes("disabled"),
+      "The post-persistence feature switch retains a deterministic 409 failure");
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
 
     const auditsBeforeUnsafeSnapshot = (await readDatabase()).auditLogs.length;
     await providerRequestSnapshotService.persistProviderRequestSnapshot({
@@ -1187,7 +1399,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 75 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 81 }, null, 2));
 }
 
 main().catch((error) => {

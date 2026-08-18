@@ -436,7 +436,10 @@ async function getTaskDetail(id, actorInput) {
     versions,
     promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions }),
     promptOptimization,
-    fidelityVerificationEnabled: isFidelityVerificationEnabled()
+    fidelityVerificationEnabled: isFidelityVerificationEnabled({
+      pipelineVersion: promptPlan?.pipelineVersion
+        || (jobs.some((job) => job.pipelineVersion === "identity_creative_v1") ? "identity_creative_v1" : "legacy_v5")
+    })
   };
 }
 

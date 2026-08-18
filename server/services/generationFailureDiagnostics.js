@@ -40,6 +40,17 @@ function createFailureDiagnostic(error, context = {}) {
   if (upstreamTaskId) diagnostic.upstreamTaskId = upstreamTaskId;
   if (providerStatus) diagnostic.providerStatus = providerStatus;
   if (Number.isFinite(context.elapsedMs)) diagnostic.elapsedMs = Math.max(0, Math.round(context.elapsedMs));
+  if (error?.code === "FINAL_REQUEST_REJECTED" && Array.isArray(error?.details?.checks)) {
+    diagnostic.errorCode = "FINAL_REQUEST_REJECTED";
+    diagnostic.details = {
+      checks: error.details.checks.map((check) => ({
+        check: normalizeString(check?.check),
+        passed: false,
+        expected: check?.expected,
+        actual: check?.actual
+      }))
+    };
+  }
   return diagnostic;
 }
 

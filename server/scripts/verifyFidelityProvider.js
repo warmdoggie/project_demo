@@ -25,6 +25,15 @@ async function main() {
     mimeType: "image/png"
   });
   const { REQUIRED_CHECK_KEYS, verifyWithConfig } = require("../providers/fidelityProvider");
+  const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
+  expect(isFidelityVerificationEnabled({ pipelineVersion: "identity_creative_v1" }, { FIDELITY_VERIFICATION_ENABLED: "false" }) === true,
+    "Identity creative fidelity verification cannot be disabled by environment configuration");
+  expect(isFidelityVerificationEnabled({ pipelineVersion: "legacy_v5" }, { FIDELITY_VERIFICATION_ENABLED: "false" }) === false,
+    "Legacy fidelity verification retains the disabled environment behavior");
+  expect(isFidelityVerificationEnabled({ pipelineVersion: "legacy_v5" }, { FIDELITY_VERIFICATION_ENABLED: "true" }) === true,
+    "Legacy fidelity verification retains the enabled environment behavior");
+  expect(isFidelityVerificationEnabled({ FIDELITY_VERIFICATION_ENABLED: "true" }) === true,
+    "Existing one-argument fidelity policy callers remain backward compatible");
   let captured;
   const result = await verifyWithConfig({
     standardAssets: [storedAsset("standard")],
@@ -101,7 +110,7 @@ async function main() {
   expect(structuredError?.statusCode === 429, "Fidelity provider retains HTTP status");
   expect(structuredError?.failureCategory === "rate_limit", "Fidelity rate limits are categorized");
 
-  console.log(JSON.stringify({ ok: true, cases: 9 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
 }
 
 main().catch((error) => {

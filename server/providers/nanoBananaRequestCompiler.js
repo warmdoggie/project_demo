@@ -141,6 +141,7 @@ async function resolveReference(reference, readImageAsset) {
   }
   return {
     role: reference.role,
+    assetId: reference.assetId,
     dataUrl: `data:${image.mimeType};base64,${image.body.toString("base64")}`,
     mimeType: image.mimeType,
     width: positiveDimension(reference.asset, "width"),
@@ -171,6 +172,14 @@ async function compileNanoBananaRequest(input = {}, context = {}) {
   return {
     body,
     operationMode,
+    qualityControls: {
+      referenceImages: resolvedReferences.map((reference, order) => ({
+        assetId: reference.assetId,
+        role: reference.role,
+        order,
+        sha256: reference.sha256
+      }))
+    },
     snapshot: {
       providerContractVersion: "nano-banana-generation-v1",
       provider: "apimart",
@@ -197,6 +206,7 @@ module.exports = {
   NANO_BODY_KEYS,
   compileNanoBananaRequest,
   nanoNegativeInstructionTexts,
+  requestPrompt,
   requireNanoResolution,
   requireNanoSize
 };

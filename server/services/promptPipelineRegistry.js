@@ -70,7 +70,8 @@ registerPromptPipeline({
       ...input,
       allowedChanges: resolution.allowedChanges,
       forbiddenChanges: resolution.forbiddenChanges,
-      resolvedCreative: resolution.resolvedCreative
+      resolvedCreative: resolution.resolvedCreative,
+      constraintDecisions: resolution.decisions
     });
   },
   compilePlanItems(context) {

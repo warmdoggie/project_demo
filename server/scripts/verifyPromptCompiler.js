@@ -18,6 +18,7 @@ const {
 } = require("../services/productRetouchPolicy");
 const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
 const { getPromptPipeline, resolvePipelineVersion } = require("../services/promptPipelineRegistry");
+const { validateFinalGenerationRequest: validateFinalRequestFromPromptGate } = require("../services/promptQualityGate");
 const legacyPromptV5Snapshot = require("../fixtures/legacyPromptV5Snapshot.json");
 
 function expect(condition, message) {
@@ -140,6 +141,7 @@ function identityCompilerFixture() {
 }
 
 async function main() {
+  expect(typeof validateFinalRequestFromPromptGate === "function", "Prompt quality gate exposes final provider-request validation for the Runner boundary");
   expect(resolvePipelineVersion({}, {}) === "legacy_v5", "Plans without a configured pipeline use legacy_v5");
   expect(
     resolvePipelineVersion({ pipelineVersion: "identity_creative_v1" }, { PROMPT_PIPELINE_DEFAULT: "legacy_v5" }) === "identity_creative_v1",
@@ -169,6 +171,8 @@ async function main() {
     planner: { cameraView: "top_down", contactSurface: "stone surface", creativeDirection: "Discover the Details" }
   });
   expect(resolution.resolvedCreative.cameraView === "front_three_quarter", "Slot goals override style, suite diversity, and Planner camera choices");
+  expect(resolveIdentityCreativeConstraints({ identity: { productCount: 1 }, diversityAssignment: { viewAngle: "front" } }).resolvedCreative.grouping === "single", "Resolver completes the server-owned product grouping required by the final request gate");
+  expect(resolveIdentityCreativeConstraints({ diversityAssignment: { viewAngle: "top_down" } }).resolvedCreative.elevation === "top_down", "Resolver completes the compatible server-owned camera elevation required by the final request gate");
   expect(resolution.resolvedCreative.contactSurface === "none", "A user-forbidden pedestal or surface rewrites lower-priority contact to none");
   expect(resolution.decisions.some((decision) => decision.removedSource === "planner"), "Constraint decisions identify removed Planner values");
   expect(resolution.forbiddenChanges.some((change) => String(change.text || change).includes("pedestal")), "User hard prohibitions reach negative instructions");
@@ -263,16 +267,20 @@ async function main() {
     concept: { conceptId: "bottle-structure", bigIdea: "颈环作为结构节奏", visualMetaphor: "颈环连接上下结构" },
     diversityAssignment: { productState: "display_ready", narrativeMode: "brand_statement", shotScale: "medium_closeup", viewAngle: "front_three_quarter", contactMode: "none" },
     resolvedCreative: { ...resolution.resolvedCreative, creativeDirection: "Discover the Details" },
+    constraintDecisions: resolution.decisions,
     forbiddenChanges: resolution.forbiddenChanges,
     copy: { source: "none", text: null, factRef: null }
   });
   expect(compiledIdentity.renderedPromptText.includes("棕色颈环"), "Identity component geometry, material, and color reach the prompt");
   expect(compiledIdentity.renderedPromptText.includes("位于瓶盖与瓶身之间"), "Component relations reach the prompt using named identity parts");
+  expect(compiledIdentity.renderedPromptText.includes("relation:0:neck_band:between:cap,body"), "Final prompt relations carry a compact structural ID for request-time mapping");
   expect(compiledIdentity.renderedPromptText.includes("FRAME") && compiledIdentity.renderedPromptText.includes("identity pixels only"), "Visual-only package text is preserved only as identity pixels");
   expect(compiledIdentity.renderedPromptText.includes("FRAME monogram") && compiledIdentity.renderedPromptText.includes("半透明玻璃"), "Logo, color, and material anchors reach the prompt");
   expect(compiledIdentity.renderedPromptText.includes("identity_primary@[0,0,1,1]"), "Identity anchors carry their exact asset and region evidence into compiler control text");
   expect(!compiledIdentity.renderedPromptText.includes("Discover the Details") && !compiledIdentity.renderedPromptText.includes("Creative Direction"), "Structured compilation never repeats free-form Creative Direction or fixed fallback copy");
   expect(compiledIdentity.identityCoverage.complete === true && compiledIdentity.identityCoverage.missingIds.length === 0, "Every identity component, relation, and anchor has measured compiler coverage");
+  expect(JSON.stringify(compiledIdentity.resolvedCreative) === JSON.stringify({ ...resolution.resolvedCreative, creativeDirection: "Discover the Details" }), "Compiler persists the server-owned final resolved creative context for the request gate");
+  expect(JSON.stringify(compiledIdentity.constraintDecisions) === JSON.stringify(resolution.decisions), "Compiler persists server-owned precedence decisions for final cross-field validation");
   expect(compiledIdentity.assetManifest[0].role === "canonical_product_identity", "Identity compiler preserves canonical asset role and order");
 
   let missingIdentityAssetError;

@@ -170,6 +170,21 @@ function winningCandidate(byField, field, value) {
 }
 
 function validateCountAndGrouping(resolved, byField, decisions) {
+  if (resolved.productCount !== undefined && resolved.grouping === undefined) {
+    const count = Number(resolved.productCount);
+    if (!Number.isSafeInteger(count) || count < 1) {
+      unresolvable("productCount is invalid", [{ field: "productCount", productCount: resolved.productCount }]);
+    }
+    resolved.grouping = count === 1 ? "single" : count === 2 ? "paired" : "series";
+    decisions.push({ field: "grouping", action: "derived_from_product_count", keptSource: "server", keptValue: resolved.grouping });
+  }
+  if (resolved.grouping !== undefined && resolved.productCount === undefined) {
+    if (!new Set(["single", "paired", "compact", "series"]).has(resolved.grouping)) {
+      unresolvable("grouping is invalid", [{ field: "grouping", grouping: resolved.grouping }]);
+    }
+    resolved.productCount = resolved.grouping === "single" ? 1 : 2;
+    decisions.push({ field: "productCount", action: "derived_from_grouping", keptSource: "server", keptValue: resolved.productCount });
+  }
   if (resolved.productCount === undefined || resolved.grouping === undefined) return;
   const count = Number(resolved.productCount);
   const invalid = (resolved.grouping === "single" && count !== 1)
@@ -227,6 +242,14 @@ function validateCamera(resolved, byField, decisions) {
   }
   if (resolved.elevation && !supportedElevations.has(resolved.elevation)) {
     unresolvable("camera elevation is unsupported", [{ field: "elevation", elevation: resolved.elevation }]);
+  }
+  if (resolved.cameraView && !resolved.elevation) {
+    resolved.elevation = resolved.cameraView === "top_down" ? "top_down" : resolved.cameraView === "low_angle" ? "low" : "eye_level";
+    decisions.push({ field: "elevation", action: "derived_from_camera_view", keptSource: "server", keptValue: resolved.elevation });
+  }
+  if (!resolved.cameraView && resolved.elevation) {
+    resolved.cameraView = ["top_down", "high"].includes(resolved.elevation) ? "top_down" : resolved.elevation === "low" ? "low_angle" : "eye_level";
+    decisions.push({ field: "cameraView", action: "derived_from_elevation", keptSource: "server", keptValue: resolved.cameraView });
   }
   const allowed = compatible[resolved.cameraView];
   if (!allowed || !resolved.elevation || allowed.has(resolved.elevation)) return;

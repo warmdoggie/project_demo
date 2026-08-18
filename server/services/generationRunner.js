@@ -9,6 +9,7 @@ const { createGenerationSlotLease } = require("./generationSlotLease");
 const { revisionBudgetExpired, revisionTimeoutError } = require("./revisionDeadline");
 const { assertPipelineExecutionEnabled } = require("./promptPipelineRegistry");
 const providerRequestSnapshotService = require("./providerRequestSnapshotService");
+const { validateFinalGenerationRequest } = require("./promptQualityGate");
 
 const recoveryTimers = new Map();
 const expansionRetryTimers = new Map();
@@ -44,6 +45,34 @@ async function jobContext(jobId) {
   };
 }
 
+async function refreshedIdentityExecution(jobId) {
+  const current = await readDatabase();
+  const persistedJob = current.generationJobs.find((item) => item.id === jobId);
+  if (!persistedJob) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+  const trustedProvenance = generationService.assertIdentityGenerationProvenance(persistedJob, current);
+  return { current, persistedJob, trustedProvenance };
+}
+
+function persistedRequestSnapshot(db, jobId, slotId, attempt) {
+  return db.auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+    && entry.entityId === jobId
+    && entry.metadata?.slotId === slotId
+    && entry.metadata?.attempt === attempt)?.metadata?.snapshot;
+}
+
+function validateIdentityFinalRequest(providerRequest, trustedProvenance, persistedSnapshot, enforcePersistedSnapshot = false) {
+  return validateFinalGenerationRequest({
+    pipelineVersion: "identity_creative_v1",
+    request: providerRequest,
+    ...trustedProvenance.finalRequestContext,
+    suiteContext: {
+      ...trustedProvenance.finalRequestContext.suiteContext,
+      enforcePersistedSnapshot,
+      persistedSnapshot
+    }
+  });
+}
+
 async function runSlot(jobId, slotId) {
   let { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
@@ -74,10 +103,7 @@ async function runSlot(jobId, slotId) {
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
     if (executionJob.pipelineVersion === "identity_creative_v1") {
-      const current = await readDatabase();
-      const persistedJob = current.generationJobs.find((item) => item.id === jobId);
-      if (!persistedJob) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
-      const trustedProvenance = generationService.assertIdentityGenerationProvenance(persistedJob, current);
+      const { current, persistedJob, trustedProvenance } = await refreshedIdentityExecution(jobId);
       executionJob = { ...persistedJob, ...trustedProvenance };
       executionSlot = persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
       task = current.tasks.find((item) => item.id === persistedJob.taskId) || task;
@@ -95,14 +121,33 @@ async function runSlot(jobId, slotId) {
       onTaskProgress: (taskState) => revisionBudgetExpired(executionJob, executionSlot)
         ? undefined : generationService.markSlotProgress(jobId, slotId, taskState)
     };
-    if (executionJob.pipelineVersion === "identity_creative_v1" && !upstreamTaskId) {
+    if (executionJob.pipelineVersion === "identity_creative_v1") {
       const providerRequest = await generationProvider.compileRequest(providerInput);
-      await providerRequestSnapshotService.persistProviderRequestSnapshot({
-        jobId,
-        slotId,
-        attempt: Number(executionSlot.attemptCount || 0),
-        snapshot: providerRequest.snapshot
-      });
+      let refreshed = await refreshedIdentityExecution(jobId);
+      const attempt = Number(executionSlot.attemptCount || 0);
+      validateIdentityFinalRequest(
+        providerRequest,
+        refreshed.trustedProvenance,
+        persistedRequestSnapshot(refreshed.current, jobId, slotId, attempt),
+        Boolean(upstreamTaskId)
+      );
+      assertPipelineExecutionEnabled("identity_creative_v1");
+      if (!upstreamTaskId) {
+        await providerRequestSnapshotService.persistProviderRequestSnapshot({
+          jobId,
+          slotId,
+          attempt,
+          snapshot: providerRequest.snapshot
+        });
+      }
+      refreshed = await refreshedIdentityExecution(jobId);
+      validateIdentityFinalRequest(
+        providerRequest,
+        refreshed.trustedProvenance,
+        persistedRequestSnapshot(refreshed.current, jobId, slotId, attempt),
+        true
+      );
+      assertPipelineExecutionEnabled("identity_creative_v1");
       providerInput = { ...providerInput, operationMode: providerRequest.operationMode, providerRequest };
     }
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
