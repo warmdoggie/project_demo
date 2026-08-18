@@ -520,6 +520,14 @@ function taskErrorFromResponse(response) {
     || "";
 }
 
+function taskMessageFromResponse(response) {
+  return response?.message
+    || response?.result?.message
+    || response?.data?.message
+    || response?.data?.result?.message
+    || "";
+}
+
 function taskStatusPath(baseURL, template, taskId) {
   const normalizedBase = String(baseURL || "").trim();
   const normalizedTemplate = String(template || "").trim().replace("{task_id}", encodeURIComponent(taskId));
@@ -709,7 +717,8 @@ async function resolveAsyncImageTask(response, config, input = {}) {
     if (images.length) return images;
 
     const status = taskStatusFromResponse(statusResponse);
-    const taskError = taskErrorFromResponse(statusResponse);
+    const taskError = taskErrorFromResponse(statusResponse)
+      || (!taskIsPending(status) ? taskMessageFromResponse(statusResponse) : "");
     const providerProgress = taskProgressFromResponse(statusResponse);
 
     if (providerProgress !== undefined) {
