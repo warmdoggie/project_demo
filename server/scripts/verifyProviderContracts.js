@@ -254,6 +254,15 @@ async function main() {
       ],
       suiteContext: {
         expectedPromptSha256: crypto.createHash("sha256").update(finalPrompt).digest("hex"),
+        expectedProviderRequestContract: {
+          providerContractVersion: "nano-banana-generation-v1",
+          provider: "apimart",
+          model: "nano-banana-pro",
+          size: "1:1",
+          resolution: "2K",
+          requestedCount: 1,
+          operationMode: "guided_edit"
+        },
         identityCoverage: {
           requiredIds: ["asset_final_canonical", "bottle", "base", relationId, "logo_frame"],
           coveredIds: ["asset_final_canonical", "bottle", "base", relationId, "logo_frame"],
@@ -293,6 +302,31 @@ async function main() {
     }];
     expect(validateFinalGenerationRequest(validDiversityOverride).passed === true,
       "A higher-priority server-owned decision may override a diversity cross-field without a false rejection");
+    const validShortVisualAnchorCopy = structuredClone(validFinalRequestInput);
+    validShortVisualAnchorCopy.productIdentityIr.logoAnchors[0].value = "A";
+    validShortVisualAnchorCopy.productIdentityIr.verifiedFacts.headline = "Safe formula";
+    validShortVisualAnchorCopy.resolvedCreative.copy.text = "Safe formula";
+    validShortVisualAnchorCopy.request.body.prompt = validShortVisualAnchorCopy.request.body.prompt.replaceAll("Verified headline", "Safe formula");
+    const shortAnchorPromptSha = crypto.createHash("sha256").update(validShortVisualAnchorCopy.request.body.prompt).digest("hex");
+    validShortVisualAnchorCopy.request.snapshot.promptSha256 = shortAnchorPromptSha;
+    validShortVisualAnchorCopy.suiteContext.expectedPromptSha256 = shortAnchorPromptSha;
+    expect(validateFinalGenerationRequest(validShortVisualAnchorCopy).passed === true,
+      "A short visual-only anchor does not poison unrelated exact factRef-bound copy");
+    const actualVisualOnlyCopy = structuredClone(validFinalRequestInput);
+    actualVisualOnlyCopy.productIdentityIr.verifiedFacts.headline = "FRAME";
+    actualVisualOnlyCopy.resolvedCreative.copy.text = "FRAME";
+    actualVisualOnlyCopy.request.body.prompt = actualVisualOnlyCopy.request.body.prompt.replaceAll("Verified headline", "FRAME");
+    const visualOnlyCopyError = captureThrown(() => validateFinalGenerationRequest(actualVisualOnlyCopy));
+    expect(visualOnlyCopyError?.details?.checks?.some((check) => check.check === "copy_authorization" && check.passed === false),
+      "Actual reuse of a meaningful visual-only anchor as advertising copy remains rejected");
+    const actualCjkVisualOnlyCopy = structuredClone(validFinalRequestInput);
+    actualCjkVisualOnlyCopy.productIdentityIr.logoAnchors[0].value = "安全配方";
+    actualCjkVisualOnlyCopy.productIdentityIr.verifiedFacts.headline = "选择安全配方";
+    actualCjkVisualOnlyCopy.resolvedCreative.copy.text = "选择安全配方";
+    actualCjkVisualOnlyCopy.request.body.prompt = actualCjkVisualOnlyCopy.request.body.prompt.replaceAll("Verified headline", "选择安全配方");
+    const cjkVisualOnlyCopyError = captureThrown(() => validateFinalGenerationRequest(actualCjkVisualOnlyCopy));
+    expect(cjkVisualOnlyCopyError?.details?.checks?.some((check) => check.check === "copy_authorization" && check.passed === false),
+      "Actual reuse of meaningful CJK visual-only text as advertising copy remains rejected");
     const validCreativeIdentityWordReuse = structuredClone(validFinalRequestInput);
     validCreativeIdentityWordReuse.request.body.prompt += "\n- Creative narrative: let the bottle remain the visual focus while the bottle scene stays imaginative.";
     const reusedPromptSha = crypto.createHash("sha256").update(validCreativeIdentityWordReuse.request.body.prompt).digest("hex");
@@ -305,6 +339,22 @@ async function main() {
       {
         label: "missing resolution",
         mutate: (input) => { delete input.request.body.resolution; },
+        check: "nano_contract"
+      },
+      {
+        label: "allowed Nano model drifts from the server-owned contract",
+        mutate: (input) => {
+          input.request.body.model = "nano-banana-pro-ext";
+          input.request.snapshot.model = "nano-banana-pro-ext";
+        },
+        check: "nano_contract"
+      },
+      {
+        label: "allowed Nano size drifts from the server-owned contract",
+        mutate: (input) => {
+          input.request.body.size = "4:5";
+          input.request.snapshot.size = "4:5";
+        },
         check: "nano_contract"
       },
       {
@@ -345,6 +395,22 @@ async function main() {
       {
         label: "unexplained diversity cross-field override",
         mutate: (input) => { input.suiteContext.diversityAssignment.contactMode = "designed_surface"; input.suiteContext.assignments[0].contactMode = "designed_surface"; },
+        check: "suite_diversity"
+      },
+      {
+        label: "planner-over-suite fabricated diversity decision",
+        mutate: (input) => {
+          input.suiteContext.diversityAssignment.contactMode = "designed_surface";
+          input.suiteContext.assignments[0].contactMode = "designed_surface";
+          input.suiteContext.constraintDecisions = [{
+            field: "contactSurface",
+            action: "removed_lower_priority",
+            keptSource: "planner",
+            keptValue: "none",
+            removedSource: "suite_diversity",
+            removedValue: "designed_surface"
+          }];
+        },
         check: "suite_diversity"
       },
       {

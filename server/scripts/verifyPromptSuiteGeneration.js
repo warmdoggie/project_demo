@@ -34,6 +34,7 @@ async function main() {
 
   const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const generationService = require("../services/generationService");
+  const { compileIdentityExecutionPackage } = require("../services/canonicalIdentityExecutionPackage");
   const promptOptimizationService = require("../services/promptOptimizationService");
   const promptSuiteGenerationService = require("../services/promptSuiteGenerationService");
   const actor = { id: "designer_1", role: "designer" };
@@ -73,30 +74,58 @@ async function main() {
   expect(projected.entries[0].jobId === "job_latest" && projected.entries[0].status === "failed", "Prompt-suite projection selects the latest attempt and retains failure state");
   expect(projected.entries[0].versionId === null && projected.entries[1].versionId === "version_second", "Prompt-suite projection maps versions only from each latest Job");
   expect(projected.entries[1].verificationStatus === "passed" && projected.entries[1].verificationScore === 0.98, "Prompt-suite projection carries fidelity status and score into the canvas");
+  const identityAsset = { id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" };
+  const identityReference = { assetId: "asset_standard", role: "canonical_product_identity", order: 0 };
+  const identityConcept = { conceptId: "identity-contract", bigIdea: "Exact product identity", visualMetaphor: "The product anchors the scene" };
+  const identityAssignment = { slotInstanceId: "hero:1", viewAngle: "front", compositionFamily: "single_focus", contactMode: "none" };
+  const identityCreativePlan = {
+    slotType: "hero", slotInstanceId: "hero:1", slotIndex: 1, conceptId: identityConcept.conceptId,
+    diversityAssignment: identityAssignment, layoutIr: { layoutFamily: "single_focus" },
+    copy: { source: "none", text: null, factRef: null }
+  };
+  const identityVersions = {
+    compilerVersion: "identity-creative-compiler-v1",
+    identitySchemaVersion: "product-identity-ir-v2",
+    creativeSchemaVersion: "identity-creative-item-v1",
+    layoutSchemaVersion: "layout-ir-v1"
+  };
+  const identityPlan = {
+    id: "plan_identity_contract", taskId: "task_suite", status: "confirmed", pipelineVersion: "identity_creative_v1",
+    factsSnapshot: { productName: "Six Slot Lip Color", skuFacts: [] }, claimRegistry: [],
+    productIdentityIr: {
+      schemaVersion: "product-identity-ir-v2", referenceAssets: [identityReference],
+      components: [{ componentId: "product_body", name: "Product body", geometry: "verified pack", proportions: "verified proportions", material: "verified material", color: "verified color", evidence: [{ assetId: "asset_standard", region: [0, 0, 1, 1] }] }],
+      relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [], verifiedFacts: {},
+      mustPreserve: ["product_body"], allowedChanges: []
+    },
+    productVisualIr: { productCount: 1 }, styleIr: null, styleReferenceAssetIds: [],
+    conceptSet: { concepts: [identityConcept] }, diversityAssignments: [identityAssignment],
+    hardRequirementSnapshot: { bySlot: { "hero:1": {} } }, versionBundle: identityVersions
+  };
+  const identityCompiled = compileIdentityExecutionPackage({
+    plan: identityPlan,
+    creativeItem: identityCreativePlan,
+    concept: identityConcept,
+    assets: [{ ...identityAsset, ...identityReference }],
+    hardRequirements: {},
+    versions: identityVersions
+  });
+  const identityItem = {
+    id: "item_identity_contract", planId: identityPlan.id, taskId: "task_suite", pipelineVersion: "identity_creative_v1",
+    slotType: "hero", slotInstanceId: "hero:1", slotIndex: 1, conceptId: identityConcept.conceptId,
+    diversityAssignment: identityAssignment, layoutIr: identityCreativePlan.layoutIr, copy: identityCreativePlan.copy,
+    hardRequirements: {}, creativePlan: identityCreativePlan, ...identityCompiled,
+    chinesePrompt: identityCompiled.renderedPromptText,
+    negativePrompt: identityCompiled.negativeInstructions.map((instruction) => instruction.text || instruction).join("，"),
+    lockedFacts: ["product_body"], standardAssetIds: ["asset_standard"], styleReferenceAssetIds: [], englishAdCopy: "",
+    promptVersion: 1
+  };
   await updateDatabase((db) => ({
     ...db,
     tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [], ownerUserId: actor.id, ownershipState: "owned" }],
-    assets: [{ id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" }],
-    promptOptimizationPlans: [{
-      id: "plan_identity_contract",
-      taskId: "task_suite",
-      status: "confirmed",
-      pipelineVersion: "identity_creative_v1",
-      productIdentityIr: { referenceAssets: [{ assetId: "asset_standard", role: "canonical_product_identity", order: 0 }] },
-      styleReferenceAssetIds: []
-    }],
-    promptOptimizationItems: [{
-      id: "item_identity_contract",
-      planId: "plan_identity_contract",
-      taskId: "task_suite",
-      pipelineVersion: "identity_creative_v1",
-      assetManifest: [{ assetId: "asset_standard", role: "canonical_product_identity", order: 0 }],
-      standardAssetIds: ["asset_standard"],
-      styleReferenceAssetIds: [],
-      inputFingerprint: "f".repeat(64),
-      negativeInstructions: [],
-      renderedPromptText: "Persist the selected generation contract"
-    }]
+    assets: [identityAsset],
+    promptOptimizationPlans: [identityPlan],
+    promptOptimizationItems: [identityItem]
   }));
 
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
@@ -106,11 +135,11 @@ async function main() {
     inputAssetIds: ["asset_standard"],
     promptOptimizationItemId: "item_identity_contract",
     prompt: {
-      userPrompt: "Persist the selected generation contract",
-      renderedPromptText: "Persist the selected generation contract",
-      negativeInstructions: [],
-      assetManifest: [{ assetId: "asset_standard", role: "canonical_product_identity", order: 0 }],
-      inputFingerprint: "f".repeat(64)
+      userPrompt: identityCompiled.renderedPromptText,
+      renderedPromptText: identityCompiled.renderedPromptText,
+      negativeInstructions: identityCompiled.negativeInstructions.map((instruction) => instruction.text || instruction),
+      assetManifest: identityCompiled.assetManifest,
+      inputFingerprint: identityCompiled.inputFingerprint
     },
     pipelineVersion: "identity_creative_v1",
     compilerVersion: "identity-creative-compiler-v1",

@@ -439,7 +439,7 @@ async function getTaskDetail(id, actorInput) {
     fidelityVerificationEnabled: isFidelityVerificationEnabled({
       pipelineVersion: promptPlan?.pipelineVersion
         || (jobs.some((job) => job.pipelineVersion === "identity_creative_v1") ? "identity_creative_v1" : "legacy_v5")
-    })
+    }, process.env)
   };
 }
 

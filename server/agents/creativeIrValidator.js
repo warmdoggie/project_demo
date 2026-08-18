@@ -1,6 +1,8 @@
 const { createHttpError } = require("../utils/errors");
 const { getSlotSkill } = require("../services/temuSlotSkills");
 const { assertGeneratedChinese } = require("../services/promptReviewLocalization");
+const { findCommercialCopySemantics } = require("../services/commercialCopySemantics");
+const { reusesVisualIdentityText } = require("../services/visualIdentityCopyAuthorization");
 
 const ENUMS = Object.freeze({
   shotType: ["medium_closeup", "closeup", "wide", "full", "macro", "detail", "grid"],
@@ -131,10 +133,6 @@ function identityOnlyText(productIdentity) {
     .filter(Boolean);
 }
 
-function normalizedCopyText(value) {
-  return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-}
-
 function verifiedFactMap(value) {
   const result = new Map();
   if (Array.isArray(value)) {
@@ -165,9 +163,7 @@ function validateIdentityCreativeItem(value, context = {}) {
   const source = enumValue(copy.source, ["verified_claim", "product_observation", "none"], "identityCreativeItem.copy.source");
   const copyText = nullableText(copy.text, "identityCreativeItem.copy.text", 300);
   const factRef = nullableText(copy.factRef, "identityCreativeItem.copy.factRef", 120);
-  const normalizedAdCopy = normalizedCopyText(copyText);
-  const blockedIdentityText = identityOnlyText(context.productIdentity).map(normalizedCopyText);
-  if (copyText !== null && blockedIdentityText.some((blocked) => blocked && normalizedAdCopy.includes(blocked))) {
+  if (copyText !== null && reusesVisualIdentityText(copyText, identityOnlyText(context.productIdentity))) {
     fail("Visual-identity-only text cannot be used as ad copy", { field: "identityCreativeItem.copy.text" });
   }
   if (source === "none" && (copyText !== null || factRef !== null)) {
@@ -181,6 +177,13 @@ function validateIdentityCreativeItem(value, context = {}) {
   }
   if (source === "product_observation") {
     fail("Visual observations cannot authorize advertising copy; use an exact verified factRef", { field: "identityCreativeItem.copy" });
+  }
+  const commercialCopyFindings = findCommercialCopySemantics(item.layoutIr, "identityCreativeItem.layoutIr");
+  if (commercialCopyFindings.length) {
+    fail("Layout IR contains advertising-copy semantics outside the authorized copy field", {
+      field: commercialCopyFindings[0].path,
+      findings: commercialCopyFindings
+    });
   }
   const diversityAssignment = object(item.diversityAssignment, "identityCreativeItem.diversityAssignment");
   if (Object.hasOwn(diversityAssignment, "contactMode")) {

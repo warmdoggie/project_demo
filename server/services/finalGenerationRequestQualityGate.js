@@ -1,5 +1,7 @@
 const crypto = require("crypto");
 const { createHttpError } = require("../utils/errors");
+const { PRIORITY } = require("./identityCreativeConstraintResolver");
+const { reusesVisualIdentityText } = require("./visualIdentityCopyAuthorization");
 const { NANO_BANANA_MODELS, NANO_BODY_KEYS } = require("../providers/nanoBananaRequestCompiler");
 
 const NANO_SIZES = new Set(["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
@@ -160,14 +162,33 @@ function checkNanoContract(compiled, body, suiteContext) {
   const hasReferences = Array.isArray(body.image_urls) && body.image_urls.length > 0;
   const expectedOperation = hasReferences ? "guided_edit" : "generation";
   const promptSha256 = crypto.createHash("sha256").update(String(body.prompt || "")).digest("hex");
+  const expectedContract = suiteContext?.expectedProviderRequestContract;
+  const expectedContractKeys = ["providerContractVersion", "provider", "model", "size", "resolution", "requestedCount", "operationMode"];
+  const exactExpectedContract = expectedContract && typeof expectedContract === "object" && !Array.isArray(expectedContract)
+    && JSON.stringify(Object.keys(expectedContract).sort()) === JSON.stringify([...expectedContractKeys].sort())
+    && expectedContract.providerContractVersion === "nano-banana-generation-v1"
+    && expectedContract.provider === "apimart"
+    && NANO_BANANA_MODELS.has(String(expectedContract.model || "").toLowerCase())
+    && NANO_SIZES.has(String(expectedContract.size || "").toLowerCase())
+    && expectedContract.resolution === "2K"
+    && expectedContract.requestedCount === 1
+    && expectedContract.operationMode === "guided_edit";
+  const bodyMatchesExpected = exactExpectedContract
+    && body.model === expectedContract.model
+    && body.size === expectedContract.size
+    && body.resolution === expectedContract.resolution
+    && body.n === expectedContract.requestedCount
+    && expectedOperation === expectedContract.operationMode
+    && compiled.operationMode === expectedContract.operationMode;
+  const snapshotMatchesExpected = exactExpectedContract
+    && expectedContractKeys.every((key) => compiled.snapshot?.[key] === expectedContract[key]);
   const valid = !unsupported.length && !missing.length
     && NANO_BANANA_MODELS.has(String(body.model || "").toLowerCase())
     && typeof body.prompt === "string" && body.prompt.trim()
     && NANO_SIZES.has(String(body.size || "").toLowerCase())
     && body.n === 1 && body.resolution === "2K"
-    && compiled.operationMode === expectedOperation
-    && compiled.snapshot?.providerContractVersion === "nano-banana-generation-v1"
-    && compiled.snapshot?.provider === "apimart"
+    && bodyMatchesExpected
+    && snapshotMatchesExpected
     && compiled.snapshot?.model === body.model
     && compiled.snapshot?.size === body.size
     && compiled.snapshot?.resolution === body.resolution
@@ -176,10 +197,10 @@ function checkNanoContract(compiled, body, suiteContext) {
     && compiled.snapshot?.promptSha256 === promptSha256
     && suiteContext?.expectedPromptSha256 === promptSha256;
   return result("nano_contract", valid, {
-    keys: required.concat(hasReferences ? ["image_urls"] : []), model: "verified Nano Banana Pro", n: 1, resolution: "2K",
+    keys: required.concat(hasReferences ? ["image_urls"] : []), providerRequestContract: expectedContract || null,
     operationMode: expectedOperation, promptSha256, serverOwnedPromptSha256: suiteContext?.expectedPromptSha256
   }, { keys, unsupported, missing, model: body.model, size: body.size, n: body.n, resolution: body.resolution,
-    operationMode: compiled.operationMode, snapshot: compiled.snapshot ? {
+    operationMode: compiled.operationMode, bodyMatchesExpected, snapshotMatchesExpected, snapshot: compiled.snapshot ? {
       providerContractVersion: compiled.snapshot.providerContractVersion,
       provider: compiled.snapshot.provider,
       model: compiled.snapshot.model,
@@ -255,20 +276,17 @@ function verifiedFactMap(value) {
   return result;
 }
 
-function compact(value) {
-  return normalized(value).replace(/[^\p{L}\p{N}]+/gu, "");
-}
-
 function checkCopyAuthorization(identity, resolved, prompt) {
   const copy = resolved?.copy && typeof resolved.copy === "object" ? resolved.copy : { source: "none", text: null, factRef: null };
   const facts = verifiedFactMap(identity?.verifiedFacts);
   const visualOnly = ["textAnchors", "logoAnchors"]
     .flatMap((field) => Array.isArray(identity?.[field]) ? identity[field] : [])
     .filter((item) => item?.authorization === "visual_identity_only")
-    .flatMap((item) => [item.text, item.value, item.name, item.logo]).map(compact).filter(Boolean);
-  const copyText = compact(copy.text);
-  const visualReuse = copyText && visualOnly.some((value) => copyText.includes(value));
-  const none = copy.source === "none" && (copy.text === null || copy.text === undefined || copy.text === "") && !copy.factRef;
+    .flatMap((item) => [item.text, item.value, item.name, item.logo]).filter(Boolean);
+  const visualReuse = reusesVisualIdentityText(copy.text, visualOnly);
+  const none = copy.source === "none" && (copy.text === null || copy.text === undefined || copy.text === "") && !copy.factRef
+    && prompt.includes("addedAdvertisingCopy: none")
+    && prompt.includes("Render no headline, callout, typography text, graphic text, slogan, label, or other added words.");
   const verified = copy.source === "verified_claim" && Boolean(copy.factRef)
     && facts.get(String(copy.factRef)) === copy.text
     && prompt.includes(`factRef=${copy.factRef}`) && prompt.includes(`text=${copy.text}`);
@@ -299,8 +317,22 @@ function checkSuiteDiversity(context, resolved, prompt) {
     assignmentValue: assignment?.[assignmentField]
   })) : [];
   const decisions = Array.isArray(context?.constraintDecisions) ? context.constraintDecisions : [];
+  const overrideActions = new Set([
+    "removed_lower_priority",
+    "rewritten_for_product_count",
+    "rewritten_for_grouping",
+    "rewritten_for_camera_view",
+    "rewritten_for_elevation",
+    "rewritten_for_slot_semantics",
+    "rewritten_for_user_prohibition",
+    "removed_for_user_prohibition"
+  ]);
   const unexplainedMismatches = mismatches.filter((mismatch) => !decisions.some((decision) => (
     decision?.field === mismatch.field
+    && overrideActions.has(decision?.action)
+    && PRIORITY.includes(decision?.keptSource)
+    && PRIORITY.includes(decision?.removedSource)
+    && PRIORITY.indexOf(decision.keptSource) < PRIORITY.indexOf(decision.removedSource)
     && decision?.removedSource === "suite_diversity"
     && JSON.stringify(decision?.removedValue) === JSON.stringify(mismatch.assignmentValue)
     && JSON.stringify(decision?.keptValue) === JSON.stringify(mismatch.resolvedValue)

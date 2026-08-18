@@ -13,7 +13,14 @@ const { extensionForMimeType, generationVersionKey } = require("../storage/objec
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
 const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
-const { nanoNegativeInstructionTexts, requestPrompt } = require("../providers/nanoBananaRequestCompiler");
+const {
+  NANO_BANANA_MODELS,
+  nanoNegativeInstructionTexts,
+  requestPrompt,
+  requireNanoResolution,
+  requireNanoSize
+} = require("../providers/nanoBananaRequestCompiler");
+const { assertCanonicalIdentityPromptItem } = require("./canonicalIdentityExecutionPackage");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -89,6 +96,49 @@ function identityProvenanceMismatch(reason) {
     "Identity generation must match the confirmed server-owned Prompt Item", { reason });
 }
 
+function identityProviderRequestContract(jobLike) {
+  const contract = jobLike?.providerRequestContract;
+  if (!contract || typeof contract !== "object" || Array.isArray(contract)) {
+    identityProvenanceMismatch("server-owned Provider request contract is missing");
+  }
+  const normalized = {
+    providerContractVersion: normalizeString(contract.providerContractVersion),
+    provider: normalizeString(contract.provider),
+    model: normalizeString(contract.model),
+    size: normalizeString(contract.size),
+    resolution: normalizeString(contract.resolution),
+    requestedCount: Number(contract.requestedCount),
+    operationMode: normalizeString(contract.operationMode)
+  };
+  if (Object.keys(contract).length !== Object.keys(normalized).length
+    || normalized.providerContractVersion !== "nano-banana-generation-v1"
+    || normalized.provider !== "apimart"
+    || !NANO_BANANA_MODELS.has(normalized.model.toLowerCase())
+    || requireNanoSize(normalized.size) !== normalized.size
+    || requireNanoResolution(normalized.resolution) !== normalized.resolution
+    || normalized.requestedCount !== 1
+    || normalized.operationMode !== "guided_edit") {
+    identityProvenanceMismatch("server-owned Provider request contract is invalid");
+  }
+  return normalized;
+}
+
+function createIdentityProviderRequestContract(jobLike) {
+  const model = normalizeString(jobLike?.modelConfig?.model);
+  if (!NANO_BANANA_MODELS.has(model.toLowerCase())) {
+    identityProvenanceMismatch("identity model is not an approved Nano Banana model");
+  }
+  return {
+    providerContractVersion: "nano-banana-generation-v1",
+    provider: "apimart",
+    model,
+    size: requireNanoSize(jobLike?.modelConfig?.size),
+    resolution: requireNanoResolution(jobLike?.modelConfig?.resolution),
+    requestedCount: 1,
+    operationMode: "guided_edit"
+  };
+}
+
 function strictIdentityManifest(value, label) {
   if (!Array.isArray(value)) identityProvenanceMismatch(`${label} is missing`);
   return value.map((entry) => {
@@ -129,6 +179,20 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     || plan.pipelineVersion !== "identity_creative_v1" || !plan.productIdentityIr) {
     identityProvenanceMismatch("confirmed identity Plan is missing");
   }
+  const { canonical: canonicalExecution, creativeItem, hardRequirements } = assertCanonicalIdentityPromptItem(db, plan, item);
+  const providerRequestContract = identityProviderRequestContract(jobLike);
+  const actualProviderRequestContract = {
+    providerContractVersion: normalizeString(jobLike.providerContractVersion),
+    provider: normalizeString(jobLike.modelConfig?.provider),
+    model: normalizeString(jobLike.modelConfig?.model),
+    size: normalizeString(jobLike.modelConfig?.size),
+    resolution: normalizeString(jobLike.modelConfig?.resolution),
+    requestedCount: Number(jobLike.requestedCount),
+    operationMode: normalizeString(jobLike.operationMode)
+  };
+  if (!sameIdentityValue(actualProviderRequestContract, providerRequestContract)) {
+    identityProvenanceMismatch("Generation Job model configuration does not match its server-owned Provider request contract");
+  }
 
   const identityManifest = strictIdentityManifest(plan.productIdentityIr.referenceAssets, "ProductIdentityIR referenceAssets");
   const styleAssetIds = normalizeStringArray(plan.styleReferenceAssetIds);
@@ -147,7 +211,7 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     identityProvenanceMismatch("server-owned reference linkage is invalid");
   }
 
-  const itemManifest = strictIdentityManifest(item.assetManifest, "Prompt Item assetManifest");
+  const itemManifest = strictIdentityManifest(canonicalExecution.assetManifest, "canonical Prompt Item assetManifest");
   if (!sameIdentityValue(itemManifest, expectedManifest)
     || !sameIdentityValue(normalizeStringArray(item.standardAssetIds), identityManifest.map((entry) => entry.assetId))
     || !sameIdentityValue(normalizeStringArray(item.styleReferenceAssetIds), styleAssetIds)) {
@@ -170,11 +234,11 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     || jobLike.operationMode !== "guided_edit") {
     identityProvenanceMismatch("Generation Job reference roles do not match its Prompt Item");
   }
-  const renderedPromptText = normalizeString(item.renderedPromptText);
-  const negativeInstructionTexts = nanoNegativeInstructionTexts(item.negativeInstructions);
+  const renderedPromptText = normalizeString(canonicalExecution.renderedPromptText);
+  const negativeInstructionTexts = nanoNegativeInstructionTexts(canonicalExecution.negativeInstructions);
   const jobNegativeInstructionTexts = strictIdentityNegativeInstructionTexts(jobLike.prompt?.negativeInstructions);
-  if (!normalizeString(item.inputFingerprint)
-    || normalizeString(jobLike.prompt?.inputFingerprint) !== normalizeString(item.inputFingerprint)
+  if (!normalizeString(canonicalExecution.inputFingerprint)
+    || normalizeString(jobLike.prompt?.inputFingerprint) !== normalizeString(canonicalExecution.inputFingerprint)
     || !renderedPromptText
     || normalizeString(jobLike.prompt?.userPrompt) !== renderedPromptText
     || normalizeString(jobLike.prompt?.renderedPromptText) !== renderedPromptText
@@ -184,12 +248,8 @@ function assertIdentityGenerationProvenance(jobLike, db) {
   const expectedProviderPrompt = requestPrompt({
     prompt: { renderedPromptText, negativeInstructions: negativeInstructionTexts }
   });
-  const itemResolvedCreative = item.resolvedCreative && typeof item.resolvedCreative === "object" && !Array.isArray(item.resolvedCreative)
-    ? item.resolvedCreative : {};
-  const itemCopy = item.copy && typeof item.copy === "object" && !Array.isArray(item.copy)
-    ? item.copy : { source: "none", text: null, factRef: null };
-  const itemHardRequirements = item.hardRequirements && typeof item.hardRequirements === "object" && !Array.isArray(item.hardRequirements)
-    ? item.hardRequirements : {};
+  const itemResolvedCreative = canonicalExecution.resolvedCreative;
+  const itemCopy = creativeItem.copy;
 
   return {
     inputAssetIds: [...expectedInputAssetIds],
@@ -199,7 +259,7 @@ function assertIdentityGenerationProvenance(jobLike, db) {
       renderedPromptText,
       negativeInstructions: [...negativeInstructionTexts],
       assetManifest: expectedManifest.map((entry) => ({ ...entry })),
-      inputFingerprint: normalizeString(item.inputFingerprint)
+      inputFingerprint: normalizeString(canonicalExecution.inputFingerprint)
     },
     assetRoles: {
       sourceImageId: expectedAssetRoles.sourceImageId,
@@ -210,17 +270,18 @@ function assertIdentityGenerationProvenance(jobLike, db) {
       productIdentityIr: clone(plan.productIdentityIr),
       resolvedCreative: {
         ...clone(itemResolvedCreative),
-        forbidden: clone(Array.isArray(itemHardRequirements.forbidden) ? itemHardRequirements.forbidden : []),
+        forbidden: clone(Array.isArray(hardRequirements.forbidden) ? hardRequirements.forbidden : []),
         copy: clone(itemCopy)
       },
       assetManifest: expectedManifest.map((entry) => ({ ...entry })),
       suiteContext: {
         expectedPromptSha256: crypto.createHash("sha256").update(expectedProviderPrompt).digest("hex"),
-        identityCoverage: clone(item.identityCoverage),
+        expectedProviderRequestContract: clone(providerRequestContract),
+        identityCoverage: clone(canonicalExecution.identityCoverage),
         currentSlotInstanceId: normalizeString(item.slotInstanceId),
-        diversityAssignment: clone(item.diversityAssignment),
+        diversityAssignment: clone(creativeItem.diversityAssignment),
         assignments: clone(plan.diversityAssignments),
-        constraintDecisions: clone(item.constraintDecisions)
+        constraintDecisions: clone(canonicalExecution.constraintDecisions)
       }
     }
   };
@@ -359,6 +420,21 @@ async function createGenerationJob(taskId, input, actorInput) {
   let normalized = normalizeInput(task, { ...input, createdBy: actor.id });
   assertPipelineCreationEnabled(normalized.pipelineVersion);
   if (normalized.pipelineVersion === "identity_creative_v1") {
+    const providerRequestContract = createIdentityProviderRequestContract(normalized);
+    normalized = {
+      ...normalized,
+      providerRequestContract,
+      providerContractVersion: providerRequestContract.providerContractVersion,
+      operationMode: providerRequestContract.operationMode,
+      requestedCount: providerRequestContract.requestedCount,
+      modelConfig: {
+        ...normalized.modelConfig,
+        provider: providerRequestContract.provider,
+        model: providerRequestContract.model,
+        size: providerRequestContract.size,
+        resolution: providerRequestContract.resolution
+      }
+    };
     normalized = { ...normalized, ...assertIdentityGenerationProvenance({
       taskId,
       ...normalized,
@@ -393,6 +469,7 @@ async function createGenerationJob(taskId, input, actorInput) {
     compilerVersion: normalized.compilerVersion || undefined,
     identitySchemaVersion: normalized.identitySchemaVersion || undefined,
     providerContractVersion: normalized.providerContractVersion || undefined,
+    providerRequestContract: normalized.providerRequestContract || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
     operationMode: normalized.operationMode,
     precisionOperationId: normalized.precisionOperationId || undefined,
@@ -734,7 +811,7 @@ async function resumeSlotVerification(jobId, slotId) {
   if (!slot || slot.status !== "verifying" || !slot.versionId || !slot.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
   }
-  if (!isFidelityVerificationEnabled({ pipelineVersion: detail.job.pipelineVersion || "legacy_v5" })) return finishWithoutVerification(jobId, slotId);
+  if (!isFidelityVerificationEnabled({ pipelineVersion: detail.job.pipelineVersion || "legacy_v5" }, process.env)) return finishWithoutVerification(jobId, slotId);
   return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
 }
 
@@ -835,7 +912,7 @@ async function completeSlot(jobId, slotId, output) {
     throw createHttpError(409, "GENERATION_SLOT_NOT_SAVING", "Generation slot is not ready to persist output");
   }
   const requiresVerification = Boolean(initialJob.promptOptimizationItemId || initialJob.precisionOperationId);
-  const shouldVerify = requiresVerification && isFidelityVerificationEnabled({ pipelineVersion: initialJob.pipelineVersion || "legacy_v5" });
+  const shouldVerify = requiresVerification && isFidelityVerificationEnabled({ pipelineVersion: initialJob.pipelineVersion || "legacy_v5" }, process.env);
   const persisted = await persistGeneratedOutput({ job: initialJob, slot: initialSlot, output });
   let result;
   let lostRaceResult;
@@ -932,7 +1009,7 @@ function buildGenerationJobDetail(db, id) {
     job: job.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" },
     versions,
     assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)),
-    fidelityVerificationEnabled: isFidelityVerificationEnabled({ pipelineVersion: job.pipelineVersion || "legacy_v5" })
+    fidelityVerificationEnabled: isFidelityVerificationEnabled({ pipelineVersion: job.pipelineVersion || "legacy_v5" }, process.env)
   };
 }
 

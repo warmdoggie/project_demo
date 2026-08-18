@@ -26,14 +26,34 @@ async function main() {
   });
   const { REQUIRED_CHECK_KEYS, verifyWithConfig } = require("../providers/fidelityProvider");
   const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
+  const previousFidelityPolicy = process.env.FIDELITY_VERIFICATION_ENABLED;
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
+  expect(isFidelityVerificationEnabled() === true,
+    "Zero-argument fidelity policy callers continue to read the process environment");
+  expect(isFidelityVerificationEnabled({}) === false,
+    "An empty one-argument environment remains disabled instead of falling back to process.env");
+  expect(isFidelityVerificationEnabled({ UNRELATED_SETTING: "true" }) === false,
+    "A custom one-argument environment remains isolated from process.env");
+  expect(isFidelityVerificationEnabled({ FIDELITY_VERIFICATION_ENABLED: "true" }) === true,
+    "A one-argument enabled environment remains backward compatible");
+  expect(isFidelityVerificationEnabled({ FIDELITY_VERIFICATION_ENABLED: "false" }) === false,
+    "A one-argument disabled environment remains backward compatible");
+  expect(isFidelityVerificationEnabled({ pipelineVersion: "identity_creative_v1" }) === true,
+    "A one-argument identity pipeline context keeps mandatory verification");
+  expect(isFidelityVerificationEnabled({ pipelineVersion: "legacy_v5" }) === true,
+    "A one-argument legacy pipeline context reads the enabled process environment");
+  process.env.FIDELITY_VERIFICATION_ENABLED = "false";
+  expect(isFidelityVerificationEnabled({ pipelineVersion: "legacy_v5" }) === false,
+    "A one-argument legacy pipeline context reads the disabled process environment");
+  process.env.FIDELITY_VERIFICATION_ENABLED = "true";
   expect(isFidelityVerificationEnabled({ pipelineVersion: "identity_creative_v1" }, { FIDELITY_VERIFICATION_ENABLED: "false" }) === true,
     "Identity creative fidelity verification cannot be disabled by environment configuration");
   expect(isFidelityVerificationEnabled({ pipelineVersion: "legacy_v5" }, { FIDELITY_VERIFICATION_ENABLED: "false" }) === false,
     "Legacy fidelity verification retains the disabled environment behavior");
   expect(isFidelityVerificationEnabled({ pipelineVersion: "legacy_v5" }, { FIDELITY_VERIFICATION_ENABLED: "true" }) === true,
     "Legacy fidelity verification retains the enabled environment behavior");
-  expect(isFidelityVerificationEnabled({ FIDELITY_VERIFICATION_ENABLED: "true" }) === true,
-    "Existing one-argument fidelity policy callers remain backward compatible");
+  if (previousFidelityPolicy === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
+  else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityPolicy;
   let captured;
   const result = await verifyWithConfig({
     standardAssets: [storedAsset("standard")],

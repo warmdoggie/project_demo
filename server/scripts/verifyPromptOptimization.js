@@ -186,10 +186,48 @@ async function main() {
   expect(!JSON.stringify(conceptPlanningInput.productIdentity).includes(styleMarker) && !JSON.stringify(conceptPlanningInput.verifiedFacts).includes(styleMarker), "Concept planning keeps style outside product identity and verified facts");
   expect(!JSON.stringify(layoutPlanningInput.productIdentityIr).includes(styleMarker) && !JSON.stringify(layoutPlanningInput.verifiedFacts).includes(styleMarker), "Layout planning keeps style outside product identity and verified facts");
   expect(identityPlanned.items[0].renderedPromptText.includes(`compositionFamily: ${analyzedStyle.composition.layoutFamily}`) && identityPlanned.items[0].renderedPromptText.includes(`light: ${analyzedStyle.lighting.key}`), "Compiled identity prompts consume structured composition and lighting style fields");
-  expect(identityPlanned.items[0].renderedPromptText.includes("stylePalette:") && identityPlanned.items[0].renderedPromptText.includes("styleMaterials:") && identityPlanned.items[0].renderedPromptText.includes("typographyStyle:") && identityPlanned.items[0].renderedPromptText.includes("graphicMotifs:"), "Compiled identity prompts consume structured palette, material, typography, and motif fields");
+  expect(identityPlanned.items[0].renderedPromptText.includes("stylePalette:")
+    && identityPlanned.items[0].renderedPromptText.includes("styleMaterials:"),
+  "Copy-free identity prompts retain safe structured palette and material fields");
+  expect(identityPlanned.items[0].renderedPromptText.includes("NON-TEXT VISUAL DIRECTION")
+    && identityPlanned.items[0].renderedPromptText.includes("graphicMotifs:")
+    && identityPlanned.items[0].renderedPromptText.includes("addedAdvertisingCopy: none"),
+  "Copy-free identity prompts preserve graphic visual direction while emitting an explicit no-copy policy");
   expect(!identityPlanned.items[0].renderedPromptText.includes("excludedIdentity") && !identityPlanned.items[0].renderedPromptText.includes("sourceAssetIds"), "Non-transferable Style IR metadata never enters the compiled prompt");
-  await confirmPlan(identityCreated.plan.id, "designer_1");
   const identityItemId = identityPlanned.items[0].id;
+  const identityItemBeforeForbiddenPatch = (await readDatabase()).promptOptimizationItems.find((item) => item.id === identityItemId);
+  const forbiddenIdentityPatch = await expectReject(
+    () => savePlanItemPrompt(identityItemId, {
+      chinesePrompt: `${identityPlanned.items[0].renderedPromptText}\nFRAME\nVelvet Lip Gloss\n[Creative direction]\n- Render headline: #1 BESTSELLER`,
+      englishAdCopy: "BEST SELLER"
+    }, "designer_1"),
+    "IDENTITY_PROMPT_IMMUTABLE",
+    "Identity technical prompts reject direct PATCH editing"
+  );
+  expect(forbiddenIdentityPatch.status === 409, "Identity prompt PATCH returns a structured conflict response");
+  const identityItemAfterForbiddenPatch = (await readDatabase()).promptOptimizationItems.find((item) => item.id === identityItemId);
+  expect(JSON.stringify(identityItemAfterForbiddenPatch) === JSON.stringify(identityItemBeforeForbiddenPatch),
+    "Rejected identity prompt PATCH writes no prompt revision or mutable execution controls");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === identityItemId ? {
+      ...item,
+      chinesePrompt: `${item.chinesePrompt}\n[Creative direction]\n- Render headline: #1 BESTSELLER`,
+      renderedPromptText: `${item.renderedPromptText}\n[Creative direction]\n- Render headline: #1 BESTSELLER`
+    } : item)
+  }));
+  const tamperedConfirmError = await expectReject(
+    () => confirmPlan(identityCreated.plan.id, "designer_1"),
+    "IDENTITY_PROVENANCE_MISMATCH",
+    "Identity confirmation rejects a non-canonical persisted prompt"
+  );
+  expect(tamperedConfirmError.status === 409, "Canonical identity confirmation fails closed with a structured conflict");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === identityItemId
+      ? identityItemBeforeForbiddenPatch : item)
+  }));
+  await confirmPlan(identityCreated.plan.id, "designer_1");
   const generationJobsBeforeIdentityStart = (await readDatabase()).generationJobs.length;
   const originalCreateGenerationJob = generationService.createGenerationJob;
   let identityJobCreations = 0;
@@ -223,6 +261,9 @@ async function main() {
   expect(identityGeneration.job.prompt.assetManifest[0].role === "canonical_product_identity"
     && identityGeneration.job.prompt.assetManifest.at(-1).role === "style_reference",
   "The persisted generation prompt retains semantic roles for the Nano compiler instead of upload positions");
+  expect(identityPlanned.items[0].copy.source === "none"
+    && identityGeneration.job.prompt.renderedPromptText === identityPlanned.items[0].renderedPromptText,
+  "A normal no-copy Hero confirms and generates from the canonical compiler prompt after a rejected PATCH attempt");
   const verifiedIdentityNegative = identityPlanned.items[0].negativeInstructions
     .find((instruction) => instruction.field === "verified_identity");
   expect(Boolean(verifiedIdentityNegative?.text), "Identity Prompt Item retains the server-generated product lock instruction");
@@ -241,6 +282,126 @@ async function main() {
   });
   expect(standardIdentityRequest.body.prompt.includes(verifiedIdentityNegative.text),
     "Standard identity Nano wire retains the confirmed Prompt Item product lock instruction");
+  const canonicalIdentityItem = identityWireDatabase.promptOptimizationItems.find((item) => item.id === identityItemId);
+  const bareIdentityMarkers = canonicalIdentityItem.identityCoverage.requiredIds.map((id) => `- (${id})`).join("\n");
+  const identityPromptTamperCases = [
+    ["bare identity markers", `[Verified product identity]\n${bareIdentityMarkers}`],
+    ["headline advertising copy", `${canonicalIdentityItem.renderedPromptText}\n[Creative direction]\n- Render headline: #1 BESTSELLER`],
+    ["callout advertising copy", `${canonicalIdentityItem.renderedPromptText}\n- Add callout: LIMITED OFFER`],
+    ["typography advertising copy", `${canonicalIdentityItem.renderedPromptText}\n- Typography text: GUARANTEED RESULTS`],
+    ["graphic advertising copy", `${canonicalIdentityItem.renderedPromptText}\n- Graphic text: BUY NOW`],
+    ["concept metaphor advertising copy", `${canonicalIdentityItem.renderedPromptText}\n- Visual metaphor: crown the product as THE #1 CHOICE`]
+  ];
+  for (const [label, tamperedPrompt] of identityPromptTamperCases) {
+    await updateDatabase((db) => ({
+      ...db,
+      promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === identityItemId
+        ? { ...item, chinesePrompt: tamperedPrompt, renderedPromptText: tamperedPrompt }
+        : item)
+    }));
+    const jobsBeforeTamperedStart = (await readDatabase()).generationJobs.length;
+    await expectReject(
+      () => startItemGeneration(identityItemId, {
+        regenerate: true,
+        modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5" }
+      }, "designer_1"),
+      "IDENTITY_PROVENANCE_MISMATCH",
+      `Identity generation rejects ${label}`
+    );
+    expect((await readDatabase()).generationJobs.length === jobsBeforeTamperedStart,
+      `${label} fails before Generation Job creation or Provider work`);
+    await updateDatabase((db) => ({
+      ...db,
+      promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === identityItemId
+      ? canonicalIdentityItem : item)
+    }));
+  }
+  async function expectIdentityRequestConfigTamperBlocked(polling) {
+    const generation = await startItemGeneration(identityItemId, {
+      regenerate: true,
+      modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5" }
+    }, "designer_1");
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === generation.job.id ? {
+        ...job,
+        modelConfig: { ...job.modelConfig, model: "nano-banana-pro-ext", size: "1:1" },
+        slots: polling ? job.slots.map((slot, index) => index === 0 ? {
+          ...slot,
+          status: "polling",
+          upstreamTaskId: `upstream_identity_contract_tamper_${polling}`,
+          providerStatus: "processing"
+        } : slot) : job.slots
+      } : job)
+    }));
+    const originalContractCompile = generationProvider.compileRequest;
+    const originalContractGenerate = generationProvider.generate;
+    let compileCalls = 0;
+    let networkCalls = 0;
+    try {
+      generationProvider.compileRequest = async () => {
+        compileCalls += 1;
+        return { operationMode: "guided_edit", body: {}, snapshot: {} };
+      };
+      generationProvider.generate = async () => {
+        networkCalls += 1;
+        return { outputs: [] };
+      };
+      generationRunner.enqueueGenerationJob(generation.job.id);
+      await waitFor(async () => {
+        const job = (await readDatabase()).generationJobs.find((candidate) => candidate.id === generation.job.id);
+        return compileCalls > 0 || networkCalls > 0 || job?.status === "failed";
+      });
+    } finally {
+      generationProvider.compileRequest = originalContractCompile;
+      generationProvider.generate = originalContractGenerate;
+    }
+    expect(compileCalls === 0 && networkCalls === 0,
+      `${polling ? "Polling" : "First-attempt"} identity request-contract drift fails before compilation or Provider network work`);
+  }
+  await expectIdentityRequestConfigTamperBlocked(false);
+  await expectIdentityRequestConfigTamperBlocked(true);
+  expect(identityGeneration.job.providerRequestContract?.model === identityGeneration.job.modelConfig.model
+    && identityGeneration.job.providerRequestContract?.size === identityGeneration.job.modelConfig.size
+    && identityGeneration.job.providerRequestContract?.resolution === "2K",
+  "Identity jobs persist a server-owned expected provider/model/size/resolution contract");
+  const jointlyTamperedGeneration = await startItemGeneration(identityItemId, {
+    regenerate: true,
+    modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5" }
+  }, "designer_1");
+  const jointlyTamperedPrompt = `${canonicalIdentityItem.renderedPromptText}\n[Creative direction]\n- Render headline: #1 BESTSELLER`;
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === identityItemId
+      ? { ...item, chinesePrompt: jointlyTamperedPrompt, renderedPromptText: jointlyTamperedPrompt }
+      : item),
+    generationJobs: db.generationJobs.map((job) => job.id === jointlyTamperedGeneration.job.id ? {
+      ...job,
+      prompt: { ...job.prompt, userPrompt: jointlyTamperedPrompt, renderedPromptText: jointlyTamperedPrompt }
+    } : job)
+  }));
+  const originalJointTamperCompileRequest = generationProvider.compileRequest;
+  let jointlyTamperedCompileCalls = 0;
+  try {
+    generationProvider.compileRequest = async () => {
+      jointlyTamperedCompileCalls += 1;
+      return { operationMode: "guided_edit", body: {}, snapshot: {} };
+    };
+    generationRunner.enqueueGenerationJob(jointlyTamperedGeneration.job.id);
+    await waitFor(async () => {
+      const job = (await readDatabase()).generationJobs.find((candidate) => candidate.id === jointlyTamperedGeneration.job.id);
+      return jointlyTamperedCompileCalls > 0 || job?.status === "failed";
+    });
+  } finally {
+    generationProvider.compileRequest = originalJointTamperCompileRequest;
+    await updateDatabase((db) => ({
+      ...db,
+      promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === identityItemId
+        ? canonicalIdentityItem : item)
+    }));
+  }
+  expect(jointlyTamperedCompileCalls === 0,
+    "Runner rejects jointly tampered Prompt Item and Generation Job before Nano request compilation");
   await updateDatabase((db) => ({
     ...db,
     assets: [{

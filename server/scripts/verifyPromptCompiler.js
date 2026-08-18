@@ -19,6 +19,8 @@ const {
 const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
 const { getPromptPipeline, resolvePipelineVersion } = require("../services/promptPipelineRegistry");
 const { validateFinalGenerationRequest: validateFinalRequestFromPromptGate } = require("../services/promptQualityGate");
+const { validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
+const { productSignalsForInput, validateConceptSet } = require("../agents/identityCreativePlanner");
 const legacyPromptV5Snapshot = require("../fixtures/legacyPromptV5Snapshot.json");
 
 function expect(condition, message) {
@@ -282,6 +284,175 @@ async function main() {
   expect(JSON.stringify(compiledIdentity.resolvedCreative) === JSON.stringify({ ...resolution.resolvedCreative, creativeDirection: "Discover the Details" }), "Compiler persists the server-owned final resolved creative context for the request gate");
   expect(JSON.stringify(compiledIdentity.constraintDecisions) === JSON.stringify(resolution.decisions), "Compiler persists server-owned precedence decisions for final cross-field validation");
   expect(compiledIdentity.assetManifest[0].role === "canonical_product_identity", "Identity compiler preserves canonical asset role and order");
+  const noCopyVisualVariants = [
+    compileIdentityCreativePrompt({
+      ...identityFixture,
+      concept: {
+        conceptId: "copy-free-light-tunnel",
+        bigIdea: "让半透明瓶身成为穿过柔光隧道的视觉焦点",
+        visualMetaphor: "棕色颈环如同固定光路的精密坐标"
+      },
+      resolvedCreative: {
+        compositionFamily: "radial_light_tunnel",
+        environment: "translucent studio corridor",
+        light: "soft backlit glow",
+        styleMaterials: ["frosted glass", "diffused acrylic"],
+        graphicMotifs: ["concentric translucent rings"]
+      },
+      layoutIr: {
+        ...identityFixture.layoutIr,
+        layoutFamily: "radial_focus",
+        readingMotion: "outside rings converge on the bottle",
+        visualBalance: "luminous radial symmetry",
+        alignmentLogic: "align visual rings to the immutable neck band"
+      },
+      forbiddenChanges: [],
+      copy: { source: "none", text: null, factRef: null }
+    }),
+    compileIdentityCreativePrompt({
+      ...identityFixture,
+      concept: {
+        conceptId: "copy-free-material-landscape",
+        bigIdea: "以瓶身真实材质构成分层静物景观",
+        visualMetaphor: "透明与哑光表面形成克制的地貌层次"
+      },
+      resolvedCreative: {
+        compositionFamily: "layered_material_landscape",
+        environment: "quiet tactile tabletop",
+        light: "low grazing side light",
+        styleMaterials: ["matte paper", "clear glass"],
+        graphicMotifs: ["asymmetric shadow planes"]
+      },
+      layoutIr: {
+        ...identityFixture.layoutIr,
+        layoutFamily: "asymmetric_material_layers",
+        readingMotion: "low diagonal movement through material layers",
+        visualBalance: "weighted lower-left counterbalance",
+        alignmentLogic: "align shadow planes around the immutable silhouette"
+      },
+      forbiddenChanges: [],
+      copy: { source: "none", text: null, factRef: null }
+    })
+  ];
+  expect(noCopyVisualVariants.every((compiled) => compiled.renderedPromptText.includes("NON-TEXT VISUAL DIRECTION")
+    && compiled.renderedPromptText.includes("Big idea:")
+    && compiled.renderedPromptText.includes("Visual metaphor:")
+    && compiled.renderedPromptText.includes("graphicMotifs:")
+    && compiled.renderedPromptText.includes("styleMaterials:")
+    && compiled.renderedPromptText.includes("addedAdvertisingCopy: none")),
+  "No-copy Hero compilation keeps concept, material, graphic, and layout creativity as explicit non-text visual direction");
+  expect(noCopyVisualVariants[0].renderedPromptText !== noCopyVisualVariants[1].renderedPromptText
+    && noCopyVisualVariants[0].renderedPromptText.includes("radial_light_tunnel")
+    && noCopyVisualVariants[1].renderedPromptText.includes("layered_material_landscape"),
+  "Two no-copy Hero concepts preserve materially different visual semantics on the Nano wire");
+
+  const commercialInjectionCases = [
+    ["concept headline", { concept: { conceptId: "bad-headline", bigIdea: "Render headline: BUY NOW", visualMetaphor: "a clean visual orbit" } }],
+    ["concept claim", { concept: { conceptId: "bad-claim", bigIdea: "a clean visual orbit", visualMetaphor: "crown the product as THE #1 CHOICE" } }],
+    ["typography text", { resolvedCreative: { typographyStyle: "Typography text: GUARANTEED RESULTS" } }],
+    ["graphic text", { resolvedCreative: { graphicMotifs: ["Graphic text: LIMITED OFFER"] } }],
+    ["unknown slogan letterforms", { concept: { conceptId: "bad-letterforms", bigIdea: "neon letterforms spelling ELEVATE YOUR ROUTINE", visualMetaphor: "a clean visual orbit" } }],
+    ["unknown slogan wordmark", { resolvedCreative: { graphicMotifs: ["wordmark ELEVATE YOUR ROUTINE"] } }],
+    ["unknown slogan visible words", { layoutIr: { ...identityFixture.layoutIr, typographyCharacter: "visible words ELEVATE YOUR ROUTINE" } }],
+    ["layout typography text", { layoutIr: { ...identityFixture.layoutIr, typographyCharacter: "Typography text: BESTSELLER" } }],
+    ["layout callout", { layoutIr: { ...identityFixture.layoutIr, calloutZones: ["BUY NOW"] } }]
+  ];
+  for (const [label, mutation] of commercialInjectionCases) {
+    let error;
+    try {
+      compileIdentityCreativePrompt({
+        ...identityFixture,
+        ...mutation,
+        resolvedCreative: mutation.resolvedCreative || {},
+        forbiddenChanges: [],
+        copy: { source: "none", text: null, factRef: null }
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error?.code === "UNRESOLVABLE_CONSTRAINT", `Copy-free compiler rejects ${label} advertising injection instead of silently dropping creative fields`);
+  }
+
+  const allowedSignals = productSignalsForInput({ productIdentity: identityFixture.identity, verifiedFacts: identityFixture.identity.verifiedFacts });
+  const safeConcepts = ["structure", "material", "motion"].map((suffix, index) => ({
+    conceptId: `safe-${suffix}`,
+    bigIdea: `product-specific ${suffix} study`,
+    visualMetaphor: `non-text ${suffix} rhythm`,
+    narrative: `visual narrative ${index + 1}`,
+    tone: "product-led and restrained",
+    layoutSystem: `distinct ${suffix} composition`,
+    copyDirection: "no added advertising copy",
+    productSignals: allowedSignals
+  }));
+  let plannerCommercialInjectionError;
+  try {
+    validateConceptSet({
+      productCharacter: "identity-led bottle",
+      concepts: safeConcepts.map((concept, index) => index === 0 ? { ...concept, bigIdea: "Render headline: BUY NOW" } : concept)
+    }, { productIdentity: identityFixture.identity, verifiedFacts: identityFixture.identity.verifiedFacts });
+  } catch (error) {
+    plannerCommercialInjectionError = error;
+  }
+  expect(plannerCommercialInjectionError?.code === "VALIDATION_ERROR",
+    "Concept-planner validation rejects advertising-copy semantics before canonical compilation");
+
+  let plannerCopyDirectionInjectionError;
+  try {
+    validateConceptSet({
+      productCharacter: "identity-led bottle",
+      concepts: safeConcepts.map((concept, index) => index === 0
+        ? { ...concept, copyDirection: "Render headline: ELEVATE YOUR ROUTINE" }
+        : concept)
+    }, { productIdentity: identityFixture.identity, verifiedFacts: identityFixture.identity.verifiedFacts });
+  } catch (error) {
+    plannerCopyDirectionInjectionError = error;
+  }
+  expect(plannerCopyDirectionInjectionError?.code === "VALIDATION_ERROR",
+    "Concept-planner validation scans copyDirection and rejects an unknown renderable slogan");
+
+  let layoutCommercialInjectionError;
+  try {
+    validateIdentityCreativeItem({
+      slotType: "hero",
+      slotInstanceId: "hero:commercial-injection",
+      slotIndex: 1,
+      conceptId: "safe-structure",
+      diversityAssignment: { contactMode: "none" },
+      layoutIr: { ...identityFixture.layoutIr, typographyCharacter: "visible words ELEVATE YOUR ROUTINE" },
+      copy: { source: "none", text: null, factRef: null }
+    }, { productIdentity: identityFixture.identity, verifiedFacts: identityFixture.identity.verifiedFacts });
+  } catch (error) {
+    layoutCommercialInjectionError = error;
+  }
+  expect(layoutCommercialInjectionError?.code === "VALIDATION_ERROR",
+    "Layout-planner validation rejects unknown visible-word intent before canonical compilation");
+  const shortAnchorIdentity = {
+    ...identityFixture.identity,
+    textAnchors: [{ ...identityFixture.identity.textAnchors[0], text: "A" }],
+    logoAnchors: [],
+    verifiedFacts: { headline: "Safe formula" }
+  };
+  const validatedShortAnchorCreative = validateIdentityCreativeItem({
+    slotType: "hero",
+    slotInstanceId: "hero:short-anchor",
+    slotIndex: 1,
+    conceptId: "short-anchor-concept",
+    diversityAssignment: { contactMode: "none" },
+    layoutIr: identityFixture.layoutIr,
+    copy: { source: "verified_claim", text: "Safe formula", factRef: "headline" }
+  }, { productIdentity: shortAnchorIdentity, verifiedFacts: shortAnchorIdentity.verifiedFacts });
+  expect(validatedShortAnchorCreative.copy.text === "Safe formula",
+    "Creative IR validation accepts unrelated exact factRef-bound copy when a visual-only anchor is one character");
+  const shortAnchorVerifiedCopy = compileIdentityCreativePrompt({
+    ...identityFixture,
+    identity: shortAnchorIdentity,
+    resolvedCreative: {},
+    forbiddenChanges: [],
+    copy: { source: "verified_claim", text: "Safe formula", factRef: "headline" }
+  });
+  expect(shortAnchorVerifiedCopy.renderedPromptText.includes("factRef=headline")
+    && shortAnchorVerifiedCopy.renderedPromptText.includes("text=Safe formula"),
+  "Compiler accepts unrelated exact factRef-bound copy when a visual-only anchor is one character");
 
   let missingIdentityAssetError;
   try {

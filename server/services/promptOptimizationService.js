@@ -40,6 +40,7 @@ const { structureIdentityCreativeHardRequirements } = require("./identityCreativ
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
 const { NANO_BANANA_MODELS, nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
+const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
 const { validateConceptSet } = identityCreativePlanner;
 
 function text(value) {
@@ -861,45 +862,21 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     })),
     ...styleAssets.map((asset, index) => ({ ...asset, assetId: asset.id, role: "style_reference", order: plan.productIdentityIr.referenceAssets.length + index }))
   ];
-  const identityForResolution = {
-    ...plan.productIdentityIr,
-    ...(Number.isInteger(plan.productVisualIr?.productCount) ? { productCount: plan.productVisualIr.productCount } : {})
-  };
-  const pipeline = getPromptPipeline("identity_creative_v1");
   const priorBySlot = new Map(db.promptOptimizationItems.filter((item) => item.planId === planId).map((item) => [item.slotInstanceId, item]));
   const now = new Date().toISOString();
   const items = plannedSuite.items.map((creativeItem, index) => {
     const hardRequirements = hardRequirementsBySlot[creativeItem.slotInstanceId] || {};
-    const executionPackage = pipeline.compilePrompt({
-      identity: plan.productIdentityIr,
-      constraintInput: {
-        identity: identityForResolution,
-        userRequirements: hardRequirements,
-        slotGoal: { slotType: creativeItem.slotType },
-        verifiedFacts,
-        style: styleIr,
-        diversityAssignment: creativeItem.diversityAssignment,
-        planner: {}
-      },
+    const executionPackage = compileIdentityExecutionPackage({
+      plan,
+      creativeItem,
       concept,
-      diversityAssignment: creativeItem.diversityAssignment,
-      layoutIr: creativeItem.layoutIr,
-      copy: creativeItem.copy,
       assets,
+      hardRequirements,
       versions
     });
     const previous = priorBySlot.get(creativeItem.slotInstanceId);
     const promptVersion = previous ? previous.promptVersion + 1 : 1;
-    const inputFingerprint = fingerprintPromptInput({
-      pipelineVersion: "identity_creative_v1",
-      identity: plan.productIdentityIr,
-      concept,
-      diversityAssignment: creativeItem.diversityAssignment,
-      layoutIr: creativeItem.layoutIr,
-      copy: creativeItem.copy,
-      assetManifest: executionPackage.assetManifest,
-      versions
-    });
+    const inputFingerprint = executionPackage.inputFingerprint;
     return {
       id: previous?.id || createId("prompt_item"),
       pipelineVersion: "identity_creative_v1",
@@ -967,6 +944,9 @@ async function savePlanItemPrompt(itemId, input = {}, actorInput) {
   let updated;
   await updateDatabase((db) => {
     const item = itemForAccess(db, itemId, actor, "write");
+    if (pipelineVersionForRead(item) === "identity_creative_v1") {
+      throw createHttpError(409, "IDENTITY_PROMPT_IMMUTABLE", "Identity technical prompts are compiler-owned; replan creative direction instead of editing execution controls");
+    }
     const englishAdCopy = Object.prototype.hasOwnProperty.call(input, "englishAdCopy")
       ? text(input.englishAdCopy)
       : item.englishAdCopy;
@@ -1018,6 +998,9 @@ async function confirmPlan(planId, actorInput) {
     const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
     if (items.length !== planSuiteSlots(plan).length || items.some((item) => !text(item.chinesePrompt))) {
       throw createHttpError(409, "PLAN_INCOMPLETE", "Every selected slot requires a prompt before confirmation");
+    }
+    if (pipelineVersionForRead(plan) === "identity_creative_v1") {
+      items.forEach((item) => assertCanonicalIdentityPromptItem(db, plan, item));
     }
     const now = new Date().toISOString();
     updated = { ...plan, status: "confirmed", confirmedAt: now, updatedAt: now };
@@ -1184,13 +1167,14 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
   const item = itemForAccess(db, itemId, actor, "write");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
-  const manifest = Array.isArray(item.assetManifest) ? item.assetManifest.map((entry) => ({
+  const { canonical: canonicalExecution } = assertCanonicalIdentityPromptItem(db, plan, item);
+  const manifest = canonicalExecution.assetManifest.map((entry) => ({
     assetId: text(entry.assetId),
     role: text(entry.role),
     order: Number(entry.order)
-  })) : [];
-  const canonical = manifest.filter((entry) => entry.role === "canonical_product_identity");
-  if (manifest.length && canonical.length !== 1) {
+  }));
+  const canonicalReferences = manifest.filter((entry) => entry.role === "canonical_product_identity");
+  if (manifest.length && canonicalReferences.length !== 1) {
     throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "Identity guided edit requires exactly one canonical product identity image");
   }
   if (manifest.some((entry) => !entry.assetId || !["canonical_product_identity", "product_identity_detail", "style_reference"].includes(entry.role))) {
@@ -1210,7 +1194,7 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
   const providerContractVersion = "nano-banana-generation-v1";
   const versionBundle = generationVersionBundle({
     pipelineVersion: "identity_creative_v1",
-    versions: item.versions,
+    versions: canonicalExecution.versions,
     providerContractVersion
   });
   const result = await generationService.createGenerationJob(item.taskId, {
@@ -1218,13 +1202,13 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
     imageType: item.slotType || item.slotId,
     inputAssetIds: manifest.map((entry) => entry.assetId),
     prompt: {
-      userPrompt: item.renderedPromptText,
-      renderedPromptText: item.renderedPromptText,
-      negativeInstructions: nanoNegativeInstructionTexts(item.negativeInstructions),
+      userPrompt: canonicalExecution.renderedPromptText,
+      renderedPromptText: canonicalExecution.renderedPromptText,
+      negativeInstructions: nanoNegativeInstructionTexts(canonicalExecution.negativeInstructions),
       assetManifest: manifest,
-      inputFingerprint: item.inputFingerprint,
-      negativePrompt: item.negativePrompt,
-      preservedElements: item.lockedFacts,
+      inputFingerprint: canonicalExecution.inputFingerprint,
+      negativePrompt: canonicalExecution.negativeInstructions.map((instruction) => instruction.text || instruction).join("，"),
+      preservedElements: [...plan.productIdentityIr.mustPreserve],
       assistScopes: ["identity_creative_v1"]
     },
     modelConfig: {
@@ -1238,11 +1222,11 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
     promptOptimizationItemId: item.id,
     operationMode: manifest.length ? "guided_edit" : "generate",
     assetRoles: {
-      sourceImageId: canonical[0]?.assetId || "",
+      sourceImageId: canonicalReferences[0]?.assetId || "",
       replacementReferenceIds: [],
       referenceIds: manifest.filter((entry) => entry.role !== "canonical_product_identity").map((entry) => entry.assetId)
     },
-    lockedElements: item.lockedFacts,
+    lockedElements: [...plan.productIdentityIr.mustPreserve],
     allowedChanges: ["creative scene, lighting, camera, composition, and layout only"],
     ...versionBundle,
     createdBy: actor.id

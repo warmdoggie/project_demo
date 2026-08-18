@@ -44,6 +44,8 @@ async function main() {
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
   const providerRequestSnapshotService = require("../services/providerRequestSnapshotService");
+  const { compileIdentityExecutionPackage } = require("../services/canonicalIdentityExecutionPackage");
+  const { requestPrompt } = require("../providers/nanoBananaRequestCompiler");
   const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
   const actor = { id: "designer-async", role: "designer" };
@@ -64,9 +66,8 @@ async function main() {
     const assetId = `asset_identity_${task.id}`;
     const planId = `plan_identity_${task.id}`;
     const itemId = `item_identity_${task.id}`;
-    const promptText = `${String(input.prompt?.userPrompt || "").trim()}\n[Resolved scene]\n- productCount: 1\n- grouping: single\n- cameraView: front\n- elevation: eye_level\n- compositionFamily: iconic_asymmetry\n- contactSurface: none`;
-    const inputFingerprint = "f".repeat(64);
-    const assetManifest = [{ assetId, role: "canonical_product_identity", order: 0 }];
+    const asset = { id: assetId, taskId: task.id, type: "product_white_bg", url: `/mock/${assetId}.png` };
+    const identityManifest = [{ assetId, role: "canonical_product_identity", order: 0 }];
     const diversityAssignment = {
       slotInstanceId: "hero:1",
       commercialObjective: "establish_identity",
@@ -76,62 +77,111 @@ async function main() {
       compositionFamily: "iconic_asymmetry",
       contactMode: "none"
     };
-    const resolvedCreative = {
-      productCount: 1,
-      grouping: "single",
-      cameraView: "front",
-      elevation: "eye_level",
-      compositionFamily: "iconic_asymmetry",
-      contactSurface: "none"
+    const concept = {
+      conceptId: "async-identity-concept",
+      bigIdea: "Preserve the exact product as the visual anchor",
+      visualMetaphor: "The verified silhouette defines the scene"
     };
-    const identityCoverage = {
-      requiredIds: [assetId], coveredIds: [assetId], missingIds: [], coverageRatio: 1, complete: true
+    const creativePlan = {
+      slotType: "hero",
+      slotInstanceId: "hero:1",
+      slotIndex: 1,
+      conceptId: concept.conceptId,
+      diversityAssignment,
+      layoutIr: { layoutFamily: "iconic_asymmetry" },
+      copy: { source: "none", text: null, factRef: null }
     };
+    const productIdentityIr = {
+      schemaVersion: "product-identity-ir-v2",
+      referenceAssets: identityManifest,
+      components: [{
+        componentId: "product_body",
+        name: "Product body",
+        geometry: "verified bottle silhouette",
+        proportions: "verified proportions",
+        material: "verified material",
+        color: "verified color",
+        evidence: [{ assetId, region: [0, 0, 1, 1] }]
+      }],
+      relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [],
+      verifiedFacts: {}, mustPreserve: ["product_body"], allowedChanges: []
+    };
+    const versions = {
+      compilerVersion: "identity-creative-prompt-compiler-v1",
+      identitySchemaVersion: "product-identity-ir-v2",
+      creativeSchemaVersion: "identity-creative-item-v1",
+      layoutSchemaVersion: "layout-ir-v1"
+    };
+    const plan = {
+      id: planId,
+      taskId: task.id,
+      status: "confirmed",
+      pipelineVersion: "identity_creative_v1",
+      factsSnapshot: { productName: "Async identity product", skuFacts: [] },
+      claimRegistry: [],
+      productIdentityIr,
+      productVisualIr: { productCount: 1 },
+      styleIr: null,
+      styleReferenceAssetIds: [],
+      conceptSet: { concepts: [concept] },
+      diversityAssignments: [diversityAssignment],
+      hardRequirementSnapshot: { bySlot: { "hero:1": {} } },
+      versionBundle: versions
+    };
+    const compiled = compileIdentityExecutionPackage({
+      plan,
+      creativeItem: creativePlan,
+      concept,
+      assets: [{ ...asset, assetId, role: "canonical_product_identity", order: 0 }],
+      hardRequirements: {},
+      versions
+    });
     await updateDatabase((db) => ({
       ...db,
-      assets: [{ id: assetId, taskId: task.id, type: "product_white_bg", url: `/mock/${assetId}.png` }, ...db.assets],
-      promptOptimizationPlans: [{
-        id: planId,
-        taskId: task.id,
-        status: "confirmed",
-        pipelineVersion: "identity_creative_v1",
-        productIdentityIr: {
-          referenceAssets: assetManifest,
-          components: [], relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [], verifiedFacts: {}
-        },
-        styleReferenceAssetIds: [],
-        diversityAssignments: [diversityAssignment]
-      }, ...db.promptOptimizationPlans],
+      assets: [asset, ...db.assets],
+      promptOptimizationPlans: [plan, ...db.promptOptimizationPlans],
       promptOptimizationItems: [{
         id: itemId,
         planId,
         taskId: task.id,
         pipelineVersion: "identity_creative_v1",
-        assetManifest,
+        slotType: creativePlan.slotType,
+        slotInstanceId: creativePlan.slotInstanceId,
+        slotIndex: creativePlan.slotIndex,
+        conceptId: creativePlan.conceptId,
+        diversityAssignment,
+        layoutIr: creativePlan.layoutIr,
+        copy: creativePlan.copy,
+        hardRequirements: {},
+        creativePlan,
+        ...compiled,
+        chinesePrompt: compiled.renderedPromptText,
+        negativePrompt: compiled.negativeInstructions.map((instruction) => instruction.text || instruction).join("，"),
+        lockedFacts: [...productIdentityIr.mustPreserve],
         standardAssetIds: [assetId],
         styleReferenceAssetIds: [],
-        inputFingerprint,
-        negativeInstructions: [],
-        renderedPromptText: promptText,
-        identityCoverage,
-        resolvedCreative,
-        hardRequirements: {},
-        copy: { source: "none", text: null, factRef: null },
-        slotInstanceId: "hero:1",
-        diversityAssignment
+        englishAdCopy: "",
+        versions,
+        promptVersion: 1
       }, ...db.promptOptimizationItems]
     }));
     return generationService.createGenerationJob(task.id, {
       ...input,
+      modelConfig: {
+        provider: input.modelConfig?.provider || "apimart",
+        model: input.modelConfig?.model || "nano-banana-pro",
+        size: input.modelConfig?.size || "1:1",
+        resolution: input.modelConfig?.resolution || "2K"
+      },
       inputAssetIds: [assetId],
       promptOptimizationItemId: itemId,
       prompt: {
         ...input.prompt,
-        userPrompt: promptText,
-        renderedPromptText: promptText,
-        negativeInstructions: [],
-        assetManifest,
-        inputFingerprint
+        userPrompt: compiled.renderedPromptText,
+        renderedPromptText: compiled.renderedPromptText,
+        negativeInstructions: compiled.negativeInstructions.map((instruction) => instruction.text || instruction),
+        assetManifest: compiled.assetManifest,
+        inputFingerprint: compiled.inputFingerprint
       },
       operationMode: "guided_edit",
       assetRoles: { sourceImageId: assetId, replacementReferenceIds: [], referenceIds: [] },
@@ -163,7 +213,7 @@ async function main() {
     }]
   };
   const preparedIdentityRequest = (input) => {
-    const prompt = String(input.prompt?.renderedPromptText || input.prompt?.userPrompt || "").trim();
+    const prompt = requestPrompt(input);
     const canonicalAssetId = input.prompt?.assetManifest?.find((entry) => entry.role === "canonical_product_identity")?.assetId;
     const bytes = Buffer.from("mock");
     const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
@@ -348,8 +398,9 @@ async function main() {
       return detail.job.status === "failed" || persistenceRaceProviderCalls > 0 ? detail : null;
     });
     expect(persistenceRaceProviderCalls === 0, "A server-context race after snapshot persistence is revalidated before Provider work");
-    expect(persistenceRace.job.slots[0].details?.checks?.some((check) => check.check === "product_count_grouping"),
-      "A post-persistence server-context race retains the failed cross-field check");
+    expect(persistenceRace.job.slots[0].statusCode === 409
+      && persistenceRace.job.slots[0].errorMessage.includes("confirmed server-owned creative plan"),
+    "A post-persistence server-context race retains the canonical provenance mismatch");
     expect((await readDatabase()).auditLogs.some((entry) => entry.action === "generation.provider_request_compiled"
       && entry.entityId === persistenceRaceJob.job.id), "The post-persistence race proves the second gate runs after the audit write");
     providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;

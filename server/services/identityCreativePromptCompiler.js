@@ -1,4 +1,6 @@
 const { createHttpError } = require("../utils/errors");
+const { findCommercialCopySemantics } = require("./commercialCopySemantics");
+const { reusesVisualIdentityText } = require("./visualIdentityCopyAuthorization");
 
 const SCENE_FIELDS = Object.freeze([
   "commercialObjective", "productState", "narrativeMode", "shotScale", "cameraView", "elevation", "compositionFamily",
@@ -10,6 +12,13 @@ const LAYOUT_FIELDS = Object.freeze([
   "headlineZone", "supportingCopyZone", "calloutZones", "visualBalance", "typographyCharacter", "headlineScale", "copyDensity",
   "alignmentLogic", "overlapPolicy", "safeRegions"
 ]);
+const COPY_FREE_SCENE_FIELDS = Object.freeze(SCENE_FIELDS.filter((field) => ![
+  "copyRole", "complianceCopy"
+].includes(field)));
+const COPY_FREE_LAYOUT_FIELDS = Object.freeze(LAYOUT_FIELDS.filter((field) => ![
+  "productCopyRelationship", "headlineZone", "supportingCopyZone", "calloutZones",
+  "headlineScale", "copyDensity"
+].includes(field)));
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -159,6 +168,31 @@ function compileFields(value, fields) {
     });
 }
 
+function copyFreeFieldConflicts(input) {
+  const layout = input.layoutIr && typeof input.layoutIr === "object" ? input.layoutIr : {};
+  const resolved = input.resolvedCreative && typeof input.resolvedCreative === "object" ? input.resolvedCreative : {};
+  const conflicts = findCommercialCopySemantics({
+    concept: input.concept,
+    resolvedCreative: resolved,
+    layoutIr: layout
+  }, "creativeDirection").map((finding) => ({ field: finding.path, value: finding.text }));
+  for (const field of ["headlineZone", "supportingCopyZone"]) {
+    if (layout[field] !== undefined && layout[field] !== null && layout[field] !== "") {
+      conflicts.push({ field: `layoutIr.${field}`, value: layout[field] });
+    }
+  }
+  if (Array.isArray(layout.calloutZones) && layout.calloutZones.length) {
+    conflicts.push({ field: "layoutIr.calloutZones", value: clone(layout.calloutZones) });
+  }
+  if (layout.headlineScale && layout.headlineScale !== "none") {
+    conflicts.push({ field: "layoutIr.headlineScale", value: layout.headlineScale });
+  }
+  if (layout.copyDensity && layout.copyDensity !== "none") {
+    conflicts.push({ field: "layoutIr.copyDensity", value: layout.copyDensity });
+  }
+  return conflicts;
+}
+
 function requiredCoverage(identity) {
   return [
     ...(identity.referenceAssets || []).map((reference) => reference.assetId),
@@ -174,9 +208,7 @@ function compileIdentityCreativePrompt(input = {}) {
   if (!compiledIdentityLines.length) failConflict("verified identity has no compilable component or anchor", [{ field: "identity" }]);
 
   const copy = input.copy && typeof input.copy === "object" ? input.copy : { source: "none", text: null, factRef: null };
-  const compactCopy = compact(copy.text);
-  const blockedText = visibleIdentityText(identity).map(compact).filter(Boolean);
-  if (compactCopy && blockedText.some((blocked) => compactCopy.includes(blocked))) {
+  if (reusesVisualIdentityText(copy.text, visibleIdentityText(identity))) {
     failConflict("visual-identity-only text cannot become ad copy", [{ field: "copy.text", source: copy.source, authorization: "visual_identity_only" }]);
   }
   if (copy.source === "none" && (copy.text !== null && copy.text !== undefined)) {
@@ -191,6 +223,18 @@ function compileIdentityCreativePrompt(input = {}) {
   if (copy.source === "product_observation") {
     failConflict("visual observations cannot authorize advertising copy; use an exact verified factRef", [{ field: "copy", source: copy.source, observationRef: copy.factRef }]);
   }
+  const commercialCopyConflicts = findCommercialCopySemantics({
+    concept: input.concept,
+    resolvedCreative: input.resolvedCreative,
+    layoutIr: input.layoutIr
+  }, "creativeDirection").map((finding) => ({ field: finding.path, value: finding.text }));
+  if (commercialCopyConflicts.length) {
+    failConflict("creative visual direction contains advertising-copy semantics outside the authorized copy field", commercialCopyConflicts);
+  }
+  if (copy.source === "none") {
+    const copyFreeConflicts = copyFreeFieldConflicts(input);
+    if (copyFreeConflicts.length) failConflict("copy-free creative direction contains renderable copy controls", copyFreeConflicts);
+  }
 
   const manifest = normalizedManifest(identity, input.assets);
   const assetCoveredIds = manifest.map((asset) => asset.assetId || asset.id).filter(Boolean);
@@ -199,11 +243,14 @@ function compileIdentityCreativePrompt(input = {}) {
   const missingIds = requiredIds.filter((id) => !coveredIds.includes(id));
   if (missingIds.length) failConflict("identity coverage is incomplete", missingIds.map((id) => ({ field: "identityCoverage", identityId: id })));
 
+  const copyFree = copy.source === "none";
+  const conceptLines = compileConcept(input.concept);
   const sections = [
     ["[Verified product identity — highest priority]", ...compiledIdentityLines],
-    compileConcept(input.concept).length ? ["[Product-specific concept]", ...compileConcept(input.concept)] : [],
-    ["[Resolved scene]", ...compileFields(combinedScene(input), SCENE_FIELDS)],
-    ["[Layout IR]", ...compileFields(input.layoutIr || {}, LAYOUT_FIELDS)],
+    conceptLines.length ? [copyFree ? "[NON-TEXT VISUAL DIRECTION — Product-specific concept]" : "[Product-specific concept]", ...conceptLines] : [],
+    [copyFree ? "[NON-TEXT VISUAL DIRECTION — Resolved scene]" : "[Resolved scene]", ...compileFields(combinedScene(input), copyFree ? COPY_FREE_SCENE_FIELDS : SCENE_FIELDS)],
+    [copyFree ? "[NON-TEXT VISUAL DIRECTION — Layout IR]" : "[Layout IR]", ...compileFields(input.layoutIr || {}, copyFree ? COPY_FREE_LAYOUT_FIELDS : LAYOUT_FIELDS)],
+    copyFree ? ["[Copy policy]", "- addedAdvertisingCopy: none", "- Treat every NON-TEXT VISUAL DIRECTION value as visual semantics only; never render its wording as image text.", "- Render no headline, callout, typography text, graphic text, slogan, label, or other added words. Preserve only verified product-identity pixels."] : [],
     copy.source !== "none" ? ["[Authorized copy]", `- source=${copy.source}; text=${copy.text}${copy.factRef ? `; factRef=${copy.factRef}` : ""}`] : []
   ].filter((section) => section.length > 1);
   const renderedPromptText = sections.flat().join("\n");

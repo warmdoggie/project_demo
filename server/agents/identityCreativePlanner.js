@@ -1,6 +1,7 @@
 const { createHash } = require("node:crypto");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { createHttpError } = require("../utils/errors");
+const { findCommercialCopySemantics } = require("../services/commercialCopySemantics");
 const { classifyPromptProviderFailure, getProxyDispatcher, requestStructuredChatCompletionWithConfig, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
 
@@ -131,6 +132,20 @@ function validateConceptSet(value, input = {}) {
   for (const [index, concept] of result.concepts.entries()) {
     const unknownSignals = concept.productSignals.filter((signal) => !allowedSignals.has(signal));
     if (unknownSignals.length) fail("Creative concept is not grounded in the current product identity", { field: `conceptSet.concepts.${index}.productSignals`, unknownSignals });
+    const commercialCopyFindings = findCommercialCopySemantics({
+      bigIdea: concept.bigIdea,
+      visualMetaphor: concept.visualMetaphor,
+      narrative: concept.narrative,
+      tone: concept.tone,
+      layoutSystem: concept.layoutSystem,
+      copyDirection: concept.copyDirection
+    }, `conceptSet.concepts.${index}`);
+    if (commercialCopyFindings.length) {
+      fail("Creative concept contains advertising-copy semantics outside the dedicated copy field", {
+        field: commercialCopyFindings[0].path,
+        findings: commercialCopyFindings
+      });
+    }
   }
   if (compactCreativeText(JSON.stringify(result)).includes("discoverthedetails")) fail("Fixed cross-product fallback copy is not allowed", { field: "conceptSet" });
   if (new Set(result.concepts.map((concept) => concept.conceptId)).size !== result.concepts.length) fail("Creative concept ids must be unique", { field: "conceptSet.concepts" });
