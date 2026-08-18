@@ -1,4 +1,10 @@
 const assert = require("assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+process.env.STORAGE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "frame-task-submission-idempotency-"));
+
 const {
   actorFixtures,
   baseWorkspaceDatabase,
@@ -32,13 +38,20 @@ function productCardRequest(clientSubmissionId = PRODUCT_SUBMISSION_ID) {
 }
 
 async function main() {
+  const productImageObjectKey = "frame/product-images/image_lip/source.png";
+  await require("../storage/objectStorage").createObjectStorage().putObject({
+    key: productImageObjectKey,
+    body: Buffer.from("product-image-fixture"),
+    contentType: "image/png"
+  });
   const database = { current: baseWorkspaceDatabase() };
   Object.assign(database.current, {
     productCards: [{ id: "card_lip", status: "active", updatedAt: "2026-08-07T01:00:00.000Z" }],
     productSkus: [{ id: "sku_lip", productCardId: "card_lip", status: "active", updatedAt: "2026-08-07T01:00:00.000Z" }],
     productImages: [{
       id: "image_lip", productCardId: "card_lip", productSkuId: "sku_lip", role: "primary",
-      status: "active", storageType: "oss", url: "https://objects.example/lip.png", fileName: "lip.png",
+      status: "active", storageType: "local", objectKey: productImageObjectKey,
+      url: "/api/stored-objects/product-images/image_lip", fileName: "lip.png",
       mimeType: "image/png", updatedAt: "2026-08-07T01:00:00.000Z"
     }]
   });
