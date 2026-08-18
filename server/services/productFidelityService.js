@@ -4,6 +4,8 @@ const { REQUIRED_CHECK_KEYS, verifyProductFidelity } = require("../providers/fid
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { patchSlot, summarizeSlots } = require("./generationState");
+const { normalizeIdentityFidelityChecks, planFidelityRepair } = require("./fidelityRepairPlanner");
+const { forbiddenPhraseValues } = require("./identityCreativeForbidPolicy");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -40,7 +42,7 @@ function resolveStatus(checks, threshold = Number(process.env.FIDELITY_SCORE_THR
 
 function scoreChecks(checks) {
   if (!checks.length) return 0;
-  return Number((checks.reduce((sum, check) => sum + check.score, 0) / checks.length).toFixed(3));
+  return Number((checks.reduce((sum, check) => sum + Number(check.score ?? check.confidence ?? 0), 0) / checks.length).toFixed(3));
 }
 
 async function verifyGeneratedVersion(versionId, actorId = "system") {
@@ -49,6 +51,13 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
   if (!version) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
   const item = db.promptOptimizationItems.find((candidate) => candidate.id === version.promptOptimizationItemId);
   if (!item) throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Prompt optimization item was not found");
+  const job = db.generationJobs.find((candidate) => candidate.id === version.jobId);
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  const identityPipeline = job?.pipelineVersion === "identity_creative_v1"
+    || item.pipelineVersion === "identity_creative_v1";
+  if (identityPipeline && (!job || !plan?.productIdentityIr || plan.taskId !== version.taskId)) {
+    throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Identity fidelity context is incomplete");
+  }
   const generatedAsset = db.assets.find((asset) => asset.id === version.assetId);
   const standardAssets = item.standardAssetIds.map((id) => db.assets.find((asset) => asset.id === id)).filter(Boolean);
   let providerResult;
@@ -58,11 +67,16 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
       generatedAsset,
       standardAssets,
       lockedFacts: item.lockedFacts,
-      englishAdCopy: item.englishAdCopy
+      englishAdCopy: item.englishAdCopy,
+      ...(identityPipeline ? {
+        pipelineVersion: "identity_creative_v1",
+        productIdentityIr: plan.productIdentityIr
+      } : {})
     });
   } catch (error) {
     providerResult = {
       provider: String(process.env.FIDELITY_PROVIDER || "mock"),
+      failureCategory: error.failureCategory || "verification_unavailable",
       checks: REQUIRED_CHECK_KEYS.map((key) => ({
         key, required: true, state: "unknown", score: 0,
         reason: `Verification unavailable: ${error.code || error.message}`
@@ -70,15 +84,44 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
     };
   }
   providerResult.elapsedMs = Number(providerResult.elapsedMs) || Date.now() - verificationStartedAt;
-  const checks = normalizeChecks(providerResult.checks);
+  const identityResult = identityPipeline ? normalizeIdentityFidelityChecks({
+    checks: providerResult.checks,
+    productIdentityIr: plan.productIdentityIr,
+    generatedAsset
+  }) : null;
+  const checks = identityResult?.checks || normalizeChecks(providerResult.checks);
+  const status = identityResult?.status || resolveStatus(checks);
+  const failureCategory = identityPipeline
+    ? (providerResult.failureCategory || (status === "failed" ? "identity_fidelity" : undefined))
+    : undefined;
+  const resolvedCreative = identityPipeline ? {
+    ...JSON.parse(JSON.stringify(item.resolvedCreative || {})),
+    forbidden: forbiddenPhraseValues(Array.isArray(item.hardRequirements?.forbidden)
+      ? item.hardRequirements.forbidden : []),
+    copy: JSON.parse(JSON.stringify(item.copy || { source: "none", text: null, factRef: null }))
+  } : undefined;
+  const repairPlan = identityPipeline
+    ? status === "passed" ? null : planFidelityRepair({
+      report: { status, failureCategory, checks },
+      productIdentityIr: plan.productIdentityIr,
+      resolvedCreative,
+      providerCapabilities: { guidedEdit: job.operationMode === "guided_edit" }
+    })
+    : undefined;
   const now = new Date().toISOString();
   const report = {
     id: createId("verification"),
     versionId,
     promptOptimizationItemId: item.id,
-    status: resolveStatus(checks),
+    status,
     score: scoreChecks(checks),
     checks,
+    ...(identityPipeline ? {
+      failureCategory: failureCategory || null,
+      unknownAnchorIds: identityResult.unknownAnchorIds,
+      duplicateAnchorIds: identityResult.duplicateAnchorIds,
+      repairPlan
+    } : {}),
     provider: providerResult.provider,
     model: providerResult.model,
     executionId: providerResult.executionId || null,
@@ -154,7 +197,9 @@ async function manualApproveVerification(versionId, reason, actorInput) {
   await updateDatabase((db) => {
     const report = db.verificationReports.find((candidate) => candidate.versionId === versionId);
     if (!report) throw createHttpError(404, "NOT_FOUND", "Verification report was not found");
-    if (report.status !== "manual_review_required" || report.checks.some((check) => check.required && check.state === "mismatch")) {
+    if (report.status !== "manual_review_required" || report.checks.some((check) => (
+      check.required && (check.state === "mismatch" || check.status === "failed")
+    ))) {
       throw createHttpError(409, "FIDELITY_MISMATCH_REQUIRES_REGENERATION", "明确的产品不一致不能通过普通人工确认，必须重新生成");
     }
     const version = db.generatedVersions.find((candidate) => candidate.id === versionId);

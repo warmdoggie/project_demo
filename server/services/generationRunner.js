@@ -116,6 +116,7 @@ async function runSlot(jobId, slotId) {
       pipelineVersion: executionJob.pipelineVersion || "legacy_v5", providerContractVersion: executionJob.providerContractVersion,
       assetRoles: executionJob.assetRoles, editRegion: executionJob.editRegion,
       lockedElements: executionJob.lockedElements, allowedChanges: executionJob.allowedChanges,
+      fidelityRepairPlan: executionJob.fidelityRepairPlan,
       upstreamTaskId: upstreamTaskId || undefined,
       onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState),
       onTaskProgress: (taskState) => revisionBudgetExpired(executionJob, executionSlot)
@@ -335,6 +336,28 @@ function cancelGenerationSlots(slots = []) {
 
 async function retryGenerationSlot(jobId, slotId, actorInput) {
   const actor = normalizeActor(actorInput);
+  const current = await readDatabase();
+  const currentJob = current.generationJobs.find((item) => item.id === jobId);
+  const currentSlot = currentJob?.slots.find((item) => item.id === slotId);
+  if (currentJob) {
+    const currentTask = current.tasks.find((item) => item.id === currentJob.taskId);
+    if (!currentTask) ownershipInconsistent(actor, "Generation job parent task is missing");
+    requireOwnerWrite(actor, currentTask.ownerUserId);
+    if (currentTask.sidebarHiddenAt) {
+      throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+    }
+  }
+  if (currentJob?.fidelityRepairPlan && Number(currentSlot?.attemptCount || 0) > 0
+    && !(currentSlot?.upstreamTaskId && currentSlot.providerStatus !== "failed")) {
+    throw createHttpError(409, "FIDELITY_REPAIR_ATTEMPT_ALREADY_USED",
+      "This identity fidelity repair plan has already consumed its bounded Provider attempt");
+  }
+  if (currentJob?.pipelineVersion === "identity_creative_v1"
+    && currentSlot?.status === "failed"
+    && currentSlot?.failureCategory === "product_fidelity"
+    && currentSlot.versionId) {
+    return requestFidelityRepair(currentSlot.versionId, actor);
+  }
   let job;
   await updateDatabase((db) => {
     const jobRecord = db.generationJobs.find((item) => item.id === jobId);
@@ -375,6 +398,14 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
   });
   await expandGenerationJob(jobId);
   return { job };
+}
+
+async function requestFidelityRepair(versionId, actorInput) {
+  const result = await generationService.createFidelityRepairJob(versionId, actorInput);
+  if (result.job.slots.some((slot) => ["queued", "waiting_recovery", "polling", "verifying"].includes(slot.status))) {
+    await expandGenerationJob(result.job.id);
+  }
+  return result;
 }
 
 async function recoverInterruptedJobs() {
@@ -457,4 +488,11 @@ async function recoverInterruptedJobs() {
   return recovered;
 }
 
-module.exports = { cancelGenerationJobs, cancelGenerationSlots, enqueueGenerationJob, recoverInterruptedJobs, retryGenerationSlot };
+module.exports = {
+  cancelGenerationJobs,
+  cancelGenerationSlots,
+  enqueueGenerationJob,
+  recoverInterruptedJobs,
+  requestFidelityRepair,
+  retryGenerationSlot
+};

@@ -159,7 +159,7 @@
     "verify:prompt-golden-set": "node server/scripts/verifyPromptGoldenSet.js",
     "verify:prompt-agent-live": "node server/scripts/verifyPromptAgentLive.js",
     "verify:fidelity-provider": "node server/scripts/verifyFidelityProvider.js",
-    "verify:fidelity-repair": "node server/scripts/verifyPausedFidelityRepair.js",
+    "verify:fidelity-repair": "node server/scripts/verifyIdentityFidelityRepair.js && node server/scripts/verifyIdentityFidelityReportFlow.js && node server/scripts/verifyPausedFidelityRepair.js",
     "repair:fidelity-paused-batch": "node server/scripts/repairPausedFidelityBatch.js",
     "verify:vercel": "node server/scripts/verifyVercelDeployment.js",
     "verify:ui-v2": "node server/scripts/verifyUiV2.js",

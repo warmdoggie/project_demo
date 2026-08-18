@@ -48,7 +48,7 @@ function canonicalAssets(db, plan) {
   return [...identityAssets, ...styleAssets];
 }
 
-function compileIdentityExecutionPackage({ plan, creativeItem, concept, assets, hardRequirements, versions }) {
+function compileIdentityExecutionPackage({ plan, creativeItem, concept, assets, hardRequirements, versions, fidelityRepairPlan }) {
   const identityForResolution = {
     ...plan.productIdentityIr,
     ...(Number.isInteger(plan.productVisualIr?.productCount) ? { productCount: plan.productVisualIr.productCount } : {})
@@ -69,7 +69,8 @@ function compileIdentityExecutionPackage({ plan, creativeItem, concept, assets, 
     layoutIr: creativeItem.layoutIr,
     copy: creativeItem.copy,
     assets,
-    versions
+    versions,
+    fidelityRepairPlan
   });
   return {
     ...executionPackage,
@@ -80,10 +81,24 @@ function compileIdentityExecutionPackage({ plan, creativeItem, concept, assets, 
       diversityAssignment: creativeItem.diversityAssignment,
       layoutIr: creativeItem.layoutIr,
       copy: creativeItem.copy,
+      fidelityRepairPlan,
       assetManifest: executionPackage.assetManifest,
       versions
     })
   };
+}
+
+function compileCanonicalIdentityRepairExecutionPackage(db, plan, item, fidelityRepairPlan) {
+  const rebuilt = recompileCanonicalIdentityExecutionPackage(db, plan, item);
+  return compileIdentityExecutionPackage({
+    plan,
+    creativeItem: rebuilt.creativeItem,
+    concept: rebuilt.concept,
+    assets: canonicalAssets(db, plan),
+    hardRequirements: rebuilt.hardRequirements,
+    versions: rebuilt.versions,
+    fidelityRepairPlan
+  });
 }
 
 function recompileCanonicalIdentityExecutionPackage(db, plan, item) {
@@ -142,6 +157,7 @@ function assertCanonicalIdentityPromptItem(db, plan, item) {
 
 module.exports = {
   assertCanonicalIdentityPromptItem,
+  compileCanonicalIdentityRepairExecutionPackage,
   compileIdentityExecutionPackage,
   recompileCanonicalIdentityExecutionPackage
 };

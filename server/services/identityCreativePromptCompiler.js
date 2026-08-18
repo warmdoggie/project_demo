@@ -1,6 +1,6 @@
 const { createHttpError } = require("../utils/errors");
 const { findCommercialCopySemantics } = require("./commercialCopySemantics");
-const { assertCanonicalNegativeEntries } = require("./identityCreativeForbidPolicy");
+const { assertCanonicalNegativeEntries, forbiddenPhraseValues } = require("./identityCreativeForbidPolicy");
 const { reusesVisualIdentityText } = require("./visualIdentityCopyAuthorization");
 
 const SCENE_FIELDS = Object.freeze([
@@ -203,6 +203,49 @@ function requiredCoverage(identity) {
   ];
 }
 
+function structuredRepairSection(input, requiredIds) {
+  const repair = input.fidelityRepairPlan;
+  if (repair === undefined || repair === null) return [];
+  const keys = Object.keys(repair).sort();
+  const expectedKeys = ["editableRegion", "failedAnchors", "preservedCreative", "repairMode", "requestPatch"].sort();
+  const failedAnchors = Array.isArray(repair.failedAnchors) ? repair.failedAnchors.map(String) : [];
+  const patch = repair.requestPatch;
+  const expectedPreservedCreative = {
+    ...clone(input.resolvedCreative && typeof input.resolvedCreative === "object" ? input.resolvedCreative : {}),
+    forbidden: forbiddenPhraseValues((Array.isArray(input.forbiddenChanges) ? input.forbiddenChanges : [])
+      .filter((entry) => entry?.field === "user_forbidden")
+      .map((entry) => ({ kind: "object_or_property", phrase: entry.value }))),
+    copy: clone(input.copy)
+  };
+  const identityAssetIds = new Set((Array.isArray(input.identity?.referenceAssets) ? input.identity.referenceAssets : [])
+    .map((entry) => String(entry?.assetId || "").trim()).filter(Boolean));
+  const repairableIds = new Set(requiredIds.filter((id) => !identityAssetIds.has(id)));
+  const valid = JSON.stringify(keys) === JSON.stringify(expectedKeys)
+    && ["guided_edit", "regenerate"].includes(repair.repairMode)
+    && repair.editableRegion === "product_only"
+    && failedAnchors.length > 0 && new Set(failedAnchors).size === failedAnchors.length
+    && failedAnchors.every((id) => repairableIds.has(id))
+    && JSON.stringify(repair.preservedCreative) === JSON.stringify(expectedPreservedCreative)
+    && patch && typeof patch === "object" && !Array.isArray(patch)
+    && JSON.stringify(Object.keys(patch).sort()) === JSON.stringify(["editableRegion", "evidence", "identityAnchorIds"].sort())
+    && patch.editableRegion === "product_only"
+    && JSON.stringify(patch.identityAnchorIds) === JSON.stringify(failedAnchors)
+    && Array.isArray(patch.evidence) && patch.evidence.length === failedAnchors.length
+    && patch.evidence.every((entry, index) => entry?.anchorId === failedAnchors[index]
+      && Array.isArray(entry.evidence) && entry.evidence.length > 0);
+  if (!valid || Object.prototype.hasOwnProperty.call(repair, "appendPrompt")) {
+    failConflict("identity fidelity repair context is not canonical", [{ field: "fidelityRepairPlan" }]);
+  }
+  return [
+    "[Structured identity repair]",
+    "- editableRegion: product_only",
+    `- repairMode: ${repair.repairMode}`,
+    `- failedIdentityAnchors: ${failedAnchors.join(", ")}`,
+    `- failedAnchorEvidence: ${JSON.stringify(patch.evidence)}`,
+    "- Correct only the listed product identity anchors inside the product. Preserve the complete server-owned scene, layout, copy policy, and suite-diversity decisions exactly as compiled below."
+  ];
+}
+
 function compileIdentityCreativePrompt(input = {}) {
   const identity = input.identity && typeof input.identity === "object" ? input.identity : {};
   const { lines: compiledIdentityLines, coveredIds: promptCoveredIds } = identityLines(identity);
@@ -252,8 +295,10 @@ function compileIdentityCreativePrompt(input = {}) {
 
   const copyFree = copy.source === "none";
   const conceptLines = compileConcept(input.concept);
+  const repairSection = structuredRepairSection(input, requiredIds);
   const sections = [
     ["[Verified product identity — highest priority]", ...compiledIdentityLines],
+    repairSection,
     conceptLines.length ? [copyFree ? "[NON-TEXT VISUAL DIRECTION — Product-specific concept]" : "[Product-specific concept]", ...conceptLines] : [],
     [copyFree ? "[NON-TEXT VISUAL DIRECTION — Resolved scene]" : "[Resolved scene]", ...compileFields(combinedScene(input), copyFree ? COPY_FREE_SCENE_FIELDS : SCENE_FIELDS)],
     [copyFree ? "[NON-TEXT VISUAL DIRECTION — Layout IR]" : "[Layout IR]", ...compileFields(input.layoutIr || {}, copyFree ? COPY_FREE_LAYOUT_FIELDS : LAYOUT_FIELDS)],

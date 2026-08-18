@@ -83,6 +83,43 @@ async function main() {
   expect(requestText.includes("original package text"), "Inspector distinguishes preserved package text from added copy");
   expect(result.checks[0].key === "logo", "Fidelity checks are parsed");
 
+  const identity = {
+    components: [{
+      componentId: "neck_band", type: "band", name: "Neck band", geometry: "narrow ring",
+      proportions: "thin", material: "metal", color: "gold",
+      evidence: [{ assetId: "standard", region: [0.2, 0.2, 0.8, 0.4], confidence: 0.96 }]
+    }],
+    relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: []
+  };
+  let identityRequest;
+  const identityResult = await verifyWithConfig({
+    pipelineVersion: "identity_creative_v1",
+    productIdentityIr: identity,
+    standardAssets: [storedAsset("standard")],
+    generatedAsset: storedAsset("generated"),
+    lockedFacts: [], englishAdCopy: ""
+  }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "vision-model",
+    fetchImpl: async (url, options) => {
+      identityRequest = JSON.parse(options.body);
+      return {
+        ok: true, status: 200,
+        json: async () => ({ choices: [{ message: { content: JSON.stringify({ checks: [{
+          anchorId: "neck_band", required: true, expected: {}, actual: "missing", status: "failed",
+          confidence: 0.98,
+          evidence: [{ assetId: "generated", region: [0.2, 0.2, 0.8, 0.4], confidence: 0.98 }]
+        }] }) } }] })
+      };
+    }
+  });
+  const identityRequestText = identityRequest.messages[1].content.find((part) => part.type === "text").text;
+  expect(identityRequestText.includes("anchorId") && identityRequestText.includes("neck_band"),
+    "Identity fidelity sends a server-owned anchor catalog instead of the legacy fixed key list");
+  expect(identityRequestText.includes("Do not invent, rename, omit, or add anchor IDs"),
+    "Identity inspector is explicitly forbidden from controlling identity IDs");
+  expect(identityResult.checks[0].anchorId === "neck_band" && identityResult.checks[0].status === "failed",
+    "Identity fidelity parses the anchor-level report contract");
+
   let boundedRequest;
   await verifyWithConfig({
     standardAssets: Array.from({ length: 6 }, (_, index) => storedAsset(`standard-${index + 1}`)),
@@ -130,7 +167,7 @@ async function main() {
   expect(structuredError?.statusCode === 429, "Fidelity provider retains HTTP status");
   expect(structuredError?.failureCategory === "rate_limit", "Fidelity rate limits are categorized");
 
-  console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
 }
 
 main().catch((error) => {

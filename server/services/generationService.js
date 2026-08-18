@@ -20,8 +20,12 @@ const {
   requireNanoResolution,
   requireNanoSize
 } = require("../providers/nanoBananaRequestCompiler");
-const { assertCanonicalIdentityPromptItem } = require("./canonicalIdentityExecutionPackage");
+const {
+  assertCanonicalIdentityPromptItem,
+  compileCanonicalIdentityRepairExecutionPackage
+} = require("./canonicalIdentityExecutionPackage");
 const { forbiddenPhraseValues } = require("./identityCreativeForbidPolicy");
+const { identityAnchorCatalog, planFidelityRepair } = require("./fidelityRepairPlanner");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -159,6 +163,54 @@ function sameIdentityValue(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function identityRepairIdempotencyKey(versionId, planId) {
+  return `identity-fidelity-repair:${versionId}:${planId}`;
+}
+
+function identityRepairPermissions(productIdentityIr, repairPlan) {
+  const failed = new Set(repairPlan.failedAnchors);
+  return {
+    allowedChanges: repairPlan.failedAnchors.map((anchorId) => `product_identity_anchor:${anchorId}`),
+    lockedElements: [
+      "scene", "layout", "copy", "suite_diversity",
+      ...identityAnchorCatalog(productIdentityIr).map((entry) => entry.anchorId).filter((anchorId) => !failed.has(anchorId))
+    ]
+  };
+}
+
+function canonicalIdentityRepairContext(db, versionId) {
+  const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  const report = db.verificationReports.find((candidate) => candidate.versionId === versionId);
+  const originalJob = db.generationJobs.find((candidate) => candidate.id === version?.jobId);
+  const item = db.promptOptimizationItems.find((candidate) => candidate.id === version?.promptOptimizationItemId);
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item?.planId);
+  if (!version || !report || !originalJob || !item || !plan
+    || originalJob.pipelineVersion !== "identity_creative_v1"
+    || item.pipelineVersion !== "identity_creative_v1"
+    || plan.pipelineVersion !== "identity_creative_v1"
+    || version.taskId !== originalJob.taskId || item.taskId !== version.taskId || plan.taskId !== version.taskId
+    || report.promptOptimizationItemId !== item.id
+    || report.status !== "failed" || report.failureCategory !== "identity_fidelity") {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Identity fidelity repair requires a current failed server-owned report and generation context");
+  }
+  const trusted = assertIdentityGenerationProvenance(originalJob, db);
+  const repairPlan = planFidelityRepair({
+    report,
+    productIdentityIr: trusted.finalRequestContext.productIdentityIr,
+    resolvedCreative: trusted.finalRequestContext.resolvedCreative,
+    providerCapabilities: { guidedEdit: originalJob.operationMode === "guided_edit" }
+  });
+  if (repairPlan.repairMode !== "guided_edit"
+    || !sameIdentityValue(report.repairPlan, repairPlan)) {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Persisted fidelity repair plan no longer matches canonical server state");
+  }
+  const repairExecution = compileCanonicalIdentityRepairExecutionPackage(db, plan, item, repairPlan);
+  const repairPermissions = identityRepairPermissions(plan.productIdentityIr, repairPlan);
+  return { version, report, originalJob, item, plan, trusted, repairPlan, repairExecution, repairPermissions };
+}
+
 function strictIdentityNegativeInstructionTexts(value) {
   if (!Array.isArray(value) || value.some((entry) => (
     typeof entry !== "string" || !entry.trim() || entry !== entry.trim()
@@ -180,7 +232,25 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     || plan.pipelineVersion !== "identity_creative_v1" || !plan.productIdentityIr) {
     identityProvenanceMismatch("confirmed identity Plan is missing");
   }
-  const { canonical: canonicalExecution, creativeItem, hardRequirements } = assertCanonicalIdentityPromptItem(db, plan, item);
+  const rebuilt = assertCanonicalIdentityPromptItem(db, plan, item);
+  let canonicalExecution = rebuilt.canonical;
+  let fidelityRepairPlan;
+  const { creativeItem, hardRequirements } = rebuilt;
+  if (jobLike.repairOfVersionId || jobLike.fidelityRepairReportId || jobLike.fidelityRepairPlan) {
+    const repairContext = canonicalIdentityRepairContext(db, normalizeString(jobLike.repairOfVersionId));
+    const expectedKey = identityRepairIdempotencyKey(repairContext.version.id, repairContext.plan.id);
+    if (jobLike.parentVersionId !== repairContext.version.id
+      || jobLike.fidelityRepairReportId !== repairContext.report.id
+      || jobLike.idempotencyKey !== expectedKey
+      || item.id !== repairContext.item.id
+      || !sameIdentityValue(jobLike.fidelityRepairPlan, repairContext.repairPlan)
+      || !sameIdentityValue(normalizeStringArray(jobLike.allowedChanges), repairContext.repairPermissions.allowedChanges)
+      || !sameIdentityValue(normalizeStringArray(jobLike.lockedElements), repairContext.repairPermissions.lockedElements)) {
+      identityProvenanceMismatch("Fidelity repair Job does not match its current failed anchor report");
+    }
+    canonicalExecution = repairContext.repairExecution;
+    fidelityRepairPlan = repairContext.repairPlan;
+  }
   const providerRequestContract = identityProviderRequestContract(jobLike);
   const actualProviderRequestContract = {
     providerContractVersion: normalizeString(jobLike.providerContractVersion),
@@ -270,6 +340,7 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     },
     finalRequestContext: {
       productIdentityIr: clone(plan.productIdentityIr),
+      ...(fidelityRepairPlan ? { fidelityRepairPlan: clone(fidelityRepairPlan) } : {}),
       resolvedCreative: {
         ...clone(itemResolvedCreative),
         forbidden: clone(forbiddenPhraseValues(Array.isArray(hardRequirements.forbidden) ? hardRequirements.forbidden : [])),
@@ -521,6 +592,106 @@ async function createGenerationJob(taskId, input, actorInput) {
   return { job: queuedJob };
 }
 
+async function createFidelityRepairJob(versionId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const initial = await readDatabase();
+  const initialContext = canonicalIdentityRepairContext(initial, versionId);
+  const task = initial.tasks.find((candidate) => candidate.id === initialContext.version.taskId);
+  if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+  requireOwnerWrite(actor, task.ownerUserId);
+  if (task.sidebarHiddenAt) {
+    throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+  }
+  assertPipelineCreationEnabled("identity_creative_v1");
+  let result;
+  await updateDatabase((db) => {
+    const context = canonicalIdentityRepairContext(db, versionId);
+    const currentTask = db.tasks.find((candidate) => candidate.id === context.version.taskId);
+    if (!currentTask) ownershipInconsistent(actor, "Generated version parent task is missing");
+    requireOwnerWrite(actor, currentTask.ownerUserId);
+    if (currentTask.sidebarHiddenAt) {
+      throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+    }
+    const idempotencyKey = identityRepairIdempotencyKey(versionId, context.plan.id);
+    const existing = db.generationJobs.find((candidate) => candidate.idempotencyKey === idempotencyKey);
+    if (existing) {
+      if (existing.repairOfVersionId !== versionId
+        || existing.fidelityRepairReportId !== context.report.id
+        || !sameIdentityValue(existing.fidelityRepairPlan, context.repairPlan)
+        || existing.pipelineVersion !== context.originalJob.pipelineVersion
+        || !sameIdentityValue(existing.providerRequestContract, context.originalJob.providerRequestContract)) {
+        throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+          "Existing identity fidelity repair job does not match canonical server state");
+      }
+      assertIdentityGenerationProvenance(existing, db);
+      result = existing;
+      return db;
+    }
+    const now = new Date().toISOString();
+    const id = createId("job");
+    const original = context.originalJob;
+    const repairJob = withSummary({
+      id,
+      taskId: original.taskId,
+      workflowType: original.workflowType,
+      imageType: original.imageType,
+      inputAssetIds: [...original.inputAssetIds],
+      prompt: {
+        ...clone(original.prompt),
+        userPrompt: context.repairExecution.renderedPromptText,
+        renderedPromptText: context.repairExecution.renderedPromptText,
+        negativeInstructions: nanoNegativeInstructionTexts(context.repairExecution.negativeInstructions),
+        assetManifest: clone(context.repairExecution.assetManifest),
+        inputFingerprint: context.repairExecution.inputFingerprint
+      },
+      modelConfig: clone(original.modelConfig),
+      parentVersionId: versionId,
+      canvasSlotId: original.canvasSlotId,
+      promptOptimizationItemId: original.promptOptimizationItemId,
+      pipelineVersion: original.pipelineVersion,
+      compilerVersion: original.compilerVersion,
+      identitySchemaVersion: original.identitySchemaVersion,
+      providerContractVersion: original.providerContractVersion,
+      providerRequestContract: clone(original.providerRequestContract),
+      idempotencyKey,
+      operationMode: original.operationMode,
+      assetRoles: clone(original.assetRoles),
+      editRegion: original.editRegion,
+      lockedElements: [...context.repairPermissions.lockedElements],
+      allowedChanges: [...context.repairPermissions.allowedChanges],
+      revisionBudgetMs: original.revisionBudgetMs,
+      versionNumber: nextVersionNumber(db.generatedVersions, original.taskId, original.imageType, versionId),
+      createdBy: actor.id,
+      repairOfVersionId: versionId,
+      fidelityRepairReportId: context.report.id,
+      fidelityRepairPlan: clone(context.repairPlan),
+      createdAt: now
+    }, createSlots(id, 1));
+    assertIdentityGenerationProvenance(repairJob, db);
+    result = repairJob;
+    return appendAuditLog({
+      ...db,
+      tasks: db.tasks.map((candidate) => candidate.id === currentTask.id
+        ? { ...candidate, status: "generating", updatedAt: now }
+        : candidate),
+      generationJobs: [repairJob, ...db.generationJobs]
+    }, {
+      actorId: actor.id,
+      action: "verification.repair_requested",
+      entityType: "generationJob",
+      entityId: repairJob.id,
+      metadata: {
+        taskId: repairJob.taskId,
+        versionId,
+        verificationReportId: context.report.id,
+        failedAnchors: [...context.repairPlan.failedAnchors]
+      },
+      createdAt: now
+    });
+  });
+  return { job: result };
+}
+
 async function updateSlot(jobId, slotId, status, extra = {}) {
   let updatedJob;
   await updateDatabase((db) => {
@@ -726,7 +897,9 @@ async function finishPromptVerification(jobId, slotId, versionId, assetId) {
   const completedAt = new Date().toISOString();
   const verificationStatus = verification.report.status;
   const slotStatus = verificationStatus === "passed" ? "succeeded" : verificationStatus;
-  const failedChecks = verification.report.checks.filter((check) => check.state === "mismatch");
+  const failedChecks = verification.report.checks.filter((check) => (
+    check.state === "mismatch" || check.status === "failed"
+  ));
   const finalJob = await updateSlot(jobId, slotId, slotStatus, {
     assetId,
     versionId,
@@ -735,7 +908,7 @@ async function finishPromptVerification(jobId, slotId, versionId, assetId) {
     verificationScore: verification.report.score,
     failureCategory: slotStatus === "failed" ? "product_fidelity" : undefined,
     errorMessage: slotStatus === "failed"
-      ? `产品保真失败：${failedChecks.map((check) => check.reason || check.key).join("；")}`
+      ? `产品保真失败：${failedChecks.map((check) => check.reason || check.anchorId || check.key).join("；")}`
       : undefined,
     completedAt
   });
@@ -1037,7 +1210,7 @@ async function getGenerationJob(id, actorInput) {
 }
 
 module.exports = {
-  assertIdentityGenerationProvenance, completeSlot, createGenerationJob, failSlot, getGenerationJob,
+  assertIdentityGenerationProvenance, canonicalIdentityRepairContext, completeSlot, createFidelityRepairJob, createGenerationJob, failSlot, getGenerationJob,
   markSlotPolling, markSlotProgress, markSlotRunning, markSlotSaving, markSlotSubmitting,
   markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification,
   persistGeneratedOutput, retryPromptVerification

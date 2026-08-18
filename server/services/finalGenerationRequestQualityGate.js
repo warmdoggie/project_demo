@@ -370,6 +370,55 @@ function checkNegativeInstructionSafety(prompt, context) {
     { canonicalNegativeInstructions: expected }, { canonicalNegativeInstructions: actual, reason });
 }
 
+function checkIdentityRepairScope(input, prompt) {
+  const repair = input.fidelityRepairPlan;
+  const marker = "[Structured identity repair]";
+  if (repair === undefined || repair === null) {
+    return result("identity_repair_scope", !prompt.includes(marker),
+      { repair: false, repairMarker: false }, { repair: false, repairMarker: prompt.includes(marker) });
+  }
+  const ids = identityIds(input.productIdentityIr);
+  const allowedIds = new Set([...ids.components, ...ids.relations, ...ids.anchors]);
+  const failedAnchors = Array.isArray(repair.failedAnchors) ? repair.failedAnchors.map(String) : [];
+  const patch = repair.requestPatch;
+  const markerCount = occurrences(prompt, marker);
+  const expectedEvidenceLine = `- failedAnchorEvidence: ${JSON.stringify(patch?.evidence)}`;
+  const exactShape = JSON.stringify(Object.keys(repair).sort())
+    === JSON.stringify(["editableRegion", "failedAnchors", "preservedCreative", "repairMode", "requestPatch"].sort());
+  const exactPatchShape = patch && typeof patch === "object" && !Array.isArray(patch)
+    && JSON.stringify(Object.keys(patch).sort())
+      === JSON.stringify(["editableRegion", "evidence", "identityAnchorIds"].sort());
+  const valid = exactShape && exactPatchShape
+    && ["guided_edit", "regenerate"].includes(repair.repairMode)
+    && repair.editableRegion === "product_only" && patch.editableRegion === "product_only"
+    && failedAnchors.length > 0 && new Set(failedAnchors).size === failedAnchors.length
+    && failedAnchors.every((anchorId) => allowedIds.has(anchorId))
+    && JSON.stringify(patch.identityAnchorIds) === JSON.stringify(failedAnchors)
+    && Array.isArray(patch.evidence) && patch.evidence.length === failedAnchors.length
+    && patch.evidence.every((entry, index) => entry?.anchorId === failedAnchors[index]
+      && Array.isArray(entry.evidence) && entry.evidence.length > 0)
+    && JSON.stringify(repair.preservedCreative) === JSON.stringify(input.resolvedCreative)
+    && markerCount === 1
+    && prompt.includes("- editableRegion: product_only")
+    && prompt.includes(`- repairMode: ${repair.repairMode}`)
+    && prompt.includes(`- failedIdentityAnchors: ${failedAnchors.join(", ")}`)
+    && prompt.includes(expectedEvidenceLine)
+    && !prompt.includes("appendPrompt");
+  return result("identity_repair_scope", valid, {
+    editableRegion: "product_only",
+    identityAnchorIds: failedAnchors,
+    preservedCreative: input.resolvedCreative,
+    promptMarkerCount: 1
+  }, {
+    repairMode: repair.repairMode,
+    editableRegion: repair.editableRegion,
+    patchEditableRegion: patch?.editableRegion,
+    identityAnchorIds: patch?.identityAnchorIds,
+    preservedCreative: repair.preservedCreative,
+    promptMarkerCount: markerCount
+  });
+}
+
 function validateFinalGenerationRequest(input = {}) {
   if (input.pipelineVersion !== "identity_creative_v1") return { passed: true, checks: [] };
   const { compiled, body } = bodyAndControls(input.request);
@@ -381,6 +430,7 @@ function validateFinalGenerationRequest(input = {}) {
     checkCamera(input.resolvedCreative, prompt),
     checkForbiddenSurface(input.resolvedCreative, prompt),
     checkCopyAuthorization(input.productIdentityIr, input.resolvedCreative, prompt),
+    checkIdentityRepairScope(input, prompt),
     checkNegativeInstructionSafety(prompt, input.suiteContext),
     checkNanoContract(compiled, body, input.suiteContext),
     checkSuiteDiversity(input.suiteContext, input.resolvedCreative, prompt),

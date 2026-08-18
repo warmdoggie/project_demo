@@ -358,6 +358,41 @@ async function main() {
     expect(validateFinalGenerationRequest(validCreativeIdentityWordReuse).passed === true,
       "Natural creative reuse of a component word does not inflate structured identity-control coverage");
 
+    const repairPrompt = finalPrompt.replace("[Resolved scene]", [
+      "[Structured identity repair]",
+      "- editableRegion: product_only",
+      "- repairMode: guided_edit",
+      "- failedIdentityAnchors: bottle",
+      "- failedAnchorEvidence: [{\"anchorId\":\"bottle\",\"evidence\":[{\"assetId\":\"asset_generated\",\"region\":[0.1,0.1,0.9,0.9],\"confidence\":0.98}]}]",
+      "- Correct only the listed product identity anchors inside the product. Preserve the complete server-owned scene, layout, copy policy, and suite-diversity decisions exactly as compiled below.",
+      "[Resolved scene]"
+    ].join("\n"));
+    const validRepairRequestInput = structuredClone(validFinalRequestInput);
+    validRepairRequestInput.request.body.prompt = repairPrompt;
+    validRepairRequestInput.request.snapshot.promptSha256 = crypto.createHash("sha256").update(repairPrompt).digest("hex");
+    validRepairRequestInput.suiteContext.expectedPromptSha256 = validRepairRequestInput.request.snapshot.promptSha256;
+    validRepairRequestInput.fidelityRepairPlan = {
+      repairMode: "guided_edit",
+      editableRegion: "product_only",
+      failedAnchors: ["bottle"],
+      preservedCreative: structuredClone(validRepairRequestInput.resolvedCreative),
+      requestPatch: {
+        identityAnchorIds: ["bottle"],
+        evidence: [{ anchorId: "bottle", evidence: [{ assetId: "asset_generated", region: [0.1, 0.1, 0.9, 0.9], confidence: 0.98 }] }],
+        editableRegion: "product_only"
+      }
+    };
+    const validRepairGate = validateFinalGenerationRequest(validRepairRequestInput);
+    expect(validRepairGate.checks.some((check) => check.check === "identity_repair_scope" && check.passed),
+      "Final request gate explicitly validates the canonical product-only repair scope");
+    const widenedRepairScope = structuredClone(validRepairRequestInput);
+    widenedRepairScope.fidelityRepairPlan.editableRegion = "scene";
+    widenedRepairScope.fidelityRepairPlan.requestPatch.editableRegion = "scene";
+    const widenedRepairError = captureThrown(() => validateFinalGenerationRequest(widenedRepairScope));
+    expect(widenedRepairError?.code === "FINAL_REQUEST_REJECTED"
+      && widenedRepairError.details?.checks?.some((check) => check.check === "identity_repair_scope"),
+    "Final request gate rejects a repair scope widened to scene even when request Prompt/hash remain synchronized");
+
     const finalRequestMutations = [
       {
         label: "missing resolution",
