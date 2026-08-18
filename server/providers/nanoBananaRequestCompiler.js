@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { readImageAsset: defaultReadImageAsset } = require("../services/imageContentService");
+const { assertCanonicalNegativeTexts } = require("../services/identityCreativeForbidPolicy");
 
 const NANO_BANANA_MODELS = new Set([
   "gemini-3-pro-image-preview",
@@ -74,6 +75,13 @@ function requestPrompt(input) {
   if (typeof input.prompt === "string") return requiredText(input.prompt, "prompt");
   const prompt = requiredText(input.prompt?.renderedPromptText || input.prompt?.userPrompt, "prompt");
   const negative = nanoNegativeInstructionTexts(input.prompt?.negativeInstructions);
+  if (input.pipelineVersion === "identity_creative_v1") {
+    try {
+      assertCanonicalNegativeTexts(negative);
+    } catch (error) {
+      throw contractError("Identity negative instructions are not canonical", { reason: error.message });
+    }
+  }
   return negative.length ? `${prompt}\n\n[Must avoid]\n${negative.join("\n")}` : prompt;
 }
 

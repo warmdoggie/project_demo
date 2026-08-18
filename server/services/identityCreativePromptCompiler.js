@@ -1,5 +1,6 @@
 const { createHttpError } = require("../utils/errors");
 const { findCommercialCopySemantics } = require("./commercialCopySemantics");
+const { assertCanonicalNegativeEntries } = require("./identityCreativeForbidPolicy");
 const { reusesVisualIdentityText } = require("./visualIdentityCopyAuthorization");
 
 const SCENE_FIELDS = Object.freeze([
@@ -235,6 +236,12 @@ function compileIdentityCreativePrompt(input = {}) {
     const copyFreeConflicts = copyFreeFieldConflicts(input);
     if (copyFreeConflicts.length) failConflict("copy-free creative direction contains renderable copy controls", copyFreeConflicts);
   }
+  let negativeInstructions;
+  try {
+    negativeInstructions = clone(assertCanonicalNegativeEntries(Array.isArray(input.forbiddenChanges) ? input.forbiddenChanges : []));
+  } catch (error) {
+    failConflict("negative instructions contain hidden copy or non-canonical user input", [{ field: "forbiddenChanges", reason: error.message }]);
+  }
 
   const manifest = normalizedManifest(identity, input.assets);
   const assetCoveredIds = manifest.map((asset) => asset.assetId || asset.id).filter(Boolean);
@@ -260,7 +267,7 @@ function compileIdentityCreativePrompt(input = {}) {
 
   return {
     renderedPromptText,
-    negativeInstructions: clone(Array.isArray(input.forbiddenChanges) ? input.forbiddenChanges : []),
+    negativeInstructions,
     assetManifest: manifest,
     resolvedCreative: clone(input.resolvedCreative && typeof input.resolvedCreative === "object" ? input.resolvedCreative : {}),
     constraintDecisions: clone(Array.isArray(input.constraintDecisions) ? input.constraintDecisions : []),

@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const { createHttpError } = require("../utils/errors");
 const { PRIORITY } = require("./identityCreativeConstraintResolver");
 const { reusesVisualIdentityText } = require("./visualIdentityCopyAuthorization");
+const { mustAvoidTexts } = require("./identityCreativeForbidPolicy");
 const { NANO_BANANA_MODELS, NANO_BODY_KEYS } = require("../providers/nanoBananaRequestCompiler");
 
 const NANO_SIZES = new Set(["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
@@ -355,6 +356,20 @@ function checkPersistedSnapshot(context, compiled) {
     { present: true, snapshot: compiled.snapshot }, { present: Boolean(persisted), snapshot: persisted || null });
 }
 
+function checkNegativeInstructionSafety(prompt, context) {
+  let actual = [];
+  let reason = null;
+  try {
+    actual = mustAvoidTexts(prompt);
+  } catch (error) {
+    reason = error.message;
+  }
+  const expected = Array.isArray(context?.expectedNegativeInstructions) ? context.expectedNegativeInstructions : [];
+  const passed = !reason && JSON.stringify(actual) === JSON.stringify(expected);
+  return result("negative_instruction_safety", passed,
+    { canonicalNegativeInstructions: expected }, { canonicalNegativeInstructions: actual, reason });
+}
+
 function validateFinalGenerationRequest(input = {}) {
   if (input.pipelineVersion !== "identity_creative_v1") return { passed: true, checks: [] };
   const { compiled, body } = bodyAndControls(input.request);
@@ -366,6 +381,7 @@ function validateFinalGenerationRequest(input = {}) {
     checkCamera(input.resolvedCreative, prompt),
     checkForbiddenSurface(input.resolvedCreative, prompt),
     checkCopyAuthorization(input.productIdentityIr, input.resolvedCreative, prompt),
+    checkNegativeInstructionSafety(prompt, input.suiteContext),
     checkNanoContract(compiled, body, input.suiteContext),
     checkSuiteDiversity(input.suiteContext, input.resolvedCreative, prompt),
     checkPersistedSnapshot(input.suiteContext, compiled)

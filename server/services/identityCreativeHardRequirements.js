@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { buildForbiddenPhraseIr } = require("./identityCreativeForbidPolicy");
 
 function unique(values) {
   return [...new Set(values.filter(Boolean))];
@@ -67,14 +68,24 @@ function structureIdentityCreativeHardRequirements({ planDirection, slotDirectio
   const slot = parseDirection(slotDirection);
   const preserveIdentity = parsePreserve(preserve);
   if (preserveIdentity.length) plan.preserveIdentity = preserveIdentity;
+  let forbidden;
+  try {
+    const explicitForbidden = buildForbiddenPhraseIr(Array.isArray(forbid) ? forbid : []);
+    const planForbidden = buildForbiddenPhraseIr(plan.forbidden || []);
+    const slotForbidden = buildForbiddenPhraseIr(slot.forbidden || []);
+    const mergedForbidden = [...explicitForbidden, ...planForbidden, ...slotForbidden];
+    forbidden = buildForbiddenPhraseIr([
+      ...new Map(mergedForbidden.map((item) => [item.phrase, item])).values()
+    ]);
+    if (plan.forbidden) plan.forbidden = planForbidden;
+    if (slot.forbidden) slot.forbidden = slotForbidden;
+  } catch (error) {
+    conflict("forbid must contain bounded safe object/property noun phrases", [error.details?.value || error.message]);
+  }
   const merged = {
     ...plan,
     ...slot,
-    forbidden: unique([
-      ...(Array.isArray(forbid) ? forbid : []),
-      ...(plan.forbidden || []),
-      ...(slot.forbidden || [])
-    ].map((item) => String(item || "").trim()))
+    forbidden
   };
   if (!merged.forbidden.length) delete merged.forbidden;
   return { plan, slot, merged };

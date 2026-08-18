@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { canonicalForbidNegative, forbiddenPhraseValues } = require("./identityCreativeForbidPolicy");
 
 const PRIORITY = Object.freeze([
   "verified_identity",
@@ -129,11 +130,16 @@ function resolveFields(candidates) {
 
 function forbiddenValues(userRequirements) {
   if (!userRequirements || typeof userRequirements !== "object") return [];
-  return [
+  const values = [
     ...(Array.isArray(userRequirements.forbidden) ? userRequirements.forbidden : []),
     ...(Array.isArray(userRequirements.forbiddenChanges) ? userRequirements.forbiddenChanges : []),
     ...(Array.isArray(userRequirements.forbiddenSurfaces) ? userRequirements.forbiddenSurfaces : [])
-  ].map((value) => String(value || "").trim()).filter(Boolean);
+  ];
+  try {
+    return forbiddenPhraseValues(values);
+  } catch (error) {
+    unresolvable("user prohibition must contain canonical safe noun-phrase IR", [{ field: "forbidden", reason: error.message }]);
+  }
 }
 
 function surfaceIsForbidden(surface, forbidden) {
@@ -342,7 +348,7 @@ function resolveIdentityCreativeConstraints(input = {}) {
       text: "Do not alter verified product components, relations, text, logos, colors, materials, or product-identity asset roles."
     });
   }
-  forbiddenChanges.push(...forbidden.map((value) => ({ field: "user_forbidden", value, source: "user_requirement", text: `Do not include ${value}.` })));
+  forbiddenChanges.push(...forbidden.map((value) => ({ field: "user_forbidden", value, source: "user_requirement", text: canonicalForbidNegative(value) })));
   if (Array.isArray(resolved.preserveIdentity) && resolved.preserveIdentity.length) {
     forbiddenChanges.push({
       field: "user_preserve_identity",

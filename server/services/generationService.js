@@ -21,6 +21,7 @@ const {
   requireNanoSize
 } = require("../providers/nanoBananaRequestCompiler");
 const { assertCanonicalIdentityPromptItem } = require("./canonicalIdentityExecutionPackage");
+const { forbiddenPhraseValues } = require("./identityCreativeForbidPolicy");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -246,6 +247,7 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     identityProvenanceMismatch("Generation Job prompt provenance does not match its Prompt Item");
   }
   const expectedProviderPrompt = requestPrompt({
+    pipelineVersion: "identity_creative_v1",
     prompt: { renderedPromptText, negativeInstructions: negativeInstructionTexts }
   });
   const itemResolvedCreative = canonicalExecution.resolvedCreative;
@@ -270,12 +272,13 @@ function assertIdentityGenerationProvenance(jobLike, db) {
       productIdentityIr: clone(plan.productIdentityIr),
       resolvedCreative: {
         ...clone(itemResolvedCreative),
-        forbidden: clone(Array.isArray(hardRequirements.forbidden) ? hardRequirements.forbidden : []),
+        forbidden: clone(forbiddenPhraseValues(Array.isArray(hardRequirements.forbidden) ? hardRequirements.forbidden : [])),
         copy: clone(itemCopy)
       },
       assetManifest: expectedManifest.map((entry) => ({ ...entry })),
       suiteContext: {
         expectedPromptSha256: crypto.createHash("sha256").update(expectedProviderPrompt).digest("hex"),
+        expectedNegativeInstructions: [...negativeInstructionTexts],
         expectedProviderRequestContract: clone(providerRequestContract),
         identityCoverage: clone(canonicalExecution.identityCoverage),
         currentSlotInstanceId: normalizeString(item.slotInstanceId),

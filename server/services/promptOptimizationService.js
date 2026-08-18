@@ -205,11 +205,12 @@ async function createPromptOptimization(input = {}, actorInput) {
     forbid: safeInput.forbid
   });
   if (pipelineVersion === "identity_creative_v1") {
-    structureIdentityCreativeHardRequirements({
+    const structuredHardRequirements = structureIdentityCreativeHardRequirements({
       planDirection: brief.appearanceText,
       preserve: brief.preserve,
       forbid: brief.forbid
     });
+    brief.forbid = structuredHardRequirements.merged.forbidden || [];
   }
   const groupedClaimCandidates = (factsSnapshot.skuFacts || []).flatMap((sku) => {
     const identity = [sku?.skuCode, sku?.label].map(text).filter(Boolean).join(" | ") || text(sku?.skuId);
