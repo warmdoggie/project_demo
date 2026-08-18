@@ -43,6 +43,9 @@ const { NANO_BANANA_MODELS, nanoNegativeInstructionTexts } = require("../provide
 const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
 const { validateConceptSet } = identityCreativePlanner;
 
+const IDENTITY_PLANNING_LEASE_MS = 15 * 60 * 1000;
+let identityPlanningClock = () => new Date();
+
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -58,6 +61,36 @@ function pipelineVersionForRead(record, fallback = "legacy_v5") {
 function creativeRevisionForRead(record) {
   const revision = Number(record?.creativeRevision);
   return Number.isInteger(revision) && revision > 0 ? revision : 1;
+}
+
+function identityPlanningNow() {
+  const now = identityPlanningClock();
+  const normalized = now instanceof Date ? new Date(now.getTime()) : new Date(now);
+  if (!Number.isFinite(normalized.getTime())) throw new Error("Identity planning clock returned an invalid date");
+  return normalized;
+}
+
+function getIdentityPlanningLeaseMs(env = process.env) {
+  const configuredTimeoutMs = Number(env.PROMPT_AGENT_TIMEOUT_MS ?? 120000);
+  const plannerTimeoutMs = Number.isFinite(configuredTimeoutMs) && configuredTimeoutMs > 0
+    ? Math.ceil(configuredTimeoutMs)
+    : 120000;
+  return Math.max(IDENTITY_PLANNING_LEASE_MS, plannerTimeoutMs);
+}
+
+function identityPlanningClaimExpired(claim, now = identityPlanningNow()) {
+  const startedAtMs = Date.parse(claim?.startedAt || "");
+  return !Number.isFinite(startedAtMs)
+    || now.getTime() - startedAtMs >= getIdentityPlanningLeaseMs();
+}
+
+function setIdentityPlanningClock(clock) {
+  if (typeof clock !== "function") throw new TypeError("Identity planning clock must be a function");
+  identityPlanningClock = clock;
+}
+
+function resetIdentityPlanningClock() {
+  identityPlanningClock = () => new Date();
 }
 
 function currentPlanItems(database, plan) {
@@ -330,13 +363,14 @@ async function createPromptOptimization(input = {}, actorInput) {
     throw validation("Every style reference asset must belong to the task");
   }
   const userDirection = pipelineVersion === "identity_creative_v1" ? identityCreativeDirection(safeInput.userDirection) : "";
+  const classicVisualStyle = pipelineVersion === "identity_creative_v1" ? "" : safeInput.visualStyle;
   const now = new Date().toISOString();
   const brief = normalizePromptBrief({
     platform: "TEMU",
     category: safeInput.category,
     appearanceText: safeInput.appearanceText,
     claims: factsSnapshot.claims,
-    visualStyle: safeInput.visualStyle,
+    visualStyle: classicVisualStyle,
     preserve: safeInput.preserve,
     forbid: safeInput.forbid
   });
@@ -361,7 +395,7 @@ async function createPromptOptimization(input = {}, actorInput) {
     suiteSlots,
     selectedSlotIds: suiteSlots.map((slot) => slot.slotType),
     styleReferenceAssetIds,
-    visualStyle: text(safeInput.visualStyle),
+    visualStyle: text(classicVisualStyle),
     ...(pipelineVersion === "identity_creative_v1" ? { userDirection, creativeRevision: 1, confirmationSummary: null } : {}),
     brief,
     claimRegistry: createClaimRegistry([...brief.claimCandidates, ...groupedClaimCandidates]),
@@ -434,7 +468,10 @@ async function analyzePromptOptimization(planId, actorInput) {
       : promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
     () => styleReferenceAssets.length
       ? promptVisualAnalyzer.analyzeStyle({ assets: styleReferenceAssets })
-      : Promise.resolve({ data: textStyleIr(plan.brief?.styleText || plan.visualStyle), meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 } }),
+      : Promise.resolve({
+        data: textStyleIr(plan.pipelineVersion === "identity_creative_v1" ? "" : plan.brief?.styleText || plan.visualStyle),
+        meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 }
+      }),
     () => promptCopyAgent.suggestCopies({ claims: plan.claimRegistry || [], slots: plan.selectedSlotIds.map((id) => ({ id, maxWords: 8 })) })
   ];
   const settled = await Promise.allSettled(operations.map((operation) => Promise.resolve().then(operation)));
@@ -976,7 +1013,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
   }).merged]));
   const creativeRevision = creativeRevisionForRead(plan);
   const planningToken = createId("identity_planning");
-  const planningStartedAt = new Date().toISOString();
+  const planningStartedAt = identityPlanningNow().toISOString();
   let cachedResult = null;
   await updateDatabase((current) => {
     const currentPlan = planForAccess(current, planId, actor, "write");
@@ -991,6 +1028,13 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     }
     if (currentPlan.identityPlanning?.status === "started"
       && Number(currentPlan.identityPlanning.creativeRevision) === currentRevision) {
+      if (identityPlanningClaimExpired(currentPlan.identityPlanning, new Date(planningStartedAt))) {
+        throw createHttpError(409, "PROMPT_REPLAN_REQUIRED", "上次创意规划已中断，请重新提交当前方向后再试。", {
+          action: "replan",
+          reason: "identity_planning_lease_expired",
+          creativeRevision: currentRevision
+        });
+      }
       throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "当前创意方向正在规划，请稍候。", {
         creativeRevision: currentRevision
       });
@@ -1031,7 +1075,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     verifiedFacts,
     styleIr,
     styleReferences: styleAssets.map((asset) => ({ assetId: asset.id, role: "style_reference" })),
-    userDirection: plan.userDirection || plan.visualStyle || "",
+    userDirection: plan.userDirection || "",
     planHardRequirements: planHardRequirement.plan,
     hardRequirementsBySlot,
     slots
@@ -1189,14 +1233,18 @@ async function updateIdentityCreativeDirection(planId, input = {}, actorInput) {
       throw createHttpError(409, "PLAN_NOT_READY", "请先完成产品识别与创意规划，再修改整体方向。");
     }
     const currentRevision = creativeRevisionForRead(plan);
+    const nowDate = identityPlanningNow();
     const sameDirection = text(plan.userDirection) === userDirection;
     const failedCurrentRevision = Number(plan.planningFailure?.creativeRevision) === currentRevision;
-    if (sameDirection && !failedCurrentRevision) {
+    const expiredCurrentClaim = plan.identityPlanning?.status === "started"
+      && Number(plan.identityPlanning.creativeRevision) === currentRevision
+      && identityPlanningClaimExpired(plan.identityPlanning, nowDate);
+    if (sameDirection && !failedCurrentRevision && !expiredCurrentClaim) {
       updatedPlan = plan;
       updatedItems = currentPlanItems(db, plan).map(itemForRead);
       return db;
     }
-    const now = new Date().toISOString();
+    const now = nowDate.toISOString();
     const creativeRevision = currentRevision + 1;
     updatedPlan = {
       ...plan,
@@ -1538,12 +1586,16 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
 }
 
 module.exports = {
+  IDENTITY_PLANNING_LEASE_MS,
   analyzePromptOptimization,
   confirmPlan,
   createPromptOptimization,
   generatePlanItems,
   getPromptOptimization,
   reviewPromptOptimization,
+  getIdentityPlanningLeaseMs,
+  resetIdentityPlanningClock,
+  setIdentityPlanningClock,
   updateIdentityCreativeDirection,
   savePlanItemPrompt,
   startItemGeneration: dispatchItemGeneration,

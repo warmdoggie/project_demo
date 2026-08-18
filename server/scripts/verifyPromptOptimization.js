@@ -144,6 +144,7 @@ async function main() {
     productIdentityAssetIds: ["asset_standard"],
     creativeReferenceAssetIds: [],
     userDirection: "整体更年轻大胆",
+    visualStyle: "UNVERIFIED HIDDEN STYLE",
     productFacts: {
       productName: "UNVERIFIED NAME", brand: "UNVERIFIED BRAND", dimensions: "99 cm",
       packageText: ["UNVERIFIED PACKAGE"], claims: ["UNVERIFIED CLAIM"],
@@ -161,25 +162,55 @@ async function main() {
   "Identity standard creation needs only product identity assets, not typed product facts");
   expect(!JSON.stringify(minimalIdentityCreated.plan.factsSnapshot).includes("UNVERIFIED"),
     "Identity creation ignores every hidden legacy fact instead of promoting it into the fact snapshot");
+  expect(minimalIdentityCreated.plan.visualStyle === ""
+    && minimalIdentityCreated.plan.brief.styleText === "",
+  "Identity creation ignores the hidden classic visualStyle at the server boundary");
   expect(minimalIdentityCreated.plan.styleReferenceAssetIds.length === 0
     && minimalIdentityCreated.plan.userDirection === "整体更年轻大胆",
   "Identity standard creation persists optional creative references and natural-language direction separately");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === minimalIdentityCreated.plan.id ? {
+      ...plan,
+      visualStyle: "STALE UNVERIFIED HIDDEN STYLE",
+      userDirection: "",
+      brief: { ...plan.brief, styleText: "STALE UNVERIFIED HIDDEN STYLE" }
+    } : plan)
+  }));
   const minimalIdentityAnalyzed = await analyzePromptOptimization(minimalIdentityCreated.plan.id, "designer_1");
   expect(!JSON.stringify(minimalIdentityAnalyzed.plan.productIdentityIr.verifiedFacts).includes("UNVERIFIED"),
     "Identity analysis receives no hidden legacy facts as verified visual identity");
+  expect(!JSON.stringify(minimalIdentityAnalyzed.plan.styleIr).includes("STALE UNVERIFIED HIDDEN STYLE"),
+    "Identity analysis without a creative reference ignores stale persisted classic style and derives a neutral Style IR");
   await reviewPromptOptimization(minimalIdentityCreated.plan.id, {});
   const jobsBeforeMinimalPlanning = (await readDatabase()).generationJobs.length;
+  const minimalConceptPlanner = identityCreativePlanner.planCreativeConcepts;
+  const minimalLayoutPlanner = identityCreativeLayoutPlanner.planSlots;
+  let minimalConceptInput;
+  let minimalLayoutInput;
+  identityCreativePlanner.planCreativeConcepts = async (input) => {
+    minimalConceptInput = JSON.parse(JSON.stringify(input));
+    return minimalConceptPlanner(input);
+  };
+  identityCreativeLayoutPlanner.planSlots = async (input) => {
+    minimalLayoutInput = JSON.parse(JSON.stringify(input));
+    return minimalLayoutPlanner(input);
+  };
   const minimalIdentityPlanned = await generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  identityCreativePlanner.planCreativeConcepts = minimalConceptPlanner;
+  identityCreativeLayoutPlanner.planSlots = minimalLayoutPlanner;
   expect(minimalIdentityPlanned.plan.creativeRevision === 1
     && minimalIdentityPlanned.items.every((item) => item.creativeRevision === 1),
   "Initial identity planning binds the Plan and every Prompt Item to server-owned creative revision 1");
   const summary = minimalIdentityPlanned.plan.confirmationSummary;
   expect(!JSON.stringify({
+    conceptInput: minimalConceptInput,
+    layoutInput: minimalLayoutInput,
     conceptSet: minimalIdentityPlanned.plan.conceptSet,
     items: minimalIdentityPlanned.items,
     summary
   }).includes("UNVERIFIED"),
-  "Identity concepts, copy, prompts, and confirmation remain free of hidden legacy facts after real planning");
+  "Identity concept/Layout inputs, copy, prompts, and confirmation remain free of hidden legacy facts and style after real planning");
   expect(summary && typeof summary.recognizedProduct === "string" && summary.recognizedProduct.length > 0,
     "Identity planning returns a readable recognized-product confirmation");
   expect(summary.identityAssetCount === 1 && summary.creativeReferenceCount === 0 && summary.plannedImageCount === 2,
@@ -288,6 +319,122 @@ async function main() {
   "A newer direction survives stale planner completion and remains directly replannable");
   expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
     "Concurrent, cached, and stale-revision planning create zero image Generation Jobs");
+
+  expect(typeof promptOptimizationService.setIdentityPlanningClock === "function"
+    && typeof promptOptimizationService.resetIdentityPlanningClock === "function"
+    && Number.isInteger(promptOptimizationService.IDENTITY_PLANNING_LEASE_MS)
+    && typeof promptOptimizationService.getIdentityPlanningLeaseMs === "function",
+  "Identity planning exposes a bounded server clock seam and lease for deterministic recovery tests");
+  const identityPlanningLeaseMs = promptOptimizationService.getIdentityPlanningLeaseMs();
+  let identityPlanningNowMs = Date.parse("2030-01-01T00:00:00.000Z");
+  promptOptimizationService.setIdentityPlanningClock(() => new Date(identityPlanningNowMs));
+  let leaseConceptCalls = 0;
+  let leaseLayoutCalls = 0;
+  const leaseConceptPlanner = identityCreativePlanner.planCreativeConcepts;
+  const leaseLayoutPlanner = identityCreativeLayoutPlanner.planSlots;
+  identityCreativePlanner.planCreativeConcepts = async (input) => {
+    leaseConceptCalls += 1;
+    return leaseConceptPlanner(input);
+  };
+  identityCreativeLayoutPlanner.planSlots = async (input) => {
+    leaseLayoutCalls += 1;
+    return leaseLayoutPlanner(input);
+  };
+  try {
+    const orphanPlan = (await getPromptOptimization(minimalIdentityCreated.plan.id, "designer_1")).plan;
+    const orphanRevision = orphanPlan.creativeRevision;
+    const installOrphanClaim = async (startedAt, token) => updateDatabase((db) => ({
+      ...db,
+      promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === orphanPlan.id ? {
+        ...plan,
+        identityPlanning: { token, creativeRevision: orphanRevision, status: "started", startedAt },
+        planningAttemptedRevision: orphanRevision,
+        planningFailure: null,
+        status: "reviewed"
+      } : plan)
+    }));
+
+    await installOrphanClaim("2020-01-01T00:00:00.000Z", "identity_orphan_2020");
+    const ancientOrphanError = await expectReject(
+      () => generatePlanItems(orphanPlan.id, "designer_1"),
+      "PROMPT_REPLAN_REQUIRED",
+      "A 2020 orphan planning claim cannot silently take over through generate"
+    );
+    expect(ancientOrphanError.details?.action === "replan"
+      && ancientOrphanError.details?.reason === "identity_planning_lease_expired",
+    "Expired planning returns an actionable explicit-PATCH recovery contract");
+    expect(leaseConceptCalls === 0 && leaseLayoutCalls === 0,
+      "Expired direct generation reaches zero concept or Layout provider calls");
+
+    await installOrphanClaim(
+      new Date(identityPlanningNowMs - identityPlanningLeaseMs + 1).toISOString(),
+      "identity_lease_before_boundary"
+    );
+    await expectReject(
+      () => generatePlanItems(orphanPlan.id, "designer_1"),
+      "PROMPT_EXECUTION_IN_PROGRESS",
+      "A planning claim remains active one millisecond before the lease boundary"
+    );
+    expect(leaseConceptCalls === 0 && leaseLayoutCalls === 0,
+      "An active lease rejects a second worker before either planning provider");
+
+    await installOrphanClaim(
+      new Date(identityPlanningNowMs - identityPlanningLeaseMs).toISOString(),
+      "identity_lease_exact_boundary"
+    );
+    await expectReject(
+      () => generatePlanItems(orphanPlan.id, "designer_1"),
+      "PROMPT_REPLAN_REQUIRED",
+      "A planning claim is expired exactly at the lease boundary"
+    );
+    const recoveredDirection = await updateIdentityCreativeDirection(orphanPlan.id, {
+      userDirection: orphanPlan.userDirection
+    }, "designer_1");
+    expect(recoveredDirection.plan.creativeRevision === orphanRevision + 1
+      && recoveredDirection.plan.identityPlanning === null
+      && recoveredDirection.plan.planningAttemptedRevision === null,
+    "A same-direction PATCH explicitly closes an expired claim and creates a fresh revision");
+
+    let enterOldLeaseWorker;
+    let releaseOldLeaseWorker;
+    const oldLeaseWorkerEntered = new Promise((resolve) => { enterOldLeaseWorker = resolve; });
+    const oldLeaseWorkerGate = new Promise((resolve) => { releaseOldLeaseWorker = resolve; });
+    identityCreativePlanner.planCreativeConcepts = async (input) => {
+      leaseConceptCalls += 1;
+      if (leaseConceptCalls === 1) {
+        enterOldLeaseWorker();
+        await oldLeaseWorkerGate;
+      }
+      return leaseConceptPlanner(input);
+    };
+    const oldLeaseWorker = generatePlanItems(orphanPlan.id, "designer_1");
+    await oldLeaseWorkerEntered;
+    identityPlanningNowMs += identityPlanningLeaseMs;
+    const retriedDirection = await updateIdentityCreativeDirection(orphanPlan.id, {
+      userDirection: orphanPlan.userDirection
+    }, "designer_1");
+    expect(retriedDirection.plan.creativeRevision === recoveredDirection.plan.creativeRevision + 1,
+      "An expired live worker is invalidated only by an explicit same-direction PATCH");
+    const newLeaseWorker = await generatePlanItems(orphanPlan.id, "designer_1");
+    releaseOldLeaseWorker();
+    await expectReject(() => oldLeaseWorker, "PROMPT_PLAN_CHANGED",
+      "A late worker from an expired lease cannot overwrite the fresh revision");
+    const cachedLeaseWorker = await generatePlanItems(orphanPlan.id, "designer_1");
+    const leaseReloaded = await getPromptOptimization(orphanPlan.id, "designer_1");
+    expect(leaseConceptCalls === 2 && leaseLayoutCalls === 2,
+      "Lease recovery admits exactly one new concept/Layout execution and no cached duplicate");
+    expect(leaseReloaded.plan.status === "planned"
+      && leaseReloaded.plan.creativeRevision === retriedDirection.plan.creativeRevision
+      && leaseReloaded.items.map((item) => item.id).join(",") === newLeaseWorker.items.map((item) => item.id).join(",")
+      && cachedLeaseWorker.items.map((item) => item.id).join(",") === newLeaseWorker.items.map((item) => item.id).join(","),
+    "The new revision survives the old late result and repeated planning returns its cached items");
+    expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
+      "Expired-claim recovery and stale completion create zero image Generation Jobs");
+  } finally {
+    identityCreativePlanner.planCreativeConcepts = leaseConceptPlanner;
+    identityCreativeLayoutPlanner.planSlots = leaseLayoutPlanner;
+    promptOptimizationService.resetIdentityPlanningClock();
+  }
 
   const planCountBeforeAmbiguousPreserve = (await readDatabase()).promptOptimizationPlans.length;
   await expectReject(() => createPromptOptimization({
@@ -1420,7 +1567,7 @@ async function main() {
 
   const database = await readDatabase();
   expect(database.promptOptimizationPlans.length === 7, "Plans are persisted");
-  expect(database.promptOptimizationItems.length === 13, "Current and auditable stale compiled items are persisted");
+  expect(database.promptOptimizationItems.length === 15, "Current and auditable stale compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_execution.started"), "Prompt execution starts are audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");

@@ -266,6 +266,7 @@ async function main() {
         productIdentityAssetIds: [standardAssetId],
         creativeReferenceAssetIds: [styleAssetId],
         userDirection: "整体更年轻大胆",
+        visualStyle: "UNVERIFIED HIDDEN STYLE",
         suiteSlots: [
           { slotInstanceId: "identity_http_hero", slotIndex: 1, slotType: "hero" },
           { slotInstanceId: "identity_http_detail", slotIndex: 2, slotType: "product_detail" }
@@ -273,14 +274,18 @@ async function main() {
       })
     });
     expect(identityCreated.response.status === 201
-      && identityCreated.payload.data.plan.factsSnapshot.productName === "",
-    "Identity HTTP creation accepts the two-upload designer contract without typed product facts");
+      && identityCreated.payload.data.plan.factsSnapshot.productName === ""
+      && identityCreated.payload.data.plan.visualStyle === ""
+      && identityCreated.payload.data.plan.brief.styleText === "",
+    "Identity HTTP creation accepts the two-upload designer contract while ignoring hidden classic style");
     const identityPlanId = identityCreated.payload.data.plan.id;
     const identityAnalyzed = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/analyze`, {
       method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
     });
     expect(identityAnalyzed.response.ok && identityAnalyzed.payload.data.plan.productIdentityIr,
       "Identity HTTP analysis builds ProductIdentityIR from the product upload role");
+    expect(!JSON.stringify(identityAnalyzed.payload.data.plan.styleIr).includes("UNVERIFIED HIDDEN STYLE"),
+      "Identity HTTP analysis never promotes hidden classic style into Style IR");
     await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/review`, {
       method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
     });
@@ -291,8 +296,9 @@ async function main() {
     expect(identityPlanned.response.ok
       && identitySummary.identityAssetCount === 1
       && identitySummary.creativeReferenceCount === 1
-      && identitySummary.plannedImageCount === 2,
-    "Identity HTTP planning returns the server-owned generation confirmation summary");
+      && identitySummary.plannedImageCount === 2
+      && !JSON.stringify(identityPlanned.payload.data).includes("UNVERIFIED HIDDEN STYLE"),
+    "Identity HTTP planning and confirmation remain free of hidden classic style");
     const preConfirmationStart = await request(baseUrl, `/api/prompt-optimization-items/${identityPlanned.payload.data.items[0].id}/generation-jobs`, {
       method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
     });
