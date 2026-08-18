@@ -202,6 +202,33 @@ async function persistenceCases() {
   assert.equal(reference.thumbnailUrl, reference.url);
   assert.equal(reference.width, 1);
   assert.equal(reference.height, 1);
+
+  const productFakes = createFakes();
+  const productService = createStoredImageService({
+    objectStorage: productFakes.objectStorage,
+    bucket: "heci-002",
+    storageType: "oss",
+    createId: () => "product_image_1",
+    createProductImages: async (productCardId, input, actorId, options) => {
+      assert.equal(productCardId, "card_1");
+      assert.equal(actorId, actor.id);
+      assert.deepEqual(options.preallocatedIds, ["product_image_1"]);
+      return [{ id: options.preallocatedIds[0], ...input.images[0] }];
+    },
+    logger: productFakes.logger
+  });
+  const product = await productService.persistProductImageUpload({
+    productCardId: "card_1",
+    file: imageFile(),
+    metadata: { role: "primary", productSkuId: "sku_1" },
+    actorId: actor.id
+  });
+  assert.equal(product.objectKey, "frame/product-images/product_image_1/source.png");
+  assert.equal(product.url, "/api/stored-objects/product-images/product_image_1");
+  assert.equal(product.storageType, "oss");
+  assert.equal(product.width, 1);
+  assert.equal(product.height, 1);
+  assert.equal(productFakes.calls.puts.length, 1);
 }
 
 async function immutableObjectCases() {
@@ -269,6 +296,26 @@ async function rollbackCases() {
     (error) => error === databaseError
   );
   assert.equal(failingRollback.calls.deletes.length, 1);
+
+  const productRollback = createFakes();
+  const productRollbackService = createStoredImageService({
+    objectStorage: productRollback.objectStorage,
+    bucket: "heci-002",
+    storageType: "oss",
+    createId: () => "product_image_rollback",
+    createProductImages: async () => { throw databaseError; },
+    logger: productRollback.logger
+  });
+  await assert.rejects(
+    () => productRollbackService.persistProductImageUpload({
+      productCardId: "card_1",
+      file: imageFile(),
+      metadata: { role: "primary" },
+      actorId: actor.id
+    }),
+    (error) => error === databaseError
+  );
+  assert.deepEqual(productRollback.calls.deletes, [{ key: "frame/product-images/product_image_rollback/source.png" }]);
   assert.equal(failingRollback.calls.errors.length, 1, "a failed rollback must be diagnosable");
   assert.equal(failingRollback.calls.errors[0][1].error, deleteError);
   assert.equal(failingRollback.calls.errors[0][1].originalError, databaseError);

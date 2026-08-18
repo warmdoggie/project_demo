@@ -76,6 +76,7 @@ function createStoredObjectRouter(options = {}) {
   router.use(requireAuthAlways);
   router.get("/assets/:id", (req, res, next) => redirectStoredObject("assets", req, res, next));
   router.get("/reference-assets/:id", (req, res, next) => redirectStoredObject("reference-assets", req, res, next));
+  router.get("/product-images/:id", (req, res, next) => redirectStoredObject("product-images", req, res, next));
 
   return router;
 }

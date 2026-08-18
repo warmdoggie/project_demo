@@ -206,7 +206,7 @@ async function detectedImageType(buffer) {
 }
 
 async function removeRequestFiles(files) {
-  await Promise.all((files || []).map((file) => fs.promises.unlink(file.path).catch((error) => {
+  await Promise.all((files || []).filter((file) => file.path).map((file) => fs.promises.unlink(file.path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
   })));
 }
@@ -228,7 +228,7 @@ async function validateUploadedImageBytes(req, res, next) {
     let totalPixels = 0;
     let totalPages = 0;
     for (const file of files) {
-      const type = await detectedImageType(await fs.promises.readFile(file.path));
+      const type = await detectedImageType(file.buffer || await fs.promises.readFile(file.path));
       if (!type) {
         throw createHttpError(400, "VALIDATION_ERROR", "Uploaded file is not a supported image", {
           fileName: file.originalname || null
@@ -249,13 +249,15 @@ async function validateUploadedImageBytes(req, res, next) {
     }
     for (const [index, file] of files.entries()) {
       const type = detected[index];
-      const nextPath = path.join(path.dirname(file.path), `${path.parse(file.filename).name}${type.extension}`);
-      if (nextPath !== file.path) await fs.promises.rename(file.path, nextPath);
-      file.path = nextPath;
-      file.filename = path.basename(nextPath);
+      if (file.path) {
+        const nextPath = path.join(path.dirname(file.path), `${path.parse(file.filename).name}${type.extension}`);
+        if (nextPath !== file.path) await fs.promises.rename(file.path, nextPath);
+        file.path = nextPath;
+        file.filename = path.basename(nextPath);
+      }
       file.mimetype = type.mimeType;
       const originalExtension = path.extname(file.originalname || "");
-      file.originalname = `${path.basename(file.originalname || file.filename, originalExtension)}${type.extension}`;
+      file.originalname = `${path.basename(file.originalname || file.filename || "upload", originalExtension)}${type.extension}`;
     }
     next();
   } catch (error) {
@@ -270,7 +272,7 @@ async function validateUploadedImageBytes(req, res, next) {
 }
 
 const uploadProductImages = multer({
-  storage,
+  storage: multer.memoryStorage(),
   fileFilter,
   limits: {
     fileSize: Number(process.env.UPLOAD_MAX_SIZE || 10 * 1024 * 1024),

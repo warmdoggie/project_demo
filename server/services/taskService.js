@@ -14,6 +14,7 @@ const { stableValue } = require("./promptExecutionPackage");
 const { summarizeSlots } = require("./generationState");
 const { createObjectStorage } = require("../storage/objectStorage");
 const defaultGenerationRunner = require("./generationRunner");
+const productImageObjectStorage = createObjectStorage();
 const {
   filterTasksForRead,
   findTaskForAccess,
@@ -52,15 +53,22 @@ function productCardSelectionStale() {
 }
 
 function productImageUnavailable(image) {
-  return createHttpError(409, "PRODUCT_IMAGE_UNAVAILABLE", "A selected product image file is unavailable", {
+  return createHttpError(409, "PRODUCT_IMAGE_UNAVAILABLE", "商品原图已失效，请在商品卡中重新上传后再生成", {
     productImageId: image?.id || null
   });
 }
 
 async function requireProductImageAvailable(image) {
-  if ((normalizeString(image?.storageType) || "local") !== "local") {
-    if (!/^https:\/\//i.test(normalizeString(image?.url))) throw productImageUnavailable(image);
+  const objectKey = normalizeString(image?.objectKey);
+  if (objectKey) {
+    if (!objectKey.startsWith(`frame/product-images/${normalizeString(image?.id)}/`)
+      || !(await productImageObjectStorage.exists({ key: objectKey }).catch(() => false))) {
+      throw productImageUnavailable(image);
+    }
     return;
+  }
+  if ((normalizeString(image?.storageType) || "local") !== "local") {
+    throw productImageUnavailable(image);
   }
   const url = normalizeString(image?.url);
   if (!url.startsWith("/uploads/")) throw productImageUnavailable(image);
@@ -289,6 +297,11 @@ async function createTaskFromProductCard(input, actorInput) {
       fileName: image.fileName,
       mimeType: image.mimeType,
       size: image.size,
+      bucket: image.bucket,
+      objectKey: image.objectKey,
+      sha256: image.sha256,
+      width: image.width,
+      height: image.height,
       url: image.url,
       thumbnailUrl: image.thumbnailUrl,
       sortOrder: index,

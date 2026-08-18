@@ -1,10 +1,11 @@
 const { validateImageFile } = require("../middleware/validateImageUpload");
 const { createObjectStorage } = require("../storage/objectStorage");
-const { referenceSourceKey, taskSourceKey } = require("../storage/objectKeys");
-const { storedAssetUrl, storedReferenceUrl } = require("../storage/storedObjectUrls");
+const { productImageSourceKey, referenceSourceKey, taskSourceKey } = require("../storage/objectKeys");
+const { storedAssetUrl, storedProductImageUrl, storedReferenceUrl } = require("../storage/storedObjectUrls");
 const { readDatabase } = require("../repositories/storageRepository");
 const assetService = require("./assetService");
 const referenceAssetService = require("./referenceAssetService");
+const productImageService = require("./productImageService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const {
@@ -20,6 +21,7 @@ function createStoredImageService(options = {}) {
   const allocateId = options.createId || createId;
   const writeAsset = options.createAsset || assetService.createAsset;
   const writeReference = options.createReferenceAsset || referenceAssetService.createReferenceAsset;
+  const writeProductImages = options.createProductImages || productImageService.createProductImages;
   const readRecords = options.readDatabase || readDatabase;
   const storageType = options.storageType || String(process.env.OBJECT_STORAGE_DRIVER || "local").toLowerCase();
   const bucket = options.bucket || process.env.OSS_BUCKET || (storageType === "local" ? "local" : "");
@@ -104,11 +106,39 @@ function createStoredImageService(options = {}) {
     });
   }
 
+  async function persistProductImageUpload({ productCardId, file, metadata, actorId }) {
+    const image = await validateImageFile(file, limits);
+    const id = allocateId("product_image");
+    const objectKey = productImageSourceKey({ productImageId: id, extension: image.extension });
+    const url = storedProductImageUrl(id);
+    return writeThenRecord({
+      key: objectKey,
+      file,
+      image,
+      writeRecord: async () => (await writeProductImages(productCardId, { images: [{
+        ...(metadata || {}),
+        fileName: file.originalname,
+        mimeType: image.mimeType,
+        size: file.buffer.length,
+        storageType,
+        bucket,
+        objectKey,
+        sha256: image.sha256,
+        width: image.width,
+        height: image.height,
+        url,
+        thumbnailUrl: url
+      }] }, actorId, { preallocatedIds: [id] }))[0]
+    });
+  }
+
   async function resolveStoredRecord({ kind, id, actor: actorInput }) {
     const actor = normalizeActor(actorInput);
     const collection = kind === "assets"
       ? "assets"
-      : kind === "reference-assets" ? "referenceAssets" : null;
+      : kind === "reference-assets"
+        ? "referenceAssets"
+        : kind === "product-images" ? "productImages" : null;
     const db = await readRecords();
     const record = collection
       ? (db[collection] || []).find((item) => item.id === String(id || ""))
@@ -120,13 +150,18 @@ function createStoredImageService(options = {}) {
       const task = (db.tasks || []).find((candidate) => candidate.id === record.taskId);
       if (!task) ownershipInconsistent(actor, "Stored asset parent task is missing");
       requireOwnerRead(actor, task.ownerUserId);
-    } else {
+    } else if (collection === "referenceAssets") {
       findReferenceForAccess(db, record.id, actor, "read");
+    } else if (record.status !== "active") {
+      throw createHttpError(404, "NOT_FOUND", "Stored object was not found");
     }
 
     const objectKey = String(record.objectKey || "").trim();
     if (!objectKey) {
       throw createHttpError(409, "OBJECT_NOT_MIGRATED", "Stored object has not been migrated");
+    }
+    if (collection === "productImages" && !objectKey.startsWith(`frame/product-images/${record.id}/`)) {
+      throw createHttpError(409, "OBJECT_NOT_MIGRATED", "Stored object has an invalid product image key");
     }
 
     return {
@@ -149,6 +184,7 @@ function createStoredImageService(options = {}) {
     createSignedReadUrl,
     getObjectStream,
     persistTaskUpload,
+    persistProductImageUpload,
     persistReferenceUpload,
     resolveStoredRecord
   };
@@ -161,6 +197,7 @@ module.exports = {
   createStoredImageService,
   getObjectStream: defaultService.getObjectStream,
   persistTaskUpload: defaultService.persistTaskUpload,
+  persistProductImageUpload: defaultService.persistProductImageUpload,
   persistReferenceUpload: defaultService.persistReferenceUpload,
   resolveStoredRecord: defaultService.resolveStoredRecord
 };

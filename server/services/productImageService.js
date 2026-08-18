@@ -55,7 +55,7 @@ function appendAudits(db, records, action, actorId, now) {
   }), db);
 }
 
-async function createProductImages(productCardId, input, actorId) {
+async function createProductImages(productCardId, input, actorId, options = {}) {
   const cardId = text(productCardId);
   const rawImages = Array.isArray(input?.images) ? input.images : [];
   if (!rawImages.length) throw createHttpError(400, "VALIDATION_ERROR", "images are required");
@@ -68,8 +68,12 @@ async function createProductImages(productCardId, input, actorId) {
   await updateDatabase((db) => {
     normalizedImages.forEach((image) => validateCardAndSku(db, cardId, image.productSkuId));
     const now = new Date().toISOString();
-    created = normalizedImages.map((image) => ({
-      id: createId("product_image"),
+    const preallocatedIds = Array.isArray(options.preallocatedIds) ? options.preallocatedIds : [];
+    if (preallocatedIds.length && preallocatedIds.length !== normalizedImages.length) {
+      throw createHttpError(400, "VALIDATION_ERROR", "preallocated product image IDs must align with images");
+    }
+    created = normalizedImages.map((image, index) => ({
+      id: text(preallocatedIds[index]) || createId("product_image"),
       ...image,
       createdBy: text(actorId),
       createdAt: now,

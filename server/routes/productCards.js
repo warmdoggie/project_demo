@@ -1,8 +1,7 @@
 const express = require("express");
-const fs = require("fs/promises");
-const path = require("path");
 const productCardService = require("../services/productCardService");
 const productImageService = require("../services/productImageService");
+const storedImageService = require("../services/storedImageService");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { uploadProductImages, validateUploadedImageBytes } = require("../middleware/upload");
 const { createHttpError } = require("../utils/errors");
@@ -10,16 +9,6 @@ const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 const writeRoles = ["admin", "operator", "designer"];
-
-async function removeUploadedFiles(files) {
-  await Promise.all((files || []).map(async (file) => {
-    try {
-      await fs.unlink(file.path);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-  }));
-}
 
 function parseMetadata(raw, files) {
   try {
@@ -127,12 +116,6 @@ router.post(
       if (!files.length) throw createHttpError(400, "VALIDATION_ERROR", "files are required");
       metadata = parseMetadata(req.body.metadata, files);
     } catch (error) {
-      try {
-        await removeUploadedFiles(files);
-      } catch (cleanupError) {
-        next(cleanupError);
-        return;
-      }
       next(error);
       return;
     }
@@ -140,34 +123,15 @@ router.post(
     const created = [];
     const failures = [];
     for (const [index, file] of files.entries()) {
-      const url = `/uploads/${path.basename(file.filename)}`;
       try {
-        const images = await productImageService.createProductImages(req.params.id, {
-          images: [{
-            ...(metadata[index] || {}),
-            fileName: file.originalname || file.filename,
-            mimeType: file.mimetype,
-            size: file.size,
-            url,
-            thumbnailUrl: url,
-            storageType: "local"
-          }]
-        }, req.currentUser?.id);
-        created.push(images[0]);
+        created.push(await storedImageService.persistProductImageUpload({
+          productCardId: req.params.id,
+          file,
+          metadata: metadata[index] || {},
+          actorId: req.currentUser?.id
+        }));
       } catch (error) {
-        try {
-          await removeUploadedFiles([file]);
-        } catch (cleanupError) {
-          next(cleanupError);
-          return;
-        }
         if (!Number.isInteger(error.status) || error.status < 400 || error.status >= 500 || !error.code) {
-          try {
-            await removeUploadedFiles(files.slice(index + 1));
-          } catch (cleanupError) {
-            next(cleanupError);
-            return;
-          }
           next(error);
           return;
         }

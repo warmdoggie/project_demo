@@ -142,6 +142,9 @@ async function main() {
   // The runtime remains PostgreSQL-only. This verification imports the exported app
   // against the repository's legacy JSON test driver without changing that guard.
   require("../config/validateRuntimeConfig").assertRuntimeConfig = () => ({ warnings: [] });
+  const session = require("express-session");
+  require("../repositories/postgresRepository").getPool = () => ({});
+  require("../services/sessionService").createSessionStore = () => new session.MemoryStore();
   const { app, ready } = require("../index");
   const { uploadsDir } = require("../config/storagePaths");
   const { readDatabase } = require("../repositories/storageRepository");
@@ -286,10 +289,10 @@ async function main() {
     assert.equal(groupedSkuResult.response.status, 201, "designer creates a second active SKU with different effective facts");
     const groupedSku = groupedSkuResult.payload.data.productSku;
 
-    const productImageService = require("../services/productImageService");
-    const createProductImages = productImageService.createProductImages;
+    const storedImageService = require("../services/storedImageService");
+    const persistProductImageUpload = storedImageService.persistProductImageUpload;
     const filesBeforeUnexpectedFailure = await fs.readdir(uploadsDir).catch(() => []);
-    productImageService.createProductImages = async () => {
+    storedImageService.persistProductImageUpload = async () => {
       throw new Error("sensitive storage failure");
     };
     let unexpectedUpload;
@@ -306,7 +309,7 @@ async function main() {
         )
       });
     } finally {
-      productImageService.createProductImages = createProductImages;
+      storedImageService.persistProductImageUpload = persistProductImageUpload;
     }
     assert.equal(unexpectedUpload.response.status, 500, "unexpected upload failures use central error handling");
     assert.equal(unexpectedUpload.payload.error.code, "INTERNAL_ERROR");
@@ -436,10 +439,12 @@ async function main() {
     let primary = upload.payload.data.images.find((image) => image.role === "primary");
     const detail = upload.payload.data.images.find((image) => image.role === "detail");
     assert.equal(primary.mimeType, "image/png", "stored image MIME is derived from bytes rather than the original extension");
-    assert.match(primary.url, /\.png$/, "stored image extension is derived from the detected format");
+    assert.equal(primary.url, `/api/stored-objects/product-images/${primary.id}`, "stored images use the authenticated object route");
+    assert.equal(primary.storageType, "local", "the local test driver still uses object storage semantics");
+    assert.match(primary.objectKey, new RegExp(`^frame/product-images/${primary.id}/source\\.png$`));
     assert.equal(primary.fileName, "03-primary.png", "stored display filename uses the extension derived from image bytes");
 
-    const filesBeforePartialUpload = await fs.readdir(uploadsDir);
+    const filesBeforePartialUpload = await fs.readdir(uploadsDir).catch(() => []);
     const partialUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
       method: "POST",
       headers: { Cookie: designerCookie },
@@ -457,12 +462,12 @@ async function main() {
     assert.equal(partialUpload.payload.data.failures[0].fileName, "bad-role.png", "failure identifies its filename");
     let angle = partialUpload.payload.data.images[0];
     assert.equal(
-      (await fs.readdir(uploadsDir)).length,
-      filesBeforePartialUpload.length + 1,
-      "failed partial-upload files are removed"
+      (await fs.readdir(uploadsDir).catch(() => [])).length,
+      filesBeforePartialUpload.length,
+      "object-backed partial uploads do not create local upload files"
     );
 
-    const filesBeforeInvalidMetadata = await fs.readdir(uploadsDir);
+    const filesBeforeInvalidMetadata = await fs.readdir(uploadsDir).catch(() => []);
     const invalidMetadataUpload = await request(baseUrl, `/api/product-cards/${card.id}/images`, {
       method: "POST",
       headers: { Cookie: designerCookie },
@@ -471,12 +476,12 @@ async function main() {
     assert.equal(invalidMetadataUpload.response.status, 400, "invalid metadata arrays are rejected");
     assert.equal(invalidMetadataUpload.payload.error.details.fileName, "invalid-metadata.png");
     assert.deepEqual(
-      await fs.readdir(uploadsDir),
+      await fs.readdir(uploadsDir).catch(() => []),
       filesBeforeInvalidMetadata,
       "fatal metadata errors remove all files written by that request"
     );
 
-    const filesBeforeMulterRejection = await fs.readdir(uploadsDir);
+    const filesBeforeMulterRejection = await fs.readdir(uploadsDir).catch(() => []);
     const unsupportedForm = new FormData();
     unsupportedForm.append("files", new Blob(["not-an-image"], { type: "image/png" }), "spoofed-source.jpg");
     unsupportedForm.append("metadata", JSON.stringify([{ productSkuId: sku.id, role: "primary" }]));
@@ -491,9 +496,9 @@ async function main() {
       "spoofed-source.jpg",
       "byte validation identifies the original filename"
     );
-    assert.deepEqual(await fs.readdir(uploadsDir), filesBeforeMulterRejection);
+    assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBeforeMulterRejection);
 
-    const filesBeforeMixedMagic = await fs.readdir(uploadsDir);
+    const filesBeforeMixedMagic = await fs.readdir(uploadsDir).catch(() => []);
     const imagesBeforeMixedMagic = (await request(baseUrl, `/api/product-cards/${card.id}`, {
       headers: { Cookie: designerCookie }
     })).payload.data.productCard.images.length;
@@ -509,7 +514,7 @@ async function main() {
       ])
     });
     assert.equal(mixedMagicUpload.response.status, 400, "a later spoofed file rejects the whole untrusted byte batch");
-    assert.deepEqual(await fs.readdir(uploadsDir), filesBeforeMixedMagic, "mixed-format rejection removes every file written by the request");
+    assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBeforeMixedMagic, "mixed-format rejection leaves no local upload files");
     assert.equal((await request(baseUrl, `/api/product-cards/${card.id}`, {
       headers: { Cookie: designerCookie }
     })).payload.data.productCard.images.length, imagesBeforeMixedMagic, "mixed-format rejection creates no image records");
@@ -842,7 +847,8 @@ async function main() {
       ])
     });
     const sourceBImage = sourceBUpload.payload.data.images[0];
-    await fs.unlink(path.join(uploadsDir, path.basename(sourceBImage.url)));
+    const objectStorage = require("../storage/objectStorage").createObjectStorage();
+    await objectStorage.deleteObject({ key: sourceBImage.objectKey });
     const invalidSourceBSelection = await request(baseUrl, `/api/product-cards/${sourceBCard.id}/resolve-selection`, jsonOptions("POST", {
       productSkuIds: [sourceBSku.id],
       productImageIds: [sourceBImage.id]
@@ -938,7 +944,7 @@ async function main() {
     try {
       assert.equal((await request(baseUrl, `/api/tasks/${task.id}`)).response.status, 200, "local demo task reads remain available when auth is disabled");
       assert.equal((await request(baseUrl, "/api/reference-assets")).response.status, 200, "local demo reference reads remain available when auth is disabled");
-      assert.equal((await request(baseUrl, primary.url)).response.status, 200, "local demo uploads remain available when auth is disabled");
+      assert.equal((await request(baseUrl, primary.url)).response.status, 401, "stored product images remain private when demo auth is disabled");
     } finally {
       process.env.AUTH_REQUIRED = "true";
     }
@@ -1020,7 +1026,7 @@ async function main() {
       copiedAssets.map((asset) => asset.url),
       "archiving the card does not change either task's copied asset URLs"
     );
-    await fs.access(path.join(uploadsDir, path.basename(primary.url)));
+    assert.equal(await objectStorage.exists({ key: primary.objectKey }), true, "stored product bytes remain available after card changes");
 
     console.log(JSON.stringify({
       ok: true,
