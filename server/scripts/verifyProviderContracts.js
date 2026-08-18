@@ -679,7 +679,7 @@ async function main() {
       requestedCount: 2,
       imageType: "main",
       prompt: { userPrompt: "contract test" },
-      modelConfig: { size: "1:1" }
+      modelConfig: { size: "1:1", resolution: "2K" }
     });
     expect(mockResult.outputs.length === 2, "Mock provider should honor requestedCount");
 
@@ -1093,7 +1093,7 @@ async function main() {
     });
     expect(apimartRequest.body.image_urls.length === 2, "Guided edit sends source and replacement references");
     expect(apimartRequest.body.bbox_list === undefined, "Guided edit must not claim a strict region field");
-    expect(apimartRequest.body.size === "1:1" && apimartRequest.body.resolution === "1K", "Gemini guided edit uses documented size and resolution fields");
+    expect(apimartRequest.body.size === "1:1" && apimartRequest.body.resolution === "1K", "Legacy Gemini guided edit ignores caller resolution and retains the frozen 1K field");
     expect(apimartRequest.body.n === 1, "Guided edit forces one output");
     expect(apimartRequest.body.prompt.includes("semantic guidance only"), "Guided prompt discloses non-strict region semantics");
     expect(guidedResult.outputs[0].metadata.editMode === "guided_edit", "Guided outputs retain their non-strict mode");

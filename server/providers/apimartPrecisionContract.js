@@ -73,7 +73,7 @@ function buildApimartGuidedEditFields(input, context = {}, env = process.env) {
   }
   return {
     size: String(input.modelConfig?.size || env.APIMART_GUIDED_EDIT_SIZE || "1:1").trim(),
-    resolution: String(input.modelConfig?.resolution || env.APIMART_GUIDED_EDIT_RESOLUTION || "1K").trim()
+    resolution: String(env.APIMART_GUIDED_EDIT_RESOLUTION || "1K").trim()
   };
 }
 

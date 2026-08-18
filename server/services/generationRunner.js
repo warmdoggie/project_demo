@@ -45,7 +45,7 @@ async function jobContext(jobId) {
 }
 
 async function runSlot(jobId, slotId) {
-  const { job, task, assets } = await jobContext(jobId);
+  let { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
   if (!slot || !["queued", "polling", "waiting_recovery", "verifying"].includes(slot.status)) return;
   let executionJob = job;
@@ -73,13 +73,23 @@ async function runSlot(jobId, slotId) {
     }
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
+    if (executionJob.pipelineVersion === "identity_creative_v1") {
+      const current = await readDatabase();
+      const persistedJob = current.generationJobs.find((item) => item.id === jobId);
+      if (!persistedJob) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+      generationService.assertIdentityGenerationProvenance(persistedJob, current);
+      executionJob = persistedJob;
+      executionSlot = persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
+      task = current.tasks.find((item) => item.id === persistedJob.taskId) || task;
+      assets = persistedJob.inputAssetIds.map((id) => current.assets.find((asset) => asset.id === id)).filter(Boolean);
+    }
     let providerInput = {
-      task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
-      requestedCount: 1, imageType: job.imageType, slotIndex: slot.index,
-      operationMode: job.operationMode, precisionOperationId: job.precisionOperationId,
-      pipelineVersion: job.pipelineVersion || "legacy_v5", providerContractVersion: job.providerContractVersion,
-      assetRoles: job.assetRoles, editRegion: job.editRegion,
-      lockedElements: job.lockedElements, allowedChanges: job.allowedChanges,
+      task, assets, prompt: executionJob.prompt, modelConfig: executionJob.modelConfig,
+      requestedCount: 1, imageType: executionJob.imageType, slotIndex: executionSlot.index,
+      operationMode: executionJob.operationMode, precisionOperationId: executionJob.precisionOperationId,
+      pipelineVersion: executionJob.pipelineVersion || "legacy_v5", providerContractVersion: executionJob.providerContractVersion,
+      assetRoles: executionJob.assetRoles, editRegion: executionJob.editRegion,
+      lockedElements: executionJob.lockedElements, allowedChanges: executionJob.allowedChanges,
       upstreamTaskId: upstreamTaskId || undefined,
       onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState),
       onTaskProgress: (taskState) => revisionBudgetExpired(executionJob, executionSlot)

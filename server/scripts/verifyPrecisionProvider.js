@@ -28,8 +28,8 @@ async function main() {
       { modelConfig: { size: "4:5", resolution: "2K" } },
       { referenceImageUrls: ["canonical", "detail"] }
     ),
-    { size: "4:5", resolution: "2K" },
-    "An explicit guided-edit 2K contract must not be downgraded to the legacy 1K default"
+    { size: "4:5", resolution: "1K" },
+    "Legacy guided-edit must ignore caller resolution and retain the frozen 1K default"
   );
   assert.throws(
     () => buildApimartGuidedEditFields({}, { referenceImageUrls: [] }),

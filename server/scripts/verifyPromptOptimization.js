@@ -20,6 +20,16 @@ async function expectReject(action, code, message) {
   throw new Error(`${message}: expected rejection`);
 }
 
+async function waitFor(predicate, timeoutMs = 3000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    const value = await predicate();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("Timed out waiting for identity generation state");
+}
+
 async function main() {
   process.env.STORAGE_DRIVER = "json";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-prompt-optimization-"));
@@ -36,6 +46,8 @@ async function main() {
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const { succeedPromptStage } = require("../services/promptExecutionRun");
   const promptOptimizationService = require("../services/promptOptimizationService");
+  const generationProvider = require("../providers/generationProvider");
+  const generationRunner = require("../services/generationRunner");
   const generationService = require("../services/generationService");
   const identityCreativePlanner = require("../agents/identityCreativePlanner");
   const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
@@ -210,6 +222,138 @@ async function main() {
   expect(identityGeneration.job.prompt.assetManifest[0].role === "canonical_product_identity"
     && identityGeneration.job.prompt.assetManifest.at(-1).role === "style_reference",
   "The persisted generation prompt retains semantic roles for the Nano compiler instead of upload positions");
+  await updateDatabase((db) => ({
+    ...db,
+    assets: [{
+      id: "asset_cross_plan_product",
+      taskId: "task_temugloss",
+      type: "product_standard",
+      url: "/mock/cross-plan-product.png"
+    }, ...db.assets]
+  }));
+  const trustedIdentityJobInput = {
+    requestedCount: 1,
+    imageType: identityGeneration.job.imageType,
+    inputAssetIds: [...identityGeneration.job.inputAssetIds],
+    prompt: JSON.parse(JSON.stringify(identityGeneration.job.prompt)),
+    modelConfig: { ...identityGeneration.job.modelConfig },
+    canvasSlotId: identityGeneration.job.canvasSlotId,
+    promptOptimizationItemId: identityGeneration.job.promptOptimizationItemId,
+    pipelineVersion: identityGeneration.job.pipelineVersion,
+    compilerVersion: identityGeneration.job.compilerVersion,
+    identitySchemaVersion: identityGeneration.job.identitySchemaVersion,
+    providerContractVersion: identityGeneration.job.providerContractVersion,
+    operationMode: identityGeneration.job.operationMode,
+    assetRoles: JSON.parse(JSON.stringify(identityGeneration.job.assetRoles)),
+    lockedElements: [...identityGeneration.job.lockedElements],
+    allowedChanges: [...identityGeneration.job.allowedChanges]
+  };
+  const forgedIdentityInputs = [
+    {
+      label: "missing confirmed PromptItem provenance",
+      input: { ...trustedIdentityJobInput, promptOptimizationItemId: "" }
+    },
+    {
+      label: "missing server-owned manifest",
+      input: { ...trustedIdentityJobInput, prompt: { ...trustedIdentityJobInput.prompt, assetManifest: [] } }
+    },
+    {
+      label: "duplicate canonical role",
+      input: {
+        ...trustedIdentityJobInput,
+        prompt: { ...trustedIdentityJobInput.prompt, assetManifest: trustedIdentityJobInput.prompt.assetManifest.map((entry) => ({ ...entry, role: "canonical_product_identity" })) }
+      }
+    },
+    {
+      label: "style asset forged as canonical",
+      input: {
+        ...trustedIdentityJobInput,
+        prompt: { ...trustedIdentityJobInput.prompt, assetManifest: trustedIdentityJobInput.prompt.assetManifest.map((entry) => ({
+          ...entry,
+          role: entry.assetId === "asset_style" ? "canonical_product_identity" : "style_reference"
+        })) },
+        assetRoles: { ...trustedIdentityJobInput.assetRoles, sourceImageId: "asset_style", referenceIds: ["asset_standard"] }
+      }
+    },
+    {
+      label: "same-task cross-plan asset replacement",
+      input: {
+        ...trustedIdentityJobInput,
+        inputAssetIds: trustedIdentityJobInput.inputAssetIds.map((assetId) => assetId === "asset_standard" ? "asset_cross_plan_product" : assetId),
+        prompt: { ...trustedIdentityJobInput.prompt, assetManifest: trustedIdentityJobInput.prompt.assetManifest.map((entry) => entry.assetId === "asset_standard"
+          ? { ...entry, assetId: "asset_cross_plan_product" } : entry) },
+        assetRoles: { ...trustedIdentityJobInput.assetRoles, sourceImageId: "asset_cross_plan_product" }
+      }
+    }
+  ];
+  for (const forged of forgedIdentityInputs) {
+    const jobsBeforeForgery = (await readDatabase()).generationJobs.length;
+    await expectReject(
+      () => generationService.createGenerationJob("task_temugloss", forged.input, actor),
+      "IDENTITY_PROVENANCE_MISMATCH",
+      `Identity generation rejects ${forged.label}`
+    );
+    expect((await readDatabase()).generationJobs.length === jobsBeforeForgery,
+      `${forged.label} writes no Generation Job, snapshot, or Provider work`);
+  }
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => job.id === identityGeneration.job.id ? {
+      ...job,
+      assetRoles: { ...job.assetRoles, sourceImageId: "asset_style" }
+    } : job)
+  }));
+  const originalCompileRequest = generationProvider.compileRequest;
+  let tamperedJobCompileCalls = 0;
+  try {
+    generationProvider.compileRequest = async () => {
+      tamperedJobCompileCalls += 1;
+      return { operationMode: "guided_edit", body: {}, snapshot: {} };
+    };
+    generationRunner.enqueueGenerationJob(identityGeneration.job.id);
+    await waitFor(async () => {
+      const job = (await readDatabase()).generationJobs.find((candidate) => candidate.id === identityGeneration.job.id);
+      return tamperedJobCompileCalls > 0 || job?.status === "failed";
+    });
+  } finally {
+    generationProvider.compileRequest = originalCompileRequest;
+  }
+  expect(tamperedJobCompileCalls === 0,
+    "Runner revalidates persisted identity provenance before request compilation, snapshot persistence, or Provider work");
+  const pollingIdentityGeneration = await startItemGeneration(identityItemId, {
+    regenerate: true,
+    modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5" }
+  }, "designer_1");
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => job.id === pollingIdentityGeneration.job.id ? {
+      ...job,
+      assetRoles: { ...job.assetRoles, sourceImageId: "asset_style" },
+      slots: job.slots.map((slot, index) => index === 0 ? {
+        ...slot,
+        status: "polling",
+        upstreamTaskId: "upstream_tampered_identity",
+        providerStatus: "processing"
+      } : slot)
+    } : job)
+  }));
+  const originalGenerate = generationProvider.generate;
+  let tamperedPollingNetworkCalls = 0;
+  try {
+    generationProvider.generate = async () => {
+      tamperedPollingNetworkCalls += 1;
+      return { outputs: [] };
+    };
+    generationRunner.enqueueGenerationJob(pollingIdentityGeneration.job.id);
+    await waitFor(async () => {
+      const job = (await readDatabase()).generationJobs.find((candidate) => candidate.id === pollingIdentityGeneration.job.id);
+      return tamperedPollingNetworkCalls > 0 || job?.status === "failed";
+    });
+  } finally {
+    generationProvider.generate = originalGenerate;
+  }
+  expect(tamperedPollingNetworkCalls === 0,
+    "Runner revalidates persisted identity provenance before resumed Provider polling network work");
   const jobsBeforeWrongIdentityModel = (await readDatabase()).generationJobs.length;
   await expectReject(
     () => startItemGeneration(identityItemId, { regenerate: true, modelConfig: { model: "gpt-image-2", resolution: "2K" } }, "designer_1"),

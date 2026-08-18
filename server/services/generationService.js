@@ -78,6 +78,106 @@ function normalizeAssetManifest(value) {
   })).filter((item) => item.assetId).sort((left, right) => left.order - right.order) : [];
 }
 
+function identityProvenanceMismatch(reason) {
+  throw createHttpError(409, "IDENTITY_PROVENANCE_MISMATCH",
+    "Identity generation must match the confirmed server-owned Prompt Item", { reason });
+}
+
+function strictIdentityManifest(value, label) {
+  if (!Array.isArray(value)) identityProvenanceMismatch(`${label} is missing`);
+  return value.map((entry) => {
+    const normalized = {
+      assetId: normalizeString(entry?.assetId),
+      role: normalizeString(entry?.role),
+      order: entry?.order
+    };
+    if (!normalized.assetId || !normalized.role || !Number.isInteger(normalized.order) || normalized.order < 0) {
+      identityProvenanceMismatch(`${label} is invalid`);
+    }
+    return normalized;
+  });
+}
+
+function sameIdentityValue(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function assertIdentityGenerationProvenance(jobLike, db) {
+  if (jobLike?.pipelineVersion !== "identity_creative_v1") return null;
+  const itemId = normalizeString(jobLike.promptOptimizationItemId);
+  const item = itemId && db.promptOptimizationItems?.find((candidate) => candidate.id === itemId);
+  if (!item || item.taskId !== jobLike.taskId || item.pipelineVersion !== "identity_creative_v1") {
+    identityProvenanceMismatch("Prompt Item is missing or belongs to another pipeline/task");
+  }
+  const plan = db.promptOptimizationPlans?.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.taskId !== jobLike.taskId || plan.status !== "confirmed"
+    || plan.pipelineVersion !== "identity_creative_v1" || !plan.productIdentityIr) {
+    identityProvenanceMismatch("confirmed identity Plan is missing");
+  }
+
+  const identityManifest = strictIdentityManifest(plan.productIdentityIr.referenceAssets, "ProductIdentityIR referenceAssets");
+  const styleAssetIds = normalizeStringArray(plan.styleReferenceAssetIds);
+  const expectedManifest = [
+    ...identityManifest,
+    ...styleAssetIds.map((assetId, index) => ({
+      assetId,
+      role: "style_reference",
+      order: identityManifest.length + index
+    }))
+  ];
+  const canonical = expectedManifest.filter((entry) => entry.role === "canonical_product_identity");
+  if (canonical.length !== 1
+    || identityManifest.some((entry) => !["canonical_product_identity", "product_identity_detail"].includes(entry.role))
+    || new Set(expectedManifest.map((entry) => entry.assetId)).size !== expectedManifest.length) {
+    identityProvenanceMismatch("server-owned reference linkage is invalid");
+  }
+
+  const itemManifest = strictIdentityManifest(item.assetManifest, "Prompt Item assetManifest");
+  if (!sameIdentityValue(itemManifest, expectedManifest)
+    || !sameIdentityValue(normalizeStringArray(item.standardAssetIds), identityManifest.map((entry) => entry.assetId))
+    || !sameIdentityValue(normalizeStringArray(item.styleReferenceAssetIds), styleAssetIds)) {
+    identityProvenanceMismatch("Prompt Item assets do not match its Plan");
+  }
+  if (expectedManifest.some((entry) => !db.assets?.some((asset) => asset.id === entry.assetId && asset.taskId === jobLike.taskId))) {
+    identityProvenanceMismatch("a server-owned reference asset is unavailable");
+  }
+
+  const jobManifest = strictIdentityManifest(jobLike.prompt?.assetManifest, "Generation Job assetManifest");
+  const expectedInputAssetIds = expectedManifest.map((entry) => entry.assetId);
+  const expectedAssetRoles = {
+    sourceImageId: canonical[0].assetId,
+    replacementReferenceIds: [],
+    referenceIds: expectedManifest.filter((entry) => entry.role !== "canonical_product_identity").map((entry) => entry.assetId)
+  };
+  if (!sameIdentityValue(jobManifest, itemManifest)
+    || !sameIdentityValue(normalizeStringArray(jobLike.inputAssetIds), expectedInputAssetIds)
+    || !sameIdentityValue(normalizeAssetRoles(jobLike.assetRoles), expectedAssetRoles)
+    || jobLike.operationMode !== "guided_edit") {
+    identityProvenanceMismatch("Generation Job reference roles do not match its Prompt Item");
+  }
+  if (!normalizeString(item.inputFingerprint)
+    || normalizeString(jobLike.prompt?.inputFingerprint) !== normalizeString(item.inputFingerprint)
+    || !normalizeString(item.renderedPromptText)
+    || normalizeString(jobLike.prompt?.renderedPromptText) !== normalizeString(item.renderedPromptText)) {
+    identityProvenanceMismatch("Generation Job prompt provenance does not match its Prompt Item");
+  }
+
+  return {
+    inputAssetIds: [...expectedInputAssetIds],
+    prompt: {
+      ...jobLike.prompt,
+      renderedPromptText: normalizeString(item.renderedPromptText),
+      assetManifest: expectedManifest.map((entry) => ({ ...entry })),
+      inputFingerprint: normalizeString(item.inputFingerprint)
+    },
+    assetRoles: {
+      sourceImageId: expectedAssetRoles.sourceImageId,
+      replacementReferenceIds: [],
+      referenceIds: [...expectedAssetRoles.referenceIds]
+    }
+  };
+}
+
 function normalizeInput(task, input = {}) {
   const imageType = normalizeString(input.imageType) || task.imageTypes?.[0] || "main";
   if (!IMAGE_TYPES.has(imageType)) throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
@@ -208,8 +308,11 @@ async function createGenerationJob(taskId, input, actorInput) {
   const task = db.tasks.find((item) => item.id === taskId);
   if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
   requireOwnerWrite(actor, task.ownerUserId);
-  const normalized = normalizeInput(task, { ...input, createdBy: actor.id });
+  let normalized = normalizeInput(task, { ...input, createdBy: actor.id });
   assertPipelineCreationEnabled(normalized.pipelineVersion);
+  if (normalized.pipelineVersion === "identity_creative_v1") {
+    normalized = { ...normalized, ...assertIdentityGenerationProvenance({ taskId, ...normalized }, db) };
+  }
   if (task.clientSubmissionId && !normalized.idempotencyKey) {
     throw createHttpError(400, "VALIDATION_ERROR", "idempotencyKey is required for a workspace task submission");
   }
@@ -266,6 +369,7 @@ async function createGenerationJob(taskId, input, actorInput) {
       queuedJob = existing;
       return current;
     }
+    assertIdentityGenerationProvenance(job, current);
     queuedJob = job;
     return appendAuditLog({
       ...current,
@@ -799,7 +903,7 @@ async function getGenerationJob(id, actorInput) {
 }
 
 module.exports = {
-  completeSlot, createGenerationJob, failSlot, getGenerationJob,
+  assertIdentityGenerationProvenance, completeSlot, createGenerationJob, failSlot, getGenerationJob,
   markSlotPolling, markSlotProgress, markSlotRunning, markSlotSaving, markSlotSubmitting,
   markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification,
   persistGeneratedOutput, retryPromptVerification

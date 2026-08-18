@@ -59,6 +59,53 @@ async function main() {
     }
   }
 
+  async function createIdentityJob(task, input) {
+    const assetId = `asset_identity_${task.id}`;
+    const planId = `plan_identity_${task.id}`;
+    const itemId = `item_identity_${task.id}`;
+    const promptText = String(input.prompt?.userPrompt || "").trim();
+    const inputFingerprint = "f".repeat(64);
+    const assetManifest = [{ assetId, role: "canonical_product_identity", order: 0 }];
+    await updateDatabase((db) => ({
+      ...db,
+      assets: [{ id: assetId, taskId: task.id, type: "product_white_bg", url: `/mock/${assetId}.png` }, ...db.assets],
+      promptOptimizationPlans: [{
+        id: planId,
+        taskId: task.id,
+        status: "confirmed",
+        pipelineVersion: "identity_creative_v1",
+        productIdentityIr: { referenceAssets: assetManifest },
+        styleReferenceAssetIds: []
+      }, ...db.promptOptimizationPlans],
+      promptOptimizationItems: [{
+        id: itemId,
+        planId,
+        taskId: task.id,
+        pipelineVersion: "identity_creative_v1",
+        assetManifest,
+        standardAssetIds: [assetId],
+        styleReferenceAssetIds: [],
+        inputFingerprint,
+        renderedPromptText: promptText
+      }, ...db.promptOptimizationItems]
+    }));
+    return generationService.createGenerationJob(task.id, {
+      ...input,
+      inputAssetIds: [assetId],
+      promptOptimizationItemId: itemId,
+      prompt: {
+        ...input.prompt,
+        renderedPromptText: promptText,
+        assetManifest,
+        inputFingerprint
+      },
+      operationMode: "guided_edit",
+      assetRoles: { sourceImageId: assetId, replacementReferenceIds: [], referenceIds: [] },
+      lockedElements: ["canonical product identity"],
+      allowedChanges: ["creative scene and layout only"]
+    });
+  }
+
   const originalIdentityCompileRequest = generationProvider.compileRequest;
   const originalIdentitySnapshotPersistence = providerRequestSnapshotService.persistProviderRequestSnapshot;
   const originalIdentityGenerate = generationProvider.generate;
@@ -67,19 +114,26 @@ async function main() {
     providerContractVersion: "nano-banana-generation-v1",
     provider: "apimart",
     model: "nano-banana-pro",
-    operationMode: "generation",
+    operationMode: "guided_edit",
     size: "1:1",
     resolution: "2K",
     requestedCount: 1,
     promptSha256: "a".repeat(64),
-    referenceImages: []
+    referenceImages: [{
+      role: "canonical_product_identity",
+      order: 0,
+      mimeType: "image/png",
+      width: 1024,
+      height: 1024,
+      sha256: "b".repeat(64)
+    }]
   };
   try {
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
     const snapshotTask = await taskService.createTask({
       title: "Persist request snapshot before provider", workflowType: "single", imageTypes: ["main"]
     });
-    const snapshotJob = await generationService.createGenerationJob(snapshotTask.id, {
+    const snapshotJob = await createIdentityJob(snapshotTask, {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Compile, persist, then submit" },
@@ -89,7 +143,7 @@ async function main() {
     });
     const preparedRequest = {
       operationMode: "generation",
-      body: { model: "nano-banana-pro", prompt: "Compile, persist, then submit", size: "1:1", n: 1, resolution: "2K" },
+      body: { model: "nano-banana-pro", prompt: "Compile, persist, then submit", size: "1:1", n: 1, resolution: "2K", image_urls: ["data:image/png;base64,bW9jaw=="] },
       snapshot: safeProviderSnapshot
     };
     generationProvider.compileRequest = async () => preparedRequest;
@@ -143,7 +197,7 @@ async function main() {
     const persistenceFailureTask = await taskService.createTask({
       title: "Snapshot persistence failure", workflowType: "single", imageTypes: ["main"]
     });
-    const persistenceFailureJob = await generationService.createGenerationJob(persistenceFailureTask.id, {
+    const persistenceFailureJob = await createIdentityJob(persistenceFailureTask, {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Never submit without the audit snapshot" },
@@ -174,7 +228,7 @@ async function main() {
     const noRetryTask = await taskService.createTask({
       title: "No automatic identity retry", workflowType: "single", imageTypes: ["main"]
     });
-    const noRetryJob = await generationService.createGenerationJob(noRetryTask.id, {
+    const noRetryJob = await createIdentityJob(noRetryTask, {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Fail once without another paid submission" },
@@ -254,7 +308,7 @@ async function main() {
     const disabledPipelineTask = await taskService.createTask({
       title: "Disabled identity pipeline", workflowType: "single", imageTypes: ["main"]
     });
-    const disabledPipelineJob = await generationService.createGenerationJob(disabledPipelineTask.id, {
+    const disabledPipelineJob = await createIdentityJob(disabledPipelineTask, {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not submit after the pipeline switch closes" },
@@ -277,7 +331,7 @@ async function main() {
     const recoveredDisabledPipelineTask = await taskService.createTask({
       title: "Recovered disabled identity pipeline", workflowType: "single", imageTypes: ["main"]
     });
-    const recoveredDisabledPipelineJob = await generationService.createGenerationJob(recoveredDisabledPipelineTask.id, {
+    const recoveredDisabledPipelineJob = await createIdentityJob(recoveredDisabledPipelineTask, {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not recover into a disabled pipeline" },
@@ -314,7 +368,7 @@ async function main() {
     const switchDuringSubmissionTask = await taskService.createTask({
       title: "Pipeline closes during submission", workflowType: "single", imageTypes: ["main"]
     });
-    const switchDuringSubmissionJob = await generationService.createGenerationJob(switchDuringSubmissionTask.id, {
+    const switchDuringSubmissionJob = await createIdentityJob(switchDuringSubmissionTask, {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Recheck before Provider submission" },

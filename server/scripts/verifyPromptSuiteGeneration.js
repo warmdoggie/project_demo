@@ -76,17 +76,48 @@ async function main() {
   await updateDatabase((db) => ({
     ...db,
     tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [], ownerUserId: actor.id, ownershipState: "owned" }],
-    assets: [{ id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" }]
+    assets: [{ id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" }],
+    promptOptimizationPlans: [{
+      id: "plan_identity_contract",
+      taskId: "task_suite",
+      status: "confirmed",
+      pipelineVersion: "identity_creative_v1",
+      productIdentityIr: { referenceAssets: [{ assetId: "asset_standard", role: "canonical_product_identity", order: 0 }] },
+      styleReferenceAssetIds: []
+    }],
+    promptOptimizationItems: [{
+      id: "item_identity_contract",
+      planId: "plan_identity_contract",
+      taskId: "task_suite",
+      pipelineVersion: "identity_creative_v1",
+      assetManifest: [{ assetId: "asset_standard", role: "canonical_product_identity", order: 0 }],
+      standardAssetIds: ["asset_standard"],
+      styleReferenceAssetIds: [],
+      inputFingerprint: "f".repeat(64),
+      renderedPromptText: "Persist the selected generation contract"
+    }]
   }));
 
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
   const versionedJobInput = {
+    requestedCount: 1,
     imageType: "main",
-    prompt: { userPrompt: "Persist the selected generation contract" },
+    inputAssetIds: ["asset_standard"],
+    promptOptimizationItemId: "item_identity_contract",
+    prompt: {
+      userPrompt: "Persist the selected generation contract",
+      renderedPromptText: "Persist the selected generation contract",
+      assetManifest: [{ assetId: "asset_standard", role: "canonical_product_identity", order: 0 }],
+      inputFingerprint: "f".repeat(64)
+    },
     pipelineVersion: "identity_creative_v1",
     compilerVersion: "identity-creative-compiler-v1",
     identitySchemaVersion: "product-identity-ir-v2",
     providerContractVersion: "nano-banana-generation-v1",
+    operationMode: "guided_edit",
+    assetRoles: { sourceImageId: "asset_standard", replacementReferenceIds: [], referenceIds: [] },
+    lockedElements: ["canonical product identity"],
+    allowedChanges: ["creative scene and layout only"],
     modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" }
   };
   const { job: versionedJob } = await generationService.createGenerationJob("task_suite", versionedJobInput, actor);
@@ -105,7 +136,8 @@ async function main() {
   await expectReject(
     () => generationService.createGenerationJob("task_suite", {
       ...versionedJobInput,
-      pipelineVersion: "typo"
+      pipelineVersion: "typo",
+      operationMode: "generate"
     }, actor),
     "UNSUPPORTED_PIPELINE",
     "Unsupported pipeline rejects direct generation job creation"
