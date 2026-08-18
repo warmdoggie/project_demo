@@ -173,6 +173,23 @@ async function main() {
   expect(resolution.decisions.some((decision) => decision.removedSource === "planner"), "Constraint decisions identify removed Planner values");
   expect(resolution.forbiddenChanges.some((change) => String(change.text || change).includes("pedestal")), "User hard prohibitions reach negative instructions");
 
+  const styleResolution = resolveIdentityCreativeConstraints({ style: styleFixture });
+  expect(styleResolution.resolvedCreative.compositionFamily === styleFixture.composition.layoutFamily, "Style IR layout family maps to structured composition");
+  expect(styleResolution.resolvedCreative.informationDensity === styleFixture.composition.visualDensity, "Style IR visual density maps to structured information density");
+  expect(styleResolution.resolvedCreative.light === styleFixture.lighting.key && styleResolution.resolvedCreative.lightingContrast === styleFixture.lighting.contrast && styleResolution.resolvedCreative.shadowStyle === styleFixture.lighting.shadow, "Style IR lighting maps to explicit structured fields");
+  expect(JSON.stringify(styleResolution.resolvedCreative.stylePalette) === JSON.stringify(styleFixture.palette), "Style IR palette remains structured");
+  expect(JSON.stringify(styleResolution.resolvedCreative.styleMaterials) === JSON.stringify(styleFixture.materials), "Style IR materials remain separate from product identity materials");
+  expect(JSON.stringify(styleResolution.resolvedCreative.typographyStyle) === JSON.stringify(styleFixture.typography), "Style IR typography remains structured");
+  expect(JSON.stringify(styleResolution.resolvedCreative.graphicMotifs) === JSON.stringify(styleFixture.graphicMotifs), "Style IR motifs remain structured");
+  const styleCompiled = compileIdentityCreativePrompt({
+    ...identityFixture,
+    resolvedCreative: styleResolution.resolvedCreative,
+    forbiddenChanges: [],
+    copy: { source: "none", text: null, factRef: null }
+  });
+  expect(styleCompiled.renderedPromptText.includes(`compositionFamily: ${styleFixture.composition.layoutFamily}`) && styleCompiled.renderedPromptText.includes("stylePalette:"), "Compiler emits supported style fields through the structured scene section");
+  expect(!styleCompiled.renderedPromptText.includes("excludedIdentity") && !styleCompiled.renderedPromptText.includes("sourceAssetIds"), "Compiler does not append raw Style IR metadata");
+
   let productGroupingError;
   try {
     resolveIdentityCreativeConstraints({ identity: { productCount: 1 }, planner: { productCount: 2, grouping: "paired" } });
@@ -189,6 +206,19 @@ async function main() {
     cameraError = error;
   }
   expect(cameraError?.status === 409 && cameraError?.code === "UNRESOLVABLE_CONSTRAINT" && /camera/i.test(cameraError.message), "Incompatible camera view and elevation fail before compilation");
+  for (const [cameraView, elevation] of [["front_three_quarter", "top_down"], ["side", "low"], ["diagonal", "eye_level"], ["front", "diagonal"]]) {
+    let incompatibleCameraError;
+    try {
+      resolveIdentityCreativeConstraints({ slotGoal: { cameraView, elevation } });
+    } catch (error) {
+      incompatibleCameraError = error;
+    }
+    expect(incompatibleCameraError?.code === "UNRESOLVABLE_CONSTRAINT", `Unsupported or contradictory camera pair fails closed: ${cameraView}/${elevation}`);
+  }
+  for (const [cameraView, elevation] of [["front", "eye_level"], ["front_three_quarter", "eye_level"], ["side", "eye_level"], ["top_down", "top_down"], ["top_down", "high"], ["low_angle", "low"], ["eye_level", "eye_level"], ["multiple", "eye_level"]]) {
+    const compatibleCamera = resolveIdentityCreativeConstraints({ slotGoal: { cameraView, elevation } });
+    expect(compatibleCamera.resolvedCreative.cameraView === cameraView && compatibleCamera.resolvedCreative.elevation === elevation, `Supported camera pair remains unchanged: ${cameraView}/${elevation}`);
+  }
 
   const rewrittenCrossFields = resolveIdentityCreativeConstraints({
     userRequirements: { required: { productCount: 1 } },
@@ -270,6 +300,33 @@ async function main() {
     inventedClaimCopyError = error;
   }
   expect(inventedClaimCopyError?.code === "UNRESOLVABLE_CONSTRAINT", "Compiler-bound verified-claim copy must exactly match its ProductIdentityIR factRef");
+
+  for (const unsafeObservationCopy of ["Clinically proven to cure acne", "#1 best seller", "Contains retinol"]) {
+    let unsafeObservationError;
+    try {
+      compileIdentityCreativePrompt({
+        ...identityFixture,
+        resolvedCreative: {},
+        forbiddenChanges: [],
+        copy: { source: "product_observation", text: unsafeObservationCopy, factRef: null }
+      });
+    } catch (error) {
+      unsafeObservationError = error;
+    }
+    expect(unsafeObservationError?.code === "UNRESOLVABLE_CONSTRAINT", `Compiler rejects unreferenced commercial product observation: ${unsafeObservationCopy}`);
+  }
+  const observationIdentity = {
+    ...identityFixture.identity,
+    visualObservations: [{ observationId: "observation_finish", type: "finish", description: "Glossy transparent finish", confidence: 0.96 }]
+  };
+  const safeObservationCompiled = compileIdentityCreativePrompt({
+    ...identityFixture,
+    identity: observationIdentity,
+    resolvedCreative: {},
+    forbiddenChanges: [],
+    copy: { source: "product_observation", text: "Glossy transparent finish", factRef: "observation_finish" }
+  });
+  expect(safeObservationCompiled.renderedPromptText.includes("source=product_observation; text=Glossy transparent finish; factRef=observation_finish"), "Compiler retains traceable neutral visual-observation copy");
 
   const identityPipeline = getPromptPipeline("identity_creative_v1");
   const registryCompiled = identityPipeline.compilePrompt({

@@ -1,8 +1,10 @@
 const { createHttpError } = require("../utils/errors");
+const { resolveAuthorizedProductObservation } = require("../agents/creativeIrValidator");
 
 const SCENE_FIELDS = Object.freeze([
   "commercialObjective", "productState", "narrativeMode", "shotScale", "cameraView", "elevation", "compositionFamily",
-  "interaction", "contactSurface", "environment", "light", "informationDensity", "copyRole", "productCount", "grouping", "backgroundType", "props"
+  "interaction", "contactSurface", "environment", "light", "lightingContrast", "shadowStyle", "informationDensity", "copyRole",
+  "stylePalette", "styleMaterials", "typographyStyle", "graphicMotifs", "productCount", "grouping", "backgroundType", "props"
 ]);
 const LAYOUT_FIELDS = Object.freeze([
   "layoutFamily", "readingOrder", "primaryFocus", "secondaryFocus", "readingMotion", "productCopyRelationship", "productZone",
@@ -187,8 +189,8 @@ function compileIdentityCreativePrompt(input = {}) {
   if (copy.source === "verified_claim" && (!copy.factRef || verifiedFactMap(identity.verifiedFacts).get(copy.factRef) !== copy.text)) {
     failConflict("verified claim copy does not match its factRef", [{ field: "copy", source: copy.source, factRef: copy.factRef }]);
   }
-  if (copy.source === "product_observation" && copy.factRef !== null && copy.factRef !== undefined) {
-    failConflict("product observation copy cannot claim verified-fact authority", [{ field: "copy.factRef", source: copy.source, factRef: copy.factRef }]);
+  if (copy.source === "product_observation" && !resolveAuthorizedProductObservation(identity, copy.text, copy.factRef)) {
+    failConflict("product observation copy is not traceable to a safe visual observation", [{ field: "copy", source: copy.source, observationRef: copy.factRef }]);
   }
 
   const manifest = normalizedManifest(identity, input.assets);

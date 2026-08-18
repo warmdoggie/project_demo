@@ -37,6 +37,8 @@ async function main() {
   const { succeedPromptStage } = require("../services/promptExecutionRun");
   const promptOptimizationService = require("../services/promptOptimizationService");
   const generationService = require("../services/generationService");
+  const identityCreativePlanner = require("../agents/identityCreativePlanner");
+  const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
   const { assertPipelineCreationEnabled } = require("../services/promptPipelineRegistry");
   const actor = { id: "designer_1", role: "designer" };
   const asActor = (method, arity) => (...input) => promptOptimizationService[method](...input.slice(0, arity), actor);
@@ -92,7 +94,9 @@ async function main() {
     taskId: "task_temugloss",
     pipelineVersion: "identity_creative_v1",
     productFacts: { productName: "Velvet Lip Gloss", brand: "FRAME", claims: ["High shine finish"], sourceAssetIds: ["asset_standard"] },
-    selectedSlotIds: ["hero"]
+    styleReferenceAssetIds: ["asset_style"],
+    appearanceText: "Front view at eye level",
+    suiteSlots: [{ slotType: "hero", slotInstanceId: "identity_hard_requirement_hero", userDirection: "Top-down product view, no pedestal" }]
   }, "designer_1");
   const identityAnalyzed = await analyzePromptOptimization(identityCreated.plan.id, "designer_1");
   expect(identityAnalyzed.plan.productVisualIr, "Identity analysis preserves the legacy Product Visual IR");
@@ -103,10 +107,60 @@ async function main() {
   expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.claims.length === 0, "Pending claims are excluded from verified identity facts");
   expect(identityAnalyzed.plan.productIdentityIr.mustPreserve.includes("product_body") && identityAnalyzed.plan.productIdentityIr.allowedChanges.length === 0, "Persisted identity contract protects every immutable component");
   await reviewPromptOptimization(identityCreated.plan.id, {});
+  const disabledPlanningSnapshot = await readDatabase();
+  const disabledPlanBefore = disabledPlanningSnapshot.promptOptimizationPlans.find((plan) => plan.id === identityCreated.plan.id);
+  const disabledItemsBefore = disabledPlanningSnapshot.promptOptimizationItems.filter((item) => item.planId === identityCreated.plan.id);
+  const disabledAuditsBefore = disabledPlanningSnapshot.auditLogs.filter((entry) => entry.entityId === identityCreated.plan.id);
+  const originalConceptPlanner = identityCreativePlanner.planCreativeConcepts;
+  const originalLayoutPlanner = identityCreativeLayoutPlanner.planSlots;
+  let disabledConceptCalls = 0;
+  let disabledLayoutCalls = 0;
+  identityCreativePlanner.planCreativeConcepts = async (...args) => { disabledConceptCalls += 1; return originalConceptPlanner(...args); };
+  identityCreativeLayoutPlanner.planSlots = async (...args) => { disabledLayoutCalls += 1; return originalLayoutPlanner(...args); };
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+  await expectReject(
+    () => generatePlanItems(identityCreated.plan.id, "designer_1"),
+    "PIPELINE_DISABLED",
+    "Disabling identity execution blocks an existing reviewed plan before planning"
+  );
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+  identityCreativePlanner.planCreativeConcepts = originalConceptPlanner;
+  identityCreativeLayoutPlanner.planSlots = originalLayoutPlanner;
+  const disabledPlanningAfter = await readDatabase();
+  const disabledPlanAfter = disabledPlanningAfter.promptOptimizationPlans.find((plan) => plan.id === identityCreated.plan.id);
+  expect(disabledConceptCalls === 0 && disabledLayoutCalls === 0, "Disabled identity planning invokes neither concept nor Layout provider boundary");
+  expect(JSON.stringify(disabledPlanAfter) === JSON.stringify(disabledPlanBefore), "Disabled identity planning does not mutate the existing plan");
+  expect(JSON.stringify(disabledPlanningAfter.promptOptimizationItems.filter((item) => item.planId === identityCreated.plan.id)) === JSON.stringify(disabledItemsBefore), "Disabled identity planning writes no items");
+  expect(JSON.stringify(disabledPlanningAfter.auditLogs.filter((entry) => entry.entityId === identityCreated.plan.id)) === JSON.stringify(disabledAuditsBefore), "Disabled identity planning writes no audit execution record");
+  let conceptPlanningInput;
+  let layoutPlanningInput;
+  identityCreativePlanner.planCreativeConcepts = async (input) => {
+    conceptPlanningInput = JSON.parse(JSON.stringify(input));
+    return originalConceptPlanner(input);
+  };
+  identityCreativeLayoutPlanner.planSlots = async (input) => {
+    layoutPlanningInput = JSON.parse(JSON.stringify(input));
+    return originalLayoutPlanner(input);
+  };
   const identityPlanned = await generatePlanItems(identityCreated.plan.id, "designer_1");
+  identityCreativePlanner.planCreativeConcepts = originalConceptPlanner;
+  identityCreativeLayoutPlanner.planSlots = originalLayoutPlanner;
   expect(identityPlanned.plan.status === "planned" && identityPlanned.items.length === 1, "Registered identity compilePlanItems runs concept, diversity, Layout IR, resolution, and compilation for the persisted plan");
   expect(identityPlanned.items[0].pipelineVersion === "identity_creative_v1" && identityPlanned.items[0].identityCoverage?.complete, "Persisted identity items retain their pipeline and complete identity coverage");
   expect(identityPlanned.items[0].renderedPromptText.includes("参考图所示产品主体") && !identityPlanned.items[0].renderedPromptText.includes("Discover the Details"), "Persisted identity prompts are product-grounded without fixed fallback copy");
+  expect(identityPlanned.plan.hardRequirementSnapshot?.plan?.cameraView === "front" && identityPlanned.items[0].hardRequirements?.cameraView === "top_down", "Plan and per-slot natural-language directions persist as structured hard-requirement IR with slot precedence");
+  expect(identityPlanned.items[0].renderedPromptText.includes("cameraView: top_down") && identityPlanned.items[0].renderedPromptText.includes("elevation: top_down"), "Per-slot top-down hard requirement overrides lower-priority style and suite camera choices");
+  expect(identityPlanned.items[0].renderedPromptText.includes("contactSurface: none") && identityPlanned.items[0].negativePrompt.includes("pedestal"), "Per-slot no-pedestal hard requirement removes the lower-priority contact surface before compilation");
+  expect(!identityPlanned.items[0].renderedPromptText.includes("Top-down product view, no pedestal"), "Raw natural-language direction is never appended to the compiled prompt");
+  const analyzedStyle = identityAnalyzed.plan.styleIr;
+  const styleMarker = analyzedStyle.composition.layoutFamily;
+  expect(JSON.stringify(conceptPlanningInput.styleIr) === JSON.stringify(analyzedStyle), "Concept planning receives the sanitized analyzed Style IR");
+  expect(JSON.stringify(layoutPlanningInput.styleIr) === JSON.stringify(analyzedStyle), "Layout planning receives the sanitized analyzed Style IR");
+  expect(!JSON.stringify(conceptPlanningInput.productIdentity).includes(styleMarker) && !JSON.stringify(conceptPlanningInput.verifiedFacts).includes(styleMarker), "Concept planning keeps style outside product identity and verified facts");
+  expect(!JSON.stringify(layoutPlanningInput.productIdentityIr).includes(styleMarker) && !JSON.stringify(layoutPlanningInput.verifiedFacts).includes(styleMarker), "Layout planning keeps style outside product identity and verified facts");
+  expect(identityPlanned.items[0].renderedPromptText.includes(`compositionFamily: ${analyzedStyle.composition.layoutFamily}`) && identityPlanned.items[0].renderedPromptText.includes(`light: ${analyzedStyle.lighting.key}`), "Compiled identity prompts consume structured composition and lighting style fields");
+  expect(identityPlanned.items[0].renderedPromptText.includes("stylePalette:") && identityPlanned.items[0].renderedPromptText.includes("styleMaterials:") && identityPlanned.items[0].renderedPromptText.includes("typographyStyle:") && identityPlanned.items[0].renderedPromptText.includes("graphicMotifs:"), "Compiled identity prompts consume structured palette, material, typography, and motif fields");
+  expect(!identityPlanned.items[0].renderedPromptText.includes("excludedIdentity") && !identityPlanned.items[0].renderedPromptText.includes("sourceAssetIds"), "Non-transferable Style IR metadata never enters the compiled prompt");
   await confirmPlan(identityCreated.plan.id, "designer_1");
   const identityItemId = identityPlanned.items[0].id;
   const generationJobsBeforeIdentityGate = (await readDatabase()).generationJobs.length;

@@ -380,6 +380,38 @@ async function main() {
     diversityAssignments: [identityAssignment],
     slots: [{ slotType: "hero", slotInstanceId: "identity_slot_1", slotIndex: 1 }]
   };
+  const styleA = {
+    sourceType: "user_text",
+    composition: { layoutFamily: "editorial_grid", visualDensity: "low", negativeSpace: "top_left" },
+    camera: { viewAngle: "front", lensCharacter: "crisp catalog lens" },
+    lighting: { key: "large soft key", contrast: "low", shadow: "diffuse shadow" },
+    palette: { dominant: ["ivory"], accent: ["cobalt"], relationship: "cool contrast" },
+    materials: ["matte paper"],
+    typography: { hierarchy: "single headline", character: "geometric sans" },
+    graphicMotifs: ["thin rule"], sourceAssetIds: [], excludedIdentity: ["REFERENCE PRODUCT A", "REFERENCE LOGO A", "REFERENCE COPY A"]
+  };
+  const styleB = {
+    sourceType: "user_text",
+    composition: { layoutFamily: "radial_stage", visualDensity: "high", negativeSpace: "bottom_right" },
+    camera: { viewAngle: "side", lensCharacter: "soft portrait lens" },
+    lighting: { key: "hard rim key", contrast: "high", shadow: "sharp shadow" },
+    palette: { dominant: ["charcoal"], accent: ["amber"], relationship: "warm contrast" },
+    materials: ["brushed metal"],
+    typography: { hierarchy: "stacked labels", character: "condensed serif" },
+    graphicMotifs: ["radial arc"], sourceAssetIds: [], excludedIdentity: ["REFERENCE PRODUCT B", "REFERENCE LOGO B", "REFERENCE COPY B"]
+  };
+  const styleConceptInput = {
+    productIdentity: { components: [{ componentId: "tip", name: "precision tip", geometry: "tapered" }] },
+    verifiedFacts: { productName: "Precision Tool" }, styleReferences: [], userDirection: ""
+  };
+  const styleConceptA = await planCreativeConceptsWithConfig({ ...styleConceptInput, styleIr: styleA }, { provider: "mock" });
+  const styleConceptB = await planCreativeConceptsWithConfig({ ...styleConceptInput, styleIr: styleB }, { provider: "mock" });
+  expect(styleConceptA.concepts[0].layoutSystem !== styleConceptB.concepts[0].layoutSystem, "Different valid Style IR values produce different structured mock concepts");
+  expect(!JSON.stringify(styleConceptA).includes("REFERENCE PRODUCT A") && !JSON.stringify(styleConceptB).includes("REFERENCE PRODUCT B"), "Concept planning never copies excluded reference-product identity");
+  const styleLayoutA = await planIdentityLayoutsWithConfig({ ...layoutPlannerInput, styleIr: styleA }, { provider: "mock" });
+  const styleLayoutB = await planIdentityLayoutsWithConfig({ ...layoutPlannerInput, styleIr: styleB }, { provider: "mock" });
+  expect(styleLayoutA.items[0].layoutIr.layoutFamily !== styleLayoutB.items[0].layoutIr.layoutFamily, "Different valid Style IR values produce different structured mock Layout IR");
+  expect(!JSON.stringify(styleLayoutA).includes("REFERENCE PRODUCT A") && !JSON.stringify(styleLayoutB).includes("REFERENCE PRODUCT B"), "Layout planning never copies excluded reference-product identity");
   await planIdentityLayoutsWithConfig(layoutPlannerInput, {
     ...layoutResponsesRole,
     fetchImpl: async (url, options) => {
@@ -426,6 +458,20 @@ async function main() {
     copy: { source: "verified_claim", text: "Verified Claim", factRef: "claim_1" }
   }, { productIdentity: { textAnchors: [] }, verifiedFacts: [{ factId: "claim_1", value: "Verified Claim" }] });
   expect(verifiedCopy.copy.factRef === "claim_1", "Verified claim copy accepts an exact authorized fact reference and value");
+  for (const unsafeObservationCopy of ["Clinically proven to cure acne", "#1 best seller", "Contains retinol"]) {
+    await expectReject(() => Promise.resolve(validateIdentityCreativeItem({
+      ...copyFreeHero,
+      copy: { source: "product_observation", text: unsafeObservationCopy, factRef: null }
+    }, { productIdentity: { textAnchors: [], visualObservations: [] }, verifiedFacts: {} })), "VALIDATION_ERROR", `Unreferenced commercial product observation is rejected: ${unsafeObservationCopy}`);
+  }
+  const safeObservationCopy = validateIdentityCreativeItem({
+    ...copyFreeHero,
+    copy: { source: "product_observation", text: "Glossy transparent finish", factRef: "observation_finish" }
+  }, {
+    productIdentity: { textAnchors: [], visualObservations: [{ observationId: "observation_finish", type: "finish", description: "Glossy transparent finish", confidence: 0.96 }] },
+    verifiedFacts: {}
+  });
+  expect(safeObservationCopy.copy.factRef === "observation_finish", "Evidence-backed non-commercial visual observation remains available for neutral copy");
   const identityOnlyVariants = [
     { collection: "textAnchors", field: "text", value: "FRAME TEXT" },
     { collection: "logoAnchors", field: "value", value: "FRAME VALUE" },

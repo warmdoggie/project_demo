@@ -71,10 +71,11 @@ function endpoint(baseUrl, path) {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(path || "").replace(/^\//, "")}`;
 }
 
-function layoutForAssignment(assignment) {
+function layoutForAssignment(assignment, styleIr) {
   const copyFree = ["optional_or_none", "detail_label_or_none"].includes(assignment.copyRole);
+  const layoutFamily = styleIr?.composition?.layoutFamily || assignment.compositionFamily;
   return {
-    layoutFamily: assignment.compositionFamily,
+    layoutFamily,
     readingOrder: copyFree ? ["product"] : ["product", "headline"],
     primaryFocus: "verified product identity",
     secondaryFocus: copyFree ? null : "authorized copy",
@@ -84,14 +85,14 @@ function layoutForAssignment(assignment) {
     headlineZone: copyFree ? null : "top_left",
     supportingCopyZone: null,
     calloutZones: [],
-    visualBalance: assignment.compositionFamily,
-    typographyCharacter: copyFree ? "none" : "clean sans serif",
+    visualBalance: styleIr?.palette?.relationship || layoutFamily,
+    typographyCharacter: styleIr?.typography?.character || (copyFree ? "none" : "clean sans serif"),
     headlineScale: copyFree ? "none" : "medium",
     copyDensity: copyFree ? "none" : "low",
     alignmentLogic: "align to the product axis and assigned reading motion",
     overlapPolicy: "never overlap product identity components or anchors",
     safeRegions: ["outer_margin"],
-    rationale: `The ${assignment.compositionFamily} layout supports ${assignment.commercialObjective} without changing product identity.`
+    rationale: `The ${layoutFamily} layout supports ${assignment.commercialObjective} without changing product identity.`
   };
 }
 
@@ -103,7 +104,7 @@ function mockItems(input) {
     slotIndex: assignment.slotIndex,
     conceptId,
     diversityAssignment: JSON.parse(JSON.stringify(assignment)),
-    layoutIr: layoutForAssignment(assignment),
+    layoutIr: layoutForAssignment(assignment, input.styleIr),
     copy: { source: "none", text: null, factRef: null }
   }));
 }
@@ -113,6 +114,7 @@ function policy() {
     "You are the identity creative Layout planner, not a final image prompt writer.",
     "Return strict JSON with exactly one item per supplied diversity assignment and preserve all server-owned slot, concept, and assignment fields byte-for-byte.",
     "Plan reading order, focus, safe regions, and product/copy relationships without altering ProductIdentityIR.",
+    "Use only transferable fields from the separate Style IR for layout, lighting, palette, material rendering, typography, and motifs; never copy excluded reference identity.",
     "Use copy only when it is exactly authorized by the supplied verified facts; visual_identity_only text is never ad copy. Return source none when uncertain.",
     "Never emit fixed fallback copy or final provider request fields."
   ].join(" ");

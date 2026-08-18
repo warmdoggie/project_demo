@@ -17,7 +17,8 @@ const FIELD_ALIASES = Object.freeze({
 const CREATIVE_FIELDS = new Set([
   "productCount", "grouping", "cameraView", "elevation", "contactSurface", "productState", "slotType",
   "commercialObjective", "narrativeMode", "shotScale", "compositionFamily", "interaction", "environment",
-  "light", "informationDensity", "copyRole", "backgroundType", "complianceCopy", "copy", "props"
+  "light", "lightingContrast", "shadowStyle", "informationDensity", "copyRole", "backgroundType", "complianceCopy", "copy", "props",
+  "stylePalette", "styleMaterials", "typographyStyle", "graphicMotifs"
 ]);
 const DESIGNED_SURFACES = new Set([
   "soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface", "designed_surface"
@@ -66,6 +67,21 @@ function candidatesFrom(value, source, sourceKey) {
       candidates.push(...candidatesFrom(value[nested], source, `${sourceKey}.${nested}`));
     }
   }
+  return candidates;
+}
+
+function styleIrCandidatesFrom(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  const candidates = [];
+  addCandidate(candidates, "compositionFamily", value.composition?.layoutFamily, "style", "style.composition.layoutFamily");
+  addCandidate(candidates, "informationDensity", value.composition?.visualDensity, "style", "style.composition.visualDensity");
+  addCandidate(candidates, "light", value.lighting?.key, "style", "style.lighting.key");
+  addCandidate(candidates, "lightingContrast", value.lighting?.contrast, "style", "style.lighting.contrast");
+  addCandidate(candidates, "shadowStyle", value.lighting?.shadow, "style", "style.lighting.shadow");
+  addCandidate(candidates, "stylePalette", value.palette, "style", "style.palette");
+  addCandidate(candidates, "styleMaterials", value.materials, "style", "style.materials");
+  addCandidate(candidates, "typographyStyle", value.typography, "style", "style.typography");
+  addCandidate(candidates, "graphicMotifs", value.graphicMotifs, "style", "style.graphicMotifs");
   return candidates;
 }
 
@@ -180,10 +196,21 @@ function validateCountAndGrouping(resolved, byField, decisions) {
 
 function validateCamera(resolved, byField, decisions) {
   const compatible = {
+    front: new Set(["eye_level"]),
+    front_three_quarter: new Set(["eye_level"]),
+    side: new Set(["eye_level"]),
     top_down: new Set(["top_down", "high"]),
     low_angle: new Set(["low"]),
-    eye_level: new Set(["eye_level"])
+    eye_level: new Set(["eye_level"]),
+    multiple: new Set(["eye_level"])
   };
+  const supportedElevations = new Set(["eye_level", "top_down", "low", "high"]);
+  if (resolved.cameraView && !compatible[resolved.cameraView]) {
+    unresolvable("camera view is unsupported", [{ field: "cameraView", cameraView: resolved.cameraView }]);
+  }
+  if (resolved.elevation && !supportedElevations.has(resolved.elevation)) {
+    unresolvable("camera elevation is unsupported", [{ field: "elevation", elevation: resolved.elevation }]);
+  }
   const allowed = compatible[resolved.cameraView];
   if (!allowed || !resolved.elevation || allowed.has(resolved.elevation)) return;
   const viewCandidate = winningCandidate(byField, "cameraView", resolved.cameraView);
@@ -228,7 +255,10 @@ function resolveIdentityCreativeConstraints(input = {}) {
     [input.diversityAssignment || input.suiteDiversity, "suite_diversity", "diversityAssignment"],
     [input.planner, "planner", "planner"]
   ];
-  const candidates = sources.flatMap(([value, source, sourceKey]) => candidatesFrom(value, source, sourceKey));
+  const candidates = [
+    ...sources.flatMap(([value, source, sourceKey]) => candidatesFrom(value, source, sourceKey)),
+    ...styleIrCandidatesFrom(input.style)
+  ];
   const { resolved, decisions, byField } = resolveFields(candidates);
   validateIdentityCount(byField);
 

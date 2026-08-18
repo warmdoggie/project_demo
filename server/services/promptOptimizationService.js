@@ -36,6 +36,7 @@ const {
   succeedPromptStage
 } = require("./promptExecutionRun");
 const { coordinateSuiteDiversity } = require("./creativeDiversityCoordinatorV1");
+const { structureIdentityCreativeHardRequirements } = require("./identityCreativeHardRequirements");
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
 const { validateConceptSet } = identityCreativePlanner;
@@ -511,8 +512,10 @@ async function planIdentityCreativeSuite(input, adapters) {
   const conceptInput = {
     productIdentity: summarizeIdentity(input.productIdentityIr),
     verifiedFacts: input.verifiedFacts,
+    styleIr: input.styleIr,
     styleReferences: input.styleReferences || [],
-    userDirection: String(input.userDirection || "")
+    userDirection: String(input.userDirection || ""),
+    hardRequirements: input.planHardRequirements || {}
   };
   const plannedConceptSet = await resolvedAdapters.conceptPlanner.planCreativeConcepts(JSON.parse(JSON.stringify(conceptInput)));
   const conceptSet = deepFreeze(validateConceptSet(plannedConceptSet, conceptInput));
@@ -793,6 +796,7 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
 }
 
 async function compileIdentityPlanItems({ planId, actorInput }) {
+  assertPipelineExecutionEnabled("identity_creative_v1");
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
   const db = await readDatabase();
@@ -809,13 +813,28 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
   if (identityAssets.length !== plan.productIdentityIr.referenceAssets.length) throw validation("Every product identity asset must remain available before compilation");
   const styleAssets = plan.styleReferenceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
   if (styleAssets.length !== plan.styleReferenceAssetIds.length) throw validation("Every style reference asset must remain available before compilation");
+  const styleIr = validateStyleIr(plan.styleIr, styleAssets);
 
   const verifiedFacts = verifiedIdentityFacts(plan);
+  const planHardRequirement = structureIdentityCreativeHardRequirements({
+    planDirection: plan.brief?.appearanceText,
+    preserve: plan.brief?.preserve,
+    forbid: plan.brief?.forbid
+  });
+  const hardRequirementsBySlot = Object.fromEntries(slots.map((slot) => [slot.slotInstanceId, structureIdentityCreativeHardRequirements({
+    planDirection: plan.brief?.appearanceText,
+    slotDirection: slot.userDirection,
+    preserve: plan.brief?.preserve,
+    forbid: plan.brief?.forbid
+  }).merged]));
   const plannedSuite = await planIdentityCreativeSuite({
     productIdentityIr: plan.productIdentityIr,
     verifiedFacts,
+    styleIr,
     styleReferences: styleAssets.map((asset) => ({ assetId: asset.id, role: "style_reference" })),
     userDirection: plan.visualStyle || "",
+    planHardRequirements: planHardRequirement.plan,
+    hardRequirementsBySlot,
     slots
   });
   const concept = plannedSuite.conceptSet.concepts[0];
@@ -842,14 +861,15 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
   const priorBySlot = new Map(db.promptOptimizationItems.filter((item) => item.planId === planId).map((item) => [item.slotInstanceId, item]));
   const now = new Date().toISOString();
   const items = plannedSuite.items.map((creativeItem, index) => {
+    const hardRequirements = hardRequirementsBySlot[creativeItem.slotInstanceId] || {};
     const executionPackage = pipeline.compilePrompt({
       identity: plan.productIdentityIr,
       constraintInput: {
         identity: identityForResolution,
-        userRequirements: { forbidden: plan.brief?.forbid || [] },
+        userRequirements: hardRequirements,
         slotGoal: { slotType: creativeItem.slotType },
         verifiedFacts,
-        style: plan.styleIr || {},
+        style: styleIr,
         diversityAssignment: creativeItem.diversityAssignment,
         planner: {}
       },
@@ -884,6 +904,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
       diversityAssignment: creativeItem.diversityAssignment,
       layoutIr: creativeItem.layoutIr,
       copy: creativeItem.copy,
+      hardRequirements,
       creativePlan: creativeItem,
       ...executionPackage,
       inputFingerprint,
@@ -911,6 +932,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
       agentRun: plannedSuite.meta,
       conceptSet: plannedSuite.conceptSet,
       diversityAssignments: plannedSuite.diversityAssignments,
+      hardRequirementSnapshot: { plan: planHardRequirement.plan, bySlot: hardRequirementsBySlot },
       versionBundle: versions,
       updatedAt: now
     };

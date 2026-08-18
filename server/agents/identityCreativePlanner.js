@@ -156,20 +156,29 @@ function mockConceptSet(input) {
   const signature = productSignature(input);
   const productSignals = productSignalsForInput(input);
   if (!productSignals.length) fail("Product identity needs explicit creative evidence signals", { field: "productIdentity" });
-  return validateConceptSet({
+  const styleLayout = String(input.styleIr?.composition?.layoutFamily || "").trim();
+  const styleLighting = String(input.styleIr?.lighting?.key || "").trim();
+  const conceptSet = {
     productCharacter: `${signature.lead}：结构明确、材质可辨、以产品本体为创意起点`,
     concepts: [
       { conceptId: "identity-structure", bigIdea: `${signature.lead}的结构轨迹`, visualMetaphor: `${signature.component}如同精密视觉坐标`, narrative: "从完整轮廓进入结构关系与关键局部", tone: "克制、清晰、产品主导", layoutSystem: "结构网格、轮廓留白与局部放大", copyDirection: "仅使用核验事实；没有合适事实时不放广告标题", productSignals },
       { conceptId: "identity-material", bigIdea: `${signature.lead}的材质现场`, visualMetaphor: `${signature.material}成为光线与触感的叙事线索`, narrative: "由真实材质延伸到接触、使用和细节观察", tone: "真实、触觉化、现代", layoutSystem: "材质分区、近景裁切与自然阅读动线", copyDirection: "优先中性产品观察，不把视觉文字升级为广告文案", productSignals },
       { conceptId: "identity-motion", bigIdea: `${signature.lead}的动作逻辑`, visualMetaphor: `${signature.component}在真实互动中形成动作路径`, narrative: "从静态主视觉过渡到手持、使用中和自然表面", tone: "有节奏、直接、可信", layoutSystem: "动作对角线、互补景别与弹性信息密度", copyDirection: "短句服务动作；Hero 可完全无文案", productSignals }
     ]
-  }, input);
+  };
+  if (styleLayout || styleLighting) {
+    for (const concept of conceptSet.concepts) {
+      concept.layoutSystem = `${concept.layoutSystem}; style layout=${styleLayout || "unspecified"}; style light=${styleLighting || "unspecified"}`;
+    }
+  }
+  return validateConceptSet(conceptSet, input);
 }
 
 function plannerMessages(input) {
   const policy = [
     "You are the creative concept planner, not a final image prompt writer.",
     "Generate product-specific creative concepts from the supplied immutable identity summary and verified facts.",
+    "Use only transferable fields from the separate Style IR for composition, lighting, palette, material rendering, typography, and motifs; never copy excluded reference identity.",
     "Never alter identity, invent commercial claims, or use visual_identity_only packaging text as ad copy.",
     "Return at least three materially different concepts. Never emit final prompts or fixed cross-product fallback copy.",
     "If no authorized copy exists, explicitly direct downstream planning to use no copy."
