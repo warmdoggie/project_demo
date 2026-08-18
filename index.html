@@ -1004,8 +1004,12 @@
             <article class="sku-image-result-group" data-sku-kind="texture">
               <header>
                 <div><h3>产品＋质地</h3><p id="skuImageTextureStatus">每次固定生成 2 张，成功后自动保存到历史</p></div>
-                <button type="button" id="skuImageRetryTexture" class="secondary-button small" hidden>重新生成</button>
+                <div class="sku-image-retry-actions">
+                  <button type="button" id="skuImageRetryTexture" class="secondary-button small" hidden>编辑后重新生成</button>
+                  <button type="button" id="skuImageSafeRetryButton" class="secondary-button small" hidden>安全精简描述重试</button>
+                </div>
               </header>
+              <p id="skuImagePolicyHelp" class="sku-image-policy-help" hidden></p>
               <div class="sku-image-progress" aria-live="polite">
                 <strong id="skuImageProgressSummary">准备生成 2 张 SKU 图</strong>
                 <div id="skuImageSlotProgress" class="sku-image-slot-progress"></div>

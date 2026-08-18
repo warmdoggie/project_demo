@@ -37,10 +37,10 @@ function suggestSkuImageFacts(productVisualIr = {}) {
   };
 }
 
-function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, assetIds = [] }) {
+function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, assetIds = [], safeSimplified = false }) {
   if (!KINDS.has(kind)) throw invalid("SKU image kind must be texture or model");
   const requestedPrompt = text(userPrompt);
-  if (!requestedPrompt) throw invalid("SKU image prompt is required");
+  if (!requestedPrompt && safeSimplified !== true) throw invalid("SKU image prompt is required");
   const facts = normalizeSkuImageFacts(inputFacts);
   const ids = [...new Set(assetIds.map(text).filter(Boolean))];
   if (!ids.length || ids.length > 2) throw invalid("SKU image generation requires one or two product assets");
@@ -48,19 +48,21 @@ function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, asset
   const identity = "Preserve the supplied product packaging, geometry, logo, and visible package text exactly.";
   const context = [
     facts.productType && `product type: ${facts.productType}`,
-    facts.skuName && `SKU: ${facts.skuName}`,
+    safeSimplified !== true && facts.skuName && `SKU: ${facts.skuName}`,
     color && `color: ${color}`,
     facts.textureType && `texture: ${facts.textureType}`,
-    facts.notes && `notes: ${facts.notes}`
+    safeSimplified !== true && facts.notes && `notes: ${facts.notes}`
   ].filter(Boolean).join("; ");
   const task = kind === "texture"
     ? "Create a clean SKU product image with a large visible cosmetic swatch behind or around the product."
     : `Show the supplied product beside a clean ${MODEL_REGIONS.get(facts.productType) || "application close-up"} with the real applied makeup effect.`;
-  const renderedPromptText = [identity, requestedPrompt, context && `Optional product context: ${context}.`, task]
+  const background = "Use a simple bright background and no advertising layout.";
+  const renderedPromptText = [identity, safeSimplified === true ? "" : requestedPrompt, context && `Optional product context: ${context}.`, task,
+    safeSimplified === true ? background : ""]
     .filter(Boolean)
     .join(" ");
   return {
-    userPrompt: `${renderedPromptText} Use a simple bright background and no advertising layout.`,
+    userPrompt: safeSimplified === true ? renderedPromptText : `${renderedPromptText} ${background}`,
     renderedPromptText,
     negativePrompt: "complex background, long advertising copy, decorative typography, changed package, changed logo, changed product geometry",
     preservedElements: ["product geometry", "packaging", "logo", "package text"],

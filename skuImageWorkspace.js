@@ -264,9 +264,10 @@
       }
     }
 
-    async function runKinds() {
+    async function runKinds(options = {}) {
+      const safeSimplified = options.safeSimplified === true;
       if (!state.taskId || !state.assets.length) throw new Error("请选择商品参考图后重新生成");
-      if (!state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
+      if (!safeSimplified && !state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
       const revision = inputRevision;
       const taskId = state.taskId;
       const run = ++groupRun;
@@ -286,6 +287,7 @@
             kinds: ["texture"],
             modelConfig: { size: "1:1", quality: "draft" },
             userPrompt: state.userPrompt.trim(),
+            safeSimplified,
             idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
           }
         });
@@ -341,12 +343,17 @@
       return runKinds();
     }
 
+    function safeSimplifiedRetry() {
+      return runKinds({ safeSimplified: true });
+    }
+
     return {
       generate,
       getState: snapshot,
       regenerate,
       reset,
       restoreServerTask,
+      safeSimplifiedRetry,
       setField,
       setFiles,
       setPrompt,
@@ -483,12 +490,28 @@
       if (generate) generate.disabled = !generationReady || ["uploading", "submitting", "generating"].includes(state.phase);
       setStatus("skuImageInputStatus", state.message || (!hasProductInput ? "请选择 1–2 张商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : "")));
       const group = state.groups.texture;
+      const contentPolicyFailed = Boolean(group.job?.slots?.some((slot) => (
+        slot.status === "failed" && slot.failureCategory === "content_policy"
+      )));
       const status = group.error || ({ submitting: "正在提交生成任务…", generating: "正在生成 2 张结果…", ready: "2 张结果已保存到历史", failed: "生成失败" }[group.phase]) || "固定生成 2 张结果";
       setStatus("skuImageTextureStatus", status);
       const retry = byId("skuImageRetryTexture");
       if (retry) {
         retry.hidden = group.phase !== "failed" && !group.versions.length;
+        retry.textContent = contentPolicyFailed ? "编辑后重新生成" : "重新生成";
         retry.disabled = !state.taskId || !state.assets.length || !state.userPrompt.trim() || ["uploading", "submitting", "generating"].includes(state.phase);
+      }
+      const safeRetry = byId("skuImageSafeRetryButton");
+      if (safeRetry) {
+        safeRetry.hidden = !contentPolicyFailed;
+        safeRetry.disabled = !state.taskId || !state.assets.length || ["uploading", "submitting", "generating"].includes(state.phase);
+      }
+      const policyHelp = byId("skuImagePolicyHelp");
+      if (policyHelp) {
+        policyHelp.hidden = !contentPolicyFailed;
+        policyHelp.textContent = contentPolicyFailed
+          ? "可先编辑描述后重新生成，或使用安全精简描述重试；若仍被审核拒绝，请更换商品底图后重试。"
+          : "";
       }
       renderProgress(state);
       renderCandidates(state);
@@ -525,6 +548,7 @@
       run(() => controller.generate(), "skuImageInputStatus");
     });
     bind("skuImageRetryTexture", "click", () => run(() => controller.regenerate(), "skuImageTextureStatus"));
+    bind("skuImageSafeRetryButton", "click", () => run(() => controller.safeSimplifiedRetry(), "skuImageTextureStatus"));
     const restoreMountedServerTask = (detail, context) => {
       revokePreviews();
       selectedFileCount = 0;

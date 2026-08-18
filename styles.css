@@ -10927,6 +10927,17 @@ html[data-theme="day"] .history-select-visible {
   margin-bottom: 14px;
 }
 
+.sku-image-retry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sku-image-policy-help {
+  margin: -4px 0 14px;
+}
+
 .sku-image-result-group p,
 .sku-image-status {
   min-height: 20px;

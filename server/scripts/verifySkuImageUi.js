@@ -390,6 +390,55 @@ async function verifyServerTaskRestorationAndRetry() {
   assert.equal(retry.body.userPrompt, "Keep the package exact and add a coral texture swatch.");
 }
 
+async function verifySafeSimplifiedRetryIsExplicit() {
+  const requests = [];
+  const controller = createController({
+    request: async (url, options = {}) => {
+      requests.push({ url, body: options.body });
+      return { jobs: [{ kind: "texture", job: { id: `job_retry_${requests.length}`, status: "queued" } }] };
+    },
+    pollJob: async ({ jobId, onUpdate }) => {
+      const detail = completedDetail(jobId, "safe-retry");
+      onUpdate(detail);
+      return detail;
+    }
+  });
+  await controller.restoreServerTask({
+    task: {
+      id: "task_policy",
+      workflowType: "sku_image",
+      brief: {
+        skuImagePrompt: "Artist free text that must be omitted by the safe compiler.",
+        skuImageFacts: {
+          productType: "lip gloss",
+          skuName: "03 Coral",
+          colorDescription: "warm coral",
+          textureType: "glossy",
+          notes: "artist notes"
+        }
+      }
+    },
+    jobs: [{
+      id: "job_policy",
+      imageType: "sku",
+      status: "failed",
+      requestedCount: 2,
+      failedCount: 2,
+      slots: [{ index: 1, status: "failed", failureCategory: "content_policy" }]
+    }],
+    versions: [],
+    assets: [{ id: "product_policy", type: "product_white_bg", url: "/product-policy.png" }]
+  });
+
+  assert.equal(typeof controller.safeSimplifiedRetry, "function");
+  await controller.safeSimplifiedRetry();
+  assert.equal(requests[0].body.safeSimplified, true,
+    "Safe simplified mode must require an explicit controller action");
+  await controller.regenerate();
+  assert.equal(requests[1].body.safeSimplified, false,
+    "Ordinary regeneration must not silently enable safe simplified mode");
+}
+
 async function verifyRestoredLiveTaskPollIgnoresStaleCompletion() {
   const completion = createDeferred();
   let polledJobId = null;
@@ -1133,6 +1182,41 @@ function createMountedAdapterHarness(controller) {
   return { byId, destroy: mounted.destroy };
 }
 
+async function verifyMountedPolicyRecoveryActions() {
+  const controller = createController({
+    request: async () => { throw new Error("No request expected while rendering policy recovery"); },
+    pollJob: async () => { throw new Error("No poll expected for terminal policy recovery"); }
+  });
+  const detail = (failureCategory) => ({
+    task: {
+      id: "task_policy_actions",
+      workflowType: "sku_image",
+      brief: { skuImagePrompt: "Editable artist prompt", skuImageFacts: {} }
+    },
+    jobs: [{
+      id: `job_${failureCategory}`,
+      imageType: "sku",
+      status: "failed",
+      requestedCount: 2,
+      failedCount: 2,
+      slots: [{ index: 1, status: "failed", failureCategory }]
+    }],
+    versions: [],
+    assets: [{ id: "product_policy_actions", type: "product_white_bg", url: "/policy.png" }]
+  });
+  await controller.restoreServerTask(detail("content_policy"));
+  const { byId, destroy } = createMountedAdapterHarness(controller);
+  assert.equal(byId("skuImageRetryTexture").hidden, false);
+  assert.equal(byId("skuImageRetryTexture").textContent, "编辑后重新生成");
+  assert.equal(byId("skuImageSafeRetryButton").hidden, false);
+  assert.match(byId("skuImagePolicyHelp").textContent, /更换商品底图/);
+
+  await controller.restoreServerTask(detail("timeout"));
+  assert.equal(byId("skuImageSafeRetryButton").hidden, true,
+    "Safe simplified retry should stay hidden for non-policy failures");
+  destroy();
+}
+
 function verifyMountedPendingPreviewsCanBeRemoved() {
   const { controller } = createScenario();
   const { byId, destroy } = createMountedAdapterHarness(controller);
@@ -1365,8 +1449,11 @@ function verifyStaticUiContracts() {
     'id="skuImageColorDescription"', 'id="skuImageColorValue"', 'id="skuImageTextureType"',
     'id="skuImageNotes"', 'id="skuImageGenerate"', 'id="skuImageProgressSummary"',
     'id="skuImageSlotProgress"', 'id="skuImageTextureResults"',
+    'id="skuImageSafeRetryButton"', 'id="skuImagePolicyHelp"',
     'aria-live="polite"', 'src="skuImageWorkspace.js"'
   ]) assert.ok(html.includes(required), `Missing SKU image UI contract: ${required}`);
+  assert.ok(html.includes("编辑后重新生成"));
+  assert.ok(html.includes("安全精简描述重试"));
   assert.match(html, /<textarea id="skuImageUserPrompt" required\b/, "SKU workspace requires the prompt textarea");
   assert.ok(!html.includes('id="skuImagePrepare"'), "SKU workspace has no analysis control");
   assert.ok(!html.includes('id="skuImageIncludeModel"'), "SKU workspace has no model toggle");
@@ -1378,6 +1465,7 @@ function verifyStaticUiContracts() {
   assert.ok(styles.includes(".file-upload-preview-remove"));
   assert.ok(styles.includes(":focus-within"), "Hidden file inputs expose a visible focus state");
   assert.ok(workspaceSource.includes('bind("skuImageUserPrompt", "input"'), "Workspace binds prompt input changes");
+  assert.ok(workspaceSource.includes('bind("skuImageSafeRetryButton", "click"'), "Workspace binds explicit safe retry action");
   assert.ok(workspaceSource.includes('documentRef.createElement("article")'), "Generated cards are display-only articles");
   assert.ok(!workspaceSource.includes("controller.select("), "Workspace has no candidate selection binding");
   assert.ok(!workspaceSource.includes('bind("skuImagePrepare"'), "Workspace has no manual prepare binding");
@@ -1394,6 +1482,7 @@ async function main() {
   verifySkuTaskUsesSkuWorkspace();
   verifyProgressCopy();
   await verifyServerTaskRestorationAndRetry();
+  await verifySafeSimplifiedRetryIsExplicit();
   await verifyRestoredLiveTaskPollIgnoresStaleCompletion();
   await verifyResetClearsRestoredTask();
   await verifyResetIgnoresLateOldPoll();
@@ -1411,6 +1500,7 @@ async function main() {
   await verifyLiveGenerationDetailIsRetained();
   await verifyTerminalPartialFailurePreservesCountsAndFinalError();
   await verifyTerminalTimeoutHeadlinesUseSafeSlotCopy();
+  await verifyMountedPolicyRecoveryActions();
   await verifyMountedServerTaskRestoresStoredPreview();
   await verifyMountedLiveProgressAndPartialResults();
   verifyMountedResultBounds();
@@ -1419,7 +1509,7 @@ async function main() {
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
-  console.log(JSON.stringify({ ok: true, cases: 155 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 163 }, null, 2));
 }
 
 main().catch((error) => {

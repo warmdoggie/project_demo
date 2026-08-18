@@ -161,7 +161,31 @@ async function main() {
     assert.equal(selection.payload.data.versions.length, 1);
     assert.equal((await request(baseUrl, "/api/history?workflowType=sku_image")).payload.data.items.length, 2);
 
-    console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+    const safeRetry = await request(baseUrl, `/api/sku-images/${taskId}/generations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        assetIds: [assetId],
+        kinds: ["texture"],
+        idempotencyKey: "sku-http-safe-retry",
+        safeSimplified: true,
+        userPrompt: "omit this free text",
+        facts: {
+          productType: "lip gloss",
+          skuName: "omit this SKU name",
+          colorDescription: "warm red",
+          textureType: "glossy liquid",
+          notes: "omit these notes"
+        },
+        modelConfig: { provider: "mock" }
+      })
+    });
+    assert.equal(safeRetry.response.status, 202);
+    assert.doesNotMatch(safeRetry.payload.data.jobs[0].job.prompt.userPrompt,
+      /omit this free text|omit this SKU name|omit these notes/i);
+    assert.match(safeRetry.payload.data.jobs[0].job.prompt.userPrompt, /lip gloss|warm red|glossy liquid/i);
+
+    console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

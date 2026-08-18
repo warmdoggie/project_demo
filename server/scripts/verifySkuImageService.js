@@ -73,6 +73,29 @@ async function main() {
   const persistedTask = await taskService.getTaskById(task.id);
   assert.equal(persistedTask.brief.skuImagePrompt, userPrompt);
   assert.deepEqual(persistedTask.brief.skuImageFacts, facts);
+
+  const safeTask = await taskService.createTask({ title: "Safe retry", workflowType: "sku_image", imageTypes: ["sku"] }, actor);
+  const safeAsset = await assetService.createAsset(safeTask.id, {
+    type: "product_white_bg", fileName: "safe.png", mimeType: "image/png", url: "/uploads/safe.png"
+  }, { actor });
+  const safeStarted = await skuImageService.generateSkuImages(safeTask.id, {
+    userPrompt: "omit this free text",
+    safeSimplified: true,
+    facts: {
+      productType: "lip gloss",
+      skuName: "omit this SKU name",
+      colorDescription: "warm red",
+      textureType: "glossy liquid",
+      notes: "omit these notes"
+    },
+    assetIds: [safeAsset.id],
+    kinds: ["texture"],
+    modelConfig: { provider: "mock" },
+    idempotencyKey: "safe-simplified-service"
+  }, actor);
+  assert.doesNotMatch(safeStarted.jobs[0].job.prompt.userPrompt,
+    /omit this free text|omit this SKU name|omit these notes/i);
+  assert.match(safeStarted.jobs[0].job.prompt.userPrompt, /lip gloss|warm red|glossy liquid/i);
   started.jobs.forEach(({ job }) => generationRunner.enqueueGenerationJob(job.id));
 
   const details = [];
@@ -159,7 +182,7 @@ async function main() {
   assert.equal(fallbackStarted.task.title, "Existing SKU title");
   assert.equal(fallbackStarted.task.sku, "existing-sku");
 
-  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

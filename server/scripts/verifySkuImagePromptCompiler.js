@@ -37,6 +37,28 @@ const model = compileSkuImagePrompt({
 assert.match(model.userPrompt, /lip close-up/i);
 assert.match(model.negativePrompt, /complex background/i);
 
+const safeSimplified = compileSkuImagePrompt({
+  kind: "texture",
+  userPrompt: "omit this free text",
+  safeSimplified: true,
+  facts: {
+    productType: "lip gloss",
+    skuName: "omit this SKU name",
+    colorDescription: "warm red",
+    colorValue: "#D7193F",
+    textureType: "glossy liquid",
+    notes: "omit these notes"
+  },
+  assetIds: ["asset_primary"]
+});
+assert.doesNotMatch(safeSimplified.userPrompt, /omit this free text|omit this SKU name|omit these notes/i);
+assert.match(safeSimplified.userPrompt, /lip gloss|warm red|#D7193F|glossy liquid/i);
+assert.match(safeSimplified.userPrompt, /Preserve the supplied product packaging/i);
+assert.match(safeSimplified.userPrompt, /simple bright background/i);
+assert.doesNotThrow(() => compileSkuImagePrompt({
+  kind: "texture", userPrompt: "", safeSimplified: true, facts: {}, assetIds: ["asset_primary"]
+}));
+
 assert.deepEqual(suggestSkuImageFacts({
   colors: [{ role: "formula", value: "watermelon red", confidence: 0.82 }],
   materials: ["glossy liquid"],
@@ -54,4 +76,4 @@ assert.throws(() => compileSkuImagePrompt({
 }), /prompt is required/i);
 assert.throws(() => compileSkuImagePrompt({ kind: "scene", userPrompt: "Create a SKU image.", assetIds: ["asset_primary"] }), /kind/i);
 
-console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
