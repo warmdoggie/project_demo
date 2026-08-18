@@ -3,10 +3,29 @@ const {
   patchSlot,
   summarizeSlots
 } = require("../services/generationState");
+const {
+  GENERATION_TIMEOUT_MS,
+  generationDeadlineTime,
+  isGenerationExpired,
+  generationTimeoutError
+} = require("../services/generationDeadline");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
+
+const deadlineSlot = { startedAt: "2026-01-01T00:00:00.000Z" };
+expect(GENERATION_TIMEOUT_MS === 180000, "Generation timeout must be exactly three minutes");
+expect(generationDeadlineTime(deadlineSlot) === Date.parse("2026-01-01T00:03:00.000Z"),
+  "Generation deadline should start from the first submission time");
+expect(!isGenerationExpired(deadlineSlot, Date.parse("2026-01-01T00:02:59.999Z")),
+  "Generation should remain active one millisecond before the deadline");
+expect(isGenerationExpired(deadlineSlot, Date.parse("2026-01-01T00:03:00.000Z")),
+  "Generation should expire exactly at the deadline");
+const timeoutError = generationTimeoutError(deadlineSlot);
+expect(timeoutError.failureCategory === "timeout" && timeoutError.providerStatus === "timeout",
+  "Generation timeout should have a stable terminal diagnostic");
+expect(timeoutError.message === "生成超过 3 分钟，请重试", "Generation timeout should use localized retry copy");
 
 const slots = createSlots("job_demo", 6);
 expect(slots.length === 6, "Suite job should create six slots");
@@ -116,4 +135,4 @@ try {
 }
 expect(cancelledTransitionRejected, "Cancelled slots must never revive");
 
-console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));

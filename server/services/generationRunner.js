@@ -7,6 +7,11 @@ const { createHttpError } = require("../utils/errors");
 const { createGenerationScheduler } = require("./generationScheduler");
 const { createGenerationSlotLease } = require("./generationSlotLease");
 const { revisionBudgetExpired, revisionTimeoutError } = require("./revisionDeadline");
+const {
+  generationDeadlineTime,
+  isGenerationExpired,
+  generationTimeoutError
+} = require("./generationDeadline");
 
 const recoveryTimers = new Map();
 const expansionRetryTimers = new Map();
@@ -48,6 +53,7 @@ async function runSlot(jobId, slotId) {
   if (!slot || !["queued", "polling", "waiting_recovery", "verifying"].includes(slot.status)) return;
   let executionJob = job;
   let executionSlot = slot;
+  if (await failExpiredGeneration(executionJob, executionSlot)) return;
   if (await failExpiredRevision(executionJob, executionSlot)) return;
   // Measure the complete slot attempt so diagnostics show Provider + persistence time, not just the upstream call.
   const startedAt = Date.now();
@@ -69,7 +75,7 @@ async function runSlot(jobId, slotId) {
       executionSlot = claimedJob.slots.find((item) => item.id === slotId) || slot;
     }
     if (await failExpiredRevision(executionJob, executionSlot)) return;
-    const providerResult = await runWithinRevisionBudget(executionJob, executionSlot, (signal) => generationProvider.generate({
+    const providerResult = await runWithinExecutionDeadline(executionJob, executionSlot, (signal) => generationProvider.generate({
       task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
       requestedCount: 1, imageType: job.imageType, slotIndex: slot.index,
       operationMode: job.operationMode, precisionOperationId: job.precisionOperationId,
@@ -81,10 +87,12 @@ async function runSlot(jobId, slotId) {
       onTaskProgress: (taskState) => revisionBudgetExpired(executionJob, executionSlot)
         ? undefined : generationService.markSlotProgress(jobId, slotId, taskState)
     }));
+    if (await failExpiredGeneration(executionJob, executionSlot)) return;
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     await generationService.markSlotSaving(jobId, slotId);
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);
   } catch (error) {
+    if (await failExpiredGeneration(executionJob, executionSlot)) return;
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     if (error.recoveryPending && error.upstreamTaskId) {
       const recoveryWindowMs = Math.max(1, Number(process.env.APIMART_TASK_RECOVERY_WINDOW_MS || 30 * 60 * 1000));
@@ -97,9 +105,9 @@ async function runSlot(jobId, slotId) {
         return;
       }
       const delayMs = Math.max(100, Number(process.env.APIMART_RECOVERY_DELAY_MS || 1000));
-      const revisionDeadlineMs = revisionDeadlineTime(executionJob, executionSlot);
-      const nextRetryAt = new Date(Number.isFinite(revisionDeadlineMs)
-        ? Math.min(Date.now() + delayMs, revisionDeadlineMs)
+      const executionDeadlineMs = executionDeadlineTime(executionJob, executionSlot);
+      const nextRetryAt = new Date(Number.isFinite(executionDeadlineMs)
+        ? Math.min(Date.now() + delayMs, executionDeadlineMs)
         : Date.now() + delayMs).toISOString();
       await generationService.markSlotWaitingRecovery(jobId, slotId, error, nextRetryAt);
       scheduleSlot(jobId, slotId, nextRetryAt);
@@ -107,9 +115,9 @@ async function runSlot(jobId, slotId) {
     }
     const currentAttempt = Number(slot.attemptCount || 0) + (slot.upstreamTaskId ? 0 : 1);
     if (mayStartNewAttempt(currentAttempt, error)) {
-      const revisionDeadlineMs = revisionDeadlineTime(executionJob, executionSlot);
-      const nextRetryAt = new Date(Number.isFinite(revisionDeadlineMs)
-        ? Math.min(Date.now() + retryDelayMs(error, currentAttempt), revisionDeadlineMs)
+      const executionDeadlineMs = executionDeadlineTime(executionJob, executionSlot);
+      const nextRetryAt = new Date(Number.isFinite(executionDeadlineMs)
+        ? Math.min(Date.now() + retryDelayMs(error, currentAttempt), executionDeadlineMs)
         : Date.now() + retryDelayMs(error, currentAttempt)).toISOString();
       const queuedJob = await generationService.queueSlotAttempt(jobId, slotId, error, nextRetryAt);
       if (queuedJob) scheduleSlot(jobId, slotId, nextRetryAt);
@@ -117,6 +125,21 @@ async function runSlot(jobId, slotId) {
     }
     await generationService.failSlot(jobId, slotId, error, { elapsedMs: Date.now() - startedAt });
   }
+}
+
+async function failExpiredGeneration(job, slot, now = Date.now()) {
+  const latest = await jobContext(job.id);
+  const latestSlot = latest.job.slots.find((item) => item.id === slot.id);
+  if (!latestSlot
+    || !["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"].includes(latestSlot.status)
+    || !isGenerationExpired(latestSlot, now)) return false;
+  const error = generationTimeoutError();
+  if (latestSlot.upstreamTaskId) error.upstreamTaskId = latestSlot.upstreamTaskId;
+  if (latestSlot.providerStatus) error.providerStatus = latestSlot.providerStatus;
+  await generationService.failSlot(job.id, slot.id, error, {
+    elapsedMs: Math.max(0, now - (Date.parse(latestSlot.startedAt || "") || now))
+  });
+  return true;
 }
 
 async function failExpiredRevision(job, slot, now = Date.now()) {
@@ -134,11 +157,22 @@ function revisionDeadlineTime(job, slot) {
     ? startedAtMs + budgetMs : Number.NaN;
 }
 
-async function runWithinRevisionBudget(job, slot, operation) {
-  const deadlineMs = revisionDeadlineTime(job, slot);
+function executionDeadlineTime(job, slot) {
+  return [revisionDeadlineTime(job, slot), generationDeadlineTime(slot)]
+    .filter(Number.isFinite)
+    .reduce((earliest, candidate) => Math.min(earliest, candidate), Number.POSITIVE_INFINITY);
+}
+
+async function runWithinExecutionDeadline(job, slot, operation) {
+  const revisionDeadlineMs = revisionDeadlineTime(job, slot);
+  const generationDeadlineMs = generationDeadlineTime(slot);
+  const deadlineMs = executionDeadlineTime(job, slot);
   if (!Number.isFinite(deadlineMs)) return operation();
   const remainingMs = deadlineMs - Date.now();
-  if (remainingMs <= 0) throw revisionTimeoutError();
+  const generationDeadlineWins = Number.isFinite(generationDeadlineMs)
+    && (!Number.isFinite(revisionDeadlineMs) || generationDeadlineMs <= revisionDeadlineMs);
+  const deadlineError = generationDeadlineWins ? generationTimeoutError : revisionTimeoutError;
+  if (remainingMs <= 0) throw deadlineError();
   const controller = new AbortController();
   let timer;
   try {
@@ -146,8 +180,8 @@ async function runWithinRevisionBudget(job, slot, operation) {
       operation(controller.signal),
       new Promise((resolve, reject) => {
         timer = setTimeout(() => {
-          controller.abort(revisionTimeoutError());
-          reject(revisionTimeoutError());
+          controller.abort(deadlineError());
+          reject(deadlineError());
         }, remainingMs);
         timer.unref?.();
       })
@@ -276,6 +310,11 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
     const slots = patchSlot(jobRecord.slots, slotId, shouldResumeAcceptedTask ? {
       status: "polling",
       providerStatus: slot.providerStatus || "submitted",
+      startedAt: new Date().toISOString(),
+      failureCategory: undefined,
+      lastErrorMessage: undefined,
+      errorMessage: undefined,
+      completedAt: undefined,
       nextRetryAt: undefined
     } : {
       status: "queued",
@@ -311,9 +350,11 @@ async function recoverInterruptedJobs() {
       const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
       const recoveryNow = Date.now();
       const queuedSlots = job.slots?.filter((slot) => slot.status === "queued") || [];
-      const dueQueuedSlots = queuedSlots.filter((slot) => revisionBudgetExpired(job, slot, recoveryNow)
+      const dueQueuedSlots = queuedSlots.filter((slot) => isGenerationExpired(slot, recoveryNow)
+        || revisionBudgetExpired(job, slot, recoveryNow)
         || !slot.nextRetryAt || Date.parse(slot.nextRetryAt) <= recoveryNow);
-      const delayedQueuedSlots = queuedSlots.filter((slot) => !revisionBudgetExpired(job, slot, recoveryNow)
+      const delayedQueuedSlots = queuedSlots.filter((slot) => !isGenerationExpired(slot, recoveryNow)
+        && !revisionBudgetExpired(job, slot, recoveryNow)
         && slot.nextRetryAt && Date.parse(slot.nextRetryAt) > recoveryNow);
       const hasQueuedSlot = queuedSlots.length > 0;
       const hasPollingSlot = job.slots?.some((slot) => slot.status === "polling" && slot.upstreamTaskId);
@@ -330,19 +371,31 @@ async function recoverInterruptedJobs() {
       delayedQueuedSlots.forEach((slot) => scheduled.push({
         jobId: job.id,
         slotId: slot.id,
-        nextRetryAt: Number.isFinite(revisionDeadlineTime(job, slot)) && revisionDeadlineTime(job, slot) < Date.parse(slot.nextRetryAt)
-          ? new Date(revisionDeadlineTime(job, slot)).toISOString() : slot.nextRetryAt
+        nextRetryAt: Number.isFinite(executionDeadlineTime(job, slot)) && executionDeadlineTime(job, slot) < Date.parse(slot.nextRetryAt)
+          ? new Date(executionDeadlineTime(job, slot)).toISOString() : slot.nextRetryAt
       }));
-      waitingSlots.forEach((slot) => {
+      waitingSlots.filter((slot) => !isGenerationExpired(slot, recoveryNow)).forEach((slot) => {
         const retryAt = slot.nextRetryAt || new Date().toISOString();
         scheduled.push({
           jobId: job.id,
           slotId: slot.id,
-          nextRetryAt: Number.isFinite(revisionDeadlineTime(job, slot)) && revisionDeadlineTime(job, slot) < Date.parse(retryAt)
-            ? new Date(revisionDeadlineTime(job, slot)).toISOString() : retryAt
+          nextRetryAt: Number.isFinite(executionDeadlineTime(job, slot)) && executionDeadlineTime(job, slot) < Date.parse(retryAt)
+            ? new Date(executionDeadlineTime(job, slot)).toISOString() : retryAt
         });
       });
       const slots = job.slots.map((slot) => {
+        if (isGenerationExpired(slot, recoveryNow)
+          && ["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"].includes(slot.status)) {
+          const error = generationTimeoutError();
+          return {
+            ...slot,
+            status: "failed",
+            failureCategory: error.failureCategory,
+            lastErrorMessage: error.message,
+            errorMessage: error.message,
+            completedAt: new Date(recoveryNow).toISOString()
+          };
+        }
         if (revisionBudgetExpired(job, slot, recoveryNow)
           && ["queued", "running", "submitting", "polling", "waiting_recovery", "saving"].includes(slot.status)) {
           const error = revisionTimeoutError();

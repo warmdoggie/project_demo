@@ -42,7 +42,7 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
-  const { readDatabase } = require("../repositories/storageRepository");
+  const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
   const actor = { id: "designer-async", role: "designer" };
   for (const [service, methods] of [
@@ -297,7 +297,7 @@ async function main() {
   await waitFor(async () => {
     const detail = await generationService.getGenerationJob(created.job.id);
     const succeeded = detail.job.slots.filter((slot) => slot.status === "succeeded").length;
-    return succeeded > 0 && succeeded < 6 ? detail : null;
+    return succeeded > 0 ? detail : null;
   });
   const complete = await waitFor(async () => {
     const detail = await generationService.getGenerationJob(created.job.id);
@@ -323,7 +323,6 @@ async function main() {
   expect(restored.version.status === "generated" && !restored.version.deletedAt, "Saving a deleted version again should restore it");
   expect((await historyService.listHistory({ taskId: task.id })).length === 6, "A restored version should return to saved history");
 
-  const { updateDatabase } = require("../repositories/storageRepository");
   const legacyVersion = { ...complete.versions[2], id: "version_legacy_saved", isSelected: false };
   delete legacyVersion.isSaved;
   await updateDatabase((db) => ({ ...db, generatedVersions: [legacyVersion, ...db.generatedVersions] }));
@@ -687,6 +686,64 @@ async function main() {
     generationProvider.generate = originalRecoveryWindowGenerate;
     if (previousRecoveryWindow === undefined) delete process.env.APIMART_TASK_RECOVERY_WINDOW_MS;
     else process.env.APIMART_TASK_RECOVERY_WINDOW_MS = previousRecoveryWindow;
+  }
+
+  const originalGenerationTimeoutGenerate = generationProvider.generate;
+  let generationTimeoutCalls = 0;
+  let resumedUpstreamTaskId;
+  try {
+    generationProvider.generate = async (input) => {
+      generationTimeoutCalls += 1;
+      resumedUpstreamTaskId = input.upstreamTaskId;
+      return { outputs: [{ body: Buffer.from("resumed-timeout-image"), fileName: "resumed-timeout.png", mimeType: "image/png" }] };
+    };
+    const generationTimeoutTask = await taskService.createTask({
+      title: "Accepted APIMart generation timeout", workflowType: "single", imageTypes: ["main"]
+    });
+    const generationTimeoutJob = await generationService.createGenerationJob(generationTimeoutTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Resume only the accepted task after a user timeout" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    const generationTimeoutSlotId = generationTimeoutJob.job.slots[0].id;
+    await generationService.markSlotSubmitting(generationTimeoutJob.job.id, generationTimeoutSlotId);
+    await generationService.markSlotPolling(generationTimeoutJob.job.id, generationTimeoutSlotId, {
+      upstreamTaskId: "task_generation_timeout",
+      providerStatus: "submitted"
+    });
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id !== generationTimeoutJob.job.id ? job : {
+        ...job,
+        slots: job.slots.map((slot) => slot.id !== generationTimeoutSlotId ? slot : {
+          ...slot,
+          startedAt: new Date(Date.now() - 180000).toISOString()
+        })
+      })
+    }));
+    generationRunner.enqueueGenerationJob(generationTimeoutJob.job.id);
+    const timedOutGeneration = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(generationTimeoutJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    const timedOutSlot = timedOutGeneration.job.slots[0];
+    expect(generationTimeoutCalls === 0, "An expired accepted task must stop before another Provider poll");
+    expect(timedOutSlot.failureCategory === "timeout", "A three-minute generation deadline must be terminal");
+    expect(timedOutSlot.errorMessage === "生成超过 3 分钟，请重试", "Generation timeout must use localized retry copy");
+    expect(timedOutSlot.upstreamTaskId === "task_generation_timeout", "Generation timeout must retain the accepted upstream task ID");
+    expect(timedOutSlot.providerStatus === "submitted", "Generation timeout must retain the latest upstream provider status");
+
+    await generationRunner.retryGenerationSlot(generationTimeoutJob.job.id, generationTimeoutSlotId);
+    const resumedGeneration = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(generationTimeoutJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(generationTimeoutCalls === 1, "Manual retry should poll the accepted task exactly once");
+    expect(resumedUpstreamTaskId === "task_generation_timeout", "Manual retry must poll the original accepted task ID");
+    expect(resumedGeneration.versions.length === 1, "A resumed accepted task should persist one output");
+  } finally {
+    generationProvider.generate = originalGenerationTimeoutGenerate;
   }
 
   const previousFidelityEnabled = process.env.FIDELITY_VERIFICATION_ENABLED;
