@@ -21,7 +21,7 @@ const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductIdentityIr, validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
-const { appendEnglishAdCopyInstruction, buildAssetManifest, fingerprintPromptInput, generationVersionBundle, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
+const { appendEnglishAdCopyInstruction, buildAssetManifest, fingerprintPromptInput, generationVersionBundle, IDENTITY_CREATIVE_VERSION_BUNDLE, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
 const { assertPipelineCreationEnabled, assertPipelineExecutionEnabled, getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
@@ -428,6 +428,7 @@ async function analyzePromptOptimization(planId, actorInput) {
   const actorId = actor.id;
   const db = await readDatabase();
   const plan = planForAccess(db, planId, actor, "write");
+  assertPipelineExecutionEnabled(pipelineVersionForRead(plan));
   if (["confirmed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_ALREADY_PLANNED", "Planned or confirmed prompts cannot be re-analyzed");
   const standardAssets = plan.factsSnapshot.sourceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
   const styleReferenceAssets = plan.styleReferenceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
@@ -1082,10 +1083,8 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
   });
   const concept = plannedSuite.conceptSet.concepts[0];
   const versions = {
-    compilerVersion: "identity-creative-prompt-compiler-v1",
-    identitySchemaVersion: plan.productIdentityIr.schemaVersion,
-    creativeSchemaVersion: "identity-creative-item-v1",
-    layoutSchemaVersion: "layout-ir-v1"
+    ...IDENTITY_CREATIVE_VERSION_BUNDLE,
+    identitySchemaVersion: plan.productIdentityIr.schemaVersion
   };
   const assets = [
     ...plan.productIdentityIr.referenceAssets.map((reference) => ({

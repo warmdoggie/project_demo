@@ -168,6 +168,7 @@ async function runSlot(jobId, slotId) {
     await generationService.markSlotSaving(jobId, slotId);
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);
   } catch (error) {
+    if (error?.code === "PIPELINE_DISABLED") return;
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     if (error.recoveryPending && error.upstreamTaskId) {
       const recoveryWindowMs = Math.max(1, Number(process.env.APIMART_TASK_RECOVERY_WINDOW_MS || 30 * 60 * 1000));
@@ -290,6 +291,7 @@ function scheduleSlot(jobId, slotId, nextRetryAt) {
 
 async function expandGenerationJob(jobId) {
   const { job } = await jobContext(jobId);
+  assertPipelineExecutionEnabled(job.pipelineVersion || "legacy_v5");
   const now = Date.now();
   job.slots.forEach((slot) => {
     if (slotIsRunnable(slot, now)) scheduler.enqueue(workId(jobId, slot.id));
@@ -302,9 +304,9 @@ async function expandGenerationJob(jobId) {
 
 function enqueueGenerationJob(jobId) {
   void expandGenerationJob(jobId).catch((error) => {
-    console.error(`[generation-runner] enqueue ${jobId}`, error);
     const terminalExpansionFailure = error.code === "GENERATION_JOB_NOT_FOUND"
       || (Number(error.status) >= 400 && Number(error.status) < 500);
+    if (error.code !== "PIPELINE_DISABLED") console.error(`[generation-runner] enqueue ${jobId}`, error);
     if (terminalExpansionFailure || expansionRetryTimers.has(jobId)) return;
     const delayMs = Math.max(100, Number(process.env.GENERATION_ENQUEUE_RETRY_DELAY_MS || 1000));
     const timer = setTimeout(() => {
@@ -354,6 +356,7 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
     if (currentTask.sidebarHiddenAt) {
       throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
     }
+    assertPipelineExecutionEnabled(currentJob.pipelineVersion || "legacy_v5");
   }
   const resumableAcceptedRepair = ["waiting_recovery", "polling"].includes(currentSlot?.status)
     && currentSlot?.upstreamTaskId && currentSlot.providerStatus !== "failed";
@@ -424,6 +427,12 @@ async function recoverInterruptedJobs() {
   const scheduled = [];
   await updateDatabase((db) => {
     const generationJobs = db.generationJobs.map((job) => {
+      try {
+        assertPipelineExecutionEnabled(job.pipelineVersion || "legacy_v5");
+      } catch (error) {
+        if (error?.code === "PIPELINE_DISABLED") return job;
+        throw error;
+      }
       const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
       const recoveryNow = Date.now();
       const queuedSlots = job.slots?.filter((slot) => slot.status === "queued") || [];

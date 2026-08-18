@@ -1,6 +1,6 @@
 const { readDatabase } = require("../repositories/storageRepository");
 const { createHttpError } = require("../utils/errors");
-const { getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
+const { assertPipelineExecutionEnabled, getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const { findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
 
 function jobForRead(job) {
@@ -21,6 +21,7 @@ async function startPromptSuiteGeneration(planId, input = {}, actorInput) {
   if (plan.status !== "confirmed") {
     throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before suite generation");
   }
+  assertPipelineExecutionEnabled(resolvePipelineVersion({ pipelineVersion: plan.pipelineVersion || "legacy_v5" }));
 
   const suiteSlots = Array.isArray(plan.suiteSlots) && plan.suiteSlots.length
     ? plan.suiteSlots

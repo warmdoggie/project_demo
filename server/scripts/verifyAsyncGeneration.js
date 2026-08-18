@@ -950,13 +950,11 @@ async function main() {
       return { outputs: [{ body: Buffer.from("must-not-switch.png"), fileName: "must-not-switch.png", mimeType: "image/png" }] };
     };
     generationRunner.enqueueGenerationJob(persistenceSwitchJob.job.id);
-    const persistenceSwitch = await waitFor(async () => {
-      const detail = await generationService.getGenerationJob(persistenceSwitchJob.job.id);
-      return detail.job.status === "failed" || persistenceSwitchProviderCalls > 0 ? detail : null;
-    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const persistenceSwitch = await generationService.getGenerationJob(persistenceSwitchJob.job.id);
     expect(persistenceSwitchProviderCalls === 0, "A feature switch closed after snapshot persistence blocks Provider work");
-    expect(persistenceSwitch.job.slots[0].statusCode === 409 && persistenceSwitch.job.slots[0].errorMessage.includes("disabled"),
-      "The post-persistence feature switch retains a deterministic 409 failure");
+    expect(persistenceSwitch.job.slots[0].status === "submitting" && !persistenceSwitch.job.slots[0].failureCategory,
+      "The post-persistence feature switch does not rewrite the existing Job into a synthetic failure");
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
     providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
 
@@ -1104,17 +1102,12 @@ async function main() {
       pipelineVersion: "identity_creative_v1"
     });
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+    const disabledPipelineBefore = await generationService.getGenerationJob(disabledPipelineJob.job.id);
     generationRunner.enqueueGenerationJob(disabledPipelineJob.job.id);
-    const disabledPipeline = await waitFor(async () => {
-      const detail = await generationService.getGenerationJob(disabledPipelineJob.job.id);
-      return ["failed", "succeeded"].includes(detail.job.status) ? detail : null;
-    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const disabledPipeline = await generationService.getGenerationJob(disabledPipelineJob.job.id);
     expect(disabledPipelineProviderCalls === 0, "Disabled pipeline must not invoke the Provider");
-    expect(disabledPipeline.job.status === "failed" && disabledPipeline.job.slots[0].status === "failed", "Disabled pipeline records a terminal failed job and slot");
-    expect(Number(disabledPipeline.job.slots[0].attemptCount || 0) === 0, "Disabled pipeline must fail before slot submission");
-    expect(disabledPipeline.job.slots[0].failureCategory === "validation", "Disabled pipeline retains a deterministic validation category");
-    expect(disabledPipeline.job.slots[0].statusCode === 409, "Disabled pipeline retains the gate status code");
-    expect(disabledPipeline.job.slots[0].errorMessage === "identity_creative_v1 is disabled", "Disabled pipeline retains the gate message");
+    expect(JSON.stringify(disabledPipeline) === JSON.stringify(disabledPipelineBefore), "Disabled pipeline leaves the queued Job and slot unchanged");
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
     const recoveredDisabledPipelineTask = await taskService.createTask({
       title: "Recovered disabled identity pipeline", workflowType: "single", imageTypes: ["main"]
@@ -1127,16 +1120,13 @@ async function main() {
       pipelineVersion: "identity_creative_v1"
     });
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+    const recoveredDisabledBefore = await generationService.getGenerationJob(recoveredDisabledPipelineJob.job.id);
     await generationRunner.recoverInterruptedJobs();
-    const recoveredDisabledPipeline = await waitFor(async () => {
-      const detail = await generationService.getGenerationJob(recoveredDisabledPipelineJob.job.id);
-      return detail.job.status === "failed" ? detail : null;
-    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const recoveredDisabledPipeline = await generationService.getGenerationJob(recoveredDisabledPipelineJob.job.id);
     expect(disabledPipelineProviderCalls === 0, "Disabled recovered pipeline must not invoke the Provider");
-    expect(recoveredDisabledPipeline.job.slots[0].failureCategory === "validation"
-      && recoveredDisabledPipeline.job.slots[0].statusCode === 409
-      && recoveredDisabledPipeline.job.slots[0].errorMessage === "identity_creative_v1 is disabled",
-    "Disabled recovered pipeline retains deterministic gate diagnostics");
+    expect(JSON.stringify(recoveredDisabledPipeline) === JSON.stringify(recoveredDisabledBefore),
+      "Disabled startup recovery leaves the existing identity Job unchanged");
   } finally {
     generationProvider.generate = originalPipelineGateGenerate;
     if (previousPipelineGate === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
@@ -1169,13 +1159,11 @@ async function main() {
       return submitted;
     };
     generationRunner.enqueueGenerationJob(switchDuringSubmissionJob.job.id);
-    const switchDuringSubmission = await waitFor(async () => {
-      const detail = await generationService.getGenerationJob(switchDuringSubmissionJob.job.id);
-      return ["failed", "succeeded"].includes(detail.job.status) ? detail : null;
-    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const switchDuringSubmission = await generationService.getGenerationJob(switchDuringSubmissionJob.job.id);
     expect(switchDuringSubmissionProviderCalls === 0, "A closed switch between submission and Provider invocation blocks the Provider");
-    expect(switchDuringSubmission.job.status === "failed" && switchDuringSubmission.job.slots[0].failureCategory === "validation",
-      "A switch closed during submission retains a terminal validation failure");
+    expect(switchDuringSubmission.job.slots[0].status === "submitting" && !switchDuringSubmission.job.slots[0].failureCategory,
+      "A switch closed during submission does not rewrite the Job into a synthetic failure");
   } finally {
     generationProvider.generate = originalSwitchDuringSubmissionGenerate;
     generationService.markSlotSubmitting = originalMarkSlotSubmitting;

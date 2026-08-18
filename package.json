@@ -114,6 +114,7 @@
     "verify:generation-adoption-metrics": "node server/scripts/verifyGenerationAdoptionMetrics.js",
     "verify:generation-adoption-metrics-ui": "node server/scripts/verifyGenerationAdoptionMetricsUi.js",
     "verify:identity-creative-evaluation": "node server/scripts/verifyIdentityCreativeEvaluation.js",
+    "verify:identity-creative-rollout": "node server/scripts/verifyIdentityCreativeRollout.js",
     "verify:revision-deadline": "node server/scripts/verifyRevisionDeadline.js",
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",

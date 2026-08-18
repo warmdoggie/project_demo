@@ -25,7 +25,7 @@ function assertPipelineSupported(version) {
 
 function assertPipelineCreationEnabled(version, env = process.env) {
   assertPipelineSupported(version);
-  if (version === "identity_creative_v1" && String(env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED).toLowerCase() !== "true") {
+  if (version === "identity_creative_v1" && String(env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED).trim().toLowerCase() !== "true") {
     throw pipelineError(409, "PIPELINE_DISABLED", "identity_creative_v1 is disabled");
   }
   return version;

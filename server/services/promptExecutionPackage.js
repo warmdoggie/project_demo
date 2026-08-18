@@ -13,6 +13,12 @@ const PROMPT_VERSION_BUNDLE = Object.freeze({
   policyPackVersion: "temu-us-policy-2026-07",
   providerAdapterVersion: "apimart-gemini-v1"
 });
+const IDENTITY_CREATIVE_VERSION_BUNDLE = Object.freeze({
+  compilerVersion: "identity-creative-prompt-compiler-v1",
+  identitySchemaVersion: "product-identity-ir-v2",
+  creativeSchemaVersion: "identity-creative-item-v1",
+  layoutSchemaVersion: "layout-ir-v1"
+});
 
 function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
@@ -102,6 +108,7 @@ function createExecutionPackage(input) {
 }
 
 module.exports = {
+  IDENTITY_CREATIVE_VERSION_BUNDLE,
   PROMPT_COMPILER_VERSION,
   PROMPT_VERSION_BUNDLE,
   appendEnglishAdCopyInstruction,

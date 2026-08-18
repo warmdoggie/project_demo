@@ -1,0 +1,315 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const {
+  assessRolloutGate,
+  canCreateNewPlan,
+  meetsGate,
+  simulateRollback
+} = require("../services/identityCreativeRolloutGate");
+const { validateRuntimeConfig: validateRuntimeConfigRaw } = require("../config/validateRuntimeConfig");
+const {
+  assertPaidEvaluationAuthorized,
+  loadEvaluationSet,
+  parseEvaluationCliArgs,
+  runOfflineEvaluation
+} = require("../services/promptPipelineEvaluationService");
+const { assertPipelineCreationEnabled, getPromptPipeline, resolvePipelineVersion } = require("../services/promptPipelineRegistry");
+
+const TEST_DATABASE_URL = "postgresql://frame:frame_dev_password@127.0.0.1:5432/frame";
+const fixturePath = path.join(__dirname, "..", "fixtures", "identityCreativeEvaluationSet.json");
+const OFFLINE_CONTRACT_VERIFIERS = Object.freeze([
+  "verifyPromptCompiler.js",
+  "verifyPromptVisualIr.js",
+  "verifyPromptSuiteDiversity.js",
+  "verifyPromptOptimization.js",
+  "verifyPromptSuiteGeneration.js",
+  "verifyProviderContracts.js",
+  "verifyFidelityProvider.js",
+  "verifyIdentityFidelityRepair.js",
+  "verifyIdentityFidelityReportFlow.js",
+  "verifyPausedFidelityRepair.js",
+  "verifyMultiImageUpload.js",
+  "verifyGenerationAdoptionMetrics.js",
+  "verifyIdentityCreativeEvaluation.js"
+]);
+let cases = 0;
+
+function check(condition, message) {
+  cases += 1;
+  assert.ok(condition, message);
+}
+
+function validateRuntimeConfig(env = {}) {
+  return validateRuntimeConfigRaw({
+    NODE_ENV: "development",
+    STORAGE_DRIVER: "postgres",
+    DATABASE_URL: TEST_DATABASE_URL,
+    AI_PROVIDER: "mock",
+    ...env
+  });
+}
+
+async function expectCode(action, code, message) {
+  cases += 1;
+  await assert.rejects(action, (error) => error?.code === code, message);
+}
+
+function verifyRolloutMetrics() {
+  const accepted = {
+    evidenceKind: "controlled_paid_human_review",
+    anchorPass: 0.95,
+    repetition: 0.15,
+    fallbackCopy: 0,
+    adoptionLift: 0.01,
+    retryDelta: -0.01
+  };
+  check(meetsGate(accepted) === true, "The exact inclusive quality boundaries pass with real review evidence");
+  for (const mutation of [
+    { anchorPass: 0.949 },
+    { repetition: 0.151 },
+    { fallbackCopy: Number.EPSILON },
+    { adoptionLift: 0 },
+    { retryDelta: 0 },
+    { anchorPass: Number.NaN },
+    { retryDelta: undefined },
+    { evidenceKind: "offline_static_quality_proxy" }
+  ]) {
+    check(meetsGate({ ...accepted, ...mutation }) === false,
+      `Rollout gate rejects ${JSON.stringify(mutation)}`);
+  }
+  const assessment = assessRolloutGate({ ...accepted, evidenceKind: "offline_static_quality_proxy" });
+  check(assessment.passed === false && assessment.reason === "REAL_OUTCOME_EVIDENCE_REQUIRED",
+    "Offline request quality never masquerades as the production adoption/cost gate");
+}
+
+function verifyConfiguration() {
+  const enabledEnv = {
+    PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+    PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true",
+    AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "test-key",
+    APIMART_BASE_URL: "https://apimart.invalid/v1",
+    APIMART_IMAGE_MODEL: "nano-banana-pro",
+    VISUAL_ANALYZER_PROVIDER: "mock",
+    CREATIVE_CONCEPT_PLANNER_PROVIDER: "mock",
+    LAYOUT_PLANNER_PROVIDER: "mock",
+    COPY_AGENT_PROVIDER: "mock"
+  };
+  check(validateRuntimeConfig({}).errors.length === 0, "Runtime defaults remain classic-only legacy_v5/disabled");
+  check(validateRuntimeConfig({
+    PROMPT_PIPELINE_DEFAULT: "identity_creative_v1",
+    PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "false"
+  }).errors.some((message) => message.includes("cannot be identity_creative_v1")),
+  "An identity default cannot bypass the closed feature switch");
+  check(validateRuntimeConfig({ PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "yes" }).errors.some((message) => (
+    message.includes("PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED")
+  )), "Unsupported feature-switch values fail closed");
+  check(assertPipelineCreationEnabled("identity_creative_v1", {
+    PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: " TRUE "
+  }) === "identity_creative_v1", "Runtime gate and startup validation normalize the enabled switch identically");
+  assert.throws(() => assertPipelineCreationEnabled("identity_creative_v1", {
+    PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: " false "
+  }), (error) => error?.code === "PIPELINE_DISABLED");
+  cases += 1;
+  check(validateRuntimeConfig({
+    CREATIVE_CONCEPT_PLANNER_PROVIDER: "invalid provider",
+    LAYOUT_PLANNER_PROVIDER: "invalid provider"
+  }).errors.length === 0, "Disabled classic-only deployments ignore optional identity-only role configuration");
+  check(validateRuntimeConfig(enabledEnv).errors.length === 0, "A complete mock-role identity rollout configuration is valid offline");
+  check(validateRuntimeConfig({ ...enabledEnv, AI_PROVIDER: "openai", OPENAI_API_KEY: "test" }).errors.some((message) => (
+    message.includes("AI_PROVIDER=apimart")
+  )), "Enabled identity execution is pinned to APIMart");
+  check(validateRuntimeConfig({ ...enabledEnv, APIMART_IMAGE_MODEL: "other-model" }).errors.some((message) => (
+    message.includes("Nano Banana Pro")
+  )), "Enabled identity execution rejects an unverified image model");
+  check(validateRuntimeConfig({ ...enabledEnv, CREATIVE_CONCEPT_PLANNER_PROVIDER: "" }).errors.some((message) => (
+    message.includes("CREATIVE_CONCEPT_PLANNER_PROVIDER")
+  )), "Enabled identity planning requires its concept role");
+  check(validateRuntimeConfig({
+    ...enabledEnv,
+    VISUAL_ANALYZER_PROVIDER: "openai",
+    VISUAL_ANALYZER_MODEL: "gpt-5.6-sol",
+    PROMPT_PROVIDER_OPENAI_BASE_URL: "https://openai.invalid/v1",
+    PROMPT_PROVIDER_OPENAI_API_KEY: "test-key"
+  }).errors.some((message) => message.includes("Responses adapter")),
+  "Enabled identity roles reject a model whose required API style is unsupported");
+  check(validateRuntimeConfig({ ...enabledEnv, NODE_ENV: "production" }).errors.some((message) => (
+    message.includes("must use a real Provider in production")
+  )), "Production identity rollout rejects Mock prompt roles");
+}
+
+async function verifyOfflineEvaluationAndPaidAuthorization() {
+  const dataset = loadEvaluationSet(fixturePath);
+  const batchId = dataset.batches[0].id;
+  const offline = await runOfflineEvaluation(dataset, batchId);
+  check(offline.measurementKind === "offline_static_quality_proxy" && offline.providerCalls === 0,
+    "Offline fixed-set evaluation proves request quality only and reports zero Provider calls");
+  check(meetsGate({
+    evidenceKind: offline.measurementKind,
+    anchorPass: 1,
+    repetition: 0,
+    fallbackCopy: 0,
+    adoptionLift: 1,
+    retryDelta: -1
+  }) === false, "A perfect offline proxy cannot pass the production rollout gate");
+  check(assertPaidEvaluationAuthorized({ paid: false, batchId, env: {
+    ALLOW_PAID_IDENTITY_CREATIVE_EVAL: "true"
+  }, dataset }) === false, "ALLOW_PAID alone never authorizes an evaluation");
+  assert.throws(() => assertPaidEvaluationAuthorized({ paid: true, batchId: "", env: {
+    ALLOW_PAID_IDENTITY_CREATIVE_EVAL: "true"
+  }, dataset }), /--batch/);
+  cases += 1;
+  assert.throws(() => assertPaidEvaluationAuthorized({ paid: true, batchId, env: {}, dataset }), /ALLOW_PAID/);
+  cases += 1;
+  check(parseEvaluationCliArgs(["--paid", "--batch", batchId]).paid === true,
+    "Paid mode requires the explicit CLI marker and fixed batch ID together");
+}
+
+async function verifyRollbackExecutionBoundary() {
+  process.env.STORAGE_DRIVER = "json";
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-identity-rollout-"));
+  process.env.PROMPT_PIPELINE_DEFAULT = "identity_creative_v1";
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+  process.env.AI_PROVIDER = "mock";
+
+  let fetchCalls = 0;
+  const originalFetch = global.fetch;
+  global.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error("Rollout verification forbids fetch");
+  };
+
+  const generationProvider = require("../providers/generationProvider");
+  const originalGenerate = generationProvider.generate;
+  const originalCompileRequest = generationProvider.compileRequest;
+  let providerCalls = 0;
+  generationProvider.generate = async () => { providerCalls += 1; throw new Error("Provider must remain unreachable"); };
+  generationProvider.compileRequest = async () => { providerCalls += 1; throw new Error("Provider compiler must remain unreachable"); };
+
+  try {
+    const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
+    const generationService = require("../services/generationService");
+    const generationRunner = require("../services/generationRunner");
+    const promptOptimizationService = require("../services/promptOptimizationService");
+    const { startPromptSuiteGeneration } = require("../services/promptSuiteGenerationService");
+    const actor = { id: "designer_rollout", role: "designer" };
+    await ensureDatabase();
+    await updateDatabase((db) => ({
+      ...db,
+      tasks: [{ id: "task_identity", ownerUserId: actor.id, ownershipState: "owned", workflowType: "suite" }],
+      promptOptimizationPlans: [
+        { id: "plan_identity", taskId: "task_identity", pipelineVersion: "identity_creative_v1", status: "confirmed", suiteSlots: [{ slotInstanceId: "hero:1", slotIndex: 1, slotType: "hero" }] },
+        { id: "plan_identity_draft", taskId: "task_identity", pipelineVersion: "identity_creative_v1", status: "draft", factsSnapshot: { sourceAssetIds: [] }, styleReferenceAssetIds: [], selectedSlotIds: [] },
+        { id: "plan_historical", taskId: "task_identity", status: "draft" }
+      ],
+      promptOptimizationItems: [{ id: "item_identity", taskId: "task_identity", planId: "plan_identity", pipelineVersion: "identity_creative_v1", slotInstanceId: "hero:1", slotIndex: 1, slotType: "hero" }],
+      generationJobs: [{
+        id: "job_identity", taskId: "task_identity", promptOptimizationItemId: "item_identity", pipelineVersion: "identity_creative_v1",
+        status: "running", requestedCount: 1, inputAssetIds: [], slots: [{ id: "slot_identity", index: 1, status: "polling", upstreamTaskId: "accepted-task-1", providerStatus: "submitted", attemptCount: 1 }]
+      }],
+      generatedVersions: [{ id: "version_identity", taskId: "task_identity", jobId: "job_identity", slotId: "slot_identity", promptOptimizationItemId: "item_identity" }]
+    }));
+
+    check(resolvePipelineVersion({}, {}) === "legacy_v5", "No selection still resolves to the legacy fallback");
+    check(resolvePipelineVersion({ pipelineVersion: "legacy_v5" }, {
+      PROMPT_PIPELINE_DEFAULT: "identity_creative_v1",
+      PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true"
+    }) === "legacy_v5", "An explicit legacy Plan stays legacy while identity is enabled");
+    check(resolvePipelineVersion({}, {
+      PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+      PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "false"
+    }) === "legacy_v5", "Rollback resolves new unversioned selection to legacy");
+    check(canCreateNewPlan({ defaultVersion: "identity_creative_v1", enabled: false }) === false,
+      "Closed identity default cannot create a new Plan");
+
+    const identityRead = await promptOptimizationService.getPromptOptimization("plan_identity", actor);
+    const historicalRead = await promptOptimizationService.getPromptOptimization("plan_historical", actor);
+    check(identityRead.plan.pipelineVersion === "identity_creative_v1", "Stored identity records remain readable after rollback");
+    check(historicalRead.plan.pipelineVersion === "legacy_v5", "Historical missing versions read as legacy without backfill");
+    const before = await readDatabase();
+
+    await expectCode(() => promptOptimizationService.createPromptOptimization({
+      taskId: "task_identity", pipelineVersion: "identity_creative_v1"
+    }, actor), "PIPELINE_DISABLED", "Rollback blocks identity Plan creation");
+    await expectCode(() => promptOptimizationService.analyzePromptOptimization("plan_identity_draft", actor),
+      "PIPELINE_DISABLED", "Rollback blocks identity analysis execution");
+    await expectCode(() => promptOptimizationService.generatePlanItems("plan_identity", actor),
+      "PIPELINE_DISABLED", "Rollback blocks identity planning execution");
+    await expectCode(() => promptOptimizationService.startItemGeneration("item_identity", {}, actor),
+      "PIPELINE_DISABLED", "Rollback blocks identity item generation");
+    await expectCode(() => startPromptSuiteGeneration("plan_identity", {}, actor),
+      "PIPELINE_DISABLED", "Rollback blocks identity suite generation even when an old Job exists");
+    await expectCode(() => generationService.createFidelityRepairJob("version_identity", actor),
+      "PIPELINE_DISABLED", "Rollback blocks identity repair before canonical state changes");
+    await expectCode(() => generationRunner.retryGenerationSlot("job_identity", "slot_identity", actor),
+      "PIPELINE_DISABLED", "Rollback blocks polling an already accepted Provider task");
+    const recovered = await generationRunner.recoverInterruptedJobs();
+    check(!recovered.includes("job_identity"), "Startup recovery does not execute or rewrite disabled identity Jobs");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const after = await readDatabase();
+    check(JSON.stringify(after) === JSON.stringify(before), "Every rollback-blocked operation leaves stored records byte-for-byte unchanged");
+    check(after.generationJobs.length === before.generationJobs.length, "Rollback creates no Generation Job");
+    check(after.generationJobs[0].slots[0].upstreamTaskId === "accepted-task-1", "Rollback preserves the accepted Provider task for audit without resubmission");
+    check(providerCalls === 0 && fetchCalls === 0, "Dry-run and rollback invoke no Provider compiler, Provider, or fetch boundary");
+
+    const sourceEnv = { PROMPT_PIPELINE_DEFAULT: "identity_creative_v1", PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true", KEEP: "unchanged" };
+    const sourceSnapshot = JSON.stringify(sourceEnv);
+    const rollback = simulateRollback(sourceEnv);
+    check(JSON.stringify(sourceEnv) === sourceSnapshot, "Rollback dry-run never mutates the supplied environment");
+    check(rollback.proposedEnv.PROMPT_PIPELINE_DEFAULT === "legacy_v5"
+      && rollback.proposedEnv.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED === "false",
+    "Rollback dry-run proposes exactly the two safe environment values");
+    check(rollback.sideEffects.deployments === 0 && rollback.sideEffects.deletedRecords === 0
+      && rollback.sideEffects.cancelledJobs === 0 && rollback.sideEffects.resubmittedJobs === 0,
+    "Rollback simulation has no deployment, deletion, cancellation, or resubmission side effect");
+  } finally {
+    generationProvider.generate = originalGenerate;
+    generationProvider.compileRequest = originalCompileRequest;
+    global.fetch = originalFetch;
+  }
+}
+
+function verifyTaskContractMatrix() {
+  for (const fileName of OFFLINE_CONTRACT_VERIFIERS) {
+    const childEnv = { ...process.env, NODE_ENV: "test", PROMPT_PIPELINE_DEFAULT: "legacy_v5" };
+    delete childEnv.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    const result = spawnSync(process.execPath, [path.join(__dirname, fileName)], {
+      cwd: path.resolve(__dirname, "..", ".."),
+      encoding: "utf8",
+      env: childEnv,
+      timeout: 120000,
+      windowsHide: true
+    });
+    check(result.status === 0,
+      `${fileName} failed in offline rollout aggregation:\n${result.stdout || ""}\n${result.stderr || ""}`);
+    if (fileName === "verifyIdentityCreativeEvaluation.js") {
+      check(/"providerCalls"\s*:\s*0/.test(result.stdout),
+        "Fixed evaluation aggregation explicitly reports zero Provider calls");
+    }
+  }
+}
+
+async function main() {
+  verifyRolloutMetrics();
+  verifyConfiguration();
+  await verifyOfflineEvaluationAndPaidAuthorization();
+  await verifyRollbackExecutionBoundary();
+  verifyTaskContractMatrix();
+  check(getPromptPipeline("legacy_v5").version === "legacy_v5"
+    && getPromptPipeline("identity_creative_v1").version === "identity_creative_v1",
+  "Both rollout and fallback pipeline registrations remain available");
+  console.log(JSON.stringify({ ok: true, cases, providerCalls: 0, fetchCalls: 0, paid: false }, null, 2));
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = { main };

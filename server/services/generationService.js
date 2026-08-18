@@ -695,6 +695,9 @@ async function createGenerationJob(taskId, input, actorInput) {
 async function createFidelityRepairJob(versionId, actorInput) {
   const actor = normalizeActor(actorInput);
   const initial = await readDatabase();
+  const sourceVersion = initial.generatedVersions.find((candidate) => candidate.id === versionId);
+  const sourceJob = sourceVersion && initial.generationJobs.find((candidate) => candidate.id === sourceVersion.jobId);
+  if (sourceJob) assertPipelineCreationEnabled(sourceJob.pipelineVersion || "legacy_v5");
   const initialBinding = fidelityRepairBindingForSource(initial, versionId);
   const initialContext = canonicalIdentityRepairContext(initial, versionId, initialBinding);
   const task = initial.tasks.find((candidate) => candidate.id === initialContext.version.taskId);
