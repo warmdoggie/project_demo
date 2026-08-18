@@ -742,15 +742,6 @@ async function resolveAsyncImageTask(response, config, input = {}) {
       });
     }
 
-    if (!taskIsPending(status) && attempt > 1) {
-      throw providerError(`task ${taskId} completed without images. Shape: ${JSON.stringify(responseShape(statusResponse))}`, {
-        provider: config.providerLabel,
-        upstreamTaskId: taskId,
-        providerStatus: status,
-        failureCategory: "invalid_response"
-      });
-    }
-
     await sleep(intervalMs, input.signal);
   }
 

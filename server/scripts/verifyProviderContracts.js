@@ -1027,6 +1027,36 @@ async function main() {
     expect(!terminalMessageFailure.message.includes("prohibited words or images"),
       "Terminal data.message raw policy copy must not cross the Provider boundary");
 
+    let reconciliationSubmitCalls = 0;
+    let reconciliationPollCalls = 0;
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        reconciliationSubmitCalls += 1;
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_empty_completion" }] });
+      }
+      reconciliationPollCalls += 1;
+      if (reconciliationPollCalls === 1) {
+        return jsonResponse({ data: {
+          id: "task_empty_completion", status: "processing", message: "Queue is active"
+        } });
+      }
+      if (reconciliationPollCalls <= 3) {
+        return jsonResponse({ data: { id: "task_empty_completion", status: "completed", progress: 100 } });
+      }
+      return jsonResponse({ data: {
+        id: "task_empty_completion",
+        status: "completed",
+        result: { images: [{ url: "https://cdn.example.test/reconciled.png" }] }
+      } });
+    };
+    const reconciled = await apimartProvider.generate({
+      prompt: { userPrompt: "reconcile accepted task" }, modelConfig: {}, requestedCount: 1
+    });
+    expect(reconciled.outputs.length === 1,
+      "A later image resolves a temporarily empty completion");
+    expect(reconciliationSubmitCalls === 1 && reconciliationPollCalls === 4,
+      "Empty completion reconciliation polls one accepted task without resubmission");
+
     let unsupportedRequestCount = 0;
     global.fetch = async () => {
       unsupportedRequestCount += 1;
@@ -1141,7 +1171,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 76, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 78, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {
