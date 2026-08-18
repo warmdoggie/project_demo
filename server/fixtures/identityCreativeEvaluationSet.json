@@ -1,0 +1,80 @@
+{
+  "datasetVersion": "identity-creative-eval-v1",
+  "rubricVersion": "identity-creative-static-rubric-v1",
+  "fixtures": [
+    {
+      "caseId": "transparent_reflective_bottle",
+      "syntheticDescriptor": "transparent reflective pump bottle with dense small label text on one white-background identity view",
+      "traits": ["transparent", "reflective", "small_text", "single_white_background"],
+      "productCategory": "beauty",
+      "slotSnapshot": ["hero", "product_detail"],
+      "factSnapshotHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "assetSnapshotHashes": ["1111111111111111111111111111111111111111111111111111111111111111"],
+      "aspectRatio": "1:1",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "results": {
+        "legacy_v5:gpt-image-1": { "requiredAnchorCount": 6, "requiredAnchorsPassed": 4, "obviousSuiteRepetition": true, "copyText": "Discover the Details", "productSpecificCopy": false, "promptValid": true, "requestValid": true },
+        "identity_creative_v1:nano-banana-pro": { "requiredAnchorCount": 6, "requiredAnchorsPassed": 6, "obviousSuiteRepetition": false, "copyText": "Clear form, precise pump geometry", "productSpecificCopy": true, "promptValid": true, "requestValid": true }
+      }
+    },
+    {
+      "caseId": "dual_head_device",
+      "syntheticDescriptor": "multi-component dual-head handheld device with asymmetric controls and two verified viewing angles",
+      "traits": ["multi_component_dual_head", "multi_angle"],
+      "productCategory": "electronics",
+      "slotSnapshot": ["hero", "multi_angle"],
+      "factSnapshotHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "assetSnapshotHashes": ["2222222222222222222222222222222222222222222222222222222222222222", "3333333333333333333333333333333333333333333333333333333333333333"],
+      "aspectRatio": "4:5",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "results": {
+        "legacy_v5:gpt-image-1": { "requiredAnchorCount": 8, "requiredAnchorsPassed": 5, "obviousSuiteRepetition": true, "copyText": "See Every Angle", "productSpecificCopy": false, "promptValid": true, "requestValid": true },
+        "identity_creative_v1:nano-banana-pro": { "requiredAnchorCount": 8, "requiredAnchorsPassed": 8, "obviousSuiteRepetition": false, "copyText": "Two heads, one unmistakable silhouette", "productSpecificCopy": true, "promptValid": true, "requestValid": true }
+      }
+    },
+    {
+      "caseId": "multi_sku_packaging",
+      "syntheticDescriptor": "three color SKUs with packaging box and two verified accessories",
+      "traits": ["multi_sku", "packaging_accessories"],
+      "productCategory": "home",
+      "slotSnapshot": ["sku_series", "accessories"],
+      "factSnapshotHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "assetSnapshotHashes": ["4444444444444444444444444444444444444444444444444444444444444444"],
+      "aspectRatio": "1:1",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "results": {
+        "legacy_v5:gpt-image-1": { "requiredAnchorCount": 9, "requiredAnchorsPassed": 6, "obviousSuiteRepetition": false, "copyText": "Explore the Product", "productSpecificCopy": false, "promptValid": true, "requestValid": true },
+        "identity_creative_v1:nano-banana-pro": { "requiredAnchorCount": 9, "requiredAnchorsPassed": 9, "obviousSuiteRepetition": false, "copyText": "Three verified finishes, complete accessory set", "productSpecificCopy": true, "promptValid": true, "requestValid": true }
+      }
+    },
+    {
+      "caseId": "multi_style_reference",
+      "syntheticDescriptor": "single product identity with editorial, architectural, and playful color style descriptors",
+      "traits": ["multi_style", "single_white_background"],
+      "productCategory": "apparel",
+      "slotSnapshot": ["hero", "usage_scene"],
+      "factSnapshotHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "assetSnapshotHashes": ["5555555555555555555555555555555555555555555555555555555555555555", "6666666666666666666666666666666666666666666666666666666666666666"],
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "results": {
+        "legacy_v5:gpt-image-1": { "requiredAnchorCount": 5, "requiredAnchorsPassed": 4, "obviousSuiteRepetition": true, "copyText": "Made to Stand Out", "productSpecificCopy": false, "promptValid": true, "requestValid": true },
+        "identity_creative_v1:nano-banana-pro": { "requiredAnchorCount": 5, "requiredAnchorsPassed": 5, "obviousSuiteRepetition": false, "copyText": "The verified profile, staged three distinct ways", "productSpecificCopy": true, "promptValid": true, "requestValid": true }
+      }
+    }
+  ],
+  "batches": [
+    {
+      "id": "identity-creative-fixed-ab-v1",
+      "fixtureIds": ["transparent_reflective_bottle", "dual_head_device", "multi_sku_packaging", "multi_style_reference"],
+      "arms": [
+        { "pipelineVersion": "legacy_v5", "model": "gpt-image-1" },
+        { "pipelineVersion": "identity_creative_v1", "model": "nano-banana-pro" }
+      ]
+    }
+  ]
+}

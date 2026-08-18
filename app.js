@@ -741,6 +741,7 @@ const workspaceRefreshCoordinator = window.FrameWorkspaceRefreshCoordinator.crea
     setText("#workspaceGeneratedImageCount", "0");
     setText("#workspaceAdoptedImageCount", "0");
     setText("#workspaceAdoptionRate", "0.0%");
+    setText("#workspaceFirstGenerationAdoptionRate", "--");
   }
 });
 let directVisualAnalysisWorkspace = null;
@@ -4326,6 +4327,10 @@ function formatAdoptionRate(value) {
   return `${(normalized * 100).toFixed(1)}%`;
 }
 
+function formatOptionalRate(value) {
+  return value === null || value === undefined ? "--" : formatAdoptionRate(value);
+}
+
 async function renderWorkspace() {
   const message = document.querySelector("#workspaceMessage");
   if (message) {
@@ -4346,6 +4351,7 @@ async function renderWorkspace() {
       setText("#workspaceGeneratedImageCount", String(metrics.generatedImageCount));
       setText("#workspaceAdoptedImageCount", String(metrics.adoptedImageCount));
       setText("#workspaceAdoptionRate", formatAdoptionRate(metrics.adoptionRate));
+      setText("#workspaceFirstGenerationAdoptionRate", formatOptionalRate(metrics.firstGenerationAdoptionRate));
       setText("#workspaceTaskHint", tasks.length ? `最近 ${tasks.length} 条` : "暂无任务");
       setText("#systemUser", currentUser ? `${currentUser.name || currentUser.email} · ${roleLabel(currentUser.role)}` : "未登录");
       setText("#systemAuth", health.authRequired ? "已开启" : "未开启");

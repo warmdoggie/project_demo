@@ -571,6 +571,7 @@ async function deleteTask(id, actorInput, options = {}) {
       imageProcessingJobs: db.imageProcessingJobs.filter((item) => !belongsToTask(item)),
       generationJobs: db.generationJobs.filter((item) => !belongsToTask(item)),
       generatedVersions: db.generatedVersions.filter((item) => !belongsToTask(item)),
+      generationOutcomes: (db.generationOutcomes || []).filter((item) => !belongsToTask(item)),
       promptOptimizationPlans: db.promptOptimizationPlans.filter((item) => !belongsToTask(item)),
       promptOptimizationItems: db.promptOptimizationItems.filter((item) => !belongsToTask(item)),
       verificationReports: db.verificationReports.filter((item) => !belongsToTask(item)),

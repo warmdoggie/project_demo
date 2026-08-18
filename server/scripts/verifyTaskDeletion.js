@@ -29,6 +29,10 @@ async function main() {
     { id: "report_a", versionId: "version_a" },
     { id: "report_b", versionId: "version_b" }
   ];
+  database.current.generationOutcomes = [
+    { id: "outcome_a", taskId: "task_a", versionId: "version_a", outcome: "accepted" },
+    { id: "outcome_b", taskId: "task_b", versionId: "version_b", outcome: "copy_error" }
+  ];
   database.current.fidelityRepairContexts = [
     { id: "repair_context_a", jobId: "job_a", sourceVersionId: "version_a" },
     { id: "repair_context_b", jobId: "job_b", sourceVersionId: "version_b" }
@@ -83,6 +87,7 @@ async function main() {
     assert.equal(database.current.tasks.some((item) => item.id === "task_a"), false);
     for (const name of [
       "assets", "imageProcessingJobs", "generationJobs", "generatedVersions",
+      "generationOutcomes",
       "promptOptimizationPlans", "promptOptimizationItems", "verificationReports",
       "fidelityRepairContexts",
       "revisionBatches", "revisionRequests", "reviewRecords", "precisionItems",
