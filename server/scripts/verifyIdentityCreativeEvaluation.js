@@ -342,6 +342,7 @@ async function verify() {
   assert.equal(preflightNetworkCalls, 0, "an invalid later arm causes zero paid submissions for the whole batch");
 
   const validOutputBase64 = legacyArtifacts[0].exactRequest.body.images[0].dataUrl.split(",")[1];
+  const validOutputBytes = Buffer.from(validOutputBase64, "base64");
   const validJpegBase64 = "/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJUAB//Z";
   const validWebpBase64 = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
   const completePaidEnv = {
@@ -460,6 +461,12 @@ async function verify() {
       APIMART_TASK_POLL_ATTEMPTS: "3"
     },
     sleep: async () => {},
+    downloadImage: async () => ({
+      body: validOutputBytes,
+      fileName: "paid-evaluation.png",
+      mimeType: "image/png",
+      size: validOutputBytes.length
+    }),
     fetchImpl: async (_url, options) => {
       assert.equal(options.redirect, "error");
       if (options.method === "POST") {
@@ -478,6 +485,32 @@ async function verify() {
   assert.equal(apimartSubmissions, 1);
   assert.equal(apimartPolls, 2, "polling the accepted task never creates another submission");
 
+  const unreachableOutputTransport = createOneShotImageTransport({
+    env: completePaidEnv,
+    fetchImpl: async () => jsonResponse({ data: [{ url: "https://cdn.invalid/unreachable.png" }] }),
+    downloadImage: async () => { throw new Error("unreachable output"); }
+  });
+  await assert.rejects(
+    unreachableOutputTransport(identityArtifacts[0].exactRequest),
+    (error) => error.failureCategory === "invalid_response",
+    "APIMart URL outputs must be downloaded and decoded before they count as images"
+  );
+  const corruptOutputTransport = createOneShotImageTransport({
+    env: completePaidEnv,
+    fetchImpl: async () => jsonResponse({ data: [{ url: "https://cdn.invalid/corrupt.png" }] }),
+    downloadImage: async () => ({
+      body: Buffer.from("not-an-image"),
+      fileName: "corrupt.png",
+      mimeType: "image/png",
+      size: 12
+    })
+  });
+  await assert.rejects(
+    corruptOutputTransport(identityArtifacts[0].exactRequest),
+    (error) => error.failureCategory === "invalid_response",
+    "APIMart URL outputs with image-like metadata but corrupt bytes must not count"
+  );
+
   const apimartOutputCases = [
     [{ data: [{ url: "https://cdn.invalid/direct.png" }] }, 1],
     [{ data: [{ b64_json: validJpegBase64 }, { b64_json: validWebpBase64 }] }, 2],
@@ -489,6 +522,12 @@ async function verify() {
   for (const [payload, expectedCount] of apimartOutputCases) {
     const transport = createOneShotImageTransport({
       env: completePaidEnv,
+      downloadImage: async () => ({
+        body: validOutputBytes,
+        fileName: "paid-evaluation.png",
+        mimeType: "image/png",
+        size: validOutputBytes.length
+      }),
       fetchImpl: async () => jsonResponse(payload)
     });
     assert.equal((await transport(identityArtifacts[0].exactRequest)).outputCount, expectedCount);

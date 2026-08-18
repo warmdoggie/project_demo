@@ -2,6 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { detectedImageType } = require("../middleware/upload");
+const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
 const { stableValue } = require("./promptExecutionPackage");
 
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -232,10 +233,26 @@ function imageUrl(value) {
   }
 }
 
-async function imageToken(item, profile) {
+async function downloadedImageToken(value, downloadImage) {
+  const url = imageUrl(value);
+  if (!url) return "";
+  try {
+    const output = await downloadImage(url, { maxBytes: MAX_OUTPUT_IMAGE_BYTES, prefix: "paid-evaluation" });
+    const bytes = Buffer.isBuffer(output?.body) ? output.body : Buffer.from(output?.body || []);
+    if (!bytes.length || bytes.length > MAX_OUTPUT_IMAGE_BYTES) return "";
+    const detected = await detectedImageType(bytes);
+    return ["image/png", "image/jpeg", "image/webp"].includes(detected?.mimeType)
+      ? `sha256:${sha256(bytes)}`
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+async function imageToken(item, profile, downloadImage) {
   if (typeof item === "string") {
     const url = profile === "apimart_json_image_urls_v1" ? imageUrl(item) : "";
-    return url ? `url:${url}` : "";
+    return downloadedImageToken(url, downloadImage);
   }
   if (!item || typeof item !== "object" || Array.isArray(item)) return "";
   const base64 = await imageBytes(item.b64_json);
@@ -243,18 +260,17 @@ async function imageToken(item, profile) {
   const rawUrl = profile === "openai_images_edit_multipart_v1"
     ? item.url
     : (item.url || item.image_url?.url || item.imageUrl?.url || item.image_url || item.imageUrl);
-  const url = imageUrl(rawUrl);
-  return url ? `url:${url}` : "";
+  return downloadedImageToken(rawUrl, downloadImage);
 }
 
-async function uniqueImageCount(items, profile) {
-  const tokens = await Promise.all(items.map((item) => imageToken(item, profile)));
+async function uniqueImageCount(items, profile, downloadImage) {
+  const tokens = await Promise.all(items.map((item) => imageToken(item, profile, downloadImage)));
   return new Set(tokens.filter(Boolean)).size;
 }
 
-async function outputCount(profile, payload) {
+async function outputCount(profile, payload, downloadImage) {
   if (profile === "openai_images_edit_multipart_v1") {
-    return uniqueImageCount(Array.isArray(payload?.data) ? payload.data : [], profile);
+    return uniqueImageCount(Array.isArray(payload?.data) ? payload.data : [], profile, downloadImage);
   }
   if (profile !== "apimart_json_image_urls_v1") return 0;
   const items = [];
@@ -268,7 +284,7 @@ async function outputCount(profile, payload) {
   } else if (payload?.data && typeof payload.data === "object") {
     items.push(payload.data);
   }
-  return uniqueImageCount(items, profile);
+  return uniqueImageCount(items, profile, downloadImage);
 }
 
 function endpoint(baseUrl, route) {
@@ -344,8 +360,14 @@ function openAiMultipartBody(body) {
   return form;
 }
 
-function createOneShotImageTransport({ env = process.env, fetchImpl = global.fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+function createOneShotImageTransport({
+  env = process.env,
+  fetchImpl = global.fetch,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  downloadImage = downloadGeneratedImage
+} = {}) {
   if (typeof fetchImpl !== "function") fail("Paid evaluation requires an explicit fetch transport");
+  if (typeof downloadImage !== "function") fail("Paid evaluation requires an image output downloader");
   const configurations = new Map();
   const configurationFor = (request) => {
     const key = `${request.transportProfile}:${request.snapshot.bodySha256}`;
@@ -370,14 +392,14 @@ function createOneShotImageTransport({ env = process.env, fetchImpl = global.fet
     if (!response.ok) throw new Error(`${provider} paid evaluation submit failed (${response.status}): ${responseMessage(payload, response.status)}`);
 
     if (provider === "openai") {
-      const count = await outputCount(request.transportProfile, payload);
+      const count = await outputCount(request.transportProfile, payload, downloadImage);
       if (!count) invalidResponse("OpenAI paid evaluation returned no valid image outputs");
       return { outputCount: count, provider, model: request.model };
     }
 
     let state = taskState(payload);
     if (!["pending", "queued", "running", "processing", "submitted", "created"].includes(state.status)) {
-      const count = await outputCount(request.transportProfile, payload);
+      const count = await outputCount(request.transportProfile, payload, downloadImage);
       if (!count) invalidResponse("APIMart paid evaluation returned neither a task nor valid image outputs");
       return { outputCount: count, provider, model: request.model };
     }
@@ -398,7 +420,7 @@ function createOneShotImageTransport({ env = process.env, fetchImpl = global.fet
         throw new Error(`apimart paid evaluation task failed: ${responseMessage(state.value, state.status)}`);
       }
       if (!["pending", "queued", "running", "processing", "submitted", "created"].includes(state.status)) {
-        const count = await outputCount(request.transportProfile, pollPayload);
+        const count = await outputCount(request.transportProfile, pollPayload, downloadImage);
         if (!count) invalidResponse("APIMart paid evaluation task completed without valid image outputs");
         return { outputCount: count, provider, model: request.model, upstreamTaskId: state.id };
       }
