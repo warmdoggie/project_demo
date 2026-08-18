@@ -46,6 +46,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-15`
 - Supersedes: None
 
+## `精修 A 提交后切换并提交 B，两个任务互相干扰`
+
+- Module: `precisionWorkspace.js`, `server/scripts/verifyPrecisionUi.js`
+- Trigger: 在精修任务 A 点击“执行严格精修”，趁素材解析或生成轮询尚未完成时打开精修任务 B；继续编辑或提交 B，并等待 A 返回。
+- Error signature: A 的进度、完成、失败或按钮清理覆盖 B 的画布；A 完成后可能请求 B 的 `/precision-workspace`；素材解析窗口内，A 的点击可能向 B 的 `itemId` 提交 exact edit。修复前回归首先失败于 `Opening precision B aborts A polling`，新建任务窗口失败于 `A aborted workspace creation cannot replace B feedback`。
+- Misleading wrapper: 后端 A、B GenerationJob 可以都正常排队或完成，因此侧栏看起来支持并发；干扰发生在共享精修前端状态和 DOM 投影，容易被误判为 Provider 或调度器串任务。
+- Root cause: `runEdit`、`resolveLibrarySelections` 和完成刷新跨越多个 `await` 后继续读取全局可变的 `state.taskId`、`state.itemId` 和素材数组；精修打开路径只有 open token，但 exact-edit 操作没有捕获提交身份、没有 AbortController，也没有在进度、完成、错误和 finally 回写前验证投影所有权。切换到 B 后，A 因而沿用 B 的当前身份和共享 DOM。
+- Fix: 在任何异步精修准备前建立包含 `taskId`、`itemId`、`openToken` 和专属 AbortController 的操作上下文；素材解析、exact-edit URL、轮询和完成刷新只使用该上下文。打开或重置工作区时中止旧浏览器工作，所有状态与 DOM 回写先验证操作仍拥有当前投影；中止轮询不取消已经由服务端接受的 Provider Job。
+- Regression test: `verifyStalePrecisionEditCannotMutateNewWorkspace`, `verifyStalePrecisionPreparationCannotSubmitToNewWorkspace`, and `verifyStaleNewPrecisionPreparationIsSilent` in `server/scripts/verifyPrecisionUi.js` cover post-submit polling, pre-submit reference resolution, and new-workspace creation races.
+- Verification: `npm.cmd run verify:precision-ui`; `npm.cmd run verify:precision-domain`; `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-region-selection`; `npm.cmd run verify:precision-region-selection-http`; `npm.cmd run verify:workspace-ui`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run encoding:check`
+- Evidence: `a03e5f3` plus observed RED/GREEN verifier output on `2026-08-18`.
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
 **Image uploads**
 
 ## `Image file extension and declared MIME type do not agree`
