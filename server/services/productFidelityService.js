@@ -1,10 +1,12 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const crypto = require("crypto");
 const { appendAuditLog } = require("./auditService");
 const { REQUIRED_CHECK_KEYS, verifyProductFidelity } = require("../providers/fidelityProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { patchSlot, summarizeSlots } = require("./generationState");
 const { normalizeIdentityFidelityChecks, planFidelityRepair } = require("./fidelityRepairPlanner");
+const { stableValue } = require("./promptExecutionPackage");
 const { forbiddenPhraseValues } = require("./identityCreativeForbidPolicy");
 const {
   normalizeActor,
@@ -43,6 +45,10 @@ function resolveStatus(checks, threshold = Number(process.env.FIDELITY_SCORE_THR
 function scoreChecks(checks) {
   if (!checks.length) return 0;
   return Number((checks.reduce((sum, check) => sum + Number(check.score ?? check.confidence ?? 0), 0) / checks.length).toFixed(3));
+}
+
+function fidelityReportSha256(report) {
+  return crypto.createHash("sha256").update(JSON.stringify(stableValue(report))).digest("hex");
 }
 
 async function verifyGeneratedVersion(versionId, actorId = "system") {
@@ -104,6 +110,7 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
     ? status === "passed" ? null : planFidelityRepair({
       report: { status, failureCategory, checks },
       productIdentityIr: plan.productIdentityIr,
+      generatedAsset,
       resolvedCreative,
       providerCapabilities: { guidedEdit: job.operationMode === "guided_edit" }
     })
@@ -135,12 +142,13 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
       ...current.generatedVersions.find((candidate) => candidate.id === versionId),
       verificationStatus: report.status,
       verificationScore: report.score,
-      verificationReportId: report.id
+      verificationReportId: report.id,
+      verificationReportSha256: fidelityReportSha256(report)
     };
     return appendAuditLog({
       ...current,
       generatedVersions: current.generatedVersions.map((candidate) => candidate.id === versionId ? updatedVersion : candidate),
-      verificationReports: [report, ...current.verificationReports.filter((candidate) => candidate.versionId !== versionId)]
+      verificationReports: [report, ...current.verificationReports]
     }, {
       actorId,
       action: "verification.completed",
@@ -154,7 +162,9 @@ async function verifyGeneratedVersion(versionId, actorId = "system") {
 }
 
 function buildVerificationReport(db, version) {
-  const report = db.verificationReports.find((candidate) => candidate.versionId === version?.id);
+  const report = version?.verificationReportId
+    ? db.verificationReports.find((candidate) => candidate.id === version.verificationReportId)
+    : db.verificationReports.find((candidate) => candidate.versionId === version?.id);
   if (!report) throw createHttpError(404, "NOT_FOUND", "Verification report was not found");
   const item = db.promptOptimizationItems.find((candidate) => candidate.id === version?.promptOptimizationItemId);
   const summarizeAsset = (asset) => asset ? ({
@@ -195,7 +205,9 @@ async function manualApproveVerification(versionId, reason, actorInput) {
   if (!normalizedReason) throw createHttpError(400, "VALIDATION_ERROR", "Manual approval reason is required");
   let updated;
   await updateDatabase((db) => {
-    const report = db.verificationReports.find((candidate) => candidate.versionId === versionId);
+    const report = currentVersion.verificationReportId
+      ? db.verificationReports.find((candidate) => candidate.id === currentVersion.verificationReportId)
+      : db.verificationReports.find((candidate) => candidate.versionId === versionId);
     if (!report) throw createHttpError(404, "NOT_FOUND", "Verification report was not found");
     if (report.status !== "manual_review_required" || report.checks.some((check) => (
       check.required && (check.state === "mismatch" || check.status === "failed")
@@ -226,7 +238,7 @@ async function manualApproveVerification(versionId, reason, actorInput) {
     const approvedJob = generationJobs.find((job) => job.id === version?.jobId);
     return appendAuditLog({
       ...db,
-      verificationReports: db.verificationReports.map((candidate) => candidate.versionId === versionId ? updated : candidate),
+      verificationReports: db.verificationReports.map((candidate) => candidate.id === report.id ? updated : candidate),
       generatedVersions: db.generatedVersions.map((version) => version.id === versionId ? {
         ...version, verificationStatus: "passed", verificationScore: updated.score
       } : version),
@@ -249,6 +261,7 @@ async function manualApproveVerification(versionId, reason, actorInput) {
 }
 
 module.exports = {
+  fidelityReportSha256,
   getVerificationReport,
   manualApproveVerification,
   normalizeChecks,

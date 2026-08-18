@@ -1,12 +1,13 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const crypto = require("crypto");
+const { isDeepStrictEqual } = require("util");
 const { appendAuditLog } = require("./auditService");
 const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
-const { verifyGeneratedVersion } = require("./productFidelityService");
+const { fidelityReportSha256, verifyGeneratedVersion } = require("./productFidelityService");
 const { verifyPrecisionVersion } = require("./precisionFidelityService");
 const { createObjectStorage } = require("../storage/objectStorage");
 const { extensionForMimeType, generationVersionKey } = require("../storage/objectKeys");
@@ -160,7 +161,7 @@ function strictIdentityManifest(value, label) {
 }
 
 function sameIdentityValue(left, right) {
-  return JSON.stringify(left) === JSON.stringify(right);
+  return isDeepStrictEqual(left, right);
 }
 
 function identityRepairIdempotencyKey(versionId, planId) {
@@ -178,12 +179,57 @@ function identityRepairPermissions(productIdentityIr, repairPlan) {
   };
 }
 
-function canonicalIdentityRepairContext(db, versionId) {
+function canonicalIdentityJobVersionBundle(plan) {
+  const bundle = {
+    pipelineVersion: "identity_creative_v1",
+    compilerVersion: normalizeString(plan?.versionBundle?.compilerVersion),
+    identitySchemaVersion: normalizeString(plan?.versionBundle?.identitySchemaVersion),
+    providerContractVersion: "nano-banana-generation-v1"
+  };
+  if (!bundle.compilerVersion || !bundle.identitySchemaVersion) {
+    identityProvenanceMismatch("confirmed identity Plan version bundle is incomplete");
+  }
+  return bundle;
+}
+
+function canonicalIdentityRepairVersionBundle(plan) {
+  return {
+    pipelineVersion: "identity_creative_v1",
+    ...clone(plan.versionBundle),
+    providerContractVersion: "nano-banana-generation-v1"
+  };
+}
+
+function fidelityRepairBindingForSource(db, versionId) {
+  const matches = (db.fidelityRepairContexts || []).filter((candidate) => (
+    candidate.repairJobKind === "identity_fidelity_repair" && candidate.sourceVersionId === versionId
+  ));
+  if (matches.length > 1 || (matches[0] && !db.generationJobs.some((job) => job.id === matches[0].jobId))) {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Identity fidelity repair context is duplicated or its bound Job is missing");
+  }
+  return matches[0];
+}
+
+function fidelityRepairBindingForJob(db, jobId) {
+  const matches = (db.fidelityRepairContexts || []).filter((candidate) => candidate.jobId === jobId);
+  if (matches.length > 1) identityProvenanceMismatch("Generation Job has duplicate server-owned repair contexts");
+  return matches[0];
+}
+
+function canonicalIdentityRepairContext(db, versionId, repairBinding, options = {}) {
   const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
-  const report = db.verificationReports.find((candidate) => candidate.versionId === versionId);
   const originalJob = db.generationJobs.find((candidate) => candidate.id === version?.jobId);
   const item = db.promptOptimizationItems.find((candidate) => candidate.id === version?.promptOptimizationItemId);
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item?.planId);
+  const pinnedReport = repairBinding?.pinnedReportSnapshot;
+  const report = repairBinding
+    ? pinnedReport
+    : db.verificationReports.find((candidate) => candidate.id === version?.verificationReportId);
+  const livePinnedReport = repairBinding
+    ? db.verificationReports.find((candidate) => candidate.id === repairBinding.pinnedReportId)
+    : report;
+  const canonicalVersionBundle = plan ? canonicalIdentityRepairVersionBundle(plan) : null;
   if (!version || !report || !originalJob || !item || !plan
     || originalJob.pipelineVersion !== "identity_creative_v1"
     || item.pipelineVersion !== "identity_creative_v1"
@@ -194,10 +240,33 @@ function canonicalIdentityRepairContext(db, versionId) {
     throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
       "Identity fidelity repair requires a current failed server-owned report and generation context");
   }
+  if (repairBinding) {
+    const expectedJobVersionBundle = canonicalIdentityRepairVersionBundle(plan);
+    const requireLivePinnedReport = options.requireLivePinnedReport !== false;
+    if (repairBinding.repairJobKind !== "identity_fidelity_repair"
+      || repairBinding.sourceVersionId !== version.id
+      || repairBinding.promptOptimizationItemId !== item.id
+      || repairBinding.planId !== plan.id
+      || repairBinding.pinnedReportId !== report.id
+      || !normalizeString(repairBinding.pinnedReportSha256)
+      || fidelityReportSha256(report) !== repairBinding.pinnedReportSha256
+      || (requireLivePinnedReport && (!livePinnedReport
+        || fidelityReportSha256(livePinnedReport) !== repairBinding.pinnedReportSha256))
+      || !sameIdentityValue(repairBinding.canonicalVersionBundle, expectedJobVersionBundle)
+      || !sameIdentityValue(repairBinding.canonicalProviderRequestContract, originalJob.providerRequestContract)) {
+      throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+        "Pinned identity fidelity repair context no longer matches canonical server state");
+    }
+  } else if (!normalizeString(version.verificationReportSha256)
+    || fidelityReportSha256(report) !== version.verificationReportSha256) {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Identity fidelity report no longer matches its server-owned verification snapshot");
+  }
   const trusted = assertIdentityGenerationProvenance(originalJob, db);
   const repairPlan = planFidelityRepair({
     report,
     productIdentityIr: trusted.finalRequestContext.productIdentityIr,
+    generatedAsset: db.assets.find((asset) => asset.id === version.assetId),
     resolvedCreative: trusted.finalRequestContext.resolvedCreative,
     providerCapabilities: { guidedEdit: originalJob.operationMode === "guided_edit" }
   });
@@ -208,7 +277,10 @@ function canonicalIdentityRepairContext(db, versionId) {
   }
   const repairExecution = compileCanonicalIdentityRepairExecutionPackage(db, plan, item, repairPlan);
   const repairPermissions = identityRepairPermissions(plan.productIdentityIr, repairPlan);
-  return { version, report, originalJob, item, plan, trusted, repairPlan, repairExecution, repairPermissions };
+  return {
+    version, report, originalJob, item, plan, trusted, repairPlan, repairExecution, repairPermissions,
+    canonicalVersionBundle
+  };
 }
 
 function strictIdentityNegativeInstructionTexts(value) {
@@ -221,7 +293,18 @@ function strictIdentityNegativeInstructionTexts(value) {
 }
 
 function assertIdentityGenerationProvenance(jobLike, db) {
-  if (jobLike?.pipelineVersion !== "identity_creative_v1") return null;
+  const repairBinding = fidelityRepairBindingForJob(db, jobLike?.id);
+  const hasRepairMarkers = Boolean(jobLike?.repairOfVersionId
+    || jobLike?.fidelityRepairReportId || jobLike?.fidelityRepairPlan);
+  if (!repairBinding && hasRepairMarkers) {
+    identityProvenanceMismatch("Fidelity repair Job is missing its server-owned repair context");
+  }
+  if (!repairBinding && jobLike?.pipelineVersion !== "identity_creative_v1") return null;
+  if (repairBinding && (repairBinding.repairJobKind !== "identity_fidelity_repair"
+    || repairBinding.canonicalPipelineVersion !== "identity_creative_v1"
+    || jobLike?.pipelineVersion !== repairBinding.canonicalPipelineVersion)) {
+    identityProvenanceMismatch("Fidelity repair Job pipeline does not match its server-owned repair context");
+  }
   const itemId = normalizeString(jobLike.promptOptimizationItemId);
   const item = itemId && db.promptOptimizationItems?.find((candidate) => candidate.id === itemId);
   if (!item || item.taskId !== jobLike.taskId || item.pipelineVersion !== "identity_creative_v1") {
@@ -233,11 +316,28 @@ function assertIdentityGenerationProvenance(jobLike, db) {
     identityProvenanceMismatch("confirmed identity Plan is missing");
   }
   const rebuilt = assertCanonicalIdentityPromptItem(db, plan, item);
+  const canonicalJobVersionBundle = canonicalIdentityJobVersionBundle(plan);
+  const actualJobVersionBundle = Object.fromEntries(Object.keys(canonicalJobVersionBundle)
+    .map((field) => [field, normalizeString(jobLike[field])]));
+  if (!sameIdentityValue(actualJobVersionBundle, canonicalJobVersionBundle)) {
+    identityProvenanceMismatch("Generation Job version bundle does not match its confirmed Plan and Provider registry");
+  }
   let canonicalExecution = rebuilt.canonical;
   let fidelityRepairPlan;
   const { creativeItem, hardRequirements } = rebuilt;
-  if (jobLike.repairOfVersionId || jobLike.fidelityRepairReportId || jobLike.fidelityRepairPlan) {
-    const repairContext = canonicalIdentityRepairContext(db, normalizeString(jobLike.repairOfVersionId));
+  if (repairBinding || hasRepairMarkers) {
+    const acceptedUpstreamTask = jobLike.slots?.some((slot) => normalizeString(slot?.upstreamTaskId)
+      && db.auditLogs?.some((entry) => entry.action === "generation.provider_request_compiled"
+        && entry.entityId === jobLike.id
+        && entry.metadata?.slotId === slot.id
+        && entry.metadata?.attempt === Number(slot.attemptCount)
+        && entry.metadata?.snapshot));
+    const repairContext = canonicalIdentityRepairContext(
+      db,
+      repairBinding.sourceVersionId,
+      repairBinding,
+      { requireLivePinnedReport: !acceptedUpstreamTask }
+    );
     const expectedKey = identityRepairIdempotencyKey(repairContext.version.id, repairContext.plan.id);
     if (jobLike.parentVersionId !== repairContext.version.id
       || jobLike.fidelityRepairReportId !== repairContext.report.id
@@ -595,7 +695,8 @@ async function createGenerationJob(taskId, input, actorInput) {
 async function createFidelityRepairJob(versionId, actorInput) {
   const actor = normalizeActor(actorInput);
   const initial = await readDatabase();
-  const initialContext = canonicalIdentityRepairContext(initial, versionId);
+  const initialBinding = fidelityRepairBindingForSource(initial, versionId);
+  const initialContext = canonicalIdentityRepairContext(initial, versionId, initialBinding);
   const task = initial.tasks.find((candidate) => candidate.id === initialContext.version.taskId);
   if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
   requireOwnerWrite(actor, task.ownerUserId);
@@ -605,7 +706,8 @@ async function createFidelityRepairJob(versionId, actorInput) {
   assertPipelineCreationEnabled("identity_creative_v1");
   let result;
   await updateDatabase((db) => {
-    const context = canonicalIdentityRepairContext(db, versionId);
+    const existingBinding = fidelityRepairBindingForSource(db, versionId);
+    const context = canonicalIdentityRepairContext(db, versionId, existingBinding);
     const currentTask = db.tasks.find((candidate) => candidate.id === context.version.taskId);
     if (!currentTask) ownershipInconsistent(actor, "Generated version parent task is missing");
     requireOwnerWrite(actor, currentTask.ownerUserId);
@@ -630,6 +732,7 @@ async function createFidelityRepairJob(versionId, actorInput) {
     const now = new Date().toISOString();
     const id = createId("job");
     const original = context.originalJob;
+    const canonicalJobVersionBundle = canonicalIdentityJobVersionBundle(context.plan);
     const repairJob = withSummary({
       id,
       taskId: original.taskId,
@@ -648,10 +751,7 @@ async function createFidelityRepairJob(versionId, actorInput) {
       parentVersionId: versionId,
       canvasSlotId: original.canvasSlotId,
       promptOptimizationItemId: original.promptOptimizationItemId,
-      pipelineVersion: original.pipelineVersion,
-      compilerVersion: original.compilerVersion,
-      identitySchemaVersion: original.identitySchemaVersion,
-      providerContractVersion: original.providerContractVersion,
+      ...canonicalJobVersionBundle,
       providerRequestContract: clone(original.providerRequestContract),
       idempotencyKey,
       operationMode: original.operationMode,
@@ -667,10 +767,29 @@ async function createFidelityRepairJob(versionId, actorInput) {
       fidelityRepairPlan: clone(context.repairPlan),
       createdAt: now
     }, createSlots(id, 1));
-    assertIdentityGenerationProvenance(repairJob, db);
+    const repairBinding = {
+      id: createId("fidelity_repair_context"),
+      jobId: repairJob.id,
+      repairJobKind: "identity_fidelity_repair",
+      sourceVersionId: context.version.id,
+      promptOptimizationItemId: context.item.id,
+      planId: context.plan.id,
+      pinnedReportId: context.report.id,
+      pinnedReportSha256: fidelityReportSha256(context.report),
+      pinnedReportSnapshot: clone(context.report),
+      canonicalPipelineVersion: "identity_creative_v1",
+      canonicalVersionBundle: clone(context.canonicalVersionBundle),
+      canonicalProviderRequestContract: clone(original.providerRequestContract),
+      createdAt: now
+    };
+    const dbWithRepairBinding = {
+      ...db,
+      fidelityRepairContexts: [repairBinding, ...db.fidelityRepairContexts]
+    };
+    assertIdentityGenerationProvenance(repairJob, dbWithRepairBinding);
     result = repairJob;
     return appendAuditLog({
-      ...db,
+      ...dbWithRepairBinding,
       tasks: db.tasks.map((candidate) => candidate.id === currentTask.id
         ? { ...candidate, status: "generating", updatedAt: now }
         : candidate),

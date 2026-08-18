@@ -114,6 +114,7 @@ const report = {
 const repair = planFidelityRepair({
   report,
   productIdentityIr: identity,
+  generatedAsset,
   resolvedCreative,
   providerCapabilities: { guidedEdit: true }
 });
@@ -132,6 +133,7 @@ assert.equal(JSON.stringify(repair).includes("appendPrompt"), false,
 const regenerate = planFidelityRepair({
   report,
   productIdentityIr: identity,
+  generatedAsset,
   resolvedCreative,
   providerCapabilities: { guidedEdit: false }
 });
@@ -141,6 +143,7 @@ assert.equal(regenerate.editableRegion, "product_only");
 const manualReview = planFidelityRepair({
   report: { status: "manual_review_required", failureCategory: "verification_unavailable", checks: missingAndLowConfidence.checks },
   productIdentityIr: identity,
+  generatedAsset,
   resolvedCreative,
   providerCapabilities: { guidedEdit: true }
 });
@@ -164,6 +167,7 @@ assert.equal(creativeRepair.requestPatch, null);
 assert.throws(() => planFidelityRepair({
   report: { status: "failed", failureCategory: "identity_fidelity", checks: [{ ...failedBand, anchorId: "forged" }] },
   productIdentityIr: identity,
+  generatedAsset,
   resolvedCreative,
   providerCapabilities: { guidedEdit: true }
 }), (error) => error?.code === "FIDELITY_REPAIR_CONTEXT_INVALID",

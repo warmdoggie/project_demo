@@ -43,6 +43,7 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
+  const productFidelityService = require("../services/productFidelityService");
   const providerRequestSnapshotService = require("../services/providerRequestSnapshotService");
   const { compileIdentityExecutionPackage } = require("../services/canonicalIdentityExecutionPackage");
   const { requestPrompt } = require("../providers/nanoBananaRequestCompiler");
@@ -103,6 +104,14 @@ async function main() {
         material: "verified material",
         color: "verified color",
         evidence: [{ assetId, region: [0, 0, 1, 1], confidence: 0.99 }]
+      }, {
+        componentId: "product_cap",
+        name: "Product cap",
+        geometry: "verified cap silhouette",
+        proportions: "verified cap proportions",
+        material: "verified cap material",
+        color: "verified cap color",
+        evidence: [{ assetId, region: [0.25, 0, 0.75, 0.25], confidence: 0.99 }]
       }],
       relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [],
       verifiedFacts: {}, mustPreserve: ["product_body"], allowedChanges: []
@@ -176,6 +185,8 @@ async function main() {
       },
       inputAssetIds: [assetId],
       promptOptimizationItemId: itemId,
+      compilerVersion: versions.compilerVersion,
+      identitySchemaVersion: versions.identitySchemaVersion,
       prompt: {
         ...input.prompt,
         userPrompt: compiled.renderedPromptText,
@@ -296,25 +307,35 @@ async function main() {
         anchorId: "product_body", required: true, expected: {}, actual: "body proportion drift",
         status: "failed", confidence: 0.98,
         evidence: [{ assetId: failedVersion.assetId, region: [0.1, 0.1, 0.9, 0.9], confidence: 0.98 }]
+      }, {
+        anchorId: "product_cap", required: true, expected: {}, actual: "cap matches",
+        status: "passed", confidence: 0.97,
+        evidence: [{ assetId: failedVersion.assetId, region: [0.3, 0.05, 0.7, 0.3], confidence: 0.97 }]
       }]
     });
     const canonicalRepairPlan = planFidelityRepair({
       report: { status: "failed", failureCategory: "identity_fidelity", checks: normalizedFailure.checks },
       productIdentityIr: failedPlan.productIdentityIr,
+      generatedAsset: fidelityDb.assets.find((asset) => asset.id === failedVersion.assetId),
       resolvedCreative: failedResolvedCreative,
       providerCapabilities: { guidedEdit: true }
     });
-    await updateDatabase((db) => ({
-      ...db,
-      verificationReports: db.verificationReports.map((report) => report.versionId === failedVersion.id ? {
-        ...report,
+    let canonicalFailedReport;
+    await updateDatabase((db) => {
+      canonicalFailedReport = {
+        ...db.verificationReports.find((report) => report.versionId === failedVersion.id),
         status: "failed",
         failureCategory: "identity_fidelity",
         checks: normalizedFailure.checks,
         repairPlan: canonicalRepairPlan
-      } : report),
+      };
+      const reportSha256 = productFidelityService.fidelityReportSha256(canonicalFailedReport);
+      return {
+      ...db,
+      verificationReports: db.verificationReports.map((report) => report.versionId === failedVersion.id
+        ? canonicalFailedReport : report),
       generatedVersions: db.generatedVersions.map((version) => version.id === failedVersion.id ? {
-        ...version, verificationStatus: "failed"
+        ...version, verificationStatus: "failed", verificationReportSha256: reportSha256
       } : version),
       generationJobs: db.generationJobs.map((job) => job.id === snapshotJob.job.id ? {
         ...job,
@@ -322,16 +343,100 @@ async function main() {
           ...slot, status: "failed", verificationStatus: "failed", failureCategory: "product_fidelity"
         } : slot)
       } : job)
-    }));
+    };
+    });
+    const capCheck = canonicalFailedReport.checks.find((check) => check.anchorId === "product_cap");
+    const shiftedRepairPlan = {
+      ...canonicalRepairPlan,
+      failedAnchors: ["product_cap"],
+      requestPatch: {
+        ...canonicalRepairPlan.requestPatch,
+        identityAnchorIds: ["product_cap"],
+        evidence: [{ anchorId: "product_cap", evidence: capCheck.evidence }]
+      }
+    };
+    const invalidStoredReports = [
+      ["missing required anchor", (report) => ({ ...report, checks: report.checks.filter((check) => check.anchorId !== "product_cap") })],
+      ["duplicate anchor", (report) => ({ ...report, checks: [...report.checks, report.checks[0]] })],
+      ["unknown anchor", (report) => ({ ...report, checks: [...report.checks, { ...report.checks[0], anchorId: "forged_anchor" }] })],
+      ["forged generated asset", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? { ...check, evidence: [{ ...check.evidence[0], assetId: "asset_forged" }] } : check) })],
+      ["invalid evidence region", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? { ...check, evidence: [{ ...check.evidence[0], region: [0.9, 0.1, 0.2, 0.8] }] } : check) })],
+      ["low confidence", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? { ...check, confidence: 0.2 } : check) })],
+      ["non-normalized actual", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? Object.fromEntries(Object.entries(check).filter(([key]) => key !== "actual")) : check) })],
+      ["synchronized report and repair plan", (report) => ({
+        ...report,
+        checks: report.checks.map((check) => check.anchorId === "product_body"
+          ? { ...check, status: "passed", actual: "body matches" }
+          : { ...check, status: "failed", actual: "cap drift" }),
+        repairPlan: shiftedRepairPlan
+      })]
+    ];
+    for (const [label, mutateReport] of invalidStoredReports) {
+      const before = await readDatabase();
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: db.verificationReports.map((report) => report.id === canonicalFailedReport.id
+          ? mutateReport(canonicalFailedReport) : report)
+      }));
+      let reportError;
+      try {
+        await generationService.createFidelityRepairJob(failedVersion.id, actor);
+      } catch (error) {
+        reportError = error;
+      }
+      const after = await readDatabase();
+      expect(reportError?.status === 409
+        && after.generationJobs.length === before.generationJobs.length
+        && after.fidelityRepairContexts.length === before.fidelityRepairContexts.length,
+      `Stored report ${label} must fail closed before a repair Job is created`);
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: db.verificationReports.map((report) => report.id === canonicalFailedReport.id
+          ? canonicalFailedReport : report)
+      }));
+    }
+    const originalVersionTampering = [
+      ["pipelineVersion", "legacy_v5"],
+      ["compilerVersion", "compiler-forged"],
+      ["identitySchemaVersion", "identity-schema-forged"],
+      ["providerContractVersion", "provider-contract-forged"]
+    ];
+    const canonicalOriginalJob = (await readDatabase()).generationJobs.find((job) => job.id === snapshotJob.job.id);
+    for (const [field, value] of originalVersionTampering) {
+      const before = await readDatabase();
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === snapshotJob.job.id ? { ...job, [field]: value } : job)
+      }));
+      let versionError;
+      try {
+        await generationService.createFidelityRepairJob(failedVersion.id, actor);
+      } catch (error) {
+        versionError = error;
+      }
+      const after = await readDatabase();
+      expect(versionError?.status === 409
+        && after.generationJobs.length === before.generationJobs.length
+        && after.fidelityRepairContexts.length === before.fidelityRepairContexts.length,
+      `Original Job ${field} drift must fail before repair creation`);
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === snapshotJob.job.id ? canonicalOriginalJob : job)
+      }));
+    }
     const paidCallsBeforeRepairRequest = orderedProviderCalls;
     const repairCreated = await generationService.createFidelityRepairJob(failedVersion.id, actor);
     expect(orderedProviderCalls === paidCallsBeforeRepairRequest,
       "Persisting a report and canonical repair job performs zero Provider/network calls until explicit execution");
-    expect(repairCreated.job.pipelineVersion === snapshotJob.job.pipelineVersion
-      && repairCreated.job.compilerVersion === snapshotJob.job.compilerVersion
-      && repairCreated.job.identitySchemaVersion === snapshotJob.job.identitySchemaVersion
-      && repairCreated.job.providerContractVersion === snapshotJob.job.providerContractVersion,
-    "Repair job inherits the exact pipeline and version bundle");
+    expect(repairCreated.job.pipelineVersion === "identity_creative_v1"
+      && repairCreated.job.compilerVersion === failedPlan.versionBundle.compilerVersion
+      && repairCreated.job.identitySchemaVersion === failedPlan.versionBundle.identitySchemaVersion
+      && repairCreated.job.providerContractVersion === "nano-banana-generation-v1",
+    "Repair job mirrors the confirmed Plan bundle and registered Provider contract");
     expect(JSON.stringify(repairCreated.job.providerRequestContract) === JSON.stringify(snapshotJob.job.providerRequestContract),
       "Repair job inherits the original server-owned Nano Provider contract");
     expect(repairCreated.job.parentVersionId === failedVersion.id
@@ -346,6 +451,109 @@ async function main() {
       "The same generated version and report yield one idempotent repair job");
     expect((await readDatabase()).generationJobs.filter((job) => job.repairOfVersionId === failedVersion.id).length === 1,
       "Double-clicking cannot create a second paid repair request");
+    const canonicalRepairBinding = (await readDatabase()).fidelityRepairContexts
+      .find((binding) => binding.jobId === repairCreated.job.id);
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: [
+        { ...canonicalRepairBinding, id: "duplicate_repair_context" },
+        ...db.fidelityRepairContexts
+      ]
+    }));
+    let duplicateRepairContextError;
+    try {
+      await generationService.createFidelityRepairJob(failedVersion.id, actor);
+    } catch (error) {
+      duplicateRepairContextError = error;
+    }
+    expect(duplicateRepairContextError?.status === 409,
+      "Duplicate server repair contexts fail closed instead of selecting one mutable binding");
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: db.fidelityRepairContexts.filter((binding) => binding.id !== "duplicate_repair_context")
+    }));
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.filter((job) => job.id !== repairCreated.job.id)
+    }));
+    let orphanRepairContextError;
+    try {
+      await generationService.createFidelityRepairJob(failedVersion.id, actor);
+    } catch (error) {
+      orphanRepairContextError = error;
+    }
+    expect(orphanRepairContextError?.status === 409,
+      "A repair context whose bound repair Job is missing cannot authorize a replacement Job");
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: [repairCreated.job, ...db.generationJobs]
+    }));
+    for (const [field, value] of originalVersionTampering) {
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? { ...job, [field]: value } : job)
+      }));
+      let existingVersionError;
+      try {
+        await generationService.createFidelityRepairJob(failedVersion.id, actor);
+      } catch (error) {
+        existingVersionError = error;
+      }
+      expect(existingVersionError?.status === 409,
+        `Existing repair Job ${field} drift must fail during idempotent lookup`);
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? repairCreated.job : job)
+      }));
+    }
+
+    for (const { reportMutation, forgedUpstreamTask } of [
+      { reportMutation: "modified", forgedUpstreamTask: false },
+      { reportMutation: "deleted", forgedUpstreamTask: false },
+      { reportMutation: "deleted with forged upstream task", forgedUpstreamTask: true }
+    ]) {
+      let pinnedCompileCalls = 0;
+      let pinnedPaidCalls = 0;
+      generationProvider.compileRequest = async (input) => {
+        pinnedCompileCalls += 1;
+        return preparedIdentityRequest(input);
+      };
+      generationProvider.generate = async () => {
+        pinnedPaidCalls += 1;
+        return { outputs: [{ body: Buffer.from("must-not-use-invalid-report.png"), fileName: "must-not-use-invalid-report.png", mimeType: "image/png" }] };
+      };
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: reportMutation.startsWith("deleted")
+          ? db.verificationReports.filter((report) => report.id !== canonicalFailedReport.id)
+          : db.verificationReports.map((report) => report.id === canonicalFailedReport.id ? {
+            ...report,
+            checks: report.checks.map((check, index) => index === 0 ? { ...check, actual: "tampered after repair creation" } : check)
+          } : report),
+        generationJobs: forgedUpstreamTask ? db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+          ...job,
+          slots: job.slots.map((slot) => ({
+            ...slot,
+            status: "polling",
+            upstreamTaskId: "forged_upstream_task",
+            providerStatus: "submitted"
+          }))
+        } : job) : db.generationJobs
+      }));
+      generationRunner.enqueueGenerationJob(repairCreated.job.id);
+      const invalidPinnedReport = await waitFor(async () => {
+        const detail = await generationService.getGenerationJob(repairCreated.job.id);
+        return detail.job.status === "failed" ? detail : null;
+      });
+      expect(pinnedCompileCalls === 0 && pinnedPaidCalls === 0
+        && invalidPinnedReport.job.slots[0].statusCode === 409,
+      `A ${reportMutation} pinned report fails before initial repair compile or network work`);
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: [canonicalFailedReport, ...db.verificationReports.filter((report) => report.id !== canonicalFailedReport.id)],
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? repairCreated.job : job)
+      }));
+    }
 
     await updateDatabase((db) => ({
       ...db,
@@ -367,6 +575,76 @@ async function main() {
       generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
         ...job, prompt: repairCreated.job.prompt
       } : job)
+    }));
+
+    let downgradedRepairCompileCalls = 0;
+    let downgradedRepairPaidCalls = 0;
+    generationProvider.compileRequest = async (input) => {
+      downgradedRepairCompileCalls += 1;
+      return preparedIdentityRequest(input);
+    };
+    generationProvider.generate = async () => {
+      downgradedRepairPaidCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-downgrade.png"), fileName: "must-not-downgrade.png", mimeType: "image/png" }] };
+    };
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job,
+        pipelineVersion: "legacy_v5",
+        operationMode: "generate",
+        modelConfig: { ...job.modelConfig, provider: "apimart", model: "gemini-3-pro-image-preview" }
+      } : job)
+    }));
+    generationRunner.enqueueGenerationJob(repairCreated.job.id);
+    const downgradedRepair = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    expect(downgradedRepairCompileCalls === 0 && downgradedRepairPaidCalls === 0,
+      "A server-owned identity repair cannot downgrade its pipeline/provider/model/mode before compile or network work");
+    expect(downgradedRepair.job.slots[0].statusCode === 409,
+      `Downgraded repair retains a structured provenance failure: ${JSON.stringify(downgradedRepair.job.slots[0])}`);
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...repairCreated.job,
+        status: "queued",
+        progress: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+        slots: repairCreated.job.slots.map((slot) => ({
+          id: slot.id, jobId: slot.jobId, index: slot.index, status: "queued",
+          createdAt: slot.createdAt, attemptCount: 0
+        }))
+      } : job)
+    }));
+
+    downgradedRepairCompileCalls = 0;
+    downgradedRepairPaidCalls = 0;
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: db.fidelityRepairContexts.filter((binding) => binding.jobId !== repairCreated.job.id),
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job,
+        pipelineVersion: "legacy_v5",
+        operationMode: "generate",
+        modelConfig: { ...job.modelConfig, provider: "apimart", model: "gemini-3-pro-image-preview" }
+      } : job)
+    }));
+    generationRunner.enqueueGenerationJob(repairCreated.job.id);
+    const missingContextRepair = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    expect(missingContextRepair.job.slots[0].statusCode === 409
+      && downgradedRepairCompileCalls === 0 && downgradedRepairPaidCalls === 0,
+    "A legacy-downgraded repair with retained repair markers but no server context is quarantined before compile or network work");
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: [canonicalRepairBinding, ...db.fidelityRepairContexts],
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? repairCreated.job : job)
     }));
 
     let tamperedRepairCompileCalls = 0;
@@ -418,15 +696,37 @@ async function main() {
     }));
 
     let repairCompileInput;
-    let repairPaidCalls = 0;
+    let repairCompileCalls = 0;
+    let repairSubmissionCalls = 0;
+    let repairPollCalls = 0;
     generationProvider.compileRequest = async (input) => {
+      repairCompileCalls += 1;
       if (input.fidelityRepairPlan) repairCompileInput = JSON.parse(JSON.stringify(input));
       return preparedIdentityRequest(input);
     };
     generationProvider.generate = async (input) => {
-      if (input.fidelityRepairPlan) repairPaidCalls += 1;
+      if (!input.fidelityRepairPlan) {
+        return { outputs: [{ body: Buffer.from("identity-repair.png"), fileName: "identity-repair.png", mimeType: "image/png" }] };
+      }
+      if (!input.upstreamTaskId) {
+        repairSubmissionCalls += 1;
+        await input.onTaskAccepted({ upstreamTaskId: "upstream_identity_repair", providerStatus: "submitted" });
+        const error = new Error("Simulated repair polling interruption");
+        Object.assign(error, {
+          recoveryPending: true,
+          upstreamTaskId: "upstream_identity_repair",
+          providerStatus: "processing",
+          failureCategory: "network"
+        });
+        throw error;
+      }
+      repairPollCalls += 1;
+      expect(input.upstreamTaskId === "upstream_identity_repair",
+        "Accepted identity repair polling must retain the original upstream task ID");
       return { outputs: [{ body: Buffer.from("identity-repair.png"), fileName: "identity-repair.png", mimeType: "image/png" }] };
     };
+    const previousRecoveryDelay = process.env.APIMART_RECOVERY_DELAY_MS;
+    process.env.APIMART_RECOVERY_DELAY_MS = "60000";
     const routedRepair = await generationRunner.retryGenerationSlot(
       snapshotJob.job.id,
       snapshotJob.job.slots[0].id,
@@ -434,12 +734,50 @@ async function main() {
     );
     expect(routedRepair.job.id === repairCreated.job.id,
       "The existing explicit retry route is rebound to the canonical identity repair job");
+    const acceptedRepair = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return detail.job.slots[0].status === "waiting_recovery" ? detail : null;
+    });
+    expect(acceptedRepair.job.slots[0].upstreamTaskId === "upstream_identity_repair"
+      && repairSubmissionCalls === 1,
+    "Repair acceptance is durable before any polling recovery");
+    for (const [field, value] of originalVersionTampering) {
+      const compileCallsBeforeTamper = repairCompileCalls;
+      const pollCallsBeforeTamper = repairPollCalls;
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? { ...job, [field]: value } : job)
+      }));
+      await generationRunner.retryGenerationSlot(repairCreated.job.id, repairCreated.job.slots[0].id, actor);
+      const rejectedPoll = await waitFor(async () => {
+        const detail = await generationService.getGenerationJob(repairCreated.job.id);
+        return detail.job.status === "failed" ? detail : null;
+      });
+      expect(rejectedPoll.job.slots[0].statusCode === 409
+        && repairCompileCalls === compileCallsBeforeTamper
+        && repairPollCalls === pollCallsBeforeTamper,
+      `Accepted repair polling rejects ${field} drift before compile or Provider polling`);
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? acceptedRepair.job : job)
+      }));
+    }
+    const reportsBeforeSourceReverify = (await readDatabase()).verificationReports;
+    const sourceReverification = await productFidelityService.verifyGeneratedVersion(failedVersion.id, actor.id);
+    const reportsAfterSourceReverify = (await readDatabase()).verificationReports;
+    expect(sourceReverification.report.id !== canonicalFailedReport.id
+      && reportsAfterSourceReverify.some((report) => report.id === canonicalFailedReport.id)
+      && reportsAfterSourceReverify.length === reportsBeforeSourceReverify.length + 1,
+    "Source re-verification appends a new latest report without deleting the repair's pinned report");
+    await generationRunner.retryGenerationSlot(repairCreated.job.id, repairCreated.job.slots[0].id, actor);
     const repaired = await waitFor(async () => {
       const detail = await generationService.getGenerationJob(repairCreated.job.id);
       return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
     });
-    expect(repairPaidCalls === 1 && repaired.job.slots[0].attemptCount === 1,
-      `Explicit identity repair creates exactly one bounded paid attempt: calls=${repairPaidCalls}, slot=${JSON.stringify(repaired.job.slots[0])}`);
+    if (previousRecoveryDelay === undefined) delete process.env.APIMART_RECOVERY_DELAY_MS;
+    else process.env.APIMART_RECOVERY_DELAY_MS = previousRecoveryDelay;
+    expect(repairSubmissionCalls === 1 && repairPollCalls === 1 && repaired.job.slots[0].attemptCount === 1,
+      `Accepted identity repair resumes one poll without a second paid submission: submissions=${repairSubmissionCalls}, polls=${repairPollCalls}, slot=${JSON.stringify(repaired.job.slots[0])}`);
     expect(repairCompileInput.fidelityRepairPlan.requestPatch.identityAnchorIds.join(",") === "product_body"
       && repairCompileInput.fidelityRepairPlan.editableRegion === "product_only",
     "Runner passes only the canonical structured repair scope to the Nano compiler");
@@ -455,7 +793,7 @@ async function main() {
       "Structured repair follows compile, final gate, sanitized snapshot, then network order");
     await generationRunner.retryGenerationSlot(snapshotJob.job.id, snapshotJob.job.slots[0].id, actor);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(repairPaidCalls === 1, "Repeating the explicit action for the same repair plan never pays twice");
+    expect(repairSubmissionCalls === 1, "Repeating the explicit action for the same repair plan never pays twice");
     let repairAttemptReuseError;
     try {
       await generationRunner.retryGenerationSlot(repairCreated.job.id, repaired.job.slots[0].id, actor);
@@ -465,7 +803,7 @@ async function main() {
     expect(repairAttemptReuseError?.status === 409 && repairAttemptReuseError?.code === "FIDELITY_REPAIR_ATTEMPT_ALREADY_USED",
       "A repair Job cannot be reset into a second paid submission for the same failed version and plan");
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(repairPaidCalls === 1, "Rejected repair-attempt reuse performs zero additional Provider work");
+    expect(repairSubmissionCalls === 1, "Rejected repair-attempt reuse performs zero additional Provider work");
 
     const rejectedFinalTask = await taskService.createTask({
       title: "Reject bad final request before snapshot", workflowType: "single", imageTypes: ["main"]

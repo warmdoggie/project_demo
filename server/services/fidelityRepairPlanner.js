@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { isDeepStrictEqual } = require("util");
 
 const ANCHOR_FIELDS = Object.freeze(["textAnchors", "logoAnchors", "colorRegions", "materialRegions"]);
 const CHECK_STATUSES = new Set(["passed", "failed", "unknown"]);
@@ -150,26 +151,20 @@ function invalidRepairContext(message) {
   throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID", message);
 }
 
-function validatedReportChecks(report, productIdentityIr) {
-  const catalog = identityAnchorCatalog(productIdentityIr);
-  const catalogById = new Map(catalog.map((entry) => [entry.anchorId, entry]));
-  const checks = Array.isArray(report?.checks) ? report.checks : [];
-  const ids = checks.map((check) => text(check?.anchorId));
-  if (ids.some((id) => !catalogById.has(id)) || new Set(ids).size !== ids.length) {
-    invalidRepairContext("Fidelity report contains an unknown or duplicate identity anchor");
+function validatedReportChecks(report, productIdentityIr, generatedAsset) {
+  const normalized = normalizeIdentityFidelityChecks({
+    checks: report?.checks,
+    productIdentityIr,
+    generatedAsset
+  });
+  if (normalized.status !== report?.status
+    || !isDeepStrictEqual(normalized.checks, report?.checks)) {
+    invalidRepairContext("Fidelity report does not exactly match canonical anchor and evidence normalization");
   }
-  for (const check of checks) {
-    const canonical = catalogById.get(check.anchorId);
-    if (check.required !== true || !CHECK_STATUSES.has(check.status)
-      || JSON.stringify(check.expected) !== JSON.stringify(canonical.expected)
-      || !Array.isArray(check.evidence)) {
-      invalidRepairContext("Fidelity report is not bound to the server-owned identity catalog");
-    }
-  }
-  return clone(checks);
+  return normalized.checks;
 }
 
-function planFidelityRepair({ report, productIdentityIr, resolvedCreative, providerCapabilities } = {}) {
+function planFidelityRepair({ report, productIdentityIr, generatedAsset, resolvedCreative, providerCapabilities } = {}) {
   if (report?.failureCategory === "creative_repetition") {
     return {
       repairMode: "replan_creative",
@@ -180,7 +175,7 @@ function planFidelityRepair({ report, productIdentityIr, resolvedCreative, provi
       requestPatch: null
     };
   }
-  const checks = validatedReportChecks(report, productIdentityIr);
+  const checks = validatedReportChecks(report, productIdentityIr, generatedAsset);
   if (NON_IDENTITY_FAILURES.has(text(report?.failureCategory))
     || report?.status === "manual_review_required"
     || checks.some((check) => check.required && check.status === "unknown")) {

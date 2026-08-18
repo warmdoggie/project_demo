@@ -66,6 +66,7 @@ function childEntry(collection, record, parent) {
 function createChildParentResolver(database, tasksById, referencesById) {
   const assetsById = new Map((database.assets || []).map((record) => [record?.id, record]));
   const imageJobsById = new Map((database.imageProcessingJobs || []).map((record) => [record?.id, record]));
+  const generationJobsById = new Map((database.generationJobs || []).map((record) => [record?.id, record]));
   const versionsById = new Map((database.generatedVersions || []).map((record) => [record?.id, record]));
   const promptItemsById = new Map((database.promptOptimizationItems || []).map((record) => [record?.id, record]));
 
@@ -109,6 +110,9 @@ function createChildParentResolver(database, tasksById, referencesById) {
       const promptParent = taskParent(promptItemsById.get(record.promptOptimizationItemId)?.taskId);
       if (versionParent && promptParent && versionParent.id !== promptParent.id) return null;
       return versionParent || promptParent;
+    }
+    if (collection === "fidelityRepairContexts") {
+      return taskParent(generationJobsById.get(record.jobId)?.taskId);
     }
     if (DIRECT_TASK_CHILD_COLLECTIONS.has(collection) || typeof record.taskId === "string") {
       return taskParent(record.taskId);

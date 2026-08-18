@@ -82,6 +82,14 @@ async function runSlot(jobId, slotId) {
   // Measure the complete slot attempt so diagnostics show Provider + persistence time, not just the upstream call.
   const startedAt = Date.now();
   try {
+    const initialIdentityExecution = await refreshedIdentityExecution(jobId);
+    const identityManaged = Boolean(initialIdentityExecution.trustedProvenance);
+    if (identityManaged) {
+      executionJob = { ...initialIdentityExecution.persistedJob, ...initialIdentityExecution.trustedProvenance };
+      executionSlot = initialIdentityExecution.persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
+      task = initialIdentityExecution.current.tasks.find((item) => item.id === executionJob.taskId) || task;
+      assets = executionJob.inputAssetIds.map((id) => initialIdentityExecution.current.assets.find((asset) => asset.id === id)).filter(Boolean);
+    }
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     if (slot.status === "verifying") {
@@ -102,7 +110,7 @@ async function runSlot(jobId, slotId) {
     }
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
-    if (executionJob.pipelineVersion === "identity_creative_v1") {
+    if (identityManaged) {
       const { current, persistedJob, trustedProvenance } = await refreshedIdentityExecution(jobId);
       executionJob = { ...persistedJob, ...trustedProvenance };
       executionSlot = persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
@@ -122,7 +130,7 @@ async function runSlot(jobId, slotId) {
       onTaskProgress: (taskState) => revisionBudgetExpired(executionJob, executionSlot)
         ? undefined : generationService.markSlotProgress(jobId, slotId, taskState)
     };
-    if (executionJob.pipelineVersion === "identity_creative_v1") {
+    if (identityManaged) {
       const providerRequest = await generationProvider.compileRequest(providerInput);
       let refreshed = await refreshedIdentityExecution(jobId);
       const attempt = Number(executionSlot.attemptCount || 0);
@@ -347,8 +355,10 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
       throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
     }
   }
+  const resumableAcceptedRepair = ["waiting_recovery", "polling"].includes(currentSlot?.status)
+    && currentSlot?.upstreamTaskId && currentSlot.providerStatus !== "failed";
   if (currentJob?.fidelityRepairPlan && Number(currentSlot?.attemptCount || 0) > 0
-    && !(currentSlot?.upstreamTaskId && currentSlot.providerStatus !== "failed")) {
+    && !resumableAcceptedRepair) {
     throw createHttpError(409, "FIDELITY_REPAIR_ATTEMPT_ALREADY_USED",
       "This identity fidelity repair plan has already consumed its bounded Provider attempt");
   }

@@ -574,6 +574,7 @@ async function deleteTask(id, actorInput, options = {}) {
       promptOptimizationPlans: db.promptOptimizationPlans.filter((item) => !belongsToTask(item)),
       promptOptimizationItems: db.promptOptimizationItems.filter((item) => !belongsToTask(item)),
       verificationReports: db.verificationReports.filter((item) => !belongsToTask(item)),
+      fidelityRepairContexts: db.fidelityRepairContexts.filter((item) => !belongsToTask(item)),
       revisionBatches: db.revisionBatches.filter((item) => !belongsToTask(item)),
       revisionRequests: db.revisionRequests.filter((item) => !belongsToTask(item)),
       reviewRecords: db.reviewRecords.filter((item) => !belongsToTask(item)),
