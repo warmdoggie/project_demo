@@ -24,6 +24,7 @@ const fixturePath = path.join(__dirname, "..", "fixtures", "identityCreativeEval
 const externalNetworkGuardPath = path.join(__dirname, "externalNetworkGuardPreload.js");
 const OFFLINE_CONTRACT_VERIFIERS = Object.freeze([
   "verifyIdentityCreativeClaimGate.js",
+  "verifyIdentityCreativeTempCleanup.js",
   "verifyPromptCompiler.js",
   "verifyPromptVisualIr.js",
   "verifyPromptSuiteDiversity.js",
@@ -286,8 +287,17 @@ function guardNodeOptions(existing = "") {
   return [String(existing || "").trim(), `--require=${externalNetworkGuardPath}`].filter(Boolean).join(" ");
 }
 
-function verifyExternalNetworkGuard() {
-  const guardProbeDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "frame-network-guard-probe-"));
+function withTemporaryDirectorySync(prefix, operation) {
+  let directory;
+  try {
+    directory = fsSync.mkdtempSync(path.join(os.tmpdir(), prefix));
+    return operation(directory);
+  } finally {
+    if (directory) fsSync.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function verifyExternalNetworkGuardInDirectory(guardProbeDir) {
   const safetyPreloadPath = path.join(guardProbeDir, "safety-preload.cjs");
   const externalAuditFile = path.join(guardProbeDir, "external.jsonl");
   const tlsAuditFile = path.join(guardProbeDir, "tls.jsonl");
@@ -394,6 +404,10 @@ server.listen(0, "127.0.0.1", async () => {
   };
 }
 
+function verifyExternalNetworkGuard() {
+  return withTemporaryDirectorySync("frame-network-guard-probe-", verifyExternalNetworkGuardInDirectory);
+}
+
 function verifyTaskContractMatrix(auditFile) {
   let reportedProviderCalls = 0;
   let providerReportingChildren = 0;
@@ -442,8 +456,9 @@ async function main() {
   await verifyOfflineEvaluationAndPaidAuthorization();
   const rollbackMetrics = await verifyRollbackExecutionBoundary();
   const guardMetrics = verifyExternalNetworkGuard();
-  const matrixAuditDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "frame-rollout-network-audit-"));
-  const matrixMetrics = verifyTaskContractMatrix(path.join(matrixAuditDir, "audit.jsonl"));
+  const matrixMetrics = withTemporaryDirectorySync("frame-rollout-network-audit-", (matrixAuditDir) => (
+    verifyTaskContractMatrix(path.join(matrixAuditDir, "audit.jsonl"))
+  ));
   check(getPromptPipeline("legacy_v5").version === "legacy_v5"
     && getPromptPipeline("identity_creative_v1").version === "identity_creative_v1",
   "Both rollout and fallback pipeline registrations remain available");
@@ -467,4 +482,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main };
+module.exports = { main, withTemporaryDirectorySync };
