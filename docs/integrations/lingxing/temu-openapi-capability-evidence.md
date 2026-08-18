@@ -14,7 +14,7 @@
 | Enterprise OpenAPI settings | forbidden | The active ERP account is a sub-administrator. The official documentation requires a super-administrator, and the current Business Configuration page does not expose Global or Open Interface settings. |
 | App credentials | inconclusive | Credential availability cannot be checked without the super-administrator-only Open Interface page. No credential values were viewed or retained. |
 | Production IP whitelist | inconclusive | Whitelist capability is documented, but the account-specific configuration cannot be checked with the active sub-administrator account. No IP address was retained. |
-| Protected official docs | inconclusive | The official documentation shell and access-key prompt load, but access to the protected endpoint catalog has not been established. |
+| Protected official docs | verified | The access-key prompt was completed by the account holder and the protected official endpoint search became available. No document key was viewed or retained. |
 | Temu store authorization | verified | At least one authorized Temu store is visible in the ERP. No store identifiers or names were retained. |
 
 ## Endpoint Catalog
