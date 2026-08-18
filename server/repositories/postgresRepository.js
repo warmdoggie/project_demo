@@ -169,8 +169,14 @@ async function claimImageProcessingJob(jobId, claim) {
   });
 }
 
-async function claimGenerationSlot(jobId, slotId, claim) {
+async function claimGenerationSlot(jobId, slotId, claim, options = {}) {
+  if (typeof options.beforePersistClaim === "function") {
+    options.beforePersistClaim(options.pipelineContext);
+  }
   await ensureDatabase();
+  if (typeof options.beforePersistClaim === "function") {
+    options.beforePersistClaim(options.pipelineContext);
+  }
   const result = await getPool().query(
     `INSERT INTO generation_slot_claims (
        job_id, slot_id, claim_id, worker_id, lease_expires_at, updated_at

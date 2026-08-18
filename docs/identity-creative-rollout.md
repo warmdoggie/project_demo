@@ -36,15 +36,21 @@ npm.cmd run verify:config
 npm.cmd run verify:identity-creative-rollout
 ```
 
-该命令聚合 Task 1–10 的关键 Registry、身份 IR、创意差异、Prompt 编译、Nano 请求、最终质量门、保真修复、美工输入和指标/固定评测契约。它只使用本地 fixture、Mock/注入 transport 和临时 JSON 存储，最终必须显示：
+该命令聚合 Task 1–10 的关键 Registry、身份 IR、创意差异、Prompt 编译、Nano 请求、最终质量门、保真修复、美工输入和指标/固定评测契约。它只使用本地 fixture、Mock/注入 transport 和临时 JSON 存储。每个聚合子进程都会预加载外部网络守卫：`fetch`、`http`、`https`、`net`、`tls` 只允许 `localhost`、IPv4 `127.0.0.0/8` 与 IPv6 `::1`，本地 HTTP/PostgreSQL 请求会写入临时审计；任何其他目标都会在连接前被拒绝、追加审计并令聚合失败。最终输出示例为：
 
 ```json
 {
   "providerCalls": 0,
-  "fetchCalls": 0,
-  "paid": false
+  "providerCallScope": "rollback boundary spies + 1 child report(s)",
+  "paidCalls": 0,
+  "paidCallScope": "aggregated child CLI invocations carrying --paid",
+  "localTestRequests": 14,
+  "externalNetworkAttempts": 0,
+  "guardProbeBlockedExternalAttempts": 2
 }
 ```
+
+`localTestRequests` 是审计得到的动态数量，随 Node transport 的内部调用层数变化，不是发布门阈值。`externalNetworkAttempts` 必须为零；`guardProbeBlockedExternalAttempts=2` 是隔离审计文件中故意触发的 `fetch` 与 `tls.connect` 外联阻断自检，不属于业务矩阵。`providerCalls` 只覆盖回滚边界的本地 spy 与明确输出该字段的子验证器，`paidCalls` 只覆盖聚合器实际启动且携带 `--paid` 的子 CLI；两个 scope 字段禁止把有限证据表述成全进程或全机器事实。
 
 离线结果的 `measurementKind` 是 `offline_static_quality_proxy`。它只能证明 Prompt、请求体、字段绑定、身份覆盖与静态 rubric 质量，不能证明真实图片质量、真实采纳率、重试次数或成本，因此永远不能单独通过生产灰度门。
 

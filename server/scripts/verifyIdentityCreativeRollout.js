@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
+const fsSync = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -20,7 +21,9 @@ const { assertPipelineCreationEnabled, getPromptPipeline, resolvePipelineVersion
 
 const TEST_DATABASE_URL = "postgresql://frame:frame_dev_password@127.0.0.1:5432/frame";
 const fixturePath = path.join(__dirname, "..", "fixtures", "identityCreativeEvaluationSet.json");
+const externalNetworkGuardPath = path.join(__dirname, "externalNetworkGuardPreload.js");
 const OFFLINE_CONTRACT_VERIFIERS = Object.freeze([
+  "verifyIdentityCreativeClaimGate.js",
   "verifyPromptCompiler.js",
   "verifyPromptVisualIr.js",
   "verifyPromptSuiteDiversity.js",
@@ -266,6 +269,7 @@ async function verifyRollbackExecutionBoundary() {
     check(rollback.sideEffects.deployments === 0 && rollback.sideEffects.deletedRecords === 0
       && rollback.sideEffects.cancelledJobs === 0 && rollback.sideEffects.resubmittedJobs === 0,
     "Rollback simulation has no deployment, deletion, cancellation, or resubmission side effect");
+    return { providerCalls, localFetchCalls: fetchCalls };
   } finally {
     generationProvider.generate = originalGenerate;
     generationProvider.compileRequest = originalCompileRequest;
@@ -273,11 +277,136 @@ async function verifyRollbackExecutionBoundary() {
   }
 }
 
-function verifyTaskContractMatrix() {
+function readNetworkAudit(auditFile) {
+  if (!fsSync.existsSync(auditFile)) return [];
+  return fsSync.readFileSync(auditFile, "utf8").split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function guardNodeOptions(existing = "") {
+  return [String(existing || "").trim(), `--require=${externalNetworkGuardPath}`].filter(Boolean).join(" ");
+}
+
+function verifyExternalNetworkGuard() {
+  const guardProbeDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "frame-network-guard-probe-"));
+  const safetyPreloadPath = path.join(guardProbeDir, "safety-preload.cjs");
+  const externalAuditFile = path.join(guardProbeDir, "external.jsonl");
+  const tlsAuditFile = path.join(guardProbeDir, "tls.jsonl");
+  const localAuditFile = path.join(guardProbeDir, "local.jsonl");
+  fsSync.writeFileSync(safetyPreloadPath, `
+const originalFetch = global.fetch;
+const tls = require("node:tls");
+const originalTlsConnect = tls.connect;
+global.fetch = async function safetyFetch(input, options) {
+  const target = new URL(typeof input === "string" ? input : input.url);
+  if (target.hostname === "example.com") {
+    const error = new Error("Safety preload blocked an unaudited external request");
+    error.code = "SAFETY_PRELOAD_BLOCKED";
+    throw error;
+  }
+  return originalFetch(input, options);
+};
+tls.connect = function safetyTlsConnect(...args) {
+  const options = args.find((value) => value && typeof value === "object") || {};
+  if (options.host === "example.com" || options.hostname === "example.com") {
+    const error = new Error("Safety preload blocked an unaudited external TLS connection");
+    error.code = "SAFETY_PRELOAD_BLOCKED";
+    throw error;
+  }
+  return originalTlsConnect.apply(this, args);
+};
+`, "utf8");
+
+  const commonArgs = ["--require", safetyPreloadPath, "--require", externalNetworkGuardPath, "-e"];
+  const externalProbe = spawnSync(process.execPath, [...commonArgs, `
+(async () => {
+  try {
+    await fetch("https://example.com");
+    throw new Error("External fetch unexpectedly completed");
+  } catch (error) {
+    if (error.code !== "EXTERNAL_NETWORK_BLOCKED") throw error;
+    console.log("guard-blocked");
+  }
+})().catch((error) => { console.error(error); process.exit(1); });
+`], {
+    cwd: path.resolve(__dirname, "..", ".."),
+    encoding: "utf8",
+    env: { ...process.env, FRAME_EXTERNAL_NETWORK_AUDIT_FILE: externalAuditFile, FRAME_EXTERNAL_NETWORK_CHILD: "external-fetch-probe" },
+    timeout: 10000,
+    windowsHide: true
+  });
+  check(externalProbe.status === 0 && externalProbe.stdout.includes("guard-blocked"),
+    `The preload must block the deliberate external fetch before the safety fallback:\n${externalProbe.stdout}\n${externalProbe.stderr}`);
+  const externalEvents = readNetworkAudit(externalAuditFile);
+  check(externalEvents.filter((event) => event.classification === "external").length === 1,
+    "The deliberate external fetch is appended to the dynamic audit exactly once");
+
+  const tlsProbe = spawnSync(process.execPath, [...commonArgs, `
+const tls = require("node:tls");
+try {
+  tls.connect(443, { host: "example.com" });
+  throw new Error("External TLS connect unexpectedly returned");
+} catch (error) {
+  if (error.code !== "EXTERNAL_NETWORK_BLOCKED") throw error;
+  console.log("tls-guard-blocked");
+}
+`], {
+    cwd: path.resolve(__dirname, "..", ".."),
+    encoding: "utf8",
+    env: { ...process.env, FRAME_EXTERNAL_NETWORK_AUDIT_FILE: tlsAuditFile, FRAME_EXTERNAL_NETWORK_CHILD: "external-tls-probe" },
+    timeout: 10000,
+    windowsHide: true
+  });
+  check(tlsProbe.status === 0 && tlsProbe.stdout.includes("tls-guard-blocked"),
+    `The preload must resolve and block tls.connect(port, { host }):\n${tlsProbe.stdout}\n${tlsProbe.stderr}`);
+  const tlsEvents = readNetworkAudit(tlsAuditFile);
+  check(tlsEvents.filter((event) => event.classification === "external" && event.transport === "tls.connect").length === 1,
+    "The deliberate TLS target is dynamically audited at the TLS boundary");
+
+  const localProbe = spawnSync(process.execPath, [...commonArgs, `
+const http = require("node:http");
+const server = http.createServer((_request, response) => response.end("loopback-ok"));
+server.listen(0, "127.0.0.1", async () => {
+  try {
+    const response = await fetch("http://127.0.0.1:" + server.address().port + "/probe");
+    if (await response.text() !== "loopback-ok") throw new Error("Unexpected loopback response");
+    console.log("loopback-ok");
+  } finally {
+    server.close();
+  }
+});
+`], {
+    cwd: path.resolve(__dirname, "..", ".."),
+    encoding: "utf8",
+    env: { ...process.env, FRAME_EXTERNAL_NETWORK_AUDIT_FILE: localAuditFile, FRAME_EXTERNAL_NETWORK_CHILD: "loopback-fetch-probe" },
+    timeout: 10000,
+    windowsHide: true
+  });
+  check(localProbe.status === 0 && localProbe.stdout.includes("loopback-ok"),
+    `The preload must allow a real loopback HTTP request:\n${localProbe.stdout}\n${localProbe.stderr}`);
+  const localEvents = readNetworkAudit(localAuditFile);
+  check(localEvents.some((event) => event.classification === "local")
+    && localEvents.every((event) => event.classification !== "external"),
+  "Loopback requests are audited as local and never misclassified as external");
+  return {
+    blockedProbeAttempts: externalEvents.filter((event) => event.classification === "external").length
+      + tlsEvents.filter((event) => event.classification === "external").length,
+    localTestRequests: localEvents.filter((event) => event.classification === "local").length
+  };
+}
+
+function verifyTaskContractMatrix(auditFile) {
+  let reportedProviderCalls = 0;
+  let providerReportingChildren = 0;
+  let paidCliInvocations = 0;
   for (const fileName of OFFLINE_CONTRACT_VERIFIERS) {
     const childEnv = { ...process.env, NODE_ENV: "test", PROMPT_PIPELINE_DEFAULT: "legacy_v5" };
     delete childEnv.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
-    const result = spawnSync(process.execPath, [path.join(__dirname, fileName)], {
+    childEnv.FRAME_EXTERNAL_NETWORK_AUDIT_FILE = auditFile;
+    childEnv.FRAME_EXTERNAL_NETWORK_CHILD = fileName;
+    childEnv.NODE_OPTIONS = guardNodeOptions(childEnv.NODE_OPTIONS);
+    const childArgs = [path.join(__dirname, fileName)];
+    paidCliInvocations += childArgs.includes("--paid") ? 1 : 0;
+    const result = spawnSync(process.execPath, childArgs, {
       cwd: path.resolve(__dirname, "..", ".."),
       encoding: "utf8",
       env: childEnv,
@@ -286,23 +415,49 @@ function verifyTaskContractMatrix() {
     });
     check(result.status === 0,
       `${fileName} failed in offline rollout aggregation:\n${result.stdout || ""}\n${result.stderr || ""}`);
-    if (fileName === "verifyIdentityCreativeEvaluation.js") {
-      check(/"providerCalls"\s*:\s*0/.test(result.stdout),
-        "Fixed evaluation aggregation explicitly reports zero Provider calls");
+    const reported = [...String(result.stdout || "").matchAll(/"providerCalls"\s*:\s*(\d+)/g)]
+      .map((match) => Number(match[1]));
+    if (reported.length) {
+      providerReportingChildren += 1;
+      reportedProviderCalls += reported.reduce((sum, value) => sum + value, 0);
     }
+    check(readNetworkAudit(auditFile).every((event) => event.classification !== "external"),
+      `${fileName} attempted an external network target during offline aggregation`);
   }
+  check(providerReportingChildren > 0, "Provider-call totals are derived from explicit child verifier reports");
+  check(paidCliInvocations === 0, "The rollout aggregation never invokes a child with --paid");
+  const networkEvents = readNetworkAudit(auditFile);
+  return {
+    reportedProviderCalls,
+    providerReportingChildren,
+    paidCliInvocations,
+    localTestRequests: networkEvents.filter((event) => event.classification === "local").length,
+    externalNetworkAttempts: networkEvents.filter((event) => event.classification === "external").length
+  };
 }
 
 async function main() {
   verifyRolloutMetrics();
   verifyConfiguration();
   await verifyOfflineEvaluationAndPaidAuthorization();
-  await verifyRollbackExecutionBoundary();
-  verifyTaskContractMatrix();
+  const rollbackMetrics = await verifyRollbackExecutionBoundary();
+  const guardMetrics = verifyExternalNetworkGuard();
+  const matrixAuditDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "frame-rollout-network-audit-"));
+  const matrixMetrics = verifyTaskContractMatrix(path.join(matrixAuditDir, "audit.jsonl"));
   check(getPromptPipeline("legacy_v5").version === "legacy_v5"
     && getPromptPipeline("identity_creative_v1").version === "identity_creative_v1",
   "Both rollout and fallback pipeline registrations remain available");
-  console.log(JSON.stringify({ ok: true, cases, providerCalls: 0, fetchCalls: 0, paid: false }, null, 2));
+  console.log(JSON.stringify({
+    ok: true,
+    cases,
+    providerCalls: rollbackMetrics.providerCalls + matrixMetrics.reportedProviderCalls,
+    providerCallScope: `rollback boundary spies + ${matrixMetrics.providerReportingChildren} child report(s)`,
+    paidCalls: matrixMetrics.paidCliInvocations,
+    paidCallScope: "aggregated child CLI invocations carrying --paid",
+    localTestRequests: guardMetrics.localTestRequests + matrixMetrics.localTestRequests,
+    externalNetworkAttempts: matrixMetrics.externalNetworkAttempts,
+    guardProbeBlockedExternalAttempts: guardMetrics.blockedProbeAttempts
+  }, null, 2));
 }
 
 if (require.main === module) {

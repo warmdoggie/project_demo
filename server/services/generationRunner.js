@@ -266,7 +266,14 @@ async function runWork(value) {
   }
 }
 
-const generationSlotLease = createGenerationSlotLease({ schedule: scheduleSlot });
+const generationSlotLease = createGenerationSlotLease({
+  schedule: scheduleSlot,
+  resolvePipelineContext: async ({ jobId }) => {
+    const { job } = await jobContext(jobId);
+    return { pipelineVersion: job.pipelineVersion || "legacy_v5" };
+  },
+  assertExecutionEnabled: ({ pipelineVersion }) => assertPipelineExecutionEnabled(pipelineVersion)
+});
 
 const scheduler = createGenerationScheduler({
   globalConcurrency: Math.max(1, Number(process.env.GENERATION_GLOBAL_CONCURRENCY || 12)),

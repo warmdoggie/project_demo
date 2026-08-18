@@ -227,11 +227,14 @@ function generationSlotClaimKey(jobId, slotId) {
   return `${jobId}:${slotId}`;
 }
 
-async function claimGenerationSlot(jobId, slotId, claim) {
+async function claimGenerationSlot(jobId, slotId, claim, options = {}) {
   const key = generationSlotClaimKey(jobId, slotId);
   const active = generationSlotClaims.get(key);
   if (active && Date.parse(active.leaseExpiresAt) > Date.parse(claim.now)) {
     return { claimed: false, leaseExpiresAt: active.leaseExpiresAt };
+  }
+  if (typeof options.beforePersistClaim === "function") {
+    options.beforePersistClaim(options.pipelineContext);
   }
   generationSlotClaims.set(key, { ...claim });
   return { claimed: true, leaseExpiresAt: claim.leaseExpiresAt };

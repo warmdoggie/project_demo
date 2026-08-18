@@ -13,8 +13,14 @@ function createGenerationSlotLease(options = {}) {
   const renewMs = positiveInteger(options.renewMs || process.env.GENERATION_SLOT_LEASE_RENEW_MS, 30000);
   const schedule = options.schedule || (() => undefined);
   const logger = options.logger || console;
+  const resolvePipelineContext = options.resolvePipelineContext;
+  const assertExecutionEnabled = options.assertExecutionEnabled;
 
-  async function run({ jobId, slotId }, operation) {
+  async function run({ jobId, slotId, pipelineContext: suppliedPipelineContext }, operation) {
+    const pipelineContext = typeof resolvePipelineContext === "function"
+      ? await resolvePipelineContext({ jobId, slotId })
+      : suppliedPipelineContext;
+    if (typeof assertExecutionEnabled === "function") assertExecutionEnabled(pipelineContext);
     const claimId = crypto.randomUUID();
     const now = new Date();
     const claimed = await repository.claimGenerationSlot(jobId, slotId, {
@@ -22,6 +28,9 @@ function createGenerationSlotLease(options = {}) {
       workerId,
       now: now.toISOString(),
       leaseExpiresAt: new Date(now.getTime() + leaseMs).toISOString()
+    }, {
+      beforePersistClaim: assertExecutionEnabled,
+      pipelineContext
     });
     if (!claimed.claimed) {
       if (claimed.leaseExpiresAt) schedule(jobId, slotId, claimed.leaseExpiresAt);
