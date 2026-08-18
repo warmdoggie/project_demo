@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { detectedImageType } = require("../middleware/upload");
 const { stableValue } = require("./promptExecutionPackage");
 
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -21,11 +22,19 @@ const EXPECTED_PROFILE = Object.freeze({
   openai: "openai_images_edit_multipart_v1",
   apimart: "apimart_json_image_urls_v1"
 });
+const MAX_OUTPUT_IMAGE_BYTES = 10 * 1024 * 1024;
 
 function fail(message) {
   const error = new Error(message);
   error.code = "PAID_EVALUATION_ADAPTER_INVALID";
   error.failureCategory = "validation";
+  throw error;
+}
+
+function invalidResponse(message) {
+  const error = new Error(message);
+  error.code = "PAID_EVALUATION_INVALID_RESPONSE";
+  error.failureCategory = "invalid_response";
   throw error;
 }
 
@@ -199,10 +208,67 @@ function taskState(payload) {
   };
 }
 
-function outputCount(payload) {
-  const candidates = [payload?.data, payload?.images, payload?.output, payload?.result?.images, payload?.data?.result?.images];
-  for (const candidate of candidates) if (Array.isArray(candidate) && candidate.length) return candidate.length;
-  return 0;
+async function imageBytes(value) {
+  const encoded = String(value || "").trim();
+  if (!encoded || encoded.length > Math.ceil(MAX_OUTPUT_IMAGE_BYTES / 3) * 4
+    || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
+  const bytes = Buffer.from(encoded, "base64");
+  if (!bytes.length || bytes.length > MAX_OUTPUT_IMAGE_BYTES
+    || bytes.toString("base64").replace(/=+$/, "") !== encoded.replace(/=+$/, "")) return null;
+  const detected = await detectedImageType(bytes);
+  return ["image/png", "image/jpeg", "image/webp"].includes(detected?.mimeType) ? bytes : null;
+}
+
+function imageUrl(value) {
+  const candidate = typeof value === "string" ? value.trim() : "";
+  if (!candidate) return "";
+  try {
+    const parsed = new URL(candidate);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) return "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+async function imageToken(item, profile) {
+  if (typeof item === "string") {
+    const url = profile === "apimart_json_image_urls_v1" ? imageUrl(item) : "";
+    return url ? `url:${url}` : "";
+  }
+  if (!item || typeof item !== "object" || Array.isArray(item)) return "";
+  const base64 = await imageBytes(item.b64_json);
+  if (base64) return `sha256:${sha256(base64)}`;
+  const rawUrl = profile === "openai_images_edit_multipart_v1"
+    ? item.url
+    : (item.url || item.image_url?.url || item.imageUrl?.url || item.image_url || item.imageUrl);
+  const url = imageUrl(rawUrl);
+  return url ? `url:${url}` : "";
+}
+
+async function uniqueImageCount(items, profile) {
+  const tokens = await Promise.all(items.map((item) => imageToken(item, profile)));
+  return new Set(tokens.filter(Boolean)).size;
+}
+
+async function outputCount(profile, payload) {
+  if (profile === "openai_images_edit_multipart_v1") {
+    return uniqueImageCount(Array.isArray(payload?.data) ? payload.data : [], profile);
+  }
+  if (profile !== "apimart_json_image_urls_v1") return 0;
+  const items = [];
+  const addArray = (value) => { if (Array.isArray(value)) items.push(...value); };
+  addArray(payload?.images);
+  addArray(payload?.result?.images);
+  addArray(payload?.data?.result?.images);
+  if (Array.isArray(payload?.data)) {
+    items.push(...payload.data);
+    for (const entry of payload.data) addArray(entry?.result?.images);
+  } else if (payload?.data && typeof payload.data === "object") {
+    items.push(payload.data);
+  }
+  return uniqueImageCount(items, profile);
 }
 
 function endpoint(baseUrl, route) {
@@ -219,6 +285,37 @@ function endpoint(baseUrl, route) {
   }
 }
 
+function boundedInteger(value, fallback, { field, min, max }) {
+  const raw = value === undefined || value === null || String(value).trim() === "" ? fallback : Number(value);
+  if (!Number.isSafeInteger(raw) || raw < min || raw > max) fail(`${field} must be an integer from ${min} to ${max}`);
+  return raw;
+}
+
+function apimartPollingConfiguration(baseUrl, env) {
+  const statusRoute = String(env.APIMART_TASK_STATUS_PATH || "/tasks/{task_id}").trim();
+  const segments = statusRoute.startsWith("/") ? statusRoute.slice(1).split("/") : [];
+  const placeholderSegments = segments.filter((segment) => segment === "{task_id}");
+  const safeSegments = segments.length > 0 && segments.every((segment) => segment
+    && segment !== "." && segment !== ".."
+    && (segment === "{task_id}" || /^[A-Za-z0-9._-]+$/.test(segment)));
+  if (!statusRoute || statusRoute.length > 500 || !safeSegments || placeholderSegments.length !== 1) {
+    fail("APIMart task status path must be a safe relative route with exactly one {task_id} placeholder");
+  }
+  const resolvedStatusUrl = endpoint(baseUrl, statusRoute.replace("{task_id}", "preflight-task-id"));
+  if (new URL(resolvedStatusUrl).origin !== new URL(baseUrl).origin) {
+    fail("APIMart task status path must stay on the Provider origin");
+  }
+  return {
+    statusRoute,
+    pollAttempts: boundedInteger(env.APIMART_TASK_POLL_ATTEMPTS, 80, {
+      field: "APIMart task poll attempts", min: 1, max: 300
+    }),
+    pollIntervalMs: boundedInteger(env.APIMART_TASK_POLL_INTERVAL_MS, 3000, {
+      field: "APIMart task poll interval", min: 0, max: 60000
+    })
+  };
+}
+
 function transportConfiguration(request, env) {
   const provider = request.provider;
   const baseUrl = provider === "openai" ? env.OPENAI_BASE_URL : env.APIMART_BASE_URL;
@@ -227,7 +324,12 @@ function transportConfiguration(request, env) {
   const submitRoute = request.transportProfile === "openai_images_edit_multipart_v1"
     ? (env.OPENAI_IMAGE_EDIT_PATH || "/images/edits")
     : (env.APIMART_IMAGE_GENERATION_PATH || "/images/generations");
-  return { apiKey: String(apiKey).trim(), baseUrl, submitUrl: endpoint(baseUrl, submitRoute) };
+  return Object.freeze({
+    apiKey: String(apiKey).trim(),
+    baseUrl,
+    submitUrl: endpoint(baseUrl, submitRoute),
+    ...(provider === "apimart" ? apimartPollingConfiguration(baseUrl, env) : {})
+  });
 }
 
 function openAiMultipartBody(body) {
@@ -244,10 +346,17 @@ function openAiMultipartBody(body) {
 
 function createOneShotImageTransport({ env = process.env, fetchImpl = global.fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   if (typeof fetchImpl !== "function") fail("Paid evaluation requires an explicit fetch transport");
+  const configurations = new Map();
+  const configurationFor = (request) => {
+    const key = `${request.transportProfile}:${request.snapshot.bodySha256}`;
+    if (!configurations.has(key)) configurations.set(key, transportConfiguration(request, env));
+    return configurations.get(key);
+  };
   async function oneShotTransport(input) {
     const request = validateExactRequest(input);
     const provider = request.provider;
-    const { apiKey, baseUrl, submitUrl } = transportConfiguration(request, env);
+    const configuration = configurationFor(request);
+    const { apiKey, baseUrl, submitUrl } = configuration;
     const multipart = request.transportProfile === "openai_images_edit_multipart_v1";
     const response = await fetchImpl(submitUrl, {
       method: "POST",
@@ -261,21 +370,19 @@ function createOneShotImageTransport({ env = process.env, fetchImpl = global.fet
     if (!response.ok) throw new Error(`${provider} paid evaluation submit failed (${response.status}): ${responseMessage(payload, response.status)}`);
 
     if (provider === "openai") {
-      const count = outputCount(payload);
-      if (!count) fail("OpenAI paid evaluation returned no image outputs");
+      const count = await outputCount(request.transportProfile, payload);
+      if (!count) invalidResponse("OpenAI paid evaluation returned no valid image outputs");
       return { outputCount: count, provider, model: request.model };
     }
 
     let state = taskState(payload);
     if (!["pending", "queued", "running", "processing", "submitted", "created"].includes(state.status)) {
-      const count = outputCount(payload);
-      if (!count) fail("APIMart paid evaluation returned neither a task nor image outputs");
+      const count = await outputCount(request.transportProfile, payload);
+      if (!count) invalidResponse("APIMart paid evaluation returned neither a task nor valid image outputs");
       return { outputCount: count, provider, model: request.model };
     }
     if (!state.id) fail("APIMart paid evaluation accepted a task without task_id");
-    const pollAttempts = Math.max(1, Number(env.APIMART_TASK_POLL_ATTEMPTS || 80));
-    const pollIntervalMs = Math.max(0, Number(env.APIMART_TASK_POLL_INTERVAL_MS || 3000));
-    const statusRoute = env.APIMART_TASK_STATUS_PATH || "/tasks/{task_id}";
+    const { pollAttempts, pollIntervalMs, statusRoute } = configuration;
     const pollUrl = endpoint(baseUrl, statusRoute.replace("{task_id}", encodeURIComponent(state.id)));
     for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
       if (pollIntervalMs) await sleep(pollIntervalMs);
@@ -291,15 +398,15 @@ function createOneShotImageTransport({ env = process.env, fetchImpl = global.fet
         throw new Error(`apimart paid evaluation task failed: ${responseMessage(state.value, state.status)}`);
       }
       if (!["pending", "queued", "running", "processing", "submitted", "created"].includes(state.status)) {
-        const count = outputCount(pollPayload);
-        if (!count) fail("APIMart paid evaluation task completed without image outputs");
+        const count = await outputCount(request.transportProfile, pollPayload);
+        if (!count) invalidResponse("APIMart paid evaluation task completed without valid image outputs");
         return { outputCount: count, provider, model: request.model, upstreamTaskId: state.id };
       }
     }
     throw new Error("APIMart paid evaluation polling exhausted without resubmission");
   }
   oneShotTransport.preflight = (inputs) => {
-    for (const input of inputs) transportConfiguration(validateExactRequest(input), env);
+    for (const input of inputs) configurationFor(validateExactRequest(input));
     return true;
   };
   return oneShotTransport;

@@ -341,6 +341,64 @@ async function verify() {
   assert.equal(preflightPersistCalls, 0, "every arm profile and credential is checked before the first snapshot");
   assert.equal(preflightNetworkCalls, 0, "an invalid later arm causes zero paid submissions for the whole batch");
 
+  const validOutputBase64 = legacyArtifacts[0].exactRequest.body.images[0].dataUrl.split(",")[1];
+  const validJpegBase64 = "/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJUAB//Z";
+  const validWebpBase64 = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+  const completePaidEnv = {
+    ALLOW_PAID_IDENTITY_CREATIVE_EVAL: "true",
+    OPENAI_BASE_URL: "https://openai.invalid/v1",
+    OPENAI_API_KEY: "test-key",
+    APIMART_BASE_URL: "https://apimart.invalid/v1",
+    APIMART_API_KEY: "test-key"
+  };
+  for (const invalidPollingConfig of [
+    { APIMART_TASK_STATUS_PATH: "https://user:secret@evil.invalid/tasks/{task_id}" },
+    { APIMART_TASK_STATUS_PATH: "//evil.invalid/tasks/{task_id}" },
+    { APIMART_TASK_STATUS_PATH: "/tasks/../jobs/{task_id}" },
+    { APIMART_TASK_STATUS_PATH: "/tasks/%25252e%25252e/jobs/{task_id}" },
+    { APIMART_TASK_STATUS_PATH: "/tasks/%25252f%25252fevil.invalid/{task_id}" },
+    { APIMART_TASK_STATUS_PATH: "/tasks/%25255csecret/{task_id}" },
+    { APIMART_TASK_STATUS_PATH: "/tasks/%ZZ/{task_id}" },
+    { APIMART_TASK_STATUS_PATH: "/tasks/status" },
+    { APIMART_TASK_STATUS_PATH: "/tasks/{task_id}/{task_id}" },
+    { APIMART_TASK_POLL_ATTEMPTS: "0" },
+    { APIMART_TASK_POLL_ATTEMPTS: "1.5" },
+    { APIMART_TASK_POLL_ATTEMPTS: "301" },
+    { APIMART_TASK_POLL_ATTEMPTS: "Infinity" },
+    { APIMART_TASK_POLL_INTERVAL_MS: "-1" },
+    { APIMART_TASK_POLL_INTERVAL_MS: "1.5" },
+    { APIMART_TASK_POLL_INTERVAL_MS: "60001" },
+    { APIMART_TASK_POLL_INTERVAL_MS: "Infinity" }
+  ]) {
+    let invalidConfigPersistCalls = 0;
+    let invalidConfigFetchCalls = 0;
+    const invalidConfigEnv = { ...completePaidEnv, ...invalidPollingConfig };
+    const invalidConfigTransport = createOneShotImageTransport({
+      env: invalidConfigEnv,
+      sleep: async () => {},
+      fetchImpl: async (url) => {
+        invalidConfigFetchCalls += 1;
+        return String(url).includes("/images/edits")
+          ? jsonResponse({ data: [{ b64_json: validOutputBase64 }] })
+          : jsonResponse({ data: [{ status: "submitted", task_id: "must-not-submit" }] });
+      }
+    });
+    const invalidConfigExecutor = createPaidEvaluationExecutor({
+      env: invalidConfigEnv,
+      persistSnapshot: async () => { invalidConfigPersistCalls += 1; },
+      transport: invalidConfigTransport
+    });
+    await assert.rejects(runPaidEvaluationBatch({
+      dataset,
+      batchId: batch.id,
+      env: invalidConfigEnv,
+      executor: invalidConfigExecutor,
+      persistResult: async () => {}
+    }), /APIMart.*(?:status|poll)/i);
+    assert.equal(invalidConfigPersistCalls, 0, `invalid polling config ${JSON.stringify(invalidPollingConfig)} has zero snapshot writes`);
+    assert.equal(invalidConfigFetchCalls, 0, `invalid polling config ${JSON.stringify(invalidPollingConfig)} has zero network calls`);
+  }
+
   let openAiSubmissions = 0;
   const openAiTransport = createOneShotImageTransport({
     env: { OPENAI_BASE_URL: "https://openai.invalid/v1", OPENAI_API_KEY: "test-key" },
@@ -366,6 +424,31 @@ async function verify() {
   });
   await assert.rejects(openAiTransport(legacyArtifacts[0].exactRequest), /429|rate limited/i);
   assert.equal(openAiSubmissions, 1, "OpenAI paid evaluation has maxRetries=0 submission semantics");
+
+  const openAiOutputCases = [
+    [{ data: [{ b64_json: validOutputBase64 }] }, 1],
+    [{ data: [{ b64_json: validJpegBase64 }, { b64_json: validWebpBase64 }] }, 2],
+    [{ data: [{ b64_json: validOutputBase64 }, { status: "completed" }, { b64_json: "not-base64!" }] }, 1],
+    [{ data: [{ b64_json: validOutputBase64 }, { b64_json: validOutputBase64 }] }, 1]
+  ];
+  for (const [payload, expectedCount] of openAiOutputCases) {
+    const transport = createOneShotImageTransport({
+      env: completePaidEnv,
+      fetchImpl: async () => jsonResponse(payload)
+    });
+    assert.equal((await transport(legacyArtifacts[0].exactRequest)).outputCount, expectedCount);
+  }
+  for (const payload of [
+    { data: [] },
+    { data: [{ id: "openai-task", status: "completed" }] },
+    { data: [{ b64_json: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64") }] },
+    { data: [{ b64_json: Buffer.from([0xff, 0xd8, 0xff]).toString("base64") }] },
+    { data: [{ b64_json: Buffer.from("RIFF\u0004\u0000\u0000\u0000WEBP", "binary").toString("base64") }] },
+    { output: [{ url: "https://cdn.invalid/unknown.png" }] }
+  ]) {
+    const transport = createOneShotImageTransport({ env: completePaidEnv, fetchImpl: async () => jsonResponse(payload) });
+    await assert.rejects(transport(legacyArtifacts[0].exactRequest), (error) => error.failureCategory === "invalid_response");
+  }
 
   let apimartSubmissions = 0;
   let apimartPolls = 0;
@@ -394,6 +477,33 @@ async function verify() {
   assert.equal(polledResult.outputCount, 1);
   assert.equal(apimartSubmissions, 1);
   assert.equal(apimartPolls, 2, "polling the accepted task never creates another submission");
+
+  const apimartOutputCases = [
+    [{ data: [{ url: "https://cdn.invalid/direct.png" }] }, 1],
+    [{ data: [{ b64_json: validJpegBase64 }, { b64_json: validWebpBase64 }] }, 2],
+    [{ data: { result: { images: [{ image_url: "https://cdn.invalid/nested.png" }] } } }, 1],
+    [{ data: [{ status: "completed" }, { url: "https://cdn.invalid/mixed.png" }, { url: "not-a-url" }] }, 1],
+    [{ images: [{ url: "https://cdn.invalid/duplicate.png" }], data: { result: { images: [{ url: "https://cdn.invalid/duplicate.png" }] } } }, 1],
+    [{ images: [{ url: "https://cdn.invalid/fragment.png#a" }, { url: "https://cdn.invalid/fragment.png#b" }] }, 1]
+  ];
+  for (const [payload, expectedCount] of apimartOutputCases) {
+    const transport = createOneShotImageTransport({
+      env: completePaidEnv,
+      fetchImpl: async () => jsonResponse(payload)
+    });
+    assert.equal((await transport(identityArtifacts[0].exactRequest)).outputCount, expectedCount);
+  }
+  for (const payload of [
+    { data: [{ id: "task-2", status: "completed" }] },
+    { data: { id: "task-3", status: "completed", result: { images: [] } } },
+    { data: [{ b64_json: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64") }] },
+    { data: [{ b64_json: Buffer.from([0xff, 0xd8, 0xff]).toString("base64") }] },
+    { data: [{ b64_json: Buffer.from("RIFF\u0004\u0000\u0000\u0000WEBP", "binary").toString("base64") }] },
+    { output: [{ url: "https://cdn.invalid/unknown.png" }] }
+  ]) {
+    const transport = createOneShotImageTransport({ env: completePaidEnv, fetchImpl: async () => jsonResponse(payload) });
+    await assert.rejects(transport(identityArtifacts[0].exactRequest), (error) => error.failureCategory === "invalid_response");
+  }
 
   let apimartFailureSubmissions = 0;
   const failingApimartTransport = createOneShotImageTransport({
