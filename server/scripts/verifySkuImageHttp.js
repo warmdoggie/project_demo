@@ -181,9 +181,11 @@ async function main() {
       })
     });
     assert.equal(safeRetry.response.status, 202);
-    assert.doesNotMatch(safeRetry.payload.data.jobs[0].job.prompt.userPrompt,
-      /omit this free text|omit this SKU name|omit these notes/i);
-    assert.match(safeRetry.payload.data.jobs[0].job.prompt.userPrompt, /lip gloss|warm red|glossy liquid/i);
+    const retryJob = safeRetry.payload.data.jobs[0].job;
+    assert.match(retryJob.prompt.userPrompt, /omit this free text/i);
+    assert.match(retryJob.prompt.userPrompt, /omit this SKU name/i);
+    assert.match(retryJob.prompt.userPrompt, /omit these notes/i);
+    assert.equal(retryJob.requestedCount, 2);
 
     console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
   } finally {

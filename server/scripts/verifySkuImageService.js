@@ -93,9 +93,11 @@ async function main() {
     modelConfig: { provider: "mock" },
     idempotencyKey: "safe-simplified-service"
   }, actor);
-  assert.doesNotMatch(safeStarted.jobs[0].job.prompt.userPrompt,
-    /omit this free text|omit this SKU name|omit these notes/i);
-  assert.match(safeStarted.jobs[0].job.prompt.userPrompt, /lip gloss|warm red|glossy liquid/i);
+  const retryPrompt = safeStarted.jobs[0].job.prompt.userPrompt;
+  assert.match(retryPrompt, /omit this free text/i);
+  assert.match(retryPrompt, /omit this SKU name/i);
+  assert.match(retryPrompt, /omit these notes/i);
+  assert.equal(safeStarted.jobs[0].job.requestedCount, 2);
   started.jobs.forEach(({ job }) => generationRunner.enqueueGenerationJob(job.id));
 
   const details = [];

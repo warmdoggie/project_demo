@@ -51,7 +51,9 @@ const safeSimplified = compileSkuImagePrompt({
   },
   assetIds: ["asset_primary"]
 });
-assert.doesNotMatch(safeSimplified.userPrompt, /omit this free text|omit this SKU name|omit these notes/i);
+assert.match(safeSimplified.userPrompt, /omit this free text/i);
+assert.match(safeSimplified.userPrompt, /omit this SKU name/i);
+assert.match(safeSimplified.userPrompt, /omit these notes/i);
 assert.match(safeSimplified.userPrompt, /lip gloss|warm red|#D7193F|glossy liquid/i);
 assert.match(safeSimplified.userPrompt, /Preserve the supplied product packaging/i);
 assert.match(safeSimplified.userPrompt, /simple bright background/i);

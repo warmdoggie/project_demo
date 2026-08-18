@@ -48,16 +48,16 @@ function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, asset
   const identity = "Preserve the supplied product packaging, geometry, logo, and visible package text exactly.";
   const context = [
     facts.productType && `product type: ${facts.productType}`,
-    safeSimplified !== true && facts.skuName && `SKU: ${facts.skuName}`,
+    facts.skuName && `SKU: ${facts.skuName}`,
     color && `color: ${color}`,
     facts.textureType && `texture: ${facts.textureType}`,
-    safeSimplified !== true && facts.notes && `notes: ${facts.notes}`
+    facts.notes && `notes: ${facts.notes}`
   ].filter(Boolean).join("; ");
   const task = kind === "texture"
     ? "Create a clean SKU product image with a large visible cosmetic swatch behind or around the product."
     : `Show the supplied product beside a clean ${MODEL_REGIONS.get(facts.productType) || "application close-up"} with the real applied makeup effect.`;
   const background = "Use a simple bright background and no advertising layout.";
-  const renderedPromptText = [identity, safeSimplified === true ? "" : requestedPrompt, context && `Optional product context: ${context}.`, task,
+  const renderedPromptText = [identity, requestedPrompt, context && `Optional product context: ${context}.`, task,
     safeSimplified === true ? background : ""]
     .filter(Boolean)
     .join(" ");
