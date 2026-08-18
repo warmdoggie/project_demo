@@ -305,8 +305,21 @@ async function main() {
     });
     expect(identityDirectionUpdate.response.ok
       && identityDirectionUpdate.payload.data.plan.status === "reviewed"
-      && identityDirectionUpdate.payload.data.plan.confirmationSummary === null,
+      && identityDirectionUpdate.payload.data.plan.confirmationSummary === null
+      && identityDirectionUpdate.payload.data.plan.creativeRevision === 2
+      && identityDirectionUpdate.payload.data.items.length === 0,
     "Identity direction edits invalidate the old confirmation without starting generation");
+    const identityInterruptedReplan = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}`, {
+      headers: { Cookie: cookie }
+    });
+    expect(identityInterruptedReplan.response.ok
+      && identityInterruptedReplan.payload.data.plan.status === "reviewed"
+      && identityInterruptedReplan.payload.data.plan.confirmationSummary === null
+      && identityInterruptedReplan.payload.data.items.length === 0,
+    "Reloading between direction PATCH and planning returns a recoverable state without stale current items");
+    const identityTaskBeforeReplan = await request(baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
+    expect(identityTaskBeforeReplan.response.ok && identityTaskBeforeReplan.payload.data.jobs.length === 0,
+      "Direction revision and interrupted reload create zero image-generation jobs");
     const identityReplanned = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, {
       method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
     });
@@ -314,6 +327,22 @@ async function main() {
       && identityReplanned.payload.data.plan.userDirection === "改成更克制的结构感"
       && identityReplanned.payload.data.plan.confirmationSummary.plannedImageCount === 2,
     "Identity HTTP replanning returns a fresh confirmation without a paid generation request");
+    const identityReplannedAgain = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(identityReplannedAgain.response.ok
+      && identityReplannedAgain.payload.data.plan.creativeRevision === 2
+      && JSON.stringify(identityReplannedAgain.payload.data.items.map((item) => item.id))
+        === JSON.stringify(identityReplanned.payload.data.items.map((item) => item.id)),
+    "Repeated same-revision identity planning returns the cached current items");
+    const identityTaskAfterReplan = await request(baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
+    expect(identityTaskAfterReplan.response.ok && identityTaskAfterReplan.payload.data.jobs.length === 0,
+      "Successful identity replanning still creates zero image-generation jobs");
+    expect(identityTaskAfterReplan.payload.data.promptOptimization.items.length === 2
+      && identityTaskAfterReplan.payload.data.promptOptimization.items.every((item) => (
+        item.creativeRevision === 2 && item.status !== "stale"
+      )),
+    "Reopening a replanned task returns only current-revision Prompt Items, not auditable stale history");
     const compileDeterministicStyle = async (visualStyle) => {
       const created = await request(baseUrl, "/api/prompt-optimizations", {
         method: "POST",
@@ -570,7 +599,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 44, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 49, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

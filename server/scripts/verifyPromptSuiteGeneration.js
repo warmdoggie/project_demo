@@ -91,6 +91,8 @@ async function main() {
   };
   const identityPlan = {
     id: "plan_identity_contract", taskId: "task_suite", status: "confirmed", pipelineVersion: "identity_creative_v1",
+    creativeRevision: 2,
+    suiteSlots: [{ slotInstanceId: "hero:1", slotIndex: 1, slotType: "hero", userDirection: "" }],
     factsSnapshot: { productName: "Six Slot Lip Color", skuFacts: [] }, claimRegistry: [],
     productIdentityIr: {
       schemaVersion: "product-identity-ir-v2", referenceAssets: [identityReference],
@@ -112,6 +114,7 @@ async function main() {
   });
   const identityItem = {
     id: "item_identity_contract", planId: identityPlan.id, taskId: "task_suite", pipelineVersion: "identity_creative_v1",
+    creativeRevision: 2,
     slotType: "hero", slotInstanceId: "hero:1", slotIndex: 1, conceptId: identityConcept.conceptId,
     diversityAssignment: identityAssignment, layoutIr: identityCreativePlan.layoutIr, copy: identityCreativePlan.copy,
     hardRequirements: {}, creativePlan: identityCreativePlan, ...identityCompiled,
@@ -125,7 +128,10 @@ async function main() {
     tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [], ownerUserId: actor.id, ownershipState: "owned" }],
     assets: [identityAsset],
     promptOptimizationPlans: [identityPlan],
-    promptOptimizationItems: [identityItem]
+    promptOptimizationItems: [
+      { ...identityItem, id: "item_identity_stale", creativeRevision: 1, status: "stale" },
+      identityItem
+    ]
   }));
 
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
@@ -157,6 +163,10 @@ async function main() {
   expect(versionedJob.compilerVersion === "identity-creative-compiler-v1", "Generation jobs preserve the compiler version");
   expect(versionedJob.identitySchemaVersion === "product-identity-ir-v2", "Generation jobs preserve the identity schema version");
   expect(versionedJob.providerContractVersion === "nano-banana-generation-v1", "Generation jobs preserve the provider contract version");
+  const currentRevisionSuite = await startPromptSuiteGeneration(identityPlan.id, {}, "designer_1");
+  expect(currentRevisionSuite.jobs.length === 1
+    && currentRevisionSuite.jobs[0].job.promptOptimizationItemId === identityItem.id,
+  "Identity suite generation ignores auditable stale Prompt Items and uses only the confirmed current revision");
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
   await expectReject(
     () => generationService.createGenerationJob("task_suite", versionedJobInput, actor),

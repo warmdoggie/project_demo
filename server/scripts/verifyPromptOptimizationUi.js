@@ -1133,7 +1133,11 @@ async function verifyBlankRestoreAndCompleteServerTask() {
     attachments: []
   }, { workspaceRef: { source: "local-draft", id: "draft_b" } });
 
-  formIds.forEach((id) => assert.equal(harness.byId(id).value, "", `${id} must be blank for draft B`));
+  formIds.forEach((id) => assert.equal(
+    harness.byId(id).value,
+    id === "temuPromptPipelineVersion" ? "legacy_v5" : "",
+    `${id} must restore its empty-draft default for draft B`
+  ));
   assert.equal(harness.byId("temuPlanItems").innerHTML, "");
   assert.equal(harness.byId("temuAnalysisReview").hidden, true);
   assert.equal(harness.byId("temuEmptyState").hidden, false);
@@ -1509,15 +1513,20 @@ async function verifyIdentityStandardInputAndConfirmation() {
   };
   await workspaceApi.openServerTask(taskDetailFor("task_history_identity", "Identity Product", {
     plan: {
-      id: "plan_history_identity", pipelineVersion: "identity_creative_v1", status: "planned", confirmationSummary: restoredSummary,
+      id: "plan_history_identity", pipelineVersion: "identity_creative_v1", status: "planned",
+      userDirection: "恢复时保留的创意方向", confirmationSummary: restoredSummary,
       suiteSlots: [{ slotInstanceId: "task_history_identity_slot", slotIndex: 1, slotType: "hero" }]
     },
     items: [promptItemFor("task_history_identity", { pipelineVersion: "identity_creative_v1" })]
   }));
   assert.equal(harness.byId("temuPromptPipelineVersion").value, "identity_creative_v1",
     "Refreshing an existing identity plan restores the identity standard mode");
+  assert.equal(harness.byId("temuCreativeDirection").value, "恢复时保留的创意方向",
+    "Refreshing an existing identity plan restores its persisted natural-language direction");
   assert.equal(harness.byId("temuGenerationConfirmation").hidden, false,
     "Refreshing a planned identity record restores its server-owned confirmation card");
+  assert.equal(harness.byId("temuGenerateSuite").textContent, "确认以上内容并生成整套",
+    "The fully rendered identity confirmation keeps an explicit confirmation-aware generation label");
   harness.byId("temuReplanDirection").value = "换成更克制的结构感";
   await harness.window.TemuPromptOptimization.replanIdentityCreativeDirection();
   assert.deepEqual(replanRequests.slice(-2).map((request) => request.apiPath), [
@@ -1526,6 +1535,150 @@ async function verifyIdentityStandardInputAndConfirmation() {
   ], "Direction revision updates and replans without calling an image-generation endpoint");
   assert.equal(replanRequests.some((request) => /generate-suite|generation-jobs|regenerate/.test(request.apiPath)), false,
     "Direction revision performs zero paid generation requests");
+}
+
+async function verifyHistoricalDraftUploadIdsMigrate() {
+  const harness = createWorkspaceBehaviorHarness({ productCardAssets: [] });
+  const workspaceApi = harness.mount({ request: async (apiPath) => apiPath.startsWith("/api/reference-assets") ? {
+    assets: [
+      { id: "legacy_product_front", type: "product_standard" },
+      { id: "legacy_style", type: "reference_layout" }
+    ]
+  } : {} });
+  await workspaceApi.restoreDraft({
+    id: "draft_pre_task_8_behavior",
+    workflowType: "suite",
+    formState: { formValues: { temuProductName: "Historical classic" }, stage: "facts" },
+    selectedAssets: [
+      { inputId: "temuStandardFiles", assetIds: ["legacy_product_front"] },
+      { inputId: "temuStyleReferenceFiles", assetIds: ["legacy_style"] }
+    ],
+    attachments: [
+      { inputId: "temuStandardFiles", file: { name: "legacy-front.png" } },
+      { inputId: "temuStyleReferenceFiles", file: { name: "legacy-style.png" } }
+    ]
+  }, { workspaceRef: { source: "local-draft", id: "draft_pre_task_8_behavior" } });
+  assert.deepEqual(harness.selectedAssets.get("temuProductIdentityFiles").map((asset) => asset.id), ["legacy_product_front"]);
+  assert.deepEqual(harness.selectedAssets.get("temuCreativeReferenceFiles").map((asset) => asset.id), ["legacy_style"]);
+  assert.equal(JSON.stringify(workspaceApi.captureDraft().attachments.map((entry) => [entry.inputId, entry.file.name])), JSON.stringify([
+    ["temuProductIdentityFiles", "legacy-front.png"],
+    ["temuCreativeReferenceFiles", "legacy-style.png"]
+  ]), "Historical local files remain attached to the migrated upload roles after a real workspace restore");
+}
+
+async function verifyIdentityReplanFailureRemainsRecoverable() {
+  const generate = deferred();
+  const generateStarted = deferred();
+  const requests = [];
+  const summary = {
+    recognizedProduct: "Product", identityAssetCount: 1, creativeReferenceCount: 0, plannedImageCount: 1,
+    creativeDirections: ["第 1 张·主图：旧方向"], lockedIdentitySummary: ["产品主体结构与比例"]
+  };
+  const plan = {
+    id: "plan_replan_failure", taskId: "task_replan_failure", pipelineVersion: "identity_creative_v1",
+    creativeRevision: 1, status: "planned", userDirection: "旧方向", confirmationSummary: summary,
+    suiteSlots: [{ slotInstanceId: "task_replan_failure_slot", slotIndex: 1, slotType: "hero" }]
+  };
+  const item = promptItemFor("task_replan_failure", { pipelineVersion: "identity_creative_v1", creativeRevision: 1 });
+  const harness = createWorkspaceBehaviorHarness({ productCardAssets: [] });
+  const workspaceApi = harness.mount({ request: async (apiPath, options) => {
+    requests.push({ apiPath, options });
+    if (apiPath.endsWith("/direction")) {
+      return {
+        plan: { ...plan, creativeRevision: 2, status: "reviewed", userDirection: options.body.userDirection, confirmationSummary: null },
+        items: []
+      };
+    }
+    if (apiPath.endsWith("/generate")) {
+      generateStarted.resolve();
+      return generate.promise;
+    }
+    if (apiPath === `/api/prompt-optimizations/${plan.id}`) {
+      return {
+        plan: {
+          ...plan,
+          creativeRevision: 2,
+          status: "reviewed",
+          userDirection: "失败后仍可重试的新方向",
+          confirmationSummary: null,
+          planningFailure: { message: "创意规划暂时失败" }
+        },
+        items: []
+      };
+    }
+    return {};
+  } });
+  await workspaceApi.openServerTask(taskDetailFor("task_replan_failure", "Identity Product", { plan, items: [item] }));
+  harness.byId("temuReplanDirection").value = "失败后仍可重试的新方向";
+  const first = harness.window.TemuPromptOptimization.replanIdentityCreativeDirection();
+  const second = harness.window.TemuPromptOptimization.replanIdentityCreativeDirection();
+  await generateStarted.promise;
+  assert.equal(requests.filter((request) => request.apiPath.endsWith("/direction")).length, 1,
+    "A rapid second click cannot issue a duplicate direction revision");
+  assert.equal(requests.filter((request) => request.apiPath.endsWith("/generate")).length, 1,
+    "A rapid second click cannot issue duplicate concept/Layout planning");
+  const pendingSnapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_replan_failure");
+  assert.equal(pendingSnapshot.plan.status, "reviewed");
+  assert.equal(pendingSnapshot.items.length, 0, "The PATCH response removes old Prompt Items from local current state before planning completes");
+  assert.equal(harness.byId("temuGenerationConfirmation").hidden, false,
+    "The recoverable replan card remains visible between PATCH and planning completion");
+  assert.equal(harness.byId("temuReplanDirection").disabled, true);
+  assert.equal(harness.byId("temuReplanCreative").disabled, true);
+  assert.equal(harness.byId("temuGenerateBar").hidden, true);
+
+  generate.reject(new Error("创意规划暂时失败"));
+  await Promise.all([first, second]);
+  const failedSnapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_replan_failure");
+  assert.equal(failedSnapshot.items.length, 0);
+  assert.equal(failedSnapshot.activity.tone, "error");
+  assert.equal(harness.byId("temuGenerationConfirmation").hidden, false,
+    "A planning failure leaves the direction retry controls visible instead of restoring stale prompts");
+  assert.match(harness.byId("temuGenerationConfirmationSummary").innerHTML, /重新规划|尚未完成|重试/);
+  assert.equal(harness.byId("temuReplanDirection").disabled, false);
+  assert.equal(harness.byId("temuReplanCreative").disabled, false);
+  assert.equal(harness.byId("temuPlanItems").innerHTML.includes(item.chinesePrompt), false);
+  assert.equal(requests.some((request) => /generate-suite|generation-jobs|regenerate/.test(request.apiPath)), false,
+    "Failed replanning still performs zero image-generation requests");
+
+  workspaceApi.setReadOnly(true);
+  assert.equal(harness.byId("temuReplanDirection").disabled, true,
+    "Read-only users cannot edit a replan direction that the handler would ignore");
+  assert.equal(harness.byId("temuReplanCreative").disabled, true,
+    "Read-only users see the replan action disabled");
+}
+
+async function verifyIdentityReloadedReplanPreservesDirection() {
+  const requests = [];
+  const reviewedPlan = {
+    id: "plan_replan_reload", taskId: "task_replan_reload", pipelineVersion: "identity_creative_v1",
+    creativeRevision: 2, status: "reviewed", userDirection: "已保存的克制结构方向", confirmationSummary: null,
+    suiteSlots: [{ slotInstanceId: "task_replan_reload_slot", slotIndex: 1, slotType: "hero" }]
+  };
+  const harness = createWorkspaceBehaviorHarness({ productCardAssets: [] });
+  const workspaceApi = harness.mount({ request: async (apiPath, options) => {
+    requests.push({ apiPath, options });
+    if (apiPath.endsWith("/direction")) return { plan: reviewedPlan, items: [] };
+    if (apiPath.endsWith("/generate")) {
+      return {
+        plan: { ...reviewedPlan, status: "planned", confirmationSummary: {
+          recognizedProduct: "Product", identityAssetCount: 1, creativeReferenceCount: 0,
+          plannedImageCount: 1, creativeDirections: ["保留方向"], lockedIdentitySummary: ["产品主体"]
+        } },
+        items: [promptItemFor("task_replan_reload", { pipelineVersion: "identity_creative_v1", creativeRevision: 2 })]
+      };
+    }
+    return { assets: [] };
+  } });
+  await workspaceApi.openServerTask(taskDetailFor("task_replan_reload", "Identity Product", {
+    plan: reviewedPlan, items: []
+  }));
+  assert.equal(harness.byId("temuReplanDirection").value, "已保存的克制结构方向",
+    "Reloading a recoverable identity Plan prefills the retry input from the persisted direction");
+  await harness.window.TemuPromptOptimization.replanIdentityCreativeDirection();
+  const directionRequest = requests.find((request) => request.apiPath.endsWith("/direction"));
+  assert.equal(directionRequest.options.body.userDirection, "已保存的克制结构方向",
+    "Retrying immediately after reload cannot silently clear the saved creative direction");
+  assert.equal(requests.some((request) => /generate-suite|generation-jobs|regenerate/.test(request.apiPath)), false);
 }
 
 (async () => {
@@ -1543,6 +1696,9 @@ async function verifyIdentityStandardInputAndConfirmation() {
     verifyAbortedResultOpenRemainsSilent,
     verifyInjectedRequestBehavior,
     verifyIdentityStandardInputAndConfirmation,
+    verifyHistoricalDraftUploadIdsMigrate,
+    verifyIdentityReplanFailureRemainsRecoverable,
+    verifyIdentityReloadedReplanPreservesDirection,
     verifyInvalidPlanningInputStaysWithOrigin,
     verifyCaptureFailurePreservesUnsavedForm,
     verifyTerminalEvictionAndTransientRetention,

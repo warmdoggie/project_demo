@@ -7,6 +7,11 @@ function jobForRead(job) {
   return job?.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" };
 }
 
+function creativeRevision(record) {
+  const value = Number(record?.creativeRevision);
+  return Number.isInteger(value) && value > 0 ? value : 1;
+}
+
 async function startPromptSuiteGeneration(planId, input = {}, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
@@ -24,8 +29,10 @@ async function startPromptSuiteGeneration(planId, input = {}, actorInput) {
         slotIndex: index + 1,
         slotType
       }));
-  const items = db.promptOptimizationItems
-    .filter((item) => item.planId === planId)
+  const planItems = db.promptOptimizationItems.filter((item) => item.planId === planId);
+  const items = (plan.pipelineVersion === "identity_creative_v1"
+    ? planItems.filter((item) => creativeRevision(item) === creativeRevision(plan) && item.status !== "stale")
+    : planItems)
     .sort((left, right) => Number(left.slotIndex || 0) - Number(right.slotIndex || 0));
   if (items.length !== suiteSlots.length) {
     throw createHttpError(409, "PLAN_INCOMPLETE", "Every suite slot requires one compiled Prompt item");

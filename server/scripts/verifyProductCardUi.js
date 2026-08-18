@@ -704,19 +704,23 @@ async function verifyBehavior() {
     collectInput: () => ({ ...retryInput, clientSubmissionId: "88b7445e-7b5d-47c2-a976-4ab501679357" })
   }), /submission/i, "A server-task retry must reject a mismatched submission identity");
 
+  let identityTaskRequest;
   let identityPlanRequest;
   await runPromptOptimizationPlanCreation({
     collectInput: () => ({
       pipelineVersion: "identity_creative_v1",
-      productName: "",
-      brand: "", dimensions: "", packageText: [], skus: [], claims: [],
-      ingredients: [], accessories: [], craft: [], usageAdvice: [], afterSales: [],
+      productName: "UNVERIFIED NAME",
+      brand: "UNVERIFIED BRAND", dimensions: "99 cm", packageText: ["UNVERIFIED PACKAGE"],
+      skus: [{ id: "UNVERIFIED SKU", label: "UNVERIFIED LABEL" }], claims: ["UNVERIFIED CLAIM"],
+      ingredients: ["UNVERIFIED INGREDIENT"], accessories: ["UNVERIFIED ACCESSORY"],
+      craft: ["UNVERIFIED CRAFT"], usageAdvice: ["UNVERIFIED USAGE"], afterSales: ["UNVERIFIED AFTER SALES"],
+      modelProfile: "UNVERIFIED MODEL",
       clientSubmissionId: "identity-standard-submission",
       existingTask: null,
       standardFiles: [{ name: "front.png" }, { name: "detail.png" }], standardLibraryAssets: [],
       styleFiles: [{ name: "reference.png" }], styleLibraryAssets: [], productCardAssets: [],
       suiteSlots: [{ slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" }],
-      selectedSlotIds: ["hero"], visualStyle: "", userDirection: "整体更年轻大胆"
+      selectedSlotIds: ["hero"], visualStyle: "UNVERIFIED STYLE", userDirection: "整体更年轻大胆"
     }),
     productCardChooser: {
       async prepareProductCardSubmission(_workflow, currentProductFacts) {
@@ -724,6 +728,7 @@ async function verifyBehavior() {
       },
       async createBackendTask(_workflow, input) {
         assert.equal(input.productName, "待识别产品", "Task metadata uses a neutral label without creating a verified product fact");
+        identityTaskRequest = input;
         return { id: "task_identity_standard" };
       }
     },
@@ -744,7 +749,15 @@ async function verifyBehavior() {
   assert.deepEqual(identityPlanRequest.creativeReferenceAssetIds, ["creative_reference"],
     "Creative references remain a separate optional API role");
   assert.equal(identityPlanRequest.userDirection, "整体更年轻大胆");
-  assert.equal(identityPlanRequest.productFacts.productName, "", "Neutral task metadata never becomes a verified product fact");
+  assert.equal(Object.prototype.hasOwnProperty.call(identityPlanRequest, "productFacts"), false,
+    "Identity standard creation does not send hidden legacy facts to the server boundary");
+  assert.equal(identityPlanRequest.visualStyle, "",
+    "Identity standard creation does not use the hidden classic visual style as a creative fallback");
+  assert.equal(JSON.stringify(identityTaskRequest).includes("UNVERIFIED"), false,
+    "Identity standard creation does not persist hidden legacy facts through Task metadata");
+  assert.equal(identityTaskRequest.sellingPoints, "");
+  assert.equal(identityTaskRequest.visualStyle, "");
+  assert.equal(Object.prototype.hasOwnProperty.call(identityTaskRequest, "productFacts"), false);
 
   const creationProgress = { taskId: "", standardAssetIds: [], styleAssetIds: [], planId: "" };
   await assert.rejects(() => runPromptOptimizationPlanCreation({

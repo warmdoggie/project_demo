@@ -5,10 +5,20 @@
 }(typeof window !== "undefined" ? window : globalThis, () => {
   const workspaceFieldIds = [
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
-    "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle"
+    "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle",
+    "temuPromptPipelineVersion", "temuCreativeDirection"
   ];
   const workspaceSources = new Set(["local-draft", "server-task"]);
   const standardAssetTypes = new Set(["product_standard", "product_white_bg", "product_angle"]);
+  const migratedInputIds = Object.freeze({
+    temuStandardFiles: "temuProductIdentityFiles",
+    temuStyleReferenceFiles: "temuCreativeReferenceFiles"
+  });
+
+  function migrateInputId(value) {
+    const inputId = String(value || "");
+    return migratedInputIds[inputId] || inputId;
+  }
 
   function cloneArray(value) {
     return Array.isArray(value) ? value.map(cloneValue) : [];
@@ -91,8 +101,8 @@
       ...snapshot,
       formValues: { ...snapshot.formValues, ...(formState.formValues || {}) },
       suiteSlotDrafts: formState.suiteSlotDrafts,
-      selectedAssets: draft.selectedAssets,
-      attachments: draft.attachments,
+      selectedAssets: cloneArray(draft.selectedAssets).map((entry) => ({ ...entry, inputId: migrateInputId(entry?.inputId) })),
+      attachments: cloneArray(draft.attachments).map((entry) => ({ ...entry, inputId: migrateInputId(entry?.inputId) })),
       plan: formState.plan || null,
       items: formState.items,
       jobs: formState.jobs,
@@ -108,6 +118,7 @@
     const task = detail.task || {};
     const snapshot = createEmptySuiteSnapshot({ source: "server-task", id: task.id });
     const plan = detail.promptOptimization?.plan || null;
+    const pipelineVersion = String(plan?.pipelineVersion || "legacy_v5");
     const facts = { ...(task.brief?.productFacts || {}), ...(plan?.factsSnapshot || {}) };
     const assets = cloneArray(detail.assets).map((asset) => ({ ...asset, workspaceAssetSource: "task" }));
     const hydrated = {
@@ -123,7 +134,9 @@
         temuClaims: linesValue(facts.claims),
         temuUsageAdvice: linesValue(facts.usageAdvice),
         temuModelProfile: String(facts.modelProfile || ""),
-        temuVisualStyle: String(plan?.visualStyle || task.brief?.visualStyle || facts.visualStyle || "")
+        temuVisualStyle: String(plan?.visualStyle || task.brief?.visualStyle || facts.visualStyle || ""),
+        temuPromptPipelineVersion: pipelineVersion,
+        temuCreativeDirection: pipelineVersion === "identity_creative_v1" ? String(plan?.userDirection || "") : ""
       },
       selectedAssets: assets,
       standardAssets: assets.filter((asset) => standardAssetTypes.has(asset.type)),

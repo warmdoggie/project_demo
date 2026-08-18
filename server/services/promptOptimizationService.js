@@ -55,12 +55,34 @@ function pipelineVersionForRead(record, fallback = "legacy_v5") {
   return text(record?.pipelineVersion) || fallback;
 }
 
+function creativeRevisionForRead(record) {
+  const revision = Number(record?.creativeRevision);
+  return Number.isInteger(revision) && revision > 0 ? revision : 1;
+}
+
+function currentPlanItems(database, plan) {
+  const items = database.promptOptimizationItems.filter((item) => item.planId === plan.id);
+  if (pipelineVersionForRead(plan) !== "identity_creative_v1") return items;
+  const revision = creativeRevisionForRead(plan);
+  return items.filter((item) => creativeRevisionForRead(item) === revision && item.status !== "stale");
+}
+
 function planForRead(plan) {
-  return { ...plan, pipelineVersion: pipelineVersionForRead(plan) };
+  const pipelineVersion = pipelineVersionForRead(plan);
+  return {
+    ...plan,
+    pipelineVersion,
+    ...(pipelineVersion === "identity_creative_v1" ? { creativeRevision: creativeRevisionForRead(plan) } : {})
+  };
 }
 
 function itemForRead(item) {
-  return { ...item, pipelineVersion: pipelineVersionForRead(item) };
+  const pipelineVersion = pipelineVersionForRead(item);
+  return {
+    ...item,
+    pipelineVersion,
+    ...(pipelineVersion === "identity_creative_v1" ? { creativeRevision: creativeRevisionForRead(item) } : {})
+  };
 }
 
 function generationJobForRead(job) {
@@ -151,15 +173,12 @@ function verifiedIdentityFacts(plan) {
   };
 }
 
-function identityDesignerFacts(input, productIdentityAssetIds) {
-  const productFacts = input?.productFacts && typeof input.productFacts === "object" ? input.productFacts : {};
-  const productName = text(productFacts.productName);
+function identityDesignerFacts(productIdentityAssetIds) {
   const normalized = normalizeProductFacts({
-    ...productFacts,
-    productName: productName || "__visual_identity_pending__",
+    productName: "__visual_identity_pending__",
     sourceAssetIds: productIdentityAssetIds
   });
-  return productName ? normalized : { ...normalized, productName: "" };
+  return { ...normalized, productName: "" };
 }
 
 function identityAssetIds(input, primaryField, legacyValues) {
@@ -180,7 +199,11 @@ function assertIdentityAssetRoles(database, taskId, productIdentityAssetIds, cre
   }
   const byId = new Map(database.assets.filter((asset) => asset.taskId === taskId).map((asset) => [asset.id, asset]));
   const missing = [...productIdentityAssetIds, ...creativeReferenceAssetIds].filter((assetId) => !byId.has(assetId));
-  if (missing.length) throw validation("Every identity workflow asset must belong to the task", { assetIds: missing });
+  if (missing.length) {
+    throw createHttpError(400, "ASSET_ROLE_MISMATCH", "图片不属于当前任务，请从产品图和创意参考图上传区重新选择。", {
+      field: "identityAssets"
+    });
+  }
   const wrongProductRole = productIdentityAssetIds.filter((assetId) => byId.get(assetId)?.type !== "product_standard");
   const wrongReferenceRole = creativeReferenceAssetIds.filter((assetId) => byId.get(assetId)?.type !== "reference_layout");
   if (wrongProductRole.length || wrongReferenceRole.length) {
@@ -291,7 +314,7 @@ async function createPromptOptimization(input = {}, actorInput) {
     assertIdentityAssetRoles(database, taskId, requestedIdentityAssetIds, requestedCreativeReferenceAssetIds);
   }
   const factsSnapshot = pipelineVersion === "identity_creative_v1"
-    ? identityDesignerFacts(safeInput, requestedIdentityAssetIds)
+    ? identityDesignerFacts(requestedIdentityAssetIds)
     : normalizeProductFacts(safeInput.productFacts);
   const suiteSlots = normalizeTemuSuiteSlots(safeInput, factsSnapshot);
   const standardAssets = factsSnapshot.sourceAssetIds.filter((assetId) => (
@@ -339,7 +362,7 @@ async function createPromptOptimization(input = {}, actorInput) {
     selectedSlotIds: suiteSlots.map((slot) => slot.slotType),
     styleReferenceAssetIds,
     visualStyle: text(safeInput.visualStyle),
-    ...(pipelineVersion === "identity_creative_v1" ? { userDirection, confirmationSummary: null } : {}),
+    ...(pipelineVersion === "identity_creative_v1" ? { userDirection, creativeRevision: 1, confirmationSummary: null } : {}),
     brief,
     claimRegistry: createClaimRegistry([...brief.claimCandidates, ...groupedClaimCandidates]),
     productVisualIr: null,
@@ -951,6 +974,58 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     preserve: plan.brief?.preserve,
     forbid: plan.brief?.forbid
   }).merged]));
+  const creativeRevision = creativeRevisionForRead(plan);
+  const planningToken = createId("identity_planning");
+  const planningStartedAt = new Date().toISOString();
+  let cachedResult = null;
+  await updateDatabase((current) => {
+    const currentPlan = planForAccess(current, planId, actor, "write");
+    const currentRevision = creativeRevisionForRead(currentPlan);
+    const currentItems = currentPlanItems(current, currentPlan);
+    if (currentPlan.status === "planned"
+      && currentPlan.confirmationSummary
+      && currentItems.length === slots.length
+      && currentItems.every((item) => creativeRevisionForRead(item) === currentRevision)) {
+      cachedResult = { plan: planForRead(currentPlan), items: currentItems.map(itemForRead) };
+      return current;
+    }
+    if (currentPlan.identityPlanning?.status === "started"
+      && Number(currentPlan.identityPlanning.creativeRevision) === currentRevision) {
+      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "当前创意方向正在规划，请稍候。", {
+        creativeRevision: currentRevision
+      });
+    }
+    if (currentRevision !== creativeRevision || currentPlan.updatedAt !== plan.updatedAt) {
+      throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed before identity planning started");
+    }
+    if (Number(currentPlan.planningAttemptedRevision) === currentRevision) {
+      throw createHttpError(409, "PROMPT_REPLAN_REQUIRED", "当前方向已规划过，请重新提交方向后再试。", {
+        action: "replan"
+      });
+    }
+    if (currentPlan.status !== "reviewed") {
+      throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
+    }
+    const claimedPlan = {
+      ...currentPlan,
+      identityPlanning: {
+        token: planningToken,
+        creativeRevision,
+        status: "started",
+        startedAt: planningStartedAt
+      },
+      planningAttemptedRevision: creativeRevision,
+      planningFailure: null,
+      updatedAt: planningStartedAt
+    };
+    return {
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((candidate) => candidate.id === planId ? claimedPlan : candidate)
+    };
+  });
+  if (cachedResult) return cachedResult;
+
+  try {
   const plannedSuite = await planIdentityCreativeSuite({
     productIdentityIr: plan.productIdentityIr,
     verifiedFacts,
@@ -977,7 +1052,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     })),
     ...styleAssets.map((asset, index) => ({ ...asset, assetId: asset.id, role: "style_reference", order: plan.productIdentityIr.referenceAssets.length + index }))
   ];
-  const priorBySlot = new Map(db.promptOptimizationItems.filter((item) => item.planId === planId).map((item) => [item.slotInstanceId, item]));
+  const priorBySlot = new Map(currentPlanItems(db, plan).map((item) => [item.slotInstanceId, item]));
   const now = new Date().toISOString();
   const items = plannedSuite.items.map((creativeItem, index) => {
     const hardRequirements = hardRequirementsBySlot[creativeItem.slotInstanceId] || {};
@@ -995,6 +1070,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     return {
       id: previous?.id || createId("prompt_item"),
       pipelineVersion: "identity_creative_v1",
+      creativeRevision,
       planId,
       taskId: plan.taskId,
       slotType: creativeItem.slotType,
@@ -1025,10 +1101,17 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
   let updatedPlan;
   await updateDatabase((current) => {
     const currentPlan = planForAccess(current, planId, actor, "write");
-    if (currentPlan.updatedAt !== plan.updatedAt) throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed while identity planning was running");
+    if (creativeRevisionForRead(currentPlan) !== creativeRevision
+      || currentPlan.identityPlanning?.token !== planningToken
+      || Number(currentPlan.identityPlanning?.creativeRevision) !== creativeRevision) {
+      throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed while identity planning was running");
+    }
     updatedPlan = {
       ...currentPlan,
       status: "planned",
+      identityPlanning: null,
+      planningFailure: null,
+      plannedCreativeRevision: creativeRevision,
       agentRun: plannedSuite.meta,
       conceptSet: plannedSuite.conceptSet,
       diversityAssignments: plannedSuite.diversityAssignments,
@@ -1040,17 +1123,55 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     return appendAuditLog({
       ...current,
       promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),
-      promptOptimizationItems: [...current.promptOptimizationItems.filter((item) => item.planId !== planId), ...items]
+      promptOptimizationItems: [
+        ...current.promptOptimizationItems.filter((item) => item.planId !== planId || creativeRevisionForRead(item) !== creativeRevision),
+        ...items
+      ]
     }, {
       actorId,
       action: "prompt_optimization.planned",
       entityType: "promptOptimizationPlan",
       entityId: planId,
-      metadata: { pipelineVersion: "identity_creative_v1", itemCount: items.length, compilerVersion: versions.compilerVersion },
+      metadata: { pipelineVersion: "identity_creative_v1", creativeRevision, itemCount: items.length, compilerVersion: versions.compilerVersion },
       createdAt: now
     });
   });
   return { plan: updatedPlan, items };
+  } catch (error) {
+    const failedAt = new Date().toISOString();
+    await updateDatabase((current) => {
+      const currentPlan = current.promptOptimizationPlans.find((candidate) => candidate.id === planId);
+      if (!currentPlan
+        || currentPlan.identityPlanning?.token !== planningToken
+        || Number(currentPlan.identityPlanning?.creativeRevision) !== creativeRevision) {
+        return current;
+      }
+      const failedPlan = {
+        ...currentPlan,
+        identityPlanning: null,
+        planningFailure: {
+          creativeRevision,
+          code: error?.code || "PROMPT_PLANNING_FAILED",
+          message: error?.message || "创意规划失败，请重试。",
+          failedAt
+        },
+        status: "reviewed",
+        updatedAt: failedAt
+      };
+      return appendAuditLog({
+        ...current,
+        promptOptimizationPlans: current.promptOptimizationPlans.map((candidate) => candidate.id === planId ? failedPlan : candidate)
+      }, {
+        actorId,
+        action: "prompt_optimization.planning_failed",
+        entityType: "promptOptimizationPlan",
+        entityId: planId,
+        metadata: { pipelineVersion: "identity_creative_v1", creativeRevision, errorCode: failedPlan.planningFailure.code },
+        createdAt: failedAt
+      });
+    });
+    throw error;
+  }
 }
 
 async function updateIdentityCreativeDirection(planId, input = {}, actorInput) {
@@ -1058,6 +1179,7 @@ async function updateIdentityCreativeDirection(planId, input = {}, actorInput) {
   const safeInput = sanitizePromptInput(input, { maxStringLength: 1000, maxTotalLength: 1000 });
   const userDirection = identityCreativeDirection(safeInput.userDirection);
   let updatedPlan;
+  let updatedItems = [];
   await updateDatabase((db) => {
     const plan = planForAccess(db, planId, actor, "write");
     if (pipelineVersionForRead(plan) !== "identity_creative_v1") {
@@ -1066,21 +1188,47 @@ async function updateIdentityCreativeDirection(planId, input = {}, actorInput) {
     if (!["reviewed", "planned"].includes(plan.status)) {
       throw createHttpError(409, "PLAN_NOT_READY", "请先完成产品识别与创意规划，再修改整体方向。");
     }
+    const currentRevision = creativeRevisionForRead(plan);
+    const sameDirection = text(plan.userDirection) === userDirection;
+    const failedCurrentRevision = Number(plan.planningFailure?.creativeRevision) === currentRevision;
+    if (sameDirection && !failedCurrentRevision) {
+      updatedPlan = plan;
+      updatedItems = currentPlanItems(db, plan).map(itemForRead);
+      return db;
+    }
     const now = new Date().toISOString();
-    updatedPlan = { ...plan, userDirection, confirmationSummary: null, status: "reviewed", updatedAt: now };
+    const creativeRevision = currentRevision + 1;
+    updatedPlan = {
+      ...plan,
+      userDirection,
+      creativeRevision,
+      confirmationSummary: null,
+      conceptSet: null,
+      diversityAssignments: null,
+      hardRequirementSnapshot: null,
+      versionBundle: null,
+      identityPlanning: null,
+      planningFailure: null,
+      planningAttemptedRevision: null,
+      status: "reviewed",
+      updatedAt: now
+    };
     return appendAuditLog({
       ...db,
-      promptOptimizationPlans: db.promptOptimizationPlans.map((candidate) => candidate.id === planId ? updatedPlan : candidate)
+      promptOptimizationPlans: db.promptOptimizationPlans.map((candidate) => candidate.id === planId ? updatedPlan : candidate),
+      promptOptimizationItems: db.promptOptimizationItems.map((item) => item.planId === planId && item.status !== "stale"
+        ? { ...item, status: "stale", invalidatedAt: now, invalidatedByCreativeRevision: creativeRevision, updatedAt: now }
+        : item)
     }, {
       actorId: actor.id,
       action: "prompt_optimization.direction_updated",
       entityType: "promptOptimizationPlan",
       entityId: planId,
-      metadata: { pipelineVersion: "identity_creative_v1" },
+      metadata: { pipelineVersion: "identity_creative_v1", creativeRevision },
       createdAt: now
     });
   });
-  return { plan: updatedPlan, items: [] };
+  return { plan: planForRead(updatedPlan), items: updatedItems };
 }
 
 async function savePlanItemPrompt(itemId, input = {}, actorInput) {
@@ -1141,7 +1289,7 @@ async function confirmPlan(planId, actorInput) {
   let updated;
   await updateDatabase((db) => {
     const plan = planForAccess(db, planId, actor, "write");
-    const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
+    const items = currentPlanItems(db, plan);
     if (items.length !== planSuiteSlots(plan).length || items.some((item) => !text(item.chinesePrompt))) {
       throw createHttpError(409, "PLAN_INCOMPLETE", "Every selected slot requires a prompt before confirmation");
     }
@@ -1172,7 +1320,7 @@ async function getPromptOptimization(planId, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const plan = planForAccess(db, planId, actor, "read");
-  const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
+  const items = currentPlanItems(db, plan);
   if (items.some((item) => item.taskId !== plan.taskId)) {
     ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
   }
@@ -1227,6 +1375,12 @@ async function dispatchItemGeneration(itemId, input = {}, actorInput) {
   const item = itemForAccess(db, itemId, actor, "write");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.taskId !== item.taskId) ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
+  if (pipelineVersionForRead(plan) === "identity_creative_v1"
+    && (creativeRevisionForRead(item) !== creativeRevisionForRead(plan) || item.status === "stale")) {
+    throw createHttpError(409, "PROMPT_PLAN_STALE", "创意方向已更新，请使用重新规划后的 Prompt 生图。", {
+      action: "replan"
+    });
+  }
   return getPromptPipeline(resolvePipelineVersion(itemForRead(item))).startItemGeneration({ itemId, input, actorInput });
 }
 

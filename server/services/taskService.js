@@ -419,9 +419,15 @@ async function getTaskDetail(id, actorInput) {
     .filter((plan) => plan.taskId === id)
     .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")));
   const promptPlan = promptPlans[0] || null;
+  const promptPlanRevision = Number(promptPlan?.creativeRevision);
+  const currentCreativeRevision = Number.isInteger(promptPlanRevision) && promptPlanRevision > 0 ? promptPlanRevision : 1;
   const promptItems = promptPlan
     ? db.promptOptimizationItems
-      .filter((item) => item.taskId === id && item.planId === promptPlan.id)
+      .filter((item) => item.taskId === id
+        && item.planId === promptPlan.id
+        && (promptPlan.pipelineVersion !== "identity_creative_v1" || (
+          (Number(item.creativeRevision) || 1) === currentCreativeRevision && item.status !== "stale"
+        )))
       .sort((left, right) => Number(left.slotIndex || 0) - Number(right.slotIndex || 0))
     : [];
   const promptOptimization = promptPlan ? {

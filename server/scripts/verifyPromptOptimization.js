@@ -78,10 +78,14 @@ async function main() {
   expect(batchedStage.attempts.length === 3, "A three-batch planner run retains all provider attempts");
   await updateDatabase((db) => ({
     ...db,
-    tasks: [{ id: "task_temugloss", title: "Velvet Lip Gloss", workflowType: "suite", imageTypes: ["main"], ownerUserId: actor.id, ownershipState: "owned" }],
+    tasks: [
+      { id: "task_temugloss", title: "Velvet Lip Gloss", workflowType: "suite", imageTypes: ["main"], ownerUserId: actor.id, ownershipState: "owned" },
+      { id: "task_other", title: "Other Product", workflowType: "suite", imageTypes: ["main"], ownerUserId: actor.id, ownershipState: "owned" }
+    ],
     assets: [
       { id: "asset_standard", taskId: "task_temugloss", type: "product_standard", url: "/mock/standard.png" },
-      { id: "asset_style", taskId: "task_temugloss", type: "reference_layout", url: "/mock/style.png" }
+      { id: "asset_style", taskId: "task_temugloss", type: "reference_layout", url: "/mock/style.png" },
+      { id: "asset_other_task", taskId: "task_other", type: "product_standard", url: "/mock/other.png" }
     ]
   }));
 
@@ -116,6 +120,16 @@ async function main() {
   expect((await readDatabase()).promptOptimizationPlans.length === plansBeforeWrongIdentityRole,
     "Forged upload roles write no identity plan");
 
+  const crossTaskIdentityError = await expectReject(() => createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productIdentityAssetIds: ["asset_other_task"],
+    suiteSlots: [{ slotType: "hero", slotInstanceId: "identity_cross_task_hero", slotIndex: 1 }]
+  }, "designer_1"), "ASSET_ROLE_MISMATCH", "A cross-task identity asset keeps a structured role error code");
+  expect(/[\u4e00-\u9fff]/.test(crossTaskIdentityError.message)
+    && !JSON.stringify(crossTaskIdentityError.details || {}).includes("asset_other_task"),
+  "Cross-task identity rejection gives actionable Chinese upload guidance without exposing internal asset ids");
+
   await expectReject(() => createPromptOptimization({
     taskId: "task_temugloss",
     pipelineVersion: "identity_creative_v1",
@@ -130,6 +144,13 @@ async function main() {
     productIdentityAssetIds: ["asset_standard"],
     creativeReferenceAssetIds: [],
     userDirection: "整体更年轻大胆",
+    productFacts: {
+      productName: "UNVERIFIED NAME", brand: "UNVERIFIED BRAND", dimensions: "99 cm",
+      packageText: ["UNVERIFIED PACKAGE"], claims: ["UNVERIFIED CLAIM"],
+      usageAdvice: ["UNVERIFIED USAGE"], modelProfile: "UNVERIFIED MODEL",
+      skus: [{ id: "UNVERIFIED SKU", label: "UNVERIFIED LABEL" }],
+      sourceAssetIds: ["asset_other_task"]
+    },
     suiteSlots: [
       { slotType: "hero", slotInstanceId: "identity_standard_hero", slotIndex: 1 },
       { slotType: "product_detail", slotInstanceId: "identity_standard_detail", slotIndex: 2 }
@@ -138,14 +159,27 @@ async function main() {
   expect(minimalIdentityCreated.plan.factsSnapshot.productName === ""
     && minimalIdentityCreated.plan.factsSnapshot.sourceAssetIds.join(",") === "asset_standard",
   "Identity standard creation needs only product identity assets, not typed product facts");
+  expect(!JSON.stringify(minimalIdentityCreated.plan.factsSnapshot).includes("UNVERIFIED"),
+    "Identity creation ignores every hidden legacy fact instead of promoting it into the fact snapshot");
   expect(minimalIdentityCreated.plan.styleReferenceAssetIds.length === 0
     && minimalIdentityCreated.plan.userDirection === "整体更年轻大胆",
   "Identity standard creation persists optional creative references and natural-language direction separately");
-  await analyzePromptOptimization(minimalIdentityCreated.plan.id, "designer_1");
+  const minimalIdentityAnalyzed = await analyzePromptOptimization(minimalIdentityCreated.plan.id, "designer_1");
+  expect(!JSON.stringify(minimalIdentityAnalyzed.plan.productIdentityIr.verifiedFacts).includes("UNVERIFIED"),
+    "Identity analysis receives no hidden legacy facts as verified visual identity");
   await reviewPromptOptimization(minimalIdentityCreated.plan.id, {});
   const jobsBeforeMinimalPlanning = (await readDatabase()).generationJobs.length;
   const minimalIdentityPlanned = await generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  expect(minimalIdentityPlanned.plan.creativeRevision === 1
+    && minimalIdentityPlanned.items.every((item) => item.creativeRevision === 1),
+  "Initial identity planning binds the Plan and every Prompt Item to server-owned creative revision 1");
   const summary = minimalIdentityPlanned.plan.confirmationSummary;
+  expect(!JSON.stringify({
+    conceptSet: minimalIdentityPlanned.plan.conceptSet,
+    items: minimalIdentityPlanned.items,
+    summary
+  }).includes("UNVERIFIED"),
+  "Identity concepts, copy, prompts, and confirmation remain free of hidden legacy facts after real planning");
   expect(summary && typeof summary.recognizedProduct === "string" && summary.recognizedProduct.length > 0,
     "Identity planning returns a readable recognized-product confirmation");
   expect(summary.identityAssetCount === 1 && summary.creativeReferenceCount === 0 && summary.plannedImageCount === 2,
@@ -164,14 +198,96 @@ async function main() {
   const directionUpdated = await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
     userDirection: "改成更克制的结构感，保留产品主体"
   }, "designer_1");
-  expect(directionUpdated.plan.status === "reviewed" && directionUpdated.plan.confirmationSummary === null,
+  expect(directionUpdated.plan.status === "reviewed" && directionUpdated.plan.confirmationSummary === null
+    && directionUpdated.plan.creativeRevision === 2,
     "Changing creative direction invalidates the old confirmation and returns to reviewed state");
+  const directionReloaded = await getPromptOptimization(minimalIdentityCreated.plan.id, "designer_1");
+  expect(directionReloaded.items.length === 0,
+    "Reloading between direction PATCH and planning never exposes stale Prompt Items as current");
+  const staleIdentityItem = (await readDatabase()).promptOptimizationItems.find((item) => item.id === minimalIdentityPlanned.items[0].id);
+  expect(staleIdentityItem.status === "stale" && staleIdentityItem.creativeRevision === 1,
+    "Direction changes retain the old Prompt Item only as an auditable stale revision");
+  await expectReject(() => confirmPlan(minimalIdentityCreated.plan.id, "designer_1"),
+    "PLAN_INCOMPLETE", "A reviewed direction revision cannot confirm stale Prompt Items");
+  await expectReject(() => startItemGeneration(staleIdentityItem.id, {}, "designer_1"),
+    "PROMPT_PLAN_STALE", "A stale identity Prompt Item cannot start generation for the new direction revision");
   const replannedIdentity = await generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
   expect(replannedIdentity.plan.confirmationSummary.plannedImageCount === 2
-    && replannedIdentity.plan.userDirection === "改成更克制的结构感，保留产品主体",
+    && replannedIdentity.plan.userDirection === "改成更克制的结构感，保留产品主体"
+    && replannedIdentity.items.every((item) => item.creativeRevision === 2),
   "Direction changes create a fresh confirmation summary");
+  expect(replannedIdentity.items.every((item) => item.id !== staleIdentityItem.id),
+    "A new creative revision never overwrites the auditable stale Prompt Item ids");
   expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
     "Changing direction and replanning perform zero paid generation work");
+
+  await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
+    userDirection: "并发规划只允许一个服务端执行"
+  }, "designer_1");
+  const revisionConceptPlanner = identityCreativePlanner.planCreativeConcepts;
+  const revisionLayoutPlanner = identityCreativeLayoutPlanner.planSlots;
+  let revisionConceptCalls = 0;
+  let revisionLayoutCalls = 0;
+  let enterRevisionPlanning;
+  let releaseRevisionPlanning;
+  const revisionPlanningEntered = new Promise((resolve) => { enterRevisionPlanning = resolve; });
+  const revisionPlanningGate = new Promise((resolve) => { releaseRevisionPlanning = resolve; });
+  identityCreativePlanner.planCreativeConcepts = async (input) => {
+    revisionConceptCalls += 1;
+    if (revisionConceptCalls > 1) {
+      throw Object.assign(new Error("duplicate concept provider call"), { code: "DUPLICATE_PROVIDER_CALL" });
+    }
+    enterRevisionPlanning();
+    await revisionPlanningGate;
+    return revisionConceptPlanner(input);
+  };
+  identityCreativeLayoutPlanner.planSlots = async (input) => {
+    revisionLayoutCalls += 1;
+    return revisionLayoutPlanner(input);
+  };
+  const firstRevisionPlanning = generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  await revisionPlanningEntered;
+  await expectReject(() => generatePlanItems(minimalIdentityCreated.plan.id, "designer_1"),
+    "PROMPT_EXECUTION_IN_PROGRESS", "Concurrent planning for one creative revision is rejected before a second provider call");
+  releaseRevisionPlanning();
+  const concurrentlyPlanned = await firstRevisionPlanning;
+  const cachedRevisionPlanning = await generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  identityCreativePlanner.planCreativeConcepts = revisionConceptPlanner;
+  identityCreativeLayoutPlanner.planSlots = revisionLayoutPlanner;
+  expect(revisionConceptCalls === 1 && revisionLayoutCalls === 1,
+    "One creative revision invokes concept and Layout planning at most once");
+  expect(cachedRevisionPlanning.items.map((item) => item.id).join(",") === concurrentlyPlanned.items.map((item) => item.id).join(","),
+    "Repeated planning for an already planned revision returns the server-owned cached result");
+
+  await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
+    userDirection: "即将被更新的旧方向"
+  }, "designer_1");
+  let enterStalePlanning;
+  let releaseStalePlanning;
+  const stalePlanningEntered = new Promise((resolve) => { enterStalePlanning = resolve; });
+  const stalePlanningGate = new Promise((resolve) => { releaseStalePlanning = resolve; });
+  identityCreativePlanner.planCreativeConcepts = async (input) => {
+    enterStalePlanning();
+    await stalePlanningGate;
+    return revisionConceptPlanner(input);
+  };
+  const staleRevisionPlanning = generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  await stalePlanningEntered;
+  const newestDirection = await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
+    userDirection: "最新方向必须获胜"
+  }, "designer_1");
+  releaseStalePlanning();
+  await expectReject(() => staleRevisionPlanning, "PROMPT_PLAN_CHANGED",
+    "A planner result for an older creative revision cannot overwrite a newer direction");
+  identityCreativePlanner.planCreativeConcepts = revisionConceptPlanner;
+  const newestDirectionReloaded = await getPromptOptimization(minimalIdentityCreated.plan.id, "designer_1");
+  expect(newestDirectionReloaded.plan.creativeRevision === newestDirection.plan.creativeRevision
+    && newestDirectionReloaded.plan.userDirection === "最新方向必须获胜"
+    && newestDirectionReloaded.plan.status === "reviewed"
+    && newestDirectionReloaded.items.length === 0,
+  "A newer direction survives stale planner completion and remains directly replannable");
+  expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
+    "Concurrent, cached, and stale-revision planning create zero image Generation Jobs");
 
   const planCountBeforeAmbiguousPreserve = (await readDatabase()).promptOptimizationPlans.length;
   await expectReject(() => createPromptOptimization({
@@ -209,7 +325,7 @@ async function main() {
   expect(identityAnalyzed.plan.productVisualIr, "Identity analysis preserves the legacy Product Visual IR");
   expect(identityAnalyzed.plan.productIdentityIr?.schemaVersion === "product-identity-ir-v2", "Identity analysis additionally persists Product Identity IR v2");
   expect(identityAnalyzed.plan.productIdentityIr.referenceAssets[0].assetId === "asset_standard" && identityAnalyzed.plan.productIdentityIr.referenceAssets[0].order === 0, "Identity analysis persists the canonical asset first");
-  expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.brand === "FRAME", "Identity analysis persists human-verified facts separately");
+  expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.brand === "", "Identity analysis does not treat legacy brand input as verified evidence");
   expect(identityAnalyzed.plan.productIdentityIr.components.some((component) => component.componentId === "product_body"), "Identity analysis persists evidence-backed components through the production analyzer boundary");
   expect(identityAnalyzed.plan.productIdentityIr.verifiedFacts.claims.length === 0, "Pending claims are excluded from verified identity facts");
   expect(identityAnalyzed.plan.productIdentityIr.mustPreserve.includes("product_body") && identityAnalyzed.plan.productIdentityIr.allowedChanges.length === 0, "Persisted identity contract protects every immutable component");
@@ -1304,7 +1420,7 @@ async function main() {
 
   const database = await readDatabase();
   expect(database.promptOptimizationPlans.length === 7, "Plans are persisted");
-  expect(database.promptOptimizationItems.length === 9, "Compiled items are persisted");
+  expect(database.promptOptimizationItems.length === 13, "Current and auditable stale compiled items are persisted");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_optimization.confirmed"), "Confirmation is audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_execution.started"), "Prompt execution starts are audited");
   expect(database.auditLogs.some((entry) => entry.action === "prompt_stage.failed"), "Prompt stage failures are audited");

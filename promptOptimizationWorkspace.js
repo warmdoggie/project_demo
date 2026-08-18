@@ -81,10 +81,12 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   ];
   const readOnlyControlIds = [
     "temuCreatePlan", "temuApproveAnalysis", "temuGenerateSuite",
-    "temuAddSuiteSlot", "temuProductIdentityFiles", "temuCreativeReferenceFiles", "temuPromptPipelineVersion", "temuCreativeDirection"
+    "temuAddSuiteSlot", "temuProductIdentityFiles", "temuCreativeReferenceFiles", "temuPromptPipelineVersion", "temuCreativeDirection",
+    "temuReplanDirection", "temuReplanCreative"
   ];
   let activeRender = Promise.resolve();
   let renderSequence = 0;
+  let replanDirectionSnapshotKey = "";
   const renderTokensByKey = new Map();
   const suiteStore = global.FrameSuiteWorkspaceState.createSuiteWorkspaceStore({
     onActiveChange(snapshot) {
@@ -159,23 +161,40 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   }
 
   function applyActivityState() {
-    if (state.readOnly) return;
     const createButton = document.querySelector("#temuCreatePlan");
     const approveButton = document.querySelector("#temuApproveAnalysis");
     const generateSuiteButton = document.querySelector("#temuGenerateSuite");
+    const replanInput = document.querySelector("#temuReplanDirection");
+    const replanButton = document.querySelector("#temuReplanCreative");
     const analysisStatus = document.querySelector("#temuAnalysisActionStatus");
     const suiteProgress = document.querySelector("#temuSuiteProgress");
     const showingAnalysis = Boolean(state.plan) && state.items.length === 0;
     const showingPrompts = state.items.length > 0;
+    const identityConfirmationReady = state.plan?.pipelineVersion === "identity_creative_v1"
+      && Boolean(state.plan?.confirmationSummary);
+    if (approveButton) approveButton.textContent = state.activity.approving ? "正在生成 Prompt…" : "确认并生成 Prompt";
+    if (generateSuiteButton) {
+      generateSuiteButton.textContent = state.activity.generating
+        ? "正在启动整套生成…"
+        : identityConfirmationReady
+          ? "确认以上内容并生成整套"
+          : "生成整套并进入成片";
+    }
+    if (replanButton) {
+      replanButton.textContent = state.activity.approving
+        ? "正在重新规划…"
+        : "修改方向并重新规划（不生图）";
+    }
+    if (state.readOnly) return;
     if (createButton) createButton.disabled = Boolean(state.activity.planning);
     if (approveButton) {
       approveButton.disabled = Boolean(state.activity.approving);
-      approveButton.textContent = state.activity.approving ? "正在生成 Prompt…" : "确认并生成 Prompt";
     }
     if (generateSuiteButton) {
       generateSuiteButton.disabled = Boolean(state.activity.generating);
-      generateSuiteButton.textContent = state.activity.generating ? "正在启动整套生成…" : "生成整套并进入成片";
     }
+    if (replanInput) replanInput.disabled = Boolean(state.activity.approving);
+    if (replanButton) replanButton.disabled = Boolean(state.activity.approving);
     if (analysisStatus && showingAnalysis) {
       analysisStatus.textContent = state.activity.message || "";
       analysisStatus.dataset.tone = state.activity.tone || "";
@@ -520,6 +539,12 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     state.standardAssets = [...(snapshot.standardAssets || [])];
     state.styleAssets = [...(snapshot.styleAssets || [])];
     state.activity = { ...(snapshot.activity || {}) };
+    const replanInput = document.querySelector("#temuReplanDirection");
+    const nextReplanSnapshotKey = `${snapshot.key}:${state.plan?.id || ""}:${state.plan?.creativeRevision || 1}`;
+    if (replanInput && nextReplanSnapshotKey !== replanDirectionSnapshotKey) {
+      replanInput.value = state.plan?.pipelineVersion === "identity_creative_v1" ? String(state.plan.userDirection || "") : "";
+      replanDirectionSnapshotKey = nextReplanSnapshotKey;
+    }
     syncPipelineModeUi(state.plan?.pipelineVersion || selectedPipelineVersion());
     setReadOnly(Boolean(snapshot.readOnly));
     renderSuitePositions();
@@ -558,9 +583,16 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (state.plan) {
       renderAgentRun(state.plan);
       renderPromptExecutionLog(state.plan);
-      if (state.items.length) {
+      const identityPlanningPending = state.plan.pipelineVersion === "identity_creative_v1"
+        && state.plan.status === "reviewed"
+        && !state.plan.confirmationSummary;
+      if (identityPlanningPending) {
+        renderGenerationConfirmation(null, state.plan);
+        document.querySelector("#temuEmptyState").hidden = true;
+        document.querySelector("#temuPlanState").textContent = "等待重新规划";
+      } else if (state.items.length) {
         renderPromptOptimizationItems({ items: state.items });
-        renderGenerationConfirmation(state.plan.pipelineVersion === "identity_creative_v1" ? state.plan.confirmationSummary : null);
+        renderGenerationConfirmation(state.plan.pipelineVersion === "identity_creative_v1" ? state.plan.confirmationSummary : null, state.plan);
         document.querySelector("#temuEmptyState").hidden = true;
         document.querySelector("#temuGenerateBar").hidden = false;
         document.querySelector("#temuPlanState").textContent = state.plan.status === "confirmed"
@@ -850,12 +882,25 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     actionStatus.dataset.tone = "";
   }
 
-  function renderGenerationConfirmation(summary) {
+  function renderGenerationConfirmation(summary, plan = state.plan) {
     const card = document.querySelector("#temuGenerationConfirmation");
     const target = document.querySelector("#temuGenerationConfirmationSummary");
     const generateButton = document.querySelector("#temuGenerateSuite");
-    if (!summary || !target) {
+    if (!target) {
       if (card) card.hidden = true;
+      return;
+    }
+    if (!summary) {
+      const recoverableReplan = plan?.pipelineVersion === "identity_creative_v1" && plan.status === "reviewed";
+      if (recoverableReplan) {
+        const failureMessage = plan.planningFailure?.message
+          ? `<p class="temu-error">${escape(plan.planningFailure.message)}</p>`
+          : "";
+        target.innerHTML = `<header><small>创意方向已保存</small><h3>创意规划尚未完成，可修改方向后重试</h3></header>${failureMessage}`;
+        if (card) card.hidden = false;
+      } else if (card) {
+        card.hidden = true;
+      }
       if (generateButton) generateButton.textContent = "生成整套并进入成片";
       return;
     }
@@ -870,7 +915,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   }
 
   async function replanIdentityCreativeDirection() {
-    if (state.readOnly || state.plan?.pipelineVersion !== "identity_creative_v1") return;
+    if (state.readOnly || state.activity.approving || state.plan?.pipelineVersion !== "identity_creative_v1") return;
     const operation = beginSuiteOperation();
     const snapshot = operationSnapshot(operation);
     const userDirection = value("temuReplanDirection");
@@ -879,6 +924,16 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       const updated = await apiRequest(`/api/prompt-optimizations/${snapshot.plan.id}/direction`, {
         method: "PATCH", body: { userDirection }
       });
+      updateSuiteOperation(operation, (current) => ({
+        ...current,
+        plan: updated.plan,
+        items: updated.items || [],
+        stage: "prompts",
+        activity: {
+          ...(current.activity || {}), approving: true,
+          message: "创意方向已保存，正在继续规划，不会启动生图…", tone: "working"
+        }
+      }));
       const planned = await apiRequest(`/api/prompt-optimizations/${updated.plan.id}/generate`, { method: "POST", body: {} });
       updateSuiteOperation(operation, (current) => ({
         ...current,
