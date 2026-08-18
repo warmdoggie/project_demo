@@ -162,6 +162,18 @@ expect(
   lifecycle.slotStatusCopy({ status: "failed", failureCategory: "proxy_unavailable" }).includes("代理未启动"),
   "Proxy failures should be actionable"
 );
+expect(
+  lifecycle.slotStatusCopy({
+    status: "failed",
+    failureCategory: "content_policy",
+    errorMessage: "Please try a new call. Your current call may be flagged as containing prohibited words or images."
+  }) === "输入图片或描述可能触发供应商内容审核，请调整后重试",
+  "Content-policy failures should use stable localized copy"
+);
+expect(
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", upstreamTaskId: "task_timeout" }) === "生成超过 3 分钟，请重试",
+  "Generation timeouts should use the exact three-minute retry copy"
+);
 expect(lifecycle.slotStatusCopy({ status: "cancelled" }) === "已暂停", "Cancelled slots should show paused copy");
 expect(lifecycle.isTaskSummaryTerminal("cancelled"), "Cancelled summaries should stop sidebar polling");
 expect(lifecycle.isTaskSummaryTerminal("partial_cancelled"), "Partially cancelled summaries should stop sidebar polling");

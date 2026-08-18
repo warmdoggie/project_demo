@@ -37,6 +37,10 @@
     };
     if (slot.status === "manual_review_required") return "图片已生成，产品保真需要人工确认";
     if (slot.status !== "failed") return labels[slot.status] || "等待生成";
+    if (slot.failureCategory === "content_policy") {
+      return "输入图片或描述可能触发供应商内容审核，请调整后重试";
+    }
+    if (slot.failureCategory === "timeout") return "生成超过 3 分钟，请重试";
     if (slot.failureCategory === "proxy_unavailable") {
       return "本地网络代理未启动，请启动代理后重试；本次未向 APIMart 提交任务";
     }

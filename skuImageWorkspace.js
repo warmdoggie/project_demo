@@ -50,13 +50,10 @@
     const lifecycleStatus = hasProviderProgress
       ? `已生成 ${slot.providerProgress}% · 剩余 ${100 - slot.providerProgress}%`
       : lifecycle?.slotStatusCopy(slot);
-    const status = slot.status === "failed" && slot.failureCategory === "timeout"
-      ? (slot.upstreamTaskId
-        ? "APIMart 已接收，查询结果超时，请稍后重试。"
-        : "连接 APIMart 超时，本次未成功提交，请检查代理或网络后重试。")
-      : slot.status === "failed" && slot.failureCategory !== "proxy_unavailable"
-        ? slot.errorMessage || slot.lastErrorMessage || lifecycleStatus || "生成失败"
-        : lifecycleStatus || "等待生成";
+    const categoryCopy = ["content_policy", "timeout", "proxy_unavailable"].includes(slot.failureCategory);
+    const status = slot.status === "failed" && !categoryCopy
+      ? slot.errorMessage || slot.lastErrorMessage || lifecycleStatus || "生成失败"
+      : lifecycleStatus || "等待生成";
     const tone = slot.status === "failed" ? "failed"
       : slot.status === "succeeded" ? "success"
         : ["submitting", "polling", "waiting_recovery", "saving"].includes(slot.status) ? "active" : "idle";

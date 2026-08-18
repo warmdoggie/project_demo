@@ -227,7 +227,7 @@ function verifyProgressCopy() {
     }),
     {
       label: "结果 1",
-      status: "连接 APIMart 超时，本次未成功提交，请检查代理或网络后重试。",
+      status: "生成超过 3 分钟，请重试",
       taskId: "",
       tone: "failed"
     }
@@ -242,11 +242,19 @@ function verifyProgressCopy() {
     }),
     {
       label: "结果 2",
-      status: "APIMart 已接收，查询结果超时，请稍后重试。",
+      status: "生成超过 3 分钟，请重试",
       taskId: "task_timeout_accepted",
       tone: "failed"
     }
   );
+  const contentPolicyProgress = skuSlotProgress({
+    index: 1,
+    status: "failed",
+    failureCategory: "content_policy",
+    errorMessage: "Please try a new call. Your current call may be flagged as containing prohibited words or images."
+  });
+  assert.equal(contentPolicyProgress.status, "输入图片或描述可能触发供应商内容审核，请调整后重试");
+  assert.doesNotMatch(contentPolicyProgress.status, /prohibited words or images|flagged as containing/i);
   assert.equal(
     skuSlotProgress({
       index: 1,
@@ -1014,11 +1022,11 @@ async function verifyTerminalTimeoutHeadlinesUseSafeSlotCopy() {
   const cases = [{
     name: "unaccepted timeout",
     upstreamTaskId: "",
-    expected: "连接 APIMart 超时，本次未成功提交，请检查代理或网络后重试。"
+    expected: "生成超过 3 分钟，请重试"
   }, {
     name: "accepted timeout",
     upstreamTaskId: "task_timeout_accepted",
-    expected: "APIMart 已接收，查询结果超时，请稍后重试。"
+    expected: "生成超过 3 分钟，请重试"
   }];
 
   for (const scenario of cases) {
