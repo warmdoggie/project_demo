@@ -37,6 +37,23 @@ assert.deepEqual(effectiveSkuFacts(card, clear).claims, ["Glass-like shine"]);
 assert.deepEqual(effectiveSkuFacts(card, clear).packageText, [], "an explicit empty SKU array overrides the card instead of inheriting it");
 assert.equal(Object.prototype.hasOwnProperty.call(coral, "packageText"), false, "an omitted SKU field remains absent for inheritance");
 assert.throws(() => normalizeProductImage({ role: "detail", isDefault: true }), /default/i);
+const storedProductImage = normalizeProductImage({
+  productCardId: "card_1",
+  productSkuId: "sku_03",
+  role: "primary",
+  storageType: "oss",
+  bucket: "private",
+  objectKey: "frame/product-images/product_image_1/source.png",
+  sha256: "a".repeat(64),
+  width: 1200,
+  height: 1200,
+  status: "active"
+});
+assert.equal(storedProductImage.bucket, "private");
+assert.equal(storedProductImage.objectKey, "frame/product-images/product_image_1/source.png");
+assert.equal(storedProductImage.sha256, "a".repeat(64));
+assert.equal(storedProductImage.width, 1200);
+assert.equal(storedProductImage.height, 1200);
 assert.ok(["productCards", "productSkus", "productImages"].every((key) => Array.isArray(emptyDatabase[key])));
 
 const selection = resolveProductSelection(

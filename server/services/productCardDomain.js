@@ -80,6 +80,11 @@ function normalizeProductImage(input = {}) {
     url: text(input.url),
     thumbnailUrl: text(input.thumbnailUrl),
     storageType: text(input.storageType),
+    bucket: text(input.bucket),
+    objectKey: text(input.objectKey),
+    sha256: text(input.sha256),
+    width: Number.isSafeInteger(input.width) && input.width > 0 ? input.width : 0,
+    height: Number.isSafeInteger(input.height) && input.height > 0 ? input.height : 0,
     status: status(input.status)
   };
 }

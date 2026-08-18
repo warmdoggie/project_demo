@@ -32,6 +32,10 @@ function taskSourceKey({ taskId, assetId, extension }) {
   return `frame/tasks/${safeSegment(taskId, "taskId")}/sources/${safeSegment(assetId, "assetId")}.${safeExtension(extension)}`;
 }
 
+function productImageSourceKey({ productImageId, extension }) {
+  return `frame/product-images/${safeSegment(productImageId, "productImageId")}/source.${safeExtension(extension)}`;
+}
+
 function generationVersionKey({ taskId, generationJobId, slotId, versionId, extension }) {
   return `frame/tasks/${safeSegment(taskId, "taskId")}/generations/${safeSegment(generationJobId, "generationJobId")}/${safeSegment(slotId, "slotId")}/${safeSegment(versionId, "versionId")}.${safeExtension(extension)}`;
 }
@@ -62,6 +66,7 @@ module.exports = {
   referenceSourceKey,
   referenceVersionKey,
   taskSourceKey,
+  productImageSourceKey,
   generationVersionKey,
   backupKey,
   temporaryKey,

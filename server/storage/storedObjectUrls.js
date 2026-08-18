@@ -6,4 +6,8 @@ function storedReferenceUrl(referenceId) {
   return `/api/stored-objects/reference-assets/${referenceId}`;
 }
 
-module.exports = { storedAssetUrl, storedReferenceUrl };
+function storedProductImageUrl(productImageId) {
+  return `/api/stored-objects/product-images/${productImageId}`;
+}
+
+module.exports = { storedAssetUrl, storedProductImageUrl, storedReferenceUrl };
