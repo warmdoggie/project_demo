@@ -1,9 +1,6 @@
 const assert = require("assert");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
-const Database = require("better-sqlite3");
 const { Pool } = require("pg");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -32,60 +29,30 @@ async function main() {
     assert.strictEqual(storageRepository.getStorageDriverName(), "postgres", "PostgreSQL should be the selected storage driver");
     await storageRepository.ensureDatabase();
 
-    const migrationScript = path.join(__dirname, "migrateSqliteToPostgres.js");
-    assert(fs.existsSync(migrationScript), "SQLite-to-PostgreSQL migration command should exist");
+    const expectedTables = await postgresRepository.getPool().query(
+      "SELECT to_regclass('public.records') AS records, to_regclass('public.generation_slot_claims') AS generation_slot_claims"
+    );
+    assert.strictEqual(expectedTables.rows[0].records, "records", "PostgreSQL records table should exist");
+    assert.strictEqual(expectedTables.rows[0].generation_slot_claims, "generation_slot_claims",
+      "PostgreSQL generation slot claim table should exist");
 
-    const sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), "frame-sqlite-source-"));
-    const sourcePath = path.join(sourceDir, "app.sqlite");
-    const source = new Database(sourcePath);
-    source.exec(`
-    CREATE TABLE records (
-      collection TEXT NOT NULL,
-      id TEXT NOT NULL,
-      data TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (collection, id)
-    );
-    `);
-    source.prepare("INSERT INTO records VALUES (?, ?, ?, ?, ?)").run(
-    "tasks",
-    "task-postgres-migration",
-    JSON.stringify({ id: "task-postgres-migration", title: "Migrated task" }),
-    "2026-01-02T03:04:05.000Z",
-    "2026-01-03T04:05:06.000Z"
-    );
-    source.prepare("INSERT INTO records VALUES (?, ?, ?, ?, ?)").run(
-    "users",
-    "user-postgres-migration",
-    JSON.stringify({ id: "user-postgres-migration", email: "migration@example.com" }),
-    "2026-01-04T05:06:07.000Z",
-    "2026-01-05T06:07:08.000Z"
-    );
-    source.close();
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const migrated = spawnSync(process.execPath, [migrationScript], {
-        env: { ...process.env, SQLITE_MIGRATION_SOURCE: sourcePath },
-        encoding: "utf8"
-      });
-      assert.strictEqual(migrated.status, 0, migrated.stderr || "SQLite migration should exit successfully");
-    }
-
-    const migratedRecords = await postgresRepository.getPool().query(
-      "SELECT collection, id, data, created_at, updated_at FROM records ORDER BY collection, id"
-    );
-    assert.strictEqual(migratedRecords.rowCount, 2, "Repeated migrations should not duplicate records");
-    assert.deepStrictEqual(migratedRecords.rows[0].data, { id: "task-postgres-migration", title: "Migrated task" });
-    assert.strictEqual(migratedRecords.rows[0].created_at.toISOString(), "2026-01-02T03:04:05.000Z");
-    assert.strictEqual(migratedRecords.rows[0].updated_at.toISOString(), "2026-01-03T04:05:06.000Z");
-    assert.deepStrictEqual(migratedRecords.rows[1].data, { id: "user-postgres-migration", email: "migration@example.com" });
+    const roundTripTask = {
+      id: "task-postgres-round-trip",
+      title: "PostgreSQL round trip",
+      createdAt: "2026-01-02T03:04:05.000Z",
+      updatedAt: "2026-01-03T04:05:06.000Z"
+    };
+    await storageRepository.updateDatabase((db) => ({ ...db, tasks: [roundTripTask] }));
+    const persisted = await storageRepository.readDatabase();
+    assert.deepStrictEqual(persisted.tasks, [roundTripTask], "PostgreSQL repository should round-trip current records");
 
     const httpVerifier = fs.readFileSync(path.join(__dirname, "verifyHttpApi.js"), "utf8");
-    assert(httpVerifier.includes('const storageDriver = process.env.STORAGE_DRIVER || "sqlite"'), "HTTP verification should accept an explicit PostgreSQL driver");
-    assert(httpVerifier.includes("STORAGE_DRIVER: storageDriver"), "HTTP verification should pass the selected driver to the child server");
+    assert(httpVerifier.includes("createTemporaryPostgresDatabase"),
+      "HTTP verification should create an isolated PostgreSQL database");
+    assert(httpVerifier.includes('STORAGE_DRIVER: "postgres"'),
+      "HTTP verification should pass PostgreSQL to the child server");
 
-    console.log(JSON.stringify({ ok: true, cases: 14 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 10 }, null, 2));
   } finally {
     if (postgresRepository) await postgresRepository.getPool().end();
     await adminPool.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);

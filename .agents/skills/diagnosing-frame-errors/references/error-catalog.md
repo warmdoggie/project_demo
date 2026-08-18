@@ -181,3 +181,75 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: Inspected working-tree RED/GREEN evidence on `2026-08-17`.
 - Confirmed: `2026-08-17`
 - Supersedes: None
+
+**Product images and generation recovery**
+
+## `商品原图已失效，请在商品卡中重新上传后再生成`
+
+- Module: `server/routes/productCards.js`, `server/services/storedImageService.js`, product-image records and private object routes
+- Trigger: Upload a product-card image, release a new application container, then reopen the product or start generation from that image.
+- Error signature: A product-image record still exists but its former `/uploads/...` file is absent; generation now reports `商品原图已失效，请在商品卡中重新上传后再生成`.
+- Misleading wrapper: Before the repair, the product card could still display image metadata even though the container-local file had disappeared.
+- Root cause: The upload route wrote product images into the application container writable layer, while releases replace that layer and only preserve durable object storage and database records.
+- Fix: Store uploaded bytes in the configured private object store before recording the product image, roll the object back if the record write fails, serve it through the authenticated product-image object route, and verify object existence before generation. Legacy local records remain readable only while their files still exist.
+- Regression test: `server/scripts/verifyStoredImageUpload.js`, `server/scripts/verifyPrivateObjectHttp.js`, `server/scripts/verifyProductCardDomain.js`, `server/scripts/verifyProductCardService.js`, `server/scripts/verifyProductCardHttp.js`, and `server/scripts/verifyProductCardSelection.js` cover durable storage, authenticated reads, missing legacy records, and generation selection.
+- Verification: `npm.cmd run verify:stored-image-upload`; `npm.cmd run verify:private-object-http`; `npm.cmd run verify:product-card-domain`; `npm.cmd run verify:product-card-service`; `npm.cmd run verify:product-card-http`; `npm.cmd run verify:product-card-selection`; `npm.cmd run encoding:check`
+- Evidence: `fb99695`, `90ba463`
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
+## `Client network socket disconnected before secure TLS connection was established`
+
+- Module: `server/providers/providerTransport.js`, `server/providers/openaiCompatibleProvider.js`, `server/services/generationFailureDiagnostics.js`
+- Trigger: Submit one APIMart image request and lose the connection before the TLS session is established.
+- Error signature: The transport cause contains `before secure TLS connection was established`; the normalized failure category is `pre_tls_network`.
+- Misleading wrapper: A generic network failure does not establish whether APIMart received a billable request, so treating all network errors alike either risks duplicate submissions or prevents a demonstrably safe retry.
+- Root cause: Submission retry previously allowed only rate limiting, and diagnostics collapsed the pre-TLS no-request-sent signature into generic `network`.
+- Fix: Recognize only the explicit pre-TLS signature as `pre_tls_network` and permit one bounded submission retry for that category; ambiguous `fetch failed`, ordinary network failures, and unknown submission outcomes remain non-retryable.
+- Regression test: `server/scripts/verifyProviderContracts.js` proves one retry then success for the explicit pre-TLS cause and exactly one call for ambiguous failure; `server/scripts/verifyAsyncGeneration.js` proves the category survives the diagnostic boundary.
+- Verification: `node server/scripts/verifyProviderContracts.js`; `node server/scripts/verifyAsyncGeneration.js`; `npm.cmd run encoding:check`
+- Evidence: `fada93e`
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
+## `输入图片或描述可能触发供应商内容审核，请调整后重试`
+
+- Module: `server/providers/openaiCompatibleProvider.js`, `server/services/generationRunner.js`, `generationLifecycle.js`, `skuImageWorkspace.js`, `server/services/skuImagePromptCompiler.js`
+- Trigger: APIMart accepts an image task and later returns an explicit content-policy or safety-policy rejection.
+- Error signature: The normalized terminal category is `content_policy`; UI copy is `输入图片或描述可能触发供应商内容审核，请调整后重试` and never includes the raw provider rejection text.
+- Misleading wrapper: Treating the rejection as generic `upstream` caused automatic identical replacement submissions and exposed raw English provider text to artists.
+- Root cause: The provider terminal classifier did not distinguish explicit policy rejection, while the runner's bounded replacement path allowed generic upstream failures to submit again.
+- Fix: Classify explicit policy text as terminal `content_policy`, localize it at the provider and lifecycle boundaries, exclude it from automatic replacement, and offer artist-controlled `编辑后重新生成` or `安全精简描述重试`. The simplified compiler omits free text, SKU name, and notes without attempting sensitive-word evasion; repeated rejection tells the artist to replace the product image.
+- Regression test: `server/scripts/verifyProviderContracts.js` and `server/scripts/verifyAsyncGeneration.js` prove one provider call and sanitized persistence; the SKU compiler, service, HTTP, and UI verifiers prove explicit-only simplified mode and localized recovery actions.
+- Verification: `node server/scripts/verifyProviderContracts.js`; `node server/scripts/verifyAsyncGeneration.js`; `node server/scripts/verifyGenerationUi.js`; `node server/scripts/verifySkuImagePromptCompiler.js`; `node server/scripts/verifySkuImageService.js`; `node server/scripts/verifySkuImageHttp.js`; `node server/scripts/verifySkuImageUi.js`; `npm.cmd run encoding:check`
+- Evidence: `fada93e`, `9798e15`, `f6fe2dd`
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
+## `生成超过 3 分钟，请重试`
+
+- Module: `server/services/generationDeadline.js`, `server/services/generationRunner.js`, `generationLifecycle.js`, `skuImageWorkspace.js`
+- Trigger: Any APIMart generation slot remains unfinished for 180000 milliseconds from its first submission start.
+- Error signature: At 179999 milliseconds the slot is active; at 180000 milliseconds it becomes terminal `timeout` with `生成超过 3 分钟，请重试`.
+- Misleading wrapper: Earlier timeout copy mixed connection, polling, and revision timeout meanings, and an accepted task could remain in recovery beyond the user-visible limit.
+- Root cause: The runner enforced revision budgets and a longer recovery window but had no exact per-slot generation deadline spanning submission, polling, waiting recovery, saving, and restart recovery.
+- Fix: Race provider work against the earlier revision or generation deadline, cap recovery scheduling at that deadline, and enforce the same boundary after restart. Reload the latest slot before failure so an accepted upstream task and its provider status remain attached; manual retry resets the local three-minute window and polls only that original task instead of submitting a new paid request.
+- Regression test: `server/scripts/verifyGenerationState.js` proves the 179999/180000 boundary; `server/scripts/verifyAsyncGeneration.js` proves terminal localized timeout, retained accepted-task identity, and one original-task poll after manual retry; UI verifiers prove stable copy without raw errors.
+- Verification: `node server/scripts/verifyGenerationState.js`; `node server/scripts/verifyAsyncGeneration.js`; `node server/scripts/verifyGenerationUi.js`; `node server/scripts/verifySkuImageUi.js`; `npm.cmd run encoding:check`
+- Evidence: `b8862fb`, `9798e15`
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
+## `verify:postgres` requires retired SQLite migration artifacts
+
+- Module: `server/scripts/verifyPostgresStorage.js`, `server/scripts/verifyHttpApi.js`
+- Trigger: Run `npm.cmd run verify:postgres` on the current PostgreSQL-only repository.
+- Error signature: First `Cannot find module 'better-sqlite3'`, then `SQLite-to-PostgreSQL migration command should exist` if the undeclared package is installed temporarily.
+- Misleading wrapper: The PostgreSQL server and isolated database are healthy; the failure appears to be a PostgreSQL storage failure but occurs in stale verifier setup.
+- Root cause: Commit `4094c4e` retired SQLite runtime support, the migration command, and `better-sqlite3`, but `verifyPostgresStorage.js` kept importing that package and asserting the deleted migration and an older HTTP verifier driver contract.
+- Fix: Verify the current PostgreSQL tables, repository round trip, isolated HTTP PostgreSQL database setup, and child-server driver directly; remove checks for retired SQLite artifacts.
+- Regression test: `server/scripts/verifyPostgresStorage.js` itself now creates an isolated PostgreSQL database, checks `records` and `generation_slot_claims`, round-trips a current record, and checks current HTTP verifier wiring.
+- Verification: `npm.cmd run verify:postgres`; `git diff --check`
+- Evidence: `4094c4e` plus inspected RED/GREEN working-tree evidence on `2026-08-18`.
+- Confirmed: `2026-08-18`
+- Supersedes: None

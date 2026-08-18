@@ -14,6 +14,7 @@
     "verify:sku-image-service": "node server/scripts/verifySkuImageService.js",
     "verify:sku-image-http": "node server/scripts/verifySkuImageHttp.js",
     "verify:sku-image-ui": "node server/scripts/verifySkuImageUi.js",
+    "verify:apimart-failure-recovery": "npm run verify:providers && npm run verify:async-generation && npm run verify:generation-state && npm run verify:generation-ui && npm run verify:sku-image-prompt && npm run verify:sku-image-service && npm run verify:sku-image-http && npm run verify:sku-image-ui",
     "verify:file-upload-ui": "node server/scripts/verifyFileUploadUi.js",
     "verify:visual-ontology-catalog": "node server/scripts/verifyVisualOntologyCatalog.js",
     "verify:visual-annotation-schema": "node server/scripts/verifyVisualAnnotationSchema.js",
