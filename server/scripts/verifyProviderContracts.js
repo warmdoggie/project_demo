@@ -1037,10 +1037,16 @@ async function main() {
       reconciliationPollCalls += 1;
       if (reconciliationPollCalls === 1) {
         return jsonResponse({ data: {
-          id: "task_empty_completion", status: "processing", message: "Queue is active"
+          id: "task_empty_completion",
+          result: { status: "processing", message: "Queue is active" }
         } });
       }
-      if (reconciliationPollCalls <= 3) {
+      if (reconciliationPollCalls === 2) {
+        return jsonResponse({ data: {
+          id: "task_empty_completion", message: "Status has not propagated"
+        } });
+      }
+      if (reconciliationPollCalls <= 4) {
         return jsonResponse({ data: { id: "task_empty_completion", status: "completed", progress: 100 } });
       }
       return jsonResponse({ data: {
@@ -1054,8 +1060,8 @@ async function main() {
     });
     expect(reconciled.outputs.length === 1,
       "A later image resolves a temporarily empty completion");
-    expect(reconciliationSubmitCalls === 1 && reconciliationPollCalls === 4,
-      "Empty completion reconciliation polls one accepted task without resubmission");
+    expect(reconciliationSubmitCalls === 1 && reconciliationPollCalls === 5,
+      "Pending or unknown status messages and empty completions poll one accepted task without resubmission");
 
     let unsupportedRequestCount = 0;
     global.fetch = async () => {

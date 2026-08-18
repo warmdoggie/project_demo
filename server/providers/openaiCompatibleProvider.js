@@ -487,12 +487,20 @@ function taskIsFailed(status) {
   return ["failed", "error", "cancelled", "canceled"].includes(String(status || "").toLowerCase());
 }
 
+function taskIsTerminal(status) {
+  return ["completed", "succeeded", "success", "failed", "error", "cancelled", "canceled"].includes(
+    String(status || "").toLowerCase()
+  );
+}
+
 function taskStatusFromResponse(response) {
   return response?.status
     || response?.state
     || response?.result?.status
     || response?.data?.status
-    || response?.data?.state;
+    || response?.data?.state
+    || response?.data?.result?.status
+    || response?.data?.result?.state;
 }
 
 function normalizedTaskProgress(value) {
@@ -718,7 +726,7 @@ async function resolveAsyncImageTask(response, config, input = {}) {
 
     const status = taskStatusFromResponse(statusResponse);
     const taskError = taskErrorFromResponse(statusResponse)
-      || (!taskIsPending(status) ? taskMessageFromResponse(statusResponse) : "");
+      || (taskIsTerminal(status) ? taskMessageFromResponse(statusResponse) : "");
     const providerProgress = taskProgressFromResponse(statusResponse);
 
     if (providerProgress !== undefined) {
