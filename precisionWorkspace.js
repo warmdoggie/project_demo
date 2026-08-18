@@ -177,6 +177,9 @@
     if (error.code === "PROVIDER_CAPABILITY_UNSUPPORTED") {
       return "当前图片模型不支持严格区域精修，请切换已验证精确编辑能力的模型。";
     }
+    if (category === "content_policy") {
+      return "输入图片或描述可能触发供应商内容审核，请调整后重试";
+    }
     if (["authentication", "credit"].includes(category)) {
       return "APIMart 鉴权失败或余额不足，请检查账号配置后重试；系统不会自动重复计费。";
     }

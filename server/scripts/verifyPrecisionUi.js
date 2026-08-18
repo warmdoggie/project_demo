@@ -647,6 +647,23 @@ async function verifyFailedGenerationErrorDisplay() {
     terminalSlotHarness.byId("precisionCanvasStatus").textContent === "精修失败：Terminal slot failure",
     "A terminal slot overrides stale task-level recovery state"
   );
+
+  const rawPolicyMessage = "Please try a new call. Your current call may be flagged as containing prohibited words or images.";
+  const policyHarness = createPrecisionBehaviorHarness({
+    status: "failed",
+    slots: [{ status: "failed", failureCategory: "content_policy", errorMessage: rawPolicyMessage }]
+  });
+  await policyHarness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  policyHarness.byId("precisionRunEdit").click();
+  await settleAsyncEvents();
+  expect(
+    policyHarness.byId("precisionFeedback").textContent === "输入图片或描述可能触发供应商内容审核，请调整后重试",
+    "Precision feedback localizes content-policy failures"
+  );
+  expect(
+    !policyHarness.byId("precisionCanvasStatus").textContent.includes("prohibited words or images"),
+    "Precision canvas never exposes raw Provider policy copy"
+  );
 }
 
 async function verifyReplacementReferenceBehavior() {
@@ -916,7 +933,7 @@ verifyInjectedRequestClientBoundary()
   .then(verifyStaleNewPrecisionPreparationIsSilent)
   .then(verifyReplacementReferenceBehavior)
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 138 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 140 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;
