@@ -430,13 +430,22 @@ async function verifySafeSimplifiedRetryIsExplicit() {
     assets: [{ id: "product_policy", type: "product_white_bg", url: "/product-policy.png" }]
   });
 
+  assert.equal(typeof controller.retryCurrentInput, "function");
   assert.equal(typeof controller.safeSimplifiedRetry, "function");
-  await controller.safeSimplifiedRetry();
-  assert.equal(requests[0].body.safeSimplified, true,
-    "Safe simplified mode must require an explicit controller action");
-  await controller.regenerate();
-  assert.equal(requests[1].body.safeSimplified, false,
-    "Ordinary regeneration must not silently enable safe simplified mode");
+  await controller.retryCurrentInput();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].body.userPrompt, "Artist free text that must be omitted by the safe compiler.");
+  assert.deepEqual(requests[0].body.facts, {
+    productType: "lip gloss",
+    skuName: "03 Coral",
+    colorDescription: "warm coral",
+    colorValue: "",
+    textureType: "glossy",
+    notes: "artist notes"
+  });
+  assert.deepEqual(requests[0].body.assetIds, ["product_policy"]);
+  assert.equal(Object.hasOwn(requests[0].body, "safeSimplified"), false);
+  assert.equal(typeof requests[0].body.idempotencyKey, "string");
 }
 
 async function verifyRestoredLiveTaskPollIgnoresStaleCompletion() {

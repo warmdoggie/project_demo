@@ -264,10 +264,9 @@
       }
     }
 
-    async function runKinds(options = {}) {
-      const safeSimplified = options.safeSimplified === true;
+    async function runKinds() {
       if (!state.taskId || !state.assets.length) throw new Error("请选择商品参考图后重新生成");
-      if (!safeSimplified && !state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
+      if (!state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
       const revision = inputRevision;
       const taskId = state.taskId;
       const run = ++groupRun;
@@ -287,7 +286,6 @@
             kinds: ["texture"],
             modelConfig: { size: "1:1", quality: "draft" },
             userPrompt: state.userPrompt.trim(),
-            safeSimplified,
             idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
           }
         });
@@ -343,8 +341,12 @@
       return runKinds();
     }
 
+    function retryCurrentInput() {
+      return runKinds();
+    }
+
     function safeSimplifiedRetry() {
-      return runKinds({ safeSimplified: true });
+      return retryCurrentInput();
     }
 
     return {
@@ -353,6 +355,7 @@
       regenerate,
       reset,
       restoreServerTask,
+      retryCurrentInput,
       safeSimplifiedRetry,
       setField,
       setFiles,
