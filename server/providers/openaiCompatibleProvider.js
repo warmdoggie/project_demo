@@ -613,7 +613,7 @@ async function fetchImageGeneration(config, body, signal) {
     delaysMs: config.submitRetryDelaysMs || [1000, 2000],
     sleep: config.retrySleep,
     proxyUrl: config.proxyUrl,
-    shouldRetry: (_error, diagnostic) => diagnostic.failureCategory === "rate_limit"
+    shouldRetry: (_error, diagnostic) => ["rate_limit", "pre_tls_network"].includes(diagnostic.failureCategory)
   });
 }
 
@@ -721,11 +721,15 @@ async function resolveAsyncImageTask(response, config, input = {}) {
     }
 
     if (taskIsFailed(status) || taskError) {
-      throw providerError(`task ${taskId} failed${status ? ` with status ${status}` : ""}${taskError ? `: ${taskError}` : ""}`, {
+      const failureCategory = providerFailureCategory(taskError, "upstream");
+      const failureMessage = failureCategory === "content_policy"
+        ? "输入图片或描述可能触发供应商内容审核，请调整后重试"
+        : `task ${taskId} failed${status ? ` with status ${status}` : ""}${taskError ? `: ${taskError}` : ""}`;
+      throw providerError(failureMessage, {
         provider: config.providerLabel,
         upstreamTaskId: taskId,
         providerStatus: status || "failed",
-        failureCategory: providerFailureCategory(taskError, "upstream")
+        failureCategory
       });
     }
 

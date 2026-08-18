@@ -1,7 +1,9 @@
 const net = require("net");
 
-const RETRYABLE_CATEGORIES = new Set(["network", "timeout", "rate_limit", "upstream"]);
+const RETRYABLE_CATEGORIES = new Set(["pre_tls_network", "network", "timeout", "rate_limit", "upstream"]);
 const DETERMINISTIC_PROVIDER_FAILURE = /(?:requested option|unsupported (?:option|parameter|capability)|invalid request|isn't supported|is not supported)/i;
+const CONTENT_POLICY_FAILURE = /(?:prohibited words or images|flagged as containing|content policy|safety policy)/i;
+const PRE_TLS_NETWORK_FAILURE = /before secure TLS connection was established/i;
 
 function transportError(message, details = {}) {
   const error = new Error(message);
@@ -17,12 +19,15 @@ function classifyTransportError(error, context = {}) {
   if (!failureCategory && /timed? out|timeout/i.test(message)) failureCategory = "timeout";
   if (!failureCategory && /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) failureCategory = "network";
   if (!failureCategory && /ECONNREFUSED/i.test(message) && proxyConfigured) failureCategory = "proxy_unavailable";
+  if (!failureCategory && PRE_TLS_NETWORK_FAILURE.test(message)) failureCategory = "pre_tls_network";
   if (!failureCategory && /ECONNRESET|socket disconnected|TLS|network|fetch failed|temporary reset/i.test(message)) {
     failureCategory = "network";
   }
   failureCategory ||= "unknown";
 
-  const userMessage = failureCategory === "proxy_unavailable"
+  const userMessage = failureCategory === "pre_tls_network"
+    ? "连接 APIMart 时网络短暂中断，尚未提交计费任务"
+    : failureCategory === "proxy_unavailable"
     ? "本地网络代理未启动，请启动代理后重试。本次未向 APIMart 提交任务。"
     : failureCategory === "timeout"
       ? "连接 APIMart 超时，请检查代理或网络后重试。"
@@ -38,6 +43,7 @@ function classifyTransportError(error, context = {}) {
 }
 
 function providerFailureCategory(message, fallback = "upstream") {
+  if (CONTENT_POLICY_FAILURE.test(String(message || ""))) return "content_policy";
   return DETERMINISTIC_PROVIDER_FAILURE.test(String(message || "")) ? "validation" : fallback;
 }
 

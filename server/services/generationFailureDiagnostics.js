@@ -20,6 +20,9 @@ function failureCategory(error, statusCode) {
   if (statusCode === 429) return "rate_limit";
   if (statusCode >= 500) return "upstream";
   if (/timed? out|timeout/i.test(error?.message || "")) return "timeout";
+  if (/before secure TLS connection was established/i.test(error?.cause?.message || error?.message || "")) {
+    return "pre_tls_network";
+  }
   if (/ENOTFOUND|EAI_AGAIN|getaddrinfo|ECONNRESET|socket disconnected|TLS|network|fetch failed/i.test(error?.message || "")) return "network";
   return "unknown";
 }

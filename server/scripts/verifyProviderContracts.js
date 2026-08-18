@@ -44,9 +44,9 @@ async function main() {
       new Error("Client network socket disconnected before secure TLS connection was established"),
       { proxyUrl: "http://127.0.0.1:7897" }
     );
-    expect(tlsDiagnostic.failureCategory === "network", "TLS disconnect should be a network failure");
+    expect(tlsDiagnostic.failureCategory === "pre_tls_network", "TLS disconnect before handshake should be safe to retry");
     expect(tlsDiagnostic.retryable === true, "TLS disconnect should be retryable before task acceptance");
-    expect(tlsDiagnostic.userMessage.includes("代理链路"), "TLS diagnostics should mention the configured proxy path");
+    expect(tlsDiagnostic.userMessage.includes("尚未提交计费任务"), "TLS diagnostics should state that no billable request was submitted");
 
     const connectTimeoutDiagnostic = classifyTransportError(
       new Error("Connect Timeout Error (attempted address: api.apimart.ai:443, timeout: 10000ms)"),
@@ -160,6 +160,32 @@ async function main() {
     }).then(() => null, (error) => error);
     expect(unknownOutcomeCalls === 1, "An unknown POST outcome must not submit a second billed task");
     expect(unknownOutcome.failureCategory === "network", "Unknown POST outcome retains its network category");
+
+    let preTlsSubmissionCalls = 0;
+    global.fetch = async () => {
+      preTlsSubmissionCalls += 1;
+      if (preTlsSubmissionCalls === 1) {
+        const error = new Error("fetch failed");
+        error.cause = new Error("Client network socket disconnected before secure TLS connection was established");
+        throw error;
+      }
+      return jsonResponse({ data: [{ url: "https://cdn.example.test/pre-tls-retry.png" }] });
+    };
+    const preTlsSubmission = await generateWithConfig({
+      prompt: { userPrompt: "retry a request that was not sent" }, modelConfig: {}, requestedCount: 1
+    }, {
+      apiKey: "contract-key",
+      baseURL: "https://api.example.test/v1",
+      imageModel: "contract-image-model",
+      imageGenerationPath: "/images/generations",
+      providerLabel: "apimart",
+      useFetch: true,
+      downloadExternalImages: false,
+      submitMaxAttempts: 3,
+      retrySleep: async () => {}
+    });
+    expect(preTlsSubmissionCalls === 2, "A known pre-TLS failure may safely retry submission");
+    expect(preTlsSubmission.outputs.length === 1, "The safe retry returns exactly one requested image");
 
     const ssrfFailures = [];
     const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -956,6 +982,25 @@ async function main() {
     expect(taskFailure.providerStatus === "failed", "APIMart task errors should retain the terminal status");
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
     expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
+
+    let policyRequestCount = 0;
+    global.fetch = async () => {
+      policyRequestCount += 1;
+      return policyRequestCount === 1
+        ? jsonResponse({ data: [{ status: "submitted", task_id: "task_policy_failure" }] })
+        : jsonResponse({ data: { id: "task_policy_failure", status: "failed", error: {
+          message: "Please try a new call. Your current call may be flagged as containing prohibited words or images."
+        } } });
+    };
+    const policyFailure = await apimartProvider.generate({
+      prompt: { userPrompt: "ordinary product image" }, modelConfig: {}, requestedCount: 1
+    }).then(
+      () => { throw new Error("Content policy failure should fail"); },
+      (error) => error
+    );
+    expect(policyFailure.failureCategory === "content_policy", "Content policy rejection has a terminal category");
+    expect(policyFailure.providerStatus === "failed", "Content policy rejection retains the terminal state");
+    expect(!policyFailure.message.includes("prohibited words or images"), "Raw provider policy copy must not cross the boundary");
 
     let unsupportedRequestCount = 0;
     global.fetch = async () => {

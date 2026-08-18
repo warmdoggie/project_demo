@@ -168,7 +168,7 @@ async function main() {
 
   expect(createFailureDiagnostic(Object.assign(new Error("bad request"), { statusCode: 422 })).failureCategory === "validation", "HTTP 422 should be validation");
   expect(createFailureDiagnostic(Object.assign(new Error("payment required"), { statusCode: 402 })).failureCategory === "authentication", "HTTP 402 should be authentication");
-  expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "network", "TLS disconnect should be network");
+  expect(createFailureDiagnostic(new Error("Client network socket disconnected before secure TLS connection was established")).failureCategory === "pre_tls_network", "TLS disconnect before a request is sent should be safe to retry");
   expect(createFailureDiagnostic(Object.assign(new Error("proxy closed"), { failureCategory: "proxy_unavailable" })).failureCategory === "proxy_unavailable", "Proxy preflight should remain actionable");
 
   const originalConcurrentGenerate = generationProvider.generate;
@@ -585,6 +585,49 @@ async function main() {
       "A deterministic unsupported option persists one attempt");
   } finally {
     generationProvider.generate = originalDeterministicGenerate;
+  }
+
+  const originalContentPolicyGenerate = generationProvider.generate;
+  let contentPolicyCalls = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      contentPolicyCalls += 1;
+      await input.onTaskAccepted({
+        upstreamTaskId: "task_content_policy_rejection",
+        providerStatus: "submitted"
+      });
+      const error = new Error("输入图片或描述可能触发供应商内容审核，请调整后重试");
+      Object.assign(error, {
+        provider: "apimart",
+        upstreamTaskId: "task_content_policy_rejection",
+        providerStatus: "failed",
+        failureCategory: "content_policy"
+      });
+      throw error;
+    };
+    const contentPolicyTask = await taskService.createTask({
+      title: "Terminal content policy rejection", workflowType: "single", imageTypes: ["main"]
+    });
+    const contentPolicyJob = await generationService.createGenerationJob(contentPolicyTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not resubmit a policy-rejected request" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(contentPolicyJob.job.id);
+    const contentPolicyDetail = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(contentPolicyJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    const contentPolicySlot = contentPolicyDetail.job.slots[0];
+    expect(contentPolicyCalls === 1, "A content-policy rejection must not create an identical replacement submission");
+    expect(contentPolicySlot.failureCategory === "content_policy", "Content-policy classification must cross the runner boundary");
+    expect(contentPolicySlot.errorMessage === "输入图片或描述可能触发供应商内容审核，请调整后重试",
+      "Content-policy failures must persist localized actionable copy");
+    expect(!/prohibited words or images|flagged as containing/i.test(contentPolicySlot.errorMessage),
+      "Raw provider policy text must not cross the runner boundary");
+  } finally {
+    generationProvider.generate = originalContentPolicyGenerate;
   }
 
   const originalAuthenticationGenerate = generationProvider.generate;
