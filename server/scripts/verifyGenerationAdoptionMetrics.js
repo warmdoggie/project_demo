@@ -12,6 +12,7 @@ const {
   generatedAssetIdsOf,
   isCountableGeneratedVersion
 } = require("../services/generationAdoptionMetricsDomain");
+const { normalizeFidelityCheckState } = require("../services/productFidelityService");
 
 function metricsDatabase() {
   const db = baseWorkspaceDatabase();
@@ -80,6 +81,11 @@ async function main() {
       { firstValidVersion: true, adopted: true, repairCount: 0, regenerationCount: 0, invalid: true }
     ]), 1 / 3);
     assert.equal(calculateFirstGenerationAdoptionRate([]), null);
+    assert.equal(normalizeFidelityCheckState({ state: "match" }), "match");
+    assert.equal(normalizeFidelityCheckState({ state: "mismatch" }), "mismatch");
+    assert.equal(normalizeFidelityCheckState({ state: "unknown" }), "unknown");
+    assert.equal(normalizeFidelityCheckState({ status: "passed" }), "match");
+    assert.equal(normalizeFidelityCheckState({ status: "manual_review_required" }), "unknown");
 
     delete require.cache[require.resolve("../services/generationAdoptionMetricsService")];
     const metricsService = require("../services/generationAdoptionMetricsService");
@@ -163,10 +169,11 @@ async function main() {
     recordDb.promptOptimizationItems = [{ id: "item_a", planId: "plan_a", slotType: "hero", copy: { text: "Hydration for verified formula", factRefs: ["fact_1"] } }];
     recordDb.verificationReports = [
       { id: "report_later", versionId: "version_a_standard", createdAt: "2026-08-01T00:00:04.000Z", checks: [
-        { anchorId: "a", required: true, status: "passed" }, { anchorId: "b", required: true, status: "passed" }
+        { anchorId: "a", required: true, status: "failed" }, { anchorId: "b", required: true, status: "failed" }
       ] },
       { id: "report_first", versionId: "version_a_standard", createdAt: "2026-08-01T00:00:03.000Z", checks: [
-        { anchorId: "a", required: true, status: "passed" }, { anchorId: "b", required: true, status: "failed" }
+        { key: "product_shape", required: true, state: "match", score: 1 },
+        { key: "product_structure", required: true, state: "match", score: 1 }
       ] }
     ];
     recordDb.generatedVersions = recordDb.generatedVersions.map((version) => version.id === "version_a_standard"
@@ -213,7 +220,7 @@ async function main() {
       pipelineVersion: "identity_creative_v1", model: "nano-banana-pro", productCategory: "beauty", slotType: "hero"
     });
     assert.equal(filtered.firstGenerationAdoptionRate, 1);
-    assert.equal(filtered.requiredAnchorPassRate, 0.5, "append-only re-verification cannot raise the first-output anchor metric");
+    assert.equal(filtered.requiredAnchorPassRate, 1, "real state:match checks count and later re-verification cannot lower the first-output metric");
     assert.equal(filtered.productSpecificCopyRate, 1);
     assert.equal(filtered.averageRetries, 0);
     assert.equal(filtered.averageCost, 1.25);
@@ -222,6 +229,24 @@ async function main() {
     assert.equal(JSON.stringify(filtered).includes("user_a"), false);
     assert.equal(JSON.stringify(filtered).includes("prompt"), false);
     assert.equal(JSON.stringify(filtered).includes("foreign_duplicate"), false);
+    database.current.generationJobs[0].slots[0].upstreamTaskId = "poll_same_paid_submission";
+    database.current.generationJobs[0].slots[0].providerProgress = 80;
+    assert.equal((await metricsService.getGenerationAdoptionMetrics(userA, {
+      pipelineVersion: "identity_creative_v1", model: "nano-banana-pro", productCategory: "beauty", slotType: "hero"
+    })).firstGenerationAdoptionRate, 1, "polling the same submission is not a regeneration");
+    database.current.assets.push({ id: "asset_a_regenerated", taskId: "task_a", type: "generated_output", metadata: { model: "nano-banana-pro" } });
+    database.current.generationJobs.push({
+      id: "job_a_regenerated", taskId: "task_a", pipelineVersion: "identity_creative_v1",
+      modelConfig: { model: "nano-banana-pro" }, promptOptimizationItemId: "item_a",
+      slots: [{ id: "slot_regenerated", attemptCount: 1, versionId: "version_a_regenerated" }]
+    });
+    database.current.generatedVersions.push({
+      id: "version_a_regenerated", taskId: "task_a", jobId: "job_a_regenerated", assetId: "asset_a_regenerated",
+      promptOptimizationItemId: "item_a", imageType: "hero", status: "generated", createdAt: "2026-08-01T00:00:06.000Z"
+    });
+    assert.equal((await metricsService.getGenerationAdoptionMetrics(userA, {
+      pipelineVersion: "identity_creative_v1", model: "nano-banana-pro", productCategory: "beauty", slotType: "hero"
+    })).firstGenerationAdoptionRate, 0, "a later server-owned generation in the same item lineage disqualifies first-generation adoption");
     await assert.rejects(
       () => metricsService.getGenerationAdoptionMetrics(userA, { model: "attacker-model" }),
       (error) => error.status === 400 && error.code === "VALIDATION_ERROR"

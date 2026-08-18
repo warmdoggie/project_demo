@@ -287,7 +287,10 @@ function compileIdentityCreativePrompt(input = {}) {
   }
 
   const manifest = normalizedManifest(identity, input.assets);
-  const assetCoveredIds = manifest.map((asset) => asset.assetId || asset.id).filter(Boolean);
+  const assetCoveredIds = manifest
+    .filter((asset) => asset.role !== "style_reference")
+    .map((asset) => asset.assetId || asset.id)
+    .filter(Boolean);
   const requiredIds = requiredCoverage(identity);
   const coveredIds = [...new Set([...promptCoveredIds, ...assetCoveredIds])];
   const missingIds = requiredIds.filter((id) => !coveredIds.includes(id));

@@ -4,6 +4,7 @@ const { createHttpError } = require("../utils/errors");
 const { appendAuditLog } = require("./auditService");
 const { filterTasksForRead, normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 const { SLOT_CATALOG } = require("./temuSlotCatalog");
+const { normalizeFidelityCheckState } = require("./productFidelityService");
 const {
   GENERATION_OUTCOMES,
   calculateExtendedMetrics,
@@ -122,7 +123,7 @@ function reportStats(indexes, version) {
   const checks = Array.isArray(report?.checks) ? report.checks.filter((check) => check.required !== false) : [];
   return {
     requiredAnchorCount: checks.length,
-    requiredAnchorsPassed: checks.filter((check) => ["passed", "pass"].includes(text(check.status).toLowerCase()) || check.passed === true).length
+    requiredAnchorsPassed: checks.filter((check) => normalizeFidelityCheckState(check) === "match").length
   };
 }
 
@@ -179,6 +180,9 @@ function versionSamples(db, taskIds, generatedAssetIds) {
         && !["manual", "external"].includes(memberSource);
     });
     const validIndex = validMembers.indexOf(entry);
+    const laterRegenerations = validIndex === 0 ? new Set(validMembers.slice(1)
+      .filter((member) => !member.context.job?.repairOfVersionId && !member.context.job?.fidelityRepairPlan)
+      .map((member) => member.context.job?.id || `version:${member.version.id}`)).size : 0;
     return {
       version: entry.version,
       ...entry.dimensions,
@@ -190,7 +194,7 @@ function versionSamples(db, taskIds, generatedAssetIds) {
       manual,
       invalid,
       repairCount: (job?.repairOfVersionId || job?.fidelityRepairPlan ? 1 : 0) + (indexes.repairCounts.get(entry.version.id) || 0),
-      regenerationCount: Math.max(0, validIndex),
+      regenerationCount: validIndex === 0 ? laterRegenerations : Math.max(0, validIndex),
       retryCount: slot ? Math.max(0, Number(slot.attemptCount || 1) - 1) : null,
       cost: finiteNonNegative(slot?.billing?.cost, slot?.usage?.cost, asset?.metadata?.providerCost, asset?.metadata?.cost),
       latencyMs: latencyOf(slot, job),

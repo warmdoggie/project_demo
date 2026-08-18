@@ -21,6 +21,14 @@ function text(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function normalizeFidelityCheckState(check = {}) {
+  if (VALID_STATES.has(check.state)) return check.state;
+  const status = text(check.status).toLowerCase();
+  if (["passed", "pass"].includes(status) || check.passed === true) return "match";
+  if (["failed", "fail", "mismatch"].includes(status) || check.passed === false) return "mismatch";
+  return "unknown";
+}
+
 function normalizeChecks(value) {
   const input = Array.isArray(value) ? value : [];
   return REQUIRED_CHECK_KEYS.map((key) => {
@@ -28,7 +36,7 @@ function normalizeChecks(value) {
     return {
       key,
       required: true,
-      state: VALID_STATES.has(check.state) ? check.state : "unknown",
+      state: normalizeFidelityCheckState(check),
       score: Math.max(0, Math.min(1, Number(check.score) || 0)),
       reason: text(check.reason) || (check.state ? "" : "Provider omitted this required check")
     };
@@ -264,6 +272,7 @@ module.exports = {
   fidelityReportSha256,
   getVerificationReport,
   manualApproveVerification,
+  normalizeFidelityCheckState,
   normalizeChecks,
   resolveStatus,
   verifyGeneratedVersion

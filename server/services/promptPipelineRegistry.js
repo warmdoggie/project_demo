@@ -47,6 +47,9 @@ function getPromptPipeline(version) {
 
 registerPromptPipeline({
   version: "legacy_v5",
+  compilePrompt(input) {
+    return require("./promptCompiler").compilePromptItem(input);
+  },
   compilePlanItems(context) {
     return require("./promptOptimizationService").compileLegacyPlanItems(context);
   },
