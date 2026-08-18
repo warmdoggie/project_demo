@@ -3,6 +3,7 @@
   let requestClient = null;
   let activeOpenToken = 0;
   let completedOpen = null;
+  let activeEditOperation = null;
 
   const state = {
     opened: false,
@@ -74,6 +75,43 @@
   const byId = (id) => document.getElementById(id);
   const list = (value) => String(value || "").split(/[，,、\n]/).map((item) => item.trim()).filter(Boolean);
   const assetUrl = (asset) => asset?.url?.startsWith("http") ? asset.url : `${window.location.origin}${asset?.url || ""}`;
+
+  function editOperationIsCurrent(operation) {
+    return activeEditOperation === operation
+      && operation.openToken === activeOpenToken
+      && (!operation.taskId || operation.taskId === state.taskId)
+      && (!operation.itemId || operation.itemId === state.itemId)
+      && !operation.controller.signal.aborted;
+  }
+
+  function invalidateEditOperation() {
+    activeEditOperation?.controller.abort();
+    activeEditOperation = null;
+  }
+
+  async function captureEditOperation() {
+    invalidateEditOperation();
+    const preparation = {
+      openToken: activeOpenToken,
+      controller: new AbortController()
+    };
+    activeEditOperation = preparation;
+    await ensureWorkspace({
+      signal: preparation.controller.signal,
+      isCurrent: () => editOperationIsCurrent(preparation)
+    });
+    if (!editOperationIsCurrent(preparation) || !state.taskId || !state.itemId) {
+      throw Object.assign(new Error("Precision workspace changed"), { name: "AbortError" });
+    }
+    const operation = Object.freeze({
+      taskId: state.taskId,
+      itemId: state.itemId,
+      openToken: preparation.openToken,
+      controller: preparation.controller
+    });
+    activeEditOperation = operation;
+    return operation;
+  }
 
   function updateDeliverySummary(dimensions, failed = false) {
     byId("precisionDeliverySize").textContent = failed
@@ -189,14 +227,16 @@
     };
   }
 
-  async function ensureWorkspace() {
+  async function ensureWorkspace(context = {}) {
     if (state.itemId || state.loading) return;
+    const isCurrent = context.isCurrent || (() => true);
     state.loading = true;
     feedback("正在建立精确制作单……");
     try {
       const input = brief();
       const taskData = await requestClient("/api/tasks", {
         method: "POST",
+        signal: context.signal,
         body: {
           title: input.title || "精确需求制作",
           productName: input.title || "待确认产品",
@@ -214,14 +254,19 @@
           constraints: ["source_preservation", "reference_match", "manual_review"]
         }
       });
-      state.taskId = taskData.task.id;
-      const itemData = await requestClient(`/api/tasks/${state.taskId}/precision-items`, {
+      if (!isCurrent()) return;
+      const taskId = taskData.task.id;
+      const itemData = await requestClient(`/api/tasks/${taskId}/precision-items`, {
         method: "POST",
+        signal: context.signal,
         body: { ...input, operationType: byId("precisionOperationType").value }
       });
+      if (!isCurrent()) return;
+      state.taskId = taskId;
       state.itemId = itemData.item.id;
       feedback("制作单已建立，请上传待精修原稿。", "success");
     } catch (error) {
+      if (!isCurrent() || error?.name === "AbortError") return;
       feedback(`无法建立制作单：${error.message}`, "error");
       throw error;
     } finally {
@@ -241,10 +286,11 @@
     return data.assets || [];
   }
 
-  async function resolveLibrarySelections() {
+  async function resolveLibrarySelections(operation) {
+    if (!editOperationIsCurrent(operation)) return false;
     const selectedSource = window.FrameAssetLibrary?.get("precisionSourceFile")?.[0];
-    if (selectedSource) await updateSourceDimensions(selectedSource);
-    await ensureWorkspace();
+    if (selectedSource) await updateSourceDimensions(selectedSource, () => editOperationIsCurrent(operation));
+    if (!editOperationIsCurrent(operation)) return false;
     for (const [inputId, role] of Object.entries(precisionLibraryRoles)) {
       const selected = window.FrameAssetLibrary?.get(inputId) || [];
       const resolved = [];
@@ -252,15 +298,17 @@
         const cacheKey = `${inputId}:${reference.id}`;
         let taskAsset = state.libraryTaskAssets.get(cacheKey);
         if (!taskAsset) {
-          const data = await requestClient(`/api/tasks/${state.taskId}/assets/from-reference-library`, {
+          const data = await requestClient(`/api/tasks/${operation.taskId}/assets/from-reference-library`, {
             method: "POST",
+            signal: operation.controller.signal,
             body: {
               referenceAssetIds: [reference.id],
               type: role,
-              metadata: { precisionItemId: state.itemId },
+              metadata: { precisionItemId: operation.itemId },
               selectionMode: "single"
             }
           });
+          if (!editOperationIsCurrent(operation)) return false;
           taskAsset = data.assets?.[0];
           if (taskAsset) state.libraryTaskAssets.set(cacheKey, taskAsset);
         }
@@ -269,10 +317,12 @@
       if (role === "source_image" && resolved[0] && state.sourceAsset?.id !== resolved[0].id) {
         state.sourceAsset = resolved[0];
         state.currentAsset = resolved[0];
-        const data = await requestClient(`/api/precision-items/${state.itemId}/source-versions`, {
+        const data = await requestClient(`/api/precision-items/${operation.itemId}/source-versions`, {
           method: "POST",
+          signal: operation.controller.signal,
           body: { assetId: resolved[0].id, title: "素材库原稿 V1" }
         });
+        if (!editOperationIsCurrent(operation)) return false;
         state.sourceVersion = data.version;
         state.currentVersion = data.version;
       } else if (role === "replacement_reference" && resolved.length) {
@@ -283,6 +333,7 @@
       .filter(([key]) => (key.startsWith("precisionAngleFile:") || key.startsWith("precisionLayoutFile:")))
       .map(([, asset]) => asset);
     state.referenceAssets = [...new Map([...state.referenceAssets, ...libraryReferences].map((asset) => [asset.id, asset])).values()];
+    return true;
   }
 
   function referenceAssetsForInput(inputId) {
@@ -488,7 +539,9 @@
     updateReferenceLabel(input.id, references.length);
   }
 
-  async function createExactEdit() {
+  async function createExactEdit(operation = null) {
+    const editOperation = operation || await captureEditOperation();
+    if (!editOperationIsCurrent(editOperation)) return null;
     if (state.readOnly) return null;
     if (!state.sourceAsset) throw new Error("请先上传待精修原稿");
     const input = {
@@ -501,18 +554,23 @@
       allowedChanges: list(byId("precisionAllowedChanges").value),
       editRegion: FULL_IMAGE_REGION
     };
-    return requestClient(`/api/precision-items/${state.itemId}/exact-edits`, { method: "POST", body: input });
+    return requestClient(`/api/precision-items/${editOperation.itemId}/exact-edits`, {
+      method: "POST", signal: editOperation.controller.signal, body: input
+    });
   }
 
   async function runEdit() {
     if (state.readOnly) return;
     const button = byId("precisionRunEdit");
+    let operation = null;
     setBusy(button, true, "正在严格精修……");
     feedback("正在检查原稿、指定参照、修改区域和锁定项……");
     byId("precisionCanvasStatus").textContent = "严格精修中";
     try {
-      await resolveLibrarySelections();
-      const result = await createExactEdit();
+      operation = await captureEditOperation();
+      if (!await resolveLibrarySelections(operation) || !editOperationIsCurrent(operation)) return;
+      const result = await createExactEdit(operation);
+      if (!result || !editOperationIsCurrent(operation)) return;
       if ((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit") {
         feedback(
           state.replacementAssets.length || state.referenceAssets.length
@@ -523,17 +581,27 @@
       }
       const completed = await GenerationLifecycle.pollJob({
         jobId: result.job.id,
-        fetchJob: (jobId) => requestClient(`/api/generation-jobs/${jobId}`, { method: "GET" }),
+        signal: operation.controller.signal,
+        fetchJob: (jobId) => requestClient(`/api/generation-jobs/${jobId}`, {
+          method: "GET", signal: operation.controller.signal
+        }),
         onUpdate: (detail) => {
-          byId("precisionCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
+          if (editOperationIsCurrent(operation)) {
+            byId("precisionCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
+          }
         }
       });
+      if (!editOperationIsCurrent(operation)) return;
       if (completed.job.status === "failed") {
         const failure = precisionJobFailure(completed.job);
         throw Object.assign(new Error(failure.message), failure);
       }
-      state.workspace = await requestClient(`/api/tasks/${state.taskId}/precision-workspace`, { method: "GET" });
-      const latest = state.workspace.versions.filter((version) => version.precisionItemId === state.itemId)
+      const workspace = await requestClient(`/api/tasks/${operation.taskId}/precision-workspace`, {
+        method: "GET", signal: operation.controller.signal
+      });
+      if (!editOperationIsCurrent(operation)) return;
+      state.workspace = workspace;
+      const latest = workspace.versions.filter((version) => version.precisionItemId === operation.itemId)
         .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber))[0];
       state.currentVersion = latest;
       state.currentAsset = state.workspace.assets.find((asset) => asset.id === latest?.assetId);
@@ -544,11 +612,15 @@
       renderVersions();
       feedback("精修版本已生成并完成四项保真检查，请人工对照确认。", "success");
     } catch (error) {
+      if (error?.name === "AbortError" || (operation && !editOperationIsCurrent(operation))) return;
       const message = precisionErrorMessage(error);
       feedback(message, "error");
       byId("precisionCanvasStatus").textContent = `精修失败：${message}`;
     } finally {
-      setBusy(button, false, "");
+      if (!operation || editOperationIsCurrent(operation)) {
+        setBusy(button, false, "");
+        if (activeEditOperation === operation) activeEditOperation = null;
+      }
     }
   }
 
@@ -615,6 +687,7 @@
       && completedOpen?.taskId === taskId
       && (!itemId || itemId === state.itemId);
     if (canReuseLoadedWorkspace) {
+      invalidateEditOperation();
       activeOpenToken += 1;
       return context.signal?.aborted ? null : state.workspace;
     }
@@ -666,6 +739,7 @@
   }
 
   function reset() {
+    invalidateEditOperation();
     activeOpenToken += 1;
     completedOpen = null;
     clearLocalSourcePreview();
