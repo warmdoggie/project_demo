@@ -39,6 +39,7 @@ const { coordinateSuiteDiversity } = require("./creativeDiversityCoordinatorV1")
 const { structureIdentityCreativeHardRequirements } = require("./identityCreativeHardRequirements");
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
+const { NANO_BANANA_MODELS } = require("../providers/nanoBananaRequestCompiler");
 const { validateConceptSet } = identityCreativePlanner;
 
 function text(value) {
@@ -1176,13 +1177,77 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
   return { ...result, job: generationJobForRead(result.job) };
 }
 
-async function startIdentityItemGeneration({ itemId }) {
+async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
   assertPipelineExecutionEnabled("identity_creative_v1");
-  throw createHttpError(409, "IDENTITY_PROVIDER_CONTRACT_NOT_READY", "identity_creative_v1 generation is blocked until the Nano-safe provider request contract is installed", {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const item = itemForAccess(db, itemId, actor, "write");
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
+  const manifest = Array.isArray(item.assetManifest) ? item.assetManifest.map((entry) => ({
+    assetId: text(entry.assetId),
+    role: text(entry.role),
+    order: Number(entry.order)
+  })) : [];
+  const canonical = manifest.filter((entry) => entry.role === "canonical_product_identity");
+  if (manifest.length && canonical.length !== 1) {
+    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "Identity guided edit requires exactly one canonical product identity image");
+  }
+  if (manifest.some((entry) => !entry.assetId || !["canonical_product_identity", "product_identity_detail", "style_reference"].includes(entry.role))) {
+    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "Identity generation requires explicit Nano reference roles");
+  }
+  const model = text(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL);
+  if (!NANO_BANANA_MODELS.has(model.toLowerCase())) {
+    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "identity_creative_v1 requires a verified Nano Banana Pro model", { model: model || null });
+  }
+  const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;
+  const previousAttempts = db.generationJobs.filter((job) => (
+    job.promptOptimizationItemId === item.id && String(job.idempotencyKey || "").startsWith(baseIdempotencyKey)
+  )).length;
+  const idempotencyKey = input.regenerate
+    ? `${baseIdempotencyKey}:attempt:${previousAttempts + 1}`
+    : baseIdempotencyKey;
+  const providerContractVersion = "nano-banana-generation-v1";
+  const versionBundle = generationVersionBundle({
     pipelineVersion: "identity_creative_v1",
-    itemId,
-    action: "install_nano_provider_contract"
+    versions: item.versions,
+    providerContractVersion
   });
+  const result = await generationService.createGenerationJob(item.taskId, {
+    requestedCount: 1,
+    imageType: item.slotType || item.slotId,
+    inputAssetIds: manifest.map((entry) => entry.assetId),
+    prompt: {
+      userPrompt: item.renderedPromptText,
+      renderedPromptText: item.renderedPromptText,
+      negativeInstructions: item.negativeInstructions,
+      assetManifest: manifest,
+      inputFingerprint: item.inputFingerprint,
+      negativePrompt: item.negativePrompt,
+      preservedElements: item.lockedFacts,
+      assistScopes: ["identity_creative_v1"]
+    },
+    modelConfig: {
+      provider: "apimart",
+      model,
+      size: text(input.modelConfig?.size) || "1:1",
+      resolution: "2K"
+    },
+    idempotencyKey,
+    canvasSlotId: item.slotInstanceId || item.id,
+    promptOptimizationItemId: item.id,
+    operationMode: manifest.length ? "guided_edit" : "generate",
+    assetRoles: {
+      sourceImageId: canonical[0]?.assetId || "",
+      replacementReferenceIds: [],
+      referenceIds: manifest.filter((entry) => entry.role !== "canonical_product_identity").map((entry) => entry.assetId)
+    },
+    lockedElements: item.lockedFacts,
+    allowedChanges: ["creative scene, lighting, camera, composition, and layout only"],
+    ...versionBundle,
+    createdBy: actor.id
+  }, actor);
+  return { ...result, job: generationJobForRead(result.job) };
 }
 
 module.exports = {

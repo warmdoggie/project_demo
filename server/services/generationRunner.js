@@ -8,6 +8,7 @@ const { createGenerationScheduler } = require("./generationScheduler");
 const { createGenerationSlotLease } = require("./generationSlotLease");
 const { revisionBudgetExpired, revisionTimeoutError } = require("./revisionDeadline");
 const { assertPipelineExecutionEnabled } = require("./promptPipelineRegistry");
+const providerRequestSnapshotService = require("./providerRequestSnapshotService");
 
 const recoveryTimers = new Map();
 const expansionRetryTimers = new Map();
@@ -72,17 +73,32 @@ async function runSlot(jobId, slotId) {
     }
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
-    const providerResult = await runWithinRevisionBudget(executionJob, executionSlot, (signal) => generationProvider.generate({
+    let providerInput = {
       task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
       requestedCount: 1, imageType: job.imageType, slotIndex: slot.index,
       operationMode: job.operationMode, precisionOperationId: job.precisionOperationId,
+      pipelineVersion: job.pipelineVersion || "legacy_v5", providerContractVersion: job.providerContractVersion,
       assetRoles: job.assetRoles, editRegion: job.editRegion,
       lockedElements: job.lockedElements, allowedChanges: job.allowedChanges,
       upstreamTaskId: upstreamTaskId || undefined,
-      signal,
       onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState),
       onTaskProgress: (taskState) => revisionBudgetExpired(executionJob, executionSlot)
         ? undefined : generationService.markSlotProgress(jobId, slotId, taskState)
+    };
+    if (executionJob.pipelineVersion === "identity_creative_v1" && !upstreamTaskId) {
+      const providerRequest = await generationProvider.compileRequest(providerInput);
+      await providerRequestSnapshotService.persistProviderRequestSnapshot({
+        jobId,
+        slotId,
+        attempt: Number(executionSlot.attemptCount || 0),
+        snapshot: providerRequest.snapshot
+      });
+      providerInput = { ...providerInput, operationMode: providerRequest.operationMode, providerRequest };
+    }
+    assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
+    const providerResult = await runWithinRevisionBudget(executionJob, executionSlot, (signal) => generationProvider.generate({
+      ...providerInput,
+      signal
     }));
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     await generationService.markSlotSaving(jobId, slotId);
@@ -109,7 +125,7 @@ async function runSlot(jobId, slotId) {
       return;
     }
     const currentAttempt = Number(slot.attemptCount || 0) + (slot.upstreamTaskId ? 0 : 1);
-    if (mayStartNewAttempt(currentAttempt, error)) {
+    if (mayStartNewAttempt(currentAttempt, error, executionJob)) {
       const revisionDeadlineMs = revisionDeadlineTime(executionJob, executionSlot);
       const nextRetryAt = new Date(Number.isFinite(revisionDeadlineMs)
         ? Math.min(Date.now() + retryDelayMs(error, currentAttempt), revisionDeadlineMs)
@@ -160,7 +176,8 @@ async function runWithinRevisionBudget(job, slot, operation) {
   }
 }
 
-function mayStartNewAttempt(currentAttempt, error) {
+function mayStartNewAttempt(currentAttempt, error, job) {
+  if (job?.pipelineVersion === "identity_creative_v1") return false;
   const maxAttempts = Math.max(1, Number(process.env.APIMART_SLOT_MAX_ATTEMPTS || 3));
   return error.providerStatus === "failed"
     && ["upstream", "rate_limit"].includes(error.failureCategory)

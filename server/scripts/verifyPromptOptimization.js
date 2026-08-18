@@ -177,21 +177,47 @@ async function main() {
   expect(!identityPlanned.items[0].renderedPromptText.includes("excludedIdentity") && !identityPlanned.items[0].renderedPromptText.includes("sourceAssetIds"), "Non-transferable Style IR metadata never enters the compiled prompt");
   await confirmPlan(identityCreated.plan.id, "designer_1");
   const identityItemId = identityPlanned.items[0].id;
-  const generationJobsBeforeIdentityGate = (await readDatabase()).generationJobs.length;
+  const generationJobsBeforeIdentityStart = (await readDatabase()).generationJobs.length;
   const originalCreateGenerationJob = generationService.createGenerationJob;
-  let identityProviderCalls = 0;
+  let identityJobCreations = 0;
   generationService.createGenerationJob = async (...args) => {
-    identityProviderCalls += 1;
+    identityJobCreations += 1;
     return originalCreateGenerationJob(...args);
   };
-  const identityGenerationError = await expectReject(
-    () => startItemGeneration(identityItemId, { modelConfig: { provider: "mock" } }, "designer_1"),
-    "IDENTITY_PROVIDER_CONTRACT_NOT_READY",
-    "Identity generation fails closed until the Nano-safe provider contract is installed"
-  );
+  const identityGeneration = await startItemGeneration(identityItemId, {
+    modelConfig: {
+      provider: "mock",
+      model: "gemini-3-pro-image-preview-official",
+      size: "4:5",
+      resolution: "1K",
+      quality: "high"
+    }
+  }, "designer_1");
   generationService.createGenerationJob = originalCreateGenerationJob;
-  expect(identityGenerationError.status === 409 && identityGenerationError.details?.pipelineVersion === "identity_creative_v1", "Identity provider gate is a structured HTTP 409 tied to the selected pipeline");
-  expect(identityProviderCalls === 0 && (await readDatabase()).generationJobs.length === generationJobsBeforeIdentityGate, "Identity provider gate creates no Generation Job and makes no paid/provider call");
+  expect(identityJobCreations === 1 && (await readDatabase()).generationJobs.length === generationJobsBeforeIdentityStart + 1,
+    "Installed Nano request boundary allows exactly one identity Generation Job without calling a Provider inline");
+  expect(identityGeneration.job.pipelineVersion === "identity_creative_v1"
+    && identityGeneration.job.providerContractVersion === "nano-banana-generation-v1",
+  "Identity Generation Job persists the selected pipeline and Nano contract version");
+  expect(identityGeneration.job.modelConfig.provider === "apimart"
+    && identityGeneration.job.modelConfig.model === "gemini-3-pro-image-preview-official",
+  "Identity generation cannot fall back to mock, GPT, or the legacy Provider mapping");
+  expect(identityGeneration.job.modelConfig.size === "4:5" && identityGeneration.job.modelConfig.resolution === "2K",
+    "Identity generation preserves its ratio while enforcing the product-fidelity 2K contract");
+  expect(identityGeneration.job.operationMode === "guided_edit"
+    && identityGeneration.job.assetRoles.sourceImageId === "asset_standard",
+  "The standard designer flow selects guided_edit from the explicit canonical identity role");
+  expect(identityGeneration.job.prompt.assetManifest[0].role === "canonical_product_identity"
+    && identityGeneration.job.prompt.assetManifest.at(-1).role === "style_reference",
+  "The persisted generation prompt retains semantic roles for the Nano compiler instead of upload positions");
+  const jobsBeforeWrongIdentityModel = (await readDatabase()).generationJobs.length;
+  await expectReject(
+    () => startItemGeneration(identityItemId, { regenerate: true, modelConfig: { model: "gpt-image-2", resolution: "2K" } }, "designer_1"),
+    "PROVIDER_CONTRACT_INVALID",
+    "Identity generation rejects a GPT model instead of falling back to the legacy request compiler"
+  );
+  expect((await readDatabase()).generationJobs.length === jobsBeforeWrongIdentityModel,
+    "A wrong identity model fails before Generation Job or paid/provider work");
   const missingRolePlan = await createPromptOptimization({
     taskId: "task_temugloss",
     pipelineVersion: "identity_creative_v1",

@@ -42,6 +42,7 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
+  const providerRequestSnapshotService = require("../services/providerRequestSnapshotService");
   const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
   const actor = { id: "designer-async", role: "designer" };
@@ -56,6 +57,151 @@ async function main() {
       const original = service[method];
       service[method] = (...args) => original(...args, actor);
     }
+  }
+
+  const originalIdentityCompileRequest = generationProvider.compileRequest;
+  const originalIdentitySnapshotPersistence = providerRequestSnapshotService.persistProviderRequestSnapshot;
+  const originalIdentityGenerate = generationProvider.generate;
+  const previousIdentityPipelineEnabled = process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  const safeProviderSnapshot = {
+    providerContractVersion: "nano-banana-generation-v1",
+    provider: "apimart",
+    model: "nano-banana-pro",
+    operationMode: "generation",
+    size: "1:1",
+    resolution: "2K",
+    requestedCount: 1,
+    promptSha256: "a".repeat(64),
+    referenceImages: []
+  };
+  try {
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    const snapshotTask = await taskService.createTask({
+      title: "Persist request snapshot before provider", workflowType: "single", imageTypes: ["main"]
+    });
+    const snapshotJob = await generationService.createGenerationJob(snapshotTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Compile, persist, then submit" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    const preparedRequest = {
+      operationMode: "generation",
+      body: { model: "nano-banana-pro", prompt: "Compile, persist, then submit", size: "1:1", n: 1, resolution: "2K" },
+      snapshot: safeProviderSnapshot
+    };
+    generationProvider.compileRequest = async () => preparedRequest;
+    let orderedProviderCalls = 0;
+    generationProvider.generate = async (input) => {
+      orderedProviderCalls += 1;
+      const current = await readDatabase();
+      const audit = current.auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+        && entry.entityId === snapshotJob.job.id
+        && entry.metadata?.slotId === snapshotJob.job.slots[0].id);
+      expect(audit?.metadata?.snapshot?.resolution === "2K", "Provider request snapshot must exist before the Provider is invoked");
+      expect(JSON.stringify(input.providerRequest?.body) === JSON.stringify(preparedRequest.body),
+        "Runner sends the exact request whose sanitized snapshot was persisted");
+      return { outputs: [{ body: Buffer.from("snapshot-order.png"), fileName: "snapshot-order.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(snapshotJob.job.id);
+    const completedSnapshotJob = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(snapshotJob.job.id);
+      return ["succeeded", "failed"].includes(detail.job.status) ? detail : null;
+    });
+    expect(completedSnapshotJob.job.status === "succeeded" && orderedProviderCalls === 1,
+      "A valid identity request persists once and submits once");
+    const persistedSnapshotAudit = (await readDatabase()).auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+      && entry.entityId === snapshotJob.job.id);
+    expect(persistedSnapshotAudit.metadata.attempt === 1, "Snapshot audit identifies the exact slot attempt");
+    expect(!/(?:https?:|base64|[A-Za-z]:\\\\|Bearer|token)/i.test(JSON.stringify(persistedSnapshotAudit.metadata.snapshot)),
+      "Persisted request snapshot excludes URLs, base64, paths, and credentials");
+
+    const auditsBeforeUnsafeSnapshot = (await readDatabase()).auditLogs.length;
+    await providerRequestSnapshotService.persistProviderRequestSnapshot({
+      jobId: snapshotJob.job.id,
+      slotId: snapshotJob.job.slots[0].id,
+      attempt: 2,
+      snapshot: { ...safeProviderSnapshot, privateUrl: "https://private.example/image.png" }
+    }).then(
+      () => { throw new Error("Unsafe Provider request snapshot must fail"); },
+      (error) => expect(error.code === "PROVIDER_REQUEST_SNAPSHOT_INVALID", "Unsafe snapshots fail with a deterministic code")
+    );
+    expect((await readDatabase()).auditLogs.length === auditsBeforeUnsafeSnapshot, "Unsafe snapshots are rejected without an audit write");
+    await providerRequestSnapshotService.persistProviderRequestSnapshot({
+      jobId: snapshotJob.job.id,
+      slotId: snapshotJob.job.slots[0].id,
+      attempt: 3,
+      snapshot: { ...safeProviderSnapshot, resolution: "1K" }
+    }).then(
+      () => { throw new Error("A downgraded identity snapshot must fail"); },
+      (error) => expect(error.code === "PROVIDER_REQUEST_SNAPSHOT_INVALID", "Snapshot persistence independently requires 2K")
+    );
+    expect((await readDatabase()).auditLogs.length === auditsBeforeUnsafeSnapshot, "A downgraded snapshot is rejected without an audit write");
+
+    const persistenceFailureTask = await taskService.createTask({
+      title: "Snapshot persistence failure", workflowType: "single", imageTypes: ["main"]
+    });
+    const persistenceFailureJob = await generationService.createGenerationJob(persistenceFailureTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Never submit without the audit snapshot" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    providerRequestSnapshotService.persistProviderRequestSnapshot = async () => {
+      const error = new Error("snapshot storage unavailable");
+      error.code = "PROVIDER_REQUEST_SNAPSHOT_PERSIST_FAILED";
+      error.failureCategory = "validation";
+      throw error;
+    };
+    let callsAfterPersistenceFailure = 0;
+    generationProvider.generate = async () => {
+      callsAfterPersistenceFailure += 1;
+      return { outputs: [] };
+    };
+    generationRunner.enqueueGenerationJob(persistenceFailureJob.job.id);
+    const failedPersistenceJob = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(persistenceFailureJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(callsAfterPersistenceFailure === 0, "Snapshot persistence failure performs zero Provider/network calls");
+    expect(failedPersistenceJob.job.slots[0].attemptCount === 1, "Snapshot persistence failure does not start a paid retry");
+
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+    const noRetryTask = await taskService.createTask({
+      title: "No automatic identity retry", workflowType: "single", imageTypes: ["main"]
+    });
+    const noRetryJob = await generationService.createGenerationJob(noRetryTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Fail once without another paid submission" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    let identityPaidAttempts = 0;
+    generationProvider.generate = async () => {
+      identityPaidAttempts += 1;
+      const error = new Error("upstream failed");
+      error.providerStatus = "failed";
+      error.failureCategory = "upstream";
+      throw error;
+    };
+    generationRunner.enqueueGenerationJob(noRetryJob.job.id);
+    await waitFor(() => identityPaidAttempts === 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const noRetryResult = await generationService.getGenerationJob(noRetryJob.job.id);
+    expect(noRetryResult.job.status === "failed" && noRetryResult.job.slots[0].attemptCount === 1,
+      "identity_creative_v1 never schedules an automatic paid retry");
+  } finally {
+    generationProvider.compileRequest = originalIdentityCompileRequest;
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+    generationProvider.generate = originalIdentityGenerate;
+    if (previousIdentityPipelineEnabled === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    else process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = previousIdentityPipelineEnabled;
   }
 
   const originalExpiredRevisionGenerate = generationProvider.generate;
@@ -985,7 +1131,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 70 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 75 }, null, 2));
 }
 
 main().catch((error) => {

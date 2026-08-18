@@ -90,12 +90,14 @@ function normalizeInput(task, input = {}) {
   const prompt = input.prompt && typeof input.prompt === "object" ? input.prompt : {};
   if (!normalizeString(prompt.userPrompt)) throw createHttpError(400, "VALIDATION_ERROR", "prompt.userPrompt is required");
   const operationMode = normalizeString(input.operationMode) || "generate";
+  const pipelineVersion = resolvePipelineVersion(input);
   const assetRoles = normalizeAssetRoles(input.assetRoles);
   const editRegion = normalizeEditRegion(input.editRegion);
   const lockedElements = normalizeStringArray(input.lockedElements);
   const allowedChanges = normalizeStringArray(input.allowedChanges);
   if (["exact_edit", "guided_edit"].includes(operationMode)) {
-    if (task.workflowType !== "precision") {
+    const identityGuidedEdit = pipelineVersion === "identity_creative_v1" && operationMode === "guided_edit";
+    if (!identityGuidedEdit && task.workflowType !== "precision") {
       throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", `${operationMode} requires a precision task`);
     }
     if (!assetRoles.sourceImageId || !lockedElements.length || !allowedChanges.length) {
@@ -128,7 +130,7 @@ function normalizeInput(task, input = {}) {
     parentVersionId: normalizeString(input.parentVersionId),
     canvasSlotId: normalizeString(input.canvasSlotId),
     promptOptimizationItemId: normalizeString(input.promptOptimizationItemId),
-    pipelineVersion: resolvePipelineVersion(input),
+    pipelineVersion,
     compilerVersion: normalizeString(input.compilerVersion),
     identitySchemaVersion: normalizeString(input.identitySchemaVersion),
     providerContractVersion: normalizeString(input.providerContractVersion),

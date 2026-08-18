@@ -1,4 +1,5 @@
 const fs = require("fs/promises");
+const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
 const {
@@ -87,6 +88,136 @@ async function main() {
     const geminiProvider = require("../providers/geminiProvider");
     const apimartProvider = require("../providers/apimartProvider");
     const { downloadGeneratedImage, generateWithConfig } = require("../providers/openaiCompatibleProvider");
+    const { compileGptImageRequest } = require("../providers/gptImageRequestCompiler");
+    const { compileNanoBananaRequest } = require("../providers/nanoBananaRequestCompiler");
+
+    const legacyGptCompiled = await compileGptImageRequest({
+      prompt: { renderedPromptText: "legacy compiler snapshot" },
+      modelConfig: { size: "16:9", quality: "high" },
+      requestedCount: 1
+    }, {
+      model: "gpt-image-2",
+      count: 1,
+      config: { imageSizeParameter: "size", includeQuality: true, referenceImagesParameter: "image_urls" },
+      promptText: "legacy compiler snapshot",
+      referenceAssets: [],
+      referenceImageUrls: ["data:image/png;base64,bGVnYWN5"]
+    });
+    expect(
+      JSON.stringify(legacyGptCompiled.body) === "{\"model\":\"gpt-image-2\",\"prompt\":\"legacy compiler snapshot\",\"n\":1,\"size\":\"1536x1024\",\"quality\":\"high\",\"image_urls\":[\"data:image/png;base64,bGVnYWN5\"]}",
+      "Extracted GPT request compiler must preserve the legacy request bytes"
+    );
+
+    const nanoAsset = (id, role, order, bytes, width, height) => ({
+      id,
+      role,
+      order,
+      fileName: `${id}.png`,
+      mimeType: "image/png",
+      url: `data:image/png;base64,${bytes.toString("base64")}`,
+      width,
+      height,
+      sha256: crypto.createHash("sha256").update(bytes).digest("hex")
+    });
+    const nanoCanonical = nanoAsset("asset_canonical", "canonical_product_identity", 9, Buffer.from("canonical"), 1600, 1600);
+    const nanoDetail = nanoAsset("asset_detail", "product_identity_detail", 4, Buffer.from("detail"), 1200, 1600);
+    const nanoStyle = nanoAsset("asset_style", "style_reference", 0, Buffer.from("style"), 1800, 1200);
+    const nanoCompiled = await compileNanoBananaRequest({
+      prompt: "preserve exact product identity",
+      modelConfig: { model: "gemini-3-pro-image-preview-official", size: "1024x1536", resolution: "2K", quality: "high" },
+      requestedCount: 1,
+      assets: [nanoStyle, nanoDetail, nanoCanonical],
+      assetManifest: [
+        { assetId: nanoStyle.id, role: nanoStyle.role, order: nanoStyle.order },
+        { assetId: nanoDetail.id, role: nanoDetail.role, order: nanoDetail.order },
+        { assetId: nanoCanonical.id, role: nanoCanonical.role, order: nanoCanonical.order }
+      ]
+    });
+    expect(nanoCompiled.operationMode === "guided_edit", "Nano references select guided_edit");
+    expect(JSON.stringify(Object.keys(nanoCompiled.body)) === JSON.stringify(["model", "prompt", "size", "n", "resolution", "image_urls"]),
+      "Nano uses only its documented request whitelist");
+    expect(nanoCompiled.body.size === "2:3" && nanoCompiled.body.resolution === "2K" && nanoCompiled.body.n === 1,
+      "Nano maps the aspect ratio independently and preserves explicit 2K resolution");
+    expect(!("quality" in nanoCompiled.body) && !("aspect_ratio" in nanoCompiled.body),
+      "Nano must not inherit GPT quality or aspect_ratio fields");
+    expect(JSON.stringify(nanoCompiled.body.image_urls) === JSON.stringify([
+      nanoCanonical.url, nanoDetail.url, nanoStyle.url
+    ]), "Nano references are ordered by semantic role, not upload or caller order");
+    expect(JSON.stringify(nanoCompiled.snapshot.referenceImages.map((item) => item.role)) === JSON.stringify([
+      "canonical_product_identity", "product_identity_detail", "style_reference"
+    ]), "Nano snapshot retains the semantic reference order");
+    expect(JSON.stringify(nanoCompiled.snapshot.referenceImages[0]) === JSON.stringify({
+      role: "canonical_product_identity",
+      order: 0,
+      mimeType: "image/png",
+      width: 1600,
+      height: 1600,
+      sha256: nanoCanonical.sha256
+    }), "Nano snapshot retains only the required non-sensitive identity metadata");
+    expect(!/(?:https?:|base64|[A-Za-z]:\\\\|Bearer|token)/i.test(JSON.stringify(nanoCompiled.snapshot)),
+      "Nano snapshot excludes URLs, base64, paths, and credentials");
+
+    const nanoGeneration = await compileNanoBananaRequest({
+      prompt: "generate without references",
+      modelConfig: { model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      requestedCount: 1,
+      assets: [],
+      assetManifest: []
+    });
+    expect(nanoGeneration.operationMode === "generation" && !("image_urls" in nanoGeneration.body),
+      "Nano selects generation only when the reference manifest is empty");
+    const nanoWithIdentityControls = await compileNanoBananaRequest({
+      prompt: {
+        renderedPromptText: "Create an original setting around the exact product.",
+        negativeInstructions: [{ text: "Do not alter the logo, packaging text, material, color, or structure." }]
+      },
+      modelConfig: { model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      requestedCount: 1,
+      assets: [],
+      assetManifest: []
+    });
+    expect(nanoWithIdentityControls.body.prompt.includes("Do not alter the logo, packaging text, material, color, or structure."),
+      "Nano compilation carries immutable identity controls into the independent request prompt");
+
+    let duplicateCanonicalReads = 0;
+    await compileNanoBananaRequest({
+      prompt: "reject duplicate identity",
+      modelConfig: { model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      requestedCount: 1,
+      assets: [nanoCanonical, { ...nanoCanonical, id: "asset_second_canonical" }],
+      assetManifest: [
+        { assetId: nanoCanonical.id, role: "canonical_product_identity", order: 0 },
+        { assetId: "asset_second_canonical", role: "canonical_product_identity", order: 1 }
+      ]
+    }, { readImageAsset: async () => { duplicateCanonicalReads += 1; } }).then(
+      () => { throw new Error("Duplicate Nano canonical references must fail"); },
+      (error) => expect(/exactly one canonical/i.test(error.message), "Duplicate Nano canonical references expose a contract error")
+    );
+    expect(duplicateCanonicalReads === 0, "Invalid Nano roles fail before reading assets or making network requests");
+
+    await compileNanoBananaRequest({
+      prompt: "reject implicit role",
+      modelConfig: { model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      requestedCount: 1,
+      assets: [nanoCanonical],
+      assetManifest: [{ assetId: nanoCanonical.id, order: 0 }]
+    }).then(
+      () => { throw new Error("Nano reference roles must not be inferred from upload order"); },
+      (error) => expect(/role/i.test(error.message), "Nano rejects a manifest without an explicit semantic role")
+    );
+
+    for (const resolution of [undefined, "1K", "4K"]) {
+      await compileNanoBananaRequest({
+        prompt: "reject non-2K resolution",
+        modelConfig: { model: "nano-banana-pro", size: "1:1", resolution },
+        requestedCount: 1,
+        assets: [],
+        assetManifest: []
+      }).then(
+        () => { throw new Error(`Nano ${resolution || "missing"} resolution must fail closed`); },
+        (error) => expect(/2K/.test(error.message), "Identity Nano requests require explicit 2K resolution")
+      );
+    }
 
     let throttledSubmissionCalls = 0;
     const throttledSubmissionDelays = [];
@@ -675,6 +806,44 @@ async function main() {
     expect(apimartResult.outputs[0].metadata.provider === "apimart", "APIMart output metadata must not be labeled as OpenAI");
     expect(apimartResult.outputs[0].metadata.model === "gemini-3-pro-image-preview", "APIMart output metadata should retain the configured gateway model");
 
+    const identityProviderInput = {
+      pipelineVersion: "identity_creative_v1",
+      task: { productName: "Identity contract product" },
+      assets: [
+        { id: "identity_style", fileName: "style.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/style.png", width: 1800, height: 1200, sha256: crypto.createHash("sha256").update("style").digest("hex") },
+        { id: "identity_detail", fileName: "detail.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/source.png", width: 1200, height: 1600, sha256: crypto.createHash("sha256").update("source").digest("hex") },
+        { id: "identity_canonical", fileName: "product.png", mimeType: "image/png", storageType: "local", objectKey: "frame/tasks/provider-contracts/sources/product.png", width: 1600, height: 1600, sha256: crypto.createHash("sha256").update("product").digest("hex") }
+      ],
+      prompt: {
+        renderedPromptText: "Preserve the exact canonical product identity while creating an original scene.",
+        assetManifest: [
+          { assetId: "identity_style", role: "style_reference", order: 0 },
+          { assetId: "identity_detail", role: "product_identity_detail", order: 4 },
+          { assetId: "identity_canonical", role: "canonical_product_identity", order: 9 }
+        ]
+      },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "4:5", resolution: "2K", quality: "high" },
+      requestedCount: 1
+    };
+    const preparedIdentityRequest = await apimartProvider.compileRequest(identityProviderInput);
+    expect(preparedIdentityRequest.operationMode === "guided_edit", "Identity APIMart preparation uses the Nano guided-edit contract");
+    let preparedIdentityFetchCalls = 0;
+    global.fetch = async (url, options) => {
+      preparedIdentityFetchCalls += 1;
+      apimartRequest = { url, options, body: JSON.parse(options.body) };
+      return jsonResponse({ data: [{ url: "https://cdn.example.test/identity-generated.png" }] });
+    };
+    await apimartProvider.generate({ ...identityProviderInput, providerRequest: preparedIdentityRequest });
+    expect(preparedIdentityFetchCalls === 1, "A prepared identity request performs one paid submission without automatic retry");
+    expect(JSON.stringify(apimartRequest.body) === JSON.stringify(preparedIdentityRequest.body),
+      "The persisted Nano request boundary is the exact body sent to APIMart");
+    expect(apimartRequest.body.resolution === "2K" && apimartRequest.body.size === "4:5",
+      "The sent Nano request cannot silently downgrade 2K or remap its ratio through GPT fields");
+    expect(apimartRequest.body.image_urls[0].endsWith("cHJvZHVjdA==")
+      && apimartRequest.body.image_urls[1].endsWith("c291cmNl")
+      && apimartRequest.body.image_urls[2].endsWith("c3R5bGU="),
+    "The APIMart wire request preserves canonical-detail-style order");
+
     process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview-official";
     process.env.APIMART_IMAGE_SIZE_PARAMETER = "size";
     await apimartProvider.generate({
@@ -1071,7 +1240,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 75, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 85, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {
