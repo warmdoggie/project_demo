@@ -82,6 +82,9 @@ expect(html.includes('id="temuSuiteResults"'), "Unified workspace keeps a persis
 expect((html.match(/class="suite-artboard generation-slot/g) || []).length === 6, "Unified workspace contains six result slots");
 expect(html.includes('id="temuSuitePositions"'), "Prompt workspace exposes ordered suite positions");
 expect(html.includes('id="temuAddSuiteSlot"'), "Prompt workspace can add a suite slot");
+expect(html.includes('id="temuForeignTaskNotice"') && html.includes('id="temuCopyForeignTask"'), "Foreign suite tasks expose an explicit safe-copy action");
+expect(html.includes('id="temuCopyForeignTaskStatus"'), "Foreign task copy progress has an accessible status region");
+expect(styles.includes(".temu-foreign-task-notice"), "Foreign task notice has scoped styles");
 expect(workspace.includes("TEMU_SLOT_OPTIONS"), "Workspace retains the complete replaceable slot catalog");
 expect(workspace.includes("DEFAULT_SUITE_TYPES"), "Workspace defines the approved six defaults");
 expect(workspace.includes("collectSuiteSlots"), "Workspace submits ordered slot instances");
@@ -290,6 +293,7 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
   });
   const openedDetails = [];
   const promotions = [];
+  const activations = [];
   const selectedAssets = new Map();
   const elementFor = (selector) => {
     if (selector === "#promptOptimizationView") return rootElement;
@@ -367,6 +371,11 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
         promotions.push({ originRef, taskId });
         if (behavior.promoteDraft) return behavior.promoteDraft(originRef, taskId);
         return { workspaceRef: { source: "server-task", id: taskId } };
+      },
+      async activateServerTask(taskId) {
+        activations.push(taskId);
+        if (behavior.activateServerTask) return behavior.activateServerTask(taskId);
+        return { task: { id: taskId, ownerUserId: "user_admin" } };
       }
     },
     FrameSuiteWorkspace: {
@@ -377,7 +386,11 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
       disposeActiveTask() {}
     },
     FrameSuiteWorkspaceState: suiteWorkspaceState,
-    FrameWorkspaceAccess: { canMutate: () => true },
+    FrameWorkspaceAccess: {
+      canMutate: () => behavior.canMutate !== false,
+      isForeignAdmin: () => behavior.foreignAdmin === true
+    },
+    crypto: { randomUUID: () => behavior.copyRequestId || "d446a16e-583e-438a-97e4-bd2518bf61b8" },
     location: { origin: "https://example.test", protocol: "https:" }
   };
   window.window = window;
@@ -394,6 +407,7 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
   vm.runInNewContext(workspace, context, { filename: "promptOptimizationWorkspace.js" });
   return {
     byId: (id) => elementFor(`#${id}`),
+    activations,
     mount: (options) => window.FramePromptOptimizationWorkspace.mount(options),
     openedDetails,
     promotions,
@@ -434,7 +448,14 @@ function promptItemFor(taskId, overrides = {}) {
 
 function taskDetailFor(taskId, productName, { plan = null, items = [], jobs = [], versions = [] } = {}) {
   return {
-    task: { id: taskId, workflowType: "suite", productName, ownerUserId: "user_a", brief: {} },
+    task: {
+      id: taskId,
+      workflowType: "suite",
+      productName,
+      ownerUserId: "user_a",
+      brief: {},
+      updatedAt: "2026-08-19T06:00:00.000Z"
+    },
     assets: [],
     promptOptimization: { plan, items },
     jobs,
@@ -1431,6 +1452,91 @@ async function verifyInjectedRequestBehavior() {
   assert.strictEqual(harness.window.capturedRequest, injectedRequest, "Prompt planning receives the injected authenticated request client");
 }
 
+async function verifyForeignTaskIsTrulyReadOnlyAndCopiesSafely() {
+  const requests = [];
+  const harness = createWorkspaceBehaviorHarness({
+    canMutate: false,
+    foreignAdmin: true,
+    copyRequestId: "d446a16e-583e-438a-97e4-bd2518bf61b8"
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      if (apiPath.includes("/copies")) {
+        return { task: { id: "task_admin_copy", ownerUserId: "user_admin" }, assets: [], created: true };
+      }
+      return { assets: [] };
+    }
+  });
+  const plan = {
+    ...planResultFor("task_foreign_readonly", "Foreign"),
+    suiteSlots: [{ slotType: "hero", userDirection: "front" }, { slotType: "product_detail", userDirection: "detail" }]
+  };
+  await workspaceApi.openServerTask(taskDetailFor("task_foreign_readonly", "Foreign Product", { plan }), {
+    workspaceRef: { source: "server-task", id: "task_foreign_readonly" }
+  });
+
+  assert.equal(harness.byId("temuForeignTaskNotice").hidden, false, "foreign task explains why editing is unavailable");
+  assert.equal(harness.byId("temuCopyForeignTask").hidden, false);
+  assert.equal(harness.byId("temuCopyForeignTask").disabled, false);
+  const markupBeforeClick = harness.byId("temuSuitePositions").innerHTML;
+  assert.match(markupBeforeClick, /data-suite-slot-type[^>]* disabled/);
+  assert.match(markupBeforeClick, /data-suite-slot-direction[^>]* disabled/);
+  assert.match(markupBeforeClick, /data-suite-slot-remove[^>]* disabled/);
+  assert.equal(harness.byId("temuSuiteSlotCount").textContent, "2 个图位");
+  harness.byId("temuSuitePositions").listeners.click({
+    target: { closest() { throw new Error("read-only click must stop before mutation lookup"); } }
+  });
+  assert.equal(harness.byId("temuSuitePositions").innerHTML, markupBeforeClick, "read-only remove click cannot change slots");
+
+  await harness.byId("temuCopyForeignTask").listeners.click();
+  const copyRequest = requests.find((entry) => entry.apiPath.includes("/copies"));
+  assert.equal(copyRequest.apiPath, "/api/tasks/task_foreign_readonly/copies");
+  assert.equal(copyRequest.options.method, "POST");
+  assert.equal(copyRequest.options.body.expectedUpdatedAt, "2026-08-19T06:00:00.000Z");
+  assert.equal(copyRequest.options.body.copyRequestId, "d446a16e-583e-438a-97e4-bd2518bf61b8");
+  assert.deepEqual(harness.activations, ["task_admin_copy"], "successful copy activates only the new task");
+}
+
+async function verifyCopyFailureKeepsForeignTaskVisible() {
+  const harness = createWorkspaceBehaviorHarness({ canMutate: false, foreignAdmin: true });
+  const conflict = Object.assign(new Error("conflict"), { status: 409, code: "SUITE_TASK_COPY_CONFLICT" });
+  const workspaceApi = harness.mount({
+    request: async (apiPath) => {
+      if (apiPath.includes("/copies")) throw conflict;
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_foreign_conflict", "Conflict Product"), {
+    workspaceRef: { source: "server-task", id: "task_foreign_conflict" }
+  });
+
+  await harness.byId("temuCopyForeignTask").listeners.click();
+
+  assert.equal(harness.activations.length, 0);
+  assert.equal(harness.byId("temuForeignTaskNotice").hidden, false);
+  assert.match(harness.byId("temuCopyForeignTaskStatus").textContent, /重新打开/);
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_foreign_conflict").task.id, "task_foreign_conflict");
+}
+
+async function verifyOwnedTaskAndDraftHideForeignNotice() {
+  const behavior = { canMutate: true, foreignAdmin: false };
+  const harness = createWorkspaceBehaviorHarness(behavior);
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  await workspaceApi.openServerTask(taskDetailFor("task_owned", "Owned Product"), {
+    workspaceRef: { source: "server-task", id: "task_owned" }
+  });
+  assert.equal(harness.byId("temuForeignTaskNotice").hidden, true);
+
+  await activateDraft(workspaceApi, "draft_owned", "Draft Product");
+  assert.equal(harness.byId("temuForeignTaskNotice").hidden, true);
+
+  behavior.canMutate = false;
+  behavior.foreignAdmin = true;
+  workspaceApi.openTask(taskDetailFor("task_foreign_compat", "Foreign Compatibility Product"));
+  assert.equal(harness.byId("temuForeignTaskNotice").hidden, false, "compatibility task opening projects foreign read-only state");
+}
+
 (async () => {
   const tests = [
     verifyDraftCapturePreservesSubmissionIdentity,
@@ -1445,6 +1551,9 @@ async function verifyInjectedRequestBehavior() {
     verifyDelayedResultOpenFailureStaysWithOrigin,
     verifyAbortedResultOpenRemainsSilent,
     verifyInjectedRequestBehavior,
+    verifyForeignTaskIsTrulyReadOnlyAndCopiesSafely,
+    verifyCopyFailureKeepsForeignTaskVisible,
+    verifyOwnedTaskAndDraftHideForeignNotice,
     verifyInvalidPlanningInputStaysWithOrigin,
     verifyCaptureFailurePreservesUnsavedForm,
     verifyTerminalEvictionAndTransientRetention,
@@ -1476,7 +1585,7 @@ async function verifyInjectedRequestBehavior() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 194 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 207 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

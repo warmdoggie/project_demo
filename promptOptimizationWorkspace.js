@@ -62,7 +62,20 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const unifiedWorkspace = root.querySelector(".temu-unified-workspace");
   const workspaceScrollColumn = root.querySelector(".temu-stage-column");
 
-  const state = { plan: null, items: [], jobs: [], versions: [], task: null, standardAssets: [], styleAssets: [], activity: {}, readOnly: false };
+  const state = {
+    plan: null,
+    items: [],
+    jobs: [],
+    versions: [],
+    task: null,
+    standardAssets: [],
+    styleAssets: [],
+    activity: {},
+    readOnly: false,
+    foreignTask: false,
+    copying: false,
+    copyRequestId: ""
+  };
   const localFilesByInput = new Map([
     ["temuStandardFiles", []],
     ["temuStyleReferenceFiles", []]
@@ -192,6 +205,58 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   function isReadOnly() {
     return state.readOnly;
+  }
+
+  function renderForeignTaskNotice(message = "", tone = "") {
+    const notice = document.querySelector("#temuForeignTaskNotice");
+    const button = document.querySelector("#temuCopyForeignTask");
+    const status = document.querySelector("#temuCopyForeignTaskStatus");
+    if (!notice || !button || !status) return;
+    notice.hidden = !state.foreignTask;
+    button.hidden = !state.foreignTask;
+    button.disabled = !state.foreignTask || state.copying;
+    button.textContent = state.copying ? "正在复制…" : "复制为我的任务";
+    status.textContent = state.foreignTask ? message : "";
+    status.dataset.tone = state.foreignTask ? tone : "";
+  }
+
+  function copyFailureMessage(error) {
+    if (error?.status === 401) return "登录状态已失效，请重新登录后再复制。";
+    if (error?.status === 404) return "原任务已不可用，请返回任务列表重新打开。";
+    if (error?.status === 409) return "原任务已发生变化，请重新打开后再复制。";
+    return error?.message || "复制失败，请重试。";
+  }
+
+  async function copyForeignTask() {
+    if (!state.foreignTask || !state.readOnly || !state.task?.id || state.copying) return;
+    const sourceTask = state.task;
+    state.copying = true;
+    state.copyRequestId = state.copyRequestId || global.crypto.randomUUID();
+    renderForeignTaskNotice("正在安全复制产品事实、图位和源图…", "working");
+    try {
+      const result = await apiRequest(`/api/tasks/${encodeURIComponent(sourceTask.id)}/copies`, {
+        method: "POST",
+        body: {
+          expectedUpdatedAt: sourceTask.updatedAt,
+          copyRequestId: state.copyRequestId
+        }
+      });
+      if (state.task?.id !== sourceTask.id) return;
+      await global.FrameGenerationWorkspace?.activateServerTask?.(result.task.id);
+      if (state.task?.id !== sourceTask.id) return;
+      state.copyRequestId = "";
+      renderForeignTaskNotice("副本已创建，正在打开你的任务。", "success");
+    } catch (error) {
+      if (state.task?.id === sourceTask.id) {
+        renderForeignTaskNotice(copyFailureMessage(error), "error");
+      }
+    } finally {
+      if (state.task?.id === sourceTask.id) {
+        state.copying = false;
+        const status = document.querySelector("#temuCopyForeignTaskStatus");
+        renderForeignTaskNotice(status?.textContent || "", status?.dataset.tone || "");
+      }
+    }
   }
 
   function handleWorkspaceWheel(event) {
@@ -387,15 +452,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       const options = TEMU_SLOT_OPTIONS.map(([value, label]) => (
         `<option value="${value}"${value === selectedType ? " selected" : ""}>${label}</option>`
       )).join("");
+      const readOnlyDisabled = state.readOnly ? " disabled" : "";
       return `<div class="temu-suite-position" data-suite-slot-instance="${slotInstanceId}" data-suite-slot-index="${index + 1}">
         <b>${String(index + 1).padStart(2, "0")}</b>
-        <label><span>第 ${index + 1} 张定位</span><select data-suite-slot-type aria-label="第 ${index + 1} 张图片定位">${options}</select></label>
-        <label class="temu-suite-direction"><span>本张补充要求（可选）</span><input data-suite-slot-direction value="${escape(draft.userDirection)}" maxlength="1000" placeholder="例如：同一位模特、同一角度，左侧使用前，右侧使用后"></label>
-        <button type="button" class="temu-suite-remove" data-suite-slot-remove aria-label="删除第 ${index + 1} 个图位"${suiteSlotDrafts.length <= MIN_SUITE_SLOTS ? " disabled" : ""}>×</button>
+        <label><span>第 ${index + 1} 张定位</span><select data-suite-slot-type aria-label="第 ${index + 1} 张图片定位"${readOnlyDisabled}>${options}</select></label>
+        <label class="temu-suite-direction"><span>本张补充要求（可选）</span><input data-suite-slot-direction value="${escape(draft.userDirection)}" maxlength="1000" placeholder="例如：同一位模特、同一角度，左侧使用前，右侧使用后"${readOnlyDisabled}></label>
+        <button type="button" class="temu-suite-remove" data-suite-slot-remove aria-label="删除第 ${index + 1} 个图位"${state.readOnly || suiteSlotDrafts.length <= MIN_SUITE_SLOTS ? " disabled" : ""}>×</button>
       </div>`;
     }).join("");
     document.querySelector("#temuSuiteSlotCount").textContent = `${suiteSlotDrafts.length} 个图位`;
-    document.querySelector("#temuAddSuiteSlot").disabled = suiteSlotDrafts.length >= MAX_SUITE_SLOTS;
+    document.querySelector("#temuAddSuiteSlot").disabled = state.readOnly || suiteSlotDrafts.length >= MAX_SUITE_SLOTS;
+    applyReadOnlyState();
   }
 
   function collectSuiteSlots() {
@@ -487,11 +554,22 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     state.items = Array.isArray(snapshot.items) ? snapshot.items : [];
     state.jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
     state.versions = Array.isArray(snapshot.versions) ? snapshot.versions : [];
-    state.task = snapshot.task || snapshot.resultDetail?.task || null;
+    const nextTask = snapshot.task || snapshot.resultDetail?.task || null;
+    if (state.task?.id !== nextTask?.id) {
+      state.copying = false;
+      state.copyRequestId = "";
+    }
+    state.task = nextTask;
     state.standardAssets = [...(snapshot.standardAssets || [])];
     state.styleAssets = [...(snapshot.styleAssets || [])];
     state.activity = { ...(snapshot.activity || {}) };
     setReadOnly(Boolean(snapshot.readOnly));
+    state.foreignTask = Boolean(
+      state.task
+      && state.readOnly
+      && global.FrameWorkspaceAccess?.isForeignAdmin?.(state.task.ownerUserId)
+    );
+    renderForeignTaskNotice();
     renderSuitePositions();
 
     document.querySelector("#temuPlanItems").innerHTML = "";
@@ -1265,6 +1343,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     invalidateCurrentPlan();
   });
   document.querySelector("#temuCreatePlan").addEventListener("click", createPromptOptimizationPlan);
+  document.querySelector("#temuCopyForeignTask")?.addEventListener("click", copyForeignTask);
   document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);
   document.querySelector("#temuGenerateSuite").addEventListener("click", generatePromptSuite);
   ["temuStandardFiles", "temuStyleReferenceFiles"].forEach((inputId) => {
@@ -1301,6 +1380,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     openFidelityReview,
     setReadOnly,
     isReadOnly,
+    copyForeignTask,
     renderActiveSnapshot,
     prepareWorkspace,
     setWorkspaceLoadError,
@@ -1332,12 +1412,22 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       window.FrameSuiteWorkspace?.disposeActiveTask?.();
     },
     openTask(detail) {
+      if (detail?.task && state.task?.id !== detail.task.id) {
+        state.copying = false;
+        state.copyRequestId = "";
+      }
       if (detail?.task) state.task = detail.task;
       const readOnly = Boolean(
         detail?.readOnly
         || (detail?.task && !window.FrameWorkspaceAccess?.canMutate(detail.task.ownerUserId))
       );
       setReadOnly(readOnly);
+      state.foreignTask = Boolean(
+        state.task
+        && state.readOnly
+        && global.FrameWorkspaceAccess?.isForeignAdmin?.(state.task.ownerUserId)
+      );
+      renderForeignTaskNotice();
     }
   };
   return global.TemuPromptOptimization;

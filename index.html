@@ -282,6 +282,11 @@
         </nav>
         <div class="temu-unified-workspace">
           <div class="temu-stage-column">
+            <div class="temu-foreign-task-notice" id="temuForeignTaskNotice" role="status" hidden>
+              <div><strong>当前是其他用户的只读任务</strong><p>原任务和原图不会被修改。复制为你的任务后可删除图位并生成 Prompt。</p></div>
+              <button type="button" class="secondary-button" id="temuCopyForeignTask">复制为我的任务</button>
+              <span id="temuCopyForeignTaskStatus" aria-live="polite"></span>
+            </div>
             <section data-temu-stage-panel="facts">
               <section class="temu-input-panel">
             <div class="temu-section-heading"><span>01</span><div><h3>产品事实与参考素材</h3><p>标准产品图是保真验证的唯一视觉基准。</p></div></div>
