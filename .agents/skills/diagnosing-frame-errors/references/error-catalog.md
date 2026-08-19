@@ -282,11 +282,11 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-18`
 - Supersedes: None
 
-## `verify:prompt-visual-provider` makes a real Qwen request or fails with HTTP 405 / `proxy_unavailable`
+## `verify:prompt-visual-provider` fails with `proxy_unavailable` under an inherited Qwen proxy
 
 - Module: `server/scripts/verifyPromptVisualAnalyzerProvider.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/config/promptModelRoles.js`
 - Trigger: Run `npm.cmd run verify:prompt-visual-provider` with `PROMPT_PROVIDER_QWEN_PROXY_URL` inherited from the environment while the wrapper test replaces `globalThis.fetch` with its deterministic response.
-- Error signature: `Visual analyzer request failed` with HTTP 405 and `failureCategory: unknown`, or `Visual analyzer network request failed` with `failureCategory: proxy_unavailable`, at `analyzeThroughWrapper`.
+- Error signature: `Visual analyzer network request failed` with `failureCategory: proxy_unavailable` at `analyzeThroughWrapper`.
 - Misleading wrapper: The failure appears to be a Qwen provider or proxy outage, but an offline verifier has escaped its mocked transport and made a real network attempt.
 - Root cause: The wrapper fixture saved and replaced the Qwen base URL and API key but left the inherited proxy URL active. `selectPromptFetch` therefore selected `undici.fetch` for proxy mode instead of the fixture's `globalThis.fetch`, bypassing the deterministic transport.
 - Fix: Include `PROMPT_PROVIDER_QWEN_PROXY_URL` in the fixture's saved environment, clear it for the mocked wrapper call, and restore it afterward.
@@ -306,6 +306,6 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Fix: Run the identity planning/replanning assertions in an APIMart-configured child that creates zero image-generation Jobs, then run legacy generation and fidelity assertions in a separate mock-only child; each child owns its port, PostgreSQL database, storage directory, process, and cleanup boundary.
 - Regression test: `server/scripts/verifyHttpApi.js` runs the two sequential phases; identity ends with zero image-generation Jobs and legacy completes mock generation plus mock fidelity, reporting 49 cases and `phases: ["identity", "legacy"]`.
 - Verification: PowerShell `$envFile = 'C:\Users\EDY\Desktop\project_demo-main\.env'; Get-Content -LiteralPath $envFile | ForEach-Object { if ($_ -match '^\s*([^#=\s]+)\s*=\s*(.*?)\s*$') { $name = $matches[1]; $value = $matches[2]; if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'")))) { $value = $value.Substring(1, $value.Length - 2) }; [System.Environment]::SetEnvironmentVariable($name, $value, 'Process') } }; npm.cmd run verify:http`; `npm.cmd run encoding:check`; `git diff --check`.
-- Evidence: Observed startup RED plus the discarded single-child Provider-precedence RED; commits `dae37d7` and `7d875a7`; observed 49-case two-phase GREEN on `2026-08-19`.
+- Evidence: Observed startup RED plus the discarded single-child Provider-precedence RED; observed 49-case two-phase GREEN on `2026-08-19`.
 - Confirmed: `2026-08-19`
 - Supersedes: None
