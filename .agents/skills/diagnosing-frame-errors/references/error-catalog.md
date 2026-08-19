@@ -4,6 +4,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **Workspace lifecycle**
 
+## 管理员打开其他用户的套图任务后，删除图位无响应且 `智能生成套图 Prompt` 不可用
+
+- Module: `promptOptimizationWorkspace.js`, `app.js`, `server/services/suiteTaskCopyService.js`, `server/routes/tasks.js`
+- Trigger: 管理员登录后，从任务侧栏打开归其他用户所有的 suite 任务，尝试删除动态生成的图位或点击 `智能生成套图 Prompt`。
+- Error signature: `#temuCreatePlan.disabled === true`，但修复前 `[data-suite-slot-remove]` 仍呈 enabled；点击删除后图位数量不变，Prompt 请求不发出。相同管理员新建并拥有的 suite 草稿可正常删除图位，证明按钮与 Prompt 链本身可用。
+- Misleading wrapper: 动态删除按钮具有可点击外观但处理器因 `state.readOnly` 静默返回；用户容易把只读隔离误判为 APIMart、Prompt 模型、OSS、网络或发布工件故障。
+- Root cause: `FrameWorkspaceAccess.canMutate` 正确限制写入为任务所有者，管理员只有跨用户读取权；套图工作区在只读状态应用之后重新渲染动态图位，导致新控件逃逸 disabled 投影，同时页面没有解释跨用户只读状态或提供安全续作路径。
+- Fix: 保留跨用户写隔离，在每次动态图位渲染时直接投影真实 disabled，并明确显示外来任务只读原因；管理员需通过 `POST /api/tasks/:id/copies` 复制为本人任务。服务为新任务和资产分配独立身份，把所有 `frame/` 受管源对象复制到新任务对象键，不复制 Prompt、生成、版本或审核历史，失败时补偿清理新对象，成功后通过既有 generation workspace coordinator 激活副本。
+- Regression test: `server/scripts/verifyPromptOptimizationUi.js` 证明外来任务动态控件真实禁用、删除点击不改变图位、本人任务不显示复制入口、失败保留原任务且成功只激活副本；`server/scripts/verifySuiteTaskCopy.js` 和 `server/scripts/verifySuiteTaskCopyHttp.js` 证明权限、源记录不变、独立对象键、历史排除、幂等与对象/数据库回滚；`server/scripts/verifyMultiTaskWorkspaceUi.js` 证明激活失败保留原任务。
+- Verification: `npm.cmd run verify:suite-task-copy`; `npm.cmd run verify:suite-task-copy-http`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:workspace-ui`; `npm.cmd run verify:workspace-http`; `npm.cmd run verify:object-storage`; `npm.cmd run verify:production-artifacts`; `npm.cmd run encoding:check`
+- Evidence: `6a4c203`, `4130186`, `53bb8d2`, `15b0d83` plus observed RED/GREEN verifier evidence on `2026-08-19`.
+- Confirmed: `2026-08-19`
+- Supersedes: None
+
 ## `智能生成套图 Prompt`、删除图位和单图生成点击无反应，单图任务不进侧栏
 
 - Module: `app.js`, `workspaceCoordinator.js`, `promptOptimizationWorkspace.js`
