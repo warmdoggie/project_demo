@@ -143,7 +143,11 @@ async function main() {
   // against the repository's legacy JSON test driver without changing that guard.
   require("../config/validateRuntimeConfig").assertRuntimeConfig = () => ({ warnings: [] });
   const session = require("express-session");
-  require("../repositories/postgresRepository").getPool = () => ({});
+  require("../repositories/postgresRepository").getPool = () => ({
+    query() {
+      throw new Error("Product card HTTP verification must not query PostgreSQL");
+    }
+  });
   require("../services/sessionService").createSessionStore = () => new session.MemoryStore();
   const { app, ready } = require("../index");
   const { uploadsDir } = require("../config/storagePaths");
