@@ -939,26 +939,42 @@ async function main() {
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
-    let persistenceSwitchActionCompleted = false;
-    providerRequestSnapshotService.persistProviderRequestSnapshot = async (args) => {
-      const persisted = await originalIdentitySnapshotPersistence(args);
-      process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
-      persistenceSwitchActionCompleted = true;
-      return persisted;
-    };
+    const originalPersistenceSwitchProvenance = generationService.assertIdentityGenerationProvenance;
+    const originalPersistenceSwitchGenerate = generationProvider.generate;
+    let persistenceSwitchPostPersistenceProvenanceObserved = false;
+    let persistenceSwitchGateConsumed = false;
     let persistenceSwitchProviderCalls = 0;
-    generationProvider.generate = async () => {
-      persistenceSwitchProviderCalls += 1;
-      return { outputs: [{ body: Buffer.from("must-not-switch.png"), fileName: "must-not-switch.png", mimeType: "image/png" }] };
-    };
-    generationRunner.enqueueGenerationJob(persistenceSwitchJob.job.id);
-    await waitFor(() => persistenceSwitchActionCompleted);
-    const persistenceSwitch = await generationService.getGenerationJob(persistenceSwitchJob.job.id);
-    expect(persistenceSwitchProviderCalls === 0, "A feature switch closed after snapshot persistence blocks Provider work");
-    expect(persistenceSwitch.job.slots[0].status === "submitting" && !persistenceSwitch.job.slots[0].failureCategory,
-      "The post-persistence feature switch does not rewrite the existing Job into a synthetic failure");
-    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
-    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+    try {
+      providerRequestSnapshotService.persistProviderRequestSnapshot = async (args) => {
+        const persisted = await originalIdentitySnapshotPersistence(args);
+        process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+        generationService.assertIdentityGenerationProvenance = (...provenanceArgs) => {
+          const provenance = originalPersistenceSwitchProvenance(...provenanceArgs);
+          if (!persistenceSwitchPostPersistenceProvenanceObserved
+            && provenanceArgs[0]?.id === persistenceSwitchJob.job.id) {
+            persistenceSwitchPostPersistenceProvenanceObserved = true;
+            setImmediate(() => { persistenceSwitchGateConsumed = true; });
+          }
+          return provenance;
+        };
+        return persisted;
+      };
+      generationProvider.generate = async () => {
+        persistenceSwitchProviderCalls += 1;
+        return { outputs: [{ body: Buffer.from("must-not-switch.png"), fileName: "must-not-switch.png", mimeType: "image/png" }] };
+      };
+      generationRunner.enqueueGenerationJob(persistenceSwitchJob.job.id);
+      await waitFor(() => persistenceSwitchGateConsumed);
+      const persistenceSwitch = await generationService.getGenerationJob(persistenceSwitchJob.job.id);
+      expect(persistenceSwitchProviderCalls === 0, "A feature switch closed after snapshot persistence blocks Provider work");
+      expect(persistenceSwitch.job.slots[0].status === "submitting" && !persistenceSwitch.job.slots[0].failureCategory,
+        "The post-persistence feature switch does not rewrite the existing Job into a synthetic failure");
+    } finally {
+      process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+      providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+      generationService.assertIdentityGenerationProvenance = originalPersistenceSwitchProvenance;
+      generationProvider.generate = originalPersistenceSwitchGenerate;
+    }
 
     const auditsBeforeUnsafeSnapshot = (await readDatabase()).auditLogs.length;
     await providerRequestSnapshotService.persistProviderRequestSnapshot({
