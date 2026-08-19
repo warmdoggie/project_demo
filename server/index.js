@@ -41,6 +41,11 @@ const visualResearchRunner = require("./services/visualResearchRunner");
 const { scheduleVisualResearchRecovery } = visualResearchRunner;
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 const { getPool } = require("./repositories/postgresRepository");
+const { createCommerceRepository } = require("./repositories/commerceRepository");
+const { createCommerceProvider } = require("./services/commerceProviderFactory");
+const lingxingCommerceAdapter = require("./services/lingxingCommerceAdapter");
+const { createCommerceSyncService } = require("./services/commerceSyncService");
+const { createCommerceSyncScheduler } = require("./services/commerceSyncScheduler");
 const {
   createSessionOptions,
   createSessionStore,
@@ -50,6 +55,22 @@ const {
 const runtimeConfig = assertRuntimeConfig();
 for (const warning of runtimeConfig.warnings) {
   console.warn(`[configuration] ${warning}`);
+}
+
+const commerceProviderState = createCommerceProvider({ env: process.env });
+const commerceRuntime = {
+  ...commerceProviderState,
+  repository: null,
+  syncService: null,
+  scheduler: null
+};
+if (commerceProviderState.provider) {
+  commerceRuntime.repository = createCommerceRepository({ pool: getPool() });
+  commerceRuntime.syncService = createCommerceSyncService({
+    provider: commerceProviderState.provider,
+    adapter: lingxingCommerceAdapter,
+    repository: commerceRuntime.repository
+  });
 }
 
 const app = express();
@@ -178,6 +199,17 @@ const ready = ensureDatabase()
         category: error?.category || "unknown"
       })
     });
+    if (commerceRuntime.syncService) {
+      commerceRuntime.scheduler = createCommerceSyncScheduler({
+        env: process.env,
+        providerMode: commerceRuntime.mode,
+        syncService: commerceRuntime.syncService,
+        onError: (error) => console.error("Commerce sync failed", {
+          code: error?.code || "COMMERCE_SYNC_FAILED",
+          retryable: error?.retryable === true
+        })
+      });
+    }
   });
 
 if (require.main === module) {
@@ -194,5 +226,6 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  commerceRuntime,
   ready
 };
