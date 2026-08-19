@@ -939,11 +939,11 @@ async function main() {
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
-    const persistenceSwitchActionCompleted = deferred();
+    let persistenceSwitchActionCompleted = false;
     providerRequestSnapshotService.persistProviderRequestSnapshot = async (args) => {
       const persisted = await originalIdentitySnapshotPersistence(args);
       process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
-      persistenceSwitchActionCompleted.resolve();
+      persistenceSwitchActionCompleted = true;
       return persisted;
     };
     let persistenceSwitchProviderCalls = 0;
@@ -952,7 +952,7 @@ async function main() {
       return { outputs: [{ body: Buffer.from("must-not-switch.png"), fileName: "must-not-switch.png", mimeType: "image/png" }] };
     };
     generationRunner.enqueueGenerationJob(persistenceSwitchJob.job.id);
-    await persistenceSwitchActionCompleted.promise;
+    await waitFor(() => persistenceSwitchActionCompleted);
     const persistenceSwitch = await generationService.getGenerationJob(persistenceSwitchJob.job.id);
     expect(persistenceSwitchProviderCalls === 0, "A feature switch closed after snapshot persistence blocks Provider work");
     expect(persistenceSwitch.job.slots[0].status === "submitting" && !persistenceSwitch.job.slots[0].failureCategory,
