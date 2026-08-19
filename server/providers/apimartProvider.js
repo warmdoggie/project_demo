@@ -8,6 +8,7 @@ const {
   buildApimartPrecisionFields,
   getApimartPrecisionContract
 } = require("./apimartPrecisionContract");
+const { compileNanoBananaRequest } = require("./nanoBananaRequestCompiler");
 
 function numberFromEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -44,8 +45,16 @@ async function generate(input, dependencies = {}) {
   validatedRequestedCount(input.requestedCount, Math.min(6, numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6)));
 
   // APIMart is the Provider/gateway. APIMART_IMAGE_MODEL may name a Gemini model served by that gateway.
-  const precisionEdit = input.operationMode === "exact_edit";
-  const guidedEdit = input.operationMode === "guided_edit";
+  const identityRequest = input.pipelineVersion === "identity_creative_v1";
+  if (identityRequest && !input.providerRequest && !String(input.upstreamTaskId || "").trim()) {
+    const error = new Error("identity_creative_v1 requires a persisted Nano Banana provider request before submission");
+    error.code = "PROVIDER_REQUEST_SNAPSHOT_REQUIRED";
+    error.failureCategory = "validation";
+    throw error;
+  }
+  const effectiveOperationMode = input.providerRequest?.operationMode || input.operationMode;
+  const precisionEdit = effectiveOperationMode === "exact_edit";
+  const guidedEdit = effectiveOperationMode === "guided_edit";
   const specialEdit = precisionEdit || guidedEdit;
   const effectiveModel = String(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL || "").trim();
   const ordinaryFields = isNanoBananaProModel(effectiveModel) ? buildNanoBananaProFields : undefined;
@@ -67,7 +76,7 @@ async function generate(input, dependencies = {}) {
     proxyUrl: process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL,
     timeoutMs: numberFromEnv("APIMART_TIMEOUT_MS", numberFromEnv("OPENAI_TIMEOUT_MS", 300000)),
     maxRetries: numberFromEnv("APIMART_MAX_RETRIES", numberFromEnv("OPENAI_MAX_RETRIES", 1)),
-    submitMaxAttempts: numberFromEnv("APIMART_SUBMIT_MAX_ATTEMPTS", 3),
+    submitMaxAttempts: identityRequest ? 1 : numberFromEnv("APIMART_SUBMIT_MAX_ATTEMPTS", 3),
     pollErrorRetries: numberFromEnv("APIMART_POLL_ERROR_RETRIES", 5),
     recoveryWindowMs: numberFromEnv("APIMART_TASK_RECOVERY_WINDOW_MS", 30 * 60 * 1000),
     maxImagesPerRequest: numberFromEnv("APIMART_MAX_IMAGES_PER_REQUEST", 4),
@@ -87,6 +96,7 @@ async function generate(input, dependencies = {}) {
     taskPollIntervalMs: numberFromEnv("APIMART_TASK_POLL_INTERVAL_MS", 3000),
     providerLabel: "apimart",
     filePrefix: "apimart",
+    precompiledRequest: identityRequest ? input.providerRequest : undefined,
     buildAdditionalBody: precisionEdit
       ? (generationInput, context) => buildApimartPrecisionFields(generationInput, context)
       : guidedEdit
@@ -101,7 +111,7 @@ async function generate(input, dependencies = {}) {
       metadata: {
         ...output.metadata,
         modelFamily: contract.modelFamily,
-        editMode: input.operationMode,
+        editMode: effectiveOperationMode,
         upstreamTaskId: upstreamTaskId || undefined,
         providerLatencyMs: Date.now() - startedAt,
         storageType: output.storageType
@@ -110,6 +120,21 @@ async function generate(input, dependencies = {}) {
   };
 }
 
+async function compileRequest(input = {}) {
+  if (input.pipelineVersion !== "identity_creative_v1") {
+    const error = new Error("The Nano Banana request compiler is reserved for identity_creative_v1");
+    error.code = "PROVIDER_CONTRACT_INVALID";
+    error.failureCategory = "validation";
+    throw error;
+  }
+  const model = String(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL || "").trim();
+  return compileNanoBananaRequest({
+    ...input,
+    modelConfig: { ...input.modelConfig, model }
+  });
+}
+
 module.exports = {
+  compileRequest,
   generate
 };

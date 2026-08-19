@@ -15,7 +15,7 @@ const providers = {
 function resolveProviderName(input = {}) {
   const operationMode = String(input.operationMode || "").trim();
   const acceptedTask = Boolean(String(input.upstreamTaskId || "").trim());
-  if (acceptedTask || ["guided_edit", "exact_edit"].includes(operationMode)) {
+  if (input.pipelineVersion === "identity_creative_v1" || acceptedTask || ["guided_edit", "exact_edit"].includes(operationMode)) {
     return input.modelConfig?.provider || process.env.AI_PROVIDER || "mock";
   }
   return process.env.AI_PROVIDER || input.modelConfig?.provider || "mock";
@@ -48,8 +48,18 @@ async function generate(input) {
   return provider.generate(input);
 }
 
+async function compileRequest(input) {
+  const providerName = assertSupports(input);
+  const provider = providers[providerName];
+  if (!provider?.compileRequest) {
+    throw createHttpError(409, "PROVIDER_CAPABILITY_UNSUPPORTED", `Generation provider ${providerName} does not expose the required request compiler`);
+  }
+  return provider.compileRequest(input);
+}
+
 module.exports = {
   assertSupports,
+  compileRequest,
   generate,
   resolveProviderName
 };

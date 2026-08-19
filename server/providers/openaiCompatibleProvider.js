@@ -5,6 +5,11 @@ const { Agent, ProxyAgent, fetch: undiciFetch, setGlobalDispatcher } = require("
 const { createHttpError } = require("../utils/errors");
 const { assetToDataUrl } = require("../services/imageContentService");
 const {
+  compileGptImageRequest,
+  normalizeAspectRatio,
+  normalizeImageModel
+} = require("./gptImageRequestCompiler");
+const {
   assertLocalProxyAvailable,
   classifyTransportError,
   providerFailureCategory,
@@ -89,61 +94,6 @@ function getClient(options = {}) {
     timeout: options.timeoutMs || 300000,
     maxRetries: options.maxRetries ?? 1
   });
-}
-
-function normalizeImageSize(size) {
-  const value = String(size || "").trim();
-  const aliases = {
-    "1:1": "1024x1024",
-    "4:5": "1024x1536",
-    "3:4": "1024x1536",
-    "9:16": "1024x1536",
-    "16:9": "1536x1024",
-    landscape: "1536x1024",
-    portrait: "1024x1536",
-    square: "1024x1024"
-  };
-
-  if (/^\d{3,4}x\d{3,4}$/.test(value)) return value;
-  return aliases[value] || process.env.OPENAI_IMAGE_SIZE || "1024x1024";
-}
-
-function normalizeAspectRatio(size) {
-  const value = String(size || "").trim();
-  const aliases = {
-    "1024x1024": "1:1",
-    "1024x1536": "2:3",
-    "1536x1024": "3:2",
-    square: "1:1",
-    portrait: "3:4",
-    landscape: "16:9"
-  };
-  const normalized = aliases[value] || value || "1:1";
-  const allowed = new Set(["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
-
-  return allowed.has(normalized) ? normalized : "1:1";
-}
-
-function normalizeImageQuality(quality) {
-  const value = String(process.env.OPENAI_IMAGE_QUALITY || quality || "").trim().toLowerCase();
-  const aliases = {
-    draft: "low",
-    low: "low",
-    standard: "medium",
-    medium: "medium",
-    high: "high",
-    hd: "high",
-    auto: "auto"
-  };
-
-  return aliases[value] || "auto";
-}
-
-function normalizeImageModel(model) {
-  const value = String(model || "").trim();
-
-  if (!value) return "gpt-image-1";
-  return value;
 }
 
 function sourceAssetOrder(left, right, sourceImageId) {
@@ -1005,35 +955,26 @@ async function buildReferenceImageUrls(input, config) {
 }
 
 async function buildImageRequestBody(input, model, count, config) {
-  const body = {
-    model,
-    prompt: buildPrompt(input),
-    n: count
-  };
-
-  if (!config.buildAdditionalBody) {
-    if (config.imageSizeParameter === "aspect_ratio") {
-      body.aspect_ratio = normalizeAspectRatio(input.modelConfig?.size);
-    } else {
-      body.size = normalizeImageSize(input.modelConfig?.size);
+  if (config.precompiledRequest) {
+    const body = config.precompiledRequest.body;
+    if (!body || Number(body.n) !== count || String(body.model || "") !== model) {
+      const error = new Error("Precompiled image request does not match the Provider execution batch");
+      error.code = "PROVIDER_CONTRACT_INVALID";
+      error.failureCategory = "validation";
+      throw error;
     }
+    return JSON.parse(JSON.stringify(body));
   }
-
-  if (config.includeQuality !== false) {
-    body.quality = normalizeImageQuality(input.modelConfig?.quality);
-  }
-
   const referenceAssets = sortedInputAssets(input).slice(0, Math.max(1, Number(config.maxReferenceImages) || 1));
   const referenceImageUrls = await buildReferenceImageUrls(input, config);
-  if (referenceImageUrls.length) {
-    body[config.referenceImagesParameter] = referenceImageUrls;
-  }
-
-  if (config.buildAdditionalBody) {
-    Object.assign(body, await config.buildAdditionalBody(input, { referenceAssets, referenceImageUrls }));
-  }
-
-  return body;
+  return (await compileGptImageRequest(input, {
+    model,
+    count,
+    config,
+    promptText: buildPrompt(input),
+    referenceAssets,
+    referenceImageUrls
+  })).body;
 }
 
 async function generateWithConfig(input, config = {}) {

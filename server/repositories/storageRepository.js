@@ -59,8 +59,8 @@ async function claimImageProcessingJob(jobId, claim) {
   return mutation;
 }
 
-function claimGenerationSlot(jobId, slotId, claim) {
-  return getRepository().claimGenerationSlot(jobId, slotId, claim);
+function claimGenerationSlot(jobId, slotId, claim, options) {
+  return getRepository().claimGenerationSlot(jobId, slotId, claim, options);
 }
 
 function renewGenerationSlotClaim(jobId, slotId, claim) {

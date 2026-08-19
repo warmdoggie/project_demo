@@ -432,9 +432,15 @@ async function getTaskDetail(id, actorInput) {
     .filter((plan) => plan.taskId === id)
     .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")));
   const promptPlan = promptPlans[0] || null;
+  const promptPlanRevision = Number(promptPlan?.creativeRevision);
+  const currentCreativeRevision = Number.isInteger(promptPlanRevision) && promptPlanRevision > 0 ? promptPlanRevision : 1;
   const promptItems = promptPlan
     ? db.promptOptimizationItems
-      .filter((item) => item.taskId === id && item.planId === promptPlan.id)
+      .filter((item) => item.taskId === id
+        && item.planId === promptPlan.id
+        && (promptPlan.pipelineVersion !== "identity_creative_v1" || (
+          (Number(item.creativeRevision) || 1) === currentCreativeRevision && item.status !== "stale"
+        )))
       .sort((left, right) => Number(left.slotIndex || 0) - Number(right.slotIndex || 0))
     : [];
   const promptOptimization = promptPlan ? {
@@ -449,7 +455,10 @@ async function getTaskDetail(id, actorInput) {
     versions,
     promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions }),
     promptOptimization,
-    fidelityVerificationEnabled: isFidelityVerificationEnabled()
+    fidelityVerificationEnabled: isFidelityVerificationEnabled({
+      pipelineVersion: promptPlan?.pipelineVersion
+        || (jobs.some((job) => job.pipelineVersion === "identity_creative_v1") ? "identity_creative_v1" : "legacy_v5")
+    }, process.env)
   };
 }
 
@@ -575,9 +584,11 @@ async function deleteTask(id, actorInput, options = {}) {
       imageProcessingJobs: db.imageProcessingJobs.filter((item) => !belongsToTask(item)),
       generationJobs: db.generationJobs.filter((item) => !belongsToTask(item)),
       generatedVersions: db.generatedVersions.filter((item) => !belongsToTask(item)),
+      generationOutcomes: (db.generationOutcomes || []).filter((item) => !belongsToTask(item)),
       promptOptimizationPlans: db.promptOptimizationPlans.filter((item) => !belongsToTask(item)),
       promptOptimizationItems: db.promptOptimizationItems.filter((item) => !belongsToTask(item)),
       verificationReports: db.verificationReports.filter((item) => !belongsToTask(item)),
+      fidelityRepairContexts: db.fidelityRepairContexts.filter((item) => !belongsToTask(item)),
       revisionBatches: db.revisionBatches.filter((item) => !belongsToTask(item)),
       revisionRequests: db.revisionRequests.filter((item) => !belongsToTask(item)),
       reviewRecords: db.reviewRecords.filter((item) => !belongsToTask(item)),

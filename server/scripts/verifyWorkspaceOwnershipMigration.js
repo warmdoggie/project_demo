@@ -162,18 +162,21 @@ async function main() {
     referenceAssets: [],
     assets: [{ id: "asset_indirect", taskId: "task_indirect" }],
     imageProcessingJobs: [{ id: "image_job_indirect", requestedSourceAssetId: "asset_indirect" }],
+    generationJobs: [{ id: "job_indirect", taskId: "task_indirect" }],
     generatedVersions: [{ id: "version_indirect", taskId: "task_indirect" }],
     verificationReports: [{ id: "report_indirect", versionId: "version_indirect" }],
+    fidelityRepairContexts: [{ id: "repair_context_indirect", jobId: "job_indirect", sourceVersionId: "version_indirect" }],
     auditLogs: []
   });
   assert.deepEqual(
-    ["image_job_indirect", "report_indirect"].map((id) => {
+    ["image_job_indirect", "report_indirect", "repair_context_indirect"].map((id) => {
       const entry = indirectPlan.entries.find((candidate) => candidate.id === id);
       return { id, status: entry.status, nextOwnerUserId: entry.nextOwnerUserId };
     }),
     [
       { id: "image_job_indirect", status: "inherited", nextOwnerUserId: "user_a" },
-      { id: "report_indirect", status: "inherited", nextOwnerUserId: "user_a" }
+      { id: "report_indirect", status: "inherited", nextOwnerUserId: "user_a" },
+      { id: "repair_context_indirect", status: "inherited", nextOwnerUserId: "user_a" }
     ]
   );
   cases += 1;

@@ -66,7 +66,11 @@ async function main() {
       AI_PROVIDER: "mock",
       VISUAL_ANALYZER_PROVIDER: "mock",
       CREATIVE_PLANNER_PROVIDER: "mock",
+      CREATIVE_CONCEPT_PLANNER_PROVIDER: "mock",
+      LAYOUT_PLANNER_PROVIDER: "mock",
       COPY_AGENT_PROVIDER: "mock",
+      PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+      PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true",
       FIDELITY_VERIFICATION_ENABLED: "true",
       FIDELITY_PROVIDER: "mock",
       SESSION_SECRET: "http-contract-session-secret",
@@ -253,6 +257,98 @@ async function main() {
     expect(standardAssetResponse.response.status === 201 && styleAssetResponse.response.status === 201, "Prompt assets should be created");
     const standardAssetId = standardAssetResponse.payload.data.asset.id;
     const styleAssetId = styleAssetResponse.payload.data.asset.id;
+    const identityCreated = await request(baseUrl, "/api/prompt-optimizations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        taskId,
+        pipelineVersion: "identity_creative_v1",
+        productIdentityAssetIds: [standardAssetId],
+        creativeReferenceAssetIds: [styleAssetId],
+        userDirection: "整体更年轻大胆",
+        visualStyle: "UNVERIFIED HIDDEN STYLE",
+        suiteSlots: [
+          { slotInstanceId: "identity_http_hero", slotIndex: 1, slotType: "hero" },
+          { slotInstanceId: "identity_http_detail", slotIndex: 2, slotType: "product_detail" }
+        ]
+      })
+    });
+    expect(identityCreated.response.status === 201
+      && identityCreated.payload.data.plan.factsSnapshot.productName === ""
+      && identityCreated.payload.data.plan.visualStyle === ""
+      && identityCreated.payload.data.plan.brief.styleText === "",
+    "Identity HTTP creation accepts the two-upload designer contract while ignoring hidden classic style");
+    const identityPlanId = identityCreated.payload.data.plan.id;
+    const identityAnalyzed = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/analyze`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(identityAnalyzed.response.ok && identityAnalyzed.payload.data.plan.productIdentityIr,
+      "Identity HTTP analysis builds ProductIdentityIR from the product upload role");
+    expect(!JSON.stringify(identityAnalyzed.payload.data.plan.styleIr).includes("UNVERIFIED HIDDEN STYLE"),
+      "Identity HTTP analysis never promotes hidden classic style into Style IR");
+    await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/review`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    const identityPlanned = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    const identitySummary = identityPlanned.payload.data.plan.confirmationSummary;
+    expect(identityPlanned.response.ok
+      && identitySummary.identityAssetCount === 1
+      && identitySummary.creativeReferenceCount === 1
+      && identitySummary.plannedImageCount === 2
+      && !JSON.stringify(identityPlanned.payload.data).includes("UNVERIFIED HIDDEN STYLE"),
+    "Identity HTTP planning and confirmation remain free of hidden classic style");
+    const preConfirmationStart = await request(baseUrl, `/api/prompt-optimization-items/${identityPlanned.payload.data.items[0].id}/generation-jobs`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(preConfirmationStart.response.status === 409 && preConfirmationStart.payload.error.code === "PLAN_NOT_CONFIRMED",
+      "Identity HTTP generation performs no work before explicit confirmation");
+    const identityDirectionUpdate = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/direction`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ userDirection: "改成更克制的结构感" })
+    });
+    expect(identityDirectionUpdate.response.ok
+      && identityDirectionUpdate.payload.data.plan.status === "reviewed"
+      && identityDirectionUpdate.payload.data.plan.confirmationSummary === null
+      && identityDirectionUpdate.payload.data.plan.creativeRevision === 2
+      && identityDirectionUpdate.payload.data.items.length === 0,
+    "Identity direction edits invalidate the old confirmation without starting generation");
+    const identityInterruptedReplan = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}`, {
+      headers: { Cookie: cookie }
+    });
+    expect(identityInterruptedReplan.response.ok
+      && identityInterruptedReplan.payload.data.plan.status === "reviewed"
+      && identityInterruptedReplan.payload.data.plan.confirmationSummary === null
+      && identityInterruptedReplan.payload.data.items.length === 0,
+    "Reloading between direction PATCH and planning returns a recoverable state without stale current items");
+    const identityTaskBeforeReplan = await request(baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
+    expect(identityTaskBeforeReplan.response.ok && identityTaskBeforeReplan.payload.data.jobs.length === 0,
+      "Direction revision and interrupted reload create zero image-generation jobs");
+    const identityReplanned = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(identityReplanned.response.ok
+      && identityReplanned.payload.data.plan.userDirection === "改成更克制的结构感"
+      && identityReplanned.payload.data.plan.confirmationSummary.plannedImageCount === 2,
+    "Identity HTTP replanning returns a fresh confirmation without a paid generation request");
+    const identityReplannedAgain = await request(baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}"
+    });
+    expect(identityReplannedAgain.response.ok
+      && identityReplannedAgain.payload.data.plan.creativeRevision === 2
+      && JSON.stringify(identityReplannedAgain.payload.data.items.map((item) => item.id))
+        === JSON.stringify(identityReplanned.payload.data.items.map((item) => item.id)),
+    "Repeated same-revision identity planning returns the cached current items");
+    const identityTaskAfterReplan = await request(baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
+    expect(identityTaskAfterReplan.response.ok && identityTaskAfterReplan.payload.data.jobs.length === 0,
+      "Successful identity replanning still creates zero image-generation jobs");
+    expect(identityTaskAfterReplan.payload.data.promptOptimization.items.length === 2
+      && identityTaskAfterReplan.payload.data.promptOptimization.items.every((item) => (
+        item.creativeRevision === 2 && item.status !== "stale"
+      )),
+    "Reopening a replanned task returns only current-revision Prompt Items, not auditable stale history");
     const compileDeterministicStyle = async (visualStyle) => {
       const created = await request(baseUrl, "/api/prompt-optimizations", {
         method: "POST",
@@ -509,7 +605,7 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 44, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 49, storageDir }, null, 2));
   } finally {
     child.kill();
     await new Promise((resolve) => {

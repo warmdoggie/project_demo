@@ -1,4 +1,5 @@
 const fs = require("fs/promises");
+const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
 
@@ -42,6 +43,11 @@ async function main() {
   const generationProvider = require("../providers/generationProvider");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
+  const productFidelityService = require("../services/productFidelityService");
+  const providerRequestSnapshotService = require("../services/providerRequestSnapshotService");
+  const { compileIdentityExecutionPackage } = require("../services/canonicalIdentityExecutionPackage");
+  const { requestPrompt } = require("../providers/nanoBananaRequestCompiler");
+  const { normalizeIdentityFidelityChecks, planFidelityRepair } = require("../services/fidelityRepairPlanner");
   const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const { createFailureDiagnostic } = require("../services/generationFailureDiagnostics");
   const actor = { id: "designer-async", role: "designer" };
@@ -56,6 +62,986 @@ async function main() {
       const original = service[method];
       service[method] = (...args) => original(...args, actor);
     }
+  }
+
+  async function createIdentityJob(task, input) {
+    const assetId = `asset_identity_${task.id}`;
+    const planId = `plan_identity_${task.id}`;
+    const itemId = `item_identity_${task.id}`;
+    const asset = { id: assetId, taskId: task.id, type: "product_white_bg", url: `/mock/${assetId}.png` };
+    const identityManifest = [{ assetId, role: "canonical_product_identity", order: 0 }];
+    const diversityAssignment = {
+      slotInstanceId: "hero:1",
+      commercialObjective: "establish_identity",
+      narrativeMode: "brand_statement",
+      shotScale: "medium_closeup",
+      viewAngle: "front",
+      compositionFamily: "iconic_asymmetry",
+      contactMode: "none"
+    };
+    const concept = {
+      conceptId: "async-identity-concept",
+      bigIdea: "Preserve the exact product as the visual anchor",
+      visualMetaphor: "The verified silhouette defines the scene"
+    };
+    const creativePlan = {
+      slotType: "hero",
+      slotInstanceId: "hero:1",
+      slotIndex: 1,
+      conceptId: concept.conceptId,
+      diversityAssignment,
+      layoutIr: { layoutFamily: "iconic_asymmetry" },
+      copy: { source: "none", text: null, factRef: null }
+    };
+    const productIdentityIr = {
+      schemaVersion: "product-identity-ir-v2",
+      referenceAssets: identityManifest,
+      components: [{
+        componentId: "product_body",
+        name: "Product body",
+        geometry: "verified bottle silhouette",
+        proportions: "verified proportions",
+        material: "verified material",
+        color: "verified color",
+        evidence: [{ assetId, region: [0, 0, 1, 1], confidence: 0.99 }]
+      }, {
+        componentId: "product_cap",
+        name: "Product cap",
+        geometry: "verified cap silhouette",
+        proportions: "verified cap proportions",
+        material: "verified cap material",
+        color: "verified cap color",
+        evidence: [{ assetId, region: [0.25, 0, 0.75, 0.25], confidence: 0.99 }]
+      }],
+      relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [],
+      verifiedFacts: {}, mustPreserve: ["product_body"], allowedChanges: []
+    };
+    const versions = {
+      compilerVersion: "identity-creative-prompt-compiler-v1",
+      identitySchemaVersion: "product-identity-ir-v2",
+      creativeSchemaVersion: "identity-creative-item-v1",
+      layoutSchemaVersion: "layout-ir-v1"
+    };
+    const plan = {
+      id: planId,
+      taskId: task.id,
+      status: "confirmed",
+      pipelineVersion: "identity_creative_v1",
+      factsSnapshot: { productName: "Async identity product", skuFacts: [] },
+      claimRegistry: [],
+      productIdentityIr,
+      productVisualIr: { productCount: 1 },
+      styleIr: null,
+      styleReferenceAssetIds: [],
+      conceptSet: { concepts: [concept] },
+      diversityAssignments: [diversityAssignment],
+      hardRequirementSnapshot: { bySlot: { "hero:1": {} } },
+      versionBundle: versions
+    };
+    const compiled = compileIdentityExecutionPackage({
+      plan,
+      creativeItem: creativePlan,
+      concept,
+      assets: [{ ...asset, assetId, role: "canonical_product_identity", order: 0 }],
+      hardRequirements: {},
+      versions
+    });
+    await updateDatabase((db) => ({
+      ...db,
+      assets: [asset, ...db.assets],
+      promptOptimizationPlans: [plan, ...db.promptOptimizationPlans],
+      promptOptimizationItems: [{
+        id: itemId,
+        planId,
+        taskId: task.id,
+        pipelineVersion: "identity_creative_v1",
+        slotType: creativePlan.slotType,
+        slotInstanceId: creativePlan.slotInstanceId,
+        slotIndex: creativePlan.slotIndex,
+        conceptId: creativePlan.conceptId,
+        diversityAssignment,
+        layoutIr: creativePlan.layoutIr,
+        copy: creativePlan.copy,
+        hardRequirements: {},
+        creativePlan,
+        ...compiled,
+        chinesePrompt: compiled.renderedPromptText,
+        negativePrompt: compiled.negativeInstructions.map((instruction) => instruction.text || instruction).join("，"),
+        lockedFacts: [...productIdentityIr.mustPreserve],
+        standardAssetIds: [assetId],
+        styleReferenceAssetIds: [],
+        englishAdCopy: "",
+        versions,
+        promptVersion: 1
+      }, ...db.promptOptimizationItems]
+    }));
+    return generationService.createGenerationJob(task.id, {
+      ...input,
+      modelConfig: {
+        provider: input.modelConfig?.provider || "apimart",
+        model: input.modelConfig?.model || "nano-banana-pro",
+        size: input.modelConfig?.size || "1:1",
+        resolution: input.modelConfig?.resolution || "2K"
+      },
+      inputAssetIds: [assetId],
+      promptOptimizationItemId: itemId,
+      compilerVersion: versions.compilerVersion,
+      identitySchemaVersion: versions.identitySchemaVersion,
+      prompt: {
+        ...input.prompt,
+        userPrompt: compiled.renderedPromptText,
+        renderedPromptText: compiled.renderedPromptText,
+        negativeInstructions: compiled.negativeInstructions.map((instruction) => instruction.text || instruction),
+        assetManifest: compiled.assetManifest,
+        inputFingerprint: compiled.inputFingerprint
+      },
+      operationMode: "guided_edit",
+      assetRoles: { sourceImageId: assetId, replacementReferenceIds: [], referenceIds: [] },
+      lockedElements: ["canonical product identity"],
+      allowedChanges: ["creative scene and layout only"]
+    });
+  }
+
+  const originalIdentityCompileRequest = generationProvider.compileRequest;
+  const originalIdentitySnapshotPersistence = providerRequestSnapshotService.persistProviderRequestSnapshot;
+  const originalIdentityGenerate = generationProvider.generate;
+  const previousIdentityPipelineEnabled = process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  const safeProviderSnapshot = {
+    providerContractVersion: "nano-banana-generation-v1",
+    provider: "apimart",
+    model: "nano-banana-pro",
+    operationMode: "guided_edit",
+    size: "1:1",
+    resolution: "2K",
+    requestedCount: 1,
+    promptSha256: "a".repeat(64),
+    referenceImages: [{
+      role: "canonical_product_identity",
+      order: 0,
+      mimeType: "image/png",
+      width: 1024,
+      height: 1024,
+      sha256: "b".repeat(64)
+    }]
+  };
+  const preparedIdentityRequest = (input) => {
+    const prompt = requestPrompt(input);
+    const canonicalAssetId = input.prompt?.assetManifest?.find((entry) => entry.role === "canonical_product_identity")?.assetId;
+    const bytes = Buffer.from("mock");
+    const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+    return {
+      operationMode: "guided_edit",
+      body: {
+        model: "nano-banana-pro",
+        prompt,
+        size: "1:1",
+        n: 1,
+        resolution: "2K",
+        image_urls: [`data:image/png;base64,${bytes.toString("base64")}`]
+      },
+      qualityControls: {
+        referenceImages: [{ assetId: canonicalAssetId, role: "canonical_product_identity", order: 0, sha256 }]
+      },
+      snapshot: {
+        ...safeProviderSnapshot,
+        operationMode: "guided_edit",
+        promptSha256: crypto.createHash("sha256").update(prompt).digest("hex"),
+        referenceImages: [{ ...safeProviderSnapshot.referenceImages[0], sha256 }]
+      }
+    };
+  };
+  try {
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    const snapshotTask = await taskService.createTask({
+      title: "Persist request snapshot before provider", workflowType: "single", imageTypes: ["main"]
+    });
+    const snapshotJob = await createIdentityJob(snapshotTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Compile, persist, then submit" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    const preparedRequest = preparedIdentityRequest(snapshotJob.job);
+    generationProvider.compileRequest = async (input) => preparedIdentityRequest(input);
+    let orderedProviderCalls = 0;
+    generationProvider.generate = async (input) => {
+      orderedProviderCalls += 1;
+      const current = await readDatabase();
+      const audit = current.auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+        && entry.entityId === snapshotJob.job.id
+        && entry.metadata?.slotId === snapshotJob.job.slots[0].id);
+      expect(audit?.metadata?.snapshot?.resolution === "2K", "Provider request snapshot must exist before the Provider is invoked");
+      expect(JSON.stringify(input.providerRequest?.body) === JSON.stringify(preparedRequest.body),
+        "Runner sends the exact request whose sanitized snapshot was persisted");
+      return { outputs: [{ body: Buffer.from("snapshot-order.png"), fileName: "snapshot-order.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(snapshotJob.job.id);
+    const completedSnapshotJob = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(snapshotJob.job.id);
+      return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    expect(completedSnapshotJob.job.status !== "failed" && orderedProviderCalls === 1,
+      "A valid identity request persists once, submits once, and enters mandatory fidelity verification");
+    expect(completedSnapshotJob.versions[0]?.verificationStatus !== "not_required",
+      "Identity fidelity remains mandatory when the legacy environment switch is disabled");
+    expect((await taskService.getTaskDetail(snapshotTask.id)).fidelityVerificationEnabled === true,
+      "Identity task detail cannot advertise fidelity verification as disabled");
+    const persistedSnapshotAudit = (await readDatabase()).auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+      && entry.entityId === snapshotJob.job.id);
+    expect(persistedSnapshotAudit.metadata.attempt === 1, "Snapshot audit identifies the exact slot attempt");
+    expect(!/(?:https?:|base64|[A-Za-z]:\\\\|Bearer|token)/i.test(JSON.stringify(persistedSnapshotAudit.metadata.snapshot)),
+      "Persisted request snapshot excludes URLs, base64, paths, and credentials");
+
+    const failedVersion = completedSnapshotJob.versions[0];
+    const fidelityDb = await readDatabase();
+    const failedItem = fidelityDb.promptOptimizationItems.find((item) => item.id === failedVersion.promptOptimizationItemId);
+    const failedPlan = fidelityDb.promptOptimizationPlans.find((plan) => plan.id === failedItem.planId);
+    const failedResolvedCreative = generationService.assertIdentityGenerationProvenance(snapshotJob.job, fidelityDb)
+      .finalRequestContext.resolvedCreative;
+    const normalizedFailure = normalizeIdentityFidelityChecks({
+      productIdentityIr: failedPlan.productIdentityIr,
+      generatedAsset: fidelityDb.assets.find((asset) => asset.id === failedVersion.assetId),
+      checks: [{
+        anchorId: "product_body", required: true, expected: {}, actual: "body proportion drift",
+        status: "failed", confidence: 0.98,
+        evidence: [{ assetId: failedVersion.assetId, region: [0.1, 0.1, 0.9, 0.9], confidence: 0.98 }]
+      }, {
+        anchorId: "product_cap", required: true, expected: {}, actual: "cap matches",
+        status: "passed", confidence: 0.97,
+        evidence: [{ assetId: failedVersion.assetId, region: [0.3, 0.05, 0.7, 0.3], confidence: 0.97 }]
+      }]
+    });
+    const canonicalRepairPlan = planFidelityRepair({
+      report: { status: "failed", failureCategory: "identity_fidelity", checks: normalizedFailure.checks },
+      productIdentityIr: failedPlan.productIdentityIr,
+      generatedAsset: fidelityDb.assets.find((asset) => asset.id === failedVersion.assetId),
+      resolvedCreative: failedResolvedCreative,
+      providerCapabilities: { guidedEdit: true }
+    });
+    let canonicalFailedReport;
+    await updateDatabase((db) => {
+      canonicalFailedReport = {
+        ...db.verificationReports.find((report) => report.versionId === failedVersion.id),
+        status: "failed",
+        failureCategory: "identity_fidelity",
+        checks: normalizedFailure.checks,
+        repairPlan: canonicalRepairPlan
+      };
+      const reportSha256 = productFidelityService.fidelityReportSha256(canonicalFailedReport);
+      return {
+      ...db,
+      verificationReports: db.verificationReports.map((report) => report.versionId === failedVersion.id
+        ? canonicalFailedReport : report),
+      generatedVersions: db.generatedVersions.map((version) => version.id === failedVersion.id ? {
+        ...version, verificationStatus: "failed", verificationReportSha256: reportSha256
+      } : version),
+      generationJobs: db.generationJobs.map((job) => job.id === snapshotJob.job.id ? {
+        ...job,
+        slots: job.slots.map((slot) => slot.versionId === failedVersion.id ? {
+          ...slot, status: "failed", verificationStatus: "failed", failureCategory: "product_fidelity"
+        } : slot)
+      } : job)
+    };
+    });
+    const capCheck = canonicalFailedReport.checks.find((check) => check.anchorId === "product_cap");
+    const shiftedRepairPlan = {
+      ...canonicalRepairPlan,
+      failedAnchors: ["product_cap"],
+      requestPatch: {
+        ...canonicalRepairPlan.requestPatch,
+        identityAnchorIds: ["product_cap"],
+        evidence: [{ anchorId: "product_cap", evidence: capCheck.evidence }]
+      }
+    };
+    const invalidStoredReports = [
+      ["missing required anchor", (report) => ({ ...report, checks: report.checks.filter((check) => check.anchorId !== "product_cap") })],
+      ["duplicate anchor", (report) => ({ ...report, checks: [...report.checks, report.checks[0]] })],
+      ["unknown anchor", (report) => ({ ...report, checks: [...report.checks, { ...report.checks[0], anchorId: "forged_anchor" }] })],
+      ["forged generated asset", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? { ...check, evidence: [{ ...check.evidence[0], assetId: "asset_forged" }] } : check) })],
+      ["invalid evidence region", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? { ...check, evidence: [{ ...check.evidence[0], region: [0.9, 0.1, 0.2, 0.8] }] } : check) })],
+      ["low confidence", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? { ...check, confidence: 0.2 } : check) })],
+      ["non-normalized actual", (report) => ({ ...report, checks: report.checks.map((check) => check.anchorId === "product_body"
+        ? Object.fromEntries(Object.entries(check).filter(([key]) => key !== "actual")) : check) })],
+      ["synchronized report and repair plan", (report) => ({
+        ...report,
+        checks: report.checks.map((check) => check.anchorId === "product_body"
+          ? { ...check, status: "passed", actual: "body matches" }
+          : { ...check, status: "failed", actual: "cap drift" }),
+        repairPlan: shiftedRepairPlan
+      })]
+    ];
+    for (const [label, mutateReport] of invalidStoredReports) {
+      const before = await readDatabase();
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: db.verificationReports.map((report) => report.id === canonicalFailedReport.id
+          ? mutateReport(canonicalFailedReport) : report)
+      }));
+      let reportError;
+      try {
+        await generationService.createFidelityRepairJob(failedVersion.id, actor);
+      } catch (error) {
+        reportError = error;
+      }
+      const after = await readDatabase();
+      expect(reportError?.status === 409
+        && after.generationJobs.length === before.generationJobs.length
+        && after.fidelityRepairContexts.length === before.fidelityRepairContexts.length,
+      `Stored report ${label} must fail closed before a repair Job is created`);
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: db.verificationReports.map((report) => report.id === canonicalFailedReport.id
+          ? canonicalFailedReport : report)
+      }));
+    }
+    const originalVersionTampering = [
+      ["pipelineVersion", "legacy_v5"],
+      ["compilerVersion", "compiler-forged"],
+      ["identitySchemaVersion", "identity-schema-forged"],
+      ["providerContractVersion", "provider-contract-forged"]
+    ];
+    const canonicalOriginalJob = (await readDatabase()).generationJobs.find((job) => job.id === snapshotJob.job.id);
+    for (const [field, value] of originalVersionTampering) {
+      const before = await readDatabase();
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === snapshotJob.job.id ? { ...job, [field]: value } : job)
+      }));
+      let versionError;
+      try {
+        await generationService.createFidelityRepairJob(failedVersion.id, actor);
+      } catch (error) {
+        versionError = error;
+      }
+      const after = await readDatabase();
+      expect(versionError?.status === 409
+        && after.generationJobs.length === before.generationJobs.length
+        && after.fidelityRepairContexts.length === before.fidelityRepairContexts.length,
+      `Original Job ${field} drift must fail before repair creation`);
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === snapshotJob.job.id ? canonicalOriginalJob : job)
+      }));
+    }
+    const paidCallsBeforeRepairRequest = orderedProviderCalls;
+    const repairCreated = await generationService.createFidelityRepairJob(failedVersion.id, actor);
+    expect(orderedProviderCalls === paidCallsBeforeRepairRequest,
+      "Persisting a report and canonical repair job performs zero Provider/network calls until explicit execution");
+    expect(repairCreated.job.pipelineVersion === "identity_creative_v1"
+      && repairCreated.job.compilerVersion === failedPlan.versionBundle.compilerVersion
+      && repairCreated.job.identitySchemaVersion === failedPlan.versionBundle.identitySchemaVersion
+      && repairCreated.job.providerContractVersion === "nano-banana-generation-v1",
+    "Repair job mirrors the confirmed Plan bundle and registered Provider contract");
+    expect(JSON.stringify(repairCreated.job.providerRequestContract) === JSON.stringify(snapshotJob.job.providerRequestContract),
+      "Repair job inherits the original server-owned Nano Provider contract");
+    expect(repairCreated.job.parentVersionId === failedVersion.id
+      && repairCreated.job.fidelityRepairPlan.editableRegion === "product_only"
+      && repairCreated.job.fidelityRepairPlan.failedAnchors.join(",") === "product_body",
+    "Repair job is bound to the failed version and required failed anchors");
+    expect(JSON.stringify(repairCreated.job.allowedChanges) === JSON.stringify(["product_identity_anchor:product_body"])
+      && ["scene", "layout", "copy", "suite_diversity"].every((value) => repairCreated.job.lockedElements.includes(value)),
+    "Repair Job permissions cannot expand into scene, layout, copy, or suite diversity");
+    const repairCreatedAgain = await generationService.createFidelityRepairJob(failedVersion.id, actor);
+    expect(repairCreatedAgain.job.id === repairCreated.job.id,
+      "The same generated version and report yield one idempotent repair job");
+    expect((await readDatabase()).generationJobs.filter((job) => job.repairOfVersionId === failedVersion.id).length === 1,
+      "Double-clicking cannot create a second paid repair request");
+    const canonicalRepairBinding = (await readDatabase()).fidelityRepairContexts
+      .find((binding) => binding.jobId === repairCreated.job.id);
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: [
+        { ...canonicalRepairBinding, id: "duplicate_repair_context" },
+        ...db.fidelityRepairContexts
+      ]
+    }));
+    let duplicateRepairContextError;
+    try {
+      await generationService.createFidelityRepairJob(failedVersion.id, actor);
+    } catch (error) {
+      duplicateRepairContextError = error;
+    }
+    expect(duplicateRepairContextError?.status === 409,
+      "Duplicate server repair contexts fail closed instead of selecting one mutable binding");
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: db.fidelityRepairContexts.filter((binding) => binding.id !== "duplicate_repair_context")
+    }));
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.filter((job) => job.id !== repairCreated.job.id)
+    }));
+    let orphanRepairContextError;
+    try {
+      await generationService.createFidelityRepairJob(failedVersion.id, actor);
+    } catch (error) {
+      orphanRepairContextError = error;
+    }
+    expect(orphanRepairContextError?.status === 409,
+      "A repair context whose bound repair Job is missing cannot authorize a replacement Job");
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: [repairCreated.job, ...db.generationJobs]
+    }));
+    for (const [field, value] of originalVersionTampering) {
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? { ...job, [field]: value } : job)
+      }));
+      let existingVersionError;
+      try {
+        await generationService.createFidelityRepairJob(failedVersion.id, actor);
+      } catch (error) {
+        existingVersionError = error;
+      }
+      expect(existingVersionError?.status === 409,
+        `Existing repair Job ${field} drift must fail during idempotent lookup`);
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? repairCreated.job : job)
+      }));
+    }
+
+    for (const { reportMutation, forgedUpstreamTask } of [
+      { reportMutation: "modified", forgedUpstreamTask: false },
+      { reportMutation: "deleted", forgedUpstreamTask: false },
+      { reportMutation: "deleted with forged upstream task", forgedUpstreamTask: true }
+    ]) {
+      let pinnedCompileCalls = 0;
+      let pinnedPaidCalls = 0;
+      generationProvider.compileRequest = async (input) => {
+        pinnedCompileCalls += 1;
+        return preparedIdentityRequest(input);
+      };
+      generationProvider.generate = async () => {
+        pinnedPaidCalls += 1;
+        return { outputs: [{ body: Buffer.from("must-not-use-invalid-report.png"), fileName: "must-not-use-invalid-report.png", mimeType: "image/png" }] };
+      };
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: reportMutation.startsWith("deleted")
+          ? db.verificationReports.filter((report) => report.id !== canonicalFailedReport.id)
+          : db.verificationReports.map((report) => report.id === canonicalFailedReport.id ? {
+            ...report,
+            checks: report.checks.map((check, index) => index === 0 ? { ...check, actual: "tampered after repair creation" } : check)
+          } : report),
+        generationJobs: forgedUpstreamTask ? db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+          ...job,
+          slots: job.slots.map((slot) => ({
+            ...slot,
+            status: "polling",
+            upstreamTaskId: "forged_upstream_task",
+            providerStatus: "submitted"
+          }))
+        } : job) : db.generationJobs
+      }));
+      generationRunner.enqueueGenerationJob(repairCreated.job.id);
+      const invalidPinnedReport = await waitFor(async () => {
+        const detail = await generationService.getGenerationJob(repairCreated.job.id);
+        return detail.job.status === "failed" ? detail : null;
+      });
+      expect(pinnedCompileCalls === 0 && pinnedPaidCalls === 0
+        && invalidPinnedReport.job.slots[0].statusCode === 409,
+      `A ${reportMutation} pinned report fails before initial repair compile or network work`);
+      await updateDatabase((db) => ({
+        ...db,
+        verificationReports: [canonicalFailedReport, ...db.verificationReports.filter((report) => report.id !== canonicalFailedReport.id)],
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? repairCreated.job : job)
+      }));
+    }
+
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job,
+        prompt: { ...job.prompt, renderedPromptText: `${job.prompt.renderedPromptText}\nRender headline: BUY NOW` }
+      } : job)
+    }));
+    let storedRepairPromptError;
+    try {
+      await generationService.createFidelityRepairJob(failedVersion.id, actor);
+    } catch (error) {
+      storedRepairPromptError = error;
+    }
+    expect(storedRepairPromptError?.status === 409,
+      "An idempotent repair lookup revalidates the stored dedicated Prompt instead of trusting the existing Job");
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job, prompt: repairCreated.job.prompt
+      } : job)
+    }));
+
+    let downgradedRepairCompileCalls = 0;
+    let downgradedRepairPaidCalls = 0;
+    generationProvider.compileRequest = async (input) => {
+      downgradedRepairCompileCalls += 1;
+      return preparedIdentityRequest(input);
+    };
+    generationProvider.generate = async () => {
+      downgradedRepairPaidCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-downgrade.png"), fileName: "must-not-downgrade.png", mimeType: "image/png" }] };
+    };
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job,
+        pipelineVersion: "legacy_v5",
+        operationMode: "generate",
+        modelConfig: { ...job.modelConfig, provider: "apimart", model: "gemini-3-pro-image-preview" }
+      } : job)
+    }));
+    generationRunner.enqueueGenerationJob(repairCreated.job.id);
+    const downgradedRepair = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    expect(downgradedRepairCompileCalls === 0 && downgradedRepairPaidCalls === 0,
+      "A server-owned identity repair cannot downgrade its pipeline/provider/model/mode before compile or network work");
+    expect(downgradedRepair.job.slots[0].statusCode === 409,
+      `Downgraded repair retains a structured provenance failure: ${JSON.stringify(downgradedRepair.job.slots[0])}`);
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...repairCreated.job,
+        status: "queued",
+        progress: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+        slots: repairCreated.job.slots.map((slot) => ({
+          id: slot.id, jobId: slot.jobId, index: slot.index, status: "queued",
+          createdAt: slot.createdAt, attemptCount: 0
+        }))
+      } : job)
+    }));
+
+    downgradedRepairCompileCalls = 0;
+    downgradedRepairPaidCalls = 0;
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: db.fidelityRepairContexts.filter((binding) => binding.jobId !== repairCreated.job.id),
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job,
+        pipelineVersion: "legacy_v5",
+        operationMode: "generate",
+        modelConfig: { ...job.modelConfig, provider: "apimart", model: "gemini-3-pro-image-preview" }
+      } : job)
+    }));
+    generationRunner.enqueueGenerationJob(repairCreated.job.id);
+    const missingContextRepair = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    expect(missingContextRepair.job.slots[0].statusCode === 409
+      && downgradedRepairCompileCalls === 0 && downgradedRepairPaidCalls === 0,
+    "A legacy-downgraded repair with retained repair markers but no server context is quarantined before compile or network work");
+    await updateDatabase((db) => ({
+      ...db,
+      fidelityRepairContexts: [canonicalRepairBinding, ...db.fidelityRepairContexts],
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? repairCreated.job : job)
+    }));
+
+    let tamperedRepairCompileCalls = 0;
+    let tamperedRepairPaidCalls = 0;
+    generationProvider.compileRequest = async (input) => {
+      tamperedRepairCompileCalls += 1;
+      return preparedIdentityRequest(input);
+    };
+    generationProvider.generate = async () => {
+      tamperedRepairPaidCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-repair.png"), fileName: "must-not-repair.png", mimeType: "image/png" }] };
+    };
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job,
+        fidelityRepairPlan: {
+          ...job.fidelityRepairPlan,
+          editableRegion: "scene",
+          requestPatch: { ...job.fidelityRepairPlan.requestPatch, editableRegion: "scene" }
+        }
+      } : job)
+    }));
+    generationRunner.enqueueGenerationJob(repairCreated.job.id);
+    const tamperedRepair = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(tamperedRepairCompileCalls === 0 && tamperedRepairPaidCalls === 0,
+      "Runner rejects a stored repair scope widened to scene before compile, snapshot, or network work");
+    expect(tamperedRepair.job.slots[0].statusCode === 409
+      && tamperedRepair.job.slots[0].errorMessage.includes("server-owned Prompt Item"),
+    `Stored repair tampering retains a structured canonical-context failure: ${JSON.stringify(tamperedRepair.job.slots[0])}`);
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? {
+        ...job,
+        fidelityRepairPlan: canonicalRepairPlan,
+        status: "queued",
+        progress: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+        slots: job.slots.map((slot) => ({
+          id: slot.id, jobId: slot.jobId, index: slot.index, status: "queued",
+          createdAt: slot.createdAt, attemptCount: 0
+        }))
+      } : job)
+    }));
+
+    let repairCompileInput;
+    let repairCompileCalls = 0;
+    let repairSubmissionCalls = 0;
+    let repairPollCalls = 0;
+    generationProvider.compileRequest = async (input) => {
+      repairCompileCalls += 1;
+      if (input.fidelityRepairPlan) repairCompileInput = JSON.parse(JSON.stringify(input));
+      return preparedIdentityRequest(input);
+    };
+    generationProvider.generate = async (input) => {
+      if (!input.fidelityRepairPlan) {
+        return { outputs: [{ body: Buffer.from("identity-repair.png"), fileName: "identity-repair.png", mimeType: "image/png" }] };
+      }
+      if (!input.upstreamTaskId) {
+        repairSubmissionCalls += 1;
+        await input.onTaskAccepted({ upstreamTaskId: "upstream_identity_repair", providerStatus: "submitted" });
+        const error = new Error("Simulated repair polling interruption");
+        Object.assign(error, {
+          recoveryPending: true,
+          upstreamTaskId: "upstream_identity_repair",
+          providerStatus: "processing",
+          failureCategory: "network"
+        });
+        throw error;
+      }
+      repairPollCalls += 1;
+      expect(input.upstreamTaskId === "upstream_identity_repair",
+        "Accepted identity repair polling must retain the original upstream task ID");
+      return { outputs: [{ body: Buffer.from("identity-repair.png"), fileName: "identity-repair.png", mimeType: "image/png" }] };
+    };
+    const previousRecoveryDelay = process.env.APIMART_RECOVERY_DELAY_MS;
+    process.env.APIMART_RECOVERY_DELAY_MS = "60000";
+    const routedRepair = await generationRunner.retryGenerationSlot(
+      snapshotJob.job.id,
+      snapshotJob.job.slots[0].id,
+      actor
+    );
+    expect(routedRepair.job.id === repairCreated.job.id,
+      "The existing explicit retry route is rebound to the canonical identity repair job");
+    const acceptedRepair = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return detail.job.slots[0].status === "waiting_recovery" ? detail : null;
+    });
+    expect(acceptedRepair.job.slots[0].upstreamTaskId === "upstream_identity_repair"
+      && repairSubmissionCalls === 1,
+    "Repair acceptance is durable before any polling recovery");
+    for (const [field, value] of originalVersionTampering) {
+      const compileCallsBeforeTamper = repairCompileCalls;
+      const pollCallsBeforeTamper = repairPollCalls;
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? { ...job, [field]: value } : job)
+      }));
+      await generationRunner.retryGenerationSlot(repairCreated.job.id, repairCreated.job.slots[0].id, actor);
+      const rejectedPoll = await waitFor(async () => {
+        const detail = await generationService.getGenerationJob(repairCreated.job.id);
+        return detail.job.status === "failed" ? detail : null;
+      });
+      expect(rejectedPoll.job.slots[0].statusCode === 409
+        && repairCompileCalls === compileCallsBeforeTamper
+        && repairPollCalls === pollCallsBeforeTamper,
+      `Accepted repair polling rejects ${field} drift before compile or Provider polling`);
+      await updateDatabase((db) => ({
+        ...db,
+        generationJobs: db.generationJobs.map((job) => job.id === repairCreated.job.id ? acceptedRepair.job : job)
+      }));
+    }
+    const reportsBeforeSourceReverify = (await readDatabase()).verificationReports;
+    const sourceReverification = await productFidelityService.verifyGeneratedVersion(failedVersion.id, actor.id);
+    const reportsAfterSourceReverify = (await readDatabase()).verificationReports;
+    expect(sourceReverification.report.id !== canonicalFailedReport.id
+      && reportsAfterSourceReverify.some((report) => report.id === canonicalFailedReport.id)
+      && reportsAfterSourceReverify.length === reportsBeforeSourceReverify.length + 1,
+    "Source re-verification appends a new latest report without deleting the repair's pinned report");
+    await generationRunner.retryGenerationSlot(repairCreated.job.id, repairCreated.job.slots[0].id, actor);
+    const repaired = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(repairCreated.job.id);
+      return ["succeeded", "failed", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    if (previousRecoveryDelay === undefined) delete process.env.APIMART_RECOVERY_DELAY_MS;
+    else process.env.APIMART_RECOVERY_DELAY_MS = previousRecoveryDelay;
+    expect(repairSubmissionCalls === 1 && repairPollCalls === 1 && repaired.job.slots[0].attemptCount === 1,
+      `Accepted identity repair resumes one poll without a second paid submission: submissions=${repairSubmissionCalls}, polls=${repairPollCalls}, slot=${JSON.stringify(repaired.job.slots[0])}`);
+    expect(repairCompileInput.fidelityRepairPlan.requestPatch.identityAnchorIds.join(",") === "product_body"
+      && repairCompileInput.fidelityRepairPlan.editableRegion === "product_only",
+    "Runner passes only the canonical structured repair scope to the Nano compiler");
+    expect(repairCompileInput.prompt.renderedPromptText.includes("[Structured identity repair]")
+      && !repairCompileInput.prompt.renderedPromptText.includes("appendPrompt"),
+    "Repair is compiled as one structured request rather than stacking the original Prompt");
+    expect(repairCompileInput.fidelityRepairPlan.preservedCreative.compositionFamily === failedResolvedCreative.compositionFamily
+      && repairCompileInput.fidelityRepairPlan.preservedCreative.copy.source === failedItem.copy.source,
+    "Repair compilation preserves the exact server-owned scene/layout/copy/diversity result");
+    const repairSnapshot = (await readDatabase()).auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+      && entry.entityId === repairCreated.job.id);
+    expect(repairSnapshot?.metadata?.attempt === 1,
+      "Structured repair follows compile, final gate, sanitized snapshot, then network order");
+    await generationRunner.retryGenerationSlot(snapshotJob.job.id, snapshotJob.job.slots[0].id, actor);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(repairSubmissionCalls === 1, "Repeating the explicit action for the same repair plan never pays twice");
+    let repairAttemptReuseError;
+    try {
+      await generationRunner.retryGenerationSlot(repairCreated.job.id, repaired.job.slots[0].id, actor);
+    } catch (error) {
+      repairAttemptReuseError = error;
+    }
+    expect(repairAttemptReuseError?.status === 409 && repairAttemptReuseError?.code === "FIDELITY_REPAIR_ATTEMPT_ALREADY_USED",
+      "A repair Job cannot be reset into a second paid submission for the same failed version and plan");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(repairSubmissionCalls === 1, "Rejected repair-attempt reuse performs zero additional Provider work");
+
+    const rejectedFinalTask = await taskService.createTask({
+      title: "Reject bad final request before snapshot", workflowType: "single", imageTypes: ["main"]
+    });
+    const rejectedFinalJob = await createIdentityJob(rejectedFinalTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Reject final Nano request before any paid work" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    generationProvider.compileRequest = async (input) => {
+      const request = preparedIdentityRequest(input);
+      delete request.body.resolution;
+      return request;
+    };
+    let rejectedFinalProviderCalls = 0;
+    generationProvider.generate = async () => {
+      rejectedFinalProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-submit.png"), fileName: "must-not-submit.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(rejectedFinalJob.job.id);
+    const rejectedFinal = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(rejectedFinalJob.job.id);
+      return ["failed", "succeeded", "manual_review_required"].includes(detail.job.status) ? detail : null;
+    });
+    const rejectedFinalAudit = (await readDatabase()).auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+      && entry.entityId === rejectedFinalJob.job.id);
+    expect(rejectedFinalProviderCalls === 0, "A rejected final request performs zero Provider/network calls");
+    expect(!rejectedFinalAudit, "A rejected final request is blocked before sanitized snapshot persistence");
+    expect(rejectedFinal.job.status === "failed" && rejectedFinal.job.slots[0].errorCode === "FINAL_REQUEST_REJECTED"
+      && rejectedFinal.job.slots[0].statusCode === 409, "Final request rejection retains the structured 409 diagnostics");
+    expect(rejectedFinal.job.slots[0].details?.checks?.some((check) => check.check === "nano_contract"
+      && Object.prototype.hasOwnProperty.call(check, "expected") && Object.prototype.hasOwnProperty.call(check, "actual")),
+    "Persisted final request rejection retains the failed structured checks");
+    generationProvider.compileRequest = async (input) => preparedIdentityRequest(input);
+
+    const pollingSnapshotTask = await taskService.createTask({
+      title: "Reject stale request snapshot before polling", workflowType: "single", imageTypes: ["main"]
+    });
+    const pollingSnapshotJob = await createIdentityJob(pollingSnapshotTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Revalidate final Nano request before polling" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    const pollingRequest = preparedIdentityRequest(pollingSnapshotJob.job);
+    await providerRequestSnapshotService.persistProviderRequestSnapshot({
+      jobId: pollingSnapshotJob.job.id,
+      slotId: pollingSnapshotJob.job.slots[0].id,
+      attempt: 1,
+      snapshot: { ...pollingRequest.snapshot, promptSha256: "c".repeat(64) }
+    });
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id === pollingSnapshotJob.job.id ? {
+        ...job,
+        slots: job.slots.map((slot) => slot.id === pollingSnapshotJob.job.slots[0].id ? {
+          ...slot,
+          status: "polling",
+          attemptCount: 1,
+          upstreamTaskId: "upstream_stale_snapshot",
+          providerStatus: "processing"
+        } : slot)
+      } : job)
+    }));
+    let staleSnapshotPollCalls = 0;
+    generationProvider.generate = async () => {
+      staleSnapshotPollCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-poll.png"), fileName: "must-not-poll.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(pollingSnapshotJob.job.id);
+    const staleSnapshotPolling = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(pollingSnapshotJob.job.id);
+      return detail.job.status === "failed" || staleSnapshotPollCalls > 0 ? detail : null;
+    });
+    expect(staleSnapshotPollCalls === 0, "A stale persisted request snapshot blocks resumed polling before network work");
+    expect(staleSnapshotPolling.job.slots[0].errorCode === "FINAL_REQUEST_REJECTED"
+      && staleSnapshotPolling.job.slots[0].details?.checks?.some((check) => check.check === "persisted_snapshot_consistency"),
+    "Polling snapshot mismatch retains a structured final-request check");
+
+    const persistenceRaceTask = await taskService.createTask({
+      title: "Recheck server context after snapshot persistence", workflowType: "single", imageTypes: ["main"]
+    });
+    const persistenceRaceJob = await createIdentityJob(persistenceRaceTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Block a server-context race before paid work" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    providerRequestSnapshotService.persistProviderRequestSnapshot = async (args) => {
+      const persisted = await originalIdentitySnapshotPersistence(args);
+      await updateDatabase((db) => ({
+        ...db,
+        promptOptimizationItems: db.promptOptimizationItems.map((item) => item.id === persistenceRaceJob.job.promptOptimizationItemId ? {
+          ...item,
+          resolvedCreative: { ...item.resolvedCreative, grouping: "paired" }
+        } : item)
+      }));
+      return persisted;
+    };
+    let persistenceRaceProviderCalls = 0;
+    generationProvider.generate = async () => {
+      persistenceRaceProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-race.png"), fileName: "must-not-race.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(persistenceRaceJob.job.id);
+    const persistenceRace = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(persistenceRaceJob.job.id);
+      return detail.job.status === "failed" || persistenceRaceProviderCalls > 0 ? detail : null;
+    });
+    expect(persistenceRaceProviderCalls === 0, "A server-context race after snapshot persistence is revalidated before Provider work");
+    expect(persistenceRace.job.slots[0].statusCode === 409
+      && persistenceRace.job.slots[0].errorMessage.includes("confirmed server-owned creative plan"),
+    "A post-persistence server-context race retains the canonical provenance mismatch");
+    expect((await readDatabase()).auditLogs.some((entry) => entry.action === "generation.provider_request_compiled"
+      && entry.entityId === persistenceRaceJob.job.id), "The post-persistence race proves the second gate runs after the audit write");
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+
+    const persistenceSwitchTask = await taskService.createTask({
+      title: "Recheck feature switch after snapshot persistence", workflowType: "single", imageTypes: ["main"]
+    });
+    const persistenceSwitchJob = await createIdentityJob(persistenceSwitchTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Block a closed feature switch before paid work" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    providerRequestSnapshotService.persistProviderRequestSnapshot = async (args) => {
+      const persisted = await originalIdentitySnapshotPersistence(args);
+      process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+      return persisted;
+    };
+    let persistenceSwitchProviderCalls = 0;
+    generationProvider.generate = async () => {
+      persistenceSwitchProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("must-not-switch.png"), fileName: "must-not-switch.png", mimeType: "image/png" }] };
+    };
+    generationRunner.enqueueGenerationJob(persistenceSwitchJob.job.id);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const persistenceSwitch = await generationService.getGenerationJob(persistenceSwitchJob.job.id);
+    expect(persistenceSwitchProviderCalls === 0, "A feature switch closed after snapshot persistence blocks Provider work");
+    expect(persistenceSwitch.job.slots[0].status === "submitting" && !persistenceSwitch.job.slots[0].failureCategory,
+      "The post-persistence feature switch does not rewrite the existing Job into a synthetic failure");
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+
+    const auditsBeforeUnsafeSnapshot = (await readDatabase()).auditLogs.length;
+    await providerRequestSnapshotService.persistProviderRequestSnapshot({
+      jobId: snapshotJob.job.id,
+      slotId: snapshotJob.job.slots[0].id,
+      attempt: 2,
+      snapshot: { ...safeProviderSnapshot, privateUrl: "https://private.example/image.png" }
+    }).then(
+      () => { throw new Error("Unsafe Provider request snapshot must fail"); },
+      (error) => expect(error.code === "PROVIDER_REQUEST_SNAPSHOT_INVALID", "Unsafe snapshots fail with a deterministic code")
+    );
+    expect((await readDatabase()).auditLogs.length === auditsBeforeUnsafeSnapshot, "Unsafe snapshots are rejected without an audit write");
+    await providerRequestSnapshotService.persistProviderRequestSnapshot({
+      jobId: snapshotJob.job.id,
+      slotId: snapshotJob.job.slots[0].id,
+      attempt: 3,
+      snapshot: { ...safeProviderSnapshot, resolution: "1K" }
+    }).then(
+      () => { throw new Error("A downgraded identity snapshot must fail"); },
+      (error) => expect(error.code === "PROVIDER_REQUEST_SNAPSHOT_INVALID", "Snapshot persistence independently requires 2K")
+    );
+    expect((await readDatabase()).auditLogs.length === auditsBeforeUnsafeSnapshot, "A downgraded snapshot is rejected without an audit write");
+
+    const persistenceFailureTask = await taskService.createTask({
+      title: "Snapshot persistence failure", workflowType: "single", imageTypes: ["main"]
+    });
+    const persistenceFailureJob = await createIdentityJob(persistenceFailureTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Never submit without the audit snapshot" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    providerRequestSnapshotService.persistProviderRequestSnapshot = async () => {
+      const error = new Error("snapshot storage unavailable");
+      error.code = "PROVIDER_REQUEST_SNAPSHOT_PERSIST_FAILED";
+      error.failureCategory = "validation";
+      throw error;
+    };
+    let callsAfterPersistenceFailure = 0;
+    generationProvider.generate = async () => {
+      callsAfterPersistenceFailure += 1;
+      return { outputs: [] };
+    };
+    generationRunner.enqueueGenerationJob(persistenceFailureJob.job.id);
+    const failedPersistenceJob = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(persistenceFailureJob.job.id);
+      return detail.job.status === "failed" ? detail : null;
+    });
+    expect(callsAfterPersistenceFailure === 0, "Snapshot persistence failure performs zero Provider/network calls");
+    expect(failedPersistenceJob.job.slots[0].attemptCount === 1, "Snapshot persistence failure does not start a paid retry");
+
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+    const noRetryTask = await taskService.createTask({
+      title: "No automatic identity retry", workflowType: "single", imageTypes: ["main"]
+    });
+    const noRetryJob = await createIdentityJob(noRetryTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Fail once without another paid submission" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      pipelineVersion: "identity_creative_v1",
+      providerContractVersion: "nano-banana-generation-v1"
+    });
+    let identityPaidAttempts = 0;
+    generationProvider.generate = async () => {
+      identityPaidAttempts += 1;
+      const error = new Error("upstream failed");
+      error.providerStatus = "failed";
+      error.failureCategory = "upstream";
+      throw error;
+    };
+    generationRunner.enqueueGenerationJob(noRetryJob.job.id);
+    await waitFor(() => identityPaidAttempts === 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const noRetryResult = await generationService.getGenerationJob(noRetryJob.job.id);
+    expect(noRetryResult.job.status === "failed" && noRetryResult.job.slots[0].attemptCount === 1,
+      "identity_creative_v1 never schedules an automatic paid retry");
+  } finally {
+    generationProvider.compileRequest = originalIdentityCompileRequest;
+    providerRequestSnapshotService.persistProviderRequestSnapshot = originalIdentitySnapshotPersistence;
+    generationProvider.generate = originalIdentityGenerate;
+    if (previousIdentityPipelineEnabled === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    else process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = previousIdentityPipelineEnabled;
   }
 
   const originalExpiredRevisionGenerate = generationProvider.generate;
@@ -95,6 +1081,119 @@ async function main() {
   } finally {
     generationProvider.generate = originalExpiredRevisionGenerate;
   }
+
+  const originalPipelineGateGenerate = generationProvider.generate;
+  const previousPipelineGate = process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  let disabledPipelineProviderCalls = 0;
+  try {
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    generationProvider.generate = async () => {
+      disabledPipelineProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("disabled-pipeline.png"), fileName: "disabled-pipeline.png", mimeType: "image/png" }] };
+    };
+    const disabledPipelineTask = await taskService.createTask({
+      title: "Disabled identity pipeline", workflowType: "single", imageTypes: ["main"]
+    });
+    const disabledPipelineJob = await createIdentityJob(disabledPipelineTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not submit after the pipeline switch closes" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      pipelineVersion: "identity_creative_v1"
+    });
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+    const disabledPipelineBefore = await generationService.getGenerationJob(disabledPipelineJob.job.id);
+    generationRunner.enqueueGenerationJob(disabledPipelineJob.job.id);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const disabledPipeline = await generationService.getGenerationJob(disabledPipelineJob.job.id);
+    expect(disabledPipelineProviderCalls === 0, "Disabled pipeline must not invoke the Provider");
+    expect(JSON.stringify(disabledPipeline) === JSON.stringify(disabledPipelineBefore), "Disabled pipeline leaves the queued Job and slot unchanged");
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    const recoveredDisabledPipelineTask = await taskService.createTask({
+      title: "Recovered disabled identity pipeline", workflowType: "single", imageTypes: ["main"]
+    });
+    const recoveredDisabledPipelineJob = await createIdentityJob(recoveredDisabledPipelineTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Do not recover into a disabled pipeline" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      pipelineVersion: "identity_creative_v1"
+    });
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+    const recoveredDisabledBefore = await generationService.getGenerationJob(recoveredDisabledPipelineJob.job.id);
+    await generationRunner.recoverInterruptedJobs();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const recoveredDisabledPipeline = await generationService.getGenerationJob(recoveredDisabledPipelineJob.job.id);
+    expect(disabledPipelineProviderCalls === 0, "Disabled recovered pipeline must not invoke the Provider");
+    expect(JSON.stringify(recoveredDisabledPipeline) === JSON.stringify(recoveredDisabledBefore),
+      "Disabled startup recovery leaves the existing identity Job unchanged");
+  } finally {
+    generationProvider.generate = originalPipelineGateGenerate;
+    if (previousPipelineGate === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    else process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = previousPipelineGate;
+  }
+
+  const originalSwitchDuringSubmissionGenerate = generationProvider.generate;
+  const originalMarkSlotSubmitting = generationService.markSlotSubmitting;
+  const previousSwitchDuringSubmission = process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  let switchDuringSubmissionProviderCalls = 0;
+  try {
+    process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+    generationProvider.generate = async () => {
+      switchDuringSubmissionProviderCalls += 1;
+      return { outputs: [{ body: Buffer.from("switch-during-submission.png"), fileName: "switch-during-submission.png", mimeType: "image/png" }] };
+    };
+    const switchDuringSubmissionTask = await taskService.createTask({
+      title: "Pipeline closes during submission", workflowType: "single", imageTypes: ["main"]
+    });
+    const switchDuringSubmissionJob = await createIdentityJob(switchDuringSubmissionTask, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Recheck before Provider submission" },
+      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      pipelineVersion: "identity_creative_v1"
+    });
+    generationService.markSlotSubmitting = async (...args) => {
+      const submitted = await originalMarkSlotSubmitting(...args);
+      process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+      return submitted;
+    };
+    generationRunner.enqueueGenerationJob(switchDuringSubmissionJob.job.id);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const switchDuringSubmission = await generationService.getGenerationJob(switchDuringSubmissionJob.job.id);
+    expect(switchDuringSubmissionProviderCalls === 0, "A closed switch between submission and Provider invocation blocks the Provider");
+    expect(switchDuringSubmission.job.slots[0].status === "submitting" && !switchDuringSubmission.job.slots[0].failureCategory,
+      "A switch closed during submission does not rewrite the Job into a synthetic failure");
+  } finally {
+    generationProvider.generate = originalSwitchDuringSubmissionGenerate;
+    generationService.markSlotSubmitting = originalMarkSlotSubmitting;
+    if (previousSwitchDuringSubmission === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    else process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = previousSwitchDuringSubmission;
+  }
+
+  const historicalStandaloneTask = await taskService.createTask({
+    title: "Historical standalone generation", workflowType: "single", imageTypes: ["main"]
+  });
+  const historicalStandaloneJob = await generationService.createGenerationJob(historicalStandaloneTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Read a versionless standalone generation job" },
+    modelConfig: { provider: "mock" }
+  });
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => {
+      if (job.id !== historicalStandaloneJob.job.id) return job;
+      const { pipelineVersion, ...versionlessJob } = job;
+      return versionlessJob;
+    })
+  }));
+  const historicalStandalone = await generationService.getGenerationJob(historicalStandaloneJob.job.id);
+  expect(historicalStandalone.job.pipelineVersion === "legacy_v5", "Historical standalone generation jobs read as legacy_v5");
+  expect(!Object.prototype.hasOwnProperty.call(
+    (await readDatabase()).generationJobs.find((job) => job.id === historicalStandaloneJob.job.id),
+    "pipelineVersion"
+  ), "Historical standalone generation reads do not mutate storage");
 
   const restartExpiredTask = await taskService.createTask({
     title: "Restarted expired revision",
@@ -963,7 +2062,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 70 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 94 }, null, 2));
 }
 
 main().catch((error) => {

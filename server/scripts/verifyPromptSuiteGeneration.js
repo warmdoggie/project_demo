@@ -29,8 +29,12 @@ async function main() {
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";
   process.env.AI_PROVIDER = "mock";
+  process.env.PROMPT_PIPELINE_DEFAULT = "legacy_v5";
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
 
-  const { ensureDatabase, updateDatabase } = require("../repositories/storageRepository");
+  const { ensureDatabase, readDatabase, updateDatabase } = require("../repositories/storageRepository");
+  const generationService = require("../services/generationService");
+  const { compileIdentityExecutionPackage } = require("../services/canonicalIdentityExecutionPackage");
   const promptOptimizationService = require("../services/promptOptimizationService");
   const promptSuiteGenerationService = require("../services/promptSuiteGenerationService");
   const actor = { id: "designer_1", role: "designer" };
@@ -70,11 +74,117 @@ async function main() {
   expect(projected.entries[0].jobId === "job_latest" && projected.entries[0].status === "failed", "Prompt-suite projection selects the latest attempt and retains failure state");
   expect(projected.entries[0].versionId === null && projected.entries[1].versionId === "version_second", "Prompt-suite projection maps versions only from each latest Job");
   expect(projected.entries[1].verificationStatus === "passed" && projected.entries[1].verificationScore === 0.98, "Prompt-suite projection carries fidelity status and score into the canvas");
+  const identityAsset = { id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" };
+  const identityReference = { assetId: "asset_standard", role: "canonical_product_identity", order: 0 };
+  const identityConcept = { conceptId: "identity-contract", bigIdea: "Exact product identity", visualMetaphor: "The product anchors the scene" };
+  const identityAssignment = { slotInstanceId: "hero:1", viewAngle: "front", compositionFamily: "single_focus", contactMode: "none" };
+  const identityCreativePlan = {
+    slotType: "hero", slotInstanceId: "hero:1", slotIndex: 1, conceptId: identityConcept.conceptId,
+    diversityAssignment: identityAssignment, layoutIr: { layoutFamily: "single_focus" },
+    copy: { source: "none", text: null, factRef: null }
+  };
+  const identityVersions = {
+    compilerVersion: "identity-creative-compiler-v1",
+    identitySchemaVersion: "product-identity-ir-v2",
+    creativeSchemaVersion: "identity-creative-item-v1",
+    layoutSchemaVersion: "layout-ir-v1"
+  };
+  const identityPlan = {
+    id: "plan_identity_contract", taskId: "task_suite", status: "confirmed", pipelineVersion: "identity_creative_v1",
+    creativeRevision: 2,
+    suiteSlots: [{ slotInstanceId: "hero:1", slotIndex: 1, slotType: "hero", userDirection: "" }],
+    factsSnapshot: { productName: "Six Slot Lip Color", skuFacts: [] }, claimRegistry: [],
+    productIdentityIr: {
+      schemaVersion: "product-identity-ir-v2", referenceAssets: [identityReference],
+      components: [{ componentId: "product_body", name: "Product body", geometry: "verified pack", proportions: "verified proportions", material: "verified material", color: "verified color", evidence: [{ assetId: "asset_standard", region: [0, 0, 1, 1] }] }],
+      relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [], verifiedFacts: {},
+      mustPreserve: ["product_body"], allowedChanges: []
+    },
+    productVisualIr: { productCount: 1 }, styleIr: null, styleReferenceAssetIds: [],
+    conceptSet: { concepts: [identityConcept] }, diversityAssignments: [identityAssignment],
+    hardRequirementSnapshot: { bySlot: { "hero:1": {} } }, versionBundle: identityVersions
+  };
+  const identityCompiled = compileIdentityExecutionPackage({
+    plan: identityPlan,
+    creativeItem: identityCreativePlan,
+    concept: identityConcept,
+    assets: [{ ...identityAsset, ...identityReference }],
+    hardRequirements: {},
+    versions: identityVersions
+  });
+  const identityItem = {
+    id: "item_identity_contract", planId: identityPlan.id, taskId: "task_suite", pipelineVersion: "identity_creative_v1",
+    creativeRevision: 2,
+    slotType: "hero", slotInstanceId: "hero:1", slotIndex: 1, conceptId: identityConcept.conceptId,
+    diversityAssignment: identityAssignment, layoutIr: identityCreativePlan.layoutIr, copy: identityCreativePlan.copy,
+    hardRequirements: {}, creativePlan: identityCreativePlan, ...identityCompiled,
+    chinesePrompt: identityCompiled.renderedPromptText,
+    negativePrompt: identityCompiled.negativeInstructions.map((instruction) => instruction.text || instruction).join("，"),
+    lockedFacts: ["product_body"], standardAssetIds: ["asset_standard"], styleReferenceAssetIds: [], englishAdCopy: "",
+    promptVersion: 1
+  };
   await updateDatabase((db) => ({
     ...db,
     tasks: [{ id: "task_suite", title: "Six Slot Lip Color", platform: "TEMU", workflowType: "suite", imageTypes: [], ownerUserId: actor.id, ownershipState: "owned" }],
-    assets: [{ id: "asset_standard", taskId: "task_suite", type: "product_standard", url: "/mock/standard.png" }]
+    assets: [identityAsset],
+    promptOptimizationPlans: [identityPlan],
+    promptOptimizationItems: [
+      { ...identityItem, id: "item_identity_stale", creativeRevision: 1, status: "stale" },
+      identityItem
+    ]
   }));
+
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+  const versionedJobInput = {
+    requestedCount: 1,
+    imageType: "main",
+    inputAssetIds: ["asset_standard"],
+    promptOptimizationItemId: "item_identity_contract",
+    prompt: {
+      userPrompt: identityCompiled.renderedPromptText,
+      renderedPromptText: identityCompiled.renderedPromptText,
+      negativeInstructions: identityCompiled.negativeInstructions.map((instruction) => instruction.text || instruction),
+      assetManifest: identityCompiled.assetManifest,
+      inputFingerprint: identityCompiled.inputFingerprint
+    },
+    pipelineVersion: "identity_creative_v1",
+    compilerVersion: "identity-creative-compiler-v1",
+    identitySchemaVersion: "product-identity-ir-v2",
+    providerContractVersion: "nano-banana-generation-v1",
+    operationMode: "guided_edit",
+    assetRoles: { sourceImageId: "asset_standard", replacementReferenceIds: [], referenceIds: [] },
+    lockedElements: ["canonical product identity"],
+    allowedChanges: ["creative scene and layout only"],
+    modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" }
+  };
+  const { job: versionedJob } = await generationService.createGenerationJob("task_suite", versionedJobInput, actor);
+  expect(versionedJob.modelConfig.resolution === "2K", "Generation jobs preserve model resolution");
+  expect(versionedJob.pipelineVersion === "identity_creative_v1", "Generation jobs preserve the selected pipeline version");
+  expect(versionedJob.compilerVersion === "identity-creative-compiler-v1", "Generation jobs preserve the compiler version");
+  expect(versionedJob.identitySchemaVersion === "product-identity-ir-v2", "Generation jobs preserve the identity schema version");
+  expect(versionedJob.providerContractVersion === "nano-banana-generation-v1", "Generation jobs preserve the provider contract version");
+  const currentRevisionSuite = await startPromptSuiteGeneration(identityPlan.id, {}, "designer_1");
+  expect(currentRevisionSuite.jobs.length === 1
+    && currentRevisionSuite.jobs[0].job.promptOptimizationItemId === identityItem.id,
+  "Identity suite generation ignores auditable stale Prompt Items and uses only the confirmed current revision");
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
+  await expectReject(
+    () => generationService.createGenerationJob("task_suite", versionedJobInput, actor),
+    "PIPELINE_DISABLED",
+    "Disabled identity pipeline rejects new generation jobs"
+  );
+  const jobsBeforeUnsupportedPipeline = (await readDatabase()).generationJobs.length;
+  await expectReject(
+    () => generationService.createGenerationJob("task_suite", {
+      ...versionedJobInput,
+      pipelineVersion: "typo",
+      operationMode: "generate"
+    }, actor),
+    "UNSUPPORTED_PIPELINE",
+    "Unsupported pipeline rejects direct generation job creation"
+  );
+  expect((await readDatabase()).generationJobs.length === jobsBeforeUnsupportedPipeline,
+    "Unsupported pipeline creates no generation job");
 
   const created = await createPromptOptimization({
     taskId: "task_suite",
@@ -120,6 +230,9 @@ async function main() {
   expect(new Set(result.jobs.map((entry) => entry.job.id)).size === 6, "Slots must not share a Generation Job");
   expect(new Set(result.jobs.map((entry) => entry.job.canvasSlotId)).size === 6, "Jobs must bind to distinct slot instances");
   expect(result.jobs.every((entry) => entry.job.promptOptimizationItemId), "Every job must retain its Prompt item");
+  expect(result.jobs.every((entry) => entry.job.pipelineVersion === "legacy_v5"), "Every new suite job persists the legacy pipeline version");
+  expect(result.jobs.every((entry) => entry.job.compilerVersion === "prompt-compiler-v5"), "Every suite job persists its compiler version");
+  expect(result.jobs.every((entry) => entry.job.providerContractVersion === "apimart-gemini-v1"), "Every suite job persists its provider contract version");
   for (const entry of result.jobs) {
     const item = planned.items.find((candidate) => candidate.id === entry.job.promptOptimizationItemId);
     expect(item, "Every suite job maps to its compiled Prompt item");
@@ -134,11 +247,20 @@ async function main() {
   );
   expect(result.jobs.map((entry) => entry.slotIndex).join(",") === "1,2,3,4,5,6", "Suite jobs must retain display order");
 
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => {
+      if (job.id !== result.jobs[0].job.id) return job;
+      const { pipelineVersion, ...legacyJob } = job;
+      return legacyJob;
+    })
+  }));
   const repeated = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(
     repeated.jobs.every((entry, index) => entry.job.id === result.jobs[index].job.id),
     "Initial suite start must be idempotent per slot"
   );
+  expect(repeated.jobs[0].job.pipelineVersion === "legacy_v5", "Historical generation jobs without a pipeline version read as legacy_v5");
 
   const failedFirstJobId = result.jobs[0].job.id;
   await updateDatabase((db) => ({
@@ -151,6 +273,7 @@ async function main() {
   }));
   const retriedFailed = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(retriedFailed.jobs[0].job.id !== failedFirstJobId, "A persisted failed Prompt slot starts a new generation attempt");
+  expect(retriedFailed.jobs[0].job.pipelineVersion === "legacy_v5", "An explicit suite-start request retries through the legacy pipeline");
   expect(retriedFailed.jobs.slice(1).every((entry, index) => entry.job.id === result.jobs[index + 1].job.id), "Non-failed Prompt slots retain their idempotent jobs");
   const repeatedRetry = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(repeatedRetry.jobs[0].job.id === retriedFailed.jobs[0].job.id, "A refreshed suite reuses the latest non-failed retry instead of the original failed Job");

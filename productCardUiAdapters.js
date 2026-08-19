@@ -25,7 +25,7 @@
 
   function buildProductCardMaterialFeedback(workflow, result) {
     const inputId = {
-      promptOptimization: "temuStandardFiles",
+      promptOptimization: "temuProductIdentityFiles",
       single: "singleProductFile"
     }[workflow] || "";
     if (!inputId) return { inputId: "", items: [] };
@@ -360,6 +360,7 @@
     const chooser = options.productCardChooser;
     const productCardSubmission = await chooser.prepareProductCardSubmission("promptOptimization", () => {
       input = options.collectInput();
+      if (input.pipelineVersion === "identity_creative_v1") return {};
       return {
         productName: input.productName,
         brand: input.brand,
@@ -374,13 +375,15 @@
         afterSales: input.afterSales
       };
     });
+    const identityMode = input.pipelineVersion === "identity_creative_v1";
+    const taskProductName = identityMode ? "待识别产品" : input.productName || "待识别产品";
     const taskInput = {
-      title: `${input.productName} · TEMU Prompt 优化`,
-      productName: input.productName,
+      title: `${taskProductName} · TEMU Prompt 优化`,
+      productName: taskProductName,
       clientSubmissionId: input.clientSubmissionId,
       imageTypes: input.suiteSlots.map((slot) => slot.slotType),
-      visualStyle: input.visualStyle,
-      sellingPoints: input.claims.join("；")
+      visualStyle: identityMode ? "" : input.visualStyle,
+      sellingPoints: identityMode ? "" : input.claims.join("；")
     };
     let task = input.existingTask?.id ? input.existingTask : null;
     let productCardAssets = [];
@@ -393,7 +396,7 @@
     } else {
       task = await chooser.createBackendTask("suite", {
         ...taskInput,
-        productFacts: productCardSubmission.productFacts,
+        ...(identityMode ? {} : { productFacts: productCardSubmission.productFacts }),
         productCardSource: null
       });
     }
@@ -421,15 +424,21 @@
       productCardSubmission,
       standardAssets.map((asset) => asset.id)
     );
-    validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
+    if (!identityMode) {
+      validatePromptOptimizationRequiredFacts(input.selectedSlotIds, productFacts);
+    }
     const created = await options.apiRequest("/api/prompt-optimizations", {
       method: "POST",
       body: {
         taskId: task.id,
-        productFacts,
+        pipelineVersion: input.pipelineVersion,
+        ...(identityMode ? {} : { productFacts }),
         suiteSlots: input.suiteSlots,
         styleReferenceAssetIds: styleAssets.map((asset) => asset.id),
-        visualStyle: input.visualStyle
+        visualStyle: identityMode ? "" : input.visualStyle,
+        productIdentityAssetIds: standardAssets.map((asset) => asset.id),
+        creativeReferenceAssetIds: styleAssets.map((asset) => asset.id),
+        userDirection: input.userDirection
       }
     });
     if (typeof options.onPlanCreated === "function") options.onPlanCreated(created.plan);

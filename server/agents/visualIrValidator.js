@@ -1,5 +1,6 @@
 const { createHttpError } = require("../utils/errors");
 const { assertGeneratedChinese } = require("../services/promptReviewLocalization");
+const { validateProductIdentityIr } = require("../services/productIdentityIr");
 
 const STYLE_IR_ENUMS = Object.freeze({
   visualDensity: Object.freeze(["low", "medium", "high"]),
@@ -173,4 +174,4 @@ function validateStyleIr(value, assets = []) {
   return JSON.parse(JSON.stringify(ir));
 }
 
-module.exports = { validateProductVisualIr, validateStyleIr };
+module.exports = { validateProductIdentityIr, validateProductVisualIr, validateStyleIr };

@@ -3,7 +3,7 @@ const { isAuthRequired } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 const { getStorageDriverName } = require("../repositories/storageRepository");
 const { getPromptAgentReadiness } = require("../config/providerReadiness");
-const { ROLE_SPECS, getPromptRoleReadiness } = require("../config/promptModelRoles");
+const { CONFIGURED_ROLE_SPECS, getPromptRoleReadiness } = require("../config/promptModelRoles");
 
 const router = express.Router();
 
@@ -15,7 +15,7 @@ router.get("/", async (req, res, next) => {
       authRequired: isAuthRequired(),
       providers: {
         promptAgent: getPromptAgentReadiness(),
-        promptModelRoles: Object.fromEntries(Object.keys(ROLE_SPECS).map((role) => [role, getPromptRoleReadiness(role).status]))
+        promptModelRoles: Object.fromEntries(Object.keys(CONFIGURED_ROLE_SPECS).map((role) => [role, getPromptRoleReadiness(role).status]))
       },
       storage: {
         type: getStorageDriverName()

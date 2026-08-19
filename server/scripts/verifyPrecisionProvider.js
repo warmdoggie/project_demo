@@ -23,6 +23,14 @@ async function main() {
     buildApimartGuidedEditFields({}, { referenceImageUrls: ["source", "reference"] }),
     { size: "1:1", resolution: "1K" }
   );
+  assert.deepEqual(
+    buildApimartGuidedEditFields(
+      { modelConfig: { size: "4:5", resolution: "2K" } },
+      { referenceImageUrls: ["canonical", "detail"] }
+    ),
+    { size: "4:5", resolution: "1K" },
+    "Legacy guided-edit must ignore caller resolution and retain the frozen 1K default"
+  );
   assert.throws(
     () => buildApimartGuidedEditFields({}, { referenceImageUrls: [] }),
     (error) => error.code === "VALIDATION_ERROR"
@@ -208,7 +216,7 @@ async function main() {
 
   delete process.env.APIMART_EXACT_EDIT_ENABLED;
   delete process.env.APIMART_IMAGE_MODEL;
-  console.log(JSON.stringify({ ok: true, cases: 23, storageDir: process.env.STORAGE_DIR }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 24, storageDir: process.env.STORAGE_DIR }, null, 2));
 }
 
 main().catch((error) => {

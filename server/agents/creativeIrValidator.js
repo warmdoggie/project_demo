@@ -1,6 +1,8 @@
 const { createHttpError } = require("../utils/errors");
 const { getSlotSkill } = require("../services/temuSlotSkills");
 const { assertGeneratedChinese } = require("../services/promptReviewLocalization");
+const { findCommercialCopySemantics } = require("../services/commercialCopySemantics");
+const { reusesVisualIdentityText } = require("../services/visualIdentityCopyAuthorization");
 
 const ENUMS = Object.freeze({
   shotType: ["medium_closeup", "closeup", "wide", "full", "macro", "detail", "grid"],
@@ -24,7 +26,7 @@ const TOKEN_ENUMS = Object.freeze({
   propPosition: ["bottom_center", "bottom_left", "bottom_right", "foreground_left", "foreground_right", "background_left", "background_right"],
   grouping: ["single", "paired", "compact", "series"],
   occlusion: ["none", "partial"],
-  contactSurface: ["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"]
+  contactSurface: ["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface", "none", "handheld", "in_use", "natural_surface", "designed_surface"]
 });
 const CREATIVE_IR_ENUMS = Object.freeze({ ...ENUMS, ...TOKEN_ENUMS });
 
@@ -81,6 +83,121 @@ function number(value, field, min, max, integer = false) {
 function stringList(value, field, { min = 0, max = 8 } = {}) {
   if (!Array.isArray(value) || value.length < min || value.length > max) fail(`${field} has an invalid item count`, { field, min, max });
   return value.map((item, index) => text(item, `${field}[${index}]`, 120));
+}
+
+const LAYOUT_IR_FIELDS = Object.freeze([
+  "layoutFamily", "readingOrder", "primaryFocus", "secondaryFocus", "readingMotion", "productCopyRelationship",
+  "productZone", "headlineZone", "supportingCopyZone", "calloutZones", "visualBalance", "typographyCharacter",
+  "headlineScale", "copyDensity", "alignmentLogic", "overlapPolicy", "safeRegions", "rationale"
+]);
+
+function nullableText(value, field, maxLength = 500) {
+  return value === null ? null : text(value, field, maxLength);
+}
+
+function validateLayoutIr(value) {
+  const layout = object(value, "layoutIr");
+  exactKeys(layout, LAYOUT_IR_FIELDS, "layoutIr");
+  const result = {
+    layoutFamily: text(layout.layoutFamily, "layoutIr.layoutFamily", 120),
+    readingOrder: stringList(layout.readingOrder, "layoutIr.readingOrder", { min: 1, max: 12 }),
+    primaryFocus: text(layout.primaryFocus, "layoutIr.primaryFocus", 200),
+    secondaryFocus: nullableText(layout.secondaryFocus, "layoutIr.secondaryFocus", 200),
+    readingMotion: text(layout.readingMotion, "layoutIr.readingMotion", 300),
+    productCopyRelationship: text(layout.productCopyRelationship, "layoutIr.productCopyRelationship", 500),
+    productZone: text(layout.productZone, "layoutIr.productZone", 120),
+    headlineZone: nullableText(layout.headlineZone, "layoutIr.headlineZone", 120),
+    supportingCopyZone: nullableText(layout.supportingCopyZone, "layoutIr.supportingCopyZone", 120),
+    calloutZones: stringList(layout.calloutZones, "layoutIr.calloutZones", { max: 12 }),
+    visualBalance: text(layout.visualBalance, "layoutIr.visualBalance", 120),
+    typographyCharacter: text(layout.typographyCharacter, "layoutIr.typographyCharacter", 200),
+    headlineScale: enumValue(layout.headlineScale, ["none", "small", "medium", "large", "dominant"], "layoutIr.headlineScale"),
+    copyDensity: enumValue(layout.copyDensity, ["none", "low", "medium", "high"], "layoutIr.copyDensity"),
+    alignmentLogic: text(layout.alignmentLogic, "layoutIr.alignmentLogic", 300),
+    overlapPolicy: text(layout.overlapPolicy, "layoutIr.overlapPolicy", 300),
+    safeRegions: stringList(layout.safeRegions, "layoutIr.safeRegions", { min: 1, max: 12 }),
+    rationale: text(layout.rationale, "layoutIr.rationale", 800)
+  };
+  if (result.copyDensity === "none" && (result.headlineZone !== null || result.supportingCopyZone !== null || result.calloutZones.length)) {
+    fail("Copy-free Layout IR cannot reserve copy zones", { field: "layoutIr.copyDensity" });
+  }
+  return JSON.parse(JSON.stringify(result));
+}
+
+function identityOnlyText(productIdentity) {
+  return ["textAnchors", "logoAnchors", "visualObservations"]
+    .flatMap((field) => Array.isArray(productIdentity?.[field]) ? productIdentity[field] : [])
+    .filter((item) => item?.authorization === "visual_identity_only")
+    .flatMap((item) => [item.text, item.value, item.name, item.label, item.content, item.copy])
+    .map((item) => String(item || "").trim())
+    .filter(Boolean);
+}
+
+function verifiedFactMap(value) {
+  const result = new Map();
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      if (item.status && !["verified", "approved"].includes(item.status)) continue;
+      const id = String(item.factId || item.claimId || item.id || "").trim();
+      const factValue = item.value ?? item.text ?? item.copy ?? item.claim;
+      if (id && ["string", "number"].includes(typeof factValue)) result.set(id, String(factValue).trim());
+    }
+    return result;
+  }
+  if (!value || typeof value !== "object") return result;
+  for (const [key, factValue] of Object.entries(value)) {
+    if (["string", "number"].includes(typeof factValue)) result.set(key, String(factValue).trim());
+    else if (Array.isArray(factValue)) {
+      for (const [id, nestedValue] of verifiedFactMap(factValue)) result.set(id, nestedValue);
+    }
+  }
+  return result;
+}
+
+function validateIdentityCreativeItem(value, context = {}) {
+  const item = object(value, "identityCreativeItem");
+  exactKeys(item, ["slotType", "slotInstanceId", "slotIndex", "conceptId", "diversityAssignment", "layoutIr", "copy"], "identityCreativeItem");
+  const copy = object(item.copy, "identityCreativeItem.copy");
+  exactKeys(copy, ["source", "text", "factRef"], "identityCreativeItem.copy");
+  const source = enumValue(copy.source, ["verified_claim", "product_observation", "none"], "identityCreativeItem.copy.source");
+  const copyText = nullableText(copy.text, "identityCreativeItem.copy.text", 300);
+  const factRef = nullableText(copy.factRef, "identityCreativeItem.copy.factRef", 120);
+  if (copyText !== null && reusesVisualIdentityText(copyText, identityOnlyText(context.productIdentity))) {
+    fail("Visual-identity-only text cannot be used as ad copy", { field: "identityCreativeItem.copy.text" });
+  }
+  if (source === "none" && (copyText !== null || factRef !== null)) {
+    fail("Copy source none requires null text and factRef", { field: "identityCreativeItem.copy" });
+  }
+  if (source !== "none" && copyText === null) fail("Copy text is required when a copy source is selected", { field: "identityCreativeItem.copy.text" });
+  if (source === "verified_claim") {
+    if (factRef === null || verifiedFactMap(context.verifiedFacts).get(factRef) !== copyText) {
+      fail("Verified claim copy must exactly match a supplied verified fact", { field: "identityCreativeItem.copy" });
+    }
+  }
+  if (source === "product_observation") {
+    fail("Visual observations cannot authorize advertising copy; use an exact verified factRef", { field: "identityCreativeItem.copy" });
+  }
+  const commercialCopyFindings = findCommercialCopySemantics(item.layoutIr, "identityCreativeItem.layoutIr");
+  if (commercialCopyFindings.length) {
+    fail("Layout IR contains advertising-copy semantics outside the authorized copy field", {
+      field: commercialCopyFindings[0].path,
+      findings: commercialCopyFindings
+    });
+  }
+  const diversityAssignment = object(item.diversityAssignment, "identityCreativeItem.diversityAssignment");
+  if (Object.hasOwn(diversityAssignment, "contactMode")) {
+    enumValue(diversityAssignment.contactMode, ["none", "handheld", "in_use", "natural_surface", "designed_surface"], "identityCreativeItem.diversityAssignment.contactMode");
+  }
+  return JSON.parse(JSON.stringify({
+    slotType: text(item.slotType, "identityCreativeItem.slotType", 100),
+    slotInstanceId: text(item.slotInstanceId, "identityCreativeItem.slotInstanceId", 120),
+    slotIndex: number(item.slotIndex, "identityCreativeItem.slotIndex", 1, 1000, true),
+    conceptId: text(item.conceptId, "identityCreativeItem.conceptId", 120),
+    diversityAssignment,
+    layoutIr: validateLayoutIr(item.layoutIr),
+    copy: { source, text: copyText, factRef }
+  }));
 }
 
 function normalizeCreativeIrFactReferences(items, factRegistry) {
@@ -248,4 +365,4 @@ function validateCreativeIr(items, slots, factRegistry, context = {}) {
   return items.map((item, index) => validateCreativeItem(item, slots[index], factRegistry, context));
 }
 
-module.exports = { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, validateCreativeIr };
+module.exports = { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem, validateLayoutIr };

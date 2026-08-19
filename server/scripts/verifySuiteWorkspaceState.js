@@ -15,6 +15,8 @@ assert.throws(() => suiteWorkspaceKey({ source: "anything", id: "task_a" }), /wo
 
 const blank = createEmptySuiteSnapshot({ source: "local-draft", id: "draft_b" });
 assert.equal(blank.formValues.temuProductName, "");
+assert.equal(blank.formValues.temuPromptPipelineVersion, "");
+assert.equal(blank.formValues.temuCreativeDirection, "");
 assert.equal(blank.plan, null);
 assert.deepEqual(blank.items, []);
 assert.deepEqual(blank.versions, []);
@@ -34,6 +36,27 @@ assert.equal(draft.formValues.temuProductName, "Product A");
 assert.equal(draft.formValues.temuBrand, "");
 assert.equal(draft.stage, "prompts");
 assert.equal(draft.clientSubmissionId, "submission_a");
+
+const historicalDraft = snapshotFromDraft({
+  id: "draft_pre_task_8",
+  formState: { formValues: { temuProductName: "Historical classic" } },
+  selectedAssets: [
+    { inputId: "temuStandardFiles", assetIds: ["product_front", "product_detail"] },
+    { inputId: "temuStyleReferenceFiles", assetIds: ["style_first", "style_second"] }
+  ],
+  attachments: [
+    { inputId: "temuStandardFiles", file: { name: "front.png" } },
+    { inputId: "temuStyleReferenceFiles", file: { name: "style.png" } }
+  ]
+});
+assert.deepEqual(historicalDraft.selectedAssets, [
+  { inputId: "temuProductIdentityFiles", assetIds: ["product_front", "product_detail"] },
+  { inputId: "temuCreativeReferenceFiles", assetIds: ["style_first", "style_second"] }
+], "Pre-Task-8 asset selections migrate input ids without changing selection order");
+assert.deepEqual(historicalDraft.attachments.map((entry) => [entry.inputId, entry.file.name]), [
+  ["temuProductIdentityFiles", "front.png"],
+  ["temuCreativeReferenceFiles", "style.png"]
+], "Pre-Task-8 local attachments retain their product/reference association during hydration");
 
 const impossiblePromptResults = snapshotFromDraft({
   id: "draft_impossible_prompts",
@@ -95,6 +118,9 @@ assert.equal(restored.formValues.temuSkus, "sku_a | Rose");
 assert.equal(restored.formValues.temuUsageAdvice, "Use daily");
 assert.equal(restored.formValues.temuModelProfile, "Adult model");
 assert.equal(restored.formValues.temuVisualStyle, "Clean studio");
+assert.equal(restored.formValues.temuPromptPipelineVersion, "legacy_v5",
+  "A historical server Plan without a version remains on the legacy fallback");
+assert.equal(restored.formValues.temuCreativeDirection, "");
 assert.deepEqual(restored.selectedAssets.map((asset) => asset.id), ["standard_a", "primary_a", "angle_a", "style_a", "generated_a"]);
 assert.deepEqual(restored.standardAssets.map((asset) => asset.id), ["standard_a", "primary_a", "angle_a"]);
 assert.deepEqual(restored.styleAssets.map((asset) => asset.id), ["style_a"]);
@@ -102,6 +128,21 @@ assert.deepEqual(restored.generatedAssets.map((asset) => asset.id), ["generated_
 assert.deepEqual(restored.generatedImages.map((asset) => asset.id), ["generated_a"]);
 assert.equal(restored.stage, "results");
 assert.equal(deriveSuiteStage(restored), "results");
+
+const restoredIdentity = snapshotFromTaskDetail({
+  task: { id: "task_identity_restore", workflowType: "suite" },
+  assets: [{ id: "identity_front", type: "product_standard" }],
+  promptOptimization: {
+    plan: {
+      id: "plan_identity_restore", pipelineVersion: "identity_creative_v1", status: "planned",
+      userDirection: "更年轻大胆，但保持产品绝对保真", factsSnapshot: { sourceAssetIds: ["identity_front"] }
+    },
+    items: []
+  }
+});
+assert.equal(restoredIdentity.formValues.temuPromptPipelineVersion, "identity_creative_v1");
+assert.equal(restoredIdentity.formValues.temuCreativeDirection, "更年轻大胆，但保持产品绝对保真",
+  "An identity server Plan hydrates its persisted creative direction into the workspace");
 
 const mutablePlan = { suiteSlots: [{ slotType: "hero" }] };
 const isolated = snapshotFromDraft({ id: "draft_clone", formState: { plan: mutablePlan } });
@@ -148,4 +189,4 @@ for (const key of ["local-draft:draft_b", "server-task:task_a", "server-task:tas
   assert.equal(store.get(key), null, `Session purge must remove cached suite partition ${key}`);
 }
 
-console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));

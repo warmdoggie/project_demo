@@ -10,6 +10,34 @@ async function analyzeProduct({ assets }) {
   };
 }
 
+async function analyzeProductIdentity({ assets }) {
+  const legacy = await analyzeProduct({ assets });
+  const canonical = assets[0];
+  return {
+    data: {
+      productVisualIr: legacy.data,
+      visualAnalysis: {
+        productCount: 1,
+        referenceAssets: assets.map((asset, index) => ({
+          assetId: asset.id,
+          role: index === 0 ? "canonical_product_identity" : "product_identity_detail",
+          view: index === 0 ? "front" : "detail",
+          confidence: 1
+        })),
+        components: [{
+          componentId: "product_body", type: "body", name: "参考图所示产品主体", parentComponentId: null,
+          geometry: "参考图所示瓶身", material: "参考图所示材质", color: "参考图所示颜色",
+          evidence: [{ assetId: canonical.id, region: [0, 0, 1, 1], confidence: 1 }]
+        }],
+        relations: [], textAnchors: [], logoAnchors: [], colorRegions: [], materialRegions: [],
+        visualObservations: [], uncertainties: [], blockingIssues: []
+      }
+    },
+    meta: { ...legacy.meta, contractVersion: "product_identity_analysis.v1" },
+    sourceAssetIds: legacy.sourceAssetIds
+  };
+}
+
 async function analyzeStyle({ assets }) {
   return {
     data: {
@@ -45,4 +73,4 @@ async function analyzeDirect({ assets }) {
   };
 }
 
-module.exports = { analyzeDirect, analyzeProduct, analyzeStyle };
+module.exports = { analyzeDirect, analyzeProduct, analyzeProductIdentity, analyzeStyle };

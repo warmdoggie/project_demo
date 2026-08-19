@@ -1,5 +1,6 @@
 const { createHttpError } = require("../utils/errors");
 const { assetToDataUrl } = require("../services/imageContentService");
+const { identityAnchorCatalog } = require("../services/fidelityRepairPlanner");
 
 const REQUIRED_CHECK_KEYS = [
   "package_text", "logo", "sku", "product_count", "package_shape",
@@ -10,8 +11,10 @@ const PRECISION_REQUIRED_CHECK_KEYS = [
   "source_preservation", "product_facts", "replacement_match", "local_blend"
 ];
 
-function mockChecks(generatedAsset) {
-  const evidence = generatedAsset?.metadata?.fidelityChecks;
+function mockChecks(generatedAsset, pipelineVersion) {
+  const evidence = pipelineVersion === "identity_creative_v1"
+    ? generatedAsset?.metadata?.identityFidelityChecks
+    : generatedAsset?.metadata?.fidelityChecks;
   if (Array.isArray(evidence) && evidence.length) return evidence;
   return REQUIRED_CHECK_KEYS.map((key) => ({
     key,
@@ -20,6 +23,37 @@ function mockChecks(generatedAsset) {
     score: 0,
     reason: "Mock provider cannot inspect image pixels"
   }));
+}
+
+function identityInspectorText(input) {
+  const anchors = identityAnchorCatalog(input.productIdentityIr);
+  return [
+    "Compare the server-owned product identity evidence with the generated ecommerce image.",
+    "Return strict JSON: {\"checks\":[{\"anchorId\":string,\"required\":true,\"expected\":object,\"actual\":object|string|null,\"status\":\"passed\"|\"failed\"|\"unknown\",\"confidence\":number,\"evidence\":[{\"assetId\":string,\"region\":[number,number,number,number],\"confidence\":number}]}]}.",
+    `Use exactly this server-owned anchor catalog: ${JSON.stringify(anchors.map((anchor) => ({ anchorId: anchor.anchorId, expected: anchor.expected, referenceEvidence: anchor.evidence })))}.`,
+    "Do not invent, rename, omit, or add anchor IDs. Every catalog anchor is required regardless of any model preference.",
+    `Every generated-image evidence entry must use assetId ${JSON.stringify(String(input.generatedAsset?.id || ""))} and normalized [x1,y1,x2,y2] coordinates.`,
+    "Use status unknown whenever the generated evidence is missing, occluded, ambiguous, or below 0.8 confidence. Never infer a pass or failure without visible evidence.",
+    "Only assess immutable product identity. Do not grade scene, layout, advertising copy, style, or suite diversity.",
+    "Write actual observations in concise Simplified Chinese.",
+    "The following images are product identity standards, followed by the generated image."
+  ].join("\n");
+}
+
+function legacyInspectorText(input) {
+  return [
+    "Compare the standard product images with the generated ecommerce image.",
+    "Return strict JSON: {\"checks\":[{\"key\":string,\"required\":boolean,\"state\":\"match\"|\"mismatch\"|\"unknown\",\"score\":number,\"reason\":string}]}",
+    `Required keys: ${REQUIRED_CHECK_KEYS.join(", ")}.`,
+    `Locked facts: ${JSON.stringify(input.lockedFacts)}.`,
+    `Expected English ad copy: ${input.englishAdCopy}.`,
+    "For english_ad_copy, require the expected English ad copy to appear exactly without translation or rewriting.",
+    "For unapproved_text, mark mismatch: No Chinese advertising text or text other than the expected English ad copy may be added to the generated image.",
+    "Original brand, logo, SKU, color number, and package text visible in the standard product images are allowed original package text, not unapproved added text.",
+    "Use unknown whenever text or visual evidence is not clear enough. Never infer a match without visible evidence.",
+    "Write every check reason in Simplified Chinese.",
+    "The following images are standards, followed by the generated image."
+  ].join("\n");
 }
 
 function extractJson(value) {
@@ -53,19 +87,9 @@ async function verifyWithConfig(input, config = {}) {
   const content = [
     {
       type: "text",
-      text: [
-        "Compare the standard product images with the generated ecommerce image.",
-        "Return strict JSON: {\"checks\":[{\"key\":string,\"required\":boolean,\"state\":\"match\"|\"mismatch\"|\"unknown\",\"score\":number,\"reason\":string}]}",
-        `Required keys: ${REQUIRED_CHECK_KEYS.join(", ")}.`,
-        `Locked facts: ${JSON.stringify(input.lockedFacts)}.`,
-        `Expected English ad copy: ${input.englishAdCopy}.`,
-        "For english_ad_copy, require the expected English ad copy to appear exactly without translation or rewriting.",
-        "For unapproved_text, mark mismatch: No Chinese advertising text or text other than the expected English ad copy may be added to the generated image.",
-        "Original brand, logo, SKU, color number, and package text visible in the standard product images are allowed original package text, not unapproved added text.",
-        "Use unknown whenever text or visual evidence is not clear enough. Never infer a match without visible evidence.",
-        "Write every check reason in Simplified Chinese.",
-        "The following images are standards, followed by the generated image."
-      ].join("\n")
+      text: input.pipelineVersion === "identity_creative_v1"
+        ? identityInspectorText(input)
+        : legacyInspectorText(input)
     },
     ...standardUrls.filter(Boolean).map((url) => ({ type: "image_url", image_url: { url } })),
     { type: "text", text: "Generated image:" },
@@ -112,7 +136,7 @@ async function verifyWithOpenAICompatible(input) {
 
 async function verifyProductFidelity(input) {
   const provider = String(process.env.FIDELITY_PROVIDER || "mock").toLowerCase();
-  if (provider === "mock") return { provider, checks: mockChecks(input.generatedAsset) };
+  if (provider === "mock") return { provider, checks: mockChecks(input.generatedAsset, input.pipelineVersion) };
   if (provider === "apimart" || provider === "openai-compatible") {
     const startedAt = Date.now();
     const result = await verifyWithOpenAICompatible(input);

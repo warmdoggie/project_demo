@@ -25,6 +25,22 @@ function verify() {
   });
   expect(development.errors.length === 0, "Development mock configuration should be valid");
 
+  const safePipelineDefaults = validateRuntimeConfig({
+    NODE_ENV: "development",
+    AI_PROVIDER: "mock",
+    PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+    PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "false"
+  });
+  expect(safePipelineDefaults.errors.length === 0, "Safe prompt pipeline defaults should be valid");
+  const unsupportedPipelineDefault = validateRuntimeConfig({
+    NODE_ENV: "development",
+    AI_PROVIDER: "mock",
+    PROMPT_PIPELINE_DEFAULT: "unknown_pipeline"
+  });
+  expect(unsupportedPipelineDefault.errors.includes(
+    "PROMPT_PIPELINE_DEFAULT must be one of: legacy_v5, identity_creative_v1"
+  ), "Prompt pipeline default should reject unregistered versions");
+
   const retiredStorage = validateRuntimeConfigRaw({
     NODE_ENV: "development",
     STORAGE_DRIVER: "sqlite",

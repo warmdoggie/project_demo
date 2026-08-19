@@ -9808,6 +9808,54 @@ html[data-theme="day"] .user-card {
   font-size: 12px;
 }
 
+.temu-pipeline-mode {
+  display: grid;
+  gap: 7px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.temu-pipeline-mode > span { font-weight: 700; }
+.temu-pipeline-mode select { min-height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-raised); color: var(--text); }
+.temu-pipeline-mode small { color: var(--text-muted); line-height: 1.5; }
+
+.temu-legacy-inputs {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 14px 14px;
+  background: var(--surface-soft);
+}
+
+.temu-legacy-inputs > summary { padding: 14px 0; cursor: pointer; font-weight: 700; }
+
+.identity-confirmation-card {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--mint) 45%, var(--line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--mint) 7%, var(--surface-raised));
+}
+
+.identity-confirmation-card[hidden] { display: none; }
+.identity-confirmation-card header h3,
+.identity-confirmation-card header small,
+.identity-confirmation-card h4,
+.identity-confirmation-card p { margin: 0; }
+.identity-confirmation-card header small { color: var(--mint); font-weight: 800; letter-spacing: .08em; }
+.identity-confirmation-card header h3 { margin-top: 5px; font-size: 17px; }
+.identity-confirmation-card section { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid var(--line); }
+.identity-confirmation-card ul,
+.identity-confirmation-card ol { margin: 0; padding-left: 20px; color: var(--muted); }
+.identity-confirmation-card li + li { margin-top: 5px; }
+.identity-confirmation-card label { display: grid; gap: 7px; }
+.identity-confirmation-card textarea { min-height: 70px; resize: vertical; }
+
 .temu-generation-result {
   border-top: 1px solid var(--line);
 }

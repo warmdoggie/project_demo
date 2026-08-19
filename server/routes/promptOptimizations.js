@@ -41,6 +41,14 @@ router.patch("/prompt-optimizations/:id/review", requireRole(writeRoles), async 
   }
 });
 
+router.patch("/prompt-optimizations/:id/direction", requireRole(writeRoles), async (req, res, next) => {
+  try {
+    sendSuccess(res, await promptOptimizationService.updateIdentityCreativeDirection(req.params.id, req.body, req.currentUser));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/prompt-optimizations/:id", requireRole(writeRoles), async (req, res, next) => {
   try {
     sendSuccess(res, await promptOptimizationService.getPromptOptimization(req.params.id, req.currentUser));

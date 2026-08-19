@@ -13,17 +13,18 @@ const { getSlotSkill } = require("./temuSlotSkills");
 const { compilePromptItem } = require("./promptCompiler");
 const { validateCompiledSuite } = require("./promptQualityGate");
 const { failedPlanningRun, readyPlanningRun, sanitizeAgentMeta } = require("./promptPlanningRun");
-const { validateCreativeIr } = require("../agents/creativeIrValidator");
+const { validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const { sanitizePromptInput } = require("./promptInputSafety");
 const { getPromptAgentReadiness } = require("../config/providerReadiness");
 const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
 const promptCopyAgent = require("../agents/promptCopyAgent");
-const { validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
+const { validateProductIdentityIr, validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
-const { appendEnglishAdCopyInstruction, buildAssetManifest, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
+const { appendEnglishAdCopyInstruction, buildAssetManifest, fingerprintPromptInput, generationVersionBundle, IDENTITY_CREATIVE_VERSION_BUNDLE, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
+const { assertPipelineCreationEnabled, assertPipelineExecutionEnabled, getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const {
   appendAuditEntries,
   completedAuditEntries,
@@ -34,6 +35,16 @@ const {
   startedAuditEntries,
   succeedPromptStage
 } = require("./promptExecutionRun");
+const { coordinateSuiteDiversity } = require("./creativeDiversityCoordinatorV1");
+const { structureIdentityCreativeHardRequirements } = require("./identityCreativeHardRequirements");
+const identityCreativePlanner = require("../agents/identityCreativePlanner");
+const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
+const { NANO_BANANA_MODELS, nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
+const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
+const { validateConceptSet } = identityCreativePlanner;
+
+const IDENTITY_PLANNING_LEASE_MS = 15 * 60 * 1000;
+let identityPlanningClock = () => new Date();
 
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -41,6 +52,74 @@ function text(value) {
 
 function validation(message, details) {
   return createHttpError(400, "VALIDATION_ERROR", message, details);
+}
+
+function pipelineVersionForRead(record, fallback = "legacy_v5") {
+  return text(record?.pipelineVersion) || fallback;
+}
+
+function creativeRevisionForRead(record) {
+  const revision = Number(record?.creativeRevision);
+  return Number.isInteger(revision) && revision > 0 ? revision : 1;
+}
+
+function identityPlanningNow() {
+  const now = identityPlanningClock();
+  const normalized = now instanceof Date ? new Date(now.getTime()) : new Date(now);
+  if (!Number.isFinite(normalized.getTime())) throw new Error("Identity planning clock returned an invalid date");
+  return normalized;
+}
+
+function getIdentityPlanningLeaseMs(env = process.env) {
+  const configuredTimeoutMs = Number(env.PROMPT_AGENT_TIMEOUT_MS ?? 120000);
+  const plannerTimeoutMs = Number.isFinite(configuredTimeoutMs) && configuredTimeoutMs > 0
+    ? Math.ceil(configuredTimeoutMs)
+    : 120000;
+  return Math.max(IDENTITY_PLANNING_LEASE_MS, plannerTimeoutMs);
+}
+
+function identityPlanningClaimExpired(claim, now = identityPlanningNow()) {
+  const startedAtMs = Date.parse(claim?.startedAt || "");
+  return !Number.isFinite(startedAtMs)
+    || now.getTime() - startedAtMs >= getIdentityPlanningLeaseMs();
+}
+
+function setIdentityPlanningClock(clock) {
+  if (typeof clock !== "function") throw new TypeError("Identity planning clock must be a function");
+  identityPlanningClock = clock;
+}
+
+function resetIdentityPlanningClock() {
+  identityPlanningClock = () => new Date();
+}
+
+function currentPlanItems(database, plan) {
+  const items = database.promptOptimizationItems.filter((item) => item.planId === plan.id);
+  if (pipelineVersionForRead(plan) !== "identity_creative_v1") return items;
+  const revision = creativeRevisionForRead(plan);
+  return items.filter((item) => creativeRevisionForRead(item) === revision && item.status !== "stale");
+}
+
+function planForRead(plan) {
+  const pipelineVersion = pipelineVersionForRead(plan);
+  return {
+    ...plan,
+    pipelineVersion,
+    ...(pipelineVersion === "identity_creative_v1" ? { creativeRevision: creativeRevisionForRead(plan) } : {})
+  };
+}
+
+function itemForRead(item) {
+  const pipelineVersion = pipelineVersionForRead(item);
+  return {
+    ...item,
+    pipelineVersion,
+    ...(pipelineVersion === "identity_creative_v1" ? { creativeRevision: creativeRevisionForRead(item) } : {})
+  };
+}
+
+function generationJobForRead(job) {
+  return job?.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" };
 }
 
 function planForAccess(db, planId, actor, mode) {
@@ -113,6 +192,120 @@ function textStyleIr(styleText) {
   };
 }
 
+function verifiedIdentityFacts(plan) {
+  const verifiedClaims = (plan.claimRegistry || [])
+    .filter((claim) => ["verified", "approved"].includes(claim.status))
+    .map((claim) => claim.value);
+  return {
+    ...plan.factsSnapshot,
+    claims: verifiedClaims,
+    skuFacts: (plan.factsSnapshot.skuFacts || []).map((sku) => ({
+      ...sku,
+      facts: { ...sku.facts, claims: [] }
+    }))
+  };
+}
+
+function identityDesignerFacts(productIdentityAssetIds) {
+  const normalized = normalizeProductFacts({
+    productName: "__visual_identity_pending__",
+    sourceAssetIds: productIdentityAssetIds
+  });
+  return { ...normalized, productName: "" };
+}
+
+function identityAssetIds(input, primaryField, legacyValues) {
+  const supplied = Object.prototype.hasOwnProperty.call(input, primaryField)
+    ? input[primaryField]
+    : legacyValues;
+  return [...new Set((Array.isArray(supplied) ? supplied : []).map(text).filter(Boolean))];
+}
+
+function assertIdentityAssetRoles(database, taskId, productIdentityAssetIds, creativeReferenceAssetIds) {
+  if (!productIdentityAssetIds.length) {
+    throw createHttpError(400, "ASSET_REQUIRED", "请至少上传一张清晰的产品白底图或产品身份图。", { field: "productIdentityAssetIds" });
+  }
+  const productSet = new Set(productIdentityAssetIds);
+  const overlap = creativeReferenceAssetIds.filter((assetId) => productSet.has(assetId));
+  if (overlap.length) {
+    throw createHttpError(400, "ASSET_ROLE_MISMATCH", "同一张图片不能同时作为产品身份图和创意参考图，请移到正确上传区。", { assetIds: overlap });
+  }
+  const byId = new Map(database.assets.filter((asset) => asset.taskId === taskId).map((asset) => [asset.id, asset]));
+  const missing = [...productIdentityAssetIds, ...creativeReferenceAssetIds].filter((assetId) => !byId.has(assetId));
+  if (missing.length) {
+    throw createHttpError(400, "ASSET_ROLE_MISMATCH", "图片不属于当前任务，请从产品图和创意参考图上传区重新选择。", {
+      field: "identityAssets"
+    });
+  }
+  const wrongProductRole = productIdentityAssetIds.filter((assetId) => byId.get(assetId)?.type !== "product_standard");
+  const wrongReferenceRole = creativeReferenceAssetIds.filter((assetId) => byId.get(assetId)?.type !== "reference_layout");
+  if (wrongProductRole.length || wrongReferenceRole.length) {
+    throw createHttpError(400, "ASSET_ROLE_MISMATCH", "图片角色与上传区域不一致，请把产品图和创意参考图放回对应区域。", {
+      productIdentityAssetIds: wrongProductRole,
+      creativeReferenceAssetIds: wrongReferenceRole
+    });
+  }
+}
+
+function identityCreativeDirection(value) {
+  const direction = text(value);
+  if ([...direction].length > 1000) {
+    throw createHttpError(400, "INPUT_TOO_LARGE", "创意方向最多 1000 个字符，请精简后重试。", { field: "userDirection", maxStringLength: 1000 });
+  }
+  return direction;
+}
+
+function identityConfirmationSummary(plan, items) {
+  const identity = plan.productIdentityIr || {};
+  const verifiedName = text(identity.verifiedFacts?.productName);
+  const productNameAnchor = (identity.textAnchors || []).find((anchor) => anchor.textClassification === "product_name");
+  const recognizedProduct = verifiedName
+    || text(productNameAnchor?.text)
+    || text(identity.components?.[0]?.name)
+    || "已识别产品主体";
+  const lockedIdentitySummary = [];
+  for (const component of (identity.components || []).slice(0, 4)) {
+    lockedIdentitySummary.push(`${text(component.name) || "产品部件"}的结构、比例、材质与颜色`);
+  }
+  if ((identity.relations || []).length) lockedIdentitySummary.push("真实部件之间的连接与位置关系");
+  if ((identity.logoAnchors || []).length) lockedIdentitySummary.push("Logo 的外观、颜色、比例与位置");
+  if ((identity.textAnchors || []).length) lockedIdentitySummary.push("包装文字的字形、内容与位置");
+  if ((identity.colorRegions || []).length) lockedIdentitySummary.push("产品关键区域的真实颜色");
+  if ((identity.materialRegions || []).length) lockedIdentitySummary.push("产品关键区域的真实材质与表面质感");
+  const slotLabels = {
+    hero: "主图", usage_scene: "使用场景", multi_angle: "多角度", ambient_scene: "氛围场景",
+    model: "模特图", core_selling_point: "卖点图", product_detail: "产品细节", comparison: "对比图",
+    dimensions: "尺寸图", specification_table: "规格图", sku_series: "系列图", usage_advice: "使用建议",
+    purchase_guide: "收尾图"
+  };
+  const readableCreativeValues = {
+    iconic_asymmetry: "不对称主视觉", structured_callouts: "结构化信息区", human_interaction: "真实互动构图",
+    cropped_detail: "材质细节特写", distributed_system: "多元素分布构图", technical_diagram: "多角度说明构图",
+    front_three_quarter: "正面三分之四视角", side: "侧面视角", eye_level: "平视", top_down: "俯拍",
+    low_angle: "低机位", multiple: "多角度组合", controlled_studio: "可控棚拍场景", technical_workspace: "精密工作台场景",
+    real_use_context: "真实使用场景", material_context: "材质氛围场景", graphic_environment: "图形化场景", neutral_field: "中性纯净背景",
+    sculpted_key: "塑形主光", crisp_directional: "清晰方向光", natural_window: "自然窗光", grazing_light: "掠射质感光",
+    soft_ambient: "柔和环境光", even_documentary: "均匀记录光"
+  };
+  const creativeDirections = items.map((item, index) => {
+    const assignment = item.diversityAssignment || item.creativePlan?.diversityAssignment || {};
+    const concept = (plan.conceptSet?.concepts || []).find((candidate) => candidate.conceptId === item.conceptId)
+      || plan.conceptSet?.concepts?.[0];
+    const parts = [assignment.compositionFamily, assignment.viewAngle, assignment.environment, assignment.light]
+      .map((value) => readableCreativeValues[text(value)]).filter(Boolean);
+    const conceptLead = text(concept?.bigIdea);
+    return `第 ${index + 1} 张·${slotLabels[item.slotType] || item.slotType || "创意图"}：${[conceptLead, ...parts].filter(Boolean).join("；") || "按产品特征设计独立构图"}`;
+  });
+  return {
+    recognizedProduct,
+    identityAssetCount: identity.referenceAssets?.length || plan.factsSnapshot?.sourceAssetIds?.length || 0,
+    creativeReferenceCount: plan.styleReferenceAssetIds?.length || 0,
+    plannedImageCount: items.length,
+    creativeDirections,
+    lockedIdentitySummary: [...new Set(lockedIdentitySummary)].slice(0, 8)
+  };
+}
+
 function assertPromptContractCompatible(item) {
   const requiredVersions = {
     compilerVersion: PROMPT_VERSION_BUNDLE.compilerVersion,
@@ -139,11 +332,23 @@ function assertPromptContractCompatible(item) {
 async function createPromptOptimization(input = {}, actorInput) {
   const actor = normalizeActor(actorInput);
   const safeInput = sanitizePromptInput(input);
+  const pipelineVersion = assertPipelineCreationEnabled(resolvePipelineVersion(safeInput));
   const taskId = text(safeInput.taskId);
   if (!taskId) throw validation("taskId is required");
   const database = await readDatabase();
   findTaskForAccess(database, taskId, actor, "write");
-  const factsSnapshot = normalizeProductFacts(safeInput.productFacts);
+  const requestedIdentityAssetIds = pipelineVersion === "identity_creative_v1"
+    ? identityAssetIds(safeInput, "productIdentityAssetIds", safeInput.productFacts?.sourceAssetIds)
+    : [];
+  const requestedCreativeReferenceAssetIds = pipelineVersion === "identity_creative_v1"
+    ? identityAssetIds(safeInput, "creativeReferenceAssetIds", safeInput.styleReferenceAssetIds)
+    : [];
+  if (pipelineVersion === "identity_creative_v1") {
+    assertIdentityAssetRoles(database, taskId, requestedIdentityAssetIds, requestedCreativeReferenceAssetIds);
+  }
+  const factsSnapshot = pipelineVersion === "identity_creative_v1"
+    ? identityDesignerFacts(requestedIdentityAssetIds)
+    : normalizeProductFacts(safeInput.productFacts);
   const suiteSlots = normalizeTemuSuiteSlots(safeInput, factsSnapshot);
   const standardAssets = factsSnapshot.sourceAssetIds.filter((assetId) => (
     database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId)
@@ -151,33 +356,47 @@ async function createPromptOptimization(input = {}, actorInput) {
   if (standardAssets.length !== factsSnapshot.sourceAssetIds.length) {
     throw validation("Every standard asset must belong to the task");
   }
-  const styleReferenceAssetIds = [...new Set((safeInput.styleReferenceAssetIds || []).map(text).filter(Boolean))];
+  const styleReferenceAssetIds = pipelineVersion === "identity_creative_v1"
+    ? requestedCreativeReferenceAssetIds
+    : [...new Set((safeInput.styleReferenceAssetIds || []).map(text).filter(Boolean))];
   if (styleReferenceAssetIds.some((assetId) => !database.assets.some((asset) => asset.id === assetId && asset.taskId === taskId))) {
     throw validation("Every style reference asset must belong to the task");
   }
+  const userDirection = pipelineVersion === "identity_creative_v1" ? identityCreativeDirection(safeInput.userDirection) : "";
+  const classicVisualStyle = pipelineVersion === "identity_creative_v1" ? "" : safeInput.visualStyle;
   const now = new Date().toISOString();
   const brief = normalizePromptBrief({
     platform: "TEMU",
     category: safeInput.category,
     appearanceText: safeInput.appearanceText,
     claims: factsSnapshot.claims,
-    visualStyle: safeInput.visualStyle,
+    visualStyle: classicVisualStyle,
     preserve: safeInput.preserve,
     forbid: safeInput.forbid
   });
+  if (pipelineVersion === "identity_creative_v1") {
+    const structuredHardRequirements = structureIdentityCreativeHardRequirements({
+      planDirection: brief.appearanceText,
+      preserve: brief.preserve,
+      forbid: brief.forbid
+    });
+    brief.forbid = structuredHardRequirements.merged.forbidden || [];
+  }
   const groupedClaimCandidates = (factsSnapshot.skuFacts || []).flatMap((sku) => {
     const identity = [sku?.skuCode, sku?.label].map(text).filter(Boolean).join(" | ") || text(sku?.skuId);
     return (sku?.facts?.claims || []).map((claim) => `SKU ${identity} · claims: ${text(claim)}`).filter((claim) => !claim.endsWith(": "));
   });
   const plan = {
     id: createId("prompt_plan"),
+    pipelineVersion,
     taskId,
     platform: "TEMU",
     factsSnapshot,
     suiteSlots,
     selectedSlotIds: suiteSlots.map((slot) => slot.slotType),
     styleReferenceAssetIds,
-    visualStyle: text(safeInput.visualStyle),
+    visualStyle: text(classicVisualStyle),
+    ...(pipelineVersion === "identity_creative_v1" ? { userDirection, creativeRevision: 1, confirmationSummary: null } : {}),
     brief,
     claimRegistry: createClaimRegistry([...brief.claimCandidates, ...groupedClaimCandidates]),
     productVisualIr: null,
@@ -209,6 +428,7 @@ async function analyzePromptOptimization(planId, actorInput) {
   const actorId = actor.id;
   const db = await readDatabase();
   const plan = planForAccess(db, planId, actor, "write");
+  assertPipelineExecutionEnabled(pipelineVersionForRead(plan));
   if (["confirmed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_ALREADY_PLANNED", "Planned or confirmed prompts cannot be re-analyzed");
   const standardAssets = plan.factsSnapshot.sourceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
   const styleReferenceAssets = plan.styleReferenceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
@@ -244,10 +464,15 @@ async function analyzePromptOptimization(planId, actorInput) {
   });
 
   const operations = [
-    () => promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
+    () => plan.pipelineVersion === "identity_creative_v1"
+      ? promptVisualAnalyzer.analyzeProductIdentity({ facts: verifiedIdentityFacts(plan), assets: standardAssets })
+      : promptVisualAnalyzer.analyzeProduct({ assets: standardAssets }),
     () => styleReferenceAssets.length
       ? promptVisualAnalyzer.analyzeStyle({ assets: styleReferenceAssets })
-      : Promise.resolve({ data: textStyleIr(plan.brief?.styleText || plan.visualStyle), meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 } }),
+      : Promise.resolve({
+        data: textStyleIr(plan.pipelineVersion === "identity_creative_v1" ? "" : plan.brief?.styleText || plan.visualStyle),
+        meta: { provider: "deterministic", requestedModel: "none", resolvedModel: "none", providerLatencyMs: 0 }
+      }),
     () => promptCopyAgent.suggestCopies({ claims: plan.claimRegistry || [], slots: plan.selectedSlotIds.map((id) => ({ id, maxWords: 8 })) })
   ];
   const settled = await Promise.allSettled(operations.map((operation) => Promise.resolve().then(operation)));
@@ -257,7 +482,10 @@ async function analyzePromptOptimization(planId, actorInput) {
     const outcome = settled[index];
     if (outcome.status === "rejected") return failPromptStage(stageRun, outcome.reason, completedAt);
     try {
-      if (stageRun.stage === "product_visual_analysis") validateProductVisualIr(outcome.value.data, standardAssets);
+      if (stageRun.stage === "product_visual_analysis") {
+        validateProductVisualIr(outcome.value.data, standardAssets);
+        if (plan.pipelineVersion === "identity_creative_v1") validateProductIdentityIr(outcome.value.productIdentityIr, standardAssets);
+      }
       if (stageRun.stage === "style_analysis") validateStyleIr(outcome.value.data, styleReferenceAssets);
       results[stageRun.stage] = outcome.value;
       return succeedPromptStage(stageRun, outcome.value, completedAt);
@@ -302,6 +530,9 @@ async function analyzePromptOptimization(planId, actorInput) {
   const styleResult = results.style_analysis;
   const copyResult = results.copy_suggestions;
   const productVisualIr = validateProductVisualIr(productResult.data, standardAssets);
+  const productIdentityIr = plan.pipelineVersion === "identity_creative_v1"
+    ? validateProductIdentityIr(productResult.productIdentityIr, standardAssets)
+    : null;
   const styleIr = validateStyleIr(styleResult.data, styleReferenceAssets);
   const suggestedByClaim = Object.fromEntries((copyResult.items || []).map((item) => [item.claimId, item]));
   const claimRegistry = (plan.claimRegistry || []).map((claim) => {
@@ -344,6 +575,7 @@ async function analyzePromptOptimization(planId, actorInput) {
     updatedPlan = {
       ...currentPlan,
       productVisualIr,
+      ...(plan.pipelineVersion === "identity_creative_v1" ? { productIdentityIr } : {}),
       styleIr,
       claimRegistry,
       status: "analyzed",
@@ -438,6 +670,75 @@ function planSuiteSlots(plan) {
 }
 
 async function generatePlanItems(planId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const plan = planForAccess(db, planId, actor, "write");
+  return getPromptPipeline(resolvePipelineVersion(planForRead(plan))).compilePlanItems({ planId, actorInput });
+}
+
+function summarizeIdentity(productIdentityIr) {
+  const source = productIdentityIr && typeof productIdentityIr === "object" ? productIdentityIr : {};
+  const fields = ["schemaVersion", "components", "relations", "textAnchors", "logoAnchors", "colorRegions", "materialRegions", "visualObservations", "mustPreserve", "allowedChanges", "verifiedFacts"];
+  return JSON.parse(JSON.stringify(Object.fromEntries(fields.filter((field) => Object.hasOwn(source, field)).map((field) => [field, source[field]]))));
+}
+
+function deepFreeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const nested of Object.values(value)) deepFreeze(nested);
+  return value;
+}
+
+async function planIdentityCreativeSuite(input, adapters) {
+  const resolvedAdapters = adapters || { conceptPlanner: identityCreativePlanner, slotPlanner: identityCreativeLayoutPlanner };
+  if (!resolvedAdapters?.conceptPlanner?.planCreativeConcepts || !resolvedAdapters?.slotPlanner?.planSlots) {
+    throw validation("Identity creative planning requires concept and slot planner adapters");
+  }
+  const conceptInput = {
+    productIdentity: summarizeIdentity(input.productIdentityIr),
+    verifiedFacts: input.verifiedFacts,
+    styleIr: input.styleIr,
+    styleReferences: input.styleReferences || [],
+    userDirection: String(input.userDirection || ""),
+    hardRequirements: input.planHardRequirements || {}
+  };
+  const plannedConceptSet = await resolvedAdapters.conceptPlanner.planCreativeConcepts(JSON.parse(JSON.stringify(conceptInput)));
+  const conceptSet = deepFreeze(validateConceptSet(plannedConceptSet, conceptInput));
+  const concept = conceptSet.concepts[0];
+  if (!concept) throw validation("Creative concept planning returned no selectable concept");
+  const diversityAssignments = deepFreeze(JSON.parse(JSON.stringify(coordinateSuiteDiversity({ concept, slots: input.slots }))));
+  const isolatedInput = JSON.parse(JSON.stringify(input));
+  const planned = await resolvedAdapters.slotPlanner.planSlots({
+    ...isolatedInput,
+    conceptSet: JSON.parse(JSON.stringify(conceptSet)),
+    diversityAssignments: JSON.parse(JSON.stringify(diversityAssignments))
+  });
+  const rawItems = Array.isArray(planned) ? planned : planned?.items;
+  if (!Array.isArray(rawItems)) throw validation("Identity slot planner must return an item array");
+  if (rawItems.length !== input.slots.length) {
+    throw validation("Identity slot planner must return exactly one item per requested slot", { expected: input.slots.length, received: rawItems.length });
+  }
+  const items = rawItems.map((item, index) => {
+    const assignment = diversityAssignments[index];
+    if (item?.slotType !== assignment.slotType
+      || item?.slotInstanceId !== assignment.slotInstanceId
+      || item?.slotIndex !== assignment.slotIndex
+      || item?.conceptId !== concept.conceptId
+      || JSON.stringify(stableValue(item?.diversityAssignment)) !== JSON.stringify(stableValue(assignment))) {
+      throw validation("Identity slot planner rewrote a server-owned planning assignment", {
+        slotInstanceId: assignment.slotInstanceId,
+        expectedConceptId: concept.conceptId
+      });
+    }
+    return validateIdentityCreativeItem(item, {
+      productIdentity: input.productIdentityIr,
+      verifiedFacts: input.verifiedFacts
+    });
+  });
+  return { conceptSet, diversityAssignments, items, meta: planned?.meta || null };
+}
+
+async function compileLegacyPlanItems({ planId, actorInput }) {
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
   const db = await readDatabase();
@@ -589,6 +890,7 @@ async function generatePlanItems(planId, actorInput) {
       const promptRevisions = [...(previous?.promptRevisions || []), { version: promptVersion, chinesePrompt: executionPackage.renderedPromptText, actorId, createdAt: now }];
       return {
         id: previous?.id || createId("prompt_item"),
+        pipelineVersion: pipelineVersionForRead(plan),
         planId,
         taskId: plan.taskId,
         ...executionPackage,
@@ -678,6 +980,304 @@ async function generatePlanItems(planId, actorInput) {
   }
 }
 
+async function compileIdentityPlanItems({ planId, actorInput }) {
+  assertPipelineExecutionEnabled("identity_creative_v1");
+  const actor = normalizeActor(actorInput);
+  const actorId = actor.id;
+  const db = await readDatabase();
+  const plan = planForAccess(db, planId, actor, "write");
+  if (!plan.productIdentityIr) throw createHttpError(409, "IDENTITY_ANALYSIS_REQUIRED", "ProductIdentityIR v2 is required before identity creative compilation");
+  if (!['reviewed', 'planned'].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
+  const slots = planSuiteSlots(plan).map((slot) => ({
+    slotType: slot.slotType,
+    slotInstanceId: slot.slotInstanceId,
+    slotIndex: slot.slotIndex,
+    userDirection: slot.userDirection
+  }));
+  const identityAssets = plan.productIdentityIr.referenceAssets.map((reference) => db.assets.find((asset) => asset.id === reference.assetId && asset.taskId === plan.taskId)).filter(Boolean);
+  if (identityAssets.length !== plan.productIdentityIr.referenceAssets.length) throw validation("Every product identity asset must remain available before compilation");
+  const styleAssets = plan.styleReferenceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
+  if (styleAssets.length !== plan.styleReferenceAssetIds.length) throw validation("Every style reference asset must remain available before compilation");
+  const styleIr = validateStyleIr(plan.styleIr, styleAssets);
+
+  const verifiedFacts = verifiedIdentityFacts(plan);
+  const planHardRequirement = structureIdentityCreativeHardRequirements({
+    planDirection: plan.brief?.appearanceText,
+    preserve: plan.brief?.preserve,
+    forbid: plan.brief?.forbid
+  });
+  const hardRequirementsBySlot = Object.fromEntries(slots.map((slot) => [slot.slotInstanceId, structureIdentityCreativeHardRequirements({
+    planDirection: plan.brief?.appearanceText,
+    slotDirection: slot.userDirection,
+    preserve: plan.brief?.preserve,
+    forbid: plan.brief?.forbid
+  }).merged]));
+  const creativeRevision = creativeRevisionForRead(plan);
+  const planningToken = createId("identity_planning");
+  const planningStartedAt = identityPlanningNow().toISOString();
+  let cachedResult = null;
+  await updateDatabase((current) => {
+    const currentPlan = planForAccess(current, planId, actor, "write");
+    const currentRevision = creativeRevisionForRead(currentPlan);
+    const currentItems = currentPlanItems(current, currentPlan);
+    if (currentPlan.status === "planned"
+      && currentPlan.confirmationSummary
+      && currentItems.length === slots.length
+      && currentItems.every((item) => creativeRevisionForRead(item) === currentRevision)) {
+      cachedResult = { plan: planForRead(currentPlan), items: currentItems.map(itemForRead) };
+      return current;
+    }
+    if (currentPlan.identityPlanning?.status === "started"
+      && Number(currentPlan.identityPlanning.creativeRevision) === currentRevision) {
+      if (identityPlanningClaimExpired(currentPlan.identityPlanning, new Date(planningStartedAt))) {
+        throw createHttpError(409, "PROMPT_REPLAN_REQUIRED", "上次创意规划已中断，请重新提交当前方向后再试。", {
+          action: "replan",
+          reason: "identity_planning_lease_expired",
+          creativeRevision: currentRevision
+        });
+      }
+      throw createHttpError(409, "PROMPT_EXECUTION_IN_PROGRESS", "当前创意方向正在规划，请稍候。", {
+        creativeRevision: currentRevision
+      });
+    }
+    if (currentRevision !== creativeRevision || currentPlan.updatedAt !== plan.updatedAt) {
+      throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed before identity planning started");
+    }
+    if (Number(currentPlan.planningAttemptedRevision) === currentRevision) {
+      throw createHttpError(409, "PROMPT_REPLAN_REQUIRED", "当前方向已规划过，请重新提交方向后再试。", {
+        action: "replan"
+      });
+    }
+    if (currentPlan.status !== "reviewed") {
+      throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
+    }
+    const claimedPlan = {
+      ...currentPlan,
+      identityPlanning: {
+        token: planningToken,
+        creativeRevision,
+        status: "started",
+        startedAt: planningStartedAt
+      },
+      planningAttemptedRevision: creativeRevision,
+      planningFailure: null,
+      updatedAt: planningStartedAt
+    };
+    return {
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((candidate) => candidate.id === planId ? claimedPlan : candidate)
+    };
+  });
+  if (cachedResult) return cachedResult;
+
+  try {
+  const plannedSuite = await planIdentityCreativeSuite({
+    productIdentityIr: plan.productIdentityIr,
+    verifiedFacts,
+    styleIr,
+    styleReferences: styleAssets.map((asset) => ({ assetId: asset.id, role: "style_reference" })),
+    userDirection: plan.userDirection || "",
+    planHardRequirements: planHardRequirement.plan,
+    hardRequirementsBySlot,
+    slots
+  });
+  const concept = plannedSuite.conceptSet.concepts[0];
+  const versions = {
+    ...IDENTITY_CREATIVE_VERSION_BUNDLE,
+    identitySchemaVersion: plan.productIdentityIr.schemaVersion
+  };
+  const assets = [
+    ...plan.productIdentityIr.referenceAssets.map((reference) => ({
+      ...identityAssets.find((asset) => asset.id === reference.assetId),
+      assetId: reference.assetId,
+      role: reference.role,
+      order: reference.order
+    })),
+    ...styleAssets.map((asset, index) => ({ ...asset, assetId: asset.id, role: "style_reference", order: plan.productIdentityIr.referenceAssets.length + index }))
+  ];
+  const priorBySlot = new Map(currentPlanItems(db, plan).map((item) => [item.slotInstanceId, item]));
+  const now = new Date().toISOString();
+  const items = plannedSuite.items.map((creativeItem, index) => {
+    const hardRequirements = hardRequirementsBySlot[creativeItem.slotInstanceId] || {};
+    const executionPackage = compileIdentityExecutionPackage({
+      plan,
+      creativeItem,
+      concept,
+      assets,
+      hardRequirements,
+      versions
+    });
+    const previous = priorBySlot.get(creativeItem.slotInstanceId);
+    const promptVersion = previous ? previous.promptVersion + 1 : 1;
+    const inputFingerprint = executionPackage.inputFingerprint;
+    return {
+      id: previous?.id || createId("prompt_item"),
+      pipelineVersion: "identity_creative_v1",
+      creativeRevision,
+      planId,
+      taskId: plan.taskId,
+      slotType: creativeItem.slotType,
+      slotInstanceId: creativeItem.slotInstanceId,
+      slotIndex: creativeItem.slotIndex,
+      conceptId: creativeItem.conceptId,
+      diversityAssignment: creativeItem.diversityAssignment,
+      layoutIr: creativeItem.layoutIr,
+      copy: creativeItem.copy,
+      hardRequirements,
+      creativePlan: creativeItem,
+      ...executionPackage,
+      inputFingerprint,
+      chinesePrompt: executionPackage.renderedPromptText,
+      negativePrompt: executionPackage.negativeInstructions.map((instruction) => instruction.text || instruction).join("，"),
+      lockedFacts: [...plan.productIdentityIr.mustPreserve],
+      standardAssetIds: plan.productIdentityIr.referenceAssets.map((reference) => reference.assetId),
+      styleReferenceAssetIds: [...plan.styleReferenceAssetIds],
+      englishAdCopy: creativeItem.copy.text || "",
+      englishAdCopyChineseMeaning: "",
+      promptVersion,
+      promptRevisions: [...(previous?.promptRevisions || []), { version: promptVersion, chinesePrompt: executionPackage.renderedPromptText, actorId, createdAt: now }],
+      status: "review",
+      createdAt: previous?.createdAt || now,
+      updatedAt: now
+    };
+  });
+  let updatedPlan;
+  await updateDatabase((current) => {
+    const currentPlan = planForAccess(current, planId, actor, "write");
+    if (creativeRevisionForRead(currentPlan) !== creativeRevision
+      || currentPlan.identityPlanning?.token !== planningToken
+      || Number(currentPlan.identityPlanning?.creativeRevision) !== creativeRevision) {
+      throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed while identity planning was running");
+    }
+    updatedPlan = {
+      ...currentPlan,
+      status: "planned",
+      identityPlanning: null,
+      planningFailure: null,
+      plannedCreativeRevision: creativeRevision,
+      agentRun: plannedSuite.meta,
+      conceptSet: plannedSuite.conceptSet,
+      diversityAssignments: plannedSuite.diversityAssignments,
+      hardRequirementSnapshot: { plan: planHardRequirement.plan, bySlot: hardRequirementsBySlot },
+      versionBundle: versions,
+      confirmationSummary: identityConfirmationSummary(currentPlan, items),
+      updatedAt: now
+    };
+    return appendAuditLog({
+      ...current,
+      promptOptimizationPlans: current.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item),
+      promptOptimizationItems: [
+        ...current.promptOptimizationItems.filter((item) => item.planId !== planId || creativeRevisionForRead(item) !== creativeRevision),
+        ...items
+      ]
+    }, {
+      actorId,
+      action: "prompt_optimization.planned",
+      entityType: "promptOptimizationPlan",
+      entityId: planId,
+      metadata: { pipelineVersion: "identity_creative_v1", creativeRevision, itemCount: items.length, compilerVersion: versions.compilerVersion },
+      createdAt: now
+    });
+  });
+  return { plan: updatedPlan, items };
+  } catch (error) {
+    const failedAt = new Date().toISOString();
+    await updateDatabase((current) => {
+      const currentPlan = current.promptOptimizationPlans.find((candidate) => candidate.id === planId);
+      if (!currentPlan
+        || currentPlan.identityPlanning?.token !== planningToken
+        || Number(currentPlan.identityPlanning?.creativeRevision) !== creativeRevision) {
+        return current;
+      }
+      const failedPlan = {
+        ...currentPlan,
+        identityPlanning: null,
+        planningFailure: {
+          creativeRevision,
+          code: error?.code || "PROMPT_PLANNING_FAILED",
+          message: error?.message || "创意规划失败，请重试。",
+          failedAt
+        },
+        status: "reviewed",
+        updatedAt: failedAt
+      };
+      return appendAuditLog({
+        ...current,
+        promptOptimizationPlans: current.promptOptimizationPlans.map((candidate) => candidate.id === planId ? failedPlan : candidate)
+      }, {
+        actorId,
+        action: "prompt_optimization.planning_failed",
+        entityType: "promptOptimizationPlan",
+        entityId: planId,
+        metadata: { pipelineVersion: "identity_creative_v1", creativeRevision, errorCode: failedPlan.planningFailure.code },
+        createdAt: failedAt
+      });
+    });
+    throw error;
+  }
+}
+
+async function updateIdentityCreativeDirection(planId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const safeInput = sanitizePromptInput(input, { maxStringLength: 1000, maxTotalLength: 1000 });
+  const userDirection = identityCreativeDirection(safeInput.userDirection);
+  let updatedPlan;
+  let updatedItems = [];
+  await updateDatabase((db) => {
+    const plan = planForAccess(db, planId, actor, "write");
+    if (pipelineVersionForRead(plan) !== "identity_creative_v1") {
+      throw createHttpError(409, "PIPELINE_MISMATCH", "经典保底方案请继续使用原有 Prompt 编辑流程。");
+    }
+    if (!["reviewed", "planned"].includes(plan.status)) {
+      throw createHttpError(409, "PLAN_NOT_READY", "请先完成产品识别与创意规划，再修改整体方向。");
+    }
+    const currentRevision = creativeRevisionForRead(plan);
+    const nowDate = identityPlanningNow();
+    const sameDirection = text(plan.userDirection) === userDirection;
+    const failedCurrentRevision = Number(plan.planningFailure?.creativeRevision) === currentRevision;
+    const expiredCurrentClaim = plan.identityPlanning?.status === "started"
+      && Number(plan.identityPlanning.creativeRevision) === currentRevision
+      && identityPlanningClaimExpired(plan.identityPlanning, nowDate);
+    if (sameDirection && !failedCurrentRevision && !expiredCurrentClaim) {
+      updatedPlan = plan;
+      updatedItems = currentPlanItems(db, plan).map(itemForRead);
+      return db;
+    }
+    const now = nowDate.toISOString();
+    const creativeRevision = currentRevision + 1;
+    updatedPlan = {
+      ...plan,
+      userDirection,
+      creativeRevision,
+      confirmationSummary: null,
+      conceptSet: null,
+      diversityAssignments: null,
+      hardRequirementSnapshot: null,
+      versionBundle: null,
+      identityPlanning: null,
+      planningFailure: null,
+      planningAttemptedRevision: null,
+      status: "reviewed",
+      updatedAt: now
+    };
+    return appendAuditLog({
+      ...db,
+      promptOptimizationPlans: db.promptOptimizationPlans.map((candidate) => candidate.id === planId ? updatedPlan : candidate),
+      promptOptimizationItems: db.promptOptimizationItems.map((item) => item.planId === planId && item.status !== "stale"
+        ? { ...item, status: "stale", invalidatedAt: now, invalidatedByCreativeRevision: creativeRevision, updatedAt: now }
+        : item)
+    }, {
+      actorId: actor.id,
+      action: "prompt_optimization.direction_updated",
+      entityType: "promptOptimizationPlan",
+      entityId: planId,
+      metadata: { pipelineVersion: "identity_creative_v1", creativeRevision },
+      createdAt: now
+    });
+  });
+  return { plan: planForRead(updatedPlan), items: updatedItems };
+}
+
 async function savePlanItemPrompt(itemId, input = {}, actorInput) {
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
@@ -685,6 +1285,9 @@ async function savePlanItemPrompt(itemId, input = {}, actorInput) {
   let updated;
   await updateDatabase((db) => {
     const item = itemForAccess(db, itemId, actor, "write");
+    if (pipelineVersionForRead(item) === "identity_creative_v1") {
+      throw createHttpError(409, "IDENTITY_PROMPT_IMMUTABLE", "Identity technical prompts are compiler-owned; replan creative direction instead of editing execution controls");
+    }
     const englishAdCopy = Object.prototype.hasOwnProperty.call(input, "englishAdCopy")
       ? text(input.englishAdCopy)
       : item.englishAdCopy;
@@ -733,9 +1336,15 @@ async function confirmPlan(planId, actorInput) {
   let updated;
   await updateDatabase((db) => {
     const plan = planForAccess(db, planId, actor, "write");
-    const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
+    const items = currentPlanItems(db, plan);
     if (items.length !== planSuiteSlots(plan).length || items.some((item) => !text(item.chinesePrompt))) {
       throw createHttpError(409, "PLAN_INCOMPLETE", "Every selected slot requires a prompt before confirmation");
+    }
+    if (pipelineVersionForRead(plan) === "identity_creative_v1") {
+      if (!plan.confirmationSummary) {
+        throw createHttpError(409, "CONFIRMATION_REQUIRED", "请先查看生成前确认卡，确认产品锁定项和创意差异后再生成。");
+      }
+      items.forEach((item) => assertCanonicalIdentityPromptItem(db, plan, item));
     }
     const now = new Date().toISOString();
     updated = { ...plan, status: "confirmed", confirmedAt: now, updatedAt: now };
@@ -758,14 +1367,14 @@ async function getPromptOptimization(planId, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
   const plan = planForAccess(db, planId, actor, "read");
-  const items = db.promptOptimizationItems.filter((item) => item.planId === planId);
+  const items = currentPlanItems(db, plan);
   if (items.some((item) => item.taskId !== plan.taskId)) {
     ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
   }
   const itemIds = new Set(items.map((item) => item.id));
   return {
-    plan,
-    items,
+    plan: planForRead(plan),
+    items: items.map(itemForRead),
     verificationReports: db.verificationReports.filter((report) => itemIds.has(report.promptOptimizationItemId))
   };
 }
@@ -807,7 +1416,22 @@ async function startItemGeneration(itemId, input = {}, actorInput) {
   }, actor);
 }
 
-async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
+async function dispatchItemGeneration(itemId, input = {}, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const item = itemForAccess(db, itemId, actor, "write");
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.taskId !== item.taskId) ownershipInconsistent(actor, "Prompt item parent plan is inconsistent");
+  if (pipelineVersionForRead(plan) === "identity_creative_v1"
+    && (creativeRevisionForRead(item) !== creativeRevisionForRead(plan) || item.status === "stale")) {
+    throw createHttpError(409, "PROMPT_PLAN_STALE", "创意方向已更新，请使用重新规划后的 Prompt 生图。", {
+      action: "replan"
+    });
+  }
+  return getPromptPipeline(resolvePipelineVersion(itemForRead(item))).startItemGeneration({ itemId, input, actorInput });
+}
+
+async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
   const db = await readDatabase();
@@ -861,7 +1485,8 @@ async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
   const renderedPromptText = fidelityRepairText
     ? `${item.renderedPromptText}\n\n针对上一次产品保真失败，必须修复以下问题：${fidelityRepairText}。继续严格遵守全部产品锁定事实，不得通过改变其他产品特征规避问题。`
     : item.renderedPromptText;
-  return generationService.createGenerationJob(item.taskId, {
+  const versionBundle = generationVersionBundle({ pipelineVersion: pipelineVersionForRead(item), versions: item.versions });
+  const result = await generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
     imageType: item.slotType || item.slotId,
     inputAssetIds: item.assetManifest.map((asset) => asset.assetId),
@@ -879,17 +1504,103 @@ async function startCompiledItemGeneration(itemId, input = {}, actorInput) {
     idempotencyKey,
     canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
+    ...versionBundle,
     createdBy: actorId
   }, actor);
+  return { ...result, job: generationJobForRead(result.job) };
+}
+
+async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
+  assertPipelineExecutionEnabled("identity_creative_v1");
+  const actor = normalizeActor(actorInput);
+  const db = await readDatabase();
+  const item = itemForAccess(db, itemId, actor, "write");
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
+  const { canonical: canonicalExecution } = assertCanonicalIdentityPromptItem(db, plan, item);
+  const manifest = canonicalExecution.assetManifest.map((entry) => ({
+    assetId: text(entry.assetId),
+    role: text(entry.role),
+    order: Number(entry.order)
+  }));
+  const canonicalReferences = manifest.filter((entry) => entry.role === "canonical_product_identity");
+  if (manifest.length && canonicalReferences.length !== 1) {
+    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "Identity guided edit requires exactly one canonical product identity image");
+  }
+  if (manifest.some((entry) => !entry.assetId || !["canonical_product_identity", "product_identity_detail", "style_reference"].includes(entry.role))) {
+    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "Identity generation requires explicit Nano reference roles");
+  }
+  const model = text(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL);
+  if (!NANO_BANANA_MODELS.has(model.toLowerCase())) {
+    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "identity_creative_v1 requires a verified Nano Banana Pro model", { model: model || null });
+  }
+  const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;
+  const previousAttempts = db.generationJobs.filter((job) => (
+    job.promptOptimizationItemId === item.id && String(job.idempotencyKey || "").startsWith(baseIdempotencyKey)
+  )).length;
+  const idempotencyKey = input.regenerate
+    ? `${baseIdempotencyKey}:attempt:${previousAttempts + 1}`
+    : baseIdempotencyKey;
+  const providerContractVersion = "nano-banana-generation-v1";
+  const versionBundle = generationVersionBundle({
+    pipelineVersion: "identity_creative_v1",
+    versions: canonicalExecution.versions,
+    providerContractVersion
+  });
+  const result = await generationService.createGenerationJob(item.taskId, {
+    requestedCount: 1,
+    imageType: item.slotType || item.slotId,
+    inputAssetIds: manifest.map((entry) => entry.assetId),
+    prompt: {
+      userPrompt: canonicalExecution.renderedPromptText,
+      renderedPromptText: canonicalExecution.renderedPromptText,
+      negativeInstructions: nanoNegativeInstructionTexts(canonicalExecution.negativeInstructions),
+      assetManifest: manifest,
+      inputFingerprint: canonicalExecution.inputFingerprint,
+      negativePrompt: canonicalExecution.negativeInstructions.map((instruction) => instruction.text || instruction).join("，"),
+      preservedElements: [...plan.productIdentityIr.mustPreserve],
+      assistScopes: ["identity_creative_v1"]
+    },
+    modelConfig: {
+      provider: "apimart",
+      model,
+      size: text(input.modelConfig?.size) || "1:1",
+      resolution: "2K"
+    },
+    idempotencyKey,
+    canvasSlotId: item.slotInstanceId || item.id,
+    promptOptimizationItemId: item.id,
+    operationMode: manifest.length ? "guided_edit" : "generate",
+    assetRoles: {
+      sourceImageId: canonicalReferences[0]?.assetId || "",
+      replacementReferenceIds: [],
+      referenceIds: manifest.filter((entry) => entry.role !== "canonical_product_identity").map((entry) => entry.assetId)
+    },
+    lockedElements: [...plan.productIdentityIr.mustPreserve],
+    allowedChanges: ["creative scene, lighting, camera, composition, and layout only"],
+    ...versionBundle,
+    createdBy: actor.id
+  }, actor);
+  return { ...result, job: generationJobForRead(result.job) };
 }
 
 module.exports = {
+  IDENTITY_PLANNING_LEASE_MS,
   analyzePromptOptimization,
   confirmPlan,
   createPromptOptimization,
   generatePlanItems,
   getPromptOptimization,
   reviewPromptOptimization,
+  getIdentityPlanningLeaseMs,
+  resetIdentityPlanningClock,
+  setIdentityPlanningClock,
+  updateIdentityCreativeDirection,
   savePlanItemPrompt,
-  startItemGeneration: startCompiledItemGeneration
+  startItemGeneration: dispatchItemGeneration,
+  compileIdentityPlanItems,
+  compileLegacyPlanItems,
+  planIdentityCreativeSuite,
+  startIdentityItemGeneration,
+  startLegacyItemGeneration
 };
