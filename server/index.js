@@ -26,6 +26,7 @@ const visualAnnotationRoutes = require("./routes/visualAnnotations");
 const developmentVisualPrefillRoutes = require("./routes/developmentVisualPrefill");
 const visualResearchRoutes = require("./routes/visualResearch");
 const directVisualAnalysisRoutes = require("./routes/directVisualAnalysis");
+const { createCommerceRouter } = require("./routes/commerce");
 const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
@@ -46,6 +47,8 @@ const { createCommerceProvider } = require("./services/commerceProviderFactory")
 const lingxingCommerceAdapter = require("./services/lingxingCommerceAdapter");
 const { createCommerceSyncService } = require("./services/commerceSyncService");
 const { createCommerceSyncScheduler } = require("./services/commerceSyncScheduler");
+const { createCommerceCatalogService } = require("./services/commerceCatalogService");
+const { createMainImageDeploymentService } = require("./services/mainImageDeploymentService");
 const {
   createSessionOptions,
   createSessionStore,
@@ -60,12 +63,19 @@ for (const warning of runtimeConfig.warnings) {
 const commerceProviderState = createCommerceProvider({ env: process.env });
 const commerceRuntime = {
   ...commerceProviderState,
-  repository: null,
+  repository: createCommerceRepository({ pool: getPool() }),
   syncService: null,
-  scheduler: null
+  scheduler: null,
+  catalogService: null,
+  deploymentService: null
 };
+commerceRuntime.catalogService = createCommerceCatalogService({
+  commerceRepository: commerceRuntime.repository
+});
+commerceRuntime.deploymentService = createMainImageDeploymentService({
+  commerceRepository: commerceRuntime.repository
+});
 if (commerceProviderState.provider) {
-  commerceRuntime.repository = createCommerceRepository({ pool: getPool() });
   commerceRuntime.syncService = createCommerceSyncService({
     provider: commerceProviderState.provider,
     adapter: lingxingCommerceAdapter,
@@ -152,6 +162,14 @@ app.use("/api/visual-annotations/projects/:projectId/development-prefill", devel
 app.use("/api/visual-annotations", visualAnnotationRoutes);
 app.use("/api/visual-research", visualResearchRoutes);
 app.use("/api/direct-visual-analysis", directVisualAnalysisRoutes);
+app.use("/api/commerce", createCommerceRouter({
+  env: process.env,
+  providerState: commerceProviderState,
+  repository: commerceRuntime.repository,
+  syncService: commerceRuntime.syncService,
+  catalogService: commerceRuntime.catalogService,
+  deploymentService: commerceRuntime.deploymentService
+}));
 
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
