@@ -6,6 +6,13 @@ function optionalText(value) {
   return text(value) || null;
 }
 
+function one(value, fieldName) {
+  if (!Array.isArray(value)) return value;
+  if (value.length === 1) return value[0];
+  if (value.length === 0) return null;
+  throw adapterError("LINGXING_AMBIGUOUS_GROUP_IDENTITY", `${fieldName} contains multiple identities`);
+}
+
 function adapterError(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -14,7 +21,7 @@ function adapterError(code, message) {
 
 function normalizedStatus(value) {
   const status = text(value).toLowerCase();
-  if (["active", "online", "1"].includes(status)) return "active";
+  if (["active", "online", "1", "2"].includes(status)) return "active";
   if (["inactive", "offline", "0"].includes(status)) return "inactive";
   return status || "unknown";
 }
@@ -25,25 +32,25 @@ function fulfillmentMode(platformCode) {
 }
 
 function normalizeStore(row = {}) {
-  const providerStoreId = text(row.sid);
-  if (!providerStoreId) throw adapterError("LINGXING_INVALID_STORE_IDENTITY", "Lingxing store row is missing sid");
+  const providerStoreId = text(row.store_id);
+  if (!providerStoreId) throw adapterError("LINGXING_INVALID_STORE_IDENTITY", "Lingxing store row is missing store_id");
   const platformCode = text(row.platform_code);
   return {
     providerStoreId,
     platformCode,
-    name: text(row.name) || providerStoreId,
-    region: optionalText(row.region),
-    timezone: optionalText(row.timezone),
+    name: text(row.store_name) || providerStoreId,
+    region: null,
+    timezone: null,
     fulfillmentMode: fulfillmentMode(platformCode),
-    status: normalizedStatus(row.status),
-    sourceUpdatedAt: optionalText(row.update_time)
+    status: Number(row.status) === 1 && Number(row.is_sync) === 1 ? "active" : "inactive",
+    sourceUpdatedAt: null
   };
 }
 
 function normalizeSupplyPrice(row = {}) {
-  const price = text(row.supplyPrice);
-  const currency = text(row.currencyCode);
-  const effectiveFrom = text(row.effectiveFrom);
+  const price = text(row.price);
+  const currency = text(row.currency);
+  const effectiveFrom = text(row.beginStr);
   if (!price || !currency || !effectiveFrom) {
     throw adapterError("LINGXING_INVALID_SUPPLY_PRICE", "Temu supply price is missing price, currency, or start date");
   }
@@ -51,22 +58,26 @@ function normalizeSupplyPrice(row = {}) {
     price,
     currency,
     effectiveFrom,
-    effectiveTo: optionalText(row.effectiveTo)
+    effectiveTo: optionalText(row.endStr)
   };
 }
 
 function normalizeTemuListing(row = {}) {
-  const providerStoreId = text(row.sid);
+  const sourceProductId = text(row.id);
+  const providerStoreId = text(row.storeId);
   const platformSpu = text(row.spuId);
-  if (!providerStoreId || !platformSpu) {
-    throw adapterError("LINGXING_INVALID_LISTING_IDENTITY", "Temu listing requires sid and spuId");
+  if (!sourceProductId || !providerStoreId || !platformSpu) {
+    throw adapterError("LINGXING_INVALID_LISTING_IDENTITY", "Temu listing requires id, storeId, and spuId");
   }
   return {
+    sourceProductId,
     providerStoreId,
-    platformCode: text(row.platform_code),
+    platformCode: text(row.platformCode),
     platformSpu,
-    platformSkc: optionalText(row.skcId),
-    merchantSku: optionalText(row.sku),
+    platformSkcId: optionalText(row.skcId),
+    platformSkc: optionalText(row.skc),
+    merchantSku: optionalText(row.msku),
+    sellerSku: optionalText(row.sku),
     title: text(row.title) || platformSpu,
     sourceImageUrl: optionalText(row.imgUrl),
     status: normalizedStatus(row.status),
@@ -133,9 +144,9 @@ function normalizeSalesRows({ rowsByResultType = {} } = {}) {
       continue;
     }
     for (const row of rows) {
-      const providerStoreId = text(row.sid);
-      const siteCode = text(row.site_code);
-      const platformSpu = text(row.spu);
+      const providerStoreId = text(one(row.sid, "sid"));
+      const siteCode = text(one(row.site_code, "site_code"));
+      const platformSpu = text(one(row.spu, "spu"));
       if (!providerStoreId || !siteCode || !platformSpu) {
         throw adapterError("LINGXING_INVALID_SALES_IDENTITY", "Sales row requires sid, site_code, and spu");
       }

@@ -48,15 +48,31 @@ function mapListingRow(row) {
     id: row.id,
     storeId: row.store_id,
     providerStoreId: row.provider_store_id,
-    siteCode: row.site_code,
     platformSpu: row.platform_spu,
-    platformSkc: row.platform_skc,
-    merchantSku: row.merchant_sku,
     title: row.title,
     sourceImageUrl: row.source_image_url,
     status: row.status,
     productCardId: row.product_card_id,
     productSkuId: row.product_sku_id,
+    sourceUpdatedAt: iso(row.source_updated_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+    variants: row.variants || []
+  };
+}
+
+function mapVariantRow(row) {
+  return {
+    id: row.id,
+    listingId: row.listing_id,
+    sourceProductId: row.source_product_id,
+    platformSkcId: row.platform_skc_id,
+    platformSkc: row.platform_skc,
+    merchantSku: row.merchant_sku,
+    sellerSku: row.seller_sku,
+    title: row.title,
+    sourceImageUrl: row.source_image_url,
+    status: row.status,
     sourceUpdatedAt: iso(row.source_updated_at),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at)
@@ -103,11 +119,33 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
          FROM commerce_listings l
          JOIN commerce_stores s ON s.id = l.store_id
         WHERE s.provider = 'lingxing' AND s.provider_store_id = $1
-          AND l.site_code = $2 AND l.platform_spu = $3`,
-      [record.providerStoreId, record.siteCode, record.platformSpu]
+          AND l.platform_spu = $2`,
+      [record.providerStoreId, record.platformSpu]
     );
     if (!result.rowCount) throw notFound("COMMERCE_LISTING_NOT_FOUND", "Commerce listing was not found");
     return result.rows[0];
+  }
+
+  async function findVariantIdentity(record, client = pool) {
+    const result = await client.query(
+      `SELECT v.*, l.platform_spu, s.provider_store_id
+         FROM commerce_listing_variants v
+         JOIN commerce_listings l ON l.id = v.listing_id
+         JOIN commerce_stores s ON s.id = l.store_id
+        WHERE s.provider = 'lingxing' AND s.provider_store_id = $1
+          AND v.source_product_id = $2`,
+      [record.providerStoreId, record.sourceProductId]
+    );
+    if (!result.rowCount) throw notFound("COMMERCE_VARIANT_NOT_FOUND", "Commerce listing variant was not found");
+    return result.rows[0];
+  }
+
+  async function variantsForListing(listingId, client = pool) {
+    const result = await client.query(
+      "SELECT * FROM commerce_listing_variants WHERE listing_id=$1 ORDER BY source_product_id, id",
+      [listingId]
+    );
+    return result.rows.map(mapVariantRow);
   }
 
   async function createSyncRun(input) {
@@ -180,50 +218,72 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
   }
 
   async function upsertListings(listings) {
-    const output = [];
+    const output = new Map();
     for (const listing of listings) {
       const store = await findStore(listing.providerStoreId);
       const timestamp = now();
       const result = await pool.query(
         `INSERT INTO commerce_listings (
-           id, store_id, site_code, platform_spu, platform_skc, merchant_sku,
-           title, source_image_url, status, source_updated_at, created_at, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
-         ON CONFLICT (store_id, site_code, platform_spu) DO UPDATE SET
-           platform_skc=EXCLUDED.platform_skc, merchant_sku=EXCLUDED.merchant_sku,
+           id, store_id, platform_spu, title, source_image_url, status,
+           source_updated_at, created_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
+         ON CONFLICT (store_id, platform_spu) DO UPDATE SET
            title=EXCLUDED.title, source_image_url=EXCLUDED.source_image_url,
            status=EXCLUDED.status, source_updated_at=EXCLUDED.source_updated_at,
            updated_at=EXCLUDED.updated_at
          RETURNING *`,
         [
-          idGenerator(), store.id, listing.siteCode, listing.platformSpu,
-          value(listing.platformSkc), value(listing.merchantSku), listing.title,
+          idGenerator(), store.id, listing.platformSpu, listing.title,
           value(listing.sourceImageUrl), listing.status, value(listing.sourceUpdatedAt), timestamp
         ]
       );
-      output.push(mapListingRow({ ...result.rows[0], provider_store_id: store.provider_store_id }));
+      const listingRow = result.rows[0];
+      await pool.query(
+        `INSERT INTO commerce_listing_variants (
+           id, listing_id, source_product_id, platform_skc_id, platform_skc,
+           merchant_sku, seller_sku, title, source_image_url, status,
+           source_updated_at, created_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+         ON CONFLICT (listing_id, source_product_id) DO UPDATE SET
+           platform_skc_id=EXCLUDED.platform_skc_id, platform_skc=EXCLUDED.platform_skc,
+           merchant_sku=EXCLUDED.merchant_sku, seller_sku=EXCLUDED.seller_sku,
+           title=EXCLUDED.title, source_image_url=EXCLUDED.source_image_url,
+           status=EXCLUDED.status, source_updated_at=EXCLUDED.source_updated_at,
+           updated_at=EXCLUDED.updated_at`,
+        [
+          idGenerator(), listingRow.id, listing.sourceProductId, value(listing.platformSkcId),
+          value(listing.platformSkc), value(listing.merchantSku), value(listing.sellerSku),
+          listing.title, value(listing.sourceImageUrl), listing.status,
+          value(listing.sourceUpdatedAt), timestamp
+        ]
+      );
+      output.set(listingRow.id, { ...listingRow, provider_store_id: store.provider_store_id });
     }
-    return output;
+    const normalized = [];
+    for (const row of output.values()) {
+      normalized.push(mapListingRow({ ...row, variants: await variantsForListing(row.id) }));
+    }
+    return normalized;
   }
 
   async function upsertSupplyPrices(prices, syncRunId) {
     const output = [];
     for (const price of prices) {
-      const listing = await findListingIdentity(price);
+      const variant = await findVariantIdentity(price);
       const timestamp = now();
       const sourceHash = hash(price);
       const result = await pool.query(
         `INSERT INTO listing_supply_prices (
-           id, listing_id, price, currency, effective_from, effective_to,
+           id, variant_id, price, currency, effective_from, effective_to,
            source_record_hash, sync_run_id, created_at, updated_at
          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
-         ON CONFLICT (listing_id, currency, effective_from) DO UPDATE SET
+         ON CONFLICT (variant_id, currency, effective_from) DO UPDATE SET
            price=EXCLUDED.price, effective_to=EXCLUDED.effective_to,
            source_record_hash=EXCLUDED.source_record_hash, sync_run_id=EXCLUDED.sync_run_id,
            updated_at=EXCLUDED.updated_at
          RETURNING *`,
         [
-          idGenerator(), listing.id, price.price, price.currency, price.effectiveFrom,
+          idGenerator(), variant.id, price.price, price.currency, price.effectiveFrom,
           value(price.effectiveTo), sourceHash, syncRunId, timestamp
         ]
       );
@@ -275,16 +335,19 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     return result.rows.map(mapStore);
   }
 
-  async function listListings({ storeId, siteCode } = {}) {
+  async function listListings({ storeId } = {}) {
     const result = await pool.query(
       `SELECT l.*, s.provider_store_id FROM commerce_listings l
        JOIN commerce_stores s ON s.id=l.store_id
        WHERE ($1::text IS NULL OR l.store_id=$1)
-         AND ($2::text IS NULL OR l.site_code=$2)
        ORDER BY l.title, l.id`,
-      [value(storeId), value(siteCode)]
+      [value(storeId)]
     );
-    return result.rows.map(mapListingRow);
+    const output = [];
+    for (const row of result.rows) {
+      output.push(mapListingRow({ ...row, variants: await variantsForListing(row.id) }));
+    }
+    return output;
   }
 
   async function getListing(id, client = pool) {
@@ -294,7 +357,7 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
       [id]
     );
     if (!result.rowCount) throw notFound("COMMERCE_LISTING_NOT_FOUND", "Commerce listing was not found");
-    return mapListingRow(result.rows[0]);
+    return mapListingRow({ ...result.rows[0], variants: await variantsForListing(id, client) });
   }
 
   async function mapListing(input) {
@@ -304,7 +367,7 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
       [input.listingId, input.productCardId, value(input.productSkuId), now()]
     );
     if (!result.rowCount) throw notFound("COMMERCE_LISTING_NOT_FOUND", "Commerce listing was not found");
-    return mapListingRow(result.rows[0]);
+    return getListing(result.rows[0].id);
   }
 
   async function createMainImageDeployment(input) {
@@ -355,7 +418,10 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
         [listingId, from, to]
       ),
       pool.query(
-        "SELECT * FROM listing_supply_prices WHERE listing_id=$1 ORDER BY effective_from",
+        `SELECT p.*, v.source_product_id, v.merchant_sku, v.seller_sku
+           FROM listing_supply_prices p
+           JOIN commerce_listing_variants v ON v.id=p.variant_id
+          WHERE v.listing_id=$1 ORDER BY p.effective_from, v.source_product_id`,
         [listingId]
       ),
       pool.query(
@@ -376,6 +442,9 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
       })),
       supplyPrices: prices.rows.map((row) => ({
         id: row.id,
+        sourceProductId: row.source_product_id,
+        merchantSku: row.merchant_sku,
+        sellerSku: row.seller_sku,
         price: row.price,
         currency: row.currency,
         effectiveFrom: row.effective_from,

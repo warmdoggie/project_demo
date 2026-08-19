@@ -37,6 +37,7 @@ async function main() {
       new Set([
         "commerce_stores",
         "commerce_listings",
+        "commerce_listing_variants",
         "commerce_sync_runs",
         "commerce_sync_run_errors",
         "listing_supply_prices",
@@ -81,24 +82,29 @@ async function main() {
       sourceUpdatedAt: null
     }]);
     const [listing] = await repository.upsertListings([{
+      sourceProductId: "temu-row-1001",
       providerStoreId: "store-semi-1",
-      siteCode: "US",
       platformSpu: "spu-1001",
+      platformSkcId: "skc-id-1001",
       platformSkc: "skc-1001",
-      merchantSku: "LIP-024-03",
+      merchantSku: "LIP-MSKU-03",
+      sellerSku: "LIP-024-03",
       title: "雾感丝绒唇釉 Rose 03",
       sourceImageUrl: "https://example.invalid/temu/spu-1001.jpg",
       status: "active",
       sourceUpdatedAt: null
     }]);
     assert.equal(listing.storeId, store.id);
+    assert.equal(listing.siteCode, undefined, "TemuList has no site field, so the catalog must not invent one");
+    assert.equal(listing.variants[0].sourceProductId, "temu-row-1001");
+    assert.equal(listing.variants[0].sellerSku, "LIP-024-03");
 
     await repository.upsertSupplyPrices([{
+      sourceProductId: "temu-row-1001",
       providerStoreId: "store-semi-1",
-      siteCode: "US",
       platformSpu: "spu-1001",
-      price: "77.00",
-      currency: "CNY",
+      price: "77",
+      currency: "¥",
       effectiveFrom: "2026-08-01",
       effectiveTo: null
     }], "sync-1");
@@ -175,6 +181,7 @@ async function main() {
     assert.equal(dashboard.daily[0].orderCount, 0, "real zero must remain distinct from missing null");
     assert.equal(dashboard.daily[0].salesAmount, "155.880000", "money must round-trip as NUMERIC text");
     assert.equal(dashboard.supplyPrices[0].price, "77.000000", "供货价 must retain decimal precision");
+    assert.equal(dashboard.supplyPrices[0].sourceProductId, "temu-row-1001");
     assert.equal(dashboard.deployments.length, 2);
     assert.equal(dashboard.deployments[0].effectiveTo, "2026-08-19T01:00:00.000Z");
     assert.equal(dashboard.deployments[1].effectiveTo, null);

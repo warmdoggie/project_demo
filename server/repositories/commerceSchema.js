@@ -18,10 +18,7 @@ const COMMERCE_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS commerce_listings (
     id TEXT PRIMARY KEY,
     store_id TEXT NOT NULL REFERENCES commerce_stores(id),
-    site_code TEXT NOT NULL,
     platform_spu TEXT NOT NULL,
-    platform_skc TEXT,
-    merchant_sku TEXT,
     title TEXT NOT NULL,
     source_image_url TEXT,
     status TEXT NOT NULL,
@@ -30,7 +27,24 @@ const COMMERCE_SCHEMA_SQL = `
     source_updated_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    UNIQUE(store_id, site_code, platform_spu)
+    UNIQUE(store_id, platform_spu)
+  );
+
+  CREATE TABLE IF NOT EXISTS commerce_listing_variants (
+    id TEXT PRIMARY KEY,
+    listing_id TEXT NOT NULL REFERENCES commerce_listings(id),
+    source_product_id TEXT NOT NULL,
+    platform_skc_id TEXT,
+    platform_skc TEXT,
+    merchant_sku TEXT,
+    seller_sku TEXT,
+    title TEXT NOT NULL,
+    source_image_url TEXT,
+    status TEXT NOT NULL,
+    source_updated_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    UNIQUE(listing_id, source_product_id)
   );
 
   CREATE TABLE IF NOT EXISTS commerce_sync_runs (
@@ -54,7 +68,7 @@ const COMMERCE_SCHEMA_SQL = `
 
   CREATE TABLE IF NOT EXISTS listing_supply_prices (
     id TEXT PRIMARY KEY,
-    listing_id TEXT NOT NULL REFERENCES commerce_listings(id),
+    variant_id TEXT NOT NULL REFERENCES commerce_listing_variants(id),
     price NUMERIC(20,6) NOT NULL,
     currency TEXT NOT NULL,
     effective_from DATE NOT NULL,
@@ -63,7 +77,7 @@ const COMMERCE_SCHEMA_SQL = `
     sync_run_id TEXT NOT NULL REFERENCES commerce_sync_runs(id),
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    UNIQUE(listing_id, currency, effective_from)
+    UNIQUE(variant_id, currency, effective_from)
   );
 
   CREATE TABLE IF NOT EXISTS listing_daily_snapshots (
@@ -119,11 +133,13 @@ const COMMERCE_SCHEMA_SQL = `
   CREATE UNIQUE INDEX IF NOT EXISTS idx_main_image_one_current
     ON main_image_deployments(listing_id) WHERE effective_to IS NULL;
   CREATE INDEX IF NOT EXISTS idx_commerce_listings_store_spu
-    ON commerce_listings(store_id, site_code, platform_spu);
+    ON commerce_listings(store_id, platform_spu);
+  CREATE INDEX IF NOT EXISTS idx_commerce_variants_listing_sku
+    ON commerce_listing_variants(listing_id, merchant_sku, seller_sku);
   CREATE INDEX IF NOT EXISTS idx_listing_daily_dashboard
     ON listing_daily_snapshots(listing_id, source_date);
   CREATE INDEX IF NOT EXISTS idx_supply_price_listing_dates
-    ON listing_supply_prices(listing_id, effective_from, effective_to);
+    ON listing_supply_prices(variant_id, effective_from, effective_to);
   CREATE INDEX IF NOT EXISTS idx_main_image_listing_dates
     ON main_image_deployments(listing_id, effective_from, effective_to);
 `;

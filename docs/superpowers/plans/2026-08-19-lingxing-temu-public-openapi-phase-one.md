@@ -129,7 +129,8 @@ git commit -m "feat: add guarded Lingxing provider"
 **Interfaces:**
 - Produces: `normalizeStore(row)`, `normalizeTemuListing(row)`, `normalizeSalesRows({ rowsByResultType })`.
 - Produces: fixture provider methods matching the live provider.
-- Normalized listing identity: `{ providerStoreId, siteCode, platformSpu, platformSkc, merchantSku }`.
+- Normalized Temu row identity: `{ sourceProductId, providerStoreId, platformSpu, platformSkcId, platformSkc, merchantSku, sellerSku }`.
+- The Temu online-product response has no site field. Catalog SPUs are keyed by store + SPU; only daily sales facts use the documented `site_code`.
 - Normalized daily metric: `{ providerStoreId, siteCode, platformSpu, sourceDate, unitSales, orderCount, salesAmount, currency }`.
 
 - [ ] **Step 1: Write failing field-contract tests**
@@ -138,15 +139,18 @@ Use sanitized synthetic IDs and assert:
 
 ```js
 assert.deepEqual(normalizeTemuListing(fixture.temuProducts.data.list[0]), {
+  sourceProductId: "temu-row-1001",
   providerStoreId: "store-semi-1",
   platformCode: "10024",
   platformSpu: "spu-1001",
+  platformSkcId: "skc-id-1001",
   platformSkc: "skc-1001",
-  merchantSku: "LIP-024-03",
+  merchantSku: "LIP-MSKU-03",
+  sellerSku: "LIP-024-03",
   title: "雾感丝绒唇釉 Rose 03",
   sourceImageUrl: "https://example.invalid/temu/spu-1001.jpg",
   status: "active",
-  supplyPrices: [{ price: "77.00", currency: "CNY", effectiveFrom: "2026-08-01", effectiveTo: null }]
+  supplyPrices: [{ price: "77", currency: "¥", effectiveFrom: "2026-08-01", effectiveTo: null }]
 });
 
 assert.deepEqual(normalizeSalesRows({ rowsByResultType }).find(row => row.sourceDate === "2026-08-18"), {
@@ -171,7 +175,7 @@ Expected: FAIL because fixture and adapter modules do not exist.
 
 - [ ] **Step 3: Add sanitized official-shape fixtures and minimal normalizers**
 
-The JSON fixture must mirror documented field names only: store IDs and `platform_code`, Temu `spuId`, `skcId`, `sku`, `imgUrl`, `supplyPriceList`, and sales-stat `sid`, `spu`, `site_code`, `currency_code`, `date_collect`, and `result_type` grouping. Do not copy real account or store identifiers.
+The JSON fixture must mirror documented field names only: store `store_id` / `store_name` / `platform_code`; Temu `id` / `storeId` / `platformCode` / `spuId` / `skcId` / `skc` / `msku` / `sku` / `imgUrl` / `supplyPriceList`; supply-price `price` / `currency` / `beginStr` / `endStr`; and sales-stat array fields `sid` / `spu` / `site_code` plus `currency_code` and `date_collect`. Do not copy real account or store identifiers.
 
 The fixture provider paginates in the same shape as live responses. The adapter validates identities, converts numeric values without floating-point money arithmetic, and returns diagnostics alongside normalized rows.
 
@@ -235,11 +239,19 @@ CREATE TABLE IF NOT EXISTS commerce_stores (
   UNIQUE(provider, provider_store_id)
 );
 CREATE TABLE IF NOT EXISTS commerce_listings (
-  id TEXT PRIMARY KEY, store_id TEXT NOT NULL REFERENCES commerce_stores(id), site_code TEXT NOT NULL,
-  platform_spu TEXT NOT NULL, platform_skc TEXT, merchant_sku TEXT, title TEXT NOT NULL,
+  id TEXT PRIMARY KEY, store_id TEXT NOT NULL REFERENCES commerce_stores(id),
+  platform_spu TEXT NOT NULL, title TEXT NOT NULL,
   source_image_url TEXT, status TEXT NOT NULL, product_card_id TEXT, product_sku_id TEXT,
   source_updated_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
-  UNIQUE(store_id, site_code, platform_spu)
+  UNIQUE(store_id, platform_spu)
+);
+CREATE TABLE IF NOT EXISTS commerce_listing_variants (
+  id TEXT PRIMARY KEY, listing_id TEXT NOT NULL REFERENCES commerce_listings(id),
+  source_product_id TEXT NOT NULL, platform_skc_id TEXT, platform_skc TEXT,
+  merchant_sku TEXT, seller_sku TEXT, title TEXT NOT NULL, source_image_url TEXT,
+  status TEXT NOT NULL, source_updated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
+  UNIQUE(listing_id, source_product_id)
 );
 CREATE TABLE IF NOT EXISTS commerce_sync_runs (
   id TEXT PRIMARY KEY, provider TEXT NOT NULL, provider_mode TEXT NOT NULL, trigger_type TEXT NOT NULL,
@@ -249,11 +261,11 @@ CREATE TABLE IF NOT EXISTS commerce_sync_runs (
   completed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL
 );
 CREATE TABLE IF NOT EXISTS listing_supply_prices (
-  id TEXT PRIMARY KEY, listing_id TEXT NOT NULL REFERENCES commerce_listings(id), price NUMERIC(20,6) NOT NULL,
+  id TEXT PRIMARY KEY, variant_id TEXT NOT NULL REFERENCES commerce_listing_variants(id), price NUMERIC(20,6) NOT NULL,
   currency TEXT NOT NULL, effective_from DATE NOT NULL, effective_to DATE,
   source_record_hash TEXT NOT NULL, sync_run_id TEXT NOT NULL REFERENCES commerce_sync_runs(id),
   created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
-  UNIQUE(listing_id, currency, effective_from)
+  UNIQUE(variant_id, currency, effective_from)
 );
 CREATE TABLE IF NOT EXISTS listing_daily_snapshots (
   id TEXT PRIMARY KEY, store_id TEXT NOT NULL REFERENCES commerce_stores(id),

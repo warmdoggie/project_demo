@@ -18,27 +18,36 @@ function createLingxingFixtureProvider() {
     mode: "fixture",
     isTestData: true,
     async listStores(body = {}) {
-      const paged = page(fixture.stores.data, body);
-      return { ...clone(fixture.stores), data: paged.list, total: paged.total };
+      const paged = page(fixture.stores.data.list, body);
+      return { ...clone(fixture.stores), data: { total: paged.total, list: paged.list } };
     },
     async listTemuProducts(body = {}) {
+      const paged = page(fixture.temuProducts.data.list, body);
       return {
         ...clone(fixture.temuProducts),
-        data: page(fixture.temuProducts.data.list, body)
+        data: { count: paged.total, list: paged.list }
       };
     },
     async listSalesStats(body = {}) {
       const resultType = String(body.result_type || "");
-      const payload = fixture.salesStats.find((item) => String(item.result_type) === resultType);
+      const payload = fixture.salesStatsByResultType[resultType];
       if (!payload) {
         return {
           code: 0,
           message: "success",
           request_id: `fixture-sales-${resultType || "unknown"}`,
-          data: { total: 0, list: [] }
+          data: [],
+          total: 0
         };
       }
-      return { ...clone(payload), data: page(payload.data.list, body) };
+      const pageNumber = Math.max(1, Number(body.page) || 1);
+      const length = Math.max(1, Number(body.length) || 20);
+      const offset = (pageNumber - 1) * length;
+      return {
+        ...clone(payload),
+        data: clone(payload.data.slice(offset, offset + length)),
+        total: payload.data.length
+      };
     }
   };
 }

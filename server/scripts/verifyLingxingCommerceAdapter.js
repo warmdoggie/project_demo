@@ -8,36 +8,61 @@ const {
 } = require("../services/lingxingCommerceAdapter");
 
 async function main() {
-  assert.deepEqual(normalizeStore(fixture.stores.data[0]), {
+  assert.deepEqual(normalizeStore({
+    store_id: "store-semi-1",
+    sid: "",
+    store_name: "Temu US 半托管测试店铺",
+    platform_code: "10024",
+    platform_name: "Temu半托管",
+    currency: "USD",
+    is_sync: 1,
+    status: 1
+  }), {
     providerStoreId: "store-semi-1",
     platformCode: "10024",
     name: "Temu US 半托管测试店铺",
-    region: "US",
+    region: null,
     timezone: null,
     fulfillmentMode: "semi_managed",
     status: "active",
     sourceUpdatedAt: null
   });
 
-  assert.deepEqual(normalizeTemuListing(fixture.temuProducts.data.list[0]), {
+  assert.deepEqual(normalizeTemuListing({
+    id: "temu-row-1001",
+    storeId: "store-semi-1",
+    platformCode: "10024",
+    spuId: "spu-1001",
+    skcId: "skc-id-1001",
+    skc: "skc-1001",
+    msku: "LIP-MSKU-03",
+    sku: "LIP-024-03",
+    title: "雾感丝绒唇釉 Rose 03",
+    imgUrl: "https://example.invalid/temu/spu-1001.jpg",
+    status: 2,
+    supplyPriceList: [{ price: 77, currency: "¥", beginStr: "2026-08-01", endStr: null }]
+  }), {
+    sourceProductId: "temu-row-1001",
     providerStoreId: "store-semi-1",
     platformCode: "10024",
     platformSpu: "spu-1001",
+    platformSkcId: "skc-id-1001",
     platformSkc: "skc-1001",
-    merchantSku: "LIP-024-03",
+    merchantSku: "LIP-MSKU-03",
+    sellerSku: "LIP-024-03",
     title: "雾感丝绒唇釉 Rose 03",
     sourceImageUrl: "https://example.invalid/temu/spu-1001.jpg",
     status: "active",
     supplyPrices: [{
-      price: "77.00",
-      currency: "CNY",
+      price: "77",
+      currency: "¥",
       effectiveFrom: "2026-08-01",
       effectiveTo: null
     }]
   });
 
   const rowsByResultType = Object.fromEntries(
-    fixture.salesStats.map((payload) => [String(payload.result_type), payload.data.list])
+    Object.entries(fixture.salesStatsByResultType).map(([resultType, payload]) => [resultType, payload.data])
   );
   const normalized = normalizeSalesRows({ rowsByResultType });
   assert.deepEqual(normalized.find((row) => row.sourceDate === "2026-08-18"), {
@@ -80,7 +105,12 @@ async function main() {
   const provider = createLingxingFixtureProvider();
   const firstPage = await provider.listTemuProducts({ offset: 0, length: 1 });
   assert.equal(firstPage.data.list.length, 1);
-  assert.equal(firstPage.data.total, fixture.temuProducts.data.list.length);
+  assert.equal(firstPage.data.count, fixture.temuProducts.data.list.length);
+  const storePage = await provider.listStores({ offset: 0, length: 1 });
+  assert.equal(storePage.data.list[0].store_id, "store-semi-1");
+  const salesPage = await provider.listSalesStats({ result_type: "1", page: 1, length: 1 });
+  assert.equal(Array.isArray(salesPage.data), true);
+  assert.equal(salesPage.data.length, 1);
   assert.equal(provider.mode, "fixture");
   assert.equal(provider.isTestData, true);
 

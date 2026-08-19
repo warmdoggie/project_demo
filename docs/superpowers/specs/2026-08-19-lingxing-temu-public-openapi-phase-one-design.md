@@ -114,10 +114,7 @@ updated_at
 ```text
 id
 store_id
-site_code
 platform_spu
-platform_skc
-merchant_sku
 title
 source_image_url
 status
@@ -128,13 +125,33 @@ created_at
 updated_at
 ```
 
-唯一约束：`store_id + site_code + platform_spu`。商品链接不是已确认的公开 API 字段，不作为本阶段必需字段或稳定身份。
+唯一约束：`store_id + platform_spu`。Temu 在线商品接口没有站点字段，不能用店铺地区或空字符串伪造站点；真实站点只保存在销量事实的 `site_code`。商品链接不是已确认的公开 API 字段，不作为本阶段必需字段或稳定身份。
+
+### `commerce_listing_variants`
+
+```text
+id
+listing_id
+source_product_id         Temu 在线商品行 id
+platform_skc_id
+platform_skc
+merchant_sku              msku
+seller_sku                sku
+title
+source_image_url
+status
+source_updated_at
+created_at
+updated_at
+```
+
+唯一约束：`listing_id + source_product_id`。SPU 是主图和经营趋势主体；SKC/SKU 变体独立保存，避免同一 SPU 的多条在线商品行互相覆盖。
 
 ### `main_image_deployments`
 
 ```text
 id
-listing_id
+variant_id
 source_type               frame_generated | user_upload
 generated_version_id      nullable
 product_image_id          nullable
@@ -170,7 +187,7 @@ created_at
 updated_at
 ```
 
-唯一约束：`listing_id + currency + effective_from`。该表按 `supplyPriceList` 的开始和结束日期保存供货价区间；它不是消费者售价或活动价。重复目录同步执行 UPSERT，不累加，也不物理删除已经同步的历史区间。
+唯一约束：`variant_id + currency + effective_from`。该表按 `supplyPriceList.price/currency/beginStr/endStr` 保存每个 SKC/SKU 变体的供货价区间；它不是消费者售价或活动价。重复目录同步执行 UPSERT，不累加，也不物理删除已经同步的历史区间。
 
 ### `listing_daily_snapshots`
 
