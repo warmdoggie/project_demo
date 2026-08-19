@@ -427,14 +427,14 @@ function itemLooksLikeTask(item) {
   return Boolean(taskIdFromResponse(item)) && !imagePayloadFromItem(item);
 }
 
-function taskIsPending(status) {
-  return ["pending", "queued", "running", "processing", "submitted", "created"].includes(
-    String(status || "").toLowerCase()
-  );
-}
-
 function taskIsFailed(status) {
   return ["failed", "error", "cancelled", "canceled"].includes(String(status || "").toLowerCase());
+}
+
+function taskIsTerminal(status) {
+  return ["completed", "succeeded", "success", "failed", "error", "cancelled", "canceled"].includes(
+    String(status || "").toLowerCase()
+  );
 }
 
 function taskStatusFromResponse(response) {
@@ -442,7 +442,9 @@ function taskStatusFromResponse(response) {
     || response?.state
     || response?.result?.status
     || response?.data?.status
-    || response?.data?.state;
+    || response?.data?.state
+    || response?.data?.result?.status
+    || response?.data?.result?.state;
 }
 
 function normalizedTaskProgress(value) {
@@ -467,6 +469,14 @@ function taskErrorFromResponse(response) {
     || response?.result?.error?.message
     || response?.data?.error?.message
     || response?.data?.last_error?.message
+    || "";
+}
+
+function taskMessageFromResponse(response) {
+  return response?.message
+    || response?.result?.message
+    || response?.data?.message
+    || response?.data?.result?.message
     || "";
 }
 
@@ -659,7 +669,8 @@ async function resolveAsyncImageTask(response, config, input = {}) {
     if (images.length) return images;
 
     const status = taskStatusFromResponse(statusResponse);
-    const taskError = taskErrorFromResponse(statusResponse);
+    const taskError = taskErrorFromResponse(statusResponse)
+      || (taskIsTerminal(status) ? taskMessageFromResponse(statusResponse) : "");
     const providerProgress = taskProgressFromResponse(statusResponse);
 
     if (providerProgress !== undefined) {
@@ -680,15 +691,6 @@ async function resolveAsyncImageTask(response, config, input = {}) {
         upstreamTaskId: taskId,
         providerStatus: status || "failed",
         failureCategory
-      });
-    }
-
-    if (!taskIsPending(status) && attempt > 1) {
-      throw providerError(`task ${taskId} completed without images. Shape: ${JSON.stringify(responseShape(statusResponse))}`, {
-        provider: config.providerLabel,
-        upstreamTaskId: taskId,
-        providerStatus: status,
-        failureCategory: "invalid_response"
       });
     }
 

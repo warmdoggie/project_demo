@@ -226,6 +226,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-18`
 - Supersedes: None
 
+## `task ... completed without images` after concurrent precision submissions
+
+- Module: `server/providers/openaiCompatibleProvider.js`, `precisionWorkspace.js`, `server/scripts/verifyProviderContracts.js`, `server/scripts/verifyPrecisionUi.js`
+- Trigger: Submit two precision edits close together while APIMart is processing both accepted task IDs; a status response then reports `completed` without an image and may place a policy failure in `data.message`, or expose the image only on a later status read.
+- Error signature: The slot fails as `invalid_response` with `task <id> completed without images. Shape: {"data":{"id":"string","message":"string","progress":"number","status":"string"}}`; the precision UI can display the raw Provider message even though the two Jobs retain distinct upstream task IDs.
+- Misleading wrapper: Two overlapping edits can both appear to be a concurrency failure, but persisted Jobs and APIMart task IDs show no overwrite or cancellation; one is an unrecognized terminal policy message or a prematurely terminated eventually consistent result.
+- Root cause: `resolveAsyncImageTask` extracted structured `error.message` fields but ignored terminal `data.message`, then treated the second non-pending response without an image as an immediate `invalid_response`. Its initial terminal-message repair also treated an absent status as non-pending and did not read `data.result.status`, so a nested pending message could become `providerStatus: failed` plus `failureCategory: upstream` and trigger a replacement submission.
+- Fix: Read status from every supported message container and consume plain messages only when the status belongs to an explicit terminal set; reuse the existing sanitized `content_policy` classification. Keep polling the same upstream task when status is pending, missing, or `completed` without an image or explicit failure. Bound reconciliation with the existing poll budget and generation deadline, never issue a replacement submission, and map `content_policy` to safe Chinese precision feedback.
+- Regression test: `server/scripts/verifyProviderContracts.js` covers terminal `data.message`, nested pending and missing statuses, proves two empty completions can later resolve, and asserts one submission with five status polls; `server/scripts/verifyAsyncGeneration.js` runs the real adapter through the runner and proves one submission, three polls, and one slot attempt; `server/scripts/verifyPrecisionUi.js` proves localized policy feedback and rejects raw Provider copy.
+- Verification: `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `npm.cmd run verify:precision-provider`; `npm.cmd run verify:precision-domain`; `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-ui`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run encoding:check`; `npm.cmd run verify`
+- Evidence: `082cb05`, `beae4da`, `4887a95`, `77d8eeb` plus observed RED/GREEN verifier output on `2026-08-18`.
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
 ## `输入图片或描述可能触发供应商内容审核，请调整后重试`
 
 - Module: `server/providers/openaiCompatibleProvider.js`, `server/services/generationRunner.js`, `generationLifecycle.js`, `skuImageWorkspace.js`, `server/services/skuImagePromptCompiler.js`

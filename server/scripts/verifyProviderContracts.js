@@ -1499,6 +1499,67 @@ async function main() {
     expect(policyFailure.providerStatus === "failed", "Content policy rejection retains the terminal state");
     expect(!policyFailure.message.includes("prohibited words or images"), "Raw provider policy copy must not cross the boundary");
 
+    let terminalMessageCalls = 0;
+    global.fetch = async () => {
+      terminalMessageCalls += 1;
+      return terminalMessageCalls === 1
+        ? jsonResponse({ data: [{ status: "submitted", task_id: "task_terminal_message_policy" }] })
+        : jsonResponse({ data: {
+            id: "task_terminal_message_policy",
+            status: "completed",
+            progress: 100,
+            message: "Please try a new call. Your current call may be flagged as containing prohibited words or images."
+          } });
+    };
+    const terminalMessageFailure = await apimartProvider.generate({
+      prompt: { userPrompt: "ordinary product image" }, modelConfig: {}, requestedCount: 1
+    }).then(
+      () => { throw new Error("Terminal policy message should fail"); },
+      (error) => error
+    );
+    expect(terminalMessageFailure.failureCategory === "content_policy",
+      "Terminal data.message policy rejection has a content-policy category");
+    expect(terminalMessageFailure.providerStatus === "completed",
+      "Terminal data.message retains the observed Provider status");
+    expect(!terminalMessageFailure.message.includes("prohibited words or images"),
+      "Terminal data.message raw policy copy must not cross the Provider boundary");
+
+    let reconciliationSubmitCalls = 0;
+    let reconciliationPollCalls = 0;
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        reconciliationSubmitCalls += 1;
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_empty_completion" }] });
+      }
+      reconciliationPollCalls += 1;
+      if (reconciliationPollCalls === 1) {
+        return jsonResponse({ data: {
+          id: "task_empty_completion",
+          result: { status: "processing", message: "Queue is active" }
+        } });
+      }
+      if (reconciliationPollCalls === 2) {
+        return jsonResponse({ data: {
+          id: "task_empty_completion", message: "Status has not propagated"
+        } });
+      }
+      if (reconciliationPollCalls <= 4) {
+        return jsonResponse({ data: { id: "task_empty_completion", status: "completed", progress: 100 } });
+      }
+      return jsonResponse({ data: {
+        id: "task_empty_completion",
+        status: "completed",
+        result: { images: [{ url: "https://cdn.example.test/reconciled.png" }] }
+      } });
+    };
+    const reconciled = await apimartProvider.generate({
+      prompt: { userPrompt: "reconcile accepted task" }, modelConfig: {}, requestedCount: 1
+    });
+    expect(reconciled.outputs.length === 1,
+      "A later image resolves a temporarily empty completion");
+    expect(reconciliationSubmitCalls === 1 && reconciliationPollCalls === 5,
+      "Pending or unknown status messages and empty completions poll one accepted task without resubmission");
+
     let unsupportedRequestCount = 0;
     global.fetch = async () => {
       unsupportedRequestCount += 1;
@@ -1613,7 +1674,7 @@ async function main() {
     });
     expect(providerUploadFiles.length === 0, "Provider contract verification must not leave permanent files under storage/uploads");
 
-    console.log(JSON.stringify({ ok: true, cases: 99, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 102, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     global.fetch = originalFetch;
     for (const key of Object.keys(process.env)) {

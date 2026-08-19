@@ -1728,6 +1728,95 @@ async function main() {
     generationProvider.generate = originalContentPolicyGenerate;
   }
 
+  const ambiguousStatusEnvKeys = [
+    "AI_PROVIDER", "APIMART_BASE_URL", "APIMART_API_KEY", "APIMART_IMAGE_MODEL",
+    "APIMART_TASK_STATUS_PATH", "APIMART_TASK_POLL_INTERVAL_MS", "APIMART_SLOT_MAX_ATTEMPTS",
+    "APIMART_DOWNLOAD_IMAGES", "APIMART_PROXY_URL", "OPENAI_PROXY_URL", "FIDELITY_VERIFICATION_ENABLED"
+  ];
+  const originalAmbiguousStatusEnv = Object.fromEntries(
+    ambiguousStatusEnvKeys.map((key) => [key, process.env[key]])
+  );
+  const originalAmbiguousStatusFetch = global.fetch;
+  let ambiguousStatusSubmissions = 0;
+  let ambiguousStatusPolls = 0;
+  try {
+    Object.assign(process.env, {
+      AI_PROVIDER: "apimart",
+      APIMART_BASE_URL: "https://api.example.test/v1",
+      APIMART_API_KEY: "async-generation-test-key",
+      APIMART_IMAGE_MODEL: "gemini-contract-image-model",
+      APIMART_TASK_STATUS_PATH: "/tasks/{task_id}",
+      APIMART_TASK_POLL_INTERVAL_MS: "1",
+      APIMART_SLOT_MAX_ATTEMPTS: "2",
+      APIMART_DOWNLOAD_IMAGES: "false",
+      APIMART_PROXY_URL: "",
+      OPENAI_PROXY_URL: "",
+      FIDELITY_VERIFICATION_ENABLED: "false"
+    });
+    const jsonResponse = (body) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => body
+    });
+    global.fetch = async (url) => {
+      if (String(url).includes("/images/generations")) {
+        ambiguousStatusSubmissions += 1;
+        if (ambiguousStatusSubmissions > 1) {
+          return jsonResponse({ data: [{
+            b64_json: Buffer.from("replacement-image").toString("base64"), mime_type: "image/png"
+          }] });
+        }
+        return jsonResponse({ data: [{ status: "submitted", task_id: "task_ambiguous_status" }] });
+      }
+      ambiguousStatusPolls += 1;
+      if (ambiguousStatusPolls === 1) {
+        return jsonResponse({ data: {
+          id: "task_ambiguous_status",
+          result: { status: "processing", message: "Queue is active" }
+        } });
+      }
+      if (ambiguousStatusPolls === 2) {
+        return jsonResponse({ data: {
+          id: "task_ambiguous_status", message: "Status has not propagated"
+        } });
+      }
+      return jsonResponse({ data: {
+        id: "task_ambiguous_status",
+        status: "completed",
+        result: { images: [{
+          b64_json: Buffer.from("accepted-task-image").toString("base64"), mime_type: "image/png"
+        }] }
+      } });
+    };
+    const ambiguousStatusTask = await taskService.createTask({
+      title: "Ambiguous accepted-task status", workflowType: "single", imageTypes: ["main"]
+    });
+    const ambiguousStatusJob = await generationService.createGenerationJob(ambiguousStatusTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Keep polling the accepted task while status is ambiguous" },
+      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    });
+    generationRunner.enqueueGenerationJob(ambiguousStatusJob.job.id);
+    const ambiguousStatusDetail = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(ambiguousStatusJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(ambiguousStatusSubmissions === 1,
+      "Pending or missing status messages must not create a replacement submission");
+    expect(ambiguousStatusPolls === 3,
+      "The runner must keep polling the accepted task through ambiguous status messages");
+    expect(ambiguousStatusDetail.job.slots[0].attemptCount === 1,
+      "Ambiguous accepted-task status must stay on the original slot attempt");
+  } finally {
+    global.fetch = originalAmbiguousStatusFetch;
+    for (const [key, value] of Object.entries(originalAmbiguousStatusEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
   const originalAuthenticationGenerate = generationProvider.generate;
   let authenticationCalls = 0;
   try {
@@ -2062,7 +2151,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 94 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 97 }, null, 2));
 }
 
 main().catch((error) => {
