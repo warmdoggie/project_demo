@@ -1,0 +1,107 @@
+{
+  "stores": {
+    "code": 0,
+    "message": "success",
+    "request_id": "fixture-stores-1",
+    "data": [
+      {
+        "sid": "store-semi-1",
+        "platform_code": "10024",
+        "name": "Temu US 半托管测试店铺",
+        "region": "US",
+        "status": "active"
+      }
+    ]
+  },
+  "temuProducts": {
+    "code": 0,
+    "message": "success",
+    "request_id": "fixture-products-1",
+    "data": {
+      "total": 1,
+      "list": [
+        {
+          "sid": "store-semi-1",
+          "platform_code": "10024",
+          "spuId": "spu-1001",
+          "skcId": "skc-1001",
+          "sku": "LIP-024-03",
+          "title": "雾感丝绒唇釉 Rose 03",
+          "imgUrl": "https://example.invalid/temu/spu-1001.jpg",
+          "status": "active",
+          "supplyPriceList": [
+            {
+              "supplyPrice": "77.00",
+              "currencyCode": "CNY",
+              "effectiveFrom": "2026-08-01",
+              "effectiveTo": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "salesStats": [
+    {
+      "result_type": 1,
+      "code": 0,
+      "message": "success",
+      "request_id": "fixture-sales-1",
+      "data": {
+        "total": 2,
+        "list": [
+          {
+            "sid": "store-semi-1",
+            "spu": "spu-1001",
+            "site_code": "US",
+            "currency_code": "USD",
+            "date_collect": "{\"2026-08-17\":5,\"2026-08-18\":12}"
+          },
+          {
+            "sid": "store-semi-1",
+            "spu": "spu-1001",
+            "site_code": "US",
+            "currency_code": "USD",
+            "date_collect": "{\"2026-08-17\":3}"
+          }
+        ]
+      }
+    },
+    {
+      "result_type": 2,
+      "code": 0,
+      "message": "success",
+      "request_id": "fixture-orders-1",
+      "data": {
+        "total": 1,
+        "list": [
+          {
+            "sid": "store-semi-1",
+            "spu": "spu-1001",
+            "site_code": "US",
+            "currency_code": "USD",
+            "date_collect": "{\"2026-08-17\":7,\"2026-08-18\":10}"
+          }
+        ]
+      }
+    },
+    {
+      "result_type": 3,
+      "code": 0,
+      "message": "success",
+      "request_id": "fixture-amount-1",
+      "data": {
+        "total": 1,
+        "list": [
+          {
+            "sid": "store-semi-1",
+            "spu": "spu-1001",
+            "site_code": "US",
+            "currency_code": "USD",
+            "date_collect": "{\"2026-08-17\":\"100.00\",\"2026-08-18\":\"155.88\"}"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@
     "verify:suite-workspace-state": "node server/scripts/verifySuiteWorkspaceState.js",
     "verify:sku-image-prompt": "node server/scripts/verifySkuImagePromptCompiler.js",
     "verify:lingxing-provider": "node server/scripts/verifyLingxingProvider.js",
+    "verify:lingxing-adapter": "node server/scripts/verifyLingxingCommerceAdapter.js",
     "verify:sku-image-service": "node server/scripts/verifySkuImageService.js",
     "verify:sku-image-http": "node server/scripts/verifySkuImageHttp.js",
     "verify:sku-image-ui": "node server/scripts/verifySkuImageUi.js",
