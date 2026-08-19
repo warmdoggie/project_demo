@@ -569,6 +569,11 @@ const views = {
     eyebrow: "商品资料",
     title: "商品库管理"
   },
+  commerce: {
+    el: document.querySelector("#commerceView"),
+    eyebrow: "Temu 经营数据",
+    title: "商品图与经营表现"
+  },
   skuImage: {
     el: document.querySelector("#skuImageView"),
     eyebrow: "商品工具",
@@ -735,6 +740,7 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
 let visualAnnotationWorkspace = null;
+let commerceDashboard = null;
 const workspaceRefreshCoordinator = window.FrameWorkspaceRefreshCoordinator.createWorkspaceRefreshCoordinator({
   getIdentityKey: () => currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest",
   resetMetrics: () => {
@@ -1098,6 +1104,14 @@ function showView(requestedName) {
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
   if (name === "productLibrary") loadProductCards();
+  if (name === "commerce" && !commerceDashboard) {
+    commerceDashboard = window.FrameCommerceDashboard.mount({
+      root: views.commerce.el,
+      request: apiRequest,
+      getCurrentUser: () => currentUser
+    });
+  }
+  if (name === "commerce") void commerceDashboard.open();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
   if (name === "visualResearch" && !directVisualAnalysisWorkspace) {

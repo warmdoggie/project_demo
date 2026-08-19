@@ -26,6 +26,7 @@ const visualAnnotationRoutes = require("./routes/visualAnnotations");
 const developmentVisualPrefillRoutes = require("./routes/developmentVisualPrefill");
 const visualResearchRoutes = require("./routes/visualResearch");
 const directVisualAnalysisRoutes = require("./routes/directVisualAnalysis");
+const { createCommerceRouter } = require("./routes/commerce");
 const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
@@ -41,6 +42,13 @@ const visualResearchRunner = require("./services/visualResearchRunner");
 const { scheduleVisualResearchRecovery } = visualResearchRunner;
 const { assertRuntimeConfig } = require("./config/validateRuntimeConfig");
 const { getPool } = require("./repositories/postgresRepository");
+const { createCommerceRepository } = require("./repositories/commerceRepository");
+const { createCommerceProvider } = require("./services/commerceProviderFactory");
+const lingxingCommerceAdapter = require("./services/lingxingCommerceAdapter");
+const { createCommerceSyncService } = require("./services/commerceSyncService");
+const { createCommerceSyncScheduler } = require("./services/commerceSyncScheduler");
+const { createCommerceCatalogService } = require("./services/commerceCatalogService");
+const { createMainImageDeploymentService } = require("./services/mainImageDeploymentService");
 const {
   createSessionOptions,
   createSessionStore,
@@ -50,6 +58,29 @@ const {
 const runtimeConfig = assertRuntimeConfig();
 for (const warning of runtimeConfig.warnings) {
   console.warn(`[configuration] ${warning}`);
+}
+
+const commerceProviderState = createCommerceProvider({ env: process.env });
+const commerceRuntime = {
+  ...commerceProviderState,
+  repository: createCommerceRepository({ pool: getPool() }),
+  syncService: null,
+  scheduler: null,
+  catalogService: null,
+  deploymentService: null
+};
+commerceRuntime.catalogService = createCommerceCatalogService({
+  commerceRepository: commerceRuntime.repository
+});
+commerceRuntime.deploymentService = createMainImageDeploymentService({
+  commerceRepository: commerceRuntime.repository
+});
+if (commerceProviderState.provider) {
+  commerceRuntime.syncService = createCommerceSyncService({
+    provider: commerceProviderState.provider,
+    adapter: lingxingCommerceAdapter,
+    repository: commerceRuntime.repository
+  });
 }
 
 const app = express();
@@ -131,11 +162,19 @@ app.use("/api/visual-annotations/projects/:projectId/development-prefill", devel
 app.use("/api/visual-annotations", visualAnnotationRoutes);
 app.use("/api/visual-research", visualResearchRoutes);
 app.use("/api/direct-visual-analysis", directVisualAnalysisRoutes);
+app.use("/api/commerce", createCommerceRouter({
+  env: process.env,
+  providerState: commerceProviderState,
+  repository: commerceRuntime.repository,
+  syncService: commerceRuntime.syncService,
+  catalogService: commerceRuntime.catalogService,
+  deploymentService: commerceRuntime.deploymentService
+}));
 
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/singleOutputState.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/singleOutputState.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 
@@ -178,6 +217,17 @@ const ready = ensureDatabase()
         category: error?.category || "unknown"
       })
     });
+    if (commerceRuntime.syncService) {
+      commerceRuntime.scheduler = createCommerceSyncScheduler({
+        env: process.env,
+        providerMode: commerceRuntime.mode,
+        syncService: commerceRuntime.syncService,
+        onError: (error) => console.error("Commerce sync failed", {
+          code: error?.code || "COMMERCE_SYNC_FAILED",
+          retryable: error?.retryable === true
+        })
+      });
+    }
   });
 
 if (require.main === module) {
@@ -194,5 +244,6 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  commerceRuntime,
   ready
 };

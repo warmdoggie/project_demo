@@ -52,6 +52,19 @@ function validateRuntimeConfig(env = process.env) {
   const identitySwitchRaw = env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED === undefined
     ? "false" : String(env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED).trim().toLowerCase();
   const identityCreativeEnabled = identitySwitchRaw === "true";
+  const commerceLingxingMode = String(env.COMMERCE_LINGXING_MODE || "disabled").trim().toLowerCase();
+
+  if (!["disabled", "fixture", "live"].includes(commerceLingxingMode)) {
+    errors.push("COMMERCE_LINGXING_MODE must be one of: disabled, fixture, live");
+  }
+  if (isProduction && commerceLingxingMode === "fixture") {
+    errors.push("COMMERCE_LINGXING_MODE=fixture is not allowed in production");
+  }
+  if (commerceLingxingMode === "live") {
+    for (const key of ["LINGXING_APP_ID", "LINGXING_APP_SECRET"]) {
+      if (!String(env[key] || "").trim()) errors.push(`${key} is required when COMMERCE_LINGXING_MODE=live`);
+    }
+  }
 
   const generatedImageMaxBytesError = positiveInteger(env, "GENERATED_IMAGE_MAX_BYTES", 31457280, 1);
   if (generatedImageMaxBytesError) errors.push(generatedImageMaxBytesError);

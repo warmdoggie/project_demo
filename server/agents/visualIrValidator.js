@@ -152,8 +152,10 @@ function validateStyleIr(value, assets = []) {
   styleDescription(lighting.key, "styleIr.lighting.key");
   controlledEnum(lighting.contrast, STYLE_IR_ENUMS.contrast, "styleIr.lighting.contrast");
   styleDescription(lighting.shadow, "styleIr.lighting.shadow");
-  textList(palette.dominant, "styleIr.palette.dominant", { min: 1, max: 12 });
-  textList(palette.accent, "styleIr.palette.accent", { max: 12 });
+  textList(palette.dominant, "styleIr.palette.dominant", { min: 1, max: 12 })
+    .forEach((color, index) => styleDescription(color, `styleIr.palette.dominant[${index}]`));
+  textList(palette.accent, "styleIr.palette.accent", { max: 12 })
+    .forEach((color, index) => styleDescription(color, `styleIr.palette.accent[${index}]`));
   styleDescription(palette.relationship, "styleIr.palette.relationship");
   textList(ir.materials, "styleIr.materials", { max: 20 })
     .forEach((material, index) => styleDescription(material, `styleIr.materials[${index}]`));
