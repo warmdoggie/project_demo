@@ -1,5 +1,6 @@
 const express = require("express");
 const taskService = require("../services/taskService");
+const suiteTaskCopyService = require("../services/suiteTaskCopyService");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { sendSuccess } = require("../utils/response");
 
@@ -41,6 +42,19 @@ router.get("/summaries", requireAuth, async (req, res, next) => {
 router.post("/:id/sidebar-removal", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
     sendSuccess(res, await taskService.removeTaskFromSidebar(req.params.id, req.currentUser));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/:id/copies", requireRole(["admin"]), async (req, res, next) => {
+  try {
+    const result = await suiteTaskCopyService.copySuiteTask(
+      req.params.id,
+      req.body,
+      req.currentUser
+    );
+    sendSuccess(res, result, result.created ? 201 : 200);
   } catch (error) {
     next(error);
   }
