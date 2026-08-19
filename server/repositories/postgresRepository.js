@@ -1,5 +1,6 @@
 const { Pool } = require("pg");
 const { emptyDatabase } = require("./jsonRepository");
+const { ensureCommerceSchema } = require("./commerceSchema");
 
 const collections = Object.keys(emptyDatabase);
 const MUTATION_LOCK_KEYS = [1179795789, 1447119954];
@@ -53,6 +54,7 @@ async function ensureDatabase() {
           PRIMARY KEY (job_id, slot_id)
         );
       `);
+      await ensureCommerceSchema(getPool());
     })().catch((error) => {
       databaseReady = undefined;
       throw error;
