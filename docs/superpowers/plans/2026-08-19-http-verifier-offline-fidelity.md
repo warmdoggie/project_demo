@@ -1,33 +1,35 @@
-# HTTP Verifier Offline Fidelity Implementation Plan
+# HTTP Verifier Split-Environment Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make the merged FRAME HTTP verifier satisfy the identity/APIMart startup contract while remaining fully offline, deterministic, and non-billable.
+**Goal:** Run identity planning and legacy image-generation HTTP verification in separate valid FRAME child environments while remaining fully offline, deterministic, and non-billable.
 
-**Architecture:** `verifyHttpApi.js` will own a loopback-only OpenAI-compatible fidelity fake and pass its ephemeral URL to the FRAME child. The child keeps the strict APIMart identity configuration, while every image-generation request remains explicitly mock-backed; no production validator or provider implementation changes.
+**Architecture:** `verifyHttpApi.js` will start two FRAME children sequentially with separate temporary databases and storage roots. The identity child uses the strict APIMart startup contract but performs no image generation; the legacy child disables identity creative and retains mock image generation plus mock fidelity. No production validator or Provider-selection code changes.
 
-**Tech Stack:** Node.js CommonJS, built-in `http` server, child processes, PostgreSQL test database, existing script-based verifiers.
+**Tech Stack:** Node.js CommonJS, child processes, PostgreSQL test databases, existing script-based verifiers.
 
 ## Global Constraints
 
 - Do not relax `server/config/validateRuntimeConfig.js` or any production identity rollout gate.
+- Do not change `server/providers/generationProvider.js` or Provider precedence.
 - Do not make an external Provider request or use a real APIMart credential.
-- Bind the fake fidelity endpoint only to `127.0.0.1` on an ephemeral port.
-- Keep every HTTP image-generation request explicitly configured with `modelConfig.provider="mock"`.
+- Configure the identity child's APIMart base URL as `http://127.0.0.1:9/v1` and finish that phase with zero image-generation Jobs.
+- Keep legacy image generation and fidelity verification on mock providers with identity creative disabled.
+- Give each child its own temporary PostgreSQL database, storage directory, port, process, and cleanup boundary.
 - Preserve all existing unstaged and untracked files in the main workspace.
 - Change only the verifier, its regression fixture, the FRAME error catalog, and planning documentation.
 
 ---
 
-### Task 1: Add a loopback fidelity fake to the HTTP verifier
+### Task 1: Split identity and legacy HTTP verification environments
 
 **Files:**
-- Modify: `server/scripts/verifyHttpApi.js:1-90`
+- Modify: `server/scripts/verifyHttpApi.js:1-680`
 - Test: `server/scripts/verifyHttpApi.js`
 
 **Interfaces:**
-- Consumes: `REQUIRED_CHECK_KEYS` from `server/providers/fidelityProvider.js`.
-- Produces: `startFakeFidelityServer(): Promise<{ server, baseUrl, callCount: () => number }>` and `closeServer(server): Promise<void>` for this verifier only.
+- Consumes: existing `findFreePort`, `waitForHealth`, `request`, `createTemporaryPostgresDatabase`, and the identity HTTP block currently inside `main`.
+- Produces: verifier-local lifecycle helpers and `runIdentityHttpPhase(): Promise<void>`; `main()` remains the legacy phase entry point.
 
 - [ ] **Step 1: Re-run the existing RED reproduction**
 
@@ -37,84 +39,138 @@ Run after loading the repository `.env` into the current process:
 npm.cmd run verify:http
 ```
 
-Expected: FAIL before health readiness with both `AI_PROVIDER=apimart is required when identity_creative_v1 is enabled` and `APIMART_IMAGE_SIZE_PARAMETER must equal aspect_ratio when identity_creative_v1 is enabled`.
+Expected initial RED: FAIL before health readiness with both `AI_PROVIDER=apimart is required when identity_creative_v1 is enabled` and `APIMART_IMAGE_SIZE_PARAMETER must equal aspect_ratio when identity_creative_v1 is enabled`.
 
-- [ ] **Step 2: Add the loopback fake fidelity server**
+The discarded single-child APIMart experiment is additional RED evidence: after satisfying startup, the legacy prompt Job fails in APIMart request preparation because global `AI_PROVIDER=apimart` overrides `modelConfig.provider="mock"`.
 
-Import `node:http` and add verifier-local helpers with this behavior:
+- [ ] **Step 2: Replace the discarded fidelity-fake attempt with child lifecycle helpers**
+
+Remove the uncommitted `node:http`, `startFakeFidelityServer`, `closeServer`, `fakeFidelity`, and openai-compatible fidelity changes. Extract only the repeated FRAME lifecycle into helpers with these contracts:
 
 ```js
-const http = require("http");
-
-function closeServer(server) {
-  return new Promise((resolve, reject) => {
-    server.close((error) => error ? reject(error) : resolve());
+async function stopFrameChild(child, stderr) {
+  child.kill();
+  await new Promise((resolve) => {
+    if (child.exitCode !== null) return resolve();
+    child.once("exit", resolve);
+    setTimeout(resolve, 2000);
   });
+  if (stderr.trim()) process.stderr.write(stderr);
 }
 
-function startFakeFidelityServer() {
-  let calls = 0;
-  const server = http.createServer(async (request, response) => {
-    if (request.method !== "POST" || request.url !== "/chat/completions") {
-      response.writeHead(404, { "Content-Type": "application/json" });
-      return response.end(JSON.stringify({ error: { message: "Not found" } }));
-    }
+async function startFrameFixture(databaseName, storagePrefix, envOverrides) {
+  const port = await findFreePort();
+  const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), storagePrefix));
+  let testDatabase;
+  try {
+    testDatabase = await createTemporaryPostgresDatabase(process.env.DATABASE_URL, databaseName);
+  } catch (error) {
+    await fs.rm(storageDir, { recursive: true, force: true });
+    throw error;
+  }
+  let stderr = "";
+  const child = spawn(process.execPath, [path.join(__dirname, "..", "index.js")], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      NODE_ENV: "development",
+      STORAGE_DRIVER: "postgres",
+      DATABASE_URL: testDatabase.connectionString,
+      STORAGE_DIR: storageDir,
+      AUTH_REQUIRED: "true",
+      SESSION_SECRET: "http-contract-session-secret",
+      DEFAULT_ADMIN_EMAIL: "contract-admin@example.com",
+      DEFAULT_ADMIN_PASSWORD: "ContractPassword-2026!",
+      DEFAULT_ADMIN_NAME: "Contract Admin",
+      ...envOverrides
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
     try {
-      let rawBody = "";
-      for await (const chunk of request) rawBody += chunk;
-      const body = JSON.parse(rawBody);
-      if (!Array.isArray(body.messages)) throw new Error("messages are required");
-      calls += 1;
-      const checks = REQUIRED_CHECK_KEYS.map((key) => ({
-        key, required: true, state: "unknown", score: 0,
-        reason: "Offline HTTP verifier cannot inspect image pixels"
-      }));
-      response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({
-        model: "offline-fidelity-test",
-        choices: [{ message: { content: JSON.stringify({ checks }) } }]
-      }));
-    } catch (_) {
-      response.writeHead(400, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ error: { message: "Invalid test request" } }));
+      await stopFrameChild(child, stderr);
+    } finally {
+      try {
+        await testDatabase.cleanup();
+      } finally {
+        await fs.rm(storageDir, { recursive: true, force: true });
+      }
     }
-  });
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
-      resolve({
-        server,
-        baseUrl: `http://127.0.0.1:${server.address().port}`,
-        callCount: () => calls
-      });
-    });
-  });
+  };
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await waitForHealth(baseUrl, child);
+    return { baseUrl, storageDir, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 ```
 
-- [ ] **Step 3: Give the FRAME child a valid offline identity configuration**
+`stop()` must be idempotent and clean its child, database, and storage directory in `finally` order. Keep the existing error output behavior so an assertion failure retains server diagnostics.
 
-Start the fake before spawning FRAME. Replace the child environment values with these exact test values while retaining all current mock prompt roles:
+- [ ] **Step 3: Run the identity HTTP block in its own valid child**
+
+Add `runIdentityHttpPhase()` before `main()`. Start its fixture with these exact overrides:
 
 ```js
 AI_PROVIDER: "apimart",
 APIMART_API_KEY: "test-key",
-APIMART_BASE_URL: "https://apimart.invalid/v1",
+APIMART_BASE_URL: "http://127.0.0.1:9/v1",
 APIMART_IMAGE_MODEL: "nano-banana-pro",
 APIMART_IMAGE_GENERATION_PATH: "/images/generations",
 APIMART_IMAGE_SIZE_PARAMETER: "aspect_ratio",
 APIMART_REFERENCE_IMAGES_PARAMETER: "image_urls",
-FIDELITY_VERIFICATION_ENABLED: "true",
-FIDELITY_PROVIDER: "openai-compatible",
-FIDELITY_BASE_URL: fakeFidelity.baseUrl,
-FIDELITY_API_KEY: "test-key",
-FIDELITY_MODEL: "offline-fidelity-test"
+VISUAL_ANALYZER_PROVIDER: "mock",
+CREATIVE_PLANNER_PROVIDER: "mock",
+CREATIVE_CONCEPT_PLANNER_PROVIDER: "mock",
+LAYOUT_PLANNER_PROVIDER: "mock",
+COPY_AGENT_PROVIDER: "mock",
+PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true",
+FIDELITY_VERIFICATION_ENABLED: "false",
+FIDELITY_PROVIDER: "mock"
 ```
 
-Before the success JSON, assert `fakeFidelity.callCount() >= 1`, update the reported case count from 49 to 50, and close `fakeFidelity.server` in the outer `finally` after stopping FRAME.
+Within this fixture:
 
-- [ ] **Step 4: Run the focused verifier to confirm GREEN**
+1. Log in as the configured admin.
+2. Create one suite Task and the `product_standard` plus `reference_layout` assets needed by the identity flow.
+3. Move the existing block from `identityCreated` through `identityTaskAfterReplan` into this phase without weakening its assertions.
+4. Keep both existing zero-Job assertions before and after replanning.
+5. Stop the identity child in `finally` before the legacy phase begins.
+
+- [ ] **Step 4: Restore the existing child as a legacy-only mock phase**
+
+Call `await runIdentityHttpPhase()` at the start of `main()`. Start the existing HTTP fixture afterward with:
+
+```js
+AI_PROVIDER: "mock",
+PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "false",
+FIDELITY_VERIFICATION_ENABLED: "true",
+FIDELITY_PROVIDER: "mock"
+```
+
+Retain all current prompt-role mock values. Remove the identity-specific HTTP block from this legacy phase; all other authentication, static resource, prompt, generation, fidelity, revision, adoption, and workspace assertions remain unchanged.
+
+Report both completed phases without changing the established case count:
+
+```js
+console.log(JSON.stringify({
+  ok: true,
+  cases: 49,
+  phases: ["identity", "legacy"],
+  storageDir
+}, null, 2));
+```
+
+- [ ] **Step 5: Run the focused verifier to confirm GREEN**
 
 Run after loading the repository `.env`:
 
@@ -122,9 +178,9 @@ Run after loading the repository `.env`:
 npm.cmd run verify:http
 ```
 
-Expected: PASS with `{ "ok": true, "cases": 50 }`, at least one loopback fidelity request, and no Provider request.
+Expected: PASS with 49 cases and `phases: ["identity", "legacy"]`. The identity child ends with zero image-generation Jobs; the legacy child completes mock generation and mock fidelity without a Provider request.
 
-- [ ] **Step 5: Check the verifier diff**
+- [ ] **Step 6: Check the verifier diff**
 
 Run:
 
@@ -133,7 +189,16 @@ git diff --check -- server/scripts/verifyHttpApi.js
 git diff -- server/scripts/verifyHttpApi.js
 ```
 
-Expected: no whitespace errors; no production file changes.
+Expected: no whitespace errors, no `node:http` fidelity fake remains, and no production file changes.
+
+- [ ] **Step 7: Commit Task 1**
+
+```powershell
+git add -- server/scripts/verifyHttpApi.js
+git commit -m "test: split identity and legacy HTTP verification"
+```
+
+Expected: the commit contains only `server/scripts/verifyHttpApi.js`; the Task 2 catalog and prompt-visual verifier edits remain unstaged.
 
 ---
 
@@ -180,7 +245,7 @@ Add a separate entry headed:
 ## `verify:http` exits before health when identity creative is enabled with mock providers
 ```
 
-Record the startup signature, the conflict between the strict identity gate and the old HTTP child fixture, the loopback fidelity repair, the 50-case regression, and the exact commands executed. Do not merge it with the Qwen proxy-isolation entry because the producers differ.
+Record both startup signatures, the global Provider-precedence failure discovered by the discarded single-child attempt, the split identity/legacy fixture repair, the 49-case two-phase regression, and the exact commands executed. Do not merge it with the Qwen proxy-isolation entry because the producers differ.
 
 - [ ] **Step 5: Run focused documentation and encoding checks**
 
@@ -196,12 +261,12 @@ Expected: both exit zero.
 - [ ] **Step 6: Commit the test isolation repairs**
 
 ```powershell
-git add -- server/scripts/verifyHttpApi.js server/scripts/verifyPromptVisualAnalyzerProvider.js
+git add -- server/scripts/verifyPromptVisualAnalyzerProvider.js
 git add -f -- .agents/skills/diagnosing-frame-errors/references/error-catalog.md
 git commit -m "test: keep provider verifiers offline"
 ```
 
-Expected: the commit contains exactly the two verifier files and the catalog.
+Expected: the commit contains exactly the prompt-visual verifier and the catalog; Task 1's HTTP verifier remains in its preceding commit.
 
 ---
 
@@ -229,7 +294,7 @@ npm.cmd run verify:prompt-visual-provider
 npm.cmd run verify:http
 ```
 
-Expected: Provider 102, async generation 97, precision UI 140, precision HTTP 34, multi-task HTTP 190, prompt visual provider 51, and HTTP API 50 cases all pass.
+Expected: Provider 102, async generation 97, precision UI 140, precision HTTP 34, multi-task HTTP 190, prompt visual provider 51, and HTTP API 49 cases with both identity and legacy phases all pass.
 
 - [ ] **Step 2: Run the complete verification suite**
 
