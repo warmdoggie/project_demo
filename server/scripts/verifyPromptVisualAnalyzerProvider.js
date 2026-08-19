@@ -137,7 +137,8 @@ async function main() {
   };
   async function analyzeThroughWrapper(providerResult) {
     const savedRoleEnv = Object.fromEntries([
-      "VISUAL_ANALYZER_PROVIDER", "VISUAL_ANALYZER_MODEL", "PROMPT_PROVIDER_QWEN_BASE_URL", "PROMPT_PROVIDER_QWEN_API_KEY"
+      "VISUAL_ANALYZER_PROVIDER", "VISUAL_ANALYZER_MODEL", "PROMPT_PROVIDER_QWEN_BASE_URL", "PROMPT_PROVIDER_QWEN_API_KEY",
+      "PROMPT_PROVIDER_QWEN_PROXY_URL"
     ].map((key) => [key, process.env[key]]));
     const savedFetch = globalThis.fetch;
     try {
@@ -145,6 +146,7 @@ async function main() {
       process.env.VISUAL_ANALYZER_MODEL = "qwen3.7-plus";
       process.env.PROMPT_PROVIDER_QWEN_BASE_URL = "https://example.com/v1";
       process.env.PROMPT_PROVIDER_QWEN_API_KEY = "secret";
+      delete process.env.PROMPT_PROVIDER_QWEN_PROXY_URL;
       globalThis.fetch = async () => response(providerResult);
       const { analyzeProductIdentity } = require("../agents/promptVisualAnalyzer");
       return await analyzeProductIdentity({ facts: { productName: "FRAME", brand: "FRAME" }, assets: [localAsset] });
@@ -156,7 +158,15 @@ async function main() {
       }
     }
   }
-  const wrappedIdentity = await analyzeThroughWrapper(wrapperIdentityAnalysis);
+  const savedInheritedProxyUrl = process.env.PROMPT_PROVIDER_QWEN_PROXY_URL;
+  let wrappedIdentity;
+  try {
+    process.env.PROMPT_PROVIDER_QWEN_PROXY_URL = "http://127.0.0.1:9";
+    wrappedIdentity = await analyzeThroughWrapper(wrapperIdentityAnalysis);
+  } finally {
+    if (savedInheritedProxyUrl === undefined) delete process.env.PROMPT_PROVIDER_QWEN_PROXY_URL;
+    else process.env.PROMPT_PROVIDER_QWEN_PROXY_URL = savedInheritedProxyUrl;
+  }
   expect(wrappedIdentity.data.productCount === 1, "Provider-to-wrapper identity analysis retains the legacy Product Visual IR result");
   expect(wrappedIdentity.productIdentityIr.textAnchors.some((anchor) => anchor.text === "FRAME"), "Provider-to-wrapper identity analysis preserves ordinary product-name text");
   expect(wrappedIdentity.productIdentityIr.textAnchors.some((anchor) => anchor.text === "5 ml"), "Provider-to-wrapper identity analysis preserves ordinary capacity text");
