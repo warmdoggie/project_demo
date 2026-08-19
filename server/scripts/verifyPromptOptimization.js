@@ -226,6 +226,164 @@ async function main() {
   expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
     "Identity analysis, planning, and pre-confirmation rejection create zero Generation Jobs");
 
+  const cleanStyleCreated = await createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productIdentityAssetIds: ["asset_standard"],
+    creativeReferenceAssetIds: ["asset_style"],
+    userDirection: "使用已分析的中文参考风格",
+    suiteSlots: [{ slotType: "hero", slotInstanceId: "clean_style_hero", slotIndex: 1 }]
+  }, "designer_1");
+  await analyzePromptOptimization(cleanStyleCreated.plan.id, "designer_1");
+  await reviewPromptOptimization(cleanStyleCreated.plan.id, {}, "designer_1");
+  const originalCleanStyleAnalyzer = promptVisualAnalyzer.analyzeStyle;
+  let cleanStyleRecoveryCalls = 0;
+  promptVisualAnalyzer.analyzeStyle = async (input) => {
+    cleanStyleRecoveryCalls += 1;
+    return mockPromptVisualAnalyzer.analyzeStyle(input);
+  };
+  try {
+    await generatePlanItems(cleanStyleCreated.plan.id, "designer_1");
+  } finally {
+    promptVisualAnalyzer.analyzeStyle = originalCleanStyleAnalyzer;
+  }
+  expect(cleanStyleRecoveryCalls === 0, "Valid Chinese image-reference Style IR adds no recovery analyzer call");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => plan.id !== cleanStyleCreated.plan.id),
+    promptOptimizationItems: db.promptOptimizationItems.filter((item) => item.planId !== cleanStyleCreated.plan.id)
+  }));
+
+  const historicalStyleCreated = await createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    productIdentityAssetIds: ["asset_standard"],
+    creativeReferenceAssetIds: ["asset_style"],
+    userDirection: "保留参考图的构图与光线，但不要复制参考身份",
+    suiteSlots: [{ slotType: "hero", slotInstanceId: "historical_style_hero", slotIndex: 1 }]
+  }, "designer_1");
+  await analyzePromptOptimization(historicalStyleCreated.plan.id, "designer_1");
+  await reviewPromptOptimization(historicalStyleCreated.plan.id, {}, "designer_1");
+  const historicalEnglishStyle = {
+    sourceType: "image_reference",
+    composition: { layoutFamily: "grid collage", visualDensity: "low", negativeSpace: "top_left" },
+    camera: { viewAngle: "front_three_quarter", lensCharacter: "commercial product" },
+    lighting: { key: "bright studio", contrast: "medium", shadow: "minimal" },
+    palette: { dominant: ["soft white"], accent: [], relationship: "neutral with warm accents" },
+    materials: ["plastic", "skin", "hair"],
+    typography: { hierarchy: "multi-level", character: "modern sans serif" },
+    graphicMotifs: ["circular callouts"],
+    sourceAssetIds: ["asset_style"],
+    excludedIdentity: ["reference product", "reference logo", "reference package text"]
+  };
+  const invalidEnumStyle = {
+    ...historicalEnglishStyle,
+    lighting: { ...historicalEnglishStyle.lighting, contrast: " medium" }
+  };
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === historicalStyleCreated.plan.id
+      ? { ...plan, styleIr: invalidEnumStyle }
+      : plan)
+  }));
+  const originalInvalidEnumAnalyzer = promptVisualAnalyzer.analyzeStyle;
+  let invalidEnumRecoveryCalls = 0;
+  promptVisualAnalyzer.analyzeStyle = async (input) => {
+    invalidEnumRecoveryCalls += 1;
+    return mockPromptVisualAnalyzer.analyzeStyle(input);
+  };
+  try {
+    await expectReject(() => generatePlanItems(historicalStyleCreated.plan.id, "designer_1"), "VALIDATION_ERROR",
+      "Non-language Style IR errors remain terminal");
+  } finally {
+    promptVisualAnalyzer.analyzeStyle = originalInvalidEnumAnalyzer;
+  }
+  const afterInvalidEnum = (await readDatabase()).promptOptimizationPlans.find((plan) => plan.id === historicalStyleCreated.plan.id);
+  expect(invalidEnumRecoveryCalls === 0, "Invalid Style IR enums never trigger historical language recovery");
+  expect(afterInvalidEnum.styleIr.lighting.contrast === " medium", "Non-language recovery failure leaves Style IR unchanged");
+
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === historicalStyleCreated.plan.id ? {
+      ...plan,
+      styleIr: historicalEnglishStyle,
+      claimRegistry: [{
+        claimId: "historical_style_claim", value: "Waterproof hold", source: "user_verified", status: "approved",
+        copyCandidates: [{ copyId: "historical_style_copy", text: "WATERPROOF HOLD", status: "approved" }]
+      }]
+    } : plan)
+  }));
+  const originalStillEnglishAnalyzer = promptVisualAnalyzer.analyzeStyle;
+  let stillEnglishRecoveryCalls = 0;
+  promptVisualAnalyzer.analyzeStyle = async () => {
+    stillEnglishRecoveryCalls += 1;
+    return { data: historicalEnglishStyle, meta: { provider: "mock", resolvedModel: "mock" } };
+  };
+  try {
+    await expectReject(() => generatePlanItems(historicalStyleCreated.plan.id, "designer_1"), "VALIDATION_ERROR",
+      "A recovery response that remains English fails closed");
+  } finally {
+    promptVisualAnalyzer.analyzeStyle = originalStillEnglishAnalyzer;
+  }
+  const afterStillEnglish = await readDatabase();
+  const stillEnglishPlan = afterStillEnglish.promptOptimizationPlans.find((plan) => plan.id === historicalStyleCreated.plan.id);
+  expect(stillEnglishRecoveryCalls === 1, "Historical language recovery makes only one analyzer call");
+  expect(JSON.stringify(stillEnglishPlan.styleIr) === JSON.stringify(historicalEnglishStyle),
+    "A recovery response that remains English does not overwrite historical Style IR");
+  expect(!afterStillEnglish.promptOptimizationItems.some((item) => item.planId === historicalStyleCreated.plan.id),
+    "Failed historical Style IR recovery creates no Prompt items");
+
+  const originalConcurrentStyleAnalyzer = promptVisualAnalyzer.analyzeStyle;
+  let concurrentStyleRecoveryCalls = 0;
+  promptVisualAnalyzer.analyzeStyle = async (input) => {
+    concurrentStyleRecoveryCalls += 1;
+    await updateDatabase((db) => ({
+      ...db,
+      promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === historicalStyleCreated.plan.id
+        ? { ...plan, userDirection: "并发修改后的方向", updatedAt: new Date(Date.now() + 1000).toISOString() }
+        : plan)
+    }));
+    return mockPromptVisualAnalyzer.analyzeStyle(input);
+  };
+  try {
+    await expectReject(() => generatePlanItems(historicalStyleCreated.plan.id, "designer_1"), "PROMPT_PLAN_CHANGED",
+      "Concurrent plan changes prevent historical Style IR overwrite");
+  } finally {
+    promptVisualAnalyzer.analyzeStyle = originalConcurrentStyleAnalyzer;
+  }
+  const afterConcurrentRecovery = (await readDatabase()).promptOptimizationPlans.find((plan) => plan.id === historicalStyleCreated.plan.id);
+  expect(concurrentStyleRecoveryCalls === 1, "Concurrent historical recovery performs only its single analysis call");
+  expect(afterConcurrentRecovery.userDirection === "并发修改后的方向"
+    && JSON.stringify(afterConcurrentRecovery.styleIr) === JSON.stringify(historicalEnglishStyle),
+  "Concurrent edits survive without a stale Style IR recovery overwrite");
+
+  const originalHistoricalStyleAnalyzer = promptVisualAnalyzer.analyzeStyle;
+  let historicalStyleRecoveryCalls = 0;
+  promptVisualAnalyzer.analyzeStyle = async (input) => {
+    historicalStyleRecoveryCalls += 1;
+    return mockPromptVisualAnalyzer.analyzeStyle(input);
+  };
+  let historicalStylePlanned;
+  try {
+    historicalStylePlanned = await generatePlanItems(historicalStyleCreated.plan.id, "designer_1");
+  } finally {
+    promptVisualAnalyzer.analyzeStyle = originalHistoricalStyleAnalyzer;
+  }
+  const historicalStyleDb = await readDatabase();
+  const recoveredHistoricalPlan = historicalStyleDb.promptOptimizationPlans.find((plan) => plan.id === historicalStyleCreated.plan.id);
+  expect(historicalStylePlanned.items.length === 1, "Historical English Style IR recovers before identity planning");
+  expect(historicalStyleRecoveryCalls === 1, "Historical English Style IR is re-analyzed exactly once before planning");
+  expect(recoveredHistoricalPlan.styleIr.excludedIdentity[0] === "参考产品", "Recovered Chinese Style IR is persisted");
+  expect(recoveredHistoricalPlan.claimRegistry.some((claim) => claim.copyCandidates?.some((copy) => copy.text === "WATERPROOF HOLD")),
+    "Style recovery preserves approved English image copy exactly");
+  expect(historicalStyleDb.auditLogs.some((entry) => entry.action === "prompt_optimization.style_ir_recovered" && entry.entityId === historicalStyleCreated.plan.id),
+    "Successful historical Style IR recovery is auditable");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => plan.id !== historicalStyleCreated.plan.id),
+    promptOptimizationItems: db.promptOptimizationItems.filter((item) => item.planId !== historicalStyleCreated.plan.id)
+  }));
+
   const directionUpdated = await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
     userDirection: "改成更克制的结构感，保留产品主体"
   }, "designer_1");
@@ -1170,6 +1328,18 @@ async function main() {
     approvedCopies: [{ claimId: analyzed.plan.claimRegistry[0].claimId, copyId: "copy_001", text: "HIGH SHINE FINISH" }]
   }, "designer_1");
   expect(reviewed.plan.status === "reviewed", "Approved facts unlock planning");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id
+      ? { ...plan, styleIr: historicalEnglishStyle }
+      : plan)
+  }));
+  const originalLegacyStyleAnalyzer = promptVisualAnalyzer.analyzeStyle;
+  let legacyStyleRecoveryCalls = 0;
+  promptVisualAnalyzer.analyzeStyle = async (input) => {
+    legacyStyleRecoveryCalls += 1;
+    return mockPromptVisualAnalyzer.analyzeStyle(input);
+  };
 
   const originalPlanSlots = promptAgent.planSlots;
   let enterPlanningConflict;
@@ -1189,8 +1359,13 @@ async function main() {
   }, "designer_1");
   releasePlanningConflict();
   await expectReject(() => conflictingPlanning, "PROMPT_PLAN_CHANGED", "Concurrent review prevents stale planning commit");
+  promptVisualAnalyzer.analyzeStyle = originalLegacyStyleAnalyzer;
   promptAgent.planSlots = originalPlanSlots;
   const planningConflictDetail = await getPromptOptimization(created.plan.id);
+  expect(legacyStyleRecoveryCalls === 1 && planningConflictDetail.plan.styleIr.excludedIdentity[0] === "参考产品",
+    "Legacy reviewed plans recover historical English Style IR exactly once before planning");
+  expect(planningConflictDetail.plan.claimRegistry.some((claim) => claim.copyCandidates?.some((copy) => copy.text === "HIGH SHINE FINISH")),
+    "Legacy Style IR recovery preserves approved English image copy exactly");
   expect(planningConflictDetail.plan.promptExecutions[0].status === "failed", "Planning commit conflict records a failed execution");
 
   let plannerCalls = 0;

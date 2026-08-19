@@ -37,6 +37,7 @@ const {
 } = require("./promptExecutionRun");
 const { coordinateSuiteDiversity } = require("./creativeDiversityCoordinatorV1");
 const { structureIdentityCreativeHardRequirements } = require("./identityCreativeHardRequirements");
+const { resolvePlanningStyleIr } = require("./styleIrRecoveryService");
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
 const { NANO_BANANA_MODELS, nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
@@ -669,6 +670,46 @@ function planSuiteSlots(plan) {
   }, plan.factsSnapshot);
 }
 
+async function recoverPlanningStyleIr({ plan, styleAssets, actor }) {
+  if (plan.status !== "reviewed") {
+    const styleIr = validateStyleIr(plan.styleIr, styleAssets);
+    return { plan: { ...plan, styleIr }, styleIr };
+  }
+  const resolved = await resolvePlanningStyleIr({
+    styleIr: plan.styleIr,
+    styleAssets,
+    analyzeStyle: (input) => promptVisualAnalyzer.analyzeStyle(input)
+  });
+  if (!resolved.recovered) return { plan: { ...plan, styleIr: resolved.styleIr }, styleIr: resolved.styleIr };
+
+  const recoveredAt = new Date().toISOString();
+  let updatedPlan;
+  await updateDatabase((db) => {
+    const currentPlan = planForAccess(db, plan.id, actor, "write");
+    if (currentPlan.updatedAt !== plan.updatedAt
+      || JSON.stringify(currentPlan.styleReferenceAssetIds || []) !== JSON.stringify(plan.styleReferenceAssetIds || [])) {
+      throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed while historical style recovery was running");
+    }
+    updatedPlan = { ...currentPlan, styleIr: resolved.styleIr, updatedAt: recoveredAt };
+    return appendAuditLog({
+      ...db,
+      promptOptimizationPlans: db.promptOptimizationPlans.map((candidate) => candidate.id === plan.id ? updatedPlan : candidate)
+    }, {
+      actorId: actor.id,
+      action: "prompt_optimization.style_ir_recovered",
+      entityType: "promptOptimizationPlan",
+      entityId: plan.id,
+      metadata: {
+        styleAssetCount: styleAssets.length,
+        provider: resolved.analyzerMeta?.provider || null,
+        model: resolved.analyzerMeta?.resolvedModel || resolved.analyzerMeta?.requestedModel || null
+      },
+      createdAt: recoveredAt
+    });
+  });
+  return { plan: updatedPlan, styleIr: resolved.styleIr };
+}
+
 async function generatePlanItems(planId, actorInput) {
   const actor = normalizeActor(actorInput);
   const db = await readDatabase();
@@ -742,7 +783,7 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
   const db = await readDatabase();
-  const plan = planForAccess(db, planId, actor, "write");
+  let plan = planForAccess(db, planId, actor, "write");
   if (plan.status === "confirmed") throw createHttpError(409, "PLAN_CONFIRMED", "Confirmed plans cannot be regenerated");
   if (!["reviewed", "planned"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
   const suiteSlots = planSuiteSlots(plan);
@@ -754,6 +795,11 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
   const styleReferenceAssets = plan.styleReferenceAssetIds
     .map((assetId) => db.assets.find((asset) => asset.id === assetId))
     .filter(Boolean);
+  if (styleReferenceAssets.length !== plan.styleReferenceAssetIds.length) {
+    throw validation("Every style reference asset must remain available before planning");
+  }
+  const resolvedStyle = await recoverPlanningStyleIr({ plan, styleAssets: styleReferenceAssets, actor });
+  plan = resolvedStyle.plan;
   validatePromptPreflight({
     facts: plan.factsSnapshot,
     slotIds: slotTypeIds,
@@ -985,7 +1031,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
   const db = await readDatabase();
-  const plan = planForAccess(db, planId, actor, "write");
+  let plan = planForAccess(db, planId, actor, "write");
   if (!plan.productIdentityIr) throw createHttpError(409, "IDENTITY_ANALYSIS_REQUIRED", "ProductIdentityIR v2 is required before identity creative compilation");
   if (!['reviewed', 'planned'].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_REVIEWED", "Prompt analysis and review must complete before planning");
   const slots = planSuiteSlots(plan).map((slot) => ({
@@ -998,7 +1044,9 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
   if (identityAssets.length !== plan.productIdentityIr.referenceAssets.length) throw validation("Every product identity asset must remain available before compilation");
   const styleAssets = plan.styleReferenceAssetIds.map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === plan.taskId)).filter(Boolean);
   if (styleAssets.length !== plan.styleReferenceAssetIds.length) throw validation("Every style reference asset must remain available before compilation");
-  const styleIr = validateStyleIr(plan.styleIr, styleAssets);
+  const resolvedStyle = await recoverPlanningStyleIr({ plan, styleAssets, actor });
+  plan = resolvedStyle.plan;
+  const styleIr = resolvedStyle.styleIr;
 
   const verifiedFacts = verifiedIdentityFacts(plan);
   const planHardRequirement = structureIdentityCreativeHardRequirements({

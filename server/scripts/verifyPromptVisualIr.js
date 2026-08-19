@@ -469,6 +469,14 @@ expectValidationError(
   () => validateStyleIr({ ...style, lighting: { ...style.lighting, key: "soft upper left" } }, assets),
   "English style prose is rejected"
 );
+for (const [field, palette] of [
+  ["styleIr.palette.dominant[0]", { ...style.palette, dominant: ["soft white"] }],
+  ["styleIr.palette.accent[0]", { ...style.palette, accent: ["rose pink"] }]
+]) {
+  const error = expectValidationError(() => validateStyleIr({ ...style, palette }, assets), `${field} rejects English style colors`);
+  expect(error.details?.issues?.some((issue) => issue.field === field && issue.issueType === "language"),
+    `${field} returns a structured language issue`);
+}
 expect(
   validateStyleIr({
     ...style,
@@ -499,7 +507,7 @@ async function main() {
   const styleResult = await analyzeStyle({ assets: [{ id: "asset_style" }] });
   expect(validateProductVisualIr(productResult.data, assets).productCount === 1, "Mock Product Visual IR validates");
   expect(validateStyleIr(styleResult.data, assets).sourceAssetIds[0] === "asset_style", "Mock Style IR validates");
-  console.log(JSON.stringify({ ok: true, cases: 115 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 117 }, null, 2));
 }
 
 main().catch((error) => {
