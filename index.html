@@ -54,6 +54,10 @@
           </span>
           <span class="nav-label">商品库</span>
         </button>
+        <button class="nav-item" data-view="commerce" aria-label="Temu 经营数据">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"></path></svg></span>
+          <span class="nav-label">Temu 经营数据</span>
+        </button>
         <button class="nav-item" data-view="visualResearch" aria-label="AI 视觉研究">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M9 4v16M15 4v16M4 9h16M4 15h16"></path><circle cx="15" cy="9" r="1.5"></circle></svg>
@@ -1163,6 +1167,59 @@
         </div>
       </section>
 
+      <section id="commerceView" class="view commerce-view" aria-labelledby="commerceHeading">
+        <header class="commerce-heading">
+          <div><p>LINGXING · TEMU</p><h2 id="commerceHeading">商品图与经营表现</h2></div>
+          <button type="button" class="primary-button" id="commerceSyncNow">立即同步</button>
+        </header>
+        <div class="commerce-fixture-banner" id="commerceFixtureBanner" hidden>测试数据 · 仅用于验证流程，不代表真实店铺表现</div>
+        <section class="commerce-filters" aria-label="经营数据筛选">
+          <label><span>店铺</span><select id="commerceStoreFilter"></select></label>
+          <label><span>平台 SPU</span><select id="commerceListingFilter"></select></label>
+          <label><span>开始日期</span><input type="date" id="commerceFromFilter"></label>
+          <label><span>结束日期</span><input type="date" id="commerceToFilter"></label>
+          <p id="commerceSyncStatus" aria-live="polite">等待加载</p>
+        </section>
+        <section class="commerce-kpis" aria-label="经营指标">
+          <article><span>当前供货价</span><strong id="commerceKpiPrice">—</strong><small>来自 supplyPriceList，不是消费者售价</small></article>
+          <article><span>近 30 天销量</span><strong id="commerceKpiUnits">—</strong><small>Temu SPU 维度</small></article>
+          <article><span>订单量</span><strong id="commerceKpiOrders">—</strong><small>支付订单统计</small></article>
+          <article><span>销售额</span><strong id="commerceKpiAmount">—</strong><small>按接口币种展示</small></article>
+        </section>
+        <div class="commerce-grid">
+          <section class="commerce-card commerce-trend-card">
+            <header><div><p>DAILY TREND</p><h3>按日销量趋势</h3></div><span>放大圆点表示当日更换主图</span></header>
+            <svg id="commerceTrendChart" role="img" aria-label="按日销量趋势和主图切换标记"></svg>
+          </section>
+          <section class="commerce-card">
+            <header><div><p>MAIN IMAGE</p><h3>主图使用历史</h3></div></header>
+            <ol id="commerceMainImageTimeline" class="commerce-timeline"><li>尚未登记主图使用记录</li></ol>
+          </section>
+        </div>
+        <section class="commerce-unavailable" aria-label="暂不可用指标">
+          <strong>流量与竞品数据尚未接入</strong>
+          <p>领星企业公开 OpenAPI 暂不提供曝光、点击、访客、加购和转化数据；系统不会显示伪造数值。竞品对标等待合规数据源授权后再接入。</p>
+        </section>
+        <section class="commerce-write-panel" id="commerceWritePanel">
+          <form id="commerceMappingForm" class="commerce-action-form">
+            <h3>关联 FRAME 商品</h3>
+            <label><span>商品卡 ID</span><input name="productCardId" required></label>
+            <label><span>SKU ID（可选）</span><input name="productSkuId"></label>
+            <button type="submit" class="secondary-button">保存映射</button>
+          </form>
+          <form id="commerceDeploymentForm" class="commerce-action-form">
+            <h3>登记已上线主图</h3>
+            <label><span>图片来源</span><select name="sourceType"><option value="frame_generated">系统生成图</option><option value="user_upload">自行上传图</option></select></label>
+            <label><span>生成版本 ID / 商品图片 ID</span><input name="imageId" required></label>
+            <label><span>实际启用时间</span><input name="effectiveFrom" type="datetime-local" required></label>
+            <label><span>备注</span><input name="operatorNote"></label>
+            <label class="commerce-confirm"><input name="confirmedLive" type="checkbox" required><span>已在 Temu 后台完成主图更换</span></label>
+            <button type="submit" class="primary-button">保存主图记录</button>
+          </form>
+          <p id="commerceActionFeedback" aria-live="polite"></p>
+        </section>
+      </section>
+
       <section id="visualResearchView" class="view visual-research-view">
         <div class="direct-visual-analysis-layout">
           <section class="direct-visual-analysis-panel"><h2>输入图片</h2><p>选择或上传已有参考素材后开始分析。</p></section>
@@ -1466,6 +1523,7 @@
   <script src="promptOptimizationWorkspace.js"></script>
   <script src="precisionSourceMetadata.js"></script>
   <script src="precisionWorkspace.js"></script>
+  <script src="commerceDashboard.js"></script>
   <script src="workspaceRefreshCoordinator.js"></script>
   <script src="app.js"></script>
 </body>

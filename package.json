@@ -17,6 +17,7 @@
     "verify:commerce-sync": "node server/scripts/verifyCommerceSyncService.js",
     "verify:main-image-deployment": "node server/scripts/verifyMainImageDeployment.js",
     "verify:commerce-http": "node server/scripts/verifyCommerceHttp.js",
+    "verify:commerce-ui": "node server/scripts/verifyCommerceDashboardUi.js",
     "verify:sku-image-service": "node server/scripts/verifySkuImageService.js",
     "verify:sku-image-http": "node server/scripts/verifySkuImageHttp.js",
     "verify:sku-image-ui": "node server/scripts/verifySkuImageUi.js",
