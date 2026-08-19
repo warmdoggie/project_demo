@@ -71,6 +71,7 @@
     "verify:task-workspace-summaries": "node server/scripts/verifyTaskWorkspaceSummaries.js",
     "verify:task-sidebar-removal": "node server/scripts/verifyTaskSidebarRemoval.js",
     "verify:task-submission-idempotency": "node server/scripts/verifyTaskSubmissionIdempotency.js",
+    "verify:suite-task-copy": "node server/scripts/verifySuiteTaskCopy.js",
     "verify:workspace-writes": "node server/scripts/verifyWorkspaceWrites.js",
     "verify:workspace-secondary": "node server/scripts/verifyWorkspaceSecondaryFlows.js",
     "verify:workspace-ui": "node server/scripts/verifyWorkspaceIsolationUi.js",

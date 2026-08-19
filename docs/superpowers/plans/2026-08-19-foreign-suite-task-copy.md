@@ -113,7 +113,7 @@
 
 - [ ] **Step 4: Implement object copy, atomic persistence, and compensation**
 
-  Treat an asset as managed by the source task only when its normalized `objectKey` starts with `frame/tasks/${source.id}/`. For each such asset, read bytes, allocate a new asset ID, derive extension from MIME type, and write with `ifAbsent: true`:
+  Treat an asset as managed when its normalized `objectKey` starts with the repository-owned `frame/` prefix (including task, reference-library, and product-image objects). For each such asset, read bytes, allocate a new asset ID, derive extension from MIME type, and write with `ifAbsent: true`:
 
   ```js
   const destinationKey = taskSourceKey({
