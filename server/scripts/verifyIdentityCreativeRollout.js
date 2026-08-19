@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const os = require("node:os");
@@ -62,27 +63,126 @@ async function expectCode(action, code, message) {
 }
 
 function verifyRolloutMetrics() {
+  const fixedSamples = [
+    ["transparent_reflective_bottle", "hero"],
+    ["transparent_reflective_bottle", "product_detail"],
+    ["transparent_reflective_bottle", "usage_scene"],
+    ["dual_head_device", "hero"],
+    ["dual_head_device", "product_detail"],
+    ["dual_head_device", "usage_scene"],
+    ["multi_sku_packaging", "hero"],
+    ["multi_sku_packaging", "product_detail"],
+    ["multi_sku_packaging", "usage_scene"],
+    ["multi_style_reference", "hero"],
+    ["multi_style_reference", "product_detail"],
+    ["multi_style_reference", "usage_scene"]
+  ];
+  const resultFor = (pipelineVersion, model, [caseId, slotType]) => ({
+    caseId,
+    slotType,
+    outputCount: 1,
+    outputSha256s: [crypto.createHash("sha256").update(`${pipelineVersion}:${model}:${caseId}:${slotType}`).digest("hex")]
+  });
+  const paidBatchResult = {
+    datasetVersion: "identity-creative-eval-v1",
+    rubricVersion: "identity-creative-static-rubric-v1",
+    batchId: "identity-creative-fixed-ab-v1",
+    armResults: [
+      {
+        arm: { pipelineVersion: "legacy_v5", model: "gpt-image-1" },
+        result: { sampleCount: fixedSamples.length, results: fixedSamples.map((sample) => resultFor("legacy_v5", "gpt-image-1", sample)) }
+      },
+      {
+        arm: { pipelineVersion: "identity_creative_v1", model: "nano-banana-pro" },
+        result: { sampleCount: fixedSamples.length, results: fixedSamples.map((sample) => resultFor("identity_creative_v1", "nano-banana-pro", sample)) }
+      }
+    ]
+  };
+  const reviews = paidBatchResult.armResults.flatMap(({ arm, result }) => result.results.map((sample, index) => ({
+    pipelineVersion: arm.pipelineVersion,
+    model: arm.model,
+    caseId: sample.caseId,
+    slotType: sample.slotType,
+    outputSha256s: sample.outputSha256s,
+    requiredAnchorsPassed: arm.pipelineVersion === "identity_creative_v1" ? (index === fixedSamples.length - 1 ? 4 : 10) : 0,
+    requiredAnchorCount: arm.pipelineVersion === "identity_creative_v1" ? 10 : 0,
+    obviousRepetition: arm.pipelineVersion === "identity_creative_v1" && index === 0,
+    fallbackCopy: false,
+    adopted: arm.pipelineVersion === "identity_creative_v1" || index < fixedSamples.length - 1,
+    retryCount: arm.pipelineVersion === "legacy_v5" && index === fixedSamples.length - 1 ? 1 : 0
+  })));
+  const reviewArtifact = {
+    kind: "controlled_paid_human_review_v1",
+    datasetVersion: paidBatchResult.datasetVersion,
+    batchId: paidBatchResult.batchId,
+    batchResultSha256: crypto.createHash("sha256").update(JSON.stringify(paidBatchResult)).digest("hex"),
+    humanReviewComplete: true,
+    reviews
+  };
   const accepted = {
     evidenceKind: "controlled_paid_human_review",
-    anchorPass: 0.95,
-    repetition: 0.15,
-    fallbackCopy: 0,
-    adoptionLift: 0.01,
-    retryDelta: -0.01
+    evidence: { paidBatchResult, reviewArtifact }
   };
   check(meetsGate(accepted) === true, "The exact inclusive quality boundaries pass with real review evidence");
-  for (const mutation of [
-    { anchorPass: 0.949 },
-    { repetition: 0.151 },
-    { fallbackCopy: Number.EPSILON },
-    { adoptionLift: 0 },
-    { retryDelta: 0 },
-    { anchorPass: Number.NaN },
-    { retryDelta: undefined },
-    { evidenceKind: "offline_static_quality_proxy" }
-  ]) {
-    check(meetsGate({ ...accepted, ...mutation }) === false,
-      `Rollout gate rejects ${JSON.stringify(mutation)}`);
+  const acceptedAssessment = assessRolloutGate(accepted);
+  check(JSON.stringify(acceptedAssessment.metrics) === JSON.stringify({
+    anchorPass: 0.95,
+    repetition: 1 / 12,
+    fallbackCopy: 0,
+    adoptionLift: 1 - 11 / 12,
+    retryDelta: -1 / 12
+  }), "Rollout metrics are derived from the batch-bound complete review artifact");
+  check(meetsGate({ ...accepted, evidenceKind: "offline_static_quality_proxy" }) === false,
+    "Offline evidence cannot pass the production gate");
+  const favorableSubsetBatch = {
+    ...paidBatchResult,
+    armResults: paidBatchResult.armResults.map((entry, index) => ({
+      arm: entry.arm,
+      result: { sampleCount: 1, results: [entry.result.results[index === 0 ? 11 : 1]] }
+    }))
+  };
+  const favorableKeys = new Set(favorableSubsetBatch.armResults.flatMap(({ arm, result }) => result.results.map((sample) => (
+    [arm.pipelineVersion, arm.model, sample.caseId, sample.slotType].join(":")
+  ))));
+  const favorableSubsetReview = {
+    ...reviewArtifact,
+    batchResultSha256: crypto.createHash("sha256").update(JSON.stringify(favorableSubsetBatch)).digest("hex"),
+    reviews: reviewArtifact.reviews.filter((review) => favorableKeys.has(
+      [review.pipelineVersion, review.model, review.caseId, review.slotType].join(":")
+    ))
+  };
+  check(meetsGate({
+    ...accepted,
+    evidence: { paidBatchResult: favorableSubsetBatch, reviewArtifact: favorableSubsetReview }
+  }) === false, "A favorable subset cannot masquerade as the complete fixed evaluation batch");
+  const evidenceMutations = [
+    { ...reviewArtifact, reviews: [] },
+    { ...reviewArtifact, humanReviewComplete: false },
+    { ...reviewArtifact, batchResultSha256: "a".repeat(64) },
+    { ...reviewArtifact, batchId: "other-batch" },
+    { ...reviewArtifact, reviews: reviewArtifact.reviews.slice(0, 23) },
+    { ...reviewArtifact, reviews: reviewArtifact.reviews.map((review, index) => index === 23
+      ? { ...review, outputSha256s: ["5".repeat(64)] } : review) }
+  ];
+  for (const mutation of evidenceMutations) {
+    check(meetsGate({ ...accepted, evidence: { paidBatchResult, reviewArtifact: mutation } }) === false,
+      "Rollout gate rejects incomplete, unbound, or tampered review evidence");
+  }
+  const metricMutations = [
+    { requiredAnchorsPassed: 3 },
+    { obviousRepetition: true },
+    { fallbackCopy: true },
+    { adopted: false },
+    { retryCount: 2 }
+  ];
+  for (const [index, mutation] of metricMutations.entries()) {
+    const reviews = reviewArtifact.reviews.map((review, reviewIndex) => reviewIndex === 23 ? { ...review, ...mutation } : review);
+    check(meetsGate({
+      ...accepted,
+      anchorPass: 1, repetition: 0, fallbackCopy: 0, adoptionLift: 1, retryDelta: -1,
+      evidence: { paidBatchResult, reviewArtifact: { ...reviewArtifact, reviews } }
+    }) === false,
+      `Rollout gate derives and rejects failed review metric ${index + 1}`);
   }
   const assessment = assessRolloutGate({ ...accepted, evidenceKind: "offline_static_quality_proxy" });
   check(assessment.passed === false && assessment.reason === "REAL_OUTCOME_EVIDENCE_REQUIRED",
@@ -234,6 +334,7 @@ async function verifyRollbackExecutionBoundary() {
     check(identityRead.plan.pipelineVersion === "identity_creative_v1", "Stored identity records remain readable after rollback");
     check(historicalRead.plan.pipelineVersion === "legacy_v5", "Historical missing versions read as legacy without backfill");
     const before = await readDatabase();
+    const { databasePath } = require("../repositories/jsonRepository");
 
     await expectCode(() => promptOptimizationService.createPromptOptimization({
       taskId: "task_identity", pipelineVersion: "identity_creative_v1"
@@ -250,8 +351,13 @@ async function verifyRollbackExecutionBoundary() {
       "PIPELINE_DISABLED", "Rollback blocks identity repair before canonical state changes");
     await expectCode(() => generationRunner.retryGenerationSlot("job_identity", "slot_identity", actor),
       "PIPELINE_DISABLED", "Rollback blocks polling an already accepted Provider task");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const storageMtimeBeforeRecovery = (await fs.stat(databasePath)).mtimeMs;
     const recovered = await generationRunner.recoverInterruptedJobs();
+    const storageMtimeAfterRecovery = (await fs.stat(databasePath)).mtimeMs;
     check(!recovered.includes("job_identity"), "Startup recovery does not execute or rewrite disabled identity Jobs");
+    check(storageMtimeAfterRecovery === storageMtimeBeforeRecovery,
+      "Startup recovery performs no storage write when every recoverable Job belongs to a disabled pipeline");
     await new Promise((resolve) => setTimeout(resolve, 25));
 
     const after = await readDatabase();

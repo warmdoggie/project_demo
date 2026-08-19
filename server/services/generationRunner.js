@@ -428,18 +428,36 @@ async function requestFidelityRepair(versionId, actorInput) {
   return result;
 }
 
+function pipelineAllowsRecovery(job) {
+  try {
+    assertPipelineExecutionEnabled(job.pipelineVersion || "legacy_v5");
+    return true;
+  } catch (error) {
+    if (error?.code === "PIPELINE_DISABLED") return false;
+    throw error;
+  }
+}
+
+function hasStartupRecoveryWork(job) {
+  return job.slots?.some((slot) => (
+    ["queued", "running", "submitting", "saving"].includes(slot.status)
+    || (slot.status === "polling" && slot.upstreamTaskId)
+    || (slot.status === "verifying" && slot.versionId && slot.assetId)
+    || (slot.status === "waiting_recovery" && slot.upstreamTaskId)
+  )) === true;
+}
+
 async function recoverInterruptedJobs() {
+  const recoverySnapshot = await readDatabase();
+  if (!recoverySnapshot.generationJobs.some((job) => pipelineAllowsRecovery(job) && hasStartupRecoveryWork(job))) {
+    return [];
+  }
   const recovered = [];
   const resumable = [];
   const scheduled = [];
   await updateDatabase((db) => {
     const generationJobs = db.generationJobs.map((job) => {
-      try {
-        assertPipelineExecutionEnabled(job.pipelineVersion || "legacy_v5");
-      } catch (error) {
-        if (error?.code === "PIPELINE_DISABLED") return job;
-        throw error;
-      }
+      if (!pipelineAllowsRecovery(job)) return job;
       const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
       const recoveryNow = Date.now();
       const queuedSlots = job.slots?.filter((slot) => slot.status === "queued") || [];

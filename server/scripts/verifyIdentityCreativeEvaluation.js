@@ -482,6 +482,8 @@ async function verify() {
   });
   const polledResult = await apimartTransport(identityArtifacts[0].exactRequest);
   assert.equal(polledResult.outputCount, 1);
+  assert.deepEqual(polledResult.outputSha256s, [sha256(validOutputBytes)],
+    "Paid results bind later human review to the decoded output bytes without storing URLs or image data");
   assert.equal(apimartSubmissions, 1);
   assert.equal(apimartPolls, 2, "polling the accepted task never creates another submission");
 

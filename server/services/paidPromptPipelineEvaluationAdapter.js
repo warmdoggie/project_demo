@@ -263,16 +263,17 @@ async function imageToken(item, profile, downloadImage) {
   return downloadedImageToken(rawUrl, downloadImage);
 }
 
-async function uniqueImageCount(items, profile, downloadImage) {
+async function uniqueImageSummary(items, profile, downloadImage) {
   const tokens = await Promise.all(items.map((item) => imageToken(item, profile, downloadImage)));
-  return new Set(tokens.filter(Boolean)).size;
+  const outputSha256s = [...new Set(tokens.filter(Boolean))].map((token) => token.slice("sha256:".length));
+  return { outputCount: outputSha256s.length, outputSha256s };
 }
 
-async function outputCount(profile, payload, downloadImage) {
+async function outputSummary(profile, payload, downloadImage) {
   if (profile === "openai_images_edit_multipart_v1") {
-    return uniqueImageCount(Array.isArray(payload?.data) ? payload.data : [], profile, downloadImage);
+    return uniqueImageSummary(Array.isArray(payload?.data) ? payload.data : [], profile, downloadImage);
   }
-  if (profile !== "apimart_json_image_urls_v1") return 0;
+  if (profile !== "apimart_json_image_urls_v1") return { outputCount: 0, outputSha256s: [] };
   const items = [];
   const addArray = (value) => { if (Array.isArray(value)) items.push(...value); };
   addArray(payload?.images);
@@ -284,7 +285,7 @@ async function outputCount(profile, payload, downloadImage) {
   } else if (payload?.data && typeof payload.data === "object") {
     items.push(payload.data);
   }
-  return uniqueImageCount(items, profile, downloadImage);
+  return uniqueImageSummary(items, profile, downloadImage);
 }
 
 function endpoint(baseUrl, route) {
@@ -392,16 +393,16 @@ function createOneShotImageTransport({
     if (!response.ok) throw new Error(`${provider} paid evaluation submit failed (${response.status}): ${responseMessage(payload, response.status)}`);
 
     if (provider === "openai") {
-      const count = await outputCount(request.transportProfile, payload, downloadImage);
-      if (!count) invalidResponse("OpenAI paid evaluation returned no valid image outputs");
-      return { outputCount: count, provider, model: request.model };
+      const outputs = await outputSummary(request.transportProfile, payload, downloadImage);
+      if (!outputs.outputCount) invalidResponse("OpenAI paid evaluation returned no valid image outputs");
+      return { ...outputs, provider, model: request.model };
     }
 
     let state = taskState(payload);
     if (!["pending", "queued", "running", "processing", "submitted", "created"].includes(state.status)) {
-      const count = await outputCount(request.transportProfile, payload, downloadImage);
-      if (!count) invalidResponse("APIMart paid evaluation returned neither a task nor valid image outputs");
-      return { outputCount: count, provider, model: request.model };
+      const outputs = await outputSummary(request.transportProfile, payload, downloadImage);
+      if (!outputs.outputCount) invalidResponse("APIMart paid evaluation returned neither a task nor valid image outputs");
+      return { ...outputs, provider, model: request.model };
     }
     if (!state.id) fail("APIMart paid evaluation accepted a task without task_id");
     const { pollAttempts, pollIntervalMs, statusRoute } = configuration;
@@ -420,9 +421,9 @@ function createOneShotImageTransport({
         throw new Error(`apimart paid evaluation task failed: ${responseMessage(state.value, state.status)}`);
       }
       if (!["pending", "queued", "running", "processing", "submitted", "created"].includes(state.status)) {
-        const count = await outputCount(request.transportProfile, pollPayload, downloadImage);
-        if (!count) invalidResponse("APIMart paid evaluation task completed without valid image outputs");
-        return { outputCount: count, provider, model: request.model, upstreamTaskId: state.id };
+        const outputs = await outputSummary(request.transportProfile, pollPayload, downloadImage);
+        if (!outputs.outputCount) invalidResponse("APIMart paid evaluation task completed without valid image outputs");
+        return { ...outputs, provider, model: request.model, upstreamTaskId: state.id };
       }
     }
     throw new Error("APIMart paid evaluation polling exhausted without resubmission");
