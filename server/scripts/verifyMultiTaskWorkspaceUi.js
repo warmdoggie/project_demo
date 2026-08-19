@@ -294,6 +294,45 @@ async function verifyPromotionIdentitySurvivesRefreshFailure() {
   assert.deepEqual(promoted, [["draft_a", "task_a"], ["draft_b", "task_b"], ["draft_c", "task_c"]]);
 }
 
+async function verifyCopiedServerTaskActivationUsesCoordinator() {
+  const previousRef = { source: "server-task", id: "task_foreign", workflowType: "suite" };
+  let activeRef = previousRef;
+  const activated = [];
+  let refreshCount = 0;
+  const detail = {
+    task: { id: "task_admin_copy", workflowType: "suite", ownerUserId: "user_admin" },
+    assets: [],
+    jobs: [],
+    versions: []
+  };
+  let activationError = null;
+  const workspace = createGenerationWorkspaceFacade({
+    getActiveWorkspaceRef: () => activeRef,
+    setActiveWorkspaceRef: (nextRef) => { activeRef = nextRef; },
+    getCoordinator: () => ({
+      async activate(workspaceRef) {
+        activated.push(workspaceRef);
+        if (activationError) throw activationError;
+        return detail;
+      }
+    }),
+    getCurrentUser: () => ({ id: "user_admin", role: "admin" }),
+    refresh: async () => { refreshCount += 1; }
+  });
+
+  const activatedDetail = await workspace.activateServerTask("task_admin_copy");
+  assert.strictEqual(activatedDetail, detail);
+  assert.deepEqual(activated, [{ source: "server-task", id: "task_admin_copy", workflowType: "suite" }]);
+  assert.deepEqual(activeRef, { source: "server-task", id: "task_admin_copy", workflowType: "suite" });
+  assert.equal(refreshCount, 1, "copy activation refreshes task summaries once");
+
+  activeRef = previousRef;
+  activationError = new Error("copied detail load failed");
+  await assert.rejects(() => workspace.activateServerTask("task_failed_copy"), (error) => error === activationError);
+  assert.strictEqual(activeRef, previousRef, "failed copied-task activation retains the foreign task");
+  assert.equal(refreshCount, 1, "failed activation does not refresh task summaries");
+}
+
 async function verifyPromotedActiveTaskRetainsProjectionIdentity() {
   let activeRef = { source: "local-draft", id: "draft_a", workflowType: "single" };
   const projectionEffects = [];
@@ -1686,6 +1725,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyHomepageEntryRefreshStaysWithOriginSession();
   await verifyPromotionKeepsAnotherDraftActive();
   await verifyPromotionIdentitySurvivesRefreshFailure();
+  await verifyCopiedServerTaskActivationUsesCoordinator();
   await verifyPromotedActiveTaskRetainsProjectionIdentity();
   await verifyTerminalActivationEvictionAndTransientRetention();
   await verifyTerminalCleanupCannotEraseNewerActivation();
@@ -1707,7 +1747,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 149 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 153 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

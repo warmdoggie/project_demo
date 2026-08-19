@@ -232,7 +232,31 @@ function createGenerationWorkspaceFacade({
     return promoteDraft({ ...localRef }, taskId);
   }
 
-  return { updateActiveDraft, promoteDraft, captureDraftHandle, capturePromotionHandle, markQueued };
+  async function activateServerTask(taskId) {
+    const coordinator = getCoordinator();
+    const sessionUserId = getCurrentUser()?.id;
+    const normalizedTaskId = String(taskId || "").trim();
+    if (!coordinator || !normalizedTaskId) {
+      throw Object.assign(new Error("Generation workspace is not ready"), {
+        code: "GENERATION_WORKSPACE_NOT_READY"
+      });
+    }
+    const workspaceRef = { source: "server-task", id: normalizedTaskId, workflowType: "suite" };
+    const detail = await coordinator.activate(workspaceRef);
+    if (!detail || getCurrentUser()?.id !== sessionUserId) return detail;
+    setActiveWorkspaceRef(workspaceRef);
+    await refresh();
+    return detail;
+  }
+
+  return {
+    updateActiveDraft,
+    promoteDraft,
+    captureDraftHandle,
+    capturePromotionHandle,
+    markQueued,
+    activateServerTask
+  };
 }
 
 function resetSuiteResultsView({
