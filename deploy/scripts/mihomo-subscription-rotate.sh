@@ -10,7 +10,9 @@ MIHOMO_BINARY=/usr/local/sbin/mihomo
 REFRESH_TIMER=frame-mihomo-refresh.timer
 REFRESH_SERVICE=frame-mihomo-refresh.service
 MIHOMO_SUBSCRIPTION_LOCK=/run/lock/frame-mihomo-subscription.lock
+OPERATIONS_RELEASES=/usr/local/lib/frame-operations/releases
 SNAPSHOT="" SNAPSHOT_SHA="" SUBSCRIPTION_URL=""
+ACTIVE_STAGE_B_SNAPSHOT=""
 CURL_TEMPORARY="" DOWNLOAD="" VALIDATION_CONFIG="" CURL_BACKUP="" PROVIDER_BACKUP=""
 TIMER_ENABLED=false TIMER_ACTIVE=false TIMER_PAUSED=false PUBLISHED=false
 cleanup() {
@@ -20,20 +22,49 @@ cleanup() {
 }
 require_root_directory() { [[ -d "$1" && ! -L "$1" && "$(realpath -e -- "$1")" == "$1" && "$(stat -c '%u:%g:%a' "$1")" == "0:0:$2" ]]; }
 require_root_regular() { [[ -f "$1" && ! -L "$1" && "$(stat -c '%u:%g:%a' "$1")" == "0:0:$2" ]]; }
+require_root_nonwritable_regular() {
+  local file="$1" metadata mode
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  metadata="$(stat -c '%u:%g:%a' "$file")" || return 1
+  [[ "$metadata" =~ ^0:0:([0-7]{3,4})$ ]] || return 1
+  mode="${BASH_REMATCH[1]}"
+  (( (8#$mode & 0022) == 0 ))
+}
 acquire_subscription_lock() {
   if [[ -e "$MIHOMO_SUBSCRIPTION_LOCK" || -L "$MIHOMO_SUBSCRIPTION_LOCK" ]]; then require_root_regular "$MIHOMO_SUBSCRIPTION_LOCK" 600 || return 1; fi
   exec 9>"$MIHOMO_SUBSCRIPTION_LOCK" || return 1
   chown root:root "$MIHOMO_SUBSCRIPTION_LOCK" && chmod 0600 "$MIHOMO_SUBSCRIPTION_LOCK" || return 1
   flock --exclusive --nonblock 9
 }
+validate_snapshot_directory() {
+  local directory="$1" candidate="${1##*/}" line path config_recorded=false
+  [[ "$candidate" =~ ^[a-f0-9]{40}$ && "$directory" == "$OPERATIONS_RELEASES/$candidate" ]] || return 1
+  require_root_directory "$directory" 755 && require_root_regular "$directory/candidate-sha" 444 && require_root_regular "$directory/manifest.sha256" 444 || return 1
+  [[ -z "$(find "$directory" -type l -print -quit)" ]] || return 1
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[a-f0-9]{64}[[:space:]][[:space:]](.+)$ ]] || { printf 'invalid manifest path' >/dev/null; return 1; }
+    path="${BASH_REMATCH[1]}"
+    [[ "$path" != /* && "$path" != ../* && "$path" != *'/../'* && "$path" != *'/./'* && "$path" != */ ]] || { printf 'unsafe manifest path' >/dev/null; return 1; }
+    require_root_nonwritable_regular "$directory/$path" || return 1
+    [[ "$path" == deploy/mihomo/config.stage-b.yaml ]] && config_recorded=true
+  done < "$directory/manifest.sha256"
+  [[ "$config_recorded" == true && "$(<"$directory/candidate-sha")" == "$candidate" ]] || return 1
+  (cd "$directory" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
+  require_root_regular "$directory/deploy/mihomo/config.stage-b.yaml" 644
+}
 validate_snapshot() {
-  [[ "$SNAPSHOT_SHA" =~ ^[a-f0-9]{40}$ && "$SNAPSHOT" == "/usr/local/lib/frame-operations/releases/$SNAPSHOT_SHA" ]] || return 1
-  require_root_directory "$SNAPSHOT" 755 && require_root_regular "$SNAPSHOT/candidate-sha" 444 && require_root_regular "$SNAPSHOT/manifest.sha256" 444 || return 1
-  [[ "$(<"$SNAPSHOT/candidate-sha")" == "$SNAPSHOT_SHA" ]] && (cd "$SNAPSHOT" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
-  require_root_regular "$SNAPSHOT/deploy/mihomo/config.stage-b.yaml" 644
+  [[ "$SNAPSHOT_SHA" =~ ^[a-f0-9]{40}$ && "$SNAPSHOT" == "$OPERATIONS_RELEASES/$SNAPSHOT_SHA" ]] || return 1
+  validate_snapshot_directory "$SNAPSHOT"
 }
 validate_active_stage_b() {
-  require_root_regular "$ACTIVE_CONFIG" 644 && cmp -s -- "$SNAPSHOT/deploy/mihomo/config.stage-b.yaml" "$ACTIVE_CONFIG" && systemctl is-active --quiet mihomo.service &&
+  local candidate_config candidate_snapshot matched=false
+  require_root_regular "$ACTIVE_CONFIG" 644 || return 1
+  for candidate_config in "$OPERATIONS_RELEASES"/*/deploy/mihomo/config.stage-b.yaml; do
+    candidate_snapshot="${candidate_config%/deploy/mihomo/config.stage-b.yaml}"
+    validate_snapshot_directory "$candidate_snapshot" || continue
+    if cmp -s -- "$candidate_config" "$ACTIVE_CONFIG"; then ACTIVE_STAGE_B_SNAPSHOT="$candidate_snapshot"; matched=true; break; fi
+  done
+  [[ "$matched" == true ]] && systemctl is-active --quiet mihomo.service &&
     require_root_directory /etc/mihomo 755 && require_root_directory /var/lib/mihomo 755 && require_root_directory "$PROVIDER_DIRECTORY" 700 &&
     require_root_regular "$CURL_CONFIG" 600 && require_root_regular "$PROVIDER_CACHE" 600
 }
@@ -71,7 +102,8 @@ publish_subscription() {
 }
 restart_mihomo() { systemctl restart mihomo.service && systemctl is-active --quiet mihomo.service; }
 verify_rotation() {
-  cmp -s -- "$SNAPSHOT/deploy/mihomo/config.stage-b.yaml" "$ACTIVE_CONFIG" && [[ -n "$(ip -o link show type tun 2>/dev/null)" ]] || return 1
+  validate_snapshot_directory "$ACTIVE_STAGE_B_SNAPSHOT" || return 1
+  cmp -s -- "$ACTIVE_STAGE_B_SNAPSHOT/deploy/mihomo/config.stage-b.yaml" "$ACTIVE_CONFIG" && [[ -n "$(ip -o link show type tun 2>/dev/null)" ]] || return 1
   ! ss -lntup 2>/dev/null | grep -E 'mihomo.*(0\.0\.0\.0|\[::\]):' || return 1
   timeout 30 openssl s_client -proxy 127.0.0.1:7890 -connect api.apimart.ai:443 -servername api.apimart.ai -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verification: OK'
 }
