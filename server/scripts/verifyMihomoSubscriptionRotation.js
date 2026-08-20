@@ -47,6 +47,23 @@ function verifyRotationScript() {
     "subscription rotation must not restart unrelated services");
   assert.doesNotMatch(source, /config\.stage-a\.yaml/,
     "subscription rotation must not replace active Stage B routing with Stage A");
+  const activeStageB = functionBody(source, "validate_active_stage_b");
+  assert.match(activeStageB, /OPERATIONS_RELEASES"\/\*\/deploy\/mihomo\/config\.stage-b\.yaml/,
+    "rotation must recognize an unchanged Stage B config from an immutable historical snapshot");
+  assert.match(activeStageB, /validate_snapshot_directory/,
+    "a historical Stage B match must come from a manifest-validated snapshot");
+  assert.match(activeStageB, /ACTIVE_STAGE_B_SNAPSHOT=/,
+    "the validated historical Stage B identity must be retained for post-restart verification");
+  const snapshotValidation = functionBody(source, "validate_snapshot_directory");
+  assert.match(snapshotValidation, /find "\$directory" -type l/,
+    "historical snapshot validation must reject every symlink in the envelope");
+  assert.match(snapshotValidation, /manifest path/,
+    "historical snapshot validation must constrain every manifest path");
+  const verifyRotation = functionBody(source, "verify_rotation");
+  assert.match(verifyRotation, /validate_snapshot_directory "\$ACTIVE_STAGE_B_SNAPSHOT"/,
+    "post-restart verification must revalidate the same historical snapshot");
+  assert.match(verifyRotation, /ACTIVE_STAGE_B_SNAPSHOT\/deploy\/mihomo\/config\.stage-b\.yaml/,
+    "post-restart verification must bind to the retained historical Stage B config");
   assert.match(source, /MIHOMO_SUBSCRIPTION_LOCK=\/run\/lock\/frame-mihomo-subscription\.lock/,
     "rotation must use the shared subscription mutation lock");
   assert.match(refresh, /MIHOMO_SUBSCRIPTION_LOCK=\/run\/lock\/frame-mihomo-subscription\.lock/,
