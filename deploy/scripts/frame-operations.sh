@@ -37,6 +37,7 @@ ASSETS=(
   "deploy/scripts/frame-mihomo-rollback.sh"
   "deploy/scripts/mihomo-stage-a.sh"
   "deploy/scripts/mihomo-stage-b.sh"
+  "deploy/scripts/mihomo-subscription-rotate.sh"
   "deploy/scripts/release.sh"
   "deploy/scripts/restore-postgres.sh"
   "deploy/scripts/switch-shared-ingress.sh"
@@ -359,6 +360,11 @@ dispatch() {
       authorize_mihomo_stage_b
       exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-b.sh" --snapshot-sha "$candidate"
       ;;
+    mihomo-subscription-rotate)
+      [[ "$#" -eq 0 ]] || die "mihomo-subscription-rotate accepts no arguments"
+      local candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
+      exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-subscription-rotate.sh" --snapshot-sha "$candidate"
+      ;;
     *) die "unknown root operations command: $verb" ;;
   esac
   exec /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/$script" "$@"
@@ -381,7 +387,7 @@ dispatch_from_published_snapshot() {
 
 main() {
   [[ "$(id -u)" == 0 ]] || die "frame-operations must run as root"
-  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap <full-sha> | release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b [arguments]"
+  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap <full-sha> | release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b|mihomo-subscription-rotate [arguments]"
   case "$1" in
     install)
       [[ "$#" -eq 2 ]] || die "install requires one approved full lowercase 40-character Git SHA"

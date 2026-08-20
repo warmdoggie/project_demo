@@ -37,6 +37,8 @@ Never place a subscription URL, node URI, controller secret, APIMart key, Qwen k
 
 Mihomo must expose no public mixed, SOCKS, HTTP, DNS, TUN-control, or external-controller listener. Any local diagnostic listener binds only to `127.0.0.1` and is disabled after Stage A.
 
+The subscription provider continuously probes the non-billed `https://api.apimart.ai/v1` route every 300 seconds with a 5000 millisecond timeout, `lazy: false`, and expected status `200-499`. The cadence deliberately retains the established probe budget across every subscription node. The `APIMart Stable` fallback uses the same probe contract, sets Mihomo's minimum forced-refresh threshold for repeated live failures, and ends with `REJECT` both when every provider node is unhealthy and when the provider is empty. A generic Internet-connectivity endpoint is not acceptable evidence of APIMart reachability.
+
 ## APIMart-only, fail-closed policy
 
 Rules are ordered and narrow. The reviewed configuration must preserve this security shape (provider and node identifiers remain in the protected file):

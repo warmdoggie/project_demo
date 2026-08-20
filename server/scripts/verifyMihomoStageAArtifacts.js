@@ -85,15 +85,23 @@ function verifyConfig() {
   assertYamlScalar(providers, 4, "path", "/var/lib/mihomo/providers/subscription.yaml", "Mihomo subscription provider must use the approved path");
   const providerHealthCheck = yamlBlock(providers, "health-check", 4);
   assertYamlScalar(providerHealthCheck, 6, "enable", "true", "Mihomo subscription health checking must be enabled");
-  assertYamlScalar(providerHealthCheck, 6, "url", "https://www.gstatic.com/generate_204", "Mihomo health checks must use the approved endpoint");
-  assertYamlScalar(providerHealthCheck, 6, "interval", "300", "Mihomo health checks must use the approved interval");
+  assertYamlScalar(providerHealthCheck, 6, "url", "https://api.apimart.ai/v1", "Mihomo health checks must exercise the non-billed APIMart route");
+  assertYamlScalar(providerHealthCheck, 6, "interval", "300", "Mihomo health checks must retain the approved bounded probe cadence");
+  assertYamlScalar(providerHealthCheck, 6, "timeout", "5000", "Mihomo health checks must bound each node probe");
+  assertYamlScalar(providerHealthCheck, 6, "lazy", "false", "Mihomo health checks must run continuously");
+  assertYamlScalar(providerHealthCheck, 6, "expected-status", "200-499", "Mihomo health checks must accept the non-billed APIMart response while rejecting server failures");
   assert.deepEqual([...groups.matchAll(/^  - name:\s*(.+)$/gm)].map((match) => match[1]), ["APIMart Stable"], "Mihomo must define only the APIMart fail-closed group");
   assertYamlScalar(groups, 4, "type", "fallback", "APIMart Stable must use fallback routing");
   assertYamlKey(groups, 4, "use", "APIMart Stable must define its provider list exactly once");
-  assert.deepEqual(yamlList(groups, 6), ["subscription"], "APIMart Stable must use only the subscription provider");
-  assertYamlScalar(groups, 4, "url", "https://www.gstatic.com/generate_204", "APIMart Stable must use the approved health-check endpoint");
-  assertYamlScalar(groups, 4, "interval", "300", "APIMart Stable must use the approved health-check interval");
-  assertYamlScalar(groups, 4, "lazy", "true", "APIMart Stable must use lazy fallback health checks");
+  assert.deepEqual(yamlList(yamlBlock(groups, "use", 4), 6), ["subscription"], "APIMart Stable must use only the subscription provider");
+  assert.deepEqual(yamlList(yamlBlock(groups, "proxies", 4), 6), ["REJECT"], "APIMart Stable must reject traffic when every provider node is unhealthy");
+  assertYamlScalar(groups, 4, "url", "https://api.apimart.ai/v1", "APIMart Stable must exercise the non-billed APIMart route");
+  assertYamlScalar(groups, 4, "interval", "300", "APIMart Stable must retain the approved bounded probe cadence");
+  assertYamlScalar(groups, 4, "lazy", "false", "APIMart Stable must not defer failover checks");
+  assertYamlScalar(groups, 4, "timeout", "5000", "APIMart Stable must bound failover probes");
+  assertYamlScalar(groups, 4, "max-failed-times", "1", "APIMart Stable must use Mihomo's minimum forced-refresh threshold for repeated live failures");
+  assertYamlScalar(groups, 4, "expected-status", "200-499", "APIMart Stable must accept the non-billed APIMart response while rejecting server failures");
+  assertYamlScalar(groups, 4, "empty-fallback", "REJECT", "APIMart Stable must reject traffic when its provider is empty");
   assert.deepEqual(yamlList(yamlBlock(config, "rules"), 2), [
     "DOMAIN-SUFFIX,apimart.ai,APIMart Stable",
     "MATCH,DIRECT"
@@ -168,6 +176,7 @@ function adaptScript(relativePath, fixtureRoot, shimDirectory) {
     "/usr/local/libexec",
     "/usr/local/sbin",
     "/var/lib/mihomo",
+    "/run/lock",
     "/etc/systemd/system",
     "/etc/mihomo"
   ]) source = source.split(target).join(`${fixturePath}${target}`);
@@ -254,6 +263,7 @@ if [[ "$target" == */.mihomo-asset.* ]]; then printf '${pinnedAssetSha256}  %s\n
   writeShim(shimDirectory, "gzip", shell`printf '%s\n' '#!/usr/bin/bash' 'if [[ "\${1:-}" == -v ]]; then printf "Mihomo Meta v1.19.29 linux amd64\\n"; exit 0; fi' 'config="\${!#}"' 'if [[ "$config" == *".mihomo-provider-config."* ]]; then [[ "$*" == *"-d $FIXTURE_ROOT/var/lib/mihomo"* ]] || exit 9; provider=$(/usr/bin/sed -n "s/^[[:space:]]*path:[[:space:]]*//p" "$config" | /usr/bin/head -n1); grep -Eq "^[[:space:]]*proxies:" "$provider" || exit 8; fi' 'if [[ "$*" == *"/etc/mihomo/config.yaml"* && ! -f "$FIXTURE_ROOT/var/lib/mihomo/providers/subscription.yaml" ]]; then exit 7; fi' 'exit 0'
 `);
   writeShim(shimDirectory, "file", "printf 'ELF 64-bit LSB executable, x86-64, statically linked, stripped\\n'\n");
+  writeShim(shimDirectory, "flock", "exit 0\n");
   writeShim(shimDirectory, "curl", shell`printf 'curl %s\n' "$*" >> "$FIXTURE_ROOT/curl.log"
 [[ "\${FIXTURE_FAIL_CURL:-0}" == 1 ]] && exit 22
 output=''
@@ -573,6 +583,7 @@ function verifyRefreshFailurePreservesProviderCache() {
   const shims = path.join(fixtureRoot, "shims");
   try {
     createCommandShims(fixtureRoot, shims, {});
+    fs.mkdirSync(path.join(fixtureRoot, "run/lock"), { recursive: true });
     writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\nuser-agent = clash.meta\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "var/lib/mihomo/providers/subscription.yaml"), "proxies: [old]\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "usr/local/sbin/mihomo"), "#!/usr/bin/bash\nexit 0\n");
@@ -595,6 +606,7 @@ function verifyRefreshPublishesOnlyValidatedProviderCache() {
   const shims = path.join(fixtureRoot, "shims");
   try {
     createCommandShims(fixtureRoot, shims, {});
+    fs.mkdirSync(path.join(fixtureRoot, "run/lock"), { recursive: true });
     writeFixtureFile(path.join(fixtureRoot, "etc/mihomo/subscription.curl.conf"), "url = https://subscription.invalid/hidden\nuser-agent = clash.meta\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "var/lib/mihomo/providers/subscription.yaml"), "proxies: [old]\n", 0o600);
     writeFixtureFile(path.join(fixtureRoot, "usr/local/sbin/mihomo"), "#!/usr/bin/bash\nexit 0\n");
