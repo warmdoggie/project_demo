@@ -34,17 +34,26 @@ proxy-providers:
     path: /var/lib/mihomo/providers/subscription.yaml
     health-check:
       enable: true
-      url: https://www.gstatic.com/generate_204
+      url: https://api.apimart.ai/v1
       interval: 300
+      timeout: 5000
+      lazy: false
+      expected-status: 200-499
 
 proxy-groups:
   - name: APIMart Stable
     type: fallback
     use:
       - subscription
-    url: https://www.gstatic.com/generate_204
+    proxies:
+      - REJECT
+    url: https://api.apimart.ai/v1
     interval: 300
-    lazy: true
+    lazy: false
+    timeout: 5000
+    max-failed-times: 1
+    expected-status: 200-499
+    empty-fallback: REJECT
 
 rules:
   - DOMAIN,api.apimart.ai,APIMart Stable

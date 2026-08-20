@@ -13,6 +13,22 @@ function readRequired(relativePath) {
   return fs.readFileSync(absolutePath, "utf8");
 }
 
+function yamlBlock(source, key, indentation = 0) {
+  const matches = [...source.matchAll(new RegExp(`^ {${indentation}}${key}:\\s*\\r?\\n([\\s\\S]*?)(?=^ {0,${indentation}}\\S|(?![\\s\\S]))`, "gm"))];
+  assert.equal(matches.length, 1, `Mihomo config must define ${key} exactly once`);
+  return matches[0][1];
+}
+
+function yamlList(block, indentation) {
+  return [...block.matchAll(new RegExp(`^ {${indentation}}-\\s+(.+)$`, "gm"))].map((match) => match[1].trim());
+}
+
+function assertYamlScalar(source, indentation, key, expected, message) {
+  const values = [...source.matchAll(new RegExp(`^ {${indentation}}${key}:\\s*(.+)$`, "gm"))]
+    .map((match) => match[1].trim());
+  assert.deepEqual(values, [expected], message);
+}
+
 function toBashPath(absolutePath) {
   return absolutePath.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
 }
@@ -549,6 +565,11 @@ function verifyMainCallSequenceGuard() {
 
 function verifyConfig() {
   const source = readRequired("deploy/mihomo/config.stage-b.yaml");
+  const providers = yamlBlock(source, "proxy-providers");
+  const providerHealthCheck = yamlBlock(providers, "health-check", 4);
+  const groups = yamlBlock(source, "proxy-groups");
+  const providerUse = yamlBlock(groups, "use", 4);
+  const fallbackProxies = yamlBlock(groups, "proxies", 4);
   for (const line of [
     "mixed-port: 7890",
     "allow-lan: false",
@@ -571,6 +592,26 @@ function verifyConfig() {
     "  - DOMAIN-SUFFIX,getapib.org,APIMart Stable",
     "  - MATCH,DIRECT"
   ]) assert(source.includes(line), `Stage B config must contain ${line}`);
+  assertYamlScalar(providerHealthCheck, 6, "enable", "true", "Stage B provider health checking must be enabled");
+  assertYamlScalar(providerHealthCheck, 6, "url", "https://api.apimart.ai/v1", "Stage B provider health must exercise APIMart");
+  assertYamlScalar(providerHealthCheck, 6, "interval", "300", "Stage B provider health must retain the bounded probe cadence");
+  assertYamlScalar(providerHealthCheck, 6, "timeout", "5000", "Stage B provider health checks must be bounded");
+  assertYamlScalar(providerHealthCheck, 6, "lazy", "false", "Stage B provider health checks must run continuously");
+  assertYamlScalar(providerHealthCheck, 6, "expected-status", "200-499", "Stage B provider health must accept the non-billed APIMart response");
+  assert.deepEqual(yamlList(providerUse, 6), ["subscription"], "Stage B fallback must use only the subscription provider");
+  assert.deepEqual(yamlList(fallbackProxies, 6), ["REJECT"], "Stage B fallback must end with only REJECT");
+  assertYamlScalar(groups, 4, "type", "fallback", "Stage B APIMart group must use fallback routing");
+  assertYamlScalar(groups, 4, "url", "https://api.apimart.ai/v1", "Stage B fallback must exercise APIMart");
+  assertYamlScalar(groups, 4, "interval", "300", "Stage B fallback must retain the bounded probe cadence");
+  assertYamlScalar(groups, 4, "lazy", "false", "Stage B fallback must not defer health checks");
+  assertYamlScalar(groups, 4, "timeout", "5000", "Stage B fallback health checks must be bounded");
+  assertYamlScalar(groups, 4, "max-failed-times", "1", "Stage B fallback must use Mihomo's minimum repeated-failure threshold");
+  assertYamlScalar(groups, 4, "expected-status", "200-499", "Stage B fallback must accept the non-billed APIMart response");
+  assertYamlScalar(groups, 4, "empty-fallback", "REJECT", "Stage B fallback must reject an empty provider");
+  assert.equal((source.match(/https:\/\/api\.apimart\.ai\/v1/g) || []).length, 2,
+    "Stage B provider and fallback group must both target the non-billed APIMart route");
+  assert.doesNotMatch(source, /gstatic\.com\/generate_204/,
+    "Stage B must not treat generic Internet reachability as APIMart health");
   assert(!/^\s*(?:external-controller|secret):/m.test(source), "Stage B must not expose a controller");
   assert.match(source, /^\s+listen:\s+127\.0\.0\.1:1053$/m,
     "Stage B DNS must listen only on the fixed loopback endpoint");

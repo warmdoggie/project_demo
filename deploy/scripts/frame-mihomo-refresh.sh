@@ -8,6 +8,7 @@ CURL_CONFIG=/etc/mihomo/subscription.curl.conf
 PROVIDER_DIRECTORY=/var/lib/mihomo/providers
 PROVIDER_CACHE=/var/lib/mihomo/providers/subscription.yaml
 MIHOMO_BINARY=/usr/local/sbin/mihomo
+MIHOMO_SUBSCRIPTION_LOCK=/run/lock/frame-mihomo-subscription.lock
 DOWNLOAD=""
 VALIDATION_CONFIG=""
 
@@ -36,6 +37,13 @@ require_root_regular() {
   local file="$1" mode="$2"
   [[ -f "$file" && ! -L "$file" ]] || return 1
   [[ "$(stat -c '%u:%g:%a' "$file")" == "0:0:${mode}" ]]
+}
+
+acquire_subscription_lock() {
+  if [[ -e "$MIHOMO_SUBSCRIPTION_LOCK" || -L "$MIHOMO_SUBSCRIPTION_LOCK" ]]; then require_root_regular "$MIHOMO_SUBSCRIPTION_LOCK" 600 || return 1; fi
+  exec 9>"$MIHOMO_SUBSCRIPTION_LOCK" || return 1
+  chown root:root "$MIHOMO_SUBSCRIPTION_LOCK" && chmod 0600 "$MIHOMO_SUBSCRIPTION_LOCK" || return 1
+  flock --exclusive --nonblock 9
 }
 
 require_safe_ancestry() {
@@ -71,6 +79,7 @@ EOF
 main() {
   reject_test_environment || fail_refresh
   [[ "$(id -u)" == 0 ]] || fail_refresh
+  acquire_subscription_lock || fail_refresh
   require_safe_ancestry /etc/mihomo || fail_refresh
   require_safe_ancestry /var/lib/mihomo || fail_refresh
   require_root_directory "$PROVIDER_DIRECTORY" 700 || fail_refresh
