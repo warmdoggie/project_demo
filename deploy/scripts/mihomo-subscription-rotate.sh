@@ -13,11 +13,11 @@ MIHOMO_SUBSCRIPTION_LOCK=/run/lock/frame-mihomo-subscription.lock
 OPERATIONS_RELEASES=/usr/local/lib/frame-operations/releases
 SNAPSHOT="" SNAPSHOT_SHA="" SUBSCRIPTION_URL=""
 ACTIVE_STAGE_B_SNAPSHOT=""
-CURL_TEMPORARY="" DOWNLOAD="" VALIDATION_CONFIG="" CURL_BACKUP="" PROVIDER_BACKUP=""
+CURL_TEMPORARY="" RAW_DOWNLOAD="" DOWNLOAD="" VALIDATION_CONFIG="" CURL_BACKUP="" PROVIDER_BACKUP=""
 TIMER_ENABLED=false TIMER_ACTIVE=false TIMER_PAUSED=false PUBLISHED=false
 cleanup() {
   SUBSCRIPTION_URL=""
-  rm -f -- "${CURL_TEMPORARY:-}" "${DOWNLOAD:-}" "${VALIDATION_CONFIG:-}" >/dev/null 2>&1 || true
+  rm -f -- "${CURL_TEMPORARY:-}" "${RAW_DOWNLOAD:-}" "${DOWNLOAD:-}" "${VALIDATION_CONFIG:-}" >/dev/null 2>&1 || true
   if [[ "$PUBLISHED" == false ]]; then rm -f -- "${CURL_BACKUP:-}" "${PROVIDER_BACKUP:-}" >/dev/null 2>&1 || true; fi
 }
 require_root_directory() { [[ -d "$1" && ! -L "$1" && "$(realpath -e -- "$1")" == "$1" && "$(stat -c '%u:%g:%a' "$1")" == "0:0:$2" ]]; }
@@ -84,9 +84,22 @@ stage_subscription_config() {
   SUBSCRIPTION_URL=""; chown root:root "$CURL_TEMPORARY" && chmod 0600 "$CURL_TEMPORARY"
 }
 download_provider() {
+  RAW_DOWNLOAD="$(mktemp "$PROVIDER_DIRECTORY/.subscription-download.XXXXXX")" || return 1
+  chown root:root "$RAW_DOWNLOAD" && chmod 0600 "$RAW_DOWNLOAD" || return 1
+  curl --config "$CURL_TEMPORARY" --fail --silent --show-error --location --proto '=https' --output "$RAW_DOWNLOAD" >/dev/null 2>&1
+}
+normalize_provider() {
   DOWNLOAD="$(mktemp "$PROVIDER_DIRECTORY/.subscription-rotate.XXXXXX")" || return 1
   chown root:root "$DOWNLOAD" && chmod 0600 "$DOWNLOAD" || return 1
-  curl --config "$CURL_TEMPORARY" --fail --silent --show-error --location --proto '=https' --output "$DOWNLOAD" >/dev/null 2>&1
+  /usr/bin/awk '
+    /^proxies:[[:space:]]*\[/ && !found { found=1; print; exit }
+    /^proxies:[[:space:]]*$/ && !found { found=1; inside=1; print; next }
+    inside && /^[^[:space:]#][^:]*:/ { exit }
+    inside { print }
+    END { if (!found) exit 1 }
+  ' "$RAW_DOWNLOAD" > "$DOWNLOAD" || return 1
+  rm -f -- "$RAW_DOWNLOAD" || return 1
+  RAW_DOWNLOAD=""
 }
 validate_provider() {
   [[ -s "$DOWNLOAD" ]] || return 1; VALIDATION_CONFIG="$(mktemp "$PROVIDER_DIRECTORY/.rotation-validation.XXXXXX")" || return 1
@@ -134,6 +147,7 @@ main() {
   read_subscription || return 1
   stage_subscription_config || return 1
   download_provider || return 1
+  normalize_provider || return 1
   validate_provider || return 1
   publish_subscription || return 1
   restart_mihomo || return 1

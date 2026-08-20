@@ -9,11 +9,12 @@ PROVIDER_DIRECTORY=/var/lib/mihomo/providers
 PROVIDER_CACHE=/var/lib/mihomo/providers/subscription.yaml
 MIHOMO_BINARY=/usr/local/sbin/mihomo
 MIHOMO_SUBSCRIPTION_LOCK=/run/lock/frame-mihomo-subscription.lock
+RAW_DOWNLOAD=""
 DOWNLOAD=""
 VALIDATION_CONFIG=""
 
 cleanup() {
-  rm -f -- "${DOWNLOAD:-}" "${VALIDATION_CONFIG:-}" >/dev/null 2>&1 || true
+  rm -f -- "${RAW_DOWNLOAD:-}" "${DOWNLOAD:-}" "${VALIDATION_CONFIG:-}" >/dev/null 2>&1 || true
 }
 
 fail_refresh() {
@@ -76,6 +77,20 @@ EOF
   "$MIHOMO_BINARY" -t -d /var/lib/mihomo -f "$VALIDATION_CONFIG" >/dev/null 2>&1
 }
 
+normalize_provider() {
+  DOWNLOAD="$(mktemp "${PROVIDER_DIRECTORY}/.subscription.XXXXXX")" || return 1
+  chown root:root "$DOWNLOAD" && chmod 0600 "$DOWNLOAD" || return 1
+  /usr/bin/awk '
+    /^proxies:[[:space:]]*\[/ && !found { found=1; print; exit }
+    /^proxies:[[:space:]]*$/ && !found { found=1; inside=1; print; next }
+    inside && /^[^[:space:]#][^:]*:/ { exit }
+    inside { print }
+    END { if (!found) exit 1 }
+  ' "$RAW_DOWNLOAD" > "$DOWNLOAD" || return 1
+  rm -f -- "$RAW_DOWNLOAD" || return 1
+  RAW_DOWNLOAD=""
+}
+
 main() {
   reject_test_environment || fail_refresh
   [[ "$(id -u)" == 0 ]] || fail_refresh
@@ -86,10 +101,11 @@ main() {
   require_root_regular "$CURL_CONFIG" 600 || fail_refresh
   if [[ -e "$PROVIDER_CACHE" || -L "$PROVIDER_CACHE" ]]; then require_root_regular "$PROVIDER_CACHE" 600 || fail_refresh; fi
 
-  DOWNLOAD="$(mktemp "${PROVIDER_DIRECTORY}/.subscription.XXXXXX")" || fail_refresh
-  chown root:root "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
-  chmod 0600 "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
-  curl --config "$CURL_CONFIG" --fail --silent --show-error --location --proto '=https' --output "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
+  RAW_DOWNLOAD="$(mktemp "${PROVIDER_DIRECTORY}/.subscription-download.XXXXXX")" || fail_refresh
+  chown root:root "$RAW_DOWNLOAD" >/dev/null 2>&1 || fail_refresh
+  chmod 0600 "$RAW_DOWNLOAD" >/dev/null 2>&1 || fail_refresh
+  curl --config "$CURL_CONFIG" --fail --silent --show-error --location --proto '=https' --output "$RAW_DOWNLOAD" >/dev/null 2>&1 || fail_refresh
+  normalize_provider || fail_refresh
   validate_provider || fail_refresh
   chown root:root "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh
   chmod 0600 "$DOWNLOAD" >/dev/null 2>&1 || fail_refresh

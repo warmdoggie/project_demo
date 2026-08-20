@@ -1,6 +1,7 @@
 const assert = require("assert/strict");
 const childProcess = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const projectRoot = path.join(__dirname, "..", "..");
@@ -27,6 +28,56 @@ function functionBody(source, name) {
   const end = source.indexOf("\n}", bodyStart);
   assert.notEqual(end, -1, `${name} must be closed`);
   return source.slice(bodyStart, end);
+}
+
+function verifyProviderNormalizer() {
+  const rotationScript = path.join(projectRoot, "deploy/scripts/mihomo-subscription-rotate.sh");
+  const refreshScript = path.join(projectRoot, "deploy/scripts/frame-mihomo-refresh.sh");
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-normalizer-"));
+  const fixture = path.join(temporaryDirectory, "full-config.yaml");
+  fs.writeFileSync(fixture, [
+    "mixed-port: 7890",
+    "proxies:",
+    "  - name: node-one",
+    "    type: ss",
+    "    server: 192.0.2.10",
+    "    port: 443",
+    "    cipher: aes-128-gcm",
+    "    password: fixture-secret",
+    "proxy-groups:",
+    "  - name: automatic",
+    "    type: select",
+    "    proxies: [node-one]",
+    "rules:",
+    "  - MATCH,automatic",
+    ""
+  ].join("\n"), { mode: 0o600 });
+  const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/usr/bin/bash";
+  const toBashPath = (value) => value.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`);
+  const runNormalizer = (script) => {
+    const rawDownload = path.join(temporaryDirectory, `${path.basename(script)}.yaml`);
+    fs.copyFileSync(fixture, rawDownload);
+    return childProcess.spawnSync(bash, ["-c",
+      "source \"$1\"; chown(){ :; }; PROVIDER_DIRECTORY=\"$2\"; RAW_DOWNLOAD=\"$3\"; normalize_provider; cat -- \"$DOWNLOAD\"; cleanup",
+      "normalizer", toBashPath(script), toBashPath(temporaryDirectory), toBashPath(rawDownload)], { encoding: "utf8" });
+  };
+  const result = runNormalizer(rotationScript);
+  assert.equal(result.status, 0, `full Clash config normalization must succeed: ${result.stderr}`);
+  assert.equal(result.stdout, [
+    "proxies:",
+    "  - name: node-one",
+    "    type: ss",
+    "    server: 192.0.2.10",
+    "    port: 443",
+    "    cipher: aes-128-gcm",
+    "    password: fixture-secret",
+    ""
+  ].join("\n"), "normalization must retain only the complete top-level proxies list");
+  const refreshResult = runNormalizer(refreshScript);
+  assert.equal(refreshResult.status, 0, `scheduled refresh normalization must succeed: ${refreshResult.stderr}`);
+  assert.equal(refreshResult.stdout, result.stdout,
+    "manual rotation and scheduled refresh must publish the same provider bytes");
+  fs.rmSync(temporaryDirectory, { recursive: true, force: true });
 }
 
 function verifyRotationScript() {
@@ -77,11 +128,14 @@ function verifyRotationScript() {
     "read_subscription",
     "stage_subscription_config",
     "download_provider",
+    "normalize_provider",
     "validate_provider",
     "publish_subscription",
     "restart_mihomo",
     "restore_refresh_timer"
   ], "rotation transaction");
+  requireOrdered(functionBody(refresh, "main"), ["curl --config", "normalize_provider", "validate_provider", "mv -T"],
+    "scheduled refresh must normalize and validate before publication");
   const publish = functionBody(source, "publish_subscription");
   requireOrdered(publish, ["CURL_BACKUP", "PROVIDER_BACKUP", "mv -T", "PUBLISHED=true"],
     "rotation publication must preserve rollback copies before commit");
@@ -126,6 +180,7 @@ function verifyPackageScript() {
 }
 
 verifyRotationScript();
+verifyProviderNormalizer();
 verifyLauncher();
 verifyPackageScript();
-console.log(JSON.stringify({ ok: true, checks: 3 }, null, 2));
+console.log(JSON.stringify({ ok: true, checks: 4 }, null, 2));

@@ -359,7 +359,7 @@ function createInstallerFixture(options = {}) {
   createCommandShims(fixtureRoot, shimDirectory, options);
 
   for (const directory of [
-    "state", "dev", "usr/local/lib/frame-operations/releases", "usr/local/lib/frame-operations/authorizations/mihomo-stage-a",
+    "state", "dev", "run/lock", "usr/local/lib/frame-operations/releases", "usr/local/lib/frame-operations/authorizations/mihomo-stage-a",
     "usr/local/lib/mihomo/releases/v1.19.29", "usr/local/libexec", "usr/local/sbin", "var/lib/mihomo/providers", "etc/systemd/system",
     "etc/mihomo", "srv/frame/releases/mihomo-routing/staging/incoming", "srv/frame/releases/mihomo-routing/stage-a"
   ]) fs.mkdirSync(path.join(fixtureRoot, directory), { recursive: true });
