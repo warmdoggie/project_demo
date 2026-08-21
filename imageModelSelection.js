@@ -46,7 +46,7 @@
     function renderSelector(select, { pipelineVersion, includeFollowDefault = true, useDefaultModel = false } = {}) {
       if (!select) return select;
       const locked = pipelineVersion === IDENTITY_PIPELINE;
-      const selected = locked || useDefaultModel ? DEFAULT_MODEL_ID : select.value;
+      const selected = locked ? DEFAULT_MODEL_ID : useDefaultModel ? defaultModelId : select.value;
       const items = [
         ...(includeFollowDefault ? [option("", `跟随默认（${models.find((model) => model.id === defaultModelId)?.label || defaultModelId}）`)] : []),
         ...models.map((model) => option(model.id, model.label))

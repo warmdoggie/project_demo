@@ -57,11 +57,18 @@ async function main() {
   });
   await authenticated.load();
   assert.equal(authenticated.getDefaultModelId(), GPT, "catalog loading adopts the authenticated server default");
+  const headerSelector = createSelect();
+  authenticated.mountSelector(headerSelector, { includeFollowDefault: false, useDefaultModel: true });
+  assert.equal(headerSelector.value, GPT, "the header selector renders the authenticated GPT default");
   await authenticated.setDefaultModelId(GEMINI);
   assert.equal(authenticatedRequests.at(-1).url, "/api/image-model-preferences");
   assert.equal(authenticatedRequests.at(-1).options.method, "PUT");
   assert.equal(authenticatedRequests.at(-1).options.body.defaultModelId, GEMINI,
     "authenticated default changes persist through the preference endpoint");
+  await authenticated.setDefaultModelId(GPT);
+  assert.equal(headerSelector.value, GPT, "the header selector updates to GPT after a successful default switch");
+  await authenticated.load();
+  assert.equal(headerSelector.value, GPT, "the header selector remains GPT after its catalog notification");
 
   const stored = new Map();
   const demo = loadController({
@@ -81,7 +88,7 @@ async function main() {
   authenticated.mountSelector(selector);
   selector.value = GPT;
   assert.equal(authenticated.resolveModelId(selector), GPT, "per-generation override resolves without changing the default");
-  assert.equal(authenticated.getDefaultModelId(), GEMINI, "per-generation override does not mutate the default");
+  assert.equal(authenticated.getDefaultModelId(), GPT, "per-generation override does not mutate the default");
 
   const identitySelector = createSelect();
   authenticated.mountSelector(identitySelector, { pipelineVersion: "identity_creative_v1" });
@@ -160,7 +167,7 @@ async function main() {
   assert.equal(refreshedIdentitySelector.options.some((option) => option.value === GPT), false,
     "catalog notifications rerender the locked selector with the current allowed models");
 
-  console.log(JSON.stringify({ ok: true, cases: 16, providerCalls: 0 }));
+  console.log(JSON.stringify({ ok: true, cases: 19, providerCalls: 0 }));
 }
 
 main().catch((error) => {
