@@ -47,12 +47,26 @@ async function request(baseUrl, route, options = {}) {
   return { response, payload };
 }
 
-async function main() {
+async function stopFrameChild(child, stderr) {
+  child.kill();
+  await new Promise((resolve) => {
+    if (child.exitCode !== null) return resolve();
+    child.once("exit", resolve);
+    setTimeout(resolve, 2000);
+  });
+  if (stderr.trim()) process.stderr.write(stderr);
+}
+
+async function startFrameFixture(databaseName, storagePrefix, envOverrides) {
   const port = await findFreePort();
-  const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), "frame-http-api-"));
-  const testDatabase = await createTemporaryPostgresDatabase(process.env.DATABASE_URL, "frame_http_api");
-  const email = "contract-admin@example.com";
-  const password = "ContractPassword-2026!";
+  const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), storagePrefix));
+  let testDatabase;
+  try {
+    testDatabase = await createTemporaryPostgresDatabase(process.env.DATABASE_URL, databaseName);
+  } catch (error) {
+    await fs.rm(storageDir, { recursive: true, force: true });
+    throw error;
+  }
   let stderr = "";
   const child = spawn(process.execPath, [path.join(__dirname, "..", "index.js")], {
     env: {
@@ -63,24 +77,131 @@ async function main() {
       DATABASE_URL: testDatabase.connectionString,
       STORAGE_DIR: storageDir,
       AUTH_REQUIRED: "true",
-      AI_PROVIDER: "mock",
-      VISUAL_ANALYZER_PROVIDER: "mock",
-      CREATIVE_PLANNER_PROVIDER: "mock",
-      COPY_AGENT_PROVIDER: "mock",
-      FIDELITY_VERIFICATION_ENABLED: "true",
-      FIDELITY_PROVIDER: "mock",
       SESSION_SECRET: "http-contract-session-secret",
-      DEFAULT_ADMIN_EMAIL: email,
-      DEFAULT_ADMIN_PASSWORD: password,
-      DEFAULT_ADMIN_NAME: "Contract Admin"
+      DEFAULT_ADMIN_EMAIL: "contract-admin@example.com",
+      DEFAULT_ADMIN_PASSWORD: "ContractPassword-2026!",
+      DEFAULT_ADMIN_NAME: "Contract Admin",
+      ...envOverrides
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
   child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
-
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      await stopFrameChild(child, stderr);
+    } finally {
+      try {
+        await testDatabase.cleanup();
+      } finally {
+        await fs.rm(storageDir, { recursive: true, force: true });
+      }
+    }
+  };
+  const baseUrl = `http://127.0.0.1:${port}`;
   try {
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const health = await waitForHealth(baseUrl, child);
+    await waitForHealth(baseUrl, child);
+    return { baseUrl, storageDir, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+async function runIdentityHttpPhase() {
+  const fixture = await startFrameFixture("frame_http_identity", "frame-http-identity-", {
+    AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "test-key",
+    APIMART_BASE_URL: "http://127.0.0.1:9/v1",
+    APIMART_IMAGE_MODEL: "nano-banana-pro",
+    APIMART_IMAGE_GENERATION_PATH: "/images/generations",
+    APIMART_IMAGE_SIZE_PARAMETER: "aspect_ratio",
+    APIMART_REFERENCE_IMAGES_PARAMETER: "image_urls",
+    VISUAL_ANALYZER_PROVIDER: "mock",
+    CREATIVE_PLANNER_PROVIDER: "mock",
+    CREATIVE_CONCEPT_PLANNER_PROVIDER: "mock",
+    LAYOUT_PLANNER_PROVIDER: "mock",
+    COPY_AGENT_PROVIDER: "mock",
+    PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+    PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "true",
+    FIDELITY_VERIFICATION_ENABLED: "false",
+    FIDELITY_PROVIDER: "mock"
+  });
+  try {
+    const email = "contract-admin@example.com";
+    const password = "ContractPassword-2026!";
+    const login = await request(fixture.baseUrl, "/api/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password })
+    });
+    expect(login.response.ok, `Identity login should succeed: ${JSON.stringify(login.payload)}`);
+    const cookie = login.response.headers.get("set-cookie")?.split(";")[0];
+    const createdTask = await request(fixture.baseUrl, "/api/tasks", {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ title: "HTTP identity lifecycle", workflowType: "suite", imageTypes: ["main"] })
+    });
+    expect(createdTask.response.status === 201, "Identity fixture should create a suite task");
+    const taskId = createdTask.payload.data.task.id;
+    const createAsset = (type, fileName, url) => request(fixture.baseUrl, `/api/tasks/${taskId}/assets`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ type, fileName, mimeType: "image/png", url })
+    });
+    const [standardAssetResponse, styleAssetResponse] = await Promise.all([
+      createAsset("product_standard", "standard.png", "/mock/standard.png"),
+      createAsset("reference_layout", "style.png", "/mock/style.png")
+    ]);
+    expect(standardAssetResponse.response.status === 201 && styleAssetResponse.response.status === 201, "Identity prompt assets should be created");
+    const identityCreated = await request(fixture.baseUrl, "/api/prompt-optimizations", {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ taskId, pipelineVersion: "identity_creative_v1", productIdentityAssetIds: [standardAssetResponse.payload.data.asset.id], creativeReferenceAssetIds: [styleAssetResponse.payload.data.asset.id], userDirection: "整体更年轻大胆", visualStyle: "UNVERIFIED HIDDEN STYLE", suiteSlots: [{ slotInstanceId: "identity_http_hero", slotIndex: 1, slotType: "hero" }, { slotInstanceId: "identity_http_detail", slotIndex: 2, slotType: "product_detail" }] })
+    });
+    expect(identityCreated.response.status === 201 && identityCreated.payload.data.plan.factsSnapshot.productName === "" && identityCreated.payload.data.plan.visualStyle === "" && identityCreated.payload.data.plan.brief.styleText === "", "Identity HTTP creation accepts the two-upload designer contract while ignoring hidden classic style");
+    const identityPlanId = identityCreated.payload.data.plan.id;
+    const identityAnalyzed = await request(fixture.baseUrl, `/api/prompt-optimizations/${identityPlanId}/analyze`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}" });
+    expect(identityAnalyzed.response.ok && identityAnalyzed.payload.data.plan.productIdentityIr && !JSON.stringify(identityAnalyzed.payload.data.plan.styleIr).includes("UNVERIFIED HIDDEN STYLE"), "Identity HTTP analysis builds ProductIdentityIR without hidden classic style");
+    await request(fixture.baseUrl, `/api/prompt-optimizations/${identityPlanId}/review`, { method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}" });
+    const identityPlanned = await request(fixture.baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}" });
+    const identitySummary = identityPlanned.payload.data.plan.confirmationSummary;
+    expect(identityPlanned.response.ok && identitySummary.identityAssetCount === 1 && identitySummary.creativeReferenceCount === 1 && identitySummary.plannedImageCount === 2 && !JSON.stringify(identityPlanned.payload.data).includes("UNVERIFIED HIDDEN STYLE"), "Identity HTTP planning and confirmation remain free of hidden classic style");
+    const preConfirmationStart = await request(fixture.baseUrl, `/api/prompt-optimization-items/${identityPlanned.payload.data.items[0].id}/generation-jobs`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}" });
+    expect(preConfirmationStart.response.status === 409 && preConfirmationStart.payload.error.code === "PLAN_NOT_CONFIRMED", "Identity HTTP generation performs no work before explicit confirmation");
+    const identityDirectionUpdate = await request(fixture.baseUrl, `/api/prompt-optimizations/${identityPlanId}/direction`, { method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ userDirection: "改成更克制的结构感" }) });
+    expect(identityDirectionUpdate.response.ok && identityDirectionUpdate.payload.data.plan.status === "reviewed" && identityDirectionUpdate.payload.data.plan.confirmationSummary === null && identityDirectionUpdate.payload.data.plan.creativeRevision === 2 && identityDirectionUpdate.payload.data.items.length === 0, "Identity direction edits invalidate the old confirmation without starting generation");
+    const identityInterruptedReplan = await request(fixture.baseUrl, `/api/prompt-optimizations/${identityPlanId}`, { headers: { Cookie: cookie } });
+    expect(identityInterruptedReplan.response.ok && identityInterruptedReplan.payload.data.plan.status === "reviewed" && identityInterruptedReplan.payload.data.plan.confirmationSummary === null && identityInterruptedReplan.payload.data.items.length === 0, "Reloading between direction PATCH and planning returns a recoverable state without stale current items");
+    const identityTaskBeforeReplan = await request(fixture.baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
+    expect(identityTaskBeforeReplan.response.ok && identityTaskBeforeReplan.payload.data.jobs.length === 0, "Direction revision and interrupted reload create zero image-generation jobs");
+    const identityReplanned = await request(fixture.baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}" });
+    expect(identityReplanned.response.ok && identityReplanned.payload.data.plan.userDirection === "改成更克制的结构感" && identityReplanned.payload.data.plan.confirmationSummary.plannedImageCount === 2, "Identity HTTP replanning returns a fresh confirmation without a paid generation request");
+    const identityReplannedAgain = await request(fixture.baseUrl, `/api/prompt-optimizations/${identityPlanId}/generate`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: "{}" });
+    expect(identityReplannedAgain.response.ok && identityReplannedAgain.payload.data.plan.creativeRevision === 2 && JSON.stringify(identityReplannedAgain.payload.data.items.map((item) => item.id)) === JSON.stringify(identityReplanned.payload.data.items.map((item) => item.id)), "Repeated same-revision identity planning returns the cached current items");
+    const identityTaskAfterReplan = await request(fixture.baseUrl, `/api/tasks/${taskId}`, { headers: { Cookie: cookie } });
+    expect(identityTaskAfterReplan.response.ok && identityTaskAfterReplan.payload.data.jobs.length === 0 && identityTaskAfterReplan.payload.data.promptOptimization.items.length === 2 && identityTaskAfterReplan.payload.data.promptOptimization.items.every((item) => item.creativeRevision === 2 && item.status !== "stale"), "Successful identity replanning returns only current-revision Prompt Items and zero image-generation jobs");
+  } finally {
+    await fixture.stop();
+  }
+}
+
+async function main() {
+  await runIdentityHttpPhase();
+  const fixture = await startFrameFixture("frame_http_api", "frame-http-api-", {
+    AI_PROVIDER: "mock",
+    VISUAL_ANALYZER_PROVIDER: "mock",
+    CREATIVE_PLANNER_PROVIDER: "mock",
+    CREATIVE_CONCEPT_PLANNER_PROVIDER: "mock",
+    LAYOUT_PLANNER_PROVIDER: "mock",
+    COPY_AGENT_PROVIDER: "mock",
+    PROMPT_PIPELINE_DEFAULT: "legacy_v5",
+    PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "false",
+    FIDELITY_VERIFICATION_ENABLED: "true",
+    FIDELITY_PROVIDER: "mock"
+  });
+  const { baseUrl, storageDir } = fixture;
+  const email = "contract-admin@example.com";
+  const password = "ContractPassword-2026!";
+  try {
+    const health = await (await fetch(`${baseUrl}/api/health`)).json();
     expect(health?.success === true && health?.data?.status === "ok", "Health endpoint should report ok");
     expect(health.data.providers.promptModelRoles.visual_analyzer === "MOCK" && health.data.providers.promptModelRoles.creative_planner === "MOCK", "Health reports prompt capability-role statuses");
     expect(!JSON.stringify(health.data.providers.promptModelRoles).includes("API_KEY"), "Prompt role health never exposes credential fields");
@@ -509,17 +630,9 @@ async function main() {
     });
     expect(adopted.response.ok && adopted.payload.data.version.isSelected, "A version should be markable as adopted");
 
-    console.log(JSON.stringify({ ok: true, cases: 44, storageDir }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 49, phases: ["identity", "legacy"], storageDir }, null, 2));
   } finally {
-    child.kill();
-    await new Promise((resolve) => {
-      if (child.exitCode !== null) return resolve();
-      child.once("exit", resolve);
-      setTimeout(resolve, 2000);
-    });
-    if (stderr.trim()) process.stderr.write(stderr);
-    await testDatabase.cleanup();
-    await fs.rm(storageDir, { recursive: true, force: true });
+    await fixture.stop();
   }
 }
 

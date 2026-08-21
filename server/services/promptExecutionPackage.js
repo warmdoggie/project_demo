@@ -13,6 +13,12 @@ const PROMPT_VERSION_BUNDLE = Object.freeze({
   policyPackVersion: "temu-us-policy-2026-07",
   providerAdapterVersion: "apimart-gemini-v1"
 });
+const IDENTITY_CREATIVE_VERSION_BUNDLE = Object.freeze({
+  compilerVersion: "identity-creative-prompt-compiler-v1",
+  identitySchemaVersion: "product-identity-ir-v2",
+  creativeSchemaVersion: "identity-creative-item-v1",
+  layoutSchemaVersion: "layout-ir-v1"
+});
 
 function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
@@ -22,6 +28,16 @@ function stableValue(value) {
 
 function fingerprintPromptInput(value) {
   return crypto.createHash("sha256").update(JSON.stringify(stableValue(value))).digest("hex");
+}
+
+function generationVersionBundle(input = {}) {
+  const versions = input.versions || {};
+  return {
+    pipelineVersion: String(input.pipelineVersion || "").trim(),
+    compilerVersion: String(input.compilerVersion || versions.compilerVersion || "").trim(),
+    identitySchemaVersion: String(input.identitySchemaVersion || versions.identitySchemaVersion || "").trim(),
+    providerContractVersion: String(input.providerContractVersion || versions.providerContractVersion || versions.providerAdapterVersion || "").trim()
+  };
 }
 
 function buildAssetManifest(assets = []) {
@@ -92,11 +108,13 @@ function createExecutionPackage(input) {
 }
 
 module.exports = {
+  IDENTITY_CREATIVE_VERSION_BUNDLE,
   PROMPT_COMPILER_VERSION,
   PROMPT_VERSION_BUNDLE,
   appendEnglishAdCopyInstruction,
   buildAssetManifest,
   createExecutionPackage,
   fingerprintPromptInput,
+  generationVersionBundle,
   stableValue
 };

@@ -12,6 +12,9 @@ const {
   isGenerationExpired,
   generationTimeoutError
 } = require("./generationDeadline");
+const { assertPipelineExecutionEnabled } = require("./promptPipelineRegistry");
+const providerRequestSnapshotService = require("./providerRequestSnapshotService");
+const { validateFinalGenerationRequest } = require("./promptQualityGate");
 
 const recoveryTimers = new Map();
 const expansionRetryTimers = new Map();
@@ -47,8 +50,36 @@ async function jobContext(jobId) {
   };
 }
 
+async function refreshedIdentityExecution(jobId) {
+  const current = await readDatabase();
+  const persistedJob = current.generationJobs.find((item) => item.id === jobId);
+  if (!persistedJob) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+  const trustedProvenance = generationService.assertIdentityGenerationProvenance(persistedJob, current);
+  return { current, persistedJob, trustedProvenance };
+}
+
+function persistedRequestSnapshot(db, jobId, slotId, attempt) {
+  return db.auditLogs.find((entry) => entry.action === "generation.provider_request_compiled"
+    && entry.entityId === jobId
+    && entry.metadata?.slotId === slotId
+    && entry.metadata?.attempt === attempt)?.metadata?.snapshot;
+}
+
+function validateIdentityFinalRequest(providerRequest, trustedProvenance, persistedSnapshot, enforcePersistedSnapshot = false) {
+  return validateFinalGenerationRequest({
+    pipelineVersion: "identity_creative_v1",
+    request: providerRequest,
+    ...trustedProvenance.finalRequestContext,
+    suiteContext: {
+      ...trustedProvenance.finalRequestContext.suiteContext,
+      enforcePersistedSnapshot,
+      persistedSnapshot
+    }
+  });
+}
+
 async function runSlot(jobId, slotId) {
-  const { job, task, assets } = await jobContext(jobId);
+  let { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
   if (!slot || !["queued", "polling", "waiting_recovery", "verifying"].includes(slot.status)) return;
   let executionJob = job;
@@ -58,6 +89,16 @@ async function runSlot(jobId, slotId) {
   // Measure the complete slot attempt so diagnostics show Provider + persistence time, not just the upstream call.
   const startedAt = Date.now();
   try {
+    const initialIdentityExecution = await refreshedIdentityExecution(jobId);
+    const identityManaged = Boolean(initialIdentityExecution.trustedProvenance);
+    if (identityManaged) {
+      executionJob = { ...initialIdentityExecution.persistedJob, ...initialIdentityExecution.trustedProvenance };
+      executionSlot = initialIdentityExecution.persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
+      task = initialIdentityExecution.current.tasks.find((item) => item.id === executionJob.taskId) || task;
+      assets = executionJob.inputAssetIds.map((id) => initialIdentityExecution.current.assets.find((asset) => asset.id === id)).filter(Boolean);
+    }
+    assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
+    if (await failExpiredRevision(executionJob, executionSlot)) return;
     if (slot.status === "verifying") {
       await generationService.resumeSlotVerification(jobId, slotId);
       return;
@@ -75,23 +116,67 @@ async function runSlot(jobId, slotId) {
       executionSlot = claimedJob.slots.find((item) => item.id === slotId) || slot;
     }
     if (await failExpiredRevision(executionJob, executionSlot)) return;
-    const providerResult = await runWithinExecutionDeadline(executionJob, executionSlot, (signal) => generationProvider.generate({
-      task, assets, prompt: job.prompt, modelConfig: job.modelConfig,
-      requestedCount: 1, imageType: job.imageType, slotIndex: slot.index,
-      operationMode: job.operationMode, precisionOperationId: job.precisionOperationId,
-      assetRoles: job.assetRoles, editRegion: job.editRegion,
-      lockedElements: job.lockedElements, allowedChanges: job.allowedChanges,
+    assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
+    if (identityManaged) {
+      const { current, persistedJob, trustedProvenance } = await refreshedIdentityExecution(jobId);
+      executionJob = { ...persistedJob, ...trustedProvenance };
+      executionSlot = persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
+      task = current.tasks.find((item) => item.id === persistedJob.taskId) || task;
+      assets = persistedJob.inputAssetIds.map((id) => current.assets.find((asset) => asset.id === id)).filter(Boolean);
+    }
+    let providerInput = {
+      task, assets, prompt: executionJob.prompt, modelConfig: executionJob.modelConfig,
+      requestedCount: 1, imageType: executionJob.imageType, slotIndex: executionSlot.index,
+      operationMode: executionJob.operationMode, precisionOperationId: executionJob.precisionOperationId,
+      pipelineVersion: executionJob.pipelineVersion || "legacy_v5", providerContractVersion: executionJob.providerContractVersion,
+      assetRoles: executionJob.assetRoles, editRegion: executionJob.editRegion,
+      lockedElements: executionJob.lockedElements, allowedChanges: executionJob.allowedChanges,
+      fidelityRepairPlan: executionJob.fidelityRepairPlan,
       upstreamTaskId: upstreamTaskId || undefined,
-      signal,
       onTaskAccepted: (taskState) => generationService.markSlotPolling(jobId, slotId, taskState),
       onTaskProgress: (taskState) => revisionBudgetExpired(executionJob, executionSlot)
         ? undefined : generationService.markSlotProgress(jobId, slotId, taskState)
+    };
+    if (identityManaged) {
+      const providerRequest = await generationProvider.compileRequest(providerInput);
+      let refreshed = await refreshedIdentityExecution(jobId);
+      const attempt = Number(executionSlot.attemptCount || 0);
+      validateIdentityFinalRequest(
+        providerRequest,
+        refreshed.trustedProvenance,
+        persistedRequestSnapshot(refreshed.current, jobId, slotId, attempt),
+        Boolean(upstreamTaskId)
+      );
+      assertPipelineExecutionEnabled("identity_creative_v1");
+      if (!upstreamTaskId) {
+        await providerRequestSnapshotService.persistProviderRequestSnapshot({
+          jobId,
+          slotId,
+          attempt,
+          snapshot: providerRequest.snapshot
+        });
+      }
+      refreshed = await refreshedIdentityExecution(jobId);
+      validateIdentityFinalRequest(
+        providerRequest,
+        refreshed.trustedProvenance,
+        persistedRequestSnapshot(refreshed.current, jobId, slotId, attempt),
+        true
+      );
+      assertPipelineExecutionEnabled("identity_creative_v1");
+      providerInput = { ...providerInput, operationMode: providerRequest.operationMode, providerRequest };
+    }
+    assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
+    const providerResult = await runWithinExecutionDeadline(executionJob, executionSlot, (signal) => generationProvider.generate({
+      ...providerInput,
+      signal
     }));
     if (await failExpiredGeneration(executionJob, executionSlot)) return;
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     await generationService.markSlotSaving(jobId, slotId);
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);
   } catch (error) {
+    if (error?.code === "PIPELINE_DISABLED") return;
     if (await failExpiredGeneration(executionJob, executionSlot)) return;
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     if (error.recoveryPending && error.upstreamTaskId) {
@@ -114,7 +199,7 @@ async function runSlot(jobId, slotId) {
       return;
     }
     const currentAttempt = Number(slot.attemptCount || 0) + (slot.upstreamTaskId ? 0 : 1);
-    if (mayStartNewAttempt(currentAttempt, error)) {
+    if (mayStartNewAttempt(currentAttempt, error, executionJob)) {
       const executionDeadlineMs = executionDeadlineTime(executionJob, executionSlot);
       const nextRetryAt = new Date(Number.isFinite(executionDeadlineMs)
         ? Math.min(Date.now() + retryDelayMs(error, currentAttempt), executionDeadlineMs)
@@ -191,7 +276,8 @@ async function runWithinExecutionDeadline(job, slot, operation) {
   }
 }
 
-function mayStartNewAttempt(currentAttempt, error) {
+function mayStartNewAttempt(currentAttempt, error, job) {
+  if (job?.pipelineVersion === "identity_creative_v1") return false;
   const maxAttempts = Math.max(1, Number(process.env.APIMART_SLOT_MAX_ATTEMPTS || 3));
   return error.providerStatus === "failed"
     && ["upstream", "rate_limit"].includes(error.failureCategory)
@@ -215,7 +301,14 @@ async function runWork(value) {
   }
 }
 
-const generationSlotLease = createGenerationSlotLease({ schedule: scheduleSlot });
+const generationSlotLease = createGenerationSlotLease({
+  schedule: scheduleSlot,
+  resolvePipelineContext: async ({ jobId }) => {
+    const { job } = await jobContext(jobId);
+    return { pipelineVersion: job.pipelineVersion || "legacy_v5" };
+  },
+  assertExecutionEnabled: ({ pipelineVersion }) => assertPipelineExecutionEnabled(pipelineVersion)
+});
 
 const scheduler = createGenerationScheduler({
   globalConcurrency: Math.max(1, Number(process.env.GENERATION_GLOBAL_CONCURRENCY || 12)),
@@ -240,6 +333,7 @@ function scheduleSlot(jobId, slotId, nextRetryAt) {
 
 async function expandGenerationJob(jobId) {
   const { job } = await jobContext(jobId);
+  assertPipelineExecutionEnabled(job.pipelineVersion || "legacy_v5");
   const now = Date.now();
   job.slots.forEach((slot) => {
     if (slotIsRunnable(slot, now)) scheduler.enqueue(workId(jobId, slot.id));
@@ -252,9 +346,9 @@ async function expandGenerationJob(jobId) {
 
 function enqueueGenerationJob(jobId) {
   void expandGenerationJob(jobId).catch((error) => {
-    console.error(`[generation-runner] enqueue ${jobId}`, error);
     const terminalExpansionFailure = error.code === "GENERATION_JOB_NOT_FOUND"
       || (Number(error.status) >= 400 && Number(error.status) < 500);
+    if (error.code !== "PIPELINE_DISABLED") console.error(`[generation-runner] enqueue ${jobId}`, error);
     if (terminalExpansionFailure || expansionRetryTimers.has(jobId)) return;
     const delayMs = Math.max(100, Number(process.env.GENERATION_ENQUEUE_RETRY_DELAY_MS || 1000));
     const timer = setTimeout(() => {
@@ -294,6 +388,31 @@ function cancelGenerationSlots(slots = []) {
 
 async function retryGenerationSlot(jobId, slotId, actorInput) {
   const actor = normalizeActor(actorInput);
+  const current = await readDatabase();
+  const currentJob = current.generationJobs.find((item) => item.id === jobId);
+  const currentSlot = currentJob?.slots.find((item) => item.id === slotId);
+  if (currentJob) {
+    const currentTask = current.tasks.find((item) => item.id === currentJob.taskId);
+    if (!currentTask) ownershipInconsistent(actor, "Generation job parent task is missing");
+    requireOwnerWrite(actor, currentTask.ownerUserId);
+    if (currentTask.sidebarHiddenAt) {
+      throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+    }
+    assertPipelineExecutionEnabled(currentJob.pipelineVersion || "legacy_v5");
+  }
+  const resumableAcceptedRepair = ["waiting_recovery", "polling"].includes(currentSlot?.status)
+    && currentSlot?.upstreamTaskId && currentSlot.providerStatus !== "failed";
+  if (currentJob?.fidelityRepairPlan && Number(currentSlot?.attemptCount || 0) > 0
+    && !resumableAcceptedRepair) {
+    throw createHttpError(409, "FIDELITY_REPAIR_ATTEMPT_ALREADY_USED",
+      "This identity fidelity repair plan has already consumed its bounded Provider attempt");
+  }
+  if (currentJob?.pipelineVersion === "identity_creative_v1"
+    && currentSlot?.status === "failed"
+    && currentSlot?.failureCategory === "product_fidelity"
+    && currentSlot.versionId) {
+    return requestFidelityRepair(currentSlot.versionId, actor);
+  }
   let job;
   await updateDatabase((db) => {
     const jobRecord = db.generationJobs.find((item) => item.id === jobId);
@@ -341,12 +460,44 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
   return { job };
 }
 
+async function requestFidelityRepair(versionId, actorInput) {
+  const result = await generationService.createFidelityRepairJob(versionId, actorInput);
+  if (result.job.slots.some((slot) => ["queued", "waiting_recovery", "polling", "verifying"].includes(slot.status))) {
+    await expandGenerationJob(result.job.id);
+  }
+  return result;
+}
+
+function pipelineAllowsRecovery(job) {
+  try {
+    assertPipelineExecutionEnabled(job.pipelineVersion || "legacy_v5");
+    return true;
+  } catch (error) {
+    if (error?.code === "PIPELINE_DISABLED") return false;
+    throw error;
+  }
+}
+
+function hasStartupRecoveryWork(job) {
+  return job.slots?.some((slot) => (
+    ["queued", "running", "submitting", "saving"].includes(slot.status)
+    || (slot.status === "polling" && slot.upstreamTaskId)
+    || (slot.status === "verifying" && slot.versionId && slot.assetId)
+    || (slot.status === "waiting_recovery" && slot.upstreamTaskId)
+  )) === true;
+}
+
 async function recoverInterruptedJobs() {
+  const recoverySnapshot = await readDatabase();
+  if (!recoverySnapshot.generationJobs.some((job) => pipelineAllowsRecovery(job) && hasStartupRecoveryWork(job))) {
+    return [];
+  }
   const recovered = [];
   const resumable = [];
   const scheduled = [];
   await updateDatabase((db) => {
     const generationJobs = db.generationJobs.map((job) => {
+      if (!pipelineAllowsRecovery(job)) return job;
       const hasInterruptedSlot = job.slots?.some((slot) => ["running", "submitting", "saving"].includes(slot.status));
       const recoveryNow = Date.now();
       const queuedSlots = job.slots?.filter((slot) => slot.status === "queued") || [];
@@ -435,4 +586,11 @@ async function recoverInterruptedJobs() {
   return recovered;
 }
 
-module.exports = { cancelGenerationJobs, cancelGenerationSlots, enqueueGenerationJob, recoverInterruptedJobs, retryGenerationSlot };
+module.exports = {
+  cancelGenerationJobs,
+  cancelGenerationSlots,
+  enqueueGenerationJob,
+  recoverInterruptedJobs,
+  requestFidelityRepair,
+  retryGenerationSlot
+};

@@ -1,0 +1,480 @@
+{
+  "datasetVersion": "identity-creative-eval-v1",
+  "rubricVersion": "identity-creative-static-rubric-v1",
+  "executableTemplates": {
+    "slotDesigns": {
+      "hero": {
+        "legacy": {
+          "composition": { "layoutType": "single_focus", "productAnchor": "center", "productScalePercent": 62, "negativeSpaceZone": "top_left" },
+          "camera": { "shotType": "medium_closeup", "viewAngle": "front_three_quarter", "elevation": "eye_level" },
+          "background": { "type": "studio_gradient", "environment": null }
+        },
+        "identity": {
+          "concept": { "conceptId": "identity-hero", "bigIdea": "Build the composition from the product's verified silhouette", "visualMetaphor": "Product geometry establishes the visual rhythm" },
+          "layoutIr": { "layoutFamily": "editorial", "readingMotion": "center to upper margin", "productZone": "center", "visualBalance": "asymmetric balance around product geometry" },
+          "diversityAssignment": { "commercialObjective": "establish_identity", "narrativeMode": "brand_statement", "shotScale": "medium_closeup", "viewAngle": "front", "compositionFamily": "editorial", "contactMode": "none" },
+          "resolvedCreative": { "commercialObjective": "establish_identity", "productState": "display_ready", "narrativeMode": "brand_statement", "shotScale": "medium_closeup", "cameraView": "front", "compositionFamily": "editorial", "interaction": "none", "contactSurface": "none", "environment": "studio", "backgroundType": "studio_gradient" }
+        }
+      },
+      "product_detail": {
+        "legacy": {
+          "composition": { "layoutType": "macro_detail", "productAnchor": "center", "productScalePercent": 70, "negativeSpaceZone": "top_right" },
+          "camera": { "shotType": "macro", "viewAngle": "front", "elevation": "eye_level" },
+          "background": { "type": "studio_solid", "environment": null }
+        },
+        "identity": {
+          "concept": { "conceptId": "verified-material-detail", "bigIdea": "Reveal one verified material and construction detail at close range", "visualMetaphor": "Surface evidence becomes the landscape" },
+          "layoutIr": { "layoutFamily": "cropped_detail", "readingMotion": "detail to material edge", "productZone": "cropped center", "visualBalance": "tight material-led crop" },
+          "diversityAssignment": { "commercialObjective": "reveal_craft", "narrativeMode": "material_study", "shotScale": "macro", "viewAngle": "top_down", "compositionFamily": "cropped_detail", "contactMode": "natural_surface" },
+          "resolvedCreative": { "commercialObjective": "reveal_craft", "productState": "detail_exposed", "narrativeMode": "material_study", "shotScale": "macro", "cameraView": "top_down", "elevation": "top_down", "compositionFamily": "cropped_detail", "interaction": "isolated_detail", "contactSurface": "natural_surface", "environment": "material_context", "backgroundType": "material_field" }
+        }
+      },
+      "usage_scene": {
+        "legacy": {
+          "composition": { "layoutType": "contextual_use", "productAnchor": "center_right", "productScalePercent": 45, "negativeSpaceZone": "top_left" },
+          "camera": { "shotType": "wide", "viewAngle": "front_three_quarter", "elevation": "eye_level" },
+          "background": { "type": "lifestyle", "environment": "interior" }
+        },
+        "identity": {
+          "concept": { "conceptId": "credible-use-context", "bigIdea": "Let the product's verified function organize a believable use moment", "visualMetaphor": "The product is the active hinge of the scene" },
+          "layoutIr": { "layoutFamily": "contextual_scene", "readingMotion": "context to product action", "productZone": "center right", "visualBalance": "environmental balance around the active product" },
+          "diversityAssignment": { "commercialObjective": "demonstrate_use", "narrativeMode": "lived_demonstration", "shotScale": "medium", "viewAngle": "front_three_quarter", "compositionFamily": "contextual_scene", "contactMode": "natural_surface" },
+          "resolvedCreative": { "commercialObjective": "demonstrate_use", "productState": "actively_used", "narrativeMode": "lived_demonstration", "shotScale": "medium", "cameraView": "front_three_quarter", "compositionFamily": "contextual_scene", "interaction": "in_use", "contactSurface": "natural_surface", "environment": "real_use_context", "backgroundType": "real_use_context" }
+        }
+      }
+    },
+    "legacyPackage": {
+      "creativeIr": {
+        "slotId": "hero",
+        "objective": "突出商品主体",
+        "creativeDirection": "洁净高级商业视觉",
+        "composition": {
+          "layoutType": "single_focus",
+          "productAnchor": "center",
+          "productScalePercent": 62,
+          "productRotationDegrees": 0,
+          "productCount": 1,
+          "negativeSpaceZone": "top_left",
+          "depthLayers": ["foreground_product", "background_graphics"]
+        },
+        "camera": {
+          "shotType": "medium_closeup",
+          "viewAngle": "front_three_quarter",
+          "elevation": "eye_level",
+          "lensStyle": "commercial_product",
+          "depthOfField": "medium"
+        },
+        "lighting": {
+          "keyLight": "softbox_left",
+          "fillLight": "soft_front",
+          "contrast": "medium",
+          "shadowStyle": "soft_ground_shadow"
+        },
+        "background": {
+          "type": "studio_gradient",
+          "palette": ["brand_primary", "soft_white"],
+          "texture": "clean",
+          "environment": null
+        },
+        "copy": {
+          "approvedCopyId": null,
+          "zone": "top_left",
+          "alignment": "left",
+          "factRefs": [],
+          "claimRefs": []
+        },
+        "strategyId": "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
+        "productPresentation": {
+          "grouping": "single",
+          "occlusion": "none",
+          "contactSurface": "none"
+        },
+        "artDirection": {
+          "visualDensity": "low",
+          "styleStrength": "medium",
+          "graphicMotifs": ["柔和曲线高光"]
+        },
+        "referenceControl": {
+          "productIdentityAssetIds": [],
+          "styleAssetIds": []
+        },
+        "props": []
+      },
+      "constraints": {
+        "platform": "TEMU",
+        "category": "beauty",
+        "generationProvider": "apimart-gemini",
+        "visualStyle": "洁净高级商业视觉",
+        "approvedCopy": {},
+        "claimRegistry": [],
+        "userDirection": "保持产品身份准确并建立清晰商业主视觉"
+      },
+      "versions": {}
+    },
+    "identityCreative": {
+      "concept": {
+        "conceptId": "product-structure-space",
+        "bigIdea": "由产品结构生成空间节奏",
+        "visualMetaphor": "让材质与轮廓成为场景秩序"
+      },
+      "layoutIr": {
+        "layoutFamily": "editorial",
+        "readingOrder": ["product", "authorized_copy"],
+        "primaryFocus": "product",
+        "secondaryFocus": "material rhythm",
+        "readingMotion": "center to upper margin",
+        "productCopyRelationship": "authorized copy remains outside the product silhouette",
+        "productZone": "center",
+        "headlineZone": "upper margin",
+        "supportingCopyZone": null,
+        "calloutZones": [],
+        "visualBalance": "asymmetric balance around product geometry",
+        "typographyCharacter": "clean sans serif",
+        "headlineScale": "medium",
+        "copyDensity": "low",
+        "alignmentLogic": "align to the strongest product edge",
+        "overlapPolicy": "never overlap identity regions",
+        "safeRegions": ["outer_margin"],
+        "rationale": "The layout derives hierarchy from the verified product silhouette."
+      },
+      "diversityAssignment": {
+        "commercialObjective": "establish_identity",
+        "narrativeMode": "brand_statement",
+        "shotScale": "medium_closeup",
+        "viewAngle": "front",
+        "compositionFamily": "editorial",
+        "contactMode": "none"
+      },
+      "resolvedCreative": {
+        "commercialObjective": "establish_identity",
+        "productState": "display_ready",
+        "narrativeMode": "brand_statement",
+        "shotScale": "medium_closeup",
+        "cameraView": "front",
+        "elevation": "eye_level",
+        "compositionFamily": "editorial",
+        "interaction": "none",
+        "contactSurface": "none",
+        "environment": "studio",
+        "light": "soft_front",
+        "lightingContrast": "medium",
+        "shadowStyle": "soft_ground_shadow",
+        "informationDensity": "low",
+        "copyRole": "verified_claim",
+        "stylePalette": ["neutral", "product-derived accent"],
+        "styleMaterials": ["matte paper", "soft reflection"],
+        "typographyStyle": "clean sans serif",
+        "graphicMotifs": ["product-derived arc"],
+        "preserveIdentity": ["product_identity", "logo", "packaging_text", "color", "material", "structure"],
+        "productCount": 1,
+        "grouping": "single",
+        "backgroundType": "studio_gradient",
+        "props": []
+      },
+      "forbiddenChanges": [
+        {
+          "field": "user_forbidden",
+          "value": "pedestal",
+          "source": "user_requirement",
+          "text": "Do not include pedestal."
+        }
+      ],
+      "versions": {
+        "compilerVersion": "identity-creative-prompt-compiler-v1",
+        "identitySchemaVersion": "product-identity-ir-v2",
+        "providerContractVersion": "nano-banana-generation-v1"
+      }
+    }
+  },
+  "fixtures": [
+    {
+      "caseId": "transparent_reflective_bottle",
+      "syntheticDescriptor": "transparent reflective pump bottle with dense small label text on one white-background identity view",
+      "traits": ["transparent", "reflective", "small_text", "single_white_background"],
+      "productCategory": "beauty",
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
+      "factSnapshot": {
+        "productName": "Aster Clear Pump",
+        "brand": "ASTER",
+        "packageText": ["ASTER", "30 ML"],
+        "lockedText": ["ASTER", "30 ML"],
+        "claims": ["Clear body with silver pump"]
+      },
+      "factSnapshotHash": "b37410c39f23c755d59b6939cca966d52d9da309a595cfdc9554aa214b2e11f3",
+      "assets": [
+        {
+          "id": "bottle_front",
+          "role": "canonical_product_identity",
+          "order": 0,
+          "path": "identityCreativeEvaluationAssets/bottle_front.png",
+          "mimeType": "image/png",
+          "width": 384,
+          "height": 384,
+          "sha256": "6d6ef0e5bbb130a780a30337da6c2def96049928ac514ba4b2818f16897671f9"
+        }
+      ],
+      "assetSnapshotHashes": ["6d6ef0e5bbb130a780a30337da6c2def96049928ac514ba4b2818f16897671f9"],
+      "aspectRatio": "1:1",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "productIdentityIr": {
+        "schemaVersion": "product-identity-ir-v2",
+        "canonicalPrimaryAssetId": "bottle_front",
+        "referenceAssets": [
+          { "assetId": "bottle_front", "role": "canonical_product_identity", "order": 0, "view": "front", "confidence": 0.99 }
+        ],
+        "components": [
+          {
+            "componentId": "clear_body",
+            "type": "body",
+            "name": "transparent cylindrical bottle",
+            "parentComponentId": null,
+            "geometry": "slender cylinder",
+            "proportions": "body height is four times its width",
+            "material": "transparent glossy polymer",
+            "color": "clear",
+            "evidence": [{ "assetId": "bottle_front", "region": [0.2, 0.15, 0.8, 0.95], "confidence": 0.99 }]
+          },
+          {
+            "componentId": "silver_pump",
+            "type": "pump",
+            "name": "silver pump",
+            "parentComponentId": "clear_body",
+            "geometry": "short right-facing pump",
+            "proportions": "one quarter of body height",
+            "material": "reflective metal",
+            "color": "silver",
+            "evidence": [{ "assetId": "bottle_front", "region": [0.35, 0.02, 0.78, 0.25], "confidence": 0.98 }]
+          }
+        ],
+        "relations": [{ "subject": "silver_pump", "type": "above", "objects": ["clear_body"] }],
+        "textAnchors": [
+          { "anchorId": "bottle_label", "type": "package_identity_text", "text": "ASTER 30 ML", "textClassification": "package_text", "source": "image_text", "authorization": "visual_identity_only", "evidence": [{ "assetId": "bottle_front", "region": [0.35, 0.4, 0.65, 0.7], "confidence": 0.97 }] }
+        ],
+        "logoAnchors": [],
+        "colorRegions": [{ "anchorId": "pump_silver", "type": "color", "value": "silver", "region": "pump", "evidence": [{ "assetId": "bottle_front", "region": [0.35, 0.02, 0.78, 0.25], "confidence": 0.98 }] }],
+        "materialRegions": [{ "anchorId": "body_transparency", "type": "material", "value": "transparent glossy polymer", "region": "body", "evidence": [{ "assetId": "bottle_front", "region": [0.2, 0.15, 0.8, 0.95], "confidence": 0.99 }] }],
+        "verifiedFacts": { "hero_copy": "Clear form, precise silver pump" },
+        "visualObservations": [],
+        "mustPreserve": ["clear_body", "silver_pump", "bottle_label", "pump_silver", "body_transparency"],
+        "allowedChanges": ["background.type", "lighting.color", "scene.type", "layout.type"],
+        "uncertainties": []
+      },
+      "copy": { "source": "verified_claim", "text": "Clear form, precise silver pump", "factRef": "hero_copy" }
+    },
+    {
+      "caseId": "dual_head_device",
+      "syntheticDescriptor": "multi-component dual-head handheld device with asymmetric controls and two verified viewing angles",
+      "traits": ["multi_component_dual_head", "multi_angle"],
+      "productCategory": "electronics",
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
+      "factSnapshot": {
+        "productName": "Orbit Twin Tool",
+        "brand": "ORBIT",
+        "packageText": ["ORBIT"],
+        "lockedText": ["ORBIT"],
+        "claims": ["Two asymmetric heads"]
+      },
+      "factSnapshotHash": "5dca3529a6946787f86c9f420b2572f32c503f5af40e3b8895f13b29d2d80c69",
+      "assets": [
+        {
+          "id": "device_front",
+          "role": "canonical_product_identity",
+          "order": 0,
+          "path": "identityCreativeEvaluationAssets/device_front.png",
+          "mimeType": "image/png",
+          "width": 384,
+          "height": 384,
+          "sha256": "b15b9b395eda1a842e167fe3c84b02361f1f95f1d64d2ae4a6c3d60149eb2dfc"
+        },
+        {
+          "id": "device_side",
+          "role": "product_identity_detail",
+          "order": 1,
+          "path": "identityCreativeEvaluationAssets/device_side.png",
+          "mimeType": "image/png",
+          "width": 384,
+          "height": 384,
+          "sha256": "4d17c271d8d9481dc1f7ac9602c0d464812142473c20366a0c990952fbf72a2b"
+        }
+      ],
+      "assetSnapshotHashes": [
+        "b15b9b395eda1a842e167fe3c84b02361f1f95f1d64d2ae4a6c3d60149eb2dfc",
+        "4d17c271d8d9481dc1f7ac9602c0d464812142473c20366a0c990952fbf72a2b"
+      ],
+      "aspectRatio": "4:5",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "productIdentityIr": {
+        "schemaVersion": "product-identity-ir-v2",
+        "canonicalPrimaryAssetId": "device_front",
+        "referenceAssets": [
+          { "assetId": "device_front", "role": "canonical_product_identity", "order": 0, "view": "front", "confidence": 0.99 },
+          { "assetId": "device_side", "role": "product_identity_detail", "order": 1, "view": "side", "confidence": 0.98 }
+        ],
+        "components": [
+          { "componentId": "main_handle", "type": "body", "name": "dark oval handle", "parentComponentId": null, "geometry": "tapered oval", "proportions": "long central grip", "material": "matte polymer", "color": "graphite", "evidence": [{ "assetId": "device_front", "region": [0.3, 0.25, 0.7, 0.95], "confidence": 0.99 }] },
+          { "componentId": "round_head", "type": "head", "name": "round left head", "parentComponentId": "main_handle", "geometry": "wide circle", "proportions": "larger than pointed head", "material": "brushed metal", "color": "silver", "evidence": [{ "assetId": "device_front", "region": [0.05, 0.02, 0.48, 0.35], "confidence": 0.98 }] },
+          { "componentId": "point_head", "type": "head", "name": "pointed right head", "parentComponentId": "main_handle", "geometry": "narrow cone", "proportions": "half the width of round head", "material": "brushed metal", "color": "silver", "evidence": [{ "assetId": "device_front", "region": [0.52, 0.02, 0.95, 0.35], "confidence": 0.98 }] }
+        ],
+        "relations": [
+          { "subject": "main_handle", "type": "between", "objects": ["round_head", "point_head"] }
+        ],
+        "textAnchors": [],
+        "logoAnchors": [{ "anchorId": "orbit_logo", "type": "logo", "value": "ORBIT ring mark", "textClassification": "brand_name", "source": "image_text", "authorization": "visual_identity_only", "evidence": [{ "assetId": "device_side", "region": [0.35, 0.45, 0.65, 0.58], "confidence": 0.96 }] }],
+        "colorRegions": [{ "anchorId": "handle_graphite", "type": "color", "value": "graphite", "region": "handle", "evidence": [{ "assetId": "device_front", "region": [0.3, 0.25, 0.7, 0.95], "confidence": 0.99 }] }],
+        "materialRegions": [{ "anchorId": "heads_brushed_metal", "type": "material", "value": "brushed metal", "region": "both heads", "evidence": [{ "assetId": "device_side", "region": [0.1, 0.02, 0.9, 0.4], "confidence": 0.97 }] }],
+        "verifiedFacts": { "hero_copy": "Two heads, one asymmetric silhouette" },
+        "visualObservations": [],
+        "mustPreserve": ["main_handle", "round_head", "point_head", "orbit_logo", "handle_graphite", "heads_brushed_metal"],
+        "allowedChanges": ["background.type", "lighting.color", "scene.type", "layout.type"],
+        "uncertainties": []
+      },
+      "copy": { "source": "verified_claim", "text": "Two heads, one asymmetric silhouette", "factRef": "hero_copy" }
+    },
+    {
+      "caseId": "multi_sku_packaging",
+      "syntheticDescriptor": "three color SKUs with packaging box and two verified accessories",
+      "traits": ["multi_sku", "packaging_accessories"],
+      "productCategory": "home",
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
+      "factSnapshot": {
+        "productName": "Luma Three Finish Set",
+        "brand": "LUMA",
+        "packageText": ["LUMA SET"],
+        "lockedText": ["LUMA SET"],
+        "claims": ["Three finishes with two accessories"]
+      },
+      "factSnapshotHash": "08cfaba53ef33161feeffff142002baac8b19f063616c135142732acd3e493ca",
+      "assets": [
+        {
+          "id": "sku_set_front",
+          "role": "canonical_product_identity",
+          "order": 0,
+          "path": "identityCreativeEvaluationAssets/sku_set_front.png",
+          "mimeType": "image/png",
+          "width": 384,
+          "height": 384,
+          "sha256": "bc01878566abc737578e8005e53c64ea893272b9dde9e9e101b3063ea340a744"
+        }
+      ],
+      "assetSnapshotHashes": ["bc01878566abc737578e8005e53c64ea893272b9dde9e9e101b3063ea340a744"],
+      "aspectRatio": "1:1",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "productCount": 3,
+      "productIdentityIr": {
+        "schemaVersion": "product-identity-ir-v2",
+        "canonicalPrimaryAssetId": "sku_set_front",
+        "referenceAssets": [
+          { "assetId": "sku_set_front", "role": "canonical_product_identity", "order": 0, "view": "front", "confidence": 0.99 }
+        ],
+        "components": [
+          { "componentId": "sku_amber", "type": "sku", "name": "amber unit", "parentComponentId": null, "geometry": "rounded rectangle", "proportions": "equal to other units", "material": "matte polymer", "color": "amber", "evidence": [{ "assetId": "sku_set_front", "region": [0.05, 0.2, 0.3, 0.75], "confidence": 0.98 }] },
+          { "componentId": "sku_sage", "type": "sku", "name": "sage unit", "parentComponentId": null, "geometry": "rounded rectangle", "proportions": "equal to other units", "material": "matte polymer", "color": "sage", "evidence": [{ "assetId": "sku_set_front", "region": [0.33, 0.2, 0.58, 0.75], "confidence": 0.98 }] },
+          { "componentId": "sku_slate", "type": "sku", "name": "slate unit", "parentComponentId": null, "geometry": "rounded rectangle", "proportions": "equal to other units", "material": "matte polymer", "color": "slate", "evidence": [{ "assetId": "sku_set_front", "region": [0.61, 0.2, 0.86, 0.75], "confidence": 0.98 }] },
+          { "componentId": "package_box", "type": "packaging", "name": "cream package box", "parentComponentId": null, "geometry": "low rectangular box", "proportions": "spans the set width", "material": "paperboard", "color": "cream", "evidence": [{ "assetId": "sku_set_front", "region": [0.05, 0.02, 0.9, 0.22], "confidence": 0.97 }] },
+          { "componentId": "accessory_pair", "type": "accessory", "name": "two verified accessories", "parentComponentId": null, "geometry": "two small matching loops", "proportions": "smaller than each SKU", "material": "woven textile", "color": "cream", "evidence": [{ "assetId": "sku_set_front", "region": [0.1, 0.76, 0.75, 0.95], "confidence": 0.96 }] }
+        ],
+        "relations": [{ "subject": "package_box", "type": "above", "objects": ["sku_sage"] }],
+        "textAnchors": [{ "anchorId": "set_box_text", "type": "package_identity_text", "text": "LUMA SET", "textClassification": "package_text", "source": "image_text", "authorization": "visual_identity_only", "evidence": [{ "assetId": "sku_set_front", "region": [0.32, 0.08, 0.62, 0.16], "confidence": 0.97 }] }],
+        "logoAnchors": [],
+        "colorRegions": [{ "anchorId": "three_finish_colors", "type": "color", "value": "amber, sage, slate", "region": "three units", "evidence": [{ "assetId": "sku_set_front", "region": [0.05, 0.2, 0.86, 0.75], "confidence": 0.98 }] }],
+        "materialRegions": [{ "anchorId": "box_paperboard", "type": "material", "value": "paperboard", "region": "package box", "evidence": [{ "assetId": "sku_set_front", "region": [0.05, 0.02, 0.9, 0.22], "confidence": 0.97 }] }],
+        "verifiedFacts": { "hero_copy": "Three verified finishes, two included accessories" },
+        "visualObservations": [],
+        "mustPreserve": ["sku_amber", "sku_sage", "sku_slate", "package_box", "accessory_pair", "set_box_text", "three_finish_colors", "box_paperboard"],
+        "allowedChanges": ["background.type", "lighting.color", "scene.type", "layout.type"],
+        "uncertainties": []
+      },
+      "copy": { "source": "verified_claim", "text": "Three verified finishes, two included accessories", "factRef": "hero_copy" }
+    },
+    {
+      "caseId": "multi_style_reference",
+      "syntheticDescriptor": "single product identity with editorial and architectural style references",
+      "traits": ["multi_style", "single_white_background"],
+      "productCategory": "apparel",
+      "slotSnapshot": ["hero", "product_detail", "usage_scene"],
+      "factSnapshot": {
+        "productName": "Arc Fold Bag",
+        "brand": "ARC",
+        "packageText": ["ARC"],
+        "lockedText": ["ARC"],
+        "claims": ["Folded profile with copper clasp"]
+      },
+      "factSnapshotHash": "bd943a727465e48ec0592b3e9f89de5f7cbfb68a894aa6449504bd0e2b63b4b1",
+      "assets": [
+        {
+          "id": "bag_front",
+          "role": "canonical_product_identity",
+          "order": 0,
+          "path": "identityCreativeEvaluationAssets/bag_front.png",
+          "mimeType": "image/png",
+          "width": 384,
+          "height": 384,
+          "sha256": "e32298f451ae2a025d7b76ad2ba360e7c2ad1bef1462aa27c6c2bd46b14ff39f"
+        },
+        {
+          "id": "style_editorial",
+          "role": "style_reference",
+          "order": 1,
+          "path": "identityCreativeEvaluationAssets/style_editorial.png",
+          "mimeType": "image/png",
+          "width": 384,
+          "height": 384,
+          "sha256": "061255b6f6148e0f997aaa499e7299ce27fd6a974f8f3b1134bc42f37983687b"
+        },
+        {
+          "id": "style_architecture",
+          "role": "style_reference",
+          "order": 2,
+          "path": "identityCreativeEvaluationAssets/style_architecture.png",
+          "mimeType": "image/png",
+          "width": 384,
+          "height": 384,
+          "sha256": "ffeb9b3cb404ec78692884538fe552ce584cfb68489d3d9a1792b10ec3317f67"
+        }
+      ],
+      "assetSnapshotHashes": [
+        "e32298f451ae2a025d7b76ad2ba360e7c2ad1bef1462aa27c6c2bd46b14ff39f",
+        "061255b6f6148e0f997aaa499e7299ce27fd6a974f8f3b1134bc42f37983687b",
+        "ffeb9b3cb404ec78692884538fe552ce584cfb68489d3d9a1792b10ec3317f67"
+      ],
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "rubricVersion": "identity-creative-static-rubric-v1",
+      "productIdentityIr": {
+        "schemaVersion": "product-identity-ir-v2",
+        "canonicalPrimaryAssetId": "bag_front",
+        "referenceAssets": [
+          { "assetId": "bag_front", "role": "canonical_product_identity", "order": 0, "view": "front", "confidence": 0.99 }
+        ],
+        "components": [
+          { "componentId": "folded_body", "type": "body", "name": "folded trapezoid body", "parentComponentId": null, "geometry": "soft trapezoid with diagonal fold", "proportions": "width is one and a half times height", "material": "pebbled leather", "color": "deep teal", "evidence": [{ "assetId": "bag_front", "region": [0.12, 0.18, 0.88, 0.9], "confidence": 0.99 }] },
+          { "componentId": "copper_clasp", "type": "clasp", "name": "small copper clasp", "parentComponentId": "folded_body", "geometry": "horizontal capsule", "proportions": "one sixth of bag width", "material": "polished metal", "color": "copper", "evidence": [{ "assetId": "bag_front", "region": [0.42, 0.38, 0.58, 0.48], "confidence": 0.98 }] }
+        ],
+        "relations": [{ "subject": "copper_clasp", "type": "above", "objects": ["folded_body"] }],
+        "textAnchors": [],
+        "logoAnchors": [{ "anchorId": "arc_logo", "type": "logo", "value": "ARC arc mark", "textClassification": "brand_name", "source": "image_text", "authorization": "visual_identity_only", "evidence": [{ "assetId": "bag_front", "region": [0.43, 0.5, 0.57, 0.58], "confidence": 0.96 }] }],
+        "colorRegions": [{ "anchorId": "body_deep_teal", "type": "color", "value": "deep teal", "region": "bag body", "evidence": [{ "assetId": "bag_front", "region": [0.12, 0.18, 0.88, 0.9], "confidence": 0.99 }] }],
+        "materialRegions": [{ "anchorId": "body_pebbled_leather", "type": "material", "value": "pebbled leather", "region": "bag body", "evidence": [{ "assetId": "bag_front", "region": [0.12, 0.18, 0.88, 0.9], "confidence": 0.99 }] }],
+        "verifiedFacts": { "hero_copy": "Folded teal profile, precise copper clasp" },
+        "visualObservations": [],
+        "mustPreserve": ["folded_body", "copper_clasp", "arc_logo", "body_deep_teal", "body_pebbled_leather"],
+        "allowedChanges": ["background.type", "lighting.color", "scene.type", "layout.type"],
+        "uncertainties": []
+      },
+      "copy": { "source": "verified_claim", "text": "Folded teal profile, precise copper clasp", "factRef": "hero_copy" }
+    }
+  ],
+  "batches": [
+    {
+      "id": "identity-creative-fixed-ab-v1",
+      "fixtureIds": ["transparent_reflective_bottle", "dual_head_device", "multi_sku_packaging", "multi_style_reference"],
+      "arms": [
+        { "pipelineVersion": "legacy_v5", "model": "gpt-image-1" },
+        { "pipelineVersion": "identity_creative_v1", "model": "nano-banana-pro" }
+      ]
+    }
+  ]
+}

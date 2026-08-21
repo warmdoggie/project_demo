@@ -1,0 +1,211 @@
+{
+  "stores": {
+    "code": 0,
+    "message": "操作成功",
+    "request_id": "fixture-stores-1",
+    "response_time": "2026-08-19 08:00:00",
+    "data": {
+      "total": "1",
+      "list": [
+        {
+          "store_id": "store-semi-1",
+          "sid": "",
+          "store_name": "Temu US 半托管测试店铺",
+          "platform_code": "10024",
+          "platform_name": "Temu半托管",
+          "currency": "USD",
+          "is_sync": 1,
+          "status": 1
+        }
+      ]
+    }
+  },
+  "temuProducts": {
+    "code": 0,
+    "message": "success",
+    "error_details": [],
+    "request_id": "fixture-products-1",
+    "response_time": "2026-08-19 08:00:00",
+    "data": {
+      "count": 1,
+      "list": [
+        {
+          "id": "temu-row-1001",
+          "productUniqueId": "product-uid-1001",
+          "principalUids": [],
+          "principalName": "",
+          "companyId": "company-fixture-1",
+          "storeId": "store-semi-1",
+          "storeName": "Temu US 半托管测试店铺",
+          "platformCode": "10024",
+          "mskuId": "msku-id-1001",
+          "msku": "LIP-MSKU-03",
+          "pname": "雾感丝绒唇釉",
+          "sku": "LIP-024-03",
+          "pid": "local-product-1001",
+          "title": "雾感丝绒唇釉 Rose 03",
+          "cid": "category-1",
+          "bid": "brand-1",
+          "day7SaleCnt": 0,
+          "day30SaleCnt": 0,
+          "wareHouseDataList": [],
+          "notes": "",
+          "imgUrl": "https://example.invalid/temu/spu-1001.jpg",
+          "skcId": "skc-id-1001",
+          "skc": "skc-1001",
+          "spuId": "spu-1001",
+          "status": 2,
+          "attribute": "Rose 03",
+          "jitMode": 2,
+          "catName": "唇部彩妆",
+          "selectStatus": 12,
+          "virtualQuantity": 150,
+          "usableInventory": null,
+          "bname": "测试品牌",
+          "cname": "唇部彩妆",
+          "supplyPriceList": [
+            {
+              "price": 77,
+              "currency": "¥",
+              "beginStr": "2026-08-01",
+              "endStr": null
+            }
+          ]
+        }
+      ]
+    },
+    "total": 0
+  },
+  "salesStatsByResultType": {
+    "1": {
+      "code": 0,
+      "message": "success",
+      "error_details": [],
+      "request_id": "fixture-sales-1",
+      "response_time": "2026-08-19 08:00:00",
+      "data": [
+        {
+          "pic_url": "https://example.invalid/temu/spu-1001.jpg",
+          "sku": ["LIP-024-03"],
+          "spu": ["spu-1001"],
+          "spu_name": ["雾感丝绒唇釉 Rose 03"],
+          "msku": ["LIP-MSKU-03"],
+          "mskuId": ["msku-id-1001"],
+          "sid": ["store-semi-1"],
+          "skuAndProductName": ["LIP-024-03/雾感丝绒唇釉"],
+          "product_name": ["雾感丝绒唇釉"],
+          "develop_name": [],
+          "platform_code": ["10024"],
+          "platform_name": ["Temu半托管"],
+          "attribute": ["Rose 03"],
+          "parentAsin": [],
+          "site_code": ["US"],
+          "site_name": ["美国"],
+          "store_name": ["Temu US 半托管测试店铺"],
+          "currency_code": "USD",
+          "icon": "$",
+          "date_collect": "{\"2026-08-17\":\"5\",\"2026-08-18\":\"12\"}",
+          "volumeTotal": "17",
+          "platform_product_id": ["spu-1001"],
+          "platform_product_title": ["雾感丝绒唇釉 Rose 03"]
+        },
+        {
+          "pic_url": "https://example.invalid/temu/spu-1001.jpg",
+          "sku": ["LIP-024-03"],
+          "spu": ["spu-1001"],
+          "spu_name": ["雾感丝绒唇釉 Rose 03"],
+          "msku": ["LIP-MSKU-03"],
+          "mskuId": ["msku-id-1001"],
+          "sid": ["store-semi-1"],
+          "skuAndProductName": ["LIP-024-03/雾感丝绒唇釉"],
+          "product_name": ["雾感丝绒唇釉"],
+          "develop_name": [],
+          "platform_code": ["10024"],
+          "platform_name": ["Temu半托管"],
+          "attribute": ["Rose 03"],
+          "parentAsin": [],
+          "site_code": ["US"],
+          "site_name": ["美国"],
+          "store_name": ["Temu US 半托管测试店铺"],
+          "currency_code": "USD",
+          "icon": "$",
+          "date_collect": "{\"2026-08-17\":\"3\"}",
+          "volumeTotal": "3",
+          "platform_product_id": ["spu-1001"],
+          "platform_product_title": ["雾感丝绒唇釉 Rose 03"]
+        }
+      ],
+      "total": 2
+    },
+    "2": {
+      "code": 0,
+      "message": "success",
+      "error_details": [],
+      "request_id": "fixture-orders-1",
+      "response_time": "2026-08-19 08:00:00",
+      "data": [
+        {
+          "pic_url": "https://example.invalid/temu/spu-1001.jpg",
+          "sku": ["LIP-024-03"],
+          "spu": ["spu-1001"],
+          "spu_name": ["雾感丝绒唇釉 Rose 03"],
+          "msku": ["LIP-MSKU-03"],
+          "mskuId": ["msku-id-1001"],
+          "sid": ["store-semi-1"],
+          "skuAndProductName": ["LIP-024-03/雾感丝绒唇釉"],
+          "product_name": ["雾感丝绒唇釉"],
+          "develop_name": [],
+          "platform_code": ["10024"],
+          "platform_name": ["Temu半托管"],
+          "attribute": ["Rose 03"],
+          "parentAsin": [],
+          "site_code": ["US"],
+          "site_name": ["美国"],
+          "store_name": ["Temu US 半托管测试店铺"],
+          "currency_code": "USD",
+          "icon": "$",
+          "date_collect": "{\"2026-08-17\":\"7\",\"2026-08-18\":\"10\"}",
+          "volumeTotal": "17",
+          "platform_product_id": ["spu-1001"],
+          "platform_product_title": ["雾感丝绒唇釉 Rose 03"]
+        }
+      ],
+      "total": 1
+    },
+    "3": {
+      "code": 0,
+      "message": "success",
+      "error_details": [],
+      "request_id": "fixture-amount-1",
+      "response_time": "2026-08-19 08:00:00",
+      "data": [
+        {
+          "pic_url": "https://example.invalid/temu/spu-1001.jpg",
+          "sku": ["LIP-024-03"],
+          "spu": ["spu-1001"],
+          "spu_name": ["雾感丝绒唇釉 Rose 03"],
+          "msku": ["LIP-MSKU-03"],
+          "mskuId": ["msku-id-1001"],
+          "sid": ["store-semi-1"],
+          "skuAndProductName": ["LIP-024-03/雾感丝绒唇釉"],
+          "product_name": ["雾感丝绒唇釉"],
+          "develop_name": [],
+          "platform_code": ["10024"],
+          "platform_name": ["Temu半托管"],
+          "attribute": ["Rose 03"],
+          "parentAsin": [],
+          "site_code": ["US"],
+          "site_name": ["美国"],
+          "store_name": ["Temu US 半托管测试店铺"],
+          "currency_code": "USD",
+          "icon": "$",
+          "date_collect": "{\"2026-08-17\":\"100.00\",\"2026-08-18\":\"155.88\"}",
+          "volumeTotal": "255.88",
+          "platform_product_id": ["spu-1001"],
+          "platform_product_title": ["雾感丝绒唇釉 Rose 03"]
+        }
+      ],
+      "total": 1
+    }
+  }
+}

@@ -60,6 +60,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-15`
 - Supersedes: None
 
+## `精修 A 提交后切换并提交 B，两个任务互相干扰`
+
+- Module: `precisionWorkspace.js`, `server/scripts/verifyPrecisionUi.js`
+- Trigger: 在精修任务 A 点击“执行严格精修”，趁素材解析或生成轮询尚未完成时打开精修任务 B；继续编辑或提交 B，并等待 A 返回。
+- Error signature: A 的进度、完成、失败或按钮清理覆盖 B 的画布；A 完成后可能请求 B 的 `/precision-workspace`；素材解析窗口内，A 的点击可能向 B 的 `itemId` 提交 exact edit。修复前回归首先失败于 `Opening precision B aborts A polling`，新建任务窗口失败于 `A aborted workspace creation cannot replace B feedback`。
+- Misleading wrapper: 后端 A、B GenerationJob 可以都正常排队或完成，因此侧栏看起来支持并发；干扰发生在共享精修前端状态和 DOM 投影，容易被误判为 Provider 或调度器串任务。
+- Root cause: `runEdit`、`resolveLibrarySelections` 和完成刷新跨越多个 `await` 后继续读取全局可变的 `state.taskId`、`state.itemId` 和素材数组；精修打开路径只有 open token，但 exact-edit 操作没有捕获提交身份、没有 AbortController，也没有在进度、完成、错误和 finally 回写前验证投影所有权。切换到 B 后，A 因而沿用 B 的当前身份和共享 DOM。
+- Fix: 在任何异步精修准备前建立包含 `taskId`、`itemId`、`openToken` 和专属 AbortController 的操作上下文；素材解析、exact-edit URL、轮询和完成刷新只使用该上下文。打开或重置工作区时中止旧浏览器工作，所有状态与 DOM 回写先验证操作仍拥有当前投影；中止轮询不取消已经由服务端接受的 Provider Job。
+- Regression test: `verifyStalePrecisionEditCannotMutateNewWorkspace`, `verifyStalePrecisionPreparationCannotSubmitToNewWorkspace`, and `verifyStaleNewPrecisionPreparationIsSilent` in `server/scripts/verifyPrecisionUi.js` cover post-submit polling, pre-submit reference resolution, and new-workspace creation races.
+- Verification: `npm.cmd run verify:precision-ui`; `npm.cmd run verify:precision-domain`; `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-region-selection`; `npm.cmd run verify:precision-region-selection-http`; `npm.cmd run verify:workspace-ui`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run encoding:check`
+- Evidence: `a03e5f3` plus observed RED/GREEN verifier output on `2026-08-18`.
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
 **Image uploads**
 
 ## `Image file extension and declared MIME type do not agree`
@@ -226,6 +240,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-18`
 - Supersedes: None
 
+## `task ... completed without images` after concurrent precision submissions
+
+- Module: `server/providers/openaiCompatibleProvider.js`, `precisionWorkspace.js`, `server/scripts/verifyProviderContracts.js`, `server/scripts/verifyPrecisionUi.js`
+- Trigger: Submit two precision edits close together while APIMart is processing both accepted task IDs; a status response then reports `completed` without an image and may place a policy failure in `data.message`, or expose the image only on a later status read.
+- Error signature: The slot fails as `invalid_response` with `task <id> completed without images. Shape: {"data":{"id":"string","message":"string","progress":"number","status":"string"}}`; the precision UI can display the raw Provider message even though the two Jobs retain distinct upstream task IDs.
+- Misleading wrapper: Two overlapping edits can both appear to be a concurrency failure, but persisted Jobs and APIMart task IDs show no overwrite or cancellation; one is an unrecognized terminal policy message or a prematurely terminated eventually consistent result.
+- Root cause: `resolveAsyncImageTask` extracted structured `error.message` fields but ignored terminal `data.message`, then treated the second non-pending response without an image as an immediate `invalid_response`. Its initial terminal-message repair also treated an absent status as non-pending and did not read `data.result.status`, so a nested pending message could become `providerStatus: failed` plus `failureCategory: upstream` and trigger a replacement submission.
+- Fix: Read status from every supported message container and consume plain messages only when the status belongs to an explicit terminal set; reuse the existing sanitized `content_policy` classification. Keep polling the same upstream task when status is pending, missing, or `completed` without an image or explicit failure. Bound reconciliation with the existing poll budget and generation deadline, never issue a replacement submission, and map `content_policy` to safe Chinese precision feedback.
+- Regression test: `server/scripts/verifyProviderContracts.js` covers terminal `data.message`, nested pending and missing statuses, proves two empty completions can later resolve, and asserts one submission with five status polls; `server/scripts/verifyAsyncGeneration.js` runs the real adapter through the runner and proves one submission, three polls, and one slot attempt; `server/scripts/verifyPrecisionUi.js` proves localized policy feedback and rejects raw Provider copy.
+- Verification: `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `npm.cmd run verify:precision-provider`; `npm.cmd run verify:precision-domain`; `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-ui`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run encoding:check`; `npm.cmd run verify`
+- Evidence: `082cb05`, `beae4da`, `4887a95`, `77d8eeb` plus observed RED/GREEN verifier output on `2026-08-18`.
+- Confirmed: `2026-08-18`
+- Supersedes: None
+
 ## `输入图片或描述可能触发供应商内容审核，请调整后重试`
 
 - Module: `server/providers/openaiCompatibleProvider.js`, `server/services/generationRunner.js`, `generationLifecycle.js`, `skuImageWorkspace.js`, `server/services/skuImagePromptCompiler.js`
@@ -266,4 +294,32 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Verification: `npm.cmd run verify:postgres`; `git diff --check`
 - Evidence: `4094c4e` plus inspected RED/GREEN working-tree evidence on `2026-08-18`.
 - Confirmed: `2026-08-18`
+- Supersedes: None
+
+## `verify:prompt-visual-provider` fails with `proxy_unavailable` under an inherited Qwen proxy
+
+- Module: `server/scripts/verifyPromptVisualAnalyzerProvider.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/config/promptModelRoles.js`
+- Trigger: Run `npm.cmd run verify:prompt-visual-provider` with `PROMPT_PROVIDER_QWEN_PROXY_URL` inherited from the environment while the wrapper test replaces `globalThis.fetch` with its deterministic response.
+- Error signature: `Visual analyzer network request failed` with `failureCategory: proxy_unavailable` at `analyzeThroughWrapper`.
+- Misleading wrapper: The failure appears to be a Qwen provider or proxy outage, but an offline verifier has escaped its mocked transport and made a real network attempt.
+- Root cause: The wrapper fixture saved and replaced the Qwen base URL and API key but left the inherited proxy URL active. `selectPromptFetch` therefore selected `undici.fetch` for proxy mode instead of the fixture's `globalThis.fetch`, bypassing the deterministic transport.
+- Fix: Include `PROMPT_PROVIDER_QWEN_PROXY_URL` in the fixture's saved environment, clear it for the mocked wrapper call, and restore it afterward.
+- Regression test: `server/scripts/verifyPromptVisualAnalyzerProvider.js` installs an unreachable inherited proxy before the wrapper call and proves all 51 cases still complete through the deterministic response.
+- Verification: `npm.cmd run verify:prompt-visual-provider`; the same command after loading the repository `.env`
+- Evidence: Observed RED (`proxy_unavailable`) and GREEN (51 cases) verifier output on `2026-08-19`.
+- Confirmed: `2026-08-19`
+- Supersedes: None
+
+## `verify:http` exits before health when identity creative is enabled with mock providers
+
+- Module: `server/scripts/verifyHttpApi.js`, `server/config/validateRuntimeConfig.js`, `server/providers/generationProvider.js`
+- Trigger: Run the HTTP verifier with `PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED=true` while its single FRAME child retains mock Provider values.
+- Error signature: Before health, startup reports both `AI_PROVIDER=apimart is required when identity_creative_v1 is enabled` and `APIMART_IMAGE_SIZE_PARAMETER must equal aspect_ratio when identity_creative_v1 is enabled`; the discarded single-child configuration then fails legacy generation with `apimart image generation failed with nano-banana-pro: Image asset URL is not supported`.
+- Misleading wrapper: The first failure looks like health or HTTP-fixture startup instability, while the later image error appears to be a mock-generation failure.
+- Root cause: Identity Creative validates global APIMart startup configuration. Supplying it to the one shared child makes `generationProvider` resolve `process.env.AI_PROVIDER` before a legacy Job's `modelConfig.provider=mock`, so legacy mock Jobs enter APIMart request preparation.
+- Fix: Run the identity planning/replanning assertions in an APIMart-configured child that creates zero image-generation Jobs, then run legacy generation and fidelity assertions in a separate mock-only child; each child owns its port, PostgreSQL database, storage directory, process, and cleanup boundary.
+- Regression test: `server/scripts/verifyHttpApi.js` runs the two sequential phases; identity ends with zero image-generation Jobs and legacy completes mock generation plus mock fidelity, reporting 49 cases and `phases: ["identity", "legacy"]`.
+- Verification: PowerShell `$envFile = 'C:\Users\EDY\Desktop\project_demo-main\.env'; Get-Content -LiteralPath $envFile | ForEach-Object { if ($_ -match '^\s*([^#=\s]+)\s*=\s*(.*?)\s*$') { $name = $matches[1]; $value = $matches[2]; if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'")))) { $value = $value.Substring(1, $value.Length - 2) }; [System.Environment]::SetEnvironmentVariable($name, $value, 'Process') } }; npm.cmd run verify:http`; `npm.cmd run encoding:check`; `git diff --check`.
+- Evidence: Observed startup RED plus the discarded single-child Provider-precedence RED; observed 49-case two-phase GREEN on `2026-08-19`.
+- Confirmed: `2026-08-19`
 - Supersedes: None

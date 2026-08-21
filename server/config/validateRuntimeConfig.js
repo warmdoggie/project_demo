@@ -3,8 +3,20 @@ const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
 const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
 const RETIRED_IMAGE_MODELS = new Set(["gemini-2.5-flash-image-preview", "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"]);
 const { resolveModelContract } = require("../providers/apimartPrecisionContract");
+const { NANO_BANANA_MODELS, NANO_BODY_KEYS } = require("../providers/nanoBananaRequestCompiler");
 const { isFidelityVerificationEnabled } = require("./fidelityVerificationPolicy");
-const { ROLE_SPECS, isValidPromptProviderId } = require("./promptModelRoles");
+const { IDENTITY_CREATIVE_VERSION_BUNDLE } = require("../services/promptExecutionPackage");
+const { CONFIGURED_ROLE_SPECS, getPromptRoleReadiness, isValidPromptProviderId, promptApiStyle } = require("./promptModelRoles");
+
+const IDENTITY_ONLY_ROLES = new Set(["creative_concept_planner", "layout_planner", "creative_critic"]);
+const REQUIRED_IDENTITY_ROLES = Object.freeze(["visual_analyzer", "creative_concept_planner", "layout_planner", "copy_agent"]);
+const EXPECTED_NANO_BODY_KEYS = Object.freeze(["model", "prompt", "size", "n", "resolution", "image_urls"]);
+const EXPECTED_IDENTITY_VERSIONS = Object.freeze({
+  compilerVersion: "identity-creative-prompt-compiler-v1",
+  identitySchemaVersion: "product-identity-ir-v2",
+  creativeSchemaVersion: "identity-creative-item-v1",
+  layoutSchemaVersion: "layout-ir-v1"
+});
 
 function isTrue(value) {
   return String(value || "").toLowerCase() === "true";
@@ -36,6 +48,23 @@ function validateRuntimeConfig(env = process.env) {
   const fidelityVerificationEnabled = isFidelityVerificationEnabled(env);
   const backgroundRemovalEnabled = isTrue(env.BACKGROUND_REMOVAL_ENABLED);
   const objectStorageDriver = env.OBJECT_STORAGE_DRIVER || "local";
+  const promptPipelineDefault = String(env.PROMPT_PIPELINE_DEFAULT || "legacy_v5").trim();
+  const identitySwitchRaw = env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED === undefined
+    ? "false" : String(env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED).trim().toLowerCase();
+  const identityCreativeEnabled = identitySwitchRaw === "true";
+  const commerceLingxingMode = String(env.COMMERCE_LINGXING_MODE || "disabled").trim().toLowerCase();
+
+  if (!["disabled", "fixture", "live"].includes(commerceLingxingMode)) {
+    errors.push("COMMERCE_LINGXING_MODE must be one of: disabled, fixture, live");
+  }
+  if (isProduction && commerceLingxingMode === "fixture") {
+    errors.push("COMMERCE_LINGXING_MODE=fixture is not allowed in production");
+  }
+  if (commerceLingxingMode === "live") {
+    for (const key of ["LINGXING_APP_ID", "LINGXING_APP_SECRET"]) {
+      if (!String(env[key] || "").trim()) errors.push(`${key} is required when COMMERCE_LINGXING_MODE=live`);
+    }
+  }
 
   const generatedImageMaxBytesError = positiveInteger(env, "GENERATED_IMAGE_MAX_BYTES", 31457280, 1);
   if (generatedImageMaxBytesError) errors.push(generatedImageMaxBytesError);
@@ -57,10 +86,60 @@ function validateRuntimeConfig(env = process.env) {
   if (!SUPPORTED_AI_PROVIDERS.has(aiProvider)) {
     errors.push(`AI_PROVIDER must be one of: ${[...SUPPORTED_AI_PROVIDERS].join(", ")}`);
   }
-  for (const roleSpec of Object.values(ROLE_SPECS)) {
+  if (!["legacy_v5", "identity_creative_v1"].includes(promptPipelineDefault)) {
+    errors.push("PROMPT_PIPELINE_DEFAULT must be one of: legacy_v5, identity_creative_v1");
+  }
+  if (!["true", "false"].includes(identitySwitchRaw)) {
+    errors.push("PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED must be true or false");
+  }
+  if (promptPipelineDefault === "identity_creative_v1" && !identityCreativeEnabled) {
+    errors.push("PROMPT_PIPELINE_DEFAULT cannot be identity_creative_v1 when PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED is false");
+  }
+  for (const [role, roleSpec] of Object.entries(CONFIGURED_ROLE_SPECS)) {
+    if (IDENTITY_ONLY_ROLES.has(role) && !identityCreativeEnabled) continue;
     const provider = String(env[roleSpec.providerKey] || "").trim();
+    const model = String(env[roleSpec.modelKey] || "").trim();
     if (provider && !isValidPromptProviderId(provider)) {
       errors.push(`${roleSpec.providerKey} must contain only letters, digits, underscores, or hyphens`);
+    }
+    if (role !== "creative_planner" && provider && promptApiStyle(provider, model) === "responses" && roleSpec.responsesApi !== true) {
+      errors.push(`${roleSpec.modelKey} requires a Responses adapter for ${role}`);
+    }
+  }
+  if (identityCreativeEnabled) {
+    if (aiProvider !== "apimart") errors.push("AI_PROVIDER=apimart is required when identity_creative_v1 is enabled");
+    const imageModel = String(env.APIMART_IMAGE_MODEL || "").trim().toLowerCase();
+    if (!NANO_BANANA_MODELS.has(imageModel)) {
+      errors.push("APIMART_IMAGE_MODEL must be a verified Nano Banana Pro model when identity_creative_v1 is enabled");
+    }
+    for (const role of REQUIRED_IDENTITY_ROLES) {
+      const readiness = getPromptRoleReadiness(role, env);
+      if (readiness.status === "MISCONFIGURED") {
+        for (const key of [...readiness.missing, ...readiness.invalid]) {
+          errors.push(`${key} is required and must support the configured API style when identity_creative_v1 is enabled`);
+        }
+      }
+      if (isProduction && readiness.status === "MOCK") {
+        errors.push(`${role} must use a real Provider in production when identity_creative_v1 is enabled`);
+      }
+    }
+    if (JSON.stringify(NANO_BODY_KEYS) !== JSON.stringify(EXPECTED_NANO_BODY_KEYS)) {
+      errors.push("identity_creative_v1 Nano request contract does not match nano-banana-generation-v1");
+    }
+    if (JSON.stringify(IDENTITY_CREATIVE_VERSION_BUNDLE) !== JSON.stringify(EXPECTED_IDENTITY_VERSIONS)) {
+      errors.push("identity_creative_v1 pipeline version bundle is unsupported");
+    }
+    for (const [key, expected] of [
+      ["APIMART_IMAGE_GENERATION_PATH", "/images/generations"],
+      ["APIMART_IMAGE_SIZE_PARAMETER", "aspect_ratio"],
+      ["APIMART_REFERENCE_IMAGES_PARAMETER", "image_urls"]
+    ]) {
+      if (env[key] !== undefined && String(env[key]).trim() !== expected) {
+        errors.push(`${key} must equal ${expected} when identity_creative_v1 is enabled`);
+      }
+    }
+    if (isProduction && fidelityProvider === "mock") {
+      errors.push("FIDELITY_PROVIDER must use a real vision provider when identity_creative_v1 is enabled in production");
     }
   }
   if (fidelityVerificationEnabled && !SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {

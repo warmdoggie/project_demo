@@ -19,9 +19,11 @@ const emptyDatabase = {
   imageProcessingJobs: [],
   generationJobs: [],
   generatedVersions: [],
+  generationOutcomes: [],
   promptOptimizationPlans: [],
   promptOptimizationItems: [],
   verificationReports: [],
+  fidelityRepairContexts: [],
   revisionBatches: [],
   revisionRequests: [],
   reviewRecords: [],
@@ -53,9 +55,11 @@ function normalizeDatabase(data) {
     imageProcessingJobs: Array.isArray(data?.imageProcessingJobs) ? data.imageProcessingJobs : [],
     generationJobs: Array.isArray(data?.generationJobs) ? data.generationJobs : [],
     generatedVersions: Array.isArray(data?.generatedVersions) ? data.generatedVersions : [],
+    generationOutcomes: Array.isArray(data?.generationOutcomes) ? data.generationOutcomes : [],
     promptOptimizationPlans: Array.isArray(data?.promptOptimizationPlans) ? data.promptOptimizationPlans : [],
     promptOptimizationItems: Array.isArray(data?.promptOptimizationItems) ? data.promptOptimizationItems : [],
     verificationReports: Array.isArray(data?.verificationReports) ? data.verificationReports : [],
+    fidelityRepairContexts: Array.isArray(data?.fidelityRepairContexts) ? data.fidelityRepairContexts : [],
     revisionBatches: Array.isArray(data?.revisionBatches) ? data.revisionBatches : [],
     revisionRequests: Array.isArray(data?.revisionRequests) ? data.revisionRequests : [],
     reviewRecords: Array.isArray(data?.reviewRecords) ? data.reviewRecords : [],
@@ -223,11 +227,14 @@ function generationSlotClaimKey(jobId, slotId) {
   return `${jobId}:${slotId}`;
 }
 
-async function claimGenerationSlot(jobId, slotId, claim) {
+async function claimGenerationSlot(jobId, slotId, claim, options = {}) {
   const key = generationSlotClaimKey(jobId, slotId);
   const active = generationSlotClaims.get(key);
   if (active && Date.parse(active.leaseExpiresAt) > Date.parse(claim.now)) {
     return { claimed: false, leaseExpiresAt: active.leaseExpiresAt };
+  }
+  if (typeof options.beforePersistClaim === "function") {
+    options.beforePersistClaim(options.pipelineContext);
   }
   generationSlotClaims.set(key, { ...claim });
   return { claimed: true, leaseExpiresAt: claim.leaseExpiresAt };

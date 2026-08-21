@@ -1,16 +1,32 @@
 const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const crypto = require("crypto");
+const { isDeepStrictEqual } = require("util");
 const { appendAuditLog } = require("./auditService");
 const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
-const { verifyGeneratedVersion } = require("./productFidelityService");
+const { fidelityReportSha256, verifyGeneratedVersion } = require("./productFidelityService");
 const { verifyPrecisionVersion } = require("./precisionFidelityService");
 const { createObjectStorage } = require("../storage/objectStorage");
 const { extensionForMimeType, generationVersionKey } = require("../storage/objectKeys");
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
+const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
+const {
+  NANO_BANANA_MODELS,
+  nanoNegativeInstructionTexts,
+  requestPrompt,
+  requireNanoResolution,
+  requireNanoSize
+} = require("../providers/nanoBananaRequestCompiler");
+const {
+  assertCanonicalIdentityPromptItem,
+  compileCanonicalIdentityRepairExecutionPackage
+} = require("./canonicalIdentityExecutionPackage");
+const { forbiddenPhraseValues } = require("./identityCreativeForbidPolicy");
+const { identityAnchorCatalog, planFidelityRepair } = require("./fidelityRepairPlanner");
 const {
   normalizeActor,
   ownershipInconsistent,
@@ -35,6 +51,10 @@ function pickProviderDiagnostics(metadata = {}, storageType) {
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function clone(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
 function normalizeStringArray(value) {
@@ -77,6 +97,370 @@ function normalizeAssetManifest(value) {
   })).filter((item) => item.assetId).sort((left, right) => left.order - right.order) : [];
 }
 
+function identityProvenanceMismatch(reason) {
+  throw createHttpError(409, "IDENTITY_PROVENANCE_MISMATCH",
+    "Identity generation must match the confirmed server-owned Prompt Item", { reason });
+}
+
+function identityProviderRequestContract(jobLike) {
+  const contract = jobLike?.providerRequestContract;
+  if (!contract || typeof contract !== "object" || Array.isArray(contract)) {
+    identityProvenanceMismatch("server-owned Provider request contract is missing");
+  }
+  const normalized = {
+    providerContractVersion: normalizeString(contract.providerContractVersion),
+    provider: normalizeString(contract.provider),
+    model: normalizeString(contract.model),
+    size: normalizeString(contract.size),
+    resolution: normalizeString(contract.resolution),
+    requestedCount: Number(contract.requestedCount),
+    operationMode: normalizeString(contract.operationMode)
+  };
+  if (Object.keys(contract).length !== Object.keys(normalized).length
+    || normalized.providerContractVersion !== "nano-banana-generation-v1"
+    || normalized.provider !== "apimart"
+    || !NANO_BANANA_MODELS.has(normalized.model.toLowerCase())
+    || requireNanoSize(normalized.size) !== normalized.size
+    || requireNanoResolution(normalized.resolution) !== normalized.resolution
+    || normalized.requestedCount !== 1
+    || normalized.operationMode !== "guided_edit") {
+    identityProvenanceMismatch("server-owned Provider request contract is invalid");
+  }
+  return normalized;
+}
+
+function createIdentityProviderRequestContract(jobLike) {
+  const model = normalizeString(jobLike?.modelConfig?.model);
+  if (!NANO_BANANA_MODELS.has(model.toLowerCase())) {
+    identityProvenanceMismatch("identity model is not an approved Nano Banana model");
+  }
+  return {
+    providerContractVersion: "nano-banana-generation-v1",
+    provider: "apimart",
+    model,
+    size: requireNanoSize(jobLike?.modelConfig?.size),
+    resolution: requireNanoResolution(jobLike?.modelConfig?.resolution),
+    requestedCount: 1,
+    operationMode: "guided_edit"
+  };
+}
+
+function strictIdentityManifest(value, label) {
+  if (!Array.isArray(value)) identityProvenanceMismatch(`${label} is missing`);
+  return value.map((entry) => {
+    const normalized = {
+      assetId: normalizeString(entry?.assetId),
+      role: normalizeString(entry?.role),
+      order: entry?.order
+    };
+    if (!normalized.assetId || !normalized.role || !Number.isInteger(normalized.order) || normalized.order < 0) {
+      identityProvenanceMismatch(`${label} is invalid`);
+    }
+    return normalized;
+  });
+}
+
+function sameIdentityValue(left, right) {
+  return isDeepStrictEqual(left, right);
+}
+
+function identityRepairIdempotencyKey(versionId, planId) {
+  return `identity-fidelity-repair:${versionId}:${planId}`;
+}
+
+function identityRepairPermissions(productIdentityIr, repairPlan) {
+  const failed = new Set(repairPlan.failedAnchors);
+  return {
+    allowedChanges: repairPlan.failedAnchors.map((anchorId) => `product_identity_anchor:${anchorId}`),
+    lockedElements: [
+      "scene", "layout", "copy", "suite_diversity",
+      ...identityAnchorCatalog(productIdentityIr).map((entry) => entry.anchorId).filter((anchorId) => !failed.has(anchorId))
+    ]
+  };
+}
+
+function canonicalIdentityJobVersionBundle(plan) {
+  const bundle = {
+    pipelineVersion: "identity_creative_v1",
+    compilerVersion: normalizeString(plan?.versionBundle?.compilerVersion),
+    identitySchemaVersion: normalizeString(plan?.versionBundle?.identitySchemaVersion),
+    providerContractVersion: "nano-banana-generation-v1"
+  };
+  if (!bundle.compilerVersion || !bundle.identitySchemaVersion) {
+    identityProvenanceMismatch("confirmed identity Plan version bundle is incomplete");
+  }
+  return bundle;
+}
+
+function canonicalIdentityRepairVersionBundle(plan) {
+  return {
+    pipelineVersion: "identity_creative_v1",
+    ...clone(plan.versionBundle),
+    providerContractVersion: "nano-banana-generation-v1"
+  };
+}
+
+function fidelityRepairBindingForSource(db, versionId) {
+  const matches = (db.fidelityRepairContexts || []).filter((candidate) => (
+    candidate.repairJobKind === "identity_fidelity_repair" && candidate.sourceVersionId === versionId
+  ));
+  if (matches.length > 1 || (matches[0] && !db.generationJobs.some((job) => job.id === matches[0].jobId))) {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Identity fidelity repair context is duplicated or its bound Job is missing");
+  }
+  return matches[0];
+}
+
+function fidelityRepairBindingForJob(db, jobId) {
+  const matches = (db.fidelityRepairContexts || []).filter((candidate) => candidate.jobId === jobId);
+  if (matches.length > 1) identityProvenanceMismatch("Generation Job has duplicate server-owned repair contexts");
+  return matches[0];
+}
+
+function canonicalIdentityRepairContext(db, versionId, repairBinding, options = {}) {
+  const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+  const originalJob = db.generationJobs.find((candidate) => candidate.id === version?.jobId);
+  const item = db.promptOptimizationItems.find((candidate) => candidate.id === version?.promptOptimizationItemId);
+  const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item?.planId);
+  const pinnedReport = repairBinding?.pinnedReportSnapshot;
+  const report = repairBinding
+    ? pinnedReport
+    : db.verificationReports.find((candidate) => candidate.id === version?.verificationReportId);
+  const livePinnedReport = repairBinding
+    ? db.verificationReports.find((candidate) => candidate.id === repairBinding.pinnedReportId)
+    : report;
+  const canonicalVersionBundle = plan ? canonicalIdentityRepairVersionBundle(plan) : null;
+  if (!version || !report || !originalJob || !item || !plan
+    || originalJob.pipelineVersion !== "identity_creative_v1"
+    || item.pipelineVersion !== "identity_creative_v1"
+    || plan.pipelineVersion !== "identity_creative_v1"
+    || version.taskId !== originalJob.taskId || item.taskId !== version.taskId || plan.taskId !== version.taskId
+    || report.promptOptimizationItemId !== item.id
+    || report.status !== "failed" || report.failureCategory !== "identity_fidelity") {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Identity fidelity repair requires a current failed server-owned report and generation context");
+  }
+  if (repairBinding) {
+    const expectedJobVersionBundle = canonicalIdentityRepairVersionBundle(plan);
+    const requireLivePinnedReport = options.requireLivePinnedReport !== false;
+    if (repairBinding.repairJobKind !== "identity_fidelity_repair"
+      || repairBinding.sourceVersionId !== version.id
+      || repairBinding.promptOptimizationItemId !== item.id
+      || repairBinding.planId !== plan.id
+      || repairBinding.pinnedReportId !== report.id
+      || !normalizeString(repairBinding.pinnedReportSha256)
+      || fidelityReportSha256(report) !== repairBinding.pinnedReportSha256
+      || (requireLivePinnedReport && (!livePinnedReport
+        || fidelityReportSha256(livePinnedReport) !== repairBinding.pinnedReportSha256))
+      || !sameIdentityValue(repairBinding.canonicalVersionBundle, expectedJobVersionBundle)
+      || !sameIdentityValue(repairBinding.canonicalProviderRequestContract, originalJob.providerRequestContract)) {
+      throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+        "Pinned identity fidelity repair context no longer matches canonical server state");
+    }
+  } else if (!normalizeString(version.verificationReportSha256)
+    || fidelityReportSha256(report) !== version.verificationReportSha256) {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Identity fidelity report no longer matches its server-owned verification snapshot");
+  }
+  const trusted = assertIdentityGenerationProvenance(originalJob, db);
+  const repairPlan = planFidelityRepair({
+    report,
+    productIdentityIr: trusted.finalRequestContext.productIdentityIr,
+    generatedAsset: db.assets.find((asset) => asset.id === version.assetId),
+    resolvedCreative: trusted.finalRequestContext.resolvedCreative,
+    providerCapabilities: { guidedEdit: originalJob.operationMode === "guided_edit" }
+  });
+  if (repairPlan.repairMode !== "guided_edit"
+    || !sameIdentityValue(report.repairPlan, repairPlan)) {
+    throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+      "Persisted fidelity repair plan no longer matches canonical server state");
+  }
+  const repairExecution = compileCanonicalIdentityRepairExecutionPackage(db, plan, item, repairPlan);
+  const repairPermissions = identityRepairPermissions(plan.productIdentityIr, repairPlan);
+  return {
+    version, report, originalJob, item, plan, trusted, repairPlan, repairExecution, repairPermissions,
+    canonicalVersionBundle
+  };
+}
+
+function strictIdentityNegativeInstructionTexts(value) {
+  if (!Array.isArray(value) || value.some((entry) => (
+    typeof entry !== "string" || !entry.trim() || entry !== entry.trim()
+  ))) {
+    identityProvenanceMismatch("Generation Job negativeInstructions must be an exact string array");
+  }
+  return [...value];
+}
+
+function assertIdentityGenerationProvenance(jobLike, db) {
+  const repairBinding = fidelityRepairBindingForJob(db, jobLike?.id);
+  const hasRepairMarkers = Boolean(jobLike?.repairOfVersionId
+    || jobLike?.fidelityRepairReportId || jobLike?.fidelityRepairPlan);
+  if (!repairBinding && hasRepairMarkers) {
+    identityProvenanceMismatch("Fidelity repair Job is missing its server-owned repair context");
+  }
+  if (!repairBinding && jobLike?.pipelineVersion !== "identity_creative_v1") return null;
+  if (repairBinding && (repairBinding.repairJobKind !== "identity_fidelity_repair"
+    || repairBinding.canonicalPipelineVersion !== "identity_creative_v1"
+    || jobLike?.pipelineVersion !== repairBinding.canonicalPipelineVersion)) {
+    identityProvenanceMismatch("Fidelity repair Job pipeline does not match its server-owned repair context");
+  }
+  const itemId = normalizeString(jobLike.promptOptimizationItemId);
+  const item = itemId && db.promptOptimizationItems?.find((candidate) => candidate.id === itemId);
+  if (!item || item.taskId !== jobLike.taskId || item.pipelineVersion !== "identity_creative_v1") {
+    identityProvenanceMismatch("Prompt Item is missing or belongs to another pipeline/task");
+  }
+  const plan = db.promptOptimizationPlans?.find((candidate) => candidate.id === item.planId);
+  if (!plan || plan.taskId !== jobLike.taskId || plan.status !== "confirmed"
+    || plan.pipelineVersion !== "identity_creative_v1" || !plan.productIdentityIr) {
+    identityProvenanceMismatch("confirmed identity Plan is missing");
+  }
+  const rebuilt = assertCanonicalIdentityPromptItem(db, plan, item);
+  const canonicalJobVersionBundle = canonicalIdentityJobVersionBundle(plan);
+  const actualJobVersionBundle = Object.fromEntries(Object.keys(canonicalJobVersionBundle)
+    .map((field) => [field, normalizeString(jobLike[field])]));
+  if (!sameIdentityValue(actualJobVersionBundle, canonicalJobVersionBundle)) {
+    identityProvenanceMismatch("Generation Job version bundle does not match its confirmed Plan and Provider registry");
+  }
+  let canonicalExecution = rebuilt.canonical;
+  let fidelityRepairPlan;
+  const { creativeItem, hardRequirements } = rebuilt;
+  if (repairBinding || hasRepairMarkers) {
+    const acceptedUpstreamTask = jobLike.slots?.some((slot) => normalizeString(slot?.upstreamTaskId)
+      && db.auditLogs?.some((entry) => entry.action === "generation.provider_request_compiled"
+        && entry.entityId === jobLike.id
+        && entry.metadata?.slotId === slot.id
+        && entry.metadata?.attempt === Number(slot.attemptCount)
+        && entry.metadata?.snapshot));
+    const repairContext = canonicalIdentityRepairContext(
+      db,
+      repairBinding.sourceVersionId,
+      repairBinding,
+      { requireLivePinnedReport: !acceptedUpstreamTask }
+    );
+    const expectedKey = identityRepairIdempotencyKey(repairContext.version.id, repairContext.plan.id);
+    if (jobLike.parentVersionId !== repairContext.version.id
+      || jobLike.fidelityRepairReportId !== repairContext.report.id
+      || jobLike.idempotencyKey !== expectedKey
+      || item.id !== repairContext.item.id
+      || !sameIdentityValue(jobLike.fidelityRepairPlan, repairContext.repairPlan)
+      || !sameIdentityValue(normalizeStringArray(jobLike.allowedChanges), repairContext.repairPermissions.allowedChanges)
+      || !sameIdentityValue(normalizeStringArray(jobLike.lockedElements), repairContext.repairPermissions.lockedElements)) {
+      identityProvenanceMismatch("Fidelity repair Job does not match its current failed anchor report");
+    }
+    canonicalExecution = repairContext.repairExecution;
+    fidelityRepairPlan = repairContext.repairPlan;
+  }
+  const providerRequestContract = identityProviderRequestContract(jobLike);
+  const actualProviderRequestContract = {
+    providerContractVersion: normalizeString(jobLike.providerContractVersion),
+    provider: normalizeString(jobLike.modelConfig?.provider),
+    model: normalizeString(jobLike.modelConfig?.model),
+    size: normalizeString(jobLike.modelConfig?.size),
+    resolution: normalizeString(jobLike.modelConfig?.resolution),
+    requestedCount: Number(jobLike.requestedCount),
+    operationMode: normalizeString(jobLike.operationMode)
+  };
+  if (!sameIdentityValue(actualProviderRequestContract, providerRequestContract)) {
+    identityProvenanceMismatch("Generation Job model configuration does not match its server-owned Provider request contract");
+  }
+
+  const identityManifest = strictIdentityManifest(plan.productIdentityIr.referenceAssets, "ProductIdentityIR referenceAssets");
+  const styleAssetIds = normalizeStringArray(plan.styleReferenceAssetIds);
+  const expectedManifest = [
+    ...identityManifest,
+    ...styleAssetIds.map((assetId, index) => ({
+      assetId,
+      role: "style_reference",
+      order: identityManifest.length + index
+    }))
+  ];
+  const canonical = expectedManifest.filter((entry) => entry.role === "canonical_product_identity");
+  if (canonical.length !== 1
+    || identityManifest.some((entry) => !["canonical_product_identity", "product_identity_detail"].includes(entry.role))
+    || new Set(expectedManifest.map((entry) => entry.assetId)).size !== expectedManifest.length) {
+    identityProvenanceMismatch("server-owned reference linkage is invalid");
+  }
+
+  const itemManifest = strictIdentityManifest(canonicalExecution.assetManifest, "canonical Prompt Item assetManifest");
+  if (!sameIdentityValue(itemManifest, expectedManifest)
+    || !sameIdentityValue(normalizeStringArray(item.standardAssetIds), identityManifest.map((entry) => entry.assetId))
+    || !sameIdentityValue(normalizeStringArray(item.styleReferenceAssetIds), styleAssetIds)) {
+    identityProvenanceMismatch("Prompt Item assets do not match its Plan");
+  }
+  if (expectedManifest.some((entry) => !db.assets?.some((asset) => asset.id === entry.assetId && asset.taskId === jobLike.taskId))) {
+    identityProvenanceMismatch("a server-owned reference asset is unavailable");
+  }
+
+  const jobManifest = strictIdentityManifest(jobLike.prompt?.assetManifest, "Generation Job assetManifest");
+  const expectedInputAssetIds = expectedManifest.map((entry) => entry.assetId);
+  const expectedAssetRoles = {
+    sourceImageId: canonical[0].assetId,
+    replacementReferenceIds: [],
+    referenceIds: expectedManifest.filter((entry) => entry.role !== "canonical_product_identity").map((entry) => entry.assetId)
+  };
+  if (!sameIdentityValue(jobManifest, itemManifest)
+    || !sameIdentityValue(normalizeStringArray(jobLike.inputAssetIds), expectedInputAssetIds)
+    || !sameIdentityValue(normalizeAssetRoles(jobLike.assetRoles), expectedAssetRoles)
+    || jobLike.operationMode !== "guided_edit") {
+    identityProvenanceMismatch("Generation Job reference roles do not match its Prompt Item");
+  }
+  const renderedPromptText = normalizeString(canonicalExecution.renderedPromptText);
+  const negativeInstructionTexts = nanoNegativeInstructionTexts(canonicalExecution.negativeInstructions);
+  const jobNegativeInstructionTexts = strictIdentityNegativeInstructionTexts(jobLike.prompt?.negativeInstructions);
+  if (!normalizeString(canonicalExecution.inputFingerprint)
+    || normalizeString(jobLike.prompt?.inputFingerprint) !== normalizeString(canonicalExecution.inputFingerprint)
+    || !renderedPromptText
+    || normalizeString(jobLike.prompt?.userPrompt) !== renderedPromptText
+    || normalizeString(jobLike.prompt?.renderedPromptText) !== renderedPromptText
+    || !sameIdentityValue(jobNegativeInstructionTexts, negativeInstructionTexts)) {
+    identityProvenanceMismatch("Generation Job prompt provenance does not match its Prompt Item");
+  }
+  const expectedProviderPrompt = requestPrompt({
+    pipelineVersion: "identity_creative_v1",
+    prompt: { renderedPromptText, negativeInstructions: negativeInstructionTexts }
+  });
+  const itemResolvedCreative = canonicalExecution.resolvedCreative;
+  const itemCopy = creativeItem.copy;
+
+  return {
+    inputAssetIds: [...expectedInputAssetIds],
+    prompt: {
+      ...jobLike.prompt,
+      userPrompt: renderedPromptText,
+      renderedPromptText,
+      negativeInstructions: [...negativeInstructionTexts],
+      assetManifest: expectedManifest.map((entry) => ({ ...entry })),
+      inputFingerprint: normalizeString(canonicalExecution.inputFingerprint)
+    },
+    assetRoles: {
+      sourceImageId: expectedAssetRoles.sourceImageId,
+      replacementReferenceIds: [],
+      referenceIds: [...expectedAssetRoles.referenceIds]
+    },
+    finalRequestContext: {
+      productIdentityIr: clone(plan.productIdentityIr),
+      ...(fidelityRepairPlan ? { fidelityRepairPlan: clone(fidelityRepairPlan) } : {}),
+      resolvedCreative: {
+        ...clone(itemResolvedCreative),
+        forbidden: clone(forbiddenPhraseValues(Array.isArray(hardRequirements.forbidden) ? hardRequirements.forbidden : [])),
+        copy: clone(itemCopy)
+      },
+      assetManifest: expectedManifest.map((entry) => ({ ...entry })),
+      suiteContext: {
+        expectedPromptSha256: crypto.createHash("sha256").update(expectedProviderPrompt).digest("hex"),
+        expectedNegativeInstructions: [...negativeInstructionTexts],
+        expectedProviderRequestContract: clone(providerRequestContract),
+        identityCoverage: clone(canonicalExecution.identityCoverage),
+        currentSlotInstanceId: normalizeString(item.slotInstanceId),
+        diversityAssignment: clone(creativeItem.diversityAssignment),
+        assignments: clone(plan.diversityAssignments),
+        constraintDecisions: clone(canonicalExecution.constraintDecisions)
+      }
+    }
+  };
+}
+
 function normalizeInput(task, input = {}) {
   const imageType = normalizeString(input.imageType) || task.imageTypes?.[0] || "main";
   if (!IMAGE_TYPES.has(imageType)) throw createHttpError(400, "VALIDATION_ERROR", "imageType is not supported");
@@ -89,12 +473,14 @@ function normalizeInput(task, input = {}) {
   const prompt = input.prompt && typeof input.prompt === "object" ? input.prompt : {};
   if (!normalizeString(prompt.userPrompt)) throw createHttpError(400, "VALIDATION_ERROR", "prompt.userPrompt is required");
   const operationMode = normalizeString(input.operationMode) || "generate";
+  const pipelineVersion = resolvePipelineVersion(input);
   const assetRoles = normalizeAssetRoles(input.assetRoles);
   const editRegion = normalizeEditRegion(input.editRegion);
   const lockedElements = normalizeStringArray(input.lockedElements);
   const allowedChanges = normalizeStringArray(input.allowedChanges);
   if (["exact_edit", "guided_edit"].includes(operationMode)) {
-    if (task.workflowType !== "precision") {
+    const identityGuidedEdit = pipelineVersion === "identity_creative_v1" && operationMode === "guided_edit";
+    if (!identityGuidedEdit && task.workflowType !== "precision") {
       throw createHttpError(409, "WORKFLOW_TYPE_MISMATCH", `${operationMode} requires a precision task`);
     }
     if (!assetRoles.sourceImageId || !lockedElements.length || !allowedChanges.length) {
@@ -120,12 +506,17 @@ function normalizeInput(task, input = {}) {
       provider: normalizeString(input.modelConfig?.provider) || normalizeString(process.env.AI_PROVIDER) || "mock",
       model: normalizeString(input.modelConfig?.model),
       size: normalizeString(input.modelConfig?.size) || "1:1",
+      resolution: normalizeString(input.modelConfig?.resolution),
       quality: normalizeString(input.modelConfig?.quality) || "draft",
       seed: Number.isFinite(Number(input.modelConfig?.seed)) ? Number(input.modelConfig.seed) : undefined
     },
     parentVersionId: normalizeString(input.parentVersionId),
     canvasSlotId: normalizeString(input.canvasSlotId),
     promptOptimizationItemId: normalizeString(input.promptOptimizationItemId),
+    pipelineVersion,
+    compilerVersion: normalizeString(input.compilerVersion),
+    identitySchemaVersion: normalizeString(input.identitySchemaVersion),
+    providerContractVersion: normalizeString(input.providerContractVersion),
     idempotencyKey: normalizeString(input.idempotencyKey),
     operationMode,
     precisionOperationId: normalizeString(input.precisionOperationId),
@@ -200,7 +591,30 @@ async function createGenerationJob(taskId, input, actorInput) {
   const task = db.tasks.find((item) => item.id === taskId);
   if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
   requireOwnerWrite(actor, task.ownerUserId);
-  const normalized = normalizeInput(task, { ...input, createdBy: actor.id });
+  let normalized = normalizeInput(task, { ...input, createdBy: actor.id });
+  assertPipelineCreationEnabled(normalized.pipelineVersion);
+  if (normalized.pipelineVersion === "identity_creative_v1") {
+    const providerRequestContract = createIdentityProviderRequestContract(normalized);
+    normalized = {
+      ...normalized,
+      providerRequestContract,
+      providerContractVersion: providerRequestContract.providerContractVersion,
+      operationMode: providerRequestContract.operationMode,
+      requestedCount: providerRequestContract.requestedCount,
+      modelConfig: {
+        ...normalized.modelConfig,
+        provider: providerRequestContract.provider,
+        model: providerRequestContract.model,
+        size: providerRequestContract.size,
+        resolution: providerRequestContract.resolution
+      }
+    };
+    normalized = { ...normalized, ...assertIdentityGenerationProvenance({
+      taskId,
+      ...normalized,
+      prompt: { ...normalized.prompt, negativeInstructions: input?.prompt?.negativeInstructions }
+    }, db) };
+  }
   if (task.clientSubmissionId && !normalized.idempotencyKey) {
     throw createHttpError(400, "VALIDATION_ERROR", "idempotencyKey is required for a workspace task submission");
   }
@@ -225,6 +639,11 @@ async function createGenerationJob(taskId, input, actorInput) {
     parentVersionId: normalized.parentVersionId || undefined,
     canvasSlotId: normalized.canvasSlotId || undefined,
     promptOptimizationItemId: normalized.promptOptimizationItemId || undefined,
+    pipelineVersion: normalized.pipelineVersion,
+    compilerVersion: normalized.compilerVersion || undefined,
+    identitySchemaVersion: normalized.identitySchemaVersion || undefined,
+    providerContractVersion: normalized.providerContractVersion || undefined,
+    providerRequestContract: normalized.providerRequestContract || undefined,
     idempotencyKey: normalized.idempotencyKey || undefined,
     operationMode: normalized.operationMode,
     precisionOperationId: normalized.precisionOperationId || undefined,
@@ -253,6 +672,7 @@ async function createGenerationJob(taskId, input, actorInput) {
       queuedJob = existing;
       return current;
     }
+    assertIdentityGenerationProvenance(job, current);
     queuedJob = job;
     return appendAuditLog({
       ...current,
@@ -270,6 +690,128 @@ async function createGenerationJob(taskId, input, actorInput) {
     });
   });
   return { job: queuedJob };
+}
+
+async function createFidelityRepairJob(versionId, actorInput) {
+  const actor = normalizeActor(actorInput);
+  const initial = await readDatabase();
+  const sourceVersion = initial.generatedVersions.find((candidate) => candidate.id === versionId);
+  const sourceJob = sourceVersion && initial.generationJobs.find((candidate) => candidate.id === sourceVersion.jobId);
+  if (sourceJob) assertPipelineCreationEnabled(sourceJob.pipelineVersion || "legacy_v5");
+  const initialBinding = fidelityRepairBindingForSource(initial, versionId);
+  const initialContext = canonicalIdentityRepairContext(initial, versionId, initialBinding);
+  const task = initial.tasks.find((candidate) => candidate.id === initialContext.version.taskId);
+  if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+  requireOwnerWrite(actor, task.ownerUserId);
+  if (task.sidebarHiddenAt) {
+    throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+  }
+  assertPipelineCreationEnabled("identity_creative_v1");
+  let result;
+  await updateDatabase((db) => {
+    const existingBinding = fidelityRepairBindingForSource(db, versionId);
+    const context = canonicalIdentityRepairContext(db, versionId, existingBinding);
+    const currentTask = db.tasks.find((candidate) => candidate.id === context.version.taskId);
+    if (!currentTask) ownershipInconsistent(actor, "Generated version parent task is missing");
+    requireOwnerWrite(actor, currentTask.ownerUserId);
+    if (currentTask.sidebarHiddenAt) {
+      throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
+    }
+    const idempotencyKey = identityRepairIdempotencyKey(versionId, context.plan.id);
+    const existing = db.generationJobs.find((candidate) => candidate.idempotencyKey === idempotencyKey);
+    if (existing) {
+      if (existing.repairOfVersionId !== versionId
+        || existing.fidelityRepairReportId !== context.report.id
+        || !sameIdentityValue(existing.fidelityRepairPlan, context.repairPlan)
+        || existing.pipelineVersion !== context.originalJob.pipelineVersion
+        || !sameIdentityValue(existing.providerRequestContract, context.originalJob.providerRequestContract)) {
+        throw createHttpError(409, "FIDELITY_REPAIR_CONTEXT_INVALID",
+          "Existing identity fidelity repair job does not match canonical server state");
+      }
+      assertIdentityGenerationProvenance(existing, db);
+      result = existing;
+      return db;
+    }
+    const now = new Date().toISOString();
+    const id = createId("job");
+    const original = context.originalJob;
+    const canonicalJobVersionBundle = canonicalIdentityJobVersionBundle(context.plan);
+    const repairJob = withSummary({
+      id,
+      taskId: original.taskId,
+      workflowType: original.workflowType,
+      imageType: original.imageType,
+      inputAssetIds: [...original.inputAssetIds],
+      prompt: {
+        ...clone(original.prompt),
+        userPrompt: context.repairExecution.renderedPromptText,
+        renderedPromptText: context.repairExecution.renderedPromptText,
+        negativeInstructions: nanoNegativeInstructionTexts(context.repairExecution.negativeInstructions),
+        assetManifest: clone(context.repairExecution.assetManifest),
+        inputFingerprint: context.repairExecution.inputFingerprint
+      },
+      modelConfig: clone(original.modelConfig),
+      parentVersionId: versionId,
+      canvasSlotId: original.canvasSlotId,
+      promptOptimizationItemId: original.promptOptimizationItemId,
+      ...canonicalJobVersionBundle,
+      providerRequestContract: clone(original.providerRequestContract),
+      idempotencyKey,
+      operationMode: original.operationMode,
+      assetRoles: clone(original.assetRoles),
+      editRegion: original.editRegion,
+      lockedElements: [...context.repairPermissions.lockedElements],
+      allowedChanges: [...context.repairPermissions.allowedChanges],
+      revisionBudgetMs: original.revisionBudgetMs,
+      versionNumber: nextVersionNumber(db.generatedVersions, original.taskId, original.imageType, versionId),
+      createdBy: actor.id,
+      repairOfVersionId: versionId,
+      fidelityRepairReportId: context.report.id,
+      fidelityRepairPlan: clone(context.repairPlan),
+      createdAt: now
+    }, createSlots(id, 1));
+    const repairBinding = {
+      id: createId("fidelity_repair_context"),
+      jobId: repairJob.id,
+      repairJobKind: "identity_fidelity_repair",
+      sourceVersionId: context.version.id,
+      promptOptimizationItemId: context.item.id,
+      planId: context.plan.id,
+      pinnedReportId: context.report.id,
+      pinnedReportSha256: fidelityReportSha256(context.report),
+      pinnedReportSnapshot: clone(context.report),
+      canonicalPipelineVersion: "identity_creative_v1",
+      canonicalVersionBundle: clone(context.canonicalVersionBundle),
+      canonicalProviderRequestContract: clone(original.providerRequestContract),
+      createdAt: now
+    };
+    const dbWithRepairBinding = {
+      ...db,
+      fidelityRepairContexts: [repairBinding, ...db.fidelityRepairContexts]
+    };
+    assertIdentityGenerationProvenance(repairJob, dbWithRepairBinding);
+    result = repairJob;
+    return appendAuditLog({
+      ...dbWithRepairBinding,
+      tasks: db.tasks.map((candidate) => candidate.id === currentTask.id
+        ? { ...candidate, status: "generating", updatedAt: now }
+        : candidate),
+      generationJobs: [repairJob, ...db.generationJobs]
+    }, {
+      actorId: actor.id,
+      action: "verification.repair_requested",
+      entityType: "generationJob",
+      entityId: repairJob.id,
+      metadata: {
+        taskId: repairJob.taskId,
+        versionId,
+        verificationReportId: context.report.id,
+        failedAnchors: [...context.repairPlan.failedAnchors]
+      },
+      createdAt: now
+    });
+  });
+  return { job: result };
 }
 
 async function updateSlot(jobId, slotId, status, extra = {}) {
@@ -392,6 +934,8 @@ async function failSlot(jobId, slotId, error, context = {}) {
       errorMessage: diagnostic.errorMessage,
       failureCategory: diagnostic.failureCategory,
       statusCode: diagnostic.statusCode,
+      errorCode: diagnostic.errorCode,
+      details: diagnostic.details,
       upstreamTaskId: diagnostic.upstreamTaskId,
       providerStatus: diagnostic.providerStatus,
       completedAt
@@ -475,7 +1019,9 @@ async function finishPromptVerification(jobId, slotId, versionId, assetId) {
   const completedAt = new Date().toISOString();
   const verificationStatus = verification.report.status;
   const slotStatus = verificationStatus === "passed" ? "succeeded" : verificationStatus;
-  const failedChecks = verification.report.checks.filter((check) => check.state === "mismatch");
+  const failedChecks = verification.report.checks.filter((check) => (
+    check.state === "mismatch" || check.status === "failed"
+  ));
   const finalJob = await updateSlot(jobId, slotId, slotStatus, {
     assetId,
     versionId,
@@ -484,7 +1030,7 @@ async function finishPromptVerification(jobId, slotId, versionId, assetId) {
     verificationScore: verification.report.score,
     failureCategory: slotStatus === "failed" ? "product_fidelity" : undefined,
     errorMessage: slotStatus === "failed"
-      ? `产品保真失败：${failedChecks.map((check) => check.reason || check.key).join("；")}`
+      ? `产品保真失败：${failedChecks.map((check) => check.reason || check.anchorId || check.key).join("；")}`
       : undefined,
     completedAt
   });
@@ -563,7 +1109,7 @@ async function resumeSlotVerification(jobId, slotId) {
   if (!slot || slot.status !== "verifying" || !slot.versionId || !slot.assetId) {
     throw createHttpError(409, "VERIFICATION_CONTEXT_MISSING", "Pending fidelity verification context is incomplete");
   }
-  if (!isFidelityVerificationEnabled()) return finishWithoutVerification(jobId, slotId);
+  if (!isFidelityVerificationEnabled({ pipelineVersion: detail.job.pipelineVersion || "legacy_v5" }, process.env)) return finishWithoutVerification(jobId, slotId);
   return finishPromptVerification(jobId, slotId, slot.versionId, slot.assetId);
 }
 
@@ -664,7 +1210,7 @@ async function completeSlot(jobId, slotId, output) {
     throw createHttpError(409, "GENERATION_SLOT_NOT_SAVING", "Generation slot is not ready to persist output");
   }
   const requiresVerification = Boolean(initialJob.promptOptimizationItemId || initialJob.precisionOperationId);
-  const shouldVerify = requiresVerification && isFidelityVerificationEnabled();
+  const shouldVerify = requiresVerification && isFidelityVerificationEnabled({ pipelineVersion: initialJob.pipelineVersion || "legacy_v5" }, process.env);
   const persisted = await persistGeneratedOutput({ job: initialJob, slot: initialSlot, output });
   let result;
   let lostRaceResult;
@@ -758,10 +1304,10 @@ function buildGenerationJobDetail(db, id) {
   if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
   const versions = db.generatedVersions.filter((version) => version.jobId === id).sort((a, b) => a.candidateIndex - b.candidateIndex);
   return {
-    job,
+    job: job.pipelineVersion ? job : { ...job, pipelineVersion: "legacy_v5" },
     versions,
     assets: db.assets.filter((asset) => versions.some((version) => version.assetId === asset.id)),
-    fidelityVerificationEnabled: isFidelityVerificationEnabled()
+    fidelityVerificationEnabled: isFidelityVerificationEnabled({ pipelineVersion: job.pipelineVersion || "legacy_v5" }, process.env)
   };
 }
 
@@ -786,7 +1332,7 @@ async function getGenerationJob(id, actorInput) {
 }
 
 module.exports = {
-  completeSlot, createGenerationJob, failSlot, getGenerationJob,
+  assertIdentityGenerationProvenance, canonicalIdentityRepairContext, completeSlot, createFidelityRepairJob, createGenerationJob, failSlot, getGenerationJob,
   markSlotPolling, markSlotProgress, markSlotRunning, markSlotSaving, markSlotSubmitting,
   markSlotWaitingRecovery, queueSlotAttempt, resetSlot, resumeSlotVerification,
   persistGeneratedOutput, retryPromptVerification

@@ -1,5 +1,6 @@
 const { Pool } = require("pg");
 const { emptyDatabase } = require("./jsonRepository");
+const { ensureCommerceSchema } = require("./commerceSchema");
 
 const collections = Object.keys(emptyDatabase);
 const MUTATION_LOCK_KEYS = [1179795789, 1447119954];
@@ -53,6 +54,7 @@ async function ensureDatabase() {
           PRIMARY KEY (job_id, slot_id)
         );
       `);
+      await ensureCommerceSchema(getPool());
     })().catch((error) => {
       databaseReady = undefined;
       throw error;
@@ -169,8 +171,14 @@ async function claimImageProcessingJob(jobId, claim) {
   });
 }
 
-async function claimGenerationSlot(jobId, slotId, claim) {
+async function claimGenerationSlot(jobId, slotId, claim, options = {}) {
+  if (typeof options.beforePersistClaim === "function") {
+    options.beforePersistClaim(options.pipelineContext);
+  }
   await ensureDatabase();
+  if (typeof options.beforePersistClaim === "function") {
+    options.beforePersistClaim(options.pipelineContext);
+  }
   const result = await getPool().query(
     `INSERT INTO generation_slot_claims (
        job_id, slot_id, claim_id, worker_id, lease_expires_at, updated_at

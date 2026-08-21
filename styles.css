@@ -9841,6 +9841,54 @@ html[data-theme="day"] .user-card {
   font-size: 12px;
 }
 
+.temu-pipeline-mode {
+  display: grid;
+  gap: 7px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.temu-pipeline-mode > span { font-weight: 700; }
+.temu-pipeline-mode select { min-height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-raised); color: var(--text); }
+.temu-pipeline-mode small { color: var(--text-muted); line-height: 1.5; }
+
+.temu-legacy-inputs {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 14px 14px;
+  background: var(--surface-soft);
+}
+
+.temu-legacy-inputs > summary { padding: 14px 0; cursor: pointer; font-weight: 700; }
+
+.identity-confirmation-card {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--mint) 45%, var(--line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--mint) 7%, var(--surface-raised));
+}
+
+.identity-confirmation-card[hidden] { display: none; }
+.identity-confirmation-card header h3,
+.identity-confirmation-card header small,
+.identity-confirmation-card h4,
+.identity-confirmation-card p { margin: 0; }
+.identity-confirmation-card header small { color: var(--mint); font-weight: 800; letter-spacing: .08em; }
+.identity-confirmation-card header h3 { margin-top: 5px; font-size: 17px; }
+.identity-confirmation-card section { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid var(--line); }
+.identity-confirmation-card ul,
+.identity-confirmation-card ol { margin: 0; padding-left: 20px; color: var(--muted); }
+.identity-confirmation-card li + li { margin-top: 5px; }
+.identity-confirmation-card label { display: grid; gap: 7px; }
+.identity-confirmation-card textarea { min-height: 70px; resize: vertical; }
+
 .temu-generation-result {
   border-top: 1px solid var(--line);
 }
@@ -11281,3 +11329,36 @@ html[data-theme="day"] body[data-view="single"] .single-generated-art {
     grid-column: auto;
   }
 }
+/* Temu commerce dashboard */
+.commerce-view { display:none; gap:18px; }
+.commerce-view.active { display:grid; }
+.commerce-heading, .commerce-card > header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.commerce-heading p, .commerce-card header p { margin:0 0 4px; color:var(--muted); font-size:11px; letter-spacing:.14em; }
+.commerce-heading h2, .commerce-card h3 { margin:0; }
+.commerce-fixture-banner { padding:11px 14px; border:1px solid rgba(222,153,36,.35); border-radius:12px; background:rgba(255,225,159,.28); color:#8b5a00; font-weight:700; }
+.commerce-filters { display:grid; grid-template-columns:1fr 1.5fr .8fr .8fr; gap:12px; align-items:end; padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.commerce-filters label, .commerce-action-form label { display:grid; gap:6px; }
+.commerce-filters label span, .commerce-action-form label span { font-size:12px; color:var(--muted); }
+.commerce-filters select, .commerce-filters input, .commerce-action-form input, .commerce-action-form select { min-height:42px; border:1px solid var(--line); border-radius:10px; padding:0 11px; background:var(--surface); color:var(--text); }
+#commerceSyncStatus { grid-column:1/-1; margin:0; color:var(--muted); }
+.commerce-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+.commerce-kpis article { display:grid; gap:8px; min-height:126px; padding:18px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.commerce-kpis span, .commerce-kpis small { color:var(--muted); }
+.commerce-kpis strong { font-size:27px; }
+.commerce-grid { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(280px,.8fr); gap:16px; }
+.commerce-card { padding:18px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.commerce-card header > span { color:var(--muted); font-size:12px; }
+#commerceTrendChart { width:100%; min-height:260px; margin-top:12px; overflow:visible; }
+.commerce-trend-line { stroke:#657ed4; stroke-width:3; }
+.commerce-data-point { fill:#657ed4; }
+.commerce-change-point { fill:#f09b54; stroke:#fff; stroke-width:3; }
+.commerce-timeline { display:grid; gap:12px; padding-left:22px; color:var(--muted); }
+.commerce-unavailable { padding:16px 18px; border:1px dashed var(--line); border-radius:16px; background:rgba(120,130,150,.06); }
+.commerce-unavailable p { margin:7px 0 0; color:var(--muted); line-height:1.7; }
+.commerce-write-panel { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.commerce-action-form { display:grid; gap:12px; padding:18px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.commerce-action-form h3 { margin:0; }
+.commerce-confirm { grid-template-columns:auto 1fr; align-items:center; }
+#commerceActionFeedback { grid-column:1/-1; margin:0; color:var(--muted); }
+@media (max-width: 980px) { .commerce-filters, .commerce-kpis { grid-template-columns:1fr 1fr; } .commerce-grid, .commerce-write-panel { grid-template-columns:1fr; } }
+@media (max-width: 620px) { .commerce-filters, .commerce-kpis { grid-template-columns:1fr; } }

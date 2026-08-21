@@ -55,7 +55,7 @@ function createFakeElement(id = "") {
       });
     },
     click() {
-      element.dispatchEvent({ type: "click" });
+      return element.dispatchEvent({ type: "click" });
     },
     dispatchEvent(event) {
       const dispatched = {
@@ -65,7 +65,7 @@ function createFakeElement(id = "") {
         currentTarget: element,
         target: event.target || element
       };
-      (listeners.get(dispatched.type) || []).forEach((listener) => listener(dispatched));
+      return Promise.all((listeners.get(dispatched.type) || []).map((listener) => listener(dispatched)));
     },
     getBoundingClientRect() {
       return { left: 0, top: 0, width: 0, height: 0 };
@@ -92,7 +92,14 @@ function createPrecisionBehaviorHarness(failedJob = {
     failureCategory: "unknown",
     errorMessage: "APIMart rejected the guided edit request"
   }]
-}, { includeSource = true, requestHandler = null, canMutate = () => true, ImageClass = class {} } = {}) {
+}, {
+  includeSource = true,
+  requestHandler = null,
+  pollJob = null,
+  selectSharedReferences = true,
+  canMutate = () => true,
+  ImageClass = class {}
+} = {}) {
   const elements = new Map();
   const byId = (id) => {
     if (!elements.has(id)) elements.set(id, createFakeElement(id));
@@ -148,11 +155,11 @@ function createPrecisionBehaviorHarness(failedJob = {
   const pollFeedback = [];
   const selectionStore = createSelectionStore();
   selectionStore.configure("precisionReplacementFile", { multiple: true });
-  selectionStore.replace("precisionReplacementFile", [sharedA]);
+  selectionStore.replace("precisionReplacementFile", selectSharedReferences ? [sharedA] : []);
   selectionStore.configure("precisionAngleFile", { multiple: true });
-  selectionStore.replace("precisionAngleFile", [sharedAngle]);
+  selectionStore.replace("precisionAngleFile", selectSharedReferences ? [sharedAngle] : []);
   selectionStore.configure("precisionLayoutFile", { multiple: true });
-  selectionStore.replace("precisionLayoutFile", [sharedLayout]);
+  selectionStore.replace("precisionLayoutFile", selectSharedReferences ? [sharedLayout] : []);
 
   const frameAssetLibrary = {
     get: (inputId) => selectionStore.get(inputId),
@@ -175,7 +182,10 @@ function createPrecisionBehaviorHarness(failedJob = {
     FrameAssetLibrary: frameAssetLibrary,
     FrameWorkspaceAccess: { canMutate },
     PrecisionRegionSelection: {},
-    PrecisionSourceMetadata: { deliveryLabel: () => "随原稿" },
+    PrecisionSourceMetadata: {
+      automaticBrief: () => ({ title: "Precision test", imageType: "main", outputSize: "1200x1200" }),
+      deliveryLabel: () => "随原稿"
+    },
     addEventListener() {},
     location: { origin: "https://example.test" }
   };
@@ -191,12 +201,14 @@ function createPrecisionBehaviorHarness(failedJob = {
   };
 
   const context = {
+    AbortController,
     Blob,
     FormData,
     GenerationLifecycle: {
       jobProgressCopy: () => "生成失败",
-      pollJob: async () => {
+      pollJob: async (options) => {
         pollFeedback.push(byId("precisionFeedback").textContent);
+        if (pollJob) return pollJob(options);
         return { job: failedJob };
       }
     },
@@ -215,6 +227,7 @@ function createPrecisionBehaviorHarness(failedJob = {
     byId,
     pollFeedback,
     referenceList: (inputId) => byId(`${inputId}List`),
+    replaceSelection: (inputId, assets) => selectionStore.replace(inputId, assets),
     requests,
     workspace: window.PrecisionWorkspace
   };
@@ -431,6 +444,129 @@ async function verifySameTaskReopenDuringRefreshWaitCompletesLatestProjection() 
   expect(harness.byId("precisionCurrentVersion").textContent.includes("V7"));
 }
 
+async function verifyStalePrecisionEditCannotMutateNewWorkspace() {
+  const pollStarted = deferred();
+  const pollGate = deferred();
+  const fixtureA = precisionWorkspaceFixture("task-a", "item-a", "user-a", "a");
+  const fixtureB = precisionWorkspaceFixture("task-b", "item-b", "user-b", "b");
+  let pollSignal = null;
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    selectSharedReferences: false,
+    pollJob(options) {
+      pollSignal = options.signal;
+      pollStarted.resolve();
+      return pollGate.promise;
+    },
+    requestHandler(url) {
+      if (url === "/api/tasks/task-a/precision-workspace") return fixtureA;
+      if (url === "/api/tasks/task-b/precision-workspace") return fixtureB;
+      if (url === "/api/precision-items/item-a/exact-edits") return { job: { id: "job-a" } };
+      throw new Error(`Unexpected concurrent precision request: ${url}`);
+    }
+  });
+
+  await harness.workspace.open({ taskId: "task-a", itemId: "item-a" });
+  const editA = harness.byId("precisionRunEdit").click();
+  await pollStarted.promise;
+  await harness.workspace.open({ taskId: "task-b", itemId: "item-b" });
+
+  const status = harness.byId("precisionCanvasStatus");
+  const feedback = harness.byId("precisionFeedback");
+  const preview = harness.byId("precisionCurrentPreview");
+  const checklist = harness.byId("precisionChecklist");
+  const button = harness.byId("precisionRunEdit");
+  status.textContent = "B status";
+  feedback.textContent = "B feedback";
+  preview.src = "/b-marker.png";
+  checklist.classList.remove("passed");
+  button.innerHTML = "B button";
+  button.disabled = true;
+  const bReadsBeforeCompletion = harness.requests.filter(
+    ({ url }) => url === "/api/tasks/task-b/precision-workspace"
+  ).length;
+
+  pollGate.resolve({ job: { status: "succeeded", slots: [] } });
+  await editA;
+
+  const bWorkspaceReads = harness.requests.filter(({ url }) => url === "/api/tasks/task-b/precision-workspace");
+  expect(pollSignal?.aborted === true, "Opening precision B aborts A polling");
+  expect(bWorkspaceReads.length === bReadsBeforeCompletion, "A completion cannot refresh B's workspace");
+  expect(status.textContent === "B status", "A completion cannot replace B status");
+  expect(feedback.textContent === "B feedback", "A completion cannot replace B feedback");
+  expect(preview.src === "/b-marker.png", "A completion cannot replace B preview");
+  expect(!checklist.classList.contains("passed"), "A completion cannot mark B checklist passed");
+  expect(button.innerHTML === "B button" && button.disabled, "A cleanup cannot change B run button");
+}
+
+async function verifyStalePrecisionPreparationCannotSubmitToNewWorkspace() {
+  const referenceStarted = deferred();
+  const referenceGate = deferred();
+  const fixtureA = precisionWorkspaceFixture("task-a", "item-a", "user-a", "a");
+  const fixtureB = precisionWorkspaceFixture("task-b", "item-b", "user-b", "b");
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    requestHandler(url) {
+      if (url === "/api/tasks/task-a/precision-workspace") return fixtureA;
+      if (url === "/api/tasks/task-b/precision-workspace") return fixtureB;
+      if (url === "/api/tasks/task-a/assets/from-reference-library") {
+        referenceStarted.resolve();
+        return referenceGate.promise;
+      }
+      if (url === "/api/precision-items/item-b/exact-edits") return { job: { id: "job-b-from-a" } };
+      throw new Error(`Unexpected preparation race request: ${url}`);
+    }
+  });
+
+  await harness.workspace.open({ taskId: "task-a", itemId: "item-a" });
+  harness.replaceSelection("precisionReplacementFile", [{
+    id: "reference-race", fileName: "race.png", url: "/race.png"
+  }]);
+  const editA = harness.byId("precisionRunEdit").click();
+  await referenceStarted.promise;
+  await harness.workspace.open({ taskId: "task-b", itemId: "item-b" });
+  referenceGate.resolve({ assets: [{
+    id: "task-a-reference",
+    type: "replacement_reference",
+    metadata: { precisionItemId: "item-a", referenceAssetId: "reference-a" }
+  }] });
+  await editA;
+
+  expect(
+    !harness.requests.some(({ url }) => url === "/api/precision-items/item-b/exact-edits"),
+    "A preparation cannot submit an exact edit under B"
+  );
+}
+
+async function verifyStaleNewPrecisionPreparationIsSilent() {
+  const taskCreateGate = deferred();
+  const fixtureB = precisionWorkspaceFixture("task-b", "item-b", "user-b", "b");
+  let creationSignal = null;
+  const harness = createPrecisionBehaviorHarness(undefined, {
+    requestHandler(url, options) {
+      if (url === "/api/tasks") {
+        creationSignal = options.signal;
+        return taskCreateGate.promise;
+      }
+      if (url === "/api/tasks/task-b/precision-workspace") return fixtureB;
+      throw new Error(`Unexpected new precision race request: ${url}`);
+    }
+  });
+
+  await harness.workspace.open();
+  const editA = harness.byId("precisionRunEdit").click();
+  await settleAsyncEvents();
+  expect(creationSignal != null, "A new precision edit starts workspace creation");
+  await harness.workspace.open({ taskId: "task-b", itemId: "item-b" });
+  harness.byId("precisionFeedback").textContent = "B feedback";
+  taskCreateGate.reject(Object.assign(new Error("A create aborted"), { name: "AbortError" }));
+  await editA;
+
+  expect(creationSignal?.aborted === true, "Opening precision B aborts A workspace creation");
+  expect(
+    harness.byId("precisionFeedback").textContent === "B feedback",
+    "A aborted workspace creation cannot replace B feedback"
+  );
+}
+
 async function verifyInjectedRequestClientBoundary() {
   const harness = createPrecisionBehaviorHarness();
   await harness.workspace.open({ taskId: "task-1", itemId: "item-1" });
@@ -510,6 +646,23 @@ async function verifyFailedGenerationErrorDisplay() {
   expect(
     terminalSlotHarness.byId("precisionCanvasStatus").textContent === "精修失败：Terminal slot failure",
     "A terminal slot overrides stale task-level recovery state"
+  );
+
+  const rawPolicyMessage = "Please try a new call. Your current call may be flagged as containing prohibited words or images.";
+  const policyHarness = createPrecisionBehaviorHarness({
+    status: "failed",
+    slots: [{ status: "failed", failureCategory: "content_policy", errorMessage: rawPolicyMessage }]
+  });
+  await policyHarness.workspace.open({ taskId: "task-1", itemId: "item-1" });
+  policyHarness.byId("precisionRunEdit").click();
+  await settleAsyncEvents();
+  expect(
+    policyHarness.byId("precisionFeedback").textContent === "输入图片或描述可能触发供应商内容审核，请调整后重试",
+    "Precision feedback localizes content-policy failures"
+  );
+  expect(
+    !policyHarness.byId("precisionCanvasStatus").textContent.includes("prohibited words or images"),
+    "Precision canvas never exposes raw Provider policy copy"
   );
 }
 
@@ -775,9 +928,12 @@ verifyInjectedRequestClientBoundary()
   .then(verifySameTaskPrecisionReopenOwnsFreshRequest)
   .then(verifySameTaskReopenDuringRefreshWaitCompletesLatestProjection)
   .then(verifySameTaskReopenDuringDimensionsWaitCompletesLatestProjection)
+  .then(verifyStalePrecisionEditCannotMutateNewWorkspace)
+  .then(verifyStalePrecisionPreparationCannotSubmitToNewWorkspace)
+  .then(verifyStaleNewPrecisionPreparationIsSilent)
   .then(verifyReplacementReferenceBehavior)
   .then(verifyFailedGenerationErrorDisplay)
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 135 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 140 }, null, 2)))
   .catch((error) => {
     console.error(error.stack || error.message);
     process.exitCode = 1;

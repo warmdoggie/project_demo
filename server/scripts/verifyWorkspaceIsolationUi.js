@@ -70,18 +70,18 @@ function createDom() {
   };
   const revisionTarget = get("[data-revision-target=background]");
   revisionTarget.dataset.revisionTarget = "background";
-  const standardInput = get("#temuStandardFiles");
-  standardInput.id = "temuStandardFiles";
-  const standardHint = get("#temuStandardFilesHint");
-  const standardField = get("#temuStandardFilesField");
+  const standardInput = get("#temuProductIdentityFiles");
+  standardInput.id = "temuProductIdentityFiles";
+  const standardHint = get("#temuProductIdentityFilesHint");
+  const standardField = get("#temuProductIdentityFilesField");
   standardField.querySelector = (selector) => selector === "small" ? standardHint : null;
   standardInput.closest = (selector) => selector === ".temu-upload-field" ? standardField : null;
-  const standardLibraryButton = get('[data-reference-library-target="temuStandardFiles"]');
-  standardLibraryButton.dataset.referenceLibraryTarget = "temuStandardFiles";
+  const standardLibraryButton = get('[data-reference-library-target="temuProductIdentityFiles"]');
+  standardLibraryButton.dataset.referenceLibraryTarget = "temuProductIdentityFiles";
   const singleProductCardButton = get('[data-product-card-workflow="single"]');
   singleProductCardButton.dataset.productCardWorkflow = "single";
   standardLibraryButton.textContent = "从素材库选择产品图";
-  get("#temuStandardLibrarySummary").hidden = true;
+  get("#temuProductIdentityLibrarySummary").hidden = true;
   const skuImageView = get("#skuImageView");
   skuImageView.querySelector = (selector) => get(selector);
   return {
@@ -193,13 +193,13 @@ async function main() {
   const userA = { id: "user_a", role: "designer", name: "A" };
 
   check(() => {
-    const summary = elements.get("#temuStandardLibrarySummary");
-    context.FrameAssetLibrary.replace("temuStandardFiles", [{
+    const summary = elements.get("#temuProductIdentityLibrarySummary");
+    context.FrameAssetLibrary.replace("temuProductIdentityFiles", [{
       id: "asset_a", fileName: "product-a.png", url: "/product-a.png"
     }]);
     assert.equal(summary.hidden, false);
     assert.match(summary.innerHTML, /product-a\.png/);
-    context.FrameAssetLibrary.replace("temuStandardFiles", []);
+    context.FrameAssetLibrary.replace("temuProductIdentityFiles", []);
     assert.equal(summary.hidden, true);
     assert.equal(summary.innerHTML, "", "Programmatic workspace clearing must clear the visible asset summary");
   });
@@ -1126,7 +1126,7 @@ async function main() {
   {
     const taskAsset = { id: "asset_task_owned_ui", workspaceAssetSource: "task", type: "product_standard" };
     const referenceAsset = { id: "asset_reference_ui", type: "product_standard" };
-    context.FrameAssetLibrary.replace("temuStandardFiles", [taskAsset, referenceAsset]);
+    context.FrameAssetLibrary.replace("temuProductIdentityFiles", [taskAsset, referenceAsset]);
     const previousFetch = context.fetch;
     context.fetch = async (url) => {
       if (String(url).includes("/api/reference-assets?limit=100")) {
@@ -1134,10 +1134,10 @@ async function main() {
       }
       return previousFetch(url);
     };
-    await elements.get('[data-reference-library-target="temuStandardFiles"]').click();
+    await elements.get('[data-reference-library-target="temuProductIdentityFiles"]').click();
     await elements.get("#referenceLibraryConfirm").click();
     check(() => assert.deepEqual(
-      context.FrameAssetLibrary.get("temuStandardFiles").map((asset) => asset.id),
+      context.FrameAssetLibrary.get("temuProductIdentityFiles").map((asset) => asset.id),
       ["asset_task_owned_ui", "asset_reference_ui"],
       "Reference-library confirmation must preserve hydrated task-owned assets"
     ));

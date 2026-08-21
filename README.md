@@ -460,3 +460,15 @@ npm run smoke:provider-live
 ```
 
 该命令使用通用非敏感提示词和临时存储目录，不上传公司素材，也不会输出密钥或完整供应商响应。
+
+## 领星 Temu 经营数据
+
+项目包含一套生产安全的领星 Temu 公共 OpenAPI 数据链路：店铺、SPU/SKC/SKU、供货价、销量、订单量、销售额，以及 FRAME 主图启用历史和趋势看板。默认模式为 `disabled`；开发可使用明确标记的合成 fixture；生产 `live` 模式只从服务端环境变量读取领星凭证。
+
+运行完整离线验收：
+
+```powershell
+npm.cmd run verify:commerce
+```
+
+配置、公开接口范围、指标口径和 live 上线门槛见 [第一阶段验证记录](docs/verification/lingxing-temu-public-openapi-phase-one.md)。曝光、点击、访客、加购、转化和竞品表现当前不在领星公开 OpenAPI 返回范围内，界面不会伪造这些数值。

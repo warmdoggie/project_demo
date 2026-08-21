@@ -24,17 +24,21 @@ function createFixture() {
     generatedImageCount: "9",
     adoptedImageCount: "8",
     adoptionRate: "88.9%",
+    firstGenerationAdoptionRate: "77.8%",
     message: ""
   };
   const resetMetrics = () => {
     dom.generatedImageCount = "0";
     dom.adoptedImageCount = "0";
     dom.adoptionRate = "0.0%";
+    dom.firstGenerationAdoptionRate = "--";
   };
   const renderMetrics = (metrics) => {
     dom.generatedImageCount = String(metrics.generatedImageCount);
     dom.adoptedImageCount = String(metrics.adoptedImageCount);
     dom.adoptionRate = `${(metrics.adoptionRate * 100).toFixed(1)}%`;
+    dom.firstGenerationAdoptionRate = metrics.firstGenerationAdoptionRate == null
+      ? "--" : `${(metrics.firstGenerationAdoptionRate * 100).toFixed(1)}%`;
   };
   const coordinator = createWorkspaceRefreshCoordinator({
     getIdentityKey: () => identityKey,
@@ -53,11 +57,13 @@ function createFixture() {
 assert.match(html, /id="workspaceGeneratedImageCount"/);
 assert.match(html, /id="workspaceAdoptedImageCount"/);
 assert.match(html, /id="workspaceAdoptionRate"/);
+assert.match(html, /id="workspaceFirstGenerationAdoptionRate"/);
 assert.match(html, /<script src="workspaceRefreshCoordinator\.js"><\/script>/);
 assert.match(app, /apiRequest\("\/api\/metrics\/generation-adoption"/);
 assert.match(app, /metrics\.generatedImageCount/);
 assert.match(app, /metrics\.adoptedImageCount/);
 assert.match(app, /formatAdoptionRate\(metrics\.adoptionRate\)/);
+assert.match(app, /formatOptionalRate\(metrics\.firstGenerationAdoptionRate\)/);
 assert.doesNotMatch(app, /metrics\.currentAdoptedCount|metrics\.cumulativeAdoptionCount/);
 assert.doesNotMatch(app, /const generatedCount = history\.length/);
 const renderWorkspaceSource = app.match(/async function renderWorkspace\(\)\s*\{[\s\S]*?\n\}\n\nfunction latestVersionForWorkflow/)?.[0];
@@ -75,15 +81,15 @@ async function main() {
       onFailure: (error) => { fixture.dom.message = error.message; }
     });
     assert.deepEqual(
-      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate],
-      ["0", "0", "0.0%"]
+      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate, fixture.dom.firstGenerationAdoptionRate],
+      ["0", "0", "0.0%", "--"]
     );
     fixture.changeIdentityWithoutInvalidation("user-b:operator");
     pending.resolve({ generatedImageCount: 10, adoptedImageCount: 4, adoptionRate: 0.4 });
     assert.equal((await refresh).status, "stale");
     assert.deepEqual(
-      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate],
-      ["0", "0", "0.0%"]
+      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate, fixture.dom.firstGenerationAdoptionRate],
+      ["0", "0", "0.0%", "--"]
     );
   }
 
@@ -98,12 +104,13 @@ async function main() {
     fixture.dom.generatedImageCount = "9";
     fixture.dom.adoptedImageCount = "8";
     fixture.dom.adoptionRate = "88.9%";
+    fixture.dom.firstGenerationAdoptionRate = "77.8%";
     pending.reject(new Error("Unauthorized"));
     assert.equal((await refresh).status, "failed");
     assert.equal(fixture.dom.message, "Unauthorized");
     assert.deepEqual(
-      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate],
-      ["0", "0", "0.0%"]
+      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate, fixture.dom.firstGenerationAdoptionRate],
+      ["0", "0", "0.0%", "--"]
     );
   }
 
@@ -121,17 +128,17 @@ async function main() {
       onSuccess: fixture.renderMetrics,
       onFailure: () => {}
     });
-    newer.resolve({ generatedImageCount: 20, adoptedImageCount: 5, adoptionRate: 0.25 });
+    newer.resolve({ generatedImageCount: 20, adoptedImageCount: 5, adoptionRate: 0.25, firstGenerationAdoptionRate: 0.4 });
     assert.equal((await newerRefresh).status, "applied");
     older.resolve({ generatedImageCount: 99, adoptedImageCount: 99, adoptionRate: 1 });
     assert.equal((await olderRefresh).status, "stale");
     assert.deepEqual(
-      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate],
-      ["20", "5", "25.0%"]
+      [fixture.dom.generatedImageCount, fixture.dom.adoptedImageCount, fixture.dom.adoptionRate, fixture.dom.firstGenerationAdoptionRate],
+      ["20", "5", "25.0%", "40.0%"]
     );
   }
 
-  console.log(JSON.stringify({ ok: true, cases: 14 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 17 }, null, 2));
 }
 
 main().catch((error) => {

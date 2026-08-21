@@ -1,4 +1,5 @@
 const { createHttpError } = require("../utils/errors");
+const { validateFinalGenerationRequest } = require("./finalGenerationRequestQualityGate");
 
 function signature(item) {
   const plan = item.creativePlan;
@@ -19,4 +20,4 @@ function validateCompiledSuite(items) {
   return true;
 }
 
-module.exports = { validateCompiledSuite };
+module.exports = { validateCompiledSuite, validateFinalGenerationRequest };

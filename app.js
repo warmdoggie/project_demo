@@ -593,6 +593,11 @@ const views = {
     eyebrow: "商品资料",
     title: "商品库管理"
   },
+  commerce: {
+    el: document.querySelector("#commerceView"),
+    eyebrow: "Temu 经营数据",
+    title: "商品图与经营表现"
+  },
   skuImage: {
     el: document.querySelector("#skuImageView"),
     eyebrow: "商品工具",
@@ -759,12 +764,14 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
 let visualAnnotationWorkspace = null;
+let commerceDashboard = null;
 const workspaceRefreshCoordinator = window.FrameWorkspaceRefreshCoordinator.createWorkspaceRefreshCoordinator({
   getIdentityKey: () => currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest",
   resetMetrics: () => {
     setText("#workspaceGeneratedImageCount", "0");
     setText("#workspaceAdoptedImageCount", "0");
     setText("#workspaceAdoptionRate", "0.0%");
+    setText("#workspaceFirstGenerationAdoptionRate", "--");
   }
 });
 let directVisualAnalysisWorkspace = null;
@@ -1121,6 +1128,14 @@ function showView(requestedName) {
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
   if (name === "productLibrary") loadProductCards();
+  if (name === "commerce" && !commerceDashboard) {
+    commerceDashboard = window.FrameCommerceDashboard.mount({
+      root: views.commerce.el,
+      request: apiRequest,
+      getCurrentUser: () => currentUser
+    });
+  }
+  if (name === "commerce") void commerceDashboard.open();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
   if (name === "visualResearch" && !directVisualAnalysisWorkspace) {
@@ -2439,7 +2454,7 @@ function syncProductCardWorkspaceUi(workflowType = null) {
   if (!workflowType || workflowType === "single") {
     updateProductCardSourceBadge("single", productCardWorkflowState.single.result);
   }
-  if (!workflowType || workflowType === "suite") renderLibrarySelectionSummary("temuStandardFiles");
+  if (!workflowType || workflowType === "suite") renderLibrarySelectionSummary("temuProductIdentityFiles");
   if (!workflowType || workflowType === "single") renderLibrarySelectionSummary("singleProductFile");
 }
 
@@ -2824,11 +2839,11 @@ function renderLibrarySelectionSummary(inputId) {
       : "从素材库选择";
     renderSingleMaterialSelection(inputId);
   }
-  if (inputId === "temuStandardFiles") {
-    renderTemuLibrarySelectionSummary(inputId, "temuStandardLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");
+  if (inputId === "temuProductIdentityFiles") {
+    renderTemuLibrarySelectionSummary(inputId, "temuProductIdentityLibrarySummary", "正面包装、Logo、色号与标签需清晰可读");
   }
-  if (inputId === "temuStyleReferenceFiles") {
-    renderTemuLibrarySelectionSummary(inputId, "temuStyleLibrarySummary", "只影响构图、光影和氛围，不改变产品");
+  if (inputId === "temuCreativeReferenceFiles") {
+    renderTemuLibrarySelectionSummary(inputId, "temuCreativeReferenceLibrarySummary", "只影响构图、光影和氛围，不改变产品");
   }
 }
 
@@ -4350,6 +4365,10 @@ function formatAdoptionRate(value) {
   return `${(normalized * 100).toFixed(1)}%`;
 }
 
+function formatOptionalRate(value) {
+  return value === null || value === undefined ? "--" : formatAdoptionRate(value);
+}
+
 async function renderWorkspace() {
   const message = document.querySelector("#workspaceMessage");
   if (message) {
@@ -4370,6 +4389,7 @@ async function renderWorkspace() {
       setText("#workspaceGeneratedImageCount", String(metrics.generatedImageCount));
       setText("#workspaceAdoptedImageCount", String(metrics.adoptedImageCount));
       setText("#workspaceAdoptionRate", formatAdoptionRate(metrics.adoptionRate));
+      setText("#workspaceFirstGenerationAdoptionRate", formatOptionalRate(metrics.firstGenerationAdoptionRate));
       setText("#workspaceTaskHint", tasks.length ? `最近 ${tasks.length} 条` : "暂无任务");
       setText("#systemUser", currentUser ? `${currentUser.name || currentUser.email} · ${roleLabel(currentUser.role)}` : "未登录");
       setText("#systemAuth", health.authRequired ? "已开启" : "未开启");

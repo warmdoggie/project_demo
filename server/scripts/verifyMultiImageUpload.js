@@ -128,7 +128,7 @@ for (const inputId of ["referenceFile", "suiteProductFile", "suiteReferenceFile"
   assert(new RegExp(`id="${inputId}"[^>]*multiple`).test(html), `${inputId} should allow native multi-selection`);
 }
 const reusableInputIds = [
-  "referenceFile", "temuStandardFiles", "temuStyleReferenceFiles",
+  "referenceFile", "temuProductIdentityFiles", "temuCreativeReferenceFiles",
   "suiteProductFile", "suiteReferenceFile", "singleProductFile", "singleReferenceFile",
   "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"
 ];
