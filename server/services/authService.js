@@ -22,7 +22,10 @@ function publicUser(user) {
     name: user.name,
     email: user.email,
     role: user.role,
-    status: user.status
+    status: user.status,
+    preferences: user.preferences?.imageModelId
+      ? { imageModelId: user.preferences.imageModelId }
+      : {}
   };
 }
 

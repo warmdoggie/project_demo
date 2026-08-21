@@ -1,0 +1,155 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const express = require("express");
+
+async function listen(app) {
+  return new Promise((resolve) => {
+    const server = app.listen(0, "127.0.0.1", () => resolve({
+      server,
+      baseUrl: `http://127.0.0.1:${server.address().port}`
+    }));
+  });
+}
+
+async function request(baseUrl, pathname, options = {}) {
+  const response = await fetch(`${baseUrl}${pathname}`, options);
+  return { response, payload: await response.json() };
+}
+
+function verifyCatalog() {
+  const {
+    DEFAULT_IMAGE_MODEL_ID,
+    assertSelectableImageModel,
+    listPublicImageModels
+  } = require("../config/imageModelCatalog");
+  const gemini = "gemini-3-pro-image-preview-official";
+  const gpt = "gpt-image-2";
+
+  assert.equal(DEFAULT_IMAGE_MODEL_ID, gemini, "Gemini is the system default");
+  assert.deepEqual(listPublicImageModels(), [
+    { id: gemini, label: "Nano Banana Pro", provider: "apimart" },
+    { id: gpt, label: "GPT Image 2", provider: "apimart" }
+  ], "the public catalog is the two selectable APIMart models only");
+  assert.deepEqual(Object.keys(listPublicImageModels()[0]).sort(), ["id", "label", "provider"]);
+  assert.equal(assertSelectableImageModel({ provider: "apimart", model: gpt }).id, gpt);
+  assert.throws(
+    () => assertSelectableImageModel({ provider: "openai", model: gpt }),
+    (error) => error.status === 400 && error.code === "VALIDATION_ERROR",
+    "a forged provider is rejected"
+  );
+  assert.throws(
+    () => assertSelectableImageModel({ provider: "apimart", model: "not-an-image-model" }),
+    (error) => error.status === 400 && error.code === "VALIDATION_ERROR",
+    "an unknown model is rejected"
+  );
+  assert.throws(
+    () => assertSelectableImageModel({
+      provider: "apimart",
+      model: gpt,
+      pipelineVersion: "identity_creative_v1"
+    }),
+    (error) => error.status === 409 && error.code === "IMAGE_MODEL_WORKFLOW_UNSUPPORTED",
+    "identity creative remains locked to Gemini"
+  );
+}
+
+async function verifyPreferences() {
+  const preferenceService = require("../services/imageModelPreferenceService");
+  const { readDatabase, writeDatabase } = require("../repositories/storageRepository");
+  const { publicUser } = require("../services/authService");
+  const actor = { id: "designer-image-model", role: "designer" };
+  const gpt = "gpt-image-2";
+  await writeDatabase({
+    users: [{
+      ...actor,
+      name: "Image Model Designer",
+      email: "designer@example.test",
+      passwordHash: "private-password-hash",
+      status: "active",
+      preferences: { locale: "zh-CN", imageModelId: "gemini-3-pro-image-preview-official" }
+    }]
+  });
+
+  assert.deepEqual(
+    await preferenceService.getImageModelPreferences(actor),
+    { defaultModelId: "gemini-3-pro-image-preview-official" }
+  );
+  assert.deepEqual(await preferenceService.updateImageModelPreferences(actor, { defaultModelId: gpt }), { defaultModelId: gpt });
+  assert.deepEqual(await preferenceService.getImageModelPreferences(actor), { defaultModelId: gpt });
+  const storedUser = (await readDatabase()).users[0];
+  assert.deepEqual(storedUser.preferences, { locale: "zh-CN", imageModelId: gpt }, "the selected model preserves unrelated preferences");
+  assert.deepEqual(publicUser(storedUser).preferences, { imageModelId: gpt }, "public users expose only the selected model preference");
+  assert.equal(JSON.stringify(publicUser(storedUser)).includes("private-password-hash"), false, "public users omit private fields");
+  await assert.rejects(
+    () => preferenceService.updateImageModelPreferences({ ...actor, isLocalDemo: true }, { defaultModelId: gpt }),
+    (error) => error.status === 401 && error.code === "AUTH_REQUIRED",
+    "local demo actors cannot persist a server preference"
+  );
+}
+
+async function verifyHttp() {
+  const imageModelRoutes = require("../routes/imageModels");
+  const { sendError } = require("../utils/response");
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.currentUser = req.get("X-Test-Actor") === "designer"
+      ? { id: "designer-image-model", role: "designer" }
+      : { id: "local-user", role: "admin", isLocalDemo: true };
+    next();
+  });
+  app.use("/api", imageModelRoutes);
+  app.use((error, _req, res, _next) => {
+    sendError(res, error.status || 500, error.code || "INTERNAL_ERROR", error.message, error.details);
+  });
+  const { server, baseUrl } = await listen(app);
+  try {
+    const catalog = await request(baseUrl, "/api/image-models");
+    assert.equal(catalog.response.status, 200, "local demo users can read the catalog");
+    assert.deepEqual(catalog.payload.data, {
+      models: [
+        { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart" },
+        { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" }
+      ],
+      defaultModelId: "gemini-3-pro-image-preview-official"
+    });
+    const invalid = await request(baseUrl, "/api/image-model-preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-Test-Actor": "designer" },
+      body: JSON.stringify({ defaultModelId: "not-an-image-model" })
+    });
+    assert.equal(invalid.response.status, 400);
+    assert.equal(invalid.payload.error.code, "VALIDATION_ERROR", "invalid preference IDs return validation errors");
+    const saved = await request(baseUrl, "/api/image-model-preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-Test-Actor": "designer" },
+      body: JSON.stringify({ defaultModelId: "gemini-3-pro-image-preview-official" })
+    });
+    assert.equal(saved.response.status, 200, "authenticated users persist model preferences");
+    const unauthenticated = await request(baseUrl, "/api/image-model-preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultModelId: "gpt-image-2" })
+    });
+    assert.equal(unauthenticated.response.status, 401);
+    assert.equal(unauthenticated.payload.error.code, "AUTH_REQUIRED", "local demo writes require authentication");
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+async function main() {
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-image-model-selection-"));
+  process.env.STORAGE_DRIVER = "json";
+  verifyCatalog();
+  await verifyPreferences();
+  await verifyHttp();
+  console.log(JSON.stringify({ ok: true, cases: 16, providerCalls: 0 }));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -1,0 +1,48 @@
+const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { DEFAULT_IMAGE_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
+const { createHttpError } = require("../utils/errors");
+const { normalizeActor } = require("./workspaceAccessService");
+
+function requireAuthenticatedActor(actor) {
+  if (!actor || actor.isLocalDemo) {
+    throw createHttpError(401, "AUTH_REQUIRED", "Login is required to save image model preferences");
+  }
+  return normalizeActor(actor);
+}
+
+async function getImageModelPreferences(actor) {
+  if (!actor || actor.isLocalDemo) return { defaultModelId: DEFAULT_IMAGE_MODEL_ID };
+  const normalizedActor = normalizeActor(actor);
+  const db = await readDatabase();
+  const selected = db.users.find((user) => user.id === normalizedActor.id)?.preferences?.imageModelId;
+  return {
+    defaultModelId: selected
+      ? assertSelectableImageModel({ provider: "apimart", model: selected }).id
+      : DEFAULT_IMAGE_MODEL_ID
+  };
+}
+
+async function updateImageModelPreferences(actor, input = {}) {
+  const normalizedActor = requireAuthenticatedActor(actor);
+  const selected = assertSelectableImageModel({ provider: "apimart", model: input.defaultModelId });
+  let updated = false;
+  await updateDatabase((db) => ({
+    ...db,
+    users: db.users.map((user) => {
+      if (user.id !== normalizedActor.id) return user;
+      updated = true;
+      return {
+        ...user,
+        preferences: { ...(user.preferences || {}), imageModelId: selected.id },
+        updatedAt: new Date().toISOString()
+      };
+    })
+  }));
+  if (!updated) throw createHttpError(404, "NOT_FOUND", "User was not found");
+  return { defaultModelId: selected.id };
+}
+
+module.exports = {
+  getImageModelPreferences,
+  updateImageModelPreferences
+};
