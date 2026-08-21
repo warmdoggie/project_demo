@@ -177,6 +177,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const createButton = document.querySelector("#temuCreatePlan");
     const approveButton = document.querySelector("#temuApproveAnalysis");
     const generateSuiteButton = document.querySelector("#temuGenerateSuite");
+    const cancelSuiteButton = document.querySelector("#temuCancelGeneration");
     const replanInput = document.querySelector("#temuReplanDirection");
     const replanButton = document.querySelector("#temuReplanCreative");
     const analysisStatus = document.querySelector("#temuAnalysisActionStatus");
@@ -206,6 +207,9 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (generateSuiteButton) {
       generateSuiteButton.disabled = Boolean(state.activity.generating);
     }
+    const terminalJobs = new Set(["succeeded", "manual_review_required", "partial_failed", "failed", "partial_cancelled", "cancelled"]);
+    const activeJobs = state.jobs.filter((job) => !terminalJobs.has((job?.job || job)?.status));
+    if (cancelSuiteButton) cancelSuiteButton.hidden = activeJobs.length === 0;
     if (replanInput) replanInput.disabled = Boolean(state.activity.approving);
     if (replanButton) replanButton.disabled = Boolean(state.activity.approving);
     if (analysisStatus && showingAnalysis) {
@@ -1350,6 +1354,29 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     }
   }
 
+  async function cancelGeneration() {
+    const operation = beginSuiteOperation();
+    const snapshot = operationSnapshot(operation);
+    const taskId = snapshot?.task?.id || snapshot?.plan?.taskId;
+    if (!taskId || !snapshot.jobs.length) return;
+    updateOperationActivity(operation, { message: "正在取消生成…", tone: "working" });
+    try {
+      await apiRequest(`/api/tasks/${taskId}/generation-cancellation`, { method: "POST" });
+      updateSuiteOperation(operation, (current) => ({
+        ...current,
+        jobs: current.jobs.map((entry) => ({ ...(entry?.job || entry), status: "cancelled" })),
+        activity: {
+          ...(current.activity || {}),
+          generating: false,
+          message: "已取消生成；已提交到上游的图片仍可能进入历史。",
+          tone: "success"
+        }
+      }));
+    } catch (error) {
+      updateOperationActivity(operation, { message: `取消生成失败：${error.message}`, tone: "error" });
+    }
+  }
+
   async function openFidelityReview({ versionId, slotInstanceId } = {}) {
     const operation = beginSuiteOperation();
     if (!versionId) {
@@ -1509,6 +1536,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   document.querySelector("#temuCopyForeignTask")?.addEventListener("click", copyForeignTask);
   document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);
   document.querySelector("#temuGenerateSuite").addEventListener("click", generatePromptSuite);
+  document.querySelector("#temuCancelGeneration").addEventListener("click", cancelGeneration);
   document.querySelector("#temuReplanCreative").addEventListener("click", replanIdentityCreativeDirection);
   document.querySelector("#temuPromptPipelineVersion").addEventListener("change", () => {
     syncPipelineModeUi();

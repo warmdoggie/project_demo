@@ -612,3 +612,5 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
   console.error(error);
   process.exit(1);
 });
+expect(html.includes('id="singleCancelGeneration"') && html.includes('取消生成'), "Single workspace exposes a cancel-generation action");
+expect(app.includes('/generation-cancellation') && app.includes('singleWorkspaceRuntime.pollController?.abort()'), "Single cancellation stops polling and requests server cancellation");

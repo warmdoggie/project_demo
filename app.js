@@ -5542,6 +5542,7 @@ async function generateSingle() {
     });
     if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
     singleWorkspaceRuntime.generation = { task, ...generation };
+    document.querySelector("#singleCancelGeneration").hidden = false;
     singleWorkspaceRuntime.pollController?.abort();
     singleWorkspaceRuntime.pollController = new AbortController();
     const polling = GenerationLifecycle.pollJob({
@@ -5569,6 +5570,7 @@ async function generateSingle() {
       throw error;
     }).finally(() => singleSubmissionRegistry.delete(clientSubmissionId));
     if (!completed || workspaceToken !== singleWorkspaceRuntime.openToken) return;
+    document.querySelector("#singleCancelGeneration").hidden = true;
     singleWorkspaceRuntime.generation = { task, ...completed };
     const completedOutputState = window.FrameSingleOutputState.stateForJob(completed);
     singleWorkspaceRuntime.generated = completedOutputState === "result";
@@ -5611,13 +5613,38 @@ async function generateSingle() {
     setSingleFeedback("\u751f\u6210\u6210\u529f\uff1a\u5f53\u524d\u7ed3\u679c\u5df2\u81ea\u52a8\u8fdb\u5165\u4fdd\u5b58\u5386\u53f2\u3002");
   } catch (error) {
     if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
+    document.querySelector("#singleCancelGeneration").hidden = true;
     setSingleEmptyTerminalState(`生成失败：${error.message}`, "单张图生成失败");
     generateButton.disabled = false;
     generateButton.innerHTML = "\u751f\u6210\u5f53\u524d\u5355\u5f20 <b>AI</b>";
   }
 }
 
+async function cancelSingleGeneration() {
+  const taskId = singleWorkspaceRuntime.generation?.task?.id;
+  if (!taskId) return;
+  const cancelButton = document.querySelector("#singleCancelGeneration");
+  cancelButton.disabled = true;
+  cancelButton.textContent = "正在取消…";
+  try {
+    await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/generation-cancellation`, { method: "POST" });
+    singleWorkspaceRuntime.pollController?.abort();
+    document.querySelector("#singleCanvasStatus").textContent = "已取消生成";
+    setSingleFeedback("已停止等待当前生成；已提交到上游的图片仍可能完成并保留到历史。");
+    const generateButton = document.querySelector("#generateSingle");
+    generateButton.disabled = false;
+    generateButton.innerHTML = "重新生成当前单张 <b>◇</b>";
+    cancelButton.hidden = true;
+  } catch (error) {
+    setSingleFeedback(`取消生成失败：${error.message}`);
+  } finally {
+    cancelButton.disabled = false;
+    cancelButton.textContent = "取消生成";
+  }
+}
+
 document.querySelector("#generateSingle").addEventListener("click", generateSingle);
+document.querySelector("#singleCancelGeneration").addEventListener("click", cancelSingleGeneration);
 
 document.querySelector("#singlePrompt").addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {

@@ -5,6 +5,12 @@ const skuWorkspace = require("../../skuImageWorkspace.js");
 const { createController, mount, openServerTask, skuProgressCopy, skuSlotProgress } = skuWorkspace;
 const { dispatchGenerationWorkspace } = require("../../app.js");
 
+const root = path.join(__dirname, "..", "..");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const skuSource = fs.readFileSync(path.join(root, "skuImageWorkspace.js"), "utf8");
+assert.ok(html.includes('id="skuImageCancelGeneration"') && html.includes("取消生成"), "SKU workspace exposes cancellation");
+assert.ok(skuSource.includes("generation-cancellation") && skuSource.includes("async function cancelGeneration"), "SKU cancellation invalidates polling and calls the task endpoint");
+
 global.DataTransfer = class TestDataTransfer {
   constructor() {
     const values = [];

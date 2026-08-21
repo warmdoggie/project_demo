@@ -345,7 +345,18 @@
       return runKinds();
     }
 
+    async function cancelGeneration() {
+      if (!state.taskId) return snapshot();
+      const taskId = state.taskId;
+      groupRun += 1;
+      await request(`/api/tasks/${taskId}/generation-cancellation`, { method: "POST" });
+      updateGroup("texture", { phase: "ready", error: "" });
+      update({ phase: "ready", message: "已取消生成；已提交到上游的图片仍可能进入历史。" });
+      return snapshot();
+    }
+
     return {
+      cancelGeneration,
       generate,
       getState: snapshot,
       regenerate,
@@ -488,6 +499,8 @@
       if (generate) generate.disabled = !generationReady || ["uploading", "submitting", "generating"].includes(state.phase);
       setStatus("skuImageInputStatus", state.message || (!hasProductInput ? "请选择 1–2 张商品参考图" : (!state.userPrompt.trim() ? "请填写 SKU 图生成要求" : "")));
       const group = state.groups.texture;
+      const cancel = byId("skuImageCancelGeneration");
+      if (cancel) cancel.hidden = !(state.phase === "generating" && state.taskId && group.job);
       const contentPolicyFailed = Boolean(group.job?.slots?.some((slot) => (
         slot.status === "failed" && slot.failureCategory === "content_policy"
       )));
@@ -548,6 +561,7 @@
       event.preventDefault();
       run(() => controller.generate(), "skuImageInputStatus");
     });
+    bind("skuImageCancelGeneration", "click", () => run(() => controller.cancelGeneration(), "skuImageInputStatus"));
     bind("skuImageRetryTexture", "click", () => run(() => controller.regenerate(), "skuImageTextureStatus"));
     bind("skuImageRetryCurrentInput", "click", () => run(() => controller.retryCurrentInput(), "skuImageTextureStatus"));
     const restoreMountedServerTask = (detail, context) => {

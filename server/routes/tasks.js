@@ -60,6 +60,14 @@ router.post("/:id/copies", requireRole(["admin"]), async (req, res, next) => {
   }
 });
 
+router.post("/:id/generation-cancellation", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    sendSuccess(res, await taskService.cancelTaskGeneration(req.params.id, req.currentUser));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/:id", requireAuth, async (req, res, next) => {
   try {
     const detail = await taskService.getTaskDetail(req.params.id, req.currentUser);

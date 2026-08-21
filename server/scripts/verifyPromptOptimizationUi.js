@@ -1844,3 +1844,5 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
     console.error(error);
     process.exit(1);
   });
+expect(html.includes('id="temuCancelGeneration"') && html.includes("取消生成"), "Suite workspace exposes cancellation");
+expect(workspace.includes("generation-cancellation") && workspace.includes("async function cancelGeneration"), "Suite cancellation calls the task endpoint");

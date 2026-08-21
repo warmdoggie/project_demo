@@ -511,6 +511,24 @@ async function main() {
 
     await verify(() => rejectedWithoutSideEffects(userA, "POST", "/api/tasks/task_b/sidebar-removal", undefined, 404, "NOT_FOUND"));
     await verify(() => rejectedWithoutSideEffects(admin, "POST", "/api/tasks/task_b/sidebar-removal", undefined, 403, "READ_ONLY_ADMIN_ACCESS"));
+    await verify(() => rejectedWithoutSideEffects(userA, "POST", "/api/tasks/task_b/generation-cancellation", undefined, 404, "NOT_FOUND"));
+    await verify(() => rejectedWithoutSideEffects(admin, "POST", "/api/tasks/task_b/generation-cancellation", undefined, 403, "READ_ONLY_ADMIN_ACCESS"));
+    await verify(async () => {
+      const created = await userA.request("POST", "/api/tasks", {
+        title: "Cancel generation through HTTP",
+        workflowType: "single"
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const taskId = created.body.data.task.id;
+      const response = await userA.request("POST", `/api/tasks/${taskId}/generation-cancellation`);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.deepEqual(response.body.data, {
+        taskId, cancelledSlotCount: 0, continuingSlotCount: 0
+      });
+      const task = database.current.tasks.find((item) => item.id === taskId);
+      assert.equal(task.sidebarHiddenAt, undefined);
+      assert.ok(task.generationCancellationRequestedAt);
+    });
     await verify(async () => {
       const created = await userA.request("POST", "/api/tasks", {
         title: "Remove from sidebar through HTTP",
@@ -526,7 +544,7 @@ async function main() {
       assert.ok(database.current.tasks.find((task) => task.id === taskId)?.sidebarHiddenAt);
     });
 
-    assert.equal(cases, 66);
+    assert.equal(cases, 69);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
   } finally {
     await close(server);

@@ -554,7 +554,7 @@ function taskStatusFor(job) {
 }
 
 function taskStatusAfterJobUpdate(db, task, updatedJob) {
-  if (!task.sidebarHiddenAt) return taskStatusFor(updatedJob);
+  if (!task.sidebarHiddenAt && !task.generationCancellationRequestedAt) return taskStatusFor(updatedJob);
   const jobs = db.generationJobs.map((job) => job.id === updatedJob.id ? updatedJob : job)
     .filter((job) => job.taskId === task.id);
   const terminalStatuses = new Set([
@@ -677,7 +677,14 @@ async function createGenerationJob(taskId, input, actorInput) {
     return appendAuditLog({
       ...current,
       tasks: current.tasks.map((item) => item.id === taskId
-        ? { ...item, status: "generating", submissionStatus: "queued", updatedAt: now }
+        ? {
+          ...item,
+          status: "generating",
+          submissionStatus: "queued",
+          generationCancellationRequestedAt: undefined,
+          generationCancellationRequestedBy: undefined,
+          updatedAt: now
+        }
         : item),
       generationJobs: [job, ...current.generationJobs]
     }, {
@@ -794,7 +801,13 @@ async function createFidelityRepairJob(versionId, actorInput) {
     return appendAuditLog({
       ...dbWithRepairBinding,
       tasks: db.tasks.map((candidate) => candidate.id === currentTask.id
-        ? { ...candidate, status: "generating", updatedAt: now }
+        ? {
+          ...candidate,
+          status: "generating",
+          generationCancellationRequestedAt: undefined,
+          generationCancellationRequestedBy: undefined,
+          updatedAt: now
+        }
         : candidate),
       generationJobs: [repairJob, ...db.generationJobs]
     }, {
@@ -981,11 +994,11 @@ const queueSlotAttempt = async (jobId, slotId, error, nextRetryAt) => {
     if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
     const task = db.tasks.find((item) => item.id === job.taskId);
     if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
-    const hidden = Boolean(task.sidebarHiddenAt);
-    const slots = patchSlot(job.slots, slotId, hidden ? {
+    const cancellationRequested = Boolean(task.sidebarHiddenAt || task.generationCancellationRequestedAt);
+    const slots = patchSlot(job.slots, slotId, cancellationRequested ? {
       status: "cancelled",
       cancelledAt: new Date().toISOString(),
-      cancellationReason: "sidebar_removal",
+      cancellationReason: task.sidebarHiddenAt ? "sidebar_removal" : "user_request",
       nextRetryAt: undefined
     } : {
       status: "queued",
@@ -1000,7 +1013,7 @@ const queueSlotAttempt = async (jobId, slotId, error, nextRetryAt) => {
       completedAt: undefined
     });
     const summarizedJob = withSummary(job, slots);
-    if (!hidden) updatedJob = summarizedJob;
+    if (!cancellationRequested) updatedJob = summarizedJob;
     return {
       ...db,
       generationJobs: db.generationJobs.map((item) => item.id === jobId ? summarizedJob : item),

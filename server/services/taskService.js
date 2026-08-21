@@ -467,6 +467,74 @@ async function getTaskById(id) {
   return db.tasks.find((task) => task.id === id) || null;
 }
 
+async function cancelTaskGeneration(id, actorInput, options = {}) {
+  const actor = normalizeActor(actorInput);
+  const generationRunner = options.generationRunner || defaultGenerationRunner;
+  let result;
+  let cancelledSlots = [];
+
+  await updateDatabase((db) => {
+    const task = findTaskForAccess(db, id, actor, "write");
+    const jobs = db.generationJobs.filter((job) => job.taskId === task.id);
+    const continuingStatuses = new Set(["running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
+    if (task.generationCancellationRequestedAt) {
+      result = {
+        taskId: task.id,
+        cancelledSlotCount: jobs.flatMap((job) => job.slots || [])
+          .filter((slot) => slot.cancellationReason === "user_request").length,
+        continuingSlotCount: jobs.flatMap((job) => job.slots || [])
+          .filter((slot) => continuingStatuses.has(slot.status)).length
+      };
+      return db;
+    }
+
+    const now = new Date().toISOString();
+    const generationJobs = db.generationJobs.map((job) => {
+      if (job.taskId !== task.id) return job;
+      const slots = (job.slots || []).map((slot) => {
+        const cancellable = slot.status === "queued"
+          || (slot.status === "waiting_recovery" && !normalizeString(slot.upstreamTaskId));
+        if (!cancellable) return slot;
+        cancelledSlots.push({ jobId: job.id, slotId: slot.id });
+        return {
+          ...slot,
+          status: "cancelled",
+          cancelledAt: now,
+          cancellationReason: "user_request",
+          nextRetryAt: undefined
+        };
+      });
+      return { ...job, slots, ...summarizeSlots(slots), updatedAt: now };
+    });
+    const continuingSlotCount = generationJobs.filter((job) => job.taskId === task.id)
+      .flatMap((job) => job.slots || [])
+      .filter((slot) => continuingStatuses.has(slot.status)).length;
+    result = { taskId: task.id, cancelledSlotCount: cancelledSlots.length, continuingSlotCount };
+    const next = {
+      ...db,
+      generationJobs,
+      tasks: db.tasks.map((item) => item.id === task.id ? {
+        ...item,
+        generationCancellationRequestedAt: now,
+        generationCancellationRequestedBy: actor.id,
+        status: continuingSlotCount > 0 ? "cancelling" : "cancelled",
+        updatedAt: now
+      } : item)
+    };
+    return appendAuditLog(next, {
+      actorId: actor.id,
+      action: "generation.cancel_requested",
+      entityType: "task",
+      entityId: task.id,
+      metadata: { workflowType: task.workflowType, cancelledSlotCount: cancelledSlots.length, continuingSlotCount },
+      createdAt: now
+    });
+  });
+
+  if (cancelledSlots.length) generationRunner.cancelGenerationSlots(cancelledSlots);
+  return result;
+}
+
 async function removeTaskFromSidebar(id, actorInput, options = {}) {
   const actor = normalizeActor(actorInput);
   const generationRunner = options.generationRunner || defaultGenerationRunner;
@@ -618,6 +686,7 @@ async function deleteTask(id, actorInput, options = {}) {
 }
 
 module.exports = {
+  cancelTaskGeneration,
   createTask,
   createTaskFromProductCard,
   deleteTask,

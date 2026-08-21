@@ -12,6 +12,8 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const workspace = fs.readFileSync(path.join(root, "precisionWorkspace.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+expect(html.includes('id="precisionCancelGeneration"') && html.includes("取消生成"), "Precision workspace exposes cancellation");
+expect(workspace.includes("generation-cancellation") && workspace.includes("async function cancelGeneration"), "Precision cancellation aborts the edit operation and calls the task endpoint");
 
 function createFakeElement(id = "") {
   const listeners = new Map();

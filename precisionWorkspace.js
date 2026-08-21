@@ -574,6 +574,7 @@
       if (!await resolveLibrarySelections(operation) || !editOperationIsCurrent(operation)) return;
       const result = await createExactEdit(operation);
       if (!result || !editOperationIsCurrent(operation)) return;
+      byId("precisionCancelGeneration").hidden = false;
       if ((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit") {
         feedback(
           state.replacementAssets.length || state.referenceAssets.length
@@ -621,9 +622,30 @@
       byId("precisionCanvasStatus").textContent = `精修失败：${message}`;
     } finally {
       if (!operation || editOperationIsCurrent(operation)) {
+        byId("precisionCancelGeneration").hidden = true;
         setBusy(button, false, "");
         if (activeEditOperation === operation) activeEditOperation = null;
       }
+    }
+  }
+
+  async function cancelGeneration() {
+    if (!state.taskId || !activeEditOperation) return;
+    const button = byId("precisionCancelGeneration");
+    button.disabled = true;
+    button.textContent = "正在取消…";
+    try {
+      await requestClient(`/api/tasks/${state.taskId}/generation-cancellation`, { method: "POST" });
+      invalidateEditOperation();
+      button.hidden = true;
+      byId("precisionCanvasStatus").textContent = "已取消生成";
+      setBusy(byId("precisionRunEdit"), false, "");
+      feedback("已停止等待当前精修；已提交到上游的结果仍可能进入历史。", "success");
+    } catch (error) {
+      feedback(`取消生成失败：${error.message}`, "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "取消生成";
     }
   }
 
@@ -661,6 +683,7 @@
       byId("precisionRegisterManual").disabled = !event.target.files.length;
     });
     byId("precisionRunEdit").addEventListener("click", runEdit);
+    byId("precisionCancelGeneration").addEventListener("click", cancelGeneration);
     byId("precisionRegisterManual").addEventListener("click", registerManualVersion);
     byId("precisionRunEdit").disabled = true;
     window.FrameAssetLibrary?.subscribe((inputId, assets) => {
