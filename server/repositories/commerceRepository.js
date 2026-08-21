@@ -12,6 +12,11 @@ function hash(record) {
   return crypto.createHash("sha256").update(JSON.stringify(record)).digest("hex");
 }
 
+function ratio(numerator, denominator) {
+  if (numerator === null || denominator === null || denominator === 0) return null;
+  return numerator / denominator;
+}
+
 function notFound(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -330,6 +335,81 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     return output;
   }
 
+  async function importTrafficBatch(input) {
+    const client = await pool.connect();
+    const batchId = input.id || idGenerator();
+    const timestamp = now();
+    let importedCount = 0;
+    let unchangedCount = 0;
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO commerce_traffic_import_batches (
+           id, source_page_url, captured_at, imported_by, row_count,
+           imported_count, unchanged_count, created_at
+         ) VALUES ($1,$2,$3,$4,$5,0,0,$6)`,
+        [batchId, input.sourcePageUrl, input.capturedAt, input.actorId, input.rows.length, timestamp]
+      );
+      for (const snapshot of input.rows) {
+        const listing = await findListingIdentity(snapshot, client);
+        const sourceHash = hash(snapshot);
+        const existing = await client.query(
+          `SELECT source_record_hash FROM listing_traffic_daily_snapshots
+           WHERE store_id=$1 AND listing_id=$2 AND source_date=$3 AND site_code=$4`,
+          [listing.store_id, listing.id, snapshot.sourceDate, snapshot.siteCode]
+        );
+        if (existing.rowCount && existing.rows[0].source_record_hash === sourceHash) {
+          unchangedCount += 1;
+          continue;
+        }
+        await client.query(
+          `INSERT INTO listing_traffic_daily_snapshots (
+             id, store_id, listing_id, source_date, site_code, impressions, clicks,
+             visitors, page_views, add_to_cart_users, favorite_users, paid_orders,
+             paid_units, all_paid_buyers, detail_paid_buyers, source_record_hash,
+             captured_at, import_batch_id, created_at, updated_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$19)
+           ON CONFLICT (store_id, listing_id, source_date, site_code) DO UPDATE SET
+             impressions=EXCLUDED.impressions, clicks=EXCLUDED.clicks,
+             visitors=EXCLUDED.visitors, page_views=EXCLUDED.page_views,
+             add_to_cart_users=EXCLUDED.add_to_cart_users,
+             favorite_users=EXCLUDED.favorite_users, paid_orders=EXCLUDED.paid_orders,
+             paid_units=EXCLUDED.paid_units, all_paid_buyers=EXCLUDED.all_paid_buyers,
+             detail_paid_buyers=EXCLUDED.detail_paid_buyers,
+             source_record_hash=EXCLUDED.source_record_hash,
+             captured_at=EXCLUDED.captured_at, import_batch_id=EXCLUDED.import_batch_id,
+             updated_at=EXCLUDED.updated_at`,
+          [
+            idGenerator(), listing.store_id, listing.id, snapshot.sourceDate, snapshot.siteCode,
+            value(snapshot.impressions), value(snapshot.clicks), value(snapshot.visitors),
+            value(snapshot.pageViews), value(snapshot.addToCartUsers), value(snapshot.favoriteUsers),
+            value(snapshot.paidOrders), value(snapshot.paidUnits), value(snapshot.allPaidBuyers),
+            value(snapshot.detailPaidBuyers), sourceHash, input.capturedAt, batchId, timestamp
+          ]
+        );
+        importedCount += 1;
+      }
+      await client.query(
+        `UPDATE commerce_traffic_import_batches
+         SET imported_count=$2, unchanged_count=$3 WHERE id=$1`,
+        [batchId, importedCount, unchangedCount]
+      );
+      await client.query("COMMIT");
+      return {
+        id: batchId,
+        rowCount: input.rows.length,
+        importedCount,
+        unchangedCount,
+        capturedAt: input.capturedAt
+      };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async function listStores() {
     const result = await pool.query("SELECT * FROM commerce_stores ORDER BY name, id");
     return result.rows.map(mapStore);
@@ -411,10 +491,16 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
 
   async function getDashboard({ listingId, from, to }) {
     const listing = await getListing(listingId);
-    const [daily, prices, deployments] = await Promise.all([
+    const [daily, traffic, prices, deployments] = await Promise.all([
       pool.query(
         `SELECT * FROM listing_daily_snapshots
          WHERE listing_id=$1 AND source_date BETWEEN $2 AND $3 ORDER BY source_date`,
+        [listingId, from, to]
+      ),
+      pool.query(
+        `SELECT * FROM listing_traffic_daily_snapshots
+         WHERE listing_id=$1 AND source_date BETWEEN $2 AND $3
+         ORDER BY source_date, site_code`,
         [listingId, from, to]
       ),
       pool.query(
@@ -439,6 +525,26 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
         salesAmount: row.sales_amount,
         currency: row.currency,
         syncRunId: row.sync_run_id
+      })),
+      traffic: traffic.rows.map((row) => ({
+        sourceDate: row.source_date,
+        siteCode: row.site_code,
+        impressions: row.impressions,
+        clicks: row.clicks,
+        visitors: row.visitors,
+        pageViews: row.page_views,
+        addToCartUsers: row.add_to_cart_users,
+        favoriteUsers: row.favorite_users,
+        paidOrders: row.paid_orders,
+        paidUnits: row.paid_units,
+        allPaidBuyers: row.all_paid_buyers,
+        detailPaidBuyers: row.detail_paid_buyers,
+        clickThroughRate: ratio(row.clicks, row.impressions),
+        addToCartRate: ratio(row.add_to_cart_users, row.visitors),
+        visitorConversionRate: ratio(row.all_paid_buyers, row.visitors),
+        detailConversionRate: ratio(row.detail_paid_buyers, row.visitors),
+        capturedAt: iso(row.captured_at),
+        importBatchId: row.import_batch_id
       })),
       supplyPrices: prices.rows.map((row) => ({
         id: row.id,
@@ -498,6 +604,7 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     finishSyncRun,
     getDashboard,
     getListing,
+    importTrafficBatch,
     listListings,
     listStores,
     listSyncRuns,

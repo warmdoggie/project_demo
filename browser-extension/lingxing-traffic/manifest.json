@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "FRAME 领星 Temu 流量同步",
+  "version": "0.1.3",
+  "description": "只读采集领星 Temu 产品表现页面中的标准化流量指标，并在确认后导入 FRAME。",
+  "permissions": ["storage", "tabs", "clipboardWrite"],
+  "host_permissions": [
+    "https://erp.lingxing.com/*",
+    "https://frame.heciai.net/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_title": "同步 Temu 产品表现",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://erp.lingxing.com/*"],
+      "js": ["diagnosticReport.js", "extractor.js", "contentScript.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://erp.lingxing.com/*"],
+      "js": ["capturePolicy.js", "diagnostics.js", "extractor.js", "pageCapture.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://frame.heciai.net/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["frameBridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

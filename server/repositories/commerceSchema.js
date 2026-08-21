@@ -101,6 +101,41 @@ const COMMERCE_SCHEMA_SQL = `
     UNIQUE(store_id, listing_id, source_date, site_code)
   );
 
+  CREATE TABLE IF NOT EXISTS commerce_traffic_import_batches (
+    id TEXT PRIMARY KEY,
+    source_page_url TEXT NOT NULL,
+    captured_at TIMESTAMPTZ NOT NULL,
+    imported_by TEXT NOT NULL,
+    row_count INTEGER NOT NULL,
+    imported_count INTEGER NOT NULL,
+    unchanged_count INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS listing_traffic_daily_snapshots (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES commerce_stores(id),
+    listing_id TEXT NOT NULL REFERENCES commerce_listings(id),
+    source_date DATE NOT NULL,
+    site_code TEXT NOT NULL,
+    impressions INTEGER,
+    clicks INTEGER,
+    visitors INTEGER,
+    page_views INTEGER,
+    add_to_cart_users INTEGER,
+    favorite_users INTEGER,
+    paid_orders INTEGER,
+    paid_units INTEGER,
+    all_paid_buyers INTEGER,
+    detail_paid_buyers INTEGER,
+    source_record_hash TEXT NOT NULL,
+    captured_at TIMESTAMPTZ NOT NULL,
+    import_batch_id TEXT NOT NULL REFERENCES commerce_traffic_import_batches(id),
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    UNIQUE(store_id, listing_id, source_date, site_code)
+  );
+
   CREATE TABLE IF NOT EXISTS commerce_sync_run_errors (
     id TEXT PRIMARY KEY,
     sync_run_id TEXT NOT NULL REFERENCES commerce_sync_runs(id),
@@ -138,6 +173,8 @@ const COMMERCE_SCHEMA_SQL = `
     ON commerce_listing_variants(listing_id, merchant_sku, seller_sku);
   CREATE INDEX IF NOT EXISTS idx_listing_daily_dashboard
     ON listing_daily_snapshots(listing_id, source_date);
+  CREATE INDEX IF NOT EXISTS idx_listing_traffic_dashboard
+    ON listing_traffic_daily_snapshots(listing_id, source_date);
   CREATE INDEX IF NOT EXISTS idx_supply_price_listing_dates
     ON listing_supply_prices(variant_id, effective_from, effective_to);
   CREATE INDEX IF NOT EXISTS idx_main_image_listing_dates

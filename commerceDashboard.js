@@ -48,6 +48,31 @@
     return values.length ? values.reduce((total, value) => total + Number(value), 0) : null;
   }
 
+  function calculateTrafficSummary(rows = []) {
+    const impressions = sum(rows, "impressions");
+    const clicks = sum(rows, "clicks");
+    const visitors = sum(rows, "visitors");
+    const addToCartUsers = sum(rows, "addToCartUsers");
+    const allPaidBuyers = sum(rows, "allPaidBuyers");
+    const rate = (numerator, denominator) => (
+      numerator === null || denominator === null || denominator === 0
+        ? null
+        : numerator / denominator
+    );
+    return {
+      impressions,
+      clickThroughRate: rate(clicks, impressions),
+      addToCartRate: rate(addToCartUsers, visitors),
+      visitorConversionRate: rate(allPaidBuyers, visitors)
+    };
+  }
+
+  function formatPercent(value) {
+    return value === null || value === undefined
+      ? "—"
+      : new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 }).format(value);
+  }
+
   function currentPrice(prices, today) {
     return [...(prices || [])].reverse().find((price) => (
       price.effectiveFrom <= today && (!price.effectiveTo || price.effectiveTo >= today)
@@ -102,6 +127,10 @@
       units: root.querySelector("#commerceKpiUnits"),
       orders: root.querySelector("#commerceKpiOrders"),
       amount: root.querySelector("#commerceKpiAmount"),
+      impressions: root.querySelector("#commerceKpiImpressions"),
+      clickRate: root.querySelector("#commerceKpiClickRate"),
+      cartRate: root.querySelector("#commerceKpiCartRate"),
+      conversionRate: root.querySelector("#commerceKpiConversionRate"),
       trend: root.querySelector("#commerceTrendChart"),
       timeline: root.querySelector("#commerceMainImageTimeline"),
       writePanel: root.querySelector("#commerceWritePanel"),
@@ -151,6 +180,11 @@
       elements.orders.textContent = formatMetric(sum(dashboard.daily, "orderCount"));
       const amount = sum(dashboard.daily, "salesAmount");
       elements.amount.textContent = amount === null ? "—" : `${formatMetric(amount)} ${dashboard.daily.find((row) => row.currency)?.currency || ""}`.trim();
+      const traffic = calculateTrafficSummary(dashboard.traffic || []);
+      elements.impressions.textContent = formatMetric(traffic.impressions);
+      elements.clickRate.textContent = formatPercent(traffic.clickThroughRate);
+      elements.cartRate.textContent = formatPercent(traffic.addToCartRate);
+      elements.conversionRate.textContent = formatPercent(traffic.visitorConversionRate);
       renderTrend(elements.trend, dashboard.daily || []);
       elements.timeline.replaceChildren();
       for (const deployment of dashboard.deployments || []) {
@@ -252,7 +286,7 @@
     return { open, loadDashboard };
   }
 
-  const api = { canTriggerSync, createLatestRequestGate, formatMetric, mount, priceLabel, statusCopy };
+  const api = { calculateTrafficSummary, canTriggerSync, createLatestRequestGate, formatMetric, mount, priceLabel, statusCopy };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (globalScope) globalScope.FrameCommerceDashboard = api;
 })(typeof window !== "undefined" ? window : globalThis);

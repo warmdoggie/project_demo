@@ -1,5 +1,24 @@
 const { Pool } = require("pg");
 
+async function endPostgresPoolFully(pool) {
+  if (!pool) return;
+  const pendingRemovals = pool.totalCount;
+  let removed = 0;
+  const removalsComplete = pendingRemovals === 0
+    ? Promise.resolve()
+    : new Promise((resolve) => {
+      function onRemove() {
+        removed += 1;
+        if (removed < pendingRemovals) return;
+        pool.removeListener("remove", onRemove);
+        resolve();
+      }
+      pool.on("remove", onRemove);
+    });
+  await pool.end();
+  await removalsComplete;
+}
+
 function safeDatabaseName(prefix) {
   const safePrefix = String(prefix || "frame_verify").replace(/[^a-z0-9_]/gi, "_").slice(0, 32);
   return `${safePrefix}_${process.pid}_${Date.now()}`.toLowerCase();
@@ -38,5 +57,6 @@ async function createTemporaryPostgresDatabase(baseDatabaseUrl, prefix) {
 }
 
 module.exports = {
-  createTemporaryPostgresDatabase
+  createTemporaryPostgresDatabase,
+  endPostgresPoolFully
 };

@@ -29,7 +29,7 @@ for (const landmark of [
 for (const label of ["当前供货价", "近 30 天销量", "订单量", "销售额", "主图使用历史"]) {
   assert.equal(html.includes(label), true, `${label} must be visible`);
 }
-assert.equal(html.includes("公开 OpenAPI 暂不提供曝光、点击、访客、加购和转化数据"), true);
+assert.equal(html.includes("自有店铺流量可通过只读采集插件导入"), true);
 assert.equal(html.includes("测试数据"), true, "fixture mode needs an explicit test-data banner");
 assert.equal(html.includes("已在 Temu 后台完成主图更换"), true, "deployment form needs explicit live confirmation");
 assert.equal(source.includes("活动价"), false, "Temu supply price must never be labeled as activity price");

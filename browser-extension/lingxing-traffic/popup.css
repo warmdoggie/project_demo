@@ -1,0 +1,16 @@
+body { margin: 0; width: 360px; font: 14px/1.5 system-ui, sans-serif; color: #172033; background: #f6f8fb; }
+main { padding: 18px; }
+h1 { margin: 0 0 10px; font-size: 18px; }
+#status { min-height: 42px; margin: 0 0 12px; color: #4b5870; }
+dl { display: grid; gap: 8px; margin: 0 0 14px; }
+dl div { display: flex; justify-content: space-between; padding: 8px 10px; background: white; border-radius: 8px; }
+dt { color: #69758a; } dd { margin: 0; font-weight: 650; }
+label { display: grid; gap: 6px; color: #4b5870; }
+input { box-sizing: border-box; width: 100%; padding: 8px; border: 1px solid #ccd3df; border-radius: 7px; }
+button { width: 100%; margin-top: 12px; padding: 10px; border: 0; border-radius: 8px; color: white; background: #2156d9; font-weight: 650; cursor: pointer; }
+button:disabled { cursor: not-allowed; background: #aab4c5; }
+button.secondary { margin-top: 8px; color: #2156d9; background: white; border: 1px solid #9eb4ed; }
+button.secondary:disabled { color: #778399; background: #eef1f6; border-color: #d8dee8; }
+.hint { margin: 12px 0 0; font-size: 12px; color: #778399; }
+.error { color: #b42318 !important; }
+.success { color: #067647 !important; }

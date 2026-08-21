@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FRAME 流量同步</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <h1>Temu 产品表现同步</h1>
+    <p id="status">正在读取当前页…</p>
+    <dl>
+      <div><dt>可导入记录</dt><dd id="rowCount">0</dd></div>
+      <div><dt>覆盖 SPU</dt><dd id="spuCount">0</dd></div>
+      <div><dt>日期范围</dt><dd id="dateRange">—</dd></div>
+      <div><dt>已扫描 JSON 响应</dt><dd id="responseCount">0</dd></div>
+    </dl>
+    <label>FRAME 地址<input id="frameUrl" type="url" value="https://frame.heciai.net"></label>
+    <button id="sync" disabled>确认导入 FRAME</button>
+    <button id="copyDiagnostic" class="secondary" disabled>复制脱敏诊断</button>
+    <p class="hint">只传输店铺ID、站点、SPU、日期和经营指标；不传输密码、Cookie 或原始网页响应。</p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

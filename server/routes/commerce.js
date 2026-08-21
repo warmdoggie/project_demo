@@ -36,7 +36,8 @@ function createCommerceRouter({
   repository,
   syncService,
   catalogService,
-  deploymentService
+  deploymentService,
+  trafficImportService
 }) {
   const router = express.Router();
   const writers = requireRole(["admin", "operator"]);
@@ -52,8 +53,11 @@ function createCommerceRouter({
         temuCatalog: { available: Boolean(syncService) },
         salesMetrics: { available: Boolean(syncService) },
         trafficMetrics: {
-          available: false,
-          reason: "Lingxing public OpenAPI does not expose Temu product traffic metrics"
+          available: Boolean(trafficImportService),
+          mode: trafficImportService ? "browser_import" : null,
+          reason: trafficImportService
+            ? null
+            : "Lingxing public OpenAPI does not expose Temu product traffic metrics"
         },
         competitorMetrics: {
           available: false,
@@ -127,6 +131,21 @@ function createCommerceRouter({
   router.get("/sync-runs", requireAuth, async (req, res, next) => {
     try {
       sendSuccess(res, publicData({ syncRuns: await repository.listSyncRuns({ limit: req.query.limit }) }));
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.post("/traffic-import/batches", writers, async (req, res, next) => {
+    try {
+      if (!trafficImportService) {
+        throw createHttpError(409, "TRAFFIC_IMPORT_DISABLED", "Traffic import is disabled");
+      }
+      const batch = await trafficImportService.importBatch({
+        input: req.body,
+        actorId: req.currentUser.id
+      });
+      sendSuccess(res, publicData({ batch }), 201);
     } catch (error) {
       next(safeCommerceError(error));
     }

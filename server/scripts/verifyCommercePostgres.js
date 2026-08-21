@@ -29,7 +29,8 @@ async function main() {
       UNION ALL
       SELECT tablename FROM pg_tables
       WHERE schemaname = 'public' AND tablename IN (
-        'listing_supply_prices', 'listing_daily_snapshots', 'main_image_deployments'
+        'listing_supply_prices', 'listing_daily_snapshots',
+        'listing_traffic_daily_snapshots', 'main_image_deployments'
       )
     `);
     assert.deepEqual(
@@ -40,8 +41,10 @@ async function main() {
         "commerce_listing_variants",
         "commerce_sync_runs",
         "commerce_sync_run_errors",
+        "commerce_traffic_import_batches",
         "listing_supply_prices",
         "listing_daily_snapshots",
+        "listing_traffic_daily_snapshots",
         "main_image_deployments"
       ]),
       "ensureDatabase must install every commerce relation"
