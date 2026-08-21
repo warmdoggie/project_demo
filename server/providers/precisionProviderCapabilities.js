@@ -1,13 +1,13 @@
 const { createHttpError } = require("../utils/errors");
 const { getApimartPrecisionContract } = require("./apimartPrecisionContract");
 
-function getPrecisionCapabilities(providerName) {
+function getPrecisionCapabilities(providerName, input = {}) {
   const name = String(providerName || "mock").trim().toLowerCase();
   if (name === "mock") {
     return Object.freeze({ exactEdit: true, multipleReferences: true, roleAwareInputs: true, editRegion: true });
   }
   if (name === "apimart") {
-    const contract = getApimartPrecisionContract();
+    const contract = getApimartPrecisionContract(input);
     return Object.freeze({
       exactEdit: contract.enabled,
       multipleReferences: contract.multipleReferences,
@@ -18,8 +18,8 @@ function getPrecisionCapabilities(providerName) {
   return Object.freeze({ exactEdit: false, multipleReferences: false, roleAwareInputs: false, editRegion: false });
 }
 
-function assertPrecisionCapabilities(providerName, requirements = {}) {
-  const capabilities = getPrecisionCapabilities(providerName);
+function assertPrecisionCapabilities(providerName, requirements = {}, input = {}) {
+  const capabilities = getPrecisionCapabilities(providerName, input);
   const missingCapabilities = Object.entries(requirements)
     .filter(([, required]) => Boolean(required))
     .map(([name]) => name)

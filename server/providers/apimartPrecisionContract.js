@@ -3,6 +3,7 @@ function enabled(value) {
 }
 
 const REGION_AWARE_MODELS = Object.freeze([
+  Object.freeze({ test: /^gemini-3-pro-image-preview-official$/i, modelFamily: "gemini", regionMode: "bbox_list" }),
   Object.freeze({ test: /^wan2\.7-image(?:-pro)?$/i, modelFamily: "wan2.7", regionMode: "bbox_list" })
 ]);
 
@@ -11,8 +12,13 @@ function resolveModelContract(modelName) {
   return REGION_AWARE_MODELS.find((entry) => entry.test.test(model)) || null;
 }
 
-function getApimartPrecisionContract(env = process.env) {
-  const match = resolveModelContract(env.APIMART_IMAGE_MODEL);
+function getApimartPrecisionContract(input = {}, env = process.env) {
+  if (input && typeof input === "object" && !input.modelConfig && Object.prototype.hasOwnProperty.call(input, "APIMART_IMAGE_MODEL")) {
+    env = input;
+    input = {};
+  }
+  const selectedModel = String(input?.modelConfig?.model || env.APIMART_IMAGE_MODEL || "").trim();
+  const match = resolveModelContract(selectedModel);
   const available = enabled(env.APIMART_EXACT_EDIT_ENABLED) && Boolean(match);
   return Object.freeze({
     enabled: available,
@@ -30,7 +36,7 @@ function dimension(asset, key) {
 }
 
 function buildApimartPrecisionFields(input, context = {}, env = process.env) {
-  const contract = getApimartPrecisionContract(env);
+  const contract = getApimartPrecisionContract(input, env);
   if (!contract.enabled) {
     const error = new Error("Configured APIMart model does not support a verified precision region contract");
     error.code = "PROVIDER_CAPABILITY_UNSUPPORTED";

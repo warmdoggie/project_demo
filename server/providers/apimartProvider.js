@@ -72,7 +72,7 @@ async function generate(input, dependencies = {}) {
     apiKey: process.env.APIMART_API_KEY || process.env.OPENAI_API_KEY,
     apiKeyName: "APIMART_API_KEY",
     baseURL: process.env.APIMART_BASE_URL,
-    imageModel: process.env.APIMART_IMAGE_MODEL,
+    imageModel: effectiveModel,
     proxyUrl: process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL,
     timeoutMs: numberFromEnv("APIMART_TIMEOUT_MS", numberFromEnv("OPENAI_TIMEOUT_MS", 300000)),
     maxRetries: numberFromEnv("APIMART_MAX_RETRIES", numberFromEnv("OPENAI_MAX_RETRIES", 1)),
@@ -104,7 +104,7 @@ async function generate(input, dependencies = {}) {
         : ordinaryFields
   });
   if (!specialEdit) return result;
-  const contract = precisionEdit ? getApimartPrecisionContract() : { modelFamily: "gemini" };
+  const contract = precisionEdit ? getApimartPrecisionContract(input) : { modelFamily: "gemini" };
   return {
     outputs: result.outputs.map((output) => ({
       ...output,

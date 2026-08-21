@@ -142,7 +142,7 @@ async function main() {
     editRegion: { x: 0.5, y: 0.4, width: 0.2, height: 0.3 },
     lockedElements: ["人物", "手势", "背景"],
     allowedChanges: ["苹果", "苹果边缘光影"],
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
   }, "designer-1");
   await generationService.markSlotRunning(exact.job.id, exact.job.slots[0].id);
   await generationService.markSlotSaving(exact.job.id, exact.job.slots[0].id);
@@ -190,7 +190,7 @@ async function main() {
     editRegion: { x: 0.5, y: 0.4, width: 0.2, height: 0.3 },
     lockedElements: ["人物", "手势", "背景"],
     allowedChanges: ["苹果", "苹果边缘光影"],
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
   }, "designer-1");
   await generationService.markSlotRunning(pausedExact.job.id, pausedExact.job.slots[0].id);
   await generationService.markSlotSaving(pausedExact.job.id, pausedExact.job.slots[0].id);

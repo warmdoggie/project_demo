@@ -111,6 +111,11 @@ async function main() {
     roleAwareInputs: true,
     editRegion: true
   });
+  assert.equal(
+    getPrecisionCapabilities("apimart", { modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } }).exactEdit,
+    true,
+    "Persisted model selection must override a conflicting legacy APIMART_IMAGE_MODEL"
+  );
 
   await assert.rejects(
     generationProvider.generate({
@@ -178,7 +183,7 @@ async function main() {
     editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
     lockedElements: ["background", "layout"],
     allowedChanges: ["selected object"],
-    modelConfig: { provider: "mock", size: "1:1", quality: "high" }
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", quality: "high" }
   }, actor);
   assert.equal(guided.job.operationMode, "guided_edit");
   assert.equal(guided.job.modelConfig.provider, "apimart");
@@ -206,7 +211,7 @@ async function main() {
     editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
     lockedElements: ["模特身份", "脸部", "手势", "服装", "背景", "构图"],
     allowedChanges: ["右手中的苹果", "苹果边缘", "苹果环境光影"],
-    modelConfig: { provider: "mock", size: "1:1" }
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1" }
   }, actor);
   assert.deepEqual(exact.job.inputAssetIds, [source.id, apple.id]);
   assert.equal(exact.job.operationMode, "exact_edit");

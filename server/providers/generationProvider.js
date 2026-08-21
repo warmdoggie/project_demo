@@ -32,7 +32,7 @@ function assertSupports(input = {}) {
       multipleReferences: replacementCount > 0,
       roleAwareInputs: true,
       editRegion: Boolean(input.editRegion)
-    });
+    }, input);
   }
   return providerName;
 }
