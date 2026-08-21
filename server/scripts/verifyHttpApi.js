@@ -68,7 +68,10 @@ async function startFrameFixture(databaseName, storagePrefix, envOverrides) {
     throw error;
   }
   let stderr = "";
-  const child = spawn(process.execPath, [path.join(__dirname, "..", "index.js")], {
+  const entrypoint = envOverrides.FRAME_APIMART_MOCK_FIXTURE === "true"
+    ? path.join(__dirname, "runFrameWithMockApimart.js")
+    : path.join(__dirname, "..", "index.js");
+  const child = spawn(process.execPath, [entrypoint], {
     env: {
       ...process.env,
       PORT: String(port),
@@ -187,6 +190,7 @@ async function main() {
   await runIdentityHttpPhase();
   const fixture = await startFrameFixture("frame_http_api", "frame-http-api-", {
     AI_PROVIDER: "mock",
+    FRAME_APIMART_MOCK_FIXTURE: "true",
     VISUAL_ANALYZER_PROVIDER: "mock",
     CREATIVE_PLANNER_PROVIDER: "mock",
     CREATIVE_CONCEPT_PLANNER_PROVIDER: "mock",
