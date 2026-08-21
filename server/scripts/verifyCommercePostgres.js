@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 require("../config/env");
-const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
+const {
+  createTemporaryPostgresDatabase,
+  endPostgresPoolFully
+} = require("./postgresTestDatabase");
 
 async function main() {
   const baseDatabaseUrl = process.env.DATABASE_URL
@@ -200,7 +203,9 @@ async function main() {
 
     console.log(JSON.stringify({ ok: true, cases: 15 }, null, 2));
   } finally {
-    if (postgresRepository) await postgresRepository.getPool().end().catch(() => undefined);
+    if (postgresRepository) {
+      await endPostgresPoolFully(postgresRepository.getPool()).catch(() => undefined);
+    }
     await testDatabase.cleanup();
   }
 }
