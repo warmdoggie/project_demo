@@ -6,7 +6,7 @@ const path = require("path");
 const AdmZip = require("adm-zip");
 const sharp = require("sharp");
 require("../config/env");
-const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
+const { createTemporaryPostgresDatabase, endPostgresPoolFully } = require("./postgresTestDatabase");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -277,7 +277,7 @@ async function main() {
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fakeService.close();
-    await postgresRepository.getPool().end();
+    await endPostgresPoolFully(postgresRepository.getPool());
     await testDatabase.cleanup();
   }
 }
