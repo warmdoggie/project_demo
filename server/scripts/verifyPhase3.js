@@ -42,7 +42,8 @@ async function main() {
       userPrompt: "Create a clean demo image"
     },
     modelConfig: {
-      provider: "mock"
+      provider: "apimart",
+      model: "gemini-3-pro-image-preview-official"
     }
   }, actor);
 

@@ -307,7 +307,7 @@ async function main() {
     requestedCount: 1,
     inputAssetIds: [`asset_${suffix}`],
     prompt: { userPrompt: `Generate ${suffix.toUpperCase()}` },
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
   });
 
   try {

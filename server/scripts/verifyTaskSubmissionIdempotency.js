@@ -126,7 +126,7 @@ async function main() {
       imageType: "main",
       requestedCount: 1,
       prompt: { userPrompt: "Generate the Lip set" },
-      modelConfig: { provider: "mock" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
       idempotencyKey: `${SUBMISSION_ID}:generation:main`
     };
     await assert.rejects(

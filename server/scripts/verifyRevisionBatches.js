@@ -44,7 +44,7 @@ async function main() {
     requestedCount: 3,
     imageType: "main",
     prompt: { userPrompt: "Create three originals" },
-    modelConfig: { provider: "mock" },
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
     idempotencyKey: `${workspaceSubmissionId}:generation:suite`
   }, actor);
   generationRunner.enqueueGenerationJob(originalJob.job.id);
@@ -128,21 +128,22 @@ async function main() {
     type: "replacement_reference", fileName: "apple.png", url: "/uploads/apple.png",
     metadata: { precisionItemId: precisionItem.id }
   }, { actor });
-  const precisionBatch = await revisionBatchService.createRevisionBatch({
-    versionIds: [precisionVersion.id],
-    instruction: "Replace only the apple",
-    targetScopes: ["apple"],
-    referenceAssetIds: [appleReference.id],
-    lockedElements: ["model", "face", "pose", "background"],
-    allowedChanges: ["apple", "apple edge", "apple lighting"],
-    editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
-    modelConfig: { provider: "mock" }
-  }, actor);
-  expect(precisionBatch.jobs[0].inputAssetIds[0] === precisionVersion.assetId, "Precision revision must send the parent image first");
-  expect(precisionBatch.jobs[0].inputAssetIds.includes(appleReference.id), "Precision revision must include selected replacement references");
-  expect(precisionBatch.jobs[0].operationMode === "exact_edit", "Precision revision must use exact_edit mode");
-  expect(precisionBatch.jobs[0].assetRoles.sourceImageId === precisionVersion.assetId, "Precision revision must retain the source role");
-  expect(!precisionBatch.jobs[0].revisionBudgetMs, "Precision exact edits must keep their existing timeout behavior");
+  let precisionError;
+  try {
+    await revisionBatchService.createRevisionBatch({
+      versionIds: [precisionVersion.id],
+      instruction: "Replace only the apple",
+      targetScopes: ["apple"],
+      referenceAssetIds: [appleReference.id],
+      lockedElements: ["model", "face", "pose", "background"],
+      allowedChanges: ["apple", "apple edge", "apple lighting"],
+      editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+    }, actor);
+  } catch (error) {
+    precisionError = error;
+  }
+  expect(precisionError?.code === "PROVIDER_CAPABILITY_UNSUPPORTED", "Precision revisions must respect the APIMart capability gate");
 
   console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
 }

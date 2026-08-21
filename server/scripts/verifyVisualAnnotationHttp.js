@@ -313,7 +313,7 @@ async function main() {
     assert.equal(users.response.status, 200, "administrator lists active users");
     assert.ok(users.payload.data.users.length >= 8);
     users.payload.data.users.forEach((user) => {
-      assert.deepEqual(Object.keys(user).sort(), ["email", "id", "name", "role", "status"]);
+      assert.deepEqual(Object.keys(user).sort(), ["email", "id", "name", "preferences", "role", "status"]);
       assert.equal(user.status, "active");
     });
 

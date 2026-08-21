@@ -22,6 +22,7 @@
     "verify:commerce-traffic": "node server/scripts/verifyCommerceTrafficImport.js && node server/scripts/verifyCommerceTrafficPostgres.js && node server/scripts/verifyCommerceTrafficHttp.js && node server/scripts/verifyLingxingTrafficExtension.js && node server/scripts/verifyCommerceTrafficDashboardUi.js",
     "verify:commerce": "node server/scripts/verifyLingxingProvider.js && node server/scripts/verifyLingxingCommerceAdapter.js && node server/scripts/verifyCommercePostgres.js && node server/scripts/verifyCommerceSyncService.js && node server/scripts/verifyMainImageDeployment.js && node server/scripts/verifyCommerceHttp.js && node server/scripts/verifyCommerceDashboardUi.js && node server/scripts/verifyCommerceAcceptance.js && npm run verify:commerce-traffic",
     "preverify": "npm run verify:commerce",
+    "postverify": "npm run verify:image-model-selection && npm run verify:image-model-selection-ui",
     "verify:sku-image-service": "node server/scripts/verifySkuImageService.js",
     "verify:sku-image-http": "node server/scripts/verifySkuImageHttp.js",
     "verify:sku-image-ui": "node server/scripts/verifySkuImageUi.js",

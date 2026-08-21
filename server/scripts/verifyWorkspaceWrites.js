@@ -49,7 +49,7 @@ const assetInput = {
 };
 const generationInput = {
   requestedCount: 1, imageType: "main", inputAssetIds: [],
-  prompt: { userPrompt: "workspace isolation" }, modelConfig: { provider: "mock" }, createdBy: "user_b"
+  prompt: { userPrompt: "workspace isolation" }, modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }, createdBy: "user_b"
 };
 
 async function rejects(action, status, code) {
@@ -144,7 +144,7 @@ async function main() {
     await verify(async () => assert.equal((await versionService.deleteVersion("version_a", userA)).version.deletedBy, "user_a"));
 
     reset();
-    const batchInput = { versionIds: ["version_a", "version_b"], instruction: "revise", targetScopes: ["background"], createdBy: "user_b", modelConfig: { provider: "mock" } };
+    const batchInput = { versionIds: ["version_a", "version_b"], instruction: "revise", targetScopes: ["background"], createdBy: "user_b", modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } };
     await verify(() => unchanged(() => revisionBatchService.createRevisionBatch(batchInput, userA), 404, "NOT_FOUND"));
     await verify(() => unchanged(() => revisionBatchService.createRevisionBatch({ ...batchInput, versionIds: ["version_b"] }, admin), 403, "READ_ONLY_ADMIN_ACCESS"));
     await verify(async () => assert.equal((await revisionBatchService.createRevisionBatch({ ...batchInput, versionIds: ["version_a"] }, userA)).batch.createdBy, "user_a"));

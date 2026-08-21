@@ -472,3 +472,14 @@ npm.cmd run verify:commerce
 ```
 
 配置、公开接口范围、指标口径和 live 上线门槛见 [第一阶段验证记录](docs/verification/lingxing-temu-public-openapi-phase-one.md)。曝光、点击、访客、加购、转化和竞品表现当前不在领星公开 OpenAPI 返回范围内，界面不会伪造这些数值。
+
+### 生图模型切换
+
+所有生图界面支持在 APIMart 的 `gemini-3-pro-image-preview-official` 与 `gpt-image-2` 之间选择。顶部选择器保存用户默认模型，每个生图操作旁的选择器只覆盖本次生成；新建生成任务会持久化实际使用的允许模型。`APIMART_IMAGE_MODEL` 仍仅作为旧任务的服务端回退配置。`identity_creative_v1` 保真流程仍固定使用 Gemini。
+
+模型目录与界面控制器可通过以下离线命令验证，不会调用真实 Provider：
+
+```bash
+npm run verify:image-model-selection
+npm run verify:image-model-selection-ui
+```
