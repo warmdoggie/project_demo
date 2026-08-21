@@ -3,7 +3,7 @@ const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
 require("../config/env");
-const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
+const { createTemporaryPostgresDatabase, endPostgresPoolFully } = require("./postgresTestDatabase");
 
 async function main() {
   const testDatabase = await createTemporaryPostgresDatabase(process.env.DATABASE_URL, "frame_precision_http");
@@ -135,7 +135,7 @@ async function main() {
 
     const exactEdit = await request(`/api/precision-items/${itemId}/exact-edits`, "POST", {
       sourceImageId: sourceAssetId,
-      modelConfig: { provider: "apimart", model: "gpt-image-2" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
       replacementReferenceIds: [replacementAssetId],
       instruction: "只把模特手中的苹果替换为指定参照苹果，其余完全不变",
       editRegion: { x: 0.55, y: 0.35, width: 0.25, height: 0.3 },
@@ -144,7 +144,7 @@ async function main() {
     });
     assert.equal(exactEdit.status, 202);
     assert.equal(exactEdit.body.data.job.modelConfig.provider, "apimart");
-    assert.equal(exactEdit.body.data.job.modelConfig.model, "gpt-image-2");
+    assert.equal(exactEdit.body.data.job.modelConfig.model, "gemini-3-pro-image-preview-official");
     const completedJob = await waitForJob(exactEdit.body.data.job.id);
     assert.equal(completedJob.body.data.job.status, "succeeded");
     const exactVersion = completedJob.body.data.versions[0];
@@ -207,7 +207,7 @@ async function main() {
   } finally {
     await new Promise((resolve) => server.close(resolve));
     const postgresRepository = require("../repositories/postgresRepository");
-    await postgresRepository.getPool().end();
+    await endPostgresPoolFully(postgresRepository.getPool());
     await testDatabase.cleanup();
   }
 }
