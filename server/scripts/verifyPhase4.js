@@ -8,6 +8,9 @@ async function main() {
   process.env.AI_PROVIDER = "mock";
   process.env.DEFAULT_ADMIN_EMAIL = "admin@example.com";
   process.env.DEFAULT_ADMIN_PASSWORD = "admin123";
+  const apimartProvider = require("../providers/apimartProvider");
+  const mockProvider = require("../providers/mockProvider");
+  apimartProvider.generate = mockProvider.generate;
 
   const { ensureDatabase, getStorageDriverName, readDatabase } = require("../repositories/storageRepository");
   const authService = require("../services/authService");
