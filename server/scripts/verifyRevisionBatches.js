@@ -22,6 +22,9 @@ async function waitForJobs(generationService, jobIds, actor, timeoutMs = 5000) {
 
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-revision-batches-"));
+  const apimartProvider = require("../providers/apimartProvider");
+  const mockProvider = require("../providers/mockProvider");
+  apimartProvider.generate = mockProvider.generate;
   const taskService = require("../services/taskService");
   const generationService = require("../services/generationService");
   const generationRunner = require("../services/generationRunner");
