@@ -17,6 +17,10 @@
 - Do not call a real paid Provider during automated verification.
 - Preserve unrelated dirty-worktree changes.
 
+> Completion deviation (2026-08-21): Precision exposes the selectable-model control only for `guided_edit`. Strict
+> `exact_edit` continues to use the deployment's separately verified `APIMART_IMAGE_MODEL` capability allowlist;
+> Gemini and GPT must not be advertised as region-exact until live verification evidence exists.
+
 ---
 
 ### Task 1: Server-owned model catalog and user preference

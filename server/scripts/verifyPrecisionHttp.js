@@ -144,7 +144,8 @@ async function main() {
     });
     assert.equal(exactEdit.status, 202);
     assert.equal(exactEdit.body.data.job.modelConfig.provider, "apimart");
-    assert.equal(exactEdit.body.data.job.modelConfig.model, "gemini-3-pro-image-preview-official");
+    assert.equal(exactEdit.body.data.job.modelConfig.model, "wan2.7-image",
+      "Strict exact edit ignores unverified selectable overrides and uses the verified deployment model");
     const completedJob = await waitForJob(exactEdit.body.data.job.id);
     assert.equal(completedJob.body.data.job.status, "succeeded");
     const exactVersion = completedJob.body.data.versions[0];

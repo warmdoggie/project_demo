@@ -15,6 +15,7 @@ const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
 const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const { DEFAULT_IMAGE_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
+const { getApimartPrecisionContract } = require("../providers/apimartPrecisionContract");
 const {
   NANO_BANANA_MODELS,
   nanoNegativeInstructionTexts,
@@ -505,7 +506,9 @@ function normalizeInput(task, input = {}) {
     },
     modelConfig: {
       provider: normalizeString(input.modelConfig?.provider) || "apimart",
-      model: normalizeString(input.modelConfig?.model) || DEFAULT_IMAGE_MODEL_ID,
+      model: normalizeString(input.modelConfig?.model)
+        || (operationMode === "exact_edit" ? normalizeString(process.env.APIMART_IMAGE_MODEL) : "")
+        || DEFAULT_IMAGE_MODEL_ID,
       size: normalizeString(input.modelConfig?.size) || "1:1",
       resolution: normalizeString(input.modelConfig?.resolution),
       quality: normalizeString(input.modelConfig?.quality) || "draft",
@@ -594,11 +597,19 @@ async function createGenerationJob(taskId, input, actorInput) {
   requireOwnerWrite(actor, task.ownerUserId);
   let normalized = normalizeInput(task, { ...input, createdBy: actor.id });
   assertPipelineCreationEnabled(normalized.pipelineVersion);
-  const selectedModel = assertSelectableImageModel({
-    provider: normalized.modelConfig.provider,
-    model: normalized.modelConfig.model,
-    pipelineVersion: normalized.pipelineVersion
-  });
+  const selectedModel = normalized.operationMode === "exact_edit"
+    ? { provider: "apimart", id: normalized.modelConfig.model }
+    : assertSelectableImageModel({
+      provider: normalized.modelConfig.provider,
+      model: normalized.modelConfig.model,
+      pipelineVersion: normalized.pipelineVersion
+    });
+  if (normalized.operationMode === "exact_edit" && normalized.modelConfig.provider !== "apimart") {
+    throw createHttpError(400, "VALIDATION_ERROR", "Precision exact-edit provider must be apimart");
+  }
+  if (normalized.operationMode === "exact_edit" && !getApimartPrecisionContract(normalized).enabled) {
+    throw createHttpError(409, "PROVIDER_CAPABILITY_UNSUPPORTED", "Provider does not support this precision edit");
+  }
   normalized = {
     ...normalized,
     modelConfig: { ...normalized.modelConfig, provider: selectedModel.provider, model: selectedModel.id }

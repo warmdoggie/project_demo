@@ -318,8 +318,10 @@ async function createExactEditOperation(itemId, input = {}, actorInput) {
     throw createHttpError(400, "VALIDATION_ERROR", "Every reference must belong to the task");
   }
   const assetRoles = { sourceImageId, replacementReferenceIds, referenceIds };
-  const modelConfig = { ...(input.modelConfig || {}), provider: "apimart" };
   const operationMode = text(input.editMode) === "guided_edit" ? "guided_edit" : "exact_edit";
+  const modelConfig = operationMode === "exact_edit"
+    ? { provider: "apimart", model: text(process.env.APIMART_IMAGE_MODEL) }
+    : { ...(input.modelConfig || {}), provider: "apimart" };
   if (operationMode === "exact_edit") {
     generationProvider.assertSupports({
       operationMode, modelConfig, assetRoles, editRegion: normalizedRegion

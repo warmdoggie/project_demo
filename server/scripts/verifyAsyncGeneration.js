@@ -36,6 +36,10 @@ function deferred() {
 
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-async-generation-"));
+  const apimartProvider = require("../providers/apimartProvider");
+  const mockProvider = require("../providers/mockProvider");
+  const originalApimartGenerate = apimartProvider.generate;
+  apimartProvider.generate = mockProvider.generate;
   const taskService = require("../services/taskService");
   const auditService = require("../services/auditService");
   const historyService = require("../services/historyService");
@@ -1758,6 +1762,7 @@ async function main() {
   let ambiguousStatusSubmissions = 0;
   let ambiguousStatusPolls = 0;
   try {
+    apimartProvider.generate = originalApimartGenerate;
     Object.assign(process.env, {
       AI_PROVIDER: "apimart",
       APIMART_BASE_URL: "https://api.example.test/v1",
@@ -1828,6 +1833,7 @@ async function main() {
     expect(ambiguousStatusDetail.job.slots[0].attemptCount === 1,
       "Ambiguous accepted-task status must stay on the original slot attempt");
   } finally {
+    apimartProvider.generate = mockProvider.generate;
     global.fetch = originalAmbiguousStatusFetch;
     for (const [key, value] of Object.entries(originalAmbiguousStatusEnv)) {
       if (value === undefined) delete process.env[key];

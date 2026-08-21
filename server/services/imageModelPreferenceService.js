@@ -23,10 +23,16 @@ async function getImageModelPreferences(actor) {
   const normalizedActor = normalizeActor(actor);
   const db = await readDatabase();
   const selected = db.users.find((user) => user.id === normalizedActor.id)?.preferences?.imageModelId;
+  let defaultModelId = DEFAULT_IMAGE_MODEL_ID;
+  if (selected) {
+    try {
+      defaultModelId = assertSelectableImageModel({ provider: "apimart", model: selected }).id;
+    } catch (_error) {
+      defaultModelId = DEFAULT_IMAGE_MODEL_ID;
+    }
+  }
   return {
-    defaultModelId: selected
-      ? assertSelectableImageModel({ provider: "apimart", model: selected }).id
-      : DEFAULT_IMAGE_MODEL_ID
+    defaultModelId
   };
 }
 

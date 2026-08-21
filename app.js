@@ -6063,9 +6063,13 @@ function mountImageModelControls() {
     [defaultSelector, { includeFollowDefault: false, useDefaultModel: true }],
     [document.querySelector("#singleImageModelSelect"), {}],
     [document.querySelector("#skuImageModelSelect"), {}],
-    [document.querySelector("#precisionImageModelSelect"), {}],
+    ...((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit"
+      ? [[document.querySelector("#precisionImageModelSelect"), {}]]
+      : []),
     [document.querySelector("#temuImageModelSelect"), {}]
   ];
+  const precisionModelControl = document.querySelector("#precisionImageModelControl");
+  if (precisionModelControl) precisionModelControl.hidden = (window.FRAME_PRECISION_EDIT_MODE || "guided_edit") !== "guided_edit";
   const render = () => selectors.forEach(([select, options]) => imageModelSelection.mountSelector(select, options));
   render();
   defaultSelector?.addEventListener("change", async () => {

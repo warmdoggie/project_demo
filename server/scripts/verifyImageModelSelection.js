@@ -89,6 +89,12 @@ async function verifyPreferences() {
   assert.deepEqual(storedUser.preferences, { locale: "zh-CN", imageModelId: gpt }, "the selected model preserves unrelated preferences");
   assert.deepEqual(publicUser(storedUser).preferences, { imageModelId: gpt }, "public users expose only the selected model preference");
   assert.equal(JSON.stringify(publicUser(storedUser)).includes("private-password-hash"), false, "public users omit private fields");
+  await writeDatabase({ users: [{ ...storedUser, preferences: { ...storedUser.preferences, imageModelId: "retired-model" } }] });
+  assert.deepEqual(
+    await preferenceService.getImageModelPreferences(actor),
+    { defaultModelId: "gemini-3-pro-image-preview-official" },
+    "a stale stored preference falls back without breaking catalog reads"
+  );
   await assert.rejects(
     () => preferenceService.updateImageModelPreferences({ ...actor, isLocalDemo: true }, { defaultModelId: gpt }),
     (error) => error.status === 401 && error.code === "AUTH_REQUIRED",

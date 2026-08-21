@@ -153,8 +153,8 @@ async function main() {
     mimeType: "image/png",
     metadata: {
       provider: "apimart",
-      model: "gemini-3-pro-image-preview-official",
-      modelFamily: "gemini",
+      model: "wan2.7-image",
+      modelFamily: "wan2.7",
       editMode: "exact_edit",
       upstreamTaskId: "task_precision_fixture",
       providerLatencyMs: 42,
@@ -170,8 +170,8 @@ async function main() {
   assert.equal(completed.version.verificationStatus, "passed");
   assert.deepEqual(completed.version.providerDiagnostics, {
     provider: "apimart",
-    model: "gemini-3-pro-image-preview-official",
-    modelFamily: "gemini",
+    model: "wan2.7-image",
+    modelFamily: "wan2.7",
     editMode: "exact_edit",
     upstreamTaskId: "task_precision_fixture",
     providerLatencyMs: 42,

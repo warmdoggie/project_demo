@@ -48,7 +48,7 @@ async function main() {
   assert.equal(generationProvider.resolveProviderName({
     operationMode: "generate",
     modelConfig: { provider: "apimart" }
-  }), "mock");
+  }), "apimart", "Persisted provider selection must override a conflicting runtime default");
   delete process.env.AI_PROVIDER;
 
   assert.throws(
@@ -113,8 +113,8 @@ async function main() {
   });
   assert.equal(
     getPrecisionCapabilities("apimart", { modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } }).exactEdit,
-    true,
-    "Persisted model selection must override a conflicting legacy APIMART_IMAGE_MODEL"
+    false,
+    "Gemini must remain outside the strict exact-edit allowlist until live verification exists"
   );
 
   await assert.rejects(

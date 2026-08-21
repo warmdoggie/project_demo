@@ -3,7 +3,6 @@ function enabled(value) {
 }
 
 const REGION_AWARE_MODELS = Object.freeze([
-  Object.freeze({ test: /^gemini-3-pro-image-preview-official$/i, modelFamily: "gemini", regionMode: "bbox_list" }),
   Object.freeze({ test: /^wan2\.7-image(?:-pro)?$/i, modelFamily: "wan2.7", regionMode: "bbox_list" })
 ]);
 

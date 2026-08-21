@@ -557,8 +557,10 @@
       lockedElements: list(byId("precisionLockedElements").value),
       allowedChanges: list(byId("precisionAllowedChanges").value),
       editRegion: FULL_IMAGE_REGION,
-      modelConfig: imageModelSelectionController?.resolveModelConfig(byId("precisionImageModelSelect"))
-        || { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+      ...((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit" ? {
+        modelConfig: imageModelSelectionController?.resolveModelConfig(byId("precisionImageModelSelect"))
+          || { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+      } : {})
     };
     return requestClient(`/api/precision-items/${editOperation.itemId}/exact-edits`, {
       method: "POST", signal: editOperation.controller.signal, body: input

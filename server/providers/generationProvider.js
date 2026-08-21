@@ -18,7 +18,7 @@ function resolveProviderName(input = {}) {
   if (input.pipelineVersion === "identity_creative_v1" || acceptedTask || ["guided_edit", "exact_edit"].includes(operationMode)) {
     return input.modelConfig?.provider || process.env.AI_PROVIDER || "mock";
   }
-  return process.env.AI_PROVIDER || input.modelConfig?.provider || "mock";
+  return input.modelConfig?.provider || process.env.AI_PROVIDER || "mock";
 }
 
 function assertSupports(input = {}) {
