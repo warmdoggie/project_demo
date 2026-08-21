@@ -605,6 +605,7 @@ const rootOperationAssets = [
   "deploy/scripts/frame-mihomo-rollback.sh",
   "deploy/scripts/mihomo-stage-a.sh",
   "deploy/scripts/mihomo-stage-b.sh",
+  "deploy/scripts/mihomo-subscription-rotate.sh",
   "deploy/scripts/release.sh",
   "deploy/scripts/restore-postgres.sh",
   "deploy/scripts/switch-shared-ingress.sh",
