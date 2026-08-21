@@ -135,6 +135,7 @@
     "verify:revision-deadline": "node server/scripts/verifyRevisionDeadline.js",
     "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
+    "verify:image-model-selection-ui": "node server/scripts/verifyImageModelSelectionUi.js",
     "verify:history-pagination": "node server/scripts/verifyHistoryPagination.js",
     "verify:history-pagination-ui": "node server/scripts/verifyHistoryPaginationUi.js",
     "verify:history-selection": "node server/scripts/verifyHistorySelection.js",

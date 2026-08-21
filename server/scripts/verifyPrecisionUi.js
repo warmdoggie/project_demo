@@ -853,8 +853,8 @@ expect(
   "Precision workspace loads before the application composition root"
 );
 expect(
-  app.includes("window.PrecisionWorkspace?.mount({ request: apiRequest })"),
-  "Application composition injects its authenticated request client into precision"
+  app.includes("window.PrecisionWorkspace?.mount({ request: apiRequest, imageModelSelection })"),
+  "Application composition injects the authenticated request client and image-model selection into precision"
 );
 const briefSection = workspace.slice(workspace.indexOf("function brief()"), workspace.indexOf("async function ensureWorkspace()"));
 expect(briefSection.includes("PrecisionSourceMetadata.automaticBrief"), "Precision brief derives internal fields from source metadata");

@@ -64,6 +64,10 @@
     const request = options.request;
     const pollJob = options.pollJob;
     const createFormData = options.createFormData || (() => new FormData());
+    const getModelConfig = options.getModelConfig || (() => (
+      options.imageModelSelection?.resolveModelConfig(globalThis.document?.querySelector("#skuImageModelSelect"))
+      || { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+    ));
     if (typeof request !== "function" || typeof pollJob !== "function") throw new Error("request and pollJob are required");
 
     let files = [];
@@ -284,7 +288,7 @@
             facts: { ...state.facts },
             assetIds: state.assets.map((asset) => asset.id),
             kinds: ["texture"],
-            modelConfig: { size: "1:1", quality: "draft" },
+            modelConfig: { ...getModelConfig(), size: "1:1", quality: "draft" },
             userPrompt: state.userPrompt.trim(),
             idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
           }

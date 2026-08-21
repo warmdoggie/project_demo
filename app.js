@@ -763,6 +763,7 @@ const API_BASE_URL = window.FRAME_API_BASE_URL
   || localStorage.getItem("frame-api-base-url")
   || (window.location.protocol.startsWith("http") ? window.location.origin : "http://localhost:3000");
 let currentUser = null;
+let imageModelSelection = null;
 let visualAnnotationWorkspace = null;
 let commerceDashboard = null;
 const workspaceRefreshCoordinator = window.FrameWorkspaceRefreshCoordinator.createWorkspaceRefreshCoordinator({
@@ -3088,6 +3089,7 @@ function roleLabel(role) {
 function updateAuthUI(user) {
   const previousIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   currentUser = user || null;
+  imageModelSelection?.load().catch((error) => console.error("[image-model-selection]", error));
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   const generationSessionToken = generationWorkspaceSessionEpoch.begin();
   if (previousIdentityKey !== nextIdentityKey) {
@@ -3438,7 +3440,7 @@ async function createBackendGeneration(task, assets, input) {
       },
       inputAssetIds: assets.map((asset) => asset.id),
       modelConfig: {
-        provider: "mock",
+        ...selectedImageModelConfig("singleImageModelSelect"),
         size: input.size || "1:1",
         quality: "draft"
       },
@@ -3580,7 +3582,7 @@ function renderSuiteJob(detail) {
         try {
           await apiRequest(`/api/prompt-optimization-items/${slot.promptOptimizationItemId}/regenerate`, {
             method: "POST",
-            body: { modelConfig: { size: "1:1", quality: "high" } }
+            body: { modelConfig: { ...selectedImageModelConfig("temuImageModelSelect", job.pipelineVersion), size: "1:1", quality: "high" } }
           });
           Promise.resolve(generationWorkspaceTaskList?.refresh?.()).catch(() => {});
           if (!suiteOperationIsCurrent(operation)) return;
@@ -6043,13 +6045,58 @@ document.querySelectorAll("[data-decision]").forEach((button) => {
   });
 });
 
+function selectedImageModelConfig(selectId, pipelineVersion) {
+  return imageModelSelection?.resolveModelConfig(document.getElementById(selectId), pipelineVersion)
+    || { provider: "apimart", model: "gemini-3-pro-image-preview-official" };
+}
+
+function showImageModelFeedback(message) {
+  const notice = document.querySelector("#methodNotice");
+  if (!notice) return;
+  notice.textContent = message;
+  notice.classList.add("show");
+}
+
+function mountImageModelControls() {
+  const defaultSelector = document.querySelector("#imageModelDefaultSelect");
+  const selectors = [
+    [defaultSelector, { includeFollowDefault: false }],
+    [document.querySelector("#singleImageModelSelect"), {}],
+    [document.querySelector("#skuImageModelSelect"), {}],
+    [document.querySelector("#precisionImageModelSelect"), {}],
+    [document.querySelector("#temuImageModelSelect"), {}]
+  ];
+  const render = () => selectors.forEach(([select, options]) => imageModelSelection.mountSelector(select, options));
+  render();
+  defaultSelector?.addEventListener("change", async () => {
+    const prior = imageModelSelection.getDefaultModelId();
+    try {
+      await imageModelSelection.setDefaultModelId(defaultSelector.value);
+    } catch (error) {
+      defaultSelector.value = prior;
+      showImageModelFeedback(error.message || "默认图片模型保存失败");
+    }
+  });
+  imageModelSelection.subscribe(render);
+}
+
+if (window.FrameImageModelSelection?.create) {
+  imageModelSelection = window.FrameImageModelSelection.create({
+    request: apiRequest,
+    getCurrentUser: () => currentUser,
+    storage: localStorage
+  });
+  mountImageModelControls();
+  imageModelSelection.load().catch((error) => console.error("[image-model-selection]", error));
+}
+
 renderResult(collectFormData(), workflowDefinitions.method2);
 initAuthControls();
 initProductCardChooser();
 initProductLibrary();
-window.FramePromptOptimizationWorkspace?.mount({ request: apiRequest });
-window.FrameSkuImageWorkspace?.mount({ request: apiRequest, pollJob: GenerationLifecycle.pollJob });
-window.PrecisionWorkspace?.mount({ request: apiRequest });
+window.FramePromptOptimizationWorkspace?.mount({ request: apiRequest, imageModelSelection });
+window.FrameSkuImageWorkspace?.mount({ request: apiRequest, pollJob: GenerationLifecycle.pollJob, imageModelSelection });
+window.PrecisionWorkspace?.mount({ request: apiRequest, imageModelSelection });
 productStandardizationAvailability.initialize();
 
 const requestedView = new URLSearchParams(window.location.search).get("view");

@@ -111,6 +111,7 @@
           <h1 id="pageTitle">创建图片需求</h1>
         </div>
         <div class="topbar-actions">
+          <label class="image-model-control"><span>默认模型</span><select id="imageModelDefaultSelect" aria-label="默认图片模型"></select></label>
           <span class="status-pill"><i></i>系统正常</span>
           <button class="icon-button" aria-label="通知">♢<b></b></button>
         </div>
@@ -354,7 +355,7 @@
               <button type="button" class="secondary-button" id="temuReplanCreative">修改方向并重新规划（不生图）</button>
             </section>
             <div id="temuPlanItems" class="temu-plan-items"></div>
-            <div class="temu-confirm-bar" id="temuGenerateBar" hidden><span id="temuSuiteProgress">6 个图位将分别生成。</span><button type="button" class="secondary-button" id="temuCancelGeneration" hidden>取消生成</button><button type="button" class="primary-button" id="temuGenerateSuite">生成整套并进入成片</button></div>
+            <div class="temu-confirm-bar" id="temuGenerateBar" hidden><span id="temuSuiteProgress">6 个图位将分别生成。</span><label class="image-model-control"><span>本次模型</span><select id="temuImageModelSelect" aria-describedby="temuImageModelCompatibility"></select><small id="temuImageModelCompatibility" hidden>新版保真创意固定使用 Nano Banana Pro。</small></label><button type="button" class="secondary-button" id="temuCancelGeneration" hidden>取消生成</button><button type="button" class="primary-button" id="temuGenerateSuite">生成整套并进入成片</button></div>
               </aside>
             </section>
             <section class="temu-result-stage-panel" data-temu-stage-panel="results" hidden>
@@ -688,6 +689,7 @@
               <textarea id="singlePrompt" placeholder="输入简单想法或完整提示词，例如：裸粉背景，产品居右，左侧留白。">参考上传图片的左文右产品布局，为唇釉生成柔和裸粉背景和高级棚拍光影，突出持久不脱妆。保留右侧产品位置和左侧文案留白，只生成背景与局部光影素材。</textarea>
               <div class="prompt-send-row">
                 <button type="button" class="secondary-button" id="singleCancelGeneration" hidden>取消生成</button>
+                <label class="image-model-control"><span>本次模型</span><select id="singleImageModelSelect"></select></label>
                 <button type="button" class="primary-button" id="generateSingle">生成当前单张 <b>◇</b></button>
               </div>
             </div>
@@ -832,6 +834,7 @@
               <label class="suite-field"><span>只允许修改</span><textarea id="precisionAllowedChanges">模特手中的原有物体</textarea></label>
               <label class="suite-field"><span>精确修改指令</span><textarea id="precisionInstruction">仅替换模特手中的物体，必须与上传的指定参照在形状、颜色、纹理和细节上一致；其余内容完全不变。</textarea></label>
               <button type="button" class="secondary-button precision-run-button" id="precisionCancelGeneration" hidden>取消生成</button>
+              <label class="image-model-control"><span>本次模型</span><select id="precisionImageModelSelect"></select></label>
               <button type="button" class="primary-button precision-run-button" id="precisionRunEdit">执行严格精修 <b>⌖</b></button>
               <div class="precision-checklist" id="precisionChecklist"><span><i></i>原稿保留</span><span><i></i>产品事实</span><span><i></i>参照匹配</span><span><i></i>局部融合</span></div>
               <div class="precision-manual-box">
@@ -1022,6 +1025,7 @@
             <label><span>质地类型（可选）</span><input id="skuImageTextureType"></label>
             <label><span>补充说明（可选）</span><textarea id="skuImageNotes"></textarea></label>
             <button type="button" class="secondary-button" id="skuImageCancelGeneration" hidden>取消生成</button>
+            <label class="image-model-control"><span>本次模型</span><select id="skuImageModelSelect"></select></label>
             <button type="submit" class="primary-button" id="skuImageGenerate">生成并自动保存 SKU 图</button>
             <div class="sku-image-status" id="skuImageInputStatus" aria-live="polite"></div>
           </form>
@@ -1541,6 +1545,7 @@
   <script src="productCardUiAdapters.js"></script>
   <script src="historyPagination.js"></script>
   <script src="historySelection.js"></script>
+  <script src="imageModelSelection.js"></script>
   <script src="skuImageWorkspace.js"></script>
   <script src="visualAnnotationState.js"></script>
   <script src="visualAnnotationWorkspace.js"></script>

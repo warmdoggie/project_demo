@@ -1,6 +1,7 @@
 (function precisionWorkspaceModule() {
   const FULL_IMAGE_REGION = Object.freeze({ x: 0, y: 0, width: 1, height: 1 });
   let requestClient = null;
+  let imageModelSelectionController = null;
   let activeOpenToken = 0;
   let completedOpen = null;
   let activeEditOperation = null;
@@ -555,7 +556,9 @@
       instruction: byId("precisionInstruction").value.trim(),
       lockedElements: list(byId("precisionLockedElements").value),
       allowedChanges: list(byId("precisionAllowedChanges").value),
-      editRegion: FULL_IMAGE_REGION
+      editRegion: FULL_IMAGE_REGION,
+      modelConfig: imageModelSelectionController?.resolveModelConfig(byId("precisionImageModelSelect"))
+        || { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     };
     return requestClient(`/api/precision-items/${editOperation.itemId}/exact-edits`, {
       method: "POST", signal: editOperation.controller.signal, body: input
@@ -799,9 +802,10 @@
     updateDeliverySummary(null);
   }
 
-  function mount({ request } = {}) {
+  function mount({ request, imageModelSelection } = {}) {
     if (typeof request !== "function") throw new Error("Precision workspace request client is required");
     requestClient = request;
+    imageModelSelectionController = imageModelSelection || null;
     return window.PrecisionWorkspace;
   }
 

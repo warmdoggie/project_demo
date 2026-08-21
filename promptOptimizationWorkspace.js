@@ -54,11 +54,15 @@ if (typeof module === "object" && module.exports) {
 }
 
 if (typeof document !== "undefined") (function definePromptOptimizationWorkspace(global) {
-  function mount({ request } = {}) {
+  function mount({ request, imageModelSelection } = {}) {
   if (typeof request !== "function") throw new TypeError("Prompt optimization request is required");
   const root = document.querySelector("#promptOptimizationView");
   if (!root) return null;
   const apiRequest = request;
+  const selectedModelConfig = (pipelineVersion = selectedPipelineVersion()) => (
+    imageModelSelection?.resolveModelConfig(document.querySelector("#temuImageModelSelect"), pipelineVersion)
+    || { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+  );
   const unifiedWorkspace = root.querySelector(".temu-unified-workspace");
   const workspaceScrollColumn = root.querySelector(".temu-stage-column");
 
@@ -439,9 +443,22 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   }
 
   function syncPipelineModeUi(version = selectedPipelineVersion()) {
-    const identityMode = version === "identity_creative_v1";
-    const selector = document.querySelector("#temuPromptPipelineVersion");
-    if (selector) selector.value = identityMode ? "identity_creative_v1" : "legacy_v5";
+      const identityMode = version === "identity_creative_v1";
+      const selector = document.querySelector("#temuPromptPipelineVersion");
+      const modelSelector = document.querySelector("#temuImageModelSelect");
+      if (selector) selector.value = identityMode ? "identity_creative_v1" : "legacy_v5";
+      if (modelSelector) {
+        if (identityMode && !modelSelector.disabled) modelSelector.dataset.selectionBeforeIdentity = modelSelector.value;
+        imageModelSelection?.mountSelector(modelSelector, { pipelineVersion: identityMode ? "identity_creative_v1" : undefined });
+        if (!identityMode && modelSelector.dataset.selectionBeforeIdentity !== undefined) {
+          modelSelector.value = modelSelector.dataset.selectionBeforeIdentity;
+          delete modelSelector.dataset.selectionBeforeIdentity;
+        }
+        modelSelector.disabled = identityMode;
+        modelSelector.title = identityMode ? "当前生成链路固定使用 Nano Banana Pro" : "";
+      }
+      const modelCompatibility = document.querySelector("#temuImageModelCompatibility");
+      if (modelCompatibility) modelCompatibility.hidden = !identityMode;
     const legacyInputs = root.querySelector("[data-legacy-prompt-inputs]");
     if (legacyInputs) {
       legacyInputs.hidden = identityMode;
@@ -1283,7 +1300,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     updateOperationActivity(operation, { generating: true, generatingItemId: itemId, message: "正在启动生成…", tone: "working" });
     try {
       const started = await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
-        method: "POST", body: { modelConfig: { size: "1:1", quality: "high" } }
+        method: "POST", body: { modelConfig: { ...selectedModelConfig(snapshot.plan?.pipelineVersion), size: "1:1", quality: "high" } }
       });
       const startedJob = started.job || started;
       updateSuiteOperation(operation, (current) => ({
@@ -1332,7 +1349,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       }
       const started = await apiRequest(`/api/prompt-optimizations/${plan.id}/generate-suite`, {
         method: "POST",
-        body: { modelConfig: { size: "1:1", quality: "high" } }
+        body: { modelConfig: { ...selectedModelConfig(plan.pipelineVersion), size: "1:1", quality: "high" } }
       });
       updateSuiteOperation(operation, (current) => ({
         ...current,
