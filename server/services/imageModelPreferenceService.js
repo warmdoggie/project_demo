@@ -10,6 +10,14 @@ function requireAuthenticatedActor(actor) {
   return normalizeActor(actor);
 }
 
+function requiredDefaultModelId(input) {
+  const defaultModelId = input?.defaultModelId;
+  if (typeof defaultModelId !== "string" || !defaultModelId.trim()) {
+    throw createHttpError(400, "VALIDATION_ERROR", "defaultModelId is required");
+  }
+  return defaultModelId;
+}
+
 async function getImageModelPreferences(actor) {
   if (!actor || actor.isLocalDemo) return { defaultModelId: DEFAULT_IMAGE_MODEL_ID };
   const normalizedActor = normalizeActor(actor);
@@ -24,7 +32,7 @@ async function getImageModelPreferences(actor) {
 
 async function updateImageModelPreferences(actor, input = {}) {
   const normalizedActor = requireAuthenticatedActor(actor);
-  const selected = assertSelectableImageModel({ provider: "apimart", model: input.defaultModelId });
+  const selected = assertSelectableImageModel({ provider: "apimart", model: requiredDefaultModelId(input) });
   let updated = false;
   await updateDatabase((db) => ({
     ...db,

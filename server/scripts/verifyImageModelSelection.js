@@ -78,6 +78,13 @@ async function verifyPreferences() {
   );
   assert.deepEqual(await preferenceService.updateImageModelPreferences(actor, { defaultModelId: gpt }), { defaultModelId: gpt });
   assert.deepEqual(await preferenceService.getImageModelPreferences(actor), { defaultModelId: gpt });
+  for (const defaultModelId of [undefined, "", null, false, 0]) {
+    await assert.rejects(
+      () => preferenceService.updateImageModelPreferences(actor, { defaultModelId }),
+      (error) => error.status === 400 && error.code === "VALIDATION_ERROR",
+      "a preference write requires a non-empty defaultModelId"
+    );
+  }
   const storedUser = (await readDatabase()).users[0];
   assert.deepEqual(storedUser.preferences, { locale: "zh-CN", imageModelId: gpt }, "the selected model preserves unrelated preferences");
   assert.deepEqual(publicUser(storedUser).preferences, { imageModelId: gpt }, "public users expose only the selected model preference");
@@ -122,6 +129,15 @@ async function verifyHttp() {
     });
     assert.equal(invalid.response.status, 400);
     assert.equal(invalid.payload.error.code, "VALIDATION_ERROR", "invalid preference IDs return validation errors");
+    for (const defaultModelId of [undefined, "", null, false, 0]) {
+      const malformed = await request(baseUrl, "/api/image-model-preferences", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Test-Actor": "designer" },
+        body: JSON.stringify({ defaultModelId })
+      });
+      assert.equal(malformed.response.status, 400, "preference writes require a non-empty defaultModelId");
+      assert.equal(malformed.payload.error.code, "VALIDATION_ERROR");
+    }
     const saved = await request(baseUrl, "/api/image-model-preferences", {
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-Test-Actor": "designer" },
@@ -140,13 +156,52 @@ async function verifyHttp() {
   }
 }
 
+async function verifyServerPreflight() {
+  const origin = "https://image-model-selection.example.test";
+  process.env.NODE_ENV = "development";
+  process.env.ALLOWED_ORIGINS = origin;
+  process.env.AUTH_REQUIRED = "false";
+  process.env.SESSION_SECRET = "image-model-selection-preflight-secret";
+  process.env.VISUAL_PILOT_APPROVAL_KEY_ID = "image-model-selection-preflight";
+  process.env.VISUAL_PILOT_APPROVAL_SECRET = "image-model-selection-preflight-secret";
+  require("../config/validateRuntimeConfig").assertRuntimeConfig = () => ({ warnings: [] });
+  const session = require("express-session");
+  require("../repositories/postgresRepository").getPool = () => ({ query: async () => ({ rows: [] }) });
+  require("../repositories/storageRepository").ensureDatabase = async () => ({});
+  require("../services/authService").ensureDefaultUser = async () => ({});
+  require("../services/sessionService").createSessionStore = () => new session.MemoryStore();
+  require("../services/generationRunner").recoverInterruptedJobs = async () => [];
+  require("../services/imageProcessingRunner").recoverInterruptedJobs = async () => [];
+  require("../services/developmentVisualPrefillRunner").developmentVisualPrefillRunner.recoverInterruptedBatches = async () => [];
+  require("../services/visualResearchRunner").recoverInterruptedRuns = async () => [];
+  const { app, ready } = require("../index");
+  await ready;
+  const { server, baseUrl } = await listen(app);
+  try {
+    const response = await fetch(`${baseUrl}/api/image-model-preferences`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: origin,
+        "Access-Control-Request-Method": "PUT",
+        "Access-Control-Request-Headers": "Content-Type"
+      }
+    });
+    assert.equal(response.status, 204, "the image-model preference preflight succeeds");
+    assert.match(response.headers.get("access-control-allow-methods") || "", /(^|,)PUT(,|$)/, "the CORS preflight permits PUT");
+    assert.equal(response.headers.get("access-control-allow-origin"), origin, "the CORS preflight allows the configured origin");
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-image-model-selection-"));
   process.env.STORAGE_DRIVER = "json";
   verifyCatalog();
   await verifyPreferences();
   await verifyHttp();
-  console.log(JSON.stringify({ ok: true, cases: 16, providerCalls: 0 }));
+  await verifyServerPreflight();
+  console.log(JSON.stringify({ ok: true, cases: 23, providerCalls: 0 }));
 }
 
 main().catch((error) => {
