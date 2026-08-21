@@ -505,10 +505,12 @@ function normalizeInput(task, input = {}) {
       assistScopes: normalizeStringArray(prompt.assistScopes)
     },
     modelConfig: {
-      provider: normalizeString(input.modelConfig?.provider) || "apimart",
-      model: normalizeString(input.modelConfig?.model)
-        || (operationMode === "exact_edit" ? normalizeString(process.env.APIMART_IMAGE_MODEL) : "")
-        || DEFAULT_IMAGE_MODEL_ID,
+      provider: operationMode === "exact_edit"
+        ? "apimart"
+        : normalizeString(input.modelConfig?.provider) || "apimart",
+      model: operationMode === "exact_edit"
+        ? normalizeString(process.env.APIMART_IMAGE_MODEL) || DEFAULT_IMAGE_MODEL_ID
+        : normalizeString(input.modelConfig?.model) || DEFAULT_IMAGE_MODEL_ID,
       size: normalizeString(input.modelConfig?.size) || "1:1",
       resolution: normalizeString(input.modelConfig?.resolution),
       quality: normalizeString(input.modelConfig?.quality) || "draft",

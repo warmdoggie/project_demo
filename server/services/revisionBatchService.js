@@ -3,7 +3,6 @@ const generationService = require("./generationService");
 const generationProvider = require("../providers/generationProvider");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
-const { DEFAULT_IMAGE_MODEL_ID } = require("../config/imageModelCatalog");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 const { REVISION_BUDGET_MS } = require("./revisionDeadline");
 
@@ -41,6 +40,7 @@ async function createRevisionBatch(input = {}, actorInput) {
   const requests = [];
   const items = [];
   const precisionOperations = [];
+  const precisionModelConfig = { provider: "apimart", model: clean(process.env.APIMART_IMAGE_MODEL) };
   for (const original of versions) {
     const precisionOperationId = isPrecision ? createId("precision_operation") : undefined;
     const assetRoles = isPrecision ? {
@@ -56,7 +56,7 @@ async function createRevisionBatch(input = {}, actorInput) {
     if (isPrecision) {
       generationProvider.assertSupports({
         operationMode: "exact_edit",
-        modelConfig: input.modelConfig || { provider: "apimart", model: DEFAULT_IMAGE_MODEL_ID },
+        modelConfig: precisionModelConfig,
         assetRoles,
         editRegion: input.editRegion
       });
@@ -92,7 +92,7 @@ async function createRevisionBatch(input = {}, actorInput) {
       imageType: original.imageType || "main",
       requestedCount: 1,
       prompt: { userPrompt: instruction, assistScopes: targetScopes },
-      modelConfig: input.modelConfig || { provider: "apimart", model: DEFAULT_IMAGE_MODEL_ID },
+      modelConfig: isPrecision ? precisionModelConfig : input.modelConfig,
       createdBy: actor.id
     }, actor);
     const request = {

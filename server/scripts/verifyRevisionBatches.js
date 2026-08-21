@@ -22,6 +22,8 @@ async function waitForJobs(generationService, jobIds, actor, timeoutMs = 5000) {
 
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-revision-batches-"));
+  process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+  process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
   const apimartProvider = require("../providers/apimartProvider");
   const mockProvider = require("../providers/mockProvider");
   apimartProvider.generate = mockProvider.generate;
@@ -131,9 +133,18 @@ async function main() {
     type: "replacement_reference", fileName: "apple.png", url: "/uploads/apple.png",
     metadata: { precisionItemId: precisionItem.id }
   }, { actor });
-  let precisionError;
-  try {
-    await revisionBatchService.createRevisionBatch({
+  const precisionBatch = await revisionBatchService.createRevisionBatch({
+    versionIds: [precisionVersion.id],
+    instruction: "Replace only the apple",
+    targetScopes: ["apple"],
+    referenceAssetIds: [appleReference.id],
+    lockedElements: ["model", "face", "pose", "background"],
+    allowedChanges: ["apple", "apple edge", "apple lighting"],
+    editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 }
+  }, actor);
+  expect(precisionBatch.jobs[0].modelConfig.model === "wan2.7-image",
+    "Precision revisions without a model override persist the verified deployment model");
+  const forgedPrecisionBatch = await revisionBatchService.createRevisionBatch({
       versionIds: [precisionVersion.id],
       instruction: "Replace only the apple",
       targetScopes: ["apple"],
@@ -141,12 +152,10 @@ async function main() {
       lockedElements: ["model", "face", "pose", "background"],
       allowedChanges: ["apple", "apple edge", "apple lighting"],
       editRegion: { x: 0.58, y: 0.38, width: 0.24, height: 0.31 },
-      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
-    }, actor);
-  } catch (error) {
-    precisionError = error;
-  }
-  expect(precisionError?.code === "PROVIDER_CAPABILITY_UNSUPPORTED", "Precision revisions must respect the APIMart capability gate");
+      modelConfig: { provider: "apimart", model: "gpt-image-2" }
+  }, actor);
+  expect(forgedPrecisionBatch.jobs[0].modelConfig.model === "wan2.7-image",
+    "Precision revision callers cannot replace the verified deployment exact-edit model");
 
   console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
 }
