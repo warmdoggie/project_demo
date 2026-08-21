@@ -8,6 +8,9 @@ async function main() {
   process.env.STORAGE_DRIVER = "json";
   process.env.AI_PROVIDER = "mock";
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+  const apimartProvider = require("../providers/apimartProvider");
+  const mockProvider = require("../providers/mockProvider");
+  apimartProvider.generate = mockProvider.generate;
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
   const generationRunner = require("../services/generationRunner");
