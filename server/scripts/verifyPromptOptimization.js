@@ -1529,8 +1529,9 @@ async function main() {
   expect(revisedGeneration.job.prompt.userPrompt.includes("增加柔和高光"), "Saved prompt revisions must reach image generation");
   expect((revisedGeneration.job.prompt.userPrompt.match(new RegExp(escapeRegExp(revised.englishAdCopy), "g")) || []).length === 1, "Single-item generation carries the edited English copy exactly once");
   expect(!revisedGeneration.job.prompt.userPrompt.includes(revised.englishAdCopyChineseMeaning), "Changed-copy review state never enters generation");
-  const generated = await startItemGeneration(planned.items[1].id, {}, "designer_1");
-  expect(generated.job.modelConfig.provider === "gemini", "Image generation keeps its independent provider");
+  const generated = await startItemGeneration(planned.items[1].id, { modelConfig: { model: "gpt-image-2" } }, "designer_1");
+  expect(generated.job.modelConfig.provider === "apimart" && generated.job.modelConfig.model === "gpt-image-2",
+    "Prompt Optimization generation persists its supplied APIMart model");
   expect(generated.job.pipelineVersion === "legacy_v5", "New prompt generation jobs persist the plan pipeline version");
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].renderedPromptText), "Generation retains the compiled Chinese review Prompt");
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].englishAdCopy), "Generation receives the exact English ad copy");

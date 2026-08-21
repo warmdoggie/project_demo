@@ -155,7 +155,7 @@ async function main() {
     assetRoles: { sourceImageId: "asset_standard", replacementReferenceIds: [], referenceIds: [] },
     lockedElements: ["canonical product identity"],
     allowedChanges: ["creative scene and layout only"],
-    modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" }
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" }
   };
   const { job: versionedJob } = await generationService.createGenerationJob("task_suite", versionedJobInput, actor);
   expect(versionedJob.modelConfig.resolution === "2K", "Generation jobs preserve model resolution");

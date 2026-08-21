@@ -40,7 +40,8 @@ const { structureIdentityCreativeHardRequirements } = require("./identityCreativ
 const { resolvePlanningStyleIr } = require("./styleIrRecoveryService");
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
-const { NANO_BANANA_MODELS, nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
+const { nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
+const { DEFAULT_IMAGE_MODEL_ID } = require("../config/imageModelCatalog");
 const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
 const { validateConceptSet } = identityCreativePlanner;
 
@@ -1454,8 +1455,7 @@ async function startItemGeneration(itemId, input = {}, actorInput) {
       assistScopes: ["temu_prompt_optimization"]
     },
     modelConfig: {
-      ...input.modelConfig,
-      provider: input.modelConfig?.provider || process.env.AI_PROVIDER || "mock"
+      ...input.modelConfig
     },
     idempotencyKey,
     canvasSlotId: item.slotInstanceId || item.id,
@@ -1548,7 +1548,7 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
       preservedElements: item.lockedFacts,
       assistScopes: ["temu_prompt_optimization"]
     },
-    modelConfig: { ...input.modelConfig, provider: input.modelConfig?.provider || process.env.AI_PROVIDER || "mock" },
+    modelConfig: { ...input.modelConfig },
     idempotencyKey,
     canvasSlotId: item.slotInstanceId || item.id,
     promptOptimizationItemId: item.id,
@@ -1578,10 +1578,11 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
   if (manifest.some((entry) => !entry.assetId || !["canonical_product_identity", "product_identity_detail", "style_reference"].includes(entry.role))) {
     throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "Identity generation requires explicit Nano reference roles");
   }
-  const model = text(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL);
-  if (!NANO_BANANA_MODELS.has(model.toLowerCase())) {
-    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "identity_creative_v1 requires a verified Nano Banana Pro model", { model: model || null });
+  const suppliedModel = text(input.modelConfig?.model);
+  if (suppliedModel && suppliedModel !== DEFAULT_IMAGE_MODEL_ID) {
+    throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "identity_creative_v1 requires a verified Nano Banana Pro model", { model: suppliedModel });
   }
+  const model = DEFAULT_IMAGE_MODEL_ID;
   const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;
   const previousAttempts = db.generationJobs.filter((job) => (
     job.promptOptimizationItemId === item.id && String(job.idempotencyKey || "").startsWith(baseIdempotencyKey)

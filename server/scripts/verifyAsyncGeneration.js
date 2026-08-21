@@ -179,7 +179,7 @@ async function main() {
       ...input,
       modelConfig: {
         provider: input.modelConfig?.provider || "apimart",
-        model: input.modelConfig?.model || "nano-banana-pro",
+        model: input.modelConfig?.model || "gemini-3-pro-image-preview-official",
         size: input.modelConfig?.size || "1:1",
         resolution: input.modelConfig?.resolution || "2K"
       },
@@ -209,7 +209,7 @@ async function main() {
   const safeProviderSnapshot = {
     providerContractVersion: "nano-banana-generation-v1",
     provider: "apimart",
-    model: "nano-banana-pro",
+    model: "gemini-3-pro-image-preview-official",
     operationMode: "guided_edit",
     size: "1:1",
     resolution: "2K",
@@ -232,7 +232,7 @@ async function main() {
     return {
       operationMode: "guided_edit",
       body: {
-        model: "nano-banana-pro",
+        model: "gemini-3-pro-image-preview-official",
         prompt,
         size: "1:1",
         n: 1,
@@ -259,7 +259,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Compile, persist, then submit" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" },
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
@@ -812,7 +812,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Reject final Nano request before any paid work" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" },
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
@@ -849,7 +849,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Revalidate final Nano request before polling" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" },
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
@@ -895,7 +895,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Block a server-context race before paid work" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" },
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
@@ -935,7 +935,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Block a closed feature switch before paid work" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" },
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
@@ -1005,7 +1005,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Never submit without the audit snapshot" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" },
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
@@ -1036,7 +1036,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Fail once without another paid submission" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro", size: "1:1", resolution: "2K" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "1:1", resolution: "2K" },
       pipelineVersion: "identity_creative_v1",
       providerContractVersion: "nano-banana-generation-v1"
     });
@@ -1116,7 +1116,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not submit after the pipeline switch closes" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
       pipelineVersion: "identity_creative_v1"
     });
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
@@ -1134,7 +1134,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not recover into a disabled pipeline" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
       pipelineVersion: "identity_creative_v1"
     });
     process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
@@ -1168,7 +1168,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Recheck before Provider submission" },
-      modelConfig: { provider: "apimart", model: "nano-banana-pro" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
       pipelineVersion: "identity_creative_v1"
     });
     generationService.markSlotSubmitting = async (...args) => {
@@ -1196,7 +1196,7 @@ async function main() {
     requestedCount: 1,
     imageType: "main",
     prompt: { userPrompt: "Read a versionless standalone generation job" },
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart" }
   });
   await updateDatabase((db) => ({
     ...db,
@@ -1259,7 +1259,7 @@ async function main() {
     requestedCount: 1,
     imageType: "main",
     prompt: { userPrompt: "Recover a persisted job after a temporary storage read failure" },
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart" }
   });
   const databasePath = path.join(process.env.STORAGE_DIR, "db.json");
   const validDatabase = await fs.readFile(databasePath, "utf8");
@@ -1331,7 +1331,7 @@ async function main() {
         requestedCount: 6,
         imageType: "main",
         prompt: { userPrompt: `Run parallel suite ${label}` },
-        modelConfig: { provider: "mock" }
+        modelConfig: { provider: "apimart" }
       });
       concurrentTasks.push(concurrentTask);
       concurrentJobs.push(concurrentJob.job);
@@ -1367,7 +1367,7 @@ async function main() {
       requestedCount: 7,
       imageType: "main",
       prompt: { userPrompt: "Reject more than six candidates" },
-      modelConfig: { provider: "mock" }
+      modelConfig: { provider: "apimart" }
     });
   } catch (error) {
     rejectedTooManyCandidates = error.code === "VALIDATION_ERROR";
@@ -1381,7 +1381,7 @@ async function main() {
       requestedCount,
       imageType: "main",
       prompt: { userPrompt: "Reject an explicit invalid count" },
-      modelConfig: { provider: "mock" }
+      modelConfig: { provider: "apimart" }
     }).then(() => null, (failure) => failure);
     if (error?.status !== 400 || error?.code !== "VALIDATION_ERROR") invalidServiceCounts.push(requestedCount);
   }
@@ -1394,7 +1394,7 @@ async function main() {
     requestedCount: 6,
     imageType: "main",
     prompt: { userPrompt: "Generate six independent candidates" },
-    modelConfig: { provider: "mock" },
+    modelConfig: { provider: "apimart" },
     idempotencyKey: "async-suite-contract"
   });
   expect(Date.now() - started < 60, "Creation should return before provider completion");
@@ -1405,7 +1405,7 @@ async function main() {
     requestedCount: 6,
     imageType: "main",
     prompt: { userPrompt: "Generate six independent candidates" },
-    modelConfig: { provider: "mock" },
+    modelConfig: { provider: "apimart" },
     idempotencyKey: "async-suite-contract"
   });
   expect(duplicate.job.id === created.job.id, "Idempotent submission should reuse the existing job");
@@ -1456,7 +1456,7 @@ async function main() {
     requestedCount: 3,
     imageType: "main",
     prompt: { userPrompt: "Exercise partial failure" },
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart" }
   });
   generationRunner.enqueueGenerationJob(retryJob.job.id);
   const partial = await waitFor(async () => {
@@ -1471,7 +1471,7 @@ async function main() {
   });
   const failureAudit = failureAudits.find((item) => item.metadata?.slotId === failedSlot.id);
   expect(failureAudit, "A failed slot should create a generation.failed audit record");
-  expect(failureAudit.metadata.provider === "mock", "Failure audit should retain the selected provider");
+  expect(failureAudit.metadata.provider === "apimart", "Failure audit should retain the persisted selected provider");
   expect(failureAudit.metadata.failureCategory === "unknown", "Failure audit should retain the normalized category");
   expect(
     !JSON.stringify(failureAudit.metadata).includes("Bearer "),
@@ -1495,7 +1495,7 @@ async function main() {
       const error = new Error("APIMart model rejected the request");
       Object.assign(error, {
         provider: "apimart",
-        model: "gemini-contract-image-model",
+        model: "gemini-3-pro-image-preview-official",
         statusCode: 502,
         upstreamTaskId: "task_audit_contract",
         providerStatus: "failed",
@@ -1512,7 +1512,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Persist structured Provider diagnostics" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(diagnosticJob.job.id);
     structuredFailure = await waitFor(async () => {
@@ -1544,7 +1544,7 @@ async function main() {
     requestedCount: 2,
     imageType: "main",
     prompt: { userPrompt: "Keep upstream task progress isolated by image" },
-    modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
   });
   const [firstProgressSlot, secondProgressSlot] = progressJob.job.slots;
   for (const [slot, upstreamTaskId] of [[firstProgressSlot, "task_progress_1"], [secondProgressSlot, "task_progress_2"]]) {
@@ -1601,7 +1601,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Resume the accepted task without resubmission" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(durableJob.job.id);
     const waitingRecovery = await waitFor(async () => {
@@ -1649,7 +1649,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Safely replenish a definitive failure" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(replenishmentJob.job.id);
     const replenished = await waitFor(async () => {
@@ -1688,7 +1688,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not resubmit unsupported options" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(deterministicJob.job.id);
     const deterministicDetail = await waitFor(async () => {
@@ -1728,7 +1728,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not resubmit a policy-rejected request" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(contentPolicyJob.job.id);
     const contentPolicyDetail = await waitFor(async () => {
@@ -1762,7 +1762,7 @@ async function main() {
       AI_PROVIDER: "apimart",
       APIMART_BASE_URL: "https://api.example.test/v1",
       APIMART_API_KEY: "async-generation-test-key",
-      APIMART_IMAGE_MODEL: "gemini-contract-image-model",
+      APIMART_IMAGE_MODEL: "gemini-3-pro-image-preview-official",
       APIMART_TASK_STATUS_PATH: "/tasks/{task_id}",
       APIMART_TASK_POLL_INTERVAL_MS: "1",
       APIMART_SLOT_MAX_ATTEMPTS: "2",
@@ -1814,7 +1814,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Keep polling the accepted task while status is ambiguous" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(ambiguousStatusJob.job.id);
     const ambiguousStatusDetail = await waitFor(async () => {
@@ -1849,7 +1849,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not retry authentication" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(authenticationJob.job.id);
     await waitFor(async () => {
@@ -1879,7 +1879,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Stop recovery after the configured window" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     generationRunner.enqueueGenerationJob(expiredJob.job.id);
     const expired = await waitFor(async () => {
@@ -1910,7 +1910,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Resume only the accepted task after a user timeout" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     const generationTimeoutSlotId = generationTimeoutJob.job.slots[0].id;
     await generationService.markSlotSubmitting(generationTimeoutJob.job.id, generationTimeoutSlotId);
@@ -1966,7 +1966,7 @@ async function main() {
       requestedCount: 1,
       imageType: "hero",
       prompt: { userPrompt: "Save without automatic fidelity verification" },
-      modelConfig: { provider: "mock" },
+      modelConfig: { provider: "apimart" },
       promptOptimizationItemId: `prompt_item_paused_${label}`
     });
     const pausedSlotId = pausedJob.job.slots[0].id;
@@ -2020,7 +2020,7 @@ async function main() {
       requestedCount: 1,
       imageType: "main",
       prompt: { userPrompt: "Do not bypass a persisted retry delay" },
-      modelConfig: { provider: "apimart", model: "gemini-contract-image-model" }
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
     });
     const futureRetryAt = new Date(Date.now() + 60_000).toISOString();
     await generationService.queueSlotAttempt(
@@ -2048,7 +2048,7 @@ async function main() {
     requestedCount: 1,
     imageType: "main",
     prompt: { userPrompt: "Exercise startup recovery" },
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart" }
   });
   await generationService.markSlotRunning(interrupted.job.id, interrupted.job.slots[0].id);
   const recoveredIds = await generationRunner.recoverInterruptedJobs();
@@ -2066,7 +2066,7 @@ async function main() {
     requestedCount: 3,
     imageType: "main",
     prompt: { userPrompt: "Exercise queued-slot startup recovery" },
-    modelConfig: { provider: "mock" }
+    modelConfig: { provider: "apimart" }
   });
   await generationService.markSlotRunning(interruptedSuite.job.id, interruptedSuite.job.slots[0].id);
   await generationRunner.recoverInterruptedJobs();
@@ -2082,7 +2082,7 @@ async function main() {
     requestedCount: 1,
     imageType: "hero",
     prompt: { userPrompt: "Resume fidelity verification" },
-    modelConfig: { provider: "mock" },
+    modelConfig: { provider: "apimart" },
     promptOptimizationItemId: "prompt_item_recovery"
   });
   const verifyingSlotId = verifyingJob.job.slots[0].id;
@@ -2126,7 +2126,7 @@ async function main() {
     requestedCount: 1,
     imageType: "hero",
     prompt: { userPrompt: "Finish stored output without fidelity verification" },
-    modelConfig: { provider: "mock" },
+    modelConfig: { provider: "apimart" },
     promptOptimizationItemId: "prompt_item_paused_recovery"
   });
   const pausedRecoverySlotId = pausedRecoveryJob.job.slots[0].id;

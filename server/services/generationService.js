@@ -14,6 +14,7 @@ const { extensionForMimeType, generationVersionKey } = require("../storage/objec
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
 const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
+const { DEFAULT_IMAGE_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
 const {
   NANO_BANANA_MODELS,
   nanoNegativeInstructionTexts,
@@ -503,8 +504,8 @@ function normalizeInput(task, input = {}) {
       assistScopes: normalizeStringArray(prompt.assistScopes)
     },
     modelConfig: {
-      provider: normalizeString(input.modelConfig?.provider) || normalizeString(process.env.AI_PROVIDER) || "mock",
-      model: normalizeString(input.modelConfig?.model),
+      provider: normalizeString(input.modelConfig?.provider) || "apimart",
+      model: normalizeString(input.modelConfig?.model) || DEFAULT_IMAGE_MODEL_ID,
       size: normalizeString(input.modelConfig?.size) || "1:1",
       resolution: normalizeString(input.modelConfig?.resolution),
       quality: normalizeString(input.modelConfig?.quality) || "draft",
@@ -593,6 +594,15 @@ async function createGenerationJob(taskId, input, actorInput) {
   requireOwnerWrite(actor, task.ownerUserId);
   let normalized = normalizeInput(task, { ...input, createdBy: actor.id });
   assertPipelineCreationEnabled(normalized.pipelineVersion);
+  const selectedModel = assertSelectableImageModel({
+    provider: normalized.modelConfig.provider,
+    model: normalized.modelConfig.model,
+    pipelineVersion: normalized.pipelineVersion
+  });
+  normalized = {
+    ...normalized,
+    modelConfig: { ...normalized.modelConfig, provider: selectedModel.provider, model: selectedModel.id }
+  };
   if (normalized.pipelineVersion === "identity_creative_v1") {
     const providerRequestContract = createIdentityProviderRequestContract(normalized);
     normalized = {

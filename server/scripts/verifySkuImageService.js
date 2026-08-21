@@ -60,15 +60,43 @@ async function main() {
       idempotencyKey: "sku-provider-default"
     }, actor);
     assert.equal(providerDefault.job.modelConfig.provider, "apimart");
+    assert.equal(providerDefault.job.modelConfig.model, "gemini-3-pro-image-preview-official");
   } finally {
     if (previousProvider === undefined) delete process.env.AI_PROVIDER;
     else process.env.AI_PROVIDER = previousProvider;
   }
+  for (const model of ["gemini-3-pro-image-preview-official", "gpt-image-2"]) {
+    const created = await generationService.createGenerationJob(task.id, {
+      inputAssetIds: [asset.id], imageType: "sku", requestedCount: 1,
+      prompt: { userPrompt: `Persist selected ${model}` },
+      modelConfig: { provider: "apimart", model }, idempotencyKey: `sku-selected-${model}`
+    }, actor);
+    assert.equal(created.job.modelConfig.provider, "apimart");
+    assert.equal(created.job.modelConfig.model, model, "ordinary jobs persist the selected allowlisted model");
+  }
+  await assert.rejects(
+    () => generationService.createGenerationJob(task.id, {
+      inputAssetIds: [asset.id], imageType: "sku", prompt: { userPrompt: "Reject forged provider" },
+      modelConfig: { provider: "openai", model: "gpt-image-2" }
+    }, actor),
+    (error) => error.status === 400 && error.code === "VALIDATION_ERROR",
+    "ordinary jobs reject a forged provider before a Provider request is compiled"
+  );
+  await assert.rejects(
+    () => generationService.createGenerationJob(task.id, {
+      inputAssetIds: [asset.id], imageType: "sku", prompt: { userPrompt: "Reject unknown model" },
+      modelConfig: { provider: "apimart", model: "arbitrary-image-model" }
+    }, actor),
+    (error) => error.status === 400 && error.code === "VALIDATION_ERROR",
+    "ordinary jobs reject models outside the public catalog"
+  );
   const started = await skuImageService.generateSkuImages(task.id, {
-    userPrompt, facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "mock" }, idempotencyKey: "sku-service-test"
+    userPrompt, facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "apimart", model: "gpt-image-2" }, idempotencyKey: "sku-service-test"
   }, actor);
   assert.deepEqual(started.jobs.map((item) => item.kind), ["texture", "model"]);
   assert.ok(started.jobs.every((item) => item.job.requestedCount === 2));
+  assert.ok(started.jobs.every((item) => item.job.modelConfig.model === "gpt-image-2"),
+    "SKU generation threads the supplied model into every created job");
   assert.match(started.jobs[0].job.prompt.userPrompt, /watermelon-red translucent swatch/i);
   const persistedTask = await taskService.getTaskById(task.id);
   assert.equal(persistedTask.brief.skuImagePrompt, userPrompt);
@@ -90,7 +118,7 @@ async function main() {
     },
     assetIds: [safeAsset.id],
     kinds: ["texture"],
-    modelConfig: { provider: "mock" },
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
     idempotencyKey: "safe-simplified-service"
   }, actor);
   const retryPrompt = safeStarted.jobs[0].job.prompt.userPrompt;
@@ -121,7 +149,7 @@ async function main() {
   const latestTask = await taskService.createTask({ title: "Latest texture", workflowType: "sku_image", imageTypes: ["sku"] }, actor);
   const latestAsset = await assetService.createAsset(latestTask.id, { type: "product_white_bg", fileName: "latest.png", mimeType: "image/png", url: "/uploads/latest.png" }, { actor });
   const older = await skuImageService.generateSkuImages(latestTask.id, {
-    userPrompt, facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "older-texture"
+    userPrompt, facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }, idempotencyKey: "older-texture"
   }, actor);
   generationRunner.enqueueGenerationJob(older.jobs[0].job.id);
   let olderDetail;
@@ -131,7 +159,7 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   const newer = await skuImageService.generateSkuImages(latestTask.id, {
-    userPrompt, facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "newer-texture"
+    userPrompt, facts, assetIds: [latestAsset.id], kinds: ["texture"], modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }, idempotencyKey: "newer-texture"
   }, actor);
   await assert.rejects(
     () => skuImageService.selectSkuImageResults(latestTask.id, [olderDetail.versions[0].id], actor),
@@ -151,7 +179,7 @@ async function main() {
   const partialTask = await taskService.createTask({ title: "Partial texture", workflowType: "sku_image", imageTypes: ["sku"] }, actor);
   const partialAsset = await assetService.createAsset(partialTask.id, { type: "product_white_bg", fileName: "partial.png", mimeType: "image/png", url: "/uploads/partial.png" }, { actor });
   const partial = await skuImageService.generateSkuImages(partialTask.id, {
-    userPrompt, facts, assetIds: [partialAsset.id], kinds: ["texture"], modelConfig: { provider: "mock" }, idempotencyKey: "partial-texture"
+    userPrompt, facts, assetIds: [partialAsset.id], kinds: ["texture"], modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }, idempotencyKey: "partial-texture"
   }, actor);
   generationRunner.enqueueGenerationJob(partial.jobs[0].job.id);
   let partialDetail;
@@ -178,7 +206,7 @@ async function main() {
     facts: { colorDescription: "watermelon red" },
     assetIds: [fallbackAsset.id],
     kinds: ["texture"],
-    modelConfig: { provider: "mock" },
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
     idempotencyKey: "fallback-title"
   }, actor);
   assert.equal(fallbackStarted.task.title, "Existing SKU title");

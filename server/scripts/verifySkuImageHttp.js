@@ -121,7 +121,7 @@ async function main() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         assetIds: [assetId], kinds: ["texture"], idempotencyKey: "sku-http-1",
-        userPrompt, facts, modelConfig: { provider: "mock" }
+        userPrompt, facts, modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
       })
     });
     assert.equal(generation.response.status, 202);
@@ -177,7 +177,7 @@ async function main() {
           textureType: "glossy liquid",
           notes: "omit these notes"
         },
-        modelConfig: { provider: "mock" }
+        modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
       })
     });
     assert.equal(safeRetry.response.status, 202);
