@@ -17,9 +17,20 @@ function createSelect() {
     value: "",
     disabled: false,
     title: "",
+    dataset: {},
     replaceChildren(...options) { this.options = options; },
     addEventListener() {}
   };
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 function loadController({ request, getCurrentUser, storage }) {
@@ -78,7 +89,78 @@ async function main() {
   assert.equal(authenticated.resolveModelId(identitySelector, "identity_creative_v1"), GEMINI,
     "identity prompt resolution returns only locked Gemini");
 
-  console.log(JSON.stringify({ ok: true, cases: 6, providerCalls: 0 }));
+  const rogueCatalog = loadController({
+    request: async () => ({
+      models: [catalog[0], { ...catalog[1], provider: "third-party" }, { id: "rogue-image-model", label: "Rogue", provider: "third-party" }],
+      defaultModelId: "rogue-image-model"
+    }),
+    getCurrentUser: () => ({ id: "designer-rogue", isLocalDemo: false })
+  });
+  await rogueCatalog.load();
+  assert.equal(Array.from(rogueCatalog.listModels(), (model) => model.id).join(","), `${GEMINI},${GPT}`,
+    "a catalog response cannot introduce a third selectable model");
+  assert.equal(Array.from(rogueCatalog.listModels(), (model) => model.provider).join(","), "apimart,apimart",
+    "catalog metadata cannot change the fixed APIMart provider");
+  assert.equal(rogueCatalog.resolveModelId("rogue-image-model"), GEMINI,
+    "a rogue catalog default is never emitted in a generation request");
+
+  const degraded = loadController({
+    request: async () => { throw new Error("catalog unavailable"); },
+    getCurrentUser: () => ({ id: "designer-degraded", isLocalDemo: false })
+  });
+  await assert.rejects(() => degraded.load(), /catalog unavailable/);
+  assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), GEMINI,
+    "catalog failure leaves Gemini as the only selectable model");
+  assert.equal(degraded.resolveModelId(GPT), GEMINI,
+    "catalog failure cannot emit GPT as a degraded submission");
+
+  const failedSave = loadController({
+    request: async (url) => {
+      if (url === "/api/image-models") return { models: catalog, defaultModelId: GEMINI };
+      throw new Error("preference save rejected");
+    },
+    getCurrentUser: () => ({ id: "designer-save-failure", isLocalDemo: false })
+  });
+  await failedSave.load();
+  await assert.rejects(() => failedSave.setDefaultModelId(GPT), /preference save rejected/);
+  assert.equal(failedSave.getDefaultModelId(), GEMINI, "a failed preference save keeps the previous default for UI rollback");
+
+  const firstLoad = deferred();
+  const secondLoad = deferred();
+  let user = { id: "guest", isLocalDemo: true };
+  let loadCount = 0;
+  const concurrent = loadController({
+    request: async () => (++loadCount === 1 ? firstLoad.promise : secondLoad.promise),
+    getCurrentUser: () => user
+  });
+  const stale = concurrent.load();
+  user = { id: "designer-latest", isLocalDemo: false };
+  const latest = concurrent.load();
+  secondLoad.resolve({ models: catalog, defaultModelId: GPT });
+  await latest;
+  firstLoad.resolve({ models: catalog, defaultModelId: GEMINI });
+  await stale;
+  assert.equal(concurrent.getDefaultModelId(), GPT, "a stale anonymous catalog response cannot overwrite the latest identity default");
+
+  let refreshCount = 0;
+  const identityRefresh = loadController({
+    request: async () => ({
+      models: refreshCount++ === 0 ? catalog : [catalog[0]],
+      defaultModelId: GEMINI
+    }),
+    getCurrentUser: () => ({ id: "designer-identity-refresh", isLocalDemo: false })
+  });
+  await identityRefresh.load();
+  const refreshedIdentitySelector = createSelect();
+  identityRefresh.mountSelector(refreshedIdentitySelector, { pipelineVersion: "identity_creative_v1" });
+  await identityRefresh.load();
+  assert.equal(refreshedIdentitySelector.disabled, true, "catalog notifications preserve the identity selector lock");
+  assert.equal(refreshedIdentitySelector.title.includes("Nano Banana Pro"), true,
+    "catalog notifications preserve the identity compatibility explanation");
+  assert.equal(refreshedIdentitySelector.options.some((option) => option.value === GPT), false,
+    "catalog notifications rerender the locked selector with the current allowed models");
+
+  console.log(JSON.stringify({ ok: true, cases: 16, providerCalls: 0 }));
 }
 
 main().catch((error) => {

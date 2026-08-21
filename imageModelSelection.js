@@ -9,16 +9,32 @@
     Object.freeze({ id: DEFAULT_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
     Object.freeze({ id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" })
   ]);
+  const DEGRADED_MODELS = Object.freeze([FALLBACK_MODELS[0]]);
 
   function create({ request, getCurrentUser = () => null, storage } = {}) {
     if (typeof request !== "function") throw new Error("Image model request client is required");
     let models = FALLBACK_MODELS.map((model) => ({ ...model }));
     let defaultModelId = DEFAULT_MODEL_ID;
+    let loadEpoch = 0;
     const listeners = new Set();
+    const mountedSelectors = new Map();
     const isSelectable = (id) => models.some((model) => model.id === id);
-    const storageKey = () => `frame-image-model-default:${getCurrentUser()?.id || "guest"}`;
+    const storageKey = (user = getCurrentUser()) => `frame-image-model-default:${user?.id || "guest"}`;
     const listModels = () => models.map((model) => ({ ...model }));
-    const notify = () => listeners.forEach((listener) => listener({ defaultModelId, models: listModels() }));
+    const notify = () => {
+      mountedSelectors.forEach((options, select) => renderSelector(select, options));
+      listeners.forEach((listener) => listener({ defaultModelId, models: listModels() }));
+    };
+
+    function identityKey(user) {
+      return user?.id ? `${user.id}:${user.role || ""}:${user.isLocalDemo ? "demo" : "account"}` : "guest";
+    }
+
+    function modelsFromCatalog(catalog) {
+      const ids = new Set(Array.isArray(catalog) ? catalog.map((model) => model?.id) : []);
+      const allowed = FALLBACK_MODELS.filter((model) => ids.has(model.id));
+      return (allowed.length ? allowed : DEGRADED_MODELS).map((model) => ({ ...model }));
+    }
 
     function option(value, label) {
       const item = document.createElement("option");
@@ -27,10 +43,10 @@
       return item;
     }
 
-    function mountSelector(select, { pipelineVersion, includeFollowDefault = true } = {}) {
+    function renderSelector(select, { pipelineVersion, includeFollowDefault = true, useDefaultModel = false } = {}) {
       if (!select) return select;
       const locked = pipelineVersion === IDENTITY_PIPELINE;
-      const selected = locked ? DEFAULT_MODEL_ID : select.value;
+      const selected = locked || useDefaultModel ? DEFAULT_MODEL_ID : select.value;
       const items = [
         ...(includeFollowDefault ? [option("", `跟随默认（${models.find((model) => model.id === defaultModelId)?.label || defaultModelId}）`)] : []),
         ...models.map((model) => option(model.id, model.label))
@@ -42,19 +58,29 @@
       return select;
     }
 
+    function mountSelector(select, options = {}) {
+      if (!select) return select;
+      mountedSelectors.set(select, { ...options });
+      return renderSelector(select, options);
+    }
+
     async function load() {
+      const epoch = ++loadEpoch;
+      const user = getCurrentUser();
+      const identity = identityKey(user);
       try {
         const data = await request("/api/image-models", { method: "GET" });
-        if (Array.isArray(data.models) && data.models.length) models = data.models.map((model) => ({ ...model }));
-        const user = getCurrentUser();
-        const stored = !user || user.isLocalDemo ? storage?.getItem?.(storageKey()) : null;
+        if (epoch !== loadEpoch || identityKey(getCurrentUser()) !== identity) return { models: listModels(), defaultModelId };
+        models = modelsFromCatalog(data.models);
+        const stored = !user || user.isLocalDemo ? storage?.getItem?.(storageKey(user)) : null;
         defaultModelId = isSelectable(stored) ? stored
           : isSelectable(data.defaultModelId) ? data.defaultModelId
             : DEFAULT_MODEL_ID;
         notify();
         return { models: listModels(), defaultModelId };
       } catch (error) {
-        models = FALLBACK_MODELS.map((model) => ({ ...model }));
+        if (epoch !== loadEpoch || identityKey(getCurrentUser()) !== identity) throw error;
+        models = DEGRADED_MODELS.map((model) => ({ ...model }));
         defaultModelId = DEFAULT_MODEL_ID;
         notify();
         throw error;

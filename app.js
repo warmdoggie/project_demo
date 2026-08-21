@@ -6060,7 +6060,7 @@ function showImageModelFeedback(message) {
 function mountImageModelControls() {
   const defaultSelector = document.querySelector("#imageModelDefaultSelect");
   const selectors = [
-    [defaultSelector, { includeFollowDefault: false }],
+    [defaultSelector, { includeFollowDefault: false, useDefaultModel: true }],
     [document.querySelector("#singleImageModelSelect"), {}],
     [document.querySelector("#skuImageModelSelect"), {}],
     [document.querySelector("#precisionImageModelSelect"), {}],
@@ -6077,7 +6077,6 @@ function mountImageModelControls() {
       showImageModelFeedback(error.message || "默认图片模型保存失败");
     }
   });
-  imageModelSelection.subscribe(render);
 }
 
 if (window.FrameImageModelSelection?.create) {
