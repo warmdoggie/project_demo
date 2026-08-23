@@ -249,30 +249,48 @@ function executionDeadlineTime(job, slot) {
 }
 
 async function runWithinExecutionDeadline(job, slot, operation) {
-  const revisionDeadlineMs = revisionDeadlineTime(job, slot);
-  const generationDeadlineMs = generationDeadlineTime(slot);
-  const deadlineMs = executionDeadlineTime(job, slot);
-  if (!Number.isFinite(deadlineMs)) return operation();
-  const remainingMs = deadlineMs - Date.now();
-  const generationDeadlineWins = Number.isFinite(generationDeadlineMs)
-    && (!Number.isFinite(revisionDeadlineMs) || generationDeadlineMs <= revisionDeadlineMs);
-  const deadlineError = generationDeadlineWins ? generationTimeoutError : revisionTimeoutError;
-  if (remainingMs <= 0) throw deadlineError();
+  if (!Number.isFinite(executionDeadlineTime(job, slot))) return operation();
   const controller = new AbortController();
-  let timer;
+  const monitorController = new AbortController();
+  const monitorDeadline = async () => {
+    let currentJob = job;
+    let currentSlot = slot;
+    while (!monitorController.signal.aborted) {
+      const deadlineMs = executionDeadlineTime(currentJob, currentSlot);
+      if (!Number.isFinite(deadlineMs)) return;
+      const remainingMs = Math.max(0, deadlineMs - Date.now());
+      if (remainingMs > 0) {
+        const stopped = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(false), remainingMs);
+          timer.unref?.();
+          monitorController.signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve(true);
+          }, { once: true });
+        });
+        if (stopped) return;
+      }
+      const latest = await jobContext(job.id);
+      currentJob = latest.job;
+      currentSlot = latest.job.slots.find((item) => item.id === slot.id) || currentSlot;
+      const refreshedDeadlineMs = executionDeadlineTime(currentJob, currentSlot);
+      if (Number.isFinite(refreshedDeadlineMs) && refreshedDeadlineMs > Date.now()) continue;
+      const revisionDeadlineMs = revisionDeadlineTime(currentJob, currentSlot);
+      const generationDeadlineMs = generationDeadlineTime(currentSlot);
+      const generationDeadlineWins = Number.isFinite(generationDeadlineMs)
+        && (!Number.isFinite(revisionDeadlineMs) || generationDeadlineMs <= revisionDeadlineMs);
+      const error = generationDeadlineWins ? generationTimeoutError() : revisionTimeoutError();
+      controller.abort(error);
+      throw error;
+    }
+  };
   try {
     return await Promise.race([
       operation(controller.signal),
-      new Promise((resolve, reject) => {
-        timer = setTimeout(() => {
-          controller.abort(deadlineError());
-          reject(deadlineError());
-        }, remainingMs);
-        timer.unref?.();
-      })
+      monitorDeadline()
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    monitorController.abort();
   }
 }
 

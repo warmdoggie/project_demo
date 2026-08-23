@@ -538,6 +538,29 @@ function createGenerationWorkspaceRuntime({
   return { coordinator, taskList, reportActivationError };
 }
 
+function singleRecoveryTarget(detail = {}) {
+  const slot = detail.job?.slots?.find((item) => (
+    item.status === "failed"
+    && item.failureCategory === "timeout"
+    && item.upstreamTaskId
+    && item.providerStatus !== "failed"
+  ));
+  if (!detail.job?.id || !slot?.id) return null;
+  return { jobId: detail.job.id, slotId: slot.id, upstreamTaskId: slot.upstreamTaskId };
+}
+
+async function resumeSingleAcceptedGeneration({ target, retrySlot, pollJob, isCurrent, onUpdate }) {
+  if (!target || typeof retrySlot !== "function" || typeof pollJob !== "function") return null;
+  await retrySlot(target);
+  if (!isCurrent()) return null;
+  return pollJob({
+    jobId: target.jobId,
+    onUpdate: (detail) => {
+      if (isCurrent()) onUpdate?.(detail);
+    }
+  });
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationActivationErrorReporter,
@@ -559,9 +582,11 @@ if (typeof module !== "undefined" && module.exports) {
     handleGenerationActivationError,
     isTerminalServerTaskLoadError,
     resetSuiteResultsView,
+    resumeSingleAcceptedGeneration,
     resolveCurrentTaskOpen,
     saveLocalDraftBeforeDispose,
     startNewGenerationWorkflow,
+    singleRecoveryTarget,
     workspaceOperationOwnsProjection
   };
 }
@@ -1035,7 +1060,8 @@ const generationMutationControlIds = [
   "singleProduct", "singleBrand", "singleDimensions", "singlePackageText", "singleSkus",
   "singleImageType", "singleSellingPoint", "singleUsageAdvice", "singleModelProfile", "singleAudience",
   "singleProductFile", "singleReferenceFile", "generateSinglePromptDraft", "singlePrompt",
-  "singlePromptReviewed", "generateSingle", "singleRevisionPrompt", "applySingleRevision", "approveSingle"
+  "singlePromptReviewed", "generateSingle", "singleRevisionPrompt", "applySingleRevision", "approveSingle",
+  "singleResumeUpstream"
 ];
 
 function setGenerationReadOnly(ownerUserId) {
@@ -3821,14 +3847,31 @@ function setSingleEmptyTerminalState(message, title = "单张图未生成可用�
   document.querySelector("#singleResultMeta").hidden = true;
   document.querySelector("#singleRevisionPrompt").disabled = true;
   document.querySelector("#applySingleRevision").disabled = true;
+  const recovery = document.querySelector("#singleResumeUpstream");
+  recovery.hidden = true;
+  recovery.disabled = false;
+  delete recovery.dataset.jobId;
+  delete recovery.dataset.slotId;
   updateSingleSaveButton();
   setSingleFeedback(message);
 }
 
 function setSingleJobTerminalState(detail) {
+  const recovery = document.querySelector("#singleResumeUpstream");
+  recovery.hidden = true;
+  recovery.disabled = false;
+  recovery.textContent = "继续查询原任务（不重复提交）";
+  delete recovery.dataset.jobId;
+  delete recovery.dataset.slotId;
   const message = window.FrameSingleOutputState.terminalFailureMessage(detail);
   if (!message) return false;
   setSingleEmptyTerminalState(message, window.FrameSingleOutputState.terminalTitle(detail?.job));
+  const target = singleRecoveryTarget(detail);
+  if (target && !activeGenerationReadOnly) {
+    recovery.dataset.jobId = target.jobId;
+    recovery.dataset.slotId = target.slotId;
+    recovery.hidden = false;
+  }
   return true;
 }
 
@@ -5341,6 +5384,7 @@ async function resetSingleTask() {
   document.querySelector("#singleResultMeta").hidden = true;
   document.querySelector("#singleVersion").textContent = "等待生成";
   document.querySelector("#singleFidelityReport").hidden = true;
+  document.querySelector("#singleResumeUpstream").hidden = true;
   document.querySelector("#singleRevisionPrompt").disabled = true;
   document.querySelector("#applySingleRevision").disabled = true;
   const productCardSource = document.querySelector("#singleProductCardSource");
@@ -5475,6 +5519,7 @@ async function generateSingle() {
   document.querySelector("#singleAssistantTitle").textContent = "\u6b63\u5728\u751f\u6210\u80cc\u666f\u4e0e\u5c40\u90e8\u7d20\u6750";
   document.querySelector("#singleAssistantText").textContent = "\u540e\u7aef\u6b63\u5728\u521b\u5efa Task\u3001\u767b\u8bb0\u7d20\u6750\u5e76\u6267\u884c AI \u751f\u6210\u3002";
   document.querySelector("#singleResultMeta").hidden = true;
+  document.querySelector("#singleResumeUpstream").hidden = true;
   document.querySelector("#singleRevisionPrompt").value = "";
   document.querySelector("#singleRevisionPrompt").disabled = true;
   document.querySelector("#applySingleRevision").disabled = true;
@@ -5646,6 +5691,60 @@ async function cancelSingleGeneration() {
 }
 
 document.querySelector("#generateSingle").addEventListener("click", generateSingle);
+
+async function resumeTimedOutSingle() {
+  if (activeGenerationReadOnly) return;
+  const recoveryButton = document.querySelector("#singleResumeUpstream");
+  const target = {
+    jobId: recoveryButton.dataset.jobId,
+    slotId: recoveryButton.dataset.slotId
+  };
+  const recoveryDetail = singleWorkspaceRuntime.generation;
+  const task = recoveryDetail?.task;
+  if (!task?.id || !target.jobId || !target.slotId) return;
+  const workspaceToken = singleWorkspaceRuntime.openToken;
+  const isCurrent = () => workspaceToken === singleWorkspaceRuntime.openToken
+    && singleWorkspaceRuntime.generation?.task?.id === task.id;
+  recoveryButton.disabled = true;
+  recoveryButton.textContent = "正在查询原任务…";
+  setSingleOutputState("loading");
+  document.querySelector("#singleCanvasStatus").textContent = "正在继续查询原 APIMart 任务";
+  setSingleFeedback("继续查询原任务，不会重新提交或重复计费。");
+  singleWorkspaceRuntime.pollController?.abort();
+  singleWorkspaceRuntime.pollController = new AbortController();
+  try {
+    const completed = await resumeSingleAcceptedGeneration({
+      target,
+      isCurrent,
+      retrySlot: ({ jobId, slotId }) => apiRequest(`/api/generation-jobs/${jobId}/slots/${slotId}/retry`, { method: "POST" }),
+      pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
+        jobId,
+        fetchJob: loadBackendGeneration,
+        intervalMs: 1000,
+        signal: singleWorkspaceRuntime.pollController.signal,
+        onUpdate
+      }),
+      onUpdate: (detail) => {
+        singleWorkspaceRuntime.generation = { task, ...detail };
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
+      }
+    });
+    if (!completed || !isCurrent()) return;
+    await openTask(task.id, { detail: { task, ...completed } });
+    Promise.resolve(generationWorkspaceTaskList?.refresh?.()).catch(() => {});
+  } catch (error) {
+    if (!isCurrent() || error.name === "AbortError") return;
+    setSingleJobTerminalState(recoveryDetail);
+    setSingleFeedback(`继续查询失败：${error.message}`);
+  } finally {
+    if (isCurrent()) {
+      recoveryButton.disabled = false;
+      recoveryButton.textContent = "继续查询原任务（不重复提交）";
+    }
+  }
+}
+
+document.querySelector("#singleResumeUpstream").addEventListener("click", resumeTimedOutSingle);
 document.querySelector("#singleCancelGeneration").addEventListener("click", cancelSingleGeneration);
 
 document.querySelector("#singlePrompt").addEventListener("keydown", (event) => {

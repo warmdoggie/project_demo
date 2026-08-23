@@ -4,9 +4,11 @@ const {
   summarizeSlots
 } = require("../services/generationState");
 const {
+  ACCEPTED_GENERATION_TIMEOUT_MS,
   GENERATION_TIMEOUT_MS,
   generationDeadlineTime,
   isGenerationExpired,
+  isGenerationSlow,
   generationTimeoutError
 } = require("../services/generationDeadline");
 
@@ -15,17 +17,26 @@ function expect(condition, message) {
 }
 
 const deadlineSlot = { startedAt: "2026-01-01T00:00:00.000Z" };
-expect(GENERATION_TIMEOUT_MS === 180000, "Generation timeout must be exactly three minutes");
-expect(generationDeadlineTime(deadlineSlot) === Date.parse("2026-01-01T00:03:00.000Z"),
+expect(GENERATION_TIMEOUT_MS === 300000, "Generation timeout must be exactly five minutes");
+expect(generationDeadlineTime(deadlineSlot) === Date.parse("2026-01-01T00:05:00.000Z"),
   "Generation deadline should start from the first submission time");
-expect(!isGenerationExpired(deadlineSlot, Date.parse("2026-01-01T00:02:59.999Z")),
+expect(isGenerationExpired(deadlineSlot, Date.parse("2026-01-01T00:05:00.000Z")),
+  "an unaccepted generation expires at the five-minute boundary");
+const acceptedDeadlineSlot = { ...deadlineSlot, upstreamTaskId: "task_accepted" };
+expect(ACCEPTED_GENERATION_TIMEOUT_MS === 30 * 60 * 1000,
+  "accepted generation recovery retains the thirty-minute upper bound");
+expect(isGenerationSlow(acceptedDeadlineSlot, Date.parse("2026-01-01T00:05:00.000Z")),
+  "an accepted generation is slow rather than failed at five minutes");
+expect(generationDeadlineTime(acceptedDeadlineSlot) === Date.parse("2026-01-01T00:30:00.000Z"),
+  "an accepted generation keeps polling the original task for thirty minutes");
+expect(!isGenerationExpired(deadlineSlot, Date.parse("2026-01-01T00:04:59.999Z")),
   "Generation should remain active one millisecond before the deadline");
-expect(isGenerationExpired(deadlineSlot, Date.parse("2026-01-01T00:03:00.000Z")),
+expect(isGenerationExpired(deadlineSlot, Date.parse("2026-01-01T00:05:00.000Z")),
   "Generation should expire exactly at the deadline");
 const timeoutError = generationTimeoutError(deadlineSlot);
 expect(timeoutError.failureCategory === "timeout" && timeoutError.providerStatus === "timeout",
   "Generation timeout should have a stable terminal diagnostic");
-expect(timeoutError.message === "生成超过 3 分钟，请重试", "Generation timeout should use localized retry copy");
+expect(timeoutError.message === "生成超过 5 分钟，请重试", "Generation timeout should use localized retry copy");
 
 const slots = createSlots("job_demo", 6);
 expect(slots.length === 6, "Suite job should create six slots");

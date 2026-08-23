@@ -2,6 +2,7 @@ const fs = require("fs/promises");
 const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
+const { GENERATION_TIMEOUT_MS } = require("../services/generationDeadline");
 
 process.env.STORAGE_DRIVER = "json";
 process.env.AI_PROVIDER = "mock";
@@ -1930,32 +1931,60 @@ async function main() {
         ...job,
         slots: job.slots.map((slot) => slot.id !== generationTimeoutSlotId ? slot : {
           ...slot,
-          startedAt: new Date(Date.now() - 180000).toISOString()
+          startedAt: new Date(Date.now() - 6 * 60 * 1000).toISOString()
         })
       })
     }));
     generationRunner.enqueueGenerationJob(generationTimeoutJob.job.id);
-    const timedOutGeneration = await waitFor(async () => {
-      const detail = await generationService.getGenerationJob(generationTimeoutJob.job.id);
-      return detail.job.status === "failed" ? detail : null;
-    });
-    const timedOutSlot = timedOutGeneration.job.slots[0];
-    expect(generationTimeoutCalls === 0, "An expired accepted task must stop before another Provider poll");
-    expect(timedOutSlot.failureCategory === "timeout", "A three-minute generation deadline must be terminal");
-    expect(timedOutSlot.errorMessage === "生成超过 3 分钟，请重试", "Generation timeout must use localized retry copy");
-    expect(timedOutSlot.upstreamTaskId === "task_generation_timeout", "Generation timeout must retain the accepted upstream task ID");
-    expect(timedOutSlot.providerStatus === "submitted", "Generation timeout must retain the latest upstream provider status");
-
-    await generationRunner.retryGenerationSlot(generationTimeoutJob.job.id, generationTimeoutSlotId);
-    const resumedGeneration = await waitFor(async () => {
+    const continuedGeneration = await waitFor(async () => {
       const detail = await generationService.getGenerationJob(generationTimeoutJob.job.id);
       return detail.job.status === "succeeded" ? detail : null;
     });
-    expect(generationTimeoutCalls === 1, "Manual retry should poll the accepted task exactly once");
-    expect(resumedUpstreamTaskId === "task_generation_timeout", "Manual retry must poll the original accepted task ID");
-    expect(resumedGeneration.versions.length === 1, "A resumed accepted task should persist one output");
+    expect(generationTimeoutCalls === 1, "An accepted task beyond five minutes continues with one Provider poll");
+    expect(resumedUpstreamTaskId === "task_generation_timeout", "Automatic continuation polls the original accepted task ID");
+    expect(continuedGeneration.versions.length === 1, "An accepted task persists its late output without manual retry");
   } finally {
     generationProvider.generate = originalGenerationTimeoutGenerate;
+  }
+
+  const originalCrossingWarningGenerate = generationProvider.generate;
+  let crossingWarningCalls = 0;
+  try {
+    generationProvider.generate = async (input) => {
+      crossingWarningCalls += 1;
+      await input.onTaskAccepted({ upstreamTaskId: "task_crossed_warning", providerStatus: "submitted" });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return { outputs: [{ body: Buffer.from("late-accepted-image"), fileName: "late-accepted.png", mimeType: "image/png" }] };
+    };
+    const crossingTask = await taskService.createTask({
+      title: "Accepted task crosses warning boundary", workflowType: "single", imageTypes: ["main"]
+    });
+    const crossingJob = await generationService.createGenerationJob(crossingTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Keep the accepted task alive after the warning boundary" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+    });
+    const crossingSlotId = crossingJob.job.slots[0].id;
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id !== crossingJob.job.id ? job : {
+        ...job,
+        slots: job.slots.map((slot) => slot.id !== crossingSlotId ? slot : {
+          ...slot,
+          startedAt: new Date(Date.now() - GENERATION_TIMEOUT_MS + 100).toISOString()
+        })
+      })
+    }));
+    generationRunner.enqueueGenerationJob(crossingJob.job.id);
+    const crossedWarning = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(crossingJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+    expect(crossingWarningCalls === 1, "crossing five minutes after acceptance must not submit a second task");
+    expect(crossedWarning.job.slots[0].upstreamTaskId === "task_crossed_warning", "in-flight continuation keeps the accepted task ID");
+  } finally {
+    generationProvider.generate = originalCrossingWarningGenerate;
   }
 
   const previousFidelityEnabled = process.env.FIDELITY_VERIFICATION_ENABLED;

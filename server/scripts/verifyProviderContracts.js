@@ -64,6 +64,17 @@ async function main() {
     );
     expect(connectTimeoutDiagnostic.failureCategory === "timeout", "Connect Timeout Error should be a timeout failure");
     expect(connectTimeoutDiagnostic.retryable === true, "Connect Timeout Error should be retryable before task acceptance");
+    const http2Diagnostic = classifyTransportError(
+      new Error("Stream closed with error code NGHTTP2_PROTOCOL_ERROR"),
+      { proxyUrl: "http://127.0.0.1:7897" }
+    );
+    expect(http2Diagnostic.failureCategory === "network", "HTTP/2 protocol resets are proxy/network failures");
+    expect(!http2Diagnostic.userMessage.includes("NGHTTP2_PROTOCOL_ERROR"), "HTTP/2 internals are not shown to users");
+    const directHttp2Diagnostic = classifyTransportError(
+      new Error("Stream closed with error code NGHTTP2_PROTOCOL_ERROR")
+    );
+    expect(!directHttp2Diagnostic.userMessage.includes("NGHTTP2_PROTOCOL_ERROR"),
+      "HTTP/2 internals are not shown to users without a configured proxy");
     expect(connectTimeoutDiagnostic.userMessage.includes("超时"), "Connect Timeout Error diagnostics should mention timeout");
 
     let retryCalls = 0;

@@ -20,7 +20,7 @@ function classifyTransportError(error, context = {}) {
   if (!failureCategory && /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) failureCategory = "network";
   if (!failureCategory && /ECONNREFUSED/i.test(message) && proxyConfigured) failureCategory = "proxy_unavailable";
   if (!failureCategory && PRE_TLS_NETWORK_FAILURE.test(message)) failureCategory = "pre_tls_network";
-  if (!failureCategory && /ECONNRESET|socket disconnected|TLS|network|fetch failed|temporary reset/i.test(message)) {
+  if (!failureCategory && /ECONNRESET|socket disconnected|TLS|network|fetch failed|temporary reset|NGHTTP2_PROTOCOL_ERROR|Stream closed with error code/i.test(message)) {
     failureCategory = "network";
   }
   failureCategory ||= "unknown";
@@ -31,7 +31,7 @@ function classifyTransportError(error, context = {}) {
     ? "本地网络代理未启动，请启动代理后重试。本次未向 APIMart 提交任务。"
     : failureCategory === "timeout"
       ? "连接 APIMart 超时，请检查代理或网络后重试。"
-      : proxyConfigured && failureCategory === "network"
+      : failureCategory === "network"
         ? "代理链路或 APIMart 上游网络连接异常。"
         : message;
 

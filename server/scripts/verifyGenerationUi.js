@@ -6,7 +6,9 @@ const {
   captureWorkspaceOperation,
   createSingleWorkspaceState,
   resetSuiteResultsView,
+  resumeSingleAcceptedGeneration,
   resolveCurrentTaskOpen,
+  singleRecoveryTarget,
   workspaceOperationOwnsProjection
 } = require("../../app");
 const lifecycle = require("../../generationLifecycle");
@@ -28,6 +30,50 @@ function verifyWorkspaceOperationGuard() {
     "An unchanged task projection owns its async completion");
   expect(!workspaceOperationOwnsProjection(operation, { taskId: "task_b", openToken: 8 }),
     "A late task-A completion must not mutate or navigate task B");
+}
+
+async function verifySingleTimeoutRecoveryReusesAcceptedTask() {
+  const detail = { job: { id: "job_timeout", status: "failed", slots: [{
+    id: "slot_timeout", status: "failed", failureCategory: "timeout",
+    upstreamTaskId: "task_apimart_accepted", providerStatus: "processing"
+  }] } };
+  const target = singleRecoveryTarget(detail);
+  expect(JSON.stringify(target) === JSON.stringify({
+    jobId: "job_timeout", slotId: "slot_timeout", upstreamTaskId: "task_apimart_accepted"
+  }), "a timed-out accepted single image exposes its original job and slot");
+  const effects = [];
+  const completed = { job: { id: "job_timeout", status: "succeeded" }, versions: [{ id: "version_late" }] };
+  const result = await resumeSingleAcceptedGeneration({
+    target,
+    isCurrent: () => true,
+    retrySlot: async ({ jobId, slotId }) => effects.push(`retry:${jobId}:${slotId}`),
+    pollJob: async ({ jobId, onUpdate }) => {
+      effects.push(`poll:${jobId}`);
+      onUpdate({ job: { id: jobId, status: "polling" } });
+      return completed;
+    },
+    onUpdate: (next) => effects.push(`update:${next.job.status}`)
+  });
+  expect(result === completed, "single recovery returns the completed original job");
+  expect(JSON.stringify(effects) === JSON.stringify([
+    "retry:job_timeout:slot_timeout", "poll:job_timeout", "update:polling"
+  ]), "single recovery retries the existing slot and never creates a new generation job");
+}
+
+async function verifySingleTimeoutRecoveryCannotMutateNewWorkspace() {
+  const retry = deferred();
+  let current = true;
+  let polls = 0;
+  const recovery = resumeSingleAcceptedGeneration({
+    target: { jobId: "job_old", slotId: "slot_old", upstreamTaskId: "task_old" },
+    isCurrent: () => current,
+    retrySlot: () => retry.promise,
+    pollJob: async () => { polls += 1; }
+  });
+  current = false;
+  retry.resolve();
+  expect(await recovery === null && polls === 0,
+    "a superseded recovery cannot poll or mutate the newly opened workspace");
 }
 
 function verifySuiteRevisionTargetsKeepSubmittedVersionIdentity() {
@@ -349,6 +395,7 @@ function verifyCancelledTerminalClearsStaleSingleUi() {
     if (!elements.has(selector)) {
       elements.set(selector, {
         classList: { remove() {} },
+        dataset: {},
         disabled: false,
         hidden: false,
         textContent: "stale result copy"
@@ -364,6 +411,8 @@ function verifyCancelledTerminalClearsStaleSingleUi() {
   );
   const context = {
     document: { querySelector: elementFor },
+    activeGenerationReadOnly: false,
+    singleRecoveryTarget: () => null,
     setSingleFeedback: (message) => feedback.push(message),
     singleWorkspaceRuntime,
     updateSingleSaveButton() {},
@@ -601,6 +650,8 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
 
 (async () => {
   verifyWorkspaceOperationGuard();
+  await verifySingleTimeoutRecoveryReusesAcceptedTask();
+  await verifySingleTimeoutRecoveryCannotMutateNewWorkspace();
   verifySuiteRevisionTargetsKeepSubmittedVersionIdentity();
   await verifyLatestTaskOpenWins();
   await verifyMissingDetailFetchesAuthoritativeTask();
@@ -614,3 +665,7 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
 });
 expect(html.includes('id="singleCancelGeneration"') && html.includes('取消生成'), "Single workspace exposes a cancel-generation action");
 expect(app.includes('/generation-cancellation') && app.includes('singleWorkspaceRuntime.pollController?.abort()'), "Single cancellation stops polling and requests server cancellation");
+expect(html.includes('id="singleResumeUpstream"') && html.includes('继续查询原任务（不重复提交）'),
+  "single workspace exposes an explicit accepted-task recovery action");
+expect(app.includes('/slots/${slotId}/retry') && app.includes('resumeSingleAcceptedGeneration({'),
+  "single recovery retries the persisted slot and polls the existing job");
