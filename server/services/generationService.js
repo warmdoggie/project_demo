@@ -2,6 +2,7 @@ const { readDatabase, updateDatabase } = require("../repositories/storageReposit
 const crypto = require("crypto");
 const { isDeepStrictEqual } = require("util");
 const { appendAuditLog } = require("./auditService");
+const { appendErrorEvent } = require("./errorEventService");
 const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
@@ -985,7 +986,7 @@ async function failSlot(jobId, slotId, error, context = {}) {
       } : item)
     }, jobId, "failed");
     // Persist the same sanitized diagnostic in the audit trail; entityId is the jobId used by audit-log filtering.
-    return appendAuditLog(nextDb, {
+    const auditedDb = appendAuditLog(nextDb, {
       actorId: job.createdBy,
       action: "generation.failed",
       entityType: "generationJob",
@@ -993,6 +994,22 @@ async function failSlot(jobId, slotId, error, context = {}) {
       metadata: { taskId: job.taskId, slotId, ...diagnostic },
       createdAt: completedAt
     });
+    return appendErrorEvent(auditedDb, {
+      source: "generation",
+      severity: "error",
+      error,
+      actorId: job.createdBy,
+      errorCode: diagnostic.errorCode || "GENERATION_FAILED",
+      taskId: job.taskId,
+      jobId,
+      slotId,
+      provider: diagnostic.provider,
+      model: diagnostic.model,
+      statusCode: diagnostic.statusCode,
+      failureCategory: diagnostic.failureCategory,
+      upstreamTaskId: diagnostic.upstreamTaskId,
+      providerStatus: diagnostic.providerStatus
+    }, { now: completedAt });
   });
   return updatedJob;
 }

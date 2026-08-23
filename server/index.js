@@ -27,12 +27,14 @@ const visualAnnotationRoutes = require("./routes/visualAnnotations");
 const developmentVisualPrefillRoutes = require("./routes/developmentVisualPrefill");
 const visualResearchRoutes = require("./routes/visualResearch");
 const directVisualAnalysisRoutes = require("./routes/directVisualAnalysis");
+const errorEventRoutes = require("./routes/errorEvents");
 const { createCommerceRouter } = require("./routes/commerce");
 const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
+const { recordErrorEventWithTimeout } = require("./services/errorEventService");
 const { sendMockGeneratedImage } = require("./services/mockGeneratedImage");
 const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
@@ -98,6 +100,22 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+function requestErrorCorrelation(req) {
+  const segments = String(req.path || "").split("/").filter(Boolean).map((segment) => {
+    try { return decodeURIComponent(segment); } catch { return segment; }
+  });
+  const valueAfter = (label, prefix) => {
+    const index = segments.indexOf(label);
+    const value = index >= 0 ? segments[index + 1] : undefined;
+    return value?.startsWith(`${prefix}_`) ? value : undefined;
+  };
+  return {
+    taskId: valueAfter("tasks", "task"),
+    jobId: valueAfter("generation-jobs", "job"),
+    slotId: valueAfter("slots", "slot")
+  };
+}
+
 app.set("trust proxy", trustProxyHops(process.env));
 app.disable("x-powered-by");
 app.use(helmet({
@@ -150,6 +168,7 @@ app.use("/api", isProduction ? requireAuthAlways : requireAuth);
 app.use("/api", rejectWorkspaceIdentityOverride);
 app.use("/api/stored-objects", storedObjectRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
+app.use("/api/error-events", errorEventRoutes);
 app.use("/api", singlePromptDraftRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/tasks/:taskId/assets", assetRoutes);
@@ -182,6 +201,9 @@ app.use("/api/commerce", createCommerceRouter({
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
+app.get("/errorEventReporter.js", (_req, res) => {
+  res.sendFile(path.join(frontendRoot, "errorEventReporter.js"), { dotfiles: "allow" });
+});
 app.get(["/app.js", "/styles.css", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/singleOutputState.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
@@ -190,7 +212,8 @@ app.use((req, res) => {
   sendError(res, 404, "NOT_FOUND", `Route ${req.method} ${req.path} was not found`);
 });
 
-app.use((err, req, res, next) => {
+app.use(async (err, req, res, next) => {
+  const requestCorrelation = requestErrorCorrelation(req);
   const structuredLog = {
     method: req.method,
     path: req.path,
@@ -203,6 +226,29 @@ app.use((err, req, res, next) => {
   };
   if (!err.status || !err.code) structuredLog.stack = isProduction ? undefined : sanitizeResponsePreview(err.stack || "", 2000);
   console.error("API error", structuredLog);
+  await recordErrorEventWithTimeout({
+    source: "api",
+    severity: (err.status || 500) >= 500 ? "error" : "warning",
+    actorId: req.currentUser?.id,
+    error: err,
+    errorCode: structuredLog.code,
+    statusCode: structuredLog.status,
+    taskId: err.details?.taskId || requestCorrelation.taskId,
+    jobId: err.details?.jobId || requestCorrelation.jobId,
+    slotId: err.details?.slotId || requestCorrelation.slotId,
+    upstreamTaskId: err.details?.upstreamTaskId,
+    request: { method: req.method, path: req.path },
+    metadata: {
+      executionId: structuredLog.executionId,
+      stageRunId: structuredLog.stageRunId,
+      stage: structuredLog.stage
+    }
+  }).catch((recordError) => {
+    console.error("Failed to persist API error event", {
+      code: recordError?.code || "ERROR_EVENT_PERSISTENCE_FAILED",
+      message: sanitizeResponsePreview(recordError?.message || "Error event persistence failed", 500)
+    });
+  });
   if (err.status && err.code) {
     sendError(res, err.status, err.code, err.message, err.details);
     return;

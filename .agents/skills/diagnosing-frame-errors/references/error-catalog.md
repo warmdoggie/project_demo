@@ -2,6 +2,18 @@
 
 Search by the visible message first, then by module, workflow, status code, or symptom. Treat every entry as versioned evidence, not a substitute for reproducing the current failure.
 
+## Provider/API/browser failure only leaves safe UI copy and cannot be reconstructed later
+
+- Module: `server/services/errorEventService.js`, `server/services/generationService.js`, `server/repositories/storageRepository.js`, `server/repositories/jsonRepository.js`, `server/repositories/postgresRepository.js`, `server/routes/errorEvents.js`, `errorEventReporter.js`, `server/scripts/exportErrorEvents.js`
+- Trigger: A Provider generation, server API request, or browser runtime operation fails, then investigation starts after the transient request or browser console is gone.
+- Error signature: The user sees localized safe copy, but there is no durable sanitized Provider response preview, response hash and keys, failure fingerprint, or task/job/slot/upstream-task correlation.
+- Root cause: API and browser failures had no shared persistence sink, and the storage repositories had no queryable error-event collection or retention policy.
+- Fix: Persist structured `errorEvents` with correlated identifiers, sanitized response previews plus SHA-256 metadata, dedicated JSON/PostgreSQL append/list/prune operations, browser/API/generation capture, administrator-only querying, 90-day retention, bounded API-boundary writes, and escaped local Markdown export.
+- Regression test: `server/scripts/verifyErrorEvents.js`, `verifyErrorEventRepository.js`, `verifyErrorEventAuthorization.js`, `verifyErrorEventHttp.js`, and `verifyErrorEventExport.js` cover redaction, correlation, retention, storage isolation, authorization, capture, timeout behavior, report filtering, and Markdown injection.
+- Verification: `npm.cmd run verify:error-events`; `node server/scripts/verifyAsyncGeneration.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Confirmed: `2026-08-23`
+- Supersedes: None
+
 **Workspace lifecycle**
 
 ## 管理员打开其他用户的套图任务后，删除图位无响应且 `智能生成套图 Prompt` 不可用

@@ -12,13 +12,70 @@ function rawText(value) {
 function sanitizeResponsePreview(raw, maxChars) {
   const configured = maxChars ?? process.env.PROMPT_RESPONSE_PREVIEW_MAX_CHARS ?? 4000;
   const limit = Number.isFinite(Number(configured)) ? Math.min(4000, Math.max(0, Number(configured))) : 4000;
-  return rawText(raw)
+  let source = rawText(raw);
+  let structuredSanitized = false;
+  if (raw && typeof raw === "object") {
+    source = rawText(sanitizeStructuredValue(raw));
+    structuredSanitized = true;
+  }
+  if (typeof raw === "string" && /^[\s]*[\[{]/.test(raw)) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        source = rawText(sanitizeStructuredValue(parsed));
+        structuredSanitized = true;
+      }
+    } catch (error) {
+      // Malformed Provider text continues through the free-text redaction rules below.
+    }
+  }
+  if (!structuredSanitized) {
+    source = source.replace(/(\b[A-Za-z0-9_-]*prompt[A-Za-z0-9_-]*["']?\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]");
+  }
+  return source
+    .replace(/(authorization\s*[:=]\s*["']?)(?:Bearer|Basic|ApiKey)\s+[^\s"',}\]]+/gi, "$1[REDACTED]")
+    .replace(/\b(?:Bearer|Basic|ApiKey)\s+[A-Za-z0-9._~+/=-]+/gi, "[REDACTED_AUTHORIZATION]")
+    .replace(/\b(?:Digest|AWS4-HMAC-SHA256)\s+[^\r\n]+/gi, "[REDACTED_AUTHORIZATION]")
+    .replace(/(https?:\/\/)[^/\s:@]+:[^@\s/]+@/gi, "$1[REDACTED]@")
+    .replace(/([?&](?:X-Amz-(?:Credential|Signature|Security-Token)|OSSAccessKeyId|Signature|Credential|AccessKeyId)=)[^&#\s"']+/gi, "$1[REDACTED]")
+    .replace(/((?:credential|ossaccesskeyid|accesskeyid)\s*[:=]\s*)[^,;\s}"']+/gi, "$1[REDACTED]")
+    .replace(/https?:\/\/[^\s"'<>()]+/gi, (url) => (/\.(?:png|jpe?g|webp|gif|avif)(?:[?#]|$)/i.test(url)
+      || /[?&](?:X-Amz-(?:Credential|Signature|Security-Token)|OSSAccessKeyId|Signature|Credential|AccessKeyId)=/i.test(url)
+      ? "[REDACTED_URL]" : url))
+    .replace(/(^|\n)(\s*prompt\s*[:=]\s*)[^\r\n]+/gim, "$1$2[REDACTED]")
     .replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [REDACTED]")
-    .replace(/("?(?:api[_-]?key|authorization|access[_-]?token|token|secret)"?\s*[:=]\s*")[^"]*/gi, "$1[REDACTED]")
-    .replace(/((?:api[_-]?key|authorization|access[_-]?token|token|secret)\s*[:=]\s*)[^,\s}]+/gi, "$1[REDACTED]")
+    .replace(/("?(?:api[_-]?key|authorization|access[_-]?token|token|secret|password|cookie|set[_-]?cookie|prompt|image(?:[_-]?(?:bytes|base64|data(?:[_-]?url)?))?|base64|blob)"?\s*[:=]\s*")[^"]*/gi, "$1[REDACTED]")
+    .replace(/((?<!["'])\b(?:authorization|proxy[_-]?authorization|cookie|set[_-]?cookie|password|image(?:[_-]?(?:bytes|base64|data(?:[_-]?url)?))?|base64|blob)\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]")
+    .replace(/((?:api[_-]?key|authorization|access[_-]?token|token|secret|prompt)\s*[:=]\s*)[^,\s}]+/gi, "$1[REDACTED]")
     .replace(/data:image\/[a-z0-9.+-]+;base64,(?:[A-Za-z0-9+/=](?:\s|\\[nrt]|\\u00(?:09|0a|0d))*)+/gi, "[REDACTED_IMAGE_DATA]")
     .replace(/[A-Za-z0-9+/]{256,}={0,2}/g, "[REDACTED_BASE64_DATA]")
     .slice(0, limit);
+}
+
+function sanitizeStructuredValue(value, key = "", seen = new WeakSet()) {
+  const sensitiveKey = /(?:authorization|api[_-]?key|access[_-]?token|token|secret|password|cookie|prompt)/i.test(key);
+  const imageKey = /(?:image|base64|data[_-]?url|bytes|blob)/i.test(key);
+  if (sensitiveKey) return "[REDACTED]";
+  if (imageKey && value !== null && value !== undefined) {
+    return Array.isArray(value) ? value.map(() => "[REDACTED_IMAGE_DATA]") : "[REDACTED_IMAGE_DATA]";
+  }
+  if (!value || typeof value !== "object") {
+    if (typeof value !== "string") return value;
+    if (/^https?:\/\//i.test(value) && (/[?&](?:X-Amz-(?:Credential|Signature|Security-Token)|OSSAccessKeyId|Signature|Credential|AccessKeyId)=/i.test(value)
+      || /\.(?:png|jpe?g|webp|gif|avif)(?:[?#]|$)/i.test(value))) return "[REDACTED_IMAGE_URL]";
+    return sanitizeResponsePreview(value, 4000);
+  }
+  if (seen.has(value)) return "[CIRCULAR]";
+  seen.add(value);
+  if (Array.isArray(value)) return value.map((item) => sanitizeStructuredValue(item, key, seen));
+  return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => (
+    [childKey, sanitizeStructuredValue(childValue, childKey, seen)]
+  )));
+}
+
+function sanitizeStructuredPreview(raw, maxChars) {
+  if (!raw || typeof raw !== "object") return sanitizeResponsePreview(raw, maxChars);
+  return sanitizeResponsePreview(sanitizeStructuredValue(raw), maxChars);
 }
 
 function hashRawResponse(raw) {
@@ -98,5 +155,6 @@ module.exports = {
   hashRawResponse,
   responseKeys,
   sanitizeResponsePreview,
+  sanitizeStructuredPreview,
   validationIssues
 };

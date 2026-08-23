@@ -483,3 +483,18 @@ npm.cmd run verify:commerce
 npm run verify:image-model-selection
 npm run verify:image-model-selection-ui
 ```
+
+### 本地错误留档
+
+FRAME 会把 Provider、API 和浏览器未捕获错误统一写入 `errorEvents`。记录包含脱敏后的响应预览、响应 SHA-256、字段名、错误指纹，以及可用的 task/job/slot/APIMart task ID；Authorization、API Key、Cookie、密码、Prompt 和图片 Base64 不会写入预览。默认保留 90 天，最多保留 20000 条。
+
+按关联 ID 导出本地 Markdown 报告：
+
+```bash
+npm run errors:export -- --task-id task_xxx
+npm run errors:export -- --job-id job_xxx
+npm run errors:export -- --slot-id slot_xxx
+npm run errors:export -- --upstream-task-id task_apimart_xxx
+```
+
+报告默认写入 `.local/error-reports/`，该目录已被 Git 忽略；可用 `--output <path>` 指定文件。报告虽已脱敏，仍应按内部诊断资料管理。管理员也可通过 `GET /api/error-events` 使用相同字段查询。

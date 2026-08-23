@@ -40,6 +40,7 @@ const emptyDatabase = {
   visualAnnotationAdjudications: [],
   visualResearchRuns: [],
   visualResearchKnowledgeSnapshots: [],
+  errorEvents: [],
   auditLogs: []
 };
 
@@ -76,6 +77,7 @@ function normalizeDatabase(data) {
     visualAnnotationAdjudications: Array.isArray(data?.visualAnnotationAdjudications) ? data.visualAnnotationAdjudications : [],
     visualResearchRuns: Array.isArray(data?.visualResearchRuns) ? data.visualResearchRuns : [],
     visualResearchKnowledgeSnapshots: Array.isArray(data?.visualResearchKnowledgeSnapshots) ? data.visualResearchKnowledgeSnapshots : [],
+    errorEvents: Array.isArray(data?.errorEvents) ? data.errorEvents : [],
     auditLogs: Array.isArray(data?.auditLogs) ? data.auditLogs : []
   };
 }
@@ -198,6 +200,33 @@ async function updateDatabase(updater) {
   });
 }
 
+async function appendErrorEventRecord(event, options = {}) {
+  const maxEvents = Math.max(1, Number(options.maxEvents) || 20000);
+  await updateDatabase((db) => ({
+    ...db,
+    errorEvents: [event, ...(db.errorEvents || [])]
+      .filter((candidate) => !candidate.expiresAt || Date.parse(candidate.expiresAt) > Date.now())
+      .sort((left, right) => String(right.createdAt || "").localeCompare(String(left.createdAt || "")))
+      .slice(0, maxEvents)
+  }));
+  return event;
+}
+
+async function listErrorEventRecords(filters = {}) {
+  const fields = ["source", "severity", "errorCode", "failureCategory", "provider", "taskId", "jobId", "slotId", "upstreamTaskId", "fingerprint"];
+  const limit = Math.min(1000, Math.max(1, Number(filters.limit) || 100));
+  let result = [];
+  await updateDatabase((db) => {
+    const errorEvents = (db.errorEvents || []).filter((event) => !event.expiresAt || Date.parse(event.expiresAt) > Date.now());
+    result = errorEvents
+      .filter((event) => fields.every((field) => !filters[field] || event[field] === String(filters[field])))
+      .sort((left, right) => String(right.createdAt || "").localeCompare(String(left.createdAt || "")))
+      .slice(0, limit);
+    return { ...db, errorEvents };
+  });
+  return result;
+}
+
 async function claimImageProcessingJob(jobId, claim) {
   let claimed = null;
   await updateDatabase((db) => {
@@ -306,6 +335,7 @@ async function finalizeVisualAnnotationProject(projectId, claim, prepare) {
 }
 
 module.exports = {
+  appendErrorEventRecord,
   databasePath,
   emptyDatabase,
   ensureDatabase,
@@ -313,6 +343,7 @@ module.exports = {
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
+  listErrorEventRecords,
   readDatabase,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,

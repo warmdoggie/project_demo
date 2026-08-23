@@ -9,6 +9,7 @@ node_modules/
 __pycache__/
 .u2net/
 .worktrees/
+.local/error-reports/
 server/storage/uploads/*
 !server/storage/uploads/.gitkeep
 server/storage/*.sqlite

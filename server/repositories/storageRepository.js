@@ -53,6 +53,18 @@ async function updateDatabase(updater) {
   return mutation;
 }
 
+async function appendErrorEventRecord(event, options) {
+  const mutation = mutationTail.then(() => getRepository().appendErrorEventRecord(event, options));
+  mutationTail = mutation.catch(() => undefined);
+  return mutation;
+}
+
+async function listErrorEventRecords(filters) {
+  const operation = mutationTail.then(() => getRepository().listErrorEventRecords(filters));
+  mutationTail = operation.catch(() => undefined);
+  return operation;
+}
+
 async function claimImageProcessingJob(jobId, claim) {
   const mutation = mutationTail.then(() => getRepository().claimImageProcessingJob(jobId, claim));
   mutationTail = mutation.catch(() => undefined);
@@ -87,12 +99,14 @@ async function releaseVisualAnnotationProject(projectId, claim) {
 }
 
 module.exports = {
+  appendErrorEventRecord,
   ensureDatabase,
   claimGenerationSlot,
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
   getStorageDriverName,
+  listErrorEventRecords,
   readDatabase,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,

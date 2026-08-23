@@ -131,6 +131,63 @@ async function writeDatabase(data) {
   return normalized;
 }
 
+async function appendErrorEventRecord(event, options = {}) {
+  const maxEvents = Math.min(1000000, Math.max(1, Number(options.maxEvents) || 20000));
+  await withMutationTransaction(async (client) => {
+    const now = new Date().toISOString();
+    await client.query(
+      "DELETE FROM records WHERE collection = 'errorEvents' AND NULLIF(data->>'expiresAt', '')::timestamptz <= $1::timestamptz",
+      [now]
+    );
+    await client.query(
+      `INSERT INTO records (collection, id, data, created_at, updated_at)
+       VALUES ('errorEvents', $1, $2::jsonb, $3::timestamptz, $3::timestamptz)
+       ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+      [event.id, JSON.stringify(event), event.createdAt]
+    );
+    await client.query(
+      `DELETE FROM records
+         WHERE collection = 'errorEvents'
+           AND id IN (
+             SELECT id FROM records
+              WHERE collection = 'errorEvents'
+              ORDER BY data->>'createdAt' DESC, id DESC
+              OFFSET $1
+           )`,
+      [maxEvents]
+    );
+  });
+  return event;
+}
+
+async function listErrorEventRecords(filters = {}) {
+  const allowed = ["source", "severity", "errorCode", "failureCategory", "provider", "taskId", "jobId", "slotId", "upstreamTaskId", "fingerprint"];
+  const limit = Math.min(1000, Math.max(1, Number(filters.limit) || 100));
+  return withMutationTransaction(async (client) => {
+    const now = new Date().toISOString();
+    await client.query(
+      "DELETE FROM records WHERE collection = 'errorEvents' AND NULLIF(data->>'expiresAt', '')::timestamptz <= $1::timestamptz",
+      [now]
+    );
+    const clauses = ["collection = 'errorEvents'"];
+    const values = [];
+    for (const field of allowed) {
+      if (filters[field] === undefined || filters[field] === "") continue;
+      values.push(String(filters[field]));
+      clauses.push(`data->>'${field}' = $${values.length}`);
+    }
+    values.push(limit);
+    const result = await client.query(
+      `SELECT data FROM records
+        WHERE ${clauses.join(" AND ")}
+        ORDER BY data->>'createdAt' DESC, id DESC
+        LIMIT $${values.length}`,
+      values
+    );
+    return result.rows.map((row) => row.data);
+  });
+}
+
 async function updateDatabase(updater) {
   return withMutationTransaction(async (client) => {
     const current = await readDatabaseWithClient(client);
@@ -290,12 +347,14 @@ async function finalizeVisualAnnotationProject(projectId, claim, prepare) {
 }
 
 module.exports = {
+  appendErrorEventRecord,
   ensureDatabase,
   claimGenerationSlot,
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
   getPool,
+  listErrorEventRecords,
   readDatabase,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
