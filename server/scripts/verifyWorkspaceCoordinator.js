@@ -1,5 +1,8 @@
 const assert = require("assert/strict");
-const { createWorkspaceCoordinator } = require("../../workspaceCoordinator");
+const {
+  bindWorkspaceCreationActions,
+  createWorkspaceCoordinator
+} = require("../../workspaceCoordinator");
 
 function deferred() {
   let resolve;
@@ -88,10 +91,50 @@ async function verifyQueuedHandoff() {
   assert.match(drafts.get("draft_fail").submissionError.message, /not readable/);
 }
 
+async function verifyWorkspaceCreationActions() {
+  assert.equal(
+    typeof bindWorkspaceCreationActions,
+    "function",
+    "Workspace creation actions must expose guest feedback and authenticated creation behavior"
+  );
+  const createButton = () => ({
+    onclick: null,
+    click() {
+      return this.onclick?.();
+    }
+  });
+  const suiteButton = createButton();
+  const singleButton = createButton();
+  const unavailableWorkflows = [];
+  const createdWorkflows = [];
+  let coordinator = null;
+
+  bindWorkspaceCreationActions({
+    suiteButton,
+    singleButton,
+    getCoordinator: () => coordinator,
+    onUnavailable: (workflowType) => unavailableWorkflows.push(workflowType)
+  });
+
+  await suiteButton.click();
+  await singleButton.click();
+  assert.deepEqual(unavailableWorkflows, ["suite", "single"]);
+
+  coordinator = {
+    async createDraft(workflowType) {
+      createdWorkflows.push(workflowType);
+    }
+  };
+  await suiteButton.click();
+  await singleButton.click();
+  assert.deepEqual(createdWorkflows, ["suite", "single"]);
+}
+
 async function main() {
   await verifySwitchIsolation();
   await verifyQueuedHandoff();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 7 })}\n`);
+  await verifyWorkspaceCreationActions();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 11 })}\n`);
 }
 
 main().catch((error) => {

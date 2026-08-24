@@ -118,5 +118,21 @@
     return { createDraft, activate, refreshActive, markQueued, dispose };
   }
 
-  return { createWorkspaceCoordinator };
+  function bindWorkspaceCreationActions({
+    suiteButton,
+    singleButton,
+    getCoordinator,
+    onUnavailable
+  }) {
+    function createDraft(workflowType) {
+      const coordinator = getCoordinator();
+      if (!coordinator) return onUnavailable?.(workflowType);
+      return coordinator.createDraft(workflowType);
+    }
+
+    if (suiteButton) suiteButton.onclick = () => createDraft("suite");
+    if (singleButton) singleButton.onclick = () => createDraft("single");
+  }
+
+  return { bindWorkspaceCreationActions, createWorkspaceCoordinator };
 }));

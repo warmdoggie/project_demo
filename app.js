@@ -263,10 +263,6 @@ function disposeGenerationWorkspace() {
   generationWorkspaceCoordinator = null;
   generationDraftStore = null;
   generationActiveWorkspaceRef = null;
-  const suiteButton = document.querySelector("#newSuiteTask");
-  const singleButton = document.querySelector("#newSingleTask");
-  if (suiteButton) suiteButton.onclick = null;
-  if (singleButton) singleButton.onclick = null;
 }
 
 async function initializeGenerationWorkspace(user) {
@@ -323,8 +319,6 @@ async function initializeGenerationWorkspace(user) {
     getActiveWorkspaceRef: () => generationActiveWorkspaceRef,
     intervalMs: 3000
   });
-  document.querySelector("#newSuiteTask").onclick = () => generationWorkspaceCoordinator.createDraft("suite");
-  document.querySelector("#newSingleTask").onclick = () => generationWorkspaceCoordinator.createDraft("single");
   generationWorkspaceTaskList.start();
 }
 
@@ -351,6 +345,15 @@ window.FrameGenerationWorkspace = {
     await generationWorkspaceTaskList?.refresh();
   }
 };
+window.FrameWorkspaceCoordinator?.bindWorkspaceCreationActions({
+  suiteButton: document.querySelector("#newSuiteTask"),
+  singleButton: document.querySelector("#newSingleTask"),
+  getCoordinator: () => generationWorkspaceCoordinator,
+  onUnavailable: () => {
+    if (!currentUser) showAuthModal("请先登录后再创建任务。");
+    else window.alert("任务工作区初始化失败，请刷新页面重试。");
+  }
+});
 const FrameWorkspaceAccess = {
   canMutate(ownerUserId) {
     return Boolean(currentUser?.id && ownerUserId && currentUser.id === ownerUserId);
