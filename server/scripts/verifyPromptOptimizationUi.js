@@ -149,6 +149,8 @@ expect(html.includes('id="temuProductIdentityFiles"'), "Identity-first workspace
 expect(html.includes('id="temuCreativeReferenceFiles"'), "Identity-first workspace exposes an optional creative reference upload");
 expect(html.includes('id="temuCreativeDirection"'), "Identity-first workspace exposes one optional natural-language direction");
 expect(html.includes('id="temuPromptPipelineVersion"'), "Workspace exposes an explicit identity/legacy fallback selector");
+expect(workspace.includes("imageModelSelection?.mountSelector(modelSelector, { pipelineVersion: version })"),
+  "Suite generation binds the selected model to the complete GPT/legacy or Nano/identity pipeline");
 const identityStandardFlow = html.slice(html.indexOf('data-identity-standard-flow'), html.indexOf('data-identity-standard-flow-end'));
 for (const advancedField of ["temuProductName", "temuDimensions", "temuPackageText", "temuClaims", "componentId", "evidenceRegion", "cameraElevation", "negativePrompt"]) {
   expect(!identityStandardFlow.includes(advancedField), `Identity standard flow does not require advanced field ${advancedField}`);

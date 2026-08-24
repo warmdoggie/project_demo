@@ -449,14 +449,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       const modelSelector = document.querySelector("#temuImageModelSelect");
       if (selector) selector.value = identityMode ? "identity_creative_v1" : "legacy_v5";
       if (modelSelector) {
-        if (identityMode && !modelSelector.disabled) modelSelector.dataset.selectionBeforeIdentity = modelSelector.value;
-        imageModelSelection?.mountSelector(modelSelector, { pipelineVersion: identityMode ? "identity_creative_v1" : undefined });
-        if (!identityMode && modelSelector.dataset.selectionBeforeIdentity !== undefined) {
-          modelSelector.value = modelSelector.dataset.selectionBeforeIdentity;
-          delete modelSelector.dataset.selectionBeforeIdentity;
-        }
-        modelSelector.disabled = identityMode;
-        modelSelector.title = identityMode ? "当前生成链路固定使用 Nano Banana Pro" : "";
+        imageModelSelection?.mountSelector(modelSelector, { pipelineVersion: version });
       }
       const modelCompatibility = document.querySelector("#temuImageModelCompatibility");
       if (modelCompatibility) modelCompatibility.hidden = !identityMode;

@@ -102,10 +102,21 @@ async function main() {
   assert.equal(authenticated.resolveModelId(selector), GPT, "per-generation override resolves without changing the default");
   assert.equal(authenticated.getDefaultModelId(), GPT, "per-generation override does not mutate the default");
 
+  const pipelineMapping = loadController({
+    request: async () => ({ models: catalog, defaultModelId: GEMINI }),
+    getCurrentUser: () => ({ id: "designer-pipeline-mapping", isLocalDemo: false })
+  });
+  await pipelineMapping.load();
+  const legacySelector = createSelect();
+  pipelineMapping.mountSelector(legacySelector, { pipelineVersion: "legacy_v5" });
+  assert.equal(legacySelector.disabled, true, "the legacy suite pipeline fixes generation to GPT Image 2");
+  assert.equal(pipelineMapping.resolveModelId(legacySelector, "legacy_v5"), GPT,
+    "the legacy suite pipeline resolves GPT even when the account default is Nano Banana Pro");
+
   const identitySelector = createSelect();
-  authenticated.mountSelector(identitySelector, { pipelineVersion: "identity_creative_v1" });
+  pipelineMapping.mountSelector(identitySelector, { pipelineVersion: "identity_creative_v1" });
   assert.equal(identitySelector.disabled, true, "identity prompt selector is locked");
-  assert.equal(authenticated.resolveModelId(identitySelector, "identity_creative_v1"), GEMINI,
+  assert.equal(pipelineMapping.resolveModelId(identitySelector, "identity_creative_v1"), GEMINI,
     "identity prompt resolution returns only locked Gemini");
 
   const rogueCatalog = loadController({
@@ -179,7 +190,7 @@ async function main() {
   assert.equal(refreshedIdentitySelector.options.some((option) => option.value === GPT), false,
     "catalog notifications rerender the locked selector with the current allowed models");
 
-  console.log(JSON.stringify({ ok: true, cases: 22, providerCalls: 0 }));
+  console.log(JSON.stringify({ ok: true, cases: 24, providerCalls: 0 }));
 }
 
 main().catch((error) => {

@@ -4,10 +4,14 @@
   if (root) root.FrameImageModelSelection = api;
 }(typeof window !== "undefined" ? window : globalThis, () => {
   const DEFAULT_MODEL_ID = "gemini-3-pro-image-preview-official";
-  const IDENTITY_PIPELINE = "identity_creative_v1";
+  const GPT_MODEL_ID = "gpt-image-2";
+  const PIPELINE_MODEL_IDS = Object.freeze({
+    legacy_v5: GPT_MODEL_ID,
+    identity_creative_v1: DEFAULT_MODEL_ID
+  });
   const FALLBACK_MODELS = Object.freeze([
     Object.freeze({ id: DEFAULT_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
-    Object.freeze({ id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" })
+    Object.freeze({ id: GPT_MODEL_ID, label: "GPT Image 2", provider: "apimart" })
   ]);
   const DEGRADED_MODELS = Object.freeze([FALLBACK_MODELS[0]]);
 
@@ -45,16 +49,18 @@
 
     function renderSelector(select, { pipelineVersion, includeFollowDefault = true, useDefaultModel = false } = {}) {
       if (!select) return select;
-      const locked = pipelineVersion === IDENTITY_PIPELINE;
-      const selected = locked ? DEFAULT_MODEL_ID : useDefaultModel ? defaultModelId : select.value;
+      const pipelineModelId = PIPELINE_MODEL_IDS[pipelineVersion];
+      const locked = Boolean(pipelineModelId);
+      const selected = pipelineModelId || (useDefaultModel ? defaultModelId : select.value);
       const items = [
         ...(includeFollowDefault ? [option("", `跟随默认（${models.find((model) => model.id === defaultModelId)?.label || defaultModelId}）`)] : []),
         ...models.map((model) => option(model.id, model.label))
       ];
       select.replaceChildren(...items);
       select.disabled = locked;
-      select.title = locked ? "当前生成链路固定使用 Nano Banana Pro" : "";
-      select.value = locked ? DEFAULT_MODEL_ID : (isSelectable(selected) || (includeFollowDefault && selected === "") ? selected : "");
+      const selectedLabel = models.find((model) => model.id === pipelineModelId)?.label || pipelineModelId;
+      select.title = locked ? `当前生成链路固定使用 ${selectedLabel}` : "";
+      select.value = locked ? pipelineModelId : (isSelectable(selected) || (includeFollowDefault && selected === "") ? selected : "");
       return select;
     }
 
@@ -105,7 +111,7 @@
     }
 
     function resolveModelId(select, pipelineVersion) {
-      if (pipelineVersion === IDENTITY_PIPELINE) return DEFAULT_MODEL_ID;
+      if (PIPELINE_MODEL_IDS[pipelineVersion]) return PIPELINE_MODEL_IDS[pipelineVersion];
       const selected = typeof select === "string" ? select : select?.value;
       return isSelectable(selected) ? selected : defaultModelId;
     }

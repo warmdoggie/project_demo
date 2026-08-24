@@ -224,8 +224,17 @@ async function main() {
   planned.items = planned.items.map((item) => item.id === savedSuiteItem.id ? savedSuiteItem : item);
   await confirmPlan(created.plan.id, "designer_1");
 
+  await expectReject(
+    () => startPromptSuiteGeneration(created.plan.id, {
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+    }, "designer_1"),
+    "IMAGE_MODEL_WORKFLOW_UNSUPPORTED",
+    "Legacy Prompt suites reject Nano Banana instead of mixing the old Prompt chain with the new image model"
+  );
   const result = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(result.jobs.length === 6, "Confirmed suite must start six jobs");
+  expect(result.jobs.every((entry) => entry.job.modelConfig.model === "gpt-image-2"),
+    "Legacy Prompt suite jobs persist GPT Image 2 as the pipeline-owned model");
   expect(result.jobs.every((entry) => entry.job.requestedCount === 1), "Each slot job must request exactly one output");
   expect(new Set(result.jobs.map((entry) => entry.job.id)).size === 6, "Slots must not share a Generation Job");
   expect(new Set(result.jobs.map((entry) => entry.job.canvasSlotId)).size === 6, "Jobs must bind to distinct slot instances");

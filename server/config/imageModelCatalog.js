@@ -33,6 +33,7 @@ function assertSelectableImageModel({ provider, model, pipelineVersion } = {}) {
 
 module.exports = {
   DEFAULT_IMAGE_MODEL_ID,
+  GPT_IMAGE_MODEL_ID,
   assertSelectableImageModel,
   listPublicImageModels
 };
