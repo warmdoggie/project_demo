@@ -14,6 +14,22 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-23`
 - Supersedes: None
 
+**Git and workspace safety**
+
+## 未合并 WIP 被误判为旧代码并在有效行为迁移前删除
+
+- Module: Git branch integration and cleanup workflow; `main`; `codex/recovered-main-wip-20260821`; `promptOptimizationWorkspace.js`; `suiteWorkspaceState.js`; `workspaceTaskList.js`; `imageModelSelection.js`
+- Trigger: A feature branch starts from `main` v1 and continues feature work while direct bug fixes independently advance `main` to v2; later, an operator compares only the two tip trees, sees overlapping or older-looking files, interprets an ambiguous `discard` as permission to delete, and removes the branch before proving every branch behavior is integrated.
+- Error signature: The recovered branch remains listed by `git branch --no-merged main`, while expected behaviors such as draft Prompt restoration, startup/activity restoration, background task deletion, model selection, and Prompt-suite error handling are absent or regressed on `main`; the original branch ref has already been deleted.
+- Misleading wrapper: Similar filenames and partially overlapping features on `main` make the WIP look obsolete or already merged. A newer `main` file is not proof that all changes from the older-base branch are present, and a plain `git diff branch..main` cannot distinguish branch-only work from independent main-only fixes.
+- Root cause: Branch cleanup was decided from tip-to-tip file appearance and an ambiguous user word instead of the common ancestor. The workflow failed to separately inspect `merge-base..branch` and `merge-base..main`, failed to map each branch behavior to a main commit and regression test, and treated branch deletion as ordinary cleanup rather than a destructive action requiring explicit confirmation.
+- Fix: Recover the deleted tip as `codex/recovered-main-wip-20260821` at `dc6121c`, preserve it as an insurance ref, then migrate behavior-by-behavior using three-way differences without whole-file overwrite. Before any future branch deletion: record the branch SHA and merge-base; inspect both base-to-tip change sets; map every behavior to main code and a passing regression test; merge and reverify on `main`; ask for explicit deletion confirmation when equivalence was achieved by manual port, squash, or cherry-pick; use `git branch -d` by default and stop rather than force with `-D` when ancestry is unproven. Never interpret `discard`, “先不处理”, or similar wording as permission to delete a branch without naming the exact ref and consequence.
+- Regression test: `server/scripts/verifySuiteWorkspaceState.js`, `verifyMultiTaskWorkspaceUi.js`, `verifyPromptOptimization.js`, `verifyPromptOptimizationUi.js`, `verifyPromptSuiteGeneration.js`, and `verifyImageModelSelectionUi.js` cover the recovered workspace, deletion, Prompt, and model behaviors that the premature cleanup had failed to prove present.
+- Verification: `node server/scripts/verifySuiteWorkspaceState.js`; `node server/scripts/verifyMultiTaskWorkspaceUi.js`; `node server/scripts/verifyPromptOptimization.js`; `node server/scripts/verifyPromptOptimizationUi.js`; `node server/scripts/verifyPromptSuiteGeneration.js`; `node server/scripts/verifyImageModelSelectionUi.js`; `git diff --check`; `git branch --no-merged main --list codex/recovered-main-wip-20260821`
+- Evidence: Original recovered tip `dc6121c`; behavior recovery commit `cb03e53`; merge commit `dd5d770`; model-loader repair `e1f851b`; suite pipeline mapping repair `1d7c114`; observed RED/GREEN verifier evidence during the recovery on `2026-08-24`.
+- Confirmed: `2026-08-24`
+- Supersedes: None
+
 **Workspace lifecycle**
 
 ## 管理员打开其他用户的套图任务后，删除图位无响应且 `智能生成套图 Prompt` 不可用
