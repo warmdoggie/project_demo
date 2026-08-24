@@ -690,6 +690,8 @@ async function verifyBehavior() {
     apiRequest: async (apiPath, options) => {
       if (apiPath === "/api/prompt-optimizations") {
         assert.equal(options.body.taskId, existingTask.id);
+        assert.equal(options.body.preparationKey, existingTask.clientSubmissionId,
+          "Prompt plan creation carries the workspace submission identity for server idempotency");
         return { plan: { id: "plan_existing_retry" } };
       }
       return { plan: { id: "plan_existing_retry", status: "analyzed" } };
@@ -699,6 +701,20 @@ async function verifyBehavior() {
   assert.equal(retryTaskCreations, 0, "A server-task retry must not reserve a duplicate task");
   assert.equal(retriedPlan.task.id, existingTask.id);
   assert.deepEqual(retriedPlan.standardAssets.map((asset) => asset.id), ["asset_task_owned", "asset_reference"]);
+  let retriedUnmarkedAssets;
+  await runPromptOptimizationPlanCreation({
+    ...retryOptions,
+    collectInput: () => ({
+      ...retryInput,
+      standardLibraryAssets: [{ id: "asset_task_identity_lost", taskId: existingTask.id }]
+    }),
+    reuseAssets: async (_taskId, assets, type) => {
+      if (type === "product_standard") retriedUnmarkedAssets = assets;
+      return assets;
+    }
+  });
+  assert.deepEqual(retriedUnmarkedAssets, [],
+    "A restored task asset remains task-owned even when its transient workspace marker was lost");
   await assert.rejects(() => runPromptOptimizationPlanCreation({
     ...retryOptions,
     collectInput: () => ({ ...retryInput, clientSubmissionId: "88b7445e-7b5d-47c2-a976-4ab501679357" })

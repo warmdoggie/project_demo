@@ -373,6 +373,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       ...snapshot,
       loadError: null,
       resultContext: context,
+      readOnly: ref.source === "server-task" && !cached ? true : snapshot.readOnly,
       activity: { ...(snapshot.activity || {}), loading: true }
     });
     return activeRender;
@@ -467,8 +468,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     root.querySelectorAll("[data-identity-only]").forEach((element) => { element.hidden = !identityMode; });
     const hint = document.querySelector("#temuPipelineModeHint");
     if (hint) hint.textContent = identityMode
-      ? "只需产品身份图，可选创意参考图和一句话方向；生成前会先给你确认。"
-      : "经典保底沿用当前事实与 Prompt 流程。";
+      ? "Nano Banana Pro：只需产品身份图，可选创意参考图和一句话方向；生成前会先给你确认。"
+      : "GPT Image 2：使用原提示词链路与产品事实输入。";
   }
 
   function setWorkspaceStage(stage) {
@@ -1113,6 +1114,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   async function createPromptOptimizationPlan() {
     if (state.readOnly) return;
     const operation = beginSuiteOperation();
+    if (operationSnapshot(operation)?.activity?.planning) return;
     let taskPromotion = null;
     let captured = null;
     let planningStarted = false;
@@ -1171,6 +1173,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         }
       });
       if (creation.sessionExpired) return;
+      if (creation.pending) return;
       if (taskPromotion) await taskPromotion;
       let completedPlan = creation.plan;
       let completedItems = [];
@@ -1214,7 +1217,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
           ...(snapshot.activity || {}),
           planning: false,
           message: error.code === "PIPELINE_DISABLED"
-            ? "新版保真创意尚未开启，请切换到“经典保底”后重试，或联系管理员开启新版。"
+            ? "Nano Banana Pro 链路尚未开启，请切换到 GPT Image 2 后重试，或联系管理员开启该链路。"
             : (error.message || "方案生成失败，请重试。"),
           tone: "error"
         }
@@ -1611,14 +1614,15 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         detail?.readOnly
         || (detail?.task && !window.FrameWorkspaceAccess?.canMutate(detail.task.ownerUserId))
       );
+      const restoredSnapshot = global.FrameSuiteWorkspaceState.snapshotFromTaskDetail(detail);
       suiteStore.activate(ref, {
-        ...global.FrameSuiteWorkspaceState.snapshotFromTaskDetail(detail),
+        ...restoredSnapshot,
         task: detail.task,
         resultDetail: detail,
         resultContext: context,
         readOnly,
         loadError: null,
-        activity: { loading: false, planning: false, approving: false, generating: false }
+        activity: { ...restoredSnapshot.activity, loading: false }
       });
       return activeRender;
     },

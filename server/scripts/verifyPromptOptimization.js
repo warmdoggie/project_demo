@@ -46,6 +46,7 @@ async function main() {
   const { validateCompiledSuite } = require("../services/promptQualityGate");
   const { succeedPromptStage } = require("../services/promptExecutionRun");
   const promptOptimizationService = require("../services/promptOptimizationService");
+  const taskService = require("../services/taskService");
   const generationProvider = require("../providers/generationProvider");
   const { compileNanoBananaRequest } = require("../providers/nanoBananaRequestCompiler");
   const generationRunner = require("../services/generationRunner");
@@ -84,6 +85,8 @@ async function main() {
     ],
     assets: [
       { id: "asset_standard", taskId: "task_temugloss", type: "product_standard", url: "/mock/standard.png" },
+      { id: "asset_white_bg", taskId: "task_temugloss", type: "product_white_bg", url: "/mock/white-bg.png" },
+      { id: "asset_angle", taskId: "task_temugloss", type: "product_angle", url: "/mock/angle.png" },
       { id: "asset_style", taskId: "task_temugloss", type: "reference_layout", url: "/mock/style.png" },
       { id: "asset_other_task", taskId: "task_other", type: "product_standard", url: "/mock/other.png" }
     ]
@@ -119,6 +122,24 @@ async function main() {
   }, "designer_1"), "ASSET_ROLE_MISMATCH", "A style asset cannot be forged into the product identity upload role");
   expect((await readDatabase()).promptOptimizationPlans.length === plansBeforeWrongIdentityRole,
     "Forged upload roles write no identity plan");
+
+  const acceptedProductCardPlanIds = [];
+  for (const productIdentityAssetId of ["asset_white_bg", "asset_angle"]) {
+    const acceptedProductCardPlan = await createPromptOptimization({
+      taskId: "task_temugloss",
+      pipelineVersion: "identity_creative_v1",
+      productIdentityAssetIds: [productIdentityAssetId],
+      creativeReferenceAssetIds: [],
+      suiteSlots: [{ slotType: "hero", slotInstanceId: `product_card_${productIdentityAssetId}_hero`, slotIndex: 1 }]
+    }, "designer_1");
+    acceptedProductCardPlanIds.push(acceptedProductCardPlan.plan.id);
+    expect(acceptedProductCardPlan.plan.factsSnapshot.sourceAssetIds[0] === productIdentityAssetId,
+      `Product-card identity asset ${productIdentityAssetId} remains available to the identity plan`);
+  }
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => !acceptedProductCardPlanIds.includes(plan.id))
+  }));
 
   const crossTaskIdentityError = await expectReject(() => createPromptOptimization({
     taskId: "task_temugloss",
@@ -202,6 +223,15 @@ async function main() {
   expect(minimalIdentityPlanned.plan.creativeRevision === 1
     && minimalIdentityPlanned.items.every((item) => item.creativeRevision === 1),
   "Initial identity planning binds the Plan and every Prompt Item to server-owned creative revision 1");
+  for (const item of minimalIdentityPlanned.items) {
+    const assignedConcept = minimalIdentityPlanned.plan.conceptSet.concepts
+      .find((concept) => concept.conceptId === item.conceptId);
+    expect(assignedConcept, `Prompt item ${item.id} references a persisted concept`);
+    if (assignedConcept.bigIdea) {
+      expect(item.renderedPromptText.includes(assignedConcept.bigIdea),
+        `Prompt item ${item.id} compiles its own assigned concept instead of the first suite concept`);
+    }
+  }
   const summary = minimalIdentityPlanned.plan.confirmationSummary;
   expect(!JSON.stringify({
     conceptInput: minimalConceptInput,
@@ -1202,6 +1232,7 @@ async function main() {
 
   const created = await createPromptOptimization({
     taskId: "task_temugloss",
+    preparationKey: "preparation_main_plan",
     productFacts: {
       productName: "Velvet Lip Gloss",
       brand: "FRAME",
@@ -1220,6 +1251,67 @@ async function main() {
     styleReferenceAssetIds: ["asset_style"],
     visualStyle: "简洁高级的美妆商业风格"
   }, "designer_1");
+  const duplicateCreated = await createPromptOptimization({
+    taskId: "task_temugloss",
+    preparationKey: "preparation_main_plan",
+    productFacts: created.plan.factsSnapshot,
+    suiteSlots: created.plan.suiteSlots,
+    styleReferenceAssetIds: created.plan.styleReferenceAssetIds,
+    visualStyle: created.plan.visualStyle
+  }, "designer_1");
+  expect(duplicateCreated.plan.id === created.plan.id,
+    "The same task preparation identity returns one durable Prompt Plan");
+  for (const changedInput of [
+    { category: "beauty" },
+    { appearanceText: "Keep a low-key editorial mood" },
+    { preserve: ["preserve exact cap geometry"] },
+    { forbid: ["do not add decorative ribbons"] }
+  ]) {
+    await expectReject(() => createPromptOptimization({
+      taskId: "task_temugloss",
+      preparationKey: "preparation_main_plan",
+      productFacts: created.plan.factsSnapshot,
+      suiteSlots: created.plan.suiteSlots,
+      styleReferenceAssetIds: created.plan.styleReferenceAssetIds,
+      visualStyle: created.plan.visualStyle,
+      ...changedInput
+    }, "designer_1"), "PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT",
+    `The same preparation identity rejects changed semantic constraints: ${Object.keys(changedInput)[0]}`);
+  }
+  const historicalUnkeyed = await createPromptOptimization({
+    taskId: "task_other",
+    productFacts: { productName: "Historical Product", sourceAssetIds: ["asset_other_task"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  const conflictingHistoricalUnkeyed = await createPromptOptimization({
+    taskId: "task_other",
+    productFacts: { productName: "Different Historical Product", sourceAssetIds: ["asset_other_task"] },
+    selectedSlotIds: ["hero"]
+  }, "designer_1");
+  const adoptedHistorical = await createPromptOptimization({
+    taskId: "task_other",
+    preparationKey: "task_other",
+    productFacts: historicalUnkeyed.plan.factsSnapshot,
+    suiteSlots: historicalUnkeyed.plan.suiteSlots,
+    styleReferenceAssetIds: historicalUnkeyed.plan.styleReferenceAssetIds,
+    visualStyle: historicalUnkeyed.plan.visualStyle
+  }, "designer_1");
+  expect(adoptedHistorical.plan.id === historicalUnkeyed.plan.id,
+    "Historical adoption finds the matching unkeyed Plan even when a newer unkeyed Plan has different input");
+  expect(adoptedHistorical.plan.preparationKey === "task_other",
+    "Historical Plan adoption durably persists its task-scoped preparation identity");
+  const adoptedTaskDetail = await taskService.getTaskDetail("task_other", actor);
+  expect(adoptedTaskDetail.promptOptimization.plan.id === adoptedHistorical.plan.id,
+    "Task reload restores the same historical Plan that preparation adoption returned");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => (
+      ![historicalUnkeyed.plan.id, conflictingHistoricalUnkeyed.plan.id].includes(plan.id)
+    )),
+    auditLogs: db.auditLogs.filter((entry) => (
+      ![historicalUnkeyed.plan.id, conflictingHistoricalUnkeyed.plan.id].includes(entry.entityId)
+    ))
+  }));
   expect(created.plan.status === "draft", "New plan starts as draft");
   expect(!Object.prototype.hasOwnProperty.call(created.plan, "productIdentityIr"), "Legacy plan shape remains unchanged");
   expect(created.plan.pipelineVersion === "legacy_v5", "New plans persist their resolved pipeline version");

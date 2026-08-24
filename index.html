@@ -295,7 +295,7 @@
             <section data-temu-stage-panel="facts">
               <section class="temu-input-panel">
             <div class="temu-section-heading"><span>01</span><div><h3>产品图与创意参考</h3><p>产品身份严格锁定，场景、镜头、光影和排版开放创意。</p></div></div>
-            <label class="temu-pipeline-mode"><span>制作模式</span><select id="temuPromptPipelineVersion"><option value="legacy_v5" selected>经典保底</option><option value="identity_creative_v1">新版保真创意</option></select><small id="temuPipelineModeHint">经典保底沿用当前事实与 Prompt 流程。</small></label>
+            <label class="temu-pipeline-mode"><span>生成模型</span><select id="temuPromptPipelineVersion"><option value="legacy_v5" selected>GPT Image 2</option><option value="identity_creative_v1">Nano Banana Pro</option></select><small id="temuPipelineModeHint">GPT Image 2：使用原提示词链路与产品事实输入。</small></label>
             <div class="product-card-fill-tools">
               <button type="button" class="secondary-button" data-product-card-workflow="promptOptimization">从商品卡填充</button>
               <span class="product-card-source-badge" id="promptOptimizationProductCardSource" hidden></span>
@@ -309,7 +309,7 @@
             </div>
             <span data-identity-standard-flow-end hidden></span>
             <details class="temu-legacy-inputs" data-legacy-prompt-inputs open>
-              <summary>经典保底：产品事实与套图定位</summary>
+              <summary>GPT Image 2：产品事实与套图定位</summary>
               <div class="temu-field-grid">
               <label class="temu-field temu-field-wide"><span>产品名 *</span><input id="temuProductName" placeholder="例如：丝绒哑光唇蜜 03 Rose"></label>
               <label class="temu-field"><span>品牌</span><input id="temuBrand" placeholder="包装上的品牌名"></label>
@@ -355,7 +355,7 @@
               <button type="button" class="secondary-button" id="temuReplanCreative">修改方向并重新规划（不生图）</button>
             </section>
             <div id="temuPlanItems" class="temu-plan-items"></div>
-            <div class="temu-confirm-bar" id="temuGenerateBar" hidden><span id="temuSuiteProgress">6 个图位将分别生成。</span><label class="image-model-control"><span>本次模型</span><select id="temuImageModelSelect" aria-describedby="temuImageModelCompatibility"></select><small id="temuImageModelCompatibility" hidden>新版保真创意固定使用 Nano Banana Pro。</small></label><button type="button" class="secondary-button" id="temuCancelGeneration" hidden>取消生成</button><button type="button" class="primary-button" id="temuGenerateSuite">生成整套并进入成片</button></div>
+            <div class="temu-confirm-bar" id="temuGenerateBar" hidden><span id="temuSuiteProgress">6 个图位将分别生成。</span><label class="image-model-control"><span>本次模型</span><select id="temuImageModelSelect" aria-describedby="temuImageModelCompatibility"></select><small id="temuImageModelCompatibility" hidden>Nano Banana Pro</small></label><button type="button" class="secondary-button" id="temuCancelGeneration" hidden>取消生成</button><button type="button" class="primary-button" id="temuGenerateSuite">生成整套并进入成片</button></div>
               </aside>
             </section>
             <section class="temu-result-stage-panel" data-temu-stage-panel="results" hidden>

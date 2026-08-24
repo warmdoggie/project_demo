@@ -43,6 +43,7 @@ const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutP
 const { nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
 const { DEFAULT_IMAGE_MODEL_ID } = require("../config/imageModelCatalog");
 const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
+const { getPromptExecutionLeaseMs } = require("./promptExecutionLease");
 const { validateConceptSet } = identityCreativePlanner;
 
 const IDENTITY_PLANNING_LEASE_MS = 15 * 60 * 1000;
@@ -106,6 +107,7 @@ function planForRead(plan) {
   const pipelineVersion = pipelineVersionForRead(plan);
   return {
     ...plan,
+    executionLeaseMs: getPromptExecutionLeaseMs(),
     pipelineVersion,
     ...(pipelineVersion === "identity_creative_v1" ? { creativeRevision: creativeRevisionForRead(plan) } : {})
   };
@@ -143,10 +145,7 @@ function itemForAccess(db, itemId, actor, mode) {
 }
 
 function recoverAbandonedPromptExecutions(executions, completedAt) {
-  const configured = Number(process.env.PROMPT_EXECUTION_LEASE_MS ?? 600000);
-  const operationTimeout = Number(process.env.PROMPT_AGENT_TIMEOUT_MS ?? 120000);
-  const safeMinimum = Math.min(3600000, (Number.isFinite(operationTimeout) && operationTimeout > 0 ? operationTimeout : 120000) + 60000);
-  const leaseMs = Number.isFinite(configured) && configured > 0 ? Math.min(3600000, Math.max(configured, safeMinimum)) : Math.max(600000, safeMinimum);
+  const leaseMs = getPromptExecutionLeaseMs();
   const nowMs = new Date(completedAt).getTime();
   const abandoned = [];
   const recovered = (executions || []).map((execution) => {
@@ -223,6 +222,8 @@ function identityAssetIds(input, primaryField, legacyValues) {
   return [...new Set((Array.isArray(supplied) ? supplied : []).map(text).filter(Boolean))];
 }
 
+const PRODUCT_IDENTITY_ASSET_TYPES = new Set(["product_standard", "product_white_bg", "product_angle"]);
+
 function assertIdentityAssetRoles(database, taskId, productIdentityAssetIds, creativeReferenceAssetIds) {
   if (!productIdentityAssetIds.length) {
     throw createHttpError(400, "ASSET_REQUIRED", "请至少上传一张清晰的产品白底图或产品身份图。", { field: "productIdentityAssetIds" });
@@ -239,7 +240,7 @@ function assertIdentityAssetRoles(database, taskId, productIdentityAssetIds, cre
       field: "identityAssets"
     });
   }
-  const wrongProductRole = productIdentityAssetIds.filter((assetId) => byId.get(assetId)?.type !== "product_standard");
+  const wrongProductRole = productIdentityAssetIds.filter((assetId) => !PRODUCT_IDENTITY_ASSET_TYPES.has(byId.get(assetId)?.type));
   const wrongReferenceRole = creativeReferenceAssetIds.filter((assetId) => byId.get(assetId)?.type !== "reference_layout");
   if (wrongProductRole.length || wrongReferenceRole.length) {
     throw createHttpError(400, "ASSET_ROLE_MISMATCH", "图片角色与上传区域不一致，请把产品图和创意参考图放回对应区域。", {
@@ -336,6 +337,7 @@ async function createPromptOptimization(input = {}, actorInput) {
   const safeInput = sanitizePromptInput(input);
   const pipelineVersion = assertPipelineCreationEnabled(resolvePipelineVersion(safeInput));
   const taskId = text(safeInput.taskId);
+  const preparationKey = text(safeInput.preparationKey);
   if (!taskId) throw validation("taskId is required");
   const database = await readDatabase();
   findTaskForAccess(database, taskId, actor, "write");
@@ -384,12 +386,23 @@ async function createPromptOptimization(input = {}, actorInput) {
     });
     brief.forbid = structuredHardRequirements.merged.forbidden || [];
   }
+  const preparationFingerprint = preparationKey ? fingerprintPromptInput({
+    pipelineVersion,
+    taskId,
+    factsSnapshot,
+    suiteSlots,
+    styleReferenceAssetIds,
+    visualStyle: text(classicVisualStyle),
+    userDirection,
+    brief
+  }) : "";
   const groupedClaimCandidates = (factsSnapshot.skuFacts || []).flatMap((sku) => {
     const identity = [sku?.skuCode, sku?.label].map(text).filter(Boolean).join(" | ") || text(sku?.skuId);
     return (sku?.facts?.claims || []).map((claim) => `SKU ${identity} · claims: ${text(claim)}`).filter((claim) => !claim.endsWith(": "));
   });
   const plan = {
     id: createId("prompt_plan"),
+    ...(preparationKey ? { preparationKey, preparationFingerprint } : {}),
     pipelineVersion,
     taskId,
     platform: "TEMU",
@@ -411,18 +424,61 @@ async function createPromptOptimization(input = {}, actorInput) {
     createdAt: now,
     updatedAt: now
   };
-  await updateDatabase((db) => appendAuditLog({
-    ...db,
-    promptOptimizationPlans: [plan, ...db.promptOptimizationPlans]
-  }, {
-    actorId: actor.id,
-    action: "prompt_optimization.created",
-    entityType: "promptOptimizationPlan",
-    entityId: plan.id,
-    metadata: { taskId: plan.taskId, selectedSlotIds: plan.selectedSlotIds },
-    createdAt: now
-  }));
-  return { plan, items: [] };
+  let storedPlan = plan;
+  let replayed = false;
+  await updateDatabase((db) => {
+    let existing = preparationKey && db.promptOptimizationPlans.find((candidate) => (
+      candidate.taskId === taskId && candidate.preparationKey === preparationKey
+    ));
+    const historicalCandidates = !existing && preparationKey === taskId
+      ? db.promptOptimizationPlans.filter((candidate) => candidate.taskId === taskId && !candidate.preparationKey)
+      : [];
+    const historicalMatches = historicalCandidates.filter((candidate) => fingerprintPromptInput({
+      pipelineVersion: pipelineVersionForRead(candidate),
+      taskId: candidate.taskId,
+      factsSnapshot: candidate.factsSnapshot,
+      suiteSlots: candidate.suiteSlots,
+      styleReferenceAssetIds: candidate.styleReferenceAssetIds,
+      visualStyle: text(candidate.visualStyle),
+      userDirection: text(candidate.userDirection),
+      brief: candidate.brief
+    }) === preparationFingerprint).sort((left, right) => (
+      String(right.updatedAt || right.createdAt || "").localeCompare(String(left.updatedAt || left.createdAt || ""))
+    ));
+    const adoptHistorical = historicalMatches[0] || null;
+    if (!existing && historicalCandidates.length && !adoptHistorical) {
+      throw createHttpError(409, "PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT", "Historical Prompt preparation has different input");
+    }
+    if (adoptHistorical) {
+      existing = { ...adoptHistorical, preparationKey, preparationFingerprint, updatedAt: now };
+    }
+    if (existing) {
+      if (existing.preparationFingerprint !== preparationFingerprint) {
+        throw createHttpError(409, "PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT", "Prompt preparation identity was already used with different input");
+      }
+      storedPlan = existing;
+      replayed = true;
+      if (!adoptHistorical) return db;
+      return {
+        ...db,
+        promptOptimizationPlans: db.promptOptimizationPlans.map((candidate) => (
+          candidate.id === existing.id ? existing : candidate
+        ))
+      };
+    }
+    return appendAuditLog({
+      ...db,
+      promptOptimizationPlans: [plan, ...db.promptOptimizationPlans]
+    }, {
+      actorId: actor.id,
+      action: "prompt_optimization.created",
+      entityType: "promptOptimizationPlan",
+      entityId: plan.id,
+      metadata: { taskId: plan.taskId, selectedSlotIds: plan.selectedSlotIds },
+      createdAt: now
+    });
+  });
+  return { plan: planForRead(storedPlan), items: [], replayed };
 }
 
 async function analyzePromptOptimization(planId, actorInput) {
@@ -890,7 +946,14 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
       });
     }
     failureStage = "schema";
-    validateCreativeIr(result.items, plannerSlots, registry, { approvedCopy, claimRegistry: plan.claimRegistry || [], assetManifest: buildAssetManifest(assetManifestInput), strategies, platform: plan.platform || "TEMU" });
+    validateCreativeIr(result.items, plannerSlots, registry, {
+      approvedCopy,
+      claimRegistry: plan.claimRegistry || [],
+      assetManifest: buildAssetManifest(assetManifestInput),
+      strategies,
+      platform: plan.platform || "TEMU",
+      productVisualIr: plan.productVisualIr
+    });
     const creativeBySlot = new Map(result.items.map((item) => [item.slotInstanceId || item.slotId, item]));
     if (creativeBySlot.size !== result.items.length || plannerSlots.some((slot) => !creativeBySlot.has(slot.slotInstanceId))) {
       throw validation("Planner returned duplicate or unknown Creative IR slot ids");

@@ -57,6 +57,7 @@ async function main() {
     objectKey: "frame/tasks/prompt-visual/sources/product.png",
     mimeType: "image/png"
   };
+  const localAngleAsset = { ...localAsset, id: "asset_product_angle" };
   let captured;
   const product = {
     productCount: 1,
@@ -123,6 +124,30 @@ async function main() {
   expect(identityCaptured.messages[0].content.includes('"logoAnchors":[{"anchorId":"product_logo"'), "Identity contract demonstrates evidence-backed logo anchors");
   expect(identityCaptured.messages[0].content.includes('"colorRegions":[{"anchorId":"identity_color"') && identityCaptured.messages[0].content.includes('"materialRegions":[{"anchorId":"identity_material"'), "Identity contract demonstrates evidence-backed color and material anchors");
   expect(identityResult.data.visualAnalysis.components[0].componentId === "product_body", "Identity provider path returns evidence-backed components");
+  let multiIdentityCaptured;
+  const multiIdentityAnalysis = {
+    ...identityAnalysis,
+    visualAnalysis: {
+      ...identityAnalysis.visualAnalysis,
+      referenceAssets: [
+        { assetId: "asset_product", role: "canonical_product_identity", view: "front", confidence: 0.98 },
+        { assetId: "asset_product_angle", role: "product_identity_detail", view: "side", confidence: 0.96 }
+      ]
+    }
+  };
+  await analyzeProductIdentityWithConfig({
+    assets: [localAsset, localAngleAsset], facts: { productName: "NOVA", brand: "FRAME" }
+  }, {
+    provider: "qwen", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (_url, options) => {
+      multiIdentityCaptured = JSON.parse(options.body);
+      return response(multiIdentityAnalysis);
+    }
+  });
+  const multiIdentitySystemPrompt = multiIdentityCaptured.messages[0].content;
+  expect(multiIdentitySystemPrompt.includes('"assetId":"asset_product","role":"canonical_product_identity"')
+    && multiIdentitySystemPrompt.includes('"assetId":"asset_product_angle","role":"product_identity_detail"'),
+  "Multi-image identity contract enumerates every supplied asset role instead of demonstrating one placeholder asset");
   expect(identityResult.data.productVisualIr.geometry.containerShape === "波浪形瓶身", "Identity provider path retains the legacy Product Visual IR");
   const wrapperIdentityAnalysis = {
     ...identityAnalysis,

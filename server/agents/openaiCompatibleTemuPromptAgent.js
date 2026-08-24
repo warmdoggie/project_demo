@@ -520,7 +520,8 @@ async function planSlotsWithConfig(input, config = {}) {
           claimRegistry: input.claimRegistry || [],
           assetManifest: contract.assetManifest,
           strategies: contract.strategies,
-          platform: input.platform
+          platform: input.platform,
+          productVisualIr: input.productVisualIr
         });
         return validatePromptSuiteDiversity(validated, input.slots);
       },

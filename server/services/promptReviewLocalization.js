@@ -18,6 +18,16 @@ const REVIEW_LABELS = Object.freeze({
 });
 
 const FIELD_REVIEW_LABELS = Object.freeze({
+  "productPresentation.contactSurface.soft acrylic pedestal": "柔和亚克力展台",
+  "productPresentation.contactSurface.acrylic pedestal": "亚克力展台",
+  "productPresentation.contactSurface.mirror pedestal": "镜面展台",
+  "productPresentation.contactSurface.stone surface": "石材表面",
+  "productPresentation.contactSurface.fabric surface": "织物表面",
+  "productPresentation.contactSurface.none": "无接触面",
+  "productPresentation.contactSurface.handheld": "手持",
+  "productPresentation.contactSurface.in_use": "使用中",
+  "productPresentation.contactSurface.natural_surface": "自然承托面",
+  "productPresentation.contactSurface.designed_surface": "设计承托面",
   "background.type.contextual": "真实语境场景",
   "background.type.lifestyle": "生活方式场景",
   "background.texture.texture": "材质纹理",

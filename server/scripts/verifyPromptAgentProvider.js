@@ -517,6 +517,43 @@ async function main() {
     [originalAwareCreative], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform }
   );
   expect(directOriginal[0].creativeDirection.includes("SKU 03"), "Creative IR accepts exact verified fact originals and backed identifiers inside Chinese prose");
+  const visualIdentityOriginalInput = input();
+  visualIdentityOriginalInput.productVisualIr = {
+    productCount: 1,
+    identityAnchors: [
+      { type: "logo", value: "BILLION BEAUTY", assetId: "asset_standard", evidenceRegion: [0.1, 0.4, 0.3, 0.5], confidence: 0.9 },
+      { type: "text", value: "UNVERIFIED PROMOTION", assetId: "asset_standard", evidenceRegion: [0.1, 0.5, 0.3, 0.7], confidence: 0.9 }
+    ]
+  };
+  const visualIdentityOriginalCreative = creativeItem({
+    objective: "突出产品包装标识",
+    creativeDirection: "保留 BILLION BEAUTY 包装标识与 Logo，整体采用简洁的微距构图"
+  });
+  const visualIdentityOriginal = validateCreativeIr(
+    [visualIdentityOriginalCreative], visualIdentityOriginalInput.slots, visualIdentityOriginalInput.factRegistry,
+    { platform: visualIdentityOriginalInput.platform, productVisualIr: visualIdentityOriginalInput.productVisualIr }
+  );
+  expect(visualIdentityOriginal[0].creativeDirection.includes("BILLION BEAUTY"),
+    "Creative IR language validation preserves evidence-backed visual Logo text inside Chinese prose");
+  await expectReject(
+    () => Promise.resolve(validateCreativeIr([{
+      ...visualIdentityOriginalCreative,
+      creativeDirection: "保留 UNVERIFIED PROMOTION 包装文字"
+    }], visualIdentityOriginalInput.slots, visualIdentityOriginalInput.factRegistry,
+    { platform: visualIdentityOriginalInput.platform, productVisualIr: visualIdentityOriginalInput.productVisualIr })),
+    "VALIDATION_ERROR",
+    "Unclassified visual text cannot bypass the Chinese review language gate"
+  );
+  let visualIdentityOriginalCalls = 0;
+  await planSlotsWithConfig(visualIdentityOriginalInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      visualIdentityOriginalCalls += 1;
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [visualIdentityOriginalCreative] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(visualIdentityOriginalCalls === 1,
+    "Provider validation accepts an evidence-backed visual Logo original without a redundant repair call");
   await expectReject(
     () => Promise.resolve(validateCreativeIr([
       { ...originalAwareCreative, objective: "突出 OTHERBRAND 产品" }

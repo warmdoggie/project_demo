@@ -406,10 +406,12 @@
     if (taskCreatedOutcome?.sessionExpired) {
       return { task, standardAssets: [], styleAssets: [], plan: null, sessionExpired: true };
     }
-    const existingStandards = input.standardLibraryAssets.filter((asset) => asset.workspaceAssetSource === "task");
-    const reusableStandards = input.standardLibraryAssets.filter((asset) => asset.workspaceAssetSource !== "task");
-    const existingStyles = input.styleLibraryAssets.filter((asset) => asset.workspaceAssetSource === "task");
-    const reusableStyles = input.styleLibraryAssets.filter((asset) => asset.workspaceAssetSource !== "task");
+    const isExistingTaskAsset = (asset) => asset.workspaceAssetSource === "task"
+      || Boolean(task?.id && asset.taskId === task.id);
+    const existingStandards = input.standardLibraryAssets.filter(isExistingTaskAsset);
+    const reusableStandards = input.standardLibraryAssets.filter((asset) => !isExistingTaskAsset(asset));
+    const existingStyles = input.styleLibraryAssets.filter(isExistingTaskAsset);
+    const reusableStyles = input.styleLibraryAssets.filter((asset) => !isExistingTaskAsset(asset));
     const [uploadedStandards, reusedStandards, uploadedStyles, reusedStyles] = await Promise.all([
       options.uploadAssets(task.id, input.standardFiles, "product_standard"),
       options.reuseAssets(task.id, reusableStandards, "product_standard"),
@@ -431,6 +433,7 @@
       method: "POST",
       body: {
         taskId: task.id,
+        preparationKey: input.clientSubmissionId || task.id,
         pipelineVersion: input.pipelineVersion,
         ...(identityMode ? {} : { productFacts }),
         suiteSlots: input.suiteSlots,
@@ -442,6 +445,21 @@
       }
     });
     if (typeof options.onPlanCreated === "function") options.onPlanCreated(created.plan);
+    const configuredExecutionLeaseMs = Number(created.plan?.executionLeaseMs);
+    const executionLeaseMs = Number.isFinite(configuredExecutionLeaseMs) && configuredExecutionLeaseMs > 0
+      ? configuredExecutionLeaseMs
+      : 15 * 60 * 1000;
+    const activeExecution = created.plan?.promptExecutions?.some((execution) => {
+      if (execution?.status !== "started") return false;
+      const startedAt = Date.parse(execution.startedAt || "");
+      return Number.isFinite(startedAt) && Date.now() - startedAt < executionLeaseMs;
+    });
+    if (created.replayed && activeExecution) {
+      return { productCardSubmission, task, standardAssets, styleAssets, productFacts, plan: created.plan, pending: true };
+    }
+    if (created.replayed && created.plan?.status !== "draft") {
+      return { productCardSubmission, task, standardAssets, styleAssets, productFacts, plan: created.plan };
+    }
     const analyzed = await options.apiRequest(`/api/prompt-optimizations/${created.plan.id}/analyze`, {
       method: "POST",
       body: {}

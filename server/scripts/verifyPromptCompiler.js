@@ -4,7 +4,7 @@ const { SLOT_CATALOG } = require("../services/temuSlotCatalog");
 const { compilePromptItem } = require("../services/promptCompiler");
 const { resolveIdentityCreativeConstraints } = require("../services/identityCreativeConstraintResolver");
 const { compileIdentityCreativePrompt } = require("../services/identityCreativePromptCompiler");
-const { assertChineseReviewPrompt } = require("../services/promptReviewLocalization");
+const { assertChineseReviewPrompt, reviewLabel } = require("../services/promptReviewLocalization");
 const {
   fingerprintPromptInput,
   PROMPT_COMPILER_VERSION,
@@ -27,6 +27,23 @@ const legacyPromptV5Snapshot = require("../fixtures/legacyPromptV5Snapshot.json"
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+const contactSurfaceLabels = {
+  "soft acrylic pedestal": "柔和亚克力展台",
+  "acrylic pedestal": "亚克力展台",
+  "mirror pedestal": "镜面展台",
+  "stone surface": "石材表面",
+  "fabric surface": "织物表面",
+  none: "无接触面",
+  handheld: "手持",
+  in_use: "使用中",
+  natural_surface: "自然承托面",
+  designed_surface: "设计承托面"
+};
+for (const [contactSurface, label] of Object.entries(contactSurfaceLabels)) {
+  expect(reviewLabel(contactSurface, "productPresentation.contactSurface") === label,
+    `Every valid contact surface has the correct field-specific Chinese review label: ${contactSurface}`);
 }
 
 function creativeIr() {
