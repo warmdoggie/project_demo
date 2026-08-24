@@ -538,6 +538,13 @@ function createGenerationWorkspaceRuntime({
   return { coordinator, taskList, reportActivationError };
 }
 
+function detachGenerationWorkspaceRuntime({ coordinator, taskList, detach }) {
+  detach();
+  const drain = coordinator?.dispose();
+  taskList?.dispose();
+  return drain;
+}
+
 function singleRecoveryTarget(detail = {}) {
   const slot = detail.job?.slots?.find((item) => (
     item.status === "failed"
@@ -565,6 +572,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createGenerationActivationErrorReporter,
     createGenerationWorkspaceRuntime,
+    detachGenerationWorkspaceRuntime,
     captureSuiteRevisionTargets,
     captureWorkspaceOperation,
     captureProductCardSelection,
@@ -857,11 +865,19 @@ async function disposeGenerationWorkspace() {
   productCardChooserStateKey = null;
   const coordinator = generationWorkspaceCoordinator;
   const taskList = generationWorkspaceTaskList;
-  const drain = coordinator?.dispose();
-  taskList?.dispose();
+  const drain = detachGenerationWorkspaceRuntime({
+    coordinator,
+    taskList,
+    detach: () => {
+      generationWorkspaceTaskList = null;
+      generationWorkspaceCoordinator = null;
+      generationDraftStore = null;
+      generationActiveWorkspaceRef = null;
+    }
+  });
   const pendingDrains = [autosaveDrain, drain].filter(Boolean);
   if (pendingDrains.length) await Promise.allSettled(pendingDrains);
-  if (generationWorkspaceCoordinator !== coordinator || generationWorkspaceTaskList !== taskList) return;
+  if (generationWorkspaceCoordinator || generationWorkspaceTaskList) return;
   Promise.resolve(window.TemuPromptOptimization?.purgeWorkspaces?.()).catch((error) => {
     console.error("[generation-workspace-purge]", error);
   });
@@ -870,15 +886,7 @@ async function disposeGenerationWorkspace() {
   });
   window.PrecisionWorkspace?.reset?.();
   window.FrameSkuImageWorkspace?.newTask?.();
-  generationWorkspaceTaskList = null;
-  generationWorkspaceCoordinator = null;
-  generationDraftStore = null;
-  generationActiveWorkspaceRef = null;
-  const suiteButton = document.querySelector("#newSuiteTask");
-  const singleButton = document.querySelector("#newSingleTask");
   const precisionButton = document.querySelector("#newPrecisionTask");
-  if (suiteButton) suiteButton.onclick = null;
-  if (singleButton) singleButton.onclick = null;
   if (precisionButton) precisionButton.onclick = null;
 }
 
@@ -1023,6 +1031,14 @@ document.addEventListener(
   createSuiteSlotAutosaveClickHandler(scheduleActiveGenerationDraftAutosave)
 );
 window.addEventListener("pagehide", () => flushActiveGenerationDraftAutosave());
+window.FrameWorkspaceCoordinator?.bindWorkspaceCreationFallback({
+  root: document.querySelector("#generationTaskSidebar"),
+  getTaskList: () => generationWorkspaceTaskList,
+  onUnavailable: () => {
+    if (!currentUser) showAuthModal("请先登录后再创建任务。");
+    else window.alert("任务工作区初始化失败，请刷新页面重试。");
+  }
+});
 const FrameWorkspaceAccess = {
   canRead(ownerUserId) {
     return Boolean(

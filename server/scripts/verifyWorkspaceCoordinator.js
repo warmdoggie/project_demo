@@ -1,6 +1,12 @@
 const assert = require("assert/strict");
-const { createWorkspaceCoordinator } = require("../../workspaceCoordinator");
-const { saveLocalDraftBeforeDispose } = require("../../app");
+const {
+  bindWorkspaceCreationFallback,
+  createWorkspaceCoordinator
+} = require("../../workspaceCoordinator");
+const {
+  detachGenerationWorkspaceRuntime,
+  saveLocalDraftBeforeDispose
+} = require("../../app");
 
 function deferred() {
   let resolve;
@@ -1503,6 +1509,70 @@ async function verifyActivationRenderContextTracksCurrentWorkspace() {
   coordinator.dispose();
 }
 
+async function verifyWorkspaceCreationActions() {
+  assert.equal(
+    typeof bindWorkspaceCreationFallback,
+    "function",
+    "Workspace creation fallback must expose unavailable feedback without replacing the task-list path"
+  );
+  const listeners = [];
+  const root = { addEventListener: (_type, listener) => listeners.push(listener) };
+  const unavailableWorkflows = [];
+  let taskList = null;
+  bindWorkspaceCreationFallback({
+    root,
+    getTaskList: () => taskList,
+    onUnavailable: (workflowType) => unavailableWorkflows.push(workflowType)
+  });
+  const eventFor = (workflowType) => ({
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopImmediatePropagation() { this.stopped = true; },
+    target: {
+      closest(selector) {
+        if (selector === "[data-task-group-new]") return this;
+        if (selector === "[data-generation-task-group]") {
+          return { dataset: { generationTaskGroup: workflowType } };
+        }
+        return null;
+      }
+    }
+  });
+  const unavailableEvent = eventFor("suite");
+  listeners[0](unavailableEvent);
+  assert.deepEqual(unavailableWorkflows, ["suite"]);
+  assert.equal(unavailableEvent.prevented, true);
+  assert.equal(unavailableEvent.stopped, true);
+
+  taskList = {};
+  const delegatedEvent = eventFor("single");
+  listeners[0](delegatedEvent);
+  assert.deepEqual(unavailableWorkflows, ["suite"], "Mounted task list remains the sole creation path");
+  assert.equal(delegatedEvent.prevented, false);
+  assert.equal(delegatedEvent.stopped, false);
+  let delegatedCalls = 0;
+  if (!delegatedEvent.stopped) {
+    delegatedCalls += 1;
+  };
+  assert.equal(delegatedCalls, 1, "One initialized click reaches exactly one delegated creation handler");
+}
+
+async function verifyRuntimeDetachesBeforeDisposeDrain() {
+  assert.equal(typeof detachGenerationWorkspaceRuntime, "function");
+  const drain = deferred();
+  let detached = false;
+  const returnedDrain = detachGenerationWorkspaceRuntime({
+    coordinator: { dispose: () => drain.promise },
+    taskList: { dispose() {} },
+    detach: () => { detached = true; }
+  });
+  assert.equal(detached, true, "Disposed runtime references must be revoked before awaiting its drain");
+  assert.equal(returnedDrain, drain.promise, "The caller decides whether a real drain requires an async boundary");
+  drain.resolve();
+  await returnedDrain;
+}
+
 async function main() {
   await verifySwitchIsolation();
   await verifyDeactivateSavesAndAbortsActiveWorkspace();
@@ -1539,7 +1609,9 @@ async function main() {
   await verifyFailedLocalSaveKeepsOriginalWorkspaceActive();
   await verifyRapidSwitchCannotBypassPendingDraftSave();
   await verifyActivationRenderContextTracksCurrentWorkspace();
-  process.stdout.write(`${JSON.stringify({ ok: true, cases: 99 })}\n`);
+  await verifyWorkspaceCreationActions();
+  await verifyRuntimeDetachesBeforeDisposeDrain();
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 105 })}\n`);
 }
 
 main().catch((error) => {

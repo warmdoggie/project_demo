@@ -330,5 +330,20 @@
     };
   }
 
-  return { createWorkspaceCoordinator };
+  function bindWorkspaceCreationFallback({
+    root,
+    getTaskList,
+    onUnavailable
+  }) {
+    root?.addEventListener?.("click", (event) => {
+      const createButton = event.target.closest?.("[data-task-group-new]");
+      if (!createButton || getTaskList()) return;
+      event.preventDefault?.();
+      event.stopImmediatePropagation?.();
+      const group = createButton.closest?.("[data-generation-task-group]");
+      onUnavailable?.(group?.dataset.generationTaskGroup);
+    });
+  }
+
+  return { bindWorkspaceCreationFallback, createWorkspaceCoordinator };
 }));
