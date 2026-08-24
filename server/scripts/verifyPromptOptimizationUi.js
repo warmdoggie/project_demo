@@ -79,6 +79,13 @@ for (const stage of ["facts", "prompts", "results"]) {
   expect(html.includes(`data-temu-stage-panel="${stage}"`), `Unified workspace exposes ${stage} panel`);
 }
 expect(html.includes('id="temuSuiteResults"'), "Unified workspace keeps a persistent suite result pane");
+expect(html.includes('<span>生成模型</span>'), "Suite mode selector is labelled as a model selector");
+expect(html.includes('value="legacy_v5" selected>GPT Image 2</option>'), "Legacy suite pipeline shows its concrete model name");
+expect(html.includes('value="identity_creative_v1">Nano Banana Pro</option>'), "Identity suite pipeline shows its concrete model name");
+expect(html.includes('id="temuImageModelCompatibility" hidden>Nano Banana Pro</small>'),
+  "Identity compatibility copy shows only the concrete model name");
+expect(!html.includes("经典保底"), "Suite UI must not restore the removed abstract legacy label");
+expect(!html.includes("新版保真创意"), "Suite UI must not restore the removed abstract identity label");
 expect((html.match(/class="suite-artboard generation-slot/g) || []).length === 6, "Unified workspace contains six result slots");
 expect(html.includes('id="temuSuitePositions"'), "Prompt workspace exposes ordered suite positions");
 expect(html.includes('id="temuAddSuiteSlot"'), "Prompt workspace can add a suite slot");
@@ -533,6 +540,54 @@ async function verifyServerRetryBindsExistingTask() {
 
   assert.equal(input.clientSubmissionId, detail.task.clientSubmissionId);
   assert.equal(input.existingTask.id, detail.task.id);
+}
+
+async function verifyReloadedPreparingTaskCannotCreateDuplicatePlan() {
+  let planningCalls = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      planningCalls += 1;
+      throw new Error("A restored pending task must not create another plan");
+    }
+  });
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const detail = taskDetailFor("task_preparing_reload", "Preparing Product");
+  detail.task.status = "asset_uploaded";
+  detail.task.submissionStatus = "preparing";
+  detail.task.updatedAt = new Date().toISOString();
+
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  assert.equal(harness.byId("temuCreatePlan").disabled, true,
+    "Reopening a preparing task keeps the create action disabled");
+  assert.ok(harness.byId("temuFormStatus").textContent,
+    "Reopening a preparing task restores visible progress feedback");
+  await workspaceApi.createPromptOptimizationPlan();
+  assert.equal(planningCalls, 0,
+    "A direct second action while preparation is pending cannot submit a duplicate plan");
+}
+
+async function verifyUncachedServerTaskLocksFormUntilDetailArrives() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const workspaceRef = { source: "server-task", id: "task_loading_form", workflowType: "suite" };
+
+  await workspaceApi.prepareWorkspace(workspaceRef);
+  assert.equal(harness.byId("temuCreativeDirection").disabled, true,
+    "An uncached server task cannot accept edits before its authoritative detail arrives");
+
+  await workspaceApi.openServerTask(taskDetailFor("task_loading_form", "Loaded Product", {
+    plan: {
+      ...planResultFor("task_loading_form", "Loaded"),
+      pipelineVersion: "identity_creative_v1",
+      userDirection: "服务端已保存的方向"
+    }
+  }), { workspaceRef });
+  assert.equal(harness.byId("temuCreativeDirection").value, "服务端已保存的方向");
+  assert.equal(harness.byId("temuCreativeDirection").disabled, false,
+    "The form becomes editable after the authoritative task detail is rendered");
 }
 
 async function verifyReloadedCopyMeaningUsesUiOwnedLabel() {
@@ -1576,7 +1631,12 @@ async function verifyIdentityStandardInputAndConfirmation() {
     return {};
   } });
   await activateDraft(workspaceApi, "draft_identity_standard", "");
+  assert.match(harness.byId("temuPipelineModeHint").textContent, /GPT Image 2/,
+    "Legacy suite mode describes the concrete GPT Image 2 model");
   harness.byId("temuPromptPipelineVersion").value = "identity_creative_v1";
+  harness.byId("temuPromptPipelineVersion").listeners.change();
+  assert.match(harness.byId("temuPipelineModeHint").textContent, /Nano Banana Pro/,
+    "Identity suite mode describes the concrete Nano Banana Pro model");
   harness.byId("temuCreativeDirection").value = "整体更年轻大胆";
   harness.selectedAssets.set("temuProductIdentityFiles", [{ id: "asset_front" }]);
   harness.selectedAssets.set("temuCreativeReferenceFiles", [{ id: "asset_style" }]);
@@ -1791,6 +1851,8 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   const tests = [
     verifyDraftCapturePreservesSubmissionIdentity,
     verifyServerRetryBindsExistingTask,
+    verifyReloadedPreparingTaskCannotCreateDuplicatePlan,
+    verifyUncachedServerTaskLocksFormUntilDetailArrives,
     verifyReloadedCopyMeaningUsesUiOwnedLabel,
     verifyBlankRestoreAndCompleteServerTask,
     verifySameKeyNewestRenderWins,

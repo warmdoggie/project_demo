@@ -120,6 +120,8 @@
     let initializedExpansion = false;
     let lastGroups = groupWorkspaceEntries();
     let pendingDelete = null;
+    let deleteRequestVersion = 0;
+    const pendingServerRemovals = new Set();
     let timer = null;
     let disposed = false;
 
@@ -211,7 +213,9 @@
           GROUPED_WORKFLOWS.forEach((workflowType) => expanded.set(workflowType, workflowType === activeWorkflow));
           initializedExpansion = true;
         }
-        render(groupWorkspaceEntries(mergeWorkspaceEntries({ drafts, tasks, unreadTaskIds })));
+        const entries = mergeWorkspaceEntries({ drafts, tasks, unreadTaskIds })
+          .filter((entry) => !pendingServerRemovals.has(`${entry.source}:${entry.id}`));
+        render(groupWorkspaceEntries(entries));
       }
     });
 
@@ -235,12 +239,8 @@
 
     function stopEvent(event) { event.preventDefault?.(); event.stopPropagation?.(); }
 
-    function openDelete(entryElement) {
-      pendingDelete = {
-        source: entryElement.dataset.workspaceSource, id: entryElement.dataset.workspaceId,
-        workflowType: entryElement.dataset.workflowType,
-        title: entryElement.querySelector("strong")?.textContent || "任务"
-      };
+    function showDelete(target) {
+      pendingDelete = target;
       dialog.querySelector("[data-task-delete-name]").textContent = pendingDelete.title;
       const isDraft = pendingDelete.source === "local-draft";
       dialog.querySelector("[data-task-delete-title]").textContent = isDraft ? "删除草稿？" : "暂停并从侧栏移除？";
@@ -249,25 +249,55 @@
         : "未开始的图片将取消；正在生成的图片可能继续完成并保留到保存历史。";
       dialog.querySelector("[data-confirm-task-delete]").textContent = isDraft ? "删除草稿" : "暂停并移除";
       dialog.querySelector("[data-task-delete-feedback]").textContent = "";
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
+    }
+
+    function openDelete(entryElement) {
+      showDelete({
+        source: entryElement.dataset.workspaceSource, id: entryElement.dataset.workspaceId,
+        workflowType: entryElement.dataset.workflowType,
+        title: entryElement.querySelector("strong")?.textContent || "任务"
+      });
     }
 
     async function confirmDelete() {
       if (!pendingDelete) return;
       const target = pendingDelete;
+      const requestVersion = ++deleteRequestVersion;
+      const isServerTask = target.source === "server-task";
+      const removalKey = `${target.source}:${target.id}`;
       const confirm = dialog.querySelector("[data-confirm-task-delete]");
       const cancel = dialog.querySelector("[data-cancel-task-delete]");
       const feedback = dialog.querySelector("[data-task-delete-feedback]");
       const idleLabel = confirm.textContent;
+      const removedEntry = lastGroups[target.workflowType]?.entries.find((entry) => (
+        entry.source === target.source && entry.id === target.id
+      ));
       confirm.textContent = target.source === "local-draft" ? "正在删除…" : "正在移除…";
       confirm.disabled = true;
       cancel.disabled = true;
+      if (isServerTask) {
+        pendingServerRemovals.add(removalKey);
+        const group = lastGroups[target.workflowType];
+        if (group) {
+          const entries = group.entries.filter((entry) => !(entry.source === target.source && entry.id === target.id));
+          render({ ...lastGroups, [target.workflowType]: {
+            ...group, entries, count: entries.length, latest: entries[0] || null
+          } });
+        }
+        pendingDelete = null;
+        dialog.close();
+      }
       try {
         const result = await deleteWorkspaceEntry({
           remove: () => target.source === "local-draft"
             ? draftStore.delete(userId, target.id)
             : removeServerTaskFromSidebar(target.id),
           commit: async () => {
+            if (isServerTask) {
+              pendingServerRemovals.delete(removalKey);
+              return;
+            }
             const group = lastGroups[target.workflowType];
             if (group) {
               group.entries = group.entries.filter((entry) => !(entry.source === target.source && entry.id === target.id));
@@ -287,7 +317,22 @@
         });
         if (result.syncError) console.error("Removed task list refresh failed", result.syncError);
       } catch (error) {
-        feedback.textContent = `${target.source === "local-draft" ? "删除" : "移除"}失败：${error.message}`;
+        let showFailure = true;
+        if (isServerTask) {
+          pendingServerRemovals.delete(removalKey);
+          try {
+            await refresh();
+          } catch (refreshError) {
+            console.error("Failed to refresh task list after removal failure", refreshError);
+            const currentEntries = Object.values(lastGroups).flatMap((group) => group.entries);
+            if (removedEntry && !currentEntries.some((entry) => entry.source === target.source && entry.id === target.id)) {
+              render(groupWorkspaceEntries([...currentEntries, removedEntry]));
+            }
+          }
+          showFailure = requestVersion === deleteRequestVersion && !pendingDelete && !dialog.open;
+          if (showFailure) showDelete(target);
+        }
+        if (showFailure) feedback.textContent = `${target.source === "local-draft" ? "删除" : "移除"}失败：${error.message}`;
       } finally {
         if (pendingDelete === target) {
           confirm.textContent = idleLabel;

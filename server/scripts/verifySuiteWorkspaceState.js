@@ -144,6 +144,164 @@ assert.equal(restoredIdentity.formValues.temuPromptPipelineVersion, "identity_cr
 assert.equal(restoredIdentity.formValues.temuCreativeDirection, "更年轻大胆，但保持产品绝对保真",
   "An identity server Plan hydrates its persisted creative direction into the workspace");
 
+const restoredPreparing = snapshotFromTaskDetail({
+  task: {
+    id: "task_preparing_restore", workflowType: "suite", status: "asset_uploaded",
+    submissionStatus: "preparing", updatedAt: new Date().toISOString()
+  },
+  assets: [{ id: "preparing_product", type: "product_standard" }],
+  promptOptimization: null,
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredPreparing.activity.planning, true,
+  "Reopening a recently preparing suite task must keep duplicate analysis disabled");
+assert.equal(restoredPreparing.activity.tone, "working");
+
+const restoredAnalyzing = snapshotFromTaskDetail({
+  task: { id: "task_analyzing_restore", workflowType: "suite", submissionStatus: "preparing" },
+  assets: [{ id: "analyzing_product", type: "product_standard" }],
+  promptOptimization: {
+    plan: {
+      id: "plan_analyzing_restore", status: "draft",
+      factsSnapshot: { sourceAssetIds: ["analyzing_product"] },
+      promptExecutions: [{
+        id: "execution_analyzing", kind: "analysis", status: "started",
+        startedAt: new Date().toISOString(), stages: []
+      }]
+    },
+    items: []
+  },
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredAnalyzing.activity.planning, true,
+  "Reopening a task with a started analysis keeps duplicate analysis disabled");
+
+const restoredBetweenPlanAndAnalysis = snapshotFromTaskDetail({
+  task: { id: "task_plan_handoff_restore", workflowType: "suite", submissionStatus: "preparing" },
+  assets: [{ id: "handoff_product", type: "product_standard" }],
+  promptOptimization: {
+    plan: {
+      id: "plan_handoff_restore", status: "draft", updatedAt: new Date().toISOString(),
+      factsSnapshot: { sourceAssetIds: ["handoff_product"] }, promptExecutions: []
+    },
+    items: []
+  },
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredBetweenPlanAndAnalysis.activity.planning, true,
+  "The short Plan-to-analysis handoff remains locked after reopening");
+
+const restoredPromptPlanning = snapshotFromTaskDetail({
+  task: { id: "task_prompt_planning_restore", workflowType: "suite", submissionStatus: "preparing" },
+  assets: [{ id: "prompt_planning_product", type: "product_standard" }],
+  promptOptimization: {
+    plan: {
+      id: "plan_prompt_planning_restore", status: "reviewed",
+      factsSnapshot: { sourceAssetIds: ["prompt_planning_product"] },
+      promptExecutions: [{
+        id: "execution_prompt_planning", kind: "planning", status: "started",
+        startedAt: new Date().toISOString(), stages: []
+      }]
+    },
+    items: []
+  },
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredPromptPlanning.activity.approving, true,
+  "Reopening during Prompt planning must preserve the pending action");
+assert.equal(restoredPromptPlanning.activity.planning, false);
+
+const restoredUnauthorized = snapshotFromTaskDetail({
+  task: { id: "task_unauthorized_restore", workflowType: "suite", submissionStatus: "preparing" },
+  assets: [{ id: "unauthorized_product", type: "product_standard" }],
+  promptOptimization: {
+    plan: {
+      id: "plan_unauthorized_restore", status: "draft",
+      factsSnapshot: { sourceAssetIds: ["unauthorized_product"] },
+      promptExecutions: [{
+        id: "execution_unauthorized", kind: "analysis", status: "failed",
+        stages: [{
+          stage: "product_visual_analysis", status: "failed",
+          errorCode: "MODEL_NOT_AUTHORIZED", errorMessage: "Visual analyzer authentication failed"
+        }]
+      }]
+    },
+    items: []
+  },
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredUnauthorized.activity.planning, false,
+  "A persisted authorization failure must allow an intentional retry");
+assert.equal(restoredUnauthorized.activity.tone, "error");
+assert.match(restoredUnauthorized.activity.message, /未授权/,
+  "A persisted model authorization failure must restore actionable Chinese feedback");
+
+const stalePreparationTimestamp = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+const restoredLongLeaseExecution = snapshotFromTaskDetail({
+  promptExecutionLeaseMs: 30 * 60 * 1000,
+  task: { id: "task_long_lease", workflowType: "suite", submissionStatus: "preparing" },
+  assets: [{ id: "long_lease_product", type: "product_standard" }],
+  promptOptimization: {
+    plan: {
+      id: "plan_long_lease", status: "draft",
+      factsSnapshot: { sourceAssetIds: ["long_lease_product"] },
+      promptExecutions: [{
+        id: "execution_long_lease", kind: "analysis", status: "started",
+        startedAt: stalePreparationTimestamp, stages: []
+      }]
+    },
+    items: []
+  },
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredLongLeaseExecution.activity.planning, true,
+  "Client restoration honors the authoritative server execution lease");
+
+const restoredAbandonedExecution = snapshotFromTaskDetail({
+  task: {
+    id: "task_abandoned_restore", workflowType: "suite", submissionStatus: "preparing",
+    updatedAt: stalePreparationTimestamp
+  },
+  assets: [{ id: "abandoned_product", type: "product_standard" }],
+  promptOptimization: {
+    plan: {
+      id: "plan_abandoned_restore", status: "draft", updatedAt: stalePreparationTimestamp,
+      factsSnapshot: { sourceAssetIds: ["abandoned_product"] },
+      promptExecutions: [{
+        id: "execution_abandoned", kind: "analysis", status: "started",
+        startedAt: stalePreparationTimestamp, stages: []
+      }]
+    },
+    items: []
+  },
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredAbandonedExecution.activity.planning, false,
+  "An expired started analysis cannot permanently disable retry");
+assert.equal(restoredAbandonedExecution.activity.tone, "error");
+
+const restoredAbandonedPreparation = snapshotFromTaskDetail({
+  task: {
+    id: "task_abandoned_preparation", workflowType: "suite", status: "asset_uploaded",
+    submissionStatus: "preparing",
+    updatedAt: stalePreparationTimestamp
+  },
+  assets: [{ id: "abandoned_preparation_product", type: "product_standard" }],
+  promptOptimization: null,
+  jobs: [],
+  versions: []
+});
+assert.equal(restoredAbandonedPreparation.activity.planning, false,
+  "An expired preparation lease must not permanently disable retry");
+assert.equal(restoredAbandonedPreparation.activity.tone, "error");
+
 const mutablePlan = { suiteSlots: [{ slotType: "hero" }] };
 const isolated = snapshotFromDraft({ id: "draft_clone", formState: { plan: mutablePlan } });
 mutablePlan.suiteSlots[0].slotType = "comparison";

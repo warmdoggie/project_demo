@@ -224,8 +224,13 @@ function normalizeCreativeIrFactReferences(items, factRegistry) {
 function creativeLanguageContext(factRegistry, context = {}) {
   const exactFacts = (factRegistry?.facts || []).filter((fact) => fact.lockLevel === "exact");
   const types = new Set(exactFacts.map((fact) => fact.type));
+  const visualIdentityTypes = new Set(["logo", "brand_name", "product_name", "package_identity_text", "capacity_text", "size_text"]);
+  const visualIdentityOriginals = (context.productVisualIr?.identityAnchors || [])
+    .filter((anchor) => visualIdentityTypes.has(String(anchor?.type || "").trim().toLowerCase())
+      && Number(anchor?.confidence) >= 0.8)
+    .map((anchor) => anchor.value);
   return {
-    allowedOriginals: exactFacts.map((fact) => fact.value),
+    allowedOriginals: [...exactFacts.map((fact) => fact.value), ...visualIdentityOriginals],
     allowedIdentifiers: [
       ...([...types].some((type) => type === "brand" || type === "package_text") ? ["Logo"] : []),
       ...([...types].some((type) => type === "registered_sku" || type.startsWith("sku_")) ? ["SKU"] : []),

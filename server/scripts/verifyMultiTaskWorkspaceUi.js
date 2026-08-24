@@ -1204,6 +1204,8 @@ function fakeTaskListDom({ withDeleteDialog = false } = {}) {
   let dialogClickHandler;
   let rendered = [];
   let closeCount = 0;
+  let showCount = 0;
+  let dialogOpen = false;
   const listElement = {
     replaceChildren(...children) { rendered = children; }
   };
@@ -1219,8 +1221,13 @@ function fakeTaskListDom({ withDeleteDialog = false } = {}) {
   };
   const dialog = withDeleteDialog ? {
     querySelector: (selector) => dialogSelectors[selector] || null,
-    showModal: () => {},
-    close: () => { closeCount += 1; },
+    get open() { return dialogOpen; },
+    showModal: () => {
+      if (dialogOpen) throw new Error("InvalidStateError: dialog is already open");
+      dialogOpen = true;
+      showCount += 1;
+    },
+    close: () => { dialogOpen = false; closeCount += 1; },
     addEventListener: (_name, handler) => { dialogClickHandler = handler; },
     removeEventListener: () => {}
   } : null;
@@ -1244,7 +1251,7 @@ function fakeTaskListDom({ withDeleteDialog = false } = {}) {
     document,
     root,
     rendered: () => rendered,
-    dialog: dialog && { controls, closeCount: () => closeCount },
+    dialog: dialog && { controls, closeCount: () => closeCount, showCount: () => showCount, open: () => dialogOpen },
     openDelete: (entry) => rootClickHandler({
       preventDefault: () => {},
       stopPropagation: () => {},
@@ -1308,16 +1315,33 @@ async function verifyDeleteDialogPendingFeedback() {
       dom.openDelete(dom.rendered()[0]);
       dom.confirmDelete();
 
+      if (source === "server-task") {
+        assert.equal(dom.rendered().length, 0,
+          "A server task must disappear immediately while removal continues in the background");
+        assert.equal(dom.dialog.closeCount(), 1,
+          "A server-task delete confirmation must close immediately");
+        await controller.refresh();
+        assert.equal(dom.rendered().length, 0,
+          "A pending server removal must not flash back during sidebar refresh");
+      } else {
       assert.equal(dom.dialog.controls.confirm.textContent,
         source === "local-draft" ? "正在删除…" : "正在移除…");
       assert.equal(dom.dialog.controls.confirm.disabled, true);
       assert.equal(dom.dialog.controls.cancel.disabled, true);
       assert.equal(dom.dialog.closeCount(), 0);
+      }
 
       if (outcome === "failure") {
         removal.reject(new Error("network unavailable"));
         await flushDeleteHandler();
-        assert.equal(dom.dialog.closeCount(), 0);
+        if (source === "server-task") {
+          assert.equal(dom.rendered().length, 1,
+            "A failed background server removal must restore the task");
+          assert.equal(dom.dialog.showCount(), 2,
+            "A failed background server removal must reopen the dialog with feedback");
+        } else {
+          assert.equal(dom.dialog.closeCount(), 0);
+        }
         assert.equal(dom.dialog.controls.confirm.textContent,
           source === "local-draft" ? "删除草稿" : "暂停并移除");
         assert.equal(dom.dialog.controls.confirm.disabled, false);
@@ -1338,6 +1362,143 @@ async function verifyDeleteDialogPendingFeedback() {
   await runScenario({ source: "server-task", outcome: "failure" });
   await runScenario({ source: "server-task", outcome: "success" });
   await runScenario({ source: "local-draft", outcome: "success" });
+}
+
+async function verifyFailedServerDeleteRefreshesCurrentState() {
+  const originalDocument = global.document;
+  const removal = deferred();
+  const dom = fakeTaskListDom({ withDeleteDialog: true });
+  global.document = dom.document;
+  const originalTask = {
+    id: "task_failed_delete", title: "Failed delete", workflowType: "single",
+    state: "generating", updatedAt: "2026-08-15T00:00:00.000Z"
+  };
+  const newTask = {
+    id: "task_created_during_delete", title: "Created during delete", workflowType: "single",
+    state: "queued", updatedAt: "2026-08-16T00:00:00.000Z"
+  };
+  let tasks = [originalTask];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    resultReadStore: { list: async () => [], markSeen: async () => {} },
+    fetchSummaries: async () => ({ tasks }),
+    coordinator: { activate: async () => ({}), discard: async () => {} },
+    removeServerTaskFromSidebar: () => removal.promise,
+    intervalMs: 60_000
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    dom.openDelete(dom.rendered()[0]);
+    dom.confirmDelete();
+    tasks = [newTask, originalTask];
+    removal.reject(new Error("network unavailable"));
+    await flushDeleteHandler();
+    await flushDeleteHandler();
+    assert.deepEqual(dom.rendered().map((entry) => entry.dataset.workspaceId),
+      ["task_created_during_delete", "task_failed_delete"],
+      "A failed delete must refresh authority instead of restoring a stale list snapshot");
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
+async function verifyOverlappingServerDeleteFailuresDoNotRestoreStaleDialogs() {
+  const originalDocument = global.document;
+  const removals = new Map([
+    ["task_delete_a", deferred()],
+    ["task_delete_b", deferred()]
+  ]);
+  const dom = fakeTaskListDom({ withDeleteDialog: true });
+  global.document = dom.document;
+  const tasks = [
+    { id: "task_delete_a", title: "Delete A", workflowType: "single", state: "queued", updatedAt: "2026-08-16T00:00:00.000Z" },
+    { id: "task_delete_b", title: "Delete B", workflowType: "single", state: "queued", updatedAt: "2026-08-15T00:00:00.000Z" }
+  ];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    resultReadStore: { list: async () => [], markSeen: async () => {} },
+    fetchSummaries: async () => ({ tasks }),
+    coordinator: { activate: async () => ({}), discard: async () => {} },
+    removeServerTaskFromSidebar: (id) => removals.get(id).promise,
+    intervalMs: 60_000
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    dom.openDelete(dom.rendered().find((entry) => entry.dataset.workspaceId === "task_delete_a"));
+    dom.confirmDelete();
+    dom.openDelete(dom.rendered().find((entry) => entry.dataset.workspaceId === "task_delete_b"));
+    dom.confirmDelete();
+
+    removals.get("task_delete_a").reject(new Error("first failed"));
+    await flushDeleteHandler();
+    await flushDeleteHandler();
+    assert.equal(dom.dialog.open(), false,
+      "An older failed removal must not reopen over a newer removal operation");
+    assert.deepEqual(dom.rendered().map((entry) => entry.dataset.workspaceId), ["task_delete_a"],
+      "Refreshing an older failure keeps the newer pending task hidden");
+
+    removals.get("task_delete_b").reject(new Error("second failed"));
+    await flushDeleteHandler();
+    await flushDeleteHandler();
+    assert.equal(dom.dialog.open(), true);
+    assert.equal(dom.dialog.controls.name.textContent, "Delete B",
+      "Only the newest failed removal may reopen its own dialog");
+    assert.deepEqual(dom.rendered().map((entry) => entry.dataset.workspaceId), ["task_delete_a", "task_delete_b"]);
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
+async function verifyFailedServerDeleteSurvivesRefreshFailure() {
+  const originalDocument = global.document;
+  const originalConsoleError = console.error;
+  const removal = deferred();
+  const dom = fakeTaskListDom({ withDeleteDialog: true });
+  global.document = dom.document;
+  console.error = () => {};
+  let refreshFails = false;
+  const task = {
+    id: "task_delete_refresh_failure", title: "Restore without refresh", workflowType: "single",
+    state: "queued", updatedAt: "2026-08-16T00:00:00.000Z"
+  };
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    resultReadStore: { list: async () => [], markSeen: async () => {} },
+    fetchSummaries: async () => {
+      if (refreshFails) throw new Error("summaries unavailable");
+      return { tasks: [task] };
+    },
+    coordinator: { activate: async () => ({}), discard: async () => {} },
+    removeServerTaskFromSidebar: () => removal.promise,
+    intervalMs: 60_000
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    dom.openDelete(dom.rendered()[0]);
+    dom.confirmDelete();
+    refreshFails = true;
+    removal.reject(new Error("network unavailable"));
+    await flushDeleteHandler();
+    await flushDeleteHandler();
+    assert.deepEqual(dom.rendered().map((entry) => entry.dataset.workspaceId), ["task_delete_refresh_failure"],
+      "A failed removal restores its own entry even when the authority refresh also fails");
+    assert.equal(dom.dialog.open(), true);
+  } finally {
+    controller.dispose();
+    console.error = originalConsoleError;
+    global.document = originalDocument;
+  }
 }
 
 function entryHasUnread(entry) {
@@ -1740,6 +1901,9 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyRefreshRequestedDuringApplyLoadsAgain();
   await verifyDeleteSuccessSurvivesRefreshFailure();
   await verifyDeleteDialogPendingFeedback();
+  await verifyFailedServerDeleteRefreshesCurrentState();
+  await verifyOverlappingServerDeleteFailuresDoNotRestoreStaleDialogs();
+  await verifyFailedServerDeleteSurvivesRefreshFailure();
   await verifyUnreadClearsOnlyAfterSuccessfulOpen();
   await verifyActiveRefreshDoesNotConsumeNewerResult();
   await verifyClickMarksOnlyTheRenderedMarker();
@@ -1747,7 +1911,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 153 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 156 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

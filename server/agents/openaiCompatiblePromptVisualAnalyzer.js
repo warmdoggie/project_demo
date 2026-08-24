@@ -5,7 +5,7 @@ const { assertLocalProxyAvailable, classifyTransportError } = require("../provid
 const { validateProductVisualIr, validateStyleIr } = require("./visualIrValidator");
 const { classifyPromptProviderFailure, selectPromptFetch } = require("./openaiCompatibleTemuPromptAgent");
 const { requestStructuredVision } = require("./openaiCompatibleVisionContract");
-const { contractInstruction } = require("./promptResponseContracts");
+const { contractInstruction, getPromptContract } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 const { extractAndValidateDirectVisualReport } = require("../directVisualAnalysis/reportSchema");
 const { buildProductIdentityIr } = require("../services/productIdentityIr");
@@ -274,12 +274,32 @@ function analyzeProductWithConfig(input, config) {
   return requestProductOrStyleAnalysis("product", input, config);
 }
 
+function productIdentityContractExample(assets) {
+  const primaryAssetId = assets[0]?.id;
+  const replacePlaceholder = (value) => {
+    if (Array.isArray(value)) return value.map(replacePlaceholder);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replacePlaceholder(item)]));
+    }
+    return value === "supplied product asset id" ? primaryAssetId : value;
+  };
+  const example = replacePlaceholder(getPromptContract("product_identity_analysis").example);
+  example.visualAnalysis.referenceAssets = assets.map((asset, index) => ({
+    assetId: asset.id,
+    role: index === 0 ? "canonical_product_identity" : "product_identity_detail",
+    view: index === 0 ? "front" : "additional_view",
+    confidence: 0.98
+  }));
+  return example;
+}
+
 function analyzeProductIdentityWithConfig(input, config) {
   const assets = Array.isArray(input?.assets) ? input.assets : [];
   return requestStructuredVision({
     assets,
     config,
     contractName: "product_identity_analysis",
+    contractExample: productIdentityContractExample(assets),
     policy: PRODUCT_IDENTITY_POLICY,
     task: "product_identity_analysis",
     validate: (value) => {

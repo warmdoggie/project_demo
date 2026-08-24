@@ -10,6 +10,7 @@
   ];
   const workspaceSources = new Set(["local-draft", "server-task"]);
   const standardAssetTypes = new Set(["product_standard", "product_white_bg", "product_angle"]);
+  const defaultRestoredPreparationLeaseMs = 15 * 60 * 1000;
   const migratedInputIds = Object.freeze({
     temuStandardFiles: "temuProductIdentityFiles",
     temuStyleReferenceFiles: "temuCreativeReferenceFiles"
@@ -118,9 +119,68 @@
     const task = detail.task || {};
     const snapshot = createEmptySuiteSnapshot({ source: "server-task", id: task.id });
     const plan = detail.promptOptimization?.plan || null;
+    const configuredLeaseMs = Number(detail.promptExecutionLeaseMs ?? plan?.executionLeaseMs);
+    const restoredPreparationLeaseMs = Number.isFinite(configuredLeaseMs) && configuredLeaseMs > 0
+      ? configuredLeaseMs
+      : defaultRestoredPreparationLeaseMs;
     const pipelineVersion = String(plan?.pipelineVersion || "legacy_v5");
     const facts = { ...(task.brief?.productFacts || {}), ...(plan?.factsSnapshot || {}) };
     const assets = cloneArray(detail.assets).map((asset) => ({ ...asset, workspaceAssetSource: "task" }));
+    const promptExecutions = Array.isArray(plan?.promptExecutions) ? plan.promptExecutions : [];
+    const startedExecution = promptExecutions.find((execution) => execution?.status === "started");
+    const startedAt = Date.parse(startedExecution?.startedAt || "");
+    const activeExecution = startedExecution
+      && Number.isFinite(startedAt)
+      && Date.now() - startedAt < restoredPreparationLeaseMs;
+    const abandonedExecution = startedExecution && !activeExecution;
+    const failedExecution = promptExecutions.find((execution) => execution?.status === "failed");
+    const failedStage = failedExecution?.stages?.find((stage) => stage?.status === "failed");
+    const planUpdatedAt = Date.parse(plan?.updatedAt || plan?.createdAt || "");
+    const planHandoffPending = plan?.status === "draft"
+      && promptExecutions.length === 0
+      && Number.isFinite(planUpdatedAt)
+      && Date.now() - planUpdatedAt < restoredPreparationLeaseMs;
+    const taskUpdatedAt = Date.parse(task.updatedAt || task.createdAt || "");
+    const taskPreparationPending = !plan
+      && ["draft", "asset_uploaded"].includes(task.status)
+      && task.submissionStatus === "preparing";
+    const taskPreparationActive = taskPreparationPending
+      && Number.isFinite(taskUpdatedAt)
+      && Date.now() - taskUpdatedAt < restoredPreparationLeaseMs;
+    let activity = snapshot.activity;
+    if (activeExecution) {
+      activity = startedExecution.kind === "planning"
+        ? { ...activity, approving: true, message: "正在规划套图差异并生成 Prompt，请稍等…", tone: "working" }
+        : { ...activity, planning: true, message: "正在分析商品与风格，请稍等…", tone: "working" };
+    } else if (abandonedExecution) {
+      activity = {
+        ...activity, planning: false,
+        message: "上一次商品与风格分析已中断，可以确认素材后重新提交。", tone: "error"
+      };
+    } else if (planHandoffPending) {
+      activity = {
+        ...activity, planning: true,
+        message: "素材已上传，正在启动商品与风格分析…", tone: "working"
+      };
+    } else if (failedExecution && plan?.status === "draft") {
+      activity = {
+        ...activity, planning: false,
+        message: failedStage?.errorCode === "MODEL_NOT_AUTHORIZED"
+          ? "视觉分析模型未授权，请检查模型权限或更换已开通的模型。"
+          : failedStage?.errorMessage || "商品与风格分析失败，请检查运行日志后重试。",
+        tone: "error"
+      };
+    } else if (taskPreparationActive) {
+      activity = {
+        ...activity, planning: true,
+        message: "正在上传素材并分析商品与风格…", tone: "working"
+      };
+    } else if (taskPreparationPending) {
+      activity = {
+        ...activity, planning: false,
+        message: "上一次素材准备已中断，可以检查素材后重新提交。", tone: "error"
+      };
+    }
     const hydrated = {
       ...snapshot,
       clientSubmissionId: task.clientSubmissionId || "",
@@ -146,7 +206,8 @@
       plan,
       items: detail.promptOptimization?.items,
       jobs: detail.jobs,
-      versions: detail.versions
+      versions: detail.versions,
+      activity
     };
     return cloneSnapshot({ ...hydrated, stage: deriveSuiteStage(hydrated) });
   }
