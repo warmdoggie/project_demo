@@ -45,8 +45,11 @@ function loadController({ request, getCurrentUser, storage }) {
 
 async function main() {
   const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const serverSource = fs.readFileSync(path.join(root, "server", "index.js"), "utf8");
   const precisionSource = fs.readFileSync(path.join(root, "precisionWorkspace.js"), "utf8");
   const htmlSource = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.equal(serverSource.includes('"/imageModelSelection.js"'), true,
+    "the server must expose the global image model controller loaded by every generation entry");
   assert.equal(appSource.includes('precisionModelControl.hidden = (window.FRAME_PRECISION_EDIT_MODE || "guided_edit") !== "guided_edit"'), true,
     "strict exact-edit mode hides selectable models that lack a verified region contract");
   assert.equal(precisionSource.includes('((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit" ? {'), true,
